@@ -282,6 +282,10 @@ it.each(['selection', 'preview', 'checkpoint', 'exclusion-save-failure', 'rename
   expect(checkpoints).toHaveLength(changedDuringSave ? 2 : 1)
   if (phase === 'exclusion-save-failure') {
     expect(result).toContain('Could not save this exclusion')
+    await click('.aw-actions button')
+    await dom.click('.aw-tools button:first-child')
+    await click('.aw-items button')
+    expect(document.querySelector('.aw-sheet')!.textContent).toContain('Could not save this exclusion')
     return
   }
   const saved = checkpoints.at(-1)![1]
