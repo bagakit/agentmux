@@ -431,9 +431,17 @@ app.whenReady().then(async () => {
     assert.equal(result.topicSearch.title, 'Knowledge')
     assert.equal(result.topicSearch.count, '13')
     assert.equal(result.topicSearch.label, 'Knowledge overview · 13 Topics')
-    assert.equal(result.topicSearch.topicRows, 0)
+    assert.equal(result.topicSearch.topicRows, 1)
+    assert.deepEqual(await read(`[...document.querySelectorAll('.space-topic-row')].map(row => ({
+      title: row.querySelector('strong')?.textContent, id: row.dataset.spaceNav, parent: row.dataset.spaceParent
+    }))`), [{ title: 'Release planning and decisions', id: 'topic-match:managed:view:0', parent: 'space:topics' }])
     assert.equal(result.topicSearch.pinnedRows, 1)
     assert.equal(result.topicSearch.pinnedParent, await read('document.querySelector("[data-space-nav][data-project-entry-space]").dataset.projectEntrySpace'))
+    await click('[aria-label="Clear Space search"]')
+    await until('document.querySelector(\'[aria-label="Find Spaces"]\').value === ""')
+    await input('Input.insertText', { text: 'Shared knowledge' })
+    await until('document.querySelector("[data-space-nav][data-project-entry-space] strong")?.textContent === "Knowledge"')
+    assert.equal(await read('document.querySelectorAll(".space-topic-row").length'), 0, 'Summary matches retain just the project in search')
     await click('[aria-label="Clear Space search"]')
     await until('document.querySelector(\'[aria-label="Find Spaces"]\').value === ""')
     await input('Input.insertText', { text: 'nothing-available' })
