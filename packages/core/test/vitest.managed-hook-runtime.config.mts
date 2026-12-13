@@ -5,7 +5,7 @@ import { defineConfig } from 'vitest/config'
 
 export const managedHookRuntimeMutants = {
   'source-paths': {
-    from: '    return { nodePath, runnerPath }',
+    from: '    return { ...interpreter, runnerPath }',
     to: '    return { nodePath: source!.executablePath, runnerPath: source!.workerPath }',
     test: 'runs the real bundled worker'
   },
@@ -20,8 +20,8 @@ export const managedHookRuntimeMutants = {
     test: 'retains the actual Electron Framework'
   },
   'reap-shared-interpreter': {
-    from: "if ((error as NodeJS.ErrnoException).code === 'ENOTEMPTY') continue",
-    to: "if ((error as NodeJS.ErrnoException).code === 'ENOTEMPTY') { await rm(directory, { recursive: true, force: true }); continue }",
+    from: "if ((error as NodeJS.ErrnoException).code === 'ENOTEMPTY') return",
+    to: "if ((error as NodeJS.ErrnoException).code === 'ENOTEMPTY') { await rm(directory, { recursive: true, force: true }); return }",
     test: 'reclaims a shared interpreter'
   },
   'keep-retired-reference': {

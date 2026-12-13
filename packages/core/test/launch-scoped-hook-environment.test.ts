@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { lstat } from 'node:fs/promises'
+import { lstat, mkdir, readdir } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { dirname, join } from 'node:path'
 import type { RunSpec } from '@ctxmux/sdk'
 import { AgentMuxError } from '../src/errors.js'
 import { AgentMuxClient } from '../src/client.js'
+import { agentLifecycleOperationIdentity } from '../src/agent-session-identity.js'
 import * as managedRuntime from '../src/managed-hook-runtime.js'
 import { CtxmuxRunAdapter, type CtxmuxAdapterRun } from '../src/ctxmux-run-adapter.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
@@ -40,7 +43,111 @@ function failInstallation(client: AgentMuxClient) {
     new AgentMuxError('Private plugin directory cannot be written.', 'HOOK_TARGET_UNPARSEABLE'))
 }
 
+async function launchFixture() {
+  const f = await rpcOwnerFixture(['original'], undefined, () => ({
+    providerId: 'claude', executorId: 'claude',
+    nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'private-native' }
+  }))
+  cleanup.push(f.close)
+  const client = f.client, inner = client as any
+  inner.hookServer.isRunning = () => true
+  inner.hookServer.createBinding = (_agent: string, _provider: string, bindingId: string) => ({ bindingId, endpoint: {
+    url: 'http://127.0.0.1:0/hook', token: 'private-scope-token' }, bindRun: async () => {}, close: async () => {} })
+  inner.ensureTerminalHandshakeOrDegrade = async (session: unknown) => session
+  vi.spyOn(inner, 'probePreparedAgent').mockResolvedValue({ providerId: 'claude', executable: 'claude', installed: true,
+    capabilities: client.providers.get('claude').catalog.capabilities })
+  inner.kernel.status.mockImplementation(async (id: string) => id === 'run-original'
+    ? { ...f.run(id), state: { type: 'exited', code: 0, signal: null } } : f.run(id))
+  const adapter = inner.kernel as CtxmuxRunAdapter
+  const { starts, startPrepared } = captureStart(adapter, f.run)
+  const create = (id = 'fresh') => client.createAgent({ providerId: 'claude', executorId: 'claude', workspacePath: f.root,
+    injectAgentMuxGuide: false, agentSessionId: id, createOperationId: `create-${id}` })
+  const resume = () => client.resumeAgent({ agentSessionId: 'original', operationId: 'resume-original', prompt: 'continue' })
+  return { inner, adapter, create, resume, starts, startPrepared }
+}
+
 describe('public Agent lifecycle carries launch-scoped Hook environment to Runtime', () => {
+  it.each(['create', 'resume'] as const)('%s releases only its new Hook reference when prepareStart fails', async operation => {
+    const f = await launchFixture()
+    await f.create('peer')
+    const nodePath = f.starts[0]!.env.AGENTMUX_HOOK_NODE!
+    const references = join(dirname(nodePath), 'references')
+    const peer = await readdir(references)
+    expect(peer).toHaveLength(1)
+    const prepare = vi.spyOn(f.adapter, 'prepareStart').mockImplementationOnce(() => { throw new Error('invalid launch') })
+    await expect(f[operation]()).rejects.toThrow('invalid launch')
+    expect(prepare).toHaveBeenCalledOnce()
+    expect(prepare.mock.calls[0]![0].env?.AGENTMUX_HOOK_NODE).toBe(nodePath)
+    expect(f.startPrepared).toHaveBeenCalledTimes(1)
+    expect(await readdir(references)).toEqual(peer)
+    await expect(lstat(nodePath)).resolves.toBeDefined()
+  })
+
+  it.each(['create', 'resume'] as const)('%s keeps a prior admission of the same operation after a preparation failure', async operation => {
+    const f = await launchFixture()
+    const operationId = operation === 'create' ? agentLifecycleOperationIdentity('create', 'fresh', 'create-fresh')
+      : agentLifecycleOperationIdentity('resume', 'original', 'resume-original')
+    const prior = await managedRuntime.prepareManagedHookRuntime(f.inner.hookInstaller.stateDirectory, undefined,
+      { runtimeId: 'fixture-runtime', operationId })
+    const references = join(dirname(prior.nodePath), 'references')
+    const markers = await readdir(references)
+    expect(markers).toHaveLength(1)
+    const prepare = vi.spyOn(f.adapter, 'prepareStart').mockImplementationOnce(() => { throw new Error('invalid launch') })
+    await expect(f[operation]()).rejects.toThrow('invalid launch')
+    expect(prepare.mock.calls[0]![0].env?.AGENTMUX_HOOK_NODE).toBe(prior.nodePath)
+    expect(f.startPrepared).not.toHaveBeenCalled()
+    expect(await readdir(references)).toEqual(markers)
+  })
+
+  it.each(['create', 'resume'] as const)('%s keeps its carrier if the Store loses the frozen launch acknowledgement', async operation => {
+    const f = await launchFixture()
+    const method = operation === 'create' ? 'prepareCreate' : 'prepareResume'
+    const save = f.inner.registry[method].bind(f.inner.registry)
+    const prepare = vi.spyOn(f.adapter, 'prepareStart')
+    vi.spyOn(f.inner.registry, method).mockImplementationOnce(async (...args: unknown[]) => {
+      await save(...args)
+      throw new Error('lost launch acknowledgement')
+    })
+    await expect(f[operation]()).rejects.toThrow('lost launch acknowledgement')
+    expect(f.startPrepared).not.toHaveBeenCalled()
+    const nodePath = prepare.mock.calls[0]![0].env!.AGENTMUX_HOOK_NODE!
+    expect(await readdir(join(dirname(nodePath), 'references'))).toHaveLength(1)
+    await expect(lstat(nodePath)).resolves.toBeDefined()
+  })
+
+  it('drops the new generation on a pure construction failure without retiring an older same-operation reference', async () => {
+    const f = await launchFixture()
+    const operationId = agentLifecycleOperationIdentity('create', 'fresh', 'create-fresh')
+    const marker = createHash('sha256').update(JSON.stringify(['fixture-runtime', operationId])).digest('hex')
+    const older = join(f.inner.hookInstaller.stateDirectory, 'hook-runtime', 'interpreters',
+      `managed-${'0'.repeat(64)}-${randomUUID()}`, 'references', marker)
+    await mkdir(older, { recursive: true })
+    const original = f.adapter.prepareStart.bind(f.adapter)
+    const prepare = vi.spyOn(f.adapter, 'prepareStart').mockImplementationOnce(input => {
+      const request = original(input)
+      vi.mocked(f.adapter.creationRuntimeIdentity).mockImplementationOnce(() => { throw new Error('identity unavailable') })
+      return request
+    })
+    await expect(f.create()).rejects.toThrow('identity unavailable')
+    expect(f.startPrepared).not.toHaveBeenCalled()
+    const nodePath = prepare.mock.calls[0]![0].env!.AGENTMUX_HOOK_NODE!
+    expect(nodePath).toContain('/hook-runtime/interpreters/managed-')
+    await expect(lstat(dirname(nodePath))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(lstat(older)).resolves.toBeDefined()
+  })
+
+  it.each(['create', 'resume'] as const)('%s retains the exact carrier after an unacknowledged Start', async operation => {
+    const f = await launchFixture()
+    f.startPrepared.mockRejectedValueOnce(new Error('lost Start acknowledgement'))
+    await expect(f[operation]()).rejects.toMatchObject({
+      code: operation === 'create' ? 'AGENT_CREATION_UNCONFIRMED' : 'AGENT_RESUME_UNCONFIRMED'
+    })
+    expect(f.startPrepared).toHaveBeenCalledOnce()
+    const nodePath = f.startPrepared.mock.calls[0]![0].env.AGENTMUX_HOOK_NODE!
+    expect(await readdir(join(dirname(nodePath), 'references'))).toHaveLength(1)
+    await expect(lstat(nodePath)).resolves.toBeDefined()
+  })
+
   it('keeps a native Run available after runtime preparation fails, and retries preparation for the next Run', async () => {
     const f = await rpcOwnerFixture([]); cleanup.push(f.close)
     const client = f.client, inner = client as any
