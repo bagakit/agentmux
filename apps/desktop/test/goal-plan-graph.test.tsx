@@ -704,6 +704,33 @@ describe('Goal plan graph', () => {
       .filter(event => event.route).map(event => event.id)).toEqual(['link'])
   })
 
+  it('borrows free space beside a short schedule, then restores its inline title when zoomed', async () => {
+    const start = 180_000, end = 200_000
+    const record = goal({ plan: plan(nodes), plannedStartAt: start, targetAt: end,
+      delegations: [attempt('api', { preparedAt: 0, linkedAt: 45_000 })] })
+    seed(record)
+    await dom.render(<GlobalBoardSurface />)
+    const timeline = graph()!.querySelector<HTMLElement>('[data-goal-execution-time]')!
+    const schedule = timeline.querySelector<HTMLElement>('[data-goal-time-row="goal-schedule"]')!
+    const planned = schedule.querySelector<HTMLElement>('[data-goal-planned-period]')!
+    const outside = () => schedule.querySelector<HTMLElement>('.goal-execution-time__short-request')
+    expect(outside()?.textContent).toBe(record.title)
+    expect(outside()?.style.right).toBe('10%')
+    expect(planned.style.left).toBe('90%')
+    expect(planned.style.width).toBe('10%')
+    const zoom = timeline.querySelector<HTMLButtonElement>('[aria-label="Zoom in timeline"]')!
+    await act(async () => zoom.click())
+    await act(async () => zoom.click())
+    expect(outside()).toBeNull()
+    expect(planned.hasAttribute('data-outside')).toBe(false)
+    expect(planned.textContent).toBe(record.title)
+    expect(planned.style.width).toBe('10%')
+    await act(async () => seed({ ...record, plannedStartAt: end, targetAt: start }))
+    expect(schedule.querySelector('[data-goal-planned-period]')).toBeNull()
+    const milestones = schedule.querySelectorAll<HTMLElement>('[data-goal-time-event]')
+    expect(Array.from(milestones, item => item.dataset.goalTimeEvent)).toEqual(['Target date', 'Planned start'])
+  })
+
   it('zooms the time scale, increases tick detail, and fits the same original records again', async () => {
     const preparedAt = 60_000
     seed(goal({ alignment: { ...alignment, confirmedAt: preparedAt }, plan: plan(nodes),
@@ -1191,14 +1218,22 @@ describe('plan graph projection helpers', () => {
     expect(planned.getAttribute('aria-label')).toContain('Planned · 10.0s')
     expect(planned.querySelector('.goal-execution-time__clip-copy')?.textContent).toBe(goal(demand).title)
     for (const clip of [bar, planned]) {
+      expect(clip.getAttribute('data-timeline-clip')).toBe('text')
       expect(clip.querySelector('svg, img, [role="img"]')).toBeNull()
     }
     expect(goalExecutionRows({ ...demand, delegations: [attempt('api', { preparedAt: 1_000, linkedAt: 2_000 })] })[0]?.active?.request).toBe('task')
+    const missing = { ...delegation, requestText: '  ', text: '\n' }
+    expect(goalExecutionRows({ ...demand, delegations: [missing] })[0]?.active?.request).toBe('Node api')
     expect(timeline.querySelector('[data-goal-time-row="d-ui"] [data-goal-time-event="Report recorded"]')).not.toBeNull()
     const group = timeline.querySelector<HTMLButtonElement>('[data-goal-time-row="d-docs"] [data-goal-time-group]')!
     const menu = await openGoalMenu(group)
     expect(menu.querySelector('[data-goal-time-event="Original dispatch linked"]')).not.toBeNull()
     await pressGoalMenuKey(menu, 'Escape')
+    const { planNodeId: _node, ...unassigned } = delegation
+    await act(async () => seed(goal({ ...demand, delegations: [unassigned] })))
+    const plain = timeline.querySelector<HTMLElement>('[data-goal-time-row="d-api"]')!
+    expect(plain.querySelector('[data-goal-time-open]')).toBeNull()
+    expect(plain.querySelector('.goal-execution-time__short-request')?.textContent).toBe('Retain the submitted task')
     expect(goalExecutionRows({ ...demand, delegations: [{ ...reported('api'), preparedAt: 1_000, linkedAt: 2_000 }] })[0]?.active).toBeUndefined()
     for (const incorrect of [
       { ...row, execution: { ...row.execution, runId: 'another-run' } },

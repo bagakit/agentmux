@@ -1025,6 +1025,7 @@
     "space-topic-discovery": "apps/desktop/test/space-topic-discovery-entry.test.tsx",
     "session-status-disclosure": "apps/desktop/test/session-continuity-supervision.test.tsx",
     "message-attachment-recovery": "apps/desktop/test/message-attachment-recovery.test.tsx",
+    "timeline-library": "apps/desktop/src/renderer/src/timeline/test/consumer.mjs",
     "focus-timeline-reading": "apps/desktop/test/recent-focus-timeline.test.tsx",
     "focus-clip-height": "apps/desktop/test/focus-timeline-height.test.tsx",
     "timeline-film-budgets": "apps/desktop/test/timeline-film.test.tsx",
@@ -1757,5 +1758,5 @@
       "machine-output-lease"
     ]
   },
-  "revision": "1db510f47437112f47164c6ef066801e1b371a979327ebd195f4647d30a3c9b2"
+  "revision": "83db1b530079465f0c9f4a245fef4d9e651b5f3891f9c2be29eec5a2ac8a05ed"
 }

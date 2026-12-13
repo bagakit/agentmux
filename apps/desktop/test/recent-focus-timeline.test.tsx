@@ -17,6 +17,7 @@ import { waitForConversation } from './helpers/wait-for-conversation'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline.js'
 import { restorePersistedUiState, useAppStore } from '../src/renderer/src/store'
 import { focusExecution, restoreAgentFocus, EMPTY_AGENT_FOCUS, executionFocusHistory, type AgentFocusHistoryEntry } from '../src/renderer/src/lib/agent-focus'
+import { timePosition } from '../src/renderer/src/lib/timeline-scale'
 import { HOUR_MS, localDateTime } from '../src/renderer/src/lib/focus-time-window'
 
 const NOW = new Date(_hygiene_fixtureIso(23716800000, "second")).getTime()
@@ -78,7 +79,7 @@ describe('Recent Focus timeline', () => {
     activityState: { run: { runId: 'one' }, state, stateEnteredAt: ago(hours), ...(previousObservationId ? { previousObservationId } : {}) }
   })
 
-  it('keeps plain work clips free of source icons and filler while preserving their addresses and focus visits', async () => {
+  it('uses only the recorded identity for silent clips and preserves work addresses and focus visits', async () => {
     const items: AgentTimelineItem[] = [
       activity('start', 2.75, 'working'),
       { ...message('setup', 'one', ago(2.6)), authorHuman: true },
@@ -96,10 +97,54 @@ describe('Recent Focus timeline', () => {
     expect(clips[0]!.getAttribute('aria-label')).toContain('Reply during this interval, Original message recap')
     expect(clips[1]!.getAttribute('aria-label')).toContain(`started ${dateClock(ago(1.5))}, through ${dateClock(ago(.75))}`)
     expect(row.querySelector('.recent-focus__segment')?.getAttribute('aria-label')).toContain(`focused at ${dateClock(ago(2))}`)
-    expect(clips.map(clip => clip.textContent)).toEqual(['Original message recap', ''])
+    expect(clips.map(clip => clip.textContent)).toEqual(['Original message recap', 'one'])
+    expect(clips[1]!.dataset.clipSource).toBeUndefined()
+    expect(clips[1]!.getAttribute('aria-label')).toContain('recorded Context one')
+    expect(clips[1]!.getAttribute('aria-label')).not.toContain('Original message recap')
     for (const clip of clips) expect(clip.querySelector('svg, [data-semantic-icon], time')).toBeNull()
     await act(async () => clips[1]!.click())
     expect(onSelect).toHaveBeenCalledWith('one')
+  })
+
+  it('moves a linear row once during a pan and keeps each observed interval aligned when the scale changes', async () => {
+    const items = [2.75, 2, 1.5, 1].flatMap((hours, i) => [
+      activity('run' + i, hours, 'working', i ? 'done' + (i - 1) : undefined),
+      activity('done' + i, hours - .25, 'done', 'run' + i)
+    ])
+    useAppStore.setState({ sessions: [agent('one'), agent('two')], timelines: { one: { agentSessionId: 'one', revision: 1, items } } })
+    await render()
+    const row = container.querySelector<HTMLElement>('[data-focus-timeline-id="one"] .recent-focus__work-row')!
+    const clips = [...row.querySelectorAll<HTMLButtonElement>('.recent-focus__working')]
+    expect(clips).toHaveLength(4)
+    const relative = () => clips.map(c => [c.style.left, c.style.width])
+    const verify = (compression = 1) => {
+      const [start, end] = range() as [number, number]
+      const scale = { start, end, compression, anchor: end - (end - start) / (3 * compression + 1) }
+      const x = parseFloat(row.style.left) || 0, width = parseFloat(row.style.width) || 100
+      for (const clip of clips) {
+        expect(row.contains(clip)).toBe(true)
+        const left = x + parseFloat(clip.style.left) * width / 100
+        expect(left).toBeCloseTo(timePosition(Number(clip.dataset.workingEnteredAt), scale))
+        expect(left + parseFloat(clip.style.width) * width / 100).toBeCloseTo(timePosition(Number(clip.dataset.workingThrough), scale))
+      }
+    }
+    verify()
+    const origin = row.style.left, initial = relative()
+    const ruler = container.querySelector<HTMLElement>('.recent-focus__time-scale')!
+    vi.spyOn(ruler, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 24))
+    await act(async () => { ruler.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: -20 })) })
+    expect(row.style.left).not.toBe(origin)
+    expect(relative()).toEqual(initial)
+    verify()
+    await click('Zoom out Focus timeline')
+    verify()
+    await act(async () => {
+      const picker = container.querySelector<HTMLSelectElement>('select[aria-label="Timeline scale"]')!
+      picker.value = '3'
+      picker.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(row.style.width).toBe('')
+    verify(3)
   })
 
   it('shows each original query in its own work clip, including a clipped start on an unopened track', async () => {

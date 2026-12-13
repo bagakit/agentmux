@@ -356,6 +356,22 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       assert.equal(await evaluate(`${query(full)}.getBoundingClientRect().height === window.innerHeight`), true)
       assert.ok(Math.abs(await evaluate(center) - centerBeforeOpen) < .025, 'The full-screen chart keeps the viewed time centered')
       await paint()
+      // A long clip may scroll under the fixed task column. Its caption
+      // stays legible while it fits, without shifting its time coordinates.
+      const caption = await evaluate(`(() => {
+        const view = ${query(viewport)}
+        const gutter = view.querySelector('.goal-execution-time__axis-label').getBoundingClientRect().right
+        const plan = view.querySelector('[data-goal-planned-period]')
+        const copy = plan.querySelector('.goal-execution-time__clip-copy')
+        const text = document.createRange()
+        text.selectNodeContents(copy)
+        const bounds = plan.getBoundingClientRect(), label = text.getBoundingClientRect()
+        return { gutter, start: bounds.left, end: Math.min(bounds.right, view.getBoundingClientRect().right),
+          left: label.left, right: label.right, title: copy.textContent }
+      })()`)
+      assert.ok(caption.title && caption.left >= Math.max(caption.gutter, caption.start) + 3 &&
+        caption.right <= caption.end + 1, 'Zoomed schedule caption must clear the task column ' + JSON.stringify(caption))
+      result.observations.push({ scene: 'goal-zoomed-caption', width, theme, caption })
       await capture(`${width}-${theme}-timeline-fullscreen-zoom`, width)
       await hitControl(fit)
       await waitFor(`${query(viewport)}.scrollLeft === 0`)

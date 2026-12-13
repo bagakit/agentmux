@@ -4,6 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMuxMessageEvent, AgentMuxMessageEventReference } from '@agentmux/core'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
+import { FocusRelations } from '../src/renderer/src/components/FocusCardRelations'
+import { FocusTimelineConnections } from '../src/renderer/src/components/FocusTimelineConnections'
+import { timePosition } from '../src/renderer/src/lib/timeline-scale'
 import { api } from '../src/renderer/src/lib/api'
 import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { mainFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection'
@@ -179,4 +182,156 @@ it.each(['cards', 'list'] as const)('links the same participant on %s and the ti
   await dom.click('.recent-focus__project-heading')
   await vi.waitFor(() => expect(line('communication')).not.toBeNull())
   expect(read.mock.calls).toEqual([[{ hostId: 'local', agentSessionId: original.id }, { latest: true, limit: 50 }]])
+})
+
+// happy-dom supplies no layout. The product still owns the work observations,
+// selected relationship graph, grouped messages and the shared arrow renderer.
+function timelineGeometry() {
+  const rect = HTMLElement.prototype.getBoundingClientRect
+  const reads = new Map<string, number>()
+  let bottom = 160
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.matches('.recent-focus__time-scale')) return new DOMRect(148, 0, 500, 24)
+    if (this.matches('.recent-focus__viewport')) return new DOMRect(0, 0, 660, bottom)
+    if (!this.matches('.recent-focus__track, .recent-focus__working')) return rect.call(this)
+    const id = this.closest<HTMLElement>('[data-focus-timeline-id]')!.dataset.focusTimelineId!
+    reads.set(id, (reads.get(id) ?? 0) + 1)
+    const top = id === original.id ? 26 : 64
+    if (this.matches('.recent-focus__track')) return new DOMRect(0, top, 660, 38)
+    const left = parseFloat(this.style.left) || 0
+    return new DOMRect(148 + left * 5, top + 4, (parseFloat(this.style.width) || 100) * 5, 30)
+  })
+  return { reads, setBottom: (height: number) => { bottom = height } }
+}
+
+const relationLine = (kind: string) =>
+  dom.container.querySelector<SVGPathElement>(`.recent-focus__connections [data-timeline-relation="${kind}"]`)
+
+it('dates two work clips from a single original message and the direct, run-qualified creation only', async () => {
+  const { reads } = timelineGeometry()
+  const at = Date.now(), createdAt = at - 75 * 60_000, sent = at - 50 * 60_000
+  const working = (session: typeof original, start: number) => {
+    const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: at, stateEnteredAt: start }
+    return { ...session, status, semanticStatus: status }
+  }
+  useAppStore.setState({ focusTaskLayout: 'list', focusTimelineWindow: { hours: 4, anchor: at },
+    sessions: [working(original, at - 90 * 60_000), working(peer, createdAt), other] })
+  vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [{
+    hostId: peer.hostId, agentSessionId: peer.id, state: 'active', history: {
+      providerId: peer.providerId, executorId: peer.executorId, workspacePath: peer.workspacePath, createdAt,
+      creation: { createOperationId: 'original-create', initialPrompt: 'confirmed',
+        derivation: { kind: 'custom', operationId: 'derive-peer', agentSessionId: original.id, owner: { kind: 'local' }, run: original.control.run } }
+    }
+  }] })
+  const recorded = { ...event(1, outgoing), at: sent }
+  const receipt = { ...event(2, outgoing, 'delivery'), at: sent + 6000 }
+  const read = vi.spyOn(api.sessions, 'messageEvents').mockResolvedValue(readPage([recorded, receipt], 2))
+  const body = vi.spyOn(api.sessions, 'readMessage')
+  await renderFocus()
+  await vi.waitFor(() => expect(relationLine('communication')?.dataset.timelineAt).toBe(String(sent)))
+  expect(relationLine('derivation')?.dataset.timelineAt).toBe(String(createdAt))
+  expect(relationLine('communication')!.getAttribute('d')).not.toBe(relationLine('derivation')!.getAttribute('d'))
+  expect(relationLine('communication')!.getAttribute('marker-end')).toContain('communication')
+  expect(relationLine('communication')!.getAttribute('stroke-dasharray')).toBeTruthy()
+  const snapshot = read.mock.calls.length
+  const lane = dom.container.querySelector('.recent-focus__lane')!
+  reads.clear()
+  await act(async () => {
+    lane.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+    for (let i = 0; i < 100; i++) lane.dispatchEvent(new PointerEvent('pointermove', { clientX: i + 250, bubbles: true }))
+  })
+  expect(reads.size).toBe(0)
+  expect(read).toHaveBeenCalledTimes(snapshot)
+  expect(body).not.toHaveBeenCalled()
+  // Preserve the complete pair instead of moving the aggregate to either message.
+  read.mockResolvedValue(readPage([recorded, receipt, { ...event(3, incoming), at: sent + 8000 }], 3))
+  await act(async () => notify('local', peer.id, original.id, 3))
+  await vi.waitFor(() => expect(relationLine('communication')?.getAttribute('marker-start')).toContain('communication'))
+  expect(relationLine('communication')!.hasAttribute('data-timeline-at')).toBe(false)
+  expect(relationLine('derivation')!.dataset.timelineAt).toBe(String(createdAt))
+})
+
+it('uses half-open work intervals and the current endpoint, reverting to the rail on uncertainty', async () => {
+  const { reads, setBottom } = timelineGeometry()
+  const edge = { from: 'a', to: 'b', creator: 'A', child: 'B', kind: 'derivation' as const,
+    origin: { at: 80, parentRunId: 'new' } }
+  const scope = { edges: [edge], cards: true, notice: null, setTracks() {} }
+  const range = { start: 0, end: 120, anchor: 90, compression: 3 }
+  const render = async (options: { group?: boolean; overlap?: boolean; wrongRun?: boolean; offscreen?: boolean; unknown?: boolean; unmount?: boolean; shift?: boolean } = {}) =>
+    dom.render(<FocusRelations.Provider value={scope}>
+      <div className="recent-focus__viewport">
+        <div className="recent-focus__time-scale" />
+        <div className="recent-focus__tracks">
+          <FocusTimelineConnections range={options.offscreen ? { start: 81, end: 120 } : options.shift ? { ...range, start: 12 } : range} />
+          <div className="recent-focus__track" data-focus-timeline-key="a" data-focus-timeline-id={original.id}>
+            <div className="recent-focus__lane">{!options.unmount && <div className="recent-focus__work-row">
+              <button className="recent-focus__working" data-working-entered-at={10} data-working-through={options.overlap ? 81 : 80} data-run-id="old" data-work-end="state-change" />
+              <button className="recent-focus__working" data-working-entered-at={80} data-working-through={100} data-run-id={options.wrongRun ? 'wrong' : 'new'} data-work-end="run-ended" />
+            </div>}</div>
+          </div>
+          <div className="recent-focus__track" data-focus-timeline-key="b" data-focus-timeline-id={peer.id}>
+            <button className="recent-focus__working" data-working-entered-at={70} data-working-through={80} data-run-id="child" data-work-end={options.unknown ? 'unknown' : 'current'} />
+            {options.group && <button className="recent-focus__message--group" data-message-at={78} data-message-through={81} />}
+          </div>
+          {Array.from({ length: 80 }, (_, i) => <div key={i} className="recent-focus__track" data-focus-timeline-id={'other' + i} data-focus-timeline-key={'other' + i} />)}
+        </div>
+      </div>
+    </FocusRelations.Provider>)
+  const path = () => relationLine('derivation')!
+  const anchored = async (visible: boolean) => {
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+    expect(path().hasAttribute('data-timeline-at')).toBe(visible)
+  }
+  await render()
+  await anchored(true)
+  const x = 148 + 5 * timePosition(80, range)
+  const clockX = () => Number(path().getAttribute('d')!.split(' ')[1])
+  expect(clockX()).toBeCloseTo(x)
+  // The SVG is transparent to input. Simulate only its missing hit-test API,
+  // then use the real delegated pointer listener and shared relation preview.
+  const layer = dom.container.querySelector<SVGSVGElement>('.recent-focus__connections')!
+  const lane = dom.container.querySelector<HTMLElement>('.recent-focus__lane')!
+  const hit = layer.querySelector<SVGPathElement>('.focus-creation-hit')!
+  const point = vi.fn(({ x: localX, y }: DOMPoint) => Math.abs(localX - (x - 14)) < .5 && y === 62)
+  Object.defineProperty(layer, 'createSVGPoint', { value: () => new DOMPoint() })
+  Object.defineProperty(hit, 'isPointInStroke', { value: point })
+  const geometry = vi.spyOn(layer, 'getBoundingClientRect')
+  const move = () => {
+    const event = new PointerEvent('pointermove', { bubbles: true })
+    Object.defineProperties(event, { offsetX: { value: x - 14 - 148 }, offsetY: { value: 36 } })
+    lane.dispatchEvent(event)
+  }
+  await act(async () => {
+    lane.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+    move()
+  })
+  expect(path().parentElement!.hasAttribute('data-preview')).toBe(true)
+  point.mockClear()
+  await act(async () => {
+    const button = lane.querySelector('button')!
+    button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+    button.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }))
+  })
+  expect(path().parentElement!.hasAttribute('data-preview')).toBe(false)
+  expect(point).not.toHaveBeenCalled()
+  expect(geometry).not.toHaveBeenCalled()
+  const scan = vi.spyOn(dom.container.querySelector('[data-focus-timeline-key="a"]')!, 'getElementsByClassName')
+  await render({ shift: true })
+  await anchored(true)
+  expect(clockX()).toBeCloseTo(148 + 5 * timePosition(80, { ...range, start: 12 }))
+  expect(scan).not.toHaveBeenCalled()
+  for (const reason of ['group', 'overlap', 'wrongRun', 'unknown', 'offscreen', 'unmount'] as const) {
+    await render({ [reason]: true })
+    await anchored(false)
+    expect(clockX()).toBe(2)
+    await render()
+    await anchored(true)
+    expect(clockX()).toBeCloseTo(x)
+  }
+  expect(scan).toHaveBeenCalledWith('recent-focus__working')
+  setBottom(60)
+  const port = dom.container.querySelector<HTMLElement>('.recent-focus__viewport')!
+  await act(async () => { port.scrollTop = 70; port.dispatchEvent(new Event('scroll')) })
+  await anchored(false)
+  expect([...reads.keys()].sort()).toEqual([original.id, peer.id].sort())
 })
