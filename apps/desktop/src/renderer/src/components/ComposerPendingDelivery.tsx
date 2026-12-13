@@ -4,8 +4,10 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { autoUpdate, computePosition, offset, shift, size } from '@floating-ui/dom'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
-import { isOriginalInputWaitStopped, presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'
-import { canCancelQueuedSend, queuedInputAccepted, queuedMessageState, queuedMessageDiagnostic, queuedInputContinuationLabel, queuedSendDetail, QueuedDeliveryFailure, type ComposerQueuedMessage, type ArchiveQueuedMessage, type MoveQueuedMessageToDraft } from './ComposerOutbox'
+import { presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'
+import { queuedMessageActions, queuedMessageState, queuedMessageDiagnostic, queuedInputContinuationLabel, queuedSendDetail,
+  type ComposerQueuedMessage, type ArchiveQueuedMessage, type MoveQueuedMessageToDraft } from '../lib/queued-message'
+import { QueuedMessageDetails, type FillQueuedDraft } from './QueuedMessageActions'
 import { ComposerQueuedMessageEditor, type EditQueuedMessage } from './ComposerQueuedMessageEditor'
 import { WindowOverlayPortal } from './WindowOverlayHost'
 import type { PendingDeliveryLayout } from '../lib/pending-delivery-layout'
@@ -36,7 +38,7 @@ function revealQueueRow(card: HTMLElement, y = card.offsetTop, height = card.off
 }
 
 /** Original queue facts, viewed by operation identity; this surface owns no delivery state. */
-export function ComposerPendingDelivery({ queued, pendingInteraction, composerRef, anchorRef, layout, surfaceRef, onSend, onCancelPreparation, onCopy, onEdit, onArchive, onMoveToDraft, sendImmediately = false, suppressed = false, returning = false, onMore, notice }: {
+export function ComposerPendingDelivery({ queued, pendingInteraction, composerRef, anchorRef, layout, surfaceRef, onSend, onCancelPreparation, onCopy, onFill, onEdit, onArchive, onMoveToDraft, sendImmediately = false, suppressed = false, returning = false, onMore, notice }: {
   queued: readonly ComposerQueuedMessage[]
   pendingInteraction: boolean
   composerRef: RefObject<HTMLElement | null>
@@ -46,6 +48,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
   onSend?: ((id: string) => void) | undefined
   onCancelPreparation?: ((id: string) => void) | undefined
   onCopy?: ((text: string) => Promise<boolean>) | undefined
+  onFill?: FillQueuedDraft | undefined
   onEdit?: EditQueuedMessage | undefined
   onMoveToDraft?: MoveQueuedMessageToDraft | undefined
   onArchive?: ArchiveQueuedMessage | undefined
@@ -80,6 +83,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
   if (editRequest !== editingId) setEditingId(null)
   if (detailsRequest !== detailsId) setDetailsId(null)
   if (selection !== selectedId) setSelectedId(null)
+  const expanded = Boolean(detailsId)
   const selected = queued.find(entry => entry.id === (editingId ?? detailsId ?? hoveredId ?? selectedId)) ?? active ?? queued.find(entry => entry.deliverable) ?? queued[0]
   const currentIndex = selected ? queued.indexOf(selected) : -1
   const selectedLogId = selected ? queuedMessageDiagnostic(selected)?.logId : undefined
@@ -196,8 +200,8 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
         strategy: 'fixed', placement: 'top-end', middleware: [offset(gap), shift({ boundary, padding }),
           size({ boundary, padding, apply({ availableWidth, availableHeight }) {
             if (disposed || request !== revision) return
-            floating.style.maxWidth = Math.max(0, Math.min(360, availableWidth, tool.right - (region?.getBoundingClientRect().left ?? 0) - 8)) + 'px'
-            floating.style.maxHeight = Math.max(0, Math.min(320, availableHeight)) + 'px'
+            floating.style.maxWidth = Math.max(0, Math.min(expanded ? 432 : 360, availableWidth, tool.right - (region?.getBoundingClientRect().left ?? 0) - 8)) + 'px'
+            floating.style.maxHeight = Math.max(0, Math.min(expanded ? 440 : 320, availableHeight)) + 'px'
           } })]
       })
       let position = await locate(gap)
@@ -218,7 +222,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
     const stopLayout = layout?.subscribe(scheduleUpdate)
     const stop = autoUpdate(composer, floating, scheduleUpdate)
     return () => { disposed = true; stop(); stopLayout?.(); cancelAnimationFrame(geometryFrame); layout?.reserveReadingSpace?.(null) }
-  }, [composerRef, surfaceRef, layout, hasSurface, suppressed])
+  }, [composerRef, surfaceRef, layout, hasSurface, suppressed, expanded])
 
   useLayoutEffect(() => {
     const floating = surfaceRef.current
@@ -276,7 +280,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
   }
   return <WindowOverlayPortal>
     <section ref={surfaceRef} className="composer-pending" aria-label={selected ? '待发消息' : 'Message Tool 提醒'} hidden={suppressed} data-state={suppressed ? 'closed' : 'open'}
-      data-mailbox-returning={returning || undefined} data-editing={(selected?.id === editingId && Boolean(onEdit)) || undefined}
+      data-expanded={expanded || undefined} data-mailbox-returning={returning || undefined} data-editing={(selected?.id === editingId && Boolean(onEdit)) || undefined}
       data-operation-id={selected?.id} data-count={queued.length}
       onPointerLeave={() => setHoveredId(null)}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setSelectedId(null) }}
@@ -307,10 +311,9 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
             const state = queuedMessageState(entry, pendingInteraction)
             const immediate = entry.immediateSend ?? sendImmediately
             const continuation = queuedInputContinuationLabel(entry)
-            const conditionChanged = entry.errorCode === 'AGENT_PROMPT_CONDITION_CHANGED'
-            const accepted = queuedInputAccepted(entry)
-            const moveToDraft = conditionChanged || Boolean(entry.imageWait && !accepted)
-            const canSend = !accepted && !conditionChanged && entry.id !== editingId && !state.busy && Boolean(onSend)
+            const controls = queuedMessageActions(entry)
+            const { accepted, cancel, move: moveToDraft } = controls
+            const canSend = controls.send && entry.id !== editingId && !state.busy && Boolean(onSend)
             const editing = entry.id === editingId && Boolean(onEdit)
             const storageWaiting = !accepted && entry.storageWait === 'waiting'
             const diagnostic = queuedMessageDiagnostic(entry)
@@ -321,8 +324,8 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
             const description = presentation?.state ?? state.detail
             const hasDetails = offersDetails(entry, diagnostic)
             const detailsOpen = !editing && hasDetails && detailsId === entry.id
-            const canStop = !accepted && !isOriginalInputWaitStopped(entry.inputReceipt, entry.inputStopReceipt) &&
-              (entry.inputReceipt ? entry.inputReceipt.status === 'waiting' : entry.preparationWait?.state === 'waiting')
+            const toggle = () => { select(entry.id); setDetailsId(detailsOpen ? null : entry.id) }
+            const beginEdit = () => { setSelectedId(entry.id); setDetailsId(null); setEditingId(entry.id); setCopyResult(null) }
             const confirmed = outcome?.kind === 'native-admitted' || outcome?.kind === 'admitted' || outcome?.kind === 'terminal-confirmed'
             const unknown = outcome ? outcome.kind === 'unknown' : entry.unconfirmed
             const attention = entry.imageWait && !accepted || outcome && !['saved-waiting', 'stopped', 'launch-carried'].includes(outcome.kind)
@@ -334,25 +337,19 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
                 ref={detailsOpen ? disclosureRef : undefined} aria-expanded={detailsOpen} aria-controls={detailsOpen ? disclosureId : undefined}
                 aria-label={label + '，投递详情'} aria-description={description} title={detailsOpen ? undefined : label + '\n' + description}
                 data-attention={unknown || Icon === ThemeStatusWarningIcon || undefined}
-                onClick={() => { select(entry.id); setDetailsId(detailsOpen ? null : entry.id) }}>
+                onClick={toggle}>
                 {statusIcon}
               </button>
               : <span className="composer-pending__state" aria-label={label} title={state.detail}>{statusIcon}<span className="composer-pending__sr-only">{label}</span></span>
-            const cancel = canCancelQueuedSend(entry)
             const archive = !editing && entry.id === selected?.id && onArchive ? <button type="button" className={cancel ? 'composer-tool composer-pending__cancel' : 'composer-tool composer-pending__archive'}
               aria-label={cancel ? '取消发送' : '归档这条待发消息'}
               title={cancel ? '取消发送，原文保留在已归档' : '归档原条目，保留原文和投递记录'}
               disabled={Boolean(editingId) || state.busy} onClick={() => {
                 void onArchive(entry.id, entry.text, cancel ? 'cancel' : true)
-              }}>{cancel ? <span>取消</span> : <ThemeActionArchiveIcon size={12} aria-hidden="true" />}</button> : null
+              }}>{cancel ? <span>取消</span> : <><ThemeActionArchiveIcon size={13} aria-hidden="true" />{detailsOpen ? '归档' : null}</>}</button> : null
             const copyOriginal = <button type="button" className="composer-tool composer-pending__copy" aria-label="复制这条待发消息"
               title={copied === 'copied' ? '已复制' : copied === 'failed' ? '复制未确认，请重试' : '复制全文'} data-copy-state={copied} disabled={!onCopy}
-              onClick={() => { void copy(entry) }}>{copied === 'copied' ? <ThemeStatusCopiedIcon size={13} aria-hidden="true" /> : copied === 'failed' ? <ThemeStatusWarningIcon size={13} aria-hidden="true" /> : <ThemeActionCopyIcon size={13} aria-hidden="true" />}</button>
-            const detailActions = detailsOpen && !storageWaiting ? <>
-              {canStop && onCancelPreparation ? <button type="button" className="composer-tool composer-pending__detail-action"
-                onClick={() => { disclosureRef.current?.focus(); onCancelPreparation(entry.id) }}>停止等待</button> : null}
-              {cancel ? null : archive}{copyOriginal}
-            </> : null
+              onClick={() => { void copy(entry) }}>{copied === 'copied' ? <ThemeStatusCopiedIcon size={13} aria-hidden="true" /> : copied === 'failed' ? <ThemeStatusWarningIcon size={13} aria-hidden="true" /> : <ThemeActionCopyIcon size={13} aria-hidden="true" />}{detailsOpen ? copied === 'copied' ? '已复制' : '复制' : null}</button>
             const actions = <div className="composer-pending__actions">
               {storageWaiting ? onCancelPreparation && <button type="button" className="composer-tool composer-pending__stop"
                 disabled={state.busy} title={state.busy ? state.detail : '停止等待并保留原消息'} onClick={event => {
@@ -362,7 +359,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
                 }}><span>停止等待</span></button> : <>
                 {hasDetails && !cancel ? null : archive}
                 {!editing && moveToDraft && onMoveToDraft ? <button type="button" className="composer-tool composer-pending__recover" disabled={Boolean(editingId) || state.busy} title={entry.imageWait ? '停止原等待并移至草稿，替换图片后再发送' : '保留原投递记录，将正文追加到当前草稿；不会立即发送'} onClick={() => { void onMoveToDraft(entry.id, entry.text, entry.imageWait) }}>移至草稿</button> : null}
-                {!editing && !accepted && !conditionChanged && (!hasDetails || canSend) ? <button type="button" className="composer-pending__send" aria-label={continuation ?? (entry.terminalSend ? '将这条待发消息发送至终端' : immediate ? '立即发送这条待发消息' : '发送这条待发消息')} title={canSend ? continuation ?? queuedSendDetail(entry) : !onSend ? '当前显示面只读' : state.detail}
+                {!editing && controls.send && (!hasDetails || canSend) ? <button type="button" className="composer-pending__send" aria-label={continuation ?? (entry.terminalSend ? '将这条待发消息发送至终端' : immediate ? '立即发送这条待发消息' : '发送这条待发消息')} title={canSend ? continuation ?? queuedSendDetail(entry) : !onSend ? '当前显示面只读' : state.detail}
                   disabled={!canSend} onClick={() => {
                     if (originalInputIsInspectionOnly(entry.inputReceipt)) { select(entry.id); setDetailsId(entry.id) }
                     onSend?.(entry.id)
@@ -381,15 +378,19 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
               {editing && onEdit ? <ComposerQueuedMessageEditor key={entry.id} entry={entry} positionedByList status={status} tools={actions} onSave={onEdit} onCancel={() => {
                 setEditingId(null)
                 if (surfaceRef.current?.contains(document.activeElement)) listRef.current?.querySelector<HTMLElement>('[data-selected="true"]')?.focus()
-              }} /> : <button type="button" className="composer-pending__preview" aria-label="编辑这条待发消息" disabled={!entry.editable || !onEdit || Boolean(editingId)}
-                onClick={() => { setSelectedId(entry.id); setDetailsId(null); setEditingId(entry.id); setCopyResult(null) }}>{entry.text.replace(/\s+/g, ' ').trim()}</button>}
+              }} /> : <button type="button" className="composer-pending__preview"
+                aria-label={hasDetails ? detailsOpen ? '收起原消息' : '查看原消息' : '编辑这条待发消息'}
+                aria-expanded={hasDetails ? detailsOpen : undefined} aria-controls={detailsOpen ? disclosureId : undefined}
+                disabled={Boolean(editingId) || !hasDetails && (!controls.edit || !onEdit)}
+                onClick={hasDetails ? toggle : beginEdit}>{detailsOpen ? label : entry.text.replace(/\s+/g, ' ').trim()}</button>}
               {editing ? null : <>{status}{actions}</>}
-              {detailsOpen ? <div className="composer-pending__details" id={disclosureId}>
-                {diagnostic ? <QueuedDeliveryFailure entry={entry} copy={onCopy} embedded originalActions={detailActions} /> : <>
-                  <p>{state.detail}</p>
-                  {detailActions ? <div className="composer-pending__detail-actions">{detailActions}</div> : null}
-                </>}
-              </div> : null}
+              {detailsOpen && !suppressed ? <QueuedMessageDetails id={disclosureId} entry={entry} fallback={state.detail}
+                onFill={onFill} onEdit={onEdit && !editingId ? beginEdit : undefined} onCopy={onCopy}>
+                {copyOriginal}
+                {controls.stop && !storageWaiting && onCancelPreparation ? <button type="button" className="composer-tool"
+                  onClick={() => { disclosureRef.current?.focus(); onCancelPreparation(entry.id) }}>停止等待</button> : null}
+                {cancel || storageWaiting ? null : archive}
+              </QueuedMessageDetails> : null}
             </li>
           })}
         </ol>

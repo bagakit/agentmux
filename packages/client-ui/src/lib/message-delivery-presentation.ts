@@ -17,6 +17,8 @@ export type MessageDeliveryDiagnostic = {
   inputUnconfirmed?: boolean | undefined
   originalDeliveryRunChanged?: boolean | undefined
   /** Original Core receipts; an error or a waiting phase cannot stand in for these facts. */
+  /** Recovery refusal has no ordinary wait key or admission. Avoid including the launch body in diagnostics. */
+  unappliedRecovery?: { submissionId: string; lifecycleOperationId: string } | undefined
   inputReceipt?: AgentInputSubmissionReceipt | undefined
   /** Core's typed conversation projection; it does not invent the omitted operation or waiting phase. */
   inputSubmission?: AgentSessionUserMessage['inputSubmission'] | undefined
@@ -105,6 +107,11 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
     action: '原消息已保留。可在待发详情查看接续状态。'
   }
   const reason = input.preparationReason ?? readAgentPromptPreparationWait(failure)?.reason
+  if (input.unappliedRecovery && !receipt && !input.inputSubmission && !unknown) return {
+    kind: 'condition-changed', title: '原恢复输入未应用',
+    state: 'Core 已确认这次恢复没有输入原消息。',
+    action: '移至草稿会追加原文并归档这条记录。核对后可自行发送。'
+  }
   if (code === 'AGENT_PROMPT_CONDITION_CHANGED') return { kind: 'condition-changed', title: '发送条件已变化',
     state: '本次尝试未写入输入；原消息此前的投递结果仍需核对。',
     action: '请先查看 Agent 回复。可将原文移至草稿，核对后作为新消息发送；原记录会保留。' }
@@ -197,11 +204,12 @@ export function messageDeliveryDiagnosticReport(input: MessageDeliveryDiagnostic
     const text = typeof value === 'string' ? value : diagnosticJSON(value, 0)
     return text.length > limit ? `${text.slice(0, limit)}…（其余见完整资料）` : text
   }
+  const recovery = !receipt && !input.inputSubmission && !input.nativeAdmitted ? input.unappliedRecovery : undefined
   const lines = ['AgentMux Message Tool 诊断', `${summary.title} · ${summary.state}`, summary.action,
-    `原输入: ${receipt ? JSON.stringify(receipt.ref.key) : '未知（未收到 Core 输入回执）'}`,
-    `等待代次: ${receipt?.ref.waitGeneration ?? '未知'}`,
-    `Core: ${receipt ? `status=${receipt.status}; persistence=${receipt.persistence}; control=${receipt.control.state}; observation=${receipt.observation}` : '未知'}`,
-    `admission: ${receipt ? receipt.admission === null ? 'null（本回执无输入记录，不代签此前未输入）' : '收到原输入记录（实际层次见 status，完整字段见资料）' : '未知'}`]
+    `原输入: ${receipt ? JSON.stringify(receipt.ref.key) : recovery ? '原恢复输入 ' + JSON.stringify(recovery) : '未知（未收到 Core 输入回执）'}`,
+    `等待代次: ${receipt?.ref.waitGeneration ?? (recovery ? '不适用' : '未知')}`,
+    `Core: ${receipt ? `status=${receipt.status}; persistence=${receipt.persistence}; control=${receipt.control.state}; observation=${receipt.observation}` : recovery ? 'launchInput.state=not-applied' : '未知'}`,
+    `admission: ${receipt ? receipt.admission === null ? 'null（本回执无输入记录，不代签此前未输入）' : '收到原输入记录（实际层次见 status，完整字段见资料）' : recovery ? '不适用' : '未知'}`]
   const currentRead = input.originalReadFailure?.item
   const currentReceipt = currentRead?.kind === 'controlled' ? currentRead.receipt : null
   if (currentRead?.failure) lines.push(`本次原回执读取: ${brief(currentRead.failure.message)}`)
@@ -242,6 +250,8 @@ export function messageDeliveryDiagnosticReport(input: MessageDeliveryDiagnostic
   if (input.log) lines.push(`日志来源: ${JSON.stringify({ owner: input.log.owner, localSaved: input.log.localSaved,
     hostId: input.log.record.hostId, agentSessionId: input.log.record.agentSessionId, expectedRunId: input.log.record.expectedRunId,
     operationId: input.log.record.operationId, afterSubmissionId: input.log.record.afterSubmissionId,
+    stage: input.log.record.stage, startedAt: input.log.record.startedAt, failedAt: input.log.record.failedAt,
+    durationMs: input.log.record.failedAt >= input.log.record.startedAt ? input.log.record.failedAt - input.log.record.startedAt : null,
     remoteAvailability: input.log.remote?.availability, remotePersistence: input.log.remote?.persistence })}`)
   if (input.log?.record.error) {
     lines.push(`log.record.error（日志来源）: ${brief({ name: input.log.record.error.name, code: input.log.record.error.code, message: input.log.record.error.message, truncated: input.log.record.error.truncated }, 360)}`)

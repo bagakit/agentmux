@@ -1,4 +1,4 @@
-import { ClientDeliveryDiagnostics, deliveryLogNotice, type DeliveryAttemptSeed } from '@agentmux/client-ui/delivery-diagnostics'
+import { ClientDeliveryDiagnostics, type DeliveryAttemptSeed } from '@agentmux/client-ui/delivery-diagnostics'
 import { api } from './api'
 
 // The receiving Desktop business endpoint, independent of the selected execution Host.
@@ -10,5 +10,5 @@ export function reportMessageDeliveryDiagnostics(): Promise<void> {
 export async function recordMessageDeliveryFailure(seed: DeliveryAttemptSeed, error: unknown, stage: string) {
   const entry = await messageDeliveryDiagnostics.failed(seed, error, stage, OWNER)
   void reportMessageDeliveryDiagnostics()
-  return { logId: entry.record.logId, notice: deliveryLogNotice(entry) }
+  return { logId: entry.record.logId }
 }

@@ -6,7 +6,7 @@ import { ComposerEditFooter } from '@agentmux/client-ui/components/ComposerEditF
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import type { ComposerQueuedMessage } from './ComposerOutbox'
+import type { ComposerQueuedMessage } from '../lib/queued-message'
 
 export type EditQueuedMessage = (id: string, expectedText: string, nextText: string) => Promise<void>
 const editorLabel = '编辑待发消息'

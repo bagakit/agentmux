@@ -51,19 +51,19 @@ type CopyResult = { source: MessageDeliveryDiagnostic; kind: CopyKind; state: 'c
 const idleCopy = { kind: 'summary', state: 'idle' } as const
 
 export function MessageDeliveryFailure({ copyText, onRetry, onDismiss, compact = false, embedded = false, originalActions, originalRecord,
-  error, errorCode, logId, log, preparationReason, inputUnconfirmed, originalDeliveryRunChanged,
+  error, errorCode, logId, log, preparationReason, inputUnconfirmed, unappliedRecovery, originalDeliveryRunChanged,
   inputReceipt, inputSubmission, nativeAdmitted, inputStopReceipt, originalReadFailure, context
 }: MessageDeliveryFailureProps) {
   const failedItem = originalReadFailure?.item
   const retainedItem = originalReadFailure?.retained
   const { diagnostic, readSummary, readFull } = useMemo(() => {
-    const diagnostic = { error, errorCode, logId, log, preparationReason, inputUnconfirmed, originalDeliveryRunChanged,
+    const diagnostic = { error, errorCode, logId, log, preparationReason, inputUnconfirmed, unappliedRecovery, originalDeliveryRunChanged,
       inputReceipt, inputSubmission, nativeAdmitted, inputStopReceipt, context,
       originalReadFailure: failedItem ? { item: failedItem, retained: retainedItem === true } : undefined }
     let summary: string | undefined, full: string | undefined
     return { diagnostic, readSummary: () => summary ??= messageDeliveryDiagnosticReport(diagnostic),
       readFull: () => full ??= messageDeliveryDiagnosticExport(diagnostic) }
-  }, [error, errorCode, logId, log, preparationReason, inputUnconfirmed, originalDeliveryRunChanged,
+  }, [error, errorCode, logId, log, preparationReason, inputUnconfirmed, unappliedRecovery, originalDeliveryRunChanged,
     inputReceipt, inputSubmission, nativeAdmitted, inputStopReceipt, failedItem, retainedItem, context])
   const summary = presentMessageDeliveryFailure(diagnostic)
   const informational = summary.kind === 'native-admitted' || summary.kind === 'saved-waiting' || summary.kind === 'stopped' || summary.kind === 'admitted' || summary.kind === 'terminal-confirmed' || summary.kind === 'launch-carried'

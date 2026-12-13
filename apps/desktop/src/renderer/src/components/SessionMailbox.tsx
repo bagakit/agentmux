@@ -32,7 +32,9 @@ import { ComposerPendingDelivery } from './ComposerPendingDelivery'
 import { OriginalInputWaitingControl } from './OriginalInputWaitingControl'
 import { useMailboxMotion } from './use-mailbox-motion'
 import type { EditQueuedMessage } from './ComposerQueuedMessageEditor'
-import { ComposerOutbox, queuedInputAccepted, type ComposerQueuedMessage, type ArchiveQueuedMessage, type MoveQueuedMessageToDraft } from './ComposerOutbox'
+import { ComposerOutbox } from './ComposerOutbox'
+import { queuedInputAccepted, type ComposerQueuedMessage, type ArchiveQueuedMessage, type MoveQueuedMessageToDraft } from '../lib/queued-message'
+import { QueuedDraftAction } from './QueuedMessageActions'
 import type { AgentSteerQueueEntry } from '../store'
 import { useAppStoreWhen } from '../lib/use-observed-app-store'
 import { useWorkbenchInputArchive } from '../lib/use-workbench-input-archive'
@@ -667,8 +669,13 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
       : view.text === null && primaryItem && inputHistory
         ? <MailboxCopyAction key={`copy:${scope}:${row.key}`} value={primaryItem.message.content} onCopy={() => inputHistory.copy(primaryItem.message)} />
         : null
+    const draftText = view.previewText ?? view.text
+    const localOriginal = row.local.find(entry => entry.inputImages?.length && entry.text === draftText &&
+      entry.inputOrigin?.hostId === inputMailboxHost && agentPromptInputId(entry.inputOrigin.key) === agentPromptInputId(
+        row.item.kind === 'controlled' ? row.item.intent.key : row.item.key))
     const fillAction = inputHistory && inputHistory.canFill !== false
-      ? (view.text !== null
+      ? (localOriginal ? <QueuedDraftAction key={`fill:${scope}:${row.key}`} entry={localOriginal} onFill={inputHistory.fillText} />
+        : view.text !== null
         ? <MailboxDraftAction key={`fill:${scope}:${row.key}`} value={view.previewText ?? view.text} onFill={() => inputHistory.fillText(view.previewText ?? view.text!)} />
         : primaryItem
           ? <MailboxDraftAction key={`fill:${scope}:${row.key}`} value={primaryItem.message.content} onFill={() => inputHistory.fill(primaryItem.message)} />
@@ -1007,5 +1014,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
       onOwnerRemoved={() => popover.current?.hidePopover()}
       onEscapeKeyDown={event => { if (event.defaultPrevented) return; event.preventDefault(); popover.current?.hidePopover(); trigger.current?.focus({ preventScroll: true }) }} />
   </>
-  return children ? children(mailbox, visible ? <ComposerPendingDelivery surfaceRef={dock} returning={!open && motion.retaining} notice={inlineNotice} suppressed={open || pendingDeliveryObscured} anchorRef={trigger} composerRef={composerRef} layout={pendingLayout} queued={pendingPreview} pendingInteraction={pendingInteraction} onSend={onSendQueued} onCancelPreparation={onCancelQueuedPreparation} onCopy={onCopyQueued} onEdit={onEditQueued} onArchive={onArchiveQueued} onMoveToDraft={onMoveQueuedToDraft} sendImmediately={sendImmediately} onMore={showUserMessages} /> : null, composerRef) : mailbox
+  return children ? children(mailbox, visible ? <ComposerPendingDelivery surfaceRef={dock} returning={!open && motion.retaining} notice={inlineNotice} suppressed={open || pendingDeliveryObscured} anchorRef={trigger} composerRef={composerRef} layout={pendingLayout} queued={pendingPreview} pendingInteraction={pendingInteraction} onSend={onSendQueued} onCancelPreparation={onCancelQueuedPreparation} onCopy={onCopyQueued} onEdit={onEditQueued} onArchive={onArchiveQueued} onMoveToDraft={onMoveQueuedToDraft}
+    onFill={inputHistory && inputHistory.canFill !== false ? inputHistory.fillText : undefined}
+    sendImmediately={sendImmediately} onMore={showUserMessages} /> : null, composerRef) : mailbox
 }

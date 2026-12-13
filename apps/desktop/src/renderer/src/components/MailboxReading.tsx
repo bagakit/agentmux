@@ -48,7 +48,7 @@ export function MailboxEmpty({ title, hint }: { title: string; hint?: string }) 
 }
 
 /** Feedback belongs to this mounted record, never to another selection or target. */
-function MailboxAsyncAction({ label, title, icon, onRun, value }: { label: string; title: string; icon: ReactNode; value?: string | undefined; onRun(): Promise<string> }) {
+function MailboxAsyncAction({ label, title, icon, onRun, value, labelled }: { labelled?: boolean; label: string; title: string; icon: ReactNode; value?: string | undefined; onRun(): Promise<string> }) {
   const [feedback, setFeedback] = useState<{ pending: boolean; failed: boolean; text: string } | null>(null)
   const generation = useRef(0), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => { setFeedback(null); return () => { ++generation.current; clearTimeout(timer.current) } }, [value])
@@ -67,13 +67,13 @@ function MailboxAsyncAction({ label, title, icon, onRun, value }: { label: strin
       } catch (error) {
         if (own === generation.current) setFeedback({ pending: false, failed: true, text: error instanceof Error ? error.message : String(error) })
       }
-    }}>{feedback && !feedback.pending ? feedback.failed ? <WarningIcon size={14} /> : <DoneIcon size={14} /> : icon}</button>
+    }}>{feedback && !feedback.pending ? feedback.failed ? <WarningIcon size={14} /> : <DoneIcon size={14} /> : icon}{labelled ? label : null}</button>
     {feedback ? <span className="composer-mailbox__action-feedback" role="status">{feedback.text}</span> : null}</>
 }
 
 /** Draft reuse is explicit and never changes the original mail or its delivery state. */
-export function MailboxDraftAction({ onFill, value }: { value?: string | undefined; onFill(): Promise<string | void> }) {
-  return <MailboxAsyncAction value={value} label="填入草稿" title="插入到 Message Tool（在光标处插入正文，保留已有草稿与原记录；不会发送）"
+export function MailboxDraftAction({ onFill, value, labelled = false }: { labelled?: boolean; value?: string | undefined; onFill(): Promise<string | void> }) {
+  return <MailboxAsyncAction value={value} labelled={labelled} label="填入草稿" title="插入到 Message Tool（在光标处插入正文，保留已有草稿与原记录；不会发送）"
     icon={<DraftIcon size={14} />} onRun={async () => (await onFill()) ?? '已插入草稿，尚未发送'} />
 }
 

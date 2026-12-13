@@ -361,7 +361,7 @@ import {
 } from './lib/session-stop-intent'
 import { acceptAgentStopReceipt, beginAgentOperation, updateAgentOperation } from './lib/agent-operation-feedback'
 import { beginMoteStartupRecovery, cancelMoteSessionRecovery, deferScratchConversationRecovery, recoverMoteConversationAtStartup, recoverScratchConversationsAtStartup } from './lib/mote-session-recovery'
-import { agentContinuityDetail, currentUnconfirmedResumeOperation } from './lib/continuity-presentation'
+import { agentContinuityDetail, currentUnconfirmedResumeOperation, queuedRecoveryError } from './lib/continuity-presentation'
 import { publishWorkbenchTabRemoved } from './lib/workbench-tab-removal'
 import { reseatActiveWorkspaceId, adoptedConfig } from './lib/active-workspace-reseat'
 import { gitBridge, ghBridge, type GitBridge } from './lib/git-bridge'
@@ -1014,7 +1014,7 @@ function clearAgentInputIntakeRetry(sessionId: string, operationId: string): boo
   return true
 }
 
-type SteerDeliveryAttempt = { seed: DeliveryAttemptSeed; wakeRequested?: boolean; selectedInput?: AgentInputSubmissionReceipt | null; selectedStop?: boolean; stage: string; diagnostic?: { logId: string; notice: string } }
+type SteerDeliveryAttempt = { seed: DeliveryAttemptSeed; wakeRequested?: boolean; selectedInput?: AgentInputSubmissionReceipt | null; selectedStop?: boolean; stage: string; diagnostic?: { logId: string } }
 // A click's diagnostic follows its one ordered consumer; it never grants input.
 const configurationAttempts = new Map<string, Promise<import('@agentmux/core').AgentConfigurationReceipt>>()
 const postureInFlight = new Map<string, Promise<void>>()
@@ -1224,12 +1224,10 @@ function originalInputRoute(entry: Pick<AgentSteerQueueEntry, 'originalMember' |
   return { kind: 'space-member-target', target: { hostId: member.hostId, target: { ...member.target, expectedAdmission } } }
 }
 
-/** Bind the Core operation to the frozen client intent and its original Run. */
-function originalResumeInputOperation(control: AgentSessionControl | undefined, operations: DesktopContinuityFacts['continuityOperations'], entry: AgentSteerQueueEntry) {
+function matchesResumeInputReceipt(control: AgentSessionControl, entry: AgentSteerQueueEntry, receipt: NonNullable<AgentSteerQueueEntry['resumeInputReceipt']>) {
   const original = entry.resumeInputIntent
-  if (!original || control?.hostId !== original.control.hostId || control.agentSessionId !== original.control.agentSessionId) return
-  const operation = operations?.[entry.operationId], receipt = operation?.launchInput
-  if (!receipt || operation?.agentSessionId !== original.control.agentSessionId || operation.operationId !== entry.operationId ||
+  if (!original || control.hostId !== original.control.hostId || control.agentSessionId !== original.control.agentSessionId ||
+      original.input.submissionId !== entry.operationId || original.input.prompt !== entry.text ||
       receipt.input.inputContextCapture?.hostId !== original.input.inputContextCapture?.hostId ||
       receipt.input.inputContextCapture?.operationId !== original.input.inputContextCapture?.operationId ||
       !matchesBrowserInputMessage(entry.browserInput, receipt.message) || receipt.message.userContent !== (entry.text.trim() ? entry.text : undefined) ||
@@ -1237,8 +1235,33 @@ function originalResumeInputOperation(control: AgentSessionControl | undefined, 
       // New uncaptured main input selects the original Host's fixed guidance.
       // The returned Core launch owns those bytes; a client version is not its proof.
       (!(entry.moteMain && !original.input.inputContextCapture) && receipt.input.agentMuxNote !== entry.agentMuxNote) || receipt.input.authorHuman !== original.input.authorHuman ||
-      receipt.input.sourceChannel !== original.input.sourceChannel || operation?.previousRun.runId !== original.control.run.runId) return
+      receipt.input.sourceChannel !== original.input.sourceChannel) return false
+  return true
+}
+
+/** Bind the Core operation to the frozen client intent and its original Run. */
+function originalResumeInputOperation(control: AgentSessionControl | undefined, operations: DesktopContinuityFacts['continuityOperations'], entry: AgentSteerQueueEntry) {
+  const original = entry.resumeInputIntent
+  const operation = operations?.[entry.operationId], receipt = operation?.launchInput
+  if (!control || !original || !operation || !receipt || operation.agentSessionId !== original.control.agentSessionId ||
+      operation.operationId !== entry.operationId || operation.previousRun.runId !== original.control.run.runId ||
+      !matchesResumeInputReceipt(control, entry, receipt)) return
   return { operation, receipt }
+}
+
+/** The click pins the destination Run. A settled refusal belongs to its
+ * original operation, even after this Session has restarted again. */
+function matchesDraftSource(session: Extract<SessionSnapshot, { kind: 'agent' }>, entry: AgentSteerQueueEntry): boolean {
+  const { control, continuityOperations } = session
+  if (!entry.resumeInputIntent && !entry.resumeInputReceipt) {
+    return entry.runId === control.run.runId && entry.promptCondition?.expectedRun.runId === control.run.runId
+  }
+  const receipt = entry.resumeInputReceipt
+  if (entry.inputReceipt || receipt?.state !== 'not-applied' || !matchesResumeInputReceipt(control, entry, receipt)) return false
+  // A retained receipt survives history eviction. A conflicting live operation wins over it.
+  if (!continuityOperations?.[entry.operationId]) return true
+  const live = originalResumeInputOperation(control, continuityOperations, entry)
+  return live?.receipt.state === 'not-applied' && live.receipt.lifecycleOperationId === receipt.lifecycleOperationId
 }
 
 export function originalMoteRecoveryNotSent(control: AgentSessionControl | undefined, operations: DesktopContinuityFacts['continuityOperations'], entry: AgentSteerQueueEntry): boolean {
@@ -1250,17 +1273,29 @@ export function originalMoteRecoveryNotSent(control: AgentSessionControl | undef
 }
 
 /** Associate a Core receipt with its original client intent; never infer carriage from a current Run. */
-function originalResumeInputDelivery(session: SessionSnapshot, entry: AgentSteerQueueEntry) {
-  if (session.kind !== 'agent') return
-  const original = originalResumeInputOperation(session.control, session.continuityOperations, entry)
+function originalResumeInputDelivery(original: ReturnType<typeof originalResumeInputOperation>) {
   if (!original) return
   const { operation, receipt } = original
   if (receipt.state === 'not-applied') return { receipt, runId: null }
-  if (receipt.key?.kind !== 'prompt' || receipt.key.agentSessionId !== session.control.agentSessionId || receipt.key.submissionId !== entry.operationId ||
+  if (receipt.key?.kind !== 'prompt' || receipt.key.agentSessionId !== operation.agentSessionId || receipt.key.submissionId !== operation.operationId ||
       receipt.key.expectedRun.runId !== continuityLaunchInputRun(operation)?.runId || !confirmedResumeInputDelivery(receipt) ||
       receipt.state === 'launch-carried' && (receipt.delivery !== 'launch' || receipt.receipt?.kind !== 'runtime-launch' ||
         receipt.receipt.operationId !== receipt.lifecycleOperationId || receipt.receipt.run.runId !== operation.newRun?.runId)) return
   return { receipt, runId: receipt.key.expectedRun.runId }
+}
+
+function settledResumeInput(session: Extract<SessionSnapshot, { kind: 'agent' }>, entry: AgentSteerQueueEntry,
+  delivery: NonNullable<ReturnType<typeof originalResumeInputDelivery>>, diagnostic?: { logId: string; message?: string }): AgentSteerQueueEntry {
+  const { receipt, runId } = delivery
+  if (runId === null) return { ...entry,
+    runId: session.control.run.runId, resumeInputReceipt: structuredClone(receipt), status: 'deferred',
+    promptCondition: { expectedRun: { ...session.control.run }, afterSubmissionId: session.promptSubmissionPredecessor ?? null },
+    awaitingExplicitSend: true, errorCode: 'AGENT_PROMPT_CONDITION_CHANGED',
+    ...(diagnostic ? { logId: diagnostic.logId } : {}),
+    error: diagnostic?.message ?? 'Core confirmed this recovery input was not applied. The original message is kept. Move it to the draft before explicitly sending a new message.' }
+  const { error: _error, errorCode: _code, awaitingExplicitSend: _paused, ...original } = entry
+  return { ...original, runId, resumeInputReceipt: structuredClone(receipt),
+    inputIntakeStarted: true, archived: true, status: 'deferred' }
 }
 
 function reconcileResumeInputReceipts(queues: AppState['agentSteerQueues'], session: SessionSnapshot | undefined): AppState['agentSteerQueues'] {
@@ -1270,18 +1305,10 @@ function reconcileResumeInputReceipts(queues: AppState['agentSteerQueues'], sess
   let changed = false
   const projected = queue.map(entry => {
     if (entry.resumeInputReceipt) return entry
-    const delivery = originalResumeInputDelivery(session, entry)
+    const delivery = originalResumeInputDelivery(originalResumeInputOperation(session.control, session.continuityOperations, entry))
     if (!delivery) return entry
-    const { receipt, runId } = delivery
     changed = true
-    if (runId === null) return { ...entry,
-      runId: session.control.run.runId, resumeInputReceipt: structuredClone(receipt), status: 'deferred' as const,
-      promptCondition: { expectedRun: { ...session.control.run }, afterSubmissionId: session.promptSubmissionPredecessor ?? null },
-      awaitingExplicitSend: true as const, errorCode: 'AGENT_PROMPT_CONDITION_CHANGED',
-      error: 'Core confirmed this recovery input was not applied. The original message is kept. Move it to the draft before explicitly sending a new message.' }
-    const { error: _error, errorCode: _code, awaitingExplicitSend: _paused, ...original } = entry
-    return { ...original, runId, resumeInputReceipt: structuredClone(receipt),
-      inputIntakeStarted: true as const, archived: true as const, status: 'deferred' as const }
+    return settledResumeInput(session, entry, delivery)
   })
   if (changed) indexSteers(projected)
   return changed ? { ...queues, [session.id]: projected } : queues
@@ -2267,6 +2294,8 @@ export type AppState = GitReadingActions & {
   projectCurrentSavedSession(source: SessionHistoryDescriptor, stillCurrent: () => boolean): Promise<SessionSnapshot | undefined>
   resumeNativeSession(input: import('../../shared/contracts').AgentLaunchInput, source: import('@agentmux/core').AgentNativeSessionCandidate, capabilities: AgentCapabilities, reveal?: () => boolean, retry?: boolean): Promise<SessionSnapshot | undefined>
   recoverSession(sessionId: string, operationId?: string, options?: {
+    /** The original input can settle even when the active view cannot be updated. */
+    onInputOutcome?: (result: SessionRecoveryResult) => void
     candidate?: Pick<AgentSessionRecoveryCandidate, 'agentSessionId' | 'hostId' | 'workspacePath' | 'run'>
     inspectTerminal?: boolean; inputEpoch?: string; moteMain?: MoteMainInputSelection; focusTask?: AgentMuxFocusTaskReference; inputImages?: readonly import('@agentmux/core').AgentInputImageReference[]; preserveView?: boolean; stillCurrent?: () => boolean; trigger?: import('@agentmux/core/agent-session-recovery').AgentMuxContinuityTrigger; timingOverride?: 'startup' | 'on-open'; input?: NonNullable<import('@agentmux/core/agent-session-recovery').AgentMuxAgentContinuityInput['input']>; inputControl?: Extract<SessionSnapshot, { kind: 'agent' }>['control']
   }): Promise<SessionSnapshot | undefined>
@@ -15830,7 +15859,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   async moveQueuedAgentSteerToDraft(sessionId, operationId, expectedText, expectedRunId, moteDraftKey, imageWait) {
     const readOriginal = (state: ReturnType<typeof get>) => {
       const queue = state.agentSteerQueues[sessionId], entry = queue?.find(item => item.operationId === operationId)
-      const session = state.sessions.find(item => item.id === sessionId)
+      const session = uniqueSessionPresentation(state.sessions, sessionId)
       if (!entry || entry.text !== expectedText ||
           !imageWait && entry.errorCode !== 'AGENT_PROMPT_CONDITION_CHANGED' && !entry.movedToDraft) {
         throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The original message changed or is unavailable. Read its current record before moving it to the draft.')
@@ -15841,11 +15870,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         if (entry.movedToDraft) return { entry, session }
         throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This message was archived without moving its text. Read the original archive before composing another message.')
       }
-      if (session?.kind !== 'agent' || session.control.agentSessionId !== sessionId || session.hostId !== session.control.hostId ||
-          session.control.run.runId !== expectedRunId || (imageWait
-            ? !dequal(agentSteerImageDraftRef(session.control, entry), imageWait)
-            : entry.runId !== expectedRunId || entry.promptCondition?.expectedRun.runId !== expectedRunId)) {
-        throw controlFailure('STALE_AGENT_SESSION', 'The original Session or Run binding changed. Its message and current draft are kept.')
+      const origin = entry.resumeInputIntent?.control ?? entry.directInputControl
+      const destinationMatches = origin
+        ? selectedAgentSession(state.sessions, { presentationSessionId: sessionId, hostId: origin.hostId, sessionId: origin.agentSessionId }) === session
+        : session?.kind === 'agent' && session.control.agentSessionId === sessionId && session.hostId === session.control.hostId
+      if (session?.kind !== 'agent' || !destinationMatches || session.control.run.runId !== expectedRunId ||
+          (imageWait ? !dequal(agentSteerImageDraftRef(session.control, entry), imageWait) : !matchesDraftSource(session, entry))) {
+        throw controlFailure('STALE_AGENT_SESSION', '未能核对原消息和当前草稿的归属。两者均已保留，请重新打开原消息核对。', {
+          detail: JSON.stringify({ action: 'move-to-draft', operationId, sessionId, expectedRunId, originalRunId: origin?.run.runId ?? entry.runId,
+            currentRunId: session?.kind === 'agent' ? session.control.run.runId : null,
+            reason: session?.kind !== 'agent' || !destinationMatches ? 'session-changed' : session.control.run.runId !== expectedRunId
+              ? 'destination-run-changed' : imageWait ? 'image-wait-changed' : 'original-receipt-mismatch' })
+        })
       }
       if (state.agentSteerInFlight[sessionId] === operationId) throw controlFailure('AGENT_PROMPT_SUBMISSION_BUSY', 'This original call is still active. Its message and draft are kept.')
       if (originalInputDeliveryConfirmed(entry.inputReceipt) || usesCapturedSteerDelivery(entry) && confirmedSteerDelivery(state.timelines[sessionId], session.control, operationId)) {
@@ -15865,7 +15901,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       await get().cancelAgentSteerPreparation(sessionId, operationId)
       verifyStopped(readOriginal(get()).entry)
     }
-    const move = { operationId, sessionId, runId: expectedRunId, text: expectedText, body: restoreComposerInput(original.text, original.inputImages) }
+    // A saved Mote move must remain recognisable when its ACK is lost across a further restart.
+    const move = { operationId, sessionId, runId: original.resumeInputReceipt ? original.runId ?? expectedRunId : expectedRunId, text: expectedText, body: restoreComposerInput(original.text, original.inputImages) }
     if (moteDraftKey && !original.archived) {
       if (!replaceMoteComposerDraft(moteDraftKey, () => useLauncherState.getState().retainQueuedInputInDraft(moteDraftKey, move))) throw new Error('The original queued input remains available. Saving its destination draft is unconfirmed.')
       // The destination owns this body before its original queue can archive it. The exact OP receipt makes a lost ACK retry idempotent.
@@ -16032,10 +16069,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   async sendQueuedAgentSteer(sessionId, operationId) {
     let entry = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)
     const session = get().sessions.find(item => item.id === sessionId)
-    if (entry?.resumeInputIntent && !entry.archived && !entry.resumeInputReceipt && session &&
-        confirmedResumeInputDelivery(originalResumeInputDelivery(session, entry)?.receipt)) {
-      set(current => ({ agentSteerQueues: reconcileResumeInputReceipts(current.agentSteerQueues, session) }))
-      return 'submitted'
+    if (entry?.resumeInputIntent && !entry.archived && !entry.resumeInputReceipt && session?.kind === 'agent') {
+      const delivery = originalResumeInputDelivery(originalResumeInputOperation(session.control, session.continuityOperations, entry))
+      if (delivery) {
+        set(current => ({ agentSteerQueues: reconcileResumeInputReceipts(current.agentSteerQueues, session) }))
+        return delivery.runId === null ? 'unconfirmed' : 'submitted'
+      }
     }
     if (entry?.mainThread && confirmedResumeInputDelivery(entry.resumeInputReceipt)) return 'submitted'
     if (entry && originalInputDeliveryConfirmed(entry.inputReceipt) &&
@@ -16079,10 +16118,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         { controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })
     const attemptKey = JSON.stringify([sessionId, operationId])
     const admission = manualSteerAttempts.get(attemptKey)
-    const retainedControl = entry?.directInputBinding ? entry.directInputControl : undefined
+    const retainedControl = entry?.directInputBinding ? entry.directInputControl : entry?.resumeInputIntent?.control
     const seed = admission?.stage === 'queue-admission' ? admission.seed : startDeliveryAttempt({ agentSessionId: retainedControl?.agentSessionId ?? (session?.kind === 'agent' ? session.control.agentSessionId : sessionId),
       operationId, hostId: retainedControl?.hostId ?? session?.hostId ?? null, condition: entry?.promptCondition,
-      expectedRun: entry?.directInputBinding?.expectedRun,
+      expectedRun: entry?.directInputBinding?.expectedRun ?? retainedControl?.run,
       ...(entry?.execution ? { execution: entry.execution } : {}),
       ...(entry ? { prompt: composeAgentPrompt(entry.text, entry.agentMuxNote).text } : {}) })
     const attempt: SteerDeliveryAttempt = admission?.stage === 'queue-admission' ? admission : { seed, stage: 'queue-validation' }
@@ -16178,8 +16217,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         item.agentMuxNote === entry?.agentMuxNote && item.sourceChannel === entry?.sourceChannel &&
         dequal(item.browserInput, entry?.browserInput) && dequal(item.browserRecipient, entry?.browserRecipient))
       const diagnostic = attempt.diagnostic ?? await recordMessageDeliveryFailure(attempt.seed, error, attempt.stage)
-      const reason = `${failure.message}${failure.code ? ` [${failure.code}]` : ''}${failure.detail ? `\n${failure.detail}` : ''}`
-      const message = `${reason}\nlogid: ${diagnostic.logId}\n${diagnostic.notice}`
+      const reason = attempt.stage === 'session-recovery' ? failure.message : `${failure.message}${failure.code ? ` [${failure.code}]` : ''}${failure.detail ? `\n${failure.detail}` : ''}`
+      const message = `${reason}\nlogid: ${diagnostic.logId}`
       if (refused) set(state => {
         const queue = state.agentSteerQueues[sessionId]
         if (!queue?.includes(refused)) return state
@@ -16584,11 +16623,45 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               if (resumeInputIntent) set(current => ({ agentSteerQueues: { ...current.agentSteerQueues,
                 [sessionId]: projectSteer(current.agentSteerQueues[sessionId]!, entry.operationId, item => item.operationId === entry.operationId
                   ? { ...item, resumeInputIntent, inputIntakeStarted: true as const } : item) } }))
+              const originalControl = resumeInputIntent?.control ?? session.control
+              deliveryAttempt.seed = Object.freeze({ ...deliveryAttempt.seed, expectedRunId: originalControl.run.runId,
+                hostId: originalControl.hostId, agentSessionId: originalControl.agentSessionId })
+              let outcome: SessionRecoveryResult | undefined
               const recovered = await get().recoverSession(sessionId, entry.operationId, { trigger: 'input',
+                onInputOutcome: result => { outcome = result },
                 ...(resumeInputIntent ? { input: resumeInputIntent.input, inputControl: resumeInputIntent.control, ...(resumeInputIntent.inputEpoch === undefined ? {} : { inputEpoch: resumeInputIntent.inputEpoch }), ...(entry.moteMain ? { moteMain: entry.moteMain } : {}), ...(entry.focusTask ? { focusTask: entry.focusTask } : {}), ...(entry.inputImages?.length ? { inputImages: entry.inputImages } : {}) } : {}) })
+              // Session presentation follows the current view. Input settlement follows
+              // only this validated recovery reply, including a conflict on an older Run.
+              if (resumeInputIntent) {
+                const observed = outcome && 'session' in outcome ? outcome.session : recovered
+                const decision = observed?.kind === 'agent' ? observed.continuityOperations?.[entry.operationId] ?? observed.continuity
+                  : outcome && 'continuity' in outcome ? outcome.continuity : undefined
+                const matched = originalResumeInputOperation(originalControl, decision ? { [decision.operationId]: decision } : undefined,
+                  { ...entry, resumeInputIntent })
+                const delivery = originalResumeInputDelivery(matched)
+                if (!delivery) throw queuedRecoveryError(entry.operationId, originalControl.run.runId, outcome, matched?.operation)
+                let diagnostic: { logId: string; message?: string } | undefined
+                if (delivery.runId === null) {
+                  const error = queuedRecoveryError(entry.operationId, originalControl.run.runId, outcome, matched?.operation)
+                  const { logId } = await recordMessageDeliveryFailure(deliveryAttempt.seed, error, deliveryAttempt.stage)
+                  diagnostic = { logId, ...(outcome?.kind === 'conflict' ? { message: error.message } : {}) }
+                }
+                set(current => {
+                  const queue = current.agentSteerQueues[sessionId]
+                  const live = current.sessions.find(item => item.id === sessionId)
+                  if (!queue || live?.kind !== 'agent' || live.control.hostId !== originalControl.hostId ||
+                      live.control.agentSessionId !== originalControl.agentSessionId) return current
+                  return { agentSteerQueues: { ...current.agentSteerQueues,
+                    [sessionId]: projectSteer(queue, entry.operationId, item =>
+                      !item.resumeInputReceipt && matchesAttempt(item) && dequal(item.resumeInputIntent, resumeInputIntent)
+                        ? settledResumeInput(live, item, delivery, diagnostic) : item) } }
+                })
+                if (delivery.runId === null) return
+                drain.submitted.add(entry.operationId)
+                continue
+              }
               if (!recovered || recovered.kind !== 'agent' || recovered.processState !== 'running') {
-                throw new Error(get().sessions.find(item => item.id === sessionId)?.status.detail ??
-                  'Session restoration did not produce a running Agent. Your message is kept.')
+                throw queuedRecoveryError(entry.operationId, originalControl.run.runId, outcome)
               }
               session = recovered
               attemptRunId = recovered.control.run.runId
@@ -16600,24 +16673,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                     item.operationId === entry.operationId && item.runId === undefined
                       ? { ...item, runId: recovered.control.run.runId } : item) } }
               })
-              if (resumeInputIntent) {
-                const delivery = originalResumeInputDelivery(recovered, { ...entry, resumeInputIntent })
-                if (!delivery) throw new Error('The original recovery input delivery is unconfirmed. The message and its operation are kept; inspect this recovery before retrying.')
-                const { receipt, runId } = delivery
-                if (runId === null) {
-                  set(current => ({ agentSteerQueues: reconcileResumeInputReceipts(current.agentSteerQueues, recovered) }))
-                  return
-                }
-                set(current => ({ agentSteerQueues: { ...current.agentSteerQueues,
-                  [sessionId]: projectSteer(current.agentSteerQueues[sessionId]!, entry.operationId, item => {
-                    if (item.operationId !== entry.operationId) return item
-                    const { error: _error, errorCode: _code, awaitingExplicitSend: _paused, ...original } = item
-                    return { ...original, runId, resumeInputReceipt: structuredClone(receipt),
-                      inputIntakeStarted: true as const, archived: true as const, status: 'deferred' as const }
-                  }) } }))
-                drain.submitted.add(entry.operationId)
-                continue
-              }
             }
             let pending = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
             if (!pending) return
@@ -16781,7 +16836,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             const failure = describeError(error)
             deliveryAttempt.diagnostic = await recordMessageDeliveryFailure(deliveryAttempt.seed, error, deliveryAttempt.stage)
             const diagnostic = deliveryAttempt.diagnostic
-            const reason = `${failure.message}${failure.code ? ` [${failure.code}]` : ''}${failure.detail ? `\n${failure.detail}` : ''}`
+            const reason = deliveryAttempt.stage === 'session-recovery' ? failure.message : `${failure.message}${failure.code ? ` [${failure.code}]` : ''}${failure.detail ? `\n${failure.detail}` : ''}`
             // A newly prepared condition is local until the real input API is invoked.
             // Storage/read failures before that boundary cannot make delivery unknown.
             // Error names after invocation cannot prove that no other client admitted it.
@@ -16857,7 +16912,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const reject = (error: unknown) => {
       const failure = describeError(error)
       void recordMessageDeliveryFailure(seed, error, 'queue-admission').then(diagnostic => {
-        const message = `${failure.message}${failure.code ? ` [${failure.code}]` : ''}${failure.detail ? `\n${failure.detail}` : ''}\nlogid: ${diagnostic.logId}\n${diagnostic.notice}`
+        const message = `${failure.message}${failure.code ? ` [${failure.code}]` : ''}${failure.detail ? `\n${failure.detail}` : ''}\nlogid: ${diagnostic.logId}`
         const show = onRejected ?? get().reportError
         show(Object.assign(new Error(message), { cause: error,
           ...(failure.code ? { code: failure.code } : {}), logId: diagnostic.logId }))
@@ -17364,9 +17419,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (current.kind === 'agent' && 'agentSessionId' in recovery &&
         (recovery.agentSessionId !== current.control.agentSessionId || recovery.previousRun.runId !== recoveryControl.run.runId))
         throw new Error('Recovery response belongs to another Agent Session or Run. The original conversation is kept.')
+      if ('agentSessionId' in recovery) options?.onInputOutcome?.(recovery)
       if (recovery.kind === 'pending') {
         set(state => {
-          const next = { sessions: state.sessions.map(session => session.id === sessionId && session.kind === 'agent' && sessionOwnsControl(session, current.control)
+          const next = { sessions: state.sessions.map(session => session.id === sessionId && session.kind === 'agent' && sessionOwnsControl(session, recoveryControl)
             ? { ...session, ...(recovery.continuity ? projectContinuityFacts({ continuity: recovery.continuity,
                 continuityOperations: { ...session.continuityOperations, [recovery.continuity.operationId]: recovery.continuity } }, session) : {}),
                 status: { ...session.status, detail: agentContinuityDetail(recovery.continuity) } } : session) }
@@ -17378,7 +17434,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (recovery.kind === 'retired') {
         const live = get().sessions.find(session => session.id === sessionId)
         // A late receipt for the requested Run cannot retire a newer incarnation.
-        if (!live || !sessionOwnsControl(live, current.control)) return
+        if (!live || !sessionOwnsControl(live, recoveryControl)) return
         if (options?.preserveView) {
           get().reportError(new Error('The original Session is retired. Its Mote conversation and history are kept; choose another default conversation in Profile.'), { kind: 'indeterminate', subject: current.control })
           return
@@ -17424,6 +17480,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       if (!matchesTarget(recovery.session) || current.kind === 'agent' && (recovery.session.kind !== 'agent' || recovery.session.control.hostId !== current.control.hostId || recovery.session.control.agentSessionId !== current.control.agentSessionId))
         throw new Error('Recovery response belongs to another Agent Session. The original conversation is kept.')
+      options?.onInputOutcome?.(recovery)
       const session = options?.preserveView || current.kind === 'agent' ? { ...recovery.session, id: sessionId } : recovery.session
       if (current.kind === 'terminal' && session.kind === 'terminal' && recovery.kind === 'terminal-restarted' &&
         session.control.run.runId !== current.control.run.runId) {
@@ -17433,7 +17490,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const after = get()
       const live = after.sessions.find((item) => item.id === sessionId)
       const ownerStillCurrent = live !== undefined &&
-        (sessionOwnsControl(live, current.control) || sessionOwnsControl(live, session.control)) &&
+        (sessionOwnsControl(live, recoveryControl) || sessionOwnsControl(live, session.control)) &&
         hasAttachedSessionView(after.tabs, sessionId)
       if (
         workbenchViewCloseAllowsSession(after.closingWorkbenchViews, sessionId) &&

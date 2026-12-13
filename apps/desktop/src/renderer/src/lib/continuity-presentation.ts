@@ -1,4 +1,4 @@
-import type { DesktopContinuityOperation, SessionSnapshot } from '../../../shared/contracts'
+import type { DesktopContinuityOperation, SessionRecoveryResult, SessionSnapshot } from '../../../shared/contracts'
 
 /** A display-only join; an older attempt cannot explain the current Run. */
 export function currentRunRecoveryOperation(session: {
@@ -65,4 +65,34 @@ export function agentContinuityDetail(decision?: DesktopContinuityOperation): st
       'The original recovery result is unconfirmed. Check the same Session again; no new start or unknown input is replayed.'
     default: return decision.error ?? 'The original Session is kept. Use Resume or send your next request.'
   }
+}
+
+/** The reply belongs to one recovery call. The displayed Session may already
+ * have another Run, error or view. Include no original prompt in the log. */
+export function queuedRecoveryError(operationId: string, previousRunId: string,
+  result: SessionRecoveryResult | undefined, original?: DesktopContinuityOperation) {
+  const notApplied = original?.launchInput?.state === 'not-applied'
+  const projected = result && 'session' in result ? result.session : undefined
+  const reason = result && 'reason' in result ? result.reason : original?.reason
+  const state = reason === 'session-run-changed' ? '原会话已切换到新的 Run。'
+    : reason === 'lifecycle-busy' ? '原会话正在处理另一项恢复操作。'
+    : result?.kind === 'retired' ? '原会话已结束并移出当前工作区。'
+    : result?.kind === 'pending' ? '原会话的恢复尚未完成。'
+    : reason === 'native-handle-unavailable' ? '尚未确认可用于续接的原生会话标识。'
+    : reason === 'native-conversation-absent' ? '未找到可续接的原生会话。'
+    : reason === 'start-not-applied' ? '运行环境拒绝了这次会话启动。'
+    : reason === 'provider-resume-unsupported' ? '当前提供方不支持恢复原会话。'
+    : reason === 'provider-unavailable' ? '原主机上的会话提供方暂不可用。'
+    : result?.kind === 'unavailable' ? '原会话暂时无法恢复。'
+    : projected ? '会话已返回，尚未确认原消息的投递结果。'
+    : '未取得这次会话恢复的结果。'
+  const message = state + (notApplied ? 'Core 已确认原消息未发送。可移至草稿，核对后再发送。'
+    : '原消息已保留。请核对原投递记录，避免重复发送。')
+  const detail = JSON.stringify({
+    kind: result?.kind ?? 'unobserved', reason, operationId, previousRunId,
+    currentRunId: result?.kind === 'conflict' ? result.currentRun?.runId : projected?.control.run.runId,
+    processState: projected?.processState, evidence: result && 'evidence' in result ? result.evidence.kind : original?.evidence.kind,
+    launchInputState: original?.launchInput?.state, errorCode: original?.errorCode
+  })
+  return Object.assign(new Error(message), { code: notApplied ? 'AGENT_PROMPT_CONDITION_CHANGED' : 'AGENT_PROMPT_INPUT_UNCONFIRMED', detail })
 }

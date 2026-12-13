@@ -4,7 +4,9 @@ import type { DeliveryAttempt, DeliveryAttemptLookup, DeliveryFailure } from './
 import type { AgentMuxDeliveryEvidenceTarget, AgentMuxDeliveryEvidence, AgentMuxDiagnosticAuthorityObservation,
   AgentMuxDiagnosticEvidenceRead, AgentMuxDiagnosticEvidenceTarget } from './diagnostic-evidence.js'
 
-/** Error text, unknown stage strings and prompt digests do not enter the default projection. */
+/** Older RPC clients and forwarders reject the entire report on an unknown summary
+ * stage or cause code, even with includeRaw. Keep both lists stable until peers
+ * negotiate an extension. Explicit raw reads retain the original values. */
 export const DELIVERY_EVIDENCE_STAGES = ['operation', 'connection', 'validation', 'transport-preparation', 'input-coordination',
   'core-submit', 'queue-validation', 'ordered-queue', 'queue-preparation', 'queue-admission', 'receipt', 'prepare', 'condition', 'submit', 'send', 'transport', 'preparation', 'readiness'] as const
 const stages = new Set<string>(DELIVERY_EVIDENCE_STAGES)

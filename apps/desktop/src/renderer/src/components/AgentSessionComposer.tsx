@@ -659,6 +659,9 @@ export function AgentSessionComposer({
   const canDrain = session?.kind === 'agent' && steerQueueCanEverDrain(session.processState)
   const continuityOperations = session?.kind === 'agent' ? session.continuityOperations : undefined
   const presentQueueEntry = useCallback((entry: AgentSteerQueueEntry) => {
+    // A path on the original Host is never a local preview on a mounted member.
+    const original = entry.directInputControl ?? entry.resumeInputIntent?.control ?? entry.browserRecipient ?? entry.mainThreadTerminal ?? control
+    const localPastedImages = !source && !entry.originalMember && original?.hostId === 'local'
     const storageWait = agentInputIntakeWait(ownerKey, entry)
     const imageWait = !source && agentSteerImageDraftRef(control, entry)
     const recoveryNotSent = originalMoteRecoveryNotSent(control, continuityOperations, entry)
@@ -672,6 +675,8 @@ export function AgentSessionComposer({
         hostId: entry.resumeInputIntent.control.hostId, key: entry.resumeInputReceipt.key
       } } : {}),
       text: entry.text,
+      ...(entry.inputImages?.length ? { inputImages: entry.inputImages } : {}),
+      ...(localPastedImages ? { localPastedImages: true as const } : {}),
       ...(entry.archived ? { archived: true as const } : {}),
       inputControlled: Boolean(entry.mainThread || entry.directInputBinding || entry.resumeInputIntent),
       confirmed: confirmedResumeInputDelivery(entry.resumeInputReceipt) || originalInputDeliveryConfirmed(entry.inputReceipt) || usesCapturedSteerDelivery(entry) && Boolean(confirmedSteerDelivery(timeline, control, entry.operationId)),

@@ -2,7 +2,7 @@ import type { AgentSessionUserMessage } from '@agentmux/core'
 import type { AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
 import type { SessionInputGroup } from '@agentmux/core/conversation'
 import { inputMailboxItemKey, inputMailboxKey } from '@agentmux/client-ui/use-agent-input-mailbox'
-import type { ComposerQueuedMessage } from '../components/ComposerOutbox'
+import type { ComposerQueuedMessage } from './queued-message'
 import { mailboxMessageKey } from './session-mailbox-messages'
 
 export type MailboxInputRow =
