@@ -135,7 +135,7 @@ describe('actual Space cross-device group interaction', () => {
     expect(useAppStore.getState().activeWorkspaceId).toBe('new-remote')
     expect(document.querySelector('[data-folder-host="farm"] [data-workspace-id="new-remote"]')).toBeTruthy()
   })
-  it('hides the empty Projects message for a group-only search and restores it for no matches', async () => {
+  it('hides the empty Space search message for a group-only search and restores it for no matches', async () => {
     await mount()
     await act(async () => { await useAppStore.getState().saveProjectGroup({ ...group, name: 'Satellite' }) })
     const style = document.createElement('style')
@@ -149,7 +149,7 @@ describe('actual Space cross-device group interaction', () => {
       expect(getComputedStyle(emptyMessage()).display).toBe('none')
       await search('No such project')
       expect(container.querySelector('.project-groups')).toBeNull()
-      expect(emptyMessage().textContent).toBe('No matching Projects')
+      expect(emptyMessage().textContent).toBe('No matches in loaded Spaces')
       expect(getComputedStyle(emptyMessage()).display).not.toBe('none')
     } finally { style.remove() }
   })

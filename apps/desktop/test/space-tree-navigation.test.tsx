@@ -12,6 +12,7 @@ import type { SessionSnapshot } from '../src/shared/contracts'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
 import { topicContentSpaceId, topicContentZoneId } from '@agentmux/host/topic-categories'
+import { readStyleSheet } from './helpers/styles'
 
 const initial = useAppStore.getState()
 const folder = (id: string, name: string, path: string) => ({ id, name, path, hostId: 'local', kind: 'folder' as const })
@@ -51,6 +52,17 @@ async function search(value: string) {
 async function key(target: HTMLElement, value: string) {
   await act(async () => target.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true })))
 }
+function visibleMessages() {
+  // Happy DOM caches sibling styles across searches. Read the actual stylesheet
+  // against each rendered tree. The native probe covers the live transitions.
+  const style = document.createElement('style')
+  style.textContent = readStyleSheet('./space-tree.css')
+  document.head.append(style)
+  try {
+    return [...container.querySelectorAll<HTMLElement>('.space-tree-empty[role="status"]')]
+      .filter(node => getComputedStyle(node).display !== 'none').map(node => node.textContent)
+  } finally { style.remove() }
+}
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
@@ -84,6 +96,7 @@ it('reveals matching descendants through all original disclosures and restores c
   scroll.scrollTop = 37
   await search('core')
   expect([...container.querySelectorAll('[data-workspace-id]')].map((node) => node.getAttribute('data-workspace-id'))).toEqual(['alpha', 'core'])
+  expect(visibleMessages()).toEqual([])
   expect(preserved()).toEqual(original)
   await search('decisions')
   expect([...container.querySelectorAll('[data-project-entry-space] strong')].map((node) => node.textContent)).toEqual(['Knowledge'])
@@ -95,9 +108,11 @@ it('reveals matching descendants through all original disclosures and restores c
   expect(overview.querySelector('small')).toBeNull()
   expect(overview.disabled).toBe(false)
   await search('nothing-available')
-  expect([...container.querySelectorAll('[role="status"]')].map((node) => node.textContent)).toEqual(['No matching Motes', 'No matching Projects'])
+  expect(visibleMessages()).toEqual(['No matches in loaded Spaces'])
   expect(container.querySelectorAll('[data-workspace-id]')).toHaveLength(0)
   await act(async () => button('[aria-label="Clear Space search"]').click())
+  expect(document.activeElement).toBe(container.querySelector('[aria-label="Find Spaces"]'))
+  expect(visibleMessages()).toEqual([])
   expect(container.querySelectorAll('.space-topic-row')).toHaveLength(0)
   expect(container.querySelectorAll('[data-workspace-id]')).toHaveLength(0)
   expect(scroll.scrollTop).toBe(37)
@@ -105,6 +120,34 @@ it('reveals matching descendants through all original disclosures and restores c
   expect(selectWorkspace).not.toHaveBeenCalled()
   expect(openTopic).not.toHaveBeenCalled()
   expect(api.scratch.listTopics).toHaveBeenCalledTimes(1)
+})
+
+it('reports no matches only after a complete directory check and keeps the search through retry', async () => {
+  const input = container.querySelector<HTMLInputElement>('[aria-label="Find Spaces"]')!
+  input.focus()
+  await act(async () => useAppStore.setState({ spaceZoneBindings: {} }))
+  const originalNotice = visibleMessages()
+  expect(originalNotice).toEqual([expect.stringContaining('Project not confirmed')])
+  await search('Harness archive')
+  expect(container.querySelector('.space-topic-row strong')?.textContent).toBe('Harness archive')
+  expect(container.querySelector('.space-devices')!.childElementCount).toBe(0)
+  expect(visibleMessages()).toEqual([])
+  await search('Motes')
+  expect(container.querySelector('.space-mote-row')).not.toBeNull()
+  expect(container.querySelector('.space-devices')!.childElementCount).toBe(0)
+  expect(visibleMessages()).toEqual([])
+  vi.mocked(api.scratch.listTopics).mockRejectedValueOnce(new Error('Directory unavailable'))
+  await act(() => useAppStore.getState().refreshScratchTopics(scratch.id, true))
+  await search('nothing-available')
+  expect(button('[data-space-nav="space:topics"]').textContent).toContain('Incomplete')
+  expect(visibleMessages()).toEqual([])
+  await act(async () => button('[aria-label="Retry Topic discovery"]').click())
+  expect(input.value).toBe('nothing-available')
+  expect(visibleMessages()).toEqual(['No matches in loaded Spaces'])
+  await key(input, 'Escape')
+  expect(input.value).toBe('')
+  expect(document.activeElement).toBe(input)
+  expect(visibleMessages()).toEqual(originalNotice)
 })
 
 it('moves through rendered objects, first/last and disclosure parents without activating them', async () => {
