@@ -56,9 +56,12 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
     }
     const starts = metrics?.turnStart
     const total = metrics?.scope === 'turn' ? metrics.usage?.outputTokens : undefined
+    const tools = item.contentParts.filter(part => part.kind === 'tool-call' || part.kind === 'tool-result')
+    // An unconfirmed tool boundary breaks timing, not a previous verified count.
+    const invalidCount = item.metricsDiagnostic && (!tools.length || metrics !== undefined)
     // Wall throughput is a join on the exact native turn, even if other turns interleave.
     if (turnId) {
-      if (starts || item.metricsDiagnostic) totals.delete(turnId)
+      if (starts || invalidCount) totals.delete(turnId)
       if (!item.metricsDiagnostic && total !== undefined) totals.set(turnId, total)
     }
     if (item.turnOutcome?.status === 'completed') {
@@ -80,10 +83,9 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
     if (!turn || turn.ended) continue
     if (item.metricsDiagnostic || item.turnOutcomeDiagnostic || (turnId && turnId !== turn.id)) {
       resetTiming()
-      if (item.metricsDiagnostic) delete turn.outputTokens
+      if (invalidCount && (!turnId || turnId === turn.id)) delete turn.outputTokens
       continue
     }
-    const tools = item.contentParts.filter(part => part.kind === 'tool-call' || part.kind === 'tool-result')
     if (!tools.length && total === undefined && !item.turnOutcome) continue
     if (at === undefined || lastTime === undefined || at < lastTime) resetTiming()
     else if (!pending.size) activeMs += at - lastTime
