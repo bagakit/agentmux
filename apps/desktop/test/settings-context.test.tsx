@@ -106,6 +106,7 @@ beforeEach(() => {
       { adapterId: 'slack', identity: 'human', capabilities: ['account', 'discover', 'history', 'range', 'automation'] },
       { adapterId: 'slack', identity: 'agent', capabilities: ['send'] }
     ] }
+    else if (method === 'context.sharing') result = { items: [], next: null }
     else if (method === 'context.sources') result = { sources: [{
       source, enabled: true, retention: 'metadata', coverage: 'unknown', more: false, range: null,
       revision: 'source-revision', collectedAt: null, issue: null
@@ -137,7 +138,7 @@ beforeEach(() => {
 it('requires verified user and explicit chat, reads the original grant back and confirms revocation', async () => {
   await render(<Access {...props} />)
   expect(dom.container.querySelector('[aria-label="Conversation ID"]')).toBeNull()
-  expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.connectors'])
+  expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.connectors', 'context.sources'])
   const target = (calls[0]![1] as UserContextParamsMap['context.ls']).target
   await chooseAccount()
   await click('Enter ID')
@@ -145,21 +146,23 @@ it('requires verified user and explicit chat, reads the original grant back and 
   expect(dom.container.querySelector<HTMLButtonElement>('fieldset .primary-button')!.disabled).toBe(true)
   await type('oc_new')
   await click('Grant read access')
-  const grant = calls[3]![1] as UserContextParamsMap['context.subscribe']
-  expect(calls[3]).toEqual(['context.subscribe', { target, receiving: false, scope: { read: 'metadata' }, userId: 'local', subscriptionId: expect.any(String), source: { ...account, channelId: 'oc_new' } }])
+  expect(calls[2]).toEqual(['context.sources', { source }])
+  expect(calls[4]).toEqual(['context.sharing', { source: { ...account, channelId: 'oc_new' } }])
+  const grant = calls[5]![1] as UserContextParamsMap['context.subscribe']
+  expect(calls[5]).toEqual(['context.subscribe', { target, receiving: false, scope: { read: 'metadata' }, userId: 'local', subscriptionId: expect.any(String), source: { ...account, channelId: 'oc_new' } }])
   expect(dom.container.querySelector('li')?.textContent).toContain('oc_new')
   await click('Revoke…')
   await click('Cancel')
-  expect(calls).toHaveLength(5)
+  expect(calls).toHaveLength(8)
   await click('Revoke…')
   await click('Revoke access')
-  expect(calls.slice(5)).toEqual([['context.revoke', { subscriptionId: grant.subscriptionId }], ['context.ls', { target }]])
+  expect(calls.slice(8)).toEqual([['context.revoke', { subscriptionId: grant.subscriptionId }], ['context.ls', { target }]])
   expect(dom.container.textContent).toContain('No sources shared')
 })
 
 it('starts Access & Permissions with the requested saved source and keeps the alternate account path', async () => {
   await render(<Access {...props} navigationRequest={{ section: 'context-access', humanSource: { source, retention: 'metadata' } }} />)
-  expect(calls).toHaveLength(3)
+  expect(calls).toHaveLength(4)
   expect(calls).toContainEqual(['context.ls', expect.any(Object)])
   expect(calls).toContainEqual(['context.connectors', {}])
   expect(calls).toContainEqual(['context.sources', { source }])
@@ -351,17 +354,17 @@ it('states that Mote reading metadata does not change Host retention', async () 
 
 it('reads one selected page only, syncs the original source explicitly and keeps the Mote review position independent', async () => {
   await render(<Subscriptions {...props} />)
-  expect(calls).toHaveLength(1)
+  expect(calls.map(([name]) => name)).toEqual(['context.ls', 'context.sources'])
   await click('Sync next page')
-  expect(calls[1]).toEqual(['context.sync', { subscriptionId: 'first' }])
+  expect(calls[2]).toEqual(['context.sync', { subscriptionId: 'first' }])
   await click('Next page')
-  expect(calls[3]).toEqual(['context.ls', { ...(calls[0]![1] as object), after: 'after-first' }])
+  expect(calls[5]).toEqual(['context.ls', { ...(calls[0]![1] as object), after: 'after-first' }])
   expect(dom.container.textContent).toContain('No more sources')
   await click('First page')
   expect(dom.container.textContent).toContain('Reviewed through #41')
   expect(dom.container.textContent).toContain('Unread messages')
   expect(dom.container.textContent).toContain('Sync next page')
-  expect(calls.map(([name]) => name)).toEqual(['context.ls','context.sync','context.ls','context.ls','context.ls'])
+  expect(calls.map(([name]) => name)).toEqual(['context.ls', 'context.sources', 'context.sync', 'context.ls', 'context.sources', 'context.ls', 'context.ls', 'context.sources'])
 })
 
 it('does not scan all Motes or replace the selected Home with a delayed response', async () => {
@@ -372,7 +375,7 @@ it('does not scan all Motes or replace the selected Home with a delayed response
   vi.mocked(api.userContext.call).mockReturnValueOnce(waiting.promise)
   await select(1)
   await select(2)
-  expect(calls).toHaveLength(1)
+  expect(calls).toHaveLength(2)
   const first = vi.mocked(api.userContext.call).mock.calls[0]![1] as UserContextParamsMap['context.ls']
   expect(calls[0]![1]).not.toEqual(first)
   await act(async () => { waiting.resolve({ subscriptions: [{ ...row(first.target), source: { ...source, channelId: 'oc_wrong' } }], next: null }) })
@@ -409,7 +412,7 @@ it('holds a grant during a file recheck and retries the original request only af
   const invoke = vi.mocked(api.userContext.call)
   invoke.mockRejectedValueOnce(Error('Confirmation unavailable'))
   await click('Grant read access')
-  const request = invoke.mock.calls.at(-1)
+  const request = invoke.mock.calls.filter(([method]) => method === 'context.subscribe').at(-1)
   expect(request).toEqual(['context.subscribe', expect.objectContaining({ source, receiving: true, scope: { read: 'full' } })])
   const recheck = deferred<typeof account>()
   invoke.mockReturnValueOnce(recheck.promise)
@@ -455,10 +458,10 @@ it('clears the chat draft on a change of verified user and keeps retries bound t
   const subscribe = vi.mocked(api.userContext.call)
   subscribe.mockRejectedValueOnce(new Error('Confirmation unavailable'))
   await click('Grant read access')
-  const request = subscribe.mock.calls.at(-1)![1]
+  const request = subscribe.mock.calls.filter(([method]) => method === 'context.subscribe').at(-1)![1]
   subscribe.mockRejectedValueOnce(new Error('Confirmation unavailable'))
   await click('Grant read access')
-  expect(subscribe.mock.calls.at(-1)![1]).toEqual(request)
+  expect(subscribe.mock.calls.filter(([method]) => method === 'context.subscribe').at(-1)![1]).toEqual(request)
   subscribe.mockResolvedValueOnce({ ...account, accountId: 'ou_new' })
   await click('Check again')
   expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('different account')
@@ -487,7 +490,7 @@ it('returns from Subscriptions to the same Mote, even when Access kept another m
   const chooser = dom.container.querySelector<HTMLSelectElement>('[data-settings-pane=context-subscriptions] select')!
   expect(chooser.selectedIndex).toBe(1)
   await act(async () => { chooser.selectedIndex = 2; chooser.dispatchEvent(new Event('change', { bubbles: true })) })
-  const second = calls.at(-1)
+  const second = calls.filter(([method]) => method === 'context.ls').at(-1)
   expect(second?.[1]).not.toEqual(calls[0]![1])
   const reading = () => dom.container.querySelector('[data-settings-pane=context-subscriptions] [aria-label="Reading permissions"]')!
   await click('Access & Permissions', reading())
@@ -519,7 +522,7 @@ it('keeps existing permissions visible for an archived Mote without offering a n
   expect(dom.container.querySelector('[data-connector-type]')).toBeNull()
   expect(dom.container.textContent).toContain('Revoke…')
   expect(dom.container.textContent).not.toContain('Message approval')
-  expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.connectors'])
+  expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.connectors', 'context.sources'])
 })
 
 it('retains an in-flight sync failure on its original source and can retry after it settles', async () => {
@@ -534,7 +537,7 @@ it('retains an in-flight sync failure on its original source and can retry after
   await act(async () => pending.reject(new Error('Account changed')))
   expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('oc_selected · Account changed')
   await click('Sync next page')
-  expect(calls.at(-2)).toEqual(['context.sync', { subscriptionId: 'first' }])
+  expect(calls.at(-3)).toEqual(['context.sync', { subscriptionId: 'first' }])
   expect(dom.container.querySelector('[role=alert]')).toBeNull()
 })
 
@@ -568,11 +571,11 @@ it('limits Slack access to the chosen level and a complete half-open personal ar
   expect(dom.container.textContent).toContain('No live sync or Hook runs')
   await dom.click('[aria-label="Allow archive reading now"]')
   await click('Grant read access')
-  expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.connectors', 'context.account'])
+  expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.connectors', 'context.sources', 'context.account', 'context.sharing'])
   expect(dom.container.textContent).toContain('Includes personal archives')
   await type(end, to!)
   await click('Grant read access')
-  expect(calls[3]).toEqual(['context.subscribe', {
+  expect(calls[5]).toEqual(['context.subscribe', {
     userId: 'local', target: (calls[0]![1] as UserContextParamsMap['context.ls']).target,
     source: slack, receiving: false, subscriptionId: expect.any(String), scope: { read: 'summary', range: { from: Date.parse(start), to: Date.parse(end) } }
   }])
@@ -600,8 +603,8 @@ it('offers recovery only for the live subscription and keeps unread history sepa
   expect(archive.textContent).not.toMatch(/Sync now|Sync next page|Hooks & activity|Restart this window/)
   expect(dom.container.textContent).toContain('Continuation unconfirmed')
   await click('Restart this window')
-  expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.sync', 'context.ls'])
-  expect(calls[1]).toEqual(['context.sync', { subscriptionId: 'first', restartWindow: true }])
+  expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.sources', 'context.sync', 'context.ls', 'context.sources'])
+  expect(calls[2]).toEqual(['context.sync', { subscriptionId: 'first', restartWindow: true }])
 })
 
 const exact = '  Prepared text\nSecond line  '
@@ -617,14 +620,14 @@ it('discloses an explicitly read full original before approving the same exact m
   const options = dom.container.querySelectorAll<HTMLOptionElement>('select[aria-label="Message source"] option')
   expect([...options].map(option => option.value)).toEqual(['', 'second'])
   await choose('Message source', 'second')
-  expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.connectors'])
+  expect(calls.map(([method]) => method)).toEqual(['context.ls', 'context.connectors', 'context.sources'])
   expect(dom.container.querySelector('textarea')).toBeNull()
   await click('Browse messages')
-  expect(calls[2]).toEqual(['context.events', { subscriptionId: 'second', after: 0 }])
+  expect(calls[3]).toEqual(['context.events', { subscriptionId: 'second', after: 0 }])
   expect(dom.container.querySelectorAll('[data-original]')).toHaveLength(1)
   expect(dom.container.textContent).not.toContain(original.text)
   await dom.click('[data-original="19"]')
-  expect(calls[3]).toEqual(['context.read', { subscriptionId: 'second', sequence: 19 }])
+  expect(calls[4]).toEqual(['context.read', { subscriptionId: 'second', sequence: 19 }])
   expect(dom.container.textContent).toContain(original.text)
   expect(dom.container.querySelector('.context-message em')).toBeNull()
   expect(dom.container.querySelector('textarea')!.value).toBe('')
@@ -632,15 +635,15 @@ it('discloses an explicitly read full original before approving the same exact m
   expect(dom.container.textContent).not.toContain('Approve this message')
   await click('Allow disclosure')
   const input = { source, subscriptionId: 'first', operationId: expect.any(String), text: exact, origin: { subscriptionId: 'second', sequence: 19 } }
-  expect(calls[4]).toEqual(['context.disclose', input])
-  expect(calls).toHaveLength(5)
+  expect(calls[5]).toEqual(['context.disclose', input])
+  expect(calls).toHaveLength(6)
   expect(dom.container.querySelector('.context-exact-message')?.textContent).toBe(exact)
   expect(dom.container.querySelector('textarea')).toBeNull()
   await click('Approve this message')
-  expect(calls[5]).toEqual(['context.approve', calls[4]![1]])
+  expect(calls[6]).toEqual(['context.approve', calls[5]![1]])
   expect(dom.container.textContent).toContain('Approved for one send')
   expect(dom.container.textContent).not.toContain('Approve this message')
-  expect(calls).toHaveLength(6)
+  expect(calls).toHaveLength(7)
   expect(dom.container.querySelectorAll('.context-lookup option:not([value=""])')).toHaveLength(1)
 })
 
@@ -665,7 +668,7 @@ it('preserves the original standalone request after a missing reply and never re
   expect(dom.container.textContent).toContain('Delivery unknown')
   expect(dom.container.textContent).not.toContain('Approve this message')
   expect(mock.mock.calls.map(([name]) => name)).toEqual([
-    'context.accounts', 'context.accounts', 'context.accounts', 'context.ls', 'context.connectors', 'context.approve', 'context.approve', 'context.inspect'
+    'context.accounts', 'context.accounts', 'context.accounts', 'context.ls', 'context.connectors', 'context.sources', 'context.approve', 'context.approve', 'context.inspect'
   ])
 })
 
@@ -693,7 +696,7 @@ it('pages other grants on demand without silently reading or reusing another con
   await render(<Access {...props} />)
   await click('Message approval')
   await click('More sources')
-  expect(calls[2]).toEqual(['context.ls', { ...(calls[0]![1] as object), after: 'after-first' }])
+  expect(calls[3]).toEqual(['context.ls', { ...(calls[0]![1] as object), after: 'after-first' }])
   await choose('Message source', 'second')
   await click('Browse messages')
   const read = deferred<UserContextResultMap['context.read']>()
@@ -793,7 +796,8 @@ it.each(['Group', 'Direct'])('selects a native %s from Access without browsing o
   await dom.click('[role=listbox] [role=option][aria-label^="' + kind + '"]')
   expect(dom.container.querySelector('.conversation-choice')?.textContent).toContain(kind === 'Group' ? source.channelId : 'oc_peer')
   expect(context.mock.calls.slice(before)).toEqual([
-    ['context.discover', { ...account, groupQuery: 'sheji' }], ['context.discover', { ...account, directQuery: 'sheji' }]
+    ['context.discover', { ...account, groupQuery: 'sheji' }], ['context.discover', { ...account, directQuery: 'sheji' }],
+    ...(kind === 'Direct' ? [['context.sharing', { source: { ...account, channelId: 'oc_peer' } }]] : [])
   ])
 })
 
@@ -1010,11 +1014,11 @@ it('routes Sharing to the original Home and grant, then offers the full list wit
   for (const privateValue of [account.accountId, source.channelId, 'Private prompt', 'Private issue', scratchWorkspace.path])
     expect(pane.textContent).not.toContain(privateValue)
   await click('Subscriptions', pane)
-  expect(context.mock.calls.slice(1)).toEqual([['context.ls', { target, subscriptionId: 'first' }]])
+  expect(context.mock.calls.slice(1)).toEqual([['context.ls', { target, subscriptionId: 'first' }], ['context.sources', { source }]])
   const subscriptions = dom.container.querySelector('[data-settings-pane=context-subscriptions]:not([hidden])')!
   expect(subscriptions.querySelector('select')?.selectedIndex).toBe(2)
   await click('Show all', subscriptions)
-  expect(context.mock.calls.at(-1)).toEqual(['context.ls', { target }])
+  expect(context.mock.calls.filter(([method]) => method === 'context.ls').at(-1)).toEqual(['context.ls', { target }])
 })
 
 it('reads activity only on request and keeps late and failed pages on their original grant', async () => {
@@ -1143,7 +1147,7 @@ it('opens an external calendar target on the original Home without showing a mis
   const field = JSON.stringify({ target })
   calls.length = 0
   await dom.render(<SettingsPanel initialSection="context-access" navigationRequest={{ section: 'context-access', field }} onClose={() => {}} />)
-  expect(calls).toEqual([['context.ls', { target }], ['context.connectors', {}]])
+  expect(calls).toEqual([['context.ls', { target }], ['context.connectors', {}], ['context.sources', { source }]])
   expect(dom.container.querySelector('[data-settings-target-issue]')).toBeNull()
   expect(dom.container.querySelector('[data-settings-pane=context-access] select')?.textContent).toContain('Analyst')
   expect(dom.container.querySelector<HTMLSelectElement>('[data-settings-pane=context-access] select')?.selectedIndex).toBe(2)
@@ -1595,7 +1599,7 @@ it('grants selected sources through Settings, checks retention at commit and onl
   const pane = (name: string) => dom.container.querySelector(`[data-settings-pane="${name}"]:not([hidden])`)!
   const check = (id: string) => dom.click(`[data-personal-source="${id}"] [role=checkbox]`)
   const open = async (count: number) => {
-    await click('Grant ' + count + ' sources to a Mote', pane('context-sources'))
+    await click('Grant ' + count + ' selected sources to a Mote', pane('context-sources'))
     return pane('context-access')
   }
   try {
@@ -1805,6 +1809,8 @@ const goContext = (name: string) => dom.click('nav [data-settings-target="contex
 const toggleSource = (id: string) => dom.click('[data-personal-source="' + id + '"] [role=checkbox]')
 
 async function openPair(run: (controls: {
+  fillPage(): Promise<void>
+  pause(): Promise<unknown>
   rename(): Promise<void>
   requests: Subscribe[]
   grants(): Promise<ContextSubscription[]>
@@ -1837,11 +1843,22 @@ async function openPair(run: (controls: {
     })
     await dom.render(<SettingsPanel initialSection="context-sources" onClose={() => {}} />)
     for (const item of [source, second]) await dom.click(`[data-personal-source="${item.channelId}"] [role=checkbox]`)
-    await click('Grant 2 sources to a Mote')
+    await click('Grant 2 selected sources to a Mote')
     await choose('Reading level', 'full')
     await dom.click('[aria-label="Start receiving now"]')
     await run({
       requests,
+      async fillPage() {
+        for (let i = 0; i < 50; i++) await host.owner.call('context.subscribe', {
+          userId: 'local', target: requests[0]!.target, subscriptionId: '00000000-0000-4000-8000-4000000000' + String(i).padStart(2, '0'),
+          source: { ...source, channelId: 'oc_fixture_' + i }, receiving: false, scope: { read: 'metadata' }
+        }, person)
+      },
+      async pause() {
+        const { target, subscriptionId } = requests[0]!
+        const [item] = (await host.owner.call('context.ls', { target, subscriptionId }, person)).subscriptions
+        return host.owner.call('context.delivery', { target, subscriptionId, receiving: false, expectedRevision: item!.deliveryRevision ?? 0 }, person)
+      },
       async rename() {
         const current = (await host.owner.call('context.sources', { source }, person)).sources[0]!
         await host.owner.call('context.source', {
@@ -2087,7 +2104,7 @@ it('uses the selected grants to enable new rules only, and checks the same Host 
     await dom.render(<SettingsPanel initialSection="context-sources" onClose={() => {}} />)
     if (dom.container.querySelector('[data-settings-pane=context-sources] .source-grant-actions')) await click('Clear selection')
     for (const item of selected) await dom.click(`[data-personal-source="${item.channelId}"] [role=checkbox]`)
-    await click('Grant 3 sources to a Mote')
+    await click('Grant 3 selected sources to a Mote')
     const access = dom.container.querySelector('[data-settings-pane=context-access]')!
     await dom.click('[aria-label="Start receiving now"]')
     await click('Grant access to 3 sources', access)
@@ -2169,7 +2186,7 @@ it.each([true, false])('keeps the need to reselect across a sharing detour after
     expect(review().textContent).not.toContain('Grant access to 1 source')
     expect(await grants()).toHaveLength(1)
     await click('Change sources', review())
-    await click('Grant 2 sources to a Mote', sourcesPanel())
+    await click('Grant 2 selected sources to a Mote', sourcesPanel())
     await click('Grant access to 1 source', review())
     expect(await grants()).toHaveLength(2)
     expect(requests[2]!.subscriptionId).not.toBe(requests[0]!.subscriptionId)
@@ -2185,7 +2202,7 @@ it.each([true, false])('reserves a pending grant across another selection (singl
       await click('Change sources', review())
       await toggleSource(second.channelId)
       await toggleSource(thirdSource.channelId)
-      await click('Grant 2 sources to a Mote', sourcesPanel())
+      await click('Grant 2 selected sources to a Mote', sourcesPanel())
     }
     expect(accessPanel().textContent).toContain('Another request is in progress')
     if (single) expect(accessPanel().textContent).not.toContain('Grant read access')
@@ -2219,7 +2236,7 @@ it.each([true, false])('recognizes a saved grant by its request after the reply 
   await openPair(async ({ requests, grants }) => {
     if (single) await chooseJustDesign()
     await click(single ? 'Grant read access' : 'Grant access to 2 sources', accessPanel())
-    await click('Refresh', accessPanel())
+    // A lost acknowledgement requires immediate reconciliation.
     expect(accessPanel().textContent).not.toContain('Lost grant receipt')
     expect(accessPanel().textContent).toContain(single ? 'Grant saved' : '2 new · 0 already shared')
     expect(accessPanel().textContent).not.toContain('Grant read access')
@@ -2253,11 +2270,11 @@ it.each([true, false])('refreshes source names and carries only acknowledged ret
       await click('Refresh', sourcesPanel())
       await click('Selected sources (2)', sourcesPanel())
       expect(sourcesPanel().querySelector('[aria-label="Selected sources"]')?.textContent).toContain('Revised design')
-      await click('Grant 2 sources to a Mote', sourcesPanel())
+      await click('Grant 2 selected sources to a Mote', sourcesPanel())
     }
     await click('Use current retention', accessPanel())
     await goContext('sources')
-    await click(single ? 'Grant selected source to a Mote' : 'Grant 2 sources to a Mote', sourcesPanel())
+    await click(single ? 'Grant selected source to a Mote' : 'Grant 2 selected sources to a Mote', sourcesPanel())
     expect(accessPanel().textContent).not.toContain('Use current retention')
     expect(requests).toEqual([])
     await click(single ? 'Grant read access' : 'Grant access to 2 sources', accessPanel())
@@ -2341,6 +2358,7 @@ it('distinguishes lookalike shares before a switch and reveals full IDs only on 
   }
   await click('Show IDs', rows[1]!)
   expect(rows[1]!.textContent).toContain('oc_1_common')
+  expect(rows[1]!.textContent).toContain(items[1]!.subscription.subscriptionId)
   expect(pane.textContent).not.toContain('oc_0_common')
   await click('Hide IDs', rows[1]!)
   expect(pane.textContent).not.toContain(source.accountId)
@@ -2354,7 +2372,7 @@ it('keeps a pending single request out of the next batch and releases it after f
     await click('Grant read access', accessPanel())
     await goContext('sources')
     await toggleSource(second.channelId)
-    await click('Grant 2 sources to a Mote', sourcesPanel())
+    await click('Grant 2 selected sources to a Mote', sourcesPanel())
     expect(review().textContent).toContain('Another request is in progress')
     await click('Grant access to 1 source', review())
     expect(requests.map(r => r.source)).toEqual([source, second])
@@ -2382,4 +2400,130 @@ it('requires a deliberate new selection after a viewed single grant disappears',
     expect(accessPanel().querySelector('.context-grant-review')).toBeNull()
     expect(requests).toHaveLength(2)
   })
+})
+
+it.each(['switch', 'edit'])('clears the linked unsent policy after an intervening %s', async path => {
+  await openPair(async ({ requests }) => {
+    if (path === 'switch') {
+      await chooseJustDesign()
+      await choose('Reading level', 'full')
+      await dom.click('[aria-label="Start receiving now"]')
+      await click('Check a new account', accessPanel())
+    }
+    await goContext('sources')
+    if (path === 'edit') await toggleSource(second.channelId)
+    await click('Clear selection', sourcesPanel())
+    await goContext('access')
+    if (path === 'switch') {
+      await click('Use a saved source', accessPanel())
+      expect(accessPanel().querySelector('[aria-label="Saved source"]')).not.toBeNull()
+      expect(accessPanel().textContent).not.toContain('Grant read access')
+    } else {
+      await goContext('sources')
+      await toggleSource(source.channelId)
+      await toggleSource(second.channelId)
+      await click('Grant 2 selected sources to a Mote', sourcesPanel())
+      await click('Grant access to 2 sources', review())
+      expect(requests.map(({ receiving, scope }) => [receiving, scope?.read])).toEqual([[false, 'metadata'], [false, 'metadata']])
+    }
+  })
+})
+
+it.each(['toggle', 'details', 'same', 'sources'])('requires one explicit choice after revocation through %s', async path => {
+  await openPair(async ({ requests, grants }) => {
+    await chooseJustDesign()
+    await click('Grant read access', accessPanel())
+    await goContext('sources')
+    await click('Grant selected source to a Mote', sourcesPanel())
+    if (path === 'details') await click('View grant', accessPanel())
+    await click('Revoke…', accessPanel())
+    await click('Revoke access', accessPanel())
+    if (path === 'details') await click('Show all', accessPanel())
+    if (path === 'toggle') {
+      await click('Check a new account', accessPanel())
+      await click('Use a saved source', accessPanel())
+    }
+    expect(accessPanel().textContent).toContain('Choose again')
+    expect(accessPanel().textContent).not.toContain('Grant read access')
+    if (path === 'sources') {
+      await goContext('sources')
+      await click('Grant selected source to a Mote', sourcesPanel())
+    } else {
+      await click('Choose again', accessPanel())
+      const field = accessPanel().querySelector<HTMLSelectElement>('[aria-label="Saved source"]')!
+      await choose('Saved source', [...field.options].find(o => o.textContent?.includes(source.channelId))!.value)
+    }
+    await click('Grant read access', accessPanel())
+    expect(requests).toHaveLength(2)
+    expect(requests[1]!.subscriptionId).not.toBe(requests[0]!.subscriptionId)
+    expect(await grants()).toMatchObject([{ source, receiving: false }])
+  })
+})
+
+it('does not restore a revoked grant or its actions when the original reply arrives', async () => {
+  const late = deferred<void>()
+  await openPair(async ({ grants }) => {
+    await chooseJustDesign()
+    await dom.click('[aria-label="Start receiving now"]')
+    await click('Grant read access', accessPanel())
+    await click('Refresh', accessPanel())
+    await click('Revoke…', accessPanel())
+    await click('Revoke access', accessPanel())
+    await act(async () => late.resolve())
+    expect(accessPanel().textContent).not.toMatch(/Grant saved for|Manage receiving|Set up hooks/)
+    expect(accessPanel().textContent).toContain('no longer shared')
+    expect(await grants()).toEqual([])
+  }, undefined, () => late.promise)
+})
+
+it('keeps the current personal name in the result, subscription and batch hook review', async () => {
+  await openPair(async ({ rename }) => {
+    await rename()
+    await click('Refresh', accessPanel())
+    expect(review().querySelector('.context-grant-review')?.textContent).toContain('Only Reviews')
+    await click('Use current retention', review())
+    await click('Grant access to 2 sources', review())
+    expect(review().querySelector('li h3')?.textContent).toContain('Revised design')
+    expect(accessPanel().querySelector('[data-subscription]')?.parentElement?.textContent).toContain('Revised design')
+    await click('Set up multiple hooks', review())
+    expect(review().textContent?.match(/Revised design/g)?.length).toBeGreaterThan(1)
+  })
+})
+
+
+it('checks manual entry against the same off-page grant as the saved source', async () => {
+  await openPair(async ({ requests, fillPage }) => {
+    await chooseJustDesign()
+    await click('Grant read access', accessPanel())
+    expect(accessPanel().querySelector('.context-detail')?.textContent).toContain('Design')
+    await fillPage()
+    await goContext('sources')
+    await click('Grant selected source to a Mote', sourcesPanel())
+    expect(accessPanel().querySelector('[data-subscription="' + requests[0]!.subscriptionId + '"]')).toBeNull()
+    expect(accessPanel().textContent).toContain('View grant')
+    await click('Check a new account', accessPanel())
+    await dom.click('[data-settings-pane=context-access] [data-connector-instance="feishu:file"]')
+    await click('Check account', accessPanel())
+    if (accessPanel().textContent?.includes('Enter ID')) await click('Enter ID', accessPanel())
+    await type(source.channelId, accessPanel().querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')!)
+    expect(accessPanel().textContent).toContain('View grant')
+    expect(accessPanel().textContent).not.toContain('Grant read access')
+    expect(requests).toHaveLength(1)
+  })
+})
+
+it('keeps receiving paused and hides hook setup after a delayed receipt', async () => {
+  const late = deferred<void>()
+  await openPair(async ({ pause, grants }) => {
+    await chooseJustDesign()
+    await dom.click('[aria-label="Start receiving now"]')
+    await click('Grant read access', accessPanel())
+    await click('Refresh', accessPanel())
+    await pause()
+    await click('Refresh', accessPanel())
+    await act(async () => late.resolve())
+    expect(accessPanel().textContent).toContain('Paused')
+    expect(accessPanel().textContent).not.toContain('Set up hooks')
+    expect(await grants()).toMatchObject([{ source, receiving: false }])
+  }, undefined, () => late.promise)
 })

@@ -114,7 +114,8 @@ async function action(label: string) {
 it('keeps automation delegation separate from Calendar recording and never broadens a subscription', async () => {
   const grants = vi.spyOn(api.userContext, 'call')
   const delegated = { ...source, delegated: true }
-  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [source, { ...rule, subscriptionId: 'second' }], next: null })
+  const next = { ...rule, subscriptionId: 'second', source: { ...rule.source, channelId: 'room-b', accountId: 'user-b' } }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [source, next], next: null })
     .mockResolvedValueOnce(delegated).mockResolvedValueOnce({ hooks: [delegated], next: null })
   await open()
   const { target } = call.mock.calls[0]![1]
@@ -127,6 +128,15 @@ it('keeps automation delegation separate from Calendar recording and never broad
   expect(pane().textContent).toContain('Managing hooks grants no message access')
   expect(pane().textContent).toContain('Turn this on to let this Mote’s current and future private Main')
   const manage = () => pane().querySelector<HTMLInputElement>('[aria-label^="Allow Main"]')!
+  const controls = pane().querySelectorAll<HTMLDetailsElement>('.hook-controls')
+  for (const [index, item] of [source, next].entries()) {
+    const control = controls[index]!
+    await act(async () => control.querySelector('summary')!.click())
+    const target = control.querySelector('.context-grant-target')?.textContent
+    expect(target).toContain('Mote')
+    expect(target).toContain(item.source.channelId)
+    expect(target).toContain(item.source.accountId)
+  }
   await act(async () => manage().click())
   expect(call.mock.calls[1]).toEqual(['automation.hook', { target, subscriptionId: source.subscriptionId, enabled: true, delegated: true }])
   expect(manage().checked && toggle().checked).toBe(true)
@@ -204,7 +214,11 @@ it('creates, pauses and edits a shared group hook without silently resuming or a
 })
 
 it('keeps the Mote and source identity beside an open rule editor', async () => {
+  const updated = { ...saved, rules: [{ ...saved.rules[0]!, prompt: 'Only changes', revision: 2 }] }
+  let finish!: (value: typeof saved) => void
+  const pending = new Promise<typeof saved>(resolve => { finish = resolve })
   vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [saved], next: null })
+    .mockReturnValueOnce(pending).mockResolvedValueOnce({ hooks: [updated], next: null })
   await open()
   await action('Edit Group messages')
   const context = pane().querySelector('[data-hook-edit-context]')!
@@ -213,9 +227,40 @@ it('keeps the Mote and source identity beside an open rule editor', async () => 
   expect(context.textContent).toContain('user-a')
   expect(context.textContent).toContain('first')
   const saveContext = pane().querySelector('[data-hook-edit-context-save]')!
-  expect(saveContext.textContent).toContain('Saving for Mote')
-  expect(saveContext.textContent).toContain('room-a')
-  expect(saveContext.textContent).toContain('first')
+  for (const label of ['Group messages', 'Mote', 'room-a', 'user-a', 'first', 'Shared automation Thread']) {
+    expect(saveContext.textContent).toContain(label)
+  }
+  expect(saveContext.textContent).not.toContain('Saving')
+  await field('Hook prompt', updated.rules[0]!.prompt)
+  await action('Set up Direct messages')
+  const current = pane().querySelector('.hook-rule[aria-label="Group messages"]')!
+  const adjacent = pane().querySelector('.hook-rule[aria-label="Direct messages"]')!
+  await click('Save changes')
+  expect(current.textContent).toContain('Saving…')
+  expect(adjacent.textContent).not.toContain('Saving')
+  await act(async () => finish(updated))
+  expect(current.querySelector('[role=status]')?.textContent).toContain('Group messages saved')
+  expect(current.textContent).not.toContain('Saving')
+  expect(adjacent.textContent).not.toContain('saved')
+  expect(adjacent.querySelector('[data-hook-edit-context-save]')?.textContent).toContain('Direct messages')
+})
+
+it('never labels an open draft as saving when the original rule is being paused', async () => {
+  const paused = { ...saved, rules: [{ ...saved.rules[0]!, enabled: false, revision: 2 }] }
+  let finish!: (value: typeof paused) => void
+  const pending = new Promise<typeof paused>(resolve => { finish = resolve })
+  vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ hooks: [saved], next: null })
+    .mockReturnValueOnce(pending).mockResolvedValueOnce({ hooks: [paused], next: null })
+  await open()
+  await action('Edit Group messages')
+  await field('Hook prompt', 'Draft only')
+  await action('Pause Group messages')
+  const current = pane().querySelector('.hook-rule[aria-label="Group messages"]')!
+  expect(current.textContent).not.toContain('Saving…')
+  await act(async () => finish(paused))
+  expect(current.textContent).not.toContain('Group messages saved')
+  expect(current.querySelector('textarea')?.value).toBe('Draft only')
+  expect(current.textContent).toContain('The saved rule changed')
 })
 
 it.each([['Group @mentions of me', 'mention'], ['Direct messages', 'direct']])('retains the %s draft across uncertain writes and rejects stale edits on refresh', async (title, event) => {
@@ -311,6 +356,7 @@ it.each([
     await click('Save changes')
     expect(call).toHaveBeenCalledTimes(1)
     await field('Hook destination ID',id)
+    expect(pane().querySelector('[data-hook-edit-context-save]')?.textContent).toContain(id)
   }
   await click('Save changes')
   expect(call.mock.calls[1]?.[1]).toMatchObject({enabled:true})
@@ -707,14 +753,8 @@ it('offers only the source’s declared document rule and sends the original sub
     rule:{event:'document',prompt:'Check this edit'}}])
 })
 
-it('reviews five sources with bounded reads, honors exclusions and rechecks access before creating each new rule', async () => {
-  const grants = vi.spyOn(api.userContext, 'call')
-  const rows: AutomationHook[] = Array.from({ length: 5 }, (_, index) => ({
-    ...source, subscriptionId: 'grant-' + index, source: { ...source.source, channelId: 'room-' + index },
-    context: { receiving: true, archive: false, retention: 'full', read: 'full' }, rules: []
-  }))
+function batchHookFixture(rows: AutomationHook[]) {
   let concurrent = 0, peak = 0
-  const writes: string[] = []
   const call = vi.spyOn(api.automation, 'call').mockImplementation(async (method, input) => {
     if (!('subscriptionId' in input)) return { hooks: rows, next: null }
     const row = rows.find(item => item.subscriptionId === input.subscriptionId)!
@@ -726,15 +766,71 @@ it('reviews five sources with bounded reads, honors exclusions and rechecks acce
       return { hooks: [row], next: null }
     }
     if (method !== 'automation.hook' || !('rule' in input) || !input.rule) throw Error('Unexpected write')
-    writes.push(row.subscriptionId)
     return { ...row, rules: [{ ...input.rule, revision: 1, enabled: true }] }
   })
+  return { call, peakReads: () => peak }
+}
+
+it('names only selected hooks without text and lets users verify access before enabling event triggers', async () => {
+  const grants = vi.spyOn(api.userContext, 'call')
+  const rows: AutomationHook[] = (['metadata', 'full', 'summary', 'full'] as const).map((read, index) => ({
+    ...source, subscriptionId: 'grant-' + index,
+    source: { ...source.source, channelId: 'room-' + (index === 1 ? 0 : index), accountId: index === 1 ? 'user-b' : 'user-a' },
+    context: { receiving: true, archive: false, retention: index === 1 ? 'metadata' : 'full', read }, rules: []
+  }))
+  const { call } = batchHookFixture(rows)
+  await open()
+  await click('Set up multiple hooks')
+  await field('Batch event', 'group')
+  await field('Batch prompt', 'Notify me if the release date changes.')
+  const limits = () => [...pane().querySelectorAll<HTMLDetailsElement>('.hook-batch-limit details')]
+  const names = () => limits().map(row => row.querySelector('summary code')?.textContent)
+  expect(names()).toEqual(['room-0', 'room-0'])
+  expect(limits()[0]!.querySelector('summary')?.textContent).toContain('user-a')
+  expect(limits()[1]!.querySelector('summary')?.textContent).toContain('user-b')
+  expect(pane().querySelector('.hook-batch-limit')?.textContent).toContain('cannot tell what changed')
+  const check = limits()[0]!
+  await act(async () => check.querySelector('summary')!.click())
+  expect(check.open).toBe(true)
+  for (const label of ['user-a', 'grant-0', 'Retention · Full messages', 'Reading access · Metadata only']) {
+    expect(check.textContent).toContain(label)
+  }
+  expect(limits()[1]?.textContent).toContain('Retention · Metadata only')
+  expect(limits()[1]?.textContent).toContain('Reading access · Full messages')
+  await action('Include room-0 · user-b')
+  expect(names()).toEqual(['room-0'])
+  await field('Batch event', 'mention')
+  expect(names()).toEqual(['room-0', 'room-2'])
+  expect(limits()[1]?.textContent).toContain('Mention text withheld')
+  await field('Batch destination', 'shared')
+  expect(names()).toEqual([])
+  expect(pane().querySelector('.hook-batch-limit')?.textContent).toContain('Count only')
+  await field('Batch destination', 'hits')
+  expect(names()).toEqual(['room-0', 'room-2'])
+  expect(call).toHaveBeenCalledTimes(5)
+  await click('Enable 3 hooks')
+  const writes = call.mock.calls.filter(([method]) => method === 'automation.hook')
+  expect(writes).toHaveLength(3)
+  expect(writes[0]?.[1]).toMatchObject({
+    subscriptionId: 'grant-0', expectedContext: rows[0]!.context, rule: { event: 'mention', access: 'hits' }
+  })
+  expect(pane().textContent).toContain('3 of 3 changes confirmed')
+  expect(grants).not.toHaveBeenCalled()
+})
+
+it('reviews five sources with bounded reads, honors exclusions and rechecks access before creating each new rule', async () => {
+  const grants = vi.spyOn(api.userContext, 'call')
+  const rows: AutomationHook[] = Array.from({ length: 5 }, (_, index) => ({
+    ...source, subscriptionId: 'grant-' + index, source: { ...source.source, channelId: 'room-' + index },
+    context: { receiving: true, archive: false, retention: 'full', read: 'full' }, rules: []
+  }))
+  const { call, peakReads } = batchHookFixture(rows)
   await open()
   await click('Set up multiple hooks')
   await field('Batch event', 'group')
   await field('Batch prompt', 'Only confirmed changes')
   expect(pane().textContent).toContain('Enable 5 hooks')
-  expect(peak).toBe(4)
+  expect(peakReads()).toBe(4)
   expect(call).toHaveBeenCalledTimes(6)
   await action('Include room-0 · user-a')
   await field('Batch destination', 'shared')
@@ -750,9 +846,10 @@ it('reviews five sources with bounded reads, honors exclusions and rechecks acce
   rows[2] = { ...rows[2]!, rules: [{ ...group, enabled: false, revision: 1 }] }
   rows[3] = { ...rows[3]!, context: { ...rows[3]!.context!, read: 'metadata' } }
   await click('Enable 4 hooks')
-  expect(writes).toEqual(['grant-4'])
+  const writes = call.mock.calls.filter(([method]) => method === 'automation.hook')
+  expect(writes).toHaveLength(1)
   expect(pane().textContent).toContain('Access changed')
-  expect(call.mock.calls.filter(([method]) => method === 'automation.hook')[0]?.[1]).toMatchObject({
+  expect(writes[0]?.[1]).toMatchObject({
     enabled: true, subscriptionId: 'grant-4', expectedContext: rows[4]!.context, rule: { event: 'group', revision: 0, destination: { kind: 'mote' } }
   })
   expect(grants).not.toHaveBeenCalled()

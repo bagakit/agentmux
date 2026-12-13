@@ -78,8 +78,12 @@ beforeEach(async () => {
     method: M, input: UserContextParamsMap[M]): Promise<UserContextResultMap[M]> => {
     calls.push([method, input])
     let value: unknown
-    if (method === 'context.sources') value = 'after' in input ? { sources: [], next: null } : { sources: items, next: null }
-    else if (method === 'context.connectors') value = { connectors: ['feishu','slack','feishu-docx'].map(adapterId =>
+    if (method === 'context.sources') {
+      const requested = 'source' in input && input.source
+      const sources = requested ? items.filter(({ source }) => source.channelId === requested.channelId &&
+        source.accountId === requested.accountId && source.adapterId === requested.adapterId) : items
+      value = { sources: 'after' in input ? [] : sources, next: null }
+    } else if (method === 'context.connectors') value = { connectors: ['feishu','slack','feishu-docx'].map(adapterId =>
       ({ adapterId, identity: 'human', capabilities: adapterId === 'feishu-docx' ? ['account','document','automation'] : ['account','discover','history','range','automation',...(adapterId === 'feishu' ? directSearch ? ['search-groups','search-direct'] : ['search-groups'] : [])] })) }
     else if (method === 'context.accounts') value = { ...input, accountIds: [], hasDefault: true, custom: false }
     else if (method === 'context.account') value = 'adapterId' in input && input.adapterId === 'feishu' ? groupsAccount : directoryAccount
@@ -1092,12 +1096,125 @@ it('keeps same-name chats across pages and searches, removes only the chosen ID,
   await dom.click('[data-personal-source=oc_group] [role=checkbox]')
   await change(filter, 'oc_direct')
   await dom.click('[data-personal-source=oc_direct] [role=checkbox]')
-  await click('Grant 2 sources to a Mote')
+  await click('Grant 2 selected sources to a Mote')
   expect(navigate).toHaveBeenCalledWith({ section: 'context-access', humanSources: [group, peer].map(chat => ({
     source: { ...groupsAccount, channelId: chat.channelId }, displayName: chat.name, retention: 'full'
   })) })
   expect(client.mock.calls).toHaveLength(before)
   expect(discoverCalls()).toHaveLength(5)
+})
+
+async function partiallySavePair() {
+  await openPicker()
+  await click('Enter ID')
+  const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Conversation ID"]')!
+  await change(input, source.channelId)
+  await click('Add ID')
+  await change(input, 'DSECOND')
+  vi.mocked(api.userContext.call).mockResolvedValueOnce({ ...row({ displayName: 'Original' }), existing: true })
+    .mockRejectedValueOnce(new Error('Host busy'))
+  await click('Save 2 sources')
+  expect(dom.container.textContent).toContain('Host busy')
+}
+
+it('recovers the whole saved batch after a detour and checks the off-page source without replaying its write', async () => {
+  await partiallySavePair()
+  await render(false)
+  await render()
+  const client = vi.mocked(api.userContext.call)
+  const original = client.getMockImplementation()!
+  client.mockImplementation(async (method, input) => {
+    if (method === 'context.sources' && 'source' in input) {
+      return { sources: [row({ revision: 'current', displayName: 'Renamed', retention: 'full' })], next: null }
+    }
+    return original(method, input)
+  })
+  await click('Retry failed')
+  expect(client.mock.calls.filter(([name]) => name === 'context.source').map(([, input]) => 'source' in input && input.source))
+    .toEqual([source, { ...source, channelId: 'DSECOND' }, { ...source, channelId: 'DSECOND' }])
+  expect(client).toHaveBeenCalledWith('context.sources', { source })
+  expect(dom.container.querySelectorAll('[data-just-saved]')).toHaveLength(2)
+  const batch = dom.container.querySelector('[data-saved-batch]')!
+  expect(batch.textContent).toContain('1 new · 1 already saved')
+  await dom.click('[data-saved-batch] summary')
+  expect(batch.querySelector('details')?.open).toBe(true)
+  expect(batch.textContent).toContain('Renamed')
+  expect(batch.textContent).toContain('DSECOND')
+  await click('Grant 2 saved sources to a Mote')
+  expect(navigate).toHaveBeenCalledWith({ section: 'context-access', humanSources: [
+    { source, displayName: 'Renamed', retention: 'metadata' },
+    { source: { ...source, channelId: 'DSECOND' }, retention: 'full' }
+  ] })
+})
+
+it('checks the original batch only on return if a retry finished in the background', async () => {
+  await partiallySavePair()
+  const pending = pendingContext<'context.source'>()
+  const client = vi.mocked(api.userContext.call).mockReturnValueOnce(pending.promise)
+  await click('Retry failed')
+  await render(false)
+  const second = { ...source, channelId: 'DSECOND' }
+  await act(async () => pending.resolve(row({ source: second, retention: 'full' })))
+  expect(client).not.toHaveBeenCalledWith('context.sources', { source })
+  items = [row({ displayName: 'Current' }), row({ source: second, retention: 'full' })]
+  await render()
+  expect(client).toHaveBeenCalledWith('context.sources', { source })
+  expect(client).toHaveBeenCalledWith('context.sources', { source: second })
+  expect(dom.container.querySelectorAll('[data-just-saved]')).toHaveLength(2)
+  expect(dom.container.querySelector('[data-saved-batch]')?.textContent).toContain('Current')
+})
+
+it('never substitutes a same-channel different account when a prior confirmation cannot be reloaded', async () => {
+  await partiallySavePair()
+  await render(false)
+  await render()
+  const client = vi.mocked(api.userContext.call)
+  const original = client.getMockImplementation()!
+  client.mockImplementation(async (method, input) => {
+    if (method === 'context.sources' && 'source' in input) return {
+      sources: [row({ source: { ...source, accountId: 'other' }, displayName: 'Unrelated' })], next: null
+    }
+    return original(method, input)
+  })
+  await click('Retry failed')
+  expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('Saved source unavailable')
+  expect(dom.container.querySelector('[data-personal-source=CROOM123]')).toBeNull()
+  expect(dom.container.querySelector('[data-saved-batch]')?.textContent).not.toContain('Unrelated')
+  await click('Grant 2 saved sources to a Mote')
+  expect(navigate).toHaveBeenCalledWith({ section: 'context-access', humanSources: [
+    { source, displayName: 'Original', retention: 'metadata' },
+    { source: { ...source, channelId: 'DSECOND' }, retention: 'full' }
+  ] })
+})
+
+it('retires delayed source checks when the saved batch is dismissed', async () => {
+  await partiallySavePair()
+  await render(false)
+  await render()
+  const waiting = pendingContext<'context.sources'>()
+  const client = vi.mocked(api.userContext.call)
+  const original = client.getMockImplementation()!
+  client.mockImplementation((method, input) => method === 'context.sources' && 'source' in input ?
+    waiting.promise : original(method, input))
+  await click('Retry failed')
+  expect(client).toHaveBeenCalledWith('context.sources', { source })
+  await click('Refresh')
+  await act(async () => waiting.resolve({ sources: [row({ displayName: 'Too late' })], next: null }))
+  expect(dom.container.querySelector('[data-saved-batch]')).toBeNull()
+  expect(dom.container.querySelector('[data-just-saved]')).toBeNull()
+  expect(dom.container.textContent).not.toContain('Too late')
+})
+
+it('shows confirmed names separately from pending sources and retires them when changing account', async () => {
+  await partiallySavePair()
+  const confirmed = dom.container.querySelector('.source-setup [aria-label="Confirmed sources"]')
+  expect(confirmed?.textContent).toContain('Original')
+  expect(confirmed?.textContent).toContain(source.channelId)
+  expect(confirmed?.textContent).not.toContain('DSECOND')
+  await click('Change account')
+  await click('Cancel')
+  expect(dom.container.querySelector('[data-just-saved]')).toBeNull()
+  expect(dom.container.querySelector('[data-saved-batch]')).toBeNull()
 })
 
 it('preserves the policy and retries only the unresolved source after a partial save with a manual ID', async () => {
@@ -1381,6 +1498,46 @@ it.each([1, 50])('removes a filtered selection across pages without rereading %i
   expect((await api.ui.readSourceSetupDraft())?.draft.selected.map(item => item.source)).toEqual([nextSource])
 })
 
+it('suspends a source edit across dates, history and a successful backfill, then saves on its own revision', async () => {
+  await render()
+  await click('Edit source')
+  const name = () => dom.container.querySelector<HTMLInputElement>('[data-personal-source] .context-detail input')!
+  await change(name(), 'Blueberry')
+  await dom.click('[data-option=full]')
+  await click('Backfill dates')
+  await dates()
+  await click('Edit source')
+  expect(name().value).toBe('Blueberry')
+  expect(dom.container.querySelector('[data-option=full]')?.getAttribute('aria-checked')).toBe('true')
+  await click('History')
+  await click('Backfill dates')
+  next = row({ revision: 'after-backfill', range, collectedAt: range.to })
+  await click('Collect date range')
+  expect(calls.filter(([method]) => method === 'context.collect')).toEqual([
+    ['context.collect', { source, range, expectedRevision: 'initial' }]
+  ])
+  expect(calls.some(([method]) => method === 'context.source')).toBe(false)
+  expect(name().value).toBe('Blueberry')
+  await click('Save changes')
+  expect(calls.at(-1)).toEqual(['context.source', { source, expectedRevision: 'after-backfill',
+    enabled: true, continuous: false, retention: 'full', displayName: 'Blueberry' }])
+})
+
+it('reveals backfill on opening and returns keyboard focus to its trigger on cancel', async () => {
+  await render()
+  const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+  const button = (text: string) => [...dom.container.querySelectorAll('button')].find(node => node.textContent === text)!
+  const trigger = button('Backfill dates')
+  await act(async () => trigger.focus())
+  await click('Backfill dates')
+  expect(scroll.mock.instances).toContain(dom.container.querySelector('[data-personal-source] .context-detail'))
+  expect(document.activeElement).toBe(trigger)
+  await act(async () => button('Cancel').focus())
+  await click('Cancel')
+  expect(document.activeElement).toBe(trigger)
+  expect(calls).toEqual([['context.sources', {}]])
+})
+
 it('keeps the name and policy draft while inspecting history, then discards it on explicit cancel', async () => {
   await render()
   await click('Edit source')
@@ -1507,11 +1664,40 @@ async function hoverHint(trigger: HTMLElement) {
   } finally { vi.useRealTimers() }
   const tooltip = document.querySelector('[role=tooltip]')!
   expect(trigger.getAttribute('aria-describedby')).toBe(tooltip.id)
+  const actions = trigger.closest('[data-personal-source]')!.querySelector('fieldset > .context-actions')!
+  expect(tooltip.parentElement).toBe(actions)
+  expect(actions.lastElementChild).toBe(tooltip)
   const message = tooltip.textContent!
   await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
   expect(document.querySelector('[role=tooltip]')).toBeNull()
   return message
 }
+
+it('keeps mouse and keyboard help after the same row’s actions without opening a floating layer', async () => {
+  items = [row(), row({ source: { ...source, channelId: 'DSECOND' }, displayName: 'Second' })]
+  await render()
+  const [first, second] = dom.container.querySelectorAll<HTMLElement>('[data-personal-source]')
+  const trigger = second!.querySelector<HTMLButtonElement>('.primary-button')!
+  const actions = trigger.parentElement!
+  const buttons = [...actions.querySelectorAll('button')]
+  const retention = second!.querySelector<HTMLElement>('p .source-hint')!
+  expect(await hoverHint(retention)).toContain('Second')
+  const matches = trigger.matches.bind(trigger)
+  vi.spyOn(trigger, 'matches').mockImplementation(selector => selector === ':focus-visible' || matches(selector))
+  await act(async () => trigger.focus())
+  const help = actions.querySelector('[role=tooltip]')!
+  expect(help?.textContent).toContain('Collect now · Second')
+  expect(actions.lastElementChild).toBe(help)
+  expect(first!.querySelector('[role=tooltip]')).toBeNull()
+  expect([...actions.querySelectorAll('button')]).toEqual(buttons)
+  expect(document.querySelectorAll('[role=tooltip]')).toHaveLength(1)
+  expect(trigger.getAttribute('aria-describedby')).toBe(help.id)
+  await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  expect(document.querySelector('[role=tooltip]')).toBeNull()
+  expect(document.activeElement).toBe(trigger)
+  expect(trigger.hasAttribute('aria-describedby')).toBe(false)
+  expect(calls).toEqual([['context.sources', {}]])
+})
 
 it('explains the regular chat window, retention and date backfill without fetching any messages', async () => {
   await render()

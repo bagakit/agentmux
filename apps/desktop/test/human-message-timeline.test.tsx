@@ -65,6 +65,7 @@ it('orders by send time and uses the exact native root, with full thread context
   expect(thread()?.querySelector('.hi-quote')).toBeNull()
   await dom.click('.hi-thread .hi-message button.hi-link')
   expect(messages('.hi-thread')).toEqual(['计划初稿', '完整文字'])
+  expect(thread()?.querySelector('[aria-label="Back to messages"]')?.textContent).toBe('Messages')
   await dom.click('[aria-label="Back to messages"]')
   expect(thread()).toBeNull()
   expect(document.activeElement).toBe(trigger)
@@ -126,7 +127,8 @@ it('keeps structured messages, attachments and long sender IDs as local disclosu
   ] })
   await dom.render(<MessageTimeline item={item} collected={false} />)
   expect(messages()).toEqual(['Deleted message', '可读文件说明'])
-  expect(dom.container.textContent).toContain('Message text unavailable')
+  expect(dom.container.textContent).toContain('1 message loaded without saved text')
+  expect(dom.container.querySelector('.hi-details')?.textContent).toContain('1 message loaded with saved text')
   expect(dom.container.textContent).not.toContain(senderId)
   expect(dom.container.querySelector('bdi[title="' + senderId + '"]')).not.toBeNull()
   const original = dom.container.querySelector('details')!
@@ -179,6 +181,35 @@ const details = { retained: 'metadata' as const, text: '' }
 const reviewButton = () => [...dom.container.querySelectorAll<HTMLButtonElement>('.hi-log button')]
   .find(button => button.textContent === 'Choose dates to import')
 
+it('shows how many loaded messages match and clears only the Hook filter', async () => {
+  const hook = { receiptId: 21, at: 7500, event: 'group', status: 'completed', subscriptionId: 'releases' } as const
+  history.mockResolvedValue({ source, events: [
+    row('ship', 5, { hooks: [hook] }), row('review', 4), row('discuss', 3), row('plan', 2), row('draft', 1)
+  ], next: null })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  const toggle = '.hi-toolbar [aria-label="Hook matches"]'
+  const filter = () => dom.container.querySelector(toggle)!
+  const search = () => dom.container.querySelector<HTMLInputElement>('.hi-toolbar input')!
+  const unfiltered = messages()
+  expect(unfiltered).toHaveLength(5)
+  await dom.click(toggle)
+  expect(messages()).toEqual(['message ship'])
+  expect(filter().getAttribute('aria-pressed')).toBe('true')
+  expect(filter().textContent).toContain('1/5')
+  expect(filter().getAttribute('title')).toBe('Clear Hook filter')
+  expect(search().placeholder).toBe('Search Hook matches')
+  await dom.click(toggle)
+  expect(messages()).toEqual(unfiltered)
+  expect(search().placeholder).toBe('Search 5 loaded messages')
+  await write('plan')
+  await dom.click(toggle)
+  expect(filter().textContent).toContain('0/5')
+  await dom.click(toggle)
+  expect(search().value).toBe('plan')
+  expect(messages()).toEqual(['message plan'])
+  expect(methods).toEqual(['context.history'])
+})
+
 it('explains a details-only page once and reveals exact Hook and thread records without a platform read', async () => {
   const onImport = vi.fn()
   const hit = { receiptId: 21, at: 7500, event: 'group', status: 'completed', subscriptionId: 'releases' } as const
@@ -226,9 +257,12 @@ it('keeps earlier pages reachable and immediately surfaces saved text in a mixed
   history.mockResolvedValueOnce({ source, events: [row('latest', 7, details)], next: 7 })
     .mockResolvedValueOnce({ source, events: [row('older', 6)], next: null })
   await dom.render(<MessageTimeline item={metadata} collected={false} onImport={vi.fn()} />)
-  expect(dom.container.textContent).toContain('1 message loaded')
+  expect(dom.container.textContent).toContain('1 message loaded without saved text')
+  expect(dom.container.querySelector<HTMLInputElement>('.hi-toolbar input')?.placeholder).toBe('Search this chat')
   await dom.click('.hi-earlier')
   expect(messages()).toEqual(['message older'])
+  expect(dom.container.querySelector('.hi-details')?.textContent).toContain('1 message loaded with saved text')
+  expect(dom.container.querySelector('.hi-details')?.textContent).toContain('1 message loaded without saved text')
   expect(dom.container.querySelector('.hi-kind')?.textContent).toContain('not saved')
   expect(reviewButton()?.disabled).toBe(false)
   expect(methods).toEqual(['context.history', 'context.history'])
@@ -247,7 +281,7 @@ it.each([
 it('keeps the details visible when the source is paused and no import is available', async () => {
   history.mockResolvedValue({ source, events: [row('paused', 1, details)], next: null })
   await dom.render(<MessageTimeline item={{ ...metadata, enabled: false }} collected={false} />)
-  expect(dom.container.textContent).toContain('Message text unavailable')
+  expect(dom.container.textContent).toContain('1 message loaded without saved text')
   expect(reviewButton()).toBeUndefined()
   await dom.click('.hi-log button[aria-expanded="false"]')
   expect(dom.container.querySelector('.hi-log bdi')?.textContent).toBe('reader')
@@ -267,7 +301,7 @@ it('explains missing bodies once when full collection failed, preserving the exa
     row('one', 1, details), row('two', 2, details), row('three', 3, { ...details, updatedAt: 4500 })
   ] })
   await dom.render(<MessageTimeline item={{ ...item, issue: 'Unconfirmed page' }} collected={false} />)
-  expect(dom.container.textContent).toContain('Message text unavailable')
+  expect(dom.container.textContent).toContain('3 messages loaded without saved text')
   expect(dom.container.textContent).toContain('3 messages loaded')
   expect(dom.container.textContent).not.toContain('Details only')
   expect(dom.container.querySelector('.hi-log [role="article"]')).toBeNull()

@@ -80,7 +80,7 @@ it.each([['human-lark', lark], ['human-slack', slack]] as const)(
     // This fixture enables the directory only for Slack. Both can still use an exact chat ID.
     expect(sources.textContent?.includes('Browse conversations')).toBe(adapterId === 'slack')
     expect(sources.textContent).toContain('Enter ID')
-    expect(sources.querySelector('.context-policy [data-option=metadata][aria-checked=true]')).not.toBeNull()
+    expect(sources.querySelector('.context-policy [data-option=full][aria-checked=true]')).not.toBeNull()
     expect(sources.querySelector<HTMLButtonElement>('.source-setup__actions .primary-button')?.disabled).toBe(true)
     expect(bot).not.toHaveBeenCalled()
   })

@@ -234,7 +234,8 @@ app.whenReady().then(async () => {
         } else await navigate(page, narrow)
         assert.equal(await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length'), checks)
         const panel = '[data-settings-pane=' + page + ']'
-        if (page.startsWith('human-') || page === 'context-sources')
+        if (page === 'context-sources') await read('document.querySelector(".source-guide img").decode()')
+        if (page.startsWith('human-'))
           await read('document.querySelector("' + panel + ' .context-scene img").decode()')
         if (page.startsWith('human-')) {
           if (page === 'human-lark') {
@@ -320,7 +321,7 @@ app.whenReady().then(async () => {
           await click(sourceRow + ' [role=checkbox]')
           await click(panel + ' [data-personal-source=oc_research_design_reviews] [role=checkbox]')
           await bothThemes('sources-selected', panel + ' .source-grant-actions')
-          await click(button(page, 'Grant 2 sources to a Mote'))
+          await click(button(page, 'Grant 2 selected sources to a Mote'))
           const batch = '[data-settings-pane=context-access] section[aria-label="Grant selected sources"]'
           await until('document.querySelector(' + JSON.stringify(batch) + ')?.textContent.includes("C0821RTL6W")')
           await until('document.querySelector(' + JSON.stringify(batch) + ')?.textContent.includes("oc_research_design_reviews")')
@@ -356,9 +357,8 @@ app.whenReady().then(async () => {
             await theme('dark')
           }
           await until('!!document.querySelector("' + panel + ' .verified-account")')
-          await until('!!document.querySelector("' + panel + ' .source-policy [data-option=metadata][aria-checked=true]")')
+          await until('!!document.querySelector("' + panel + ' .source-policy [data-option=full][aria-checked=true]")')
           await showSource('source-ready')
-          await click(panel + ' .source-policy [data-option=full]')
           await click(button(page, 'Browse conversations'))
           await until('document.querySelectorAll("' + panel + ' [role=option]").length === 5')
           await showSource('source-cli')
@@ -417,8 +417,9 @@ app.whenReady().then(async () => {
           for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: 'Enter' })
           await until('document.querySelector("' + panel + ' .source-setup__actions .primary-button")?.disabled === false')
           await capture('source-edit-' + suffix)
+          await click(panel + ' .source-policy [data-option=metadata]')
           await click(button(page, 'Save source'))
-          await until('document.querySelector("' + panel + ' [role=status]")?.textContent.startsWith("Saved ")')
+          await until('document.querySelector("' + panel + ' [data-just-saved] .source-receipt")?.textContent.startsWith("Saved ")')
           await showSource('source-saved')
           await click(button(page, 'Backfill dates'))
           await capture('source-backfill-' + suffix)

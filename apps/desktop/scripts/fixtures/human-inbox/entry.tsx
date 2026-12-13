@@ -91,6 +91,7 @@ const rows: UserContextResultMap['context.sources']['sources'] = [
     retention: 'metadata', latest: { ...events[0]!, text: '', kind: 'document', sequence: 1, at: now - 86400000 } }
 ]
 let collected = false
+let mixed = false
 const other = { ...base, source: { ...account, channelId: 'oc_new' }, displayName: 'New conversation', collectedAt: null }
 const second = { ...events[0]!, text: 'First import', sequence: 11, senderId: 'Leo' }
 const newlySaved = { ...other, revision: 'v2', collectedAt: now, savedSpan: { earliestAt: second.at, latestAt: second.at } }
@@ -117,7 +118,9 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
       next: input.after === undefined ? cursor.sequence : null }
   }
   else if (method === 'context.history' && 'source' in input && input.source) data = { source: input.source, next: null,
-    events: input.source.channelId === 'oc_launch' ? events : input.source.channelId === details.channelId ? imported ? recovered : [withheld, ...previous] : collected && input.source.channelId === 'oc_new' ? [second] : [] }
+    events: input.source.channelId === 'oc_launch' ? events : input.source.channelId === details.channelId
+      ? mixed ? [original, ...previous] : imported ? recovered : [withheld, ...previous]
+      : collected && input.source.channelId === 'oc_new' ? [second] : [] }
   else if (method === 'context.accounts' && 'adapterId' in input) {
     if (input.adapterId !== account.adapterId)
       return new Promise<UserContextResultMap[M]>(() => {})
@@ -157,7 +160,8 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
 }
 const proof = { calls, delayNextRead() { holdEarlier = true },
   failRead() { rejectEarlier?.(Error('Could not read earlier messages.')); rejectEarlier = undefined },
-  errors: [] as string[], reset() { calls.length = 0; pending = undefined; collected = false; full = false; imported = false; render(++generation) },
+  errors: [] as string[], reset() { calls.length = 0; pending = undefined; mixed = false; collected = false; full = false; imported = false; render(++generation) },
+  showMixedHistory() { mixed = true },
   theme(appAppearance: 'light' | 'dark') { updateThemeSelection({ ...config.appearance, appAppearance }) } }
 Object.assign(window, { inboxProof: proof })
 window.addEventListener('error', event => proof.errors.push(event.message))
