@@ -128,7 +128,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
       }
       let x: number, y: number
       if (timeline && target.classList.contains('recent-focus__lane')) {
-        const lane = target.parentElement && laneOrigins?.current.get(target.parentElement)
+        const lane = laneOrigins?.current.get(target)
         if (!lane) return leave()
         x = event.offsetX + lane.x
         y = event.offsetY + lane.y
@@ -157,7 +157,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
     let surface: HTMLElement | null = null
     const over = (event: PointerEvent) => {
       const target = event.target as HTMLElement
-      const next = target.classList.contains('recent-focus__lane') && target.parentElement && laneOrigins?.current.has(target.parentElement)
+      const next = laneOrigins?.current.has(target)
         ? target : target.closest<HTMLElement>('.recent-focus__gutter')
       if (next === surface) return
       surface?.removeEventListener('pointermove', move)

@@ -112,8 +112,11 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
     if (!visible) return
     // The lane and ruler share their left edge. Reuse the measured row top
     // for passive hit testing in its empty seam, even while scrolling.
-    lanes.set(from.node, { x: scale.left - layer.left, y: from.top })
-    lanes.set(to.node, { x: scale.left - layer.left, y: to.top })
+    // Index the hit surface itself. Its containing track can have an
+    // intermediate paint boundary, and pointer movement needs no DOM walk.
+    const source = a.closest('.recent-focus__lane'), target = b.closest('.recent-focus__lane')
+    if (source) lanes.set(source, { x: scale.left - layer.left, y: from.top })
+    if (target) lanes.set(target, { x: scale.left - layer.left, y: to.top })
     const side = x + 21 > scale.right ? -1 : x - 21 < scale.left || edge.kind === 'communication' ? 1 : -1
     return clipRoute(edge, at, x - layer.left, start - layer.top, end - layer.top, side)
   }
