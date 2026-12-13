@@ -251,6 +251,19 @@ const usagePage = (id: string): AgentSessionHistoryReadPage => ({
       samples: [{ at: 5000, rate: 40 }] } }
 })
 
+it('agent shows the known output while only the baseline is available', async () => {
+  const session = nativeSession('baseline')
+  const page = usagePage(session.id)
+  const turn = { ...page.modelUsage!.turn!, samples: [], measuredMs: 0, measuredTokens: 0 }
+  vi.spyOn(api.sessions, 'observeHistory').mockResolvedValue({ source: page.nativeSource!, dispose() {} })
+  vi.spyOn(api.sessions, 'readHistory').mockResolvedValue({ ...page, modelUsage: { ...page.modelUsage!, turn } })
+  useAppStore.setState(state => ({ sessions: [session], agentFocus: { ...state.agentFocus,
+    execution: { ...state.agentFocus.execution, sessionId: session.id } },
+    config: { ...composerConfig, toolkit: { agentObservation: { enabled: true } } } }))
+  await dom.render(footer)
+  expect(metricIn('builtin:agent-observation', 'throughput')?.textContent).toBe('Out200 tok')
+})
+
 it('coalesces live TPS invalidations, pauses during tools and releases the hidden reader', async () => {
   vi.useFakeTimers()
   try {
@@ -302,7 +315,8 @@ it('samples only the visible Executor on the correct Host, once per unambiguous 
   expect(read.mock.calls[0]![0]).toEqual({ hostId: 'local', agentSessionId: 'matching' })
   expect(details.textContent).toContain('400 output tokens')
   expect(details.textContent).toContain('75.0%')
-  expect(details.textContent).toContain('1 of 2')
+  expect(details.textContent).toContain('1 of 1 sampled source')
+  expect(details.textContent).toContain('1 shared source excluded')
   await dom.click('.model-usage__rows button')
   expect(details.textContent).toContain('300 output tokens')
   expect(details.querySelectorAll('[data-dim]')).toHaveLength(1)
@@ -320,6 +334,9 @@ it('samples only the visible Executor on the correct Host, once per unambiguous 
   expect(cell.getAttribute('aria-pressed')).toBe('false')
   await act(async () => { cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })) })
   expect(document.activeElement).toBe(details.querySelector('[data-cell="167"]'))
+  await dom.click('.model-usage__rows button')
+  expect(details.textContent).toContain('300 output tokens')
+  expect(details.querySelector('[data-level][data-cell]')?.getAttribute('aria-label')).toContain('400 tok · All models')
   await dom.click('[data-option="day"]')
   expect(details.querySelectorAll('[data-cell]')).toHaveLength(24)
   await dom.click('[data-option="month"]')
@@ -350,6 +367,19 @@ it('keeps the same model colour and exact small counts when narrowing a sample',
   expect(tile()).toBe('1864')
 })
 
+it('samples only confirmed sources and reports unknown sessions separately', async () => {
+  const unknown = Array.from({ length: 14 }, (_, i) => composerSession('unknown-' + i))
+  useAppStore.setState({ sessions: [nativeSession('sample'), ...unknown] })
+  const read = vi.spyOn(api.sessions, 'readHistory').mockResolvedValue(usagePage('sample'))
+  await dom.render(<ExecutorModelUsage active executorId="codex" hostId="local" providerId="codex" />)
+  const details = dom.container.querySelector('details')!
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  expect(read).toHaveBeenCalledOnce()
+  expect(details.textContent).toContain('1 of 1 sampled source')
+  expect(details.textContent).toContain('14 sessions without a confirmed source')
+  expect(details.textContent).not.toContain('Latest 12')
+})
+
 it('caps concurrent Executor reads, cancels on close and never queues a full history scan', async () => {
   const sessions = Array.from({ length: 25 }, (_, i) => nativeSession('source-' + i))
   useAppStore.setState({ sessions })
@@ -366,7 +396,8 @@ it('caps concurrent Executor reads, cancels on close and never queues a full his
   await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
   expect(read).toHaveBeenCalledTimes(12)
   expect(peak).toBe(2)
-  expect(details.textContent).toContain('12 of 25')
+  expect(details.textContent).toContain('12 of 12 sampled sources')
+  expect(details.textContent).toContain('Latest 12 of 25 sources')
   const blocked = Promise.withResolvers<AgentSessionHistoryReadPage>()
   read.mockImplementation(() => blocked.promise)
   await dom.click('.model-usage__scope button')
