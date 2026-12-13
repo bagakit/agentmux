@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
-import { AgentMuxError } from '@agentmux/core'
+import { AgentMuxError, CONTEXT_RESOURCE_LIMIT } from '@agentmux/core'
 
 export const loginRequired = () => new AgentMuxError(
   'Check lark-cli auth status and sign in with the original user and required scopes on this Host.', 'FEISHU_CLI_LOGIN_REQUIRED')
@@ -35,7 +35,7 @@ export function larkCli(signal?: AbortSignal) {
     return undefined
   }
 
-  async function run(args: string[], params?: Record<string, string>, limit = 512 * 1024, timeoutMs = params ? 20_000 : 10_000, cwd = home): Promise<unknown> {
+  async function run(args: string[], params?: Record<string, string>, limit = 512 * 1024, timeoutMs = params ? 20_000 : 10_000, downloadDirectory?: string): Promise<unknown> {
     signal?.throwIfAborted()
     if (!env.PATH) throw unconfirmed()
     const timeout = AbortSignal.timeout(timeoutMs)
@@ -44,7 +44,13 @@ export function larkCli(signal?: AbortSignal) {
       // The official npm launcher runs the native CLI as a child. On POSIX
       // cancel the operation's process group, including the native reader.
       const group = process.platform !== 'win32'
-      const child = spawn('lark-cli', args, { cwd, env, detached: group, stdio: ['pipe', 'pipe', 'ignore'] })
+      // Limit the native downloader and its temporary files before any bytes hit disk.
+      // Bash uses KiB for RLIMIT_FSIZE. Every provider value stays a positional argument.
+      const bounded = downloadDirectory && group
+      const command = bounded ? '/bin/bash' : 'lark-cli'
+      const argv = bounded ? ['--noprofile', '--norc', '-c', 'ulimit -f "$1" || exit 1; shift; exec lark-cli "$@"',
+        'amux-download', String(CONTEXT_RESOURCE_LIMIT / 1024), ...args] : args
+      const child = spawn(command, argv, { cwd: downloadDirectory ?? home, env, detached: group, stdio: ['pipe', 'pipe', 'ignore'] })
       const chunks: Buffer[] = []
       let bytes = 0
       function cancel() {
