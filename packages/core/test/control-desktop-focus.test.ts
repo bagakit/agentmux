@@ -99,6 +99,12 @@ describe('public Desktop focus and client inspection', () => {
     const result = focusFacts(request as never); const { operation: _, ...body } = result
     const receipt = { ...base, operation: 'focus', ok: true, result: body }
     expect(parseAgentMuxControlReceipt(receipt)).toMatchObject({ result: { partial: true, issues: body.issues } })
+    const selection = { ...body.navigation.selection, surface: 'human-context', mainSurface: 'human-context', focusView: null }
+    const observed = { ...receipt, result: { ...body, navigation: { ...body.navigation, state: 'unconfirmed', selection },
+      presentation: { ...body.presentation, tabId: null, regionId: null } } }
+    expect(parseAgentMuxControlReceipt(observed)).toMatchObject({ result: { navigation: { selection } } })
+    // A human's current reading surface is observable but cannot be opened by a remote focus request.
+    expect(() => parseAgentMuxControlRequest({ ...request, target: { kind: 'surface', surface: 'human-context' } })).toThrow()
     expect(body.issues[0]?.candidates).toHaveLength(1)
     // Protocol-only synthetic confirmed facts: the parser must preserve false as faithfully
     // as partial=true. Actual DOM confirmation belongs to the Desktop/Native consumers.
