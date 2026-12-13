@@ -5,7 +5,7 @@ import { execFile, spawn, type ExecFileOptions } from 'node:child_process'
 import { cancelChildOnAbort, runFixtureWorker, stopFixtureChild, withFixtureProgress } from './helpers/fixture-progress.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { cp, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { cp, glob, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createConnection, createServer, type Server, type Socket } from 'node:net'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, relative, resolve } from 'node:path'
@@ -33,7 +33,6 @@ const ownerRelocationFixture = fileURLToPath(new URL('./fixtures/ctxmux-owner-re
 const liveRuntimeFenceFixture = fileURLToPath(new URL('./fixtures/ctxmux-live-runtime-fence.mjs', import.meta.url))
 const stopResponseLossFixture = fileURLToPath(new URL('./fixtures/ctxmux-stop-response-loss-worker.mjs', import.meta.url))
 const stopRecoveryFixture = fileURLToPath(new URL('./fixtures/ctxmux-stop-recovery-worker.mjs', import.meta.url))
-const ctxmuxRuntimeId = createHash('sha256').update(CTXMUX_MANIFEST_SHA256).digest('hex').slice(0, 24)
 const roots: string[] = []
 
 afterEach(async () => {
@@ -109,7 +108,7 @@ type StopResponseLossProxy = {
   restore(): Promise<void>
 }
 
-async function installStopResponseLossProxy(socketPath: string, signal: AbortSignal): Promise<StopResponseLossProxy> {
+async function installStopResponseLossProxy(socketPath: string, runId: string, signal: AbortSignal): Promise<StopResponseLossProxy> {
   const upstreamPath = join(dirname(socketPath), `.stop-${randomUUID().slice(0, 8)}.sock`)
   signal.throwIfAborted()
   await rename(socketPath, upstreamPath)
@@ -133,55 +132,35 @@ async function installStopResponseLossProxy(socketPath: string, signal: AbortSig
     const upstream = createConnection(upstreamPath)
     const pair = { downstream, upstream }
     pairs.add(pair)
-    let requestWindow = ''
-    let responseBuffer = ''
-    let recoverableStopRequested = false
     const remove = (): void => { pairs.delete(pair) }
-    downstream.on('data', (chunk: Buffer) => {
-      requestWindow = `${requestWindow}${chunk.toString('utf8')}`.slice(-64 * 1024)
-      if (requestWindow.includes('"type":"attach_recoverable_stop"')) {
-        recoverableStopRequested = true
-      }
-      if (!upstream.destroyed) upstream.write(chunk)
-    })
-    upstream.on('data', (chunk: Buffer) => {
-      responseBuffer += chunk.toString('utf8')
-      while (true) {
-        const newline = responseBuffer.indexOf('\n')
-        if (newline < 0) return
-        const line = responseBuffer.slice(0, newline)
-        responseBuffer = responseBuffer.slice(newline + 1)
-        let frame: unknown = null
-        try { frame = JSON.parse(line) } catch {}
-        if (
-          recoverableStopRequested &&
-          typeof frame === 'object' &&
-          frame !== null &&
-          !Array.isArray(frame) &&
-          (frame as { type?: unknown }).type === 'response'
-        ) {
-          if (!settled) {
-            settled = true
-            resolveDropped()
-          }
-          downstream.destroy()
-          upstream.destroy()
-          return
+    downstream.pipe(upstream)
+    const responses = createInterface({ input: upstream })
+    responses.on('error', fail)
+    responses.on('line', line => {
+      const frame = JSON.parse(line)
+      const response = frame.type === 'response' ? frame.response : null
+      // Drop only a successful receipt for the target Run. A refusal must reach Core.
+      if (response?.type === 'control_accepted' && response.receipt.type === 'stop' && response.run.id === runId) {
+        if (!settled) {
+          settled = true
+          resolveDropped()
         }
-        if (!downstream.destroyed) downstream.write(`${line}\n`)
+        downstream.destroy()
+        upstream.destroy()
+        return
       }
+      if (!downstream.destroyed) downstream.write(`${line}\n`)
     })
     downstream.once('error', (error) => {
       upstream.destroy()
-      if (!recoverableStopRequested) fail(error)
+      fail(error)
     })
     upstream.once('error', (error) => {
       downstream.destroy()
-      if (!recoverableStopRequested) fail(error)
+      fail(error)
     })
     downstream.once('close', remove)
     upstream.once('close', remove)
-    downstream.once('end', () => upstream.end())
     upstream.once('end', () => downstream.end())
   })
   server.once('error', fail)
@@ -230,16 +209,14 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       const packDirectory = join(root, 'pack')
       const packWorkspace = join(root, 'pack-workspace')
       const consumerDirectory = join(root, 'consumer')
-      const testUid = `t${process.pid}-${randomUUID().slice(0, 8)}`
-      const runtimeDirectory = join(await realpath('/tmp'), `amx-${testUid}-${ctxmuxRuntimeId}`)
+      const runtimeDirectory = await realpath(await mkdtemp(fixturePath('tmp/amx-')))
       roots.push(runtimeDirectory)
       await Promise.all([
         mkdir(packDirectory),
         mkdir(packWorkspace),
         mkdir(consumerDirectory, { recursive: true }),
         mkdir(join(consumerDirectory, 'bin'), { recursive: true }),
-        mkdir(join(root, 'helpers')),
-        mkdir(runtimeDirectory, { mode: 0o700 })
+        mkdir(join(root, 'helpers'))
       ])
       await writeFile(join(consumerDirectory, 'package.json'), JSON.stringify({
         name: 'agentmux-external-consumer',
@@ -258,7 +235,11 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
         expect(manifest.files.length).toBeGreaterThan(0)
         manifests.set(manifest.name, manifest)
         await mkdir(destination, { recursive: true })
-        for (const file of manifest.files) await cp(join(source, file), join(destination, file), { recursive: true })
+        for (const pattern of manifest.files) {
+          const files = await Array.fromAsync(glob(pattern, { cwd: source }))
+          expect(files, `${manifest.name} did not build ${pattern}`).not.toHaveLength(0)
+          for (const file of files) await cp(join(source, file), join(destination, file), { recursive: true })
+        }
         const privateManifest = structuredClone(manifest)
         if (privateManifest.scripts) delete privateManifest.scripts.prepack
         await writeFile(join(destination, 'package.json'), JSON.stringify(privateManifest))
@@ -629,7 +610,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
           agentSessionId: 'packed-stop-response-loss'
         })
         const stopResponseLossRun = stopResponseLossReady.run as { runId: string }
-        stopResponseLossProxy = await installStopResponseLossProxy(activeDaemon.socketPath, progress.signal)
+        stopResponseLossProxy = await installStopResponseLossProxy(activeDaemon.socketPath, stopResponseLossRun.runId, progress.signal)
         stopResponseLossWorker.stdin?.end('stop\n')
         const stopReservation = await readJsonLine(
           stopResponseLossLines,
