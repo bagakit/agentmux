@@ -233,9 +233,13 @@ export function HumanInbox() {
         draft={drafts.current.get(key)} onEdit={draft => drafts.current.set(key, draft)}
         back={() => settings(undefined)}
         collect={choice => {
-          drafts.current.delete(key)
+          const draft = drafts.current.get(key)
           settings(undefined)
-          void collectPage(current, choice)
+          void collectPage(current, choice).then(unconfirmed => {
+            if (drafts.current.get(key) !== draft) return
+            if (unconfirmed && draft) drafts.current.set(key, { ...draft, revision: unconfirmed })
+            else drafts.current.delete(key)
+          })
         }} />}
       <div className="hi-reading-pane" hidden={manage === key}>
         <MessageTimeline key={key} memory={memory} item={current} collected={status?.state === 'saved' || !!status && !collecting && status.item.revision !== selected?.revision} collecting={collecting}

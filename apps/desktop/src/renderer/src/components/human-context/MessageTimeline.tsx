@@ -192,8 +192,9 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
     <div className="hi-stream">
       <div className="hi-toolbar">
         <SearchInput aria-label="Search loaded messages" clearLabel="Clear message search"
-          value={query} spellCheck={false} placeholder={rows.length ? 'Search ' + rows.length + ' loaded messages' : 'Search loaded messages'} onValueChange={search} />
+          value={query} spellCheck={false} placeholder={rows.length === 1 ? 'Search 1 loaded message' : rows.length ? 'Search ' + rows.length + ' loaded messages' : 'Search loaded messages'} onValueChange={search} />
         {(term || hooks) && <small role="status">{messages.length} / {rows.length}</small>}
+        {!folded && stream.jump && <ConversationLatestButton label={stream.jump} onClick={stream.latest} />}
         <button aria-pressed={hooks} title="Hook times show when the batch was recorded for this version." onClick={() => onlyHooks(!hooks)}>Hook matches</button>
         <button className="icon-button" aria-label="Refresh messages" title="Refresh messages"
           disabled={page.busy} onClick={page.refresh}>
@@ -228,7 +229,6 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
           })}</div>
         </div>
       </div>
-      {!folded && stream.jump && <ConversationLatestButton label={stream.jump} onClick={stream.latest} />}
     </div>
     {active && <aside className="hi-thread" aria-label="Message thread" key={selected}
       onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); select(undefined) } }}>
@@ -237,6 +237,7 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
           onClick={() => select(undefined)}><SemanticIcon name="navigation.back" size={16} /></button>
         <h3>Thread</h3>
         <small>{threadCount(active)} loaded</small>
+        {thread.jump && <ConversationLatestButton label={thread.jump === 'Latest' ? 'Latest reply' : thread.jump} onClick={thread.latest} />}
       </header>
       <div className="hi-thread-log" tabIndex={0} role="region" aria-label="Thread messages" ref={thread.log}
         onScroll={({ currentTarget }) => thread.scroll(currentTarget)}>
@@ -251,7 +252,6 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
           </div>)}</div>
         </div>
       </div>
-      {thread.jump && <ConversationLatestButton label={thread.jump === 'Latest' ? 'Latest reply' : thread.jump} onClick={thread.latest} />}
     </aside>}
   </div></PreviewRevocations.Provider>
 }

@@ -10,12 +10,13 @@ export function recentDates(days: number) {
   return { from: localDateTime(end - days * day), to: localDateTime(end) }
 }
 
-export function CollectionRange({ value, onChange }: { value: RangeDraft; onChange(value: RangeDraft): void }) {
+export function CollectionRange({ value, onChange, children }: { value: RangeDraft; onChange(value: RangeDraft): void; children?: React.ReactNode }) {
   function preset(days: number) { onChange(recentDates(days)) }
   return <>
     <div className="context-actions" role="group" aria-label="Fill collection dates">
       <Button onClick={() => preset(7)}>Last 7 days</Button>
       <Button onClick={() => preset(30)}>Last 30 days</Button>
+      {children}
     </div>
     <ContextRange value={value} onChange={onChange} />
   </>

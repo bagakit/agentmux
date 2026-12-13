@@ -103,13 +103,19 @@
 .hi-info { font-size: 12px; text-align: center; color: var(--hi-muted); padding: 9px; }
 .hi-info > button { margin-inline-start: 8px; }
 .hi-timeline .conversation-latest-button {
-  position: absolute; z-index: 1; bottom: 10px; align-self: center;
+  flex: none; white-space: nowrap; padding-inline: 8px; color: var(--green);
   border: 1px solid var(--line-soft); background: var(--surface-1);
 }
 .hi-timeline .conversation-latest-button:hover { color: var(--green); border-color: var(--green-line); }
 .hi-thread { flex: 0 0 clamp(306px, 39%, 495px); border-left: 1px solid var(--line-soft); }
 .hi-thread > header { padding-inline: 12px; }
 .hi-thread > header small { margin-left: auto; }
+.hi-thread > header:has(.conversation-latest-button) small { display: none; }
+.hi-thread > header .conversation-latest-button { margin-left: auto; }
+/* Leave the footer's raised Mote control clear of the first column of avatars. */
+@media (max-width: 720px) {
+  .hi-log, .hi-thread-log { margin-bottom: 16px; padding-bottom: 2px; }
+}
 .hi-thread-log [data-reply='true'] { margin-left: 12px; padding-left: 5px; border-left: 1px solid var(--line-soft); }
 .hi-thread-log [data-reply='false'] { padding-bottom: 7px; }
 .hi-thread-log .hi-message .log-turn__text { max-width: 100%; }
@@ -143,6 +149,7 @@
   padding: 1px 9px; margin-block: 4px; font-size: 12px; border-radius: 6px;
   border: 1px solid var(--line-soft); background: var(--surface-2);
 }
+.hi-resource:has(> :is(img, audio, video)) { width: min(100%, 400px); box-sizing: border-box; }
 .hi-resource > bdi { flex: 1; overflow-wrap: anywhere; }
 .hi-resource > :is(img, audio, video) { flex-basis: 100%; min-width: 0; width: 100%; max-width: 380px; max-height: 270px; object-fit: contain; margin-block: 4px; }
 .hi-resource button:disabled { cursor: wait; opacity: .6; }

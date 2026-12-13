@@ -2,19 +2,30 @@ import { useState } from 'react'
 import type { ContextRange, HumanSource } from '@agentmux/core'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { CollectionRange, recentDates, SavedSpan } from '../settings/context/CollectionRange'
-import { parseRange, RangeLabel, type RangeDraft } from '../settings/context/ContextRange'
+import { localDateTime, parseRange, RangeLabel, type RangeDraft } from '../settings/context/ContextRange'
 import { humanConnectorName, larkDocument } from '../settings/context/HumanConnectorCatalog'
 import '../settings/context/context-settings.css'
 
 export type DateDraft = { revision: string; dates: RangeDraft }
 export type CollectionChoice = { keepText?: boolean; range?: ContextRange; restartWindow?: true; cancelRange?: ContextRange }
 
+// A day is a local calendar day. Include the last saved instant even for a
+// single message, and avoid asking for future hours when the last day is today.
+function savedDates(span: NonNullable<HumanSource['savedSpan']>): RangeDraft {
+  const start = new Date(span.earliestAt).setHours(0, 0, 0, 0)
+  const end = new Date(span.latestAt).setHours(24, 0, 0, 0)
+  return {
+    from: localDateTime(Math.max(0, start)),
+    to: localDateTime(Math.min(end, Math.max(span.latestAt + 1, Date.now())))
+  }
+}
+
 /** Returning from another chat may restore dates, but never approval of a different source revision. */
 export function ConversationCollection({ item, busy, collect, back, draft, onEdit }: {
   item: HumanSource; busy: boolean; collect(choice: CollectionChoice): void; back(): void
   draft: DateDraft | undefined; onEdit(next: DateDraft): void
 }) {
-  const { enabled, source, revision, retention, coverage, range } = item
+  const { enabled, source, revision, retention, coverage, range, savedSpan } = item
   const [original, review] = useState(draft?.revision ?? revision)
   const [dates, edit] = useState(() => draft?.dates ?? recentDates(7))
   const requested = parseRange(dates)
@@ -54,10 +65,13 @@ export function ConversationCollection({ item, busy, collect, back, draft, onEdi
           </div>}
         </> : <>
           <p>Collect all pages for these dates. You can pause after any page. Regular checks keep their place.</p>
-          <CollectionRange value={dates} onChange={update} />
+          <CollectionRange value={dates} onChange={update}>
+            {savedSpan && <Button onClick={() => update(savedDates(savedSpan))}
+              title="Fill the local dates from the earliest to the latest saved record, including any gaps.">Use saved dates</Button>}
+          </CollectionRange>
           <div className="context-actions hi-actions">
             <Button variant="primary" disabled={!requested}
-              onClick={() => requested && collect({ keepText, range: requested })}>
+              onClick={() => { if (requested) { update(dates); collect({ keepText, range: requested }) } }}>
               {keepText ? 'Enable full messages and import' : 'Collect date range'}
             </Button>
           </div>

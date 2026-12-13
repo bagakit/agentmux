@@ -37,6 +37,7 @@ export function useConversationCollection() {
     let received = 0, written = 0, pages = 0
     const progress = () => pages ? pages + (pages === 1 ? ' page' : ' pages') + ' · ' + written + ' saved. ' : ''
     const enable = choice.keepText && item.retention === 'metadata'
+    const policyNote = enable ? 'Text setting saved. ' : ''
     try {
       if (choice.cancelRange) {
         const result = await api.userContext.call('context.source', {
@@ -58,11 +59,11 @@ export function useConversationCollection() {
           ...(!pages && choice.restartWindow && { restartWindow: true })
         })
         if (updated.issue) {
-          remember({ item: updated, message: progress() + updated.issue, state: 'failed' })
+          remember({ item: updated, message: policyNote + progress() + updated.issue, state: 'failed' })
           return
         }
         if (!page) {
-          remember({ item: updated, state: 'opened', message: progress() + 'No page receipt. Showing the latest saved messages.' })
+          remember({ item: updated, state: 'opened', message: policyNote + progress() + 'No page receipt. Showing the latest saved messages.' })
           return
         }
         pages++
@@ -83,6 +84,8 @@ export function useConversationCollection() {
       const reason = presentError(error) || 'Check the original source.'
       const message = enable && confirmed !== item ? 'Full messages enabled. Import unconfirmed. ' + reason : reason
       remember({ item: confirmed, message: progress() + message, state: 'failed' })
+      // Return the acknowledged policy revision, never guess that dates arrived.
+      if (choice.range && pages === 0) return confirmed.revision
     } finally {
       imports.current.delete(id)
     }
