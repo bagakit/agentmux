@@ -55,6 +55,14 @@ const outputs = {
 } satisfies HumanSourceResultMap
 const methods = Object.keys(inputs) as (keyof typeof inputs)[]
 
+it('accepts an optional source-local self sender only in receipts', () => {
+  const parse = (selfSenderId: unknown) => result('context.sources', { sources: [{ ...status, selfSenderId }], next: null }, { source })
+  expect(parse('user').sources[0]?.selfSenderId).toBe('user')
+  for (const bad of [undefined, null, false, 1, '', '  ', 'a\nb', 'x'.repeat(4097)]) expect(() => parse(bad)).toThrow()
+  expect(() => params('context.source', { ...policy, selfSenderId: 'user' })).toThrow()
+  expect(result('context.source', status, policy)).not.toHaveProperty('selfSenderId')
+})
+
 it('distinguishes an unknown saved span from an empty archive and inclusive event times', () => {
   const parse = (entry: unknown) => result('context.sources', { sources: [entry], next: null }, { source }).sources[0]
   expect(parse(status)).not.toHaveProperty('savedSpan')

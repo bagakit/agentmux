@@ -65,6 +65,22 @@ it.each(['feishu', 'slack'])('diagnoses local %s setup without disclosing a path
   expect(transport).not.toHaveBeenCalled()
 })
 
+it('derives display sender IDs only from exact account shapes and never performs an account probe', () => {
+  const channels = createUserContextChannels(directory)
+  const sender = (id: string, account: string) => channels.find(c=>c.adapterId===id)?.selfSenderId?.(account)
+  expect(sender('feishu', 'ou_owner')).toBe('ou_owner')
+  expect(sender('feishu-cli', 'feishu:work:cli_demo:ou_owner')).toBe('ou_owner')
+  expect(sender('feishu-cli', 'lark:team:cli_demo:ou_global')).toBe('ou_global')
+  expect(sender('slack', 'T01:W02')).toBe('W02')
+  expect(sender('slack', 'T02:U11')).toBe('U11')
+  for (const account of ['owner', 'ou_owner', 'wrong:team:cli_demo:ou_owner', 'lark:team:app:ou_owner'])
+    expect(sender('feishu-cli', account)).toBeUndefined()
+  expect(sender('feishu', 'feishu:work:cli_demo:ou_owner')).toBeUndefined()
+  for (const account of ['owner', 'U11', 'T01:B11', 'T01:U11:W02', 'X:U11'])
+    expect(sender('slack', account)).toBeUndefined()
+  expect(transport).not.toHaveBeenCalled()
+})
+
 it('discovers both identities from the actual built-ins without opening a connection or requiring credentials', () => {
   const channels = createUserContextChannels(join(directory, 'empty'))
   expect(channels.map(({ adapterId, capabilities }) => ({ adapterId, capabilities }))).toEqual([

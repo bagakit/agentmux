@@ -466,6 +466,39 @@ it('offers only enabled discovery methods and enforces the same set on calls', a
   expect(searchGroups).not.toHaveBeenCalled()
 })
 
+it('keeps Slack self display local to each original team and never infers it for an unknown adapter', async () => {
+  const f = fixture()
+  writeFileSync(join(f.root, 'slack-user-token'), 'xoxp-first-test', { mode: 0o600 })
+  vi.stubEnv('AGENTMUX_SLACK_USER_TOKEN_FILE', undefined)
+  let team = ''
+  const transport = vi.fn(async (url: string) => {
+    const api = new URL(url)
+    if (api.pathname === '/api/auth.test') return Response.json({ ok:true, team_id:team, user_id:'U123' })
+    expect(api.pathname).toBe('/api/conversations.history')
+    return Response.json({ ok:true, has_more:false, messages:[{type:'message',user:'U123',
+      ts:`${historySecond}.100000`,text:'same'}], response_metadata:{next_cursor:''} })
+  })
+  vi.stubGlobal('fetch', transport)
+  const owner = f.open(true)
+  const unknown = { adapterId:'unavailable', accountId:'T1:U123', channelId:'C1' }
+  const offline = await owner.call('context.source',{...settings,source:unknown,enabled:false},person)
+  expect(offline).not.toHaveProperty('selfSenderId')
+  const range = { from:historySecond * 1000, to:historySecond * 1000 + 1000 }
+  const sources = ['T1','T2'].map(id=>({adapterId:'slack',accountId:id+':U123',channelId:'C1'}))
+  for (const saved of sources) {
+    team = saved.accountId.split(':')[0]!
+    await owner.call('context.source',{...settings,source:saved},person)
+    expect(await owner.call('context.collect',{source:saved,range},person)).toMatchObject({selfSenderId:'U123',issue:null})
+    const page = await owner.call('context.sources',{source:saved,previews:true},person)
+    expect(page.sources).toMatchObject([{source:saved,selfSenderId:'U123',latest:{senderId:'U123'}}])
+  }
+  const query = await owner.call('context.query',{sources},person)
+  expect(query.items.map(row=>row.ref.source)).toEqual(sources)
+  expect(query.sources.every(saved=>!('selfSenderId' in saved))).toBe(true)
+  expect(transport).toHaveBeenCalledTimes(4)
+  expect(f.authorize).not.toHaveBeenCalled()
+})
+
 it('follows one CLI private search hit through collection and scoped reading, keeping OpenAPI independent', async () => {
   const f = fixture()
   const id = 'ou_person'
@@ -474,7 +507,7 @@ it('follows one CLI private search hit through collection and scoped reading, ke
   const account = { adapterId:'feishu-cli',accountId:'feishu:work:cli_demo:ou_person' }
   const at = historySecond * 1000
   const range = { from:at, to:at + 1000 }
-  const item = { chat_id:'oc_private',message_id:'om_copy',create_time:String(at),sender:{id:'ou_sender'},
+  const item = { chat_id:'oc_private',message_id:'om_copy',create_time:String(at),sender:{id},
     msg_type:'text',body:{content:JSON.stringify({text:'Shared original'})} }
   writeFileSync(join(f.root,'config.json'),'fixture')
   writeFileSync(join(f.root,'lark-cli'),`#!${process.execPath}
@@ -537,16 +570,22 @@ else if (command==='im' && method==='+chat-search') {
   expect(await cli('sources',{})).toEqual({sources:[],next:null})
   const originalPolicy = await cli('source',{...policy,createOnly:true,displayName:hit.conversations[0].name})
   expect(originalPolicy.backgroundSource).toEqual(direct)
+  expect(originalPolicy.selfSenderId).toBe(id)
   expect(await cli('source',{...policy,createOnly:true,continuous:true})).toEqual({ ...originalPolicy, existing:true })
   await expect(owner.call('context.source',{...policy,continuous:true},person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
-  expect(await cli('collect',{source,range})).toMatchObject({source,issue:null,more:false,page:{received:1,written:1}})
+  expect(await cli('collect',{source,range})).toMatchObject({source,selfSenderId:id,issue:null,more:false,page:{received:1,written:1}})
   expect(fetch).not.toHaveBeenCalled()
   expect(f.authorize).not.toHaveBeenCalled()
   await owner.call('context.source',{...policy,source:direct,displayName:'OpenAPI copy'},person)
   expect((await owner.call('context.collect',{source:direct,range},person)).page).toEqual({received:1,written:1})
   expect(fetch).toHaveBeenCalledTimes(2)
   const reopened = f.open(true)
-  expect((await reopened.call('context.sources',{source},person)).sources[0]).toMatchObject({source,displayName:'陈'})
+  expect((await reopened.call('context.sources',{source},person)).sources[0]).toMatchObject({source,displayName:'陈',selfSenderId:id})
+  const previews = await cli('sources', { previews: true })
+  expect(previews.sources).toHaveLength(2)
+  for (const saved of [source, direct])
+    expect(previews.sources).toContainEqual(expect.objectContaining({ source:saved,selfSenderId:id,latest:expect.objectContaining({ senderId:id }) }))
+  expect(fetch).toHaveBeenCalledTimes(2)
   expect((await reopened.call('context.history',{source},person)).events[0]).toMatchObject({text:'Shared original'})
   const sources = [direct,source]
   const first = await cli('query',{sources,limit:1})
