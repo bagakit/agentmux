@@ -981,9 +981,15 @@ function startLiveChanges(ref: ConversationRef, port: ConversationReaderPort, st
       const sample = async (): Promise<LoadedBatch> => {
         const result = await changesBatch(ref, { ...port, signal }, { ...state, changeSource: source }, work.limit,
           id => (orders ??= new Map(acceptedRows.map(record => [record.id, record.order]))).get(id), supplemental, coverage)
-        // A sample started before the wake can be empty. Refresh it here
-        // instead of publishing an empty revision or waiting for its peer.
+        // A stale empty sample still owes a fresh read. Between requests,
+        // leave its cut for the next reader to coalesce with any new wake.
         if (delta.refresh && sameLiveBatch(result, lower, coverage)) {
+          signal.throwIfAborted()
+          if (!work.readers) {
+            work.remaining = work.remaining.filter(other => other !== delta)
+            work.next.set(source, cut)
+            return result
+          }
           delete delta.refresh
           return sample()
         }
