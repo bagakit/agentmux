@@ -1,3 +1,5 @@
+import { AGENT_OBSERVATION_TOOL_ID } from '@agentmux/core/output-throughput'
+import { MachineOutputObservation } from './machine-output-observation.js'
 import { parseToolkitSnapshot, parseToolkitPerformanceRecoveryInput, type ToolkitPerformanceRecoveryInput } from '@agentmux/core/toolkit'
 import { parseToolkitResultDocument } from '@agentmux/core/toolkit-result-document'
 import { openToolkitResultChannel } from '@agentmux/core/toolkit-result-channel'
@@ -747,8 +749,9 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
 }
 
 
-/** The sole public Toolkit port routes built-in observations and configured scripts to the same RawRun owner. */
+/** Read-only observations and executable tools share the public Toolkit port. */
 export class ToolkitOwner implements AgentMuxToolkitPort {
+  private readonly output = new MachineOutputObservation()
   private readonly performance: PerformanceToolkitOwner
   private readonly custom: CustomToolkitOwner
   constructor(private readonly args: { openRunPort(): Promise<ToolkitRunPort>; launch(): PerformanceLaunch
@@ -776,6 +779,7 @@ export class ToolkitOwner implements AgentMuxToolkitPort {
   async execute(request: ToolkitRequest, signal: AbortSignal, context?: AgentMuxNameContext): Promise<ToolkitResult> {
     if (request.operation === 'toolkit.list') return { operation: request.operation, tools: [
       { kind: 'metrics', toolId: 'performance', name: 'Performance', readonly: true },
+      { kind: 'throughput', toolId: AGENT_OBSERVATION_TOOL_ID, name: 'Agent observation', readonly: true },
       ...bundledToolkitTools(this.args.launch(), this.args.config.current).map(tool => ({ kind: 'script' as const, toolId: tool.id, name: tool.name, readonly: true, revision: tool.revision, icon: tool.icon, enabled: tool.enabled, statusBar: tool.statusBar, ...(tool.mode ? { mode: tool.mode } : {}), ...(tool.display ? { display: true } : {}) })),
       ...await Promise.all(toolkitTools(this.args.config.current).map(async tool => {
         if (!('kind' in tool)) return { kind: 'script' as const, toolId: tool.id, name: tool.name, readonly: false as const,
@@ -797,6 +801,10 @@ export class ToolkitOwner implements AgentMuxToolkitPort {
       const result = await executeToolkitConfig(request, this.args.config)
       await this.load()
       return result
+    }
+    if (request.toolId === AGENT_OBSERVATION_TOOL_ID) {
+      if (request.operation === 'toolkit.get') return { operation: request.operation, snapshot: await this.output.inspect(signal) }
+      throw new AgentMuxError('Agent observation is read-only.', 'INVALID_CONTROL_REQUEST')
     }
     if (request.operation === 'toolkit.stop' && (request.cancelPendingLaunch || request.releasePendingLaunch)) {
       if (!request.executionId || request.toolId === 'performance') throw new AgentMuxError('Use the exact pending TUI execution.', 'INVALID_CONTROL_REQUEST')
@@ -820,8 +828,9 @@ export class ToolkitOwner implements AgentMuxToolkitPort {
     throw new AgentMuxError('Watch requires the subscription port.', 'INVALID_CONTROL_REQUEST')
   }
   async subscribe(toolId: string, snapshot: (value: ToolkitSnapshot) => void, end: (error?: Error) => void, signal: AbortSignal, options?: { captureFailure?: true; includeFailureEvidence?: true; evaluateOnDisplay?: boolean }) {
+    if (toolId === AGENT_OBSERVATION_TOOL_ID) return this.output.subscribe(snapshot, end, signal)
     return toolId === 'performance' ? await this.performance.subscribe('performance', snapshot, end, signal, options)
       : await this.custom.subscribe(toolId, snapshot, end, signal, options)
   }
-  async dispose(): Promise<void> { await Promise.all([this.performance.dispose(), this.custom.dispose()]) }
+  async dispose(): Promise<void> { this.output.dispose(); await Promise.all([this.performance.dispose(), this.custom.dispose()]) }
 }
