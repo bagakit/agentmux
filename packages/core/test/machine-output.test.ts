@@ -55,7 +55,7 @@ it('counts external responses once across both native trees, including only the 
   const result = await sample(lease.signal)
   expect(result).toEqual({ observedAt: now, windowMs: 300000, outputTokens: 29, activeSessions: 4, sources: 4,
     partial: false, providers: ['claude', 'codex'], samples: Array.from({ length: 30 }, (_, i) => ({
-      at: now - (29 - i) * 10000, outputTokens: i === 0 ? 2 : i === 28 ? 9 : i === 29 ? 18 : 0 })) })
+      at: now - (29 - i) * 10000, outputTokens: i === 0 ? 2 : i === 29 ? 27 : 0 })) })
 })
 
 it('requires a matching native origin and exact response, preserving healthy coverage on a bad sibling', async () => {
@@ -215,4 +215,36 @@ it('gives each physical read its own stall budget even when discovery runs longe
   await expect(sample(lease.signal)).resolves.toMatchObject({
     observedAt: afterDiscovery, sources: 1, activeSessions: 1, outputTokens: 5, partial: false
   })
+})
+
+it('discovers changed executor roots beside external defaults and releases removed sources', async () => {
+  const custom = join(root, 'custom')
+  const dir = join(custom, 'sessions')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(codex, 'rollout-default.jsonl'), jsonl(header('default'), response(-5000, 'one', 3)))
+  await writeFile(join(dir, 'rollout-extra.jsonl'), jsonl(header('extra'), response(-2000, 'two', 7)))
+  const executor = { providerId: 'codex', env: { CODEX_HOME: custom } }
+  let entries = [executor, executor]
+  const read = createMachineOutputReader(() => entries)
+  await expect(read(lease.signal)).resolves.toMatchObject({ outputTokens: 10, sources: 2 })
+  entries = []
+  await expect(read(lease.signal)).resolves.toMatchObject({ outputTokens: 3, sources: 1 })
+  entries = [executor]
+  await expect(read(lease.signal)).resolves.toMatchObject({ outputTokens: 10, sources: 2 })
+})
+
+it('keeps the latest receipt for one response in the same bucket across warm and cold windows', async () => {
+  const path = join(codex, 'rollout-same.jsonl')
+  await writeFile(path, jsonl(header('same'), response(-299000, 'same', 8)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 8 })
+  await appendFile(path, jsonl(response(-1000, 'same', 8)))
+  const warm = await sample(lease.signal)
+  expect(warm.outputTokens).toBe(8)
+  expect(warm.samples.at(-1)?.outputTokens).toBe(8)
+  vi.mocked(Date.now).mockReturnValue(now + 2000)
+  const next = await sample(lease.signal)
+  expect(next.outputTokens).toBe(8)
+  const fresh = new AbortController()
+  try { expect(await sample(fresh.signal)).toEqual(next) }
+  finally { fresh.abort() }
 })
