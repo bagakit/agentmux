@@ -124,6 +124,7 @@ try {
       ['recopy-automatic-session', 'original automatic Session snapshot'],
       ['race-private-split', 'pending extent split'],
       ['leave-live-extents-shared', 'original automatic Session snapshot'],
+      ['rewrite-session-clone', 'original automatic Session snapshot'],
       ['hold-session-clone-lock', 'admits a second Store write after'],
       ['ignore-session-clone-generation', 'admits a second Store write before'],
       ['abandon-interrupted-session-lock', 'admits a second Store write after']

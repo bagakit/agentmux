@@ -12,7 +12,7 @@ import { cloneNativeFile } from '../src/native-file-clone.js'
 import { terminalPromptPhaseOperationIdentity } from '../src/prompt-submission-record.js'
 import { DatabaseSync } from 'node:sqlite'
 
-type BackupIo = (operation: 'clone' | 'copy' | 'link' | 'sync' | 'lstat' | 'open' | 'read', path: string, bytes?: number) => void
+type BackupIo = (operation: 'clone' | 'copy' | 'link' | 'sync' | 'lstat' | 'open' | 'read' | 'write', path: string, bytes?: number) => void
 const control = vi.hoisted(() => ({ directoryFailure: '', afterTarget: '', availableBytes: undefined as bigint | (() => bigint) | undefined,
   rejectClone: false,
   splitWrite: undefined as (() => Promise<void>) | undefined,
@@ -57,11 +57,13 @@ vi.mock('node:fs/promises', async original => {
     : Promise.resolve({ bavail: typeof control.availableBytes === 'function' ? control.availableBytes() : control.availableBytes, bsize: 1n }), open: async (path: any, ...args: any[]) => {
     if (args[0] === 'wx' && String(path).includes('/operation.json.')) await control.beforeRecord?.(String(path))
     const file = await (fs.open as any)(path, ...args)
-    if (control.splitWrite && basename(String(path)) === 'database.sqlite') {
+    if ((control.splitWrite || control.backupIo) && basename(String(path)) === 'database.sqlite') {
       const write = file.write.bind(file)
       file.write = async (...args: unknown[]) => {
         await control.splitWrite?.()
-        return write(...args)
+        const result = await write(...args)
+        control.backupIo?.('write', String(path), result.bytesWritten)
+        return result
       }
     }
     if (control.backupIo) {
@@ -556,20 +558,22 @@ it.each(['before', 'after'] as const)('admits a second Store write %s taking an 
 
 // Observe the kernel's actual extent-map identity on the volume under test.
 // Elapsed time alone cannot distinguish a detached snapshot from a warm cache.
-async function cloneId(path: string) {
+async function extentAttribute(path: string, attribute: number) {
   const koffi = createRequire(import.meta.url)('koffi') as typeof import('koffi')
   const get = koffi.load('/usr/lib/libSystem.B.dylib').func('int fgetattrlist(int fd, const void *attributes, void *result, size_t size, unsigned long options)')
   const attributes = Buffer.alloc(24), result = Buffer.alloc(64)
   attributes.writeUInt16LE(5)
   attributes.writeUInt32LE(0x80000000, 4) // ATTR_CMN_RETURNED_ATTRS
-  attributes.writeUInt32LE(0x100, 20) // ATTR_CMNEXT_CLONEID
+  attributes.writeUInt32LE(attribute, 20)
   const file = await open(path, 'r')
   try {
     expect(get(file.fd, attributes, result, result.length, 0x20)).toBe(0)
-    expect(result.readUInt32LE(20)).toBe(0x100)
+    expect(result.readUInt32LE(20)).toBe(attribute)
     return result.readBigUInt64LE(24)
   } finally { await file.close() }
 }
+const cloneId = (path: string) => extentAttribute(path, 0x100) // ATTR_CMNEXT_CLONEID
+const privateBytes = async (path: string) => Number(await extentAttribute(path, 0x8)) // ATTR_CMNEXT_PRIVATESIZE
 
 it('keeps the original automatic Session snapshot and retries a racing write without a full online copy when cloning is qualified', async ({ task }) => {
   const path = await root(), store = new AgentMuxFileAgentSessionStore(join(path, 'sessions.sqlite'))
@@ -603,7 +607,11 @@ it('keeps the original automatic Session snapshot and retries a racing write wit
     expect(await cloneId(join(path, 'probe'))).toBe(await cloneId(store.path))
     await unlink(join(dirname(store.path), 'probe'))
   }
-  control.backupIo = op => { if (op === 'clone') clones++ }
+  let splitBytes = 0
+  control.backupIo = (op, _file, bytes) => {
+    if (op === 'clone') clones++
+    if (op === 'write') splitBytes += bytes!
+  }
   const readCut = async (generationId: string, updatedAt: number) => {
     const { manifest } = await recovery.readManifest(generationId)
     const members = manifest.sources[0]!.members
@@ -612,6 +620,7 @@ it('keeps the original automatic Session snapshot and retries a racing write wit
     const snapshot = new AgentMuxFileAgentSessionStore(file('database'))
     expect(await snapshot.readMetadata(agentSessionId)).toMatchObject({ agentSessionId, run, updatedAt })
     expect((await snapshot.readPromptAdmission(agentSessionId, run, submissionId))?.admission).toMatchObject(admission)
+    return file('database')
   }
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
   try {
@@ -644,7 +653,8 @@ it('keeps the original automatic Session snapshot and retries a racing write wit
     const raced = await capturing
     expect(raced.gaps).toEqual([])
     expect(recovery.status()).toMatchObject({ pending: true, issue: null })
-    await readCut(raced.generationId, 1)
+    const racedDatabase = await readCut(raced.generationId, 1)
+    const racedWriteBytes = splitBytes
     expect(control.checks).toContainEqual({ kind: 'digest', automatic: true })
     expect(control.checks.every(check => check.automatic === true)).toBe(true)
     control.checks.length = 0
@@ -668,9 +678,31 @@ it('keeps the original automatic Session snapshot and retries a racing write wit
     expect(control.checks.every(check => check.automatic === true)).toBe(true)
     expect(settled.gaps).toEqual([])
     expect(recovery.status()).toMatchObject({ pending: false, issue: null })
-    await readCut(settled.generationId, 2)
+    const settledDatabase = await readCut(settled.generationId, 2)
+    const database = await lstat(store.path)
+    let cloneCost
+    if (qualified) {
+      // Count only private Session database writes. The retry contains a real
+      // commit, so replay the notification once more at its stable revision.
+      const writeBytes = splitBytes
+      recovery.changed('core.sessions')
+      const replay = await automatic()
+      expect(replay.generationId).toBe(settled.generationId)
+      expect(recovery.status().pending).toBe(false)
+      const replayWriteBytes = splitBytes - writeBytes
+      // Sample distinct published database objects together, after the owner settles.
+      expect(racedDatabase).not.toBe(settledDatabase)
+      const racedPrivateBytes = await privateBytes(racedDatabase)
+      const settledPrivateBytes = await privateBytes(settledDatabase)
+      const retainedBytes = racedPrivateBytes + settledPrivateBytes
+      cloneCost = { writeBytes, replayWriteBytes, retainedBytes, racedPrivateBytes, settledPrivateBytes }
+      expect(retainedBytes, 'Published Session cuts must share untouched history').toBeLessThanOrEqual(512 * 1024)
+      expect(racedWriteBytes).toBe(database.blksize)
+      expect(writeBytes - racedWriteBytes).toBe(database.blksize)
+      expect(replayWriteBytes).toBe(0)
+    }
     Object.assign(task.meta, { benchmark: { sessionSnapshot: {
-      databaseBytes: (await lstat(store.path)).size, qualified: Number(qualified), clones, onlineCopies: online.mock.calls.length,
+      databaseBytes: database.size, qualified: Number(qualified), clones, onlineCopies: online.mock.calls.length, ...cloneCost,
       automaticCuts, writesDuringVerification, raceGaps: raced.gaps.length, retryGaps: settled.gaps.length
     } } })
     expect(online).toHaveBeenCalledTimes(qualified ? 0 : 2)
