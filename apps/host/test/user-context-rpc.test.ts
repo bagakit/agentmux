@@ -183,3 +183,38 @@ it('real local CLI, authenticated Main, original role and schedule occurrence us
   await expect(asMain.call('context.events',ref)).rejects.toThrow()
   expect((await rpc.call('context.inspect',op)).messageId).toBe('platform')
 },90000)
+
+it('reads one exact personal attachment through the compiled context resource command', async () => {
+  const f = await createMoteInputFixture()
+  closes.push(f.close)
+  const user = { assertCurrent: async () => {} }
+  const resource = vi.fn<NonNullable<UserContextChannel['resource']>>(async (original, event, key, current) => {
+    await current()
+    expect([original,event.id,key]).toEqual([source,'native','file_1'])
+    return Buffer.from('example')
+  })
+  const owner = new ContextMux({
+    path: join(f.root,'context.sqlite'), authorize: vi.fn(), profile: vi.fn(),
+    channels: [{ adapterId:source.adapterId, account:async () => source.accountId, resource,
+      collect:async () => ({ cursor:'done',more:false,events:[
+        { id:'native',kind:'file',resources:['file_1'],text:'Report.pdf',senderId:'person',at:1 }
+      ] }) }]
+  })
+  closes.push(() => owner.close())
+  await owner.call('context.source',{source,enabled:true,retention:'full'},user)
+  await owner.call('context.collect',{source},user)
+  const server = new AgentMuxControlServer({ socketPath:join(f.root,'resource.sock'),coreClients:f.coreClients,userContext:owner })
+  await server.start()
+  closes.push(() => server.stop())
+  async function read(method:string, input:object) {
+    const result = await runCompiledObjectCli(['--endpoint','unix:' + server.path,'context',method,'--input','-'],
+      objectCliEnvironment(f.root),JSON.stringify(input),30000)
+    expect(result.code,result.stderr + result.stdout).toBe(0)
+    return JSON.parse(result.stdout).result
+  }
+  const { events } = await read('history',{source,recent:true,bodies:true})
+  expect(resource).not.toHaveBeenCalled()
+  const request = {source,sequence:events[0].sequence,resourceId:events[0].resources[0]}
+  expect(await read('resource',request)).toEqual({...request,mimeType:'application/octet-stream',base64:'ZXhhbXBsZQ=='})
+  expect(resource).toHaveBeenCalledTimes(1)
+}, 90000)

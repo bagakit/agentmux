@@ -271,7 +271,7 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
       const page = await call('context.events', ref)
       expect(page).toMatchObject({ events: [{ text: 'private' }], next: null })
       const origin = { ...ref, sequence: page.events[0]!.sequence }
-      expect(await call('context.read', origin)).toEqual({ ...item, ...origin })
+      expect(await call('context.read', origin)).toEqual({ source: item.source, event: item.event, ...origin })
       expect(await rpc.call('context.ls', { target })).toMatchObject({ subscriptions: [{ ...grant, pending: true, reviewed: 0 }] })
       expect(await api.automation.call('automation.history', { target, from: 0, to: Date.now() })).toEqual({
         events: [], buckets: [], next: null
