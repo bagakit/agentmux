@@ -8,7 +8,7 @@ import type { ScratchTopicSnapshot } from '../../../shared/contracts'
 import { originalTopicAddress } from '../../../shared/space-addresses'
 import { matchesSpaceQuery } from './space-tree-navigation'
 import { useAppStore } from '../store'
-import type { NavigationState } from './desktop-focus-navigation'
+import { workbenchSelectionCatalog, type NavigationState } from './desktop-focus-navigation'
 import { scratchTopicsForConfig } from './scratch-topic-snapshots'
 import { workbenchNavigationSources } from './workbench-navigation-catalog'
 
@@ -101,8 +101,22 @@ export function useDesktopProjectCatalog() {
 
 export async function focusProjectZone(spaceId: string, zoneId: string, position?: { tabId: string; regionId: string }): Promise<void> {
   try {
-    const result = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: mintObjectId(),
-      operation: 'focus', target: { kind: 'space', spaceId, zoneId, ...position }, inputPolicy: 'preserve' })
+    const state = useAppStore.getState()
+    let display: { displayWorkspaceId: string; groupId: string } | undefined
+    if (position) {
+      const placements = workbenchSelectionCatalog(state).locations.filter(location =>
+        location.spaceId === spaceId && location.zoneId === zoneId &&
+        location.tabId === position.tabId && location.regionId === position.regionId)
+      // A shared Tab can have many displays. Prefer its own Workspace and active group.
+      const original = state.tabs[position.tabId]?.workspaceId
+      const home = placements.filter(item => item.displayWorkspaceId === original)
+      const choices = home.length ? home : placements
+      const match = choices.find(item => state.layouts[item.displayWorkspaceId]?.activeGroupId === item.groupId) ?? choices[0]
+      if (!match) throw new Error('The original tab is no longer displayed. Refresh the project to check its position.')
+      display = { displayWorkspaceId: match.displayWorkspaceId, groupId: match.groupId }
+    }
+    const result = await state.executeControl({ schemaVersion: 5, requestId: mintObjectId(),
+      operation: 'focus', target: { kind: 'space', spaceId, zoneId, ...position, ...display }, inputPolicy: 'preserve' })
     if (result.operation !== 'focus' || result.navigation.state === 'rejected' || result.navigation.state === 'unconfirmed') {
       const detail = result.operation === 'focus' ? result.issues.map(issue => `${issue.message} ${issue.recovery}`).join('\n') : ''
       throw new Error(detail || 'Zone navigation is unconfirmed. The original workface is kept. Inspect this Space and retry the exact Zone.')
