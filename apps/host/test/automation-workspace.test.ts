@@ -12,6 +12,7 @@ import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-sto
 import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
 import { createAutomationPort } from '../src/automation-workspace.js'
 import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service.js'
+import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { arrangement, workspaceFixture } from './automation-workspace-fixture.js'
 
 const user: AgentMuxRpcCallContext = { transport: 'unix', principal: { kind: 'user', id: 'local-user:' + (process.getuid?.() ?? 'current') } }
@@ -161,6 +162,56 @@ it('surfaces Goal, recording and event rules through their original owners witho
   expect(JSON.stringify(page)).not.toContain('private')
   expect(c.collect).not.toHaveBeenCalled()
   expect(c.send).not.toHaveBeenCalled()
+})
+
+it('reads each event Agent binding once on the authorized page and retains events with unknown identities', async () => {
+  const owner = await rpcOwnerFixture(['alice', 'bob'])
+  cleanup.push(owner.close)
+  const { agentId: a } = await owner.client.retainAgentIdentity('alice')
+  const { agentId: b } = await owner.client.retainAgentIdentity('bob')
+  const c = fixture(true, undefined, undefined, undefined, new AutomationRuntime(() => 0))
+  c.host.runner.start({ resource: async () => ({ path: '/private' }), threads: { validateDestination: async () => {} } as never })
+  for (const [subscriptionId, agentId] of [['a', a], ['b', a], ['c', b], ['d', 'missing'], ['e', null]] as const) {
+    await c.grant(subscriptionId, subscriptionId)
+    await c.host.automationHooks.call('automation.hook', { subscriptionId, target, enabled: true,
+      rule: { event: 'group', prompt: 'private event', debounceMs: 0, maxWaitMs: 5000, revision: 0,
+        destination: agentId ? { kind: 'agent', agentId } : { kind: 'thread', threadId: a } } }, person)
+  }
+  const store = ContinuousProgressLoopStore.forUserData(owner.root)
+  await store.save([arrangement('saved', { targetAgentId: a })])
+  const progress = new ContinuousProgressLoopManager(store, async () => { throw Error('Unexpected delivery') }, () => 100)
+  cleanup.push(() => progress.stop())
+  await progress.start()
+  const read = vi.spyOn(owner.client, 'readAgentIdentity')
+  const retain = vi.spyOn(owner.client, 'retainAgentIdentity')
+  const automation = createAutomationPort({ progress, store, readSharing: c.host.readSharing,
+    readAgentIdentity: id => owner.client.readAgentIdentity(id) })
+  const service = new AgentMuxRpcService({ coreClients: owner.coreClients, automation })
+  cleanup.push(() => service.dispose())
+  const query = { ...all, kind: 'event', limit: 2 } as const
+  await expect(service.call('automation.list', query, { ...user, principal: { kind: 'user', id: 'other' } }))
+    .rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(read).not.toHaveBeenCalled()
+  const first = await service.call('automation.list', query, user)
+  expect(first.rows.map(row => row.agentSessionId)).toEqual(['alice', 'alice'])
+  expect(read.mock.calls).toEqual([[a]])
+  expect(first.nextCursor).toBeTruthy()
+  const second = await service.call('automation.list', { ...query, cursor: first.nextCursor! }, user)
+  expect(second.rows.map(row => row.agentSessionId)).toEqual(['bob', undefined])
+  expect(read.mock.calls).toEqual([[a], [b], ['missing']])
+  read.mockClear().mockRejectedValueOnce(Error('Identity unavailable'))
+  const page = await service.call('automation.list', all, user)
+  expect(read.mock.calls).toEqual([[a], [b], ['missing']])
+  expect(page.rows.find(row => row.ref.kind === 'schedule')?.agentSessionId).toBe('original-saved')
+  const events = page.rows.filter(row => row.ref.kind === 'event')
+  expect(events.map(row => row.agentSessionId)).toEqual([undefined, undefined, 'bob', undefined, undefined])
+  expect(events.slice(0, 2)).toEqual(first.rows.map(({ agentSessionId, ...row }) => row))
+  expect(events.at(-1)?.target).toMatchObject({ kind: 'thread', id: a })
+  expect(JSON.stringify(page)).not.toContain('private event')
+  expect(retain).not.toHaveBeenCalled()
+  expect(c.collect).not.toHaveBeenCalled()
+  expect(c.send).not.toHaveBeenCalled()
+  expect(owner.inner.kernel.input).not.toHaveBeenCalled()
 })
 
 it('pages the original owner with bounded reads and binds the continuation to its query', async () => {
