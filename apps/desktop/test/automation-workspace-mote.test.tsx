@@ -7,6 +7,7 @@ import { AutomationOverview } from '../src/renderer/src/components/automation/Au
 import { contextRoute, selectedSubscription } from '../src/renderer/src/components/settings/context/ContextHome'
 import * as local from '../src/renderer/src/components/settings/context/LocalMotePane'
 import { api } from '../src/renderer/src/lib/api'
+import { createAutomationBatches, parseBatchJournal } from '../src/renderer/src/lib/automation-batches'
 import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
 import { useAppStore } from '../src/renderer/src/store'
 import { directoryIdentity, homeZoneId } from '../src/shared/space-addresses'
@@ -49,7 +50,7 @@ async function open(kind: 'event' | 'schedule', remote = false, homes = [neighbo
   }))
   vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
   const read = vi.spyOn(api.automation, 'workspace').mockImplementation((async (host: string) => ({
-    rows: [rule(kind, host + ' arrangement')], asOf: 1, coverage: []
+    rows: [rule(kind, host + ' arrangement')], asOf: 1, coverage: [], ownerRuntimeId: 'original'
   })) as typeof api.automation.workspace)
   const hooks = vi.fn()
   await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={hooks} />)
@@ -101,7 +102,7 @@ it.each(['original', 'foreign', 'remote'])('checks the %s schedule against its o
     }
   })
   const hooks = await open('schedule', remote)
-  expect(inspect.mock.calls).toEqual([[{ scheduleId }, remote ? 'other' : undefined]])
+  expect(inspect.mock.calls).toEqual([[{ scheduleId }, remote ? expect.objectContaining({ host: expect.objectContaining({ id: 'other' }), runtimeId: 'original' }) : undefined]])
   if (mode === 'foreign') {
     expect(panel().textContent).toContain('unconfirmed')
     expect(panel().textContent).not.toContain(prompt)
@@ -238,7 +239,7 @@ it('shows the original denominator and check failure in the batch sheet without 
   expect(receipt?.items).toHaveLength(1)
 })
 
-it.each(['selection', 'preview', 'checkpoint', 'rename'])('keeps each batch on the original Host after a change during %s', async phase => {
+it.each(['selection', 'preview', 'checkpoint', 'exclusion-save-failure', 'rename'])('keeps each batch on the original Host after a change during %s', async phase => {
   seedMoteWorkface()
   const host = { id: 'peer', label: 'Remote label', kind: 'ssh' as const, hostname: 'private-address', identityFile: 'private-path' }
   function connect(runtimeId: string, hostname = host.hostname, label = host.label) {
@@ -248,8 +249,10 @@ it.each(['selection', 'preview', 'checkpoint', 'rename'])('keeps each batch on t
   connect('first')
   vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
   const write = vi.spyOn(desktopUserFragments, 'write').mockImplementation(() => {})
-  vi.spyOn(desktopUserFragments, 'checkpoint').mockImplementation(async () => {
-    if (phase === 'checkpoint') connect('replacement')
+  const changedDuringSave = phase === 'checkpoint' || phase === 'exclusion-save-failure'
+  const checkpoint = vi.spyOn(desktopUserFragments, 'checkpoint').mockImplementation(async () => {
+    if (changedDuringSave) connect('replacement')
+    if (phase === 'exclusion-save-failure' && checkpoint.mock.calls.length === 2) throw Error('disk full')
   })
   const calls = vi.spyOn(api.automation, 'workspace').mockImplementation((async (id, method, input) => {
     if (method === 'automation.list') return { rows: [rule('schedule', id + ' item')], coverage: [], asOf: 1 }
@@ -275,7 +278,28 @@ it.each(['selection', 'preview', 'checkpoint', 'rename'])('keeps each batch on t
   expect(result).toContain(phase === 'rename' ? '2 / 2' : '1 / 2')
   if (phase !== 'rename') expect(result).toContain('Original Host changed')
   expect(activity('automation.batch.apply')).toEqual(phase === 'rename' ? ['local', 'peer'] : ['local'])
-  const saved = write.mock.calls.find(([member]) => member === 'automationBatches')![1]
+  const checkpoints = write.mock.calls.filter(([member]) => member === 'automationBatches')
+  expect(checkpoints).toHaveLength(changedDuringSave ? 2 : 1)
+  if (phase === 'exclusion-save-failure') {
+    expect(result).toContain('Could not save this exclusion')
+    return
+  }
+  const saved = checkpoints.at(-1)![1]
+  if (phase !== 'rename') {
+    const entries = parseBatchJournal(saved)
+    const batch = entries.at(-1)!
+    const peer = batch.groups.find(group => group.hostId === 'peer')!
+    expect(peer.request).toBeUndefined()
+    expect(peer.selected[0]).toMatchObject({ excluded: 'host-changed' })
+    expect(peer.selected[0]).not.toHaveProperty('operationId')
+    const restored = createAutomationBatches(api.automation.workspace, { load: async () => entries, save: vi.fn() }, vi.fn())
+    const [latest] = await restored.restore([])
+    expect(latest?.items.map(item => item.status)).toEqual(['unknown', 'skipped'])
+    const checked = await restored.controller.inspect(batch.id)
+    expect(checked.items[1]).toMatchObject({ status: 'skipped', reason: expect.stringContaining('Original Host changed') })
+    expect(activity('automation.batch.inspect')).toEqual(['local'])
+    expect(activity('automation.batch.apply')).toEqual(['local'])
+  }
   expect(saved).toContain('"runtimeId":"first"')
   expect(saved).not.toContain('private-address')
   expect(saved).not.toContain('private-path')
