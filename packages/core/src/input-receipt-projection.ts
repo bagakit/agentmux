@@ -84,6 +84,14 @@ export function originalInputDeliveryConfirmed(receipt: AgentInputSubmissionRece
     (receipt.status === 'admitted' || receipt.status === 'terminal-confirmed' || receipt.status === 'launch-carried')
 }
 
+// An unclaimed handoff stays closed while its observer changes. An unversioned
+// read can be a restoration hold, so it cannot inherit an earlier continuation.
+function observableHandoff(receipt: AgentInputSubmissionReceipt): boolean {
+  return receipt.observationPosition !== undefined && receipt.status === 'unknown' && receipt.control.state === 'dispatch-authorized' &&
+    receipt.control.handoff !== undefined && receipt.persistence === 'confirmed' &&
+    !receipt.admission && !receipt.admissionFailure && receipt.nativeAdoption?.state !== 'observed'
+}
+
 /** Retain observations of one Core-owned input. This never interprets transport ACKs,
  * grants admission or creates a new input; Core's typed status is the source of truth. */
 export function projectInputReceipt(prior: AgentInputSubmissionReceipt | undefined,
@@ -98,13 +106,16 @@ export function projectInputReceipt(prior: AgentInputSubmissionReceipt | undefin
   if (order === 'stale') return prior
   // Observers may release and reacquire the same unchanged journal row.
   // Neither this process clock nor its owner can order a different journal or an ACK.
-  if (prior.status === 'waiting' && next.status === 'waiting' && !prior.admission && !next.admission &&
-      prior.observation !== 'closed' && next.observation !== 'closed' &&
-      next.nativeAdoption?.state !== 'observed' &&
+  const waiting = prior.status === 'waiting' && next.status === 'waiting' && !prior.admission && !next.admission &&
+    prior.observation !== 'closed' && next.observation !== 'closed'
+  const handoff = observableHandoff(prior) && observableHandoff(next)
+  if ((waiting || handoff) && next.nativeAdoption?.state !== 'observed' &&
       (!prior.controlPosition || !next.controlPosition || prior.controlPosition.sequence === next.controlPosition.sequence)) {
     const a = prior.observationPosition, b = next.observationPosition
     const comparable = a && b && a.ownerId === b.ownerId
-    const older = comparable ? b.sequence < a.sequence : prior.observation === 'rejoin-needed' && next.observation === 'owned'
+    const older = comparable ? b.sequence < a.sequence : handoff
+      ? prior.continuation === 'continue-handoff' && !next.continuation
+      : prior.observation === 'rejoin-needed' && next.observation === 'owned'
     if (older && prior.persistence === 'confirmed') {
       // Preserve the observation only. An explicit native inspection still carries independent facts.
       next = { ...prior, ...(next.nativeAdoption ? { nativeAdoption: next.nativeAdoption } : {}) }

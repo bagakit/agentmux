@@ -550,6 +550,7 @@ type InputWaitingContext = ScheduledJob & {
   messageContinuation?: boolean
   scheduledThreadContinuation?: boolean
   continueGate?: true
+  handoffThrough?: InputJournalCut
   controller: AbortController
   runtimeWake: boolean
   sessionWake: boolean
@@ -9085,16 +9086,39 @@ export class AgentMuxClient {
     restorationHeld: boolean, offerContinuation = true): Promise<AgentInputSubmissionReceipt> {
     let admission: AgentInputSubmissionReceipt['admission'] = null
     let admissionFailure: AgentInputSubmissionReceipt['admissionFailure']
-    try { admission = await this.inspectAgentPromptSubmission(agentInputDeliveryKey(saved.control)) }
-    catch (error) { admissionFailure = deliveryFailure(error) }
+    try {
+      const record = await this.inspectAgentPromptSubmission(agentInputDeliveryKey(saved.control))
+      const link = record?.admission?.inputDispatch
+      if (link && saved.control.state !== 'dispatch-authorized') {
+        // A peer can stop, reopen and claim the same physical key between
+        // the two reads. Only attach the claim to its exact committed gate.
+        const current = persistence === 'confirmed'
+          ? await this.messageQueue.observeInput({ key: saved.intent.key })
+          : await this.messageQueue.readConversationInput(saved.intent.key)
+        const before = saved.controlPosition, after = current?.entry.controlPosition
+        const control = current?.entry.control
+        if (!current || !control || current.entry.sequence !== saved.sequence ||
+            before && (!after || before.queueId !== after.queueId || before.incarnation !== after.incarnation || before.sequence >= after.sequence) ||
+            control.state !== 'dispatch-authorized' || control.gateId !== link.gateId ||
+            !isDeepStrictEqual(control.ref, link.ref) || !sameAgentInputKey(record?.admission?.inputKey, agentInputDeliveryKey(control))) {
+          throw new AgentMuxError('The claim and original dispatch could not be read together.', 'AGENT_INPUT_READ_UNCONFIRMED')
+        }
+        saved = current.entry
+        if ('persistence' in current) persistence = current.persistence
+        restorationHeld ||= current.restorationHeld
+      }
+      admission = record
+    } catch (error) { admissionFailure = deliveryFailure(error) }
     const status = agentInputSubmissionStatus(saved.control, admission, admissionFailure !== undefined)
     const owned = this.isObservingAgentInput(saved.control.ref)
     const observation = restorationHeld || saved.control.state !== 'enabled' || admission ? 'closed' : owned ? 'owned' : 'rejoin-needed'
+    const observableHandoff = offerContinuation && !restorationHeld && !admission && !admissionFailure &&
+      saved.control.state === 'dispatch-authorized' && saved.control.handoff !== undefined
     const continuation = offerContinuation && persistence === 'confirmed' && !restorationHeld && !admission && !admissionFailure && !owned
       ? observation === 'rejoin-needed' ? 'rejoin-wait' : saved.control.handoff ? 'continue-handoff' : undefined
       : undefined
     return { key: saved.intent.key, ref: saved.control.ref, control: saved.control, persistence, status, admission, observation,
-      ...(observation !== 'closed' ? { observationPosition: this.inputWaitingContexts.position() } : {}),
+      ...(observation !== 'closed' || observableHandoff ? { observationPosition: this.inputWaitingContexts.position() } : {}),
       ...(saved.controlPosition ? { controlPosition: saved.controlPosition } : {}),
       ...(admissionFailure ? { admissionFailure } : {}), ...(continuation ? { continuation } : {}),
       ...(saved.intent.source.kind === 'message' ? { originalControlOperationId: saved.intent.source.originalControlOperationId } : {}) }
@@ -9359,10 +9383,16 @@ export class AgentMuxClient {
     if (caller) await this.assertInputWaitingAuthor(await this.inputWaitingMessage(saved.intent), caller)
     const admission = await this.inspectAgentPromptSubmission(agentInputDeliveryKey(saved.control))
     const status = agentInputSubmissionStatus(saved.control, admission)
-    const receipt = await this.messageQueue.stopInputWaiting(ref, cancelOperationId, isSettled(status), admission !== null)
+    let position: InputJournalCut | undefined
+    const receipt = await this.messageQueue.stopInputWaiting(ref, cancelOperationId, isSettled(status), admission !== null,
+      cut => { position = cut })
     const waiting = this.inputWaitingContexts.get(agentInputJournalKey(ref.key))
     if (waiting && isDeepStrictEqual(waiting.ref, ref) && receipt.outcome !== 'stale-generation') {
-      waiting.controller.abort()
+      // A replay still returns its original receipt. Only a stop recorded
+      // after this same-gate observer joined can release that observer.
+      const through = waiting.handoffThrough
+      if (!through || position && position.queueId === through.queueId && position.incarnation === through.incarnation &&
+          position.sequence > through.sequence) waiting.controller.abort()
     }
     const projection = await this.inspectAgentInput({ key: ref.key })
     if (projection) await this.publishInputReceipt(projection, saved.intent.source.kind === 'prompt' && saved.intent.source.authorHuman === true)
@@ -9432,7 +9462,8 @@ export class AgentMuxClient {
     if (!refused && (active?.active || active?.launchClaim) && isDeepStrictEqual(active.ref, ref)) {
       // The running probe may already have read stale facts. Coalesce clicks
       // into one fresh pass on this exact wait, never interrupt an active write.
-      if (saved.control.state === 'enabled' && !active.controller.signal.aborted) this.inputWaitingRecipients.requestRejoin(active)
+      if ((saved.control.state === 'enabled' || continueGate && active.continueGate) &&
+          !active.controller.signal.aborted) this.inputWaitingRecipients.requestRejoin(active)
       return (await this.inspectAgentInput({ key: ref.key }))!
     }
     // A wake can only attach to the original generation. retainOriginalInputWait
@@ -9441,7 +9472,13 @@ export class AgentMuxClient {
       await recipientContinuation?.()
       await prompt.authority?.assertCurrent()
       await context?.assertCurrent?.()
-    }, context?.requestSignal) : continueGate || scope === 'wake-only' ? ref : await this.messageQueue.reenableInputWaiting(ref, recipientContinuation ? 'recipient-continue' : 'author-reenable')
+    }, context?.requestSignal) : saved.control.state !== 'stopped-before-dispatch' ? ref :
+      await this.messageQueue.reenableInputWaiting(ref, recipientContinuation ? 'recipient-continue' : 'author-reenable')
+        .catch(error => {
+          // Another caller may have already reopened this exact stopped generation.
+          if (error instanceof AgentMuxError && error.code === 'AGENT_INPUT_WAIT_GENERATION_STALE') return null
+          throw error
+        })
     if (!next) return (await this.inspectAgentInput({ key: ref.key }))!
     const previous = this.inputWaitingContexts.get(agentInputJournalKey(ref.key))
     if (previous && isDeepStrictEqual(previous.ref, ref)) previous.controller.abort()
@@ -9806,7 +9843,8 @@ export class AgentMuxClient {
   private async retainOriginalInputWait(ref: AgentInputWaitRef, input: AgentMuxAgentPromptInput,
     { authorAgentSessionId, authority, messageContinuation = false, scheduledThreadContinuation = false, continueGate = false, committed, confirmPersistence, retainedAuthority }: InputWaitAdmission): Promise<void> {
     try {
-      const saved = committed ?? await this.messageQueue.inspectInput({ key: ref.key })
+      const handoff = continueGate && !committed ? await this.messageQueue.inspectInputForHandoff(ref.key) : undefined
+      const saved = committed ?? (continueGate ? handoff?.entry : await this.messageQueue.inspectInput({ key: ref.key }))
       if (!saved) throw new AgentMuxError('Original input persistence is unconfirmed.', 'AGENT_INPUT_NOT_FOUND')
       if (isDeepStrictEqual(saved.control.ref, ref) && (saved.control.state === 'enabled' || continueGate && saved.control.state === 'dispatch-authorized' && saved.control.handoff) &&
           (committed || !await this.inspectAgentPromptSubmission(agentInputDeliveryKey(saved.control))) && !this.inputWaitingDisposed) {
@@ -9834,6 +9872,7 @@ export class AgentMuxClient {
             const order = saved.intent.source.kind !== 'prompt' || saved.intent.source.authorHuman !== false
               ? 'protected' : saved.intent.source.backgroundPriority ? 'priority' : 'ordinary'
             const controller = new AbortController(), context: InputWaitingContext = { ref, input, messageContinuation, scheduledThreadContinuation, ...(continueGate ? { continueGate: true as const } : {}),
+              ...(handoff ? { handoffThrough: handoff.through } : {}),
               controller, runtimeWake: true, sessionWake: this.isRetainedHumanInput(saved.intent) || messageContinuation || scheduledThreadContinuation, requested: true, active: false, sequence: saved.sequence,
               ...(confirmPersistence ? { confirmPersistence } : {}),
               get backgroundOrder(): ScheduledJob['backgroundOrder'] { return this.storageRecheck ? 'protected' : order },
@@ -10094,6 +10133,12 @@ export class AgentMuxClient {
           this.requestInputWaiting(context)
           return
         }
+        // A wake during a failed preparation belongs to this frozen plan.
+        // Re-read it on the next pass and acquire the claim lease again.
+        if (context.continueGate && this.inputWaitingRecipients.hasRejoin(context) && !attempt?.authorized &&
+            !authorizationFailed && !context.controller.signal.aborted && !admission &&
+            controlled?.control.state === 'dispatch-authorized' && controlled.control.handoff &&
+            isDeepStrictEqual(controlled.control, saved.control)) return
         if (admission || controlled?.control.state !== 'enabled') {
           release()
           // The original stop/gate/Native outcome remains unchanged. An

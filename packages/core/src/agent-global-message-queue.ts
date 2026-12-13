@@ -1292,6 +1292,14 @@ export class DurableAgentMuxMessageQueue {
   }
 
   private applyInputRecord(record: AgentInputWaitJournalRecord, origin: 'append' | 'import'): string | undefined {
+    // Historical journals may already contain a pending retry and a later
+    // intake in the same slot. Retain both facts and refuse the conflicting gate.
+    if (origin === 'append' && (record.kind === 'input-intent' || record.kind === 'input-submission')) {
+      const key = record.kind === 'input-intent' ? record.intent.key : record.key
+      if (this.db.prepare('SELECT 1 FROM input_retry_slots WHERE delivery_id=?').get(agentInputJournalKey(key))) {
+        throw new AgentMuxError('An original retry already owns this input identity.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+      }
+    }
     if (record.kind === 'input-submission') {
       const key = validateAgentPromptInputKey(record.key)
       if (!isDeepStrictEqual(this.inputOwnerKey(key), key)) throw new AgentMuxError(
@@ -1369,6 +1377,17 @@ export class DurableAgentMuxMessageQueue {
       if (existing && existing.input_id !== ownerId || this.db.prepare('SELECT 1 FROM input_intents WHERE input_id=?').get(deliveryId)) throw new AgentMuxError(
         'This delivery already belongs to another original input.', 'AGENT_PROMPT_OPERATION_CONFLICT')
       this.db.prepare('INSERT INTO input_delivery_bindings VALUES (?, ?)').run(deliveryId, ownerId)
+    }
+    if (next.retry && (prior.state === 'dispatch-authorized' || next.state === 'dispatch-authorized' ||
+        prior.ref.waitGeneration !== ref.waitGeneration)) {
+      const owner = agentInputJournalKey(ref.key)
+      // Reopening a paused retry changes its generation. A real gate turns
+      // the reservation into a permanent binding, possibly on a resumed Run.
+      this.db.prepare('DELETE FROM input_retry_slots WHERE input_id=?').run(owner)
+      if (next.state !== 'dispatch-authorized') {
+        this.db.prepare('INSERT INTO input_retry_slots VALUES (?, ?, ?)')
+          .run(agentInputJournalKey(agentInputDeliveryKey(next)), owner, ref.waitGeneration)
+      }
     }
     const encoded = origin === 'append' ? encodeAppendedWaitingControl(this.db, record) : undefined
     this.db.prepare('UPDATE input_intents SET control_sequence=? WHERE input_id=?').run(record.sequence, agentInputJournalKey(ref.key))
@@ -1577,6 +1596,15 @@ export class DurableAgentMuxMessageQueue {
     return this.readInputSnapshot(async () => this.selectedInput(selector))
   }
 
+  /** A gate can be reobserved without changing its generation or control row.
+   * Remember which earlier observer stops this particular snapshot includes. */
+  async inspectInputForHandoff(key: AgentPromptInputKey) {
+    return this.readInputSnapshot(async () => {
+      const entry = this.selectedInput({ key })
+      return entry?.controlPosition && { entry, through: { ...entry.controlPosition, sequence: this.nextSequence - 1 } }
+    })
+  }
+
   /** A channel MID locates its original recipient and the exact dispatched attempt.
    * Read both under one journal snapshot, without opening an Inbox or consuming it. */
   async readMessageDispatch(agentSessionId: string, messageId: string, signal?: AbortSignal): Promise<AgentInputWaitControl | null> {
@@ -1639,21 +1667,32 @@ export class DurableAgentMuxMessageQueue {
 
   /** The adapter owns SQLite, the shared mutex, sequence allocation and fsync.
    * All writes in one engine command share the original transaction. */
-  private inputPersistence(signal?: AbortSignal): PersistenceAdapter<AgentPromptInputKey, AgentInputWaitReason, AgentInputHandoff, AgentInputJournalEntry> {
+  private inputPersistence(signal?: AbortSignal, recordStop?: (sequence: number) => void): PersistenceAdapter<AgentPromptInputKey, AgentInputWaitReason, AgentInputHandoff, AgentInputJournalEntry> {
     return {
       now: Date.now, newId: mintObjectId,
       transaction: body => this.withLock(() => body({
         read: key => this.input(key),
-        occupied: key => Boolean(this.db.prepare('SELECT 1 FROM input_intents WHERE input_id=? UNION ALL SELECT 1 FROM input_delivery_bindings WHERE delivery_id=? LIMIT 1')
-          .get(agentInputJournalKey(key), agentInputJournalKey(key))),
+        occupied: (key, pending) => {
+          const slot = agentInputJournalKey(key)
+          return Boolean(this.db.prepare(`SELECT 1 FROM input_intents WHERE input_id=?
+            UNION ALL SELECT 1 FROM input_delivery_bindings WHERE delivery_id=?
+            UNION ALL SELECT 1 FROM input_retry_slots WHERE delivery_id=? AND (input_id IS NOT ? OR generation IS NOT ?) LIMIT 1`)
+            .get(slot, slot, slot, pending ? agentInputJournalKey(pending.key) : null, pending?.waitGeneration ?? null))
+        },
         readStop: (ref, operationId) => {
           const prior = this.db.prepare('SELECT r.json FROM input_stops s JOIN records r ON r.sequence=s.sequence WHERE s.input_id=? AND s.generation=? AND s.cancel_operation_id=?')
             .get(agentInputJournalKey(ref.key), ref.waitGeneration, operationId)
           if (!prior) return undefined
-          return (JSON.parse(String(prior.json)) as Extract<AgentInputWaitJournalRecord, { kind: 'input-stop' }>).receipt
+          const record = JSON.parse(String(prior.json)) as Extract<AgentInputWaitJournalRecord, { kind: 'input-stop' }>
+          recordStop?.(record.sequence)
+          return record.receipt
         },
         appendControl: control => this.appendInputControl(control),
-        appendStop: receipt => this.appendRecord({ kind: 'input-stop', sequence: this.nextSequence, receipt })
+        appendStop: receipt => {
+          const sequence = this.nextSequence
+          recordStop?.(sequence)
+          return this.appendRecord({ kind: 'input-stop', sequence, receipt })
+        }
       }), true, signal ? { signal } : {})
     }
   }
@@ -1735,12 +1774,18 @@ export class DurableAgentMuxMessageQueue {
     return result.kind === 'authorized' ? result.link : null
   }
 
-  async stopInputWaiting(refValue: AgentInputWaitRef, cancelOperationId: string, settled: boolean, originalClaimExists = false): Promise<AgentInputWaitStopReceipt> {
+  async stopInputWaiting(refValue: AgentInputWaitRef, cancelOperationId: string, settled: boolean, originalClaimExists = false,
+    onPosition?: (position: import('./agent-input-conversation.js').AgentInputJournalCut) => void): Promise<AgentInputWaitStopReceipt> {
     const ref = validateAgentInputWaitRef(refValue), operationId = validateAgentInputControlId(cancelOperationId)
-    const result = await this.inputJournal().stop(ref, operationId, { settled, claimed: originalClaimExists })
+    let position: import('./agent-input-conversation.js').AgentInputJournalCut | undefined
+    const store = this.inputPersistence(undefined, onPosition && (sequence => {
+      position = { queueId: this.queueId, incarnation: String(this.db.prepare('SELECT incarnation FROM metadata').get()!.incarnation), sequence }
+    }))
+    const result = await new DeliveryJournal(inputKeys, store).stop(ref, operationId, { settled, claimed: originalClaimExists })
     if (result.kind === 'conflict') throw new AgentMuxError('Another producer owns this original input identity.', 'AGENT_PROMPT_OPERATION_CONFLICT')
     if (result.kind === 'missing') throw new AgentMuxError('The original input has no controlled waiting contract.', 'AGENT_INPUT_NOT_FOUND')
     if (result.kind !== 'receipt') throw new AgentMuxError('Invalid original input stop.', 'INVALID_AGENT_INPUT_CONTROL')
+    if (position) onPosition?.(position)
     return result.receipt
   }
 

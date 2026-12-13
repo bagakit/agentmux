@@ -96,8 +96,29 @@ export function initializeRestorationHoldIndex(db: DatabaseSync): void {
   db.exec("CREATE INDEX IF NOT EXISTS restoration_record_order ON records(sequence) WHERE json_extract(json,'$.kind')='restored-input-hold'")
 }
 
+/** Pending slots are distinct from completed delivery aliases. Rebuild once
+ * from current controls, including stopped retries that an author can resume. */
+function initializeRetrySlots(db: DatabaseSync): void {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='input_retry_slots'").get()) return
+  // Old journals can have multiple contenders. Index every owner so that
+  // none can mistake its own reservation for exclusive access after recovery.
+  db.exec(`CREATE TABLE input_retry_slots (delivery_id TEXT NOT NULL, input_id TEXT PRIMARY KEY, generation INTEGER NOT NULL);
+    CREATE INDEX input_retry_by_delivery ON input_retry_slots(delivery_id)`)
+  const reserve = db.prepare('INSERT INTO input_retry_slots VALUES (?, ?, ?)')
+  for (const row of db.prepare(`SELECT i.input_id, r.json FROM input_intents i JOIN records r ON r.sequence=i.control_sequence
+    WHERE i.control_sequence<>i.intent_sequence AND json_extract(r.json, '$.control.retry') IS NOT NULL
+    AND json_extract(r.json, '$.control.state')<>'dispatch-authorized'`).iterate()) {
+    const { ref, retry } = (JSON.parse(String(row.json)) as Extract<AgentMuxMessageJournalRecord, { kind: 'input-control' }>).control
+    const key = validateAgentInputDeliveryKey(ref.key, { ...ref.key, attemptId: retry!.attemptId })
+    // An older store may already have conflicting owners. Keep all source
+    // records and reject a conflicting dispatch under the normal gate checks.
+    reserve.run(agentInputJournalKey(key), String(row.input_id), ref.waitGeneration)
+  }
+}
+
 /** Delivery aliases are rebuildable positions over immutable original dispatch gates. */
 export function initializeInputDeliveryIndex(db: DatabaseSync): void {
+  initializeRetrySlots(db)
   if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='input_delivery_bindings'").get()) {
     // The old derived index allowed only one actual delivery per logical input.
     // Rebuild this position index from immutable gates; no source input or receipt is removed.
