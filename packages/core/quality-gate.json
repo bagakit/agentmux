@@ -399,7 +399,8 @@
     "recovery-dispatch-ownership": "packages/core/test/session-continuity-input.test.ts",
     "message-field-cost": "packages/core/test/message-field-cost.test.ts",
     "message-position-cost": "packages/core/test/message-journal-position-cost.test.ts",
-    "routed-message-fields": "packages/core/test/a2a-message-metadata.test.ts"
+    "routed-message-fields": "packages/core/test/a2a-message-metadata.test.ts",
+    "context-message-content": "packages/core/test/context-message-content.test.ts"
   },
   "coverage": {
     "performance": [
@@ -621,5 +622,5 @@
       "message-field-cost"
     ]
   },
-  "revision": "3390c1f2cf9468739fcfb18d456d3dec4f345d909ba8673edfc9d73d418feba9"
+  "revision": "aeacc9617656e3c67b88a281c2a97bfa02069a909f33dc4764ae05497535c384"
 }
