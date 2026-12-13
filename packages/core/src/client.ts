@@ -10165,7 +10165,10 @@ export class AgentMuxClient {
     // requalify its own target, authority, generation and absence of a claim.
     if (receipt?.status === 'admitted' && receipt.admission?.admission?.transport === 'native') {
       const waits = this.inputWaitingByRecipient.get(key.agentSessionId)
-      for (const pending of waits?.nativeCandidates(receipt.admission.run.runId) ?? []) {
+      if (waits) for (const pending of waits.nativeCandidates(receipt.admission.run.runId)) {
+        // Consume this gap once. Queued peers and storage retries already own
+        // a recheck. Only a fresh listener gap subscribes the original again.
+        waits.watchNative(pending)
         if (!pending.storageRetry && !pending.requested) this.requestInputWaiting(pending)
       }
     }

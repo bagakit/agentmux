@@ -1244,9 +1244,11 @@ export class DurableAgentMuxMessageQueue {
       'Input recovery requires a finite original sequence and a page of at most 100 waiting inputs.', 'INVALID_AGENT_INPUT_CONTROL')
     if (agentSessionId !== undefined) nonEmpty(agentSessionId, 'Input recipient')
     return await this.withLock(async () => {
+      // A single lower bound lets both waiting indexes seek directly past
+      // the restored cut, even when the cold reader has no cursor yet.
       const rows = this.db.prepare(`SELECT json_extract(original.json, '$.intent.key') AS key FROM input_waiting w
         JOIN records original ON original.sequence=w.intent_sequence
-        WHERE w.intent_sequence>? AND w.intent_sequence>(SELECT COALESCE(MAX(frontier),0) FROM restoration_holds) ${agentSessionId === undefined ? '' : 'AND w.recipient_id=?'}
+        WHERE w.intent_sequence>max(?, (SELECT COALESCE(MAX(frontier),0) FROM restoration_holds)) ${agentSessionId === undefined ? '' : 'AND w.recipient_id=?'}
         ORDER BY w.intent_sequence LIMIT ?`).all(afterSequence, ...(agentSessionId === undefined ? [] : [agentSessionId]), limit)
       return rows.flatMap(row => {
         const current = this.input(validateAgentPromptInputKey(JSON.parse(String(row.key))))
