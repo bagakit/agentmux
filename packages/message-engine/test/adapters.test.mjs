@@ -350,3 +350,76 @@ test('a reserved physical slot blocks dispatch before append without losing the 
   assert.deepEqual(db.snapshot().controls, [initial])
   assert.equal((await db.reopen().dispatch(ref, plan)).kind, 'authorized')
 })
+
+function indexedFixture(mode, sleepers = 0) {
+  const first = job(1), second = job(2), foreign = job(0), replaced = job(2)
+  const fence = job(3, 'ordinary', { requested: false, blocked: true })
+  const live = new Map()
+  for (let i = 0; i < sleepers; i++) live.set(i + 4, job(i + 4, 'ordinary', { requested: false }))
+  for (const entry of [first, second, fence]) live.set(entry.sequence, entry)
+  const other = new Map([[foreign.sequence, foreign]])
+  const owner = recipient => recipient === 'r' ? live : other
+  const seen = []
+  let visits = 0
+  const host = {
+    jobs: id => owner(id).values(),
+    incremental: { has(id, j) {
+      if (mode === 'scan' || mode === 'scan-miss' && j === replaced || mode === 'scan-sleepers' && !j.requested) {
+        for (const entry of owner(id).values()) {
+          visits++
+          if (entry === j) return true
+        }
+        return false
+      }
+      if (mode !== 'uncounted') visits++
+      if (mode === 'requested-only' && !j.requested) return false
+      if (mode === 'always') return true
+      if (mode === 'any-recipient') return live.get(j.sequence) === j || other.get(j.sequence) === j
+      if (mode === 'key-only') return owner(id).has(j.sequence)
+      return owner(id).get(j.sequence) === j
+    } },
+    blocked: j => !!j.blocked, cancelled: j => !!j.cancelled,
+    advance: async j => { seen.push(j); if (j === first) throw new Error('offline') },
+    failed: async j => { j.cancelled = true }, report: () => {}
+  }
+  return { host, seen, first, second, fence, probe: { otherRecipient: 'other', foreign, replaced, visits: () => visits } }
+}
+
+test('tracked conformance requires real foreign and replaced members and rejects false positives', async () => {
+  await assert.rejects(verifyScheduler(indexedFixture('always').host, 'r'), /index probe/)
+  for (const [mode, reason] of [['always', /foreign/], ['any-recipient', /foreign/], ['key-only', /replaced/]]) {
+    const { host, probe, seen } = indexedFixture(mode)
+    await assert.rejects(verifyScheduler(host, 'r', probe), reason)
+    assert.deepEqual(seen, [])
+  }
+})
+
+test('tracked conformance recognizes an unrequested storage barrier even with no other sleepers', async () => {
+  const { host, probe, seen } = indexedFixture('requested-only')
+  await assert.rejects(verifyScheduler(host, 'r', probe), /live member/)
+  assert.deepEqual(seen, [])
+})
+
+test('tracked conformance measures member visits inside has, including the missing-object path', async t => {
+  const counts = []
+  for (const sleepers of [0, 128, 512, 2048]) {
+    const { host, probe, seen, first, second, fence } = indexedFixture('indexed', sleepers)
+    await verifyScheduler(host, 'r', probe)
+    assert.deepEqual(seen, [first, second])
+    assert.ok(probe.foreign.requested && probe.replaced.requested)
+    const scheduler = new RecipientScheduler({ ...host, jobs: () => assert.fail('unexpected snapshot') })
+    await scheduler.schedule('r', fence)
+    const before = probe.visits()
+    second.requested = true
+    await scheduler.schedule('r', second)
+    await scheduler.schedule('r', probe.replaced)
+    assert.deepEqual(seen, [first, second, second])
+    counts.push(probe.visits() - before)
+    t.diagnostic(JSON.stringify({ sleepers, targetedVisits: counts.at(-1) }))
+  }
+  assert.ok(counts[0] > 0 && counts.every(n => n === counts[0]))
+  for (const mode of ['scan', 'scan-miss', 'scan-sleepers', 'uncounted']) {
+    const { host, probe } = indexedFixture(mode, 2048)
+    await assert.rejects(verifyScheduler(host, 'r', probe), /member visits/)
+  }
+})
