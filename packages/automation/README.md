@@ -21,6 +21,12 @@ Use `automationRuleKey(ref)` for comparisons and keep the original typed
 `ref` and opaque `basis` for operations. The execution destination can differ
 from the Host that owns the rule.
 
+For a Mote query set `scope.kind` to `mote` and copy `scope.id` from the
+original Host's opaque `homeRef`. A client that already knows an authorized
+Home can compare `automationHomeRef(home.target.spaceId)` from
+`@agentmux/core/continuous-progress-scheduler`. Directory-backed Space IDs
+contain private paths. Keep them out of inventory requests and responses.
+
 ## Responsibilities
 
 - Core checks the original local user's authority on its Unix connection.
@@ -46,3 +52,27 @@ position and holds one page even for chronological queries.
 `AutomationPlans` keeps at most 32 ready selections for up to two minutes.
 These previews carry no execution authority. Durable rules, timers' source
 state, and committed receipts stay with their original owners.
+
+The runtime rechecks each pending turn immediately before invoking it. A source
+can cancel or replace a peer in the same tick. A failed source reports its
+error independently of other turns. Host adapters pass validated requests
+to the runtime and evaluate current authority at the point of mutation.
+
+## Verification
+
+Run these from the workspace root with the workspace dependencies available.
+
+| Command | Evidence |
+| --- | --- |
+| `pnpm --filter @agentmux/automation verify` | Builds Cadence, typechecks source and isolated tests, exercises the protocol and runtime, builds both exports and runs a Node consumer against them. |
+| `pnpm --filter @agentmux/automation verify:integration` | Builds the CLI and workspace dependencies. Tests the Core authority boundary, original Host, native SQLite recovery, isolated Unix socket, shared UI, Desktop bridge and editors. |
+| `node scripts/verify-quality-gates.mjs --run packages/automation:catalog` | Records source visits, rows returned and elapsed time, bound to the module revision and Git commit. |
+
+The package suite injects clocks, cancellation, failure and concurrent
+destinations. It tests collisions, mismatched identities, lost authority,
+expiry, subset integrity, duplicate operations and cross-page ties. Natural
+order stops at the first qualifying lookahead. Chronological order scans once
+and retains at most one page plus one candidate. The built consumer reports
+seven warmed rounds of reverse-ordered input and preview churn, including
+retained heap after collection. The integration fixtures provide their own
+targets, temporary stores and servers. They require no user automation.
