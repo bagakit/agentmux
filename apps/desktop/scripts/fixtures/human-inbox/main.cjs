@@ -62,6 +62,7 @@ app.whenReady().then(async () => {
       assert.equal(await read('window.inboxProof.calls.includes("context.source")'), false)
       await click(button('Enable full messages and import'))
       await until('document.querySelector(".hi-log")?.textContent.includes("海报已经定稿")')
+      assert.ok(await read('document.querySelector(".hi-log")?.textContent.includes("You")'))
       await capture('restored')
       await click('button[aria-label^="Space:"]')
       await until('document.querySelector(".human-context-surface[hidden]")')
@@ -87,6 +88,7 @@ app.whenReady().then(async () => {
       await capture('collect')
       await click(button('Save and collect'))
       await until('document.querySelector(".hi-log")?.textContent.includes("First import")')
+      await until('document.querySelector(".hi-scope")?.textContent.includes("One timestamp")')
       await capture('collected')
       const calls = await read('window.inboxProof.calls')
       // Directory, one outstanding unconfirmed platform, then a fresh directory. No fourth read for the file.

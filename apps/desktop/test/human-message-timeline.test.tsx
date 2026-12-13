@@ -149,3 +149,20 @@ it('resolves a long chain iteratively without including unrelated messages', () 
   expect(byMessage.get('0')).toBe(byMessage.get(String(count)))
   expect(byMessage.has('different')).toBe(false)
 })
+
+it('identifies the reader using the connector sender identity without changing the archive key or guessing ID suffixes', async () => {
+  const chat = { ...source, accountId: 'T111:U111' }
+  const original = { ...item, source: chat }
+  history.mockResolvedValue({ source: chat, events: [
+    row('one', 1, { senderId: 'U111', updatedAt: 1000 }),
+    row('two', 2, { senderId: 'T111:U111' })
+  ], next: null })
+  await dom.render(<MessageTimeline item={original} collected={false} />)
+  const sender = (id: string) => dom.container.querySelector('bdi[title="' + id + '"]')?.textContent
+  expect(sender('U111')).toBe('U111')
+  await dom.render(<MessageTimeline item={{ ...original, selfSenderId: 'U111' }} collected={false} />)
+  expect(sender('U111')).toBe('You')
+  expect(sender('T111:U111')).not.toBe('You')
+  expect(dom.container.textContent).not.toContain('Edited')
+  expect(history).toHaveBeenCalledWith({ source: chat, recent: true, limit: 20 })
+})

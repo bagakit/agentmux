@@ -27,9 +27,9 @@ const events = texts.map((text, i) => ({ id: 'message-' + i, at: now - (6 - i) *
 const details = { adapterId: 'feishu-cli', accountId: 'tenant:project-studio:research-team:desktop:ou_11111111111111111111111111111111',
   channelId: 'oc_design_123456789abcdef123456789abcdef' }
 const savedSpan = { earliestAt: now - 1800000, latestAt: now - 600000 }
-const design = { ...base, source: details, collectedAt: now, displayName: '设计共创 · Design studio',
+const design = { ...base, selfSenderId: 'ou_11111111111111111111111111111111', source: details, collectedAt: now, displayName: '设计共创 · Design studio',
   savedSpan: { earliestAt: events[0]!.at, latestAt: events[0]!.at } }
-const original = { ...events[0]!, senderId: 'Maya', text: '上周讨论的海报已经定稿，今晚可以看成品。', sequence: 4 }
+const original = { ...events[0]!, senderId: design.selfSenderId, text: '上周讨论的海报已经定稿，今晚可以看成品。', sequence: 4 }
 const withheld = { ...original, retained: 'metadata' as const, text: '' }
 let full = false
 let imported = false
@@ -44,11 +44,12 @@ const rows: UserContextResultMap['context.sources']['sources'] = [
 let collected = false
 const other = { ...base, source: { ...account, channelId: 'oc_new' }, displayName: 'New conversation', collectedAt: null }
 const second = { ...events[0]!, text: 'First import', sequence: 11, senderId: 'Leo' }
+const newlySaved = { ...other, revision: 'v2', collectedAt: now, savedSpan: { earliestAt: second.at, latestAt: second.at } }
 api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input: UserContextParamsMap[M]) => {
   calls.push(method)
   let data: unknown
   if (method === 'context.sources') {
-    const sources = collected ? [{ ...other, latest: second, collectedAt: now, revision: 'v2' }, ...rows] : rows
+    const sources = collected ? [{ ...newlySaved, latest: second }, ...rows] : rows
     const list = sources.map(row => row.source.channelId === details.channelId && full ?
       { ...design, latest: imported ? original : withheld, revision: imported ? 'v3' : 'v2' } : row)
     data = { sources: 'source' in input ? list.filter(item => item.source.channelId === input.source?.channelId) : list, next: null }
@@ -75,7 +76,7 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
   } else if (method === 'context.source') data = other
   else if (method === 'context.collect') {
     collected = true
-    data = { ...other, collectedAt: now, revision:'v2', page: { received: 1, written: 1 } }
+    data = { ...newlySaved, page: { received: 1, written: 1 } }
   } else throw Error('Unexpected operation ' + method)
   return structuredClone(data) as UserContextResultMap[M]
 }
@@ -90,12 +91,12 @@ function unexpected(): never { throw Error('Unexpected navigation') }
 function render(key: number) {
   root.render(<DesktopClientUiProvider>
     <SettingsNavigation.Provider value={{ open: unexpected, openToolkit: unexpected, openHost: unexpected, openChannel: unexpected,
-    channelEntries: [], channelPresentation: unexpected, openMoteConnection: unexpected, chooseAgent: unexpected }}>
-    <div style={{ height: '100dvh', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
-      <HumanContextSurface key={key} />
-      <footer className="window-status-bar"><div className="window-status-bar__surface-switch"><SurfaceSwitch /></div></footer>
-    </div>
+      channelEntries: [], channelPresentation: unexpected, openMoteConnection: unexpected, chooseAgent: unexpected }}>
+      <div style={{ height: '100dvh', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
+        <HumanContextSurface key={key} />
+        <footer className="window-status-bar"><div className="window-status-bar__surface-switch"><SurfaceSwitch /></div></footer>
+      </div>
     </SettingsNavigation.Provider>
-</DesktopClientUiProvider>)
+  </DesktopClientUiProvider>)
 }
 render(generation)
