@@ -727,3 +727,63 @@ it('reads and renames a single source at constant cost as unrelated named archiv
   expect(after).toEqual(baseline)
   expect(f.collect).not.toHaveBeenCalled()
 })
+
+it.each([0, 3000])('fills missing personal message details once on full reread with %i unrelated records', async unrelated => {
+  const f = fixture(), owner = f.open()
+  await owner.call('context.source', settings, person)
+  const original = { ...event('post'), kind: 'post' as const, text: '{"image_key":"img_1"}' }
+  const details = { senderName: 'Ada', resources: ['img_1'], parentId: 'reply', threadId: 'root', mentions: [] }
+  const reread = { ...original, ...details }
+  const range = { from: 1000, to: 3000 }
+  const collect = async (cursor: string, items: ContextSignal[]) => {
+    f.collect.mockResolvedValueOnce(page(cursor, items))
+    return owner.call('context.collect', { source, range }, person)
+  }
+  await collect('first', [original, { ...event('gone'), text: '', deleted: true }, event('shared')])
+  const db = new DatabaseSync(f.path)
+  try {
+    const key = JSON.stringify(source)
+    db.exec(`INSERT INTO signals SELECT * FROM personal_signals WHERE native='shared';
+      DELETE FROM personal_signals WHERE native='shared';
+      CREATE TABLE changed_details (bytes INTEGER);
+      CREATE TRIGGER measure_details AFTER UPDATE ON personal_signals BEGIN
+        INSERT INTO changed_details VALUES(length(CAST(NEW.data AS BLOB)));
+      END;`)
+    db.prepare('INSERT INTO personal_signals(source,native,data) SELECT ?,value,? FROM json_each(?)')
+      .run(key, JSON.stringify(event('other')), JSON.stringify(Array.from({ length: unrelated }, (_, i) => i)))
+    const position = db.prepare('SELECT max(seq) AS last FROM personal_signals').get()
+    const result = await collect('reread', [reread, { ...event('gone'), ...details }, { ...event('shared'), ...details }])
+    expect(result.page).toEqual({ received: 3, written: 1 })
+    const again = await collect('repeat', [reread, { ...reread, senderName:'Renamed', resources:['unrelated'], mentions:['other'] }])
+    expect(again.page).toEqual({ received: 2, written: 0 })
+    expect(db.prepare('SELECT max(seq) AS last FROM personal_signals').get()).toEqual(position)
+    expect(db.prepare('SELECT * FROM changed_details').all()).toEqual([{ bytes: Buffer.byteLength(JSON.stringify(reread)) }])
+    expect(db.prepare('SELECT count(*) AS n FROM past_signals').get()).toEqual({ n: 0 })
+  } finally { db.close() }
+  await cleanup.pop()!()
+  const reopened = f.open()
+  const { events } = await reopened.call('context.history', { source, limit: 3 }, person)
+  expect(events).toEqual([
+    { ...reread, sequence: 1, truncated: false },
+    { ...event('gone'), text: '', deleted: true, sequence: 2, truncated: false },
+    { ...event('shared'), sequence: 3, truncated: false }
+  ])
+})
+
+it('never joins inconsistent same-revision bodies, senders, creation times or metadata-only reads', async () => {
+  const f = fixture(), owner = f.open()
+  await owner.call('context.source', settings, person)
+  const original = event('native')
+  const collect = async (cursor: string, items: ContextSignal[]) => {
+    f.collect.mockResolvedValueOnce(page(cursor, items))
+    return owner.call('context.collect', { source }, person)
+  }
+  await collect('first', [original])
+  const named = { ...original, senderName:'Wrong', resources:['other'] }
+  await collect('conflict', [{ ...named, text:'changed' }, { ...named, senderId:'different' },
+    { ...named, kind:'file' }, { ...named, at:2000, updatedAt:original.at }])
+  await owner.call('context.source', { ...settings, retention:'metadata' }, person)
+  await collect('limited', [named])
+  expect((await owner.call('context.history', { source }, person)).events)
+    .toEqual([{ ...original, sequence: 1, truncated: false }])
+})
