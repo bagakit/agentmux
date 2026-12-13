@@ -18,7 +18,11 @@ export type AgentModelUsage = {
     measuredTokens: number
     measuredMs: number
   }
-  completed?: { id: string; outputTokens: number; durationMs: number; at?: number }
+  completed?: {
+    id: string; outputTokens: number; durationMs: number; at?: number
+    /** First response only. Excludes the first token and ends before tool execution. */
+    decode?: { measuredTokens: number; measuredMs: number }
+  }
 }
 
 type Turn = NonNullable<AgentModelUsage['turn']>
@@ -38,6 +42,9 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
   let lastTime: number | undefined
   let activeMs = 0
   let baseline: number | undefined
+  // Only the first response shares a time origin with the turn's TTFT. Clipped
+  // history, unexplained counts and a tool return before the receipt break that join.
+  let first: { id: string; start: number; toolAt?: number; receipt?: Counter } | undefined
   function resetTiming() {
     baseline = undefined
     activeMs = 0
@@ -59,6 +66,20 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
     const tools = item.contentParts.filter(part => part.kind === 'tool-call' || part.kind === 'tool-result')
     // An unconfirmed tool boundary breaks timing, not a previous verified count.
     const invalidCount = item.metricsDiagnostic && (!tools.length || metrics !== undefined)
+    if (starts) first = turnId && at !== undefined ? { id: turnId, start: at } : undefined
+    if (first && (item.metricsDiagnostic || item.turnOutcomeDiagnostic || turnId && turnId !== first.id ||
+        total !== undefined && first.receipt && total < first.receipt.tokens)) first = undefined
+    if (first && !first.receipt) {
+      if (tools.length) {
+        if (at === undefined || tools.some(t => t.kind === 'tool-result' || !t.callId)) first = undefined
+        else first.toolAt ??= at
+      }
+      if (first && (response || total)) {
+        if (!response || at === undefined || response.outputTokens !== total || total <= 1 ||
+            (first.toolAt !== undefined && at < first.toolAt)) first = undefined
+        else first.receipt = { tokens: total, ms: (first.toolAt ?? at) - first.start }
+      }
+    }
     // Wall throughput is a join on the exact native turn, even if other turns interleave.
     if (turnId) {
       if (starts || invalidCount) totals.delete(turnId)
@@ -71,8 +92,14 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
         const endedAt = item.completedAt ?? at
         report.completed = { id: turnId, outputTokens, durationMs: metrics.durationMs,
           ...(endedAt === undefined ? {} : { at: endedAt }) }
+        const ttft = metrics.timeToFirstTokenMs
+        if (first?.id === turnId && first.receipt && ttft !== undefined && ttft > 0 &&
+            first.receipt.ms <= metrics.durationMs && first.receipt.ms - ttft >= 1000) {
+          report.completed.decode = { measuredTokens: first.receipt.tokens - 1, measuredMs: first.receipt.ms - ttft }
+        }
       }
     }
+    if (item.turnOutcome) first = undefined
     if (turnId && (starts || total !== undefined || item.turnOutcome) && (starts || turnId !== turn?.id)) {
       turn = { id: turnId, waiting: false, ended: false, samples: [], measuredTokens: 0, measuredMs: 0 }
       pending.clear()
@@ -146,8 +173,13 @@ export function validateModelUsage(value: unknown, limit: number): void {
     if (!count(r.outputTokens) || r.at !== undefined && !count(r.at) || r.model !== undefined && !label(r.model)) bad()
   }
   if (report.completed !== undefined) {
-    const c = row(report.completed, ['id', 'outputTokens', 'durationMs', 'at'])
+    const c = row(report.completed, ['id', 'outputTokens', 'durationMs', 'at', 'decode'])
     if (!label(c.id) || !positive(c.durationMs) || !count(c.outputTokens) || c.at !== undefined && !count(c.at)) bad()
+    if (c.decode !== undefined) {
+      const d = row(c.decode, ['measuredTokens', 'measuredMs'])
+      if (!count(d.measuredTokens) || Number(d.measuredTokens) <= 0 || Number(d.measuredTokens) >= Number(c.outputTokens) ||
+          !count(d.measuredMs) || Number(d.measuredMs) < 1000 || Number(d.measuredMs) >= Number(c.durationMs)) bad()
+    }
   }
   if (report.turn !== undefined) {
     const t = row(report.turn, ['id', 'waiting', 'ended', 'outputTokens', 'samples', 'measuredTokens', 'measuredMs'])
