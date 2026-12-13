@@ -8,7 +8,7 @@ import { AgentMuxError, type ContextActionReceipt, type ContextSignal, type Cont
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteTargetKey as targetKey } from '../mote-main-observation.js'
 import { hitVersionIndex } from '../automation-rules.js'
-import { AutomationJournal, describeRecordedHooks, scopeKey } from '../automation-hook-journal.js'
+import { AutomationJournal, describeRecordedHooks } from '../automation-hook-journal.js'
 import { ConversationAvatars } from './human/conversation-avatars.js'
 import { sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
 import { appendSignals, publicSignal, signalSchema, visibility, historyPage } from './human/signals.js'
@@ -302,18 +302,19 @@ export class ContextStore {
 
   /** Local inventory over grants, including paused grants and unavailable Homes. No account calls. */
   sharing({source,after = ''}: UserContextParamsMap['context.sharing'], supported:(adapter:string)=>boolean,
-    latestKind: 'all' | 'recording' = 'all'): UserContextResultMap['context.sharing'] {
+    details: 'full' | 'hooks' = 'full'): UserContextResultMap['context.sharing'] {
     if (!this.exists) return {items:[],next:null}
     const ids = source
       ? this.db.prepare('SELECT id FROM subscriptions WHERE active=1 AND source=? AND id>? ORDER BY id LIMIT 51').all(sourceKey(source),after)
       : this.db.prepare('SELECT id FROM subscriptions WHERE active=1 AND id>? ORDER BY id LIMIT 51').all(after)
     const rows = ids.slice(0,50).map(row=>this.get(String(row.id)))
     const hooks = this.hooks.list(rows.map(row=>row.subscription),supported)
-    const items = rows.map(({subscription,mote},index)=>{
+    const items = rows.map(({subscription},index)=>{
+      const hook = hooks[index]!
+      if (details === 'hooks') return {subscription,hook}
       const personal = this.sources.find(subscription.source)
-      const latest = this.hooks.latest(subscription.subscriptionId,
-        latestKind === 'recording' ? scopeKey(subscription.target,mote) : undefined)
-      return {subscription,hook:hooks[index]!,...(personal && {personal}),...(latest && {latest})}
+      const latest = this.hooks.latest(subscription.subscriptionId)
+      return {subscription,hook,...(personal && {personal}),...(latest && {latest})}
     })
     return {items,next:ids.length>50 ? rows.at(-1)!.subscription.subscriptionId : null}
   }

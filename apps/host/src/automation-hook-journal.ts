@@ -109,16 +109,34 @@ export class AutomationJournal {
       occurrenceRef: String(id) }
   }
 
-  latest(subscriptionId: string, recordingScope?: string): AutomationHookReceipt | undefined {
+  /** Heartbeats use the original loop ID, while an executable rule owns a
+   * separate schedule ID across all its batches. Seek the head of each ID
+   * in context_rule_latest, including retired rules. Test only those heads
+   * against the batch journal, even when this grant never recorded a tick. */
+  latestRecording(subscription: ContextSubscription) {
+    const head = this.rules
+      ? `WITH RECURSIVE heads(id) AS (
+          SELECT (SELECT id FROM context_ready WHERE subscription=$sub ORDER BY schedule DESC,id DESC LIMIT 1)
+          UNION ALL
+          SELECT (SELECT id FROM context_ready WHERE subscription=$sub AND schedule<previous.schedule
+                  ORDER BY schedule DESC,id DESC LIMIT 1)
+          FROM heads CROSS JOIN context_ready previous USING(id)
+        )
+        SELECT max(heads.id) FROM heads LEFT JOIN hook_batches b USING(id) WHERE b.id IS NULL`
+      : 'SELECT id FROM context_ready WHERE subscription=$sub ORDER BY id DESC LIMIT 1'
+    const row = this.db.prepare(`SELECT r.id,r.at,r.scope,s.mote FROM context_ready r
+      JOIN subscriptions s ON s.id=r.subscription WHERE r.id=(${head})`).get({ $sub: subscription.subscriptionId })
+    if (!row || row.scope !== scopeKey(subscription.target,String(row.mote))) return
+    return { at: Number(row.at), kind: 'recorded', occurrenceRef: String(row.id) }
+  }
+
+  latest(subscriptionId: string): AutomationHookReceipt | undefined {
     if (!this.installed()) return
-    const rules = this.rules
-    const filter = recordingScope === undefined ? '' : ' AND scope=?' + (rules
-      ? ' AND NOT EXISTS (SELECT 1 FROM hook_batches b WHERE b.id=context_ready.id)' : '')
     const row = this.db.prepare(`SELECT id,at,subscription AS subscriptionId,schedule AS scheduleId,
-      submission AS submissionId,through FROM context_ready WHERE subscription=?${filter} ORDER BY id DESC LIMIT 1`)
-      .get(subscriptionId, ...(recordingScope === undefined ? [] : [recordingScope])) as AutomationHookReceipt | undefined
-    if (!row || recordingScope !== undefined) return row
-    const execution = rules?.execution(row.id)
+      submission AS submissionId,through FROM context_ready WHERE subscription=? ORDER BY id DESC LIMIT 1`)
+      .get(subscriptionId) as AutomationHookReceipt | undefined
+    if (!row) return
+    const execution = this.rules?.execution(row.id)
     if (execution) row.execution = execution
     return row
   }

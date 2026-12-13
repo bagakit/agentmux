@@ -1,10 +1,11 @@
-import { automationRuleKey, isAutomationTime, type BatchPlan, type BatchPreview, type Page, type Query, type Row, type RuleRef } from '@agentmux/automation'
+import { automationRuleKey, isAutomationTime, matchesAutomationQuery, type BatchPlan, type BatchPreview, type Page, type Query, type Row, type RuleRef } from '@agentmux/automation'
 import { selectAutomationPage, type Boundary, type Candidate } from '@agentmux/automation/runtime'
 import { AgentMuxError, automationHomeRef, continuousProgressRequestDigest as digest, isAgentSchedule, mintObjectId,
   type ContinuousProgressLoop, type ContinuousProgressScheduler, type UserContextResultMap, type ContextSubscription, type AutomationHookRule } from '@agentmux/core'
 
 export type TimingSource = Pick<ContinuousProgressScheduler, 'get' | 'lastSavedOrdinal' | 'savedLoopIdAt' | 'scheduleCandidates'>
 export type ReadSharing = (after: string) => UserContextResultMap['context.sharing'] & {
+  latestRecording(subscription: ContextSubscription): Row['last']
   latestEvent(subscription: ContextSubscription, rule: AutomationHookRule): Row['last']
 }
 type Item = BatchPreview['items'][number]
@@ -98,10 +99,13 @@ function timingRow(loop: ContinuousProgressLoop, ordinal: number, now: number): 
       ...(lastTickId && outcome !== 'skipped' && { occurrenceRef: lastTickId }) } }) }
 }
 
-function *sharingRows(read: ReadSharing, after = ''): Generator<Candidate> {
+function *sharingRows(read: ReadSharing, query: Query, after = ''): Generator<Candidate> {
+  // Resolve the inventory filter before consulting either receipt journal.
+  // Attention and chronology still use the final row, with its own receipt.
+  const filter = { ...query, view: 'all' as const }
   while (true) {
     const page = read(after)
-    for (const { subscription, hook, latest } of page.items) {
+    for (const { subscription, hook } of page.items) {
       const homeRef = automationHomeRef(subscription.target.spaceId)
       const { subscriptionId } = subscription
       // A single subscription can span pages. Resume from its predecessor
@@ -113,25 +117,34 @@ function *sharingRows(read: ReadSharing, after = ''): Generator<Candidate> {
       const receiving = subscription.active && subscription.receiving !== false && hook.context?.receiving !== false
       const common = { homeRef, target, origin: 'subscription' as const, actions: ['inspect', 'manage'] }
       const source = hook.source.adapterId
-      if (hook.enabled) yield { resumeAfter, position: prefix, row: {
-        ...common, title: source, ruleLabel: 'Recording', state: receiving ? 'active' : 'paused',
-        ref: { kind: 'recording', hostId, homeRef, subscriptionId },
-        basis: digest([subscriptionId, subscription.deliveryRevision, hook.enabled, receiving]),
-        ...(latest && !latest.execution && { last: { at: latest.at, kind: 'recorded', occurrenceRef: String(latest.id) } })
-      } }
+      if (hook.enabled && query.view !== 'attention') {
+        const row: Row = {
+          ...common, title: source, ruleLabel: 'Recording', state: receiving ? 'active' : 'paused',
+          ref: { kind: 'recording', hostId, homeRef, subscriptionId },
+          basis: digest([subscriptionId, subscription.deliveryRevision, hook.enabled, receiving]),
+        }
+        if (matchesAutomationQuery(filter,row)) {
+          const last = page.latestRecording(subscription)
+          if (last) row.last = last
+          yield { resumeAfter, position: prefix, row }
+        }
+      }
+      if (query.kind === 'recording') continue
       for (const rule of [...(hook.rules ?? [])].sort((a,b) => a.event < b.event ? -1 : a.event === b.event ? 0 : 1)) {
         const { destination, event } = rule
-        const last = page.latestEvent(subscription,rule)
         const id = destination?.kind === 'agent' ? destination.agentId : destination?.kind === 'thread' ? destination.threadId : undefined
         const kind = destination?.kind
-        yield { resumeAfter, position: prefix + event, row: {
+        const row: Row = {
           ...common, ...(id && kind && { target: { kind, id, label: id } }),
           title: source, ruleLabel: event,
           state: rule.issue || hook.executable === false && rule.enabled ? 'unknown' : receiving && rule.enabled ? 'active' : 'paused',
           ref: { kind: 'event', hostId, homeRef, subscriptionId, event },
           basis: digest([subscriptionId, subscription.deliveryRevision, receiving, event, rule.revision]),
-          ...(last && { last })
-        } }
+        }
+        if (!matchesAutomationQuery(filter,row)) continue
+        const last = page.latestEvent(subscription,rule)
+        if (last) row.last = last
+        yield { resumeAfter, position: prefix + event, row }
       }
     }
     if (!page.next) return
@@ -173,7 +186,7 @@ export class AutomationCatalog {
         const status: Page['coverage'][number] = { source: 'subscriptions', state: sharing ? 'complete' : 'unavailable' }
         coverage.push(status)
         if (sharing && query.view !== 'upcoming') {
-          try { yield* sharingRows(sharing,previous?.resumeAfter) }
+          try { yield* sharingRows(sharing,query,previous?.resumeAfter) }
           catch { status.state = 'partial'; status.issue = 'subscription-read-unconfirmed' }
         }
       }

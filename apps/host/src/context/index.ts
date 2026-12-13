@@ -40,7 +40,8 @@ export function createHostContext(options: {
     owner,
     automationHooks,
     readSharing: (after: string) => ({
-      ...store.sharing({ after }, adapter => owner.supportsAutomation(adapter), 'recording'),
+      ...store.sharing({ after }, adapter => owner.supportsAutomation(adapter), 'hooks'),
+      latestRecording: (subscription: import('@agentmux/core').ContextSubscription) => store.hooks.latestRecording(subscription),
       latestEvent: (subscription: import('@agentmux/core').ContextSubscription, rule: import('@agentmux/core').AutomationHookRule) =>
         store.hooks.latestEvent(subscription, rule)
     }),
