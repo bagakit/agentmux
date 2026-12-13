@@ -27,5 +27,35 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "426f6840a920c489cfbcfa807416a8e8e77dbe7838dfa90fd146665b4be9e8a4"
+  "revision": "85c08cbec8fe2e3fa06f50b86f3d92943cd4552c8190045addd1281240ac4e84",
+  "benchmarks": {
+    "revision-explanation-cost": {
+      "config": "apps/desktop/test/vitest.goal-plan-revision.config.mts",
+      "scenario": "Revise one Goal, retry that operation, reopen, then submit the same explanation under a new operation.",
+      "invariant": "Count successful snapshot and lock writes separately from SQLite index IO. A retry preserves the original file without rewriting it. Settled directory lengths include the index and grow only by the new revision.",
+      "adversary": "Increase one unrelated title. Report full snapshot rewrite cost separately from net growth.",
+      "samples": {
+        "unrelated-100": [
+          "unrelatedBytes",
+          "writeBytes",
+          "replayWriteBytes",
+          "retainedBytes",
+          "retainedGrowthBytes",
+          "snapshotGrowthBytes",
+          "lockWriteBytes",
+          "replayLockWriteBytes"
+        ],
+        "unrelated-100000": [
+          "unrelatedBytes",
+          "writeBytes",
+          "replayWriteBytes",
+          "retainedBytes",
+          "retainedGrowthBytes",
+          "snapshotGrowthBytes",
+          "lockWriteBytes",
+          "replayLockWriteBytes"
+        ]
+      }
+    }
+  }
 }

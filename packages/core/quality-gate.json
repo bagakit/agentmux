@@ -146,7 +146,7 @@
     "captured-storage-cost": {
       "config": "packages/core/test/captured-history-public.vitest.config.mts",
       "scenario": "Append twelve tool results, read the full page through a fresh FileStore and recover the same versions from the retained database.",
-      "invariant": "Charge stored bodies, occupied pages, journal writes, reads and the first backup separately against the same serialized input. Replaying the last append writes nothing.",
+      "invariant": "Measure SQLite VFS writes including the journal. Replaying the last append writes nothing and retains no extra files. Compare settled file lengths before backup with used pages and measure backup objects separately.",
       "adversary": "Vary repetition, record size and density at equal commit count. Replace the latest result and require the backup to keep the original.",
       "samples": {
         "repeated": [
@@ -157,6 +157,9 @@
           "readRatio",
           "backupRatio",
           "syncs",
+          "initialBytes",
+          "retainedBytes",
+          "writeBytes",
           "replayWriteBytes",
           "replaceRatio",
           "writeBytesPerSecond",
@@ -172,6 +175,9 @@
           "readRatio",
           "backupRatio",
           "syncs",
+          "initialBytes",
+          "retainedBytes",
+          "writeBytes",
           "replayWriteBytes",
           "replaceRatio",
           "writeBytesPerSecond",
@@ -187,6 +193,9 @@
           "readRatio",
           "backupRatio",
           "syncs",
+          "initialBytes",
+          "retainedBytes",
+          "writeBytes",
           "replayWriteBytes",
           "replaceRatio",
           "writeBytesPerSecond",
@@ -202,6 +211,9 @@
           "readRatio",
           "backupRatio",
           "syncs",
+          "initialBytes",
+          "retainedBytes",
+          "writeBytes",
           "replayWriteBytes",
           "replaceRatio",
           "writeBytesPerSecond",
@@ -217,6 +229,9 @@
           "readRatio",
           "backupRatio",
           "syncs",
+          "initialBytes",
+          "retainedBytes",
+          "writeBytes",
           "replayWriteBytes",
           "replaceRatio",
           "writeBytesPerSecond",
@@ -622,5 +637,5 @@
       "message-field-cost"
     ]
   },
-  "revision": "b84a69b84ec8502368df62f3c1d90ff8dd4400584331519c0d81421e3d439fa1"
+  "revision": "2ba7d1737993eff6deb45b2cdfeabc655608d94deeb3d9463904572a8655dff1"
 }
