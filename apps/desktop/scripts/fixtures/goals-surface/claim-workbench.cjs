@@ -25,7 +25,9 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       const chart = ${query(timeline)}
       return {
         rows: chart.querySelectorAll('[data-goal-time-row]').length,
-        points: chart.querySelectorAll('[data-goal-time-event]').length,
+        points: chart.querySelectorAll('[data-goal-time-event]:not([data-beside-group])').length +
+          [...chart.querySelectorAll('[data-goal-time-group]')].reduce((n, group) => n + JSON.parse(group.dataset.goalTimeGroup).length, 0),
+        controls: chart.querySelectorAll('.goal-execution-time__point').length,
         gridPaths: chart.querySelectorAll('.goal-execution-time__grid path').length,
         gridTicks: chart.querySelector('.goal-execution-time__grid path').getAttribute('d').split('M').length - 1
       }
@@ -50,7 +52,7 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await evaluate(`goalsPlan.seed(false, true, false, undefined, 85000, true, false, true); goalsVisual.appearance(${JSON.stringify(theme)})`)
       await waitFor(`Boolean(${query(open)}) && document.querySelectorAll('[data-goal-time-row]').length > 14`)
       const dense = await evaluate(cost)
-      assert.ok(dense.rows > sparse.rows && dense.points > sparse.points)
+      assert.ok(dense.rows > sparse.rows && dense.points > sparse.points && dense.controls < dense.points, JSON.stringify({ sparse, dense }))
       assert.equal(sparse.gridPaths, 1)
       assert.equal(dense.gridPaths, sparse.gridPaths, 'Additional attempts do not add grid paths')
       await evaluate(`${query(timeline)}.scrollIntoView({block:'center'})`)
@@ -60,18 +62,61 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       const previewFrame = index => `.timeline-film-preview[data-frame-index="${index}"] .timeline-film-screen canvas[data-state="ready"]`
       await waitFor(`Boolean(${query(strip + ' canvas[data-state="ready"]')})`)
       assert.equal(await evaluate(`document.querySelectorAll('${timeline} .timeline-film-strip').length`), 1, 'Only the exact report with recorded image revisions gains a film strip')
-      await capture(`${width}-${theme}-timeline-inline`, width)
-      const scrub = async index => {
+      const heights = await evaluate(`(() => {
+        const visible = [...document.querySelectorAll('[data-goal-time-row]')].filter(row => row.getClientRects().length)
+        return visible.map(row => {
+          const box = row.getBoundingClientRect()
+          const track = row.querySelector('.goal-execution-time__track').getBoundingClientRect()
+          const inside = [...row.querySelectorAll('.goal-execution-time__point,.goal-execution-time__clip,.goal-execution-time__milestone,.timeline-film-strip')]
+            .every(item => { const rect = item.getBoundingClientRect()
+              return rect.top >= box.top && rect.bottom <= box.bottom && rect.left >= track.left - 12.1 && rect.right <= track.right + 12.1 })
+          return { row: row.dataset.goalTimeRow, height: box.height, inside }
+        })
+      })()`)
+      assert.ok(heights.length > 6 && heights.every(item => item.height === heights[0].height && item.height <= 36 && item.inside), JSON.stringify(heights))
+      await capture(`${width}-${theme}-timeline-inline`, width, { direct: true })
+      const scrub = async (index, fraction = index ? .78 : .22) => {
         const cursor = await evaluate(`(() => {
           const film = ${query(strip)}, rect = film.getBoundingClientRect()
-          const x = rect.left + rect.width * ${index ? .78 : .22}, y = rect.top + rect.height / 2
+          const x = rect.left + rect.width * ${fraction}, y = rect.top + rect.height / 2
           if (!${query(filmButton)}.contains(document.elementFromPoint(x, y))) throw new Error('Film is not on the original button')
           return { x, y }
         })()`)
         await debuggerSession.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...cursor })
         await waitFor(`Boolean(${query(previewFrame(index))})`)
       }
+      // Pause only the original CSS transition, after its pointer-triggered start.
+      const motion = value => debuggerSession.sendCommand('Emulation.setEmulatedMedia',
+        { features: value ? [{ name: 'prefers-reduced-motion', value }] : [] })
+      await motion('no-preference')
+      await evaluate(`(() => {
+        const hold = event => {
+          if (!event.target.matches('.timeline-film-popup')) return
+          const animation = event.target.getAnimations().find(animation => animation.animationName === event.animationName)
+          if (!animation) return
+          document.removeEventListener('animationstart', hold, true)
+          animation.pause()
+          animation.currentTime = animation.effect.getTiming().duration / 2
+        }
+        document.addEventListener('animationstart', hold, true)
+      })()`)
       await scrub(0)
+      const popup = query('.timeline-film-popup')
+      // Small stills are intentionally deferred for a short hover. A final
+      // frame must include their actual pixels as well as the large preview.
+      const readyStills = `${popup}?.querySelectorAll('.timeline-film-contact canvas[data-state="ready"]').length`
+      await waitFor(`${popup}?.getAnimations().some(animation => animation.playState === 'paused')`)
+      const midway = await evaluate(`(() => {
+        const overlay = ${popup}, animation = overlay.getAnimations().find(a => a.playState === 'paused')
+        const {duration, progress} = animation.effect.getComputedTiming()
+        return { name: animation.animationName, duration, progress, elapsed: animation.currentTime,
+          opacity: Number(getComputedStyle(overlay).opacity), hovered: ${query(filmButton)}.matches(':hover') }
+      })()`)
+      assert.ok(midway.hovered && midway.duration > 0 && Math.abs(midway.elapsed / midway.duration - .5) < .01 &&
+        midway.progress > 0 && midway.progress < 1 && midway.opacity > 0 && midway.opacity < 1, JSON.stringify(midway))
+      await capture(`${width}-${theme}-timeline-film-motion`, width, { direct: true })
+      assert.equal(await evaluate(`Boolean(${popup}) && ${query(filmButton)}.matches(':hover')`), true)
+      await evaluate(`${popup}.getAnimations().forEach(animation => animation.play())`)
       await scrub(1)
       const visibleFilm = `(() => {
         const canvas = ${query(previewFrame(1))}
@@ -82,21 +127,65 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
           rect.right <= window.innerWidth && rect.bottom <= window.innerHeight
       })()`
       await waitFor(visibleFilm)
+      await waitFor(`${readyStills} === 2`)
+      await evaluate(`Promise.all(${query('.timeline-film-popup')}.getAnimations({subtree: true}).map(animation => animation.finished.catch(() => {})))`)
       await paint()
       const clip = await evaluate(`(() => {
         const box = ${query(previewFrame(1))}.getBoundingClientRect()
         return { x: Math.round(box.x), y: Math.round(box.y), width: Math.floor(box.width), height: Math.floor(box.height) }
       })()`)
-      await capture(`${width}-${theme}-timeline-film`, width)
-      assert.equal(await evaluate(visibleFilm), true, 'The photo overlay remains on screen through composition')
-      const pixels = name => require('electron').nativeImage.createFromPath(
-        require('node:path').join(process.argv[4], `${width}-${theme}-timeline-${name}.png`)).crop(clip).toBitmap()
+      await capture(`${width}-${theme}-timeline-film`, width, { direct: true })
+      assert.equal(await evaluate(visibleFilm), true, 'The photo overlay remains on screen through composition ' +
+        JSON.stringify(await evaluate(`({hover: ${query(filmButton)}.matches(':hover'),
+          index: ${query('.timeline-film-preview')}?.dataset.frameIndex, popup: ${query('.timeline-film-popup')}?.getBoundingClientRect().toJSON()})`)))
+      const pixels = name => {
+        const frame = require('electron').nativeImage.createFromPath(
+          require('node:path').join(process.argv[4], `${width}-${theme}-timeline-${name}.png`))
+        assert.equal(frame.getSize().width, width, 'Compare the same physical pixels in every frame')
+        return frame.crop(clip).toBitmap()
+      }
       const baseline = pixels('inline'), display = pixels('film')
       let changed = 0
       for (let i = 0; i < display.length; i += 4) if (Math.abs(display[i] - baseline[i]) +
         Math.abs(display[i + 1] - baseline[i + 1]) + Math.abs(display[i + 2] - baseline[i + 2]) > 12) changed++
       assert.ok(changed > clip.width * clip.height * .12, 'The captured canvas contains a real image overlay')
       await scrub(0)
+      await debuggerSession.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+      await waitFor(`!${popup}`)
+      await motion('reduce')
+      await scrub(1)
+      await waitFor(visibleFilm)
+      await waitFor(`${readyStills} === 2`)
+      const reduced = await evaluate(`(() => {
+        const overlay = ${popup}
+        return { enabled: matchMedia('(prefers-reduced-motion: reduce)').matches,
+          running: overlay.getAnimations({subtree:true}).length, entered: getComputedStyle(overlay).opacity, stills: ${readyStills} }
+      })()`)
+      assert.deepEqual(reduced, { enabled: true, running: 0, entered: '1', stills: 2 })
+      await capture(`${width}-${theme}-timeline-film-reduced`, width, { direct: true })
+      assert.equal(await evaluate(visibleFilm), true)
+      // A move inside one frame updates the playhead only. Observe actual
+      // mounted data rows, excluding the independent ruler and its pointer.
+      await evaluate(`(() => {
+        const writes = { head: 0, other: 0 }
+        const observer = new MutationObserver(records => {
+          for (const record of records) {
+            if (record.target.matches?.('.timeline-film-head') && record.attributeName === 'style') writes.head++
+            else writes.other++
+          }
+        })
+        for (const row of document.querySelectorAll('[data-goal-time-row]')) {
+          observer.observe(row, {subtree:true, attributes:true, childList:true, characterData:true})
+        }
+        window.finishGoalFilmSample = () => { observer.disconnect(); delete window.finishGoalFilmSample; return writes }
+      })()`)
+      const steps = 12
+      for (let i = 0; i < steps; i++) await scrub(1, .56 + i * .03)
+      await paint()
+      const writes = await evaluate('window.finishGoalFilmSample()')
+      assert.ok(writes.head > 0 && writes.head <= steps && writes.other === 0, JSON.stringify(writes))
+      await scrub(0)
+      await motion(null)
       assert.equal(await evaluate('goalsPlan.filmReads()'), 2, 'Two original screenshots, with no repeat read on hover and scrub')
       await hitControl(strip)
       await waitFor(`Boolean(${query(details)}?.innerText.includes('reply:outline'))`)
@@ -104,7 +193,7 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await waitFor(`!${query(details)} && document.activeElement === ${query(filmButton)}`)
       await debuggerSession.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
       result.observations.push({ scene: 'report-film', width, theme, source: 'Isolated App screenshots via a bounded file transport fixture',
-        revisions: [brief.revision, schedule.revision], order: [0, 1, 0], reads: 2, clip, changed, original: 'reply:outline' })
+        revisions: [brief.revision, schedule.revision], order: [0, 1, 0, 1, 0], reads: 2, midway, reduced, steps, writes, clip, changed, original: 'reply:outline' })
       const history = '.goal-execution-time__history'
       const summary = history + ' > summary'
       const before = await evaluate('goalsSpace.facts()')
@@ -174,7 +263,7 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await hitControl(close)
       await waitFor(`document.activeElement === ${query('[data-goal-time-open]')} && !${query(full)}`)
       await evaluate('goalsPlan.setFilm([])')
-      result.observations.push({ scene: 'timeline-viewport', width, theme, zoomed: true, fit: true, fullscreen: true, returnedFocus: true, sparse, dense, exitAfterMissingRecords: true })
+      result.observations.push({ scene: 'timeline-viewport', width, theme, zoomed: true, fit: true, fullscreen: true, returnedFocus: true, heights, sparse, dense, exitAfterMissingRecords: true })
     }
     if (process.env.AGENTMUX_GOAL_APPROVAL_CAPTURE !== '1') return
   }
@@ -603,22 +692,26 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     const barEvidence = await evaluate(`(() => { const bar = ${query(bar)}, label = ${query(summary)};
       const request = ${query(width === 1260 ? bar + ' .goal-execution-time__clip-copy' : observed + ' .goal-execution-time__short-request')};
       const recap = ${query(point + ' .goal-execution-time__recap')}, track = recap.closest('.goal-execution-time__track');
-      const box = recap.getBoundingClientRect(), bounds = track.getBoundingClientRect();
+      const box = recap.closest('.goal-execution-time__milestone').getBoundingClientRect(), bounds = track.getBoundingClientRect();
       return { text: label.textContent, visible: Boolean(label.getClientRects().length), inkFits: label.scrollWidth <= label.clientWidth,
         request: request.textContent, requestVisible: request.clientWidth > 60 && request.clientHeight > 0,
-        twoLines: label.getBoundingClientRect().bottom <= request.getBoundingClientRect().top,
+        sameLine: Math.abs(label.getBoundingClientRect().y - request.getBoundingClientRect().y) < 4 &&
+          label.getBoundingClientRect().right <= request.getBoundingClientRect().left,
         recap: recap.textContent, recapFits: box.width > 60 && box.left >= bounds.left - 1 && box.right <= bounds.right + 1 &&
-          box.bottom <= bounds.bottom + 1 && [...track.querySelectorAll('[data-goal-time-event]')].every(point => point.getBoundingClientRect().bottom <= box.top),
+          box.bottom <= bounds.bottom + 1 && [...track.querySelectorAll('[data-goal-time-event]')].every(point => {
+            const rect = point.getBoundingClientRect()
+            return rect.right <= box.left + 1 || rect.left >= box.right - 1
+          }),
         fraction: bar.getBoundingClientRect().width / bar.parentElement.getBoundingClientRect().width,
         fill: getComputedStyle(bar).backgroundColor, planStyle: getComputedStyle(${query('[data-goal-planned-period]')}).borderTopStyle } })()`)
     assert.equal(barEvidence.text, width === 1260 ? '1m25s observed' : '12.0s observed')
     assert.equal(barEvidence.visible, width === 1260)
     assert.equal(barEvidence.inkFits, true)
     assert.equal(barEvidence.request, 'Restore tabs, splits and the original selection.')
-    assert.equal(barEvidence.requestVisible, true)
-    if (width === 1260) assert.equal(barEvidence.twoLines, true)
+    assert.equal(barEvidence.requestVisible, true, JSON.stringify(barEvidence))
+    if (width === 1260) assert.equal(barEvidence.sameLine, true, JSON.stringify(barEvidence))
     assert.match(barEvidence.recap, /^The original identities/u)
-    assert.equal(barEvidence.recapFits, true)
+    assert.equal(barEvidence.recapFits, true, JSON.stringify(barEvidence))
     assert.ok(Math.abs(barEvidence.fraction - duration / 180_000) < 0.001, JSON.stringify(barEvidence))
     assert.equal(barEvidence.planStyle, 'dashed')
     assert.notEqual(barEvidence.fill, 'rgba(0, 0, 0, 0)')
@@ -633,7 +726,7 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     const normal = await evaluate(`getComputedStyle(${query(observed)}).backgroundColor`)
     await hover(observed + ' strong')
     await paint()
-    assert.equal(await evaluate(`${query(observed + ' .goal-execution-time__task')}.title`), await evaluate(`${query(bar)}.title`))
+    assert.equal(await evaluate(`${query(observed + ' .goal-execution-time__task')}.title.includes(${query(bar)}.title)`), true)
     const hovered = await evaluate(`getComputedStyle(${query(observed)}).backgroundColor`)
     assert.notEqual(hovered, normal)
     // Keep the verified hover style while capturing the private compositor.
@@ -686,27 +779,50 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     await capture(`${width}-${theme}-${scene}-attempt`, width)
     await hitControl(back)
     await waitFor(`document.activeElement === ${query(point)}`)
-    const unknown = '[data-goal-time-row="attempt:history"] [data-goal-time-event="Original dispatch linked"]'
-    const keyboardPoint = '[data-goal-time-row="attempt:history"] [data-goal-time-event="Report recorded"]'
-    const overlap = await evaluate(`(() => {
-      const first = ${query(unknown)}.getBoundingClientRect(), second = ${query(keyboardPoint)}.getBoundingClientRect()
-      return { firstX: first.x, secondX: second.x, firstBottom: first.bottom, secondTop: second.top }
-    })()`)
-    assert.equal(overlap.firstX, overlap.secondX)
-    assert.ok(overlap.firstBottom <= overlap.secondTop, 'Same-time events have independent hit areas')
-    await evaluate(`${query(unknown)}.scrollIntoView({block:'center'})`)
+    const group = '[data-goal-time-row="attempt:history"] [data-goal-time-group]'
+    const menu = '.goal-execution-time__menu'
+    const unknown = menu + ' [data-goal-time-event="Original dispatch linked"]'
+    const keyboardPoint = menu + ' [data-goal-time-event="Report recorded"]'
+    await evaluate(`${query(group)}.scrollIntoView({block:'center'})`)
     await paint()
-    const target = await evaluate(`(() => { const box = ${query(unknown)}.getBoundingClientRect();
-      return { x: box.left + box.width / 2, y: box.top + box.height / 2 } })()`)
-    await debuggerSession.sendCommand('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [target]})
-    await debuggerSession.sendCommand('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []})
+    await hover(group)
+    await waitFor(`Boolean(${query(unknown)}?.getBoundingClientRect().width)`)
+    await paint()
+    const overlap = await evaluate(`(() => {
+      const a = ${query(unknown)}, b = ${query(keyboardPoint)}
+      const first = a.getBoundingClientRect(), second = b.getBoundingClientRect()
+      return { sameTime: a.querySelector('time').dateTime === b.querySelector('time').dateTime,
+        firstBottom: first.bottom, secondTop: second.top, firstHeight: first.height, secondHeight: second.height }
+    })()`)
+    assert.equal(overlap.sameTime, true)
+    assert.ok(overlap.firstBottom <= overlap.secondTop && Math.min(overlap.firstHeight, overlap.secondHeight) >= 24,
+      'Each original event has its own menu target')
+    await capture(`${width}-${theme}-${scene}-group-preview`, width)
+    await debuggerSession.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+    await waitFor(`!${query(menu)}`)
+    async function touch(selector) {
+      const target = await evaluate(`(() => { const box = ${query(selector)}.getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 } })()`)
+      await debuggerSession.sendCommand('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [target]})
+      await debuggerSession.sendCommand('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []})
+    }
+    await touch(group)
+    await waitFor(`Boolean(${query(unknown)})`)
+    await paint()
+    await touch(unknown)
     await waitFor(`${query(details)}?.innerText.includes('Unknown author')`)
     await keyEscape()
-    await waitFor(`document.activeElement === ${query(unknown)}`)
-    await tab()
-    await waitFor(`document.activeElement === ${query(keyboardPoint)} && Boolean(${hoverPreview})`)
+    await waitFor(`document.activeElement === ${query(group)}`)
+    await key('ArrowDown', 40)
+    await waitFor(`Boolean(${query(unknown)})`)
+    await key('End', 35)
+    await waitFor(`document.activeElement === ${query(keyboardPoint)}`)
     await paint()
     await capture(`${width}-${theme}-${scene}-event-focus`, width)
+    await enter()
+    await waitFor(`${query(details)}?.innerText.includes('reply:history') && document.activeElement === ${query(details + ' h4')}`)
+    await keyEscape()
+    await waitFor(`document.activeElement === ${query(group)}`)
     assert.deepEqual(await evaluate('goalsSpace.facts()'), before)
     result.observations.push({ scene, width, theme, dispatch: 'attempt:workspace', report: 'attempt:drafts', normal, hovered, barEvidence,
       hoverCapturedWithPseudoState: true, eventPreview: true, exactEventReturn: true, keyboardOpened: true, touchOpened: true, overlap })

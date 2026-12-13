@@ -162,6 +162,32 @@ describe('Goal plan graph', () => {
     expect(await frames[1]!.load()).toBeNull()
   })
 
+  it('keeps a direct film shortcut and every original time when a long plan compresses a whole attempt', async () => {
+    const original = reported('api')
+    original.report!.grounding.checks[0]!.evidence = [{
+      kind: 'file', revision: 'sha256:' + '1'.repeat(64), resource: {
+        hostId: 'local', workspaceId: 'film', workspacePath: fixturePath('film'), zoneId: 'zone',
+        zonePath: fixturePath('film'), path: 'report.png'
+      }
+    }]
+    seed(goal({ plan: plan(nodes), delegations: [original], plannedStartAt: 0, targetAt: 10_000 }))
+    await dom.render(<GlobalBoardSurface />)
+    const row = graph()!.querySelector('[data-goal-time-row="d-api"]')!
+    const shortcut = row.querySelector<HTMLElement>('.timeline-film-strip')!.closest('button')!
+    expect(shortcut.dataset.timelineAt).toBe(String(original.report!.submittedAt))
+    await act(async () => shortcut.click())
+    const details = graph()!.querySelector('.goal-execution-time__detail')!
+    expect(details.textContent).toContain('reply-api')
+    await act(async () => details.querySelector('button')!.click())
+    expect(document.activeElement).toBe(shortcut)
+    const group = row.querySelector<HTMLButtonElement>('[data-goal-time-group]')!
+    const menu = await openGoalMenu(group)
+    expect([...menu.querySelectorAll('time')].map(time => time.dateTime))
+      .toEqual([original.preparedAt, original.linkedAt!, original.report!.submittedAt].map(at => new Date(at).toISOString()))
+    await pressGoalMenuKey(menu, 'Escape')
+    await vi.waitFor(() => expect(menu.isConnected).toBe(false))
+  })
+
   it('opens the same original attempt from coordination and the time chart', async () => {
     const first = reported('api')
     const current = { ...first, operationId: 'd-api-current', sourceMessageId: 'source-current', preparedAt: 5, linkedAt: 6,
@@ -191,7 +217,8 @@ describe('Goal plan graph', () => {
     const eventAction = () => [...eventReader().querySelectorAll('button')].at(-1)!
     const recap = currentPoint.querySelector<HTMLElement>('.goal-execution-time__recap')!
     expect(recap.textContent).toBe('Delivered api after retry')
-    expect(graph()!.querySelector('[data-goal-time-row="d-api"] .goal-execution-time__recap')?.textContent).toBe('Delivered api')
+    const previousReport = graph()!.querySelector('[data-goal-time-row="d-api"] [data-goal-time-event="Report recorded"]')!
+    expect(previousReport.getAttribute('aria-description')).toBe('Delivered api')
     await act(async () => recap.click())
     expect(currentPoint.getAttribute('aria-expanded')).toBe('true')
     expect(eventReader().textContent).toContain('worker-api · local')
@@ -225,16 +252,24 @@ describe('Goal plan graph', () => {
     seed(goal({ plan: plan(nodes, [original, newer]), delegations: [first, { ...first, operationId: 'd-api-current' }] }))
     await dom.render(<GlobalBoardSurface />)
     const row = graph()!.querySelector('[data-goal-time-row="d-api"]')!
-    const points = [...row.querySelectorAll<HTMLButtonElement>('[data-goal-time-event="Changes requested"]')]
-    expect(points).toHaveLength(2)
-    expect(points[0]!.style.left).toBe(points[1]!.style.left)
-    expect(points[0]!.style.getPropertyValue('--goal-event-lane')).not.toBe(points[1]!.style.getPropertyValue('--goal-event-lane'))
+    const group = row.querySelector<HTMLButtonElement>('[data-goal-time-group]')!
+    expect(group.getAttribute('aria-label')).toContain('2 events')
+    expect(group.dataset.timelineAt).toBe(String(original.reviewedAt))
+    const review = async (index: number) => {
+      const menu = await openGoalMenu(group)
+      const points = [...menu.querySelectorAll<HTMLElement>('[data-goal-time-event="Changes requested"]')]
+      expect(points).toHaveLength(2)
+      expect(points.map(point => point.querySelector('time')?.dateTime)).toEqual([original, newer].map(item => new Date(item.reviewedAt).toISOString()))
+      await act(async () => points[index]!.click())
+      await vi.waitFor(() => expect(menu.isConnected).toBe(false))
+    }
     const reader = () => graph()!.querySelector('.goal-execution-time__detail')!
-    await act(async () => points[1]!.click())
+    await review(1)
     expect(reader().textContent).toContain(newer.note)
+    expect(document.activeElement).toBe(reader().querySelector('h4'))
     await act(async () => reader().querySelector('button')!.click())
-    expect(document.activeElement).toBe(points[1])
-    await act(async () => points[0]!.click())
+    expect(document.activeElement).toBe(group)
+    await review(0)
     expect(reader().textContent).toContain(original.note)
     await act(async () => [...reader().querySelectorAll('button')].at(-1)!.click())
     const verdict = graph()!.querySelector('[data-goal-delivery="d-api"] [data-goal-plan-verdict]')
@@ -485,7 +520,7 @@ describe('Goal plan graph', () => {
     expect(apiTag.dataset.goalTimeKind).toBe('pass')
     expect(apiTag.dataset.goalTimeSide).toBe('left')
     const reportCaption = apiRow.querySelector<HTMLElement>('[data-goal-time-event="Report recorded"] .goal-execution-time__milestone')!
-    expect(reportCaption.textContent).toBe('Report')
+    expect(reportCaption.textContent).toBe('Delivered api')
     expect(timeline.querySelector('[data-goal-time-progress]')?.textContent).toBe('1/4 done')
     const summary = timeline.querySelector('.goal-execution-time__axis .timeline-band')!
     expect(summary.querySelector('[data-band="observed"]')).toBeNull()
@@ -988,14 +1023,17 @@ describe('plan graph projection helpers', () => {
     expect(bar.title).toContain('Retain the submitted task')
     expect(bar.title).not.toContain('extra owner context')
     expect(original.querySelector('.goal-execution-time__activity-focus')?.textContent).toBe('3.0s observed')
-    expect(original.querySelector('.goal-execution-time__task')?.getAttribute('title')).toBe(bar.title)
+    expect(original.querySelector('.goal-execution-time__task')?.getAttribute('title')).toContain(bar.title)
     expect(original.querySelector('[data-goal-time-open]')?.getAttribute('aria-label')).toContain('Observed activity · 3.0s')
     const planned = timeline.querySelector('[data-goal-planned-period]')!
     expect(planned.querySelector('.goal-execution-time__bar-summary')?.textContent).toBe('Planned · 10.0s')
     expect(planned.querySelector('.goal-execution-time__clip-copy')?.textContent).toBe(goal(demand).title)
     expect(goalExecutionRows({ ...demand, delegations: [attempt('api', { preparedAt: 1_000, linkedAt: 2_000 })] })[0]?.active?.request).toBe('task')
     expect(timeline.querySelector('[data-goal-time-row="d-ui"] [data-goal-time-event="Report recorded"]')).not.toBeNull()
-    expect(timeline.querySelector('[data-goal-time-row="d-docs"] [data-goal-time-event="Original dispatch linked"]')).not.toBeNull()
+    const group = timeline.querySelector<HTMLButtonElement>('[data-goal-time-row="d-docs"] [data-goal-time-group]')!
+    const menu = await openGoalMenu(group)
+    expect(menu.querySelector('[data-goal-time-event="Original dispatch linked"]')).not.toBeNull()
+    await pressGoalMenuKey(menu, 'Escape')
     expect(goalExecutionRows({ ...demand, delegations: [{ ...reported('api'), preparedAt: 1_000, linkedAt: 2_000 }] })[0]?.active).toBeUndefined()
     for (const incorrect of [
       { ...row, execution: { ...row.execution, runId: 'another-run' } },

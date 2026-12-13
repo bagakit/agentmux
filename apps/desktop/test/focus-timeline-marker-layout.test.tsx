@@ -10,7 +10,7 @@ import { agentCardConversationFixture } from './helpers/agent-card-conversation-
 import { layoutTimelineMarkers, TIMELINE_MARKER_HEIGHT, TIMELINE_MARKER_MAX_OFFSET, TIMELINE_MARKER_SIZE } from '../src/renderer/src/lib/timeline-marker-layout'
 import { conversationAxis, clusterConversationAxis, speaksAsHuman } from '../src/renderer/src/lib/conversation-axis'
 import { ConversationAxis } from '../src/renderer/src/components/ConversationAxis'
-import { focusMessageMarkers } from '../src/renderer/src/lib/focus-message-markers'
+import { focusClipInsets, focusMessageMarkers } from '../src/renderer/src/lib/focus-message-markers'
 import { projectConversationRecords } from '@agentmux/client-ui/conversation-records'
 import type { RulerRecord } from '../src/renderer/src/lib/conversation-ruler'
 afterEach(() => { vi.unstubAllGlobals() })
@@ -163,4 +163,25 @@ describe('bounded local packing of original timeline authors',()=>{
   expect(vi.mocked(api.conversation.readAgentConversation).mock.calls).toHaveLength(reads)
  })
 
+})
+
+describe('single-line Focus clip content', () => {
+  it('fits the caption and film between the actual marker targets without moving their anchors', () => {
+    const groups = focusMessageMarkers([100, 100, 380, 410, 950].map((recordedAt, index) =>
+      ({ ...messages[0]!, id: String(index), recordedAt })), { start: 0, end: 1000 }, 1000)
+    expect(focusClipInsets(groups, 1000, 10, 75)).toEqual({ left: 322, right: 0 })
+    expect(focusClipInsets(groups, 1000, 10, 35)).toEqual({ left: 22, right: 82 })
+    expect(focusClipInsets(groups, 1000, 12, 26)).toEqual({ left: 2, right: 12 })
+    expect(focusClipInsets(groups, 1000, 10, 2)).toEqual({ left: 0, right: 20 })
+    expect(focusClipInsets(groups, 1000, 47, 13)).toBeUndefined()
+    expect(focusClipInsets(groups, 0, 10, 2)).toBeUndefined()
+    expect(groups.map(item => item.anchorFraction)).toEqual([.10, .10, .38, .41, .95])
+  })
+
+  it('searches only nearby markers for each short work interval', () => {
+    let visited = 0
+    const groups = Array.from({ length: 2048 }, (_, i) => ({ get fraction() { visited++; return i / 2048 } }))
+    expect(focusClipInsets(groups, 65536, 75, 100 / 2048)).toEqual({ left: 12, right: 12 })
+    expect(visited).toBeLessThan(20)
+  })
 })

@@ -48,9 +48,15 @@ it('keeps a working Run at Now without any focus visit or captured message, with
   expect(live()!.style.left).toBe('75%')
   expect(work()!.dataset).toMatchObject({ runId: 'current-run', workingEnteredAt: String(NOW - HOUR_MS), workingThrough: String(NOW) })
   expect([work()!.style.left, work()!.style.width]).toEqual(['50%', '25%'])
-  expect(work()!.title).toContain('Work state, not Run duration')
+  expect(work()!.getAttribute('aria-label')).toContain('Run start unknown')
+  expect(work()!.querySelector('b')!.textContent).toBe('1h00m00s')
+  await act(async () => work()!.focus())
+  const preview = document.getElementById(work()!.getAttribute('aria-describedby')!)!
+  expect(preview.dataset.eventKind).toBe('work')
+  expect(preview.querySelector('.recent-focus__event-kind strong')?.textContent).toBe('1h00m00s')
+  expect(preview.querySelector('.recent-focus__event-note')?.textContent).toBe('Currently working · State observation, not Run duration')
   expect(element.querySelectorAll('.recent-focus__segment')).toHaveLength(0)
-  work()!.focus(); expect(document.activeElement).toBe(work())
+  expect(document.activeElement).toBe(work())
   await act(async () => work()!.click()); expect(onSelect).toHaveBeenCalledWith('live')
 })
 
@@ -64,7 +70,13 @@ it('retains live facts when the last visit is older than the visible window with
 it.each([undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, NOW + HOUR_MS])('does not replace missing/invalid/future working time %s with Session creation time', async enteredAt => {
   await render([agent({ semanticStatus: { state: 'working', source: 'native-hook', observedAt: NOW, ...(enteredAt === undefined ? {} : { stateEnteredAt: enteredAt }) } })])
   expect(live()).not.toBeNull()
-  expect(live()!.title).toContain('Work start unknown'); expect(live()!.title).toContain('Run start unknown')
+  expect(live()!.getAttribute('aria-label')).toContain('Working · Work start unknown · Run start unknown')
+  await act(async () => live()!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
+  await act(async () => { vi.advanceTimersByTime(185) })
+  const preview = document.getElementById(live()!.getAttribute('aria-describedby')!)!
+  expect(preview.dataset.eventKind).toBe('live')
+  expect(preview.querySelector('.recent-focus__event-note')?.textContent).toBe('Working · Work start unknown · Run start not recorded')
+  expect(preview.querySelector('.recent-focus__event-kind strong')).toBeNull()
   expect(work()).toBeNull()
 })
 
@@ -87,9 +99,17 @@ it('projects the current Run identity after replacement and preserves stable mod
   const original = agent(), [first] = await render([original])
   const [next] = await render([agent({ control: { ...original.control, run: { runId: 'replacement-run' } } })])
   expect(live()!.dataset.runId).toBe('replacement-run'); expect(work()!.dataset.runId).toBe('replacement-run'); expect(next).not.toBe(first)
+  expect(next?.stateEnteredAt).toBe(NOW - HOUR_MS)
+  // A future observation is ineligible. Advance the consumer's clock to the heartbeat.
+  vi.setSystemTime(NOW + 1)
   const [stable] = await render([agent({ control: { ...original.control, run: { runId: 'replacement-run' } }, latestOutputBytes: 250, updatedAt: NOW + 1,
     status: { ...original.status, observedAt: NOW + 1 }, semanticStatus: { ...original.semanticStatus!, observedAt: NOW + 1 } })])
   expect(stable).toBe(next)
+  expect(work()!.dataset.workingEnteredAt).toBe(String(NOW - HOUR_MS))
+  const [future] = await render([agent({ control: { ...original.control, run: { runId: 'replacement-run' } },
+    status: { ...original.status, observedAt: NOW + 2 }, semanticStatus: { ...original.semanticStatus!, observedAt: NOW + 2 } })])
+  expect(future?.stateEnteredAt).toBeUndefined()
+  expect(future).not.toBe(stable)
 })
 
 it('queries only the proven current work-state intersection in history and leaves future windows empty', async () => {

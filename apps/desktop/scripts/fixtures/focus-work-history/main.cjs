@@ -73,7 +73,7 @@ app.whenReady().then(async () => {
     }
     const closeReader = async () => { if (await evaluate(`!!document.querySelector('[aria-label="Close message"]')`)) await click('[aria-label="Close message"]') }
     const shot = async (name, width) => { win.setContentSize(width, 760); await until(`innerWidth===${width}`); await paint(); await delay(150); await paint();
-      const actual = await geometry(); assert.equal(actual.horizontalOverflow, false); assert.ok(actual.trackHeights.length && actual.trackHeights.every(height => height === 24))
+      const actual = await geometry(); assert.equal(actual.horizontalOverflow, false); assert.ok(actual.trackHeights.length && actual.trackHeights.every(height => height === 38))
       await writeFile(join(privateRoot, name), (await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG()); result.images.push(name); result.operations.push({ name, width, actual }) }
     await until('window.focusWorkHistoryProbe?.ready && !!document.querySelector(".recent-focus")')
     result.start = await facts(); assert.equal(result.start.errors.length, 0)
