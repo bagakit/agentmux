@@ -148,7 +148,7 @@ PMO 巡查沿原授权核对原报告、执行健康与逐成功标准证据，�
 
 ## Goal 的专属 PMO Tab
 
-New Goal 与已有 Goal 的讨论关系只定义于[显式新建与专属讨论](goals.md#显式新建与专属讨论)：同一个主 Mote 内，每个 Goal 有独立讨论 Tab 与 Agent 上下文；不创建新 Mote，不共享别的目标讨论，也不启动目标执行 Run。Demand 文件保领域事实，准确 Tab／Region、拓扑及绑定持久化归 Core 空间 owner；Client 保呈现与真实输入焦点。
+[默认专属讨论](goals.md#显式新建与专属讨论)按目标隔离。另选[单次核验的去向](goals.md#单次核验的去向)保留原讨论的绑定和上下文。Demand 文件保领域事实，准确 Tab／Region、拓扑及绑定持久化归 Core 空间 owner；Client 保呈现与真实输入焦点。
 
 新旧专属讨论共用 Core 空间图中由原领域 owner 维护的唯一绑定，固定原 Goal、Tab、Region、AgentSession 与执行 Host；原 Launcher 明确尚无 Session。Host 解释讨论关系，Core 保护原 owner 的耐久写与整图提交边界，不解释 Goal 领域。陈旧布局或普通资源提交不能伪造、覆盖或丢弃该绑定；Region 后来被替换时保留原目标并说明未知，不随当前内容暗换收件人。创建 operation 只持有原创建幂等与来源，不能成为另一份讨论绑定。
 
