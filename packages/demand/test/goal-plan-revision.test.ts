@@ -97,6 +97,8 @@ it('stores a revision explanation once with bounded growth even with unrelated G
     expect(writeBytes).toBeGreaterThan(0)
     // Current commits still rewrite a full snapshot. Bound that debt to one copy.
     expect(writeBytes).toBeLessThanOrEqual(after.snapshotBytes)
+    // Apart from the unrelated title, these two Goals and their plan fit in 4 KiB.
+    expect(after.snapshotBytes - size).toBeLessThanOrEqual(4096)
     expect(snapshotGrowthBytes).toBeLessThan(1024)
     expect(retainedGrowthBytes).toBe(snapshotGrowthBytes)
     const prior = { ...cost }
@@ -106,7 +108,9 @@ it('stores a revision explanation once with bounded growth even with unrelated G
     expect(replayWriteBytes).toBe(0)
     expect(lockWriteBytes + replayLockWriteBytes).toBe(0)
     expect(await footprint()).toEqual(after)
-    const reopened = (await openDemandStore({ root: store.root }).get('goal'))!.plan!
+    const reader = openDemandStore({ root: store.root })
+    expect((await reader.get('unrelated'))!.title).toBe('x'.repeat(size))
+    const reopened = (await reader.get('goal'))!.plan!
     expect(reopened).toEqual(saved.demand.plan)
     await store.revisePlan('goal', { ...input, operationId: 'check-c', expectedRevision: reopened.revision }, author)
     const next = (await openDemandStore({ root: store.root }).get('goal'))!.plan!
