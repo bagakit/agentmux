@@ -231,7 +231,14 @@ app.whenReady().then(async () => {
         await until('document.querySelector(".human-inbox:not([hidden]) .hi-import")')
         assert.deepEqual(await read(range), dates)
       }
+      assert.equal(await read('Array.from(document.querySelectorAll(".hi-room button")).filter(b => b.checkVisibility() && (b.getAttribute("aria-label") || b.textContent) === "Back to chat").length'), 1)
       assert.equal(await read('window.inboxProof.calls.includes("context.source")'), false)
+      const selectedDates = '[...document.querySelectorAll(".hi-import input")].map(input => input.value)'
+      const beforeReturn = await read(selectedDates)
+      await click('.hi-room .hi-back[data-to-chat]')
+      await until('!document.querySelector(".hi-import") && document.querySelector(".hi-reading-pane")?.checkVisibility()')
+      await click(button('Choose dates to import'))
+      assert.deepEqual(await read(selectedDates), beforeReturn)
       await click(button('Enable full messages and import'))
       await until('document.querySelector(".hi-receipt[role=alert]")?.textContent.includes("Retry this page")')
       assert.equal(await read('document.querySelectorAll(".hi-receipt").length'), 1)

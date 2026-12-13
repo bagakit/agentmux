@@ -5,7 +5,7 @@ import type { HumanSource, UserContextParamsMap, UserContextResultMap } from '@a
 import type { DesktopContextMethod } from '../src/shared/contracts'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { savedSpanLabel } from '../src/renderer/src/components/settings/context/CollectionRange'
-import { GrantLimits } from '../src/renderer/src/components/settings/context/BatchGrantPolicy'
+import { GrantLimits } from '../src/renderer/src/components/settings/context/GrantControls'
 import { formatEndpoint, parseRange } from '../src/renderer/src/components/settings/context/ContextRange'
 import { contextSourcesSettingsModule } from '../src/renderer/src/components/settings/modules/context'
 import { api } from '../src/renderer/src/lib/api'
@@ -40,6 +40,10 @@ const render = (active = true) => dom.render(<Pane config={moteConfig} active={a
 async function click(text: string) {
   const node = [...dom.container.querySelectorAll('button')].find(it => it.textContent === text)
   if (!node) throw new Error('Missing ' + text + ' in ' + dom.container.textContent)
+  const row = node.closest('[data-personal-source]')
+  if (row && (node.closest('.source-extra[hidden]') || (row.hasAttribute('data-compact') && node.closest('.source-row-actions') && !node.classList.contains('source-more')))) {
+    await act(async () => row.querySelector<HTMLButtonElement>('.source-more')!.click())
+  }
   await act(async () => node.click())
 }
 async function change(node: HTMLInputElement | HTMLSelectElement, value: string) {
@@ -242,7 +246,7 @@ it('edits retention and turns collection off independently of access and saved h
 
 it('opens Access & Permissions with the exact saved source from its row', async () => {
   await render()
-  await click('Grant this source to a Mote')
+  await click('Share with Mote…')
   expect(navigate).toHaveBeenCalledWith({
     section: 'context-access',
     humanSource: { source, retention: 'metadata' }
@@ -311,7 +315,7 @@ it.each(['collect','edit'])('keeps the current grant selection after a late %s r
   await act(async () => late.resolve(row({ revision: 'late', retention: kind === 'edit' ? 'full' : 'metadata' })))
   await checkpointSourceSetupDrafts()
   expect((await api.ui.readSourceSetupDraft())?.draft.selected).toEqual([{ source: other, retention: 'metadata' }])
-  await click('Grant selected source to a Mote')
+  await click('Review access')
   expect(navigate).toHaveBeenCalledWith({ section: 'context-access', humanSource: { source: other, retention: 'metadata' } })
 })
 
@@ -1096,7 +1100,7 @@ it('keeps same-name chats across pages and searches, removes only the chosen ID,
   await dom.click('[data-personal-source=oc_group] [role=checkbox]')
   await change(filter, 'oc_direct')
   await dom.click('[data-personal-source=oc_direct] [role=checkbox]')
-  await click('Grant 2 selected sources to a Mote')
+  await click('Review access')
   expect(navigate).toHaveBeenCalledWith({ section: 'context-access', humanSources: [group, peer].map(chat => ({
     source: { ...groupsAccount, channelId: chat.channelId }, displayName: chat.name, retention: 'full'
   })) })
@@ -1140,7 +1144,7 @@ it('recovers the whole saved batch after a detour and checks the off-page source
   expect(batch.querySelector('details')?.open).toBe(true)
   expect(batch.textContent).toContain('Renamed')
   expect(batch.textContent).toContain('DSECOND')
-  await click('Grant 2 saved sources to a Mote')
+  await click('Review access for 2 sources')
   expect(navigate).toHaveBeenCalledWith({ section: 'context-access', humanSources: [
     { source, displayName: 'Renamed', retention: 'metadata' },
     { source: { ...source, channelId: 'DSECOND' }, retention: 'full' }
@@ -1180,7 +1184,7 @@ it('never substitutes a same-channel different account when a prior confirmation
   expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('Saved source unavailable')
   expect(dom.container.querySelector('[data-personal-source=CROOM123]')).toBeNull()
   expect(dom.container.querySelector('[data-saved-batch]')?.textContent).not.toContain('Unrelated')
-  await click('Grant 2 saved sources to a Mote')
+  await click('Review access for 2 sources')
   expect(navigate).toHaveBeenCalledWith({ section: 'context-access', humanSources: [
     { source, displayName: 'Original', retention: 'metadata' },
     { source: { ...source, channelId: 'DSECOND' }, retention: 'full' }
@@ -1261,11 +1265,11 @@ it('offers only the newly saved batch for review without granting or replacing a
   await change(id, 'DNEWTWO')
   await click('Save 2 sources')
   expect(navigate).not.toHaveBeenCalled()
-  await click('Grant 2 saved sources to a Mote')
+  await click('Review access for 2 sources')
   expect(navigate).toHaveBeenCalledWith({ section: 'context-access', humanSources: ['DNEWONE','DNEWTWO'].map(channelId =>
     ({ source: { ...source, channelId }, retention: 'full' })) })
   expect(calls.some(([method]) => method === 'context.subscribe')).toBe(false)
-  await click('Grant selected source to a Mote')
+  await click('Review access')
   expect(navigate).toHaveBeenLastCalledWith({ section: 'context-access', humanSource: { source, retention: 'metadata' } })
   await click('Refresh')
   expect(dom.container.querySelector('[data-saved-batch]')).toBeNull()
@@ -1491,7 +1495,7 @@ it.each([1, 50])('removes a filtered selection across pages without rereading %i
   expect(input.value).toBe('none-visible')
   expect(dom.container.textContent).toContain('First page')
   expect(list).toHaveBeenCalledTimes(2)
-  await click('Grant selected source to a Mote')
+  await click('Review access')
   expect(navigate).toHaveBeenCalledWith({ section: 'context-access',
     humanSource: { source: nextSource, retention: 'metadata', displayName: 'Design' } })
   await checkpointSourceSetupDrafts()
@@ -1654,6 +1658,24 @@ it('explains both routes without collecting, granting or switching away from the
   expect(navigate).not.toHaveBeenCalled()
 })
 
+it('disambiguates duplicate names before selection and gives the selected set a single primary action', async () => {
+  const ids = ['CA0123456789012345', 'CB0123456789012345']
+  items = ids.map(channelId => row({ source: { ...source, channelId }, displayName: 'Ops' }))
+  await render()
+  const list = dom.container.querySelector('.personal-sources')!
+  const titles = list.querySelectorAll('.conversation-identity summary')
+  ids.forEach((id, index) => expect(titles[index]?.textContent).toContain(id))
+  const primary = () => [...list.querySelectorAll('button.primary-button')].map(node => node.textContent)
+  expect(primary()).toEqual(['Add source'])
+  await act(async () => list.querySelector<HTMLInputElement>('[role=checkbox]')!.click())
+  expect(primary()).toEqual(['Review access'])
+  await click('Manage')
+  expect(list.querySelector('.source-extra')!.hasAttribute('hidden')).toBe(false)
+  await click('Clear selection')
+  expect(primary()).toEqual(['Add source'])
+  expect(calls).toEqual([['context.sources', {}]])
+})
+
 async function hoverHint(trigger: HTMLElement) {
   vi.useFakeTimers()
   try {
@@ -1664,7 +1686,7 @@ async function hoverHint(trigger: HTMLElement) {
   } finally { vi.useRealTimers() }
   const tooltip = document.querySelector('[role=tooltip]')!
   expect(trigger.getAttribute('aria-describedby')).toBe(tooltip.id)
-  const actions = trigger.closest('[data-personal-source]')!.querySelector('fieldset > .context-actions')!
+  const actions = trigger.closest('[data-personal-source]')!.querySelector('.source-help')!
   expect(tooltip.parentElement).toBe(actions)
   expect(actions.lastElementChild).toBe(tooltip)
   const message = tooltip.textContent!
@@ -1677,9 +1699,10 @@ it('keeps mouse and keyboard help after the same row’s actions without opening
   items = [row(), row({ source: { ...source, channelId: 'DSECOND' }, displayName: 'Second' })]
   await render()
   const [first, second] = dom.container.querySelectorAll<HTMLElement>('[data-personal-source]')
-  const trigger = second!.querySelector<HTMLButtonElement>('.primary-button')!
-  const actions = trigger.parentElement!
-  const buttons = [...actions.querySelectorAll('button')]
+  const trigger = second!.querySelector<HTMLButtonElement>('.source-collect')!
+  const actions = second!.querySelector('.source-help')!
+  const buttons = [...second!.querySelectorAll('button')]
+  expect(buttons).toContain(trigger)
   const retention = second!.querySelector<HTMLElement>('p .source-hint')!
   expect(await hoverHint(retention)).toContain('Second')
   const matches = trigger.matches.bind(trigger)
@@ -1689,7 +1712,7 @@ it('keeps mouse and keyboard help after the same row’s actions without opening
   expect(help?.textContent).toContain('Collect now · Second')
   expect(actions.lastElementChild).toBe(help)
   expect(first!.querySelector('[role=tooltip]')).toBeNull()
-  expect([...actions.querySelectorAll('button')]).toEqual(buttons)
+  expect([...second!.querySelectorAll('button')]).toEqual(buttons)
   expect(document.querySelectorAll('[role=tooltip]')).toHaveLength(1)
   expect(trigger.getAttribute('aria-describedby')).toBe(help.id)
   await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
@@ -1701,12 +1724,13 @@ it('keeps mouse and keyboard help after the same row’s actions without opening
 
 it('explains the regular chat window, retention and date backfill without fetching any messages', async () => {
   await render()
-  const button = dom.container.querySelector<HTMLButtonElement>('[data-personal-source] .primary-button')!
+  const button = dom.container.querySelector<HTMLButtonElement>('[data-personal-source] .source-collect')!
   const check = await hoverHint(button)
   expect(check).toContain('Collect now · ' + source.channelId)
   expect(check).toContain('7 days')
   expect(check).toContain('resume')
   expect(await hoverHint(dom.container.querySelector('[data-personal-source] p .source-hint')!)).toContain('Full message')
+  await click('More')
   const backfill = [...dom.container.querySelectorAll('button')].find(item => item.textContent === 'Backfill dates')!
   expect(await hoverHint(backfill)).toContain('Regular progress is unchanged')
   expect(calls).toEqual([['context.sources', {}]])
@@ -1715,7 +1739,7 @@ it('explains the regular chat window, retention and date backfill without fetchi
 it('keeps document and dated checks distinct from the initial chat window', async () => {
   items = [row({ source: { ...source, adapterId: 'feishu-docx' } }), row({ range, coverage: 'partial' })]
   await render()
-  const [doc, dated] = dom.container.querySelectorAll<HTMLButtonElement>('[data-personal-source] .primary-button')
+  const [doc, dated] = dom.container.querySelectorAll<HTMLButtonElement>('[data-personal-source] .source-collect')
   expect(await hoverHint(doc!)).toContain('most recent edit')
   expect(await hoverHint(dated!)).toContain('pending date range')
   expect(calls).toEqual([['context.sources', {}]])

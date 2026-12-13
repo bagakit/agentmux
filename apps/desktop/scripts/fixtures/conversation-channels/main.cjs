@@ -37,7 +37,8 @@ app.whenReady().then(async () => {
       const row = '[data-personal-source="oc_design_history"]'
       const rowButton = text => 'js:[...document.querySelectorAll(' + JSON.stringify(row + ' button') + ')].find(b => b.textContent === ' + JSON.stringify(text) + ')'
       await navigate('context-sources', false)
-      const collect = '[data-personal-source="oc_design_history"] .primary-button'
+      const collect = '[data-personal-source="oc_design_history"] .source-collect'
+      await click('.sources-guide > summary')
       const step = '.source-guide [aria-label="About Grant access"]'
       await until('document.querySelector(".source-guide img")?.naturalWidth > 0 && document.querySelector(' + JSON.stringify(collect) + ')')
       assert.ok(await read('document.querySelector(' + JSON.stringify(row) + ').textContent.includes("9d 3h")'))
@@ -67,6 +68,8 @@ app.whenReady().then(async () => {
           win.webContents.sendInputEvent({ type: 'mouseMove', x: 1, y: 1 })
           await read('document.querySelector(\'[data-personal-source="oc_design_history"] p .source-hint\').focus()')
           await press('Tab')
+          await until('document.activeElement === document.querySelector(' + JSON.stringify(row + ' .saved-coverage > summary') + ')')
+          await press('Tab')
           await until('document.activeElement === document.querySelector(' + JSON.stringify(collect) + ') && document.querySelector("[role=tooltip]")?.id === document.activeElement.getAttribute("aria-describedby")')
           await press('Escape')
           await until('!document.querySelector("[role=tooltip]") && document.querySelector(".source-guide")')
@@ -77,6 +80,7 @@ app.whenReady().then(async () => {
           await capture('retention' + suffix)
           await press('Escape')
           await until('!document.querySelector("[role=tooltip]") && document.querySelector(".source-guide")')
+          if (await read('document.querySelector(' + JSON.stringify(row + ' .source-more') + ').getAttribute("aria-expanded")==="false"')) await click(row + ' .source-more')
           await click(rowButton('Backfill dates'))
           await click(rowButton('Last 30 days'))
           const editor = 'document.querySelector(' + JSON.stringify(row + ' .context-detail') + ')'
@@ -155,6 +159,9 @@ app.whenReady().then(async () => {
           await until('document.querySelector(".hook-batch .hook-batch-limit")?.textContent.includes("cannot tell what changed")')
           await bothThemes('batch-hooks', '.hook-batch', 'start')
           await bothThemes('batch-confirm', '.hook-batch .primary-button')
+          assert.ok(await read('((list) => list.scrollHeight <= list.clientHeight + 1)(document.querySelector(".hook-batch ul"))'))
+          await bothThemes('batch-bottom', '.hook-batch ul li:last-child')
+          assert.ok(await read('((ul, last) => last.bottom <= ul.bottom + 1 && last.top >= ul.top - 1)(...[".hook-batch ul", ".hook-batch ul li:last-child"].map(s => document.querySelector(s).getBoundingClientRect()))'))
           await click(button(page, 'Close'))
           const before = await read(reads)
           const doc = '.hook-source:nth-child(2)'
@@ -303,10 +310,11 @@ app.whenReady().then(async () => {
             await bothThemes('draft-restored', panel + ' .source-selection')
             await click(button(page, 'Cancel'))
           }
+          await click(panel + ' [data-personal-source=oc_design_history] .source-more')
           await click(button(page, 'Set up background checks'))
           await bothThemes('background-source', panel + ' [data-personal-source=oc_design_history] .context-detail')
           await click(button(page, 'Cancel'))
-          await click('js:[...document.querySelectorAll("' + panel + ' [data-personal-source=D2f9Proposal1] button")].find(b=>b.textContent==="Grant this source to a Mote")')
+          await click('js:[...document.querySelectorAll("' + panel + ' [data-personal-source=D2f9Proposal1] button")].find(b=>b.textContent==="Share with Mote…")')
           const docReview = '[data-settings-pane=context-access] .context-grant-target'
           await until('document.querySelector("' + docReview + '")?.textContent.includes("D2f9Proposal1")')
           await until('document.querySelector("[data-settings-pane=context-access] .context-policy-note")?.textContent.includes("No title")')
@@ -320,16 +328,21 @@ app.whenReady().then(async () => {
           await bothThemes('collect-feedback', sourceRow)
           await click(sourceRow + ' [role=checkbox]')
           await click(panel + ' [data-personal-source=oc_research_design_reviews] [role=checkbox]')
+          assert.deepEqual(await read('[...document.querySelectorAll("' + panel + ' .primary-button")].filter(b=>b.checkVisibility()).map(b=>b.textContent)'), ['Review access'])
           await bothThemes('sources-selected', panel + ' .source-grant-actions')
-          await click(button(page, 'Grant 2 selected sources to a Mote'))
+          await click(button(page, 'Review access'))
           const batch = '[data-settings-pane=context-access] section[aria-label="Grant selected sources"]'
           await until('document.querySelector(' + JSON.stringify(batch) + ')?.textContent.includes("C0821RTL6W")')
           await until('document.querySelector(' + JSON.stringify(batch) + ')?.textContent.includes("oc_research_design_reviews")')
+          await until('document.querySelector(".grant-operation")?.textContent.includes("Only Release notes")')
+          assert.equal(await read('document.querySelector(".grant-batch").innerText.includes("grants confirmed")'), false)
+          assert.equal(await read('document.querySelector(".grant-policy + .grant-group").innerText.includes("Research reviews")'), true)
+          assert.equal(await read('document.querySelector(".grant-start [role=switch]").checked'), false)
           await bothThemes('sources-batch', batch)
           await navigate('context-sources', narrow)
           await until('!!document.querySelector("' + sourceRow + '")')
           await click(button(page, 'Clear selection'))
-          await click('js:[...document.querySelectorAll("' + sourceRow + ' button")].find(b=>b.textContent==="Grant this source to a Mote")')
+          await click('js:[...document.querySelectorAll("' + sourceRow + ' button")].find(b=>b.textContent==="Share with Mote…")')
           await until('document.querySelector("[data-settings-pane=context-access]:not([hidden])")')
           const access = '[data-settings-pane=context-access]:not([hidden])'
           const review = access + ' .context-grant-target'
@@ -381,6 +394,8 @@ app.whenReady().then(async () => {
           await until('document.querySelectorAll("' + panel + ' [data-just-saved]").length === 2')
           assert.deepEqual(await read('[...document.querySelectorAll("' + panel + ' [data-just-saved]")].map(node => node.dataset.personalSource).sort()'), ['a', 'd'].map(value => 'oc_' + value.repeat(32)))
           await bothThemes('sources-saved', panel + ' [data-just-saved]')
+          assert.equal(await read('document.querySelector("' + panel + ' [data-saved-batch] .primary-button").textContent'), 'Review access for 2 sources')
+          await click(panel + ' [data-just-saved] .source-more')
           await click(button(page, 'Edit source'))
           const label = panel + ' [data-just-saved] .context-detail input'
           await until('document.querySelector("' + label + '")?.value === "Design review"')
@@ -421,6 +436,7 @@ app.whenReady().then(async () => {
           await click(button(page, 'Save source'))
           await until('document.querySelector("' + panel + ' [data-just-saved] .source-receipt")?.textContent.startsWith("Saved ")')
           await showSource('source-saved')
+          await click(panel + ' [data-just-saved] .source-more')
           await click(button(page, 'Backfill dates'))
           await capture('source-backfill-' + suffix)
           await click(button(page, 'Backfill dates'))
@@ -499,10 +515,14 @@ app.whenReady().then(async () => {
           await click(button(page, 'Cancel'))
         }
         if (page === 'context-sharing') {
+          const detail = '[data-settings-pane=context-sharing] .sharing-detail'
+          await click(detail + ' > summary')
+          await bothThemes('sharing-activity', detail)
+          await click(detail + ' > summary')
           await click(button(page, 'Sources'))
           const row = '[data-settings-pane=context-sources] [data-personal-source=C0821RTL6W]'
           await until('document.querySelector("' + row + '")')
-          await click('js:[...document.querySelectorAll("' + row + ' button")].find(node=>node.textContent==="Grant this source to a Mote")')
+          await click('js:[...document.querySelectorAll("' + row + ' button")].find(node=>node.textContent==="Share with Mote…")')
           const access = '[data-settings-pane=context-access]:not([hidden])'
           await until('document.querySelector("' + access + ' fieldset .primary-button")?.disabled === false')
           assert.equal(await read('document.querySelector("' + access + ' fieldset [role=switch]").checked'), true)

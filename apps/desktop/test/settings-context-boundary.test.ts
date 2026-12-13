@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { contextRetentionNotice } from '../src/renderer/src/components/settings/context/ContextSettings'
+import { contextRetentionNotice } from '../src/renderer/src/components/settings/context/grantPolicy'
 
 it('keeps source retention separate from Mote reading scope', () => {
   expect(contextRetentionNotice(undefined, 'metadata')).toContain('Host may keep full messages locally')
