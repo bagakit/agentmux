@@ -422,7 +422,10 @@
     "input-network-recovery": "packages/core/test/input-network-recovery.test.ts",
     "hosted-input-recovery": "packages/core/test/hosted-input-recovery.test.ts",
     "hosted-input-relay-recovery": "packages/core/test/hosted-input-relay-recovery.test.ts",
-    "nested-prompts": "apps/desktop/test/settings-prompts-nesting.test.tsx"
+    "nested-prompts": "apps/desktop/test/settings-prompts-nesting.test.tsx",
+    "input-gate-recovery": "packages/core/test/input-gate-recovery.test.ts",
+    "input-handoff-index": "packages/core/test/input-handoff-index.test.ts",
+    "input-handoff-crash": "packages/core/test/durable-input-handoff-crash.test.ts"
   },
   "coverage": {
     "performance": [
@@ -520,7 +523,8 @@
       "input-network-recovery",
       "hosted-input-recovery",
       "hosted-input-relay-recovery",
-      "nested-prompts"
+      "nested-prompts",
+      "input-handoff-index"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -574,7 +578,9 @@
       "input-network-recovery",
       "hosted-input-recovery",
       "hosted-input-relay-recovery",
-      "nested-prompts"
+      "nested-prompts",
+      "input-gate-recovery",
+      "input-handoff-crash"
     ],
     "disk": [
       "control-listener-recovery",
@@ -631,7 +637,10 @@
       "message-position-cost",
       "input-retry-rollback",
       "input-network-recovery",
-      "nested-prompts"
+      "nested-prompts",
+      "input-gate-recovery",
+      "input-handoff-index",
+      "input-handoff-crash"
     ],
     "memory": [
       "automation-inventory",
@@ -660,5 +669,5 @@
       "nested-prompts"
     ]
   },
-  "revision": "046bbb83132907dcfe2c1e20235e1db2ab7db9c29293a0f86a546cc8246c3462"
+  "revision": "1499cd0d67349a78f23da7247fb6a31d5e8c8cc90ea08a3e9f94bf4e9b7eca98"
 }

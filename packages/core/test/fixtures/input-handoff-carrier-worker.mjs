@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { randomUUID, createHash } from 'node:crypto'
 import { defineRun } from '@ctxmux/sdk'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, AgentMuxControlServer, AgentMuxHostedRuntimeService } from '../../dist/index.js'
@@ -51,7 +52,14 @@ Reflect.get(client, 'hookServer').createBinding = (_session, _provider, bindingI
   endpoint: { url: 'http://127.0.0.1:0', token: 'T'.repeat(43) }, bindRun: async () => {}, close: async () => {} })
 Reflect.get(client, 'screenEvidence').wait = async () => 1
 const queue = Reflect.get(client, 'messageQueue'), gate = queue.authorizeInputDispatch.bind(queue)
-queue.authorizeInputDispatch = async (...args) => { const link = await gate(...args)
+queue.authorizeInputDispatch = async (...args) => {
+  const hold = join(root, 'hold-before-launch-claim')
+  if (mode === 'launch' && args[3]?.continueOriginalGate && existsSync(hold)) {
+    writeFileSync(join(root, 'launch-probe.json'), JSON.stringify(args[0]))
+    while (existsSync(hold)) await delay(10)
+    void Reflect.get(client, 'inputWaitingRecipients').waitForIdle().then(() => writeFileSync(join(root, 'launch-probe.done'), 'idle'))
+  }
+  const link = await gate(...args)
   if (link && existsSync(join(root, 'hold-after-gate'))) { writeFileSync(join(root, 'gate-witness.json'), JSON.stringify(link)); await new Promise(() => {}) }
   return link
 }

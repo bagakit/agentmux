@@ -493,14 +493,18 @@ it('checks an observed handoff without rejoining until Core confirms the origina
   expect(rejoin).not.toHaveBeenCalled()
   expect(action(card(), '已读到原输入 · 保存未确认，投递详情').getAttribute('aria-expanded')).toBe('false')
   await act(async () => useAppStore.setState({ sessions: [{ ...session, control: { ...session.control, run: { runId: 'replacement-run' } } }] }))
-  vi.mocked(api.sessions.inspectInput).mockResolvedValue({ ...readOnly, status: 'terminal-confirmed' })
+  // An unclaimed handoff stays unknown. Terminal confirmation requires an acknowledged claim.
+  vi.mocked(api.sessions.inspectInput).mockResolvedValue(readOnly)
   await act(async () => {
     await expect(useAppStore.getState().sendQueuedAgentSteer(sid, originalOp)).resolves.toBe('unconfirmed')
   })
   expect(original().archived).toBeUndefined()
   expect(rejoin).not.toHaveBeenCalled()
   vi.mocked(api.sessions.inspectInput).mockResolvedValue(durable)
-  await click(action(card(), '立即发送这条待发消息'))
+  await click(action(card(), '核对原投递'))
+  await settled(() => expect(action(card(), '继续原投递').disabled).toBe(false))
+  expect(rejoin).not.toHaveBeenCalled()
+  await click(action(card(), '继续原投递'))
   await settled(() => expect(rejoin).toHaveBeenCalledExactlyOnceWith(session.control, ref, 'wake-only'))
   expect(original().inputReceipt).toMatchObject({ ref, persistence: 'confirmed', continuation: 'continue-handoff' })
   expect(action(card(), '继续原投递').disabled).toBe(false)
@@ -782,10 +786,12 @@ it('inspects the exact captured old control when the current Session Run has cha
 it('retains a confirmed original gate when a contradictory higher generation arrives', async () => {
  const session=composerSession(),receipt=terminalReceipt(originalOp)
  useAppStore.setState({sessions:[session],agentSteerQueues:{[sid]:[entry(originalOp,{promptCondition:null,archived:true,directInputBinding:{expectedRun:session.control.run,admissionIntent:{kind:'manual-actor'}},directInputControl:session.control,inputReceipt:receipt})]}})
+ const report=vi.spyOn(useAppStore.getState(),'reportError')
  const late=waitingReceipt(receipt),ref={...late.ref,waitGeneration:2}
  await act(async()=>useAppStore.getState().applyEvent({type:'core',hostId:'local',event:{type:'agent-input',receipt:{...late,ref,control:{...late.control,ref}}}}))
  expect(original().inputReceipt).toEqual(receipt)
- expect(useAppStore.getState().error).toContain('later waiting generation conflicts')
+ expect(report).toHaveBeenCalledWith(expect.objectContaining({code:'CONTROL_REQUEST_CONFLICT'}),expect.objectContaining({kind:'indeterminate'}))
+ expect(useAppStore.getState().error).toBeTruthy()
 })
 
 

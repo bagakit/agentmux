@@ -1048,7 +1048,8 @@
     "mobile-prompt-commands": "apps/desktop/test/mobile-custom-prompts-rpc.test.tsx",
     "focus-message-markers": "apps/desktop/test/focus-timeline-marker-layout.test.tsx",
     "focus-timeline-hover": "apps/desktop/test/focus-timeline-current-hover.test.tsx",
-    "goals-prompt-expansion": "apps/desktop/test/goals-common-actions.test.tsx"
+    "goals-prompt-expansion": "apps/desktop/test/goals-common-actions.test.tsx",
+    "message-tool-ordered-input": "apps/desktop/test/message-tool-ordered-input.test.ts"
   },
   "coverage": {
     "performance": [
@@ -1275,7 +1276,8 @@
       "automation-directory",
       "automation-bridge",
       "nested-prompts",
-      "goals-prompt-expansion"
+      "goals-prompt-expansion",
+      "message-tool-ordered-input"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1641,7 +1643,8 @@
       "automation-creation",
       "automation-session",
       "nested-prompts",
-      "mobile-prompt-commands"
+      "mobile-prompt-commands",
+      "message-tool-ordered-input"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1709,5 +1712,5 @@
       "nested-prompts"
     ]
   },
-  "revision": "4e15ba0b024262f24fcf9d407c000847f9d643df02d7123ed709a8748ce1d7e7"
+  "revision": "32a0440c673feac2326cca9e320eb68f53e3d06dd5df60ee588b4ddc1db3ece1"
 }

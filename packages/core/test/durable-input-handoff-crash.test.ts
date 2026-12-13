@@ -2,6 +2,8 @@ import { once } from 'node:events'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { AgentMuxClient } from '../src/client.js'
+import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { promptMessageId } from '../src/agent-message-identity.js'
 import { renderHumanMessage } from '../src/agent-message-render.js'
 import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
@@ -37,9 +39,15 @@ it.each(['gate', 'effect'] as const)('real owner crash after %s preserves the or
   expect(h.owner.ownerInstanceId).not.toBe(ownerBefore.ownerInstanceId)
   expect((await client.statusAgent(session.agentSessionId)).run).toMatchObject({ runId: before!.run.runId, pid: before!.run.pid, state: 'running' })
   expect((await client.inspectAgentInput({ key }))!.control).toEqual(original.control)
+  if (phase === 'gate') {
+    // No explicit action may be required to perform the first write. The CLI
+    // rejoin below must remain idempotent after a completed cold recovery.
+    const recovered = await until(() => client.inspectAgentInput({ key }), value => value?.status === 'terminal-confirmed', 'automatic first dispatch on the original gate')
+    expect(recovered).toMatchObject({ ref: original.ref, control: original.control,
+      admission: { admission: { inputDispatch: { ref: original.ref, gateId: original.control.gateId } } } })
+  }
   const result = await runCompiledObjectCli(['--endpoint', 'unix:' + h.socketPath, 'agent', 'input', 'rejoin', '--input', '-'], objectCliEnvironment(h.root), JSON.stringify({ ref: original.ref }))
   expect(result.code, result.stdout + result.stderr).toBe(0)
-  if (phase === 'gate') await until(() => client.inspectAgentInput({ key }), value => value?.status === 'terminal-confirmed', 'same original gate first dispatch')
   const inputs = async () => (await readFile(output, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error })).split('\n').filter(Boolean).map(line => JSON.parse(line).text)
   await until(inputs, list => list.length === 1, 'one original real PTY input')
   await client.rejoinAgentInputWaiting({ ref: original.ref })
@@ -102,6 +110,25 @@ it.each(['native', 'launch'] as const)('original %s carrier survives a real priv
   await rm(join(state, 'hold-after-gate')); f = await start()
   expect(child!.pid).not.toBe(beforePid); expect(f.receipt.owner.ownerInstanceId).not.toBe(beforeOwner.ownerInstanceId)
   expect((await f.hosted.inspectAgentInput({ key: ref.key }))!.control).toEqual(before.control)
+  if (mode === 'launch') {
+    // A different Core can only stop this observer through the journal. The
+    // original owner has already prepared Start but has not revalidated its gate.
+    const hold = join(state, 'hold-before-launch-claim')
+    await writeFile(hold, 'pause')
+    await f.hosted.rejoinAgentInputWaiting({ ref })
+    const probe = await until(() => readFile(join(state, 'launch-probe.json'), 'utf8').catch(() => ''), Boolean, 'prepared launch before claim')
+    expect(JSON.parse(probe)).toEqual(ref)
+    vi.stubEnv('AGENTMUX_STATE_DIRECTORY', state)
+    vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', env.AGENTMUX_RUNTIME_DIRECTORY)
+    vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', env.AGENTMUX_MESSAGE_QUEUE_PATH)
+    const peer = new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(env.AGENTMUX_AGENT_SESSION_STORE!) })
+    try {
+      await expect(peer.stopAgentInputWaiting({ ref, cancelOperationId: 'peer-stop' })).resolves.toMatchObject({ outcome: 'observation-stopped' })
+    } finally { await peer.dispose(); await rm(hold) }
+    await until(() => readFile(join(state, 'launch-probe.done'), 'utf8').catch(() => ''), value => value === 'idle', 'original launch observer released')
+    expect(await f.hosted.inspectAgentInput({ key: ref.key })).toMatchObject({ ref, admission: null, control: before.control })
+    await expect(readFile(join(state, 'carrier-effects.jsonl'))).rejects.toMatchObject({ code: 'ENOENT' })
+  }
   const continued = await runCompiledObjectCli(['--endpoint', 'unix:' + f.receipt.socketPath, 'agent', 'input', 'rejoin', '--input', '-'], env, JSON.stringify({ ref }))
   expect(continued.code, continued.stdout + continued.stderr).toBe(0)
   const after = await until(() => f.hosted.inspectAgentInput({ key: ref.key }), value => value?.status === (mode === 'native' ? 'admitted' : 'launch-carried'), 'same retained ' + mode + ' first claim after crash').catch(async error => { throw Error(String(error) + '\nOriginal input: ' + JSON.stringify(await f.hosted.inspectAgentInput({ key: ref.key })) + '\nPrivate owner: ' + f.errors()) })

@@ -478,3 +478,28 @@ it('shows the original unavailable image in delivery details only before dispatc
   inputReceipt.control.state = 'dispatch-authorized'
   expect(presentMessageDeliveryFailure({ error: null, inputReceipt }).kind).toBe('unknown')
 })
+
+it('reports a saved input with no waiting reason without inventing an environment failure', async () => {
+  const inputReceipt = savedInput()
+  inputReceipt.observation = 'owned'
+  delete inputReceipt.control.waiting
+  await render(<MessageDeliveryFailure compact error={null} inputReceipt={inputReceipt} />)
+  const report = messageDeliveryDiagnosticReport({ error: null, inputReceipt })
+  for (const text of [container.textContent!, report]) {
+    expect(text).toContain('正在等待投递回执')
+    expect(text).not.toContain('输入环境尚未确认')
+    expect(text).not.toContain('完整原因保留在详情中')
+  }
+  expect(report).toContain('observation=owned')
+})
+
+it('distinguishes a recoverable observation gap from an explicit rejoin', () => {
+  const inputReceipt = savedInput()
+  inputReceipt.observation = 'owned'
+  inputReceipt.control.waiting = { phase: 'service', reason: 'observation-failed', wake: 'session-restored',
+    failure: { name: 'Error', code: 'CTXMUX_UNAVAILABLE', message: 'Runtime disconnected' } }
+  expect(presentMessageDeliveryFailure({ error: null, inputReceipt }).state).toContain('连接或会话恢复后')
+  inputReceipt.control.waiting.wake = 'explicit-rejoin'
+  inputReceipt.observation = 'rejoin-needed'
+  expect(presentMessageDeliveryFailure({ error: null, inputReceipt }).state).not.toContain('连接或会话恢复后')
+})

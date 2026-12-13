@@ -11,7 +11,7 @@ const mutations = {
   'skip-observed-journal': { file: 'packages/core/src/agent-global-message-queue.ts',
     before: "return { entry, restorationHeld, persistence: 'observed' as const }", after: "throw Error('Original readable journal was discarded')" },
   'skip-storage-handoff': { file: 'packages/core/src/client.ts',
-    before: 'context.retainedGate = saved.control.gateId!', after: '/* The original handoff remains frozen and is never continued. */' },
+    before: 'if (saved.controlPosition) context.handoff = { gateId: saved.control.gateId!, through: saved.controlPosition }', after: '/* The original handoff remains frozen and is never continued. */' },
   'skip-session-exclusion': { file: 'packages/core/src/agent-input-claim-lease.ts', before: 'return await store.withPromptSubmission(key.agentSessionId, async () => {', after: 'return await (async (_id: string, callback: () => Promise<T>) => await callback())(key.agentSessionId, async () => {' },
   'forge-live-lease': { file: 'packages/core/src/agent-input-claim-lease.ts', before: 'const scope = live.get(lease)', after: "const scope = live.get(lease) ?? { store: journalOwners.get(journal)!, storeScope: 'forged-source', journalId, key }" },
   'reselect-pty-carrier': { file: 'packages/core/src/client.ts', before: "const ordinaryPlan = savedCarrier && savedCarrier.kind !== 'launch'", after: "const ordinaryPlan = false" },
