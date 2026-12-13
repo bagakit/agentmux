@@ -284,7 +284,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
                 <span title={current.source.accountId}>{humanConnectorName(current.source.adapterId)} · <bdi>{accountLabel(current.source.accountId)}</bdi></span>
                 <span data-automatic={current.enabled && !!current.continuous}>{!current.enabled ? 'Collection off' : current.continuous ? 'Background' : 'On demand'}</span>
                 <span>{isDocument ? 'Latest edit only' :
-                  current.retention === 'metadata' ? 'Text off' : 'Full messages'}</span>
+                  current.retention === 'metadata' ? 'Text saving off' : 'Text saving on'}</span>
                 {(manage !== key || isDocument) && current.savedSpan !== undefined && <span title="Earliest and latest saved records may have gaps between them.">
                   {current.savedSpan && 'Saved span · '}{savedSpanLabel(current.savedSpan, true)}
                 </span>}
