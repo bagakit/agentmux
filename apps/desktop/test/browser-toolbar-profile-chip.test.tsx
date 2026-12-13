@@ -145,6 +145,19 @@ describe('Browser toolbar Profile chip', () => {
     expect(useAppStore.getState().tabs.t1!.regions.r1).toMatchObject({ profileId: 'p-personal' })
   })
 
+  it('dismisses a failed switch without sending another switch request', async () => {
+    port.switchProfile.mockRejectedValueOnce(Object.assign(new Error('Take control first'), { code: 'BROWSER_AGENT_CONTROL_ACTIVE' }))
+    await mount()
+    await openMenu()
+    await act(async () => items()[0]!.click())
+    const dismiss = container.querySelector<HTMLButtonElement>('.browser-profile-chip__failure button[aria-label="Dismiss"]')!
+    expect(dismiss.querySelector('[data-semantic-icon="action.close"]')).not.toBeNull()
+    await act(async () => dismiss.click())
+    expect(container.querySelector('.browser-profile-chip__failure')).toBeNull()
+    expect(port.switchProfile).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('.browser-profile-chip')?.getAttribute('aria-label')).toBe('Profile: Northwind client')
+  })
+
   it('keeps a failed Survey save in the original service row and repairs only metadata without replaying Native', async () => {
     const reference = { regionId: 'r1', browserId: 'b1' }
     const register = vi.fn()

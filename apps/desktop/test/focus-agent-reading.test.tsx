@@ -65,6 +65,7 @@ it('real Focus action opens the original shared Reader with canonical host/SID o
   await waitForAgentCardReading(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Original canonical conversation'))
   expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.every(([input]) => input.hostId === target.control.hostId && input.agentSessionId === target.control.agentSessionId)).toBe(true)
   for (const key of ['sessions', 'tabs', 'layouts', 'agentComposerDrafts', 'agentFocus', 'timelines'] as const) expect(useAppStore.getState()[key]).toBe(before[key])
+  expect(document.querySelector('[aria-label="Close Conversation history"] [data-semantic-icon="action.close"]')).not.toBeNull()
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close Conversation history"]')!.click()); await settle()
   expect(api.conversation.releaseConversationView).toHaveBeenCalled()
   expect(document.querySelector('[role="dialog"]')).toBeNull()

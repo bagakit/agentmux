@@ -350,6 +350,7 @@ it.each(['late success', 'late failure'] as const)('dismisses settled recovery d
   const late = deferredPage()
   read.mockReturnValueOnce(late.promise)
   await act(async () => invalidate())
+  expect(dom.container.querySelector('[aria-label="关闭追问提示"] [data-semantic-icon="action.close"]')).not.toBeNull()
   await dom.click('[aria-label="关闭追问提示"]')
   expect(watches[0]?.signal.aborted).toBe(true)
   await act(async () => {
