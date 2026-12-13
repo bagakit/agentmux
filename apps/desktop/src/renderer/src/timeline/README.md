@@ -48,7 +48,7 @@ Build once per snapshot. Accessors run once per item. Start must be finite. End 
 
 Marker `fraction` uses **0 to 1**, and track width uses CSS pixels. Render targets at the returned `fraction`. Draw connectors at `anchorFraction`, the original position of the group's first screen anchor. The `members` array keeps input order. Invalid widths or non-finite positions leave markers ungrouped. Widths below two target sizes produce one group. The exported constants describe target size, height and maximum offset in pixels.
 
-For three or more intervals, a linear row can move as one CSS box. Pass unclipped endpoints. The row can extend past either edge and spans at most twice the viewport duration. `place()` clips each visible interval to the current view. Position the row and its children absolutely inside a clipped viewport. Supply custom accessors as the third and fourth arguments for other record shapes.
+For three or more intervals, a row can move as one CSS box on a linear scale or across a smooth exponential-to-linear join. Pass unclipped endpoints. The row can extend past either edge and spans at most twice the viewport duration. `place()` clips each visible interval to the current view. Position the row and its children absolutely inside a clipped viewport. Supply custom accessors as the third and fourth arguments for other record shapes.
 
 ```ts
 import { timelineRowBounds } from '@agentmux/timeline'
@@ -60,7 +60,9 @@ const parentStyle = row?.style
 const clipStyle = row?.place(530, 900)
 ```
 
-When the helper returns `undefined`, including on a curved axis, use individual `timePosition` projections. Only render intervals intersecting the view.
+With compression 2–5, supply an interior anchor with `anchor - start = 3 × compression × (end - anchor)`. As long as the row bounds and time scale stay fixed, panning changes the parent style while fully visible historical clips keep identical local percentages. The box extends the exponential curve past the join. `place()` still uses the true linear projection for each endpoint beyond the anchor.
+
+Only render intervals intersecting the view. When the helper returns `undefined`, clip each endpoint and use `timePosition` directly. Compressed rows fall back when the join is missing or uneven, the row lies entirely in the linear tail, or the box would be too small or exceed the overscan bounds.
 
 ## React
 
