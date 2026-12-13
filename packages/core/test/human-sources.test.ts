@@ -34,7 +34,8 @@ const inputs = {
   'context.sources': {},
   'context.collect': { source, range, expectedRevision: 'before' },
   'context.history': { source, after: 1, limit: 1, range },
-  'context.item': { source, sequence: 3 }
+  'context.item': { source, sequence: 3 },
+  'context.resource': { source, sequence: 3, resourceId: 'media' }
 } satisfies HumanSourceParamsMap
 const outputs = {
   'context.query': { sources: [status], items: [], through: 0, more: false },
@@ -51,7 +52,8 @@ const outputs = {
   'context.sources': { sources: [status], next: source },
   'context.collect': { ...status, range, more: true, coverage: 'partial', collectedAt: 3000, page: { received: 2, written: 1 } },
   'context.history': history,
-  'context.item': { source, sequence: 3, event }
+  'context.item': { source, sequence: 3, event },
+  'context.resource': { ...inputs['context.resource'], mimeType: 'application/octet-stream', base64: 'YWJj' }
 } satisfies HumanSourceResultMap
 const methods = Object.keys(inputs) as (keyof typeof inputs)[]
 
