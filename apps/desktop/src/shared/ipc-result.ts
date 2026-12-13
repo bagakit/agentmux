@@ -1,7 +1,7 @@
 import { parseAgentMuxCreationFailure, type AgentMuxCreationFailure } from '@agentmux/core/control'
-import type { IpcResult } from './contracts.js'
+import type { IpcResult, IpcResultApi } from './contracts.js'
 
-export type { IpcResult }
+export type { IpcResult, IpcResultApi }
 
 /** Main side: run one handler and return its value or its typed refusal. */
 export async function ipcResult<T>(run: () => T | Promise<T>): Promise<IpcResult<T>> {
@@ -34,9 +34,6 @@ export const BROWSER_PROFILE_RESULT_METHODS = ['switchProfile', 'saveProxy', 'de
   'listProfileBookmarks', 'editProfileBookmark', 'importProfileBookmarks', 'exportProfileBookmarks', 'openProfileBookmark',
   'listProfileExtensions', 'checkProfileExtensionUpdate', 'prepareProfileExtension', 'discardProfileExtensionReview', 'applyProfileExtension', 'removeProfileExtension', 'loadProfileExtension', 'inspectProfileStorage', 'clearProfileStorage', 'deleteProfile', 'listProfileSites', 'clearProfileSite', 'checkProfileExit', 'probeProfileNetwork', 'profileNetworkHistory', 'readProfileProxySignIn', 'setProfileProxySignIn', 'detectProfileImportSources', 'importProfile'] as const
 export type BrowserProfileResultMethod = typeof BROWSER_PROFILE_RESULT_METHODS[number]
-
-/** Every method of an api object whose results arrive wrapped. */
-export type IpcResultApi<A> = { [K in keyof A]: A[K] extends (...args: infer P) => Promise<infer R> ? (...args: P) => Promise<IpcResult<R>> : A[K] }
 
 /** Unwrap the named methods of a wrapped api object; other members pass through unchanged. */
 export function unwrapIpcResultMethods<A extends object, K extends keyof A>(api: IpcResultApi<Pick<A, K>> & Omit<A, K>, names: readonly K[]): A {

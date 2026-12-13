@@ -2687,13 +2687,16 @@ export type LocalRuntimeRecoveryStatus = { state: 'unchanged' | 'restored' }
 /** Electron's invoke keeps only an error's message; this envelope carries its typed refusal. */
 export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string; detail?: string; creationFailure?: AgentMuxCreationFailure } }
 
+/** Every method of an api object whose results arrive wrapped. */
+export type IpcResultApi<A> = { [K in keyof A]: A[K] extends (...args: infer P) => Promise<infer R> ? (...args: P) => Promise<IpcResult<R>> : A[K] }
+
 export type ScheduleWrite = 'create' | 'subscribe' | 'editOccurrence' | 'pause' | 'resume' | 'cancel'
 
 export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'schedule' | 'control' | 'sessions' | 'scratch' | 'notebooks' | 'search' | 'browser' | 'hosts' | 'nodePublishing' | 'mesh' | 'hostRoutes' | 'spaceMounts' | 'applications' | 'conversation' | 'landmarks' | 'toolkit' | 'workbenchClose' | 'storageRetention' | 'workbenchRecovery' | 'sourceFiles' | 'automation' | 'userContext' | 'moteGroup' | 'topics' | 'spatial'> & {
-  schedule: Omit<AgentMuxDesktopApi['schedule'], ScheduleWrite> & import('./ipc-result').IpcResultApi<Pick<AgentMuxDesktopApi['schedule'], ScheduleWrite>>
-  storageRetention: import('./ipc-result').IpcResultApi<AgentMuxDesktopApi['storageRetention']>
-  workbenchRecovery: import('./ipc-result').IpcResultApi<AgentMuxDesktopApi['workbenchRecovery']>
-  spatial: Omit<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'> & import('./ipc-result').IpcResultApi<Pick<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'>>
+  schedule: Omit<AgentMuxDesktopApi['schedule'], ScheduleWrite> & IpcResultApi<Pick<AgentMuxDesktopApi['schedule'], ScheduleWrite>>
+  storageRetention: IpcResultApi<AgentMuxDesktopApi['storageRetention']>
+  workbenchRecovery: IpcResultApi<AgentMuxDesktopApi['workbenchRecovery']>
+  spatial: Omit<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'> & IpcResultApi<Pick<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'>>
   topics: { call<M extends import('@agentmux/core').TopicMethod>(method: M, params: import('@agentmux/core').TopicParams<M>): Promise<import('./ipc-result').IpcResult<import('@agentmux/core').TopicResult<M>>> }
   automation: {
     call<M extends AutomationHookMethod>(method: M, input: AutomationHookParamsMap[M]): Promise<IpcResult<AutomationHookResultMap[M]>>
@@ -2733,7 +2736,7 @@ export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'schedule' | 'control'
   }
   browser: Omit<AgentMuxDesktopApi['browser'], 'runScript' | import('./ipc-result').BrowserProfileResultMethod> & {
     runScript(...args: Parameters<AgentMuxDesktopApi['browser']['runScript']>): Promise<import('./browser-run-result').BrowserRunResult>
-  } & import('./ipc-result').IpcResultApi<Pick<AgentMuxDesktopApi['browser'], import('./ipc-result').BrowserProfileResultMethod>>
+  } & IpcResultApi<Pick<AgentMuxDesktopApi['browser'], import('./ipc-result').BrowserProfileResultMethod>>
   search: {
     query(input: import('@agentmux/core/search').AgentMuxSearchInput, context?: { onAbort?: (cancel: () => void) => () => void }): Promise<SessionInputOperationResult<import('@agentmux/core/search').AgentMuxSearchPage>>
   }
