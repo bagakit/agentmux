@@ -16,7 +16,7 @@ import { AgentMuxError, agentPromptCondition, continuousProgressRequestDigest, g
   type AgentMuxSpatialStateStore, type AgentMuxRpcMethod, type AgentMuxRpcParams, type AgentMuxRpcResult, type ContinuousProgressLoop } from '@agentmux/core'
 import type { AgentMuxControlDemandStartRequest, AgentMuxControlRequest, AgentMuxControlResult } from '@agentmux/core/control'
 import type { AgentMuxNameContext } from '@agentmux/core/spatial-graph'
-import { isDemandStoreError, openDemandStore, runBoundDemandDispatch, type Demand, type DemandParticipationSource, type DemandStore, type DemandReceipt } from '@agentmux/demand'
+import { isDemandStoreError, openDemandStore, routingDecisionId, runBoundDemandDispatch, type Demand, type DemandParticipationSource, type DemandStore, type DemandReceipt } from '@agentmux/demand'
 import type { GoalDelegationCorePort, GoalDelegationCoreMethod } from './goal-delegation-owner.js'
 import { createGoalReportInbox } from './goal-report-inbox.js'
 import { GoalDelegationOwner } from './goal-delegation-owner.js'
@@ -257,8 +257,8 @@ export function createHostGoals(options: HostAutomationOptions & {
       ? supervisor.execution.runtimeId === author.runtimeId && supervisor.execution.agentSessionId === author.id
       : await isGoalSupervisor(goal, { actor: { kind: 'agent', id: author.id }, hostId: author.hostId, runtimeId: author.runtimeId }, runtime)
   }
-  const routingDecision = (decision: import('@agentmux/core/control').AgentMuxDemandDecision, operationId: string) => ({
-    id: 'routing:' + operationId, question: decision.input, decision: decision.selectedProjectId ?? '(unassigned)',
+  const routingDecision = (decision: import('@agentmux/core/control').AgentMuxDemandDecision) => ({
+    question: decision.input, decision: decision.selectedProjectId ?? '(unassigned)',
     rationale: decision.candidates.map(candidate => candidate.reason).join('; ') || 'Explicit routing decision', actorId: decision.sourceSessionId,
   })
   const execute = async (request: AgentMuxControlRequest, name: AgentMuxNameContext | undefined, context: AgentMuxRpcCallContext = {}): Promise<AgentMuxControlResult | undefined> => {
@@ -324,7 +324,7 @@ export function createHostGoals(options: HostAutomationOptions & {
       const saved = await demands.create({ title: req.title, description: req.description ?? '', projectId: req.projectId ?? null, projectName: selected?.name ?? null,
         ...(req.priority ? { priority: req.priority } : {}), ...(req.status ? { status: req.status } : {}), ...(req.assigneeSessionIds ? { assigneeSessionIds: req.assigneeSessionIds } : {}),
         ...(req.supervisorSessionId === undefined ? {} : { supervisorSessionId: req.supervisorSessionId }), ...(req.sessionIds ? { sessionIds: req.sessionIds } : {}), ...(req.tags ? { tags: req.tags } : {}), ...(req.plannedStartAt === undefined ? {} : { plannedStartAt: req.plannedStartAt }), ...(req.targetAt === undefined ? {} : { targetAt: req.targetAt }), ...(req.parentDemandId === undefined ? {} : { parentDemandId: req.parentDemandId }), ...(req.phaseIndex === undefined ? {} : { phaseIndex: req.phaseIndex }),  ...(req.contentRefs ? { contentRefs: req.contentRefs } : {}) },
-        { goalOwner, operationId: req.requestId, discussionOperationId, initialDecision: routingDecision(req.decision, req.requestId),
+        { goalOwner, operationId: req.requestId, discussionOperationId, initialDecision: routingDecision(req.decision),
           ...(name ? { context: name } : {}), ...(participation ? { participation } : {}), creationOrigin: { ...optionalInputEpoch(birth.inputEpoch), ...(birth.inputRuntimeId === undefined ? {} : { inputRuntimeId: birth.inputRuntimeId }), requesterAsSupervisor: resolveGoalsPreferences(preferences as GoalsPreferences).requesterAsSupervisor } })
       return { operation: req.operation, demand: await projectGoal(await get(saved.demand.id)), receipt: { demandId: saved.demand.id, createdAt: saved.demand.createdAt } }
     }
@@ -350,7 +350,7 @@ export function createHostGoals(options: HostAutomationOptions & {
       for (const [index, message] of (activityLog?.slice(originalLog.length) ?? []).entries()) { await current(context); await demands.addActivity(goal.id, { kind: 'board', message, actorId: name?.actor.id ?? null, operationId: req.requestId + ':activity:' + index }) }
       if (req.decision) {
         await current(context)
-        await demands.addDecision(goal.id, routingDecision(req.decision, req.requestId))
+        await demands.addDecision(goal.id, { id: routingDecisionId(req.requestId), ...routingDecision(req.decision) })
       }
       const saved = await get(goal.id)
       return { operation: req.operation, demand: await projectGoal(saved), receipt: { demandId: goal.id, updatedAt: saved.updatedAt } }

@@ -84,6 +84,10 @@ type DemandSnapshotRead = {
   latestDecisions: ReadonlyMap<string, ReturnType<typeof latestGoalDecisionFacts>>
 }
 
+export function routingDecisionId(operationId: string): string {
+  return 'routing:' + operationId
+}
+
 function snapshotFileIdentity(stat: BigIntStats): string {
   return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
 }
@@ -587,6 +591,11 @@ export class DemandStore {
     if (Object.hasOwn(input, 'dispatches')) throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Only the actual Goal Start input owner records dispatch facts.')
     const operationId = options.operationId ?? mintObjectId()
     return this.mutate('create', (snapshot) => {
+      const { participation: source, initialDecision: route } = options
+      if (route && (source && source.kind !== 'create' || route.actorId !== (source?.agentSessionId ?? null)))
+        throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The routing decision must match the original creation author.')
+      const initialDecision = route && { id: routingDecisionId(operationId), question: route.question, decision: route.decision,
+        rationale: route.rationale, actorId: route.actorId }
       const owner = options.goalOwner
       const bound = owner ? snapshot.demands.find(goal => goal.creationOrigin?.operationId === operationId) : undefined
       const id = owner ? bound?.id ?? deriveBoundGoalId(owner.runtimeId, owner.namespace, operationId) : mintObjectId()
@@ -599,24 +608,21 @@ export class DemandStore {
           sessionIds: mergeDemandAgentReferences(input.sessionIds ?? [], input.assigneeSessionIds ?? []), tags: [...(input.tags ?? [])],
           plannedStartAt: input.plannedStartAt ?? null, targetAt: input.targetAt ?? null, parentDemandId: input.parentDemandId ?? null, phaseIndex: phaseIndex(input.phaseIndex, 'phaseIndex'), contentRefs: input.contentRefs }
         const creator = original.participations.find(item => item.id === original.creationOrigin!.requesterParticipationId && item.kind === 'create' && item.operationId === operationId)
-        if (creator && options.initialDecision) {
-          const source = options.participation
-          if (creator.agentSessionId !== options.initialDecision.actorId || source && (source.agentSessionId !== creator.agentSessionId || source.hostId !== creator.hostId))
-            throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original Goal creation belongs to another author.')
-          if (original.creationOrigin.requesterAsSupervisor && !Object.hasOwn(input, 'supervisorSessionId') && original.supervisorSessionId === creator.agentSessionId)
-            assignRequesterSupervisor(expected, creator.agentSessionId)
-        }
+        if (initialDecision && (source?.agentSessionId !== creator?.agentSessionId || source?.hostId !== creator?.hostId))
+          throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original Goal creation belongs to another author.')
+        if (initialDecision && creator && original.creationOrigin.requesterAsSupervisor && !Object.hasOwn(input, 'supervisorSessionId') && original.supervisorSessionId === creator.agentSessionId)
+          assignRequesterSupervisor(expected, creator.agentSessionId)
         if (Object.entries(expected).some(([key, value]) => JSON.stringify(original[key as keyof Demand]) !== JSON.stringify(value)))
           throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original Goal creation is retained but its current content differs. Inspect that same Goal without creating another.')
         // A prior writer could have stopped after persisting only the creation.
-        return options.initialDecision ? this.recordDecision(original, options.initialDecision) : { unchanged: original }
+        return initialDecision ? this.recordDecision(original, initialDecision) : { unchanged: original }
       }
       if (snapshot.demands.some((entry) => entry.id === id)) {
         throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, `Demand ${id} already exists`)
       }
       const demand = this.createRecord(input, options, id, operationId)
       snapshot.demands.push(demand)
-      return options.initialDecision ? this.recordDecision(demand, options.initialDecision) : demand
+      return initialDecision ? this.recordDecision(demand, initialDecision) : demand
     }, undefined, operationId)
   }
 

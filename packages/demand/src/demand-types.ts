@@ -177,7 +177,7 @@ export type DemandCreateOptions = {
   discussionOperationId?: string
   operationId?: string
   /** Original routing record admitted with this creation by the Host. */
-  initialDecision?: Omit<DemandDecision, 'createdAt'>
+  initialDecision?: Omit<DemandDecision, 'id' | 'createdAt'>
   context?: DemandNameContext
   participation?: DemandParticipationSource
   /** Creation policy snapshot admitted by the original host. */
