@@ -310,7 +310,7 @@ export class AgentMuxStorageRecovery {
     try { await rm(path, { recursive: true, force: true }) }
     catch (error) { this.stagingIssue ??= issueCode(error) }
   }
-  private async requireCaptureSpace({ selected, importSource }: { selected?: ReadonlySet<string>; importSource?: string }): Promise<void> {
+  private async requireCaptureSpace({ selected, importSource }: { selected?: ReadonlySet<string> | undefined; importSource?: string }): Promise<void> {
     // A snapshot can exceed the available space even above the reserve.
     // Only a capacity check or SQLITE_FULL proves this. A watch can also report ENOSPC.
     const retry = !importSource && this.latest?.gaps.some(({ sourceId, code }) =>
