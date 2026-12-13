@@ -395,7 +395,10 @@
     "message-journal-recovery": "packages/core/scripts/verify-message-journal-recovery.mjs",
     "message-adapters": "packages/message-engine/test/adapters.test.mjs",
     "message-launch": "packages/core/test/session-continuity-message-input.test.ts",
-    "recovery-dispatch-ownership": "packages/core/test/session-continuity-input.test.ts"
+    "recovery-dispatch-ownership": "packages/core/test/session-continuity-input.test.ts",
+    "message-field-cost": "packages/core/test/message-field-cost.test.ts",
+    "message-position-cost": "packages/core/test/message-journal-position-cost.test.ts",
+    "routed-message-fields": "packages/core/test/a2a-message-metadata.test.ts"
   },
   "coverage": {
     "performance": [
@@ -483,7 +486,9 @@
       "launch-context",
       "live-session-diagnostics",
       "captured-storage-cost",
-      "message-journal-recovery"
+      "message-journal-recovery",
+      "message-field-cost",
+      "message-position-cost"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -531,7 +536,8 @@
       "launch-context",
       "live-session-diagnostics",
       "project-template-contract",
-      "recovery-dispatch-ownership"
+      "recovery-dispatch-ownership",
+      "routed-message-fields"
     ],
     "disk": [
       "control-listener-recovery",
@@ -583,7 +589,9 @@
       "project-link-commit",
       "captured-storage-cost",
       "captured-frame-integrity",
-      "message-journal-recovery"
+      "message-journal-recovery",
+      "message-field-cost",
+      "message-position-cost"
     ],
     "memory": [
       "local-guide-isolation",
@@ -606,8 +614,9 @@
       "retained-creation-branches",
       "original-takeover-endpoints",
       "run-tool-metrics",
-      "hosted-replay-backpressure"
+      "hosted-replay-backpressure",
+      "message-field-cost"
     ]
   },
-  "revision": "b2c803e4b09ce08ab76558f0eb883ba209f9f724c8b907cd7c54580d6656d831"
+  "revision": "54036e1af11a48fe754510801a5e57f091bd646b29a6b210fc05decc31a9abc3"
 }
