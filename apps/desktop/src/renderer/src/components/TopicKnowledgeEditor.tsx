@@ -1,6 +1,8 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { ComposerTextarea, TextInput } from '@agentmux/client-ui/input'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
+import { INBOX_CATEGORY_ID } from '@agentmux/core/spatial-graph'
+import { defaultTopicProjectName } from '../lib/topic-creation-authorization'
 import { useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import { parseTopicResult, type KnowledgeTopic, type TopicKnowledge, type TopicKnowledgeSource, type TopicKnowledgeResource, type TopicKnowledgeWrite } from '@agentmux/core/control'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
@@ -310,6 +312,7 @@ function CollectionDialog({ target, capture, workspace, onClose, onSaved }: Coll
   target: Collection; capture: KnowledgeCapture | undefined; workspace: WorkspaceRecord | undefined
 }) {
   const { overviewById, projectLabel } = useDesktopProjectCatalog()
+  const inbox = useAppStore(defaultTopicProjectName)
   const [topics, setTopics] = useState<KnowledgeTopic[]>([]), [topicId, setTopicId] = useState(''), [error, setError] = useState<string | null>(null)
   const [edit, setEdit] = useState<KnowledgeEditTarget | null>(null), [loading, setLoading] = useState(false)
   const [newTitle, setNewTitle] = useState(target.title.slice(0, 120)), [spaceId, setSpaceId] = useState('')
@@ -351,7 +354,12 @@ function CollectionDialog({ target, capture, workspace, onClose, onSaved }: Coll
       <Dialog.Title className="confirmation-dialog__title">Collect sources</Dialog.Title><Dialog.Description className="confirmation-dialog__description">Create a knowledge note with references to {target?.title || 'the selected content'}. The original content stays in place.</Dialog.Description>
       <label>Destination topic<select value={topicId} onChange={event => setTopicId(event.target.value)}><option value="">Choose a knowledge topic…</option><option value="__new_topic__">Create a knowledge topic…</option>{topics.map(topic => <option key={topic.topicId} value={topic.topicId}>{destinationLabel(topic)}</option>)}</select></label>
       {topicId === '__new_topic__' ? <><label>Topic title<TextInput value={newTitle} maxLength={120} onChange={event => setNewTitle(event.target.value)} /></label>
-        <label>Project<select value={spaceId} onChange={event => setSpaceId(event.target.value)}><option value="">Uncategorized</option>{Array.from(overviewById.values()).filter(project => project.hostId === 'local' && !project.readError).map(project => <option key={project.spaceId} value={project.spaceId}>{projectLabel(project)}</option>)}</select></label></> : null}
+        <label>Project<select value={spaceId} onChange={event => setSpaceId(event.target.value)}>
+          <option value="">{inbox}</option>
+          {Array.from(overviewById.values()).filter(project => project.hostId === 'local' &&
+            project.categoryId !== INBOX_CATEGORY_ID && !project.readError).map(project =>
+            <option key={project.spaceId} value={project.spaceId}>{projectLabel(project)}</option>)}
+        </select></label></> : null}
       {error ? <p role="status" className="surface-inline-error">{error}</p> : null}{loading ? <p role="status">Reading Topics…</p> : null}
       <footer><Button type="button" onClick={onClose}>Cancel</Button><Button type="button" variant="primary" disabled={!topicId || (topicId === '__new_topic__' && !newTitle.trim())} onClick={continueCapture}>Continue</Button></footer>
     </Dialog.Content></DocumentOverlayPortal></Dialog.Root>
