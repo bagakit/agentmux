@@ -104,7 +104,7 @@ function boundedParts(parts: ContextMessagePart[]) {
 }
 
 /** Personal, offline projection. Never execute card actions or fetch a URL from the body. */
-export function feishuMessageParts(event: ContextSignal) {
+export function feishuMessageParts(event: ContextSignal, rich = true) {
   if (!event.text) return
   const labels = event.mentionLabels && new Map(event.mentionLabels.map(({ key, name }) => [key, mention(name)]))
   if (event.kind === 'text') {
@@ -141,6 +141,19 @@ export function feishuMessageParts(event: ContextSignal) {
   // Keep the complete authored block. Splitting URLs here loses emphasis
   // across links and makes code examples look like navigation actions.
   function markdown(value: string) {
+    if (!rich) {
+      // The original part schema exposes link targets separately.
+      let start = 0
+      const inline = /\[([^\]\n]{1,256})\]\((https?:\/\/[^\s)]{1,4096})\)|<at\s+id=["']?([\w-]{1,128})["']?\s*>([^<\n]{0,256})<\/at>/giu
+      for (const match of value.matchAll(inline)) {
+        text(value.slice(start, match.index))
+        if (match[3]) text(mention(line(match[4]) || match[3]))
+        else link(match[2], match[1]!)
+        start = match.index + match[0].length
+      }
+      text(value.slice(start))
+      return
+    }
     const inline = /<at\s+id=["']?([\w-]{1,128})["']?\s*>([^<\n]{0,256})<\/at>/giu
     const body = value.replace(inline, (_match, id: string, name: string) =>
       mention(line(name) || id).replace(/[\\`*_{}[\]()<>~]/gu, '\\$&'))

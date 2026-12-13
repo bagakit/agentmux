@@ -327,7 +327,7 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
       const events = p.events.map(row => recentPreview(row, request.bodies))
       checkContextPreviews(events, p.next, request.after, request.limit, request.range, request)
       if ('people' in p) {
-        const eligible = new Set(events.filter(row => !row.retained && !row.deleted && row.kind !== 'document').map(row => row.senderId))
+        const eligible = new Set(events.filter(row => !row.retained && !row.deleted && row.kind !== 'document' && row.senderId !== 'system').map(row => row.senderId))
         if (!Array.isArray(p.people) || p.people.length > eligible.size) invalid()
         let budget = 256 * 1024
         for (const value of p.people) {
@@ -358,6 +358,8 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
     if (!sameSource(parseContextSource(p.source), request.source) || p.sequence !== request.sequence ||
         p.purpose !== request.purpose || p.resourceId !== request.resourceId) invalid()
     checkResource(p.mimeType, p.base64)
+    if (request.purpose === 'preview' && (p.mimeType !== 'image/png' && p.mimeType !== 'image/jpeg' ||
+        (p.base64 as string).length > Math.ceil(256 * 1024 / 3) * 4)) invalid()
   } else {
     if (method === 'context.source' && 'createOnly' in input && input.createOnly) {
       const { existing, ...record } = rpcRecord(value, undefined, protocol)
