@@ -47,6 +47,24 @@ async function queue() {
   return new DurableAgentMuxMessageQueue(join(root, 'state', 'messages.ndjson'))
 }
 
+function reopenProcess(path: string, side: string, payload?: string) {
+  const loader = fileURLToPath(new URL('./helpers/prompt-receipt-source-loader.mjs', import.meta.url))
+  const worker = fileURLToPath(new URL('./fixtures/message-journal-reopen-worker.mjs', import.meta.url))
+  return exec(process.execPath, ['--no-warnings', '--experimental-loader', loader, worker, path, side, ...(payload ? [payload] : [])],
+    { timeout: 20_000, killSignal: 'SIGKILL', env: { HOME: dirname(path), AGENTMUX_STATE_DIRECTORY: dirname(path),
+      AGENTMUX_RUNTIME_DIRECTORY: dirname(path), AGENTMUX_MESSAGE_QUEUE_PATH: path } })
+}
+
+async function simultaneousReopen(path: string, payload?: string) {
+  const results = await Promise.allSettled(['0', '1'].map(side => reopenProcess(path, side, payload)))
+  const owners = results.map(result => {
+    if (result.status === 'rejected') throw result.reason
+    return JSON.parse(result.value.stdout)
+  })
+  expect(new Set([process.pid, ...owners.map(owner => owner.pid)]).size).toBe(3)
+  return owners
+}
+
 describe('Core-owned durable A2A global message queue', () => {
   it('satisfies the public delivery persistence contract with independent SQLite clients', async () => {
     const original = await queue()
@@ -99,6 +117,60 @@ describe('Core-owned durable A2A global message queue', () => {
     expect(await peer.resolveInputOwnerKey(physical)).toEqual(ref.key)
     await expect(save(peer, physical.attemptId)).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
   })
+
+  it('rebuilds pending retries on simultaneous process reopen and grants each original gate at most once', async () => {
+    const original = await queue()
+    const expectedRun = { runId: 'run-recipient' }
+    const pending = async (submissionId: string) => {
+      const saved = (await original.savePromptInput({
+        key: { kind: 'prompt', agentSessionId: 'recipient', expectedRun, submissionId },
+        execution: 'immediate', admissionIntent: { kind: 'manual-actor', expectedRun },
+        environment: { providerId: 'fixture', executorId: 'local' },
+        source: { kind: 'prompt', prompt: submissionId, authorHuman: true, recoveryAuthorization: 'local-human' }
+      }))!
+      const gate = (await original.authorizeInputDispatch(saved.control.ref))!
+      await original.retryInputWaiting(saved.control.ref, async (_, id) => gate.gateId === id)
+      return (await original.inspectInput({ key: saved.intent.key }))!
+    }
+    const first = await pending('first'), second = await pending('second')
+    const physical = (entry: typeof first) => ({ ...entry.intent.key, attemptId: entry.control.retry!.attemptId })
+    const collision = { ...first.intent, key: { ...first.intent.key, submissionId: physical(first).attemptId } }
+    const db = new DatabaseSync(original.path)
+    try { db.exec('DROP TABLE input_retry_slots; DROP TABLE input_waiting') } finally { db.close() }
+    const [left, right] = await simultaneousReopen(original.path, JSON.stringify({ collision, first: first.control, second: second.control }))
+    for (const owner of [left, right]) expect(owner.refs).toEqual([first.control.ref, second.control.ref])
+    const winners = [left.gate, right.gate].filter(Boolean)
+    expect(winners).toHaveLength(1)
+    expect(winners[0]).toMatchObject({ ref: first.control.ref, deliveryKey: physical(first) })
+    expect(left.checks + right.checks).toBe(right.race ? 2 : 1)
+    const reopened = new DurableAgentMuxMessageQueue(original.path)
+    const current = await reopened.inspectInput({ key: first.intent.key })
+    expect(current).toMatchObject({ intent: first.intent, control: { ...winners[0], state: 'dispatch-authorized' } })
+    expect(await reopened.resolveInputOwnerKey(physical(first))).toEqual(first.intent.key)
+    expect(left.race.outcome).toBe(right.race ? 'observation-stopped' : 'stopped-before-dispatch')
+    expect(await reopened.stopInputWaiting(second.control.ref, 'stop-once', true)).toEqual(left.race)
+    const other = await reopened.inspectInput({ key: second.intent.key })
+    expect(other?.control).toMatchObject(right.race
+      ? { ref: second.control.ref, state: 'dispatch-authorized', gateId: right.race.gateId, deliveryKey: physical(second) }
+      : { ref: second.control.ref, state: 'stopped-before-dispatch' })
+    expect(await reopened.readRestorablePromptInputs()).toEqual([])
+  }, 30_000)
+
+  it('recovers one native handoff in two new Core processes with one claim and one writer call', async () => {
+    const { path } = await queue()
+    await reopenProcess(path, 'seed')
+    const gate = JSON.parse(await readFile(path + '.gate', 'utf8'))
+    const owners = await simultaneousReopen(path)
+    expect(owners.map(owner => owner.lease).sort()).toEqual(['acquired', 'busy'])
+    for (const { before, after } of owners) {
+      expect(before).toMatchObject({ ref: gate.ref, control: { gateId: gate.gateId }, admission: null, continuation: 'continue-handoff' })
+      expect(after).toMatchObject({ ref: gate.ref, control: before.control, status: 'admitted',
+        admission: { admission: { inputDispatch: gate, native: { outcome: 'admitted', turnId: 'original-turn' } } } })
+    }
+    const writes = (await readFile(path + '.effects', 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    expect(writes).toEqual([{ pid: owners.find(owner => owner.lease === 'acquired').pid,
+      prompt: expect.stringContaining('Original claim once'), plan: owners[0].before.control.handoff.carrier.plan }])
+  }, 45_000)
 
   it('retains independent inputs when importing a historical conflict with a pending retry', async () => {
     const original = await queue(), expectedRun = { runId: 'original-run' }

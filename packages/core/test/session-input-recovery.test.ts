@@ -669,12 +669,40 @@ it.each(['live', 'reopened'])('continues an enabled original wait after real SQL
   const probe = await messageJournalIo()
   cleanup.push(() => probe.close())
   probe.target(join(await realpath(dirname(h.queue.path)), basename(h.queue.path)))
+  // Time the current owner, including native SQLite flushes. A late write
+  // count alone cannot tell a lost wake from an outstanding durable gate.
+  const active = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  const start = performance.now(), elapsed = () => Math.round(performance.now() - start)
+  const steps: Array<[string, number]> = []
+  const mark = (phase: string) => steps.push([phase, elapsed()])
+  const page = active.readRestorablePromptInputs.bind(active)
+  const pages = vi.spyOn(active, 'readRestorablePromptInputs').mockImplementation(async (...args) => {
+    mark('page ' + (args[0] ?? 0))
+    return page(...args)
+  })
+  const inspect = active.inspectInput.bind(active)
+  vi.spyOn(active, 'inspectInput').mockImplementation((...args) => { mark('inspect'); return inspect(...args) })
+  const dispatch = active.authorizeInputDispatch.bind(active)
+  vi.spyOn(active, 'authorizeInputDispatch').mockImplementation(async (...args) => {
+    mark('gate started')
+    const link = await dispatch(...args)
+    mark(link ? 'gate granted' : 'gate declined')
+    return link
+  })
   probe.fault('read')
   // No more connection, Session, or send events will be sent after this one.
   await h.wake(owner === 'reopened' ? 'connection' : 'session')
+  mark('wake returned')
   expect(probe.stats().failures).toBe(1)
-  await vi.waitFor(() => expect(h.writes).toHaveBeenCalledTimes(2), { timeout: 4_000 })
+  try {
+    await vi.waitFor(() => expect(h.writes).toHaveBeenCalledTimes(2), { timeout: 4_000 })
+  } catch (cause) {
+    const evidence = { owner, elapsedMs: elapsed(), steps, sqliteSyncMs: probe.syncMilliseconds(), io: probe.stats() }
+    throw new Error('Input recovery deadline missed ' + JSON.stringify(evidence), { cause })
+  }
   await h.settled()
+  if (owner === 'reopened') expect(pages.mock.calls.slice(0, 2).map(([cut]) => cut)).toEqual([0, 0])
+  expect(probe.stats().failures).toBe(1)
   const receipt = await h.read(id)
   expect(receipt).toMatchObject({ key: saved.intent.key, ref: saved.control.ref, status: 'terminal-confirmed' })
   expect(receipt.continuation).toBeUndefined()

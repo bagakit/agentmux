@@ -29,6 +29,7 @@ export async function messageJournalIo() {
       fault(kind: 'read' | 'write' | 'sync' | 'journal-open' | 'full', skip = 0, count = 1) {
         db.prepare('SELECT amux_io_fault(?, ?, ?)').get(kind, skip, count)
       },
+      syncMilliseconds(): number { return Number(db.prepare('SELECT amux_io_sync_ms() AS ms').get()!.ms) },
       stats(): JournalIo { return JSON.parse(String(db.prepare('SELECT amux_io_stats() AS value').get()!.value)) as JournalIo },
       async close() {
         db.prepare('SELECT amux_io_restore()').get(); db.close()
