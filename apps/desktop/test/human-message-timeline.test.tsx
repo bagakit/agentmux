@@ -3,7 +3,7 @@ import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { HumanSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import type { DesktopContextMethod } from '../src/shared/contracts'
-import { MessageTimeline } from '../src/renderer/src/components/human-context/MessageTimeline'
+import { createReadingMemory, MessageTimeline } from '../src/renderer/src/components/human-context/MessageTimeline'
 import { messageTimeline } from '../src/renderer/src/components/human-context/messageThreads'
 import type { Message } from '../src/renderer/src/components/human-context/inboxPages'
 import { api } from '../src/renderer/src/lib/api'
@@ -171,7 +171,7 @@ it('identifies the reader using the connector sender identity without changing t
   expect(sender('U111')).toBe('You')
   expect(sender('T111:U111')).not.toBe('You')
   expect(dom.container.textContent).not.toContain('Edited')
-  expect(history).toHaveBeenCalledWith({ source: chat, recent: true, bodies: true, limit: 20 })
+  expect(history).toHaveBeenCalledWith({ source: chat, recent: true, bodies: true, order: 'sent', limit: 20 })
 })
 
 const metadata: HumanSource = { ...item, retention: 'metadata', coverage: 'unknown' }
@@ -446,11 +446,11 @@ it('looks through at most three saved pages per request, resumes at the shared c
   expect(messages('.hi-thread')).toEqual(['message latest'])
   await dom.click('.hi-thread .hi-earlier')
   expect(history).toHaveBeenCalledTimes(5)
-  expect(history).toHaveBeenLastCalledWith({ source, recent: true, bodies: true, limit: 20, after: 41 })
+  expect(history).toHaveBeenLastCalledWith({ source, recent: true, bodies: true, order: 'sent', limit: 20, after: 41, beforeAt: 41000 })
   expect(messages('.hi-thread')).toEqual(['message previous', 'message latest'])
   expect(thread()?.textContent).not.toContain('No replies')
   await dom.click('.hi-log .hi-earlier')
-  expect(history).toHaveBeenLastCalledWith({ source, recent: true, bodies: true, limit: 20, after: 40 })
+  expect(history).toHaveBeenLastCalledWith({ source, recent: true, bodies: true, order: 'sent', limit: 20, after: 40, beforeAt: 40000 })
   expect(messages('.hi-thread')).toEqual(['message ' + root, 'message previous', 'message latest'])
   expect(thread()?.querySelector('.hi-earlier')).toBeNull()
   expect(messages()).toHaveLength(63)
@@ -488,4 +488,227 @@ it('retires a thread search on close without discarding the local page already r
   expect(messages()).toEqual(['message other', 'message tail'])
   expect(history).toHaveBeenCalledTimes(2)
   expect(methods).toEqual(['context.history', 'context.history'])
+})
+
+// Happy DOM has no layout engine. Give each actual rendered card a fixed
+// height and clamp scrollTop as in Chromium. Count the layout reads as well.
+function laidOutLog() {
+  const positions = new WeakMap<HTMLElement, number>()
+  const height = 40
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(120)
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.querySelectorAll('[data-message-id]').length * height
+  })
+  vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) {
+    return positions.get(this) ?? 0
+  })
+  vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation(function (this: HTMLElement, value: number) {
+    positions.set(this, Math.max(0, Math.min(this.scrollHeight - this.clientHeight, value)))
+  })
+  const reads = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const card = this.closest('[data-message-id]')
+    if (!card) return new DOMRect(0, 0, 500, 120)
+    const view = card.closest('[role="region"]')!
+    return new DOMRect(0, [...card.parentElement!.children].indexOf(card) * height - view.scrollTop, 500, height)
+  })
+  const log = () => dom.container.querySelector<HTMLElement>('.hi-log')!
+  const scroll = (top: number, view = log()) => act(async () => {
+    view.scrollTop = top
+    view.dispatchEvent(new Event('scroll'))
+  })
+  return { log, scroll, reads }
+}
+
+it('pages upward once, pins the visible card across inserts on either side, and follows the tail only when requested', async () => {
+  const { log, scroll } = laidOutLog()
+  const events = Array.from({ length: 10 }, (_, i) => row('entry-' + (10 - i), 10 - i))
+  const earlier = [row('inserted-below', 51, { at: 9500 }), row('older', 50, { at: 50 })]
+  const refreshed = [row('fresh', 52), ...events, ...earlier]
+  let finish!: (page: UserContextResultMap['context.history']) => void
+  history.mockResolvedValueOnce({ source, events, next: 1 })
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    .mockResolvedValueOnce({ source, events: refreshed, next: null })
+    .mockResolvedValueOnce({ source, events: [row('more', 53), ...refreshed], next: null })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  expect(log().scrollTop).toBe(280)
+  await scroll(95)
+  expect(history).toHaveBeenCalledTimes(1)
+  await scroll(55)
+  expect(history).toHaveBeenLastCalledWith({ source, recent: true, bodies: true, order: 'sent', limit: 20, after: 1, beforeAt: 1000 })
+  await scroll(45)
+  expect(history).toHaveBeenCalledTimes(2)
+  await act(async () => finish({ source, events: earlier, next: null }))
+  expect(log().scrollTop).toBe(85)
+  expect(dom.container.querySelector('.conversation-latest-button')?.textContent).toBe('Latest')
+  await dom.click('[aria-label="Refresh messages"]')
+  expect(log().scrollTop).toBe(85)
+  await dom.click('[aria-label="New messages"]')
+  expect(log().scrollTop).toBe(400)
+  await dom.render(<MessageTimeline item={item} collected />)
+  expect(log().scrollTop).toBe(440)
+  expect(dom.container.querySelector('.conversation-latest-button')).toBeNull()
+})
+
+it('restores the same reading offset from local pages with no per-scroll scan of the loaded history', async () => {
+  const { log, scroll, reads } = laidOutLog()
+  const memory = createReadingMemory()
+  const events = Array.from({ length: 20 }, (_, i) => row('entry-' + (40 - i), 40 - i))
+  const older = Array.from({ length: 20 }, (_, i) => row('entry-' + (20 - i), 20 - i))
+  history.mockResolvedValueOnce({ source, events, next: 21 }).mockResolvedValueOnce({ source, events: older, next: null })
+    .mockResolvedValueOnce({ source, events, next: 21 }).mockResolvedValueOnce({ source, events: older, next: null })
+  const open = () => dom.render(<MessageTimeline item={item} memory={memory} collected={false} />)
+  await open()
+  await dom.click('.hi-earlier')
+  await scroll(155)
+  reads.mockClear()
+  await scroll(127)
+  expect(reads.mock.calls.length).toBeLessThanOrEqual(9)
+  await dom.render(null)
+  await open()
+  expect(history.mock.calls.map(([input]) => input.after)).toEqual([undefined, 21, undefined, 21])
+  expect(log().scrollTop).toBe(127)
+  expect(messages()).toHaveLength(40)
+})
+
+it('restores the search, Hook filter and thread from fresh local rows only for the same source revision', async () => {
+  const memory = createReadingMemory()
+  const hit = { receiptId: 21, at: 7500, event: 'group', status: 'completed', subscriptionId: 'releases' } as const
+  const active = (text: string) => row('match', 2, { parentId: root, text, hooks: [hit] })
+  const alternate = { ...source, accountId: 'other' }
+  history.mockResolvedValueOnce({ source, events: [row(root, 1), active('主题 旧正文')], next: null })
+    .mockResolvedValueOnce({ source: alternate, events: [row('other', 3)], next: null })
+    .mockResolvedValueOnce({ source, events: [row('new', 4)], next: 4 })
+    .mockResolvedValueOnce({ source, events: [row(root, 1), active('主题 新正文')], next: null })
+    .mockResolvedValueOnce({ source, events: [row('new', 4)], next: 4 })
+  const open = (current: HumanSource, key: string) => dom.render(<MessageTimeline item={current} key={key} memory={memory} collected={false} />)
+  const field = () => dom.container.querySelector<HTMLInputElement>('[aria-label="Search loaded messages"]')!
+  await open(item, 'a')
+  await write('主题')
+  await dom.click('.hi-toolbar [aria-pressed="false"]')
+  await dom.click('.hi-open-thread')
+  await open({ ...item, source: alternate }, 'b')
+  expect(field().value).toBe('')
+  expect(thread()).toBeNull()
+  expect(messages()).toEqual(['message other'])
+  await open(item, 'a')
+  expect(field().value).toBe('主题')
+  expect(dom.container.querySelector('.hi-toolbar [aria-pressed="true"]')).not.toBeNull()
+  expect(messages()).toEqual(['主题 新正文'])
+  expect(messages('.hi-thread')).toEqual(['message ' + root, '主题 新正文'])
+  await dom.press('Escape', {}, thread()!)
+  expect(thread()).toBeNull()
+  await open({ ...item, revision: 'v2' }, 'different-revision')
+  expect(field().value).toBe('')
+  expect(messages()).toEqual(['message new'])
+  expect(history).toHaveBeenCalledTimes(5)
+})
+
+it('stops seeking a deep thread after three local pages and lets the reader continue from that cursor', async () => {
+  const memory = createReadingMemory()
+  history.mockResolvedValueOnce({ source, events: [row('deep', 2, { parentId: root })], next: null })
+  for (const sequence of [6, 5, 4, 3]) history.mockResolvedValueOnce({ source, events: [row('near-' + sequence, sequence)], next: sequence })
+  history.mockResolvedValueOnce({ source, events: [row('deep', 2, { parentId: root }), row(root, 1)], next: null })
+  const open = () => dom.render(<MessageTimeline item={item} memory={memory} collected={false} />)
+  await open()
+  await dom.click('.hi-open-thread')
+  await dom.render(null)
+  await open()
+  expect(history.mock.calls.map(([input]) => input.after)).toEqual([undefined, undefined, 6, 5, 4])
+  expect(dom.container.textContent).toContain('Reading position not found yet')
+  expect(thread()).toBeNull()
+  await dom.click('.hi-earlier')
+  expect(history.mock.calls.at(-1)?.[0].after).toBe(3)
+  expect(messages('.hi-thread')).toEqual(['message ' + root, 'message deep'])
+})
+
+it('requires a new matching Host read for every save and releases a preview when access is lost', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:preview').mockReturnValue('blob:new')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const input = { source, sequence: 4, resourceId: 'p' }
+  const image = { ...input, mimeType: 'image/png', base64: 'QWJj' }
+  resource.mockResolvedValueOnce(image).mockResolvedValueOnce({ ...image, base64: 'YQ==' })
+    .mockRejectedValueOnce(Error('Resource withdrawn')).mockResolvedValueOnce({ ...image, sequence: 5 })
+    .mockResolvedValueOnce(image)
+  history.mockResolvedValue({ source, next: null, events: [
+    row('photo', 4, { kind: 'image', resources: ['p'], parts: [{ kind: 'image', resourceId: 'p', name: 'p.png' }] })
+  ] })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  const download = () => dom.click('[aria-label="Save p.png"]')
+  await dom.click('.hi-resource [aria-expanded]')
+  expect(dom.container.querySelector('img')?.getAttribute('src')).toBe('blob:preview')
+  await download()
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(URL.createObjectURL).mock.calls[1]?.[0]).toMatchObject({ type: 'application/octet-stream', size: 1 })
+  await download()
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(dom.container.querySelector('img')).toBeNull()
+  expect(revoke).toHaveBeenCalledWith('blob:preview')
+  expect(dom.container.querySelector('[role="alert"]')?.textContent).toContain('Resource withdrawn')
+  await download()
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(dom.container.querySelector('[role="alert"]')?.textContent).toContain('no longer matches')
+  await download()
+  expect(save).toHaveBeenCalledTimes(2)
+  expect(resource.mock.calls).toEqual(Array(5).fill([input]))
+})
+
+it('retires an open preview and drops an in-flight save on a source revision change', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:old')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const image = { source, sequence: 4, resourceId: 'p', mimeType: 'image/png', base64: 'QWJj' }
+  let finish!: (result: typeof image) => void
+  resource.mockResolvedValueOnce(image).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  history.mockResolvedValue({ source, next: null, events: [
+    row('photo', 4, { kind: 'image', resources: ['p'], parts: [{ kind: 'image', resourceId: 'p', name: 'p.png' }] })
+  ] })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  await dom.click('.hi-resource [aria-expanded]')
+  await dom.click('[aria-label="Save p.png"]')
+  await dom.render(<MessageTimeline item={{ ...item, revision: 'v2', enabled: false }} collected={false} />)
+  expect(revoke).toHaveBeenCalledWith('blob:old')
+  expect(dom.container.querySelector('img')).toBeNull()
+  await act(async () => finish(image))
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('retires the exact preview in the stream when the same attachment is denied from a thread', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:stream').mockReturnValueOnce('blob:other')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const image = { source, sequence: 4, resourceId: 'p', mimeType: 'image/png', base64: 'QWJj' }
+  resource.mockResolvedValueOnce(image).mockResolvedValueOnce({ ...image, sequence: 6 }).mockRejectedValueOnce(Error('Resource withdrawn'))
+  const photo = { kind: 'image', resources: ['p'], parts: [{ kind: 'image', resourceId: 'p', name: 'p.png' }] } satisfies Partial<Message>
+  history.mockResolvedValue({ source, next: null, events: [
+    row('photo', 4, { ...photo, parentId: root }), row('other', 6, photo)
+  ] })
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  await dom.click('[data-message-id="photo"] .hi-resource [aria-expanded]')
+  await dom.click('[data-message-id="other"] .hi-resource [aria-expanded]')
+  await dom.click('.hi-open-thread')
+  await dom.click('.hi-thread [aria-label="Save p.png"]')
+  expect(save).not.toHaveBeenCalled()
+  expect(dom.container.querySelector('[data-message-id="photo"] img')).toBeNull()
+  expect(dom.container.querySelector('[data-message-id="other"] img')?.getAttribute('src')).toBe('blob:other')
+  expect(revoke).toHaveBeenCalledWith('blob:stream')
+  expect(revoke).not.toHaveBeenCalledWith('blob:other')
+})
+
+it('bounds navigation history without retaining message bodies and keeps evicted conversations readable', async () => {
+  const memory = createReadingMemory()
+  const key = (id: string) => JSON.stringify([source.adapterId, source.accountId, id])
+  const open = (channelId: string) => dom.render(<MessageTimeline key={channelId} memory={memory}
+    item={{ ...item, source: { ...source, channelId } }} collected={false} />)
+  history.mockImplementation(async ({ source }) => ({ source, events: [row('private-id', 9, { text: 'private body' })], next: null }))
+  for (let i = 0; i < 33; i++) {
+    await open(String(i))
+    await write('private')
+  }
+  await open('0')
+  expect(memory.restore(key('0'), item.revision)).toBeUndefined()
+  expect(memory.restore(key('1'), item.revision)?.query).toBe('private')
+  expect(JSON.stringify(memory.restore(key('32'), item.revision))).not.toContain('private body')
+  expect(messages()).toEqual(['private body'])
+  expect(history).toHaveBeenCalledTimes(34)
 })
