@@ -1,12 +1,13 @@
+import { promises as fs } from 'node:fs'
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { openDemandStore } from '../src/demand-store.js'
 let root: string, store: ReturnType<typeof openDemandStore>
 beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'demand-relations-')); store = openDemandStore({ root }) })
-afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+afterEach(async () => { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }) })
 it('collaboration atomic relation CAS admits one complete collection without losing original historical refs', async () => {
   await seedStoredDemand(store, { id: 'goal', title: 'Original', sessionIds: ['host/original-history'] })
   const original = (await store.get('goal'))!, observed: unknown[] = []
@@ -58,7 +59,67 @@ it('collaboration trusted creation eligibility respects manual null and records 
   expect(participant.demand.participations).toMatchObject([{ kind: 'create', agentSessionId: 'exact-agent' }])
   expect(participant.demand.supervisorSessionId).toBeNull(); expect(participant.demand.assigneeSessionIds).toEqual([])
   const repeat = await store.recordParticipation(off.demand.id, source, { operationId: 'off-create', expectedUpdatedAt: off.demand.updatedAt })
-  expect(repeat.demand.participations).toEqual(participant.demand.participations)
+  expect(repeat).toEqual({ ...participant, replayed: true })
   await expect(store.update(on.demand.id, { participations: [] } as any)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
   await expect(store.create({ title: 'Body policy', creationOrigin: { requesterAsSupervisor: true } } as any)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+})
+
+it('collaboration confirms exact participation and requester retries without replacing the snapshot or losing a pending default', async () => {
+  const { demand } = await store.create({ title: 'Original' }, { operationId: 'create', creationOrigin: { requesterAsSupervisor: true } })
+  const named = await store.update(demand.id, { title: 'Current' })
+  const source = { kind: 'discussion' as const, agentSessionId: 'worker', hostId: 'local', entryPoint: 'discussion' }
+  const record = (entry = source) => store.recordParticipation(demand.id, entry, { operationId: 'input', expectedUpdatedAt: named.demand.updatedAt })
+  const published = vi.fn()
+  store.subscribe(published)
+  const open = fs.open.bind(fs), syncs: string[] = []
+  let writeBytes = 0
+  vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+    const handle = await open(...args), path = String(args[0])
+    if (path.startsWith(store.storePath)) {
+      const write = handle.writeFile.bind(handle)
+      vi.spyOn(handle, 'writeFile').mockImplementation(async (data, options) => {
+        await write(data, options)
+        if (typeof data !== 'string') throw Error('Expected UTF-8 snapshot')
+        writeBytes += Buffer.byteLength(data)
+      })
+    }
+    if (path === store.storePath || path === store.root) {
+      const sync = handle.sync.bind(handle)
+      vi.spyOn(handle, 'sync').mockImplementation(async () => { await sync(); syncs.push(path) })
+    }
+    return handle
+  })
+  const participant = await record()
+  expect(participant.demand.activities.at(-1)?.nameChange).toEqual(named.nameChange)
+  const resolve = (entry = source) => store.resolveCreationOrigin(demand.id, {
+    creationOperationId: 'create', sourceOperationId: 'input', source: entry
+  }, { expectedUpdatedAt: participant.demand.updatedAt, allowSupervisorDefault: true })
+  const checkReplay = async (retry: typeof record, saved: typeof participant) => {
+    expect(writeBytes).toBeGreaterThan(0)
+    const before = await fs.stat(store.storePath)
+    writeBytes = 0
+    syncs.length = 0
+    published.mockClear()
+    const replay = await retry()
+    expect(writeBytes).toBe(0)
+    expect(syncs).toEqual([store.storePath, store.root])
+    expect(replay).toEqual({ ...saved, replayed: true })
+    await expect(retry({ ...source, hostId: 'another-host' })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+    expect(published).not.toHaveBeenCalled()
+    expect(await fs.stat(store.storePath)).toMatchObject({ ino: before.ino, size: before.size })
+    expect(await openDemandStore({ root }).get(demand.id)).toEqual(saved.demand)
+  }
+  await checkReplay(record, participant)
+  // A retained requester link alone does not settle the separate supervisor policy.
+  const pending = JSON.parse(await readFile(store.storePath, 'utf8'))
+  pending.demands[0].creationOrigin.requesterParticipationId = participant.demand.participations[0]!.id
+  await writeFile(store.storePath, JSON.stringify(pending))
+  const bound = await resolve()
+  expect(bound.demand.supervisorSessionId).toBe('worker')
+  expect(bound.demand.participations).toEqual(participant.demand.participations)
+  expect(bound.demand.creationOrigin?.supervisorDefaultPending).toBe(false)
+  await checkReplay(resolve, bound)
+  const later = await store.recordParticipation(demand.id, source, { operationId: 'next-input' })
+  expect(later.demand.participations.map(entry => entry.operationId)).toEqual(['input', 'next-input'])
+  expect(writeBytes).toBeGreaterThan(0)
 })

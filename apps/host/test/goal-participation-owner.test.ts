@@ -28,7 +28,12 @@ it('confirms only the retained creation Run and preserves the same original crea
   const f = await fixture(), confirmed = await f.owner.confirm(f.input, context)
   expect(confirmed).toMatchObject({ operationId: f.input.operationId, diskDurability: 'confirmed', goal: { id: f.input.goalId, supervisorSessionId: f.input.agentSessionId } })
   expect(confirmed.goal.participations).toHaveLength(1)
-  expect((await f.owner.confirm(f.input, context)).goal.participations).toEqual(confirmed.goal.participations)
+  const saved = await f.demands.snapshot()
+  expect(await f.owner.confirm(f.input, context)).toEqual(confirmed)
+  // Once the requester is known, a repeated discussion confirms just the input.
+  const { creationOperationId: _creation, ...discussion } = f.input
+  expect(await f.owner.confirm(discussion, context)).toEqual(confirmed)
+  expect(await f.demands.snapshot()).toEqual(saved)
   await expect(f.owner.confirm({ ...f.input, expectedRun: { runId: 'later-run' } }, context)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
 })
 it('does not infer a creation Run when Core has not retained its original provenance', async () => {
