@@ -1,6 +1,7 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 import { agentCreationFixture } from './helpers/agent-creation-fixture'
+import { projectDesktopRecoverySession } from '../src/main/session-continuity-display'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -18,12 +19,15 @@ import {
   type WorkbenchTab
 } from '../src/renderer/src/lib/workbench-tabs.js'
 import { useAppStore } from '../src/renderer/src/store.js'
-import { SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName } from '@agentmux/host/mote-model'
+import { SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
 
 const initialState = useAppStore.getState()
 const topicId = 'view:shared'
 const scratchPath = _hygiene_fixturePath("scratch")
-const topicPath = `${scratchPath}/${scratchTopicDirectoryName(topicId)}`
+const directoryPath = scratchTopicDirectoryName(topicId)
+const topicPath = `${scratchTopicStorageRoots(scratchPath).topics}/${directoryPath}`
+const topic = { id: topicId, directoryPath, physicalDirectoryPath: topicPath, confirmedDirectoryPaths: [topicPath],
+  topicPath: `${directoryPath}/topic.md`, title: 'Shared Topic', summary: '', collaborators: [] }
 
 const config: AppConfig = {
   version: 9,
@@ -63,6 +67,7 @@ function agentSession(id: string): Extract<SessionSnapshot, { kind: 'agent' }> {
     label: 'Codex',
     createdAt: 1,
     updatedAt: 1,
+    agentSessionUpdatedAt: 1,
     processState: 'running',
     status: { state: 'running', source: 'run-process', observedAt: 1 },
     latestOutputBytes: 0,
@@ -73,6 +78,7 @@ function agentSession(id: string): Extract<SessionSnapshot, { kind: 'agent' }> {
 function browser(id: string, url = 'about:blank'): BrowserSnapshot {
   return {
     id,
+    mode: 'normal',
     navigationId: `${id}:navigation`,
     profileId: 'profile:default',
     url,
@@ -88,7 +94,7 @@ function browser(id: string, url = 'about:blank'): BrowserSnapshot {
 }
 
 function launch(session: Extract<SessionSnapshot, { kind: 'agent' }>): AgentLaunchResult {
-  return { created: agentCreationFixture(session), projectionFailures: [], session, timeline: { agentSessionId: session.id, revision: 0, items: [] } }
+  return { created: projectDesktopRecoverySession(agentCreationFixture(session)), projectionFailures: [], session, timeline: { agentSessionId: session.id, revision: 0, items: [] } }
 }
 
 function mountAnchor(binding: string | undefined = topicId): WorkbenchTab {
@@ -129,10 +135,13 @@ describe('Scratch Topic binding at new Tab creation boundaries', () => {
 
   it('copies the active Topic into Agent, Terminal, and Browser Tabs created without a Launcher', async () => {
     const anchor = mountAnchor()
+    vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([topic])
+    vi.spyOn(api.scratch, 'readTopic').mockResolvedValue(topic)
+    await useAppStore.getState().refreshScratchTopics(SCRATCH_WORKSPACE_ID, true)
     const launchAgent = vi.spyOn(api.sessions, 'launchAgent')
       .mockImplementation(async (input) => launch(agentSession(input.agentSessionId!)))
     await useAppStore.getState().launchAgent('codex', 'agent', 'group')
-    expect(launchAgent.mock.calls[0]![0].scratchTopicId).toBe(topicId)
+    expect(launchAgent.mock.calls[0]![0]).toMatchObject({ scratchTopicId: topicId, expectedTopicPath: topicPath })
     expect(createdTabExcept(anchor.id).topicId).toBe(topicId)
 
     useAppStore.setState({
@@ -175,8 +184,7 @@ describe('Scratch Topic binding at new Tab creation boundaries', () => {
 
   it('opens the exact Topic Zone in a new Control Tab while preserving explicit Session targets', async () => {
     const anchor = mountAnchor()
-    await initializeSpatialControlFixture([{ id: topicId, directoryPath: topicPath,
-      topicPath: `${topicPath}/TOPIC.md`, title: 'Shared Topic', summary: '', collaborators: [] }])
+    await initializeSpatialControlFixture([topic])
     const inspected = await useAppStore.getState().executeControl({
       schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: 'control-topic-zone',
       operation: 'space.inspect', target: { tabId: anchor.id }
