@@ -282,11 +282,12 @@ export function NewTabSurface({
   const topicId = useAppStore(state => workspace?.id === SCRATCH_WORKSPACE_ID && tabId ? state.tabs[tabId]?.topicId : undefined)
   const topics = useAppStore(state => topicId ? scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace) : null)
   const topic = topics?.find(item => item.id === topicId)
-  const inbox = useAppStore(state => !focusProject && !sourceMode && !mote && !splitExecution &&
+  const inboxSurface = !focusProject && !sourceMode && !mote && !splitExecution &&
     !presentation.survey && (!presentation.surface || presentation.surface === 'space') &&
-    (!projection || projection.presentationId === 'workbench-tab') &&
+    (!projection || projection.presentationId === 'workbench-tab')
+  const inbox = useAppStore(state => inboxSurface &&
     isInboxLauncher(state, workspace, tabGroupId, tabId, regionId, creationTarget?.zoneId))
-  const inboxName = useAppStore(defaultTopicProjectName)
+  const inboxName = useAppStore(state => inbox ? defaultTopicProjectName(state) : undefined)
   // Preparing a Topic can remount its Launcher before the Agent consumes it.
   // Keep the Shell opt-in through that transition, including a retry after restart.
   const autoWarmTerminal = originalInputReady && !inbox && !agentTarget?.inboxTopicId && focusProject === undefined && presentation.surface !== 'focus'
@@ -527,6 +528,8 @@ export function NewTabSurface({
   function launchFromLauncher(): void {
     if (!canLaunchDraft) return
     void run('agent', async () => {
+      if (agentTarget?.inboxTopicId && (!inboxSurface || !workspace))
+        throw new Error('Return to the original Inbox Launcher to retry this draft.')
       if (focusProject && sourceMode && sourceExecution?.kind !== 'source-coordinator') {
         assertFocusProject()
         return launchAtSource(sourceSlot)
@@ -534,7 +537,8 @@ export function NewTabSurface({
       const target = materializeLauncher()
       if (!target) return
       if (sourceMode) return launchAtSource(sourceSlot ?? { kind: 'region', ...target })
-      if (inbox && workspace) await prepareInboxAgent(workspace, tabGroupId, target, names.tabName.trim() || names.agentName.trim())
+      if (workspace && (inbox || agentTarget?.inboxTopicId))
+        await prepareInboxAgent(workspace, tabGroupId, target, names.tabName.trim() || names.agentName.trim())
       await launchAgent(
         displayedExecutorId,
         expandSemanticReferences(prompt),
@@ -686,7 +690,7 @@ export function NewTabSurface({
     <SurfaceState ref={surfaceRef} className="launch-surface" data-agent-section={sections.agents} data-motion-active={motionActive}
       data-density={compact ? 'compact' : 'normal'} data-short={regionHeight !== null && regionHeight < 240 || undefined}
       style={{ '--launcher-hero': `url("${launcherHero}")`, ...(regionHeight === null ? {} : { '--launcher-region-height': `${regionHeight}px` }) } as CSSProperties} body={<>
-      <LauncherEnvironment inboxName={inbox ? inboxName : undefined} workspace={location} projectDeviceName={projectDeviceName} host={host} check={hostCheck} displayPath={displayPath}
+      <LauncherEnvironment inboxName={inboxName} workspace={location} projectDeviceName={projectDeviceName} host={host} check={hostCheck} displayPath={displayPath}
         executionControl={workspace && sections.agents === 'expanded' ? <LauncherAgentDevice key={launcherId} projectDeviceName={projectDeviceName} hosts={config?.hosts ?? []} workspace={workspace} agentWorkspace={agentWorkspace}
           explicitAgentWorkspaceId={explicitAgentWorkspaceId} sourceExecution={sourceExecution} disabled={busyKind !== null} active={motionActive}
           onSelect={chooseArrangement} onPreparingChange={setExecutionPreparing}

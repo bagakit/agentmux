@@ -8,11 +8,17 @@ export function defaultTopicProject(categories: readonly TopicCategory[]) {
     category.hostId === 'local' && category.categoryId === INBOX_CATEGORY_ID)
 }
 
+const projectLabels = new WeakMap<readonly TopicCategory[], string>()
+
 export function defaultTopicProjectName(state: { topicCategories: readonly TopicCategory[] }): string {
+  const cached = projectLabels.get(state.topicCategories)
+  if (cached !== undefined) return cached
   const project = defaultTopicProject(state.topicCategories)
   const title = project?.title && !project.readError ? inboxProjectTitle(project.categoryId, project.title) : INBOX_TITLE
-  return state.topicCategories.some(other => other.spaceId !== project?.spaceId && other.title === title)
+  const label = state.topicCategories.some(other => other.spaceId !== project?.spaceId && other.title === title)
     ? `${title} (default)` : title
+  projectLabels.set(state.topicCategories, label)
+  return label
 }
 
 export function topicCreationIssue(
