@@ -10,44 +10,59 @@ import type { AppConfig } from '../src/shared/contracts'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 
-let store: typeof import('../src/renderer/src/store'), api: typeof import('../src/renderer/src/lib/api')['api']
-let Board: typeof import('../src/renderer/src/components/GlobalBoardSurface')['GlobalBoardSurface']
-let fixture: Awaited<ReturnType<typeof import('./helpers/host-goal-discussion-fixture')['openHostGoalDiscussionFixture']>>
-let root: Root, container: HTMLDivElement, user: WorkbenchUserStateStore, directory: string
-let releaseHeld: Array<() => void>
+async function loadWorkbench() {
+  vi.resetModules()
+  window.localStorage.clear()
+  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true)
+  const { api } = await import('../src/renderer/src/lib/api')
+  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
+  const store = await import('../src/renderer/src/store')
+  const { GlobalBoardSurface: Board } = await import('../src/renderer/src/components/GlobalBoardSurface')
+  const { openHostGoalDiscussionFixture } = await import('./helpers/host-goal-discussion-fixture')
+  return { api, store, Board, openHostGoalDiscussionFixture }
+}
+let collected: Awaited<ReturnType<typeof loadWorkbench>> | undefined = await loadWorkbench()
+let { api, store, Board, openHostGoalDiscussionFixture } = collected
+let fixture: Awaited<ReturnType<typeof openHostGoalDiscussionFixture>>
+let root: Root, container: HTMLDivElement, user: WorkbenchUserStateStore
+let cleanup: AsyncDisposableStack, starting: Promise<void>
 const config = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private Host' }],
   workspaces: [{ id: '__scratch__', name: 'Private Mote', path: '.', hostId: 'local', kind: 'scratch' }],
   executors: { private: { label: 'Private Agent', providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: false } },
   appearance: { terminalTheme: 'graphite' } } as unknown as AppConfig
-beforeEach(async () => {
-  releaseHeld = []; fixture = undefined as never
-  vi.resetModules(); window.localStorage.clear(); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true)
-  api = (await import('../src/renderer/src/lib/api')).api
-  directory = await mkdtemp(join(tmpdir(), 'amux-goal-edit-user-'))
+beforeEach(() => {
+  cleanup = new AsyncDisposableStack()
+  starting = startCase()
+  return starting
+})
+async function startCase() {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  cleanup.defer(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
+  if (!collected) ({ api, store, Board, openHostGoalDiscussionFixture } = await loadWorkbench())
+  collected = undefined
+  const directory = await mkdtemp(join(tmpdir(), 'amux-goal-edit-user-'))
+  cleanup.defer(() => rm(directory, { recursive: true, force: true }))
   user = new WorkbenchUserStateStore(join(directory, 'workbench-user-state.json'))
   await user.write(JSON.stringify({ state: {}, version: 1 }))
   vi.spyOn(api.ui, 'readWorkbenchState').mockImplementation(() => user.read())
   vi.spyOn(api.ui, 'importWorkbenchState').mockImplementation(value => user.importIfAbsent(value))
   vi.spyOn(api.ui, 'writeWorkbenchState').mockImplementation(value => user.write(value))
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
-  store = await import('../src/renderer/src/store')
-  Board = (await import('../src/renderer/src/components/GlobalBoardSurface')).GlobalBoardSurface
   store.useAppStore.setState({ config, demands: {}, selectedDemandId: null, sessions: [], tabs: {}, layouts: {}, mainSurface: 'board' })
-  fixture = await (await import('./helpers/host-goal-discussion-fixture')).openHostGoalDiscussionFixture(config)
+  fixture = await openHostGoalDiscussionFixture(config)
+  cleanup.defer(fixture.dispose)
   await seedStoredDemand(fixture.host.demands, { id: 'original', title: 'Saved title', description: 'Saved intent', status: 'backlog', sessionIds: [] })
   await store.useAppStore.getState().refreshDemand('original')
   store.useAppStore.setState({ selectedDemandId: 'original', mainSurface: 'board' })
   fixture.host.clear()
-  container = document.createElement('div'); document.body.append(container); root = createRoot(container)
+  container = cleanup.adopt(document.createElement('div'), element => element.remove())
+  document.body.append(container)
+  root = cleanup.adopt(createRoot(container), async mounted => { await act(async () => mounted.unmount()) })
   await mount()
-})
+}
 afterEach(async () => {
-  for (const release of releaseHeld) release()
-  await act(async () => root?.unmount())
-  if (fixture) await fixture.dispose()
-  if (directory) await rm(directory, { recursive: true, force: true })
-  container?.remove(); vi.restoreAllMocks(); vi.unstubAllEnvs()
+  await starting.catch(() => {})
+  await cleanup.disposeAsync()
 })
 const state = () => store.useAppStore.getState()
 async function mount() { await act(async () => root.render(<Board />)) }
@@ -89,7 +104,7 @@ it('keeps native Goal text and tags through failed saves, owner reads and a remo
 
 it('a late save ACK clears only its submitted Goal field version and a lost receipt retains new text', async () => {
   const held = fixture.host.once('demand.update', { kind: 'hold-receipt' })
-  releaseHeld.push(held.release)
+  cleanup.defer(held.release)
   const title = await fill('Goal title', 'First version'); await blur(title); await held.committed
   await fill('Goal title', 'Newer unsent version')
   await act(async () => { held.release(); await fixture.host.settle() })
@@ -108,7 +123,7 @@ it('a late save ACK clears only its submitted Goal field version and a lost rece
 it('Done focus transfer and click share one original save instead of a late false failure', async () => {
   await click('Edit goal description'); await fill('Goal description', 'An explicitly saved intent')
   const held = fixture.host.once('demand.update', { kind: 'hold-request' })
-  releaseHeld.push(held.release)
+  cleanup.defer(held.release)
   await act(async () => {
     field('Goal description').focus()
     const done = [...container.querySelectorAll('button')].find(button => button.textContent === 'Done')!
@@ -123,7 +138,7 @@ it('Done focus transfer and click share one original save instead of a late fals
   expect((await fixture.host.demands.get('original'))?.description).toBe('An explicitly saved intent')
 })
 
-it('only a matching confirmed deletion clears its original drafts; failure and newer edits survive', async () => {
+it('keeps drafts after a rejected deletion and preserves newer edits across a late deletion receipt', async () => {
   const { editGoalDraft } = await import('../src/renderer/src/lib/goal-edit-drafts')
   await act(async () => { editGoalDraft('original', 'title', 'Keep until explicit delete'); editGoalDraft('other', 'tags', 'Other original text') })
   fixture.host.once('demand.delete', { kind: 'reject' })
@@ -131,19 +146,22 @@ it('only a matching confirmed deletion clears its original drafts; failure and n
   expect(state().goalEditDrafts.original?.title?.value).toBe('Keep until explicit delete')
   await act(async () => state().refreshDemand('original'))
   const held = fixture.host.once('demand.delete', { kind: 'hold-receipt' })
-  releaseHeld.push(held.release)
+  cleanup.defer(held.release)
   await act(async () => state().deleteDemand('original')); await held.committed
   await act(async () => editGoalDraft('original', 'title', 'A later original edit'))
   await act(async () => { held.release(); await fixture.host.settle() })
   expect(state().goalEditDrafts.original?.title?.value).toBe('A later original edit')
-  await seedStoredDemand(fixture.host.demands, { id: 'original', title: 'Explicitly recreated original', description: '', status: 'backlog', sessionIds: [] })
-  await state().refreshDemand('original')
-  fixture.host.once('demand.delete', { kind: 'lose-receipt' })
+  expect(state().goalEditDrafts.other?.tags?.value).toBe('Other original text')
+})
+
+it.each(['lost', 'confirmed'])('only a matching confirmed deletion clears its original drafts with a %s receipt', async receipt => {
+  const { editGoalDraft } = await import('../src/renderer/src/lib/goal-edit-drafts')
+  await act(async () => { editGoalDraft('original', 'title', 'Original edit'); editGoalDraft('other', 'tags', 'Other original text') })
+  if (receipt === 'lost') fixture.host.once('demand.delete', { kind: 'lose-receipt' })
   await act(async () => { state().deleteDemand('original'); await fixture.host.settle() })
-  expect(state().goalEditDrafts.original?.title?.value).toBe('A later original edit')
-  await seedStoredDemand(fixture.host.demands, { id: 'original', title: 'Explicitly recreated again', description: '', status: 'backlog', sessionIds: [] })
-  await state().refreshDemand('original')
-  await act(async () => { state().deleteDemand('original'); await fixture.host.settle() })
-  expect(state().goalEditDrafts.original).toBeUndefined()
+  expect(fixture.host.executed('demand.delete')).toHaveLength(1)
+  expect(await fixture.host.demands.list()).toEqual([])
+  if (receipt === 'lost') expect(state().goalEditDrafts.original?.title?.value).toBe('Original edit')
+  else expect(state().goalEditDrafts.original).toBeUndefined()
   expect(state().goalEditDrafts.other?.tags?.value).toBe('Other original text')
 })

@@ -3,10 +3,13 @@ const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await
 // @vitest-environment happy-dom
 import { act, createElement, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 import { chooseField } from './helpers/selection-field'
+import { composerConfig } from './helpers/composer-dom-fixture'
+import { deferred } from './helpers/deferred'
 import { demandAgentReferenceKey } from '@agentmux/demand/relations'
 import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
 import { GlobalBoardSurface } from '../src/renderer/src/components/GlobalBoardSurface'
@@ -15,7 +18,7 @@ import { readGoalDiscussionBinding } from '../../host/src/goal-discussion-bindin
 import { spatialAgentOpenRecord } from '@agentmux/core/spatial-state'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { api } from '../src/renderer/src/lib/api'
-import { directGoalRequest, retryDirectGoal, saveDirectGoal } from '../src/renderer/src/lib/goals-direct-pmo'
+import { directGoalRequest, retryDirectGoal, saveDirectGoal, subscribeDirectGoalRequest } from '../src/renderer/src/lib/goals-direct-pmo'
 import { readPmoTeamsTopicFloatingState, requestPmoTeamsTopicFloatingOpen } from '../src/renderer/src/lib/pmo-teams-topic-floating'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -26,7 +29,10 @@ import type { HostGoalTransport, GoalTransportGate } from './helpers/host-goal-t
 
 const baseline = useAppStore.getState()
 // This suite verifies unassigned creation/filtering; Supervisor defaulting is covered by the participation suite.
-const config = { version: 9, goals: { requesterAsSupervisor: false }, hosts: [{ id: 'local', kind: 'local', label: 'This Mac' }], workspaces: [{ id: 'repo', name: 'Repo', path: _hygiene_fixturePath("repo"), hostId: 'local', kind: 'folder' }, { id: SCRATCH_WORKSPACE_ID, name: 'Topics', path: _hygiene_fixturePath("topics"), hostId: 'local', kind: 'folder' }], executors: { configured: { label: 'Configured Agent', providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: false } }, appearance: { terminalTheme: 'graphite' } } as AppConfig
+const config: AppConfig = { ...composerConfig, goals: { requesterAsSupervisor: false },
+  workspaces: [{ id: 'repo', name: 'Repo', path: _hygiene_fixturePath("repo"), hostId: 'local', kind: 'folder' },
+    { id: SCRATCH_WORKSPACE_ID, name: 'Topics', path: _hygiene_fixturePath("topics"), hostId: 'local', kind: 'folder' }],
+  executors: { configured: { label: 'Configured Agent', providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: false } } }
 function goal(id = 'goal:one', status = 'backlog' as const) { return { id, title: 'A readable outcome', description: 'Make the original work recoverable.', status, priority: 'normal' as const, projectId: null, projectName: null, sessionIds: [], createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 2), source: 'default-topic' as const } }
 function session(id: string, workspacePath = _hygiene_fixturePath("repo")): Extract<SessionSnapshot, { kind: 'agent' }> {
   return { id, kind: 'agent', providerId: 'codex', executorId: 'configured', hostId: 'local', workspacePath, label: 'Configured Agent', createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 1), agentSessionUpdatedAt: _reshape_fixtureEpoch(0, 0, 1),
@@ -85,7 +91,8 @@ async function discussionInput(goalId: string) {
   const target = binding(goalId); expect(target.recipient.kind).toBe('agent')
   if (target.recipient.kind !== 'agent') throw new Error('Expected the original dedicated Agent')
   const created = await discussion.core.core.inspectAgentCreation(target.recipient.agentSessionId)
-  const key = created.creation!.initialInputKey!
+  if (created.kind !== 'agent' || !created.creation?.initialInputKey) throw new Error('Missing the original discussion input')
+  const key = created.creation.initialInputKey
   const input = await discussion.core.core.inspectAgentPromptSubmission(key)
   return input?.launch?.message ?? input?.admission?.intent?.message
 }
@@ -93,6 +100,33 @@ async function discussionInput(goalId: string) {
 function holdCreateReceipt(): GoalTransportGate { const gate = host.once('demand.create', { kind: 'hold-receipt' }); releaseHeldReceipt = gate.release; if (tearingDown) gate.release(); return gate }
 async function eventually(assertion: () => unknown | Promise<unknown>) { await vi.waitFor(async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) }); await assertion() }, { timeout: 3_000 }) }
 async function mount() { await act(async () => root.render(createElement(GlobalBoardSurface))) }
+async function openFilters() {
+  await seedStoredDemand(owner, { id: 'existing', title: 'Earlier goal', description: '', status: 'backlog', sessionIds: [] })
+  await useAppStore.getState().refreshDemand('existing')
+  await mount()
+  await click('Goal filters')
+}
+async function waitForCreation() {
+  await act(async () => {
+    if (!directGoalRequest()?.pending) return
+    await new Promise<void>(resolve => {
+      const unsubscribe = subscribeDirectGoalRequest(() => {
+        if (directGoalRequest()?.pending) return
+        unsubscribe()
+        resolve()
+      })
+    })
+  })
+  expect(directGoalRequest(), JSON.stringify(directGoalRequest())).toBeNull()
+}
+async function selectedCreation() {
+  await waitForCreation()
+  expect(creates()).toHaveLength(1)
+  const saved = await owner.get(useAppStore.getState().selectedDemandId!)
+  if (!saved) throw new Error('Expected the selected Goal in the original store')
+  expect(saved.creationOrigin?.operationId).toBe(creates()[0]!.requestId)
+  return saved
+}
 function button(text: string) { const result = [...container.querySelectorAll<HTMLButtonElement>('button')].find((node) => node.textContent?.trim() === text || node.getAttribute('aria-label') === text); expect(result, text).toBeDefined(); return result! }
 async function click(text: string) { await act(async () => button(text).click()) }
 async function edit(label: string, text: string) { const node = container.querySelector<HTMLTextAreaElement | HTMLInputElement>(`[aria-label="${label}"]`)!; expect(node).toBeTruthy(); await act(async () => { Object.getOwnPropertyDescriptor(node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(node, text); node.dispatchEvent(new Event('input', { bubbles: true })) }); return node }
@@ -101,7 +135,7 @@ describe('Goals direct PMO creation and reading surface', () => {
   it('one actual click saves a caller-owned undefined Goal and launches its dedicated PMO through the original owner', async () => {
     const originalLayout = useAppStore.getState().layouts.repo, originalFocus = useAppStore.getState().agentFocus, originalWork = useAppStore.getState().tabs[originalTab.id]
     await mount(); await click('New Goal')
-    await eventually(() => expect(directGoalRequest()).toBeNull())
+    await waitForCreation()
     const goals = await owner.list(); expect(goals).toHaveLength(1)
     const saved = goals[0]!
     expect(saved).toMatchObject({ title: 'Untitled goal', description: '', status: 'backlog', projectId: null, projectName: null, sessionIds: [] })
@@ -112,8 +146,10 @@ describe('Goals direct PMO creation and reading surface', () => {
     const state = useAppStore.getState(), tabId = binding(saved.id).tabId, tab = state.tabs[tabId]!
     expect(state.selectedDemandId).toBe(saved.id); expect(tab.topicId).toBe(PMO_TEAMS_TOPIC_ID)
     expect(starts()).toBe(1); expect(api.sessions.launchAgent).not.toHaveBeenCalled()
-    expect((await discussionInput(saved.id))).toMatchObject({ userContent: 'Clarify this existing Goal.', systemContext: expect.stringContaining(`existing Goal ${saved.id}`) })
-    expect((await discussionInput(saved.id))?.systemContext).toContain('existing undefined Goal draft')
+    const prompt = await discussionInput(saved.id)
+    expect(prompt).toMatchObject({ userContent: 'Clarify this existing Goal.', systemContext: expect.stringContaining(`existing Goal ${saved.id}`) })
+    expect(prompt?.systemContext).toContain('Capture examples and counterexamples in the original Goal.')
+    expect(prompt?.systemContext).toContain('Leave undecided measurements open for exploration.')
     expect(readPmoTeamsTopicFloatingState()?.targetTabId).toBe(tab.id)
     expect(readPmoTeamsTopicFloatingState()?.reference?.regionId).toBe(binding(saved.id).regionId)
     expect(state.mainSurface).toBe('board')
@@ -199,6 +235,7 @@ describe('Goals direct PMO creation and reading surface', () => {
     expect(opened.address).toMatchObject({ tabId: discussionBinding.tabId, regionId: discussionBinding.regionId })
     expect(discussionBinding.recipient).toEqual({ kind: 'agent', hostId: opened.execution.hostId, agentSessionId: opened.agentSessionId })
     const agent = await discussion.core.core.inspectAgentCreation(opened.agentSessionId)
+    if (agent.kind !== 'agent') throw new Error('Expected the original live discussion')
     const createdRun = agent.creation?.createdRun?.runId
     expect(createdRun).toBeTruthy()
     expect(state.graph.regions.find(region => region.regionId === discussionBinding.regionId)?.runId).toBe(createdRun)
@@ -274,44 +311,42 @@ describe('Goals direct PMO creation and reading surface', () => {
   })
 
   it('preserves explicit Project and matching conditions while making the new shell visible', async () => {
-    await mount(); await click('Goal filters')
+    await openFilters()
     async function choose(label: string, value: string) { await chooseField(container.querySelector<HTMLElement>(`[aria-label="${label}"]`)!, value) }
     const projectId = workspaceProjectId(config.workspaces[0]!)
     await choose('Filter project', projectId); await choose('Filter work status', 'backlog'); await choose('Filter routing', 'unassigned')
     await edit('Search goals', 'untitled'); await click('New Goal')
-    // Observe only the already pending finite flight; a failed/nonpending request is never retried here.
-    if (directGoalRequest()?.pending) await act(async () => retryDirectGoal())
-    expect(directGoalRequest(), JSON.stringify(directGoalRequest())).toBeNull()
-    const saved = (await owner.list())[0]!
+    const saved = await selectedCreation()
     expect(saved).toMatchObject({ projectId, projectName: 'Repo' })
     expect((container.querySelector('[aria-label="Search goals"]') as HTMLInputElement).value).toBe('untitled')
     expect(container.querySelector('[aria-label="Filter project"]')?.getAttribute('data-value')).toBe(projectId)
     expect(container.querySelector('[aria-label="Filter work status"]')?.getAttribute('data-value')).toBe('backlog')
     expect(container.querySelector('[aria-label="Filter routing"]')?.getAttribute('data-value')).toBe('unassigned')
     expect([...container.querySelectorAll('[data-demand-id]')].map(node => node.getAttribute('data-demand-id'))).toEqual([saved.id])
-    expect(creates()).toHaveLength(1); expect(creates()[0]?.requestId).toBe(saved.creationOrigin?.operationId); expect(host.executed('demand.discuss')).toHaveLength(1)
+    expect(host.executed('demand.discuss')).toHaveLength(1)
     expect(starts()).toBe(1); expect(api.sessions.launchAgent).not.toHaveBeenCalled(); expect(api.sessions.stop).not.toHaveBeenCalled()
   })
 
   it('clears only conditions that would hide the newly created Goal', async () => {
-    await mount(); await click('Goal filters')
+    await openFilters()
     for (const [label, value] of [['Filter work status', 'done'], ['Filter routing', 'assigned'], ['Filter assignee', demandAgentReferenceKey('healthy')]]) await chooseField(container.querySelector<HTMLElement>(`[aria-label="${label}"]`)!, value!)
-    await edit('Search goals', 'a different outcome'); await click('New Goal'); await eventually(() => expect(directGoalRequest()).toBeNull())
-    const saved = (await owner.list())[0]!
+    await edit('Search goals', 'a different outcome'); await click('New Goal')
+    const saved = await selectedCreation()
     expect((container.querySelector('[aria-label="Search goals"]') as HTMLInputElement).value).toBe('')
     expect([...container.querySelectorAll<HTMLElement>('.goals-filters .selection-field')].map(node => node.dataset.value)).toEqual(['all', 'all', 'all', 'all'])
-    expect([...container.querySelectorAll('[data-demand-id]')].map(node => node.getAttribute('data-demand-id'))).toEqual([saved.id])
+    expect([...container.querySelectorAll('[data-demand-id]')].map(node => node.getAttribute('data-demand-id')).sort()).toEqual(['existing', saved.id].sort())
   })
 
   it('attaches the created PMO without stealing a newer Goal selection, PMO focus or floating target', async () => {
-    let finish!: () => void
-    const launch = discussion.core.core.createAgentWithDelivery.bind(discussion.core.core)
-    vi.spyOn(discussion.core.core, 'createAgentWithDelivery').mockImplementationOnce(async input => { await new Promise<void>(resolve => { finish = resolve; releaseHeldReceipt = resolve; if (tearingDown) resolve() }); return launch(input) })
-    await mount(); await click('New Goal'); await eventually(() => expect(finish).toBeTypeOf('function'))
+    const reached = deferred<void>(), held = deferred<void>()
+    releaseHeldReceipt = held.resolve
+    const launch = discussion.core.start.getMockImplementation()!
+    discussion.core.start.mockImplementationOnce(async input => { reached.resolve(); await held.promise; return launch(input) })
+    await mount(); await click('New Goal'); await reached.promise
     const saved = (await owner.list())[0]!, mapped = spatialAgentOpenRecord((await host.spatial.read())!.graph, saved.discussionOperationId!)!.address.tabId
     await act(async () => { useAppStore.setState(state => ({ selectedDemandId: 'later-goal', agentFocus: { ...state.agentFocus, pmo: { ...state.agentFocus.pmo, sessionId: 'later-pmo' } } })); requestPmoTeamsTopicFloatingOpen({ targetTabId: originalTab.id }) })
     const laterPmo = useAppStore.getState().agentFocus.pmo, laterFloating = readPmoTeamsTopicFloatingState()
-    await act(async () => finish()); await eventually(() => expect(directGoalRequest()).toBeNull())
+    held.resolve(); await waitForCreation()
     expect(useAppStore.getState().selectedDemandId).toBe('later-goal'); expect(useAppStore.getState().agentFocus.pmo).toBe(laterPmo)
     expect(readPmoTeamsTopicFloatingState()).toBe(laterFloating)
     expect(useAppStore.getState().tabs[mapped]!.regions[useAppStore.getState().tabs[mapped]!.layout.activeRegionId]?.kind).toBe('agent')
@@ -343,7 +378,7 @@ describe('Goals direct PMO creation and reading surface', () => {
     const criteria = [{ id: 'ac', text: 'Original result exists' }]
     useAppStore.setState({ demands: { 'goal:one': goal(), 'goal:done': { ...goal('goal:done'), title: 'Previously done', status: 'done',
       alignment: { summary: 'Original result', criteria, openQuestions: [], revision: 1, confirmedAt: _reshape_fixtureEpoch(0, 0, 3) },
-      grounding: { alignmentRevision: 1, summary: 'Checked', submissionId: 'accepted-report', submittedAt: _reshape_fixtureEpoch(0, 0, 4), acceptedAt: _reshape_fixtureEpoch(0, 0, 5),
+      grounding: { alignmentRevision: 1, summary: 'Checked', submissionId: 'accepted-report', acceptedAt: _reshape_fixtureEpoch(0, 0, 5),
         checks: [{ criterionId: 'ac', outcome: 'met', evidence: ['result.log:1'], note: 'Observed.' }] } } } })
     await mount(); expect([...container.querySelectorAll('[data-demand-id]')].map((node) => node.getAttribute('data-demand-id'))).toEqual(['goal:one'])
     expect(container.querySelector('.goals-list')).toBeTruthy(); expect(container.querySelector('.goals-filters')).toBeNull()
@@ -408,9 +443,10 @@ describe('Goals direct PMO creation and reading surface', () => {
     const original = goal(); const update = vi.fn().mockRejectedValueOnce(new Error('Priority save unavailable')).mockResolvedValueOnce(undefined)
     useAppStore.setState({ demands: { [original.id]: original }, selectedDemandId: original.id, updateDemand: update })
     await mount(); await chooseField(container.querySelector<HTMLElement>('[aria-label="Goal priority"]')!, 'high')
-    expect(update).toHaveBeenCalledExactlyOnceWith(original.id, { priority: 'high' }, undefined, undefined)
+    const expected = [original.id, { priority: 'high' }, undefined, undefined, undefined]
+    expect(update.mock.calls).toEqual([expected])
     expect(container.querySelector('.goals-detail [role="status"]')?.textContent).toContain('Priority save unavailable')
-    await click('Retry save'); expect(update.mock.calls).toEqual([[original.id, { priority: 'high' }, undefined, undefined], [original.id, { priority: 'high' }, undefined, undefined]])
+    await click('Retry save'); expect(update.mock.calls).toEqual([expected, expected])
   })
 
   it('does no default Goal render work for unrelated Session output and tab facts', async () => {
@@ -420,11 +456,17 @@ describe('Goals direct PMO creation and reading surface', () => {
     const tabs = useAppStore.getState().tabs
     useAppStore.setState({ demands: { 'goal:one': { ...goal(), sessionIds: ['linked'] } }, sessions: [...primary, related, unrelated], selectedDemandId: 'goal:one' })
     const commits = vi.fn(); await act(async () => root.render(createElement(Profiler, { id: 'goals', onRender: commits }, createElement(GlobalBoardSurface))))
-    expect(container.querySelector('[data-demand-id]')?.textContent).toContain('1 linked · working')
+    const row = container.querySelector('[data-demand-id="goal:one"]')!
+    expect(row.getAttribute('aria-pressed')).toBe('true')
+    expect(row.querySelector('.goals-row__missing')).toBeNull()
+    expect(container.querySelector('[data-goal-team-role="related"]')?.getAttribute('data-role-host')).toBe('unconfirmed')
     expect(container.querySelector('.agent-topology-summary')).toBeNull()
     await eventually(() => expect(container.textContent).not.toContain('Checking the original continuation'))
     const count = commits.mock.calls.length; expect(count).toBeGreaterThan(0)
     await act(async () => useAppStore.setState({ sessions: [...primary, related, { ...unrelated, latestOutputBytes: 900000, updatedAt: _reshape_fixtureEpoch(0, 0, 12) }], tabs: { ...tabs } }))
     expect(commits.mock.calls.length).toBe(count)
+    await act(async () => useAppStore.setState({ sessions: [...primary, unrelated] }))
+    expect(row.querySelector('.goals-row__missing')?.textContent).toContain('1 linked Session unconfirmed')
+    expect(commits.mock.calls.length).toBeGreaterThan(count)
   })
 })
