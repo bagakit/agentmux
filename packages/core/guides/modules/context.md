@@ -312,9 +312,12 @@ With search-direct, use "directQuery":"Alice" in a separate request to search
 the platform for existing direct chats by name (up to 50 characters). Choose
 the exact channelId. If refine is true, narrow the keyword for more matches.
 Direct searches reject after. Neither search reads messages or grants access.
-If partial is true, confirmed hits remain usable. Retry the same request to\ncheck for omitted results. The old local-only query field is rejected.
-Keep the account and groupQuery unchanged and pass next as after for another
-page, even if this page was empty. Stop when next is null.
+If partial is true, confirmed hits remain usable. Retry the same request to
+check for omitted results. The old local-only query field is rejected.
+
+When browsing or searching groups, pass next as after for another page, even
+if this page was empty. Keep the account and any groupQuery unchanged.
+Stop when next is null.
 
 A source with continuous true opts in to background checks on the running Host. Without it
 collection is manual. Metadata retention limits future writes for that source including shared
