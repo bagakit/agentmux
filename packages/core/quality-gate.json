@@ -415,7 +415,9 @@
     "message-field-cost": "packages/core/test/message-field-cost.test.ts",
     "message-position-cost": "packages/core/test/message-journal-position-cost.test.ts",
     "routed-message-fields": "packages/core/test/a2a-message-metadata.test.ts",
-    "context-message-content": "packages/core/test/context-message-content.test.ts"
+    "context-message-content": "packages/core/test/context-message-content.test.ts",
+    "input-retry-rollback": "packages/core/test/input-retry-rollback.test.ts",
+    "input-restore-progress": "packages/core/test/input-waiting-restore.test.ts"
   },
   "coverage": {
     "performance": [
@@ -506,7 +508,9 @@
       "captured-storage-cost",
       "message-journal-recovery",
       "message-field-cost",
-      "message-position-cost"
+      "message-position-cost",
+      "input-retry-rollback",
+      "input-restore-progress"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -555,7 +559,8 @@
       "live-session-diagnostics",
       "project-template-contract",
       "recovery-dispatch-ownership",
-      "routed-message-fields"
+      "routed-message-fields",
+      "input-restore-progress"
     ],
     "disk": [
       "control-listener-recovery",
@@ -609,7 +614,8 @@
       "captured-frame-integrity",
       "message-journal-recovery",
       "message-field-cost",
-      "message-position-cost"
+      "message-position-cost",
+      "input-retry-rollback"
     ],
     "memory": [
       "automation-inventory",
@@ -637,5 +643,5 @@
       "message-field-cost"
     ]
   },
-  "revision": "96c0c07582788b2289ee7fbae71514803b69347eb837e4a55d4e35fadad10cc0"
+  "revision": "8db83d29d5bd1cf5613762c2fa970926567892e7975d693d62c01f2e20a6d7f4"
 }
