@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AgentMuxError, type AgentMuxRpcCallContext, type ContinuousProgressLoop } from '@agentmux/core'
+import { AgentMuxError, observeAgent, type AgentMuxRpcCallContext, type ContinuousProgressLoop } from '@agentmux/core'
 import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { createAutomationAgentOwner } from '../src/automation-owner.js'
@@ -56,6 +56,105 @@ async function open(records: ContinuousProgressLoop[], options: {
   const inspect = (batchId: string) => service.call('automation.batch.inspect', { batchId }, user)
   return { root, store, service, manager, owner, future, deliver, stop, preview, inspect, list }
 }
+
+it.each(['abort', 'revoke', 'succession'] as const)('refuses new progress when binding the original Agent ends with %s', async mode => {
+  const f = await open([], { observe: async (loop, tickId, now) => {
+    const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: now }
+    return { session: { ...loop, run: { runId: 'original-run' }, semanticStatus: status }, tickId, now, inputByte: 0,
+      observation: observeAgent({ process: 'running', status, timelineCapability: 'complete-events', awaitingRequest: false, terminalCapabilityUnverified: false }, now) }
+  } })
+  const target = { hostId: 'local', agentSessionId: 'worker', providerId: 'codex', workspacePath: f.root }
+  const request = { target, operationId: 'new-progress', intervalMs: 60_000, prompt: 'Original task' }
+  const abort = new AbortController()
+  let revoked = false
+  vi.spyOn(f.owner, 'resolve').mockImplementation(async () => {
+    if (mode === 'abort') abort.abort()
+    else if (mode === 'revoke') revoked = true
+    else vi.spyOn(f.owner, 'readScope').mockResolvedValue(undefined)
+    return { target, agentId: 'agent-original' }
+  })
+  const assertCurrent = async () => { if (revoked) throw new AgentMuxError('Revoked', 'CONTROL_PERMISSION_DENIED') }
+  const refusal = { abort: { name: 'AbortError' }, revoke: { code: 'CONTROL_PERMISSION_DENIED' }, succession: { code: 'AGENT_IDENTITY_UNCONFIRMED' } }
+  await expect(f.service.call('agent.progress.create', request, { ...user, signal: abort.signal, assertCurrent })).rejects.toMatchObject(refusal[mode])
+  expect(f.manager.list()).toEqual([])
+  expect(await f.store.load()).toEqual([])
+  expect(f.deliver).not.toHaveBeenCalled()
+})
+
+async function scheduleCreation() {
+  const f = await open([])
+  const target = { hostId: 'local', agentSessionId: 'worker', providerId: 'codex', workspacePath: f.root }
+  const space = { spaceId: 'space', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: f.root } }
+  f.manager.setOriginalScheduleSpaceReader(async () => space)
+  const resolve = vi.spyOn(f.owner, 'resolve').mockResolvedValue({ target, agentId: 'agent-original' })
+  const { createMoteScheduleThreads } = await import('../src/mote-schedule-threads.js')
+  const resource = vi.fn(async () => ({ path: f.root, executors: () => [] }))
+  f.manager.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(f.root, 'threads.sqlite'), resource,
+    client: () => { throw new Error('No client') }, launch: async () => { throw new Error('No launch') } }))
+  return { ...f, target, space, resolve, resource }
+}
+
+it.each(['schedule.create', 'schedule.subscribe', 'mote'] as const)('refuses %s cancelled during the final authorization', async route => {
+  const f = await scheduleCreation()
+  const { target, space } = f
+  const abort = new AbortController()
+  const context = { ...user, signal: abort.signal, assertCurrent: async () => { if (f.resource.mock.calls.length) abort.abort() } }
+  const operationId = 'new-schedule'
+  const creating = route === 'schedule.subscribe'
+    ? f.service.call(route, { operationId, target, timing: { everyMs: 60_000 },
+        definition: (await f.service.call('schedule.catalog', {}, user)).definitions.find(entry => entry.management !== 'mote-heartbeat')!.reference }, context)
+    : f.service.call('schedule.create', { operationId, prompt: 'Original task', everyMs: 60_000,
+        ...(route === 'mote' ? { mote: { target: space } } : { target }) }, context)
+  await expect(creating).rejects.toMatchObject({ name: 'AbortError' })
+  expect(abort.signal.aborted).toBe(true)
+  expect(f.manager.list()).toEqual([])
+  expect(await f.store.load()).toEqual([])
+  expect(f.future.saveFutureIntent).not.toHaveBeenCalled()
+  expect(f.deliver).not.toHaveBeenCalled()
+})
+
+it('rejects a predecessor Session after succession while preparing its Thread', async () => {
+  const f = await scheduleCreation()
+  f.resolve.mockImplementation(async () => ({ agentId: 'agent-original', target: f.resource.mock.calls.length
+    ? { ...f.target, agentSessionId: 'successor' } : f.target }))
+  const request = { operationId: 'predecessor', target: f.target, prompt: 'Original task', everyMs: 60_000 }
+  await expect(f.service.call('schedule.create', request, user)).rejects.toMatchObject({ code: 'AGENT_IDENTITY_UNCONFIRMED' })
+  expect(f.manager.list()).toEqual([])
+  expect(await f.store.load()).toEqual([])
+})
+
+it('keeps the original schedule when cancellation follows its commit', async () => {
+  const f = await scheduleCreation()
+  const request = { operationId: 'committed', target: f.target, prompt: 'Original task', everyMs: 60_000 }
+  const save = f.store.save.bind(f.store), abort = new AbortController()
+  vi.spyOn(f.store, 'save').mockImplementationOnce(async (...args) => { await save(...args); abort.abort() })
+  const { schedule } = await f.service.call('schedule.create', request, { ...user, signal: abort.signal })
+  expect(abort.signal.aborted).toBe(true)
+  expect((await f.service.call('schedule.create', request, user)).schedule).toEqual(schedule)
+  expect(await f.store.load()).toEqual([schedule])
+  expect(f.deliver).not.toHaveBeenCalled()
+})
+
+it.each(['agent', 'mote'])('keeps the explicit public %s title across reload, without exposing the instruction or accepting renamed retries', async route => {
+  const f = await scheduleCreation()
+  const prompt = 'Private first line\nPrivate instructions'
+  const title = '每日复盘 ' + '🌙'.repeat(75)
+  const create = { operationId: 'public-name', prompt, everyMs: 60_000,
+    ...(route === 'mote' ? { mote: { target: f.space } } : { target: f.target }) }
+  const { schedule } = await f.service.call('schedule.create', { ...create, displayTitle: '  ' + title + '  ' }, user)
+  expect(schedule).toMatchObject({ displayTitle: title, prompt })
+  await f.stop()
+  cleanup.pop()
+  const reopened = await open([], { root: f.root })
+  const page = await reopened.service.call('automation.list', { ...all, query: '每日复盘' }, user)
+  expect(page.rows.map(row => row.title)).toEqual([title])
+  expect(JSON.stringify(page)).not.toContain('Private')
+  expect((await reopened.service.call('schedule.create', { ...create, displayTitle: title }, user)).schedule).toEqual(schedule)
+  for (const retry of [create, { ...create, displayTitle: 'Other title' }])
+    await expect(reopened.service.call('schedule.create', retry, user)).rejects.toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })
+  expect(await reopened.store.load()).toEqual([schedule])
+  expect(reopened.deliver).not.toHaveBeenCalled()
+})
 
 it.each(['revoke', 'abort'] as const)('preserves an active check when the last Agent lookup ends with %s', async mode => {
   const entered = Promise.withResolvers<AbortSignal>(), release = Promise.withResolvers<void>()

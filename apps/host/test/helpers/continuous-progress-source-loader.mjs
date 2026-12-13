@@ -5,8 +5,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const root = fileURLToPath(new URL('../../../../', import.meta.url))
 const exportsFor = name => JSON.parse(readFileSync(root + 'packages/' + name + '/package.json', 'utf8')).exports
 const core = exportsFor('core'), host = JSON.parse(readFileSync(root + 'apps/host/package.json', 'utf8')).exports
+const automation = exportsFor('automation'), cadence = exportsFor('cadence')
 export function resolve(specifier, context, next) {
-  for (const [prefix, directory, exports] of [['@agentmux/core', 'packages/core', core], ['@agentmux/host', 'apps/host', host]]) {
+  for (const [prefix, directory, exports] of [['@agentmux/core', 'packages/core', core], ['@agentmux/host', 'apps/host', host],
+    ['@agentmux/automation', 'packages/automation', automation], ['@agentmux/cadence', 'packages/cadence', cadence]]) {
     if (specifier !== prefix && !specifier.startsWith(prefix + '/')) continue
     const entry = exports[specifier === prefix ? '.' : '.' + specifier.slice(prefix.length)]?.import
     if (entry) return { url: pathToFileURL(root + directory + '/' + entry.replace('./dist/', 'src/').replace(/\.js$/, '.ts')).href, shortCircuit: true }

@@ -2,10 +2,35 @@ import { fixturePath } from './helpers/fixture-values.js'
 import { describe, expect, it, vi } from 'vitest'
 import { AutomationClock } from '@agentmux/cadence'
 import { ContinuousProgressScheduler, isAgentSchedule } from '../src/continuous-progress-scheduler.js'
+import { parseScheduleRecord, parseScheduleRpcParams, scheduleMatchesCreation, validateScheduleRpcResult } from '../src/public-rpc-schedules.js'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
 
 describe('ContinuousProgressScheduler', () => {
+  it('preserves a public schedule title independently of the private prompt and rejects a mismatched creation receipt', () => {
+    const scheduler = new ContinuousProgressScheduler()
+    const target = { hostId: 'local', agentSessionId: 'agent', providerId: 'generic', workspacePath: fixturePath('w') }
+    const request = { target, prompt: 'Private first line\nPrivate instructions', operationId: 'named', afterMs: 60_000 }
+    const title = '🛰'.repeat(80)
+    const named = parseScheduleRpcParams('schedule.create', { ...request, displayTitle: '  ' + title + ' ' })
+    expect(named.displayTitle).toBe(title)
+    const schedule = scheduler.createSchedule({ ...target, ...request, nextDue: 61_000, displayTitle: ' ' + title })
+    expect(parseScheduleRecord(schedule)).toMatchObject({ displayTitle: title, prompt: request.prompt })
+    const receipt = { schedule, diskDurability: 'confirmed', executionScope: 'connected-host' }
+    expect(validateScheduleRpcResult('schedule.create', receipt, named)).toEqual(receipt)
+    expect(() => validateScheduleRpcResult('schedule.create', receipt, request)).toThrow()
+    const legacy = scheduler.createSchedule({ ...target, ...request, operationId: 'old', nextDue: 61_000 })
+    expect(legacy).not.toHaveProperty('displayTitle')
+    expect(scheduleMatchesCreation(legacy, { ...request, operationId: 'old', displayTitle: title })).toBe(false)
+    for (const displayTitle of ['', '  ', 'line\nbreak', '\rtitle', 'title\u2028', 'a\u0000b', '\uD800', title + '化']) {
+      expect(() => parseScheduleRpcParams('schedule.create', { ...request, displayTitle })).toThrow()
+      expect(() => scheduler.createSchedule({ ...target, ...request, nextDue: 61_000, displayTitle })).toThrow()
+      expect(() => parseScheduleRecord({ ...schedule, displayTitle })).toThrow()
+    }
+    expect(() => parseScheduleRecord({ ...schedule, displayTitle: ' padded ' })).toThrow()
+    expect(scheduler.list()).toHaveLength(2)
+  })
+
   it('copies only matching execution-directory or exact-target records for scoped readers', () => {
     const scheduler = new ContinuousProgressScheduler()
     const base = { hostId: 'original-host', agentSessionId: 'first', providerId: 'generic', workspacePath: new URL("private/home", new URL('/', import.meta.url)).pathname, loopId: 'first', prompt: 'original', nextCheckAt: 1000, intervalMs: 1000, status: 'active' as const }
