@@ -1,4 +1,5 @@
 import { flushSync } from 'react-dom'
+import type { DemandFileEvidence } from '@agentmux/demand/goals'
 import { parseDemandDispatch } from '../../../../../packages/demand/src/dispatch'
 import { parseDemandDelegations, type DemandDelegation, type GoalWorkflowReviewIssue } from '@agentmux/demand/delegations'
 import { parseGoalPlan, type GoalPlan, type GoalPlanNodeInput } from '@agentmux/demand/goal-plan'
@@ -16,7 +17,31 @@ import { useAppStore } from '../../../src/renderer/src/store'
 export function goalPlanPreview(seed: (mode: string) => void, render: () => void) {
   const originalDelegation = api.demands.delegation
   const originalInteraction = api.sessions.inspectInteraction
+  const originalPreview = api.files.readPreview
+  let film: DemandFileEvidence[] = [], reads = 0
   return {
+    /** Only the viewport probe supplies images, captured from this isolated
+     * App. The file transport fixture accepts exactly those two revisions. */
+    setFilm(shots: Array<{ path: string; revision: string; data: string }>) {
+      const workspace = useAppStore.getState().config!.workspaces[0]!
+      reads = 0
+      film = shots.map(({ path, revision }) => ({
+        kind: 'file', revision, resource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path,
+          zoneId: 'recovery-artifacts', zonePath: workspace.path, path }
+      }))
+      if (!shots.length) { api.files.readPreview = originalPreview; return }
+      api.files.readPreview = async (id, path, options) => {
+        reads++
+        const shot = shots.find(item => item.path === path && item.revision === options?.expectedRevision)
+        if (!shot || options?.purpose !== 'thumbnail' || options.expectedResource?.hostId !== workspace.hostId ||
+            options.expectedResource.workspacePath !== workspace.path || id !== workspace.id)
+          throw new Error('Unexpected file source for a report image')
+        const bytes = Uint8Array.from(atob(shot.data), c => c.charCodeAt(0))
+        return { status: 'ready', kind: 'image', mimeType: 'image/png', revision: shot.revision,
+          bytes, byteLength: bytes.length, readCost: { payloadBytes: bytes.length } }
+      }
+    },
+    filmReads() { return reads },
     /** `withoutDerivation` previews a Host that returns the plan without node states, as an older version does. */
     seed(withoutDerivation = false, openGuide = false, awaitingConfirmation = false, workflowState?: 'prepared' | 'confirmed' | GoalWorkflowReviewIssue, timelineDurationMs?: number, participation = false, approval = false, denseTimeline = false) {
       seed('confirmed')
@@ -65,7 +90,7 @@ export function goalPlanPreview(seed: (mode: string) => void, render: () => void
         ...(reported ? { report: { operationId: `report:${nodeId}`, replyMessageId: `reply:${nodeId}`,
           authorAgentSessionId: executor.agentSessionId, submittedAt: at(nodeId === 'history' && timelineDurationMs !== undefined ? 2 : 3),
           grounding: { alignmentRevision: goal.alignment!.revision, summary: nodeId === 'history' ? 'The draft survives; the reading anchor still moves during live output.' : 'The original identities and saved content match the recovery log.',
-            checks: [{ criterionId: criterion.id, outcome: 'met' as const, evidence: [`artifacts/recovery/${nodeId}.log`], note: '' }] } } } : {})
+            checks: [{ criterionId: criterion.id, outcome: 'met' as const, evidence: [`artifacts/recovery/${nodeId}.log`, ...(nodeId === 'outline' && denseTimeline ? film : [])], note: '' }] } } } : {})
       })
       const previousAttempts = denseTimeline ? ['workspace', 'drafts', 'history', 'reconnect'].flatMap((nodeId, index) =>
         Array.from({ length: 3 }, (_, number) => {

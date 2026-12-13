@@ -387,6 +387,12 @@ it('selecting a retired Conversation after a cold mount restores both original w
   expect(bands()).toEqual([])
   expect(api.conversation.readAgentConversation).not.toHaveBeenCalled()
   await h.selectSource(SID)
+  h.noRuntime()
+  // The native page may finish before the captured process headers.
+  // Wait for the real consumer before inspecting the combined snapshot.
+  await h.wait(() => expect(bands()).toEqual([
+    [RUN, NOW - 2 * HOUR, NOW - 1.5 * HOUR, 'state-change'], [RUN, NOW - HOUR, NOW - HOUR / 2, 'state-change']
+  ]))
   await h.wait(() => expect(inspect?.()).toMatchObject({ loading: false, error: null,
     snapshot: { hostId: h.reference.hostId, sourceHostId: 'local', agentSessionId: SID } }))
   const frame = inspect!().snapshot!
@@ -398,10 +404,6 @@ it('selecting a retired Conversation after a cold mount restores both original w
   }).sort((a, b) => a.createdAt - b.createdAt)
   evidence.retired = { captured, bands: bands(), records: records.map(record => record.original.kind) }
   expect(captured).toEqual(items)
-  h.noRuntime()
-  await h.wait(() => expect(bands()).toEqual([
-    [RUN, NOW - 2 * HOUR, NOW - 1.5 * HOUR, 'state-change'], [RUN, NOW - HOUR, NOW - HOUR / 2, 'state-change']
-  ]))
   h.noRuntime()
 })
 

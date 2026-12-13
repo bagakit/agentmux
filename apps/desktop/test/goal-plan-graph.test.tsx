@@ -5,7 +5,8 @@ import { chooseGoalSection, copyOriginalGoalLink, goalOutlineTrigger, openGoalMe
 import { formatGoalAddress } from '@agentmux/core/sharing'
 import { editGoalDraft } from '../src/renderer/src/lib/goal-edit-drafts'
 import { describe, expect, it, vi } from 'vitest'
-import type { DemandAlignment } from '@agentmux/demand/goals'
+import { fixturePath } from '../scripts/lib/fixture-values.mjs'
+import type { DemandAlignment, DemandFileEvidence } from '@agentmux/demand/goals'
 import type { DemandDelegation } from '@agentmux/demand/delegations'
 import type { GoalPlan, GoalPlanNodeInput } from '@agentmux/demand/goal-plan'
 import { goalPlanState, projectGoalPlan } from '@agentmux/demand/goal-plan'
@@ -115,6 +116,50 @@ describe('Goal plan graph', () => {
     expect(assignee('d-api')).toBe('worker-api')
     expect(assignee('retry-2')).toBe('worker-2')
     expect(assignee('retry-3')).toBe('worker-3')
+  })
+
+  it('keeps the film with its exact report, admits only versioned bitmap files and loads no images during projection', async () => {
+    const workspacePath = fixturePath('film-checkout')
+    const image = (name: string, revision: string | null = 'sha256:' + '1'.repeat(64)): DemandFileEvidence => ({
+      kind: 'file', revision, resource: { hostId: 'origin-host', workspaceId: 'origin-workspace', workspacePath,
+        zoneId: 'zone', zonePath: workspacePath + '/proof', path: 'proof/' + name }
+    })
+    const original = reported('api'), other = reported('docs')
+    original.report!.grounding.checks[0]!.evidence = [
+      'proof/guess.png', image('new.png', null), image('vector.svg'), image('note.md'), image('duplicate.jpg'), image('duplicate.jpg'),
+      ...Array.from({ length: 18 }, (_, index) => image('capture-' + index + '.png'))
+    ]
+    const record = goal({ plan: plan(nodes), delegations: [original, other] })
+    const read = vi.spyOn(api.files, 'readPreview')
+    const rows = goalExecutionRows(record)
+    const frames = rows.find(row => row.id === 'd-api')!.events.find(event => event.id === 'report')!.frames!
+    expect(frames.map(frame => frame.label)).toEqual(['duplicate.jpg', 'capture-0.png', 'capture-1.png', 'capture-2.png', 'capture-3.png', 'capture-4.png'])
+    expect(rows.flatMap(row => row.events).filter(event => event.frames?.length)).toHaveLength(1)
+    expect(read).not.toHaveBeenCalled()
+    seed(record)
+    await dom.render(<GlobalBoardSurface />)
+    const strip = graph()!.querySelector('[data-goal-time-row="d-api"] .timeline-film-strip')!
+    expect(strip.querySelectorAll('canvas')).toHaveLength(3)
+    expect(graph()!.querySelector('[data-goal-time-row="d-docs"] .timeline-film-strip')).toBeNull()
+    const button = strip.closest('button')!
+    expect(button.dataset.goalTimeEvent).toBe('Report recorded')
+    expect(button.getAttribute('aria-description')).toContain('Delivered api')
+    expect(read).not.toHaveBeenCalled()
+    await act(async () => { strip.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(graph()!.querySelector('.goal-execution-time__detail')?.textContent).toContain('reply-api')
+
+    const expectedRevision = image('capture-0.png').revision!
+    const result = { status: 'ready' as const, kind: 'image' as const, mimeType: 'image/png', revision: expectedRevision,
+      bytes: new Uint8Array([1, 2, 3]), byteLength: 3, readCost: { payloadBytes: 3 } }
+    read.mockResolvedValueOnce(result).mockResolvedValueOnce({ ...result, revision: 'sha256:' + '2'.repeat(64) })
+      .mockResolvedValueOnce({ ...result, mimeType: 'image/svg+xml' }).mockResolvedValueOnce({ status: 'changed', message: 'New revision' })
+    expect(await frames[1]!.load()).toMatchObject({ type: 'image/png', size: 3 })
+    expect(read).toHaveBeenCalledWith('origin-workspace', 'proof/capture-0.png', {
+      purpose: 'thumbnail', expectedRevision, expectedResource: { hostId: 'origin-host', workspacePath }
+    })
+    expect(await frames[1]!.load()).toBeNull()
+    expect(await frames[1]!.load()).toBeNull()
+    expect(await frames[1]!.load()).toBeNull()
   })
 
   it('opens the same original attempt from coordination and the time chart', async () => {

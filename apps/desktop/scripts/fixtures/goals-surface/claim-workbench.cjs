@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict')
+const { createHash } = require('node:crypto')
 
 // Host-shaped preview inputs enter the normal App. All navigation below uses its rendered controls.
 module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result, keyEscape, debuggerSession }) => {
@@ -34,6 +35,18 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await evaluate(`goalsPlan.seed(false, true, false, undefined, 85000, true); goalsVisual.appearance(${JSON.stringify(theme)})`)
       await waitFor(`Boolean(${query('.goal-execution-time__grid path')})`)
       const sparse = await evaluate(cost)
+      const screenshot = async name => {
+        await paint()
+        const { data } = await debuggerSession.sendCommand('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+        const revision = 'sha256:' + createHash('sha256').update(Buffer.from(data, 'base64')).digest('hex')
+        return { path: 'artifacts/recovery/' + name + '.png', revision, data }
+      }
+      // Genuine frames of this isolated App. No live user screen or files.
+      const brief = await screenshot('brief')
+      await evaluate(`${query(timeline)}.scrollIntoView({block:'center'})`)
+      const schedule = await screenshot('schedule')
+      assert.notEqual(brief.revision, schedule.revision)
+      await evaluate(`goalsPlan.setFilm(${JSON.stringify([brief, schedule])})`)
       await evaluate(`goalsPlan.seed(false, true, false, undefined, 85000, true, false, true); goalsVisual.appearance(${JSON.stringify(theme)})`)
       await waitFor(`Boolean(${query(open)}) && document.querySelectorAll('[data-goal-time-row]').length > 14`)
       const dense = await evaluate(cost)
@@ -42,7 +55,56 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       assert.equal(dense.gridPaths, sparse.gridPaths, 'Additional attempts do not add grid paths')
       await evaluate(`${query(timeline)}.scrollIntoView({block:'center'})`)
       await paint()
+      const filmButton = '[data-goal-time-row="attempt:outline"] [data-goal-time-event="Report recorded"]'
+      const strip = filmButton + ' .timeline-film-strip'
+      const previewFrame = index => `.timeline-film-preview[data-frame-index="${index}"] .timeline-film-screen canvas[data-state="ready"]`
+      await waitFor(`Boolean(${query(strip + ' canvas[data-state="ready"]')})`)
+      assert.equal(await evaluate(`document.querySelectorAll('${timeline} .timeline-film-strip').length`), 1, 'Only the exact report with recorded image revisions gains a film strip')
       await capture(`${width}-${theme}-timeline-inline`, width)
+      const scrub = async index => {
+        const cursor = await evaluate(`(() => {
+          const film = ${query(strip)}, rect = film.getBoundingClientRect()
+          const x = rect.left + rect.width * ${index ? .78 : .22}, y = rect.top + rect.height / 2
+          if (!${query(filmButton)}.contains(document.elementFromPoint(x, y))) throw new Error('Film is not on the original button')
+          return { x, y }
+        })()`)
+        await debuggerSession.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...cursor })
+        await waitFor(`Boolean(${query(previewFrame(index))})`)
+      }
+      await scrub(0)
+      await scrub(1)
+      const visibleFilm = `(() => {
+        const canvas = ${query(previewFrame(1))}
+        const overlay = canvas?.closest('.timeline-film-popup')
+        if (!overlay?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false
+        const rect = overlay.getBoundingClientRect()
+        return rect.width > 100 && rect.height > 80 && rect.x >= 0 && rect.y >= 0 &&
+          rect.right <= window.innerWidth && rect.bottom <= window.innerHeight
+      })()`
+      await waitFor(visibleFilm)
+      await paint()
+      const clip = await evaluate(`(() => {
+        const box = ${query(previewFrame(1))}.getBoundingClientRect()
+        return { x: Math.round(box.x), y: Math.round(box.y), width: Math.floor(box.width), height: Math.floor(box.height) }
+      })()`)
+      await capture(`${width}-${theme}-timeline-film`, width)
+      assert.equal(await evaluate(visibleFilm), true, 'The photo overlay remains on screen through composition')
+      const pixels = name => require('electron').nativeImage.createFromPath(
+        require('node:path').join(process.argv[4], `${width}-${theme}-timeline-${name}.png`)).crop(clip).toBitmap()
+      const baseline = pixels('inline'), display = pixels('film')
+      let changed = 0
+      for (let i = 0; i < display.length; i += 4) if (Math.abs(display[i] - baseline[i]) +
+        Math.abs(display[i + 1] - baseline[i + 1]) + Math.abs(display[i + 2] - baseline[i + 2]) > 12) changed++
+      assert.ok(changed > clip.width * clip.height * .12, 'The captured canvas contains a real image overlay')
+      await scrub(0)
+      assert.equal(await evaluate('goalsPlan.filmReads()'), 2, 'Two original screenshots, with no repeat read on hover and scrub')
+      await hitControl(strip)
+      await waitFor(`Boolean(${query(details)}?.innerText.includes('reply:outline'))`)
+      await keyEscape()
+      await waitFor(`!${query(details)} && document.activeElement === ${query(filmButton)}`)
+      await debuggerSession.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+      result.observations.push({ scene: 'report-film', width, theme, source: 'Isolated App screenshots via a bounded file transport fixture',
+        revisions: [brief.revision, schedule.revision], order: [0, 1, 0], reads: 2, clip, changed, original: 'reply:outline' })
       const history = '.goal-execution-time__history'
       const summary = history + ' > summary'
       const before = await evaluate('goalsSpace.facts()')
@@ -111,6 +173,7 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await capture(`${width}-${theme}-timeline-fullscreen-records-unavailable`, width)
       await hitControl(close)
       await waitFor(`document.activeElement === ${query('[data-goal-time-open]')} && !${query(full)}`)
+      await evaluate('goalsPlan.setFilm([])')
       result.observations.push({ scene: 'timeline-viewport', width, theme, zoomed: true, fit: true, fullscreen: true, returnedFocus: true, sparse, dense, exitAfterMissingRecords: true })
     }
     if (process.env.AGENTMUX_GOAL_APPROVAL_CAPTURE !== '1') return

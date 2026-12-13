@@ -138,6 +138,22 @@ describe('Recent Focus timeline', () => {
     expect(matchFocusClipCues([{ startAt: 0, endAt: null, end: 'current', run: { runId: 'replacement' } }], cues, NOW).size).toBe(0)
   })
 
+  it('keeps the first caption, but collects at most six distinct frames from the same observed interval', () => {
+    const span = { startAt: 0, endAt: 11, end: 'state-change' as const, run: { runId: 'one' } }
+    const load = vi.fn(async () => null)
+    const caption = { at: 1, source: 'Query' as const, runId: 'one', text: 'Compare layouts', image: false }
+    const frame = (at: number, key: string, runId = 'one') => ({
+      ...caption, at, runId, text: 'Later message', image: true, frames: [{ key, label: 'Image', load }]
+    })
+    const cues = [caption, frame(1, 'foreign', 'two'), frame(2, 'first'), frame(3, 'first'),
+      ...Array.from({ length: 7 }, (_, index) => frame(4 + index, String(index)))]
+    const result = matchFocusClipCues([span], cues, 12).get(span)
+    expect(result?.text).toBe(caption.text)
+    expect(result?.frames?.map(item => item.key)).toEqual(['first', '0', '1', '2', '3', '4'])
+    expect(load).not.toHaveBeenCalled()
+    expect(matchFocusClipCues([span], [caption, frame(11, 'boundary')], 12).get(span)?.frames).toBeUndefined()
+  })
+
   it('resolves adjacent boundaries and Run overlaps, ignores gaps and never borrows a future or unrelated recap', () => {
     const first = { startAt: 0, endAt: 10, end: 'state-change' as const, run: { runId: 'one' } }
     const next = { ...first, startAt: 10, endAt: 20 }

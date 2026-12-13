@@ -1022,6 +1022,8 @@
     "message-attachment-recovery": "apps/desktop/test/message-attachment-recovery.test.tsx",
     "focus-timeline-reading": "apps/desktop/test/recent-focus-timeline.test.tsx",
     "focus-clip-height": "apps/desktop/test/focus-timeline-height.test.tsx",
+    "timeline-film-budgets": "apps/desktop/test/timeline-film.test.tsx",
+    "timeline-film-resources": "apps/desktop/test/focus-film-resource.test.ts",
     "goal-timeline-viewport": "apps/desktop/scripts/verify-goals-surface.mjs",
     "focus-timeline-measurement": "apps/desktop/test/focus-timeline-measurement.test.tsx",
     "reloaded-document": "apps/desktop/scripts/verify-ipc-document-boundary.mjs",
@@ -1173,6 +1175,7 @@
       "focus-navigation-preview",
       "focus-timeline-order",
       "focus-timeline-cost",
+      "timeline-film-budgets",
       "conversation-page-retry",
       "conversation-view-admission",
       "navigation-snapshot-cost",
@@ -1463,6 +1466,7 @@
       "focus-navigation-preview",
       "focus-timeline-order",
       "focus-timeline-cost",
+      "timeline-film-budgets",
       "focus-card-identity",
       "conversation-page-retry",
       "conversation-submission-read",
@@ -1605,6 +1609,7 @@
       "message-attachment-recovery",
       "focus-timeline-reading",
       "focus-clip-height",
+      "timeline-film-resources",
       "goal-timeline-viewport",
       "focus-window-restart",
       "focus-work-restart",
@@ -1684,5 +1689,5 @@
       "automation-bridge"
     ]
   },
-  "revision": "589025856cc8111fc780c81be81544dd701b7dfdd47a54a298f17ec700b9234a"
+  "revision": "cd05fe6c7e6b4b9e96224cb12b342a7436cec935b41c5548b550bb6d4a48a267"
 }
