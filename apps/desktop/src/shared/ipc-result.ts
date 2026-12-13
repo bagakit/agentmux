@@ -1,7 +1,7 @@
 import { parseAgentMuxCreationFailure, type AgentMuxCreationFailure } from '@agentmux/core/control'
+import type { IpcResult } from './contracts.js'
 
-/** Electron's invoke keeps only an error's message; this envelope carries its typed refusal. */
-export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string; detail?: string; creationFailure?: AgentMuxCreationFailure } }
+export type { IpcResult }
 
 /** Main side: run one handler and return its value or its typed refusal. */
 export async function ipcResult<T>(run: () => T | Promise<T>): Promise<IpcResult<T>> {

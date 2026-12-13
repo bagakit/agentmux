@@ -48,7 +48,7 @@ import type { BrowserDemonstrationState } from './browser-demonstration'
 import type { BrowserInputHistoryTarget, BrowserInputHistoryScope, BrowserInputHistorySnapshot, BrowserInputHistoryRecord } from './browser-input-history'
 export type { BrowserInputHistoryTarget, BrowserInputHistoryScope, BrowserInputHistoryEntry, BrowserInputHistorySnapshot, BrowserInputHistoryRecord } from './browser-input-history'
 import type { BrowserTaskAsset, BrowserTaskAssetRun, BrowserTaskAssetRunInput, BrowserTaskAssetState, BrowserTaskContent, BrowserTaskBatchInput, BrowserTaskBatchRun } from './browser-task-assets'
-import type { BrowserTaskCreateInput, BrowserTaskCreateStatus } from '@agentmux/core/control'
+import type { AgentMuxCreationFailure, BrowserTaskCreateInput, BrowserTaskCreateStatus } from '@agentmux/core/control'
 export type { BrowserStepEvidenceRead } from '@agentmux/browser/model'
 export type { BrowserActivityState, BrowserOperator } from '@agentmux/browser/model'
 export type { BrowserOperation, BrowserReplayPlan } from '@agentmux/browser/model'
@@ -2679,14 +2679,17 @@ export type LocalRuntimeRecoveryStatus = { state: 'unchanged' | 'restored' }
   | { state: 'connecting'; code?: string }
   | null
 
+/** Electron's invoke keeps only an error's message; this envelope carries its typed refusal. */
+export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string; detail?: string; creationFailure?: AgentMuxCreationFailure } }
+
 export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'control' | 'sessions' | 'scratch' | 'notebooks' | 'search' | 'browser' | 'hosts' | 'nodePublishing' | 'mesh' | 'hostRoutes' | 'spaceMounts' | 'applications' | 'conversation' | 'landmarks' | 'toolkit' | 'workbenchClose' | 'storageRetention' | 'workbenchRecovery' | 'sourceFiles' | 'automation' | 'userContext' | 'moteGroup' | 'topics' | 'spatial'> & {
   storageRetention: import('./ipc-result').IpcResultApi<AgentMuxDesktopApi['storageRetention']>
   workbenchRecovery: import('./ipc-result').IpcResultApi<AgentMuxDesktopApi['workbenchRecovery']>
   spatial: Omit<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'> & import('./ipc-result').IpcResultApi<Pick<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'>>
   topics: { call<M extends import('@agentmux/core').TopicMethod>(method: M, params: import('@agentmux/core').TopicParams<M>): Promise<import('./ipc-result').IpcResult<import('@agentmux/core').TopicResult<M>>> }
   automation: {
-    call<M extends AutomationHookMethod>(method: M, input: AutomationHookParamsMap[M]): Promise<import('./ipc-result.js').IpcResult<AutomationHookResultMap[M]>>
-    workspace<M extends AutomationMethod>(hostId: string, method: M, input: AutomationParamsMap[M]): Promise<import('./ipc-result.js').IpcResult<AutomationResultMap[M]>>
+    call<M extends AutomationHookMethod>(method: M, input: AutomationHookParamsMap[M]): Promise<IpcResult<AutomationHookResultMap[M]>>
+    workspace<M extends AutomationMethod>(hostId: string, method: M, input: AutomationParamsMap[M]): Promise<IpcResult<AutomationResultMap[M]>>
   }
   userContext: {
     configureAccount(input: PersonalAccountInput): Promise<import('./ipc-result').IpcResult<UserContextResultMap['context.account']>>
