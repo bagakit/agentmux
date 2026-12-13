@@ -195,7 +195,7 @@ Runs 列表由准确 Host／Run 引用关联原 Session，展示既有 Agent 名
 
 Toolkit 是用户可自行扩展的工具集：每个工具配置脚本、图标与交互动作，hover 能看执行结果与动作，配置和操作也能通过 CLI 完成；Agent 任务与定时执行属于目标范围，交付前不显示为可用能力。Settings 的唯一普通入口位于左侧功能导航末端，使用同一设置导航 owner；打开或再次点击收起既有设置面，不改变当前工作面选中状态、原输入或工作面。Toolkit 仍与左侧功能区分开，位于右侧 utilities group，默认由右向左增长，Performance 位于右端工具位；快捷键帮助与状态提醒留在右侧、位于 Toolkit 左侧。Settings 不留第二个右侧入口；不把设置开合伪装成主工作面选中。摆放方向不改变文字方向、原焦点、原生 Tab / Shift+Tab 与输入语义，不新增排序配置、registry 或 RTL 文本。UI 与 CLI 使用同一配置、执行与结果 owner；普通工具的保存与加载触发沿下文统一自动运行合同，只读查看不隐含执行或开启定时任务，声明后的可见求值沿下文[《Toolkit 展示时求值》](#toolkit-展示时求值)，显式 TUI 模式的加载启动沿[《TUI Toolkit》](#tui-toolkit)。未交付触发能力须明确其实际范围。
 
-Desktop Toolkit Library 管理桌面工具入口。`toolkit ls` 发现公开 Toolkit 服务提供的 Performance、Phone connection 和用户工具。Agent observation 通过 `toolkit inspect builtin:agent-observation` 和 `toolkit watch builtin:agent-observation` 提供本机输出汇总，配置归[底栏指标](#toolkit-底栏指标)。
+Desktop Toolkit Library 管理桌面工具入口。`toolkit ls` 发现公开 Toolkit 服务提供的 Performance、Phone connection、Agent observation 和用户工具。Agent observation 通过 `toolkit inspect builtin:agent-observation` 和 `toolkit watch builtin:agent-observation` 提供本机输出汇总，配置归[底栏指标](#toolkit-底栏指标)。
 
 Performance 的工具 ID 为 `performance`。脚本随产品发布并可查看，内置身份与脚本内容由产品维护。公开 `toolkit` 和桌面面板复用同一脚本执行与回执，面板指标只来自该观察结果。官方脚本消费[原始指标](#资源观察诊断与释放)。工具启用、指标和入口样式可配置，浮窗可切换显示布局。
 
@@ -287,7 +287,9 @@ Performance 可分别选择本机整机 CPU、物理内存已用比例、AgentMu
 
 Phone connection 可选择显示已确认在线、未撤销的设备数。部分连接未知时，已确认在线的正数显示为下限，例如 `1+`。没有确认在线且还有连接未知时，显示缺测。
 
-Agent observation 的默认范围是本机，包含 AgentMux 以外的原生来源，不限定 Executor。用户也可以选全 AgentMux、某个 Executor、跟随焦点或固定会话。前两种 AgentMux 聚合覆盖桌面已知的各 Host，按原 Host、Provider 和原生会话去重。多个 Executor 共享同一来源时，只有汇总能计入，单个 Executor 不认领。固定会话绑定原 Host 和 AgentSession，失联或删除时保留选择并显示缺测，绝不改看其他对象。
+Agent observation 的默认范围是本机，包含 AgentMux 以外的原生来源，不限定 Executor。用户也可以选全 AgentMux、某个 Executor、跟随焦点或固定会话。全 AgentMux 和指定 Executor 覆盖桌面已知的各 Host，按原 Host、Provider 和原生会话去重。多个 Executor 共享同一来源时，只有汇总能计入，单个 Executor 不认领。固定会话绑定原 Host 和 AgentSession，失联或删除时保留选择并显示缺测，绝不改看其他对象。
+
+本机观察合并当前用户的原生目录和本机 Executor 模板指定的原生目录。由 Provider 声明可读的来源和计数，当前能识别 Codex 与 Claude 的原生记录。相同目录、文件别名与同一原生会话的副本不叠加。目录之外、没有用量协议或不可读的来源不贡献数值。发现、尾读与活跃来源数量都有上限，截断或识别不完整时标注部分覆盖。跨 Host 读取用来源时钟计算样本年龄，不拿本机时间直接裁掉远端会话。
 
 底栏读数或浮窗可见时才订阅。切换或隐藏时取消请求，丢弃迟到结果。本机读者共享采样，不开启或恢复 Run。只输出计数、覆盖和分桶结果，排除原文、工具参数、来源路径及会话标识。会话观察沿原历史变更，按秒合并，最多一次在途和一次待刷新。读数与 Executor 共用[原生用量与输出速度](#原生用量与输出速度)。
 
@@ -297,7 +299,7 @@ Agent observation 的默认范围是本机，包含 AgentMux 以外的原生来�
 
 Core 从原 Host 的原生历史尾页投影用量。SDK 的历史读取、JSON-RPC `agent.history` 与 CLI `agent history --source native --kind model-usage` 共用计算。结果标明采样时间和是否截断，不返回正文或工具参数。沿用[原生回合摘要](conversation-mode.md#原生回合摘要与过程披露)的计数范围，不从终端字符、当前配置或模型名称猜用量。
 
-- **Fleet** 是所选范围过去五分钟的输出 token 总量除以 300 秒，包含空闲时间。按响应归入十秒桶，区间左开右闭。逐请求回执和累计快照不得重复记账。聚合不相加或平均各会话的瞬时速度。部分覆盖仅报已观测量，有可用计数且窗口内没有输出才可报零。无来源、缺少计数或读取失败须区别于零。
+- **Fleet** 是所选范围过去五分钟的输出 token 总量除以 300 秒，包含空闲时间。按响应归入十秒桶，区间左开右闭。同一响应只保留最后报告的数量和时刻。单个原生来源的窗口中有逐请求回执时不叠加累计差分。只有累计快照时，第一份是基线。聚合不相加或平均各会话的瞬时速度。部分覆盖仅报已观测量，有可用计数且窗口内没有输出才可报零。无来源、缺少计数或读取失败须区别于零。订阅断开后暂停窗口读数并自动重连。
 - **Decode** 是单会话的生成区间估算。只接受能对齐同一响应的输出和计时。完整观察到同轮起点、第一份响应的输出与轮内累计相等、轮末确认首 token 延迟和原生总耗时时，仅用首响应扣掉首 token 后的输出量，除以首 token 到该响应计量或首次工具调用开始之间的秒数，至少一秒。工具返回先于首份报告、时长矛盾和截断起点均拒绝估算。多响应不得反复扣整轮首 token 延迟。客户端观察会受传输与分块影响，不宣称引擎实测。缺少证据显示未知，不借用 Session 或 Fleet。
 - **Session 近期速度**只用同轮原生累计输出的正增量。首份有时间的正计数用作基线，之前的输出只计总量。回合开启、输入到达、零计数都不能证明模型开始生成。取相邻报告的增量和经过时间，扣除有调用 ID 配对的工具等待，重叠只扣一次。至少积累一秒才取样。最近三个有效区间的总增量除以总计时得到一个趋势点，窗口均值按同一方法覆盖全部有效区间。后续请求的首 token 延迟、网络及无法分离的等待仍可能计入。
 - **缺测与失效**。同一计数和同一调用结果的重复回执不增加样本。轮次切换、计数或时钟倒退、缺失边界导致的计时断点不能跨越。已测时间超出同轮原生总时长时不展示矛盾的估计。等待期间或当前样本满一分钟时停止展示当前速度，保留已知输出量。完成后只展示实测区间的均值，截断窗口不外推。
