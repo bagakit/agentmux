@@ -6,6 +6,9 @@ import { resolve } from 'node:path'
 const core = resolve(import.meta.dirname, '..'), mutation = process.env.AGENTMUX_BACKUP_MUTATION ?? ''
 type Edits = { file: string; edits: [string, string][] }
 const changes: Record<string, Edits | Edits[]> = {
+  'reread-native-identities': { file: 'providers/native-session-catalog-files.ts', edits: [['const scope = context[nativeIdentityObservation]', 'const scope = undefined']] },
+  'accept-unqualified-native-cut': { file: 'providers/native-session-catalog-files.ts', edits: [['staged && metadata.value &&', 'false &&']] },
+  'reuse-rewritten-native-identity': { file: 'providers/native-session-catalog-files.ts', edits: [['saved && await recoveryFileRevision(path).catch(() => undefined) === saved.version', 'saved']] },
   'reorder-original-receipt': { file: 'agent-session-store.ts', edits: [["const bytes = JSON.stringify(nativeResult === undefined ? stored : { ...stored, nativeResult })", 'const bytes = JSON.stringify(value)']] },
   'restore-trust-preflight': { file: 'storage-recovery-sources.ts', edits: [['if (unavailable.length) return', 'if (false) return']] },
   'restore-trust-publication': { file: 'storage-recovery-sources.ts', edits: [['if (authorityFile(member.target)) throw', 'if (false) throw']] },
@@ -166,6 +169,7 @@ if (mutation && !changes[mutation]) throw Error('Unknown backup causal mutation'
 export default defineConfig({
   cacheDir: resolve(core, '../../.local/cache/recovery-capture-vite'),
   resolve: { alias: {
+    '@agentmux/providers/codex/native-catalog': resolve(core, '../providers/src/codex/native-catalog.ts'),
     '@agentmux/providers/claude/native-catalog': resolve(core, '../providers/src/claude/native-catalog.ts'),
     '@agentmux/providers/grok/native-history': resolve(core, '../providers/src/grok/native-history.ts')
   } },

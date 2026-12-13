@@ -35,9 +35,33 @@
     "backup-integrity-and-incremental-cost": {
       "config": "packages/core/test/storage-recovery-capture.config.mts",
       "scenario": "Capture Session, message and native history while foreground writes, unrelated drafts and source watch failures overlap.",
-      "invariant": "Preserve committed receipts, retry racing cohorts, charge actual digest reads and pace large cuts without delaying drafts or explicit captures. Only Session and native bindings share a deadline. On qualified clones, measure database writes, replay writes and private bytes on published objects.",
+      "invariant": "Preserve committed receipts, retry racing cohorts, charge actual digest reads and pace large cuts without delaying drafts or explicit captures. Only Session and native bindings share a deadline. Recheck original native sources on each capture, reading identity bytes only for changed or unconfirmed versions. On qualified clones, measure database writes, replay writes and private bytes on published objects.",
       "adversary": "Race snapshots and verification, rewrite cloned pages, fail publication after hashing, switch journals, lose a stream and distinguish an exhausted watch quota from a snapshot too large for the volume.",
       "samples": {
+        "nativeIdentity-2": [
+          "qualified",
+          "originals",
+          "coldReadBytes",
+          "warmReadBytes",
+          "warmOpens",
+          "warmProbes",
+          "warmStagedBytes",
+          "appendReadBytes",
+          "appendStagedBytes",
+          "appendLinks"
+        ],
+        "nativeIdentity-8": [
+          "qualified",
+          "originals",
+          "coldReadBytes",
+          "warmReadBytes",
+          "warmOpens",
+          "warmProbes",
+          "warmStagedBytes",
+          "appendReadBytes",
+          "appendStagedBytes",
+          "appendLinks"
+        ],
         "sessionCoalescing": [
           "initialBytes",
           "interimBytes",
@@ -700,5 +724,5 @@
       "nested-prompts"
     ]
   },
-  "revision": "65b44c69e8fd537e54847abe9ab4a56be05dd283aac8bbe8f1bc7117a50259f4"
+  "revision": "eab77032ecbb1bb1320a4cff2678d3d4cc899ddc3c38f77fd1b909b229142590"
 }

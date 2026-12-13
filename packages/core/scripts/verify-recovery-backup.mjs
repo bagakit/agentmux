@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), mode = process.argv[2]
-const expectedCount = mode === '--restore' ? 23 : 86, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
+const expectedCount = mode === '--restore' ? 23 : 90, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
 assert.ok(['--capture', '--restore'].includes(mode), 'Select one exact backup owner gate')
 if (process.argv.includes('--verify-existing-proof')) {
   const { readdir } = await import('node:fs/promises')
@@ -53,7 +53,14 @@ async function tests(label, mutation, pattern, config = testConfig) {
     receipt.sourceHashes[row.path.slice(root.length + 1)] = row.sha256
   }
   for (const name of ['agent-session-store.ts', 'storage-recovery.ts', 'storage-snapshot.ts', 'storage-recovery-sources.ts']) assert.ok(sources.some(source => source.path === join(root, 'packages/core/src', name)), 'The actual owner must be consumed: ' + name)
+  const nativeIdentity = ['reread-native-identities', 'reuse-rewritten-native-identity', 'accept-unqualified-native-cut'].includes(mutation)
+  if (mode === '--capture' && (!mutation || nativeIdentity)) {
+    for (const path of ['core/src/providers/native-session-catalog-files.ts', 'core/src/native-jsonl-history-reader.ts',
+      'providers/src/codex/native-catalog.ts', 'providers/src/claude/native-catalog.ts'])
+      assert.ok(sources.some(source => source.path === join(root, 'packages', path)), 'Native owner source was not loaded: ' + path)
+  }
   if (mutation) {
+    if (nativeIdentity) assert.equal(failures.length, 2, 'Both native identity cases must reject this mutation')
     assert.equal(result.status, 1)
     assert.ok(failures.length > 0 && !(report.numRuntimeErrorTestSuites ?? 0), 'A nonempty business assertion kills the mutant')
     assert.ok(failures.every(failure => failure.failureMessages.some(message => /AssertionError|promise resolved|expected /isu.test(message)) &&
@@ -79,6 +86,7 @@ try {
     ['skip-input-settlement', 'imports exact offline SQLite'], ['accept-changed-manifest', 'pins an admitted operation'],
     ['restore-permission-bypass', 'serves real typed Unix SDK'], ['operation-without-lock', 'serializes two original owners']
   ] : [
+    ['accept-unqualified-native-cut', 'rejects a foreign native snapshot'],
     ['arm-manual-capture', 'independent of timers'], ['republish-on-maintenance-error', 'does not republish a healthy'],
     ['recopy-idle-journals', 'idle journal databases'], ['journal-observation-as-version', 'idle journal databases'],
     ['ignore-journal-sidecars', 'idle journal databases'],
@@ -127,7 +135,14 @@ try {
     ['reclaim-preparation-with-receipt', 'reclaims only unadmitted restore preparations'], ['clog-backup-with-abandoned-preparation', 'reclaims only unadmitted restore preparations']
   ]
   if (mode === '--capture') {
-    const snapshot = baseline.testResults.flatMap(suite => suite.assertionResults)
+    const results = baseline.testResults.flatMap(suite => suite.assertionResults)
+    const identities = [2, 8].map(count => results.find(test => test.meta?.benchmark?.['nativeIdentity-' + count])?.meta.benchmark['nativeIdentity-' + count])
+    assert.ok(identities.every(sample => sample), 'Both native identity costs must be reported')
+    if (identities.every(sample => sample.qualified)) variants.push(
+      ['reread-native-identities', 'reuses native transcript identities'],
+      ['reuse-rewritten-native-identity', 'reuses native transcript identities']
+    )
+    const snapshot = results
       .find(test => test.meta?.benchmark?.sessionSnapshot)?.meta.benchmark.sessionSnapshot
     assert.ok(snapshot, 'Session snapshot costs must be reported')
     if (snapshot.qualified) variants.push(
@@ -153,9 +168,10 @@ try {
   await tests('restored')
   const paths = ['native-file-clone.ts', 'storage-recovery.ts', 'storage-snapshot.ts', 'storage-backup-scheduler.ts', 'storage-recovery-check-worker.ts', 'storage-recovery-sources.ts', 'agent-session-store.ts', 'agent-creation-authority.ts',
     'headless-runtime.ts', 'client.ts', 'agent-provider.ts', 'native-creation-admission.ts',
+    'native-jsonl-history-reader.ts', 'providers/native-session-catalog-files.ts', 'providers/codex.ts', 'providers/claude-native-sources.ts',
     'providers/execution-environment.ts', 'providers/grok-history.ts']
   for (const path of paths) receipt.sourceHashes['packages/core/src/' + path] = sha(await readFile(join(root, 'packages/core/src', path)))
-  for (const path of ['packages/providers/src/claude/native-catalog.ts', 'packages/providers/src/codex/native-catalog.ts',
+  for (const path of ['packages/providers/src/native-catalog-services.ts', 'packages/providers/src/claude/native-catalog.ts', 'packages/providers/src/codex/native-catalog.ts',
     'packages/providers/src/grok/native-history.ts', 'packages/providers/src/grok/home.ts']) {
     receipt.sourceHashes[path] = sha(await readFile(join(root, path)))
   }

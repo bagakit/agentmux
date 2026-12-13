@@ -1809,6 +1809,192 @@ it('a database member cannot select file-format validation to bypass its origina
     .rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
 })
 
+it.for([2, 8])('reuses native transcript identities only for the same qualified version (%i originals)', { timeout: 30_000 }, async (count, { task }) => {
+  const h = await rpcOwnerFixture([]), path = await root()
+  const sources = h.client.storageRecoverySources().filter(source => source.id === 'provider.native')
+  const recovery = owner(path, sources, 2)
+  const files: string[] = [], sizes: number[] = []
+  const sample = async (phase: string) => {
+    const cost = { phase, reads: 0, readBytes: 0, firstBytes: 0, opened: 0, probes: 0, stagedBytes: 0, linked: 0 }
+    control.backupIo = (operation, file, bytes) => {
+      if (files.includes(file)) {
+        if (operation === 'read') {
+          cost.reads++; cost.readBytes += bytes!
+          if (file === files[0]) cost.firstBytes += bytes!
+        }
+        if (operation === 'open') cost.opened++
+        if (operation === 'lstat') cost.probes++
+      }
+      if (operation === 'clone' || operation === 'copy') cost.stagedBytes += bytes!
+      if (operation === 'link') cost.linked++
+    }
+    try {
+      const receipt = await recovery.capture()
+      const meta = task.meta as { nativeIdentity?: Array<typeof cost> }
+      ;(meta.nativeIdentity ??= []).push(cost)
+      return { receipt, cost }
+    } finally { control.backupIo = undefined }
+  }
+  try {
+    vi.stubEnv('CODEX_HOME', join(path, 'codex'))
+    vi.stubEnv('CLAUDE_CONFIG_DIR', join(path, 'claude'))
+    const row = (i: number, cwd = path) => JSON.stringify(i % 2
+      ? { type: 'user', isSidechain: false, sessionId: 'native-' + i, cwd, message: 'private input' }
+      : { type: 'session_meta', payload: { id: 'native-' + i, cwd, source: 'cli' } }) + '\n'
+    for (let i = 0; i < count; i++) {
+      const providerId = i % 2 ? 'claude' : 'codex'
+      const transcriptPath = i % 2 ? join(path, 'claude/projects/project/native-' + i + '.jsonl') : join(path, 'codex/sessions/rollout-' + i + '.jsonl')
+      const data = row(i) + JSON.stringify({ old: 'a'.repeat(80 * 1024) }) + '\n'
+      await mkdir(dirname(transcriptPath), { recursive: true })
+      await writeFile(transcriptPath, data)
+      files.push(transcriptPath); sizes.push(Buffer.byteLength(data))
+      await h.store.compareAndSwap(null, normalizeStoredAgentSession({ kind: 'agent', agentSessionId: 's-' + i,
+        providerId, executorId: providerId, hostId: 'local', workspacePath: path, run: { runId: 'run-' + i }, retiredRuns: [],
+        createdAt: 1, updatedAt: 1, hookBindingId: 'binding-' + i, hookToken: 'token-' + i,
+        nativeHandle: { kind: 'provider', providerId, sessionId: 'native-' + i, transcriptPath } }))
+    }
+    const qualified = await (await import('../src/storage-snapshot.js')).recoveryFileRevision(files[0]!) !== undefined
+    const cold = await sample('cold')
+    expect(cold.receipt).toMatchObject({ memberCount: count, gaps: [] })
+    expect(cold.cost.readBytes).toBeGreaterThan(0)
+    const warm = await sample('unchanged')
+    expect(warm.receipt).toMatchObject({ memberCount: count, gaps: [] })
+    if (qualified) expect.soft(warm.cost).toMatchObject({ readBytes: 0, stagedBytes: 0, linked: 0 })
+    else expect(warm.cost.readBytes).toBeGreaterThan(0)
+    if (qualified && process.platform === 'darwin') {
+      expect.soft(warm.cost.opened).toBeLessThanOrEqual(count * 3)
+      expect.soft(warm.cost.probes).toBeLessThanOrEqual(count * 6)
+    }
+    if (count === 2) {
+      // The same originals still go through fresh catalog, title and Resume reads.
+      const provider = new AgentProviderRegistry().get('codex')
+      const context = { env: { CODEX_HOME: join(path, 'codex') }, signal: new AbortController().signal }
+      const index = join(path, 'codex/session_index.jsonl')
+      await writeFile(index, '{"id":"native-0","thread_name":"Original title"}\n')
+      const reads = new Set<string>()
+      control.backupIo = (operation, file) => { if (operation === 'read') reads.add(file) }
+      try {
+        const catalog = await provider.listNativeSessions!(context)
+        expect(catalog.sessions).toMatchObject([{ title: 'Original title', source: { nativeHandle: { transcriptPath: files[0] } } }])
+        expect(reads.has(index) && reads.has(files[0]!)).toBe(true)
+        reads.clear()
+        await provider.assertNativeResumeSource!({ ...context, source: catalog.sessions[0]!.source })
+        expect(reads.has(files[0]!)).toBe(true)
+      } finally { control.backupIo = undefined }
+    }
+    await appendFile(files[0]!, '{"new":true}\n')
+    const updated = await sample('one append')
+    Object.assign(task.meta, { benchmark: { ['nativeIdentity-' + count]: {
+      qualified: Number(qualified), originals: count, coldReadBytes: cold.cost.readBytes, warmReadBytes: warm.cost.readBytes, warmOpens: warm.cost.opened,
+      warmProbes: warm.cost.probes, warmStagedBytes: warm.cost.stagedBytes, appendReadBytes: updated.cost.readBytes,
+      appendStagedBytes: updated.cost.stagedBytes, appendLinks: updated.cost.linked
+    } } })
+    expect(updated.receipt).toMatchObject({ memberCount: count, gaps: [] })
+    expect(updated.cost.readBytes).toBeGreaterThan(0)
+    if (qualified) {
+      expect(updated.cost.firstBytes).toBe(updated.cost.readBytes)
+      expect(updated.cost.readBytes).toBeLessThanOrEqual(cold.cost.readBytes / count + 512)
+      expect(updated.cost.linked).toBe(1)
+      expect(updated.cost.stagedBytes).toBe(sizes[0]! + Buffer.byteLength('{"new":true}\n'))
+    }
+    const current = (await recovery.readManifest(updated.receipt.generationId)).manifest.sources[0]!.members.find(member => member.target === files[0])!
+    expect(current.bytes).toBeGreaterThan(sizes[0]!)
+    expect(await readFile(recovery.blobPath(current.sha256))).toEqual(await readFile(files[0]!))
+    // A same-size rewrite with a restored mtime must not inherit the earlier cwd.
+    const wrong = path.slice(0, -1) + (path.endsWith('a') ? 'b' : 'a')
+    const before = await lstat(files[1]!)
+    const rewritten = row(1, wrong) + JSON.stringify({ old: 'a'.repeat(80 * 1024) }) + '\n'
+    await writeFile(files[1]!, rewritten)
+    await utimes(files[1]!, before.atime, before.mtime)
+    expect((await lstat(files[1]!)).size).toBe(before.size)
+    const changed = await sample('cwd changed')
+    expect(changed.receipt.memberCount).toBe(count - 1)
+    expect(changed.receipt.gaps).toContainEqual({ sourceId: 'provider.native', memberId: 's-1', code: 'RECOVERY_NATIVE_SOURCE_CHANGED' })
+    // A qualification failure must evict the unused projection from this owner.
+    vi.stubEnv('CODEX_HOME', join(path, 'empty'))
+    expect((await sample('root changed')).receipt.memberCount).toBe(count / 2 - 1)
+    vi.stubEnv('CODEX_HOME', join(path, 'codex'))
+    expect((await sample('root returned')).cost.firstBytes).toBeGreaterThan(0)
+    const replacement = files[0]! + '.new'
+    await writeFile(replacement, row(2))
+    await rename(replacement, files[0]!)
+    const replaced = await sample('replaced')
+    expect(replaced.receipt.gaps).toContainEqual({ sourceId: 'provider.native', memberId: 's-0', code: 'RECOVERY_NATIVE_SOURCE_CHANGED' })
+  } finally {
+    await recovery.dispose()
+    await h.close()
+  }
+})
+
+it.for([false, true])('rejects a foreign native snapshot and keeps concurrent appends (version probe unavailable %s)', async (unavailable, { task }) => {
+  const path = await root(), transcript = join(path, 'sessions/rollout-original.jsonl')
+  const h = await rpcOwnerFixture(['native'], undefined, () => ({ nativeHandle: {
+    kind: 'provider', providerId: 'codex', sessionId: 'native-original', transcriptPath: transcript }, providerId: 'codex', executorId: 'codex'
+  }))
+  vi.stubEnv('CODEX_HOME', path)
+  const snapshots = await import('../src/storage-snapshot.js'), capture = snapshots.captureObservedRecoveryFile
+  const { NativeJsonlHistoryReader } = await import('../src/native-jsonl-history-reader.js')
+  const probe = unavailable ? vi.spyOn(NativeJsonlHistoryReader.prototype, 'observedFileVersion').mockResolvedValue(undefined) : undefined
+  const row = (id: string) => JSON.stringify({ type: 'session_meta', payload: { id, source: 'cli', cwd: h.root } }) + '\n'
+  const first = row('native-original'), second = first + '{"sequence":2}\n', third = second + '{"sequence":3}\n'
+  let phase: 'initial' | 'foreign' | 'invalid' | 'before' | 'after' | 'both' = 'initial'
+  let stagedPath: string | undefined
+  const staging = vi.spyOn(snapshots, 'captureObservedRecoveryFile').mockImplementation(async (member, file, format) => {
+    stagedPath = file
+    if (phase === 'foreign') await writeFile(transcript, row('foreign-session'))
+    if (phase === 'invalid') await writeFile(transcript, '{"type":"missing-metadata"}\n')
+    if (phase === 'before') await appendFile(transcript, second.slice(first.length))
+    if (phase === 'both') await appendFile(transcript, '{"sequence":4}\n')
+    // Force a fresh, real cut, even when a previous receipt is available.
+    const result = await capture(member, file, format)
+    if (phase === 'foreign' || phase === 'invalid') await writeFile(transcript, first)
+    if (phase === 'after') await appendFile(transcript, third.slice(second.length))
+    if (phase === 'both') await appendFile(transcript, '{"sequence":5}\n')
+    return result
+  })
+  try {
+    await mkdir(dirname(transcript))
+    await writeFile(transcript, first)
+    const source = h.client.storageRecoverySources().find(source => source.id === 'provider.native')!
+    let stagedReadBytes = 0
+    control.backupIo = (operation, file, bytes) => {
+      if (operation === 'read' && file === stagedPath) stagedReadBytes += bytes!
+    }
+    const recovery = owner(path, [source], 1)
+    const initial = await recovery.capture()
+    expect(initial).toMatchObject({ memberCount: 1, gaps: [] })
+    stagedReadBytes = 0
+    for (const variant of ['foreign', 'invalid'] as const) {
+      phase = variant
+      const foreign = await recovery.capture()
+      expect(foreign).toMatchObject({ memberCount: 0, gaps: [
+        { sourceId: 'provider.native', memberId: 'native', code: 'RECOVERY_NATIVE_COHORT_CHANGED' }
+      ] })
+      expect((await recovery.inspect(initial.generationId)).manifestHash).toBe(initial.manifestHash)
+    }
+    expect(stagedReadBytes).toBeGreaterThan(0)
+    const foreignReadBytes = stagedReadBytes
+    for (const side of ['before', 'after'] as const) {
+      phase = side
+      const receipt = await recovery.capture()
+      expect(receipt).toMatchObject({ memberCount: 1, gaps: [] })
+      const member = (await recovery.readManifest(receipt.generationId)).manifest.sources[0]!.members[0]!
+      expect(await readFile(recovery.blobPath(member.sha256), 'utf8')).toBe(second)
+    }
+    expect(await readFile(transcript, 'utf8')).toBe(third)
+    phase = 'both'
+    stagedReadBytes = 0
+    const advanced = await recovery.capture()
+    expect(advanced).toMatchObject({ memberCount: 1, gaps: [] })
+    const member = (await recovery.readManifest(advanced.generationId)).manifest.sources[0]!.members[0]!
+    const fourth = third + '{"sequence":4}\n'
+    expect(await readFile(recovery.blobPath(member.sha256), 'utf8')).toBe(fourth)
+    expect(await readFile(transcript, 'utf8')).toBe(fourth + '{"sequence":5}\n')
+    expect(stagedReadBytes).toBeGreaterThan(0)
+    Object.assign(task.meta, { foreignReadBytes, advancingReadBytes: stagedReadBytes, stagedBytes: member.bytes })
+  } finally { staging.mockRestore(); probe?.mockRestore(); await h.close() }
+})
+
 it('native backup qualification binds exact Provider identity and cwd before and after staging', async () => {
   const path = await root(), signal = new AbortController().signal
   const claudePath = join(path, 'claude/projects/project/claude-original.jsonl'), codexPath = join(path, 'codex/sessions/rollout-original.jsonl')
