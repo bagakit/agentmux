@@ -9,7 +9,7 @@ import { projectOverviewIconTarget, folderSpaceIconTarget, type SpaceIconTarget 
 import { formatSpaceAddress } from '@agentmux/core/sharing'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { useAppStore } from '../store'
-import { categoryMenuItems } from './TopicCategoryMenu'
+import { projectMenuItems } from './ProjectMenu'
 import { WorkspaceRowContextMenu } from './WorkspaceRowContextMenu'
 import { useSpaceObjectMenu } from './SpaceObjectContextMenu'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
@@ -87,10 +87,10 @@ function CollectionHeadingMenuItems({ lane, collapsed, onToggle, onChangeIcon, o
     return <ContextMenu.Label className="tab-context-menu__hint">Host · {config?.hosts.find(host => host.id === category.hostId)?.label ?? category.hostId}</ContextMenu.Label>
   }
   return <>
-    {categories.length === 1 ? <>{source(categories[0]!)}{categoryMenuItems(ContextMenu.Item, ContextMenu.Separator, actions(categories[0]!), changeIcon)}</>
+    {categories.length === 1 ? <>{source(categories[0]!)}{projectMenuItems(ContextMenu.Item, ContextMenu.Separator, actions(categories[0]!), changeIcon)}</>
       : categories.map(category => <WorkbenchMenuSubmenu key={JSON.stringify([category.hostId, category.spaceId])}
         label={category.title} icon={<CollectionIcon size={14} />}>
-          {source(category)}{categoryMenuItems(ContextMenu.Item, ContextMenu.Separator, actions(category), changeIcon)}
+          {source(category)}{projectMenuItems(ContextMenu.Item, ContextMenu.Separator, actions(category), changeIcon)}
         </WorkbenchMenuSubmenu>)}
     {onToggle ? <>{categories.length ? <ContextMenu.Separator className="tab-context-menu__separator" /> : null}
       <ContextMenu.Item className="tab-context-menu__item" onSelect={onToggle}><DisclosureIcon size={14} /><span>{collapsed ? 'Expand' : 'Collapse'} {lane.topicSection ? 'Topics' : categories.length === 1 ? 'project' : 'group'}</span></ContextMenu.Item>

@@ -5,6 +5,7 @@ import { api } from '../lib/api'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { revealInFileManagerLabel } from '../lib/host-platform'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
+import { ProjectActionsMenu, ProjectContextMenu, type ProjectMenuActions } from './ProjectMenu'
 import { useSpaceObjectMenu } from './SpaceObjectContextMenu'
 import { useAppStore } from '../store'
 
@@ -17,32 +18,8 @@ const ThemeObjectShapesIcon = semanticIconComponent('object.shapes')
 const ThemeObjectLinkIcon = semanticIconComponent('object.link')
 
 
-/**
- * 工作区侧栏一行（Scratch / Project）的右键菜单。
- *
- * 侧栏是主导航面，用户天天在这儿点选，却一直只有左键选中——右键什么都没有。这里补上导航行该有的
- * 低频动作：复制路径、复制分支名、在文件管理器中显示、在终端打开，以及项目行原有的「从项目栏移除」。
- *
- * ## 只接线已经存在的能力
- *
- * 每一项都落到今天已经跑着的出口，不顺手造新后端：
- * - **复制路径 / 复制分支名** 走剪贴板唯一出口 `copyTextToClipboard`（本文件是它的又一个转发壳）。
- * - **在文件管理器中显示** 走 `api.files.reveal`（仅本机）。
- * - **在终端打开** 先选中该工作区再走 store 的 `launchTerminal`（仅本机），复用 FileExplorer 同一条路径。
- *
- * 重命名 / pin / 标记已读今天没有对应的后端能力（没有 workspace 改名接口、没有 pin 排序字段、行上的
- * needs-you/error 是从实时会话派生的而非可消除的未读标记），所以这里**不画**——缺席表达，绝不画一个
- * 点了没反应的假按钮。
- *
- * ## 在场与顺序是数据，不是 JSX 里的三元链
- *
- * 与 RegionContextMenu 同一个教训：Radix 的 Content 默认关闭且在 Portal 里，`renderToStaticMarkup`
- * 渲不出它，"渲染出来数一数菜单项"这条路在本仓走不通。若把在场写成 `{cond ? <Item/> : null}`，一个
- * `{false && cond ? …}` 就能让某一项对用户彻底消失而源码 grep 照旧命中。所以在场与顺序全降成
- * `entries` 数据（`createWorkspaceRowMenuModel` 纯函数产出），JSX 只 `map`——那份数据跑得到、断言得着，
- * 每一项「该出现时出现 / 不该出现时不出现」两侧都守得住。
- */
-
+/** Directory actions require a real workspace. A Project may also have
+ * its own link, name and avatar when there is no registered folder. */
 /** 每个动作一个稳定 id：图标按 id 索引，联合类型少一个键 tsc 就不过，将来加项编译器会记得配图标。 */
 type WorkspaceRowActionId = 'copy-path' | 'copy-branch' | 'reveal' | 'open-terminal' | 'remove'
 
@@ -125,24 +102,25 @@ export function WorkspaceRowContextMenu({
   workspaceId,
   onRemove,
   onChangeIcon,
-  onGroupProjects
+  onGroupProjects,
+  project
 }: {
   children: ReactNode
   path: string
   branch: string | null
   isLocal: boolean
-  workspaceId: string
+  workspaceId?: string | undefined
+  project?: ProjectMenuActions | undefined
   /** 缺省表示这一行不可移除（Scratch）。 */
   onRemove?: () => void
   onChangeIcon?: () => void
   onGroupProjects?: () => void
 }) {
-  const menu = useSpaceObjectMenu()
   const reportError = useAppStore((state) => state.reportError)
   const selectWorkspace = useAppStore((state) => state.selectWorkspace)
   const launchTerminal = useAppStore((state) => state.launchTerminal)
 
-  const model = createWorkspaceRowMenuModel({
+  const model = workspaceId === undefined ? undefined : createWorkspaceRowMenuModel({
     // The row supplies exactly the path it displays. Actions still use workspaceId.
     path,
     branch,
@@ -167,41 +145,50 @@ export function WorkspaceRowContextMenu({
     remove: () => onRemove?.()
   })
 
-  return (
-    <ContextMenu.Root onOpenChange={menu.onOpenChange}>
-      <ContextMenu.Trigger asChild {...menu.triggerProps}>{children}</ContextMenu.Trigger>
-      <DocumentOverlayPortal component={ContextMenu.Portal}>
-        <ContextMenu.Content
-          className="tab-context-menu project-rail-context-menu"
-          collisionPadding={8}
-          onCloseAutoFocus={menu.onCloseAutoFocus}
-        >
-          {onChangeIcon ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(onChangeIcon)}>
-            <ThemeObjectShapesIcon size={14} /><span>Change icon…</span>
-          </ContextMenu.Item> : null}
-          {onGroupProjects ? <ContextMenu.Item className="tab-context-menu__item" onSelect={onGroupProjects}>
-            <ThemeObjectLinkIcon size={14} /><span>Group across devices...</span>
-          </ContextMenu.Item> : null}
-          {model.entries.map((entry, index) => {
-            if (entry.kind === 'separator') {
-              return (
-                <ContextMenu.Separator key={`separator-${index}`} className="tab-context-menu__separator" />
-              )
-            }
-            const Icon = WORKSPACE_ROW_MENU_ICONS[entry.action.id]
-            return (
-              <ContextMenu.Item
-                key={entry.action.id}
-                className="tab-context-menu__item"
-                onSelect={entry.action.onSelect}
-              >
-                <Icon size={14} />
-                <span>{entry.action.label}</span>
-              </ContextMenu.Item>
-            )
-          })}
-        </ContextMenu.Content>
-      </DocumentOverlayPortal>
-    </ContextMenu.Root>
-  )
+  function directoryItems(Item: typeof ContextMenu.Item, Separator: typeof ContextMenu.Separator) {
+    return <>
+      {onGroupProjects ? <Item className="tab-context-menu__item" onSelect={onGroupProjects}>
+        <ThemeObjectLinkIcon size={14} /><span>Group across devices...</span>
+      </Item> : null}
+      {model?.entries.map((entry, index) => {
+        if (entry.kind === 'separator') return <Separator key={index} className="tab-context-menu__separator" />
+        const Icon = WORKSPACE_ROW_MENU_ICONS[entry.action.id]
+        return <Item key={entry.action.id} className="tab-context-menu__item" onSelect={entry.action.onSelect}>
+          <Icon size={14} /><span>{entry.action.label}</span>
+        </Item>
+      })}
+    </>
+  }
+  if (project) {
+    const actions = { ...project, directoryItems }
+    return <ProjectContextMenu {...actions}>
+      <div className="project-rail-entry" data-space-entry>
+        {children}
+        <ProjectActionsMenu {...actions} />
+      </div>
+    </ProjectContextMenu>
+  }
+  return <DirectoryContextMenu onChangeIcon={onChangeIcon} directoryItems={directoryItems}>
+    {children}
+  </DirectoryContextMenu>
+}
+
+function DirectoryContextMenu({ children, onChangeIcon, directoryItems }: {
+  children: ReactNode
+  onChangeIcon: (() => void) | undefined
+  directoryItems: NonNullable<ProjectMenuActions['directoryItems']>
+}) {
+  const menu = useSpaceObjectMenu()
+  return <ContextMenu.Root onOpenChange={menu.onOpenChange}>
+    <ContextMenu.Trigger asChild {...menu.triggerProps}>{children}</ContextMenu.Trigger>
+    <DocumentOverlayPortal component={ContextMenu.Portal}>
+      <ContextMenu.Content className="tab-context-menu project-rail-context-menu" collisionPadding={8}
+        onCloseAutoFocus={menu.onCloseAutoFocus}>
+        {onChangeIcon ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(onChangeIcon)}>
+          <ThemeObjectShapesIcon size={14} /><span>Change icon…</span>
+        </ContextMenu.Item> : null}
+        {directoryItems(ContextMenu.Item, ContextMenu.Separator)}
+      </ContextMenu.Content>
+    </DocumentOverlayPortal>
+  </ContextMenu.Root>
 }
