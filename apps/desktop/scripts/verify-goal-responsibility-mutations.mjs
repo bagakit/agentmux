@@ -86,14 +86,20 @@ const patrolCases = [
   { name: 'reported-same-scope-reuses-old-patrol-input-generation', file: 'apps/desktop/src/renderer/src/components/GoalPatrolControl.tsx',
     changes: [["operation('goal-patrol-request', [goalId, basis, patrol?.report?.operationId ?? null])", "operation('goal-patrol-request', [goalId, basis])"]], test: product, oracle: patrolNames.generation }
 ]
-const costNames = { identity: 'invalidates for another original Store writer and for same revision, inode and size edits',
+const costNames = {
+  projection: 'projects only the requested receipt and copies unrelated history once per full reader',
+  identity: 'invalidates for another original Store writer and for same revision, inode and size edits',
   bounded: 'keeps repeated exact Goal read work bounded with 1 or 1000 original Goals' }
 if (slice === 'cost') for (const name of Object.values(costNames)) fullOracle[name] = name
 const costCases = [
+  { name: 'publish-without-full-readers', file: 'packages/demand/src/demand-store.ts', build: 'demand',
+    changes: [['if (this.listeners.size) {', 'if (true) {']], test: costTest, oracle: costNames.projection },
+  { name: 'replay-projects-unrelated-goals', file: 'packages/demand/src/demand-store.ts', build: 'demand',
+    changes: [['projectDemand(originalDemand, prior.namesById)', 'projectNameHistory(prior.snapshot, prior.namesById).demands.find(goal => goal.id === originalDemand.id)!']], test: costTest, oracle: costNames.projection },
   { name: 'cached-file-version-ignores-same-inode-size-external-edit', file: 'packages/demand/src/demand-store.ts', build: 'demand',
     changes: [["[stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')", "[stat.dev, stat.ino, stat.size].join(':')"]], test: costTest, oracle: costNames.identity },
   { name: 'point-goal-read-reprojects-all-unrelated-goals', file: 'packages/demand/src/demand-store.ts', build: 'demand',
-    changes: [["const read = await this.readConfirmedSnapshot(), demand = read.demandsById.get(id)\n    if (!demand) return null\n    const { activities, ...content } = demand\n    return { ...clone(content), activities: projectActivities(activities, read.namesById) }",
+    changes: [["const read = await this.readConfirmedSnapshot(), demand = read.demandsById.get(id)\n    if (!demand) return null\n    if (options?.activity === 'latest') return projectLatestDemand(demand, read)\n    return projectDemand(demand, read.namesById)",
       "const demand = (await this.snapshot()).demands.find(entry => entry.id === id)\n    return demand ? clone(demand) : null"]], test: costTest, oracle: costNames.bounded }
 ]
 const delegationOracle = 'actual compiled delegation preserves the original authenticated Core source and canonical executor role through the mounted consumer'

@@ -173,3 +173,60 @@ it.each(['atomic-replacement', 'in-place-edit'] as const)('keeps the original re
   const latest = await reader.get('goal-0')
   expect(latest?.description).toBe(mode === 'atomic-replacement' ? 'Writer committed next snapshot' : 'External in-place next snapshot')
 })
+
+it('projects only the requested receipt and copies unrelated history once per full reader', async ({ task }) => {
+  const { root, store } = await fixture()
+  const unrelated = 'unrelated history '.repeat(4096)
+  await store.update('goal-0', { description: unrelated })
+  await seedStoredDemand(store, { id: 'active', title: 'Active' })
+  const rename = () => store.update('active', { title: 'Renamed' }, { operationId: 'rename' })
+  const append = () => store.appendActivity('active', { kind: 'note', message: 'Acknowledged', operationId: 'note', actorId: null })
+  const stringify = vi.spyOn(JSON, 'stringify')
+  const copies = () => {
+    const count = stringify.mock.results.filter(r => r.type === 'return' && typeof r.value === 'string' && r.value.includes(unrelated)).length
+    stringify.mockClear()
+    return count
+  }
+  const title = await rename(), renamed = copies()
+  const note = await append(), appended = copies()
+  const replay = await append(), repeated = copies()
+  const titleReplay = await rename(), titleRepeated = copies()
+  const inspection = await store.inspectActivity('active', 'note')
+  const page = await store.listNameChanges('active', { limit: 1 })
+  const dispatch = await store.inspectDispatch('active', 'missing')
+  const delegation = await store.inspectDelegation('active', 'missing')
+  const inspected = copies()
+  const full = await store.snapshot(), explicitlyRead = copies()
+  full.demands[0]!.description = 'edited by reader'
+  const cold = await store.get('goal-0')
+  stringify.mockClear()
+  let observed: string | undefined
+  const off = store.subscribe(snapshot => {
+    observed = snapshot.demands[0]!.description
+    snapshot.demands[0]!.description = 'edited by observer'
+    snapshot.demands[1]!.activities.length = 0
+  })
+  const changed = await store.update('active', { description: 'Changed' })
+  off()
+  const published = copies()
+  stringify.mockRestore()
+
+  Object.assign(task.meta, { benchmark: { projection: {
+    unrelatedBytes: Buffer.byteLength(unrelated), renamed, appended, repeated, titleRepeated, inspected, explicitlyRead, published
+  } } })
+  // Allow a mutable transaction copy, a durable encoding, and one copy per full reader.
+  expect(renamed).toBeLessThanOrEqual(2)
+  expect(appended).toBeLessThanOrEqual(2)
+  expect({ repeated, titleRepeated, inspected }).toEqual({ repeated: 0, titleRepeated: 0, inspected: 0 })
+  expect(explicitlyRead).toBeLessThanOrEqual(1)
+  expect(published).toBeLessThanOrEqual(3)
+  expect(observed).toBe(unrelated)
+  expect(replay).toEqual({ ...note, replayed: true })
+  expect(titleReplay.demand.activities.find(item => item.kind === 'name-change')?.nameChange).toEqual(title.nameChange)
+  expect(inspection.activity).toEqual(note.demand.activities.at(-1))
+  expect(page.records).toEqual([title.nameChange])
+  expect([dispatch, delegation]).toEqual([null, null])
+  expect(changed.demand.activities).toEqual(note.demand.activities)
+  expect(await openDemandStore({ root }).get('active')).toEqual(changed.demand)
+  expect(cold?.description).toBe(unrelated)
+})
