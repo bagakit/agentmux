@@ -9,7 +9,6 @@
   contain: layout paint;
   pointer-events: none;
   transform-origin: center;
-  will-change: transform;
   --icon-motion-iterations: infinite;
 }
 .semantic-icon-motion > .semantic-icon { flex: none; }
@@ -120,7 +119,6 @@
   --icon-selection-lens: semantic-icon-selection-lens;
   --icon-selection-page: semantic-icon-selection-page;
   --icon-selection-flag: semantic-icon-flag-once;
-  will-change: auto;
 }
 [data-semantic-icon-part^="selection-"] {
   transform-box: view-box; transform-origin: 12px 12px;
@@ -185,5 +183,5 @@
 @keyframes semantic-icon-heartbeat-once { 0%, 100% { transform: none; } 30% { transform: scale(1.28); } }
 @keyframes semantic-icon-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  .semantic-icon-motion[data-icon-animation] { --icon-motion-iterations: 0; --icon-feedback-content: none; --icon-feedback-probe: none; --icon-feedback-flag: none; --icon-feedback-heartbeat: none; animation: none; will-change: auto; }
+  .semantic-icon-motion[data-icon-animation] { --icon-motion-iterations: 0; --icon-feedback-content: none; --icon-feedback-probe: none; --icon-feedback-flag: none; --icon-feedback-heartbeat: none; animation: none; }
 }
