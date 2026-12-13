@@ -1,59 +1,18 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { HumanSource } from '@agentmux/core'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import { SearchInput } from '@agentmux/client-ui/input'
-import { hookLabels, hookStatus } from '../../lib/mote-automation'
-import { useContextRead } from '../settings/context/useContextRead'
-import { type Message, preview, readMessages, timeLabel, useInboxPages } from './inboxPages'
+import { HumanMessage, threadCount } from './HumanMessage'
+import { type Message, preview, readMessages, useInboxPages } from './inboxPages'
+import { messageTimeline } from './messageThreads'
+import './MessageTimeline.css'
 
-function MessageText({ source, event }: { source: HumanSource['source']; event: Message }) {
-  const [expanded, expand] = useState(false)
-  const { page, error, reload } = useContextRead(expanded, 'context.item', { source, sequence: event.sequence })
-  const item = expanded && page ? page.event : event
-  const shortened = item === event && event.truncated
-  return <>
-    <div className="hi-bubble" dir="auto" data-withheld={!!item.deleted || !!item.retained}>
-      {preview(item)}{shortened && '…'}
-    </div>
-    {event.truncated && <button className="hi-link" aria-expanded={expanded} onClick={() => expand(!expanded)}>
-      {expanded ? 'Collapse message' : 'Show full message'}
-    </button>}
-    {expanded && !page && <div role={error ? 'alert' : 'status'}>{error || 'Reading full message…'} <Button onClick={reload}>Retry</Button></div>}
-    {!!item.resources?.length && <details><summary>{item.resources.length} attachment references</summary>
-      {item.resources.map((id, index) => <code key={index}>{id}</code>)}</details>}
-  </>
-}
+const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 
-function HookActivity({ event }: { event: Message }) {
-  return <>{event.hooks?.map(hit => <details className="hi-hook" key={hit.receiptId}>
-    <summary>Hook · {hookLabels[hit.event]} · {hookStatus[hit.status]} · Batch {timeLabel(hit.at)}</summary>
-    <p>Batch #{hit.receiptId} recorded {new Date(hit.at).toLocaleString()}</p>
-    <p>Subscription <code>{hit.subscriptionId}</code></p>
-  </details>)}
-    {event.moreHooks && <small>Showing the five most recent matches for this message.</small>}
-  </>
-}
-
-function initials(sender: string) {
-  if (sender.includes('_')) return Array.from(sender).slice(-2).join('').toUpperCase()
-  return sender.trim().split(/\s+/u, 2).map(word => Array.from(word)[0]).join('').toUpperCase()
-}
-
-function MessageRow({ event, item, own }: { event: Message; item: HumanSource; own: boolean }) {
-  return <article className="hi-message" data-own={own}>
-    <span className="hi-avatar" aria-hidden="true">{own ? 'Me' : initials(event.senderId)}</span>
-    <div>
-      <header>
-        <bdi title={event.senderId}>{own ? 'You' : event.senderId}</bdi>
-        <time title={new Date(event.at).toLocaleString()}>{timeLabel(event.at)}</time>
-        {event.updatedAt !== undefined && !event.deleted && <small title={new Date(event.updatedAt).toLocaleString()}>Edited</small>}
-      </header>
-      {event.parentId && <small>Reply to <bdi>{event.parentId}</bdi></small>}
-      <MessageText source={item.source} event={event} />
-      <HookActivity event={event} />
-    </div>
-  </article>
+function dateBreak(event: Message, previous: Message | undefined) {
+  return (!previous || day.format(previous.at) !== day.format(event.at)) && <div className="hi-day">{day.format(event.at)}</div>
 }
 
 export function MessageTimeline({ item, collected }: { item: HumanSource; collected: boolean }) {
@@ -69,50 +28,83 @@ export function MessageTimeline({ item, collected }: { item: HumanSource; collec
   }, [collected, refresh])
   const [query, search] = useState('')
   const [hooks, onlyHooks] = useState(false)
-  const scroll = useRef<HTMLDivElement>(null)
-  const height = useRef(0)
+  const [selected, select] = useState<string>()
+  const [aboveLatest, showLatest] = useState(false)
+  const log = useRef<HTMLDivElement>(null)
+  const back = useRef<HTMLButtonElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
   const term = query.toLowerCase().trim()
-  const messages = page.items.filter(row => (!hooks || row.hooks?.length) &&
-    (!term || [preview(row), row.senderId, row.id].some(text => text.toLowerCase().includes(term)))).reverse()
+  const { rows, byMessage, byId } = useMemo(() => messageTimeline(page.items), [page.items])
+  const messages = rows.filter(row => (!hooks || row.hooks?.length) &&
+    (!term || [preview(row), row.senderId, row.id].some(text => text.toLowerCase().includes(term))))
+  const active = selected && byId.has(selected) ? byMessage.get(selected) : undefined
+  const parent = (event: Message) => event.parentId ? byId.get(event.parentId) : undefined
 
+  function latest() {
+    if (log.current) log.current.scrollTop = log.current.scrollHeight
+    showLatest(false)
+  }
+  // Loading an older change can insert an edited message anywhere by send
+  // time. Let the browser anchor the visible card instead of adding total height.
+  useLayoutEffect(latest, [page.items[0], term, hooks])
   useLayoutEffect(() => {
-    const view = scroll.current
-    if (!view || page.busy) return
-    if (height.current) view.scrollTop += view.scrollHeight - height.current
-    else view.scrollTop = view.scrollHeight
-    height.current = 0
-  }, [page.items, page.busy, hooks, term])
+    if (selected) back.current?.focus({ preventScroll: true })
+    else if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true })
+  }, [selected])
+  useEffect(() => {
+    if (selected && !active) select(undefined)
+  }, [selected, active])
 
-  return <>
-    <div className="hi-toolbar">
-      <SearchInput aria-label="Search loaded messages" clearLabel="Clear message search"
-        value={query} spellCheck={false} placeholder="Search loaded previews" onValueChange={search} />
-      <button aria-pressed={hooks} onClick={() => onlyHooks(!hooks)}>Hook matches</button>
-      <button className="icon-button" aria-label="Refresh messages" title="Refresh messages"
-        disabled={page.busy} onClick={page.refresh}>
-        <SemanticIcon name="action.refresh" size={15} />
-      </button>
+  const earlier = page.busy || page.error ? <p className="hi-info" role={page.error ? 'alert' : 'status'}>
+    {page.error || 'Reading saved messages…'} <Button onClick={page.retry}>Retry</Button>
+  </p> : page.next !== null && <button className="hi-earlier hi-link" onClick={page.more}>Load earlier changes</button>
+
+  return <div className="hi-timeline" data-thread={!!active}>
+    <div className="hi-stream">
+      <div className="hi-toolbar">
+        <SearchInput aria-label="Search loaded messages" clearLabel="Clear message search"
+          value={query} spellCheck={false} placeholder="Search loaded previews" onValueChange={search} />
+        <button aria-pressed={hooks} onClick={() => onlyHooks(!hooks)}>Hook matches</button>
+        <button className="icon-button" aria-label="Refresh messages" title="Refresh messages"
+          disabled={page.busy} onClick={page.refresh}>
+          <SemanticIcon name="action.refresh" size={15} />
+        </button>
+      </div>
+      <div className="hi-log" ref={log} tabIndex={0} aria-label="Saved messages" role="region" onScroll={({ currentTarget: view }) => {
+        showLatest(view.scrollHeight - view.clientHeight - view.scrollTop > 160)
+      }}>
+        {earlier}
+        {!messages.length && !page.error && !page.busy && <p className="hi-info">{hooks ? 'No matching Hook receipts on the loaded versions.'
+          : term ? 'No matches in the loaded message previews.' : 'No saved messages yet.'}</p>}
+        {messages.map((event, index) => {
+          const thread = byMessage.get(event.id)
+          return <div key={event.sequence} data-selected={event.id === selected}>
+            {dateBreak(event, messages[index - 1])}
+            <HumanMessage source={item.source} event={event} parent={parent(event)} topic={thread && {
+              thread, selected: active === thread, open(button) { trigger.current = button; select(event.id) }
+            }} />
+          </div>
+        })}
+      </div>
+      {aboveLatest && <ConversationLatestButton label="Latest" onClick={latest} />}
+      <div className="hi-foot">{hooks ? 'Hook times show when the batch was recorded for this version.' :
+        'Local changes · ' + rows.length + ' loaded' + (page.next !== null ? ' · Earlier changes available' : '')}</div>
     </div>
-    <div className="hi-log" ref={scroll} tabIndex={0} aria-label="Saved messages" role="region">
-      {page.busy || page.error ? <p className="hi-info" role={page.error ? 'alert' : 'status'}>
-        {page.error || 'Reading saved messages…'} <Button onClick={page.retry}>Retry</Button>
-      </p> : page.next !== null && <button className="hi-earlier hi-link" onClick={() => {
-        height.current = scroll.current?.scrollHeight ?? 0
-        page.more()
-      }}>Load earlier changes</button>}
-      {!messages.length && !page.error && !page.busy && <p className="hi-info">{hooks ? 'No matching Hook receipts on the loaded versions.'
-        : term ? 'No matches in the loaded message previews.' : 'No saved messages yet.'}</p>}
-      {messages.map((event, index) => {
-        const previous = messages[index - 1]
-        const date = new Date(event.at)
-        return <div key={event.sequence}>
-          {(!previous || new Date(previous.at).toDateString() !== date.toDateString()) &&
-            <div className="hi-day">{date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</div>}
-          <MessageRow item={item} event={event} own={event.senderId === accountId} />
-        </div>
-      })}
-    </div>
-    <div className="hi-foot">{hooks ? 'Hook times show when the batch was recorded for this version.' :
-      'Local changes · ' + page.items.length + ' loaded' + (page.next !== null ? ' · Earlier changes available' : '')}</div>
-  </>
+    {active && <aside className="hi-thread" aria-label="Message thread" key={selected}>
+      <header>
+        <button ref={back} className="icon-button" aria-label="Back to messages" title="Back to messages"
+          onClick={() => select(undefined)}><SemanticIcon name="navigation.back" size={16} /></button>
+        <h3>Thread</h3>
+        <small>{threadCount(active)} loaded</small>
+      </header>
+      <div className="hi-thread-log" tabIndex={0} role="region" aria-label="Thread messages">
+        {earlier}
+        {!active.root && <p className="hi-info">Thread root not identified in loaded messages.</p>}
+        {active.rows.map((event, index) => <div key={event.sequence} data-reply={event !== active.root}>
+          {dateBreak(event, active.rows[index - 1])}
+          <HumanMessage source={item.source} event={event} />
+        </div>)}
+      </div>
+    </aside>}
+  </div>
 }
