@@ -73,6 +73,20 @@ function providerFileGroups(members: RecoveryMember[], owners: Map<string, strin
 
 type ProviderGroup = { files: Set<string>; digest: string | undefined }
 
+/** A Session import, for example, says nothing about any other source.
+ * Replay ordinary observations oldest first so a gap survives omissions and
+ * only a later confirmed capture of that source can clear it. */
+function latestSourceGaps(ordinary: readonly Entry[]) {
+  // Provider supplements may outlive every ordinary observation of that source.
+  const incomplete = new Set<string>([providerSource])
+  for (let i = ordinary.length - 1; i >= 0; i--) {
+    const { manifest } = ordinary[i]!
+    for (const source of manifest.sources) incomplete.delete(source.id)
+    for (const gap of manifest.gaps) incomplete.add(gap.sourceId)
+  }
+  return incomplete
+}
+
 /** Several partial captures cannot replace one coherent set of files. */
 function uncoveredGroups(groups: Map<string, string[]>, newer: Map<string, ProviderGroup[]>, bindings?: Record<string, string>) {
   const sessions = new Set<string>()
@@ -104,8 +118,7 @@ function uncoveredGroups(groups: Map<string, string[]>, newer: Map<string, Provi
 export async function planRecoveryCoverage(entries: readonly Entry[], retained: Set<string>,
   confirm?: (original: ProviderBindingEvidence<RecoveryMember>, newer: RecoveryMember, sessionIds: readonly string[]) => Promise<boolean>) {
   const ordinary = entries.filter(({ manifest }) => !manifest.retainedProviderCoverage)
-  const latest = ordinary[0]?.manifest
-  const incompleteSources = new Set(latest?.gaps.map(gap => gap.sourceId))
+  const incompleteSources = latestSourceGaps(ordinary)
   let sessionWitness: { createdAt: number; database: RecoveryMember } | undefined
   const byId = new Map(entries.map(entry => [entry.manifest.generationId, entry]))
   // Process an interrupted publication after its exact parent, even when both
