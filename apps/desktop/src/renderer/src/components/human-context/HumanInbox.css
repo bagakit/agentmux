@@ -1,11 +1,11 @@
 .human-inbox {
   --hi-muted: var(--text-2);
-  flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(265px, 27vw, 330px) minmax(0, 1fr);
+  flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(248px, 24vw, 322px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr); font-size: 13px; line-height: 1.5; background: var(--surface-1);
 }
 .human-inbox :is(h3, p) { margin: 0; }
 .human-inbox h3 { font-size: 15px; font-weight: 600; }
-.human-inbox small, .human-inbox time { font-size: 11.5px; color: var(--hi-muted); }
+.human-inbox small, .human-inbox time { font-size: 11.5px; color: var(--text-3); }
 .hi-rail, .hi-room, .hi-welcome { min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .hi-rail { padding: 14px 12px; gap: 12px; background: var(--surface-2); border-right: 1px solid var(--line-soft); }
 .hi-tools { display: flex; align-items: center; gap: 10px; flex: none; }
@@ -14,10 +14,26 @@
 .hi-rows > p { padding: 16px 10px; color: var(--hi-muted); overflow-wrap: anywhere; }
 .human-inbox button.hi-row {
   display: flex; border: none; border-radius: 8px; width: 100%; align-items: center; text-align: left; gap: 9px;
-  font: inherit; background: transparent; padding: 11px 9px; margin: 0 0 2px; color: var(--text); cursor: pointer;
+  font: inherit; background: transparent; padding: 9px 10px; margin: 0 0 2px; color: var(--text); cursor: pointer;
 }
 .human-inbox button.hi-row:hover { background: var(--surface-3); }
 .human-inbox button.hi-row[aria-current] { background: var(--green-bg); box-shadow: inset 3px 0 var(--green); }
+.hi-mark {
+  --tint: var(--green);
+  position: relative; display: grid; place-items: center; flex: none;
+  width: 36px; height: 36px; margin-right: 4px; border-radius: 10px;
+  color: color-mix(in srgb, var(--tint) 32%, var(--text));
+  background: color-mix(in srgb, var(--tint) 23%, var(--surface-2));
+  font-size: 13px; font-weight: 600; line-height: 1;
+}
+.hi-mark[data-tint='1'] { --tint: #9981e9; }
+.hi-mark[data-tint='2'] { --tint: #5298de; }
+.hi-mark[data-tint='3'] { --tint: #cf9d57; }
+.hi-mark[data-tint='4'] { --tint: #cf7f91; }
+.hi-mark .human-connector-icon {
+  position: absolute; right: -4px; bottom: -4px; border: 2px solid var(--surface-2); border-radius: 6px; overflow: hidden;
+}
+.hi-mark .human-connector-icon span, .hi-identity .human-connector-icon span { display: none; }
 .hi-label { flex: 1; min-width: 0; }
 .hi-label > span:first-child { display: flex; gap: 5px; justify-content: space-between; align-items: center; font-weight: 600; font-size: 14px; }
 .hi-label time { flex: none; font-weight: 400; }
@@ -28,59 +44,44 @@
 .hi-rail .hi-find { flex: none; width: 100%; justify-content: center; min-height: 32px; }
 .hi-welcome { justify-content: center; align-items: center; text-align: center; gap: 12px; padding: 32px; }
 .hi-welcome p { color: var(--hi-muted); max-width: 40ch; margin-bottom: 6px; }
-.hi-welcome svg { color: var(--green); }
+.hi-welcome img { width: min(280px, 62%); min-height: 0; max-height: 190px; object-fit: contain; }
 .hi-room-head { padding: 14px 22px 10px; }
 .hi-room-title { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; }
-.hi-room-head > button:last-child { flex: none; }
+
 .hi-scope { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--hi-muted); padding: 0 22px 10px; font-size: 11.5px; }
 .hi-receipt { padding: 7px 22px; color: var(--green); background: var(--green-bg); overflow-wrap: anywhere; }
 .hi-receipt[role='alert'] { color: var(--text); background: var(--surface-3); }
-.hi-toolbar {
-  display: flex; flex: none; align-items: center; gap: 10px; padding: 9px 20px;
-  border-block: 1px solid var(--line-soft);
+.hi-filters { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--hi-muted); }
+.hi-filters > :first-child { width: auto; max-width: 70%; min-width: 0; }
+.hi-filters select { font-size: 12px; }
+.hi-filters > span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hi-room-title h3 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 16px; }
+.hi-identity {
+  display: flex; align-items: center; gap: 6px; padding: 0; margin-top: 3px; max-width: 100%;
+  border: 0; background: transparent; color: var(--hi-muted); font: inherit; font-size: 12px; cursor: pointer;
 }
-.hi-toolbar > :first-child { min-width: 0; flex: 1; }
-.hi-toolbar button[aria-pressed] {
-  border: 1px solid var(--line-soft); border-radius: 6px; padding: 4px 9px; background: transparent; white-space: nowrap;
-  font: inherit; font-size: 12px; cursor: pointer; color: var(--hi-muted);
+.hi-identity > span:nth-last-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hi-identity svg { flex: none; }
+.hi-identity:hover { color: var(--text); }
+.hi-collect-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; }
+.hi-reading-pane:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.hi-import {
+  overflow-y: auto; overflow-wrap: anywhere; padding: clamp(14px, 3vw, 28px); width: 100%; box-sizing: border-box;
+  overscroll-behavior: contain; border-top: 1px solid var(--line-soft);
 }
-.hi-toolbar button[aria-pressed='true'] { border-color: var(--green-line); background: var(--green-bg); color: var(--green); }
-.hi-log {
-  min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; padding: 10px 24px 16px;
-  user-select: text; overflow-wrap: anywhere;
-}
-.hi-day { text-align: center; font-size: 11.5px; color: var(--hi-muted); margin: 14px 0; }
-.hi-message { display: flex; gap: 10px; margin: 14px 0; }
-.hi-message > div { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; max-width: min(78%, 72ch); }
-.hi-message header { display: flex; gap: 8px; align-items: baseline; margin: 0 0 4px; font-size: 12px; max-width: 100%; }
-.hi-message header bdi { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hi-message time { flex: none; }
-.hi-avatar {
-  flex: none; display: grid; place-items: center; width: 33px; height: 33px; border-radius: 11px;
-  font-size: 12px; font-weight: 600; background: color-mix(in srgb, var(--blue) 14%, var(--surface-2)); color: var(--text-2);
-}
-.hi-bubble { white-space: pre-wrap; padding: 9px 13px; border-radius: 2px 12px 12px; background: var(--surface-2); max-width: 100%; font-size: 14px; line-height: 1.55; }
-.hi-message[data-own='true'] { flex-direction: row-reverse; }
-.hi-message[data-own='true'] > div { align-items: flex-end; }
-.hi-message[data-own='true'] .hi-avatar { background: var(--green-bg); color: var(--green); }
-.hi-message[data-own='true'] .hi-bubble { border-radius: 12px 2px 12px 12px; background: var(--green-bg); }
-.hi-bubble[data-withheld='true'] { color: var(--hi-muted); font-style: italic; }
-.hi-message details { font-size: 12px; color: var(--hi-muted); margin-top: 6px; max-width: 100%; }
-.hi-message summary { cursor: pointer; }
-.hi-message details code { overflow-wrap: anywhere; user-select: text; font-size: 11px; }
-.hi-message details > code { display: block; }
-.hi-hook summary { color: var(--green); font-weight: 500; }
-.hi-hook p { padding-left: 12px; }
-.human-inbox .hi-link { padding: 4px 0; cursor: pointer; border: none; background: transparent; color: var(--green); font-size: 12px; }
-.human-inbox .hi-link:hover { text-decoration: underline; }
-.hi-earlier { display: block; margin: 0 auto; }
-.hi-info, .hi-foot { font-size: 12px; text-align: center; color: var(--hi-muted); padding: 10px; }
-.hi-foot { border-top: 1px solid var(--line-soft); flex: none; }
+.hi-import > button, .hi-import > p { margin-top: 12px; }
+.hi-import.context-settings fieldset { margin-top: 16px; }
+.hi-import h3 { font-size: 16px; }
 .human-inbox .hi-back { display: none; }
+@media (max-width: 850px) {
+  .hi-room-head { flex-wrap: wrap; }
+  .hi-collect-actions { width: 100%; justify-content: start; }
+}
 @media (max-width: 720px) {
   .human-inbox { grid-template-columns: minmax(0, 1fr); }
   .human-inbox .hi-back { display: inline-flex; }
   .human-inbox[data-reading='true'] .hi-rail, .hi-welcome { display: none; }
-  .hi-room-head, .hi-receipt, .hi-toolbar, .hi-scope, .hi-log { padding-inline: 12px; gap: 7px; }
-  .hi-message > div { max-width: calc(100% - 45px); }
+  .hi-room-head, .hi-receipt, .hi-scope { padding-inline: 12px; gap: 3px 8px; }
+
 }
+.hi-mark .human-connector-icon, .hi-identity .human-connector-icon { padding: 0; min-width: 0; }

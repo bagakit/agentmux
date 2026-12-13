@@ -1,26 +1,44 @@
 import { useMemo, useState } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { SearchInput } from '@agentmux/client-ui/input'
+import { NativeSelect, SearchInput } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { HumanSource } from '@agentmux/core'
+import chart from '@agentmux/client-ui/brand/illustrations/concepts/human-source-map.avif'
 import { api } from '../../lib/api'
 import { HumanConnectorIcon, humanConnectorName, larkDocument } from '../settings/context/HumanConnectorCatalog'
 import { sourceKey } from '../settings/context/ContextConversation'
+import { savedSpanLabel } from '../settings/context/CollectionRange'
+import { ConversationCollection, type CollectionChoice } from './ConversationCollection'
 import { FindConversation } from './FindConversation'
 import { MessageTimeline } from './MessageTimeline'
 import { preview, readSources, shortDate, useInboxPages, type Conversation } from './inboxPages'
 import './HumanInbox.css'
+
+function accountLabel(id: string) {
+  return id.length > 24 ? id.slice(0, 9) + '…' + id.slice(-8) : id
+}
+
+function ConversationMark({ row }: { row: Conversation }) {
+  const name = (row.displayName || row.source.channelId).trim()
+  const words = name.match(/[\p{L}\p{N}]+/gu) ?? []
+  const initials = words.length > 1 && /^[a-z]/i.test(words[0]!)
+    ? words.slice(0, 2).map(word => Array.from(word)[0]).join('')
+    : Array.from(words[0] ?? name).slice(0, 2).join('')
+  return <span className="hi-mark" aria-hidden="true" data-tint={(name.charCodeAt(0) + name.length) % 5}>
+    {initials.toUpperCase()}<HumanConnectorIcon adapterId={row.source.adapterId} size={14} />
+  </span>
+}
 
 function ConversationRow({ row, selected, choose }: { row: Conversation; selected: boolean; choose(): void }) {
   const { latest, displayName, source } = row
   const adapter = humanConnectorName(source.adapterId)
   return <button className="hi-row" aria-current={selected ? 'true' : undefined} onClick={choose}
     title={[adapter, source.accountId, source.channelId].join(' · ')}>
-    <HumanConnectorIcon adapterId={source.adapterId} size={28} />
+    <ConversationMark row={row} />
     <span className="hi-label">
       <span><bdi>{displayName || source.channelId}</bdi>{latest && <time title={new Date(latest.at).toLocaleString()}>{shortDate(latest.at)}</time>}</span>
-      <small>{adapter} · <bdi>{source.accountId}</bdi></small>
+      <small>{adapter} · <bdi>{accountLabel(source.accountId)}</bdi></small>
       <span dir="auto">{latest ? preview(latest) : row.collectedAt === null ? 'Not collected yet' : 'No saved records'}</span>
     </span>
   </button>
@@ -32,6 +50,7 @@ export function HumanInbox() {
   const list = useInboxPages(readSources)
   const [filter, search] = useState('')
   const [selected, choose] = useState<HumanSource>()
+  const [manage, settings] = useState<string>()
   const [find, discover] = useState(false)
   const [receipts, report] = useState(new Map<string, Receipt>())
   const rows = useMemo(() => {
@@ -39,10 +58,12 @@ export function HumanInbox() {
     for (const [key, { item }] of receipts) loaded.set(key, item)
     return [...loaded.values()].sort((a, b) => (b.latest?.sequence ?? 0) - (a.latest?.sequence ?? 0))
   }, [list.items, receipts])
+  const [platform, filterBy] = useState('')
+  const platforms = [...new Set(rows.map(row => row.source.adapterId))]
   const needle = filter.trim().toLowerCase()
-  const visible = rows.filter(({ source, displayName, latest }) => !needle ||
+  const visible = rows.filter(({ source, displayName, latest }) => (!platform || platform === source.adapterId) && (!needle ||
     [displayName, source.accountId, source.channelId, humanConnectorName(source.adapterId), latest && preview(latest)]
-      .some(value => value?.toLowerCase().includes(needle)))
+      .some(value => value?.toLowerCase().includes(needle))))
   const key = selected && sourceKey(selected.source)
   const status = key ? receipts.get(key) : undefined
   const current = rows.find(item => sourceKey(item.source) === key) ?? selected
@@ -59,24 +80,35 @@ export function HumanInbox() {
     }, () => { /* The original receipt remains valid even if the optional preview cannot refresh. */ })
   }
 
-  async function collectPage(item: Conversation) {
+  async function collectPage(item: Conversation, choice: CollectionChoice = {}) {
     if (!item.enabled || receipts.get(sourceKey(item.source))?.state === 'collecting') return
     remember({ item, message: '', state: 'collecting' })
+    const { source } = item
+    let confirmed = item
     try {
+      if (choice.keepText && item.retention === 'metadata') {
+        confirmed = await api.userContext.call('context.source', {
+          source, enabled: true, retention: 'full', expectedRevision: item.revision
+        })
+      }
       const { page, ...updated } = await api.userContext.call('context.collect', {
-        source: item.source, expectedRevision: item.revision
+        source, expectedRevision: confirmed.revision, ...(choice.range && { range: choice.range })
       })
       const message = page ? !page.received ? 'No records returned'
         : page.received + ' received · ' + (page.written ? page.written + ' new or updated' : 'No changes')
         : 'Source checked. No page counts available.'
-      remember({ item: updated, message, state: 'saved' })
+      remember({ item: updated, message: (confirmed !== item ? 'Full messages enabled. ' : '') + message, state: 'saved' })
     } catch (error) {
-      remember({ item, message: presentError(error) || 'Collection unconfirmed. Check the original source.', state: 'failed' })
+      const reason = presentError(error) || 'Check the original source.'
+      const message = confirmed !== item ? 'Full messages enabled. Import unconfirmed. ' + reason : reason
+      remember({ item: confirmed, message, state: 'failed' })
     }
   }
 
   if (find) return <FindConversation collecting={source => receipts.get(sourceKey(source))?.state === 'collecting'} onBack={() => discover(false)} onOpen={(item, collect) => {
     search('')
+    filterBy('')
+    settings(undefined)
     discover(false)
     choose(item)
     if (collect) void collectPage(item)
@@ -98,9 +130,16 @@ export function HumanInbox() {
       </div>
       <SearchInput aria-label="Search loaded conversations" clearLabel="Clear conversation search"
         placeholder="Name, account or preview" value={filter} onValueChange={search} />
+      {(platforms.length > 1 || platform) && <div className="hi-filters">
+        <NativeSelect aria-label="Filter by connector" value={platform} onChange={e => filterBy(e.target.value)}>
+          <option value="">All connectors</option>
+          {platforms.map(id => <option key={id} value={id}>{humanConnectorName(id)}</option>)}
+        </NativeSelect>
+        <span>{visible.length} {needle || platform ? 'matched' : 'loaded'}</span>
+      </div>}
       <div className="hi-rows">
         {visible.map(row => <ConversationRow key={sourceKey(row.source)} row={row}
-          selected={key === sourceKey(row.source)} choose={() => choose(row)} />)}
+          selected={key === sourceKey(row.source)} choose={() => { settings(undefined); choose(row) }} />)}
         {list.error && <p role="alert">{list.error} <Button onClick={list.retry}>Retry</Button></p>}
         {!list.busy && !list.error && !visible.length && <p>{needle ? 'No matches in loaded conversations.' : 'No saved conversations yet.'}</p>}
         {list.busy ? <p role="status">Reading conversations… <Button onClick={list.retry}>Retry</Button></p> :
@@ -112,31 +151,49 @@ export function HumanInbox() {
     </aside>
     {current && key ? <section className="hi-room" aria-label="Conversation">
       <div className="hi-tools hi-room-head">
-        <button className="icon-button hi-back" aria-label="Back to conversations" onClick={() => choose(undefined)}>
+        <button className="icon-button hi-back" aria-label="Back to conversations" onClick={() => { settings(undefined); choose(undefined) }}>
           <SemanticIcon name="navigation.back" size={16} />
         </button>
-        <HumanConnectorIcon adapterId={current.source.adapterId} size={25} />
         <div className="hi-room-title">
           <h3><bdi>{current.displayName || current.source.channelId}</bdi></h3>
-          <small>{humanConnectorName(current.source.adapterId)} · <bdi>{current.source.accountId}</bdi>
-            {current.displayName && <> · <bdi>{current.source.channelId}</bdi></>}</small>
+          <button className="hi-identity" title={[current.source.accountId, current.source.channelId, current.collectedAt !== null &&
+              'Checked ' + new Date(current.collectedAt).toLocaleString()].filter(Boolean).join(' · ')} aria-expanded={manage === key}
+            onClick={() => settings(manage === key ? undefined : key)}>
+            <HumanConnectorIcon adapterId={current.source.adapterId} size={14} />
+            <span>{humanConnectorName(current.source.adapterId)} · <bdi>{accountLabel(current.source.accountId)}</bdi>
+              {current.displayName && <> · <bdi>{current.source.channelId}</bdi></>}</span>
+            <SemanticIcon name="status.info" size={13} aria-hidden="true" />
+          </button>
         </div>
-        {current.enabled && <Button variant="primary" onClick={() => void collectPage(current)} disabled={collecting}>
-          {collecting ? 'Collecting…' : current.more ? 'Collect next page'
-            : current.range && current.coverage === 'partial' ? 'Resume backfill' : 'Collect now'}
-        </Button>}
+        {current.enabled && manage !== key && <div className="hi-collect-actions">
+          {current.source.adapterId !== larkDocument.id && (current.retention === 'metadata' || current.coverage !== 'partial') &&
+            <Button variant={current.retention === 'metadata' ? 'primary' : 'secondary'} disabled={collecting} onClick={() => settings(key)}>
+              {current.retention === 'metadata' ? 'Import text…' : 'Choose dates'}
+            </Button>}
+          <Button onClick={() => void collectPage(current)} disabled={collecting}>
+            {collecting ? 'Collecting…' : current.issue ? 'Retry page' : current.more ? 'Collect next page'
+              : current.range && current.coverage === 'partial' ? 'Resume backfill'
+              : current.retention === 'metadata' && current.source.adapterId !== larkDocument.id ? 'Collect details' : 'Collect now'}
+          </Button>
+        </div>}
       </div>
       <div className="hi-scope">
         <span>{!current.enabled ? 'Collection off' : current.continuous ? 'Background' : 'On demand'}</span>
         <span>{current.source.adapterId === larkDocument.id ? 'Latest edit only' :
           current.retention === 'metadata' ? 'New records · metadata only' : 'Full messages'}</span>
-        {current.collectedAt !== null && <span>Checked {new Date(current.collectedAt).toLocaleString()}</span>}
+        {current.savedSpan !== undefined && <span title="Earliest and latest saved records may have gaps between them.">
+          {savedSpanLabel(current.savedSpan, true)}
+        </span>}
       </div>
       {status && status.message && <p className="hi-receipt" role={status.state === 'failed' ? 'alert' : 'status'}>{status.message}</p>}
       {current.issue && <p className="hi-receipt" role="alert">{current.issue}</p>}
-      <MessageTimeline key={key} item={current} collected={!!status && status.state === 'saved'} />
+      {manage === key && <ConversationCollection key={key} item={current} busy={collecting} back={() => settings(undefined)}
+        collect={choice => { settings(undefined); void collectPage(current, choice) }} />}
+      <div className="hi-reading-pane" hidden={manage === key}>
+        <MessageTimeline key={key} item={current} collected={!!status && status.state === 'saved'} />
+      </div>
     </section> : <div className="hi-welcome">
-      <SemanticIcon name="object.session-messages" size={32} />
+      <img src={chart} alt="" draggable={false} />
       <h3>Read your saved messages</h3>
       <p>Choose a conversation to see local history and Hook activity. Opening it won’t mark anything as read on the platform.</p>
       <Button variant="primary" onClick={() => discover(true)}>Find a conversation</Button>

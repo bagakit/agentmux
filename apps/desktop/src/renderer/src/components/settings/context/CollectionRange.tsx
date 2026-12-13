@@ -5,11 +5,13 @@ import './collection-range.css'
 
 const day = 86_400_000
 
+export function recentDates(days: number) {
+  const end = Date.now()
+  return { from: localDateTime(end - days * day), to: localDateTime(end) }
+}
+
 export function CollectionRange({ value, onChange }: { value: RangeDraft; onChange(value: RangeDraft): void }) {
-  function preset(days: number) {
-    const end = Date.now()
-    onChange({ from: localDateTime(end - days * day), to: localDateTime(end) })
-  }
+  function preset(days: number) { onChange(recentDates(days)) }
   return <>
     <div className="context-actions" role="group" aria-label="Fill collection dates">
       <Button onClick={() => preset(7)}>Last 7 days</Button>
@@ -33,10 +35,12 @@ function duration(ms: number) {
   return (ms ? '≈' : '') + parts.join(' ')
 }
 
-export function savedSpanLabel(span: Span): string {
+export function savedSpanLabel(span: Span, compact = false): string {
   if (span === undefined) return 'Saved span unavailable'
   if (span === null) return 'No saved records'
-  const first = formatEndpoint(span.earliestAt)
+  const first = compact ? new Date(span.earliestAt).toLocaleString(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+  }) : formatEndpoint(span.earliestAt)
   if (span.earliestAt === span.latestAt) return 'One timestamp · ' + first
   return duration(span.latestAt - span.earliestAt) + ' · Earliest ' + first
 }
