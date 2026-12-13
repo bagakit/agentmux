@@ -706,6 +706,40 @@ it('renders split original UTF-8 from byte-only Desktop events', async () => {
 
 const noNativeQueries = { profile: 'native_dsr_da', queryEndBytes: [] } as const
 
+it('keeps a fragmented hidden burst live through a blocked parser and resumes foreground input', async ({ task }) => {
+  const terminal = await ready(replay(''))
+  await render(session, false)
+  const held = holdWrite(terminal, 'H')
+  const before = fixture.writes.length
+  const count = 8192
+  await act(async () => {
+    receive(output(0, 'H', noNativeQueries))
+    await held.started
+    try {
+      for (let i = 0; i < count; i++) receive(output(i + 1, '.', noNativeQueries))
+      const query = '\x1b[6n'
+      receive(output(count + 1, query + 'Tail', { ...noNativeQueries, queryEndBytes: [count + 1 + query.length] }))
+      const cost = rendererPerformance.snapshot().terminals[0]!.liveDelivery
+      expect(cost.events).toBe(count + 2)
+      expect(cost.evictedBytes).toBe(0)
+    } finally { held.release() }
+    await vi.waitFor(() => expect(contents(terminal)).toContain('Tail'))
+  })
+  expect(contents(terminal).replace(/\n/g, '')).toBe('H' + '.'.repeat(count) + 'Tail')
+  expect(fixture.writes.slice(before)).toHaveLength(2)
+  const { events, bytes, peakQueuedItems, evictedBytes } = rendererPerformance.snapshot().terminals[0]!.liveDelivery
+  Object.assign(task.meta, { benchmark: { fragmented: {
+    events, bytes, peakQueuedItems, evictedBytes, writes: fixture.writes.length - before
+  } } })
+  expect(recover).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+  await render(session, true)
+  await act(async () => { terminal.input('continued input', true) })
+  expect(write.mock.calls.map(([target, data, source]) => [target, data, source])).toEqual([
+    [session.control, 'continued input', 'user']
+  ])
+})
+
 it('batches periodic hidden output from the first queued byte and dispatches the idle head immediately', async () => {
   const terminal = await ready(replay(''))
   await render(session, false)
