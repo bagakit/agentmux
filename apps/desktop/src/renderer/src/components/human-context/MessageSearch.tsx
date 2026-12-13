@@ -59,7 +59,7 @@ export function useMessageSearch(rows: Message[], saved?: { query: string; hooks
       if (closest) land({ id: closest.id, offset: 36 })
     }
   }
-  return { query, hooks, input, term, results, scope, filtering, inResults: filtering && !reveal,
+  return { rows, query, hooks, input, term, results, scope, filtering, inResults: filtering && !reveal,
     messages: reveal ? rows : results, landing, reveal, open, back, change, earlier }
 }
 
@@ -73,10 +73,10 @@ export function MessageSearchBar({ search, page, scan, threadOpen, filter, backT
   children: ReactNode
 }) {
   const { input, query, hooks, inResults, filtering, results, reveal } = search
-  const placeholder = hooks ? 'Search Hook matches' : page.next !== null || !page.items.length
+  const placeholder = hooks ? 'Search Hook matches' : page.next !== null || !search.rows.length
     ? 'Search this chat'
-    : 'Search ' + page.items.length + (page.items.length === 1 ? ' loaded message' : ' loaded messages')
-  const limited = search.term && page.items.some(row => row.truncated || row.retained === 'metadata')
+    : 'Search ' + search.rows.length + (search.rows.length === 1 ? ' loaded message' : ' loaded messages')
+  const limited = search.term && search.rows.some(row => row.truncated || row.retained === 'metadata')
   const resultButton = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
     if (reveal) resultButton.current?.focus({ preventScroll: true })
@@ -93,12 +93,12 @@ export function MessageSearchBar({ search, page, scan, threadOpen, filter, backT
         }} />
       {children}
       <button aria-pressed={hooks} aria-label="Hook matches"
-        aria-description={hooks ? results.length + ' of ' + page.items.length + ' checked. Clear Hook filter.' : undefined}
+        aria-description={hooks ? results.length + ' of ' + search.rows.length + ' checked. Clear Hook filter.' : undefined}
         title={hooks ? 'Clear Hook filter' : 'Hook times show when the batch was recorded for this version.'}
         onClick={() => filter(query, !hooks)}>
         {hooks && <SemanticIcon name="control.checkbox-checked" size={14} aria-hidden="true" />}
         Hook matches
-        {hooks && <><span>{results.length}/{page.items.length}</span><SemanticIcon name="action.close" size={13} aria-hidden="true" /></>}
+        {hooks && <><span>{results.length}/{search.rows.length}</span><SemanticIcon name="action.close" size={13} aria-hidden="true" /></>}
       </button>
       <button className="icon-button" aria-label="Refresh messages" title="Refresh messages"
         disabled={page.busy} onClick={() => { scan.stop(); page.refresh() }}>
@@ -110,7 +110,7 @@ export function MessageSearchBar({ search, page, scan, threadOpen, filter, backT
         <SemanticIcon name="navigation.back" size={13} />Back to results
       </button> : <>
         {(!hooks || limited) && <span role="status">
-          {!hooks && <>{results.length} {results.length === 1 ? 'match' : 'matches'} · {page.items.length} checked</>}
+          {!hooks && <>{results.length} {results.length === 1 ? 'match' : 'matches'} · {search.rows.length} checked</>}
           {limited && <span title="Missing text and text beyond a preview are not searched.">{!hooks && ' · '}Partial text</span>}
         </span>}
         {page.error ? <span role="alert">{page.error} <Button onClick={threadOpen ? page.retry : scan.retry}>Retry</Button></span> :

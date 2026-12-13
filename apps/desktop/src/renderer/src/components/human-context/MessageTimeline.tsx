@@ -8,7 +8,6 @@ import { sourceKey } from '../settings/context/ContextConversation'
 import { HumanMessage, editedMessage, hasSavedText, missingBody, threadCount } from './HumanMessage'
 import { MessageMediaSession, MatchTerm, mediaRevision, MessageMediaScope } from './MessageContent'
 import { type Message, readMessages, useInboxPages } from './inboxPages'
-import { messageTimeline } from './messageThreads'
 import { useEarlierPages, type HistoryPage } from './earlierPages'
 import { createReadingMemory, useReadingPosition } from './readingPosition'
 import { ArchiveBrowser } from './ArchiveBrowser'
@@ -133,11 +132,10 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   const [selected, select] = useState(saved?.selected)
   const back = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const { rows, byMessage, byId } = useMemo(() => messageTimeline(page.items), [page.items])
+  const savedTopic = useSavedTopic(item, page.items, page.next !== null, !!anchor, selected, refreshKey)
+  const { rows, byMessage, byId } = savedTopic.timeline
   const search = useMessageSearch(rows, saved)
   const { query, hooks, term, filtering, inResults, messages, landing } = search
-  const opened = selected && byId.has(selected) ? byMessage.get(selected) : undefined
-  const savedTopic = useSavedTopic(item, opened, selected)
   const active = savedTopic.topic
   // Viewing a Hook hit in context must keep even a metadata-only row visible.
   const details = useMemo(() => rows.filter(missingBody), [rows])
@@ -270,7 +268,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
                 } : undefined}
                 continuation={!term && !hooks && !thread && !!prior && !byMessage.has(prior.id) && continues(event, prior)}
                 topic={thread && {
-                  thread, selected: opened === thread, open(button) { scan.stop(); trigger.current = button; select(event.id) }
+                  thread, selected: active === thread, open(button) { scan.stop(); trigger.current = button; select(event.id) }
                 }} />
             </div>
           })}</div></MatchTerm.Provider>
