@@ -357,6 +357,7 @@ export class AgentMuxStorageRecovery {
   private async verifyObject(member: Pick<RecoveryMember, 'sha256' | 'bytes'>, force = false, cost?: CaptureCost): Promise<RecoveryObjectCheck> {
     const path = this.blobPath(member.sha256), before = await lstat(path, { bigint: true }), checked = this.objectChecks.get(member.sha256)
     if (!before.isFile() || (before.mode & 0o077n) !== 0n) invalid('A recovery object is not a protected regular file.')
+    if (!Number.isSafeInteger(member.bytes) || before.size !== BigInt(member.bytes)) invalid('A retained recovery member is corrupt or incomplete.')
     const observed = stamp(before), unchanged = checked?.stamp === observed && checked.bytes === member.bytes
     if (!force && unchanged) return checked
     const actual = await hashRecoveryFile(path)
@@ -528,10 +529,15 @@ export class AgentMuxStorageRecovery {
     if (manifest.schema !== 'agentmux.recovery-generation.v1' || manifest.namespace !== this.namespace || manifest.generationId !== generationId || !Array.isArray(manifest.sources) || !Array.isArray(manifest.gaps)) invalid('The recovery generation belongs to another namespace or is unreadable.')
     if (!validRetainedProviderCoverage(manifest)) invalid('The retained Provider coverage does not identify its original cut.')
     const keys = new Set<string>()
+    const forced = force ? new Set<string>() : undefined
     for (const source of manifest.sources) for (const member of source.members) {
       const key = JSON.stringify([source.id, member.id]); if (keys.has(key)) invalid('An original recovery source is ambiguous.'); keys.add(key)
       if (!isAbsolute(member.target) || !['file', 'session-database'].includes(member.kind)) invalid('Invalid recovery member.')
-      if (selected === undefined || selected.has(key)) await this.verifyObject(member, force)
+      if (selected === undefined || selected.has(key)) {
+        // Force one fresh digest per selected object. Each reference still checks its size and physical version.
+        await this.verifyObject(member, forced !== undefined && !forced.has(member.sha256))
+        forced?.add(member.sha256)
+      }
     }
     return { manifest, hash: recoveryDigest(bytes), revision: stamp(before) }
   }
