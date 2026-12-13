@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useContext, useMemo, useState } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, SearchInput } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { HumanSource } from '@agentmux/core'
 import chart from '@agentmux/client-ui/brand/illustrations/concepts/human-source-map.avif'
+import { SettingsNavigation } from '../SettingsNavigation'
 import { api } from '../../lib/api'
 import { HumanConnectorIcon, humanConnectorName, larkDocument } from '../settings/context/HumanConnectorCatalog'
 import { sourceKey } from '../settings/context/ContextConversation'
@@ -15,30 +16,38 @@ import { MessageTimeline } from './MessageTimeline'
 import { preview, readSources, shortDate, useInboxPages, type Conversation } from './inboxPages'
 import './HumanInbox.css'
 
-function accountLabel(id: string) {
+function shortId(id: string) {
   return id.length > 24 ? id.slice(0, 9) + '…' + id.slice(-8) : id
 }
 
+function conversationTitle({ displayName, source }: HumanSource) {
+  return displayName || shortId(source.channelId)
+}
+
 function ConversationMark({ row }: { row: Conversation }) {
-  const name = (row.displayName || row.source.channelId).trim()
+  const name = conversationTitle(row).trim()
   const words = name.match(/[\p{L}\p{N}]+/gu) ?? []
   const initials = words.length > 1 && /^[a-z]/i.test(words[0]!)
     ? words.slice(0, 2).map(word => Array.from(word)[0]).join('')
     : Array.from(words[0] ?? name).slice(0, 2).join('')
   return <span className="hi-mark" aria-hidden="true" data-tint={(name.charCodeAt(0) + name.length) % 5}>
-    {initials.toUpperCase()}<HumanConnectorIcon adapterId={row.source.adapterId} size={14} />
+    {row.displayName ? initials.toUpperCase() : <SemanticIcon name="object.human-context" size={19} />}
+    <HumanConnectorIcon adapterId={row.source.adapterId} size={14} />
   </span>
 }
 
-function ConversationRow({ row, selected, choose }: { row: Conversation; selected: boolean; choose(): void }) {
-  const { latest, displayName, source } = row
+function ConversationRow({ row, selected, disambiguate, choose }: {
+  row: Conversation; selected: boolean; disambiguate: boolean; choose(): void
+}) {
+  const { latest, source } = row
   const adapter = humanConnectorName(source.adapterId)
+  const identity = [row.displayName, adapter, source.accountId, source.channelId].filter(Boolean).join(' · ')
   return <button className="hi-row" aria-current={selected ? 'true' : undefined} onClick={choose}
-    title={[adapter, source.accountId, source.channelId].join(' · ')}>
+    title={identity} aria-label={disambiguate ? identity : undefined}>
     <ConversationMark row={row} />
     <span className="hi-label">
-      <span><bdi>{displayName || source.channelId}</bdi>{latest && <time title={new Date(latest.at).toLocaleString()}>{shortDate(latest.at)}</time>}</span>
-      <small>{adapter} · <bdi>{accountLabel(source.accountId)}</bdi></small>
+      <span><bdi>{conversationTitle(row)}</bdi>{latest && <time title={new Date(latest.at).toLocaleString()}>{shortDate(latest.at)}</time>}</span>
+      {disambiguate && <small>{adapter} · <bdi>{shortId(source.accountId)}</bdi> · <bdi>{shortId(source.channelId)}</bdi></small>}
       <span dir="auto">{latest ? preview(latest) : row.collectedAt === null ? 'Not collected yet' : 'No saved records'}</span>
     </span>
   </button>
@@ -47,6 +56,7 @@ function ConversationRow({ row, selected, choose }: { row: Conversation; selecte
 type Receipt = { item: Conversation; message: string; state: 'collecting' | 'failed' | 'saved' | 'opened' }
 
 export function HumanInbox() {
+  const navigation = useContext(SettingsNavigation)
   const list = useInboxPages(readSources)
   const [filter, search] = useState('')
   const [selected, choose] = useState<HumanSource>()
@@ -58,6 +68,15 @@ export function HumanInbox() {
     for (const [key, { item }] of receipts) loaded.set(key, item)
     return [...loaded.values()].sort((a, b) => (b.latest?.sequence ?? 0) - (a.latest?.sequence ?? 0))
   }, [list.items, receipts])
+  // Disambiguate names across the loaded directory, including filtered-out accounts.
+  const titleCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const row of rows) {
+      const title = conversationTitle(row)
+      counts.set(title, (counts.get(title) ?? 0) + 1)
+    }
+    return counts
+  }, [rows])
   const [platform, filterBy] = useState('')
   const platforms = [...new Set(rows.map(row => row.source.adapterId))]
   const needle = filter.trim().toLowerCase()
@@ -67,7 +86,9 @@ export function HumanInbox() {
   const key = selected && sourceKey(selected.source)
   const status = key ? receipts.get(key) : undefined
   const current = rows.find(item => sourceKey(item.source) === key) ?? selected
-  const collecting = !!status && status.state === 'collecting'
+  const collecting = status?.state === 'collecting'
+  const isDocument = current?.source.adapterId === larkDocument.id
+  const canImport = current?.enabled && !isDocument && current.retention === 'metadata'
 
   // Keep the page cursor and every other conversation intact while this source changes.
   function remember(receipt: Receipt) {
@@ -105,7 +126,7 @@ export function HumanInbox() {
     }
   }
 
-  if (find) return <FindConversation collecting={source => receipts.get(sourceKey(source))?.state === 'collecting'} onBack={() => discover(false)} onOpen={(item, collect) => {
+  function openSource(item: HumanSource, collect: boolean) {
     search('')
     filterBy('')
     settings(undefined)
@@ -115,11 +136,15 @@ export function HumanInbox() {
     else if (receipts.get(sourceKey(item.source))?.state !== 'collecting') {
       remember({ item, state: 'opened', message: 'Opened saved history only. Existing collection settings were kept.' })
     }
-  }} />
-  return <div className="human-inbox" data-reading={!!current}>
+  }
+
+  // Keep the reader and its unsaved date edit mounted while browsing the directory.
+  const finder = find && <FindConversation collecting={source => receipts.get(sourceKey(source))?.state === 'collecting'}
+    onBack={() => discover(false)} onOpen={openSource} />
+  const inbox = <div className="human-inbox" data-reading={!!current} hidden={find}>
     <aside aria-label="Saved conversations" className="hi-rail">
-      <div className="hi-tools">
-        <h3>Conversations</h3>
+      <header className="hi-tools hi-titlebar">
+        <h2><SemanticIcon name="object.human-context" size={18} aria-hidden="true" />Human Context</h2>
         <button type="button" aria-label="Refresh conversations" title="Refresh local history" className="icon-button"
           disabled={list.busy} onClick={() => {
             report(last => new Map([...last].filter(([, receipt]) => receipt.state === 'collecting')))
@@ -127,60 +152,67 @@ export function HumanInbox() {
           }}>
           <SemanticIcon name="action.refresh" size={15} />
         </button>
-      </div>
+      </header>
       <SearchInput aria-label="Search loaded conversations" clearLabel="Clear conversation search"
-        placeholder="Name, account or preview" value={filter} onValueChange={search} />
-      {(platforms.length > 1 || platform) && <div className="hi-filters">
-        <NativeSelect aria-label="Filter by connector" value={platform} onChange={e => filterBy(e.target.value)}>
+        placeholder="Search saved conversations" value={filter} onValueChange={search} />
+      <div className="hi-filters">
+        {platforms.length > 1 || platform ? <NativeSelect aria-label="Filter by connector" value={platform} onChange={e => filterBy(e.target.value)}>
           <option value="">All connectors</option>
           {platforms.map(id => <option key={id} value={id}>{humanConnectorName(id)}</option>)}
-        </NativeSelect>
+        </NativeSelect> : <h3>Conversations</h3>}
         <span>{visible.length} {needle || platform ? 'matched' : 'loaded'}</span>
-      </div>}
+      </div>
       <div className="hi-rows">
         {visible.map(row => <ConversationRow key={sourceKey(row.source)} row={row}
-          selected={key === sourceKey(row.source)} choose={() => { settings(undefined); choose(row) }} />)}
+          disambiguate={(titleCounts.get(conversationTitle(row)) ?? 0) > 1} selected={key === sourceKey(row.source)}
+          choose={() => { if (key !== sourceKey(row.source)) { settings(undefined); choose(row) } }} />)}
         {list.error && <p role="alert">{list.error} <Button onClick={list.retry}>Retry</Button></p>}
-        {!list.busy && !list.error && !visible.length && <p>{needle ? 'No matches in loaded conversations.' : 'No saved conversations yet.'}</p>}
+        {!list.busy && !list.error && !visible.length && <p>{needle || platform ? 'No matches in loaded conversations.' : 'No saved conversations yet.'}</p>}
         {list.busy ? <p role="status">Reading conversations… <Button onClick={list.retry}>Retry</Button></p> :
           list.next && !list.error && <Button onClick={list.more}>Load more conversations</Button>}
       </div>
-      <Button className="hi-find" onClick={() => discover(true)}>
-        <SemanticIcon name="action.search" size={15} />Find a conversation
-      </Button>
+      <div className="hi-tools hi-rail-actions">
+        <Button className="hi-find" onClick={() => discover(true)}>
+          <SemanticIcon name="action.add-item" size={15} />Find a conversation
+        </Button>
+        {navigation && <button className="icon-button" aria-label="Manage sources" title="Manage sources"
+          onClick={() => navigation.open('context-sources')}><SemanticIcon name="object.settings" size={16} /></button>}
+      </div>
     </aside>
     {current && key ? <section className="hi-room" aria-label="Conversation">
       <div className="hi-tools hi-room-head">
-        <button className="icon-button hi-back" aria-label="Back to conversations" onClick={() => { settings(undefined); choose(undefined) }}>
+        <button className="icon-button hi-back" aria-label={manage === key ? 'Back to chat' : 'Back to conversations'}
+          onClick={() => manage === key ? settings(undefined) : choose(undefined)}>
           <SemanticIcon name="navigation.back" size={16} />
         </button>
+        <ConversationMark row={current} />
         <div className="hi-room-title">
-          <h3><bdi>{current.displayName || current.source.channelId}</bdi></h3>
+          <h3 title={current.displayName || current.source.channelId}><bdi>{conversationTitle(current)}</bdi></h3>
           <button className="hi-identity" title={[current.source.accountId, current.source.channelId, current.collectedAt !== null &&
               'Checked ' + new Date(current.collectedAt).toLocaleString()].filter(Boolean).join(' · ')} aria-expanded={manage === key}
             onClick={() => settings(manage === key ? undefined : key)}>
-            <HumanConnectorIcon adapterId={current.source.adapterId} size={14} />
-            <span>{humanConnectorName(current.source.adapterId)} · <bdi>{accountLabel(current.source.accountId)}</bdi>
-              {current.displayName && <> · <bdi>{current.source.channelId}</bdi></>}</span>
+            <span>{humanConnectorName(current.source.adapterId)} · <bdi>{shortId(current.source.accountId)}</bdi></span>
             <SemanticIcon name="status.info" size={13} aria-hidden="true" />
           </button>
         </div>
         {current.enabled && manage !== key && <div className="hi-collect-actions">
-          {current.source.adapterId !== larkDocument.id && (current.retention === 'metadata' || current.coverage !== 'partial') &&
-            <Button variant={current.retention === 'metadata' ? 'primary' : 'secondary'} disabled={collecting} onClick={() => settings(key)}>
-              {current.retention === 'metadata' ? 'Import text…' : 'Choose dates'}
+          {!isDocument && (canImport || current.coverage !== 'partial') &&
+            <Button disabled={collecting} onClick={() => settings(key)}>
+              <SemanticIcon name={canImport ? 'action.download' : 'control.date-open'} size={14} aria-hidden="true" />
+              {canImport ? 'Import text…' : 'Choose dates'}
             </Button>}
-          <Button onClick={() => void collectPage(current)} disabled={collecting}>
+          <Button onClick={() => void collectPage(current)} disabled={collecting}
+            title={canImport ? 'Check for new message details without saving text' : 'Continue from the current collection position'}>
             {collecting ? 'Collecting…' : current.issue ? 'Retry page' : current.more ? 'Collect next page'
               : current.range && current.coverage === 'partial' ? 'Resume backfill'
-              : current.retention === 'metadata' && current.source.adapterId !== larkDocument.id ? 'Collect details' : 'Collect now'}
+              : canImport ? 'Collect details' : 'Collect now'}
           </Button>
         </div>}
       </div>
       <div className="hi-scope">
-        <span>{!current.enabled ? 'Collection off' : current.continuous ? 'Background' : 'On demand'}</span>
-        <span>{current.source.adapterId === larkDocument.id ? 'Latest edit only' :
-          current.retention === 'metadata' ? 'New records · metadata only' : 'Full messages'}</span>
+        <span data-automatic={current.enabled && !!current.continuous}>{!current.enabled ? 'Collection off' : current.continuous ? 'Background' : 'On demand'}</span>
+        <span>{isDocument ? 'Latest edit only' :
+          current.retention === 'metadata' ? 'Details only' : 'Full messages'}</span>
         {current.savedSpan !== undefined && <span title="Earliest and latest saved records may have gaps between them.">
           {current.savedSpan && 'Saved · '}{savedSpanLabel(current.savedSpan, true)}
         </span>}
@@ -190,13 +222,16 @@ export function HumanInbox() {
       {manage === key && <ConversationCollection key={key} item={current} busy={collecting} back={() => settings(undefined)}
         collect={choice => { settings(undefined); void collectPage(current, choice) }} />}
       <div className="hi-reading-pane" hidden={manage === key}>
-        <MessageTimeline key={key} item={current} collected={!!status && status.state === 'saved'} />
+        <MessageTimeline key={key} item={current} collected={status?.state === 'saved'} collecting={collecting}
+          onImport={canImport ? () => settings(key) : undefined} />
       </div>
     </section> : <div className="hi-welcome">
       <img src={chart} alt="" draggable={false} />
-      <h3>Read your saved messages</h3>
-      <p>Choose a conversation to see local history and Hook activity. Opening it won’t mark anything as read on the platform.</p>
-      <Button variant="primary" onClick={() => discover(true)}>Find a conversation</Button>
+      <h3>{rows.length ? 'Open a conversation' : 'Your conversations, together'}</h3>
+      <p>{rows.length ? 'Read saved messages, explore threads and see which messages triggered a Hook. Reading here won’t change read status on the platform.'
+        : 'Find a conversation to save messages on this device. You choose what to collect and what to share.'}</p>
+      {!rows.length && <Button variant="primary" onClick={() => discover(true)}>Find a conversation</Button>}
     </div>}
   </div>
+  return <>{finder}{inbox}</>
 }

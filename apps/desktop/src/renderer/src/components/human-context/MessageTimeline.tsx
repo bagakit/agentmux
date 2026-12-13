@@ -30,7 +30,7 @@ function DetailsOverview({ rows, onImport, pending, collecting, expanded, toggle
         {pending ? 'Review pending import' : 'Choose dates to import'}
       </Button>
     </>}
-    <p>Metadata only · {rows.length} {rows.length === 1 ? 'message' : 'messages'} loaded{hits > 0 && ' · ' + hits + ' with Hook activity'}</p>
+    <p>Details only · {rows.length} {rows.length === 1 ? 'message' : 'messages'} loaded{hits > 0 && ' · ' + hits + ' with Hook activity'}</p>
     <button className="hi-link" aria-expanded={expanded} onClick={toggle}>
       {expanded ? 'Hide details' : 'Show details'}
       <SemanticIcon name={expanded ? 'navigation.up' : 'navigation.down'} size={13} aria-hidden="true" />
@@ -123,8 +123,8 @@ export function MessageTimeline({ item, collected, onImport, collecting = false 
         })}
       </div>
       {aboveLatest && <ConversationLatestButton label="Latest" onClick={latest} />}
-      <div className="hi-foot">{hooks ? 'Hook times show when the batch was recorded for this version.' :
-        'Local changes · ' + rows.length + ' loaded' + (page.next !== null ? ' · Earlier changes available' : '')}</div>
+      {!overview && <div className="hi-foot">{hooks ? 'Hook times show when the batch was recorded for this version.' :
+        'Local changes · ' + rows.length + ' loaded' + (page.next !== null ? ' · Earlier changes available' : '')}</div>}
     </div>
     {active && <aside className="hi-thread" aria-label="Message thread" key={selected}>
       <header>

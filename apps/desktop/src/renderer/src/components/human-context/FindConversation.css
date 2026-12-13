@@ -1,9 +1,12 @@
+.inbox-find::before {
+  content: ''; display: block; position: absolute; inset: 0 0 auto 0; height: 32px; -webkit-app-region: drag;
+}
 .inbox-find {
-  min-width: 0;
+  position: relative; min-width: 0;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: clamp(14px, 3vw, 32px);
+  padding: 42px clamp(14px, 3vw, 32px) 20px;
 }
 .inbox-find .context-settings {
   display: grid;

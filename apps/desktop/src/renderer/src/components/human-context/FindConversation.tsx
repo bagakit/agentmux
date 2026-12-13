@@ -65,7 +65,7 @@ export function FindConversation({ collecting, onBack, onOpen }: FindProps) {
             {ready && <div className="inbox-find__save">
               <p>Account <bdi>{account.accountId}</bdi> · Collect one page on this Host. New sources are on demand. No access is granted to a Mote.</p>
               <SegmentedControl aria-label="Keep from new messages" value={retention}
-                options={[{ value: 'full', label: 'Full messages' }, { value: 'metadata', label: 'Metadata only' }]}
+                options={[{ value: 'full', label: 'Full messages' }, { value: 'metadata', label: 'Details only' }]}
                 onValueChange={value => { retain(value); action.resolve() }} />
               <p>{retention === 'full' ? 'Keep message text for this and future collections.' :
                 'Keep sender, time, ID and type without message text.'}</p>

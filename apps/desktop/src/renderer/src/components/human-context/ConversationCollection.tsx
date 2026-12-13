@@ -23,21 +23,24 @@ export function ConversationCollection({ item, busy, collect, back }: {
   return <div className="hi-import context-settings" role="region" aria-label="Collection settings">
     <h3>{!enabled ? 'Collection paused' : document ? 'Document updates' :
       keepText ? 'Save message text' : 'Collect by date'}</h3>
-    <p>{humanConnectorName(source.adapterId)} · <bdi>{source.accountId}</bdi> · <bdi>{source.channelId}</bdi></p>
-    {item.collectedAt !== null && <p>Last successful check {new Date(item.collectedAt).toLocaleString()}</p>}
+    <p className="hi-source-keys">
+      <span>{humanConnectorName(source.adapterId)} account · <bdi>{source.accountId}</bdi></span>
+      <span>{document ? 'Document' : 'Chat'} · <bdi>{source.channelId}</bdi></span>
+      {item.collectedAt !== null && <span>Last successful check {new Date(item.collectedAt).toLocaleString()}</span>}
+    </p>
     {document ? <p>Only the latest edit time and editor are available.</p> : <>
       <SavedSpan span={item.savedSpan} />
-      {enabled && keepText && <p>This source currently saves details only. Enabling full messages saves available text on this Host for this and future checks. Existing Mote permissions still apply.</p>}
+      {enabled && keepText && <p className="hi-notice">Importing saves available message text on this Host for this and future checks. Existing Mote permissions still apply.</p>}
     </>}
     {changed ? <p role="alert">This source changed. Reopen these settings to review the current version.</p>
       : !enabled ? <p>Turn collection back on in Manage sources to read new messages.</p>
       : !document && <fieldset disabled={busy}>
         {pending ? <p>{range ? <>Pending dates · <RangeLabel range={range} /></> : 'A regular check is unfinished.'} Finish this check before choosing other dates.</p> :
         <>
-          <p>Read one page from the platform. Choose Collect next page for more. Regular checks keep their place.</p>
+          <p>Import one page at a time. Regular checks keep their place.</p>
           <CollectionRange value={dates} onChange={edit} />
         </>}
-        {(!pending || keepText) && <div className="context-actions">
+        {(!pending || keepText) && <div className="context-actions hi-actions">
           <Button variant="primary" disabled={!pending && !requested}
             onClick={() => collect({ keepText, ...(!pending && requested && { range: requested }) })}>
             {keepText ? pending ? 'Enable full messages and continue' : 'Enable full messages and import' : 'Collect date range'}

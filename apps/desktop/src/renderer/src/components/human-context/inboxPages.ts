@@ -43,7 +43,7 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor) => Promise<Page<
 export function preview(event: ContextSignal) {
   if (event.deleted) return 'Deleted message'
   if (event.kind === 'document') return 'Document edited'
-  if (event.retained === 'metadata') return 'Metadata only'
+  if (event.retained === 'metadata') return 'Details only'
   return event.text || '[' + event.kind + ']'
 }
 
