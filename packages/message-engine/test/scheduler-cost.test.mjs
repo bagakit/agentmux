@@ -27,20 +27,28 @@ for (const wake of ['joined', 'promote']) {
       }))
       const queue = new Set(entries)
       const seen = []
+      let tail = size - 1
       const engine = scheduler(queue, async current => {
         seen.push(current.sequence)
         queue.delete(current)
         if (wake === 'joined') assert.equal(engine.schedule('r'), pending)
-        else if (seen.length < size) {
+        else if (seen.length < size && (seen.length === 1 || current.backgroundOrder === 'priority')) {
           // Change the last ordinary job while its predecessors are still pending.
-          const next = entries[size - seen.length]
+          const next = entries[tail--]
           next.backgroundOrder = 'priority'
           assert.equal(engine.schedule('r', next), pending)
         }
       }, cost)
       const pending = engine.schedule('r')
       await pending
-      assert.deepEqual(seen, Array.from({ length: size }, (_, i) => wake === 'joined' || i === 0 ? i : size - i))
+      const expected = []
+      for (let first = 0, last = size - 1; first <= last;) {
+        expected.push(first++)
+        if (wake === 'promote') {
+          for (let i = 0; i < 8 && first <= last; i++) expected.push(last--)
+        }
+      }
+      assert.deepEqual(seen, expected)
       assert.equal(queue.size, idle)
       assert.equal(engine.get('r'), undefined)
       t.diagnostic(JSON.stringify({ size, idle, ...cost }))
@@ -190,4 +198,88 @@ test('drain inspection exposes progress without handing out live job references'
   })
   const pending = engine.schedule('r')
   await pending
+})
+
+for (const tracked of [false, true]) {
+  test('continuous priority arrivals leave a turn for each ordinary head, tracked=' + tracked, async t => {
+    for (const size of [128, 512, 2048]) {
+      const queue = new Set([job(0), job(1), job(2, 'priority')])
+      const turns = []
+      let advances = 0, snapshots = 0, lookups = 0, issued = 1
+      const engine = new RecipientScheduler({
+        jobs() { snapshots++; return queue },
+        ...(tracked ? { incremental: { has: (_, j) => { lookups++; return queue.has(j) } } } : {}),
+        cancelled: () => false, blocked: () => false,
+        advance: async j => {
+          advances++
+          assert.ok(queue.delete(j))
+          if (j.backgroundOrder === 'ordinary') turns.push([j.sequence, advances])
+          else if (issued < size) {
+            const next = job(++issued + 1, 'priority')
+            queue.add(next)
+            void engine.schedule('r', next)
+          }
+        },
+        failed: async (_, error) => { throw error }, report: (_, error) => { throw error }
+      })
+      await engine.schedule('r')
+      t.diagnostic(JSON.stringify({ tracked, size, turns, advances, snapshots, lookups }))
+      assert.deepEqual(turns, [[0, 9], [1, 18]])
+      assert.equal(advances, size + 2)
+      assert.equal(queue.size, 0)
+      if (tracked) {
+        assert.equal(snapshots, 1)
+        assert.ok(lookups <= 4 * advances)
+      }
+    }
+  })
+}
+
+for (const kind of ['protected', 'continueGate', 'blocked']) {
+  test('an exhausted priority burst cannot draw from behind a ' + kind + ' fence', async () => {
+    const waiting = job(0), high = job(1, 'priority'), later = job(3)
+    const fence = job(2, kind === 'protected' ? 'protected' : 'ordinary')
+    if (kind === 'continueGate') fence.continueGate = true
+    if (kind === 'blocked') fence.blocked = true
+    const queue = [waiting, high, fence, later, job(4, 'priority')]
+    const seen = []
+    const engine = scheduler(queue, async current => {
+      seen.push(current.sequence)
+      if (current === high && seen.length < 10) engine.requestRejoin(high)
+      if (seen.length === 8) {
+        waiting.cancelled = true
+        void engine.schedule('r', waiting)
+      }
+    })
+    await engine.schedule('r')
+    if (kind === 'blocked') {
+      assert.deepEqual(seen, Array(10).fill(1))
+      fence.blocked = false
+      await engine.schedule('r', fence)
+    }
+    // Once storage recovers the old fence is an ordinary job again.
+    const after = kind === 'blocked' ? [4, 2, 3] : [2, 4, 3]
+    assert.deepEqual(seen, [...Array(10).fill(1), ...after])
+  })
+}
+
+test('priority rejoins spend turns only on their own recipient', async () => {
+  const ordinary = job(1), repeat = job(2, 'priority')
+  const other = [job(3), job(4, 'priority')]
+  const seen = []
+  let attempts = 0
+  const engine = new RecipientScheduler({
+    jobs: id => id === 'r' ? [ordinary, repeat] : other,
+    cancelled: () => false, blocked: () => false,
+    advance: async j => {
+      seen.push(j.sequence)
+      if (j === repeat && ++attempts <= 9) {
+        engine.requestRejoin(j)
+        if (attempts === 8) await engine.schedule('other')
+      }
+    },
+    failed: async (_, error) => { throw error }, report: (_, error) => { throw error }
+  })
+  await engine.schedule('r')
+  assert.deepEqual(seen, [...Array(8).fill(2), 4, 3, 1, 2, 2])
 })
