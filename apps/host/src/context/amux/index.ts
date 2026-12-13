@@ -136,6 +136,7 @@ export class ContextMux implements UserContextPort {
       }
       case 'context.sources': {
         const { source, after, previews, order, rich } = input as UserContextParamsMap['context.sources']
+        const project = rich === 'styled' ? this.adapters.messageParts : undefined
         let budget = 256 * 1024
         const preview = (row: HumanSource) => {
           const avatarDataUrl = previews && this.store.avatars.read(row.source, budget)
@@ -143,10 +144,10 @@ export class ContextMux implements UserContextPort {
           return { ...this.describeSource(row, rich), ...(avatarDataUrl && { avatarDataUrl }) }
         }
         if (!source) {
-          const page = this.store.sources.list(after, previews, order)
+          const page = this.store.sources.list(after, previews, order, project)
           return { sources: page.sources.map(preview), next: page.next }
         }
-        const saved = this.store.sources.find(source, previews, order)
+        const saved = this.store.sources.find(source, previews, order, project)
         return { sources: saved ? [preview(saved)] : [], next: null }
       }
       case 'context.source':

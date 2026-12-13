@@ -1,7 +1,7 @@
 import { preview, savedTime } from './signals.js'
 import { hash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { AgentMuxError, parseContextSource, type ContextRange, type ContextSource, type HumanSource, type UserContextParamsMap } from '@agentmux/core'
+import { AgentMuxError, parseContextSource, type ContextRange, type ContextSignal, type ContextMessagePart, type ContextSource, type HumanSource, type UserContextParamsMap } from '@agentmux/core'
 
 /** Same canonical channel, different collection authority. A replay never advances the live cursor. */
 export const personalSchema = `
@@ -87,7 +87,21 @@ function selectPersonal(previews = false, order?: 'sent') {
 
 type SourceEntry = SourceRow & { earliestAt: number | null; latestAt: number | null; latest?: string | null }
 
-function entry({ earliestAt, latestAt, latest, ...row }: SourceEntry) {
+type Project = (adapterId: string, event: ContextSignal) => ContextMessagePart[] | undefined
+
+// Use the latest version already selected by the directory query. Keep heavy
+// content on the explicit history path (at most 50 small previews per page).
+function directoryPreview(adapterId: string, event: ContextSignal, project?: Project) {
+  if (project && !event.deleted && !event.retained && event.kind !== 'document' && event.text.length <= 8192) {
+    const parts = project(adapterId, event)
+    const caption = parts?.map(part => 'text' in part ? part.text :
+      part.kind === 'table' ? part.header.join(' ') : part.name ?? '').join('').replace(/\s+/gu, ' ').trim()
+    if (caption) return preview({ ...event, text:caption }, 'full')
+  }
+  return preview(event, 'full')
+}
+
+function entry({ earliestAt, latestAt, latest, ...row }: SourceEntry, project?: Project) {
   // Shared writes can change both projections without changing the collection revision.
   const saved = describe(row)
   if (earliestAt === null || latestAt === null) saved.savedSpan = null
@@ -95,17 +109,17 @@ function entry({ earliestAt, latestAt, latest, ...row }: SourceEntry) {
     saved.savedSpan = { earliestAt, latestAt }
   if (!latest) return saved
   const [sequence, data] = JSON.parse(latest) as [number, string]
-  const { resources: _, mentions: __, ...item } = preview(JSON.parse(data), 'full')
+  const { resources: _, mentions: __, ...item } = directoryPreview(saved.source.adapterId, JSON.parse(data), project)
   return { ...saved, latest: { ...item, sequence } }
 }
 
 export class PersonalSources {
   constructor(private readonly db: DatabaseSync, private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T) {}
 
-  list(after?: ContextSource, previews = false, order?: 'sent') {
+  list(after?: ContextSource, previews = false, order?: 'sent', project?: Project) {
     const rows = this.db.prepare(selectPersonal(previews, order)+' WHERE p.source>? ORDER BY p.source LIMIT 51')
       .all(after ? sourceKey(after) : '') as SourceEntry[]
-    const sources = rows.slice(0,50).map(entry)
+    const sources = rows.slice(0,50).map(row => entry(row, project))
     return { sources, next: rows.length > 50 ? sources.at(-1)!.source : null }
   }
 
@@ -169,9 +183,9 @@ export class PersonalSources {
     return row
   }
 
-  find(source: ContextSource, previews = false, order?: 'sent') {
+  find(source: ContextSource, previews = false, order?: 'sent', project?: Project) {
     const row = this.db.prepare(selectPersonal(previews, order)+' WHERE p.source=?').get(sourceKey(source)) as SourceEntry | undefined
-    return row && entry(row)
+    return row && entry(row, project)
   }
 
   info(source: ContextSource, expected?: { expectedRevision: string }) {
