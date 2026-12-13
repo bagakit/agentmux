@@ -83,6 +83,7 @@ async function tests(label, mutant) {
   const report = join(evidence,label+'.json'), loaded = join(evidence,label+'-loaded.jsonl')
   await writeFile(loaded,'')
   const narrowed = mutant ? ['apps/desktop/test/focus-narrow-filters.test.tsx','apps/desktop/test/focus-composable-filters.test.tsx','apps/desktop/test/focus-source-filter-membership.test.ts','apps/desktop/test/focus-coordination-projection.test.tsx'] : []
+  if (mutant === 'rescan-timeline-peers') narrowed.push('apps/desktop/test/focus-context-cost.test.ts')
   const r=await run(label,process.execPath,[join(root,'node_modules/vitest/vitest.mjs'),'run','--config',config,...narrowed,'--reporter=json','--outputFile='+report],
     {AGENTMUX_FOCUS_COMPOSABLE_LOADED:loaded,...(mutant?{AGENTMUX_FOCUS_COMPOSABLE_MUTANT:mutant}:{})})
   const result=JSON.parse(await readFile(report,'utf8')), modules=(await readFile(loaded,'utf8')).trim().split('\n').filter(Boolean).map(line=>JSON.parse(line))
@@ -102,7 +103,7 @@ async function tests(label, mutant) {
 }
 try {
   receipt.baseline=await tests('baseline')
-  const mutants=['drop-types','drop-state','drop-project','remove-survey','close-multi-select','forget-unavailable','drop-coordination','read-coordination-body','recap-read','wrong-mote-scope','duplicate-state-actions']
+  const mutants=['drop-types','drop-state','drop-project','remove-survey','close-multi-select','forget-unavailable','drop-coordination','read-coordination-body','recap-read','wrong-mote-scope','duplicate-state-actions','rescan-timeline-peers']
   for(let i=0;i<mutants.length;i+=2) receipt.mutations.push(...await Promise.all(mutants.slice(i,i+2).map(mutant=>tests(mutant,mutant))))
   receipt.restored=await tests('restored')
   const types=await run('types',process.execPath,['apps/desktop/scripts/typecheck-focus-composable-filters.mjs']);assert.equal(types.code,0,types.output)

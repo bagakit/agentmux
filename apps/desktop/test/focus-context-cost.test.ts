@@ -3,6 +3,8 @@ import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-valu
 import {expect,it,vi} from 'vitest'
 import {msUntilSemanticStatusStale} from '@agentmux/core/agent-status'
 import {replaceSessionPresentationAt} from '../src/renderer/src/lib/session-presentation'
+import {reduceTimelineSnapshot} from '../src/renderer/src/lib/session-state'
+import {patchSessionTimelines} from '../src/renderer/src/lib/session-timeline-patch'
 import {api} from '../src/renderer/src/lib/api'
 import {createFocusNavigationSummarySelector, createFocusProjectionSelector} from '../src/renderer/src/lib/focus-context'
 import type {AgentTimelineSnapshot} from '@agentmux/core'
@@ -38,7 +40,50 @@ for (const count of [16, 1024]) it(`updates the last Agent without revisiting ${
   expect(select({ ...input, sessions: repeated }, true, 'metadata')).toBe(next)
   expect(navigation({ ...input, sessions: repeated })).toEqual(updated)
   expect(reads).toBe(0)
+  const agentSessionId = active.control.agentSessionId
+  const reply = (content: string, revision: number): AgentTimelineSnapshot => ({
+    agentSessionId, revision, items: [{ id: 'reply', agentSessionId, kind: 'assistant_message',
+      source: 'native-hook', status: 'complete', title: 'Reply', content, createdAt: active.updatedAt, updatedAt: active.updatedAt }]
+  })
+  const { timelines: first } = reduceTimelineSnapshot({
+    sessions: repeated, timelines: input.timelines, pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {}
+  }, reply('First answer', 1), active.id)
+  reads = 0
+  const received = select({ ...input, sessions: repeated, timelines: first }, true, 'metadata')
+  expect(received.contexts[count]!.recap?.reading?.text).toBe('First answer')
+  expect(reads).toBe(0)
+  const second = patchSessionTimelines(first, { [active.id]: reply('New answer', 2) })
+  const resumed = replaceSessionPresentationAt(repeated, count, active)
+  const combined = select({ ...input, sessions: resumed, timelines: second }, true, 'metadata')
+  expect(combined.contexts[count]!.recap?.reading?.text).toBe('New answer')
+  expect(combined.contexts[count]!.bucket).toBe('working')
+  expect(combined.contexts[0]).toBe(before.contexts[0])
+  expect(reads).toBe(0)
+  const deleted = patchSessionTimelines(second, { [active.id]: null })
+  expect(select({ ...input, sessions: resumed, timelines: deleted }, true, 'metadata').contexts[count]!.recap).toBeNull()
+  expect(reads).toBe(0)
   Object.assign(task.meta, { benchmark: { [`stopped-${count}`]: { interrupted: count, peerReads: reads } } })
+})
+
+it('reads both subjects when Timeline patches skip a version or accompany a different Session', async () => {
+  const { sessions } = await api.sessions.snapshot()
+  const base = sessions.find(session => session.kind === 'agent')!
+  const peer = { ...base, id: 'peer', control: { ...base.control, agentSessionId: 'peer' } }
+  const input = { sessions: [base, peer], timelines: {}, config: await api.config.get(), agentNames: {}, scratchTopicSnapshots: {} }
+  const select = createFocusProjectionSelector()
+  select(input)
+  const reply = (agentSessionId: string): AgentTimelineSnapshot => ({ agentSessionId, revision: 1,
+    items: [{ id: 'answer', agentSessionId, kind: 'assistant_message', title: 'Answer', content: agentSessionId,
+      source: 'native-hook', status: 'complete', createdAt: base.updatedAt, updatedAt: base.updatedAt }] })
+  const skipped = patchSessionTimelines(input.timelines, { [base.id]: reply(base.control.agentSessionId) })
+  const both = patchSessionTimelines(skipped, { [peer.id]: reply(peer.id) })
+  expect(select({ ...input, timelines: both }).contexts.map(row => row.recap?.reading?.text))
+    .toEqual([base.control.agentSessionId, peer.id])
+  const changed = replaceSessionPresentationAt(input.sessions, 1, { ...peer, label: 'New peer name' })
+  const cleared = patchSessionTimelines(both, { [base.id]: null })
+  const result = select({ ...input, sessions: changed, timelines: cleared })
+  expect(result.contexts[0]!.recap).toBeNull()
+  expect(result.contexts[1]!.name).toBe('New peer name')
 })
 
 it('refreshes expired peers and rereads a skipped status version', async () => {

@@ -22,6 +22,7 @@ const mutations: Record<string, [string, string, string]> = {
   'forget-unavailable': [targets[0]!, '...value.projects.filter(option => !known.has(option.id)).map(', '...[].map('],
   'drop-coordination': [targets[3]!, 'const coordinationResults = filtering ? matched.filter(row => !executionIds.has(row.id)) : []', 'const coordinationResults = []'],
   'read-coordination-body': [targets[4]!, 'agentContextWithConversation(session, undefined, name, workspace, topicId, focusConversationFacts(undefined))', 'agentContextForSession(session, timeline, name, workspace, topicId)'],
+  'rescan-timeline-peers': [targets[4]!, 'changedTimelineIds(previous.timelines, input.timelines)', 'undefined'],
   'repeat-scope-resolution': [targets[4]!, 'const held = hostScopes.get(session.workspacePath)\n    if (held) return held', 'const held = hostScopes.get(session.workspacePath)\n    if (false && held) return held'],
   'recap-read': [targets[5]!, 'if (!summary || context.recap !== undefined) return', 'if (!summary) return'],
   'wrong-mote-scope': [targets[3]!, "if (!topicId || focusLaneForSession(topicId, scratchTopicsForWorkspace(current.scratchTopicSnapshots, workspace)) !== 'pmo') {", 'if (!topicId) {'],

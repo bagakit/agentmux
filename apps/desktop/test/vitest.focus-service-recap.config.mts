@@ -20,7 +20,7 @@ export default defineConfig({
       const [from, to] = mutant === 'eager'
         ? ['conversation = deferred ? undefined : focusConversationFacts(timeline, old)', 'conversation = focusConversationFacts(timeline, old)']
         : mutant === 'scan-unchanged-focus'
-          ? ['if (sameNames && sameTimelines) return result', 'if (mode === undefined && sameNames && sameTimelines) return result']
+          ? ['if (samePresentation && sameSessions && sameTimelines) return result', 'if (mode === undefined && samePresentation && sameSessions && sameTimelines) return result']
           : ['revision: timeline?.revision, sourceHostId: timeline?.sourceHostId,\n    agentSessionId: timeline?.agentSessionId, streamEpoch: timeline?.stream?.epoch',
             'revision: undefined, sourceHostId: undefined,\n    agentSessionId: undefined, streamEpoch: undefined']
       assert.equal(code.split(from!).length - 1, 1, 'Unique actual service recap inverse')
