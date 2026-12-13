@@ -1,3 +1,10 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
+import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
+import { arrangement } from './automation-workspace-fixture.js'
+import { createMoteScheduleThreads } from '../src/mote-schedule-threads.js'
 import { AutomationRuntime } from '@agentmux/automation/runtime'
 import { AutomationCatalog } from '../src/automation-catalog.js'
 import { DatabaseSync } from 'node:sqlite'
@@ -507,4 +514,63 @@ it('never assigns an old event receipt to a new destination on the same grant', 
   await edit({ ...rule, revision: 1, destination: { kind: 'agent', agentId: 'agent-B' } })
   expect(item().target.id).toBe('agent-B')
   expect(item().last).toBeUndefined()
+})
+
+it.each(['Progress','Schedule'])('defers only Hooks for the Agent holding a real %s check and resumes their original batch', async kind => {
+  const root = await mkdtemp(join(tmpdir(), 'automation-queue-'))
+  const store = ContinuousProgressLoopStore.forUserData(root)
+  const { everyMs, futureIntentId, ...original } = arrangement('busy', { workspacePath: '/homes' })
+  const loop = kind === 'Progress' ? original : { ...original, everyMs: 60000, threadSpace: target }
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const hold = async () => {
+    entered.resolve()
+    await release.promise
+    throw new Error('End the isolated check without input')
+  }
+  const manager = new ContinuousProgressLoopManager(store, async () => 'skipped', () => 100, hold)
+  manager.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(root, 'threads.sqlite'),
+    resource: hold, client: () => { throw new Error('No client') }, launch: async () => { throw new Error('No launch') } }))
+  manager.setAutomationAgentOwner({
+    async resolve() { return { target: loop, agentId: loop.targetAgentId! } },
+    async readScope() { return { target: loop, agentId: loop.targetAgentId! } },
+    async readIdentity() { throw new Error('No live identity lookup') }
+  })
+  const { f, poll, threads, message } = live(source.accountId, manager.automation)
+  const { thread: _, ...fields } = group
+  const agents = [loop.targetAgentId!, 'independent']
+  const checks: string[] = []
+  f.host.runner.start({ threads, resource: async work => {
+    if (work.destination?.kind === 'agent') checks.push(work.destination.agentId)
+    return { path: '/homes' }
+  } })
+  let checking: Promise<void> | undefined
+  try {
+    await store.save([loop])
+    await manager.start()
+    checking = manager.check(loop.nextCheckAt)
+    await entered.promise
+    for (const agentId of agents) {
+      await f.grant(agentId, agentId)
+      await f.host.automationHooks.call('automation.hook', { target, subscriptionId: agentId, enabled: true,
+        rule: { ...fields, debounceMs: 0, destination: { kind: 'agent', agentId } } }, person)
+    }
+    f.collect.mockImplementation(async channel => ({ events: [message(channel.channelId)], cursor: '1', more: false }))
+    await poll(1)
+    await poll(1)
+    const original = (await f.history()).events.find(event => event.subscriptionId === agents[0])!
+    expect(checks).toEqual(['independent'])
+    expect(original.execution?.status).toBe('pending')
+    expect(threads.dispatch).toHaveBeenCalledOnce()
+    release.resolve()
+    await checking
+    await poll(1000)
+    expect(checks).toEqual(['independent', agents[0]])
+    expect(threads.dispatch).toHaveBeenCalledTimes(2)
+    expect((await f.history()).events.find(event => event.id === original.id)?.execution?.status).toBe('accepted')
+  } finally {
+    release.resolve()
+    await checking
+    await manager.stop()
+    await rm(root, { recursive: true, force: true })
+  }
 })
