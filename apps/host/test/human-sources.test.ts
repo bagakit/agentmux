@@ -815,3 +815,52 @@ it('never joins inconsistent same-revision bodies, senders, creation times or me
   expect((await owner.call('context.history', { source }, person)).events)
     .toEqual([{ ...original, sequence: 1, truncated: false }])
 })
+
+it('projects an archived post through the requested connector after reopening without another platform call', async () => {
+  const f = fixture()
+  const source = {adapterId:'feishu',accountId:'ou_reader',channelId:'oc_team'}
+  const at = historySecond * 1000
+  const content = JSON.stringify({zh_cn:{title:'Update',content:[[
+    {tag:'text',text:'Review',style:['bold']},{tag:'text',text:' by Friday'}
+  ]]}})
+  const row = {chat_id:source.channelId,message_id:'om_update',create_time:String(at),
+    sender:{id:'ou_reader',sender_name:'Maya'},msg_type:'post',body:{content}}
+  vi.stubEnv('AGENTMUX_FEISHU_USER_TOKEN_FILE',undefined)
+  writeFileSync(join(f.root,'feishu-user-token'),'test-user-secret',{mode:0o600})
+  const fetch = vi.fn(async (url: string | URL) => {
+    const {pathname} = new URL(url)
+    const data = pathname.endsWith('/user_info') ? {open_id:source.accountId}
+      : pathname.endsWith('/users/batch') ? {items:[{open_id:source.accountId,name:'Profile name'}]}
+      : pathname.endsWith('/messages') ? {items:[row],has_more:false} : {items:[]}
+    return Response.json({code:0,data})
+  })
+  vi.stubGlobal('fetch',fetch)
+  const initial = f.open(true)
+  await initial.call('context.source',{source,enabled:true,retention:'full'},person)
+  const result = await initial.call('context.collect',{source,range:{from:at,to:at+1000}},person)
+  expect(result.page).toMatchObject({received:1,written:1})
+  // Collection also schedules a profile lookup. Wait for its own result before isolating local reads.
+  await vi.waitFor(async () => {
+    const page = await initial.call('context.history',{source,recent:true,bodies:true,rich:true},person)
+    expect(page.people).toMatchObject([{senderId:source.accountId,name:'Profile name'}])
+  })
+  cleanup.pop()!()
+  fetch.mockClear()
+  const reopened = f.open(true)
+  const cli = await startCli(f.root,reopened)
+  const lookup = await cli('sources',{source,rich:'styled'})
+  const [saved] = lookup.sources
+  expect(saved.canReadRichHistory).toBe('styled')
+  const read = {source,recent:true,bodies:true,order:'sent'} as const
+  const {events:[message]} = await cli('history',{...read,rich:saved.canReadRichHistory})
+  expect(message.text).toBe(content)
+  expect(message.parts).toContainEqual(expect.objectContaining({kind:'text',text:'Review',style:{marks:['bold']}}))
+  const detail = await cli('item',{source,sequence:message.sequence,rich:'styled'})
+  expect(detail.parts).toEqual(message.parts)
+  for (const request of [read,{...read,rich:true as const}]) {
+    const {events:[event]} = await reopened.call('context.history',request,person)
+    expect(event).toMatchObject({text:content,sequence:message.sequence})
+    expect(event!.parts!.every(part => !('style' in part))).toBe(true)
+  }
+  expect(fetch).not.toHaveBeenCalled()
+})
