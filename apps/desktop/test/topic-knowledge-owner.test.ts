@@ -687,12 +687,12 @@ describe('Topic knowledge content owner uses original files and Core membership'
       expect((await client.call('project.ls', {})).topics).toMatchObject([{ topicId, zoneId, ownerSpaceId: target.spaceId }])
     } finally { await client.dispose() }
   })
-  it('creates a Topic in 未分类, discovers only ordinary Topics and moves its original Zone', async () => {
+  it('creates a Topic in Inbox, discovers only ordinary Topics and moves its original Zone', async () => {
     const f = await fixture()
     await f.scratch.ensureMote(f.workspace, 'view:actual-mote')
     const created = await f.owner.call('topic.create', { topicId: 'view:knowledge', title: '人才心得' })
     const category = (await f.owner.call('topic.category.ls', {})).categories.find(category => category.categoryId === UNCLASSIFIED_TOPIC_CATEGORY_ID)!
-    expect(category.title).toBe('未分类')
+    expect(category.title).toBe('Inbox')
     expect(created.topic.categorySpaceIds).toEqual([category.spaceId])
     const target = await f.owner.call('topic.category.create', { categoryId: CATEGORY, title: '工作' })
     const before = await f.owner.call('topic.inspect', { topicId: created.topic.topicId })

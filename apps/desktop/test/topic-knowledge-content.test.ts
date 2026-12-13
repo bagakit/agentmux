@@ -329,7 +329,7 @@ it('the default shipping CLI reaches the original Topic file owner through the p
     const beforePreview = await f.state.read()
     const preview = await run(['topic', 'migrate', 'preview'])
     expect(preview.code, preview.stderr).toBe(0)
-    expect(JSON.parse(preview.stdout).result).toMatchObject({ required: false, category: { title: '未分类' }, spatialRevision: beforePreview!.revision })
+    expect(JSON.parse(preview.stdout).result).toMatchObject({ required: false, category: { title: 'Inbox' }, spatialRevision: beforePreview!.revision })
     expect(await f.state.read()).toEqual(beforePreview)
     const saved = await run(['topic', 'knowledge', 'write', '--input', '-'], JSON.stringify(f.authored))
     expect(saved.code, saved.stderr).toBe(0)
