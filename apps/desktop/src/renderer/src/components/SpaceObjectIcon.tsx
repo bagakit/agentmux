@@ -115,10 +115,14 @@ function SpaceObjectIconContents({ kind, name, manualIcon, workspaceId, folderId
     if (workspaceId !== null && !workspaceId) throw new Error('Automatic Folder icons require their registered Workspace.')
     return <ProjectIcon workspaceId={workspaceId} name={name} folderIdentityKey={folderIdentityKey} lastActivityAt={lastActivityAt} visible={visible} />
   }
-  if (imageTarget) return <SpaceDirectoryImage target={imageTarget} choice={null} fallback={kind === 'topic' && !topicGlyph && projectMonogram(name) ? <span>{projectMonogram(name)}</span> : <FallbackIcon size={14} />} />
+  if (imageTarget) return <SpaceDirectoryImage target={imageTarget} choice={null}
+    emptyIcon={kind === 'category' && folderIdentityKey
+      ? <ProjectIcon workspaceId={null} name={name} folderIdentityKey={folderIdentityKey} lastActivityAt={lastActivityAt} visible={visible} />
+      : null}
+    fallback={kind === 'topic' && !topicGlyph && projectMonogram(name) ? <span>{projectMonogram(name)}</span> : <FallbackIcon size={14} />} />
   const monogram = kind === 'topic' && !topicGlyph ? projectMonogram(name) : ''
   return <span className="project-rail-row__icon space-object-icon" data-space-icon-kind={kind} data-space-icon-source="automatic"
-    {...(monogram ? { 'data-monogram': '' } : {})} title={kind === 'mote' ? 'Mote' : kind === 'category' ? 'Category' : 'Topic'} aria-hidden="true">
+    {...(monogram ? { 'data-monogram': '' } : {})} title={kind === 'mote' ? 'Mote' : kind === 'category' ? 'Project' : 'Topic'} aria-hidden="true">
     {kind === 'mote' ? <MoteIcon size={14} interactive={visible !== false} data-mote-icon-source="automatic" /> : monogram ? <span>{monogram}</span> : <FallbackIcon size={14} />}
   </span>
 }

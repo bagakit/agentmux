@@ -41,13 +41,14 @@ function rejectDisplayedImage(target: SpaceObjectImageTarget, ref: ObjectAvatarR
   useAppStore.getState().reportError(new Error(issue))
 }
 
-export function SpaceDirectoryImage({ target, choice, fallback }: {
-  target: SpaceObjectImageTarget; choice: ObjectAvatarRef | null; fallback: ReactNode
+export function SpaceDirectoryImage({ target, choice, fallback, emptyIcon }: {
+  target: SpaceObjectImageTarget; choice: ObjectAvatarRef | null; fallback: ReactNode; emptyIcon?: ReactNode
 }) {
   const identity = JSON.stringify([target, choice?.fileName ?? null])
   const [result, setResult] = useState<(Result & { identity: string }) | null>(null)
   useEffect(() => retain(target, choice, result => setResult({ identity, ...result })), [identity, choice])
   const observed = result?.identity === identity ? result : null
+  if (emptyIcon && observed && !observed.url && !observed.issue && !observed.notice) return emptyIcon
   return <span className="project-rail-row__icon space-object-icon" data-space-icon-kind={target.kind}
     data-space-icon-source={choice ? 'image' : 'automatic'} data-space-avatar={choice?.fileName}
     title={observed?.issue ?? observed?.notice ?? (choice ? 'Uploaded avatar' : 'Local directory avatar')} aria-hidden="true">
