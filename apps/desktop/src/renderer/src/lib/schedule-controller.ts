@@ -170,7 +170,7 @@ function refusedBeforeWrite(action: ScheduleRequest['action'], code: unknown) {
 }
 
 // The launcher draft is shared by Calendar, Session and Automation. Until the
-// first checkpoint resolves, no other view may dispatch this new creation.
+// first checkpoint resolves, no other view may dispatch the pending operation.
 const preparing = new Set<string>()
 
 async function expiredCreationRefused(request: ScheduleRequest, code: unknown) {
@@ -239,11 +239,11 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
       const state = useLauncherState.getState()
       const draft = state.drafts[draftKey]?.schedule
       const held = scheduleDraftFor(draft, entryKey)?.pending
-      if (held && !sameRequest(held, request)) {
+      if (held && (!original || !sameRequest(held, request))) {
         setError('Another request is pending for this target. Check the original before saving.')
         return null
       }
-      const firstSave = !original && request.action === 'create'
+      const firstSave = !original
       const operationId = request.params.operationId
       if (firstSave) preparing.add(operationId)
       try {
@@ -253,8 +253,9 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
         }
         await checkpointLauncherState()
       } catch (failure) {
-        if (firstSave && submitted && finish(request)) {
-          setError('The request was not sent. Your draft is kept. Review it and save again. ' + presentError(failure))
+        // A failed retry checkpoint says nothing about the original dispatch.
+        if (firstSave && finish(request)) {
+          setError('The request was not sent. Review it and try again. ' + presentError(failure))
           return null
         }
         throw failure

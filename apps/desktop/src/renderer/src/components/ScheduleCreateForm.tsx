@@ -55,12 +55,12 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
   const [review, setReview] = useState<{ form: ScheduleFormDraft; destination: string }>()
   const timingName = useId()
   const titleHint = useId()
-  const [fallback] = useState<ScheduleFormDraft>(() => {
+  const [fallback, setFallback] = useState<ScheduleFormDraft>(() => {
     const defaults = resolveAutomationPreferences(useAppStore.getState().config?.automation)
     const timezone = automationCalendarTimezone(defaults)
     return { open: !!initialMessage, timing: defaultTiming ?? (embedded ? 'everyMs' : 'calendar'), kind: defaultKind,
       timezone, time: [9, 0].map(value => String(value).padStart(2, '0')).join(':'),
-      date: initialDate ?? (defaultTiming === 'afterMs' ? undefined : DateTime.now().setZone(timezone).toISODate()!),
+      date: initialDate,
       weekday: '1', day: '1', month: '1',
       fold: 'earlier', delay: '5', delayUnit: 'minutes', prompt: initialMessage ?? '', checkIn: false, checkInPolicy: automationCheckInPolicy(defaults),
       ...(target ? { target } : {}), ...(initialMessageContext ? { context: initialMessageContext } : {}) }
@@ -84,19 +84,29 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
     useLauncherState.getState().setScheduleDraft(draftKey, { form: { ...held, ...patch } })
     if (patch.prompt !== undefined) onMessageChange?.(patch.prompt)
   }
-  const chooseTiming = (timing: ScheduleFormDraft['timing']) => {
-    // Resolve a new copy's first calendar date at selection time. Never move
-    // a chosen date, even if the user returns after it has elapsed.
-    if (timing === 'calendar' && form.date === undefined) {
-      const { timezone, time, fold } = form
+  const chooseTiming = (choice: Pick<ScheduleFormDraft, 'timing'> | Pick<ScheduleFormDraft, 'kind'>) => {
+    // A copy starts as Once, while a new arrangement starts as Daily.
+    // Resolve the first one-time date when it becomes visible, never on return.
+    const { timing, kind, date, timezone, time, fold } = { ...form, ...choice }
+    if (timing !== 'calendar' || kind !== 'once' || date !== undefined) return update(choice)
+    try {
       const next = nextCalendarOccurrence({ kind: 'daily', timezone, time, policies: calendarPolicies(fold) }, Date.now())
-      update({ timing, date: next === null ? '' : DateTime.fromMillis(next, { zone: timezone }).toISODate()! })
-    } else update({ timing })
+      update({ ...choice, date: next === null ? '' : DateTime.fromMillis(next, { zone: timezone }).toISODate()! })
+    } catch (error) {
+      // Time and zone may still be mid-edit. Leave the date open for manual input.
+      update({ ...choice, date: '' })
+      setNotice(error instanceof Error ? error.message : String(error))
+    }
   }
   const confirmed = (record: ContinuousProgressLoop, request: ScheduleRequest, current: boolean) => {
     if (request.action !== 'create') return
     if (!current) { onLateSaved?.(); return }
-    if (!useLauncherState.getState().drafts[draftKey]?.schedule?.form) untouched.current = fallback
+    if (!useLauncherState.getState().drafts[draftKey]?.schedule?.form) {
+      // Removing a settled draft must not reveal this mount's original copy again.
+      const fresh = { ...fallback, prompt: '', open: false }
+      untouched.current = fresh
+      setFallback(fresh)
+    }
     setSavedArrangement({ key: draftKey, record })
     onCreated?.()
   }
@@ -205,10 +215,10 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
         {embedded ? <fieldset className="automation-choice automation-choice--timing" aria-label="Arrangement timing">
           <legend>When</legend>
           {([['everyMs', 'Repeat'], ['calendar', 'Calendar'], ['afterMs', 'Countdown']] as const).map(([value, label]) => <label key={value}>
-            <input type="radio" name={timingName} value={value} checked={form.timing === value} disabled={locked} onChange={() => chooseTiming(value)} /><span>{label}</span>
+            <input type="radio" name={timingName} value={value} checked={form.timing === value} disabled={locked} onChange={() => chooseTiming({ timing: value })} /><span>{label}</span>
           </label>)}
         </fieldset> : <label>Timing<select aria-label="Arrangement timing" value={form.timing} disabled={locked}
-          onChange={event => chooseTiming(event.target.value as ScheduleFormDraft['timing'])}>
+          onChange={event => chooseTiming({ timing: event.target.value as ScheduleFormDraft['timing'] })}>
           <option value="everyMs">Every few minutes</option><option value="calendar">Calendar time</option><option value="afterMs">Countdown</option></select></label>}
         {form.timing === 'everyMs' ? <label className={embedded ? "automation-interval" : undefined}>Every (minutes)<TextInput aria-label="Repeat interval in minutes" type="number" min="1" step="1" value={form.delay} required disabled={locked} onChange={event => update({ delay: event.target.value })} /></label>
           : form.timing === 'afterMs' ? <div className="calendar-schedules__fields">
@@ -217,7 +227,7 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
             <option value="seconds">Seconds</option><option value="minutes">Minutes</option><option value="hours">Hours</option></select></label>
         </div> : <>
           <div className="calendar-schedules__fields">
-            <label>Repeat<select aria-label="Arrangement repeat" value={form.kind} disabled={locked} onChange={event => update({ kind: event.target.value as ScheduleFormDraft['kind'] })}>
+            <label>Repeat<select aria-label="Arrangement repeat" value={form.kind} disabled={locked} onChange={event => chooseTiming({ kind: event.target.value as ScheduleFormDraft['kind'] })}>
               <option value="once">Once</option><option value="daily">Every day</option><option value="weekly">Every week</option><option value="monthly">Every month</option><option value="yearly">Every year</option></select></label>
             <label>Local time<TextInput aria-label="Arrangement local time" type="time" value={form.time} required disabled={locked} onChange={event => update({ time: event.target.value })} /></label>
             {form.kind === 'once' ? <label>Date<TextInput aria-label="Arrangement date" type="date" value={form.date} required disabled={locked} onChange={event => update({ date: event.target.value })} /></label> : null}
