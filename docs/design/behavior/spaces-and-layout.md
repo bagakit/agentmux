@@ -273,12 +273,13 @@ Source 的项目发现、Files 与普通侧栏消费同一资源解析；目录�
 
 ### 左下角导航、Space 与 Goals
 
-窗口只有一组主导航，固定顺序为 **Mote、Space、Focus、Goals、Survey、Recall**，在所有主工作面及 Project Rail 开合状态下都位于窗口左下角。Know 组内 Survey 在 Recall 之前；Settings 位于 Know 组之外，与 Recall 保有可辨分隔，不夹在 Survey 与 Recall 之间。Survey 的职责和 Browser 入口归属见[《Survey、临时 Zone 工作面与知识入口》](knowledge-workflows.md#survey临时-zone-工作面与知识入口)。
+窗口只有一组主导航，固定顺序为 **Mote、Space、Focus、Goals、Human Context、Survey、Recall**，在所有主工作面及 Project Rail 开合状态下都位于窗口左下角。Know 组内 Survey 在 Recall 之前；Settings 位于 Know 组之外，与 Recall 保有可辨分隔，不夹在 Survey 与 Recall 之间。Survey 的职责和 Browser 入口归属见[《Survey、临时 Zone 工作面与知识入口》](knowledge-workflows.md#survey临时-zone-工作面与知识入口)。
 
 - **Mote** 是固定协调对象的快捷入口：打开或收起同一快捷面，保留当前主工作面的选中状态和执行焦点。Mote 排第一不意味着启动默认进入 Mote；启动仍恢复用户上一次工作面。PMO 是其初始化默认角色之一，产品身份见[《Space、Folder 与 Topic》](#spacefolder-与-topic)。
 - **Space** 是实际工作现场，承载既有 Agent、Terminal、文件、Browser、Tab 与 Region；顶级入口、说明和可访问名称使用 Space。Space 作为共同外层产品对象，其 Folder、Mote 与知识分类的定义见[《Space、Folder 与 Topic》](#spacefolder-与-topic)；Workspace 继续表达底层工作区对象。
 - **Focus** 查看执行状态、最近上下文与需要用户处理的事项；进入已有 Session 时继续复用原 Tab/Region。
 - **Goals** 是全局目标集合，单项显示为 Goal。标题、创建、搜索、详情、清单和统计使用同一名称；显式创建后记录真实 Goal 草稿，待澄清的想法由 Mote 整理目标与完成标准，具体闭环见[《Goals 的 Grill 与 Grounding》](goals.md#goals-的-grill-与-grounding)。Goal 沿用原 Demand 的持久身份；原内部类型与存储名称不改变公开 Goal 词汇，Goal 状态与执行 Session 状态独立。
+- **Human Context** 供本人[跨平台阅读聊天和话题](settings-and-observation.md)，保留当前 Work 的定位，个人来源选择只在本机阅读器内生效。
 - **Survey** 先提供日常浏览，再承载明确创建的研究及初步成果，向 Recall 和 Topic 显式输送；入口资格、与项目 Browser 的区分及成果流转只见[《Survey、临时 Zone 工作面与知识入口》](knowledge-workflows.md#survey临时-zone-工作面与知识入口)。
 - **Recall** 是积累、组织和回顾知识的独立主工作面，以 Notebook 和页面为入口；与 Survey 并列，不藏在 Survey 左侧顶部切换器内。笔记、来源与块引用沿[《Recall、Notebook 与块知识》](knowledge-workflows.md#recallnotebook-与块知识)，存储沿[《笔记目录、设置与搬迁》](knowledge-workflows.md#笔记目录设置与搬迁)。
 
