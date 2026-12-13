@@ -67,7 +67,7 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
     // An unconfirmed tool boundary breaks timing, not a previous verified count.
     const invalidCount = item.metricsDiagnostic && (!tools.length || metrics !== undefined)
     if (starts) first = turnId && at !== undefined ? { id: turnId, start: at } : undefined
-    if (first && (item.metricsDiagnostic || item.turnOutcomeDiagnostic || turnId && turnId !== first.id ||
+    if (first && (at !== undefined && lastTime !== undefined && !starts && at < lastTime || item.metricsDiagnostic || item.turnOutcomeDiagnostic || turnId && turnId !== first.id ||
         total !== undefined && first.receipt && total < first.receipt.tokens)) first = undefined
     if (first && !first.receipt) {
       if (tools.length) {
@@ -93,7 +93,8 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
         report.completed = { id: turnId, outputTokens, durationMs: metrics.durationMs,
           ...(endedAt === undefined ? {} : { at: endedAt }) }
         const ttft = metrics.timeToFirstTokenMs
-        if (first?.id === turnId && first.receipt && ttft !== undefined && ttft > 0 &&
+        if (first?.id === turnId && first.receipt && endedAt !== undefined && endedAt >= first.start + first.receipt.ms &&
+            ttft !== undefined && ttft > 0 &&
             first.receipt.ms <= metrics.durationMs && first.receipt.ms - ttft >= 1000) {
           report.completed.decode = { measuredTokens: first.receipt.tokens - 1, measuredMs: first.receipt.ms - ttft }
         }
