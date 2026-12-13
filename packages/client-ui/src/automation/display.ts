@@ -109,6 +109,14 @@ export function presentation(locale = 'en') {
     calendar,
     timeZone: clock.resolvedOptions().timeZone,
     stamp,
+    relative(at: number, now: number) {
+      const minutes = Math.floor(at / 60_000) - Math.floor(now / 60_000)
+      if (minutes < 1) return t('This minute', '本分钟')
+      const hours = Math.floor(minutes / 60)
+      const rest = minutes % 60
+      const parts = [hours && hours + t(' h', ' 小时'), rest && rest + t(' min', ' 分钟')]
+      return parts.filter(Boolean).join(' ') + t(' away', '后')
+    },
     next(row: Row, now: number) {
       if (row.state !== 'active') return states[row.state]
       if (row.ref.kind === 'event' || row.ref.kind === 'recording') return t('On event', '事件触发')

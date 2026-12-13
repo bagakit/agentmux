@@ -249,7 +249,6 @@ export function AutomationWorkbench({
           selected={target}
           onSelect={changeTarget}
           display={display}
-          now={now}
           partial={partial}
           hosts={names}
         />
@@ -259,9 +258,8 @@ export function AutomationWorkbench({
               display={display}
               now={now}
               upcoming={groups.upcoming}
-              review={review}
+              repeated={directory.repeated}
               partial={partial}
-              onReview={() => switchView('attention')}
               onChoose={(row) => {
                 if (!rows.includes(row)) switchView('all')
                 choose(row)
@@ -414,14 +412,16 @@ export function AutomationWorkbench({
                 </Button>
               ))}
           </div>
-          <div className="aw-footer" role="status">
-            <span>
+          <div className="aw-footer">
+            <span role="status">
               {rows.length}
-              {t(' shown', ' 项')} · {partial ? t('Loaded range only', '仅已读取范围') : t('Current view', '当前范围')}
+              {t(' shown', ' 项')}
+              {partial && ' · ' + t('Loaded range only', '仅已读取范围')}
+              {loading ? ' · ' + t('Reading…', '读取中…') : more && ' · ' + t('More available', '还有更多')}
             </span>
-            <span>
-              {loading ? t('Reading…', '读取中…') : more ? t('More available', '还有更多') : display.timeZone}
-            </span>
+            <time dateTime={new Date(now).toISOString()} title={display.calendar.format(now)}>
+              {display.clock.format(now)} · {display.timeZone}
+            </time>
           </div>
         </div>
         {current && (

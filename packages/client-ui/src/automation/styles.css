@@ -1,10 +1,8 @@
-/* Theme and overlay tokens come from the owning client. The timepiece is the only illustration. */
 .aw-board, .aw-sheet {
   --aw-muted: color-mix(in srgb, var(--text-2) 84%, var(--text-3));
   --aw-tint: color-mix(in srgb, var(--green) 11%, transparent);
   --aw-line: color-mix(in srgb, var(--line) 75%, transparent);
   --aw-surface: color-mix(in srgb, var(--surface-0) 84%, var(--bg));
-  --aw-warm: color-mix(in srgb, var(--amber) 9%, transparent);
   --aw-small: var(--fs-sm,12px);
   --aw-body: var(--fs-body,14px);
   color: var(--text);
@@ -48,84 +46,53 @@
 .aw-header, .aw-header h2, .aw-bar, .aw-tools, .aw-tabs, .aw-filters, .aw-detail-back, .aw-footer, .aw-sheet-heading, .aw-sheet-tools, .aw-actions {
   display: flex; gap: 8px; align-items: center;
 }
-.aw-header { flex:none; padding: 14px var(--aw-inset); gap: 8px }
+.aw-header { flex:none; padding: 8px var(--aw-inset); gap: 8px }
 .aw-header h2 { margin-inline-end:auto; letter-spacing: -.035em; font-size: 1.32em; font-weight: 620 }
 .aw-header h2 svg { color: var(--green) }
-.aw-header .aw-create { flex: none; border-radius: 20px; padding-inline: 15px; min-height: 35px; gap: 6px }
+.aw-header .aw-create { flex: none; border-radius: 20px; padding-inline: 15px; min-height: 32px; gap: 6px }
 .aw-header button.aw-coverage:not(.agent-button) { font-size: var(--aw-small); white-space: nowrap }
 .aw-coverage b { color: var(--amber-text) }
 .aw-stage { flex:1; min-height:0; display:grid; grid-template-columns:clamp(182px,19%,238px) minmax(0,1fr); border-top:1px solid var(--aw-line) }
 .aw-stage[data-open=true] { grid-template-columns:clamp(182px,19%,238px) minmax(0,1fr) clamp(300px,30%,394px) }
 .aw-target-menu { display:none }
 .aw-targets { border-inline-end:1px solid var(--aw-line); min-height:0; display:flex; flex-direction:column; background:var(--surface-0) }
-.aw-directory { flex:1; min-height:0; overflow:auto; padding:14px 10px; scrollbar-width:thin }
-.aw-directory button:not(.agent-button,.icon-button) { min-height:36px; width:100%; justify-content:flex-start; padding-inline:10px; gap:9px; color:var(--text); font-size:var(--fs-meta,13px) }
+.aw-directory { flex:1; min-height:0; overflow:auto; padding:8px; scrollbar-width:thin }
+.aw-directory button:not(.agent-button,.icon-button) { min-height:32px; width:100%; justify-content:flex-start; padding-inline:10px; gap:9px; color:var(--text); font-size:var(--fs-meta,13px) }
 .aw-directory button span { overflow-wrap:anywhere; min-width:0 }
 .aw-directory button svg { color:var(--aw-muted) }
 .aw-directory button small { margin-inline-start:auto }
-.aw-directory button[data-level=kind] { margin-top:16px; color:var(--aw-muted); font-size:var(--aw-small); font-weight:600 }
+.aw-directory button[data-level=kind] { margin-top:10px; color:var(--aw-muted); font-size:var(--aw-small); font-weight:600 }
 .aw-directory button[aria-pressed=true]:not(.agent-button) { background:var(--aw-tint); color:var(--green-text) }
 .aw-directory button[aria-pressed=true] :is(small,svg) { color:inherit }
 .aw-directory > small { padding:12px; display:block }
-.aw-clock { display:flex; align-items:center; gap:8px; padding:14px 10px; border-top:1px solid var(--aw-line); font-weight:550 }
-.aw-clock img { width:34%; height:54px; object-fit:contain }
-.aw-clock small { display:block; font-weight:400; overflow-wrap:anywhere }
 .aw-date { display:flex; gap:6px; align-items:center; flex-wrap:wrap; color:var(--aw-muted) }
 .aw-date input { min-width:0; font:inherit; color:var(--text); background:var(--surface-1); border:1px solid var(--line); border-radius:var(--radius); padding:6px }
-.aw-day { color:var(--aw-muted); font-size:var(--aw-small); padding-block:14px 4px; font-weight:600 }
+.aw-day { color:var(--aw-muted); font-size:var(--aw-small); padding-block:9px 3px; font-weight:600 }
 .aw-day:first-child { color:var(--green-text) }
 .aw-results .aw-active-filter { overflow-wrap:anywhere; max-width:100% }
 .aw-main { min-width:0; min-height:0; container: agenda / inline-size; overflow:auto; display:flex; flex-direction:column; scrollbar-width:thin }
 .aw-time, .aw-bar, .aw-filters, .aw-footer { flex: none; margin-inline:var(--aw-inset) }
-.aw-time {
-  display:grid; grid-template-columns:28% 44% 28%; align-items:center;
-  min-height:240px; height:clamp(240px,min(27cqw,36dvh),390px); padding-block-end:6px;
-  background: radial-gradient(ellipse 39% 50% at 48% 50%,var(--aw-tint),transparent),
-    radial-gradient(ellipse 23% 43% at 56% 50%,var(--aw-warm),transparent);
-}
-.aw-now { justify-self:start; position:relative; z-index:1; color:var(--aw-muted); letter-spacing:.02em; font-size:var(--fs-meta,13px) }
-.aw-now time {
-  display:block; line-height:1.08; margin:7px 0 11px -.045em; font-size:clamp(56px,7.8cqw,125px); font-family:"SF Pro Display","Helvetica Neue",var(--font-sans);
-  font-weight:250; color:var(--text); letter-spacing:-.04em; white-space:nowrap
-}
-.aw-now i { font-style:normal;color:var(--green); margin-inline: .01em .04em; position:relative; bottom:.05em }
-.aw-zone { display:block;font-size:var(--aw-small); overflow-wrap:anywhere }
-.aw-now button.aw-review:not(.agent-button) { padding:0; margin-top:13px; color:var(--amber-text); font-size:var(--fs-meta,13px) }
-.aw-art { height:100%; position:relative; pointer-events:none }
-.aw-art :is(svg,img) { position:absolute; top:50%; left:48%; transform:translate(-50%,-50%); object-fit:contain }
-.aw-art img { height:89%; width:90%; filter:drop-shadow(0 14px 14px var(--scrim-1)) }
-.aw-orbit { width:122%; height:101%; color:color-mix(in srgb,var(--green) 68%,var(--amber)); opacity:.76 }
-.aw-upcoming { justify-self:end; width:min(100%,302px); min-width:0; position:relative }
-.aw-upcoming h3 { color:var(--aw-muted); font-size:var(--aw-small); margin:0 0 9px 25px; font-weight:510 }
-.aw-upcoming h3 span { color:var(--green-text) }
-.aw-stops p { color:var(--aw-muted); font-size:var(--fs-meta,13px); margin-inline-start:25px }
+.aw-time { padding-block:5px 7px; border-bottom:1px solid var(--aw-line); color:var(--aw-muted); font-size:var(--aw-small) }
+.aw-time h3 { font-size:inherit; font-weight:550; padding-block:3px }
+.aw-time h3 span { color:var(--green-text) }
+.aw-time p { padding-block:3px }
+.aw-stops { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:10px }
 .aw-stops button.aw-stop:not(.agent-button) {
-  position:relative; display:grid; grid-template-columns:9px minmax(49px,auto) minmax(0,1fr) 14px;
-  width:100%; min-height:60px; padding:8px 8px 8px 0; gap:15px; color:var(--text);
+  display:grid; grid-template-columns:auto minmax(0,1fr); gap:0 9px; padding:4px 8px;
+  border-inline-start:2px solid var(--aw-line); border-radius:0 var(--radius) var(--radius) 0;
+  font-size:var(--fs-meta,13px); color:var(--text);
 }
-.aw-stop i {
-  width:7px; height:7px; justify-self:center; z-index:1; background:var(--aw-surface);
-  border:1px solid var(--green); border-radius:2px
-}
-.aw-stop:first-child i,.aw-stop:hover i,.aw-stop:focus-visible i { background:var(--green); box-shadow:0 0 0 5px var(--aw-tint),0 0 14px var(--green) }
-.aw-stops:has(.aw-stop:is(:hover,:focus-visible)) .aw-stop:not(:hover,:focus-visible) i { box-shadow:none; background:var(--aw-surface) }
-.aw-stop:not(:last-child)::before {
-  content:""; position:absolute; top:50%; height:100%; left:4px; width:1px;
-  background:linear-gradient(var(--aw-tint),var(--green),var(--aw-tint)); opacity:.66
-}
-.aw-stop time { font-size:1.14em; font-weight:450; letter-spacing:-.025em; max-width:96px }
-.aw-stop:first-child time { color:var(--green-text) }
-.aw-stop span { min-width:0 }
+.aw-stops button.aw-stop:is(:first-child,:hover,:focus-visible):not(.agent-button) { border-inline-start-color:var(--green) }
+.aw-stop time { grid-row:1/3; color:var(--green-text); font-weight:550; max-width:7em }
 .aw-stop b,.aw-stop small,.aw-rule strong,.aw-identity { overflow:hidden; display:block; text-overflow:ellipsis; white-space:nowrap }
-.aw-stop b { font-weight:540 }.aw-stop small { font-weight:400; margin-top:2px }
-.aw-stop svg, .aw-rule>svg { opacity:.7; color:var(--aw-muted) }
-.aw-stop:hover svg, .aw-rule:hover>svg { opacity:1; color:var(--green-text) }
-.aw-bar { min-height:56px; gap:10px; border-bottom:1px solid var(--aw-line); justify-content:space-between; flex-wrap:wrap }
+.aw-rule>svg { opacity:.7; color:var(--aw-muted) }
+.aw-rule:hover>svg { opacity:1; color:var(--green-text) }
+.aw-bar { min-height:43px; gap:10px; border-bottom:1px solid var(--aw-line); justify-content:space-between; flex-wrap:wrap }
 .aw-tabs { gap:clamp(12px,2.6cqw,34px) }
 .aw-tabs button:not(.agent-button,.icon-button) { padding:0; position:relative; min-height:42px; white-space:nowrap; border-radius:0 }
 .aw-tabs button:not(.agent-button,.icon-button)[aria-pressed=true] { color:var(--text); font-weight:610 }
 .aw-tabs button[aria-pressed=true]::after {
-  content:""; position:absolute; height:2px; bottom:-7px; left:0; right:0; border-radius:3px; background:var(--green)
+  content:""; position:absolute; height:2px; bottom:0; left:0; right:0; border-radius:3px; background:var(--green)
 }
 .aw-tabs button:not(.agent-button,.icon-button):hover:not(:disabled) { background:transparent }
 .aw-tools { margin-inline-start:auto; gap:4px; font-size:var(--fs-meta,13px); white-space:nowrap }
@@ -140,7 +107,7 @@
 .aw-results > .agent-button { margin:10px; max-width:90%; overflow-wrap:anywhere }
 .aw-results button.aw-rule:not(.agent-button) {
   display:grid; grid-template-columns:minmax(85px,.45fr) minmax(0,2fr) minmax(135px,.9fr) 15px;
-  width:100%; min-height:59px; gap:14px; padding:9px 0; border-bottom:1px solid var(--line-soft); border-radius:0;
+  width:100%; min-height:47px; gap:12px; padding:5px 0; border-bottom:1px solid var(--line-soft); border-radius:0;
   font-weight:420; font-size:var(--fs-meta,13px); color:var(--text);
 }
 .aw-rule:hover { box-shadow:-8px 0 var(--wash-2),8px 0 var(--wash-2) }
@@ -158,15 +125,12 @@
 .aw-rule strong { font-size:var(--aw-body); font-weight:560 }
 .aw-reference { display:block; overflow-wrap:anywhere; font-family:var(--font-mono,monospace) }
 .aw-rule strong svg { color:var(--aw-muted); margin-inline-end:6px }
-.aw-rule small { display:block; margin-top:3px; min-width:0 }
+.aw-rule small { display:block; margin-top:1px; min-width:0 }
 .aw-outcome span { display:flex; gap:5px; align-items:center }
 .aw-eta { font-weight:540; font-size:var(--aw-body) }
 .aw-eta small { font-weight:400 }
-.aw-footer { position:relative; justify-content:space-between; padding-block:10px 13px; font-size:var(--aw-small); color:var(--aw-muted); overflow-wrap:anywhere }
-.aw-footer:before {
-  content:"";position:absolute; bottom:100%; inset-inline:0; height:12px;
-  background:linear-gradient(transparent,var(--aw-surface));pointer-events:none
-}
+.aw-footer { justify-content:space-between; border-top:1px solid var(--aw-line); padding-block:6px; font-size:var(--aw-small); color:var(--aw-muted); overflow-wrap:anywhere }
+.aw-footer time { text-align:end }
 .aw-detail { min-width:0; overflow:auto; overflow-wrap:anywhere; padding:18px 22px; border-inline-start:1px solid var(--aw-line); background:var(--surface-1) }
 .aw-detail-back { justify-content:space-between }
 .aw-detail-back button:not(.agent-button,.icon-button) { padding-inline:0; color:var(--green-text); flex:none }
@@ -197,19 +161,17 @@
 .aw-actions button { flex:1 0 auto; max-width:100%; white-space:normal }
 @media (prefers-reduced-motion:no-preference) {
   .aw-board button { transition:background-color .16s,color .16s }
-  .aw-stop svg { transition:transform .18s }
-  .aw-stop:hover svg { transform:translateX(3px) }
 }
 @container aw (max-width:920px) {
   .aw-stage { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) }
   .aw-targets { display:none }
-  .aw-target-menu { display:block; margin:12px var(--aw-inset) 0; max-width:calc(100% - var(--aw-inset)*2) }
+  .aw-target-menu { display:block; margin:7px var(--aw-inset) 0; max-width:calc(100% - var(--aw-inset)*2) }
   .aw-stage[data-open=true] .aw-target-menu { display:none }
   .aw-stage[data-open=true] { display:block }.aw-stage[data-open=true] .aw-main { display:none }
   .aw-detail { height:100%; border:0; padding:14px 17px; background:var(--aw-surface) }
 }
 @container aw (max-width:640px) {
-  .aw-header { padding-block:10px; gap:4px }
+  .aw-header { padding-block:7px; gap:4px }
   .aw-header .aw-create { width:32px;height:32px;min-height:32px;padding:0 }
   .aw-header .aw-create span,.aw-coverage:has(b) span,.aw-coverage svg:last-child { display:none }
   .aw-header h2 { font-size:1.15em;gap:5px }
@@ -223,60 +185,36 @@
   .aw-header .icon-button { width:29px }
 }
 @container agenda (max-width:1000px) {
-  .aw-time { grid-template-columns:28% 40% 32%;height:240px }
-  .aw-upcoming h3 { margin-inline-start:18px }
-  .aw-stops button.aw-stop:not(.agent-button) { gap:9px;min-height:53px;padding-block:6px }
-  .aw-stop time { font-size:1em }.aw-stop b { font-size:var(--fs-meta,13px) }
   .aw-tabs { gap:16px }
 }
 @container agenda (max-width:780px) {
-  .aw-bar { min-height:52px;gap:3px }
-  .aw-tabs button[aria-pressed=true]::after { bottom:0 }
+  .aw-bar { gap:3px }
   .aw-tabs { gap:13px;font-size:var(--fs-meta,13px) }.aw-tabs button:not(.agent-button,.icon-button) { gap:4px }
   .aw-tools { gap:1px }.aw-bulk span { display:none }.aw-tools button:not(.agent-button,.icon-button) { padding-inline:6px }
-  .aw-time { min-height:202px;height:215px;grid-template-columns:29% 36% 35% }
-  .aw-stops button.aw-stop:not(.agent-button) { grid-template-columns:8px minmax(41px,auto) minmax(0,1fr);gap:8px;padding-inline-end:0 }
-  .aw-stops svg { display:none }.aw-stop time { font-size:var(--fs-meta,13px);max-width:70px }
-  .aw-now time { font-size:8cqw }.aw-now { font-size:var(--aw-small) }
+  .aw-stops { grid-auto-flow:row; gap:1px }
+  .aw-stops button.aw-stop:not(.agent-button) { grid-template-columns:minmax(48px,auto) minmax(0,1fr) minmax(0,35%); padding-block:2px }
+  .aw-stop time { grid-row:auto; max-width:none }
+  .aw-stop small { text-align:end }
 }
 @container agenda (max-width:630px) {
-  .aw-results button.aw-rule:not(.agent-button) { grid-template-columns:minmax(57px,.34fr) minmax(0,1fr) 14px; gap:3px 10px; padding-block:10px }
+  .aw-results button.aw-rule:not(.agent-button) { grid-template-columns:minmax(57px,.34fr) minmax(0,1fr) 14px; gap:1px 10px; padding-block:6px }
   .aw-rule .aw-outcome { grid-column:2; grid-row:2; display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 9px; font-size:var(--aw-small) }
   .aw-rule .aw-outcome small { margin:0 }
   .aw-rule strong,.aw-eta { font-size:var(--fs-meta,13px) }
   .aw-rule .aw-eta { align-self:start }
   .aw-rule .aw-identity { white-space:normal; overflow-wrap:anywhere }
-  .aw-time { grid-template-columns:45% 55%;height:auto }
-  .aw-now { padding:10px 0 12px }
-  .aw-now time { font-size:13cqw; margin:3px 0 5px }
-  .aw-now button.aw-review:not(.agent-button) { margin-top:5px;font-size:var(--aw-small);min-height:26px }
-  .aw-art img { height:94%;width:100% }.aw-orbit { width:104%;height:100% }
-  .aw-upcoming { grid-column:1/-1;width:100% }
-  .aw-stops { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px }
-  .aw-upcoming h3 { margin:2px 0 0; font-size:var(--aw-small) }
-  .aw-stops button.aw-stop:not(.agent-button) { display:block; padding:12px 0 7px;min-height:70px }
-  .aw-stop i { position:absolute;top:12px;left:2px }
-  .aw-stop:not(:last-child)::before { top:15px;height:1px;width:calc(100% + 6px);background:var(--aw-line) }
-  .aw-stop time { display:block; white-space:nowrap;max-width:100%;margin-top:9px;line-height:1.8;font-size:var(--aw-small);overflow:hidden;text-overflow:ellipsis }
-  .aw-stop b,.aw-stop small { font-size:var(--aw-small) }
-  .aw-stops>p { grid-column:1/-1;margin:8px 0 }
   .aw-bar { gap:8px;padding-block:4px }.aw-tabs {gap:10px;font-size:var(--aw-small)}
   .aw-tabs button:not(.agent-button,.icon-button) { min-height:34px }
   .aw-tools { font-size:var(--aw-small) }.aw-tools .icon-button {width:28px}
   .aw-filters { gap:6px }.aw-filters input { flex-basis:100% }
   .aw-filters select, .aw-filters button:not(.agent-button,.icon-button) { font-size:var(--aw-small); padding-inline:5px }
-  .aw-footer {font-size:var(--aw-small);padding-block:9px}
 }
 @container agenda (max-width:500px) {
   .aw-tabs {gap:8px;flex-wrap:wrap;flex:1 1 auto;justify-content:space-between}
-  .aw-tabs small {display:none}
+  .aw-tabs small:not([data-tone=warn]) {display:none}
   .aw-tools {gap:0}.aw-tools .icon-button {width:27px}
   .aw-tools button.aw-bulk:not(.agent-button) {padding-inline:5px}
 }
 @media (max-width:540px) {
   .aw-sheet {padding:15px;gap:10px}.aw-item {padding-inline:2px;gap:6px}
-}
-@media (max-height:630px) {
-  .aw-time { height:auto; min-height:180px }
-  .aw-time .aw-art img,.aw-time .aw-orbit { max-height:170px }
 }

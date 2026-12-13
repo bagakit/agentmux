@@ -3,7 +3,6 @@ import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import type { Row } from '@agentmux/automation'
 import { SemanticIcon as Icon } from '../theme/semantic-icon.js'
 import type { Display } from './display.js'
-import { instrument } from './Timeline.js'
 
 const icons = {
   agent: 'object.agent',
@@ -58,7 +57,6 @@ export const Targets = memo(function Targets({
   selected,
   onSelect,
   display,
-  now,
   partial,
   hosts,
 }: {
@@ -66,7 +64,6 @@ export const Targets = memo(function Targets({
   selected: string
   onSelect(key: string): void
   display: Display
-  now: number
   partial: boolean
   hosts: ReadonlyMap<string, string>
 }) {
@@ -133,13 +130,6 @@ export const Targets = memo(function Targets({
             </button>
           ))}
           {partial && <small>{t('Counts in loaded range', '仅统计已读范围')}</small>}
-        </div>
-        <div className="aw-clock">
-          <img alt="" src={instrument} />
-          <span>
-            {display.clock.format(now)}
-            <small>{display.timeZone}</small>
-          </span>
         </div>
       </aside>
       <select
