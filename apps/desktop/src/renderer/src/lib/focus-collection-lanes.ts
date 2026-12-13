@@ -25,12 +25,19 @@ export function focusScanProjectKey(lane: FocusScanLane): string | undefined {
   return !lane.collection && !lane.topicId && !lane.locationUnconfirmed ? focusLaneProjectKey(lane) : undefined
 }
 
+/** The heading owns its original Project scope even when search hides every directory card. */
+export function focusScanProjectSpaceIds(lane: FocusScanLane): readonly string[] {
+  if (!lane.collection) return lane.projectSpaceId && focusScanProjectKey(lane) ? [lane.projectSpaceId] : []
+  const { confirmed, categories } = lane.collection
+  return confirmed && categories.every(category => category.hostId === lane.hostId)
+    ? categories.map(category => category.spaceId) : []
+}
+
 /** Only confirmed original container identities can own a saved personal preference. */
 export function focusScanPreferenceKey(lane: FocusScanLane): string | undefined {
   if (!lane.collection) return focusScanProjectKey(lane)
-  const { confirmed, categories } = lane.collection
-  return confirmed && categories.length > 0 && categories.every(category => category.hostId === lane.hostId)
-    ? focusCollectionPreferenceKey(lane.hostId, categories.map(category => category.spaceId)) : undefined
+  const ids = focusScanProjectSpaceIds(lane)
+  return ids.length ? focusCollectionPreferenceKey(lane.hostId, ids) : undefined
 }
 
 export const focusScanOrderKey = (lane: FocusScanLane) => focusScanPreferenceKey(lane) ?? (lane.collection ? lane.id : focusLaneOrderKey(lane))

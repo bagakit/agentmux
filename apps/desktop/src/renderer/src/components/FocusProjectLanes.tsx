@@ -1,5 +1,4 @@
 import { Button } from '@agentmux/client-ui/components/Button'
-import { focusTopicContextKey } from '../lib/focus-collection-lanes'
 import { HostBadge } from './HostBadge'
 import { FocusLaneHeadingMenu } from './FocusLaneHeadingMenu'
 import { hostIdentityProjection } from '../lib/region-execution-host'
@@ -17,7 +16,7 @@ import { FocusProjectLauncherButton } from './FocusProjectLauncher'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import type { FocusLaneOrigin } from '../lib/focus-lane-origin'
 import { FocusSavedTaskRow } from './FocusSavedTaskRow'
-import { focusCollectionTopicCount, focusProjectFrames, focusScanOrderKey, focusScanPreferenceKey, type FocusScanLane, type FocusTopicHeading } from '../lib/focus-collection-lanes'
+import { focusCollectionTopicCount, focusProjectFrames, focusScanOrderKey, focusScanPreferenceKey, focusScanProjectSpaceIds, focusTopicContextKey, type FocusScanLane, type FocusTopicHeading } from '../lib/focus-collection-lanes'
 import { projectOverviewIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { TopicCategoryDialog } from './TopicCategoryDialog'
@@ -304,7 +303,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
             </>}
             actions={<>
               {onLaunch && !nested && (frame.project || lane.collection) ? <FocusProjectLauncherButton
-                project={lane.collection ? { key: lane.id, name: lane.name, collection: lane.collection } : { key, name }} onOpen={onLaunch} /> : null}
+                project={{ spaceIds: focusScanProjectSpaceIds(lane), name }} onOpen={onLaunch} /> : null}
               {frame.project || lane.collection ? groupPreferences : null}
             </>} />
           , compact)}</div>

@@ -1159,7 +1159,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       {workfaceScan && visible && onOpenWorkface ? <FocusWorkfaces catalog={navigationCatalog} workspaces={config?.workspaces ?? NO_WORKFACE_WORKSPACES}
         bindings={originContent.bindings} filter={workfaceFilter} currentReference={currentReference} onOpen={openWorkface}
         scrollTop={workfaceScrollTop} directoryIssue={directoryIssue} projectAction={project => workfaceLauncherKeys.has(project.key)
-          ? <FocusProjectLauncherButton project={{ key: project.key, name: project.name }} onOpen={openProjectLauncher} /> : null} /> : null}
+          ? <FocusProjectLauncherButton project={{ spaceIds: [project.key], name: project.name }} onOpen={openProjectLauncher} /> : null} /> : null}
       {!workfaceScan && agentReveal ? <div className="focus-agent-reveal" role="status" aria-label="Focus Agent reveal">
         <span>{revealedContext ? revealOutsideFilters ? 'Showing ' + revealedContext.context.name + ' outside current filters.' : 'Located ' + revealedContext.context.name + '.'
           : 'Original Context is unconfirmed · ' + agentReveal.hostId + ' · ' + agentReveal.agentSessionId + '. The current filters and work are kept.'}</span>{' '}

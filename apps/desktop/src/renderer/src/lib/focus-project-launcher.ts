@@ -1,13 +1,9 @@
 import { clampStep } from '@agentmux/client-ui/activity-step-summary'
 import { projectCatalog } from '@agentmux/core/spatial-graph'
-import { folderSpaceFacts } from '@agentmux/core/space-folder'
 import { isMoteDirectoryEntry, SCRATCH_WORKSPACE_ID, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
 import { groupIds, type WorkspaceLayout } from '@agentmux/layout'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { confirmsDirectoryTopic } from './directory-topic-location'
-import { focusWorkspaceProject } from './focus-project-lanes'
-import type { FocusScanLane } from './focus-collection-lanes'
-import type { AppConfig } from '../../../shared/contracts'
 import { boundTopicZone, homeZoneId, workspaceZoneId } from '../../../shared/space-addresses'
 import { useLauncherState } from './launcher-state'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
@@ -28,7 +24,7 @@ export type FocusLauncherTarget = {
   groupId: string
   hostId: string
   path: string
-  context: { id: string; label: string; host: string; path: string }
+  context: { id: string; label: string; host: string; path: string; summary?: string; iconKey?: string }
   displayLabel?: string
   layout: WorkspaceLayout['root']
   paneLabel: string
@@ -39,25 +35,15 @@ export type FocusLauncherTarget = {
 export const focusLauncherId = ({ workspaceId, hostId, path, zoneId, displayWorkspaceId, groupId }: FocusLauncherTarget) =>
   `focus-project:${JSON.stringify([hostId, workspaceId, path, zoneId, displayWorkspaceId, groupId])}`
 
-export type FocusLauncherProject = { key: string; name: string; collection?: FocusScanLane['collection'] }
-
-function projectScope(project: FocusLauncherProject, config: AppConfig | null) {
-  if (project.collection) return new Set(project.collection.categories.map(category => category.spaceId))
-  const scope = new Set<string>()
-  for (const workspace of config?.workspaces ?? []) {
-    if (workspace.closeout) continue
-    const id = workspaceProjectId(workspace)
-    if (id === project.key || focusWorkspaceProject(workspace, config).id === project.key) scope.add(id)
-  }
-  return scope
-}
+// Project Space IDs carry the Host. A shared heading requires every member,
+// while an unconfirmed heading never qualifies a fallback workspace.
+export type FocusLauncherProject = { name: string; spaceIds: readonly string[] }
 
 /** Original Core topology supplies the candidates. Config only qualifies their exact resource. */
 export function focusLauncherTargets(project: FocusLauncherProject): FocusLauncherTarget[] {
   const state = useAppStore.getState(), graph = currentCoreSpatialGraph()
-  if (!state.config || !graph || project.collection && !project.collection.confirmed) return []
-  const scope = projectScope(project, state.config)
-  if (!scope.size) return []
+  if (!state.config || !graph || !project.spaceIds.length) return []
+  const singleSpaceId = project.spaceIds.length === 1 ? project.spaceIds[0] : undefined
   const workspaces = new Map(state.config.workspaces.map(workspace => [workspace.id, workspace]))
   const topics = new Map<string, ScratchTopicSnapshot>()
   let snapshots: Map<string, ScratchTopicSnapshot> | undefined
@@ -69,8 +55,8 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
     const binding = state.spaceZoneBindings[topic.zoneId]
     const workspace = workspaces.get(topic.workspaceId)
     if (!binding || !workspace || workspace.hostId !== topic.hostId) continue
-    const members = topic.spaceIds.filter(id => scope.has(id) && hosts.get(id) === topic.hostId && binding.relations?.[id] === true)
-    if (members.length < (project.collection ? scope.size : 1)) continue
+    if (!project.spaceIds.every(id => hosts.get(id) === topic.hostId &&
+        binding.relations?.[id] === true && topic.spaceIds.includes(id))) continue
     if (topic.source === 'managed') {
       if (workspace.id !== SCRATCH_WORKSPACE_ID || binding.contentKind !== 'topic' ||
           binding.topicId !== topic.topicId || homeZoneId(binding.spaceId) !== topic.zoneId) continue
@@ -81,7 +67,7 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
       continue
     }
     // A transfer can change the owner while retaining the original files.
-    if (!topic.ownerSpaceId || !scope.has(topic.ownerSpaceId) || binding.spaceId !== topic.ownerSpaceId ||
+    if (!topic.ownerSpaceId || !project.spaceIds.includes(topic.ownerSpaceId) || binding.spaceId !== topic.ownerSpaceId ||
         binding.relations?.[topic.ownerSpaceId] !== true || !confirmsDirectoryTopic(binding, workspace, topic.topicId)) continue
     directories.set(topic.zoneId, { topicId: topic.topicId, spaceId: topic.ownerSpaceId })
   }
@@ -128,14 +114,15 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
     const directoryTopic = directories.get(zone.zoneId)
     if (zone.projectTopic) {
       if (!directoryTopic || zone.directoryPath !== workspace.path) continue
-    } else if (!topic && (project.collection || zone.kind === 'home' || zone.directoryPath !== workspace.path ||
-      !scope.has(workspaceProjectId(workspace)))) continue
+    } else if (!topic && (zone.kind === 'home' || zone.directoryPath !== workspace.path ||
+      singleSpaceId !== workspaceProjectId(workspace))) continue
     const host = state.config.hosts.find(candidate => candidate.id === zone.hostId)
     if (!host) continue
-    const ordinary = !project.collection && zone.zoneId === workspaceZoneId(folderSpaceFacts(workspace).space.spaceId, workspace.id)
+    const ordinary = singleSpaceId !== undefined && zone.zoneId === workspaceZoneId(singleSpaceId, workspace.id)
     if (!topic && state.spaceZoneBindings[zone.zoneId]?.contentKind) continue
     const context = { id: topic || directoryTopic ? zone.zoneId : workspace.id,
       label: topic ? topic.title || topic.id : zone.projectTopic?.title ?? workspace.branch ?? workspace.name,
+      ...(topic ? { summary: topic.summary, iconKey: state.spaceZoneBindings[zone.zoneId]!.spaceId } : {}),
       host: host.label, path: zone.directoryPath }
     const locations = [...byWorkspace.get(workspace.id) ?? [], ...byZone.get(zone.zoneId) ?? []]
     for (const { displayWorkspaceId, displayName, root, id, paneLabel, tabId } of locations) {
@@ -173,10 +160,9 @@ export function unavailableFocusTopic(project: FocusLauncherProject, targets: re
   if (!selection.topicId && !binding?.resource?.projectTopic && binding?.contentKind !== 'topic' &&
       !graph?.zones.some(zone => zone.zoneId === selection.zoneId && zone.projectTopic)) return
   if (targets.some(target => target.zoneId === selection.zoneId && (!selection.topicId || target.topicId === selection.topicId))) return
-  const scope = projectScope(project, config)
   // A shared Home may be displayed in another project while its local binding is unavailable.
-  if (![...scope].some(id => selection.spaceId === id || binding?.spaceId === id || binding?.relations?.[id] === true) &&
-      !graph?.bindings.some(item => item.zoneId === selection.zoneId && scope.has(item.spaceId))) return
+  if (!project.spaceIds.some(id => selection.spaceId === id || binding?.spaceId === id || binding?.relations?.[id] === true) &&
+      !graph?.bindings.some(item => item.zoneId === selection.zoneId && project.spaceIds.includes(item.spaceId))) return
   const workspace = config?.workspaces.find(item => item.id === binding?.workspaceId)
   if (binding?.resource?.projectTopic && binding.resource.directoryPath && workspace && binding.resource.directoryPath !== workspace.path) {
     return 'This Topic uses a different directory from its registered Workspace. Open the exact directory as a project or choose another location. Your draft is kept.'
@@ -199,9 +185,8 @@ export function defaultFocusLauncherTarget(project: FocusLauncherProject, target
     if (exact) return exact
     const resource = selection.tabId ? tabs[selection.tabId]?.workspaceId : selection.workspaceId
     const ordinary = displayed.filter(target => target.workspaceId === resource && !target.topicId && !target.directoryTopic && !target.saved)
-    if (!project.collection && ordinary.length === 1) return ordinary[0]
+    if (ordinary.length === 1) return ordinary[0]
   }
-  if (project.collection) return
   const roots = targets.filter(target => {
     if (target.saved || target.topicId || target.directoryTopic || target.workspaceId !== target.displayWorkspaceId || layouts[target.displayWorkspaceId]?.activeGroupId !== target.groupId) return false
     const workspace = config?.workspaces.find(item => item.id === target.workspaceId)
