@@ -101,6 +101,15 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
   const flights = new Map<string, Promise<AutomationReceipt>>()
   let saved: Saved[] | undefined
   let serial = Promise.resolve()
+  // Keep this warning across view changes until a full journal save succeeds.
+  const unsaved = new Set<string>()
+  async function checkpoint(entries: Saved[]) {
+    await journal.save(entries)
+    unsaved.clear()
+  }
+  function exclusionReason(id: string, code: Exclusion) {
+    return exclusions[code] + (unsaved.has(id) ? ' Could not save this exclusion to history.' : '')
+  }
   async function load() {
     if (!saved) {
       const restored = await journal.load()
@@ -117,7 +126,7 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
       const candidate = !routing || group.hostId === 'local' ||
         (observed && group.runtimeId && routing.origin(observed.ref)?.runtimeId === group.runtimeId) ? observed : undefined
       const row = candidate?.target.kind === item.target.kind && candidate.target.id === item.target.id ? candidate : undefined
-      if (item.excluded) return { row: row ?? recovered(item), status: 'skipped', reason: exclusions[item.excluded] }
+      if (item.excluded) return { row: row ?? recovered(item), status: 'skipped', reason: exclusionReason(item.itemId, item.excluded) }
       const result = prior.get(id)
       return { row: row ?? recovered(item), status: result?.status ?? 'unknown', reason: result?.reason }
     }
@@ -179,12 +188,12 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
     return result
   }
 
-  function excludeUnsent(group: Group, keys: Set<string>) {
+  function excludeUnsent(group: Group, keys: Map<string, string>) {
     // We still own these keys. Once an RPC starts only its Host may resolve them.
     delete group.request
     group.selected = group.selected.map(item => {
       if (item.excluded) return item
-      keys.add(automationRuleKey(item.ref))
+      keys.set(automationRuleKey(item.ref), item.itemId)
       const { operationId: _, ...original } = item
       return { ...original, excluded: 'host-changed' }
     })
@@ -192,7 +201,7 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
 
   async function readOrApply(batch: Saved, initial: AutomationReceipt, apply: boolean): Promise<AutomationReceipt> {
     const updates = new Map<string, Omit<Item, 'row'>>()
-    const unsent = new Set<string>()
+    const unsent = new Map<string, string>()
     const pending = batch.groups.map(async group => {
       const { hostId, request, selected } = group
       if (!request) return
@@ -235,11 +244,11 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
     // The route can change while the original keys are being saved. Checkpoint
     // only these proven non-submissions, independently of other Hosts' replies.
     if (unsent.size) {
-      const persist = serial.then(async () => journal.save(await load()))
-      serial = persist.catch(() => {})
-      let reason = exclusions['host-changed']
-      try { await persist } catch { reason += ' Could not save this exclusion to history.' }
-      for (const key of unsent) updates.set(key, { status: 'skipped', reason })
+      serial = serial.then(async () => checkpoint(await load())).catch(() => {
+        for (const id of unsent.values()) unsaved.add(id)
+      })
+      await serial
+      for (const [key, id] of unsent) updates.set(key, { status: 'skipped', reason: exclusionReason(id, 'host-changed') })
     }
     await Promise.all(pending)
     const result = { ...initial, items: initial.items.map(item => {
@@ -262,7 +271,7 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
       const batch = plans.get(plan)
       if (!batch?.groups.some(group => group.request) || plan.expiresAt <= Date.now()) throw undispatched('Preview unavailable or expired. Preview again.')
       plans.delete(plan)
-      const retired = new Set<string>()
+      const retired = new Map<string, string>()
       const persist = serial.then(async () => {
         const previous = await load()
         for (const group of batch.groups) {
@@ -275,7 +284,7 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
           return recent.has(entry) || !prior || prior.items.some(i => i.status === 'pending' || i.status === 'unknown')
         })
         entries.push(batch)
-        await journal.save(entries)
+        await checkpoint(entries)
         const keep = new Set(entries.map(entry => entry.id))
         for (const key of history.keys()) if (!keep.has(key)) history.delete(key)
         saved = entries
