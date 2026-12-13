@@ -88,10 +88,11 @@ it('real compiled CLI reaches two identity catalogs and a private user archive w
   await expect(owner.call('context.discover',{...account,groupQuery:'Project'},person)).rejects.toMatchObject({code:'CONTROL_UNAVAILABLE'})
   expect(fetch).toHaveBeenCalledTimes(before)
   const source = { ...account,channelId:'C123' }
-  expect(await cli('source',{ source, enabled:true,retention:'full' })).toMatchObject({ source,enabled:true })
+  expect(await cli('source',{ source, enabled:true,retention:'full' })).toMatchObject({ source,enabled:true,savedSpan:null })
   const range = { from:historySecond * 1000,to:historySecond * 1000 + 1_000 }
   const pending = await cli('collect',{source,range})
   expect(pending).toMatchObject({range,more:true,issue:null,coverage:'partial',page:{received:1,written:1}})
+  expect(pending.savedSpan).toEqual({ earliestAt:range.from+200,latestAt:range.from+200 })
   expect(typeof pending.revision).toBe('string')
   expect(await cli('collect',{source,expectedRevision:pending.revision}))
     .toMatchObject({range,more:false,issue:null,coverage:'unknown',page:{received:1,written:1}})
@@ -103,6 +104,7 @@ it('real compiled CLI reaches two identity catalogs and a private user archive w
   expect(second.text).toBe('second')
   const preview = await cli('sources',{source,previews:true})
   expect(preview.sources[0].latest).toEqual(second)
+  expect(preview.sources[0].savedSpan).toEqual({ earliestAt:range.from+100,latestAt:range.from+200 })
   const recent = await cli('history',{source,recent:true,limit:1})
   expect(recent).toEqual({source,events:[second],next:second.sequence})
   expect(await cli('history',{source,recent:true,after:recent.next})).toEqual({source,events:history.events,next:null})
@@ -113,6 +115,48 @@ it('real compiled CLI reaches two identity catalogs and a private user archive w
   const db = new DatabaseSync(f.path,{readOnly:true})
   try { expect(db.prepare('SELECT count(*) AS n FROM subscriptions').get()?.n).toBe(0) } finally { db.close() }
 },90000)
+
+it('restores reply context on a full backfill through the CLI without moving regular collection', async () => {
+  const f = fixture()
+  writeFileSync(join(f.root, 'feishu-user-token'), 'test-user-secret', { mode: 0o600 })
+  vi.stubEnv('AGENTMUX_FEISHU_USER_TOKEN_FILE', undefined)
+  const source = { adapterId: 'feishu', accountId: 'ou_person', channelId: 'oc_room' }
+  const at = Date.now() - 4 * 86_400_000
+  const windows: URLSearchParams[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const api = new URL(url)
+    const ok = (data: unknown) => Response.json({ code: 0, data })
+    if (api.pathname.endsWith('/user_info')) return ok({ open_id: source.accountId })
+    expect(api.pathname).toBe('/open-apis/im/v1/messages')
+    windows.push(api.searchParams)
+    const row = { message_id: 'om_reply', chat_id: source.channelId, create_time: String(at),
+      sender: { id: 'ou_author' }, parent_id: 'om_parent', root_id: 'om_root',
+      msg_type: 'text', body: { content: JSON.stringify({ text: 'restored' }) } }
+    return ok({ items: windows.length <= 2 ? [row] : [], has_more: false })
+  }))
+  const cli = await startCli(f.root, f.open(true))
+  const savedSpan = { earliestAt: at, latestAt: at }
+  await cli('source', { source, enabled: true, retention: 'metadata' })
+  expect(await cli('collect', { source })).toMatchObject({ savedSpan, issue: null })
+  const metadata = (await cli('history', { source })).events[0]
+  expect(metadata).toMatchObject({ retained: 'metadata', text: '' })
+  expect(metadata).not.toHaveProperty('parentId')
+  expect(metadata).not.toHaveProperty('threadId')
+  const full = await cli('source', { source, enabled: true, retention: 'full' })
+  expect(full.savedSpan).toEqual(savedSpan)
+  expect((await cli('history', { source })).events).toEqual([metadata])
+  const range = { from: at, to: at + 1 }
+  expect(await cli('collect', { source, range, expectedRevision: full.revision }))
+    .toMatchObject({ range, savedSpan, issue: null, page: { received: 1, written: 1 } })
+  const restored = (await cli('history', { source, recent: true })).events
+  expect(restored).toHaveLength(1)
+  expect(restored[0]).toMatchObject({ id: 'om_reply', text: 'restored', parentId: 'om_parent', threadId: 'om_root' })
+  expect(await cli('collect', { source })).toMatchObject({ savedSpan, range: null, issue: null })
+  expect(windows).toHaveLength(3)
+  const end = Number(windows[0]!.get('end_time'))
+  expect(windows.map(q=>q.get('start_time'))).toEqual([end - 7 * 86_400, Math.floor(at / 1000), end - 1].map(String))
+  expect(f.authorize).not.toHaveBeenCalled()
+}, 60000)
 
 it('checks the exact last observed policy from the compiled CLI and never creates a missing source on conflict', async () => {
   const f = fixture(), owner = f.open()
