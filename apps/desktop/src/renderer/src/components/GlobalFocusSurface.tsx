@@ -67,6 +67,7 @@ import { useFocusHistorySearch } from '../lib/use-focus-history-search'
 import { createFocusGoalLinksSelector } from '../lib/focus-goal-links'
 import { FocusSearchLocations, focusSearchResultName, groupFocusSearchLocations } from './FocusSearchLocations'
 import { focusSearchCatalog, focusSearchContextKey, searchFocus } from '../lib/focus-search'
+import { focusScanContexts, focusTaskSearchOptions, useFocusSearchNavigation, type FocusSearchOption, type FocusSearchSegment } from '../lib/use-focus-search-navigation'
 import { FocusSourceStatus } from './FocusSourceStatus'
 import { projectRailNavigation } from '../lib/workspace-projects'
 import { RecentFocusTimeline } from './RecentFocusTimeline'
@@ -105,8 +106,6 @@ const NO_WORKFACE_WORKSPACES = [] as const
 const inactive = () => () => {}
 const MOTE_COORDINATION_DEFAULT_LIMIT = 6
 const COORDINATION_BUCKET_RANK: Record<FocusContext['bucket'], number> = { attention: 0, working: 1, results: 2, idle: 3 }
-type FocusSearchSegment = 'contexts' | 'locations' | 'history'
-type FocusSearchTaskItem = { kind: 'mote'; key: string; id: string } | { kind: 'execution'; key: string; context: FocusContext; scanId: string }
 
 
 function FocusLocationChoice({ reference, workspaceName, groupIndex, onSelect }: {
@@ -389,7 +388,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   useEffect(() => { setMoteExpanded(false) }, [trimmedQuery, filters])
   const copySearchLink = useCallback((uri: string) => copyTextToClipboard(uri, error => useAppStore.getState().reportError(error)), [])
   const historySearch = useFocusHistorySearch(query, taskSearchVisible, catalogue.sources)
-  const historyOpen = Boolean(historySearch.result)
+  const hasHistoryResult = Boolean(historySearch.result)
   const historyOrigin = useRef<HTMLButtonElement | null>(null)
   const restoreHistoryFocus = useRef(false)
   const [requestId, setRequestId] = useState<string | null>(null)
@@ -409,13 +408,13 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     if (manualSegment === 'history' && !wasScoped && !hasHistorySources.current) setManualSegment(null)
   }
   useLayoutEffect(() => {
-    if (historyOpen || !restoreHistoryFocus.current) return
+    if (hasHistoryResult || !restoreHistoryFocus.current) return
     restoreHistoryFocus.current = false
     const trigger = historyOrigin.current
     historyOrigin.current = null
     if (trigger?.isConnected && !trigger.closest('[hidden]')) trigger.focus({ preventScroll: true })
     else searchRef.current?.focus({ preventScroll: true })
-  }, [historyOpen])
+  }, [hasHistoryResult])
   const clearLocalFilters = () => {
     historySearch.retainForLocalQuery('')
     setQuery(''); setFilters(EMPTY_FOCUS_FILTERS); setAllTimelineProjects(false)
@@ -725,11 +724,14 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     previousPinGroups.current = next
     return next
   }, [originalPins, executionRows, collectedLanes, sourceFacts.runtimeByHost])
-  const orderedLanes = useFocusProjectOrder(collectedLanes, taskScanVisible, focusLayoutRef, scanInteraction, config?.focus?.projects,
-    projectOrder.by, projectOrder.revision, groupInteractions ? observedTimes : undefined)
-  const boardLanes = useMemo(() => filterFocusScanLanes(orderedLanes,
+  const visibleMembers = useCallback((members: Readonly<typeof collectedLanes>) => filterFocusScanLanes(members,
     lane => !filters.projects.length || !!projectFilters.byLane.get(lane.id)?.some(key => focusMatchesProject(key, filters.projects)), filteredIds),
-  [orderedLanes, filters.projects, filteredIds, projectFilters])
+  [filters.projects, filteredIds, projectFilters])
+  const boardLanes = useFocusProjectOrder({
+    lanes: collectedLanes, visible: taskScanVisible, layout: focusLayoutRef, pointer: scanInteraction,
+    preferences: config?.focus?.projects, order: projectOrder.by, revision: projectOrder.revision,
+    times: groupInteractions ? observedTimes : undefined, filter: visibleMembers
+  })
   const scansByContext = useMemo(() => focusLanesByContext(boardLanes), [boardLanes])
   const displayedCurrentLaneId = currentLaneId
   const rowsByLane = new Map<string, typeof filtered>()
@@ -921,7 +923,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const locationsMatchCount = (searchResult?.locations.length ?? 0) + (searchResult?.unplaced.length ?? 0)
   const historySourcesCount = searchResult?.sources.length ?? 0
   hasHistorySources.current = historySourcesCount > 0
-  const historySegmentCount = historySourcesCount + (historyOpen ? historySearch.result!.hits.length : 0)
+  const historySegmentCount = historySourcesCount + (historySearch.result?.hits.length ?? 0)
   const defaultSearchSegment: FocusSearchSegment = contextsMatchCount > 0
     ? 'contexts'
     : locationsMatchCount > 0
@@ -931,67 +933,24 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         : 'contexts'
   const activeSearchSegment: FocusSearchSegment = !trimmedQuery
     ? 'contexts'
-    : manualSegment ?? (historyOpen ? 'history' : defaultSearchSegment)
+    : manualSegment ?? (hasHistoryResult ? 'history' : defaultSearchSegment)
   const showingContexts = activeSearchSegment === 'contexts'
   const boardActive = taskScanVisible && showingContexts && documentActive
-  const [activeSearchIndex, setActiveSearchIndex] = useState<number | null>(null)
-  useEffect(() => { setActiveSearchIndex(null) }, [trimmedQuery, activeSearchSegment, workfaceScan, historyOpen, mapMode])
-  const navigableSearchItems = useMemo(() => {
-    if (workfaceScan || !trimmedQuery || historyOpen) return [] as (
-      | FocusSearchTaskItem
-      | { kind: 'location'; location: import('../lib/focus-search').FocusSearchLocation }
-      | { kind: 'source'; key: string; source: import('@agentmux/core').AgentSessionHistoryDescriptor }
-    )[]
+  const historyHidden = Boolean(trimmedQuery) && activeSearchSegment !== 'history'
+  const showingHistoryResult = hasHistoryResult && !historyHidden
+  function searchOptions(): FocusSearchOption[] {
     if (activeSearchSegment === 'contexts') {
-      if (mapMode) return [] // The map input navigates its own visible options.
-      const items: FocusSearchTaskItem[] = []
-      const seen = new Set<string>()
-      if (!moteCollapsed) {
-        for (const context of visibleCoordination) {
-          const key = focusTopicContextKey(context.hostId, context.id)
-          if (seen.has(key)) continue
-          seen.add(key); items.push({ kind: 'mote', key, id: context.id })
-        }
-      }
-      for (const lane of boardLanes) {
-        const laneContexts = lane.zones
-          ? [...new Map(lane.zones.flatMap(zone => rowsByLane.get(zone.id) ?? []).map(context => [focusTopicContextKey(context.hostId, context.id), context])).values()]
-          : rowsByLane.get(lane.id) ?? []
-        for (const context of [...laneContexts].sort(compareSearchCards)) {
-          const key = focusTopicContextKey(context.hostId, context.id)
-          if (seen.has(key)) continue
-          seen.add(key); items.push({ kind: 'execution', key, context, scanId: lane.id })
-        }
-      }
-      return items
+      // Map has its own visible options and cursor.
+      return mapMode ? [] : focusTaskSearchOptions(moteCollapsed ? [] : visibleCoordination, boardLanes, rowsByLane, compareSearchCards)
     }
-    if (activeSearchSegment === 'locations' && searchResult) {
+    if (!searchResult) return []
+    if (activeSearchSegment === 'locations') {
       return groupFocusSearchLocations(searchResult.locations, location => searchNames?.locationGroups.get(location.address) ?? null)
-        .flatMap(group => group.items)
-        .map(location => ({ kind: 'location' as const, location }))
+        .flatMap(group => group.items.map(location => ({ kind: 'location' as const, key: location.address, location })))
     }
-    if (activeSearchSegment === 'history' && searchResult) {
-      return searchResult.sources.filter(source => source.state !== 'deleted').map(source => ({ kind: 'source' as const, key: JSON.stringify([source.hostId, source.agentSessionId]), source }))
-    }
-    return []
-  }, [workfaceScan, trimmedQuery, historyOpen, activeSearchSegment, mapMode, moteCollapsed, visibleCoordination, boardLanes, rowsByLane, compareSearchCards, searchResult, searchNames])
-  const boundedSearchIndex = activeSearchIndex !== null && activeSearchIndex < navigableSearchItems.length ? activeSearchIndex : null
-  const activeSearchItem = boundedSearchIndex !== null ? navigableSearchItems[boundedSearchIndex] ?? null : null
-  const activeSearchOptionId = activeSearchItem
-    ? activeSearchItem.kind === 'location'
-      ? `focus-search-opt-loc-${boundedSearchIndex}`
-      : activeSearchItem.kind === 'source'
-        ? `focus-search-opt-src-${boundedSearchIndex}`
-        : `focus-search-opt-ctx-${boundedSearchIndex}`
-    : undefined
-  const activeContextKey = activeSearchItem && (activeSearchItem.kind === 'mote' || activeSearchItem.kind === 'execution') ? activeSearchItem.key : null
-  const activeLocationAddress = activeSearchItem?.kind === 'location' ? activeSearchItem.location.address : null
-  const activeSourceKey = activeSearchItem?.kind === 'source' ? activeSearchItem.key : null
-  useEffect(() => {
-    if (boundedSearchIndex === null) return
-    const target = focusLayoutRef.current?.querySelector<HTMLElement>('[data-search-active="true"]')
-    target?.scrollIntoView?.({ block: 'nearest' })
-  }, [boundedSearchIndex, activeSearchSegment])
+    return searchResult.sources.filter(source => source.state !== 'deleted')
+      .map(source => ({ kind: 'source', key: focusContextIdentityKey(source.hostId, source.agentSessionId), source }))
+  }
   const projectNameById = useMemo(() => new Map(projectOptions.map(option => [option.id, option.name])), [projectOptions])
   const selectSearchLocation = (location: import('../lib/focus-search').FocusSearchLocation) => {
     if (onSelectLocation) {
@@ -1002,12 +961,20 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     if (location.sessionId) return focusExecutionSession(location.sessionId, location.reference)
     useAppStore.getState().reportError(new Error('The original location is kept. Its navigation is not confirmed in this view.'))
   }
-  const activateSearchItem = (item: NonNullable<typeof activeSearchItem>) => {
-    if (item.kind === 'location') { selectSearchLocation(item.location); return }
-    if (item.kind === 'source') { setManualSegment('history'); historySearch.start(item.source, searchNames?.sources.get(item.key)); return }
-    if (item.kind === 'mote') openMoteContext(item.id)
-    else selectTimelineContext(item.context)
-  }
+  const searchNavigation = useFocusSearchNavigation({
+    input: searchRef, query: trimmedQuery, manualSegment, mapMode, options: searchOptions, searchHistory: startHistorySearch,
+    enabled: taskSearchVisible && Boolean(trimmedQuery) && !showingHistoryResult,
+    activate(item) {
+      if (item.kind === 'location') selectSearchLocation(item.location)
+      else if (item.kind === 'source') { setManualSegment('history'); historySearch.start(item.source, searchNames?.sources.get(item.key)) }
+      else if (item.kind === 'mote') openMoteContext(item.id)
+      else selectTimelineContext(item.context)
+    }
+  })
+  const { active: activeSearchItem, optionId: activeSearchOptionId } = searchNavigation
+  const activeContextKey = activeSearchItem?.kind === 'mote' ? activeSearchItem.key : null
+  const activeLocationAddress = activeSearchItem?.kind === 'location' ? activeSearchItem.key : null
+  const activeSourceKey = activeSearchItem?.kind === 'source' ? activeSearchItem.key : null
   const locateMapChoice = (agentId: string) => {
     setMapAddress(agentId)
     setMapLocate({ agentId, token: {} })
@@ -1023,7 +990,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     return next
   }), [])
   const laneRows = (lane: typeof boardLanes[number], heading: ReactNode, compact = false) => {
-    const contexts = lane.zones ? [...new Map(lane.zones.flatMap(zone => rowsByLane.get(zone.id) ?? []).map(context => [focusTopicContextKey(context.hostId, context.id), context])).values()] : rowsByLane.get(lane.id) ?? []
+    const contexts = focusScanContexts(lane, rowsByLane)
     const groupKey = focusScanPreferenceKey(lane)
     const scope = groupKey ? focusAgentPinScope(groupKey) : undefined
     const pinGroup = scope ? pinGroups.get(scope) : undefined
@@ -1050,14 +1017,17 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     heading={heading} metrics={laneMetrics} onGridMounted={onLaneGridMounted} replyLines={replyLines} topicPresentation={topicPresentation}
     pins={pinGroup && entries.length ? topics => <FocusPinnedAgents group={pinGroup} name={lane.collection ? lane.name : lane.labels[0] ?? lane.name}
       entries={entries} onOpen={openPinnedAgent} searchRef={searchRef} cards={{ ...sharedCards, topics }} cardWidth={pinCardWidth} /> : undefined}
-    creation={creation} visibleKeys={filteredIds} revealKey={agentReveal?.pending ? selectedCreationKey : undefined}
+    creation={creation} visibleKeys={filteredIds} revealKey={agentReveal?.pending ? selectedCreationKey : searchKey}
     renderCards={(grouped, _columns, changes, topics, sections, creationRows, toggleCreation) => <FocusContextCards {...sharedCards}
       list={list} contexts={grouped} layoutReady={list || laneMetrics.measured} topics={topics} sections={sections}
       groupChanges={{
         forCard: context => unreadGroupChange(changes.get(focusTopicContextKey(context.hostId, context.id))),
         acknowledge: acknowledgeGroupChange
       }}
-      creationRows={creationRows} onToggleCreation={toggleCreation} onOpenRelated={selectTimelineContext} />} />
+      creationRows={creationRows} onToggleCreation={searchKey && toggleCreation ? key => {
+        searchNavigation.invalidate()
+        toggleCreation(key)
+      } : toggleCreation} onOpenRelated={selectTimelineContext} />} />
   }
   const leadingResults = sortedCoordination.length || moteChoices ? <>
       {sortedCoordination.length ? <section className="focus-coordination-results" aria-label="Matching Mote coordination contexts" data-collapsed={moteCollapsed || undefined}>
@@ -1117,29 +1087,12 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           <FocusFilters value={filters} onChange={changeFilters} onInspectChange={setInspectingFilters} visible={taskSearchVisible} onClear={clearLocalFilters} onHistory={() => startHistorySearch()} historyAvailable={Boolean(trimmedQuery)}
             search={<>
               <label className="global-board-search"><ThemeActionSearchIcon size={13} /><CollaborationMapSearchInput
-                inputRef={searchRef} choices={mapMode && taskSearchVisible && showingContexts && !historyOpen ? mapChoices : undefined}
+                inputRef={searchRef} choices={mapMode && taskSearchVisible && showingContexts ? mapChoices : undefined}
                 onLocate={locateMapChoice} aria-label="Search contexts" aria-activedescendant={activeSearchOptionId} placeholder="Find agents, IDs or links" title="Filter names, activity, paths and original object IDs or links. Use ↑/↓ and Enter to open a match, or ⌘Enter to search conversation history." onKeyDown={event => {
-                if (event.key === 'ArrowDown' && trimmedQuery && !historyOpen && navigableSearchItems.length > 0) {
-                  event.preventDefault()
-                  setActiveSearchIndex(current => current === null ? 0 : (current + 1) % navigableSearchItems.length)
-                  return
-                }
-                if (event.key === 'ArrowUp' && trimmedQuery && !historyOpen && navigableSearchItems.length > 0) {
-                  event.preventDefault()
-                  setActiveSearchIndex(current => current === null ? navigableSearchItems.length - 1 : (current - 1 + navigableSearchItems.length) % navigableSearchItems.length)
-                  return
-                }
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  if (event.metaKey || event.ctrlKey) { startHistorySearch(); return }
-                  if (activeSearchItem) { activateSearchItem(activeSearchItem); return }
-                  if (mapMode && navigableSearchItems.length === 1) { activateSearchItem(navigableSearchItems[0]!); return }
-                  startHistorySearch()
-                  return
-                }
+                searchNavigation.onKeyDown(event)
                 if (event.key === 'Escape') {
                   event.preventDefault(); event.stopPropagation()
-                  if (historyOpen) closeHistorySearch()
+                  if (showingHistoryResult) closeHistorySearch()
                   else if (query) setQuery('')
                   else searchRef.current?.blur()
                 }
@@ -1198,13 +1151,13 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         nameUnplaced={object => object.kind === 'zone' ? searchNames.unplaced.get(object.id) : undefined}
         describeLocation={location => searchNames.descriptions.get(location.address) ?? 'Original location'}
         onSelect={selectSearchLocation} /> : <p className="focus-project-lanes__empty"><span>No open locations or spatial objects match “{trimmedQuery}”.</span></p>) : null}
-      {!workfaceScan ? <FocusHistorySearch embedded={Boolean(trimmedQuery) && activeSearchSegment === 'history'} hidden={Boolean(trimmedQuery) && activeSearchSegment !== 'history'} search={historySearch} active={taskSearchVisible} onClose={closeHistorySearch} /> : null}
-      {!workfaceScan && trimmedQuery && activeSearchSegment === 'history' ? <div className="focus-search-history-view" hidden={historyOpen}>
+      {!workfaceScan ? <FocusHistorySearch embedded={Boolean(trimmedQuery) && activeSearchSegment === 'history'} hidden={historyHidden} search={historySearch} active={taskSearchVisible && !historyHidden} onClose={closeHistorySearch} /> : null}
+      {!workfaceScan && trimmedQuery && activeSearchSegment === 'history' ? <div className="focus-search-history-view" hidden={hasHistoryResult}>
         <div className="focus-search-history-banner">
           <span>Search retained conversation text for “{trimmedQuery}”</span>
           <Button type="button" onClick={event => startHistorySearch(event.currentTarget)}>Search history</Button>
         </div>
-        {searchResult && searchNames && historySourcesCount > 0 ? <FocusSearchLocations embedded hideIssue hidden={historyOpen} query={trimmedQuery} sections="history" result={searchResult}
+        {searchResult && searchNames && historySourcesCount > 0 ? <FocusSearchLocations embedded hideIssue hidden={hasHistoryResult} query={trimmedQuery} sections="history" result={searchResult}
           onCopyLink={copySearchLink}
           activeSourceKey={activeSourceKey}
           activeIdForSource={sourceKey => sourceKey === activeSourceKey ? activeSearchOptionId : undefined}

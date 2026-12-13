@@ -3,6 +3,7 @@ import { focusProjectFrames, focusScanOrderKey, focusTopicContextKey, type Focus
 import { compareFocusWork } from '@agentmux/client-ui/focus-order'
 
 export type FocusProjectOrder = 'priority' | 'activity' | 'interaction' | 'name'
+export type FocusProjectFilter = (members: readonly FocusScanLane[]) => FocusScanLane[]
 export type FocusPosition = { order: FocusProjectOrder; revision: number; keys: string[]; pinned: string[] }
 
 function latestInteraction(lanes: readonly FocusScanLane[], times?: ReadonlyMap<string, number>) {
@@ -20,7 +21,7 @@ type Group = FocusGroupTime & { lanes: FocusScanLane[]; priority: number; name: 
 
 /** One sortable slot per displayed project. Keep the original sections and their preference keys. */
 export function focusOrderGroups(lanes: readonly FocusScanLane[], preferences: readonly FocusProjectPreference[],
-  times?: ReadonlyMap<string, number>) {
+  times?: ReadonlyMap<string, number>, filter?: FocusProjectFilter) {
   const groups = new Map<string, Group>()
   const owner = new Map<string, string>()
   for (const frame of focusProjectFrames(lanes)) {
@@ -28,6 +29,9 @@ export function focusOrderGroups(lanes: readonly FocusScanLane[], preferences: r
     const name = first.collection || first.topicId ? first.name : first.labels[0] ?? first.name
     const topics = frame.topics?.lanes ?? []
     const members = [...frame.lanes, ...topics]
+    // Only visible projects own slots. Each keeps its full membership for ranking and pin ownership.
+    const visible = filter ? filter(members) : members
+    if (!visible.length) continue
     let activity = 0, priority = Infinity
     for (const lane of members) {
       owner.set(focusScanOrderKey(lane), key)
@@ -38,13 +42,15 @@ export function focusOrderGroups(lanes: readonly FocusScanLane[], preferences: r
     const visit = Math.max(topicVisit, latestInteraction(frame.lanes, times))
     const orderTime = { ...groupTime(activity, visit),
       topics: topics.length ? groupTime(topics[0]!.lastActivityAt ?? 0, topicVisit) : undefined }
-    const rows = members.map(lane => ({ ...lane, orderTime }))
+    const rows = visible.map(lane => ({ ...lane, orderTime }))
     groups.set(key, { lanes: rows, priority, name, ...orderTime })
   }
   const pins = new Set<string>()
   for (const preference of preferences) {
     const key = owner.get(preference.key)
-    if (preference.pinned && key !== undefined) pins.add(key)
+    if (!preference.pinned || key === undefined || pins.has(key)) continue
+    pins.add(key)
+    for (const row of groups.get(key)!.lanes) row.orderPinKey = preference.key
   }
   return { groups, owner, pins }
 }

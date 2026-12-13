@@ -240,9 +240,16 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
     const groupPreferences = resourceMenus && <FocusProjectPreferences active={visible} projectKey={preferenceKey} layout={layout}
       subject={nested || first.collection && !category ? 'Group' : 'Project'} name={nested ? `Topics in ${name}` : name} actions={resource ? <FocusProjectActions project={resource} /> : undefined}
       discussion={renderDiscussion ? state => renderDiscussion(scanLanes[0]!, state) : undefined} />
+    // The combined position may come from the other, currently hidden section.
+    // Only the section that owns a saved pin may expose its drag handle.
+    const pinReason = resourceMenus && !nested && !preference.pinned && first.orderPinKey
+      ? (frame.project ? 'Pinned via Topics' : 'Pinned via project') : undefined
+    const inheritedPin = pinReason && <span className="focus-project-pin-source" role="img" aria-label={pinReason} title={pinReason}>
+      <SemanticIcon name="action.pin" size={12} />
+    </span>
     const projectIdentity = frame.project && <>
         {resourceMenus ? <button type="button" className="focus-project-disclosure" aria-label={`${compact ? 'Expand' : 'Collapse'} project · ${name}`} aria-expanded={!compact} disabled={preferencePending || forceExpanded || revealed} title={forceExpanded || revealed ? 'Expanded for this search or exact reveal' : compact ? 'Expand project' : 'Collapse project'} onClick={() => toggleProject(key, compact)}><ThemeNavigationDisclosureIcon size={11} /></button> : null}
-        {resourceMenus && preference.pinned ? pinHandle(key, name, 'project') : null}
+        {resourceMenus && preference.pinned ? pinHandle(key, name, 'project') : inheritedPin}
         {resource && resourceMenus ? <WorkspaceRowContextMenu workspaceId={resource.id} path={displayPath(resource.path, resource.hostId)} branch={resource.branch ?? null} isLocal={Boolean(hosts?.some(host => host.id === resource.hostId && host.kind === 'local'))} onChangeIcon={() => changeIcon(folderSpaceIconTarget({ hostId: resource.hostId, repoPath: resource.repoPath ?? resource.path, name: resource.name }))}>{title}</WorkspaceRowContextMenu> : title}
       </>
     const projectNotice = frame.project && <>
@@ -252,7 +259,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
       </>
     return <div key={frame.key} data-focus-order-key={focusScanOrderKey(first)} className={preferenceKey ? 'focus-project-frame' : undefined} data-project-group-key={frame.project ? key : undefined}
       data-focus-current={frame.project && currentProject || undefined} data-focus-zone-presentation={resourceMenus || frame.project ? mode : undefined} data-focus-container-key={containerKey ?? undefined}
-      data-pinned={preference.pinned || undefined} data-focus-project-color={preferenceKey ? preference.color : undefined}
+      data-pinned={preference.pinned || Boolean(pinReason) || undefined} data-focus-project-color={preferenceKey ? preference.color : undefined}
       data-project-drop-target={preferenceKey && dropTarget?.key === preferenceKey ? dropTarget.after ? 'after' : 'before' : undefined}
       style={preferenceKey ? { '--focus-project-color': focusProjectTint(preference.color) } as CSSProperties : undefined}
       onDragOver={event => { if (nested) event.stopPropagation(); if (preferenceKey && preference.pinned && dragged.current && dragged.current !== preferenceKey) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; const box = event.currentTarget.getBoundingClientRect(); setDropTarget({ key: preferenceKey, after: event.clientY > box.top + box.height / 2 }) } }}
@@ -270,7 +277,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
             activityAt={activityAt} interactionAt={time?.interactionAt}
             note={preference.note} collectionCount={lane.collection ? collectionCountLabel(lane) : undefined}
             identity={frame.project ? projectIdentity : lane.collection ? <>
-              {resourceMenus && preference.pinned && preferenceKey ? pinHandle(preferenceKey, lane.name, category && !nested ? 'project' : 'group') : null}
+              {resourceMenus && preference.pinned && preferenceKey ? pinHandle(preferenceKey, lane.name, category && !nested ? 'project' : 'group') : inheritedPin}
 
               <FocusLaneHeadingMenu enabled={resourceMenus} lane={nested ? { ...lane, topicSection: true } : lane} collapsed={compact} onToggleCollection={() => toggleCollection(lane.id, compact)} onRename={renameCategory} onChangeIcon={changeIcon}><button type="button" className="focus-project-lanes__axis focus-project-lanes__collection" aria-expanded={!compact}
                 aria-current={lane.collection.topics.some(topic => topic.id === currentLaneId) ? 'location' : undefined}

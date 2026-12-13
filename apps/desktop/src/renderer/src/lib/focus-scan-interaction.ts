@@ -15,6 +15,12 @@ export function clickedScanControl(target: EventTarget | null) {
   return control.closest('button, a[href], input, [tabindex]')
 }
 
+/** The last pointer action in a portal can restore its trigger, even if a key opened it. */
+export function clickedScanTrigger(root: HTMLElement, target: EventTarget | null) {
+  const panel = target instanceof Element && target.closest('[data-focus-group-details]')
+  return panel && panel.id ? root.querySelector(`[aria-controls="${CSS.escape(panel.id)}"]`) : null
+}
+
 export function focusedScanControl(root: HTMLElement, pointer: FocusScanPointer) {
   const active = root.ownerDocument.activeElement
   return active !== pointer.clicked && root.contains(active) ? active : null

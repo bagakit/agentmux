@@ -1,24 +1,37 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, type RefObject } from 'react'
-import { clickedScanControl, focusedScanControl, openScanControls, type FocusScanPointer } from './focus-scan-interaction'
+import { clickedScanControl, clickedScanTrigger, focusedScanControl, openScanControls, type FocusScanPointer } from './focus-scan-interaction'
 import { useShallow } from 'zustand/react/shallow'
 import type { FocusScanLane } from './focus-collection-lanes'
 import { EMPTY_FOCUS_PROJECTS, type FocusProjectPreference } from '../../../shared/focus-project-preferences'
-import { focusOrderGroups, focusProjectRoute, placeFocusProjects, type FocusPosition, type FocusProjectOrder } from './focus-project-order'
+import { focusOrderGroups, focusProjectRoute, placeFocusProjects, type FocusPosition, type FocusProjectFilter, type FocusProjectOrder } from './focus-project-order'
 
 export type { FocusProjectOrder } from './focus-project-order'
+
+const scanModifiers = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph'])
 
 function groupAt(root: HTMLElement, target: EventTarget | null) {
   const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null
   return element && root.contains(element) ? element.closest<HTMLElement>('[data-focus-order-key]')?.dataset.focusOrderKey : undefined
 }
 
+type FocusProjectOrderOptions = {
+  lanes: readonly FocusScanLane[]
+  visible: boolean
+  layout: RefObject<HTMLElement | null>
+  pointer: RefObject<FocusScanPointer>
+  preferences?: readonly FocusProjectPreference[] | undefined
+  order?: FocusProjectOrder
+  revision?: number
+  times?: ReadonlyMap<string, number> | undefined
+  filter?: FocusProjectFilter
+}
+
 /** Translate live interactions to occupied project slots. */
-export function useFocusProjectOrder(lanes: readonly FocusScanLane[], visible: boolean, layout: RefObject<HTMLElement | null>,
-  pointer: RefObject<FocusScanPointer>, preferences: readonly FocusProjectPreference[] = EMPTY_FOCUS_PROJECTS,
-  order: FocusProjectOrder = 'activity', revision = 0, times?: ReadonlyMap<string, number>): FocusScanLane[] {
+export function useFocusProjectOrder({ lanes, visible, layout, pointer, preferences = EMPTY_FOCUS_PROJECTS,
+  order = 'activity', revision = 0, times, filter }: FocusProjectOrderOptions): FocusScanLane[] {
   const committed = useRef<FocusPosition | null>(null)
   const [, release] = useReducer(value => value + 1, 0)
-  const model = useMemo(() => focusOrderGroups(lanes, preferences, times), [lanes, preferences, times])
+  const model = useMemo(() => focusOrderGroups(lanes, preferences, times, filter), [lanes, preferences, times, filter])
   const { desired, pinned, rank, changed } = focusProjectRoute(model, order, revision, committed.current)
   const root = layout.current
   const occupied = new Set<string>()
@@ -52,21 +65,24 @@ export function useFocusProjectOrder(lanes: readonly FocusScanLane[], visible: b
     }
     const down = (event: PointerEvent) => {
       pointer.current.down = groupAt(root, event.target)
-      pointer.current.clicked = pointer.current.down ? clickedScanControl(event.target) : null
+      pointer.current.clicked = pointer.current.down ? clickedScanControl(event.target) : clickedScanTrigger(root, event.target)
     }
     const up = () => {
       pointer.current.down = undefined
       if (pending) release()
     }
-    const clearClick = (event: Event) => {
-      if (event.type === 'keydown' || event.target === pointer.current.clicked) pointer.current.clicked = null
+    const keyboard = (event: KeyboardEvent) => {
+      if (!scanModifiers.has(event.key)) pointer.current.clicked = null
+    }
+    const focusOut = (event: FocusEvent) => {
+      if (event.target === pointer.current.clicked) pointer.current.clicked = null
     }
     const blur = () => { pointer.current.over = undefined; up() }
     root.addEventListener('pointerover', over)
     root.addEventListener('pointerout', out)
     doc.addEventListener('pointerdown', down, true)
-    doc.addEventListener('keydown', clearClick, true)
-    doc.addEventListener('focusout', clearClick, true)
+    doc.addEventListener('keydown', keyboard, true)
+    doc.addEventListener('focusout', focusOut, true)
     doc.addEventListener('pointerup', up, true)
     doc.addEventListener('pointercancel', blur, true)
     doc.addEventListener('dragend', up, true)
@@ -75,8 +91,8 @@ export function useFocusProjectOrder(lanes: readonly FocusScanLane[], visible: b
       root.removeEventListener('pointerover', over)
       root.removeEventListener('pointerout', out)
       doc.removeEventListener('pointerdown', down, true)
-      doc.removeEventListener('keydown', clearClick, true)
-      doc.removeEventListener('focusout', clearClick, true)
+      doc.removeEventListener('keydown', keyboard, true)
+      doc.removeEventListener('focusout', focusOut, true)
       doc.removeEventListener('pointerup', up, true)
       doc.removeEventListener('pointercancel', blur, true)
       doc.removeEventListener('dragend', up, true)

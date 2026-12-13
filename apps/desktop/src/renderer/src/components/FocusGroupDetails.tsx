@@ -30,18 +30,23 @@ export function FocusGroupDetails({ id, anchor, scope, groups, changed, changeLa
     return () => { current = false; stop() }
   }, [anchor, panel])
 
+  // Return focus before the expanded marker disappears, so a pending sort cannot move the keyboard target.
+  function restoreFocus() {
+    const doc = anchor.ownerDocument
+    if (doc.activeElement === doc.body || panel?.contains(doc.activeElement)) anchor.focus({ preventScroll: true })
+  }
+
   const buckets = scope === 'all' ? FOCUS_BUCKETS : [scope]
   return <Dialog.Root modal={false} open onOpenChange={next => { if (!next) onDismiss() }}>
     <DocumentOverlayPortal component={Dialog.Portal}>
       <Dialog.Content ref={setPanel} id={id} className="tab-context-menu focus-group-details" data-focus-group-details=""
-        aria-describedby={undefined} onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => {
+        aria-describedby={undefined} onOpenAutoFocus={event => event.preventDefault()} onEscapeKeyDown={restoreFocus} onCloseAutoFocus={event => {
           event.preventDefault()
-          const doc = anchor.ownerDocument
-          if (doc.activeElement === doc.body || panel?.contains(doc.activeElement)) anchor.focus({ preventScroll: true })
+          restoreFocus()
         }}>
         <div className="focus-group-details__title">
           <Dialog.Title>{name}</Dialog.Title>
-          <Dialog.Close className="icon-button" aria-label="Close"><SemanticIcon name="action.close" size={13} /></Dialog.Close>
+          <Dialog.Close className="icon-button" aria-label="Close" onClick={restoreFocus}><SemanticIcon name="action.close" size={13} /></Dialog.Close>
         </div>
         {scope === 'all' && changeLabel ? <p>{changeLabel}</p> : null}
         <div className="focus-group-details__list" tabIndex={0}>

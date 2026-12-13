@@ -13,6 +13,8 @@ export type FocusGroupTime = { lastActivityAt: number | null; interactionAt: num
 export type FocusScanLane = FocusProjectLane & {
   /** The project keeps its full clock when filters leave just one of its sections. */
   orderTime?: FocusGroupTime & { topics?: FocusGroupTime | undefined }
+  /** The preference that put this combined project in the pinned section. */
+  orderPinKey?: string
   /** Original worktree lanes, held by one stable project scan in either organization mode. */
   zones?: readonly FocusProjectLane[]
   zoneHeadings?: ReadonlyMap<string, FocusTopicHeading>
