@@ -1,53 +1,25 @@
 import { clampStep } from '@agentmux/client-ui/activity-step-summary'
-import { projectCatalog } from '@agentmux/core/spatial-graph'
-import { isMoteDirectoryEntry, SCRATCH_WORKSPACE_ID, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
 import { groupIds, type WorkspaceLayout } from '@agentmux/layout'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
-import { confirmsDirectoryTopic } from './directory-topic-location'
-import { boundTopicZone, homeZoneId, workspaceZoneId } from '../../../shared/space-addresses'
+import { focusLauncherId, earlierTopicInputId } from './focus-launch-input'
+import { focusLaunchGraph, focusLaunchResources, type FocusLaunchLocation } from './focus-launch-origin'
 import { hasProjectDraft, useLauncherState } from './launcher-state'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
-import { confirmedScratchTopicPhysicalPath, scratchTopicsForWorkspace } from './scratch-topic-snapshots'
 import { sessionPresentationById } from './session-presentation'
 import { nameMetadataForTab } from './workbench-session-subscriptions'
 import { workbenchTabDisplayName } from './workbench-tab-presentation'
 import { isSessionSurface } from './workbench-surface-kinds'
 import { workspaceProjectId } from './workspace-projects'
 
-export type FocusLauncherTarget = {
-  workspaceId: string
-  displayWorkspaceId: string
-  zoneId: string
-  /** Only a managed home supplies a Scratch Topic ID to launchAgent. */
-  topicId?: string
-  directoryTopic?: { topicId: string; spaceId: string }
-  groupId: string
-  hostId: string
-  path: string
+export { focusLauncherId, earlierTopicInputId }
+
+export type FocusLauncherTarget = FocusLaunchLocation & {
   context: { id: string; label: string; host: string; path: string; summary?: string; iconKey?: string }
   displayLabel?: string
   layout: WorkspaceLayout['root']
   paneLabel: string
   activeTab?: string
   saved?: { head: string; tail: string }
-}
-
-// A Zone can survive a change of resource. Only the original Topic (and,
-// for a directory Topic, its owner) can resume its private input.
-function focusDraftKey({ hostId, workspaceId, path, zoneId, displayWorkspaceId, groupId }: FocusLauncherTarget,
-  ...resource: string[]) {
-  return `focus-project:${JSON.stringify([hostId, workspaceId, path, zoneId, displayWorkspaceId, groupId, ...resource])}`
-}
-
-export function focusLauncherId(target: FocusLauncherTarget) {
-  if (target.topicId) return focusDraftKey(target, 'topic', target.topicId)
-  const directory = target.directoryTopic
-  return directory ? focusDraftKey(target, 'directory', directory.spaceId, directory.topicId) : focusDraftKey(target)
-}
-
-/** Address-only input from an earlier release has no proof of Topic ownership. */
-export function earlierTopicInputId(target: FocusLauncherTarget) {
-  return target.topicId || target.directoryTopic ? focusDraftKey(target) : undefined
 }
 
 // Project Space IDs carry the Host. A shared heading requires every member,
@@ -60,44 +32,16 @@ export function focusProjectHost(project: FocusLauncherProject, targets: readonl
   // An empty project still has an owner. Never substitute the active device.
   const graph = currentCoreSpatialGraph()
   if (!graph) return
-  const hosts = new Map(projectCatalog(graph).projects.map(item => [item.spaceId, item.hostId]))
-  const host = hosts.get(project.spaceIds[0]!)
-  return project.spaceIds.every(id => hosts.get(id) === host) ? host : undefined
+  const { projects } = focusLaunchGraph(graph)
+  const host = projects.get(project.spaceIds[0]!)?.hostId
+  return project.spaceIds.every(id => projects.get(id)?.hostId === host) ? host : undefined
 }
 
 /** Original Core topology supplies the candidates. Config only qualifies their exact resource. */
 export function focusLauncherTargets(project: FocusLauncherProject): FocusLauncherTarget[] {
   const state = useAppStore.getState(), graph = currentCoreSpatialGraph()
   if (!state.config || !graph || !project.spaceIds.length) return []
-  const singleSpaceId = project.spaceIds.length === 1 ? project.spaceIds[0] : undefined
-  const workspaces = new Map(state.config.workspaces.map(workspace => [workspace.id, workspace]))
-  const topics = new Map<string, ScratchTopicSnapshot>()
-  let snapshots: Map<string, ScratchTopicSnapshot> | undefined
-  const directories = new Map<string, NonNullable<FocusLauncherTarget['directoryTopic']>>()
-  // Search filters cards, not project membership. A Topic may have no Agent or Tab yet.
-  const catalog = projectCatalog(graph)
-  const hosts = new Map(catalog.projects.map(item => [item.spaceId, item.hostId]))
-  for (const topic of catalog.topics) {
-    const binding = state.spaceZoneBindings[topic.zoneId]
-    const workspace = workspaces.get(topic.workspaceId)
-    if (!binding || !workspace || workspace.hostId !== topic.hostId) continue
-    if (!project.spaceIds.every(id => hosts.get(id) === topic.hostId &&
-        binding.relations?.[id] === true && topic.spaceIds.includes(id))) continue
-    if (topic.source === 'managed') {
-      if (workspace.id !== SCRATCH_WORKSPACE_ID || binding.contentKind !== 'topic' ||
-          binding.topicId !== topic.topicId || homeZoneId(binding.spaceId) !== topic.zoneId) continue
-      snapshots ??= new Map(scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)?.map(item => [item.id, item]))
-      const original = snapshots.get(topic.topicId)
-      if (!original || isMoteDirectoryEntry(original) || !confirmedScratchTopicPhysicalPath(workspace, original)) continue
-      if (boundTopicZone(workspace, original, state.spaceZoneBindings)?.zoneId === topic.zoneId) topics.set(topic.zoneId, original)
-      continue
-    }
-    // A transfer can change the owner while retaining the original files.
-    if (!topic.ownerSpaceId || !project.spaceIds.includes(topic.ownerSpaceId) || binding.spaceId !== topic.ownerSpaceId ||
-        binding.relations?.[topic.ownerSpaceId] !== true || !confirmsDirectoryTopic(binding, workspace, topic.topicId)) continue
-    directories.set(topic.zoneId, { topicId: topic.topicId, spaceId: topic.ownerSpaceId })
-  }
-  const tabs = new Map(graph.tabs.map(tab => [tab.tabId, tab]))
+  const { resource, workspaces, tabs, linkedZones } = focusLaunchResources(state, graph, project.spaceIds)
   const drafts = useLauncherState.getState().drafts
   const result = new Map<string, FocusLauncherTarget>()
   const sessionById = sessionPresentationById(state.sessions)
@@ -111,21 +55,17 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
     const display = workspaces.get(displayWorkspaceId), local = state.layouts[displayWorkspaceId]
     if (!display || display.closeout || !local) continue
     const panes = groupIds(layout.root), localPanes = new Set(groupIds(local.root))
+    const localGroups = new Map(local.groups.map(group => [group.id, group]))
     const groups = new Map(layout.groups.map(group => [group.id, group]))
     const entries: Display[] = []
     byWorkspace.set(displayWorkspaceId, entries)
     for (const [index, id] of panes.entries()) {
-      const group = groups.get(id)
-      if (!group || !localPanes.has(id)) continue
+      const group = groups.get(id), pane = localGroups.get(id)
+      if (!group || !pane || !localPanes.has(id)) continue
       const item = { displayWorkspaceId, displayName: display.name, root: layout.root, id, tabId: group.activeTabId,
         paneLabel: panes.length === 1 ? 'Main pane' : `Pane ${index + 1} of ${panes.length}` }
       entries.push(item)
-      const linked = new Set<string>()
-      for (const tabId of group.tabOrder) {
-        const tab = tabs.get(tabId)
-        if (tab?.zoneId && tab.workspaceId !== displayWorkspaceId && !state.tabs[tabId]?.source) linked.add(tab.zoneId)
-      }
-      for (const zoneId of linked) {
+      for (const zoneId of linkedZones(displayWorkspaceId, group.tabOrder, pane.tabOrder)) {
         const members = byZone.get(zoneId)
         if (members) members.push(item)
         else byZone.set(zoneId, [item])
@@ -133,23 +73,13 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
     }
   }
   for (const zone of graph.zones) {
-    const workspace = workspaces.get(zone.workspaceId)
-    const topic = topics.get(zone.zoneId)
-    if (!workspace || workspace.closeout || zone.hostId !== workspace.hostId || !zone.directoryPath || zone.kind === 'unknown' || zone.issue) continue
-    if (topic && (zone.kind !== 'home' || confirmedScratchTopicPhysicalPath(workspace, topic) !== zone.directoryPath)) continue
-    const directoryTopic = directories.get(zone.zoneId)
-    if (zone.projectTopic) {
-      if (!directoryTopic || zone.directoryPath !== workspace.path) continue
-    } else if (!topic && (zone.kind === 'home' || zone.directoryPath !== workspace.path ||
-      singleSpaceId !== workspaceProjectId(workspace))) continue
-    const host = state.config.hosts.find(candidate => candidate.id === zone.hostId)
-    if (!host) continue
-    const ordinary = singleSpaceId !== undefined && zone.zoneId === workspaceZoneId(singleSpaceId, workspace.id)
-    if (!topic && state.spaceZoneBindings[zone.zoneId]?.contentKind) continue
+    const candidate = resource(zone.zoneId)
+    if (!candidate) continue
+    const { workspace, topic, directoryTopic, ordinary, host, path } = candidate
     const context = { id: topic || directoryTopic ? zone.zoneId : workspace.id,
       label: topic ? topic.title || topic.id : zone.projectTopic?.title ?? workspace.branch ?? workspace.name,
       ...(topic ? { summary: topic.summary, iconKey: state.spaceZoneBindings[zone.zoneId]!.spaceId } : {}),
-      host: host.label, path: zone.directoryPath }
+      host: host.label, path }
     const locations = [...byWorkspace.get(workspace.id) ?? [], ...byZone.get(zone.zoneId) ?? []]
     for (const { displayWorkspaceId, displayName, root, id, paneLabel, tabId } of locations) {
       const tab = tabId ? state.tabs[tabId] : undefined
@@ -163,12 +93,14 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
       const activeTab = tabId ? tabNames.get(tabId) ?? tabs.get(tabId)?.name : undefined
       const target = { workspaceId: workspace.id, displayWorkspaceId, zoneId: zone.zoneId, groupId: id,
         ...(topic ? { topicId: topic.id } : {}), ...(directoryTopic ? { directoryTopic } : {}),
-        hostId: host.id, path: zone.directoryPath, context, layout: root, paneLabel,
+        hostId: host.id, path, context, layout: root, paneLabel,
         ...(activeTab ? { activeTab } : {}), ...(displayWorkspaceId !== workspace.id ? { displayLabel: displayName } : {}) }
       const key = focusLauncherId(target), draft = drafts[key]
       if (ordinary || topic || directoryTopic && !zone.projectTopic?.archived) result.set(key, target)
-      else {
-        const earlier = directoryTopic && drafts[focusDraftKey(target)]
+      else if (!directoryTopic && isSelectedLocation(target, state)) {
+        result.set(key, { ...target, displayLabel: ['Current Zone', target.displayLabel].filter(Boolean).join(' · ') })
+      } else {
+        const earlier = directoryTopic && drafts[earlierTopicInputId(target)!]
         if (![draft, earlier].some(item => hasProjectDraft(item) || item?.sourceExecution || item?.focusProject || item?.browser || item?.note)) continue
         // Never expose an unverified legacy prompt as the current Topic preview.
         const preview = draft?.names?.tabName?.trim() || draft?.names?.agentName?.trim() ||
@@ -180,19 +112,24 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
   return [...result.values()]
 }
 
+function isSelectedLocation(target: FocusLaunchLocation, { layouts, workbenchSpaceSelection: selection }: ReturnType<typeof useAppStore.getState>) {
+  return selection?.zoneId === target.zoneId && selection.workspaceId === target.displayWorkspaceId &&
+    (selection.groupId ?? layouts[selection.workspaceId]?.activeGroupId) === target.groupId &&
+    (!selection.topicId || (target.topicId ?? target.directoryTopic?.topicId) === selection.topicId)
+}
+
 // A Zone without a Tab is still an explicit choice. Its original display
 // can supply the active pane, but another Workspace cannot stand in for it.
 function selectedFocusLocation(project: FocusLauncherProject, targets: readonly FocusLauncherTarget[]) {
-  const { config, layouts, workbenchSpaceSelection: selection, spaceZoneBindings } = useAppStore.getState()
+  const state = useAppStore.getState()
+  const { config, workbenchSpaceSelection: selection, spaceZoneBindings } = state
   if (!selection?.zoneId) return
-  const groupId = selection.groupId ?? layouts[selection.workspaceId]?.activeGroupId
   const selected = targets.filter(target => target.zoneId === selection.zoneId)
-  const exact = selected.filter(target => target.displayWorkspaceId === selection.workspaceId &&
-    target.groupId === groupId && (!selection.topicId || (target.topicId ?? target.directoryTopic?.topicId) === selection.topicId))
+  const exact = selected.filter(target => isSelectedLocation(target, state))
   if (exact.length === 1) return { target: exact[0]! }
 
   const graph = currentCoreSpatialGraph(), binding = spaceZoneBindings[selection.zoneId]
-  const zone = graph?.zones.find(item => item.zoneId === selection.zoneId)
+  const zone = graph && focusLaunchGraph(graph).zones.get(selection.zoneId)
   const workspaceId = zone?.workspaceId ?? binding?.workspaceId ?? selection.workspaceId
   const workspace = config?.workspaces.find(item => item.id === workspaceId)
   const resourceProject = workspace && workspaceProjectId(workspace)
