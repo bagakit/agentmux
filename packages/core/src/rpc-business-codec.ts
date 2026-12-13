@@ -49,6 +49,8 @@ export function rpcControlRequest(method: keyof typeof AGENTMUX_RPC_CONTROL_METH
     throw new AgentMuxError('RPC business parameters cannot contain an internal Control envelope.', 'INVALID_CONTROL_REQUEST')
   }
   const operation = AGENTMUX_RPC_CONTROL_METHODS[method]
+  if (method === 'goal.discuss' && source.verificationTarget !== undefined && typeof source.operationId !== 'string')
+    throw new AgentMuxError('Selecting a verifier requires the original operationId.', 'INVALID_CONTROL_REQUEST')
   if ((method === 'goal.close' || method === 'goal.accept' && source.finish === true || method === 'goal.discuss' && source.mode === 'closeout') && typeof source.operationId !== 'string') {
     throw new AgentMuxError('Goal closure requires its original explicit operationId.', 'INVALID_CONTROL_REQUEST')
   }
@@ -472,6 +474,12 @@ export function assertControlResultTarget(request: AgentMuxControlRequest, resul
         actual.demandId !== undefined && actual.demandId !== request.demandId ||
         actual.receipt && (actual.receipt as Record<string, unknown>).demandId !== request.demandId) fail()
       if (request.operation === 'demand.discuss' && ((actual.receipt as Record<string, unknown>).requestId !== request.requestId || (actual.receipt as Record<string, unknown>).mode !== request.mode)) fail()
+      if (request.operation === 'demand.discuss' && request.verificationTarget) {
+        const target = request.verificationTarget, receipt = actual.receipt as Record<string, unknown>
+        if (receipt.route !== 'rejected' && (receipt.route !== 'discussion' || !receipt.hostId || !receipt.agentSessionId ||
+            target.kind === 'agent' && (receipt.hostId !== target.hostId || receipt.agentSessionId !== target.agentSessionId ||
+              receipt.tabId !== target.tabId || receipt.regionId !== target.regionId))) fail()
+      }
       if (request.operation === 'demand.discuss' && request.mode === 'closeout') {
         const goal = actual.demand as AgentMuxDemand, receipt = actual.receipt as Record<string, unknown>
         const handoff = goal.closeoutHandoff

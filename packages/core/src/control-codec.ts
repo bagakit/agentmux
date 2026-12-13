@@ -4,6 +4,7 @@ import { parseGoalAddress, parseGoalLink } from './sharing.js'
 import { parseGoalAgentReference, parseGoalAgentReferences, parseGoalQualifiedAccess, parseGoalInspectionAccess, parseGoalRelationAccesses } from './goal-agent-reference.js'
 import { demandAgentReferenceKey } from '@agentmux/demand/relations'
 import { parseGoalConfirmationRecipient } from '@agentmux/demand/goal-patrol'
+import { parseGoalVerificationTarget } from '@agentmux/demand/discussion'
 import { parseBrowserAgentWorkspaceParams, parseBrowserAgentWorkspaceResult } from './browser-agent-workspace.js'
 import { isSettingsPreferenceMethod, parseSettingsPreferenceParams, parseSettingsPreferenceResult } from './settings-preferences.js'
 import { parseBrowserLifecycleIntent, parseBrowserLifecycleReceipt } from './browser-lifecycle.js'
@@ -733,7 +734,16 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
   if (source.operation === 'demand.discuss' || source.operation === 'demand.confirm' || source.operation === 'demand.accept') {
     const base = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, demandId: id(source.demandId, 'Goal id is invalid.', 'INVALID_CONTROL_REQUEST') }
     if (source.operation === 'demand.discuss') {
-      const executorId = source.executorId === undefined ? {} : { executorId: id(source.executorId, 'The explicit Agent choice is invalid.', 'INVALID_CONTROL_REQUEST') }
+      if (source.verificationTarget !== undefined) {
+        if (source.mode !== 'grounding' || source.executorId !== undefined || source.initialExecutorId !== undefined || source.expectedCloseoutBasis !== undefined)
+          throw new AgentMuxError('Only a verification request can select a verifier. Choose its target once.', 'INVALID_CONTROL_REQUEST')
+        try { return { ...base, operation: source.operation, mode: 'grounding', verificationTarget: parseGoalVerificationTarget(source.verificationTarget) } }
+        catch (error) { throw new AgentMuxError(error instanceof Error ? error.message : 'Invalid verifier.', 'INVALID_CONTROL_REQUEST') }
+      }
+      if (source.initialExecutorId !== undefined && (source.executorId !== undefined || source.mode === 'plan'))
+        throw new AgentMuxError('Choose the first Mote Agent only when no explicit executor is required.', 'INVALID_CONTROL_REQUEST')
+      const executorId = source.initialExecutorId !== undefined ? { initialExecutorId: id(source.initialExecutorId, 'The initial Agent choice is invalid.', 'INVALID_CONTROL_REQUEST') }
+        : source.executorId === undefined ? {} : { executorId: id(source.executorId, 'The explicit Agent choice is invalid.', 'INVALID_CONTROL_REQUEST') }
       if (source.mode === 'closeout') return { ...base, ...executorId, operation: source.operation, mode: 'closeout',
         expectedCloseoutBasis: id(source.expectedCloseoutBasis, 'Closeout handoff requires the original Goal basis.', 'INVALID_CONTROL_REQUEST') }
       if (source.expectedCloseoutBasis !== undefined) throw new AgentMuxError('A closeout basis requires a closeout handoff.', 'INVALID_CONTROL_REQUEST')
@@ -1901,6 +1911,14 @@ function parseSuccessReceipt(source: Record<string, unknown>): AgentMuxControlSu
       if (!['open', 'grill', 'grounding', 'plan', 'closeout'].includes(r.mode as string)) throw new AgentMuxError('Goal discussion receipt mode is invalid.', 'CONTROL_PROTOCOL_ERROR')
       const agentSessionId = r.agentSessionId === null ? null : id(r.agentSessionId, 'Goal Session is invalid.', 'CONTROL_PROTOCOL_ERROR')
       const hostId = r.hostId === null ? null : id(r.hostId, 'Goal execution Host is invalid.', 'CONTROL_PROTOCOL_ERROR')
+      if (r.route === 'rejected') {
+        if (r.mode !== 'grounding' || agentSessionId !== null || hostId !== null || r.reason !== 'target-unavailable' && r.reason !== 'executor-conflict' ||
+            Object.keys(r).some(name => !['requestId','demandId','mode','route','reason','agentSessionId','hostId'].includes(name)))
+          throw new AgentMuxError('Invalid verification refusal.', 'CONTROL_PROTOCOL_ERROR')
+        return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation, result: { demand, receipt: { demandId,
+          requestId: id(r.requestId, 'Goal operation id is invalid.', 'CONTROL_PROTOCOL_ERROR'), route: 'rejected', mode: 'grounding',
+          reason: r.reason, hostId: null, agentSessionId: null } } }
+      }
       if (r.route === 'supervisor') {
         if (r.mode !== 'plan' || agentSessionId === null || (hostId === null) !== (r.runId === null)) throw new AgentMuxError('Goal planning recipient identity is incomplete.', 'CONTROL_PROTOCOL_ERROR')
         return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation, result: { demand, receipt: { demandId,

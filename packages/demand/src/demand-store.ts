@@ -2,7 +2,7 @@ import { assertGoalDecisionNotices, pendingGoalDecision, parseGoalDecisionAction
 import { applyGoalDecision, decisionNoticeTarget, invalidateGoalDecision } from './goal-decision-owner.js'
 import { isDeepStrictEqual } from 'node:util'
 import { parseDemandAgentReference, parseDemandAgentReferences, demandAgentReferenceKey, mergeDemandAgentReferences, type DemandAgentReference } from './agent-reference.js'
-import { currentGoalCloseoutInput, discussionInputBinding, nextGoalCloseoutWorkRound, parseDemandDiscussionInput, parseDemandDiscussionInputs, parseDemandDiscussionIntent, revokeGoalCloseoutInput, type DemandDiscussionInput, type DemandDiscussionIntent, type DiscussionInputBinding } from './discussion.js'
+import { currentGoalCloseoutInput, discussionInputBinding, nextGoalCloseoutWorkRound, parseDemandDiscussionInput, parseDemandDiscussionInputs, parseDemandDiscussionIntent, parseVerificationCreation, parseVerificationCreations, revokeGoalCloseoutInput, type DemandDiscussionInput, type DemandDiscussionIntent, type DiscussionInputBinding, type GoalVerificationCreation } from './discussion.js'
 import { demandPatrolScope, demandPatrolByRequest, matchesDemandPatrolBinding, pendingDemandPatrol, goalAdvancement, goalAdvanceActionContext, goalAdvanceAttemptedReminders, goalAdvanceIsCurrent, goalAdvanceReminderAttempted, completedGoalPlanRequest, currentGoalConfirmationNotice, assertPatrolExecutions, parseDemandPatrols, parseDemandPatrolAttempt, parseDemandPatrolReportInput, type DemandPatrolPreparation, type DemandPatrolAttempt, type DemandPatrolReportInput, type GoalConfirmationRecipient } from './goal-patrol.js'
 import { parseDemandDispatch, parseDemandDispatchIntent, parseDemandDispatchRequest, parseDemandDispatches, qualifiedDemandDispatch, runBoundDemandDispatch, sameDemandDispatchIntent, type DemandDispatch, type DemandDispatchIntent, type DemandDispatchRequest, type DemandDispatchRequestOrigin, type DemandDispatchRejection } from './dispatch.js'
 import { parseDemandDelegationRuntimeIdentity, type DemandDelegationRuntimeIdentity, parseDemandDelegationIntent, parseDemandDelegations, parseDemandDelegationReportInput, parseDemandDelegationCollectionInput, parseDemandDelegationCollector, sameDemandDelegationIntent, validateDemandDelegationReport,
@@ -233,7 +233,7 @@ function parseDemand(value: unknown, label: string): Demand {
     'creationOrigin',
     'discussionOperationId',
     'discussionIntent',
-    'discussionInputs',
+    'discussionInputs', 'verificationCreations',
     'contentRefs',
     'dispatches',
     'delegations',
@@ -252,7 +252,7 @@ function parseDemand(value: unknown, label: string): Demand {
     'cancelledAt',
     'createdAt',
     'updatedAt',
-  ], label, ['decisionRequests', 'tags', 'plannedStartAt', 'targetAt', 'parentDemandId', 'phaseIndex', 'alignment', 'grounding', 'acceptedGroundingSource', 'acceptedResults', 'closures', 'workRound', 'cancelledAt', 'contentRefs', 'assigneeSessionIds', 'supervisorSessionId', 'participations', 'creationOrigin', 'discussionOperationId', 'discussionIntent', 'discussionInputs', 'dispatches', 'delegations', 'progressUpdates', 'patrols', 'plan'])
+  ], label, ['decisionRequests', 'tags', 'plannedStartAt', 'targetAt', 'parentDemandId', 'phaseIndex', 'alignment', 'grounding', 'acceptedGroundingSource', 'acceptedResults', 'closures', 'workRound', 'cancelledAt', 'contentRefs', 'assigneeSessionIds', 'supervisorSessionId', 'participations', 'creationOrigin', 'discussionOperationId', 'discussionIntent', 'discussionInputs', 'verificationCreations', 'dispatches', 'delegations', 'progressUpdates', 'patrols', 'plan'])
   if (!isDemandStatus(record.status)) throw new Error(`${label}.status is invalid`)
   if (!isDemandPriority(record.priority)) throw new Error(`${label}.priority is invalid`)
   if (!Array.isArray(record.activities)) throw new Error(`${label}.activities must be an array`)
@@ -292,6 +292,7 @@ function parseDemand(value: unknown, label: string): Demand {
     ...(creationOrigin === undefined ? {} : { creationOrigin }),
     ...(record.discussionOperationId === undefined ? {} : { discussionOperationId: nonEmptyString(record.discussionOperationId, `${label}.discussionOperationId`) }),
     ...(record.discussionInputs === undefined ? {} : { discussionInputs: parseDemandDiscussionInputs(record.discussionInputs) }),
+    ...(record.verificationCreations === undefined ? {} : { verificationCreations: parseVerificationCreations(record.verificationCreations) }),
     ...(record.discussionIntent === undefined ? {} : { discussionIntent: parseDemandDiscussionIntent(record.discussionIntent) }),
     ...(record.contentRefs === undefined ? {} : { contentRefs: parseDemandContentReferences(record.contentRefs) }),
     dispatches: parseDemandDispatches(record.dispatches ?? [], nonEmptyString(record.id, `${label}.id`)),
@@ -1753,6 +1754,9 @@ export class DemandStore {
     const intent = parseDemandDiscussionIntent(input)
     return this.mutate('discussion-prepare', snapshot => {
       const demand = findDemand(snapshot, id, this.storePath)
+      if (demand.discussionInputs?.some(previous => previous.operationId === intent.requestOperationId && previous.verification) ||
+          demand.verificationCreations?.some(item => item.intent.requestOperationId === intent.requestOperationId))
+        throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'This operation already belongs to a selected verification recipient.')
       if (demand.discussionOperationId !== undefined && demand.discussionOperationId !== operationId) throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original Goal discussion operation is unconfirmed. Existing workfaces are retained.')
       if (demand.discussionIntent) {
         if (JSON.stringify(demand.discussionIntent) !== JSON.stringify(intent)) throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original Goal discussion request is frozen. Inspect that same request.')
@@ -1765,6 +1769,22 @@ export class DemandStore {
     }, undefined, operationId)
   }
 
+  /** Freeze the selected Agent's first input separately from the Goal's permanent discussion. */
+  async prepareVerificationCreation(id: string, value: GoalVerificationCreation, expectedUpdatedAt: number): Promise<DemandReceipt> {
+    const creation = parseVerificationCreation(value), requestId = creation.intent.requestOperationId
+    return this.mutate('discussion-prepare', snapshot => {
+      const demand = findDemand(snapshot, id, this.storePath)
+      const original = demand.verificationCreations?.find(item => item.intent.requestOperationId === requestId)
+      if (original && isDeepStrictEqual(original, creation)) return { unchanged: demand }
+      if (original || demand.updatedAt !== expectedUpdatedAt || demand.discussionIntent?.requestOperationId === requestId ||
+          demand.discussionInputs?.some(input => input.operationId === requestId))
+        throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original Goal or selected verification request changed.')
+      demand.verificationCreations = [...demand.verificationCreations ?? [], creation]
+      demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
+      return demand
+    }, undefined, creation.operationId)
+  }
+
   /** Freeze this exact later PMO input in its original Goal before crossing Core. */
   async prepareDiscussionInput(id: string, input: DemandDiscussionInput): Promise<DemandReceipt> {
     const intent = parseDemandDiscussionInput(input)
@@ -1774,6 +1794,9 @@ export class DemandStore {
         if (JSON.stringify(original) !== JSON.stringify(intent)) throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original discussion input is frozen.')
         return { unchanged: demand }
       }
+      if (intent.verification && demand.discussionIntent?.requestOperationId === intent.operationId ||
+          demand.verificationCreations?.some(item => item.intent.requestOperationId === intent.operationId))
+        throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'This operation already belongs to the original discussion.')
       if (intent.closeout) {
         if (nextGoalCloseoutWorkRound(demand) !== intent.closeout.workRound || goalClosureBasis(demand) !== intent.closeout.basis ||
             demand.projectId !== intent.closeout.projectId ||
@@ -2445,7 +2468,7 @@ function rejectProvenanceInput(value: object): void {
   if (Object.hasOwn(value, 'progressUpdates') || Object.hasOwn(value, 'patrols')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Only the original responsibility owner records progress and inspection facts')
   if (Object.hasOwn(value, 'delegations')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Only the actual delegation owner can prepare, link, report or collect original business work.')
   if (Object.hasOwn(value, 'plan')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Revise the Goal plan through its plan revision, and record node verdicts through plan review.')
-  if (['participations', 'creationOrigin', 'discussionOperationId', 'discussionIntent', 'discussionInputs', 'requesterParticipationId', 'requesterAsSupervisor', 'supervisorDefaultPending', 'assigneeExecutorId'].some(key => Object.hasOwn(value, key)))
+  if (['participations', 'creationOrigin', 'discussionOperationId', 'discussionIntent', 'discussionInputs', 'verificationCreations', 'requesterParticipationId', 'requesterAsSupervisor', 'supervisorDefaultPending', 'assigneeExecutorId'].some(key => Object.hasOwn(value, key)))
     throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Original Goal provenance is authored only by the trusted host; assign accurate Sessions.')
   if (Object.hasOwn(value, 'executorId')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Executor is creation configuration, not a Goal assignee. Assign accurate Sessions.')
 }

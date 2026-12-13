@@ -28,6 +28,7 @@ import { GoalPlanGraph, goalPlanDeliveries, goalPlanProjection, type GoalPlanRev
 import { GoalPlanRequest } from './GoalPlanRequest'
 import { GoalSupervisorRail, type GoalCoordinationReveal } from './GoalSupervisorRail'
 import type { GoalTimelineOriginal } from './GoalExecutionTimeline'
+import type { RequestGoalVerification } from '../lib/goal-discussion-request'
 import { useGoalDiscussionRecipient } from '../lib/goal-discussion-recipient'
 import { editGoalDraft, saveGoalDrafts } from '../lib/goal-edit-drafts'
 import { GoalActivity } from './GoalActivity'
@@ -53,7 +54,7 @@ const QUEUE_NAMES: Record<GoalStage, string> = { you: 'needs you', attention: 'n
 const SupervisorPaneIcon = semanticIconComponent('layout.open-right')
 const CopyLinkIcon = semanticIconComponent('action.copy-address')
 
-export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenMote, onGrill, onGrounding, onPlan, acknowledgementFeedback, onAcknowledgementFeedbackChange, motePending = null, moteError, onRetryMote, queue = null, onOpenGoal }: { closeoutAction?: ReactNode; freshness?: GoalFreshness | undefined; queue?: GoalQueuePosition | null; onOpenGoal?: (id: string) => void; demand: DemandProjection; onClose: () => void; onOpenMote: () => void; onGrill: () => void; onGrounding: () => void; onPlan: () => void; acknowledgementFeedback: GoalAcknowledgementFeedback; onAcknowledgementFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void; motePending?: 'open' | 'grill' | 'grounding' | 'plan' | null; moteError: { message: string; mode: 'open' | 'grill' | 'grounding' | 'plan' } | null; onRetryMote: () => void }) {
+export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenMote, onGrill, onGrounding, onPlan, acknowledgementFeedback, onAcknowledgementFeedbackChange, motePending = null, moteError, onRetryMote, queue = null, onOpenGoal }: { closeoutAction?: ReactNode; freshness?: GoalFreshness | undefined; queue?: GoalQueuePosition | null; onOpenGoal?: (id: string) => void; demand: DemandProjection; onClose: () => void; onOpenMote: () => void; onGrill: () => void; onGrounding: RequestGoalVerification; onPlan: () => void; acknowledgementFeedback: GoalAcknowledgementFeedback; onAcknowledgementFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void; motePending?: 'open' | 'grill' | 'grounding' | 'plan' | null; moteError: { message: string; mode: 'open' | 'grill' | 'plan' } | null; onRetryMote: () => void }) {
   const updateDemand = useAppStore((state) => state.updateDemand)
   const deleteDemand = useAppStore((state) => state.deleteDemand)
   const draft = useAppStore(useShallow(state => { const drafts = state.goalEditDrafts[demand.id]; return { title: drafts?.title, description: drafts?.description, tags: drafts?.tags } }))
@@ -408,10 +409,10 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   const readDefinition = fact.action === 'clarify' || Boolean(demand.alignment) && (fact.source.kind === 'definition' || missingDoneReport && !demand.alignment?.confirmedAt)
   const reviewFromPlan = readDefinition && fact.stage === 'you' && projection.revision !== null && visibleSection === 'plan' && !showSupervisor && !acknowledgementFeedback.failure
   const requestFeedback = moteError ? <div className="goals-service" role="status">
-    {moteError.mode === 'open' ? 'Goal saved. The discussion could not be opened.' : `${moteError.mode === 'plan' ? 'Planning' : moteError.mode === 'grill' ? 'Goal' : 'Check'} request delivery is unconfirmed. Your goal and current work are kept.`}
+    {moteError.mode === 'open' ? 'Goal saved. The discussion could not be opened.' : `${moteError.mode === 'plan' ? 'Planning' : 'Goal'} request delivery is unconfirmed. Your goal and current work are kept.`}
     <span>{moteError.message}</span>
     <Button type="button" disabled={Boolean(motePending)} onClick={onRetryMote}>
-      {moteError.mode === 'open' ? 'Retry opening discussion' : moteError.mode === 'plan' ? 'Check planning request' : moteError.mode === 'grill' ? 'Retry goal request' : 'Retry check request'}
+      {moteError.mode === 'open' ? 'Retry opening discussion' : moteError.mode === 'plan' ? 'Check planning request' : 'Retry goal request'}
     </Button>
   </div> : null
   const readingTargets = { plan: planRef, overview: overviewRef, execution: executionRef, activity: activityRef }

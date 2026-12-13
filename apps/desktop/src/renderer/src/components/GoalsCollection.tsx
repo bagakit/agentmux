@@ -22,7 +22,7 @@ import { GoalFreshnessStamp } from './GoalFreshness'
 import { GoalLoopMark } from './GoalLoopPresentation'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
-import { GoalAgentGroup } from './GoalAgentGroup'
+import { GoalAgentGroup, MissingGoalLinks } from './GoalAgentGroup'
 import { SurfaceState } from './SurfaceState'
 import goalsArtUrl from '@agentmux/client-ui/brand/illustrations/concepts/goals-companions.png'
 
@@ -112,8 +112,7 @@ export function GoalRow({ demand, fact, nextAction, showAction = true, freshness
       : fact.confirmed ? work?.state === 'ambiguous' ? fact.attributionAmbiguous ? 'Multiple original executions' : 'Multiple confirmed Goals' : 'Last confirmed input · input unconfirmed' : 'Input unconfirmed'
     return { unconfirmed, context }
   }))
-  const missingLinks = execution.unconfirmed
-    ? `${execution.unconfirmed} linked ${execution.unconfirmed === 1 ? 'Session' : 'Sessions'} unconfirmed` : null
+  const linksWithTeam = board && !compact && Boolean(demand.supervisorSessionId || demand.assigneeSessionIds?.length)
   const nextStep = acknowledgementFailed ? 'Acknowledgement unconfirmed' : fact.text
   const stage = acknowledgementFailed ? 'you' : fact.stage
   const target = acknowledgementFailed ? undefined : goalReadingTarget(fact.action)
@@ -122,9 +121,9 @@ export function GoalRow({ demand, fact, nextAction, showAction = true, freshness
   const original = board && !acknowledgementFailed ? boardExecution(fact.source) : undefined
   const responsibility = fact.action !== 'handoff' && original && demand.responsibility?.executions.find(row => sameDemandExecution(original, row.execution))
   const responsibilityAlert = compact && !inHistory ? goalResponsibilityAlert(demand) : null
-  const hasPlanRing = Boolean(demand.plan && demand.planState?.total)
+  const progress = demand.plan && demand.planState?.revision === demand.plan.revision ? demand.planState : null
   const hasLoop = Boolean((board || compact) && demand.goalLoop)
-  const hasSignals = hasPlanRing || hasLoop || Boolean(responsibilityAlert)
+  const hasSignals = Boolean(progress?.total) || hasLoop || Boolean(responsibilityAlert)
   const row = <div ref={anchor} role="button" tabIndex={0} className={`goals-row${!demand.alignment ? ' goals-row--undefined' : ''}${selected ? ' goals-row--selected' : ''}${compact ? ' goals-row--compact' : ''}`}
     data-demand-id={demand.id} data-demand-status={demand.status} data-goal-row-stage={stage}
     data-goal-freshness={freshness?.stage} data-goal-age-muted={demand.status === 'done' || goalNeedsCloseout(demand) || fact.action ? true : undefined}
@@ -141,13 +140,13 @@ export function GoalRow({ demand, fact, nextAction, showAction = true, freshness
     <div className="goals-row__copy">
       <strong title={demand.title}>{demand.title}</strong>
       <span className="goals-row__next" title={compact ? nextStep : undefined}>{nextStep}</span>
-      {board && !compact && !inHistory ? <GoalPlanThumbnail demand={demand} stage={stage} cancelled={demand.status === 'cancelled'} /> : null}
+      {board && !compact && !inHistory ? <GoalPlanThumbnail demand={demand} /> : null}
       <div className="goals-row__footer">
         <div className="goals-row__facts">
           {freshness ? <GoalFreshnessStamp freshness={freshness} id={freshnessId} compact={compact} /> : null}
           {demand.projectName ? <span className="goals-row__project" title={demand.projectName}>{demand.projectName}</span> : null}
           {hasSignals ? <span className="goals-row__signals">
-            {demand.plan && demand.planState ? <GoalTicketProgress progress={demand.planState} showUnit={board && !compact} /> : null}
+            {progress ? <GoalTicketProgress progress={progress} showUnit={board && !compact} /> : null}
             {hasLoop && demand.goalLoop ? <GoalLoopMark summary={demand.goalLoop} compact={compact} /> : null}
             {responsibilityAlert ? <span className="goals-row__alert-mark" data-goal-responsibility-alert={responsibilityAlert.kind} title={responsibilityAlert.label} aria-label={responsibilityAlert.label}>
               {responsibilityAlert.kind === 'unknown' ? <UnknownIcon size={12} aria-hidden="true" /> : <AlertIcon size={12} aria-hidden="true" />}
@@ -155,12 +154,9 @@ export function GoalRow({ demand, fact, nextAction, showAction = true, freshness
           </span> : null}
           {!compact && responsibility ? <BoardNextOwner row={responsibility} demand={demand} /> : null}
           {execution.context ? <span>{execution.context}</span> : null}
-          {missingLinks && (compact ? <span className="goals-row__missing" title={missingLinks}>
-            <UnknownIcon size={11} aria-hidden="true" /><span aria-hidden="true">{execution.unconfirmed}</span>
-            <span className="goals-visually-hidden">{missingLinks}</span>
-          </span> : <span>{missingLinks}</span>)}
+          {!linksWithTeam && execution.unconfirmed > 0 ? <MissingGoalLinks count={execution.unconfirmed} format={compact ? 'symbol' : board ? 'short' : 'text'} /> : null}
         </div>
-        <GoalAgentGroup demand={demand} descriptionId={teamDescriptionId} board={board} compact={compact} />
+        <GoalAgentGroup demand={demand} descriptionId={teamDescriptionId} board={board} compact={compact} unconfirmed={linksWithTeam ? execution.unconfirmed : 0} />
       </div>
       {!compact && !inHistory ? <GoalResponsibilitySummary demand={demand} compact /> : null}
     </div>

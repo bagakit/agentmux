@@ -115,6 +115,7 @@ export type Demand = {
   discussionOperationId?: string
   discussionIntent?: import('./discussion.js').DemandDiscussionIntent
   discussionInputs?: import('./discussion.js').DemandDiscussionInput[]
+  verificationCreations?: import('./discussion.js').GoalVerificationCreation[]
   /** Append-only original content provenance, not execution or display ownership. */
   contentRefs?: DemandContentReference[]
   /** Explicit Start provenance. Historical relations and activity never author this fact. */

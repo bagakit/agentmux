@@ -98,9 +98,62 @@ export function parseDemandDiscussionIntent(value: unknown): DemandDiscussionInt
     ...(p.prompt === undefined ? {} : { prompt: p.prompt as string }), ...(p.callerAgentSessionId === undefined ? {} : { callerAgentSessionId: p.callerAgentSessionId as string }) }
 }
 
+export type GoalVerificationTarget =
+  | { kind: 'mote'; spaceId: string; zoneId: string }
+  | { kind: 'new-agent'; spaceId: string; zoneId: string; executorId: string }
+  | { kind: 'agent'; hostId: string; agentSessionId: string; tabId: string; regionId: string }
+
+/** Selecting a verifier neither grants closeout authority nor changes the Goal's original discussion. */
+export function parseGoalVerificationTarget(value: unknown): GoalVerificationTarget {
+  const invalid = (): never => { throw new Error('Choose one exact Mote, new Agent destination or existing Agent for the check.') }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid()
+  const p = value as Record<string, unknown>
+  const key = (name: string) => {
+    const field = p[name]
+    return typeof field === 'string' && field.trim() && !/[\0\r\n]/u.test(field) && Object.hasOwn(p, name) ? field : invalid()
+  }
+  const length = Object.keys(p).length
+  if (p.kind === 'agent' && length === 5) return { kind: p.kind, hostId: key('hostId'), agentSessionId: key('agentSessionId'), tabId: key('tabId'), regionId: key('regionId') }
+  if (p.kind === 'mote' && length === 3) return { kind: p.kind, spaceId: key('spaceId'), zoneId: key('zoneId') }
+  if (p.kind === 'new-agent' && length === 4) return { kind: p.kind, spaceId: key('spaceId'), zoneId: key('zoneId'), executorId: key('executorId') }
+  return invalid()
+}
+
+export type GoalVerificationCreation = {
+  operationId: string
+  target: Exclude<GoalVerificationTarget, { kind: 'agent' }>
+  authorizedBy: GoalPerson
+  intent: DemandDiscussionIntent
+}
+export function parseVerificationCreation(value: unknown): GoalVerificationCreation {
+  const p = object(value, ['operationId', 'target', 'authorizedBy', 'intent'])
+  const target = parseGoalVerificationTarget(p.target), intent = parseDemandDiscussionIntent(p.intent)
+  if (target.kind === 'agent' || target.spaceId !== intent.spaceId || target.zoneId !== intent.zoneId ||
+      target.kind === 'new-agent' && target.executorId !== intent.executorId || intent.mode !== 'grounding' || !intent.prompt || intent.callerAgentSessionId !== undefined)
+    throw new Error('The selected verifier does not match its original creation.')
+  return { operationId: identity(p.operationId), target, authorizedBy: parseGoalPerson(p.authorizedBy), intent }
+}
+export function parseVerificationCreations(value: unknown): GoalVerificationCreation[] {
+  if (!Array.isArray(value)) throw new Error('Invalid verification creations.')
+  const creations = value.map(parseVerificationCreation)
+  if (new Set(creations.map(item => item.intent.requestOperationId)).size !== creations.length ||
+      new Set(creations.map(item => item.operationId)).size !== creations.length) throw new Error('Duplicate verification creation.')
+  return creations
+}
+
+type GoalVerification = { target: Extract<GoalVerificationTarget, { kind: 'agent' }>; authorizedBy: GoalPerson; runtimeId: string }
+function parseVerification(value: unknown, input: Record<string, unknown>): GoalVerification {
+  const p = object(value, ['target', 'authorizedBy', 'runtimeId'])
+  const target = parseGoalVerificationTarget(p.target)
+  if (input.mode !== 'grounding' || input.callerAgentSessionId !== undefined ||
+      target.kind !== 'agent' || target.hostId !== input.hostId || target.agentSessionId !== input.agentSessionId)
+    throw new Error('The verification request does not match its original recipient.')
+  return { target, authorizedBy: parseGoalPerson(p.authorizedBy), runtimeId: identity(p.runtimeId) }
+}
+
 /** A later explicit request has its own immutable input, separate from PMO creation. */
 export type DemandDiscussionInput = DiscussionInputBinding & { operationId: string; mode: 'grill' | 'grounding' | 'closeout'; hostId: string; agentSessionId: string;
-  prompt: string; agentMuxNote: string; callerAgentSessionId?: string; closeout?: GoalCloseoutGrant; unsubmittedBindings?: DiscussionInputBinding[] }
+  prompt: string; agentMuxNote: string; callerAgentSessionId?: string; verification?: GoalVerification; closeout?: GoalCloseoutGrant; unsubmittedBindings?: DiscussionInputBinding[] }
 
 export function discussionInputBinding({ runId, afterSubmissionId, inputEpoch }: DiscussionInputBinding): DiscussionInputBinding {
   return { runId, afterSubmissionId, ...optionalDemandInputEpoch(inputEpoch) }
@@ -113,7 +166,7 @@ function parseUnsubmittedBinding(value: unknown): DiscussionInputBinding {
 export function parseDemandDiscussionInput(value: unknown): DemandDiscussionInput {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('The original discussion input is invalid.')
   const p = value as Record<string, unknown>
-  if (Object.keys(p).some(key => !['operationId','mode','hostId','agentSessionId','runId','prompt','agentMuxNote','afterSubmissionId','inputEpoch','callerAgentSessionId','closeout','unsubmittedBindings'].includes(key)) ||
+  if (Object.keys(p).some(key => !['operationId','mode','hostId','agentSessionId','runId','prompt','agentMuxNote','afterSubmissionId','inputEpoch','callerAgentSessionId','verification','closeout','unsubmittedBindings'].includes(key)) ||
       !['operationId','hostId','agentSessionId','runId','prompt','agentMuxNote'].every(key => typeof p[key] === 'string' && (p[key] as string).trim() && !/[\0\r]/u.test(p[key] as string)) ||
       p.mode !== 'grill' && p.mode !== 'grounding' && p.mode !== 'closeout' || p.afterSubmissionId !== null && (typeof p.afterSubmissionId !== 'string' || !p.afterSubmissionId.trim()) ||
       p.callerAgentSessionId !== undefined && (typeof p.callerAgentSessionId !== 'string' || !p.callerAgentSessionId.trim())) throw new Error('The original discussion input is invalid.')
@@ -122,6 +175,7 @@ export function parseDemandDiscussionInput(value: unknown): DemandDiscussionInpu
   if (p.unsubmittedBindings !== undefined && (p.mode !== 'closeout' || !Array.isArray(p.unsubmittedBindings) || p.unsubmittedBindings.length === 0))
     throw new Error('Only an original closeout keeps superseded input bindings.')
   return { ...structuredClone(p) as DemandDiscussionInput, ...optionalDemandInputEpoch(p.inputEpoch),
+    ...(p.verification === undefined ? {} : { verification: parseVerification(p.verification, p) }),
     ...(p.closeout === undefined ? {} : { closeout: parseCloseoutGrant(p.closeout) }),
     ...(p.unsubmittedBindings === undefined ? {} : { unsubmittedBindings: p.unsubmittedBindings.map(parseUnsubmittedBinding) }) }
 }

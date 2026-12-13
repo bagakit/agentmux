@@ -22,25 +22,35 @@ function LauncherMoteAvatar({ mote, topicId, active }: { mote?: ScratchTopicSnap
 }
 
 /** One existing Mote choice, shared by creation and ordinary task handoffs. */
-export function MoteActionChooser({ motes, topicId, pending, onSelect, active = true, showMotes = true, newAgent, existingAgent, menuContainer }: {
+export function MoteActionChooser({ motes, topicId, pending, onSelect, active = true, showMotes = true, newAgent, existingAgent, original, menuContainer, onOpenChange }: {
   motes: readonly ScratchTopicSnapshot[]; topicId: string; pending: boolean; onSelect(id: string): void; active?: boolean; showMotes?: boolean
-  existingAgent?: { selected: boolean; onSelect(): void } | undefined
+  existingAgent?: { selected: boolean; label?: string; onSelect(): void } | undefined
+  original?: { selected: boolean; label: string; menuLabel: string; groupLabel: string; onSelect(): void }
+  onOpenChange?(open: boolean): void
   newAgent?: MoteChooserNewAgent | undefined; menuContainer?: HTMLElement | null | undefined
 }) {
   const selectedMote = motes.find(mote => mote.id === topicId)
   const availableMotes = moteDirectoryTopics(motes, 'new-targets')
   const moteName = selectedMote?.title ?? 'Saved Mote'
-  const agentSelected = existingAgent?.selected || newAgent?.selected
-  const recipientName = existingAgent?.selected ? '已有 Agent' : newAgent?.selected ? newAgent.label ?? 'New Agent' : moteName
+  const agentSelected = existingAgent?.selected || newAgent?.selected || original?.selected
+  const recipientName = original?.selected ? original.label : existingAgent?.selected ? existingAgent.label ?? '已有 Agent' : newAgent?.selected ? newAgent.label ?? 'New Agent' : moteName
   const face = agentSelected ? <AgentIcon size={18} /> : <LauncherMoteAvatar mote={selectedMote} topicId={topicId} active={active} />
-  if (!existingAgent && !newAgent && availableMotes.length === 1 && availableMotes[0]!.id === topicId) {
+  if (!original && !existingAgent && !newAgent && availableMotes.length === 1 && availableMotes[0]!.id === topicId) {
     return <span className="launcher-mote__target" title={moteName}>{face}<span className="launcher-mote__name">{moteName}</span></span>
   }
-  return <DropdownMenu.Root>
-    <DropdownMenu.Trigger className="launcher-mote__target" aria-label={`${newAgent || existingAgent ? 'Choose recipient' : 'Choose Mote'}: ${recipientName}`}
+  return <DropdownMenu.Root {...(onOpenChange ? { onOpenChange } : {})}>
+    <DropdownMenu.Trigger className="launcher-mote__target" aria-label={`${original || newAgent || existingAgent ? 'Choose recipient' : 'Choose Mote'}: ${recipientName}`}
       title={recipientName} disabled={pending}>{face}<span className="launcher-mote__name">{recipientName}</span><ThemeNavigationDownIcon size={12} /></DropdownMenu.Trigger>
     <DropdownMenu.Portal {...(menuContainer ? { container: menuContainer } : {})}>
       <DropdownMenu.Content className="tab-context-menu composer-menu" side="top" align="start">
+        {original ? <>
+          <DropdownMenu.Item className="tab-context-menu__item" onSelect={original.onSelect}>
+            <AgentIcon size={18} /><span>{original.menuLabel}</span>
+            {original.selected ? <span aria-label="Selected recipient"><ThemeStatusSelectedIcon size={12} /></span> : null}
+          </DropdownMenu.Item>
+          <DropdownMenu.Separator className="tab-context-menu__separator" />
+          <DropdownMenu.Label className="tab-context-menu__heading">{original.groupLabel}</DropdownMenu.Label>
+        </> : null}
         {availableMotes.map(mote => <DropdownMenu.Item key={mote.id} className="tab-context-menu__item" onSelect={() => onSelect(mote.id)}>
           <LauncherMoteAvatar mote={mote} topicId={mote.id} active={active} /><span>{mote.title}</span>
           {!agentSelected && mote.id === topicId ? <span aria-label="Selected Mote"><ThemeStatusSelectedIcon size={12} /></span> : null}
@@ -48,7 +58,7 @@ export function MoteActionChooser({ motes, topicId, pending, onSelect, active = 
         {showMotes && availableMotes.length === 0 ? <DropdownMenu.Item className="tab-context-menu__item" disabled>No active Motes</DropdownMenu.Item> : null}
         {showMotes && (existingAgent || newAgent) ? <DropdownMenu.Separator className="tab-context-menu__separator" /> : null}
         {existingAgent ? <DropdownMenu.Item className="tab-context-menu__item" onSelect={existingAgent.onSelect}>
-          <AgentIcon size={18} /><span>已有 Agent</span>{existingAgent.selected ? <span aria-label="Selected recipient"><ThemeStatusSelectedIcon size={12} /></span> : null}
+          <AgentIcon size={18} /><span>{existingAgent.label ?? '已有 Agent'}</span>{existingAgent.selected ? <span aria-label="Selected recipient"><ThemeStatusSelectedIcon size={12} /></span> : null}
         </DropdownMenu.Item> : null}
         {newAgent ? <DropdownMenu.Item className="tab-context-menu__item" onSelect={newAgent.onSelect}>
           <AgentIcon size={18} /><span>{newAgent.label ?? 'New Agent'}</span>{newAgent.selected ? <span aria-label="Selected recipient"><ThemeStatusSelectedIcon size={12} /></span> : null}

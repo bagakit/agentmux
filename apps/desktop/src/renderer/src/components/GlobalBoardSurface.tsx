@@ -15,7 +15,7 @@ import { executionFocusSessionId } from '../lib/agent-focus'
 import { DEMAND_STATUS_IDS, DEMAND_STATUS_LABELS, goalBoardColumns, projectDemands, type DemandProjection, type DemandStatus } from '../lib/global-demand-board'
 import { useGoalFreshness } from '../lib/goal-freshness'
 import { GoalCloseoutHandoff } from './GoalCloseoutHandoff'
-import type { GoalDiscussionTaskMode } from '../lib/goal-discussion-request'
+import type { GoalDiscussionTaskMode, GoalVerificationOptions, GoalVerificationReceipt } from '../lib/goal-discussion-request'
 import { requestPmoTeamsTopicFloatingOpen } from '../lib/pmo-teams-topic-floating'
 import { DIRECT_GOAL_TITLE, directGoalRequest, retryDirectGoal, saveDirectGoal, startDirectGoal, subscribeDirectGoalRequest } from '../lib/goals-direct-pmo'
 import { GoalActiveTickets } from './GoalActiveTickets'
@@ -38,8 +38,26 @@ const ThemeActionCreateIcon = semanticIconComponent('action.create')
 const ThemeObjectGoalIcon = semanticIconComponent('object.goal')
 const ReviewActionIcon = semanticIconComponent('action.review-source')
 const RefreshActionIcon = semanticIconComponent('action.refresh')
+const ForwardIcon = semanticIconComponent('navigation.forward')
 const historyPageSize = 20
 
+/** The board lead and the card navigate to the same reading surface. Handoff itself stays on the card. */
+function readingEntry(fact: GoalNextStepFact, failed: boolean) {
+  const entry = (label: string, short: string, Icon = ReviewActionIcon) => ({ label, short, Icon })
+  if (failed) return entry('Check acknowledgement', 'Check', RefreshActionIcon)
+  switch (fact.action) {
+    case 'answer': return entry('Decide', 'Decide')
+    case 'assign': return entry('Review assignment', 'Assign', ThemeObjectListIcon)
+    case 'handoff': return entry('Review handoff', 'Handoff')
+    case 'clarify': return entry('Clarify goal', 'Clarify')
+    case 'inspect-loop': return entry('Review delivery', 'Delivery', RefreshActionIcon)
+    case 'inspect-work': return entry('View original work', 'View work', ThemeObjectListIcon)
+    case 'verify-scope': return entry('Check coverage', 'Coverage')
+    case 'review-results': return fact.mark === 'unknown' ? entry('Review missing evidence', 'Evidence') : entry('Review results', 'Review')
+    case 'review-proposal': return entry('Review proposal', 'Proposal')
+    case 'view-ready': return entry('View ready Tickets', 'Tickets', ThemeObjectListIcon)
+  }
+}
 
 export function GlobalBoardSurface() {
   const config = useAppStore((state) => state.config)
@@ -72,7 +90,7 @@ export function GlobalBoardSurface() {
   const assigneeIds = assigneeEntries.filter((_value, index) => index % 2 === 0)
   const assigneeName = (id: string) => { const index = assigneeIds.indexOf(id); return index < 0 ? `${id} · Unavailable` : assigneeEntries[index * 2 + 1]! }
   const [historyLimit, setHistoryLimit] = useState(() => resolveGoalsPreferences(config?.goals).showFinished ? historyPageSize : 0)
-  const [moteErrors, setMoteErrors] = useState<Record<string, { message: string; mode: 'open' | GoalDiscussionTaskMode }>>({})
+  const [moteErrors, setMoteErrors] = useState<Record<string, { message: string; mode: 'open' | Exclude<GoalDiscussionTaskMode, 'grounding'> }>>({})
   const [motePending, setMotePending] = useState<Record<string, 'open' | GoalDiscussionTaskMode>>({})
   const selectedMotePending = selectedDemandId ? motePending[selectedDemandId] : undefined
   const selectedMoteError = selectedDemandId ? moteErrors[selectedDemandId] : undefined
@@ -109,7 +127,8 @@ export function GlobalBoardSurface() {
   // Finished keeps its discoverable total; older matches render only in the paged history.
   const workflowGroups = useMemo(() => allGroups.flatMap(group => group.stage === 'finished' ? [group] : defaultGroups.filter(item => item.stage === group.stage)), [allGroups, defaultGroups])
   const groups = useMemo(() => stageFilter ? defaultGroups.filter(group => group.stage === stageFilter) : defaultGroups, [defaultGroups, stageFilter])
-  const visibleDemands = stageFilter ? groups[0]?.goals ?? [] : filteredDemands
+  // The first item in each lane follows the same reading order as the lead and keyboard queue.
+  const visibleDemands = useMemo(() => groups.flatMap(group => group.goals), [groups])
   const history = useMemo(() => (stageFilter ? allGroups.find(group => group.stage === stageFilter)?.goals ?? [] : scopedDemands)
     .filter(goal => freshness.get(goal.id)?.stage === 'history'), [allGroups, freshness, scopedDemands, stageFilter])
   const firstHistoryPage = stageFilter === 'finished' || statusFilter === 'done' || statusFilter === 'cancelled' || query.trim() ? historyPageSize : 0
@@ -161,14 +180,22 @@ export function GlobalBoardSurface() {
       else newGoalRef.current?.focus()
     })
   }
-  async function openMote(demandId: string, mode?: GoalDiscussionTaskMode) {
+  async function openMote(demandId: string, mode?: GoalDiscussionTaskMode, target?: GoalVerificationOptions['verificationTarget']): Promise<GoalVerificationReceipt | undefined> {
     if (moteRequests.current.has(demandId)) return
     moteRequests.current.add(demandId); setMotePending(current => ({ ...current, [demandId]: mode ?? 'open' }))
     try {
+      if (mode === 'grounding') {
+        let receipt: GoalVerificationReceipt | undefined
+        await requestDemandPmoTask(demandId, mode, { ...(target ? { verificationTarget: target } : {}), onVerification: value => { receipt = value } })
+        return receipt
+      }
       const tabId = mode ? await requestDemandPmoTask(demandId, mode) : await openDemandPmo(demandId)
       if (tabId && mode !== 'closeout') requestPmoTeamsTopicFloatingOpen({ targetTabId: tabId })
       setMoteErrors(current => { const next = { ...current }; delete next[demandId]; return next })
-    } catch (error) { setMoteErrors(current => ({ ...current, [demandId]: { mode: mode ?? 'open', message: error instanceof Error ? error.message : String(error) } })) }
+    } catch (error) {
+      if (mode === 'grounding') throw error
+      setMoteErrors(current => ({ ...current, [demandId]: { mode: mode ?? 'open', message: error instanceof Error ? error.message : String(error) } }))
+    }
     finally { moteRequests.current.delete(demandId); setMotePending(current => { const next = { ...current }; delete next[demandId]; return next }) }
   }
   function createGoal() {
@@ -188,33 +215,47 @@ export function GlobalBoardSurface() {
       error={moteErrors[demand.id]?.mode === 'closeout' ? moteErrors[demand.id]?.message : undefined} compact={compact} {...(tone ? { tone } : {})}
       onHandoff={() => void openMote(demand.id, 'closeout')} onOpen={() => void openMote(demand.id)} />
   }
+  function openEntry(trigger: HTMLElement, id: string, action: GoalNextStepFact['action']) {
+    selectedRowRef.current = trigger
+    setSelectedDemand(id, acknowledgementFailed(id) ? undefined : goalReadingTarget(action))
+  }
   function rowAction(demand: DemandProjection, fact: GoalNextStepFact, compact = false) {
-    const action = fact.action
-    const tone = fact.stage === 'you' ? 'you' : fact.stage === 'attention' ? 'attention' : undefined
-    const entry = (label: string, compactLabel: string, icon: 'review' | 'tickets' | 'refresh') => {
-      const Icon = icon === 'review' ? ReviewActionIcon : icon === 'tickets' ? ThemeObjectListIcon : RefreshActionIcon
-      return <div className="goal-next-action" data-goal-action-tone={tone}>
-        <Button type="button" data-goal-next-entry={demand.id} title={compact ? label : undefined} aria-label={compact ? label : undefined} onClick={event => {
-          selectedRowRef.current = event.currentTarget
-          setSelectedDemand(demand.id, acknowledgementFailed(demand.id) ? undefined : goalReadingTarget(action))
-        }}>{compact ? <><Icon size={12} aria-hidden="true" /><span className="goal-next-action__label">{compactLabel}</span></> : label}</Button>
-      </div>
-    }
-    if (acknowledgementFailed(demand.id)) return entry('Check acknowledgement', 'Check', 'refresh')
-    if (action === 'answer') return entry('Decide', 'Decide', 'review')
-    if (action === 'assign') return entry('Review assignment', 'Assign', 'tickets')
-    if (action === 'handoff' && compact && !demand.closeoutHandoff && !moteErrors[demand.id] && !motePending[demand.id])
-      return entry('Review handoff', 'Handoff', 'review')
-    if (action === 'handoff') return closeoutAction(demand, action, compact, tone)
-    if (action === 'clarify') return entry('Clarify goal', 'Clarify', 'review')
-    if (action === 'inspect-loop') return entry('Review delivery', 'Delivery', 'refresh')
-    if (action === 'inspect-work') return entry('View original work', 'View work', 'tickets')
-    if (action === 'verify-scope') return entry('Check coverage', 'Coverage', 'review')
-    if (action === 'review-results' && fact.mark === 'unknown') return entry('Review missing evidence', 'Evidence', 'review')
-    if (action === 'review-results' || action === 'review-proposal')
-      return entry(action === 'review-results' ? 'Review results' : 'Review proposal', action === 'review-results' ? 'Review' : 'Proposal', 'review')
-    if (action === 'view-ready') return entry('View ready Tickets', 'Tickets', 'tickets')
-    return null
+    const failed = acknowledgementFailed(demand.id)
+    const tone = failed || fact.stage === 'you' ? 'you' : fact.stage === 'attention' ? 'attention' : undefined
+    if (!failed && fact.action === 'handoff' && (!compact || demand.closeoutHandoff || moteErrors[demand.id] || motePending[demand.id]))
+      return closeoutAction(demand, fact.action, compact, tone)
+    const entry = readingEntry(fact, failed)
+    if (!entry) return null
+    const { label, short, Icon } = entry
+    return <div className="goal-next-action" data-goal-action-tone={tone}>
+      <Button type="button" data-goal-next-entry={demand.id} title={compact ? label : undefined} aria-label={compact ? label : undefined}
+        onClick={event => openEntry(event.currentTarget, demand.id, fact.action)}>
+        {compact ? <><Icon size={12} aria-hidden="true" /><span className="goal-next-action__label">{short}</span></> : label}
+      </Button>
+    </div>
+  }
+  function boardLead() {
+    const group = groups[0], goal = group?.goals[0]
+    if (view !== 'board' || !group || !goal || group.stage === 'finished') return null
+    const fact = goalNextStepFact(goal, retainedStarts[goal.id])
+    const label = readingEntry(fact, acknowledgementFailed(goal.id))?.label ?? 'Open goal'
+    return <button key={goal.id} className="goals-board-lead" type="button" data-goal-spotlight={goal.id} data-stage={group.stage}
+      title={goal.title} onClick={event => openEntry(event.currentTarget, goal.id, fact.action)}>
+      <span className="goals-board-lead__subject">
+        <span>{group.stage === 'you' ? 'Your turn' : GOAL_GROUP_LABELS[group.stage]}{group.goals.length > 1 ? ` · 1 of ${group.goals.length}` : ''}</span>
+        <strong>{goal.title}</strong>
+      </span>
+      <svg className="goals-board-lead__trace" aria-hidden="true" viewBox="0 0 206 48" fill="none">
+        <g stroke="currentColor" strokeWidth=".85">
+          <path d="M0 24C60 24 55 2 99 10S138 24 206 24M0 24C60 24 55 46 99 38S138 24 206 24"/>
+          <path d="M0 24C68 24 71 35 100 28S163 24 206 24" strokeDasharray="2 3"/>
+          <circle cx="99" cy="10" r="2.5" fill="var(--surface-1)"/>
+          <circle cx="139" cy="29" r="1.8" fill="currentColor"/>
+        </g>
+        <path fill="var(--amber-text)" d="M82 21q1 6 6 7-5 1-6 7-1-6-6-7 5-1 6-7"/>
+      </svg>
+      <span className="goals-board-lead__action">{label}<ForwardIcon size={15} aria-hidden="true" /></span>
+    </button>
   }
   function renderRow(demand: DemandProjection) {
     const fact = goalNextStepFact(demand, retainedStarts[demand.id])
@@ -226,6 +267,7 @@ export function GlobalBoardSurface() {
           clearLabel="Clear search" value={tickets ? ticketQuery : query} onValueChange={tickets ? setTicketQuery : setQuery} />
   const viewSwitch = !selectedDemandId ? <SurfaceModeSwitch value={view} onChange={setView} active ariaLabel="Goal view" options={[{ value: 'list', label: <ThemeObjectListIcon size={14} />, ariaLabel: 'List view' }, { value: 'board', label: <ThemeLayoutColumns3Icon size={14} />, ariaLabel: 'Board view' }, { value: 'tickets', label: 'Tickets' }]} /> : null
 
+  const lead = boardLead()
   return <section ref={surfaceRef} data-desktop-goals-view className={`global-board-surface goals-surface${selectedDemandId ? ' goals-surface--detail-open' : ''}`} onKeyDown={(event) => {
     const row = (event.target as HTMLElement).closest<HTMLElement>('.goals-collection [data-demand-id]')
     if (row && event.target === row && !event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -238,9 +280,18 @@ export function GlobalBoardSurface() {
     else if (selectedDemand && !['INPUT', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement).tagName)) closeDetail()
   }}>
     <div className="goals-layout"><div className="goals-index" data-goals-density={compactGoals && !selectedDemandId && !tickets ? 'compact' : 'regular'}>
-      <header className="goals-page-header">
+      <header className="goals-page-header" data-board-header={view === 'board' && hasGoals && !selectedDemandId || undefined}>
+        {hasGoals && !selectedDemandId && view === 'board' && !compactGoals ? <svg className="goals-board-orbit" viewBox="0 0 124 74" fill="none" aria-hidden="true">
+          <g stroke="currentColor" strokeWidth=".8" transform="rotate(-17 62 37)">
+            <ellipse cx="62" cy="37" rx="59" ry="23" strokeDasharray="2 4" />
+            <path d="M 5 33 Q 22 7 77 13 M 46 60 Q 99 68 119 42" />
+            <circle cx="88" cy="15" r="2.4"/><circle cx="27" cy="56" r="1.8"/>
+          </g>
+          <path fill="var(--amber-text)" d="M94 4q1 6 6 7-5 1-6 7-1-6-6-7 5-1 6-7M14 34q.5 4 4 4-3.5.5-4 4-.5-3.5-4-4 3.5 0 4-4"/>
+        </svg> : null}
         {hasGoals && !selectedDemandId ? <img className="goals-page-header__art" src={goalsHeaderArtUrl} alt="" aria-hidden="true" width={139} height={96} draggable={false} onError={event => { event.currentTarget.hidden = true }} /> : null}
         <div className="goals-page-header__title"><span className="goals-page-header__mark" aria-hidden="true"><ThemeObjectGoalIcon size={16} /></span><h1>{hasGoals || tickets ? 'Goals' : 'No goals yet'}</h1></div>
+        {lead}
         {hasGoals && view === 'list' ? <p className="goals-page-header__summary" aria-live="polite">{summaryGroups.map(group => group.stage === 'you'
           ? <button key={group.stage} type="button" data-goal-summary-stage="you" aria-pressed={stageFilter === 'you'}
               onClick={() => setStageFilter(current => current === 'you' ? null : 'you')}>{goalGroupSummary(group.stage, group.goals.length)}</button>
@@ -248,7 +299,7 @@ export function GlobalBoardSurface() {
           {!summaryGroups.some(group => group.stage === 'you') ? <span data-goal-summary-clear>Nothing waits on you</span> : null}</p> : null}
         <div className="goals-page-header__actions">
           <GlobalGoalPatrolControl hasGoals={hasGoals} />
-          <button ref={newGoalRef} type="button" className={selectedDemandId ? 'small-button' : 'primary-button'} aria-label="New Goal" aria-describedby="goals-create-effect" data-new-goal disabled={Boolean(creation)} onClick={createGoal}><ThemeActionCreateIcon size={14} />New Goal<span id="goals-create-effect" className="goals-visually-hidden">Draft + discussion</span></button>
+          <button ref={newGoalRef} type="button" className={selectedDemandId || lead ? 'small-button' : 'primary-button'} aria-label="New Goal" aria-describedby="goals-create-effect" data-new-goal disabled={Boolean(creation)} onClick={createGoal}><ThemeActionCreateIcon size={14} />New Goal<span id="goals-create-effect" className="goals-visually-hidden">Draft + discussion</span></button>
         </div>
         <GoalsCommonActions emptyGoals={!hasGoals} contextCompact={Boolean(selectedDemandId)} onReturnToCommon={() => setSelectedDemand(null)} />
       </header>
@@ -260,6 +311,8 @@ export function GlobalBoardSurface() {
           aria-label="Compact goals" aria-pressed={compactGoals} onClick={toggleCompactGoals}>
           <ThemeLayoutRows4Icon size={14} aria-hidden="true" />Compact
         </Button> : null}
+        {view === 'board' && hasGoals ? <GoalBoardWorkflow groups={workflowGroups} selected={stageFilter} compact={compactGoals}
+          onSelect={value => setStageFilter(current => current === value ? null : value)} /> : null}
       </header> : null}
       {!tickets && showCollectionTools && filtersOpen ? <div id="goals-filters" className="goals-filters" aria-label="Filter goals">
         <label>Work status<SelectionField label="Filter work status" value={statusFilter} onValueChange={value => setStatusFilter(value as typeof statusFilter)} options={[{ value: 'all', label: 'All statuses' }, ...DEMAND_STATUS_IDS.map(value => ({ value, label: DEMAND_STATUS_LABELS[value] }))]} /></label>
@@ -279,8 +332,6 @@ export function GlobalBoardSurface() {
         }}
         onShowGoals={() => { setView('list'); queueMicrotask(() => surfaceRef.current?.querySelector<HTMLButtonElement>('[data-surface-mode="list"]')?.focus()) }}
         onClearConditions={() => { setTicketQuery(''); setTicketProject('all'); searchRef.current?.focus() }} /> : <>
-        {view === 'board' && hasGoals ? <GoalBoardWorkflow groups={workflowGroups} selected={stageFilter} compact={compactGoals}
-          onSelect={value => setStageFilter(current => current === value ? null : value)} /> : null}
         <div className={`goals-collection goals-collection--${view}`} data-goals-density={compactGoals ? 'compact' : 'regular'} role="region" aria-label="Global goals" onScroll={event => {
           const scroller = event.currentTarget
           if (scroller.scrollTop > 0 && shownHistory.length < history.length && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 100) loadHistory()
@@ -305,7 +356,7 @@ export function GlobalBoardSurface() {
       onClose={closeDetail}
       onOpenMote={() => void openMote(selectedDemand.id)}
       onGrill={() => void openMote(selectedDemand.id, 'grill')}
-      onGrounding={() => void openMote(selectedDemand.id, 'grounding')}
+      onGrounding={target => openMote(selectedDemand.id, 'grounding', target)}
       onPlan={() => void openMote(selectedDemand.id, 'plan')}
       motePending={selectedMotePending === 'closeout' ? null : selectedMotePending ?? null}
       moteError={selectedMoteError && selectedMoteError.mode !== 'closeout' ? { mode: selectedMoteError.mode, message: selectedMoteError.message } : null}

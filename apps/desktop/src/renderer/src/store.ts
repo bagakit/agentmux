@@ -77,7 +77,7 @@ import { isSessionRecoveryReplyUnconfirmed } from '../../shared/session-recovery
 import { handoffSavedGoalDiscussions } from './lib/goal-discussion-handoff'
 import { readGoalFiniteStartIntent, restoredGoalFiniteStartIntents, type GoalFiniteStartInput } from './lib/goal-finite-start'
 import type { GoalEditDrafts } from './lib/goal-edit-drafts'
-import { goalDiscussionRequestKey, originalGoalDiscussionRequest, type GoalDiscussionRequest, type GoalDiscussionTaskMode } from './lib/goal-discussion-request'
+import { goalDiscussionRequestKey, originalGoalDiscussionRequest, type GoalDiscussionRequest, type GoalDiscussionTaskMode, type GoalVerificationOptions } from './lib/goal-discussion-request'
 import { observeNotifications } from './lib/notification-observation'
 import type { CollaborationMapTarget } from './lib/collaboration-map-navigation'
 import { noteShareRange, noteShareSiblingRange } from '@agentmux/client-ui/note/note-share-range'
@@ -1723,7 +1723,7 @@ export type AppState = GitReadingActions & {
   setSelectedDemand(id: string | null, section?: import('./lib/goal-presentation').GoalReadingTarget): void
   setDemandArrangement(arrangement: DemandArrangement): void
   openDemandPmo(demandId: string, onReceipt?: (receipt: GoalPmoReceipt) => void): Promise<string>
-  requestDemandPmoTask(demandId: string, mode: GoalDiscussionTaskMode, options?: { newRequest?: boolean; creationOperationId?: string | undefined; onReceipt?: ((receipt: GoalPmoReceipt) => void) | undefined }): Promise<string | null>
+  requestDemandPmoTask(demandId: string, mode: GoalDiscussionTaskMode, options?: GoalVerificationOptions & { newRequest?: boolean; creationOperationId?: string | undefined; onReceipt?: ((receipt: GoalPmoReceipt) => void) | undefined }): Promise<string | null>
   refreshDemand(demandId: string, activity?: 'latest'): Promise<void>
   confirmDemandGoal(demandId: string, expectedRevision: number, continueWith?: import('@agentmux/demand/goal-patrol').GoalConfirmationRecipient): Promise<void>
   closeDemandGoal(demandId: string, request: import('@agentmux/demand/goals').GoalClosureRequest): Promise<void>
@@ -7726,16 +7726,27 @@ export async function retainGoalPlanRequest(goalId: string): Promise<void> {
   await requestWorkbenchStorageFlush(false)
 }
 
-async function openGoalPmo(demandId: string, mode: 'open' | GoalDiscussionTaskMode, options?: { newRequest?: boolean; onReceipt?: ((receipt: GoalPmoReceipt) => void) | undefined }): Promise<string | null> {
+async function openGoalPmo(demandId: string, mode: 'open' | GoalDiscussionTaskMode, options?: GoalVerificationOptions & { newRequest?: boolean; onReceipt?: ((receipt: GoalPmoReceipt) => void) | undefined }): Promise<string | null> {
   const state = useAppStore.getState()
-  if (mode !== 'plan') await handoffOriginalGoalDiscussions(demandId)
-  const choice = mode === 'plan' ? {} : primaryMoteExecutorChoice(state)
   const key = mode === 'open' ? null : goalDiscussionRequestKey(demandId, mode)
-  const held = key === null ? undefined : useAppStore.getState().goalDiscussionRequests[key]
+  const held = key === null ? undefined : state.goalDiscussionRequests[key]
+  if (options?.verificationTarget && (mode !== 'grounding' || held !== undefined) || mode === 'grounding' && options?.newRequest)
+    throw controlFailure('CONTROL_REQUEST_CONFLICT', 'Check the original request before selecting another recipient.')
+  // Independent checks never modify the original discussion or require its legacy Tab handoff.
+  if (mode !== 'plan' && !options?.verificationTarget && !held?.verificationTarget) {
+    await handoffOriginalGoalDiscussions(demandId)
+    if (key !== null && held !== useAppStore.getState().goalDiscussionRequests[key])
+      throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The original request changed. Check its status first.')
+  }
+  // A launcher preference can bootstrap an empty Mote. It cannot override the
+  // Host's original conversation or its saved preference.
+  const initialExecutorId = mode === 'plan' || options?.verificationTarget || held !== undefined
+    ? undefined : primaryMoteExecutorChoice(state).executorId
   const goal = state.demands[demandId], originalCloseout = mode === 'closeout' ? goal?.closeoutHandoff : undefined
   const expectedCloseoutBasis = mode === 'closeout' ? originalCloseout?.basis ?? goal?.closureBasis : undefined
   const request = held === undefined || options?.newRequest
-    ? { goalId: demandId, mode, requestId: originalCloseout?.operationId ?? mintObjectId(), ...(!originalCloseout && choice.executorId ? { executorId: choice.executorId } : {}),
+    ? { goalId: demandId, mode, requestId: originalCloseout?.operationId ?? mintObjectId(), ...(!originalCloseout && initialExecutorId ? { initialExecutorId } : {}),
+      ...(options?.verificationTarget ? { verificationTarget: options.verificationTarget } : {}),
       ...(expectedCloseoutBasis ? { expectedCloseoutBasis } : {}) }
     : originalGoalDiscussionRequest(held, demandId, mode as GoalDiscussionTaskMode)
   if (mode === 'closeout' && !request.expectedCloseoutBasis) throw controlFailure('CONTROL_UNAVAILABLE', 'Read the original Goal before handing off verification.')
@@ -7752,9 +7763,20 @@ async function openGoalPmo(demandId: string, mode: 'open' | GoalDiscussionTaskMo
   // then, open the request without guessing a Host from the current inventory.
   const entry = mode === 'plan' ? requestAgentConversationFloatingOpen(target?.agentSessionId ?? null, target?.hostId,
     'Planning request saved; reading its original Supervisor destination.') : undefined
+  const executor = 'executorId' in request && request.executorId ? { executorId: request.executorId }
+    : request.initialExecutorId ? { initialExecutorId: request.initialExecutorId } : {}
   const result = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.discuss', requestId: request.requestId, demandId,
-    ...(mode === 'closeout' ? { mode, expectedCloseoutBasis: request.expectedCloseoutBasis! } : { mode }), ...(request.executorId ? { executorId: request.executorId } : {}) })
-  if (result.operation !== 'demand.discuss') throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The original discussion returned another operation.')
+    ...(mode === 'closeout' ? { mode, expectedCloseoutBasis: request.expectedCloseoutBasis!, ...executor }
+      : mode === 'grounding' && request.verificationTarget ? { mode, verificationTarget: request.verificationTarget } : { mode, ...executor }) })
+  if (result.operation !== 'demand.discuss' || result.receipt.requestId !== request.requestId ||
+      result.demand.id !== demandId || result.receipt.demandId !== demandId || result.receipt.mode !== mode)
+    throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The original discussion returned another operation.')
+  const destination = request.verificationTarget
+  if (mode === 'grounding' && result.receipt.route !== 'rejected' &&
+      (result.receipt.route !== 'discussion' || !result.receipt.hostId || !result.receipt.agentSessionId ||
+       destination?.kind === 'agent' && (destination.hostId !== result.receipt.hostId || destination.agentSessionId !== result.receipt.agentSessionId ||
+         destination.tabId !== result.receipt.tabId || destination.regionId !== result.receipt.regionId)))
+    throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The check recipient has not been confirmed.')
   const savedGoal = hostGoalRecord(result.demand)
   useAppStore.setState(current => ({ demands: { ...current.demands, [savedGoal.id]: demandRecordFromFilesystem(savedGoal, current.demands[savedGoal.id]) } }))
   if (key !== null && mode !== 'plan') {
@@ -7771,6 +7793,11 @@ async function openGoalPmo(demandId: string, mode: 'open' | GoalDiscussionTaskMo
         goalDiscussionRequests: { ...current.goalDiscussionRequests, [key]: request as GoalDiscussionRequest }
       })
     }
+  }
+  if (mode === 'grounding' && result.receipt.route !== 'supervisor') options?.onVerification?.(result.receipt)
+  if (result.receipt.route === 'rejected') {
+    if (!options?.onVerification) throw controlFailure('CONTROL_UNAVAILABLE', 'Verification was not sent. Choose a recipient.')
+    return null
   }
   if (result.receipt.route === 'supervisor') {
     if (entry !== undefined && result.receipt.hostId) bindAgentConversationFloatingTarget(entry, result.receipt.agentSessionId, result.receipt.hostId)

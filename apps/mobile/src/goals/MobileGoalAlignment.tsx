@@ -78,6 +78,7 @@ export function MobileGoalAlignment({ client, goal, updated, openDiscussion, beg
       if (method === 'goal.discuss') {
         const result = await client.forwardRpc(method, input as AgentMuxRpcParams<'goal.discuss'>)
         if (result.goal.id !== goal.id || result.receipt.goalId !== goal.id || result.receipt.operationId !== input.operationId || result.receipt.mode !== (params as AgentMuxRpcParams<'goal.discuss'>).mode) throw new Error('返回的讨论与这次请求不一致')
+        if (result.receipt.route === 'rejected') { setIssue('核对请求未发送。请在 Mac 上为这次核对选择可用的 Mote 或 Agent。'); return }
         setIssue(result.receipt.agentSessionId ? '已打开目标讨论。' : '讨论页已建好，还没有 Agent 接上；请在 Mac 上为主 Mote 选择 Agent 并启动。')
         if (present()) openDiscussion(result.receipt)
       } else if (method === 'goal.confirm') {

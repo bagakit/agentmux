@@ -8,6 +8,19 @@ import { selectedAgentSession, type ExistingAgentTarget } from '../lib/session-p
 import { SelectionField } from './SelectionField'
 import './existing-agent-field.css'
 
+const labels = {
+  zh: {
+    placeholder: '选择已有 Agent', search: '搜索名称、Host、会话 ID 或路径',
+    noMatch: '没有匹配的 Agent', empty: '当前没有其他 Agent', unavailable: '暂时无法确认原目标，请重新选择',
+    sourceOnly: '仅有来源记录，无法投递', missingSession: '无法确认原会话身份', unsupported: '此动作不支持 '
+  },
+  en: {
+    placeholder: 'Choose an Agent', search: 'Search by name, Host, Session ID or path',
+    noMatch: 'No matching Agents', empty: 'No other Agents available', unavailable: 'Agent unavailable. Choose another Agent.',
+    sourceOnly: 'Source only. Cannot receive requests.', missingSession: 'Session identity unconfirmed', unsupported: 'Unsupported configuration · '
+  }
+} as const
+
 const key = (hostId: string, sid: string) => JSON.stringify([hostId, sid])
 
 // A closed picker follows only its own presentation. Never resolve a replacement by name or SID.
@@ -31,10 +44,12 @@ function currentLabel(target: ExistingAgentTarget) {
   }
 }
 
-export function ExistingAgentField({ sources, target, onSelect, container, busy, allowedExecutorIds }: {
+export function ExistingAgentField({ sources, target, onSelect, container, busy, allowedExecutorIds, language = 'zh' }: {
+  language?: keyof typeof labels
   sources: readonly AgentDeriveSource[]; target: ExistingAgentTarget | null; allowedExecutorIds?: readonly string[] | undefined
   onSelect(target: ExistingAgentTarget): void; container: HTMLElement | null | undefined; busy: boolean
 }) {
+  const text = labels[language]
   const [open, setOpen] = useState(false)
   const select = useMemo(() => open ? createAgentDirectorySelector() : null, [open])
   const entries = useAppStore(state => select?.(state))
@@ -52,28 +67,28 @@ export function ExistingAgentField({ sources, target, onSelect, container, busy,
       const target = { hostId, sessionId: agentSessionId, presentationSessionId }
       const agent = selectedAgentSession(sessions, target)
       // A published reference grants no input capability. Sending still requires the owner's validation.
-      const reason = entry.origin === 'source' ? '仅有来源记录，无法投递' : !agent ? '无法确认原会话身份'
-        : !allowsAgentDerivedExecutor(action, agent.executorId) ? '此动作不支持 ' + agent.executorId : undefined
+      const reason = entry.origin === 'source' ? text.sourceOnly : !agent ? text.missingSession
+        : !allowsAgentDerivedExecutor(action, agent.executorId) ? text.unsupported + agent.executorId : undefined
       const host = entry.origin === 'source' ? entry.runtimeId : hostId
       const description = [reason, hostLabel !== host && hostLabel, host, agentSessionId, workspacePath].filter(Boolean).join(' · ')
       return [{ value, target, label: name, description, disabled: !!reason, reason, name, agentSessionId, searchText }]
     })
-  }, [entries, sessions, excluded, allowedExecutorIds])
+  }, [entries, sessions, excluded, allowedExecutorIds, text])
   const value = target && key(target.hostId, target.sessionId)
   const selected = options.find(option => option.value === value && option.target.presentationSessionId === target?.presentationSessionId)
   const closed = label && value && !excluded.has(value) ? [{ value, label }] : []
-  const warning = selected?.reason ?? (selected || closed.length ? null : '暂时无法确认原目标，请重新选择')
+  const warning = selected?.reason ?? (selected || closed.length ? null : text.unavailable)
   return <div className="existing-agent-field">
     <SelectionField label="Existing Agent" searchable disabled={busy} menuContainer={container ?? null} open={open} onOpenChange={setOpen}
       value={selected?.value ?? closed[0]?.value ?? null} options={open ? options : closed}
       filterOptions={query => filterAgentDirectory(options, query)}
-      placeholder="选择已有 Agent" searchPlaceholder="搜索名称、Host、会话 ID 或路径"
-      emptyMessage={options.length ? '没有匹配的 Agent' : '当前没有其他 Agent'}
+      placeholder={text.placeholder} searchPlaceholder={text.search}
+      emptyMessage={options.length ? text.noMatch : text.empty}
       onValueChange={value => {
         const option = options.find(option => option.value === value)
         if (option && !option.disabled) onSelect(option.target)
       }} />
     {target ? <small role="status">{[warning, target.hostId, target.sessionId].filter(Boolean).join(' · ')}</small>
-      : open && !options.length ? <small role="status">当前没有其他 Agent</small> : null}
+      : open && !options.length ? <small role="status">{text.empty}</small> : null}
   </div>
 }

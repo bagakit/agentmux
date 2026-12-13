@@ -1,5 +1,6 @@
 import { compactReferenceId } from '@agentmux/client-ui/display-name'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { demandExecutionKey } from '@agentmux/demand/responsibility'
 import { demandAgentReferenceLabel, type DemandAgentReference } from '@agentmux/demand/relations'
 import { useState } from 'react'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -77,7 +78,7 @@ export function GoalResponsibilitySummary({ demand, compact = false, active = tr
         : observed.supervisor.state === 'missing' ? <span className="goal-responsibility__notice">Supervisor unassigned</span> : null}
     </div> : null}
     {!observed && (!compact || current.delegations?.length || current.dispatches?.some(item => item.execution === 'finite')) ? <span className="goal-responsibility__pending">{current.delegations?.length || current.dispatches?.some(item => item.execution === 'finite') ? 'Reading original execution responsibility…' : 'No confirmed execution binding'}</span> : null}
-    {visible.map(row => <div className="goal-responsibility__execution" key={`${row.execution.kind}:${row.execution.operationId}`}>
+    {visible.map(row => <div className="goal-responsibility__execution" key={demandExecutionKey(row.execution)}>
       <div className="goal-responsibility__line"><span className="goal-responsibility__label">Execution</span>{identity('target' in row.execution ? row.execution.target : row.execution.agentSessionId, 'target' in row.execution ? undefined : row.execution.hostId)}
         <span className={`goal-responsibility__phase${row.alert ? ' goal-responsibility__phase--attention' : ''}`}>{GOAL_RESPONSIBILITY_LABELS[row.phase]}</span>
         {row.binding !== 'confirmed' ? <span className="goal-responsibility__binding">{row.binding === 'ambiguous' ? 'Multiple execution sources' : 'Original input unconfirmed'}</span> : null}

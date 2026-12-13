@@ -31,6 +31,8 @@ type Face = {
   appearance: ReturnType<typeof executorAvatarAppearance>
 }
 const ReferenceChevron = semanticIconComponent('navigation.forward')
+const TeamIcon = semanticIconComponent('object.team')
+const UnknownIcon = semanticIconComponent('status.unknown')
 const LOCATION_UNCONFIRMED = 'Location unconfirmed'
 
 function createGoalAgentGroupSelector(demand: DemandProjection) {
@@ -168,20 +170,53 @@ function GoalTeamMenu({ faces, children, className, label }: { faces: readonly F
     </Menu.Content></Menu.Portal></Menu.Root>
 }
 
+function missingLinksLabel(count: number) {
+  return `${count} linked ${count === 1 ? 'Session' : 'Sessions'} unconfirmed`
+}
+export function MissingGoalLinks({ count, format }: { count: number; format: 'text' | 'short' | 'symbol' }) {
+  const label = missingLinksLabel(count)
+  if (format === 'text') return <span>{label}</span>
+  return <span className="goals-row__missing" title={label} role="img" aria-label={label}>
+    <UnknownIcon size={12} aria-hidden="true" />
+    {format === 'short' ? `${count} ${count === 1 ? 'link' : 'links'}`
+      : <>{count}<span className="goals-visually-hidden"> linked {count === 1 ? 'Session' : 'Sessions'} unconfirmed</span></>}
+  </span>
+}
+
 /** Current relationship summary only: no history members, per-card RPC or inferred activity. */
-export const GoalAgentGroup = memo(function GoalAgentGroup({ demand, descriptionId, board = false, compact = false }: { demand: DemandProjection; descriptionId: string; board?: boolean; compact?: boolean }) {
+export const GoalAgentGroup = memo(function GoalAgentGroup({ demand, descriptionId, board = false, compact = false, unconfirmed = 0 }: { demand: DemandProjection; descriptionId: string; board?: boolean; compact?: boolean; unconfirmed?: number }) {
   const selector = useMemo(() => createGoalAgentGroupSelector(demand), [demand.supervisorSessionId, demand.assigneeSessionIds, demand.creationOrigin, demand.participations, demand.plan, demand.delegations])
   const faces = useAppStore(selector)
   if (!faces.length) return null
+  const description = <span id={descriptionId} className="goals-visually-hidden">Goal agents: {faces.map(face => face.label).join('; ')}</span>
+  const links = unconfirmed ? <MissingGoalLinks count={unconfirmed} format="short" /> : null
+  if (board && !compact && faces.every(face => !face.subject)) {
+    // A retained team has no live faces to show. Only combine diagnostics
+    // when the exact unconfirmed references (including their source) coincide.
+    const linked = new Set(demand.sessionIds.map(demandAgentReferenceKey))
+    const same = unconfirmed === demand.sessionIds.length && linked.size === faces.length && faces.every(face => linked.has(face.key))
+    const count = `${faces.length} ${faces.length === 1 ? 'agent' : 'agents'}`
+    const summary = `${count} · ${LOCATION_UNCONFIRMED}${same ? ' · ' + missingLinksLabel(unconfirmed) : ''}`
+    return <span className="goal-agent-group goal-agent-group--retained" data-goal-agent-group={demand.id}>
+      {description}
+      <GoalTeamMenu faces={faces} className="goal-agent-group__label" label={`Read all Goal agents · ${summary}`}>
+        <span className="goals-board__member" data-goal-board-role title={summary}>
+          <TeamIcon size={13} aria-hidden="true" />{count}<UnknownIcon size={11} aria-hidden="true" />
+        </span>
+      </GoalTeamMenu>
+      {same ? null : links}
+    </span>
+  }
   const avatarSize = compact ? 18 : 22
   const avatars = <AvatarGroup label="Goal agents" interactive items={faces.map(face => ({ key: face.key, label: face.label,
     avatar: face.subject ? <GoalAgentButton face={face} size={avatarSize} /> : <GoalTeamMenu faces={[face]} className="goal-agent-group__avatar" label={`Read ${face.label}`}><FaceAvatar face={face} size={avatarSize} /></GoalTeamMenu> }))}
     overflow={<GoalTeamMenu faces={faces} className="goal-agent-group__overflow" label={`Read all ${faces.length} Goal agents`}>+{faces.length - 3}</GoalTeamMenu>} />
+  const named = board && !compact ? faces.filter(face => face.name) : []
   const label = compact ? null : <GoalTeamMenu faces={faces} className="goal-agent-group__label" label="Read all Goal agents">{board
-    ? faces.slice(0, 2).map(face => <span className="goals-board__member" data-goal-board-role key={face.key} title={face.label}>
-        <span>{face.name ?? memberReference(face).join(' @ ')}</span>
+    ? named.slice(0, 2).map(face => <span className="goals-board__member" data-goal-board-role key={face.key} title={face.label}>
+        <span>{face.name}</span>
       </span>) : 'Agents'}</GoalTeamMenu>
-  return <span className={`goal-agent-group${board && !compact ? ' goal-agent-group--board' : ''}${compact ? ' goal-agent-group--compact' : ''}`} data-goal-agent-group={demand.id}><span id={descriptionId} className="goals-visually-hidden">Goal agents: {faces.map(face => face.label).join('; ')}</span>
-    {board || compact ? <>{avatars}{label}</> : <>{label}{avatars}</>}
+  return <span className={`goal-agent-group${board && !compact ? ' goal-agent-group--board' : ''}${compact ? ' goal-agent-group--compact' : ''}`} data-goal-agent-group={demand.id}>{description}
+    {board || compact ? <>{avatars}{label}{links}</> : <>{label}{avatars}</>}
   </span>
 })

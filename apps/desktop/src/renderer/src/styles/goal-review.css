@@ -28,11 +28,7 @@
 .goal-review__counts > :is(span, button) { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .goal-review--report > .goals-inline-actions { margin-block: var(--sp-3); }
 .goal-review--report > .goals-inline-actions:empty { display: none; }
-.goal-review__next { margin-block: var(--sp-4); padding-inline-start: var(--sp-4); border-inline-start: 2px solid var(--line); }
-.goal-review__next-copy { display: grid; gap: var(--sp-1); }
-.goal-review__next-copy strong { color: var(--text); font-size: var(--fs-body); font-weight: 600; }
-.goal-review__next-copy p { margin: 0; color: var(--text-2); font-size: var(--fs-meta); }
-.goal-review__next > .goals-inline-actions { margin-block-start: var(--sp-3); }
+.goal-review__scope { margin: 0; max-width: 60ch; color: var(--text-2); font-size: var(--fs-body); line-height: 1.5; text-wrap: pretty; }
 .goal-review--report > .goal-review__disclosure { margin-top: var(--sp-3); border-top: 1px solid var(--line-soft); }
 .goal-review--report > .goal-review__disclosure > summary, .goal-review__evidence > summary { width: fit-content; max-width: 100%; padding-block: var(--sp-2); cursor: pointer; color: var(--text-2); }
 .goal-review--report > .goal-review__disclosure > summary { font-size: var(--fs-body); font-weight: 570; }
@@ -63,7 +59,7 @@
 
 .goal-review__cover {
   display: grid;
-  grid-template-columns: clamp(112px, 14cqi, 172px) minmax(0, 1fr) minmax(220px, 25%);
+  grid-template-columns: clamp(112px, 14cqi, 172px) minmax(0, 1fr) minmax(288px, 25%);
   gap: var(--sp-5);
   align-items: center;
   padding: var(--sp-6);
@@ -79,7 +75,8 @@
 .goal-review__lead { min-width: 0; }
 .goal-review__lead:last-child { grid-column: 2 / -1; }
 .goal-review__lead h3 { margin: var(--sp-3) 0; color: var(--text); font-size: clamp(17px, 1.85cqi, 22px); line-height: 1.25; font-weight: 600; letter-spacing: -.025em; text-wrap: balance; }
-.goal-review__request { display: grid; gap: var(--sp-3); padding-inline-start: var(--sp-6); border-inline-start: 1px solid var(--line); }
+.goal-review__request { min-width: 0; display: grid; gap: var(--sp-3); padding-inline-start: var(--sp-6); border-inline-start: 1px solid var(--line); }
+.goal-review__request-action { min-width: 0; }
 .goal-review__request-action button { min-height: 32px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .goal-review__request p { margin: var(--sp-2) 0 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; overflow-wrap: anywhere; }
 .goal-review__early > summary { width: fit-content; color: var(--text-2); cursor: pointer; font-size: var(--fs-meta); }
@@ -114,3 +111,12 @@
 .goals-result-check__heading .goal-review-link { color: var(--text-2); overflow-wrap: anywhere; padding-block: 0; }
 .goal-review__reported-gaps .goal-review__finding { box-sizing: border-box; padding-inline-end: max(0px, 100% - 100ch); }
 .goal-review__reported-gaps .goals-result-check { row-gap: var(--sp-1); }
+
+/* The action and recipient stay together, including after a lost delivery receipt. */
+.goal-verification { display: grid; min-width: 0; max-width: min(100%, 34em); gap: var(--sp-2); }
+.goal-verification__route { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
+.goal-verification__route .launcher-mote__target { min-width: 0; max-width: 100%; min-height: 30px; border: none; background: var(--surface-2); border-radius: var(--radius-sm); gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); }
+.goal-verification__route .launcher-mote__target:hover { background: var(--surface-3); }
+.goal-verification .goals-caption { margin: 0; font-size: var(--fs-meta); overflow-wrap: anywhere; line-height: 1.5; }
+.goal-verification:is([data-goal-verification="rejected"], [data-goal-verification="unconfirmed"]) p { color: var(--amber-text); }
+.goal-verification[data-goal-verification="sent"] p { color: var(--green-text); }

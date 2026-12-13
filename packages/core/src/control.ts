@@ -560,10 +560,12 @@ export type AgentMuxControlDemandUpdateRequest = RequestBase & {
 }
 export type AgentMuxGoalDiscussionReceipt = { demandId: string; requestId: string } & (
   { route: 'discussion'; mode: import('@agentmux/demand').GoalDiscussionMode; tabId: string; regionId: string; hostId: string | null; agentSessionId: string | null }
+  | { route: 'rejected'; mode: 'grounding'; reason: 'target-unavailable' | 'executor-conflict'; agentSessionId: null; hostId: null }
   | { route: 'supervisor'; mode: 'plan'; requestOperationId: string; agentSessionId: string; hostId: string | null; runId: string | null })
-export type AgentMuxControlGoalDiscussRequest = RequestBase & { operation: 'demand.discuss'; demandId: string; executorId?: string } & (
-  { mode: Exclude<import('@agentmux/demand').GoalDiscussionMode, 'closeout'>; expectedCloseoutBasis?: never }
-  | { mode: 'closeout'; expectedCloseoutBasis: string })
+export type AgentMuxControlGoalDiscussRequest = RequestBase & { operation: 'demand.discuss'; demandId: string; executorId?: string; initialExecutorId?: string } & (
+  { mode: Exclude<import('@agentmux/demand').GoalDiscussionMode, 'closeout'>; expectedCloseoutBasis?: never; verificationTarget?: never }
+  | { mode: 'grounding'; verificationTarget: import('@agentmux/demand/discussion').GoalVerificationTarget; expectedCloseoutBasis?: never; executorId?: never; initialExecutorId?: never }
+  | { mode: 'closeout'; expectedCloseoutBasis: string; verificationTarget?: never })
 export type AgentMuxControlGoalPatrolAllRequest = RequestBase & { operation: 'demand.patrol-all'; executorId?: string; caller?: { agentSessionId: string; capability?: string } }
 export type AgentMuxControlGoalConfirmRequest = RequestBase & { operation: 'demand.confirm'; demandId: string; expectedRevision: number;
   continueWith?: import('@agentmux/demand/goal-patrol').GoalConfirmationRecipient }

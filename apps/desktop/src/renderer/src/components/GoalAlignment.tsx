@@ -13,6 +13,8 @@ import { goalNextStepFact, goalReviewFacts, goalResultExplanation } from '../lib
 import { GoalEvidence } from './GoalEvidence'
 import { GoalConfirmationSupervisorAvatar, useGoalConfirmationSupervisor } from './GoalAgentGroup'
 import { refreshGoalDelegations } from '../lib/goal-delegation-work'
+import type { RequestGoalVerification, GoalVerificationReceipt } from '../lib/goal-discussion-request'
+import { GoalVerificationRequest } from './GoalVerificationRequest'
 import { useGoalDiscussionRecipient } from '../lib/goal-discussion-recipient'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import '../styles/goal-review.css'
@@ -28,7 +30,9 @@ const ThemeStatusUnknownIcon = semanticIconComponent('status.unknown')
 type RevealAttempt = (nodeId: string, operationId: string, trigger: HTMLButtonElement) => void
 type Acknowledgement = { kind: 'confirm'; revision: number; continueWith?: GoalConfirmationRecipient } | { kind: 'accept'; revision: number; submissionId: string; gaps: boolean; finish?: boolean; workRound?: number; unknownResults?: UnknownGoalResult[] }
 type CloseoutDraft = { revision: number; submissionId: string; workRound: number; gaps: boolean; checks: { criterionId: string; text: string; note: string; reason: string }[] }
-export type GoalAcknowledgementFeedback = { pending: boolean; failure: { attempt: Acknowledgement; message: string } | null; reloadError: string | null }
+export type GoalAcknowledgementFeedback = {
+  verification?: { review: string; receipt: GoalVerificationReceipt } | null
+  pending: boolean; failure: { attempt: Acknowledgement; message: string } | null; reloadError: string | null }
 export const EMPTY_GOAL_ACKNOWLEDGEMENT: GoalAcknowledgementFeedback = { pending: false, failure: null, reloadError: null }
 export function GoalAcknowledgementRecovery({ goalId, feedback, onFeedbackChange }: {
   goalId: string; feedback: GoalAcknowledgementFeedback; onFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void
@@ -46,7 +50,7 @@ export function GoalAcknowledgementRecovery({ goalId, feedback, onFeedbackChange
   return failure ? <div className="goals-service" role="status" data-goal-acknowledgement-failure>{failure.attempt.kind === 'confirm' ? 'Goal confirmation' : 'Result acceptance'} is unconfirmed. Your goal and current work are kept. <span>{failure.message}</span><Button type="button" variant="primary" disabled={pending} onClick={() => void reload()}>Reload current proposal</Button>{reloadError ? <span>Reload failed: {reloadError}</span> : null}</div> : null
 }
 
-export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onGrill, onGrounding, motePending = null, closeoutFirst = false, feedback, onFeedbackChange }: { demand: DemandProjection; onRevealAttempt?: RevealAttempt; findings?: ReadonlyMap<string, GoalTicketFinding> | undefined; emphasis?: 'definition' | 'results' | null; onGrill: () => void; onGrounding: () => void; motePending?: 'open' | 'grill' | 'grounding' | 'plan' | null; closeoutFirst?: boolean; feedback: GoalAcknowledgementFeedback; onFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void }) {
+export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onGrill, onGrounding, motePending = null, closeoutFirst = false, feedback, onFeedbackChange }: { demand: DemandProjection; onRevealAttempt?: RevealAttempt; findings?: ReadonlyMap<string, GoalTicketFinding> | undefined; emphasis?: 'definition' | 'results' | null; onGrill: () => void; onGrounding: RequestGoalVerification; motePending?: 'open' | 'grill' | 'grounding' | 'plan' | null; closeoutFirst?: boolean; feedback: GoalAcknowledgementFeedback; onFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void }) {
   const confirmDemandGoal = useAppStore((state) => state.confirmDemandGoal)
   const acceptDemandResult = useAppStore((state) => state.acceptDemandResult)
   const recipient = useGoalDiscussionRecipient(demand.id)
@@ -113,14 +117,13 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
   const goalRequestNote = conclusion.closed ? null : <span className="goals-request-action goals-caption">{recipient.description}</span>
   const ticketIds = new Set(ticketOnly)
   const prioritizeEvidence = (canCloseWithUnknown || checkScope) && !failure
-  const resultRequest = !conclusion.closed && alignment?.confirmedAt ? <Button type="button"
-    variant={prioritizeEvidence || !closeoutFirst && !failure && focus === 'results' && demand.status === 'done' && !grounding ? 'primary' : 'secondary'}
-    data-goal-grounding disabled={Boolean(motePending)} onClick={onGrounding}>
-      {motePending === 'grounding' ? canCloseWithUnknown ? 'Requesting verification…' : 'Sending request…' : canCloseWithUnknown
-        ? recipient.name ? `Ask ${recipient.name} to verify` : recipient.kind === 'new' ? 'Ask Mote to verify' : 'Request evidence check'
-        : checkScope ? `Ask ${recipient.name ?? (recipient.kind === 'new' ? 'Mote' : 'goal discussion')} to verify scope`
-        : recipient.requestLabel('grounding')}
-    </Button> : null
+  const review = JSON.stringify([demand.id, alignment?.revision, grounding?.submissionId])
+  const resultRequest = !conclusion.closed && alignment?.confirmedAt ? <GoalVerificationRequest
+    key={review} receipt={feedback.verification?.review === review ? feedback.verification.receipt : undefined}
+    onReceipt={receipt => onFeedbackChange({ verification: receipt ? { review, receipt } : null })}
+    goalId={demand.id} original={recipient} scope={checkScope} paused={demand.goalLoop?.pauseReason === 'source-changed'}
+    primary={prioritizeEvidence || !closeoutFirst && !failure && focus === 'results' && demand.status === 'done' && !grounding}
+    busy={Boolean(motePending)} sending={motePending === 'grounding'} onRequest={onGrounding} /> : null
   const unknownDecision = grounding?.unknownDecision
   const closingReasons = new Map(unknownDecision?.checks.map(check => [check.criterionId, check.reason]))
   const needsDecision = demand.status === 'in_review' && gapIssue === null && !checkScope &&
@@ -135,14 +138,6 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
     {!accepted && !stale && resultExplanation ? <p className="goals-condition">{resultExplanation}</p> : null}
     {accepted && hasGaps ? <p className="goals-condition">You accepted this result with the reported gaps. Those gaps remain part of the record.</p> : null}
     {accepted ? <p className="goals-caption" data-goal-completion-state>{demand.status === 'done' ? 'Goal finished · Results and original work are kept.' : 'Results accepted · Goal remains open.'}</p> : null}
-    {checkScope ? <div className="goal-review__next" data-goal-scope-review>
-      <div className="goal-review__next-copy">
-        <strong>Check the full goal</strong>
-        <p>{ticketOnly.length === 1 ? 'One criterion has' : `${ticketOnly.length} criteria have`} only been checked through individual Tickets. Ask for a check against the original goal before accepting.</p>
-        <p>{recipient.description}</p>
-      </div>
-      <div className="goals-inline-actions">{resultRequest}</div>
-    </div> : null}
     <div className="goals-inline-actions">
       {!failure && alignment && gapIssue === null && !conclusion.closed && demand.status !== 'done' ? <button type="button" className={focus === 'results' && !checkScope ? 'primary-button' : 'small-button'} data-goal-finish disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps, finish: true, workRound })}>{pending ? 'Saving…' : accepted ? 'Finish goal' : hasGaps ? 'Accept with gaps and finish' : 'Accept and finish'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
       {!failure && !accepted && alignment && gapIssue === null ? <button type="button" className={!closeoutFirst && focus === 'results' && demand.status === 'done' ? 'primary-button' : 'small-button'} {...(hasGaps ? { 'data-goal-accept-gaps': true } : { 'data-goal-accept': true })} disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps })}>{pending ? 'Saving…' : hasGaps ? 'Accept results, keep gaps' : 'Accept results'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
@@ -200,7 +195,7 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
     data-goal-id={demand.id} data-goal-alignment-revision={currentReport ? alignment!.revision : undefined}
     data-goal-confirmation-state={currentReport ? alignment!.confirmedAt ? 'confirmed' : 'unconfirmed' : undefined}
     data-goal-grounding-submission={grounding.submissionId} data-goal-result-state={reportState}>
-    <header className="goal-review__cover">
+    <header className="goal-review__cover" data-goal-scope-review={checkScope || undefined}>
       <div className="goal-review__art" aria-hidden="true">
         <svg viewBox="0 0 178 132" fill="none">
           <g stroke="currentColor" strokeWidth=".8">
@@ -215,16 +210,18 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
       <div className="goal-review__lead">
         <div className="goals-section-heading"><h2 ref={currentReport ? heading : undefined}><ThemeObjectGoalIcon key={cue.key} size={15} aria-hidden="true" animation={cue.animation} onAnimationEnd={cue.stop} />Goal result</h2><span className="goal-review__status">{reportCaption}</span></div>
         {stale ? <p className="goals-condition">This report checked goal v{grounding.alignmentRevision}. The previous acceptance does not apply to goal v{alignment!.revision}.</p>
-          : spotlight ? <h3>{demand.planState?.total && demand.planState.done === demand.planState.total
+          : checkScope ? <>
+            <h3>Check the full goal</h3>
+            <p className="goal-review__scope">{ticketOnly.length === 1 ? 'One criterion has' : `${ticketOnly.length} criteria have`} only been checked through individual Tickets. Verify the original goal before accepting.</p>
+          </> : spotlight ? <h3>{demand.planState?.total && demand.planState.done === demand.planState.total
             ? 'All Tickets passed. The goal still needs verification.' : 'Verify the goal before finishing.'}</h3> : summary}
-        {counts}
+        {!checkScope ? counts : null}
       </div>
-      {canCloseWithUnknown ? <div className="goal-review__request" data-goal-evidence-next>
+      {canCloseWithUnknown || checkScope ? <div className="goal-review__request" data-goal-evidence-next={canCloseWithUnknown || undefined}>
         <div className="goal-review__request-action">
           {resultRequest}
-          <p>{recipient.description}{demand.goalLoop?.pauseReason === 'source-changed' ? ' Automatic follow-up stays paused.' : ''}</p>
         </div>
-        {!failure ? <details className="goal-review__early">
+        {canCloseWithUnknown && !failure ? <details className="goal-review__early">
           <summary>End follow-up early</summary>
           <p>Finishing now stops follow-up and keeps these results unverified. Give a reason for each unverified result.</p>
           <Button type="button" disabled={pending} onClick={openCloseout}>Finish with unverified results</Button>
@@ -242,7 +239,7 @@ export function GoalAlignment({ demand, findings, onRevealAttempt, emphasis, onG
     <details className={`goal-review__disclosure${stale ? ' goals-previous-report' : ''}`}>
       <summary>{stale ? `Previous report · v${grounding.alignmentRevision}` : currentReport && !alignment!.confirmedAt ? 'Review success criteria' : 'Criteria and evidence'}</summary>
       <div className="goal-review__body">
-        {spotlight ? summary : null}
+        {spotlight || checkScope ? summary : null}
         {currentReport ? <p className="goals-proposal" data-goal-summary>{alignment!.summary}</p> : stale ? <p className="goals-proposal">{grounding.summary}</p> : null}
         {currentReport ? <>
           <div className="goals-result-checks">{otherChecks.map(criterion => <GoalResultCheck ticketOnly={ticketIds.has(criterion.id)} key={criterion.id} criterionId={criterion.id} criterion={criterion.text} check={criterion.check} stale={false} currentCriterion closingReason={closingReasons.get(criterion.id)} />)}</div>
