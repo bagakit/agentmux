@@ -344,9 +344,10 @@ export class AutomationRules {
       .run(batch.status==='pending'?next:-next,batch.id,Date.now())
   }
 
+  // A second window lets unrelated destinations pass four deferred heads.
   ready(now:number) {
     return this.db.prepare(`SELECT r.id,r.at,r.schedule,r.submission,r.subscription,b.revision,b.event,b.status,b.size
-      FROM hook_batches b JOIN context_ready r USING(id) WHERE b.status='pending' AND b.due<=? ORDER BY b.due,b.id LIMIT 4`).all(now) as Batch[]
+      FROM hook_batches b JOIN context_ready r USING(id) WHERE b.status='pending' AND b.due<=? ORDER BY b.due,b.id LIMIT 8`).all(now) as Batch[]
   }
 
   // Recheck only the originally admitted versions. Return bounded metadata,

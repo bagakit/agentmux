@@ -1,10 +1,11 @@
+import { isDeepStrictEqual } from 'node:util'
 import { sourceKey } from './context/human/sources.js'
 import { matchReceipt, readMatches, type MatchRequest } from './automation-matches.js'
 import { denied, type ContextPageRunner } from './context/store.js'
 import { AgentMuxError, sameAutomationHookContext, type UserContextCaller, type UserContextResultMap } from '@agentmux/core'
 import { AutomationRules, ruleSchema } from './automation-rules.js'
 import type { DatabaseSync } from 'node:sqlite'
-import type { AutomationHookBucket, AutomationHookParamsMap, AutomationHookReceipt, AutomationHookResultMap,
+import type { AutomationHookRule, AutomationHookBucket, AutomationHookParamsMap, AutomationHookReceipt, AutomationHookResultMap,
   ContextSignal, ContextSubscription } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteTargetKey } from './mote-main-observation.js'
@@ -90,6 +91,22 @@ export class AutomationJournal {
   get rules() {
     return this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_rules'").get()
       ? new AutomationRules(this.db,this.transaction,this.quotaAdmission) : undefined
+  }
+
+  /** One indexed lookup for the exact current rule, independent of newer
+   * arrivals on other rules or the recording switch on the same grant. */
+  latestEvent(subscription: ContextSubscription, rule: AutomationHookRule) {
+    const row = this.db.prepare(`SELECT r.id,r.at,r.scope,s.mote FROM context_ready r
+      JOIN subscriptions s ON s.id=r.subscription
+      WHERE r.subscription=? AND r.schedule=(SELECT id FROM hook_rules WHERE subscription=? AND event=?)
+      ORDER BY r.id DESC LIMIT 1`).get(subscription.subscriptionId,subscription.subscriptionId,rule.event)
+    if (!row || row.scope !== scopeKey(subscription.target,String(row.mote))) return
+    const id = Number(row.id), execution = this.rules?.execution(id)
+    if (!execution || execution.event !== rule.event || execution.revision !== rule.revision) return
+    if (!isDeepStrictEqual(execution.destination,rule.destination))
+      return { at: Number(row.at), kind: 'unknown' }
+    return { at: Number(row.at), kind: execution.status === 'accepted' ? 'submitted' : execution.status,
+      occurrenceRef: String(id) }
   }
 
   latest(subscriptionId: string): AutomationHookReceipt | undefined {

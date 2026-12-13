@@ -1,6 +1,7 @@
 import { createHostContext } from './context/index.js'
 import { createHostContextStorageRecoverySource, hostContextStorageDirectory } from './context/storage-recovery.js'
 import { homeZoneId } from './mote-model.js'
+import { createAutomationPort } from './automation-workspace.js'
 import { createAutomationAgentOwner, createHostAutomation } from './automation-owner.js'
 import { createMoteScheduleThreads, type InternalScheduleThread } from './mote-schedule-threads.js'
 import { moteExecutorPriority } from '@agentmux/core/mote-preferences'
@@ -219,6 +220,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
   if (moteMain && configurationPath && options.store instanceof AgentMuxFileAgentSessionStore) {
     userContext = createHostContext({ path: join(dirname(options.store.path),'user-context.sqlite'),
       configurationPath, main: moteMain,
+      ...(automation ? { automation: automation.progress.automation } : {}),
       agentAudience: async () => connectionOwner?.services()
     })
   }
@@ -373,7 +375,8 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     ...(mobileIncidents ? { clientIncidents: mobileIncidents.clientIncidents, mobileWebReports: mobileIncidents.mobileWebReports } : {}),
     ...(configurationPath ? { settingsResources: createHostSettingsResourceRead(configurationPath), appearance: createHostAppearanceObservation(configurationPath) } : {}),
     ...content,
-    ...(automation ? { progress: { call: automation.progress.callProgress.bind(automation.progress) }, schedules: automation.progress, automaticInput: automation.automaticInput } : {}),
+    ...(automation ? { automation: createAutomationPort({ progress: automation.progress, store: automation.store,
+      ...(userContext && { readSharing: userContext.readSharing }) }), progress: { call: automation.progress.callProgress.bind(automation.progress) }, schedules: automation.progress, automaticInput: automation.automaticInput } : {}),
     ...(goals ? { goalControl: goals.execute, goalInputEpoch: goals.inputEpoch, goalParticipation: goals.participation, goalApproval: goals.approval, nameHistory: goals.nameHistory, goalChanges: goals.goalChanges,
       goalDelegations: { call: goals.goalDelegations.call.bind(goals.goalDelegations),
         ...(executionHosts?.ready ? { preparePlanSources: async () => {

@@ -81,12 +81,13 @@ export function createHostAutomation(options: HostAutomationOptions) {
         return { known: false, reason: 'The original Run or current conversation source changed. No human silence or response was inferred.' }
       return checkInHumanObservation(target.agentSessionId, timeline, page, now)
     } })
-  const progress = new ContinuousProgressLoopManager(ContinuousProgressLoopStore.forUserData(root),
+  const store = ContinuousProgressLoopStore.forUserData(root)
+  const progress = new ContinuousProgressLoopManager(store,
     (...args) => deliverContinuousProgress(runtime, ...args), undefined,
     (loop, tickId, now, signal) => runtime.observeContinuousProgress(loop, tickId, now, signal), runtime,
     undefined, () => readSchedulePlugins(root))
   const automaticInput = createGoalAutomationPause({ ownerInstanceId: () => options.runtime().ownerIdentity().ownerInstanceId,
     get client() { return options.runtime().client }, progress,
     cancel: control => { for (const listener of inputCancellations) listener(control) } })
-  return { clients, exact, runtime, progress, automaticInput }
+  return { clients, exact, runtime, store, progress, automaticInput }
 }

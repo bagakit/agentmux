@@ -1,8 +1,9 @@
 import { AgentMuxError, type ContextSubscription, type AutomationHookReceipt, type UserContextCaller, type UserContextChannel } from '@agentmux/core'
-import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { AutomationHookRule } from '@agentmux/core'
-import type { MoteAutomationWork } from './automation-conversation.js'
+import { AutomationRuntime } from '@agentmux/automation/runtime'
+import { conversationKey, type MoteAutomationWork } from './automation-conversation.js'
 import { AutomaticInputNotDispatchedError } from './automatic-input-not-dispatched.js'
 import { verifiedPage } from './context/human/index.js'
 import { sourceKey } from './context/human/sources.js'
@@ -60,7 +61,6 @@ type HistoryObservationCandidate = {
 /** Independent of Main heartbeats. No network, launch or store creation while idle. */
 export class HookRunner {
   private readonly stop = new AbortController()
-  private timer?: NodeJS.Timeout
   private destination?: HookDestination
   private readonly pages = new Map<string,ReturnType<UserContextChannel['collect']>>()
   private readonly checking = new Set<string>()
@@ -73,7 +73,8 @@ export class HookRunner {
 
   constructor(private readonly store:ContextStore,private readonly owner:ContextMux,
     private readonly authorize:(target:MotePreferencesTarget,caller:UserContextCaller)=>Promise<string>,
-    private readonly privateAgent:MoteContextOptions['assertPrivateAgent']) {}
+    private readonly privateAgent:MoteContextOptions['assertPrivateAgent'],
+    private readonly automation = new AutomationRuntime()) {}
 
   async validateDestination(target:MotePreferencesTarget,rule:AutomationHookRule,caller:UserContextCaller) {
     if (!this.destination?.threads.validateDestination)
@@ -115,21 +116,20 @@ export class HookRunner {
     this.wake()
   }
 
+  private readonly onWake = () => {
+    void this.poll().catch(() => {
+      this.wake()
+      if (!this.stop.signal.aborted) console.warn('Automation event check unconfirmed. Retaining saved positions.')
+    })
+  }
+
   wake() {
-    if (this.timer || !this.destination || this.stop.signal.aborted) return
-    this.timer = setTimeout(() => {
-      delete this.timer
-      void this.poll().catch(() => {
-        this.wake()
-        if (!this.stop.signal.aborted) console.warn('Automation event check unconfirmed. Retaining saved positions.')
-      })
-    },1000)
-    this.timer.unref()
+    if (this.destination && !this.stop.signal.aborted) this.automation.wake(this.onWake)
   }
 
   close() {
     this.stop.abort()
-    clearTimeout(this.timer)
+    this.automation.cancel(this.onWake)
     this.versions.clear()
     this.historyObservations.clear()
     this.historyObservationCursor = 0
@@ -141,8 +141,7 @@ export class HookRunner {
     if (!rules) return
     const tasks:Promise<void>[] = []
     const run = (batch:Batch) => {
-      this.delivering.add(batch.id)
-      tasks.push(this.deliver(rules,batch,this.destination!).finally(() => this.delivering.delete(batch.id)))
+      tasks.push(this.deliver(rules,batch,this.destination!))
     }
     for (const batch of rules.preparing(Date.now())) {
       if (this.delivering.has(batch.id) || this.delivering.size >= 4) continue
@@ -341,45 +340,57 @@ export class HookRunner {
     const check = async () => { await this.grant(subscription); rules.verify(batch) }
     let checkingVersions = false
     let claimed = batch.status === 'unknown'
+    let admitted = false
     try {
-      const { subscription:sub } = await this.grant(subscription)
+      // Select from the saved grant without waiting for an external owner.
+      // A busy conversation cannot occupy another delivery slot.
+      const original = this.store.get(subscription)
       const rule = rules.rule(batch)
-      const work = destinationFor(sub.target,rule)
-      if (threads.isDispatching(work,scheduleId,occurrenceAt)) return rules.defer(batch)
-      const {path} = await resource(work)
-      await checkRule()
-      if (threads.isDispatching(work,scheduleId,occurrenceAt)) return rules.defer(batch)
-      const prepare = async (dispatch:Threads['dispatch'])=>{
-        if (!claimed && await threads.waitingForInput?.(work,scheduleId,occurrenceAt)) return rules.defer(batch)
+      const work = destinationFor(original.subscription.target,rule)
+      const target = ['mote-schedule-thread','local',conversationKey(work,scheduleId,occurrenceAt)] as const
+      if (this.automation.busy(target) || threads.isDispatching(work,scheduleId,occurrenceAt)) return rules.defer(batch)
+      this.delivering.add(id)
+      admitted = true
+      await this.automation.dispatch(target,async () => {
+        const {subscription:sub,mote} = await this.grant(subscription)
+        if (mote !== original.mote || !sameMotePreferencesTarget(sub.target,original.subscription.target)) denied()
+        rules.rule(batch)
+        if (threads.isDispatching(work,scheduleId,occurrenceAt)) return rules.defer(batch)
+        const {path} = await resource(work)
         await checkRule()
-        if (!claimed && !rules.claim(batch)) return
-        claimed = true
-        checkingVersions = true
-        if (!await this.recheck(rules,batch,sub,checkRule)) {
-          rules.settlePreparation(id,false,'Checking the remaining original messages.',Date.now()+1000)
-          return
+        if (threads.isDispatching(work,scheduleId,occurrenceAt)) return rules.defer(batch)
+        const prepare = async (dispatch:Threads['dispatch'])=>{
+          if (!claimed && await threads.waitingForInput?.(work,scheduleId,occurrenceAt)) return rules.defer(batch)
+          await checkRule()
+          if (!claimed && !rules.claim(batch)) return
+          claimed = true
+          checkingVersions = true
+          if (!await this.recheck(rules,batch,sub,checkRule)) {
+            rules.settlePreparation(id,false,'Checking the remaining original messages.',Date.now()+1000)
+            return
+          }
+          checkingVersions = false
+          if (batch.status==='pending' || !threads.inspectOccurrence(scheduleId,occurrenceAt)) rules.prune(batch)
+          const sequence = rules.verify(batch)
+          const note = renderAmuxProtocol('schedule-input','mote-event',{event:rule.event,count:String(batch.size),
+            receipt:String(id),rule:scheduleId,revision:String(batch.revision)})
+          const receipt = {target:sub.target,receiptId:id}
+          const guide = rule.destination?.kind==='mote'
+            ? '\n'+renderAmuxProtocol('schedule-input','mote-event-main',{
+                action:sequence===undefined?'hits':'hit',request:JSON.stringify({...receipt,sequence})})
+            : rule.access ? '\n'+renderAmuxProtocol('schedule-input','mote-event-access',{
+                request:JSON.stringify(receipt),access:rule.access}) : ''
+          const result = await dispatch(work,rule.prompt+'\n\n'+note+guide,{scheduleId,occurrenceAt,operationId},check,false,path,
+            undefined,undefined,undefined,async agentSessionId => {
+              await this.privateAgent(sub.target,{hostId:'local',agentSessionId},check)
+              await check()
+            },ref => rules.beginSubmission(id,ref,deliveryIssue))
+          if (!this.stop.signal.aborted && 'agentSessionId' in result && result.agentSessionId)
+            rules.finish(id,'accepted',{...(!rule.destination || rule.destination.kind === 'thread' ? {threadId:result.conversationId} : {}),agentSessionId:result.agentSessionId})
         }
-        checkingVersions = false
-        if (batch.status==='pending' || !threads.inspectOccurrence(scheduleId,occurrenceAt)) rules.prune(batch)
-        const sequence = rules.verify(batch)
-        const note = renderAmuxProtocol('schedule-input','mote-event',{event:rule.event,count:String(batch.size),
-          receipt:String(id),rule:scheduleId,revision:String(batch.revision)})
-        const receipt = {target:sub.target,receiptId:id}
-        const guide = rule.destination?.kind==='mote'
-          ? '\n'+renderAmuxProtocol('schedule-input','mote-event-main',{
-              action:sequence===undefined?'hits':'hit',request:JSON.stringify({...receipt,sequence})})
-          : rule.access ? '\n'+renderAmuxProtocol('schedule-input','mote-event-access',{
-              request:JSON.stringify(receipt),access:rule.access}) : ''
-        const result = await dispatch(work,rule.prompt+'\n\n'+note+guide,{scheduleId,occurrenceAt,operationId},check,false,path,
-          undefined,undefined,undefined,async agentSessionId => {
-            await this.privateAgent(sub.target,{hostId:'local',agentSessionId},check)
-            await check()
-          },ref => rules.beginSubmission(id,ref,deliveryIssue))
-        if (!this.stop.signal.aborted && 'agentSessionId' in result && result.agentSessionId)
-          rules.finish(id,'accepted',{...(!rule.destination || rule.destination.kind === 'thread' ? {threadId:result.conversationId} : {}),agentSessionId:result.agentSessionId})
-      }
-      if (threads.withPreparation) await threads.withPreparation(work,scheduleId,occurrenceAt,prepare)
-      else await prepare(threads.dispatch)
+        if (threads.withPreparation) await threads.withPreparation(work,scheduleId,occurrenceAt,prepare)
+        else await prepare(threads.dispatch)
+      },this.stop.signal)
     } catch (error) {
       if (this.stop.signal.aborted) return
       let ref
@@ -395,7 +406,7 @@ export class HookRunner {
           ? error.retryAt : undefined
         rules.settlePreparation(id,revoked,checkingVersions ? versionIssue : undefined,retryAt)
       } else rules.retry(batch)
-    }
+    } finally { if (admitted) this.delivering.delete(id) }
   }
 
   private rememberHistoryObservation(id:number,state:HistoryObservation) {

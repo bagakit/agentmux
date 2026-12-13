@@ -1,5 +1,8 @@
+import type { BatchMutation } from './automation-batches.js'
+import type { TimingSource } from './automation-catalog.js'
 import { conversationKey } from './automation-conversation.js'
-import { AutomationQueue, type AutomationTarget } from '@agentmux/cadence'
+import type { AutomationTarget } from '@agentmux/cadence'
+import { AutomationRuntime } from '@agentmux/automation/runtime'
 import { decideAutomationProgress, resolveGoalLoopExecution } from './goal-loop-execution.js'
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { formatAmuxTriggerNote } from '@agentmux/core/agent-outbound-message'
@@ -40,7 +43,8 @@ export type GoalProgressOwner = {
   continueInitial?(loop: ContinuousProgressLoop, context: AgentMuxRpcCallContext): Promise<void>
 }
 /** In-process producer context for the original managed schedule. Public schedule.create cannot set it. */
-type ScheduleOwnerContext = ScheduleCallContext & { managedScheduleNote?: string }
+type BatchContext = { batch?: BatchMutation }
+type ScheduleOwnerContext = ScheduleCallContext & BatchContext & { managedScheduleNote?: string }
 type MoteWorkOwner = {
   withRole: ReturnType<typeof createHostMoteMainReader>['withRole']
   dispatch(work: Exclude<NonNullable<ContinuousProgressLoop['moteWork']>, MoteInternalSchedule>, body: string, occurrence: MoteWorkOccurrence & { previous?: MoteWorkPublication }, assertCurrent: () => Promise<void>): Promise<{ conversationId: string; messageId: string }>
@@ -271,9 +275,20 @@ export class ContinuousProgressLoopManager {
     return () => { if (this.maintenanceOwner === owner) { this.maintenanceOwner = undefined; this.maintenanceController?.abort() } }
   }
   private readonly scheduler: ContinuousProgressScheduler
-  private timer: ReturnType<typeof setInterval> | null = null
+  readonly automation = new AutomationRuntime()
+  /** A read cannot claim storage, start the engine or reconcile due work. */
+  timingSource(): TimingSource | undefined { return this.running ? this.scheduler : undefined }
+  private async assertBatchTarget(loop: ContinuousProgressLoop): Promise<void> {
+    if (loop.moteWork?.kind === 'internal' && await this.moteScheduleScope?.(loop.moteWork.mote)) return
+    if (!loop.targetAgentId || (await this.automationAgents?.readScope(loop))?.agentId !== loop.targetAgentId)
+      throw new AgentMuxError('The original Automation Agent is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
+  }
+  private readonly onWake = () => {
+    if (!this.running) return
+    this.automation.wake(this.onWake)
+    void this.check().catch(() => {})
+  }
   private readonly checks = new Map<string, Promise<void>>()
-  private readonly targetChecks = new AutomationQueue()
   private running = false
   private started: Promise<void> | undefined
   private readonly listeners = new Set<(loop: ContinuousProgressLoop) => void>()
@@ -391,7 +406,7 @@ export class ContinuousProgressLoopManager {
       const source = await this.goalSource(loop)
       if (this.running && isDeepStrictEqual(this.scheduler.get(loop.loopId), loop)) await this.applyGoalSource(loop, source)
     }))
-    if (!this.timer) this.timer = setInterval(() => { void this.check().catch(() => {}) }, 1000)
+    this.automation.wake(this.onWake)
   }
   async stop(): Promise<void> {
     this.disposeGoals?.()
@@ -403,8 +418,7 @@ export class ContinuousProgressLoopManager {
     this.running = false
     for (const { controller } of this.activeDeliveries.values()) controller.abort()
     for (const controller of this.initialDeliveries.values()) controller.abort()
-    if (this.timer) clearInterval(this.timer)
-    this.timer = null
+    this.automation.cancel(this.onWake)
     await Promise.allSettled(this.checks.values())
     this.maintenanceController?.abort()
     await Promise.allSettled(this.maintenanceChecks)
@@ -1293,6 +1307,13 @@ export class ContinuousProgressLoopManager {
         loop.threadPromptRevisions?.some(change => change.operationId === p.operationId) ||
         loop.guidanceAdoptions?.some(change => change.operationId === p.operationId))
       throw new AgentMuxError('This operation already belongs to an original definition revision.', 'SCHEDULE_OPERATION_CONFLICT')
+    if (context?.batch) {
+      await this.assertBatchTarget(loop)
+      await context.assertCurrent?.()
+      context.signal?.throwIfAborted()
+      loop = this.require(p.scheduleId)
+      context.batch.check(loop)
+    }
     const original = loop.lastMutation
     if (loop.lastMutation?.operationId === p.operationId) {
       if (loop.lastMutation.action !== action || loop.lastMutation.expectedRevision !== p.expectedRevision) throw new AgentMuxError('Schedule mutation operation conflicts with the original action.', 'SCHEDULE_OPERATION_CONFLICT')
@@ -1312,7 +1333,7 @@ export class ContinuousProgressLoopManager {
     else await this.stopLoop(loop.loopId, context)
     this.patch(loop.loopId, { lastMutation: { ...mutation, phase: 'settled' } })
     const settled = this.require(loop.loopId)
-    try { await this.saveRecords([settled]) }
+    try { await this.saveRecords([settled], context?.batch) }
     catch (error) {
       this.patch(loop.loopId, { lastMutation: { ...mutation, phase: 'prepared' } })
       throw error
@@ -1672,7 +1693,7 @@ export class ContinuousProgressLoopManager {
         for (const intent of liveScheduleIntents(latest, this.now())) await this.futureInputs?.saveFutureIntent(intent, false, context)
     }
   }
-  async callProgress<M extends import('@agentmux/core').AgentProgressMethod>(method: M, input: import('@agentmux/core').AgentProgressParams[M], context: AgentMuxRpcCallContext): Promise<import('@agentmux/core').AgentProgressResults[M]> {
+  async callProgress<M extends import('@agentmux/core').AgentProgressMethod>(method: M, input: import('@agentmux/core').AgentProgressParams[M], context: AgentMuxRpcCallContext & BatchContext): Promise<import('@agentmux/core').AgentProgressResults[M]> {
     const target = input.target
     const canCreate = !context.caller && context.principal && ['user','device'].includes(context.principal.kind)
     const activationAuthority = () => {
@@ -1702,6 +1723,7 @@ export class ContinuousProgressLoopManager {
         }
       }
       const scope = await readScope()
+      if (context.batch && !scope) throw new AgentMuxError('The original Automation Agent is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
       const resultScope = scope ? { agentScope: scope } : {}
       const matches = (loop: ContinuousProgressLoop) => !unavailable && !isAgentSchedule(loop) && loop.taskSource?.kind !== 'goal' &&
         matchesAutomationTarget(loop, target, scope)
@@ -1807,6 +1829,7 @@ export class ContinuousProgressLoopManager {
         await assertCurrentScope()
         assertCurrent()
         if (!isDeepStrictEqual(actionBasis(this.require(loop.loopId)), actionBasis(p.expectedLoop))) throw new AgentMuxError('The original loop changed during action preparation. Read its current record before another explicit action.', 'CONTROL_REQUEST_CONFLICT')
+        context.batch?.check(this.require(loop.loopId))
         this.patch(loop.loopId, { revision: expectedRevision + 1, lastMutation: { operationId: p.operationId, action: p.action,
           expectedRevision, requestDigest, phase: p.action === 'pause' || p.action === 'stop' ? 'settled' : 'prepared' } })
         // Pure state and operation share one write. A check/resume records its
@@ -1814,7 +1837,7 @@ export class ContinuousProgressLoopManager {
         if (p.action === 'pause') { this.pauseWithReason(loop.loopId, 'manual'); this.patch(loop.loopId, { lastDecision: 'Explicitly paused.' }); this.cancelDelivery(loop.loopId) }
         if (p.action === 'stop') { this.scheduler.stop(loop.loopId); this.cancelDelivery(loop.loopId) }
         const persistAction = async () => {
-          try { await this.persist(loop.loopId) }
+          try { await this.persist(loop.loopId, context.batch) }
           catch (error) {
             this.patch(loop.loopId, { lastMutation: { operationId: p.operationId, action: p.action, expectedRevision, requestDigest, phase: 'prepared' } })
             throw error
@@ -1892,7 +1915,7 @@ export class ContinuousProgressLoopManager {
       return result
     })
   }
-  async resume(loopId: string, context?: AgentMuxRpcCallContext): Promise<ContinuousProgressLoop> {
+  async resume(loopId: string, context?: AgentMuxRpcCallContext & BatchContext): Promise<ContinuousProgressLoop> {
     return this.activation(loopId, async assertCurrent => {
     await this.start(); assertCurrent()
     const before = this.require(loopId)
@@ -1909,6 +1932,8 @@ export class ContinuousProgressLoopManager {
     try {
       context?.signal?.throwIfAborted(); await context?.assertCurrent?.()
       assertCurrent()
+      if (context?.batch && before.nextCheckAt <= this.now())
+        throw new AgentMuxError('The schedule is due. Inspect it before explicitly resuming.', 'SCHEDULE_REVISION_CONFLICT')
     } catch (error) {
       if (activating && before.status !== 'active' && isDeepStrictEqual(actionBasis(this.require(loopId)), actionBasis(before)))
         await this.saveFutureIntent(before, false, context)
@@ -1959,22 +1984,23 @@ export class ContinuousProgressLoopManager {
     const ids = this.goalLoops.get(loop.taskSource.goalId) ?? new Set<string>()
     ids.add(loop.loopId); this.goalLoops.set(loop.taskSource.goalId, ids)
   }
-  private async persist(loopId: string): Promise<void> {
-    try { await this.saveLoop(loopId) }
+  private async persist(loopId: string, batch?: BatchMutation): Promise<void> {
+    try { await this.saveLoop(loopId, batch) }
     catch (error) { this.persistenceFailed(loopId, error); throw error }
     for (const listener of this.listeners) listener(this.require(loopId))
   }
-  private saveLoop(loopId: string): Promise<void> {
-    return this.saveRecords([this.require(loopId)])
+  private saveLoop(loopId: string, batch?: BatchMutation): Promise<void> {
+    return this.saveRecords([this.require(loopId)], batch)
   }
 
-  private async saveRecords(records: readonly ContinuousProgressLoop[]): Promise<void> {
+  private async saveRecords(records: readonly ContinuousProgressLoop[], batch?: BatchMutation): Promise<void> {
     const edits = records.flatMap(record => {
       const pending = this.pendingOccurrenceEdits.get(record.loopId)
       return pending ? [pending] : []
     })
-    if (!edits.length) return this.store.save(records)
-    await this.store.save(records, edits)
+    if (batch) await this.store.save(records, edits, undefined, db => batch.confirm(records[0]!, db))
+    else if (!edits.length) return this.store.save(records)
+    else await this.store.save(records, edits)
     for (const edit of edits) {
       if (this.pendingOccurrenceEdits.get(edit.scheduleId) === edit) this.pendingOccurrenceEdits.delete(edit.scheduleId)
     }
@@ -2048,7 +2074,7 @@ export class ContinuousProgressLoopManager {
         else await this.runLoop(selected.loopId, checkAt, now, delivery)
       }
       // Publish the active check before any provider or persistence callback runs.
-      const checking = this.targetChecks.enqueue(target, run, controller.signal).finally(() => {
+      const checking = this.automation.dispatch(target, run, controller.signal).finally(() => {
         if (this.checks.get(selected.loopId) === checking) this.checks.delete(selected.loopId)
         if (this.activeDeliveries.get(selected.loopId) === delivery) this.activeDeliveries.delete(selected.loopId)
       })

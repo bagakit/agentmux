@@ -260,13 +260,13 @@ export class ContinuousProgressLoopStore {
   }
 
   /** Submit exactly the changed rows, in the order the Host captured them. */
-  async save(loops: readonly ContinuousProgressLoop[], edits: readonly ScheduleOccurrenceEdit[] = [], transfer?: TakeoverAutomationReceipt): Promise<void> {
+  async save(loops: readonly ContinuousProgressLoop[], edits: readonly ScheduleOccurrenceEdit[] = [], transfer?: TakeoverAutomationReceipt, batch?: (db: DatabaseSync) => void): Promise<void> {
     if (!loops.length && !transfer) return
     const changes = loops.map(saveLoop)
     const write = this.writes.then(async () => {
       if (this.writer === null) throw new AgentMuxError('The original arrangement writer has stopped. Retry through its current Host.', 'SCHEDULE_STORAGE_WRITER_BUSY')
       try {
-        await this.commit(changes, edits, transfer)
+        await this.commit(changes, edits, transfer, batch)
         for (const change of changes) this.unconfirmed.delete(change.id)
       } catch (error) {
         for (const change of changes) this.unconfirmed.add(change.id)
@@ -282,11 +282,12 @@ export class ContinuousProgressLoopStore {
     return [...this.unconfirmed]
   }
 
-  private async commit(changes: readonly SavedLoop[], edits: readonly ScheduleOccurrenceEdit[], transfer?: TakeoverAutomationReceipt): Promise<void> {
+  private async commit(changes: readonly SavedLoop[], edits: readonly ScheduleOccurrenceEdit[], transfer?: TakeoverAutomationReceipt, batch?: (db: DatabaseSync) => void): Promise<void> {
     const known = this.identity ?? await this.readIdentity()
     if (known === null) {
       const original = await this.readOriginal()
       if (original !== 'sqlite') {
+        if (batch) throw new AgentMuxError('The Automation batch store is unconfirmed.', 'CONTROL_UNAVAILABLE')
         this.identity = await this.install(original, changes, edits, transfer)
         return
       }
@@ -305,6 +306,7 @@ export class ContinuousProgressLoopStore {
       transaction(db, () => {
         writeLoops(db, changes, edits)
         if (transfer) writeAutomationTransfer(db, transfer)
+        batch?.(db)
       })
     } finally { db.close() }
   }
@@ -347,13 +349,28 @@ export class ContinuousProgressLoopStore {
     } finally { db.close() }
   }
 
+  /** Serialize acceptance and item transitions with the very same arrangement writer. */
+  async writeBatch(write: (db: DatabaseSync) => void): Promise<void> {
+    const pending = this.writes.then(async () => {
+      if (!this.writer) throw new AgentMuxError('The original arrangement writer is unavailable.', 'SCHEDULE_STORAGE_WRITER_BUSY')
+      if (!this.identity) await this.commit([], [])
+      await this.commit([], [], undefined, write)
+    })
+    this.writes = pending.catch(() => {})
+    await pending
+  }
+
   async readAutomationTransfer(operationId: string): Promise<TakeoverAutomationReceipt | null> {
+    return this.readReceipt(db => readAutomationTransfer(db, operationId))
+  }
+
+  async readReceipt<T>(read: (db: DatabaseSync) => T | null): Promise<T | null> {
     const marker = this.identity ?? await this.readIdentity()
     if (marker === null && await this.readOriginal() !== 'sqlite') return null
     const db = new DatabaseSync(this.path, { readOnly: true })
     try {
       this.verifyDatabase(db, marker)
-      return readAutomationTransfer(db, operationId)
+      return read(db)
     } finally { db.close() }
   }
 

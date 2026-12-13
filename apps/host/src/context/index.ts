@@ -14,6 +14,7 @@ export function createHostContext(options: {
   agentAudience: AgentAudience
   path: string
   configurationPath: string
+  automation?: import('@agentmux/automation/runtime').AutomationRuntime
   quotaBytes?: number
   channels?: readonly UserContextChannel[]
 }) {
@@ -31,13 +32,18 @@ export function createHostContext(options: {
     authorize: mote.authorize,
     qualify: mote.qualify
   }, store)
-  const runner = new HookRunner(store,owner,mote.authorize,privateAgentCheck(options.agentAudience))
+  const runner = new HookRunner(store,owner,mote.authorize,privateAgentCheck(options.agentAudience),options.automation)
   const automationHooks = new AutomationHooks(store,mote,adapter => owner.supportsAutomation(adapter),runner,
     adapter => owner.automationChannel(adapter).automationEvents)
   return {
     runner,
     owner,
     automationHooks,
+    readSharing: (after: string) => ({
+      ...store.sharing({ after }, adapter => owner.supportsAutomation(adapter)),
+      latestEvent: (subscription: import('@agentmux/core').ContextSubscription, rule: import('@agentmux/core').AutomationHookRule) =>
+        store.hooks.latestEvent(subscription, rule)
+    }),
     heartbeat: (target: MotePreferencesTarget, loop: ContinuousProgressLoop) => mote.heartbeat(owner, automationHooks, target, loop),
     close() { runner.close(); mote.close(); owner.close() }
   }
