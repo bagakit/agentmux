@@ -25,13 +25,25 @@ const events = texts.map((text, i) => ({ id: 'message-' + i, at: now - (6 - i) *
   ...((i === 1 || i === 2) && { parentId: 'message-0', threadId: 'discussion' }),
   ...(i === 3 && { hooks: [{ receiptId: 48, subscriptionId: 'launch-updates', at: now - 815000, event: 'group' as const, status: 'completed' as const }] }) })).reverse()
 // Higher sequences on the older page reproduce a late historical import.
+const notes = [
+  'I’ll add that to the next round of interviews.',
+  'Maya, could you share the recording from the customer interviews?',
+  'We have two more interviews on the calendar.',
+  'Are the interviews still scheduled for Friday?',
+  'Let’s review the interviews together after lunch.',
+  'I sorted the notes from our interviews by team.',
+  'The interviews helped us narrow down the problem.',
+  'We can offer captions during the interviews.',
+  'The participants from the first interviews have replied.',
+  'The next interviews will focus on new accounts.'
+]
 const research = Array.from({ length: 40 }, (_, index) => ({
   id: 'research-' + index, at: now - 6200000 - index * 360000, sequence: index < 20 ? 60 - index : 120 - index,
   text: index === 0 ? 'Three interviews scheduled for Thursday' : [
     'The new filter is easier to find, especially when working with several teams.',
     'Can we include the feedback from the mobile session?',
     'I put the notes and follow-up questions in the research folder.',
-    'I’ll add that to the next round of interviews.'
+    notes[Math.floor(index / 4)]!
   ][index % 4]!, kind: 'text' as const, truncated: false, senderId: ['Maya', 'Alex', 'Leo'][index % 3]!
 }))
 const details = { adapterId: 'feishu-cli', accountId: 'tenant:project-studio:research-team:desktop:ou_11111111111111111111111111111111',

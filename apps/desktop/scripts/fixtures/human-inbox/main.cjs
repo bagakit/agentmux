@@ -13,7 +13,7 @@ app.whenReady().then(async () => {
   try {
     win = new BrowserWindow({ width: 1380, height: 940, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
     await win.loadFile(html)
-    const { read, until, settle, click } = nativeRendererInput(win, result.interactions, '')
+    const { read, until, settle, click, type } = nativeRendererInput(win, result.interactions, '')
     const launcher = 'button[aria-label="Human Context"]'
     const button = name => 'js:[...document.querySelectorAll(".human-context-surface button")].find(b=>b.textContent.trim()===' + JSON.stringify(name) + ')'
     await until('window.inboxProof && document.querySelector(' + JSON.stringify(launcher) + ')')
@@ -66,6 +66,39 @@ app.whenReady().then(async () => {
       await until('document.querySelectorAll(".hi-log [data-message-id]").length === 20')
       await settle()
       assert.ok(await read('((v) => v.scrollHeight > v.clientHeight && v.scrollHeight - v.clientHeight - v.scrollTop < 2)(document.querySelector(".hi-log"))'))
+      // Even with a screenful of current matches, an earlier match must be
+      // brought into view even if the existing results filled the whole screen.
+      await type('.hi-toolbar input', 'interviews')
+      await until('document.querySelector(".hi-search-summary")?.textContent.includes("20 checked")')
+      await click('[aria-label="Search earlier messages"]')
+      await until('document.querySelector(".hi-search-summary")?.textContent.includes("40 checked")')
+      await settle()
+      const target = '[data-message-id="research-23"]'
+      const hitTop = `(() => {
+        const view = document.querySelector('.hi-log')
+        const card = view.querySelector('${target} .hi-message')
+        if (!card) return null
+        const top = card.getBoundingClientRect().top - view.getBoundingClientRect().top
+        return top < view.clientHeight && top >= 0 ? top : null
+      })()`
+      const hit = await read(hitTop)
+      assert.ok(Number.isFinite(hit), 'Earlier match is visible without another scroll')
+      await capture('search')
+      await click(target + ' .hi-show-chat')
+      await until('document.querySelectorAll(".hi-log [data-message-id]").length === 40')
+      const inChat = await read(hitTop)
+      assert.ok(Number.isFinite(inChat), 'Original is in view with unfiltered neighbours')
+      assert.ok(await read('document.querySelector(".hi-log [data-selected=true]")?.dataset.messageId === "research-23"'))
+      await capture('context')
+      await click('[aria-label="Back to results"]')
+      await settle()
+      const returned = await read(hitTop)
+      result.interactions.push({ kind: 'search-position', width, hit, inChat, returned })
+      assert.ok(Number.isFinite(returned) && Math.abs(returned - hit) < 1, 'Exact result restored on return')
+      await click(button('Done'))
+      await click('[aria-label="Refresh messages"]')
+      await until('document.querySelectorAll(".hi-log [data-message-id]").length === 20')
+      await settle()
       const beforePage = await read('document.querySelector(".hi-log").scrollTop = 44;' + position)
       await until('document.querySelectorAll(".hi-log [data-message-id]").length === 40')
       await settle()
@@ -154,7 +187,9 @@ app.whenReady().then(async () => {
       const before = await read('window.inboxProof.calls.length')
       await click(launcher)
       await until('document.querySelector(".human-context-surface:not([hidden]) .hi-log")?.textContent.includes("海报已经定稿")')
-      assert.equal(await read('window.inboxProof.calls.length'), before)
+      await until('window.inboxProof.calls.length >= ' + (before + 2))
+      await settle()
+      assert.deepEqual(await read('window.inboxProof.calls.slice(' + before + ').sort()'), ['context.history', 'context.sources'])
       if (width < 720) await click('[aria-label="Back to conversations"]')
       await click('.hi-find')
       await until('document.querySelector(\'[data-connector-instance="feishu:file"]\')')
