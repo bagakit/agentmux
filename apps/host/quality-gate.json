@@ -30,6 +30,7 @@
     "automation-hook-window": "apps/host/test/automation-hooks.test.ts",
     "human-sources": "apps/host/test/human-sources.test.ts",
     "context-topic": "apps/host/test/context-topic.test.ts",
+    "context-people": "apps/host/test/context-people.test.ts",
     "human-archive": "apps/host/test/human-archive.test.ts",
     "context-personal-reader": "apps/host/test/context-personal-reader.test.ts",
     "context-catchup": "apps/host/test/context-catchup.test.ts",
@@ -95,6 +96,7 @@
       "automation-hook-window",
       "human-sources",
       "context-topic",
+      "context-people",
       "human-archive",
       "context-personal-reader",
       "context-catchup",
@@ -139,5 +141,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "d5cb7f37405d58fd003ae90b251c5cc53c48a9ff8a691b7acd599fc58dc55db5"
+  "revision": "e67ed44aa881d8b98bce8b97dc3bf1754e756602ae0fe7f431af6a074229bebd"
 }
