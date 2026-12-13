@@ -2152,6 +2152,11 @@ it('reclaims a killed capture through the real Unix backup owner while retaining
     expect(inspected.generation.manifestHash).toBe(published.manifestHash)
     expect(await readdir(pending)).toContain(basename(dirname(stage)))
     expect(existsSync(orphan)).toBe(true)
+    // Offline recovery may observe the interrupted writer before the scheduled owner.
+    const maintenance = owner(path, [source])
+    await expect(maintenance.restorePreflight(restore)).resolves.toMatchObject({ state: 'prepared' })
+    await maintenance.dispose()
+    expect(existsSync(orphan)).toBe(false)
     await client.call('storage.backup.create', {})
     expect(orphanAtAllocation).toBe(false)
     expect((await readdir(pending)).sort()).toEqual([unrelated, alias, unconfirmed].map(file => basename(file)).sort())
