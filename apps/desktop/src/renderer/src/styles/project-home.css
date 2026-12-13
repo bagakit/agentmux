@@ -144,18 +144,16 @@
 .project-home__lead-action { flex: 0 0 auto; }
 .project-home__lead-action button { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 
-.project-home__grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--sp-3);
-}
-.project-home__grid > .project-home__card {
-  min-width: 0;
-  padding: 17px 18px;
+.project-home__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
+.project-home__grid > .project-home__card { min-width: 0; }
+.project-home__grid .project-home__recent-item {
+  width: 100%;
+  padding: var(--sp-4);
   border: 1px solid var(--line-soft);
-  border-radius: 13px;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--surface-1) 92%, var(--surface-2));
 }
+.project-home__grid .project-home__recent-item > small { flex: none; }
 /* Keep navigation actions together. Reserve the raised card for the primary task. */
 .project-home__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .project-home__actions button { display: inline-flex; align-items: center; gap: 7px; }
@@ -191,7 +189,7 @@
   text-align: left;
   cursor: pointer;
 }
-.project-home__recent-item:hover, .project-home__recent-item:focus-visible { background: var(--surface-3); }
+.project-home__recent-item:is(:hover, :focus-visible) { background: var(--surface-3); }
 .project-home__recent-item > span:nth-child(2) { display: grid; min-width: 0; flex: 1; gap: 2px; }
 .project-home__recent-item strong, .project-home__recent-item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-home__recent-item small { color: var(--text-3); font-size: var(--fs-micro); }
@@ -220,7 +218,6 @@
   .project-home__paper { border-radius: 9px; }
   .project-home__paper--front :is(.project-rail-row__icon, .space-object-icon) { width: 30px; height: 30px; }
   .project-home__paper--front :is(.project-rail-row__icon, .space-object-icon) svg { width: 22px; height: 22px; }
-  .project-home__grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 @container (max-width: 430px) {

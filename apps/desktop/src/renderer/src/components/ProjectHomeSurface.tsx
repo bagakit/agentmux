@@ -40,6 +40,7 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
   const { complete, status, discoveryError } = useScratchTopics(scratchWorkspace.id)
   const refresh = useAppStore(state => state.refreshScratchTopics)
   const folders = new Map(projectWorkspaces(config?.workspaces ?? []).map(project => [project.id, project]))
+  const hostLabels = new Map(config?.hosts.map(host => [host.id, host.label]))
   const projects = catalog.projects.flatMap(project => {
     const count = catalog.topicCount(project.spaceId)
     return count || !complete && project.topicZoneIds.length ? [{ project, count }] : []
@@ -73,13 +74,12 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
           else if (zoneId && project.zoneIds.includes(zoneId)) void focusProjectZone(spaceId, zoneId)
           else reportError(new Error('The original project directory is unavailable. Choose a confirmed Topic from the directory.'))
         }
+        const location = `${hostLabels.get(project.hostId) || project.hostId} · ${project.directoryPath}`
         return <section className="project-home__card" key={spaceId} aria-label={name}>
-          <div className="project-home__card-heading"><span><FolderIcon size={14} />{project.hostId}</span>
-            {complete ? <small>{count} {count === 1 ? 'Topic' : 'Topics'}</small> : null}
-          </div>
-          <button type="button" className="project-home__recent-item" onClick={open} title={project.directoryPath}>
-            <span className="project-home__recent-icon"><TopicIcon size={13} /></span>
-            <span><strong>{name}</strong><small>{project.directoryPath}</small></span>
+          <button type="button" className="project-home__recent-item" onClick={open} title={location}>
+            <span className="project-home__recent-icon"><FolderIcon size={15} aria-hidden="true" /></span>
+            <span><strong>{name}</strong><small>{location}</small></span>
+            {complete && count > 0 ? <small>{count} {count === 1 ? 'Topic' : 'Topics'}</small> : null}
             <ArrowIcon size={13} aria-hidden="true" />
           </button>
         </section>
