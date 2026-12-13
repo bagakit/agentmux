@@ -10,7 +10,7 @@ import { hookLabels, hookStatus } from '../../lib/mote-automation'
 import { useContextRead } from '../settings/context/useContextRead'
 import { type Message, preview, timeLabel } from './inboxPages'
 import type { MessageThread } from './messageThreads'
-import { MessageContent } from './MessageContent'
+import { MatchText, MessageContent } from './MessageContent'
 
 const minute = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
@@ -44,7 +44,7 @@ function MessageText({ source, event, revision }: { source: ContextSource; event
   return <>
     {!original || parts?.length ? <ConversationMessageText dir="auto" data-withheld={!!item.deleted || !!item.retained}>
       {item.deleted || item.retained || item.kind === 'document' ? preview(item)
-        : shortened ? item.text + '…'
+        : shortened ? <MatchText text={item.text + '…'} />
         : <MessageContent key={revision} source={source} sequence={event.sequence} text={preview(item)} parts={parts} />}
     </ConversationMessageText> : null}
     {original && <div className="hi-structured" data-projected={!!parts?.length}>
@@ -124,7 +124,8 @@ function ThreadLink({ thread, event, account, parent, selected, open }: OpenThre
   </button>
 }
 
-export function HumanMessage({ event, source, revision, self, parent, topic, continuation }: {
+export function HumanMessage({ event, source, revision, self, parent, topic, continuation, showInChat }: {
+  showInChat?: ((button: HTMLButtonElement) => void) | undefined
   revision: string
   event: Message; source: ContextSource; self: string | undefined; continuation: boolean; parent?: Message | undefined; topic?: OpenThread | undefined
 }) {
@@ -134,13 +135,14 @@ export function HumanMessage({ event, source, revision, self, parent, topic, con
     data-missing={missing} data-kind={event.kind} className="hi-message" role="article">
     <ConversationSpeechCard
       avatar={<Avatar event={event} self={self} />}
-      sender={<bdi title={event.senderId}>{senderLabel(event, self)}</bdi>}
+      sender={<bdi title={event.senderId}><MatchText text={senderLabel(event, self)} /></bdi>}
       time={<time title={new Date(event.at).toLocaleString()}>{continuation ? minute.format(event.at) : timeLabel(event.at)}</time>}
       badges={<>
         {editedMessage(event) && <small title={event.updatedAt ? new Date(event.updatedAt).toLocaleString() : undefined}>Edited</small>}
         {missing && <small className="hi-kind" title="Message text unavailable">{event.kind} · not saved</small>}
       </>}
-      senderIdentity={null} bodyFirst={false} actions={null} metadata={null} details={null}
+      senderIdentity={null} bodyFirst={false} actions={showInChat && <button className="hi-show-chat" title="Show in chat" aria-label="Show in chat"
+          onClick={e => showInChat(e.currentTarget)}>Show in chat<SemanticIcon name="navigation.forward" size={12} /></button>} metadata={null} details={null}
       renderBody={() => <ConversationMessageBody>
         {event.parentId && link}
         {!missing && <MessageText source={source} event={event} revision={revision} />}

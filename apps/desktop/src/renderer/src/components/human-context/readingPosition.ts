@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Message } from './inboxPages'
 
-type Anchor = { id: string; offset: number }
+export type Anchor = { id: string; offset: number }
 type Reading = {
   revision: string; query: string; hooks: boolean; expanded: boolean
   selected: string | undefined; stream: Anchor | undefined; thread: Anchor | undefined
@@ -47,11 +47,12 @@ type Jump = 'Latest' | 'New messages'
 
 /** A day divider can move independently of its message, and edits can be
  * inserted on either side. Pin the message itself, never the list height. */
-export function useReadingPosition(rows: Message[], scope: string | undefined, saved: Anchor | undefined, thread = false) {
+export function useReadingPosition(rows: Message[], scope: string | undefined, saved: Anchor | undefined, thread = false, landing?: Anchor) {
   const log = useRef<HTMLDivElement>(null)
   const entries = useRef<HTMLDivElement>(null)
   const anchor = useRef(saved)
   const previousScope = useRef(scope)
+  const previousLanding = useRef<Anchor | undefined>(undefined)
   const top = useRef(0)
   const tail = useRef<Message | undefined>(undefined)
   const [jump, setJump] = useState<Jump>()
@@ -83,6 +84,12 @@ export function useReadingPosition(rows: Message[], scope: string | undefined, s
       anchor.current = undefined
       tail.current = undefined
       setJump(undefined)
+    }
+    // An explicit jump overrides the automatic bottom-follow only once.
+    // Further scrolls and resizes use the reader's current position.
+    if (landing !== previousLanding.current) {
+      previousLanding.current = landing
+      if (landing) anchor.current = landing
     }
     const view = log.current
     const list = entries.current
@@ -123,7 +130,7 @@ export function useReadingPosition(rows: Message[], scope: string | undefined, s
     observer.observe(view)
     observer.observe(list.parentElement!)
     return () => observer.disconnect()
-  }, [rows, scope, thread])
+  }, [rows, scope, thread, landing])
 
   return { log, entries, anchor, scroll, latest, jump }
 }

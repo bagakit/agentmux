@@ -8,6 +8,18 @@ import { api } from '../../lib/api'
 import { terminalHttpLinkText } from '../../lib/terminal-http-link'
 import { sourceKey } from '../settings/context/ContextConversation'
 
+// Highlight text nodes after tokenization, without changing link targets,
+// attachment labels, or the original message used for copying.
+export const MatchTerm = createContext('')
+
+export function MatchText({ text }: { text: string }) {
+  const term = useContext(MatchTerm)
+  if (!term) return text
+  const at = text.toLowerCase().indexOf(term)
+  if (at < 0) return text
+  return <>{text.slice(0, at)}<mark>{text.slice(at, at + term.length)}</mark>{text.slice(at + term.length)}</>
+}
+
 function MessageLink({ text, href }: { text: string; href: string }) {
   const [error, fail] = useState('')
   const url = parseHttpLinkUrl(href)
@@ -19,7 +31,7 @@ function MessageLink({ text, href }: { text: string; href: string }) {
       onClick={() => {
         fail('')
         void api.ui.openExternal(url).catch(cause => fail(presentError(cause) || 'Could not open this link.'))
-      }}>{text || href}</button>
+      }}><MatchText text={text || href} /></button>
     {error && <small role="alert">{error}</small>}
   </>
 }
@@ -27,16 +39,16 @@ function MessageLink({ text, href }: { text: string; href: string }) {
 // Use the same boundaries as terminal prose but never turn a file path, object
 // reference or an unfinished preview into a navigation action.
 function linkText(text: string) {
-  if (!/https?:\/\//iu.test(text)) return text
+  if (!/https?:\/\//iu.test(text)) return <MatchText text={text} />
   const parts: ReactNode[] = []
   let end = 0
   for (const token of terminalUriTokens(text)) {
     const href = terminalHttpLinkText(token.text)
     if (!href) continue
-    parts.push(text.slice(end, token.index), <MessageLink key={token.index} text={href} href={href} />)
+    parts.push(<MatchText key={end} text={text.slice(end, token.index)} />, <MessageLink key={'url-' + token.index} text={href} href={href} />)
     end = token.index + href.length
   }
-  return [...parts, text.slice(end)]
+  return [...parts, <MatchText key={end} text={text.slice(end)} />]
 }
 
 type ResourcePart = Extract<ContextMessagePart, { resourceId: string }>
@@ -121,7 +133,7 @@ function MessageResource({ part, source, sequence }: MessageRef & { part: Resour
   }
   return <span className="hi-resource">
     <SemanticIcon name={part.kind === 'image' ? 'object.image' : 'object.file'} size={15} aria-hidden="true" />
-    <bdi title={label}>{label}</bdi>
+    <bdi title={label}><MatchText text={label} /></bdi>
     {busy && <small role="status">Loading…</small>}
     {part.kind !== 'file' && <button className="hi-link" disabled={busy} aria-expanded={!!file}
       onClick={e => file ? preview(undefined) : void open(e.currentTarget, 'preview')}>{file ? 'Hide ' : 'View '}{part.kind}</button>}

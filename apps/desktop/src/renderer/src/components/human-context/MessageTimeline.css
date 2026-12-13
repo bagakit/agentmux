@@ -154,3 +154,22 @@
 .hi-resource > :is(img, audio, video) { flex-basis: 100%; min-width: 0; width: 100%; max-width: 380px; max-height: 270px; object-fit: contain; margin-block: 4px; }
 .hi-resource button:disabled { cursor: wait; opacity: .6; }
 .hi-message small[role="alert"] { display: block; color: var(--red-text); }
+
+.hi-search-summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding: 2px 12px;
+  background: var(--surface-1); color: var(--hi-muted); border-bottom: 1px solid var(--line-soft);
+  font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.hi-search-summary .hi-link { display: inline-flex; align-items: center; gap: 3px; }
+.hi-search-summary .hi-link:last-child { margin-left: auto; }
+.hi-search-summary .hi-link:disabled { color: var(--text-3); cursor: default; }
+.human-inbox .hi-show-chat {
+  display: inline-flex; align-items: center; white-space: nowrap; gap: 2px; padding: 1px 4px;
+  margin-left: auto; cursor: pointer; color: var(--hi-muted); background: transparent; border: none; border-radius: 4px;
+  font: inherit; font-size: 11px; font-weight: 500;
+}
+.human-inbox .hi-show-chat:is(:hover, :focus-visible) { background: var(--green-bg); color: var(--green); }
+.hi-message mark { background: color-mix(in srgb, var(--amber) 30%, transparent); border-radius: 2px; color: inherit; }
+@container hi-timeline (max-width: 400px) {
+  .hi-search-summary { padding-inline: 8px; gap: 2px 8px; }
+}
