@@ -89,7 +89,8 @@ it('keeps exact occurrence slots and camera through live state changes while com
   expect(element(quietId).querySelector('.focus-context')).toBeNull()
   expect(element(quietId).querySelector('.collaboration-agent__point')).not.toBeNull()
   const mark = element(quietId).querySelector<HTMLButtonElement>('.collaboration-agent__dot')!
-  expect(mark.getAttribute('aria-label')).toContain('active')
+  expect(mark.dataset.tier).toBe('active')
+  expect(mark.getAttribute('aria-label')?.split(' · ')).toContain('Active')
   await act(async () => { mark.focus(); mark.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
   expect(agentInformationPreview.getAll().map(request => [request.context.id, request.anchor])).toEqual([['quiet', mark]])
   expect(opened).not.toHaveBeenCalled(); expect(selected).not.toHaveBeenCalled()
