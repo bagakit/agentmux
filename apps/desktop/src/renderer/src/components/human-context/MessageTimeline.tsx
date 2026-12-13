@@ -43,6 +43,45 @@ function DetailsOverview({ rows, onImport, pending, collecting, folded, toggle }
   </div>
 }
 
+const threadPageLimit = 3
+
+/** Follow the conversation's one local cursor. Closing the keyed thread retires
+ * the search. A page already in flight still belongs to the conversation. */
+function EarlierReplies({ page, count }: {
+  page: ReturnType<typeof useInboxPages<Message, number>>; count: number
+}) {
+  const [scan, setScan] = useState<{ after: number; left: number; count: number; first: Message | undefined }>()
+  const [missAt, setMissAt] = useState<number>()
+  useEffect(() => {
+    if (!scan) return
+    if (page.busy) return
+    if (page.error || page.items[0] !== scan.first || count !== scan.count || page.next === null) {
+      setScan(undefined)
+    } else if (page.next !== scan.after) {
+      if (scan.left > 0) {
+        setScan({ ...scan, after: page.next, left: scan.left - 1 })
+        page.more()
+      } else {
+        setScan(undefined)
+        setMissAt(page.next)
+      }
+    }
+  }, [scan, page, count])
+
+  if (page.error) return <p className="hi-info" role="alert">{page.error} <Button onClick={page.retry}>Retry</Button></p>
+  if (page.busy || scan) return <p className="hi-info" role="status">{scan ? 'Looking for earlier replies…' : 'Reading saved messages…'}</p>
+  if (page.next === null) return null
+  return <>
+    {missAt === page.next && <p className="hi-info" role="status">No replies in the last {threadPageLimit} pages checked.</p>}
+    <button className="hi-earlier hi-link" title={'Check up to ' + threadPageLimit + ' more pages of saved messages.'}
+      onClick={() => {
+        if (page.next === null) return
+        setScan({ after: page.next, count, first: page.items[0], left: threadPageLimit - 1 })
+        page.more()
+      }}>Find earlier replies</button>
+  </>
+}
+
 export function MessageTimeline({ item, collected, onImport, collecting = false }: {
   item: HumanSource; collected: boolean; onImport?: (() => void) | undefined; collecting?: boolean | undefined
 }) {
@@ -141,7 +180,7 @@ export function MessageTimeline({ item, collected, onImport, collecting = false 
         <small>{threadCount(active)} loaded</small>
       </header>
       <div className="hi-thread-log" tabIndex={0} role="region" aria-label="Thread messages">
-        {earlier}
+        <EarlierReplies page={page} count={active.rows.length} />
         {!active.root && <p className="hi-info">Thread root not identified in loaded messages.</p>}
         {active.rows.map((event, index) => <div key={event.sequence} data-reply={event !== active.root}>
           {dateBreak(event, active.rows[index - 1])}
