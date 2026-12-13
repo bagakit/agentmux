@@ -557,6 +557,8 @@ type InputWaitingContext = ScheduledJob & {
   confirmPersistence?: true
   /** Only the launch writer can finish automatic cleanup while it owns this grant. */
   launchClaim?: { releaseRequested: boolean }
+  // A manual wake can need the same commit check without spending a timer retry.
+  storageRecheck?: true
   storageRetries?: number
   storageRetry?: ReturnType<typeof setTimeout> | undefined
   nativeWakeRun?: string
@@ -1495,6 +1497,7 @@ export class AgentMuxClient {
     advance: async context => {
       await this.advanceInputWaiting(context)
       context.storageRetries = 0
+      delete context.storageRecheck
     },
     failed: (context, error) => this.inputWaitingFailed(context, error),
     report: (recipient, error) => this.publisher.publish({ type: 'agent-error', agentSessionId: recipient, code: 'AGENT_INPUT_WAIT_OBSERVATION_UNCONFIRMED',
@@ -9828,10 +9831,12 @@ export class AgentMuxClient {
             retainedAuthority = undefined
             const ownedAuthority = authority && { ...authority, ...(accepted ? { assertCurrent: accepted.assertCurrent } : {}) }
             if (ownedAuthority) delete ownedAuthority.retainForAcceptedInput
+            const order = saved.intent.source.kind !== 'prompt' || saved.intent.source.authorHuman !== false
+              ? 'protected' : saved.intent.source.backgroundPriority ? 'priority' : 'ordinary'
             const controller = new AbortController(), context: InputWaitingContext = { ref, input, messageContinuation, scheduledThreadContinuation, ...(continueGate ? { continueGate: true as const } : {}),
               controller, runtimeWake: true, sessionWake: this.isRetainedHumanInput(saved.intent) || messageContinuation || scheduledThreadContinuation, requested: true, active: false, sequence: saved.sequence,
               ...(confirmPersistence ? { confirmPersistence } : {}),
-              backgroundOrder: saved.intent.source.kind !== 'prompt' || saved.intent.source.authorHuman !== false ? 'protected' : saved.intent.source.backgroundPriority ? 'priority' : 'ordinary',
+              get backgroundOrder(): ScheduledJob['backgroundOrder'] { return this.storageRecheck ? 'protected' : order },
               ...(authorAgentSessionId ? { authorAgentSessionId } : {}), ...(ownedAuthority ? { authority: ownedAuthority } : {}) }
             this.inputWaitingContexts.set(id, context)
             const ids = this.inputWaitingByRecipient.get(ref.key.agentSessionId) ?? new InputWaitingRecipient()
@@ -9896,6 +9901,9 @@ export class AgentMuxClient {
     if (!retries || delay === undefined) this.publisher.publish({ type: 'agent-error', agentSessionId: recipient, code: 'AGENT_INPUT_WAIT_OBSERVATION_UNCONFIRMED',
       message: error instanceof Error ? error.message : String(error), failure: deliveryFailure(error),
       evidence: { source: 'agentmux', observedAt: Date.now(), run: context.ref.key.expectedRun } })
+    // A lost commit ACK can hide a frozen handoff. Keep the original position
+    // for a fresh inspection even if a click skips the timer or its budget ran out.
+    if (delay !== undefined || isInputStorageFailure(error)) context.storageRecheck = true
     // A click accepted during this failed probe is a new request, not part of
     // the automatic storage budget. Let the drain re-read this exact wait once
     // before parking or retiring it. Stop/abort still wins in the scheduler.
@@ -9927,14 +9935,14 @@ export class AgentMuxClient {
     delete context.confirmPersistence
     const sameWait = saved && isDeepStrictEqual(saved.control.ref, context.ref)
     const claim = sameWait ? await this.inspectAgentPromptSubmission(agentInputDeliveryKey(saved.control)) : null
-    if (sameWait && !claim && context.storageRetries && saved.control.state === 'dispatch-authorized' && saved.control.handoff) {
+    if (sameWait && !claim && context.storageRecheck && saved.control.state === 'dispatch-authorized' && saved.control.handoff) {
       // The existing handoff rechecks the frozen plan, store lease and claim
       // absence under the original gate before continuing.
       context.continueGate = true
     }
     if (!sameWait || claim || saved.control.state !== 'enabled' && !(context.continueGate && saved.control.state === 'dispatch-authorized' && saved.control.handoff)) {
       release()
-      const receipt = context.storageRetries && saved ? await this.inspectAgentInput({ key }).catch(() => null) : null
+      const receipt = context.storageRecheck && saved ? await this.inspectAgentInput({ key }).catch(() => null) : null
       if (receipt) await this.publishInputReceipt(receipt, context.input.authorHuman === true)
       return
     }
