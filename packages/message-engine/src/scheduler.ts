@@ -31,7 +31,21 @@ export class RecipientScheduler<J extends ScheduledJob> {
   private readonly running = new Map<string, { drain: Drain; changed: Set<J> }>()
   // A null entry requires a full read after a failed index operation.
   private readonly parked = new Map<string, ReadyJobs<J> | null>()
+  // Failed reads release the selection lock before notifying the host. Keep
+  // the pending diagnostics visible to waitForIdle and shutdown observers.
+  private readonly reporting = new Set<Drain>()
   private readonly rejoins = new WeakSet<J>()
+  // A failed read discards every heap. Retain only the tie position of an
+  // object still held by the host, never the failed snapshot or a strong key.
+  private readonly ordinals = new WeakMap<J, number>()
+  private ordinal = 0
+  private readonly register = (job: J): number => {
+    const known = this.ordinals.get(job)
+    if (known !== undefined) return known
+    const ordinal = this.ordinal++
+    this.ordinals.set(job, ordinal)
+    return ordinal
+  }
   constructor(private readonly host: SchedulerAdapter<J>) {}
 
   /** A click belongs to this active job only. Never transfer it to a
@@ -45,11 +59,17 @@ export class RecipientScheduler<J extends ScheduledJob> {
   get(recipient: string): Readonly<Drain> | undefined { return this.running.get(recipient)?.drain }
   *values(): IterableIterator<Readonly<Drain>> {
     for (const { drain } of this.running.values()) yield drain
+    yield* this.reporting
   }
 
   /** Wait for live drains, including any wakes they schedule. Does not fire parked timers. */
   async waitForIdle(): Promise<void> {
-    while (this.running.size) await Promise.all([...this.running.values()].map(({ drain }) => drain.pending))
+    let failure: PromiseRejectedResult | undefined
+    while (this.running.size || this.reporting.size) {
+      const results = await Promise.allSettled(Array.from(this.values(), drain => drain.pending))
+      failure ??= results.find(result => result.status === 'rejected')
+    }
+    if (failure) throw failure.reason
   }
 
   /** Notify each changed job before the next selection. Untargeted wakes
@@ -71,28 +91,33 @@ export class RecipientScheduler<J extends ScheduledJob> {
         // A new admission can rebuild the heaps on every advance. Keep the
         // fairness count across those snapshots, local to this recipient.
         const turn = { priorities: 0 }
-        const snapshot = () => new ReadyJobs(this.host, recipient, this.host.jobs(recipient))
-        let ready = state.again ? snapshot() : this.parked.get(recipient) ?? new ReadyJobs(this.host, recipient, [])
+        const ready = this.parked.get(recipient) ?? new ReadyJobs(this.host, recipient, this.register)
         this.parked.delete(recipient)
-        if (state.again) dirty.clear()
-        state.again = false
+        const snapshot = () => {
+          // A synchronous adapter read can notify a change itself. Consume
+          // only notifications that preceded this snapshot.
+          dirty.clear()
+          state.again = false
+          ready.rebuild(this.host.jobs(recipient))
+        }
+        if (state.again) snapshot()
         for (;;) {
           for (const job of dirty) {
+            dirty.delete(job)
             // Without a membership index a new object is only a hint. Read
             // the authoritative list before letting it join this recipient.
             if (!this.host.incremental && !ready.knows(job)) {
-              ready = snapshot()
-              state.again = false
+              snapshot()
               break
             }
             ready.update(job)
           }
-          dirty.clear()
-          const job = ready.take(turn)
+          if (dirty.size) continue
+          const job = ready.take(turn, dirty)
           if (!job) {
+            if (dirty.size) continue
             if (state.again) {
-              state.again = false
-              ready = snapshot()
+              snapshot()
               continue
             }
             // Only an actual storage barrier retains a queue across drains.
@@ -123,14 +148,17 @@ export class RecipientScheduler<J extends ScheduledJob> {
         }
       } catch (error) {
         if (this.host.incremental) this.parked.set(recipient, null)
-        // An unreadable index cannot be drained safely. Surface it to the
-        // caller as well as the host, even if the diagnostic is successful.
+        // This drain cannot select again. An explicit recovery wake from
+        // report() must be able to take a fresh snapshot, even if awaited.
+        this.running.delete(recipient)
+        this.reporting.add(state)
         try { await this.host.report(recipient, error) }
         catch (reportError) { reportFailures.push(reportError) }
         throw reportFailures.length ? new AggregateError([error, ...reportFailures], 'Scheduler drain failed') : error
       } finally {
         // No asynchronous gap between the final wake check and releasing ownership.
-        this.running.delete(recipient)
+        if (this.running.get(recipient)?.drain === state) this.running.delete(recipient)
+        else this.reporting.delete(state)
       }
       if (reportFailures.length) throw new AggregateError(reportFailures, 'Scheduler diagnostics failed')
     })
