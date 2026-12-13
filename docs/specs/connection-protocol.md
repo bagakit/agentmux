@@ -2,7 +2,7 @@
 
 [身份连接器与上下文总览](../architecture/context/README.md)说明两类连接器的职责。Agent 身份连接器使用 `connection.*` 与 `space.mote.connection.*`。Human Context 经 AMUX 使用 [`context.*`](#用户上下文渠道)。
 
-本文说明公共方法的调用合同：宿主怎样接入、谁可以调用、写操作的身份与回执，以及每组方法的效果边界。字段与签名唯一见下文各组链接的 Core 合同文件和严格解析（`packages/core/src/*-contract.ts`、`*-codec.ts`），本文不复制字段表。
+本文说明公共方法的调用合同：宿主怎样接入、谁可以调用、写操作的身份与回执，以及每组方法的效果边界。字段与签名见各组链接的 Core 类型和严格解析。
 
 产品行为归[外部对话渠道与群聊连接](../design/behavior/conversation-channels.md)和[外部对话应用接入](../design/behavior/settings-and-observation.md#外部对话应用接入)；宿主实现与平台 adapter 见 [`@agentmux/connectors`](../../packages/connectors/README.md)；命令用法以所运行版本的 `amux connection --help` / `--skill` 为准（[connection 指南](../../packages/core/guides/modules/connection.md)）。源码中存在某个方法，不代表它已打包、安装或在某个平台完成验收。
 
@@ -18,51 +18,102 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 ## 用户上下文渠道
 
-用户身份连接器向 Human Context 提供渠道接口。订阅和代办由 AMUX 授权。行为见[用户上下文与渠道订阅](../design/behavior/motes-and-coordination.md#用户上下文与渠道订阅)，公共类型及校验见 [UserContextPort](../../packages/core/src/context/amux.ts) 和 [UserContextChannel](../../packages/core/src/context/human.ts)，命令与配置见 [amux context --skill](../../packages/core/guides/modules/context.md)。宿主经 `AgentMuxRpcServiceOptions.userContext` 注入原 owner。没有该端口时仅此组操作不可用，不向其他 Host 转发。
+宿主以 `AgentMuxRpcServiceOptions.userContext` 注入 [UserContextPort](../../packages/core/src/context/amux.ts)，由 [UserContextChannel](../../packages/core/src/context/human.ts) 访问原账号。端口缺失只影响本组，不转发到其他 Host。命令用法见所运行版本的 [amux context --skill](../../packages/core/guides/modules/context.md)。
 
-- [个人来源](../architecture/context/human.md#从个人来源开始)仅由原本机用户经 Unix 调用。`context.connectors` 列出两种身份适配器各自支持的操作。`context.sources` 列出个人来源。单传 `source` 按连接器、账号和会话精确定位，返回零或一项且不分页，不能与 `after` 并用。`context.source` 保存个人采集开关和保留方式。仅需核对原开关和保留方式时可传 `expectedPolicy`。`context.collect` 每次请求一页，显式传入毫秒半开区间可补查，省略日期和话题时沿用原窗口。每次写入同时确认当前权限版本和原进度。
-- 浏览、搜群和查人的目录能力只公布连接器显式启用且提供实现的操作。任一路的 `context.discover` 可返回 `partial: true`，表示同页有未确认或重复条目。保留已确认会话和原生顺序，原条件可重试。整页结构、身份、游标不可信或异常页没有可确认项时返回错误。缺少可用名称时仅返回 ID。
-- `context.discover` 只允许本机本人调用。`{adapterId, accountId}` 浏览一页，另加 `groupQuery` 明确将去除首尾空白后的 1 至 64 个字符提交给原平台，搜索已加入的群。先在 `context.connectors` 核对 human 身份下的 `discover` 或 `search-groups` 能力。拒绝旧的本机过滤参数 `query`，避免把私有输入自动发往平台。浏览时客户端可自行筛选已加载的名称或 ID。每页最多 50 项，保留原生顺序和会话 ID。即使空页也可把非空 `next` 用作 `after`，原账号、操作和搜索词必须一致。发现不会创建来源或授权。
-- 另有 `search-direct` 时，单独调用 `context.discover` 并传 `{adapterId, accountId, directQuery}`，去除首尾空白后提交 1 至 50 个字符给平台，仅查已有私聊。拒绝同时传 `groupQuery` 或 `after`。返回同样的 `conversations`，最多 30 项，`next` 为 `null`。只有私聊结果允许 `refine: true`，表示还有匹配项，需要缩小搜索范围。两路各自核对授权，不返回联系人详情。
-- `context.source` 顶层可传 `displayName` 保存或修改仅本人可见的名称，省略时沿用原值。可传 `context.discover` 返回的 `name`。名称随 `HumanSource` 返回，不进入 `source` 标识或订阅授权。传 `createOnly: true` 时，已有来源返回原记录和 `existing: true`，名称和设置均保持不变。
-- `context.source` 可显式传 `continuous` 控制后台检查。停用会关闭后台检查。元数据策略适用于同源所有后续采集，保留历史。
-- [跨来源查询](../../packages/core/src/context/query.ts)使用 `context.query`，指定 1 至 8 个 `sources` 和可选的 `range, mention, parentId, threadId, read, after, limit`。默认摘要。仅在所选来源能确认同一原生账号、会话、消息和留存版本时合并副本，发生合并的页用 `copies` 返回跳过的份数。最多检查 100 个候选，返回至多 20 项。按 `more` 判断是否续查，把 `through` 原样传给 `after`。`context.around` 使用返回的 `ref`（来源和序号），按入库顺序向前后各展开默认 2 条、最多 5 条。两者只读本机，覆盖情况按来源分别判断。
-- 本人 `context.collect` 的常规采集和日期补查成功页可带 `page: { received, written }`。`received` 是本页通过校验的记录数，`written` 是本页实际插入或更新的记录版本数，含撤回。两者都可能为 0。并发复用他人请求、来源进度已经变化、失败、超限或旧 Host 缺此字段时，不得推断本页计数。列表不保存该字段。`collectedAt` 为最近成功提交页的时间，`more` 表示仍有后续页。`coverage` 的 `unknown` 不表示本次失败，也不是完整历史证明。
-- 来源回执中的 `revision` 标识名称、策略、常规采集和日期补查进度。修改已有来源或采集时可传 `expectedRevision` 锁定所见版本，话题补查必传。Host 在变更事务中或读取渠道前核对条件。来源停用时禁止采集（`CONTROL_PERMISSION_DENIED`）。版本或策略核对失败时返回 `INVALID_CONTROL_REQUEST`，请刷新来源再决定是否重试。
-- 连接器声明 `topic-history` 并实现 `collectTopic` 时，来源可返回 `canCollectTopic:true`。仅本人可对已启用全文留存的来源调用 `context.collect` 补查平台话题。传 `source`、`expectedRevision` 和 `topic.anchor`，锚点是同一来源未撤回且有原生 `threadId` 的当前消息序号。不能同时传 `range` 或 `restartWindow`。
-- 话题补查成功时返回 `topicPage`，含原 `anchor`、`received`、`written` 和 `more`。按 `topicPage.more` 决定是否用原锚点续读，在 `topic` 内传 `restart:true` 可从话题首页重查。顶层 `more`、`issue`、`range` 和 `collectedAt` 仍描述常规采集或日期补查。
-- 本人读取个人来源和保存、采集回执时，`savedSpan` 给出 `{ earliestAt, latestAt }`，两端均为已保存当前版本的创建时刻（Unix 毫秒，均含），允许相等。空来源返回 `null`，未观测或旧 Host 缺少该字段。它不声明连续覆盖，不进入来源修订，也不改变任何共享范围。RPC 和 CLI 使用同一字段。可选的 `selfSenderId` 由连接器从已确认的该账号投影，仅供同一来源内识别本人，不能用来授权或跨来源归并。
-- 本人可在列举或精确查询 `context.sources` 时加 `previews:true`。每项可带 `latest`，给出该来源本机序号最大的当前版本、`sequence` 和 `truncated`。同时传 `order: "sent"` 则取原时间最大、同一时刻序号最大的当前版本。来源目录本身仍按来源键分页。正文上限 240 个 UTF-16 代码单元，省略资源与提及列表。没有本机记录就不返回 `latest`。原读取不附带消息，预览变化本身不计入来源策略修订。
-- 可对 `context.source` 传入准确的 `cancelRange` 结束未完成的补查，保留已有资料和日常游标。仍在补查、存在续页或错误时覆盖为 `partial`，缺少完整证明时为 `unknown`。`context.history` 按本机变化序号列出当前版本摘要，按原时间过滤。`context.item` 在相同来源点读当前版本。详见[参数与回执](../../packages/core/src/context/human-sources.ts)。
-- 本人调用 `context.history` 时可加 `recent:true`，按本机序号倒序读取。首读省略 `after`，续读原样传回正整数 `next` 作为排他上界，沿用同一来源、顺序与日期范围。默认每页 10 条，最多 20 条。省略 `recent` 仍按原来的升序返回，不附带事件命中。
-- 聊天流使用 `context.history` 的 `recent:true` 和 `order: "sent"` 按原发送时间、序号倒序读取。首读不传游标。若 `next` 非空，将最后一项的毫秒时间 `at` 传给 `beforeAt`，将 `next` 传给 `after`，二者须同时出现。该读取可以配合 `bodies:true`。
-- 在发送时间倒序下，可加 `topicId` 筛选[本机话题](../architecture/context/human.md#按变化查阅)，续页保留同一条件。也可在首读把当前版本的本机序号作为 `anchor`，读取含该消息的前后文。定位不能同时传话题、日期或游标。续读更早消息时去掉 `anchor`，沿用双字段游标。原版本已失效时返回 `INVALID_CONTROL_REQUEST`。这两种读取均不访问平台。
-- 本人可在 `recent:true` 时加 `bodies:true` 读取预算内的正文。超出预算仍可用 `context.item` 精读。完整版本可带 `parts`，在历史行或单项结果根部按顺序给出文字、HTTP(S) 链接、图片、音视频和文件引用。个人预览列表可带已缓存的 `avatarDataUrl`。
-- 本人给 `context.sources` 加 `rich:true` 查询来源能力。返回 `canReadRichHistory:true` 时，`context.history` 的倒序正文和 `context.item` 可加 `rich:true` 读取含 Markdown、代码和表格的部件。历史页可另带去重的 `people`，按当前页的 `senderId` 关联姓名、头像和观察时间，头像数据地址合计不超过 256 KiB。旧客户端省略参数，继续得到原有部件类型。
-- 返回 `canPreviewImages:true` 时，本人可在 `context.resource` 加 `purpose:"preview"`。只有当前全文版本中明确的图片部件可用。响应回显用途并返回最多 256 KiB 的预览。省略用途取得原件，授权检查相同。
-- 本人调用 `context.resource` 须传入原 `source`、正整数 `sequence` 和原资源列表中的 `resourceId`，返回三者及 `mimeType`、`base64`，二进制上限 8 MiB。该操作使用原账号向平台取件，不接受目标 URL 或本地路径。Mote 订阅不能调用。
-- 倒序模式下，每条当前版本可带 `hooks` 数组，按回执 ID 倒序最多返回五项 `{receiptId,subscriptionId,at,event,status}`，还有更多时附 `moreHooks:true`。`event` 与 `status` 沿用 [Hook 执行回执](#human-context-事件规则)。`at` 是该批次的记录时间，同批后续命中的消息可能更晚。该时间不能证明消息何时提交、执行或送达。缺少记录只表示本机未查到该版本的命中证据。旧版 Host 不识别新参数时仍可按原接口读取，不得用消息时间补造关联。
-- 本人调用 `context.background-source`（`amux context background-source --input FILE`）传已保存的 `source` 和 `expectedRevision`。候选 `backgroundSource` 由 Host 根据连接器身份映射产生，调用者不能指定另一个目标。Host 复核原账号与目标账号后按原修订创建独立后台来源，已有目标返回 `existing: true`。Mote 无权调用。
-- `feishu-docx` 的 `accountId` 对应原飞书 OpenAPI 用户，`channelId` 使用单份文档标识。能力 `document` 表示最新修改观察，事件 `kind: "document"` 的 `text` 为空，`senderId` 和 `at` 为最后编辑者和修改时间。没有会话目录、正文或历史回填。
+[Core 调用校验](../../packages/core/src/public-rpc-service.ts)要求原 Host 上未经路由委托的 Unix 调用。**个人来源的发现、保存、采集与查阅仅限原本机用户**，无需 Mote。Agent 只能沿[订阅](#授权与订阅读取)或[事件命中](#human-context-事件规则)取得相应授权内的内容。个人来源的方法与字段见 [parseHumanSourceParams 和结果校验](../../packages/core/src/context/human-sources.ts)为准。
 
-- [用户身份连接器](../architecture/context/connectors/human.md)各自声明读写能力。Lark CLI 使用 `feishu-cli` 和完整账号 ID，Lark OpenAPI 沿用 `feishu`。`on-demand` 仅支持本人手动采集和分享本地日期范围，拒绝后台采集、实时订阅与代发。账号和来源不可跨连接器替换。
-- 本机用户可调用 `context.accounts` 列出一个用户身份连接器的已保存账号 ID、是否指定自定义文件和默认文件存在状态。列举不联系平台，不返回令牌或文件路径。采用自定义文件时不列出被覆盖的账号。保存个人令牌只在受信任的本机 Desktop 入口进行，不经 RPC 或 CLI。
-- 本机用户可在原 Host 主动调用 `context.account`，指定用户身份连接器和可选的精确账号 ID。省略账号时，OpenAPI 检查自定义文件或默认文件，CLI 检查当前配置。指定账号时，平台回执必须匹配该账号。Host 仅返回连接器与用户账号 ID。该操作无需 Mote 或订阅，不读会话、不授予权限。Agent 无权调用。后续采集和代操作仍须核对所选来源的原账号。
-- 本机用户通过 `context.subscribe` 把明确的用户渠道授给一个 Mote。按已有来源授权时，可带上核对过的 `expectedRetention`（`metadata` 或 `full`）。Host 在新增授权的同一事务中核对该来源仍存在且保留方式一致。进度和采集开关不参与此比较。这个前置条件不写入授权，不改变阅读上限，也不锁定未来的保留策略。原订阅重试仍按原 Home、来源、范围与接收选择核对并返回原状态。省略时保留原直接授权能力。默认只读订阅采集到的消息，个人补查不扩大原授权。`scope.read` 选择 `metadata`、`summary` 或 `full`，按级别提供标识和时间、最多 240 字符的纯文本预览或原件。受限摘要不显示结构化消息、带附件引用或原生提及的正文。普通文字仍可能含有个人信息。指定 `scope.range` 的授权只看原时间落在该半开区间内的本机存档，包含个人采集，`sync` 只返回当前视图，不拉取外部历史。订阅 ID 不可复用到其他范围或目标，撤销后重试原订阅也不能恢复。当前只支持本机用户 `local`。Agent 需要原 Session 凭据、当前 Main 身份、原资源和内部成员事实，并通过原连接器的外部受众检查。原 Bot 绑定和 Profile 分享均不能代替授权。
-- `context.ls` 访问一个 Mote 的有效订阅，`context.profile` 读取原 Profile 的可见文字。Host 将渠道信号及进度写入原会话库同目录的 `user-context.sqlite`，不复制 Profile 配置。渠道以适配器、账号和会话标识，原消息 ID 在渠道内去重。有时间窗的适配器通过 `openWindow` 给出首个游标，Host 在首次请求前保存。实时订阅的每次 `context.sync` 将一页和原生游标一起提交，失败保留上次进度并返回 `issue`。续页失败后，支持重开窗口的渠道可用 `restartWindow: true` 从该窗口首页重读，成功前保留旧游标，重复消息不重复入库，不改变已阅位置。适配器完成账号认证后，在读取会话前通过 Host 复核原订阅。手动同步与 Schedule 共用同一路径。已确认的内部心跳异步启动采集，已冻结的提示保持原样，新的心跳指引按现有采用机制生效。采集可能晚于本轮读取。
-- `context.events` 默认从该订阅的已阅位置列摘要，`context.read` 取同一渠道的详情，`context.review` 以属于原渠道的序号单调推进。后续编辑与撤回以平台明确返回的变化为准。附件只保存引用。撤销停止该订阅访问，保留本机记录与原回执。
-- 携带来源的跨会话披露先由本机用户调用 `context.disclose`，提供另一会话的订阅、来源、确定正文与操作 ID，并以 `origin` 指定原订阅与原件序号。两个授权须属于同一 Mote。只允许披露可读的当前全文版本。此时状态为 `disclosed`，执行发送还需要单独对完全相同的参数批准。写入前重新验证原件和双方授权。任一授权撤销使未使用的许可失效。Agent 读取未执行的披露回执也须复核原件。用户本人仍可核对原回执。
-- 只有本机用户能通过 `context.approve` 确认原订阅、来源、正文和操作 ID。批准不发送。`context.send` 只消费原批准。适配器先核对原账号，在外部写入前必须调用并等待一次 `assertCurrent`。Host 复核原权限并将该操作持久占用为未知，只有核实平台发送回执才能改为已发送。未到这一边界的认证失败保留原批准。未知时沿 `context.inspect` 和原平台核实，不自动重发。`context.revoke` 撤销有效授权及尚未使用的批准，不撤回在途操作。
+### 核验账号与发现会话
+
+`context.connectors` 分身份列出适配器能力。先核对 human 身份，再用 `context.accounts` 离线列举该适配器的已保存账号 ID、自定义和默认文件配置状态。自定义文件覆盖的账号不列出。不返回令牌或文件路径，录入个人令牌只走受信的本机 Desktop 入口。
+
+`context.account` 检查指定的 `adapterId`。传 `accountId` 须原样匹配，省略时检查[连接器](../architecture/context/connectors/human.md)当前配置。只返回适配器与账号 ID，不读消息、不授予访问权。后续平台操作仍须核验原账号。
+
+`context.discover` 必传这两个 ID。下列操作均需连接器声明并实现，互不替代。搜索词去首尾空白后才提交平台。拒绝旧的本机过滤参数 `query`。
+
+| 操作 | 附加参数 | 续查 |
+| --- | --- | --- |
+| `discover` 浏览目录 | 无 | 每页最多 50 项，空页也将非空 `next` 传给 `after` |
+| `search-groups` 搜索已加入的群 | `groupQuery`，1 至 64 字符 | 同上，续页保持原账号、操作和关键词 |
+| `search-direct` 按人名找已有私聊 | `directQuery`，1 至 50 字符。与 `groupQuery`、`after` 互斥 | 最多 30 项，`next` 为 null。仅此项可返回 `refine:true` 提示缩小范围 |
+
+`conversations` 保留原生顺序、会话 ID 和可用的名称，不含联系人详情。部分异常或重复时保留已确认项并标 `partial:true`，可原条件重试。整页结构、身份、游标不可信或异常页没有可确认项时返回错误。发现不创建会话、来源或授权。
+
+### 保存个人来源
+
+`source` 由 `adapterId, accountId, channelId` 共同定位。名称、头像和识别本人用的 `selfSenderId` 不参与授权或合并。连接器标识及[文档来源](../architecture/context/connectors/human.md#飞书文档)沿各自协议。`on-demand` 只允许本人手动采集和分享指定日期的本机存档，不能用于后台采集、实时订阅或代发。
+
+`context.source` 必传 `source`、`enabled` 和 `retention`。省略 `displayName` 沿用原名称。启用时可用 `continuous` 开关后台检查，省略时新来源按需、已有来源保留原设置。停用关闭后台检查，保留本机历史。`metadata` 约束[同源后续写入](../architecture/context/human.md#存档身份与留存)。
+
+| 变更意图 | 条件与回执 |
+| --- | --- |
+| 只新增 | `createOnly:true` 与版本、策略检查及 `cancelRange` 互斥。重复添加返回 `existing:true` 和未经修改的来源。省略时可新增或更新。 |
+| 按所见状态修改 | `expectedRevision` 核对返回的 `revision`，包括名称、策略、常规及日期补查进度。只关心原 `enabled` 与 `retention` 时用 `expectedPolicy`。任一条件不符返回 `INVALID_CONTROL_REQUEST`，重读后决定是否重试。 |
+| 建立独立后台来源 | `context.background-source` 传原 `source` 和 `expectedRevision`。Host 决定候选 `backgroundSource` 并[复核两个账号](../architecture/context/connectors/human.md#从本人会话建立独立后台来源)。目标已存在时保持原设置并返回 `existing:true`。 |
+
+### 采集页与恢复
+
+`context.collect` 每次请求一页。停用时返回 `CONTROL_PERMISSION_DENIED`。用 `expectedRevision` 锁定所见进度，每次继续前更新修订。所有 `range` 按原消息时间取 Unix 毫秒，含 `from`、不含 `to`。
+
+- **常规与日期。** 省略日期和话题沿原进度。支持 `range` 时可指定时段另行补查，不能覆盖待续页或未完成的补查。只在失败且有续页时用 `restartWindow:true` 重读原窗口，不传日期。`context.source` 配合准确的 `cancelRange` 可结束未完成的补查，保留已有内容和日常游标。
+- **页回执。** 先查 `issue`，再查 `more`。`page.received` 为通过校验的记录数，`page.written` 包括新增、更新、撤回和原位补齐。两者均可为零。复用在途检查、进度变化、失败、配额不足或旧 Host 可能缺少 `page`，不得推算计数。列表不保存本页计数。`collectedAt` 只表示最近成功提交页的时间。
+- **覆盖。** 补查待续、有后续页或出错时 `coverage` 为 `partial`。有 `range` 且为 `partial` 表示补查仍未完，已完成的补查也可能保留 `range`。`unknown` 只表示覆盖未证实。`savedSpan` 取本机当前记录的最早和最晚创建时刻（`earliestAt, latestAt`，两端均含，可相等），允许缺口。空来源为 null，缺字段表示未观测。跨度不计入修订或授权。
+- **平台话题。** 连接器声明 `topic-history` 并实现 `collectTopic` 时，来源可带 `canCollectTopic:true`。此时如已启用全文留存，传 `source`、必需的 `expectedRevision` 与 `topic.anchor`（同源未撤回且有 `threadId` 的当前消息序号）。不传日期或 `restartWindow`。只看 `topicPage` 的 `anchor, received, written, more`，按原话题继续，或在 `topic` 内传 `restart:true` 重开。顶层状态仍描述常规或日期检查。[话题进度](../architecture/context/human.md#采集进度与恢复)单独保存。
+
+### 查阅单一来源
+
+`context.sources` 按来源键每页最多 50 项，非空 `next` 传给 `after`。指定 `source` 则返回零或一项，不能传 `after`。加 `previews:true` 时可带会话头像 `avatarDataUrl` 和 `latest`，取本机序号最大的当前记录。再加 `order:"sent"` 改取发送时间最新的记录，同毫秒取较大序号。预览含序号与截断标记，正文最多 240 个 UTF-16 代码单元，省略资源和提及列表。无记录则无 `latest`。预览不改变目录顺序或来源修订。
+
+`context.history` 只读本机当前版本，默认 10 条，最多 20 条。首读省略游标，`next` 非空时保持原来源、顺序和日期范围续读。
+
+| 顺序 | 参数 | 下一页 |
+| --- | --- | --- |
+| 本机入库序号升序 | 默认，只读预览 | `after` 传回 `next`，查更大序号 |
+| 本机入库序号倒序 | `recent:true` | `after` 传回 `next`，查更小序号 |
+| 原发送时间、序号倒序 | `recent:true` 与 `order:"sent"` | 同时传 `after` 为 `next`、`beforeAt` 为末项的 `at`，避免漏掉同毫秒消息 |
+
+发送时间倒序有两种特殊读法。`topicId` 筛选[本机话题](../architecture/context/human.md#按变化查阅)，续读保留此条件。首读传 `anchor` 则按当前版本序号定位含命中本身的前后文，不能同时传话题、日期或游标。原版本失效返回 `INVALID_CONTROL_REQUEST`。续读去掉 `anchor`，用上表双字段游标查更早消息。
+
+两种倒序都可返回 `hooks`，按回执 ID 倒序最多五项，更多时附 `moreHooks:true`。每项关联 `receiptId, subscriptionId`，`event, status` 见[事件回执](#human-context-事件规则)。`at` 是批次记录时间，同批后续消息可能更晚。缺记录只表示没有该版本的本机命中证据。查询不触发执行或核验送达。
+
+### 正文与附件
+
+倒序 `context.history` 加 `bodies:true` 返回预算内的正文。截断时用 `context.item` 按原 `source` 和 `sequence` 点读当前版本。两者都不访问平台。完整记录可带 `parts`，分别位于历史行或单项结果根部，按顺序给出文字、HTTP(S) 链接、图片、音视频和文件引用。
+
+先给 `context.sources` 加 `rich:true` 查询能力。省略读取请求的 `rich` 时沿用原部件类型。
+
+- `canReadRichHistory:true` 时，倒序正文和 `context.item` 可加 `rich:true` 接收 Markdown、代码与表格。历史页可另带去重的 `people`，按页内 `senderId` 关联姓名、头像和观察时间。头像数据地址每页合计最多 256 KiB。
+- `context.resource` 要求来源仍启用并保留全文。传原 `source, sequence, resourceId`，资源须在当前全文记录内，不接受 URL 或路径。默认用原账号取原件（最多 8 MiB），响应回显身份并返回 `mimeType, base64`。
+- `canPreviewImages:true` 时可加 `purpose:"preview"`，只接受明确的图片部件。回显用途，预览最多 256 KiB。命中[本机缓存](../architecture/context/human.md#个人资料与图片缓存)也核对读取资格，未命中可向原平台取图。Mote 订阅无权调用。
+
+### 跨来源查入库变化
+
+[context.query](../../packages/core/src/context/query.ts) 选择 1 至 8 个不同来源，按原时间范围、提及引用、直接回复目标或话题 ID 过滤，默认摘要。没有正文关键词参数。[Desktop 存档检索](../design/behavior/settings-and-observation.md#在哪里查找)使用单来源历史与点读。
+
+每页按本机序号升序检查最多 100 个候选，返回至多 20 个预览。即使 `read:"full"`，超长正文仍须用 `context.item` 点读。`copies` 计本页跳过的[相同副本](../architecture/context/human.md#按变化查阅)。即使空页，只要 `more` 为真，保持原条件，将 `through` 传给 `after`。用 `context.around` 传回 `ref`（来源和序号），按同源入库顺序向两侧各取默认 2 条、最多 5 条。发送时间相邻的消息用 [history 的 anchor](#查阅单一来源)。
+
+### 授权与订阅读取
+
+本机用户用 `context.subscribe` 把明确的来源授予指定 Mote Home。当前仅支持用户 `local`。首次授权使用新订阅 ID，重试核对原 ID、Home、来源、范围与接收选择。撤销后不能复用原 ID。可传 `expectedRetention`，Host 在新增授权的事务中核对该来源仍存在且保留方式一致，忽略进度和采集开关。该条件不锁定未来设置或改变授权，省略时仍可直接授权。
+
+- **读哪些内容。** `scope.read` 为 `metadata` 时仅见标识、类型和时间等详情。`summary` 还允许最多 240 个 UTF-16 代码单元的纯文本预览，排除结构化消息、有附件引用或原生提及的消息。普通文字仍可能含个人信息。仅 `full` 可点读原件。直接调用省略范围默认全文，Desktop 的[新授权默认值](../design/behavior/motes-and-coordination.md#用户上下文与渠道订阅)更窄。
+- **读哪份存档。** 默认只看共享采集的内容。指定 `scope.range` 只看原时间落在该区间的本机存档，包含个人采集。`context.sync` 对区间授权只返回当前视图。实时订阅每次同步一页，认证后、读取前复核原授权。失败保留原进度并报告 `issue`，失败的续页可在支持时用 `restartWindow:true` 重开原窗口。心跳与手动同步共用此路径，异步采集可能晚于本轮读取，不更改已冻结的提示。
+- **谁能读。** Agent 须确认原 Session 凭据、当前私有 Main、原资源、内部成员与外部受众，且授权正在接收。Bot 绑定和资料分享不能代替。对 Main，`context.profile` 只提供 [About Me](../design/behavior/settings-and-observation.md#个人账号与来源) 允许共享的文字。
+- **已阅位置。** `context.events` 默认从该订阅已阅位置之后列预览，`context.read` 按当前序号点读。仅 `context.review` 用原范围内有效序号单调推进这条订阅。撤销保留本机记录与回执。
 
 ### 按授权管理接收
 
-- 仅本机用户可以用 `context.sharing`（`amux context sharing`）查所有未撤销授权。可用 `source` 过滤一个精确来源，按 `next` 传入 `after`，每页最多 50 项。每项返回 `subscription` 和 `hook`，有个人来源时带 `personal`，有记录时带最近一条 `latest`。这是本地配置和回执快照。
-- `context.subscribe` 可给出 `receiving: false` 仅授予范围。直接调用省略时即开始接收。已有订阅用 `context.delivery`（`amux context delivery`），仅本机用户可提交原 `target`、`subscriptionId`、布尔值 `receiving` 和从 `deliveryRevision` 读到的 `expectedRevision`。以返回的订阅为准，版本冲突后先重读。暂停保留授权、规则、历史和已阅进度。撤销后原编号不能重开。
+- 仅本机用户可用 `context.sharing` 查所有未撤销授权。可用 `source` 过滤一个精确来源，按 `next` 传入 `after`，每页最多 50 项。每项返回 `subscription` 和 `hook`，有个人来源时带 `personal`，有记录时带最近一条 `latest`。这是本地配置和回执快照。
+- `context.subscribe` 可给出 `receiving: false` 仅授予范围。直接调用省略时即开始接收。已有订阅用 `context.delivery`，仅本机用户可提交原 `target`、`subscriptionId`、布尔值 `receiving` 和从 `deliveryRevision` 读到的 `expectedRevision`。以返回的订阅为准，版本冲突后先重读。暂停保留授权、规则、历史和已阅进度。撤销后原编号不能重开。
 - `context.ls` 与 `automation.hooks` 可以在原目标下按 `subscriptionId` 精确查询，和翻页参数 `after` 互斥。本机用户可查看暂停项，Main 只列出开启项。本机用户得到的 Hook 可带 `context`，列出接收状态、消息保留方式、读取级别和是否仅历史。该信息不授予执行者读取权。
+
+### 披露、批准与代发
+
+- 携带来源的跨会话披露先由本机用户调用 `context.disclose`，提供另一会话的订阅、来源、确定正文与操作 ID，并以 `origin` 指定原订阅与原件序号。两个授权须属于同一 Mote。只允许披露可读的当前全文版本。此时状态为 `disclosed`，执行发送还需要单独对完全相同的参数批准。写入前重新验证原件和双方授权。任一授权撤销使未使用的许可失效。Agent 读取未执行的披露回执也须复核原件。用户本人仍可核对原回执。
+- 只有本机用户能通过 `context.approve` 确认原订阅、来源、正文和操作 ID。批准不发送。`context.send` 只消费原批准。适配器先核对原账号，在外部写入前必须调用并等待一次 `assertCurrent`。Host 复核原权限并将该操作持久占用为未知，只有核实平台发送回执才能改为已发送。未到这一边界的认证失败保留原批准。未知时沿 `context.inspect` 和原平台核实，不自动重发。`context.revoke` 撤销有效授权及尚未使用的批准，不撤回在途操作。
 
 ## 调用者与授权
 
-所有方法都要求已认证的调用者：经可信传输认证的人（`user`）或设备（`device`），或经 Session capability 认证的托管 Agent。JSON 参数中的身份、作者或 `authorizedBy` 不授予任何权限；写操作的操作者由服务从传输上下文填入。
+以下 `connection.*` 方法要求经可信传输认证的人（`user`）或设备（`device`），或经 Session capability 认证的托管 Agent。JSON 参数中的身份、作者或 `authorizedBy` 不授予任何权限；写操作的操作者由服务从传输上下文填入。
 
 | 方法 | 人或设备 | 托管 Agent |
 | --- | --- | --- |

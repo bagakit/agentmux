@@ -432,7 +432,9 @@ Desktop 与 Mobile 共用 [`CapturedProcessRecord`](../../packages/client-ui/src
 
 [个人消息卡片](../../apps/desktop/src/renderer/src/components/human-context/HumanMessage.tsx) 复用 `ConversationSpeechCard`。连接器将原始记录投影为 `ContextMessagePart`，[正文适配器](../../apps/desktop/src/renderer/src/components/human-context/MessageContent.tsx) 据此提供正文、引用摘要、检索与复制用的可读文本。链接列表和正文共用分词与目标校验。共享的 [`ConversationLink` 与 `ConversationQuote`](../../packages/client-ui/src/components/ConversationProse.tsx) 只在用户操作后回调宿主，显示消息不读取链接目标。
 
-[`ConversationAttachment`](../../packages/client-ui/src/components/ConversationAttachment.tsx) 呈现文件卡片、播放控件和缩略图。放大图片时固定已载入图片的次序，复用[对话画廊](../../packages/client-ui/src/components/ConversationImageGallery.tsx)的键盘切换、缩放与拖拽。[Desktop 的附件读取器](../../apps/desktop/src/renderer/src/components/human-context/MessageAttachments.tsx) 按来源、消息版本与附件 ID 关联同一会话内的预览。各阅读面共享撤回通知，分别持有自己的预览。采集游标推进可保留原版本，切换图片和保存文件都由 [Host](../../apps/host/src/context/human/message-resource.ts) 重新核验。授权与读取范围见[个人阅读器行为](../design/behavior/settings-and-observation.md#human-context-阅读与查找)。
+[`ConversationAttachment`](../../packages/client-ui/src/components/ConversationAttachment.tsx) 呈现文件卡片、播放控件和缩略图。放大图片时固定已载入图片的次序，复用[对话画廊](../../packages/client-ui/src/components/ConversationImageGallery.tsx)的键盘切换、缩放与拖拽。[Desktop 的附件读取器](../../apps/desktop/src/renderer/src/components/human-context/MessageAttachments.tsx) 以来源、消息序号和资源 ID 标识附件，同一聊天和话题共享缩略图与撤回通知，普通采集翻页不清空未变更版本。
+
+[MessageTimeline](../../apps/desktop/src/renderer/src/components/human-context/MessageTimeline.tsx) 只为符合[读取条件](../design/behavior/settings-and-observation.md#图片与附件)的聊天与话题开启自动预览。History 结果及其定位视图保持手动取件。[预览调度](../../apps/desktop/src/renderer/src/components/human-context/imagePreviews.ts) 按窗口限制并发，跳过隐藏窗口或面板。来源修订与附件身份相同才跨阅读器合并在途请求。切换视图后未结束的请求仍占用名额。[Host](context/human.md#个人资料与图片缓存) 核验每次取件，预览不能替代放大和保存原件时的核验。
 
 #### Workflow 组件与 a11y
 

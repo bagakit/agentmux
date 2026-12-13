@@ -15,7 +15,7 @@
 | 按人名找私聊 | 支持 `search-direct` 的连接器返回的已有私聊 ID | 允许读取消息，或可以新建会话 |
 | 能否以本人名义发送 | 支持代发的用户适配器与 AMUX 的单次批准 | 平台已收到消息 |
 
-[Slack OpenAPI](../../../../packages/connectors/src/human/slack.ts)以工作区和用户两个 ID 确认账号，只读本人会话列表、指定会话信息和历史页。它按原始微秒区分同一毫秒内的编辑。遇到平台限流，同一适配器实例对该工作区的相同方法等到允许重试的时刻，其他方法与工作区仍可使用。接口无法凭一条消息消失判定撤回，也不提供用户代发。
+[Slack OpenAPI](../../../../packages/connectors/src/human/slack.ts)以工作区和用户两个 ID 确认账号，只读本人会话列表、指定会话信息、历史页及消息引用的附件。它按原始微秒区分同一毫秒内的编辑。遇到平台限流，同一适配器实例对该工作区的相同方法等到允许重试的时刻，其他方法与工作区仍可使用。接口无法凭一条消息消失判定撤回，也不提供用户代发。
 
 [Lark OpenAPI](../../../../packages/connectors/src/human/feishu.ts)在一次操作内固定同一用户令牌，核对平台返回的用户 ID，再读指定会话或发送经批准的原文。只按平台给出的变更时间和撤回标记确认变化。身份改变、权限不足或凭据过期都不能借用应用身份继续。配置与权限边界见 [amux context](../../../../packages/core/guides/modules/context.md)。
 
@@ -27,7 +27,7 @@
 2. 在 Human Context → Sources → Add source 选择 Lark CLI。也可在 Human Connectors 中选择本机配置。`context.accounts` 对应本机 `profile list` 和 `whoami --as user`，核验时才访问平台。未登录时使用原配置登录后刷新。
 3. 先按需检查[会话](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_list.go)和[消息](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/im/im_chat_messages_list.go)的用户权限。示例 `lark-cli auth check --profile NAME --scope "im:chat:read im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user"` 依次检查列会话、读群聊、读单聊。只保留需要的范围。需要补授权时由本人用同样的配置和选定范围执行 `auth login`，应用和租户也须允许。AgentMux 不替人申请权限。
 4. 点击 Check account 核对账号。选 Search chats，输入人名或群名后点 Search 或按 Enter。按人名找私聊才需要 `contact:user:search`，可单独执行 `lark-cli auth check --profile NAME --scope "contact:user:search"`。可随时用 Browse conversations 浏览，按已加载的名称与 ID 筛选。知道准确的 `oc_…` 时直接用 Enter ID。
-5. 选择保留内容后点 Save source。新聊天默认 Full message。选择 Details only 只保存发件人标识、消息标识、时间和类型等基础信息。正文、回复关系和附件引用须明确选择全文后重新读取。点击该会话的 Collect now 才会按需采集。本机 CLI、JSON-RPC 用同一份[公开协议](../../../specs/connection-protocol.md)。
+5. 选择保留内容后点 Save source。新聊天默认 Full message。选择 Details only 只保存发件人标识、消息标识、时间和类型等基础信息。正文、回复关系和附件引用须明确选择全文后重新读取。点击该会话的 Collect now 才会按需采集。本机 CLI、JSON-RPC 用同一份[公开协议](../../../specs/connection-protocol.md#保存个人来源)。
 
 [执行器](../../../../packages/connectors/src/human/lark-cli.ts)逐次固定配置和用户身份，核对 `whoami` 和平台 `user_info.open_id`。读取前复查授权，核对配置文件版本，读取后复核配置与账号。如果有人同时改动配置，整页拒收，已经发出的平台请求无法收回。CLI 缺少将单次请求原子限定到指定用户 ID 的参数，只开放本人按需读取。后台采集、实时订阅、Hook 和代发均不可用。本人仍可授权 Mote 查阅指定日期的本地归档。
 
@@ -35,17 +35,17 @@
 
 飞书国内版的 CLI 来源可以提供同一会话的 OpenAPI 候选。本人明确选择后，Host 复查原来源修订、CLI 的原配置与账号，再用独立的 OpenAPI 用户授权确认同一原生账号命名空间、同一 `open_id`。不同应用下的 ID 可能不同，不能凭昵称、邮箱或相同会话推定等价。国际版 CLI 没有对应候选。缺少匹配的本人授权时保留原会话，仍可按需采集。
 
-通过后只创建独立的元数据后台来源。若目标已存在，返回原设置与进度。原凭据、历史、读取权限和事件规则都不会迁移。接口见[用户侧连接协议](../../../specs/connection-protocol.md)。
+通过后只创建独立的元数据后台来源。若目标已存在，返回原设置与进度。原凭据、历史、读取权限和事件规则都不会迁移。接口见[用户侧连接协议](../../../specs/connection-protocol.md#保存个人来源)。
 
 ## 读取消息和附件
 
-飞书两种接入共用[消息内容解析](../../../../packages/connectors/src/human/feishu-content.ts)。读取原始富文本、卡片正文、链接、提及、图片与文件，保留原消息和回复关系。多语言内容依次取有内容的简体中文、英文或其他可用版本。作者优先显示原消息的 `sender_name`，缺失时取同一消息的 `sender_i18n_names`。显示名称不参与身份和提及判断。附件只能使用原消息列出的资源键。OpenAPI 在原消息路径读取，CLI 以原配置和用户身份运行资源下载命令，写到隔离的临时目录，核对后清理。POSIX 上还由子进程限制单个输出文件的大小。两种接入均校验单件 8 MiB 上限。大文件请在原会话查看。
+飞书两种接入共用[消息内容解析](../../../../packages/connectors/src/human/feishu-content.ts)。读取原始富文本、卡片正文、链接、提及、图片与文件，保留原消息和回复关系。多语言内容依次取有内容的简体中文、英文或其他可用版本。作者优先显示原消息的 `sender_name`，缺失时取同一消息的 `sender_i18n_names`。显示名称不参与身份和提及判断。附件只能使用原消息列出的资源键。OpenAPI 在原消息路径读取，CLI 以原配置和用户身份运行资源下载命令，写到隔离的临时目录，核对后清理。POSIX 上还由子进程限制单个输出文件的大小。两种接入均校验[单件上限](../../../specs/connection-protocol.md#正文与附件)。大文件请在原会话查看。
 
-个人存档保留飞书原文。展示时用原消息中已确认的提及名称替换占位符，系统通知按模板和字段组合。卡片中的多语言标题、正文、表格、按钮和链接投影为可读内容，按钮不执行平台动作。原生 Markdown 和代码段保留各自语义，表格只读取声明的列。两种接入可按原用户批量补齐[本页发言人](../human.md#按变化查阅)的资料。提及名称映射仅供本人阅读，不进入共享记录，也不能据此判定被提及的人。
+全文存档保留飞书原文。展示时用原消息中已确认的提及名称替换占位符，系统通知按模板和字段组合。卡片中的多语言标题、正文、表格、按钮和链接投影为可读内容，按钮不执行平台动作。原生 Markdown 和代码段保留各自语义，表格只读取声明的列。两种接入可按原用户批量补齐[本页发言人](../human.md#个人资料与图片缓存)的资料。提及名称映射仅供本人阅读，不进入共享记录，也不能据此判定被提及的人。
 
-两种接入都声明 `topic-history`。导入话题的第一页先按已存消息核对原会话、消息和话题标识，再按原生话题分页。仅有回复关系时不能推测平台话题标识。续页令牌绑定来源和话题，返回的消息仍须核对归属。Host 负责[保存独立进度](../human.md#按变化查阅)。
+两种接入都声明 `topic-history`。[消息解析与话题导入](../../../../packages/connectors/src/human/feishu-history.ts)区分两个标识。存档的 `threadId` 可来自 `thread_id`，缺失时也可用 `root_id` 归组。导入首页须回查原会话和原消息，确认平台的 `thread_id` 匹配。单凭本机归组或直接回复关系不能向平台补采。续页令牌绑定来源和话题，返回的消息仍须核对归属。Host 负责[保存独立进度](../human.md#采集进度与恢复)。
 
-[Slack 内容解析](../../../../packages/connectors/src/human/slack-content.ts)识别原生链接和已存文件引用，按用户操作核验原工作区与文件。外部链接不会自动请求。原生图片沿用[个人阅读的加载规则](../../../design/behavior/settings-and-observation.md#human-context-阅读与查找)。
+[Slack 内容解析](../../../../packages/connectors/src/human/slack-content.ts)识别原生链接和已存文件引用，取件时核验原工作区与文件。外部链接不会自动请求。原生图片沿用[个人阅读的加载规则](../../../design/behavior/settings-and-observation.md#图片与附件)。
 
 ## 飞书文档
 
@@ -76,7 +76,7 @@ Lark OpenAPI 只使用 `open.feishu.cn`。配置路径变量后，Host 仅读取
 
 ## 账号与会话发现
 
-先按用户意图选操作。知道会话 ID 时直接使用原账号和准确 ID，不要求先查到该会话。选择仅填入来源身份。是否保留、采集或共享，分别以保存、采集和授权回执为准。已采集的消息另用 `context.query` 查询。
+先按用户意图选操作。知道会话 ID 时直接使用原账号和准确 ID，不要求先查到该会话。选择仅填入来源身份。是否保留、采集或共享，分别以保存、采集和授权回执为准。已采集消息走[本机查阅](../human.md#按变化查阅)。
 
 | 用户意图 | Lark CLI | Lark OpenAPI | Slack OpenAPI |
 | --- | --- | --- | --- |
@@ -85,11 +85,11 @@ Lark OpenAPI 只使用 `open.feishu.cn`。配置路径变量后，Host 仅读取
 | 浏览本人会话 | 群和单聊 | 已加入的群 | 成员频道、单聊和多人私聊 |
 | 筛选已加载项 | 名称或 ID | 名称或 ID | 名称或 ID |
 
-`context.connectors` 在 human 身份下分别声明目录 `discover`、群搜索 `search-groups` 和私聊搜索 `search-direct`。三者经 [context.discover](../../../specs/connection-protocol.md) 独立调用。每次由原连接器核对账号，等 Host 复核授权后读取一页，最多 50 个会话。每项只给原生 ID 与可用名称。同页有部分无效或重复记录时返回已确认项及 `partial: true`，可用原条件重试。空页也可能有下一页，手动续查须保持账号、操作与关键词一致。任何一步失败都不会自动改走另一种读取。
+[目录能力判定](../../../../apps/host/src/context/connectors/human.ts)要求分别声明并实现浏览、搜群和查私聊。每次由原连接器核对账号，等 Host 复核授权后读取一页，失败不切换操作。分页和部分结果见 [context.discover](../../../specs/connection-protocol.md#核验账号与发现会话)。
 
 Lark CLI 用 `im +chat-search --as user`，关键词作为该进程的 `--query` 参数。OpenAPI 用本人令牌调用 `POST /im/v2/chats/search`。两者只请求 `private,public_joined,external`，保留平台返回的顺序以及成员名、拼音等命中。这个接口不提供私聊。Slack 的[上下文搜索](https://docs.slack.dev/reference/methods/assistant.search.context/)有独立权限和可见范围，当前适配器只列本人会话。
 
-查私聊时，Lark CLI 用 `contact +search-user --as user --has-chatted --query`，OpenAPI 用本人令牌调用 `POST /contact/v3/users/search` 并指定 `filter.has_contact=true`。两者需要 `contact:user:search`。只取原账号下的 `p2p_chat_id` 或 `meta_data.chat_id` 及显示名，绝不以联系人 ID 替代私聊 ID。单次最多 30 项，更多命中由本人输入更具体的名字。关键词会作为本机 CLI 的进程参数，勿输入凭据。查询不读消息，不创建私聊，不持久化联系人。
+查私聊时，Lark CLI 用 `contact +search-user --as user --has-chatted --query`，OpenAPI 用本人令牌调用 `POST /contact/v3/users/search` 并指定 `filter.has_contact=true`。两者需要 `contact:user:search`。只取原账号下的 `p2p_chat_id` 或 `meta_data.chat_id` 及显示名，绝不以联系人 ID 替代私聊 ID。关键词会作为本机 CLI 的进程参数，勿输入凭据。查询不读消息，不创建私聊，不持久化联系人。
 
 浏览时 [Desktop](../../../../apps/desktop/src/renderer/src/components/settings/context/ConversationPicker.tsx) 用[本机匹配规则](../../../../packages/core/src/context/discovery.ts)筛选已加载项。精确 ID、精确名称和前缀优先。键入不会触发网络读取。
 
@@ -101,7 +101,7 @@ OpenAPI 每次操作重新读取 Host 的私有凭证文件。依据[飞书错�
 
 ## 实时事件分类
 
-[聊天历史窗口](../../../../packages/connectors/src/human/history.ts)对飞书两种传输和 Slack 使用相同的默认值。常规采集没有游标时，从当前平台整秒往前取 7 天。原有游标、未完成的翻页和用户指定的日期范围各自沿用原边界。飞书只有根标识而缺少讨论串标识时可按根归组，直接回复只认原生父消息。
+[聊天历史窗口](../../../../packages/connectors/src/human/history.ts)对飞书两种传输和 Slack 使用相同的默认值。常规采集没有游标时，从当前平台整秒往前取 7 天。原有游标、未完成的翻页和用户指定的日期范围各自沿用原边界。
 
 Lark OpenAPI 与 Slack OpenAPI 的 `openLiveWindow(source, from)` 从启用时刻（UTC 毫秒，含下界）冻结实时首窗，不沿用普通采集的默认历史长度。首窗各页和重开同一未完成窗口都保留毫秒切点，飞书按整秒读取后再裁掉早于切点的记录。末页游标继续向前检查并回看边界秒，指定区间补采的末页则不续接。Host 仍须逐条按规则的实际启用时间判定新消息。
 
