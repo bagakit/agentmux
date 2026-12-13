@@ -65,7 +65,7 @@ Run these from the workspace root with the workspace dependencies available.
 | Command | Evidence |
 | --- | --- |
 | `pnpm --filter @agentmux/automation verify` | Builds Cadence, typechecks source and isolated tests, exercises the protocol and runtime, builds both exports and runs a Node consumer against them. |
-| `pnpm --filter @agentmux/automation verify:integration` | Builds the CLI and workspace dependencies. Tests the Core authority boundary, original Host, native SQLite recovery, isolated Unix socket, shared UI, Desktop bridge and editors. |
+| `pnpm --filter @agentmux/automation verify:integration` | Builds dependencies and typechecks the shared CLI, Core and Host integration tests against one set of source contracts. Tests the Core authority boundary, original Host, native SQLite recovery, isolated Unix socket, shared UI, Desktop bridge and editors. |
 | `node scripts/verify-quality-gates.mjs --run packages/automation:catalog` | Records source visits, rows returned and elapsed time, bound to the module revision and Git commit. |
 
 The package suite injects clocks, cancellation, failure and concurrent
