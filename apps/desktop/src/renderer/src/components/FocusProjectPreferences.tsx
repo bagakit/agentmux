@@ -15,7 +15,7 @@ import { useFocusZoneLayout, type FocusZoneLayout } from './FocusZoneLayoutToggl
 export type FocusDiscussionSlot = { active: boolean; container: HTMLElement | null; origin: import('./FocusAgentDerive').FocusDiscussionOrigin }
 export function FocusProjectPreferences({ projectKey, name, actions, discussion, layout, active = true, subject = 'Project' }: {
   layout?: FocusZoneLayout | undefined
-  active?: boolean; projectKey?: string | undefined; name: string; subject?: 'Project' | 'Collection'; actions?: ReactNode; discussion?: ((state: FocusDiscussionSlot) => ReactNode) | undefined
+  active?: boolean; projectKey?: string | undefined; name: string; subject?: 'Project' | 'Group'; actions?: ReactNode; discussion?: ((state: FocusDiscussionSlot) => ReactNode) | undefined
 }) {
   const zoneLayout = useFocusZoneLayout(layout, active)
   const projects = useAppStore(state => state.config?.focus?.projects)

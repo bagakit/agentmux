@@ -29,7 +29,7 @@ import { rememberFocusCardPlacement } from './FocusCardConnections'
 import { FocusCardRelations } from './FocusCardRelations'
 import { createFocusCardViewport, FocusContextCards } from './FocusContextCards'
 import { useFocusHierarchy } from '../lib/use-focus-hierarchy'
-import { deriveFocusProjectLanes, deriveRetainedFocusProjects, focusProjectMembers, retainedFocusProjectVisits, isRecentFocusProject, focusWorkspaceProject, focusProjectKey, focusLaneProjectKey, focusLanesByContext, type FocusProjectLane } from '../lib/focus-project-lanes'
+import { deriveFocusProjectLanes, deriveRetainedFocusProjects, focusProjectMembers, retainedFocusProjectVisits, isRecentFocusProject, focusWorkspaceProject, focusProjectKey, focusLanesByContext, type FocusProjectLane } from '../lib/focus-project-lanes'
 import { useFocusHistorySources } from '../lib/focus-history-sources'
 import { tabForFocusedSession, type ExecutionFocusPresentation } from '../lib/focus-tab-projection'
 import { FocusUnplacedSession } from './FocusUnplacedSession'
@@ -42,7 +42,7 @@ import { FocusSavedHistory } from './FocusSavedTaskRow'
 import { FocusScanLaneContent } from './FocusScanLaneContent'
 import { FocusWorkfaceControls, FocusWorkfaces, type FocusWorkfaceFilter, type FocusWorkfaceOpen } from './FocusWorkfaces'
 import type { FocusWorkfaceKind } from '../lib/focus-workfaces'
-import { filterFocusScanLanes, focusScanPreferenceKey, focusScanProjectKey, focusTopicContextKey, type FocusTopicHeading } from '../lib/focus-collection-lanes'
+import { filterFocusScanLanes, focusScanProjectFilters, focusScanPreferenceKey, focusScanProjectKey, focusTopicContextKey, type FocusTopicHeading } from '../lib/focus-collection-lanes'
 import { focusTimelineLanes, type FocusTimelineOrderSubject } from '../lib/focus-history-timeline'
 import { useFocusCollectionLanes } from '../lib/use-focus-collection-lanes'
 import { useFocusCardOrder, type FocusGroupChanges } from '../lib/use-focus-card-order'
@@ -599,6 +599,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     return { locations, sources, unplaced, descriptions, locationGroups }
   }, [searchResult, filterContexts, searchCatalog, executionHistory, tabs, config?.workspaces, config?.hosts, layouts])
 
+  const collectedLanes = useFocusCollectionLanes(allLanes, navigationCatalog, originContent, boardRowsRef, scanInteraction, visible)
+  const projectFilters = useMemo(() => focusScanProjectFilters([...collectedLanes, ...coordinationLanes]), [collectedLanes, coordinationLanes])
   const lanesByContext = useMemo(() => focusLanesByContext(filterLanes), [filterLanes])
   // The common Region choice is independent of both the project filter and Agent MRU.
   const resourceLaneIds = new Set(currentSurface && currentSurface.kind !== 'agent' && currentSurface.kind !== 'terminal'
@@ -613,7 +615,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const currentLaneId = currentContext ? currentLanes.length === 1 ? currentLanes[0]!.id : null
     : resourceLaneIds.size === 1 ? resourceLaneIds.values().next().value ?? null : null
   const projectsForRow = useCallback((row: typeof executionRows[number]) =>
-    [...new Set((lanesByContext.get(focusTopicContextKey(row.hostId, row.id)) ?? []).map(focusLaneProjectKey))], [lanesByContext])
+    [...new Set((lanesByContext.get(focusTopicContextKey(row.hostId, row.id)) ?? []).flatMap(lane => projectFilters.byLane.get(lane.id) ?? []))], [lanesByContext, projectFilters])
   const typesForRow = useCallback((row: typeof executionRows[number]): readonly FocusSourceType[] => {
     const key = focusTopicContextKey(row.hostId, row.id)
     const lanes = lanesByContext.get(key) ?? []
@@ -697,7 +699,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       useAppStore.getState().setFocusView('list')
     }
   }, [selectMapWorkface])
-  const collectedLanes = useFocusCollectionLanes(allLanes, navigationCatalog, originContent, boardRowsRef, scanInteraction, visible)
   // Both projections follow the same ordinary rows. A new recap changes neither rank input.
   const orderSubjects = useMemo(() => {
     const subjects = members.map<FocusTimelineOrderSubject>(({ id, hostId, name }, i) =>
@@ -724,8 +725,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const scanLanes = groupInteractions ? withGroupInteractions(collectedLanes, observedTimes!) : collectedLanes
   const orderedLanes = useFocusProjectOrder(scanLanes, taskScanVisible, focusLayoutRef, scanInteraction, config?.focus?.projects, projectOrder.by, projectOrder.revision)
   const boardLanes = useMemo(() => filterFocusScanLanes(orderedLanes,
-    lane => filters.projects.length === 0 || focusMatchesProject(focusLaneProjectKey(lane), filters.projects), filteredIds),
-  [orderedLanes, filters.projects, filteredIds])
+    lane => !filters.projects.length || !!projectFilters.byLane.get(lane.id)?.some(key => focusMatchesProject(key, filters.projects)), filteredIds),
+  [orderedLanes, filters.projects, filteredIds, projectFilters])
   const scansByContext = useMemo(() => focusLanesByContext(boardLanes), [boardLanes])
   const displayedCurrentLaneId = currentLaneId
   const rowsByLane = new Map<string, typeof filtered>()
@@ -800,12 +801,12 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     return () => { active = false; waitForLaneGrid.current = null; observer?.disconnect() }
   }, [visible, documentActive, hasBoardCards, hasBoardLanes, list])
   const projectOptions = useMemo(() => {
-    const options = [...new Map([...filterLanes.map(lane => ({ id: focusLaneProjectKey(lane), name: lane.labels[0]!, hostId: lane.hostId })),
+    const options = [...new Map([...projectFilters.options.values(),
       ...retainedProjects.map(item => ({ id: item.key, name: item.name, hostId: item.hostId }))].map(item => [item.id, item])).values()]
     const names = new Map<string, number>(), hosts = new Map(config?.hosts.map(host => [host.id, host.label]))
     for (const item of options) names.set(item.name, (names.get(item.name) ?? 0) + 1)
     return options.map(item => ({ ...item, name: names.get(item.name)! > 1 ? `${item.name} · ${hosts.get(item.hostId) || item.hostId}` : item.name, count: 0 }))
-  }, [filterLanes, retainedProjects, config?.hosts])
+  }, [projectFilters, retainedProjects, config?.hosts])
   const filterOptions = useMemo(() => {
     const states = new Map<FocusStateFilter, number>(), types = new Map<FocusSourceType, number>()
     if (!visible || !inspectingFilters) return { projects: projectOptions, states, types }

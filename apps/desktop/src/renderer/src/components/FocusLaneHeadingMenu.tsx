@@ -3,8 +3,9 @@ import * as ContextMenu from '@radix-ui/react-context-menu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { ReactNode } from 'react'
 import type { TopicCategory } from '@agentmux/core/control'
+import type { ProjectOverview } from '../lib/project-topic-navigation'
 import type { FocusScanLane } from '../lib/focus-collection-lanes'
-import { categorySpaceIconTarget, folderSpaceIconTarget, type SpaceIconTarget } from '../lib/space-object-appearance'
+import { projectOverviewIconTarget, folderSpaceIconTarget, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { formatSpaceAddress } from '@agentmux/core/sharing'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { useAppStore } from '../store'
@@ -17,7 +18,7 @@ import { WorkbenchMenuSubmenu } from './WorkbenchMenuSubmenu'
 const DisclosureIcon = semanticIconComponent('navigation.disclosure')
 const CollectionIcon = semanticIconComponent('object.folder')
 
-type HeadingLane = Pick<FocusScanLane, 'workspaceId' | 'projectWorkspaceId' | 'hostId' | 'path' | 'objectKind' | 'collection'>
+type HeadingLane = Pick<FocusScanLane, 'workspaceId' | 'projectWorkspaceId' | 'hostId' | 'path' | 'objectKind' | 'collection'> & { topicSection?: boolean }
 
 /** Only the heading is a trigger. Agent cards retain their own original menu. */
 export function FocusLaneHeadingMenu({ lane, children, enabled = false, collapsed = false, onToggleCollection, onChangeIcon, onRename }: {
@@ -71,18 +72,18 @@ function CollectionHeadingMenuItems({ lane, collapsed, onToggle, onChangeIcon, o
   const currentCategories = useAppStore(state => state.topicCategories)
   const reportError = useAppStore(state => state.reportError)
   const categories = lane.collection?.confirmed ? lane.collection.categories : []
-  function actions(category: TopicCategory) {
+  function actions(category: ProjectOverview) {
     // topics IPC targets the original local owner and has no Host argument.
     // A same-ID/revision Category from another Host is never a local write target.
-    const original = category.hostId === lane.hostId && category.hostId === 'local' &&
+    const original = category.categoryId !== undefined && category.hostId === lane.hostId && category.hostId === 'local' &&
       config?.hosts.some(host => host.id === category.hostId && host.kind === 'local')
       ? currentCategories.find(current => current.hostId === category.hostId &&
         current.categoryId === category.categoryId && current.spaceId === category.spaceId) : undefined
-    return { target: categorySpaceIconTarget(category),
-      ...(original ? { onChangeIcon: () => onChangeIcon(categorySpaceIconTarget(original)), onRename: () => onRename(original) } : {}),
+    return { target: projectOverviewIconTarget(category),
+      ...(original ? { onChangeIcon: () => onChangeIcon(projectOverviewIconTarget(original)), onRename: () => onRename(original) } : {}),
       onCopyLink: () => void copyTextToClipboard(formatSpaceAddress({ spaceId: category.spaceId }), reportError) }
   }
-  function source(category: TopicCategory) {
+  function source(category: ProjectOverview) {
     return <ContextMenu.Label className="tab-context-menu__hint">Host · {config?.hosts.find(host => host.id === category.hostId)?.label ?? category.hostId}</ContextMenu.Label>
   }
   return <>
@@ -92,7 +93,7 @@ function CollectionHeadingMenuItems({ lane, collapsed, onToggle, onChangeIcon, o
           {source(category)}{categoryMenuItems(ContextMenu.Item, ContextMenu.Separator, actions(category), changeIcon)}
         </WorkbenchMenuSubmenu>)}
     {onToggle ? <>{categories.length ? <ContextMenu.Separator className="tab-context-menu__separator" /> : null}
-      <ContextMenu.Item className="tab-context-menu__item" onSelect={onToggle}><DisclosureIcon size={14} /><span>{collapsed ? 'Expand Collection' : 'Collapse Collection'}</span></ContextMenu.Item>
+      <ContextMenu.Item className="tab-context-menu__item" onSelect={onToggle}><DisclosureIcon size={14} /><span>{collapsed ? 'Expand' : 'Collapse'} {lane.topicSection ? 'Topics' : categories.length === 1 ? 'project' : 'group'}</span></ContextMenu.Item>
     </> : null}
   </>
 }
