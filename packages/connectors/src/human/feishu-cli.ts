@@ -6,7 +6,7 @@ import { feishuMessageParts, feishuResourceType } from './feishu-content.js'
 import { resourceUnavailable } from './message-resource.js'
 import { feishuConversationAvatar } from './feishu-avatar.js'
 import { AgentMuxError, type UserContextChannel } from '@agentmux/core'
-import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, messagePage, messagePageBytes, messages } from './feishu-history.js'
+import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, messagePage, messagePageBytes, messages, topicPage, type MessagePath } from './feishu-history.js'
 import { discoveryCursor, discoverySize } from './discovery.js'
 import { openHistoryWindow } from './history.js'
 import { accountChanged, larkCli, loginRequired, unconfirmed } from './lark-cli.js'
@@ -91,7 +91,7 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
   }
   const asUser = ['--as', 'user', '--profile', self.profile, '--json', '--jq', '.']
   // --jq . requires JSON instead of letting the CLI save a binary response.
-  function get(path: typeof identityPath | typeof chats | typeof messages | `/im/v1/chats/${string}`) {
+  function get(path: typeof identityPath | typeof chats | MessagePath | `/im/v1/chats/${string}`) {
     return ['api', 'GET', '/open-apis' + path, ...asUser, '--params', '-']
   }
   async function read(args: string[], params: Record<string, string> | undefined, assertCurrent?: () => Promise<void>, limit?: number) {
@@ -129,8 +129,8 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
         await rm(folder, { recursive: true, force: true }).catch(resourceUnavailable)
       }
     },
-    read(path: typeof chats | typeof messages, params: Record<string, string>, assertCurrent: () => Promise<void>) {
-      return read(get(path), params, assertCurrent, path === messages ? messagePageBytes : undefined)
+    read(path: typeof chats | MessagePath, params: Record<string, string>, assertCurrent: () => Promise<void>) {
+      return read(get(path), params, assertCurrent, path === chats ? undefined : messagePageBytes)
     },
     chat(channelId: string, assertCurrent: () => Promise<void>) {
       return read(get(`/im/v1/chats/${encodeURIComponent(channelId)}`), {}, assertCurrent)
@@ -156,7 +156,7 @@ export function createFeishuCliContextChannel(): UserContextChannel {
       const user = await verify(selection(source.accountId), signal)
       return user.resource(event, key, current)
     },
-    capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'on-demand'],
+    capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'range', 'edits', 'deletions', 'on-demand'],
     selfSenderId(accountId) { return parseAccount(accountId)?.openId },
     nativeAccount(accountId) {
       const account = parseAccount(accountId)
@@ -196,6 +196,13 @@ export function createFeishuCliContextChannel(): UserContextChannel {
       return page.decode(await user.read(chats, { ...page.params, types: 'p2p,group' }, assertCurrent))
     },
     openWindow: openHistoryWindow,
+    async collectTopic(input, anchor, cursor, assertCurrent, signal) {
+      const source = { ...input }
+      if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId)) throw sourceInvalid()
+      const readTopic = topicPage(source, anchor, cursor)
+      const user = await verify(selection(source.accountId), signal)
+      return readTopic((path, params) => user.read(path, params, assertCurrent))
+    },
     async collect(input, cursor, assertCurrent, signal, options) {
       const source = { ...input }
       if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId) || options?.automation) throw sourceInvalid()

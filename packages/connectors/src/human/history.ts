@@ -3,7 +3,8 @@ import { AgentMuxError, parseContextRange, type ContextRange, type ContextSignal
 // Keep the native whole-second window across restarts, including the exact
 // millisecond cut for a backfill or the start of a live watch. An absent page means exhausted.
 type Window = { start: number; end: number; range?: ContextRange; liveFrom?: number }
-type Cursor = Window & { page?: string | null; probe?: string; count?: number }
+type Progress = { page?: string | null; probe?: string; count?: number }
+type Cursor = Window & Progress
 const encode = ({ accountId, channelId }: ContextSource, window: Cursor) =>
   JSON.stringify({ accountId, channelId, ...window })
 const validToken = (value: unknown): value is string =>
@@ -60,8 +61,39 @@ export function openHistoryWindow(source: ContextSource, cursor: string | null, 
   return encode(source, { start, end, ...(range && { range }), ...(liveFrom !== undefined && { liveFrom }), page: null })
 }
 
+// One checkpoint per doubling interval detects long token cycles with
+// bounded metadata, including after reopening the Host.
+function advance(source: ContextSource, { page, probe, count = 0 }: Progress, next: string) {
+  if (!validToken(next) || next === page || next === probe) return invalid(source)
+  return { page: next, count: count + 1, probe: !probe || (count & (count + 1)) === 0 ? next : probe }
+}
+
+/** Topics have no native date filter. A topic cursor cannot open a chat
+ * window, another account's copy of this thread or a different topic. */
+export function topicHistory(source: ContextSource, threadId: string, cursor: string | null) {
+  const { adapterId, accountId, channelId } = source
+  const scope = { adapterId, accountId, channelId, threadId }
+  let progress: Progress = {}
+  if (cursor !== null) {
+    let saved: typeof scope & Progress
+    try { saved = JSON.parse(cursor) } catch { return invalid(source) }
+    if (saved?.adapterId !== adapterId || saved.accountId !== accountId || saved.channelId !== channelId ||
+        saved.threadId !== threadId || !validToken(saved.page) || !validToken(saved.probe) ||
+        typeof saved.count !== 'number' || !Number.isSafeInteger(saved.count) || saved.count < 1) return invalid(source)
+    progress = saved
+  }
+  return {
+    page: progress.page,
+    result(events: ContextSignal[], next: string | undefined) {
+      const checkpoint = next === undefined ? scope : { ...scope, ...advance(source, progress, next) }
+      return { events, cursor: JSON.stringify(checkpoint), more: next !== undefined }
+    }
+  }
+}
+
 export function historyWindow(source: ContextSource, cursor: string | null, end: 'inclusive-second' | 'exclusive') {
-  const { page, probe, count = 0, ...window } = restore(source, cursor)
+  const progress = restore(source, cursor)
+  const { page, probe: _, count: __, ...window } = progress
   return {
     ...window, page,
     result(items: ContextSignal[], next: string | undefined) {
@@ -73,11 +105,7 @@ export function historyWindow(source: ContextSource, cursor: string | null, end:
       const events = range ? items.filter(({ at }) => at >= range.from && at < range.to) :
         window.liveFrom === undefined ? items : items.filter(({ at }) => at >= window.liveFrom!)
       if (next === undefined) return { events, cursor: encode(source, window), more: false }
-      // One checkpoint per doubling interval detects long token cycles
-      // with bounded metadata, including after reopening the Host.
-      if (!validToken(next) || next === page || next === probe) return invalid(source)
-      const saved = { ...window, page: next, count: count + 1,
-        probe: !probe || (count & (count + 1)) === 0 ? next : probe }
+      const saved = { ...window, ...advance(source, progress, next) }
       return { events, cursor: encode(source, saved), more: true }
     }
   }

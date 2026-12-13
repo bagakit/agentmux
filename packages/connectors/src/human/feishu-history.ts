@@ -1,9 +1,9 @@
 import { discoveryLimits } from '@agentmux/core/context-discovery'
-import { AgentMuxError, parseContextSignal, type ContextSignal, type ContextSource } from '@agentmux/core'
+import { AgentMuxError, parseContextSignal, type ContextRange, type ContextSignal, type ContextSource } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuIdentity, feishuTextBody } from '../adapters/feishu/protocol.js'
 import { discoveryCursor, discoveryPage, discoverySize, invalidDiscovery } from './discovery.js'
 import { feishuMentionLabels, feishuSenderName } from './feishu-content.js'
-import { historyWindow } from './history.js'
+import { historyWindow, topicHistory } from './history.js'
 
 export const chats = '/im/v1/chats'
 export const messages = '/im/v1/messages'
@@ -145,30 +145,63 @@ export function directSearchPage(data: Record<string, unknown>, transport: 'cli'
   return { conversations, ...(partial && { partial }), ...(data.has_more && { refine: true as const }) }
 }
 
+const messageOptions = {
+  sort_type: 'ByCreateTimeAsc', page_size: String(pageSize),
+  card_msg_content_type: 'user_card_content', with_sender_name: 'true'
+}
+
+function decodeMessages(data: Record<string, unknown>, chat: string, filter: { range?: ContextRange; threadId?: string }) {
+  if (!Array.isArray(data.items) || data.items.length > pageSize || typeof data.has_more !== 'boolean') return invalid()
+  const next = data.has_more ? feishuIdentity(data.page_token) : undefined
+  const rows: Record<string, unknown>[] = []
+  const events: ContextSignal[] = []
+  for (const item of data.items) {
+    const row = record(item)
+    const at = creationTime(row, chat)
+    if (filter.threadId && row.thread_id !== filter.threadId) return invalid()
+    // Backfill requests round outwards to native seconds. Do not let
+    // content outside the requested millisecond cut block this page.
+    if (filter.range && (at < filter.range.from || at >= filter.range.to)) continue
+    rows.push(row)
+    events.push(project(row, at))
+  }
+  return { rows, events, next }
+}
+
 export function messagePage(source: ContextSource, cursor: string | null) {
   const window = historyWindow(source, cursor, 'inclusive-second')
   const params = {
-    container_id_type: 'chat', container_id: source.channelId, sort_type: 'ByCreateTimeAsc',
-    page_size: String(pageSize), start_time: String(window.start), end_time: String(window.end),
-    card_msg_content_type: 'user_card_content', with_sender_name: 'true', ...(window.page && { page_token: window.page })
+    ...messageOptions, container_id_type: 'chat', container_id: source.channelId,
+    start_time: String(window.start), end_time: String(window.end), ...(window.page && { page_token: window.page })
   }
   return {
     params, window,
     decode(data: Record<string, unknown>) {
-      if (!Array.isArray(data.items) || data.items.length > pageSize || typeof data.has_more !== 'boolean') return invalid()
-      const next = data.has_more ? feishuIdentity(data.page_token) : undefined
-      const rows: Record<string, unknown>[] = []
-      const events: ContextSignal[] = []
-      for (const item of data.items) {
-        const row = record(item)
-        const at = creationTime(row, source.channelId)
-        // Backfill requests round outwards to native seconds. Do not let
-        // content outside the requested millisecond cut block this page.
-        if (window.range && (at < window.range.from || at >= window.range.to)) continue
-        rows.push(row)
-        events.push(project(row, at))
-      }
+      const { rows, events, next } = decodeMessages(data, source.channelId, window)
       return { rows, events, result: window.result(events, next) }
     }
+  }
+}
+
+export type MessagePath = typeof messages | `${typeof messages}/${string}`
+type ReadMessages = (path: MessagePath, params: Record<string, string>) => Promise<Record<string, unknown>>
+
+/** Older local groupings can use root_id as threadId. Confirm the native
+ * thread_id on the original message before opening a new topic traversal. */
+export function topicPage(source: ContextSource, { id, threadId }: { id: string; threadId: string }, cursor: string | null) {
+  if (!/^om_[\w-]+$/u.test(id) || !/^omt?_[\w-]+$/u.test(threadId)) return invalid()
+  const topic = topicHistory(source, threadId, cursor)
+  return async (read: ReadMessages) => {
+    if (cursor === null) {
+      const anchor = await read(`${messages}/${id}`, { card_msg_content_type: messageOptions.card_msg_content_type })
+      if (!Array.isArray(anchor.items) || anchor.items.length !== 1) return invalid()
+      const row = record(anchor.items[0])
+      if (row.message_id !== id || row.chat_id !== source.channelId || row.thread_id !== threadId ||
+          row.deleted !== undefined && row.deleted !== false) return invalid()
+    }
+    const data = await read(messages, { ...messageOptions, container_id_type: 'thread', container_id: threadId,
+      ...(topic.page && { page_token: topic.page }) })
+    const { events, next } = decodeMessages(data, source.channelId, { threadId })
+    return topic.result(events, next)
   }
 }

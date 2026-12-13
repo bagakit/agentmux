@@ -4,7 +4,7 @@ import { feishuConversationAvatar } from './feishu-avatar.js'
 import { createHash } from 'node:crypto'
 import { ContextAccessError, readPage, userToken } from './access.js'
 import { accountIdFor, listAccounts } from './account-store.js'
-import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, invalid, messagePage, messagePageBytes, messages, record } from './feishu-history.js'
+import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, invalid, messagePage, messagePageBytes, messages, record, topicPage } from './feishu-history.js'
 import { openHistoryWindow, openLiveWindow } from './history.js'
 import { AgentMuxError, type ContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { FEISHU_MESSAGE_BODY_BYTES, feishuTextBody } from '../adapters/feishu/protocol.js'
@@ -107,7 +107,7 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
       })
       return readMessageResource(response)
     },
-    capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'range', 'edits', 'deletions', 'send', 'automation'],
+    capabilities: ['account', 'discover', 'search-groups', 'search-direct', 'history', 'topic-history', 'range', 'edits', 'deletions', 'send', 'automation'],
     selfSenderId(accountId) { return isOpenId(accountId) ? accountId : undefined },
     nativeAccount(accountId) {
       return isOpenId(accountId) ? { namespace: 'feishu', accountId } : undefined
@@ -151,6 +151,16 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
     },
     openWindow: openHistoryWindow,
     openLiveWindow,
+    async collectTopic(input, anchor, cursor, assertCurrent, signal) {
+      const source = { ...input }
+      const readTopic = topicPage(source, anchor, cursor)
+      const token = await authenticate(source, directory, signal)
+      return readTopic(async (path, params) => {
+        await assertCurrent()
+        signal?.throwIfAborted()
+        return request(path + '?' + new URLSearchParams(params), token, signal)
+      })
+    },
     async collect(input, cursor, assertCurrent, signal, options) {
       const automation = options?.automation === true
       const source = { ...input }
