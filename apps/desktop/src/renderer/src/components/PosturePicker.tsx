@@ -7,6 +7,7 @@ import { SelectionField } from './SelectionField'
 import { AgentConfigurationRequestError } from '../lib/agent-configuration-request'
 
 const ThemeStatusAuthorizedIcon = semanticIconComponent('status.authorized')
+const SelectedIcon = semanticIconComponent('status.selected')
 const SessionSettingsIcon = semanticIconComponent('object.settings')
 
 
@@ -201,7 +202,7 @@ export function NativeConfigurationPicker({ snapshot, information, turnModelId, 
                   {option.type === 'boolean'
                     ? <DropdownMenu.CheckboxItem checked={option.currentValue} className="tab-context-menu__item"
                         onCheckedChange={() => void apply(option.id, !option.currentValue, snapshot.revision)}>
-                        <DropdownMenu.ItemIndicator>✓ </DropdownMenu.ItemIndicator>
+                        <DropdownMenu.ItemIndicator><SelectedIcon size={12} /></DropdownMenu.ItemIndicator>
                         {option.name}
                       </DropdownMenu.CheckboxItem>
                     : <DropdownMenu.RadioGroup value={option.currentValue} onValueChange={value => {
@@ -212,7 +213,7 @@ export function NativeConfigurationPicker({ snapshot, information, turnModelId, 
                             {choice.group && choice.group.id !== option.choices[index - 1]?.group?.id &&
                               <DropdownMenu.Label>{choice.group.name}</DropdownMenu.Label>}
                             <DropdownMenu.RadioItem value={choice.value} className="tab-context-menu__item" title={choice.description}>
-                              <DropdownMenu.ItemIndicator>✓ </DropdownMenu.ItemIndicator>
+                              <DropdownMenu.ItemIndicator><SelectedIcon size={12} /></DropdownMenu.ItemIndicator>
                               {choice.name}
                             </DropdownMenu.RadioItem>
                           </div>

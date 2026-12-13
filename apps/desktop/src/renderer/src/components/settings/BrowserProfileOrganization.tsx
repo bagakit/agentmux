@@ -10,6 +10,7 @@ import { api } from '../../lib/api'
 import * as Menu from '../HoverDropdownMenu'
 import { DocumentOverlayPortal } from '../WindowOverlayHost'
 
+const CloseIcon = semanticIconComponent('action.close')
 const MoreIcon = semanticIconComponent('action.more')
 const NextIcon = semanticIconComponent('navigation.next')
 type FolderDraft = { kind: 'new'; name: string } | { kind: 'rename'; id: string; name: string }
@@ -83,7 +84,7 @@ export function BrowserProfileOrganization({ profile, folders, revision, busy, r
     <p className="browser-profile-editor__quiet">Deleting a folder keeps its Profiles and their sign-ins.</p>
     <div className="browser-profile-organization__tags" aria-label="Profile tags">
       {tags.map(name => <span key={name} className="browser-profile-organization__tag">{name}<button type="button" aria-label={`Remove tag ${name}`} disabled={busy}
-        onClick={() => void onEdit({ tags: tags.filter(value => value !== name) })}>×</button></span>)}
+        onClick={() => void onEdit({ tags: tags.filter(value => value !== name) })}><CloseIcon size={12} /></button></span>)}
     </div>
     <div className="browser-profile-organization__tag-draft">
       <TextInput aria-label="New Profile tag" placeholder="Add a tag" value={tag} maxLength={128} onChange={event => setTag(event.target.value)}

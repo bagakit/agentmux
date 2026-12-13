@@ -1,3 +1,4 @@
+import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BaseEdge, getViewportForBounds, Position, ReactFlow, useNodesState, type Edge, type EdgeProps, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
 import '@xyflow/react/dist/base.css'
@@ -16,6 +17,8 @@ import { MeshPorts, MeshSavedClient, MeshSavedHost, SAVED_CLIENT_ID, SavedConnec
 import { SavedDeviceNode, SavedDeviceDetails, type DeviceNode } from './MeshSavedDevices'
 import { savedDeviceLabel, type SavedDevice } from '../../lib/saved-mesh-devices'
 
+const SelectedIcon = semanticIconComponent('status.selected')
+
 type PeerNode = Node<{ peer: MeshTopologyPeer; sharedLocal: boolean; selected: boolean; onPath: boolean; relaying?: 'available' | 'adopted'; dimmed: boolean; onSelect(id: string): void }, 'meshPeer'>
 type MapNode = PeerNode | SavedHostNode | SavedClientNode | DeviceNode
 type MapEdge = Edge
@@ -33,7 +36,7 @@ function MeshPeer({ data }: NodeProps<PeerNode>) {
     : relaying === 'available' ? 'RELAY · AVAILABLE' : peer.ingress.length ? 'GATEWAY INGRESS' : 'PEER'
   return <><MeshPorts type="target" />
     <button type="button" className="mesh-explorer-node nopan" data-peer-state={peer.state} data-shared-local={sharedLocal || undefined} data-on-path={data.onPath || undefined} data-dimmed={data.dimmed || undefined} aria-pressed={data.selected} onClick={() => data.onSelect(peer.id)}>
-      <span className="mesh-explorer-node__kind"><span className="mesh-explorer-node__socket" aria-hidden="true" />{role}{data.selected ? <span aria-label="Selected">✓</span> : null}</span>
+      <span className="mesh-explorer-node__kind"><span className="mesh-explorer-node__socket" aria-hidden="true" />{role}{data.selected ? <span aria-label="Selected"><SelectedIcon size={12} /></span> : null}</span>
       <strong title={peer.id}>{sharedLocal && !peer.publication?.displayName ? 'This device' : meshPeerLabel(peer)}</strong>
       <span className="mesh-explorer-node__state">{sharedLocal ? 'Saved links · Relay' : meshPeerState(peer)}{peer.rttMs === null ? '' : ` · ${meshRtt(peer.rttMs)}`}</span>
     </button><MeshPorts type="source" /></>

@@ -1,3 +1,4 @@
+import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { NativeSelect } from '@agentmux/client-ui/input'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
@@ -7,6 +8,9 @@ import { AgentProviderIcon } from '@agentmux/client-ui/components/AgentProviderI
 import { BrowserControlBoundary } from '../BrowserControlBoundary'
 import { BrowserOperationStatus } from '../BrowserOperationSurface'
 import type { BrowserOperation } from '@agentmux/browser/model'
+
+const CloseIcon = semanticIconComponent('action.close')
+const SendIcon = semanticIconComponent('action.submit')
 
 const targets = [{ x: .23, y: .39 }, { x: .72, y: .39 }, { x: .72, y: .72 }] as const
 type PreviewPhase = 'running' | 'observing' | 'script' | 'navigating' | 'waiting' | 'completed' | 'human'
@@ -86,7 +90,11 @@ export function BrowserAgentControlPreview({ preferences, active, dirty, preview
         <div className="browser-agent-preview__sample-row"><span>Design review<small>Ready to share</small></span><span className="browser-agent-preview__sample-button">Open details ↗</span></div>
         <div className="browser-agent-preview__sample-lines"><i /><i /><i /></div>
       </div>
-      {preferences.showDiscussion && operating ? <div className="browser-agent-preview__discussion"><strong>Message sample Agent <span>×</span></strong><span>Your comment about this step…</span><small>Browser · step {step + 1}<b>↑</b></small></div> : null}
+      {preferences.showDiscussion && operating ? <div className="browser-agent-preview__discussion">
+        <strong>Message sample Agent <span><CloseIcon size={10} /></span></strong>
+        <span>Your comment about this step…</span>
+        <small>Browser · step {step + 1}<b><SendIcon size={12} /></b></small>
+      </div> : null}
       <div className="browser-agent-preview__effects" ref={attachEffects} aria-hidden="true">
         {shadow && createPortal(<>
           <style>{browserAgentEffectsCss(preferences)}</style>

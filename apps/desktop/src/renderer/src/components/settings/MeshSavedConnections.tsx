@@ -1,3 +1,4 @@
+import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { HostConfig } from '../../../../shared/contracts'
@@ -6,6 +7,8 @@ import { hostConnectionSummary, hostTransportLabel } from '../../lib/host-transp
 import { useAppStore } from '../../store'
 import { HostIcon } from '../HostBadge'
 import { useHostConnectionHint } from '../HostConnectionTooltip'
+
+const SelectedIcon = semanticIconComponent('status.selected')
 
 export type SavedHostNode = Node<{ host: HostConfig; selected: boolean; dimmed: boolean; onSelect: (id: string) => void }, 'savedHost'>
 export type SavedClientNode = Node<Record<string, never>, 'savedClient'>
@@ -26,7 +29,7 @@ export function MeshSavedHost({ data }: NodeProps<SavedHostNode>) {
     <MeshPorts type="target" />
     <button type="button" className="mesh-explorer-node mesh-saved-host nopan" data-host-node={host.id} data-dimmed={dimmed || undefined}
       aria-pressed={selected} title={connection.detail} onClick={() => onSelect(host.id)}>
-      <span className="mesh-explorer-node__kind"><HostIcon kind={host.kind} size={12} />{hostTransportLabel(host)}{selected ? <span aria-label="Selected">✓</span> : null}</span>
+      <span className="mesh-explorer-node__kind"><HostIcon kind={host.kind} size={12} />{hostTransportLabel(host)}{selected ? <span aria-label="Selected"><SelectedIcon size={12} /></span> : null}</span>
       <strong>{host.label}</strong>
       <span className="mesh-explorer-node__state">{connection.summary.replace(/^Current: /, '')}</span>
     </button>
