@@ -16,7 +16,7 @@ module.exports = async ({ win, report, read, until, capture, paint }) => {
   const click = async (selector, button = 'left', index = 0) => {
     const node = 'document.querySelectorAll(' + JSON.stringify(selector) + ')[' + index + ']'
     await until(selector, node + '?.getBoundingClientRect().width > 0')
-    await read('if (!' + node + '.closest("[data-project-home]")) ' + node + '.scrollIntoView({block:"nearest"})')
+    await read('if (!' + node + '.closest(".project-home-surface")) ' + node + '.scrollIntoView({block:"nearest"})')
     await paint()
     const point = await read(`(() => {
       const element = ${node}
@@ -61,11 +61,24 @@ module.exports = async ({ win, report, read, until, capture, paint }) => {
     .filter(node => node.querySelector('[data-space-pin-owner]') && getComputedStyle(node).backgroundColor !== 'rgba(0, 0, 0, 0)')
     .map(node => node.dataset.spaceFolder)`)
   assert.deepEqual(grouped.sort(), pins)
+  const overview = '[aria-label="Projects with Topics"]'
+  const members = [ids.hybrid, ids.inbox, ids.library].map(id => rows.find(row => row.id === id).name)
+  const cards = members.map(name => '.project-home__card[aria-label=' + JSON.stringify(name) + '] button')
+  await click('[data-space-nav="space:topics"]')
+  await until('All Topics overview', query(overview) + '?.checkVisibility()')
+  await resize(760, 560)
+  const globalHome = await capture('all-topics-narrow-dark', 'All Topics shows only projects with Topics', cards, overview)
+  assert.deepEqual([...globalHome.cards].sort(), [...members].sort())
+  await click(overview + ' ' + cards[0])
+  await until('Original project from All Topics', query('[data-project-home]') + '?.dataset.projectHomeSpace === ' + JSON.stringify(ids.hybrid))
+  assert.equal(await read('topicsQuality.facts().selection.spaceId'), ids.hybrid)
+  report.assertions.push({ name: 'all-topics-projects', members, selected: ids.hybrid, passed: true })
+  await resize(1200, 800)
   await home(ids.inbox)
   await until('Default project monogram', query(project(ids.inbox)) + '?.querySelector("[data-monogram]")?.textContent === "I"')
   const tab = '[aria-label="Open tabs"] button'
   await until('Original Agent Tab', query(tab) + '?.textContent.includes("Interview follow-up")')
-  assert.ok(await read(query(tab) + '?.innerText.includes("Shared Agent tab")'))
+  assert.ok(await read(query(tab) + '?.innerText.includes("Shared across projects")'))
   await capture('projects-inbox-dark', 'Inbox, pinned Topic, Git branch and registered projects', [tab])
   await resize(760, 560)
   await capture('projects-inbox-narrow-dark', 'The shared Agent tab is visible without scrolling', [tab])
@@ -97,12 +110,14 @@ module.exports = async ({ win, report, read, until, capture, paint }) => {
   await home(ids.hybrid)
   await click('[data-surface-tools-toggle][aria-pressed="true"]')
   await until('Collapsed directory', query(browse) + '?.checkVisibility()')
+  assert.equal(await read(query('[aria-label="Topics"] ' + browse) + '?.innerText'), 'View all 6')
   const topicActions = [browse, topics + ':nth-of-type(1)', topics + ':nth-of-type(2)']
   await capture('projects-combined-collapsed-dark', 'Project Home offers choices while the directory is closed', topicActions)
   await click(browse)
   await expectDirectory()
   await click('[aria-label="Show Knowledge"]')
   await until('Project Knowledge', query('.topic-navigation-panel__knowledge') + '?.checkVisibility()')
+  assert.equal(await read(query('[aria-label="Open project Knowledge"]') + '?.checkVisibility()'), false)
   await resize(760, 560)
   await capture('projects-combined-narrow-dark', 'Choose a Topic while reading project Knowledge', topicActions)
   const choices = await read(`[...document.querySelectorAll('${topics}')].map(node => node.querySelector('strong')?.innerText)`)

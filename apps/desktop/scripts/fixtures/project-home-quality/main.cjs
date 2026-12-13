@@ -36,11 +36,11 @@ app.whenReady().then(async () => {
       } while (Date.now() < deadline)
       throw new Error(`Scene not ready: ${label}`)
     }
-    const capture = async (name, label, required = []) => {
+    const capture = async (name, label, required = [], surface = '[data-project-home]') => {
       await paint()
       await new Promise(resolve => setTimeout(resolve, 160))
       const geometry = await read(`(() => {
-        const node = document.querySelector('[data-project-home]')
+        const node = document.querySelector(${JSON.stringify(surface)})
         const rect = node.getBoundingClientRect()
         const targets = ${JSON.stringify(required)}.map(selector => {
           const target = node.querySelector(selector)
