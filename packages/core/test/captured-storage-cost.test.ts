@@ -137,6 +137,7 @@ it('measures committed tool results and reads the complete original page through
         const selected = await new AgentMuxFileAgentSessionStore(path).readCapturedHistory(id, exact)
         const lookup = probe.stats()
         expect(lookup.failures).toBe(0)
+        expect(lookup.readBytes).toBeGreaterThan(0)
         expect(selected.records).toEqual([page.records[0]])
         probe.reset()
         expect(await append(original)).toMatchObject({ changed: false, stream: last.stream, position: last.position })
@@ -174,6 +175,7 @@ it('measures committed tool results and reads the complete original page through
   // Two durable transactions per append (original and both projections),
   // plus stream setup. Instrumented at the existing SQLite VFS boundary.
   for (const sample of samples) expect(benchmark[sample]!.syncs, sample).toBeLessThanOrEqual(3 * (2 * count + 2))
+  expect(small.appendReadBytes).toBeLessThan(3 * 1024 * 1024)
   expect(small.writeBytes).toBeLessThan(2 * 1024 * 1024)
   expect(small.readBytes).toBeLessThan(128 * 1024)
   expect(small.previewReadBytes).toBeLessThan(128 * 1024)

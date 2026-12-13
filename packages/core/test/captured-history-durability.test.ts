@@ -111,6 +111,15 @@ async function bounded<T>(promise: Promise<T>, label: string) {
   try { return await Promise.race([promise, timeout]) } finally { clearTimeout(timer!) }
 }
 
+function observeDatabaseClose(path: string, observe: () => void) {
+  const close = DatabaseSync.prototype.close
+  vi.spyOn(DatabaseSync.prototype, 'close').mockImplementation(function (this: DatabaseSync) {
+    const matches = this.location('main') === path
+    close.call(this)
+    if (matches) observe()
+  })
+}
+
 describe('original captured SQLite durability and bounded source consumption', () => {
   it('lets another Session commit while an actual cold import read is blocked and preserves same-Session order', async () => {
     const f = await fixture(), legacy = await writeCapturedLegacyFixture(f.path, capturedStorageRecords(2))
@@ -149,6 +158,23 @@ describe('original captured SQLite durability and bounded source consumption', (
     try { await expect(client.sessionTimeline(sid)).rejects.toMatchObject({ code: 'UNKNOWN_AGENT_SESSION' }) }
     finally { await client.dispose() }
     expect(await readFile(legacy.path)).toEqual(legacy.original)
+  })
+
+  it('cancels a writer waiting on a shared import without cancelling the original reader', async () => {
+    const f = await fixture(), legacy = await writeCapturedLegacyFixture(f.path, capturedStorageRecords(2))
+    const gate = blockOriginalRead(legacy.path), controller = new AbortController()
+    const reader = collectCapturedStorage(f.store)
+    try {
+      await bounded(gate.entered, 'The original reader never started its import')
+      // Abort just after the joining writer's committed observation closes.
+      observeDatabaseClose(f.path, () => controller.abort())
+      const writer = f.store.applyTimelineMutation({ type: 'update', agentSessionId: sid, itemId: legacy.target.id,
+        updatedAt: _historyFixtureEpoch(0, 21, 0), title: 'cancelled contribution' }, controller.signal)
+      await expect(bounded(writer, 'The writer stayed attached to a blocked import')).rejects.toMatchObject({ name: 'AbortError' })
+      expect(faults.streams[0]?.destroyed).toBe(false)
+    } finally { gate.release(); await reader }
+    expect((await reader).records.map(record => record.item)).toEqual([...legacy.expected].reverse())
+    expect((await exact(f.store, legacy.target.id)).item).toEqual(legacy.completed)
   })
 
   it('aborts the actual cold import descriptor with no late mutation and retries the same original source', async () => {
@@ -303,6 +329,44 @@ describe('original captured SQLite durability and bounded source consumption', (
     expect(await readFile(seeded.path)).toEqual(source)
   })
 
+  it('uses one committed preparation reader for ready appends, replacements and replays', async () => {
+    const f = await fixture(), [message, tool] = capturedStorageRecords(1)
+    await append(f.store, [message!])
+    let handles = 0
+    observeDatabaseClose(f.path, () => { handles++ })
+    const complete = { ...tool!, status: 'complete' as const }
+    for (const [index, item] of [tool!, complete, complete].entries()) {
+      handles = 0
+      const commit = await f.store.applyTimelineMutation({ type: index === 1 ? 'upsert' : 'append', agentSessionId: sid, item })
+      expect(commit.changed).toBe(index < 2)
+      // One committed reader, one original writer and at most one derived writer.
+      expect(handles).toBeGreaterThan(0)
+      expect(handles).toBeLessThanOrEqual(3)
+    }
+  })
+
+  it('moves the same captured head between recent windows only when its kind or activity changes', async () => {
+    const f = await fixture(), records = capturedStorageRecords(1)
+    const tool = records[1]!, activity = records[2]!
+    const db = new DatabaseSync(f.path)
+    try {
+      db.exec(`CREATE TABLE recent_changes (sequence INTEGER, kind TEXT, activity INTEGER);
+        CREATE TRIGGER observe_recent AFTER UPDATE OF kind,activity ON captured_record_heads
+        BEGIN INSERT INTO recent_changes VALUES (NEW.latest_sequence, NEW.kind, NEW.activity); END`)
+      const { activityState: _state, ...event } = activity
+      const items = [tool, { ...tool, status: 'complete' as const }, event, activity]
+      for (const [index, source] of items.entries()) {
+        const item = { ...source, id: tool.id, createdAt: tool.createdAt, updatedAt: tool.updatedAt + index }
+        const commit = await f.store.applyTimelineMutation({ type: 'upsert', agentSessionId: sid, item })
+        expect(commit.position).toMatchObject({ firstSequence: 1, sequence: index + 1 })
+        expect((await new AgentMuxFileAgentSessionStore(f.path).loadTimeline(sid)).items).toEqual([item])
+      }
+      expect(db.prepare('SELECT * FROM recent_changes ORDER BY sequence').all()).toEqual([
+        { sequence: 3, kind: 'lifecycle', activity: 0 }, { sequence: 4, kind: 'lifecycle', activity: 1 }
+      ])
+    } finally { db.close() }
+  })
+
   it('keeps captured history across real stop retirement and accepts only its exact preaccepted activity', async () => {
     const f = await fixture(), originals = capturedStorageRecords(1)
     await append(f.store, originals)
@@ -314,7 +378,7 @@ describe('original captured SQLite durability and bounded source consumption', (
     const stop = { kind: 'stop' as const, reservationId: 'captured-test-stop', ownerId: 'captured-test-owner', ownerPid: process.pid,
       agentSessionId: sid, expectedRun: f.session.run, operationId: 'captured-test-stop-operation', expiresAt: Date.now() + 60000,
       stopOperation: { daemonInstance: 'private-unconnected', operationKey: 'private-stop', runId: f.session.run.runId } }
-    await f.store.reserveLifecycle(stop); await f.store.commitLifecycle(stop, null)
+    await f.store.reserveLifecycle(stop); const retired = await f.store.commitLifecycle(stop, null)
     const fresh = new AgentMuxFileAgentSessionStore(f.path)
     expect(await fresh.readMetadata(sid)).toBeNull()
     expect(await collectCapturedStorage(fresh)).toEqual(before)
@@ -329,6 +393,11 @@ describe('original captured SQLite durability and bounded source consumption', (
     expect(after.stream.epoch).toBe(before.stream.epoch)
     expect(after.stream.sequence).toBe(before.stream.sequence + 1)
     expect(after.records.map(record => record.item)).toEqual([accepted, ...before.records.map(record => record.item)])
+    // A preceding deletion owns the same Session write queue. Even an exact
+    // replay on a ready stream must observe its committed terminal fact.
+    const deleting = fresh.deleteRecord(retired!, 'delete-retired-capture')
+    const replay = fresh.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: accepted })
+    await Promise.all([deleting, expect(replay).rejects.toMatchObject({ code: 'AGENT_SESSION_RECORD_DELETED' })])
   })
 
   it('preserves a damaged original source and permits an ordinary exact Session save after its failed captured read', async () => {
