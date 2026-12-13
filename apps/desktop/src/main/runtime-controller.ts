@@ -1143,10 +1143,11 @@ export class RuntimeController {
       if (entries.some(entry => entry.hostId !== 'local')) {
         throw new AgentMuxError('Saved Session names belong to another Host.', 'CONTROL_PROTOCOL_ERROR')
       }
-      return { sessionNameMetadata: entries.map(({ agentSessionId, providerId, executorId, workspacePath, state, promptTitle, retainedTaskActivityAt }) => {
+      return { sessionNameMetadata: entries.map(({ agentSessionId, providerId, executorId, workspacePath, state, promptTitle, retainedTaskActivityAt, retainedTaskCompletedAt }) => {
         const original = { agentSessionId, hostId, providerId, executorId, workspacePath, state }
         return { ...original, label: agentFallbackLabel(config, original), ...(promptTitle === undefined ? {} : { promptTitle }),
-          ...(retainedTaskActivityAt === undefined ? {} : { retainedTaskActivityAt }) }
+          ...(retainedTaskActivityAt === undefined ? {} : { retainedTaskActivityAt }),
+          ...(retainedTaskCompletedAt === undefined ? {} : { retainedTaskCompletedAt }) }
       }) }
     } catch (error) {
       return { sessionNameMetadataWarning: {

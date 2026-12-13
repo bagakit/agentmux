@@ -94,6 +94,11 @@
 .focus-filter-chip button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
 .focus-scan-actions { display: flex; flex: none; align-items: center; gap: 2px; }
 .focus-scan-actions .icon-button { width: 28px; height: 28px; flex: none; }
+.focus-scan-actions .icon-button:focus-visible { outline-offset: -2px; }
+.focus-scan-actions .icon-button:has(.focus-scan-actions__order) { width: auto; padding-inline: 6px; gap: 4px; color: var(--green); }
+.focus-scan-actions__order { font-size: var(--fs-micro); font-weight: 600; }
+@media (max-width: 380px) { .focus-scan-actions__order { display: none; } }
+.focus-scan-actions__pins[aria-pressed='true'] { color: var(--green); background: color-mix(in srgb, var(--green) 13%, transparent); }
 .focus-scan-actions__draft { position: relative; }
 .focus-scan-actions__draft::after { content: ""; position: absolute; inset: 5px 4px auto auto; width: 4px; height: 4px; border-radius: 50%; background: var(--green); }
 .focus-scan-actions__menu { width: min(184px, calc(100vw - 16px)); }

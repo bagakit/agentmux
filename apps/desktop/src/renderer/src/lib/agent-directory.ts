@@ -4,6 +4,7 @@ import type { AgentProviderId } from '@agentmux/core'
 import type { AppState } from '../store'
 import { createConversationSpeakerMetadataReader } from './conversation-sender-details'
 import { createAgentDirectoryInputs, type DirectorySource, type DirectoryReadings } from './agent-directory-inputs'
+import { nativeActivityConflicted } from '../../../shared/agent-native-source'
 import { originalSessionNameMetadata, retainedTaskTime } from './session-name-metadata'
 import { uniqueSessionPresentation } from './session-presentation'
 import { savedMeshDevices } from './saved-mesh-devices'
@@ -21,7 +22,7 @@ const same = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.le
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 
 type Agent = Extract<AppState['sessions'][number], { kind: 'agent' }>
-type Row = { identity: readonly unknown[]; metadata: Metadata | undefined; entry: AgentDirectoryEntry; liveActivityAt?: number }
+type Row = { identity: readonly unknown[]; metadata: Metadata | undefined; entry: AgentDirectoryEntry; liveActivityAt?: number | undefined }
 const order = (a: AgentDirectoryEntry, b: AgentDirectoryEntry) => a.priority - b.priority ||
   (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0) || compare(a.name, b.name) || compare(a.hostId, b.hostId) || compare(a.agentSessionId, b.agentSessionId)
 
@@ -174,8 +175,10 @@ export function createAgentDirectorySelector() {
         }
         timelineAt = held.at
       }
-      const liveActivityAt = Math.max(timelineAt ?? 0, agentTaskStateTime(agent.semanticStatus, now) ?? 0)
-      const lastActivityAt = Math.max(liveActivityAt, retainedTaskTime(names, agent.control, now) ?? 0) || null
+      // Undefined also prevents a late metadata-only publication from reviving a conflicted clock.
+      const liveActivityAt = nativeActivityConflicted(agent) ? undefined
+        : Math.max(timelineAt ?? 0, agentTaskStateTime(agent.semanticStatus, now) ?? 0)
+      const lastActivityAt = liveActivityAt === undefined ? null : Math.max(liveActivityAt, retainedTaskTime(names, agent.control, now) ?? 0) || null
       if (old && same(identity, old.identity) && old.metadata === metadata && old.entry.hostLabel === hostLabel && old.entry.runtimeId === runtimeId &&
         old.entry.reference === reference && old.entry.pinned === isPinned && old.entry.lastActivityAt === lastActivityAt && old.entry.recap === recap) {
         next.set(key, old.liveActivityAt === liveActivityAt ? old : { ...old, liveActivityAt }); continue

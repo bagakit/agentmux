@@ -65,10 +65,11 @@ function FocusCollectionHeadingIcon({ lane, icons, resourceMenus }: { lane: Focu
 }
 
 
-export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, revealRequestId, onSelect, renderLane, rowsRef, rowsOverlay, boardHistory = EMPTY_PROJECT_HISTORY, revealHistory = false, onRead, visible = true, origins, leading, resourceMenus = false, quietLanes, protectedLanes, forceExpanded = false, revealedLaneIds, renderDiscussion, onLaunch }: {
+export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKey, currentLaneId, revealRequestId, onSelect, renderLane, rowsRef, rowsOverlay, boardHistory = EMPTY_PROJECT_HISTORY, revealHistory = false, onRead, visible = true, origins, leading, resourceMenus = false, quietLanes, protectedLanes, forceExpanded = false, revealedLaneIds, renderDiscussion, onLaunch }: {
   quietLanes?: ReadonlySet<string>; protectedLanes?: ReadonlySet<string>; forceExpanded?: boolean; revealedLaneIds?: ReadonlySet<string>
   /** Only a real resource consumer opts in; Settings examples remain static. */
   resourceMenus?: boolean
+  pinnedFirst?: boolean
   renderDiscussion?(lane: FocusScanLane, state: FocusDiscussionSlot): ReactNode
   onLaunch?: import('react').ComponentProps<typeof FocusProjectLauncherButton>['onOpen']
   leading?: ReactNode
@@ -114,7 +115,11 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
     if (!neighbor) return
     void saveProjectChange({ kind: 'move', key, target: neighbor.key, after: direction > 0 }, original)
   }
-  const pinHandle = (key: string, name: string, subject: 'project' | 'group') => <button type="button" className="focus-project-pin-handle" draggable={!preferencePending} disabled={preferencePending} aria-busy={preferencePending || undefined} aria-label={`Reorder pinned ${subject} · ${name}`} title={preferencePending ? 'Saving group order…' : 'Drag to reorder · Alt + ↑ / ↓'}
+  const pinHandle = (key: string, name: string, subject: 'project' | 'group') => !pinnedFirst
+    ? <span className="focus-project-pin-source" role="img" aria-label={`Pinned · ${name}`} title="Pinned · Turn on Pinned first to reorder">
+        <SemanticIcon name="action.pin" size={12} />
+      </span>
+    : <button type="button" className="focus-project-pin-handle" draggable={!preferencePending} disabled={preferencePending} aria-busy={preferencePending || undefined} aria-label={`Reorder pinned ${subject} · ${name}`} title={preferencePending ? 'Saving group order…' : 'Drag to reorder · Alt + ↑ / ↓'}
     onDragStart={event => { dragged.current = key; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', key) }} onDragEnd={() => { dragged.current = null; setDropTarget(null) }}
     onKeyDown={event => { if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) { event.preventDefault(); movePin(key, event.key === 'ArrowUp' ? -1 : 1) } }}><SemanticIcon name="action.pin" size={12} /></button>
   const ownerDocument = useWorkbenchDocument()
@@ -274,7 +279,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
           >
           <div className="focus-project-lanes__track">{renderLane(lane,
           <FocusGroupHeader project={frame.project} active={visible} compact={compact} name={frame.project ? name : lane.name}
-            activityAt={activityAt} interactionAt={time?.interactionAt}
+            activityAt={activityAt} interactionAt={time?.interactionAt} completedAt={time?.completedAt} includesTopics={!nested && !!first.orderTime?.topics}
             note={preference.note} collectionCount={lane.collection ? collectionCountLabel(lane) : undefined}
             identity={frame.project ? projectIdentity : lane.collection ? <>
               {resourceMenus && preference.pinned && preferenceKey ? pinHandle(preferenceKey, lane.name, category && !nested ? 'project' : 'group') : inheritedPin}

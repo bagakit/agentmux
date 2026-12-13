@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { FOCUS_BUCKETS, focusNeutralGroupSummary, type FocusBucket, type FocusContext } from '../lib/focus-context'
-import { FocusCardAge } from './FocusInteractionAge'
+import { FocusGroupAge } from './FocusInteractionAge'
 import { FOCUS_BUCKET_PRESENTATION, FocusGroupLabel } from './FocusContextState'
 import { FocusLayoutStatusTarget } from './FocusZoneLayoutToggle'
 import { FocusGroupDetails } from './FocusGroupDetails'
@@ -20,6 +20,8 @@ type Props = {
   active: boolean
   compact: boolean
   activityAt: number | null
+  completedAt?: number | null | undefined
+  includesTopics?: boolean | undefined
   interactionAt?: number | undefined
   collectionCount?: string | undefined
   identity: ReactNode
@@ -30,7 +32,7 @@ type Props = {
 
 type Inspection = { scope: FocusBucket | 'all'; anchor: HTMLButtonElement }
 
-export function FocusGroupHeader({ name, project, active, compact, activityAt, interactionAt, collectionCount, identity, notice, note, actions }: Props) {
+export function FocusGroupHeader({ name, project, active, compact, activityAt, interactionAt, completedAt, includesTopics, collectionCount, identity, notice, note, actions }: Props) {
   const members = useContext(FocusGroupMembers)
   const feedback = useRef<HTMLDivElement>(null)
   const [inspection, inspect] = useState<Inspection | null>(null)
@@ -78,9 +80,7 @@ export function FocusGroupHeader({ name, project, active, compact, activityAt, i
           })}
         </div> : null}
         <span className="focus-project-lanes__activity">
-          {activityAt === null && interactionAt === undefined
-            ? <span title="Last activity time unknown" aria-label="Last activity time unknown"><SemanticIcon name="object.history" size={12} /><span>—</span></span>
-            : <FocusCardAge activityAt={activityAt} interactionAt={interactionAt} active={active} />}
+          <FocusGroupAge activityAt={activityAt} interactionAt={interactionAt} completedAt={completedAt} includesTopics={includesTopics} active={active} />
         </span>
         {actions}
       </div>

@@ -9,7 +9,12 @@ import { focusContextIdentityKey } from './focus-context-identity'
 import { focusCollectionPreferenceKey } from '../../../shared/focus-project-preferences'
 
 export type FocusTopicHeading = { id: string; manualIcon?: SpaceIconChoice; name: string; summary: string | null; kind?: 'worktree'; members?: readonly FocusTopicHeading[]; content?: ReactNode; tagContent?: ReactNode; notice?: ReactNode }
-export type FocusGroupTime = { lastActivityAt: number | null; interactionAt: number | undefined }
+export type FocusGroupTime = {
+  lastActivityAt: number | null
+  interactionAt?: number | undefined
+  /** Omitted outside delivery order. Null means that the original task has no known completion. */
+  completedAt?: number | null
+}
 export type FocusScanLane = FocusProjectLane & {
   /** The project keeps its full clock when filters leave just one of its sections. */
   orderTime?: FocusGroupTime & { topics?: FocusGroupTime | undefined }

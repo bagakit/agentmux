@@ -5,6 +5,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { searchFocus, FocusSearchLocation, FocusSearchMatch } from '../lib/focus-search'
 import { highlightSearchText } from '../lib/focus-search-highlight'
+import { focusSearchResultName, groupFocusSearchLocations } from '../lib/focus-search-presentation'
 
 type SearchResult = ReturnType<typeof searchFocus>
 type UnplacedObject = SearchResult['unplaced'][number]
@@ -28,9 +29,6 @@ const resultKindIcon = (kind: string) => {
  if (kind === 'space' || kind === 'zone') return FolderIcon
  return TabIcon
 }
-
-/** Known identity equality only demotes a display fallback; it never changes matching. */
-export const focusSearchResultName = (name: string | undefined, ids: readonly (string | null)[]) => name?.trim() && !ids.includes(name) ? name : undefined
 
 function matchCueText(match: FocusSearchMatch | undefined): string | null {
  if (!match || match.field === 'title') return null
@@ -70,28 +68,13 @@ function unplacedLink(object: UnplacedObject): string {
  return formatAmuxObjectLink({ kind: 'region', regionId: object.id })
 }
 
-export function groupFocusSearchLocations(locations: readonly FocusSearchLocation[], groupKeyFor: (location: FocusSearchLocation) => string | null) {
- const groups: { key: string | null; items: FocusSearchLocation[] }[] = []
- const byKey = new Map<string, { key: string; items: FocusSearchLocation[] }>()
- for (const location of locations) {
-  const key = groupKeyFor(location)
-  if (!key) { groups.push({ key: null, items: [location] }); continue }
-  const existing = byKey.get(key)
-  if (existing) { existing.items.push(location); continue }
-  const bucket = { key, items: [location] }
-  byKey.set(key, bucket)
-  groups.push(bucket)
- }
- return groups
-}
-
 /** Original object results share one reading area; details never change their targets. */
-export function FocusSearchLocations({ result, query: rawQuery, sections = 'all', embedded = false, hideIssue = false, onSelect, onRead, onCopyLink, describeLocation, nameLocation, nameSource, nameUnplaced, groupKeyLocation, activeAddress, activeIdForAddress, activeSourceKey, activeIdForSource, hidden }: {
+export function FocusSearchLocations({ result, query: rawQuery, sections = 'all', embedded = false, hideIssue = false, onSelect, onRead, onCopyLink, describeLocation, nameLocation, nameSource, nameUnplaced, groups, activeAddress, activeIdForAddress, activeSourceKey, activeIdForSource, hidden }: {
  describeLocation(location: FocusSearchLocation): string
  nameLocation?(location: FocusSearchLocation): string | undefined
  nameSource?(source: AgentSessionHistoryDescriptor): string | undefined
  nameUnplaced?(object: UnplacedObject): string | undefined
- groupKeyLocation?(location: FocusSearchLocation): string | null
+ groups?: ReturnType<typeof groupFocusSearchLocations>
  result: SearchResult
  query?: string | undefined
  sections?: 'all' | 'locations' | 'history'
@@ -130,8 +113,8 @@ export function FocusSearchLocations({ result, query: rawQuery, sections = 'all'
  const count = locations.length + unplaced.length + sources.length
  if (!count && !issue) return null
 
- const groupedLocations = groupFocusSearchLocations(locations, location =>
-  groupKeyLocation ? groupKeyLocation(location) : (location.kind === 'agent' && location.sessionId ? location.sessionId : null))
+ const groupedLocations = groups ?? groupFocusSearchLocations(locations, location =>
+  location.kind === 'agent' && location.sessionId ? location.sessionId : null)
 
  const renderCopyButton = (key: string, uri: string, label: string) => onCopyLink ? (
   <button type="button" className="focus-search-copy-link" data-focus-search-copy={uri} data-copied={copiedKey === key || undefined}

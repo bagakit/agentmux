@@ -11,7 +11,6 @@ import { SourceCloseFeedback } from './AgentOperationFeedback'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { SpaceSourceReaders } from './SpaceSourceReaders'
 import { FocusScanActions } from './FocusScanActions'
-import { CollaborationMapSearchInput, type MapSearchOption } from './CollaborationMapSearchInput'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type Ref } from 'react'
@@ -21,9 +20,8 @@ import { changedTimelineIds } from '../lib/session-timeline-patch'
 import { shallow } from 'zustand/shallow'
 import { createFocusProjectionSelector, agentContextForSession, retainedFocusContext, type FocusContext } from '../lib/focus-context'
 import { createFocusSourceMemberSelector, type FocusSourceMember } from '../lib/focus-source-model'
-import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { focusAgentCreations, focusCreationDirectory, focusSelectedCreations } from '../lib/focus-agent-creations'
-import { collaborationSubjectKey } from '../lib/agent-collaboration'
+import { focusMapSubject, useFocusMapRoute } from '../lib/use-focus-map-route'
 import { AgentCollaborationMap } from './AgentCollaborationMapEntry'
 import { rememberFocusCardPlacement } from './FocusCardConnections'
 import { FocusCardRelations, FocusRelationScope } from './FocusCardRelations'
@@ -47,11 +45,12 @@ import { focusTimelineLanes, type FocusTimelineOrderSubject } from '../lib/focus
 import type { FocusScanPointer } from '../lib/focus-scan-interaction'
 import { useFocusCollectionLanes } from '../lib/use-focus-collection-lanes'
 import { useFocusCardOrder, type FocusGroupChanges } from '../lib/use-focus-card-order'
-import { useFocusProjectOrder, type FocusProjectOrder } from '../lib/use-focus-project-order'
+import { useFocusOrderChoice, useFocusProjectOrder } from '../lib/use-focus-project-order'
 import { FocusGroupDiscussion } from './FocusGroupDiscussion'
 import { focusVisitTimes, focusQuietProject } from '../lib/focus-attention'
-import { focusLaneOrigins, type FocusSourceType } from '../lib/focus-lane-origin'
-import { EMPTY_FOCUS_FILTERS, FOCUS_FILTER_STATES, focusInteractionTime, focusMatchesProject, focusMatchesState, focusMatchesTypes, type FocusFilters as FocusFilterSelection, type FocusStateFilter } from '../lib/focus-filters'
+import { focusLaneOrigins } from '../lib/focus-lane-origin'
+import { EMPTY_FOCUS_FILTERS, focusInteractionTime, focusMatchesProject, focusMatchesTypes, type FocusFilters as FocusFilterSelection } from '../lib/focus-filters'
+import { useFocusTaskFilter } from '../lib/use-focus-task-filter'
 import { FocusFilters } from './FocusFilters'
 import { FocusActiveFiltersBar } from './FocusActiveFiltersBar'
 import { readSurveyItems, surveyItemLocations } from '../lib/survey-exploration-name'
@@ -62,12 +61,11 @@ import { focusSelectionStyle } from '../lib/focus-selection-style'
 import { FocusToolbar } from './FocusToolbar'
 import { FocusPinnedAgents } from './FocusPinnedAgents'
 import { EMPTY_FOCUS_AGENT_PINS, FOCUS_AGENT_PIN_SCOPE, focusLanePinEntries, focusAgentPinScope, originalFocusPinGroups, resolveFocusAgentPins, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
-import { FocusHistorySearch } from './FocusHistorySearch'
-import { useFocusHistorySearch } from '../lib/use-focus-history-search'
+import { useFocusTaskSearch } from './useFocusTaskSearch'
 import { createFocusGoalLinksSelector } from '../lib/focus-goal-links'
-import { FocusSearchLocations, focusSearchResultName, groupFocusSearchLocations } from './FocusSearchLocations'
-import { focusSearchCatalog, focusSearchContextKey, searchFocus } from '../lib/focus-search'
-import { focusScanContexts, focusTaskSearchOptions, useFocusSearchNavigation, type FocusSearchOption, type FocusSearchSegment } from '../lib/use-focus-search-navigation'
+import { focusSearchCatalog, searchFocus } from '../lib/focus-search'
+import { compareFocusSearchTier } from '../lib/focus-search-presentation'
+import { focusScanContexts, focusTaskSearchOptions } from '../lib/use-focus-search-navigation'
 import { FocusSourceStatus } from './FocusSourceStatus'
 import { projectRailNavigation } from '../lib/workspace-projects'
 import { RecentFocusTimeline } from './RecentFocusTimeline'
@@ -93,10 +91,8 @@ import { workbenchNavigationTabs } from '../lib/workbench-navigation-catalog'
 import { createFocusListActivity, focusListActivityKey } from '../lib/focus-list-activity'
 import { FocusListActivityContext, FocusListActivitySource } from './FocusCommunicationFeedback'
 
-const ThemeActionSearchIcon = semanticIconComponent('action.search')
 const ClearSearchIcon = semanticIconComponent('action.close')
 const DisclosureIcon = semanticIconComponent('navigation.disclosure')
-const ConversationSearchIcon = semanticIconComponent('object.conversation')
 const ThemeObjectTeamIcon = semanticIconComponent('object.team')
 const WorkfacesIcon = semanticIconComponent('object.tab')
 const ExpandMapIcon = semanticIconComponent('layout.close-right')
@@ -184,7 +180,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   }, [])
   const trimmedQuery = query.trim()
   const [filters, setFilters] = useState<FocusFilterSelection>(EMPTY_FOCUS_FILTERS)
-  const [, invalidateInteractionClock] = useState(0)
   const [cardOrderRevision, setCardOrderRevision] = useState(0)
   const [inspectingFilters, setInspectingFilters] = useState(false)
   const [allTimelineProjects, setAllTimelineProjects] = useState(false)
@@ -381,45 +376,13 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     if (!visible) useAppStore.getState().conversationRevealIntent?.complete({ kind: 'cancelled' })
   }, [visible])
   useEffect(() => () => { useAppStore.getState().conversationRevealIntent?.complete({ kind: 'cancelled' }) }, [])
-  const [manualSegment, setManualSegment] = useState<FocusSearchSegment | null>(null)
   const [moteCollapsed, setMoteCollapsed] = useState(false)
   const [moteExpanded, setMoteExpanded] = useState(false)
-  useEffect(() => { setManualSegment(mapMode ? 'contexts' : null) }, [trimmedQuery, workfaceScan, mapMode, mapTarget])
   useEffect(() => { setMoteExpanded(false) }, [trimmedQuery, filters])
-  const copySearchLink = useCallback((uri: string) => copyTextToClipboard(uri, error => useAppStore.getState().reportError(error)), [])
-  const historySearch = useFocusHistorySearch(query, taskSearchVisible, catalogue.sources)
-  const hasHistoryResult = Boolean(historySearch.result)
-  const historyOrigin = useRef<HTMLButtonElement | null>(null)
-  const restoreHistoryFocus = useRef(false)
   const [requestId, setRequestId] = useState<string | null>(null)
   const [historyWindowRequest, setHistoryWindowRequest] = useState<{ at: number; sequence: number }>()
   const [workspaceRatio, setWorkspaceRatio] = useState(0.618)
   const searchRef = useRef<HTMLInputElement | null>(null)
-  const hasHistorySources = useRef(false)
-  const startHistorySearch = (trigger?: HTMLButtonElement) => {
-    historyOrigin.current = trigger ?? null
-    if (trimmedQuery) setManualSegment('history')
-    historySearch.start()
-  }
-  const closeHistorySearch = () => {
-    restoreHistoryFocus.current = true
-    const wasScoped = historySearch.result?.input.agentSessionId !== undefined
-    historySearch.close()
-    if (manualSegment === 'history' && !wasScoped && !hasHistorySources.current) setManualSegment(null)
-  }
-  useLayoutEffect(() => {
-    if (hasHistoryResult || !restoreHistoryFocus.current) return
-    restoreHistoryFocus.current = false
-    const trigger = historyOrigin.current
-    historyOrigin.current = null
-    if (trigger?.isConnected && !trigger.closest('[hidden]')) trigger.focus({ preventScroll: true })
-    else searchRef.current?.focus({ preventScroll: true })
-  }, [hasHistoryResult])
-  const clearLocalFilters = () => {
-    historySearch.retainForLocalQuery('')
-    setQuery(''); setFilters(EMPTY_FOCUS_FILTERS); setAllTimelineProjects(false)
-    searchRef.current?.focus()
-  }
   const closeWorkspace = () => {
     if (projectLauncher) { returnFromProjectLauncher(); return }
     setSourceChoices(null); onCloseWorkspace?.(); (workfaceScan ? workfaceSearchRef : searchRef).current?.focus()
@@ -447,7 +410,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const list = taskLayout === 'list'
   const boardRowsRef = useRef<HTMLDivElement>(null)
   const [cardViewport] = useState(createFocusCardViewport)
-  const [projectOrder, setProjectOrder] = useState<{ by: FocusProjectOrder; revision: number }>({ by: 'activity', revision: 0 })
+  const { choice: projectOrder, controls: orderControls } = useFocusOrderChoice(config?.focus?.projects)
   const separateRevealRef = useRef<HTMLDivElement>(null)
   const filterContexts = useMemo(() => coordinationContexts.length ? [...executionRows, ...coordinationContexts] : executionRows, [executionRows, coordinationContexts])
   const scanInteraction = useRef<FocusScanPointer>({})
@@ -547,58 +510,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const searchResult = useMemo(() => searchCatalog
     ? searchFocus(trimmedQuery, { rows: filterContexts, lanes: filterLanes, catalog: searchCatalog, sources: catalogue.sources, history: executionHistory, retained: retainedProjects })
     : null, [trimmedQuery, filterContexts, filterLanes, searchCatalog, catalogue.sources, executionHistory, retainedProjects])
-  const searchNames = useMemo(() => {
-    if (!searchCatalog || !searchResult) return null
-    const names = new Map(filterContexts.map(row => [focusSearchContextKey(row.hostId, row.id, row.kind), row.name]))
-    const regions = new Map(searchCatalog.regions.map(region => [JSON.stringify([region.tabId, region.regionId]), region]))
-    const catalogTabs = new Map(searchCatalog.tabs.map(tab => [tab.tabId, tab]))
-    const zones = new Map(searchCatalog.zones.map(zone => [zone.zoneId, zone]))
-    const spaces = new Map(searchCatalog.spaces.map(space => [space.spaceId, space]))
-    const spacesByZone = new Map<string, typeof searchCatalog.spaces[number][]>()
-    for (const binding of searchCatalog.bindings) {
-      const space = spaces.get(binding.spaceId)
-      if (!space) continue
-      const bound = spacesByZone.get(binding.zoneId) ?? []
-      bound.push(space)
-      spacesByZone.set(binding.zoneId, bound)
-    }
-    const descriptions = new Map<string, string>()
-    const locationGroups = new Map<string, string | null>()
-    const locations = new Map(searchResult.locations.map(location => {
-      const ref = location.reference, region = regions.get(JSON.stringify([ref.tabId, ref.regionId]))
-      const catalogTab = catalogTabs.get(ref.tabId), zone = catalogTab?.zoneId ? zones.get(catalogTab.zoneId) : undefined
-      const hostId = region?.execution?.hostId ?? zone?.hostId
-      const workspace = config?.workspaces.find(item => item.id === ref.displayWorkspaceId && item.hostId === hostId)
-      const host = config?.hosts.find(item => item.id === hostId), layout = layouts[ref.displayWorkspaceId]
-      const index = layout ? groupIds(layout.root).indexOf(ref.groupId) : -1
-      const boundSpaces = zone ? spacesByZone.get(zone.zoneId) ?? [] : []
-      const namedSpaces = boundSpaces.filter(space => (space.kind === 'mote' || space.kind === 'topic') && space.name.trim())
-      const confirmedMoteOrTopic = namedSpaces.length === 1 ? namedSpaces[0]!.name.trim() : undefined
-      const placeLabel = confirmedMoteOrTopic && confirmedMoteOrTopic !== workspace?.name
-        ? confirmedMoteOrTopic
-        : workspace?.name ?? (boundSpaces.length === 1 ? boundSpaces[0]!.name.trim() || 'Original workspace' : 'Original workspace')
-      descriptions.set(location.address, `${placeLabel} · ${host?.label ?? hostId ?? 'Host unconfirmed'} · ${index >= 0 ? `Group ${index + 1}` : 'Group unconfirmed'}`)
-      locationGroups.set(location.address, hostId && location.kind === 'agent' && location.sessionId ? JSON.stringify([hostId, location.sessionId]) : null)
-      const name = hostId && location.sessionId && (location.kind === 'agent' || location.kind === 'terminal')
-        ? names.get(focusSearchContextKey(hostId, location.sessionId, location.kind))
-        : location.kind === 'file' ? region?.file?.zoneRelativePath || undefined : undefined
-      const ids = [ref.regionId, ref.tabId, location.sessionId]
-      return [location.address, focusSearchResultName(name, ids) ?? focusSearchResultName(tabs[ref.tabId]?.name, ids)] as const
-    }))
-    const sources = new Map<string, string>()
-    for (const entry of executionHistory) if (entry.identity?.kind === 'agent') {
-      const key = JSON.stringify([entry.identity.hostId, entry.sessionId])
-      const name = focusSearchResultName(entry.identity.name, [entry.sessionId])
-      if (name && !sources.has(key)) sources.set(key, name)
-    }
-    const unplaced = new Map(searchResult.unplaced.filter(object => object.kind === 'zone').map(object => {
-      const zone = zones.get(object.id), workspace = config?.workspaces.find(item => zone && item.id === zone.workspaceId && item.hostId === zone.hostId)
-      return [object.id, zone?.branch ?? workspace?.name] as const
-    }))
-    return { locations, sources, unplaced, descriptions, locationGroups }
-  }, [searchResult, filterContexts, searchCatalog, executionHistory, tabs, config?.workspaces, config?.hosts, layouts])
-
-  const collectedLanes = useFocusCollectionLanes(allLanes, navigationCatalog, originContent, boardRowsRef, scanInteraction, visible)
+  const collectedLanes = useFocusCollectionLanes(allLanes, navigationCatalog, originContent, boardRowsRef, scanInteraction, addressingVisible)
   const projectFilters = useMemo(() => focusScanProjectFilters([...collectedLanes, ...coordinationLanes]), [collectedLanes, coordinationLanes])
   const lanesByContext = useMemo(() => focusLanesByContext(filterLanes), [filterLanes])
   // The common Region choice is independent of both the project filter and Agent MRU.
@@ -613,16 +525,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       occurrence.display.groupId === currentReference.groupId && occurrence.display.tabId === currentReference.tabId && occurrence.display.regionId === currentReference.regionId)) : []
   const currentLaneId = currentContext ? currentLanes.length === 1 ? currentLanes[0]!.id : null
     : resourceLaneIds.size === 1 ? resourceLaneIds.values().next().value ?? null : null
-  const projectsForRow = useCallback((row: typeof executionRows[number]) =>
-    [...new Set((lanesByContext.get(focusTopicContextKey(row.hostId, row.id)) ?? []).flatMap(lane => projectFilters.byLane.get(lane.id) ?? []))], [lanesByContext, projectFilters])
-  const typesForRow = useCallback((row: typeof executionRows[number]): readonly FocusSourceType[] => {
-    const key = focusTopicContextKey(row.hostId, row.id)
-    const lanes = lanesByContext.get(key) ?? []
-    return [...new Set(lanes.flatMap(lane => laneOrigins.get(lane.id)?.contextTypes?.get(key) ?? ['unknown' as const]))]
-  }, [lanesByContext, laneOrigins])
   const localHosts = useMemo(() => new Set(config?.hosts.filter(host => host.kind === 'local').map(host => host.id)), [config?.hosts])
   const interactionDuration = filters.interactionMinutes === undefined ? undefined : filters.interactionMinutes * 60_000
-  const groupInteractions = projectOrder.by === 'interaction'
+  const groupInteractions = projectOrder.order === 'interaction'
   const observedTimes = groupInteractions || interactionDuration !== undefined ? new Map<string, number>() : undefined
   if (observedTimes) for (const row of filterContexts) {
     const at = focusInteractionTime(row, focusVisits, localHosts, now)
@@ -630,26 +535,12 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   }
   // The optional group order must not change the card filter or card ordering.
   const interactionTimes = interactionDuration === undefined ? undefined : observedTimes
-  let nextInteractionExpiry = Infinity
-  const searched = !searchResult && interactionDuration === undefined ? filterContexts : filterContexts.filter(row => {
-    const matchesQuery = !searchResult || searchResult.contextKeys.has(focusSearchContextKey(row.hostId, row.id, row.kind))
-    if (interactionDuration !== undefined) {
-      const interactionAt = interactionTimes!.get(focusTopicContextKey(row.hostId, row.id))
-      if (!interactionAt || interactionAt + interactionDuration < now) return false
-      if (matchesQuery) nextInteractionExpiry = Math.min(nextInteractionExpiry, interactionAt + interactionDuration + 1)
-    }
-    return matchesQuery
+  const { matched, filterOptions } = useFocusTaskFilter({
+    rows: filterContexts, filters, contextKeys: searchResult?.contextKeys, lanes: lanesByContext, origins: laneOrigins,
+    projects: projectFilters, retained: retainedProjects, hosts: config?.hosts, interactions: interactionTimes, duration: interactionDuration,
+    now, visible: taskSearchVisible, inspecting: inspectingFilters,
   })
-  useEffect(() => {
-    if (!visible || !Number.isFinite(nextInteractionExpiry)) return
-    const timer = setTimeout(() => invalidateInteractionClock(clock => clock + 1), Math.max(0, nextInteractionExpiry - Date.now()))
-    return () => clearTimeout(timer)
-  }, [nextInteractionExpiry, visible])
   const { compareCards, observedGroupChange, unreadGroupChange, acknowledgeGroupChange } = useFocusCardOrder(filterContexts, surfaceVisible, interactionTimes, cardOrderRevision, now)
-  const matching = filters.projects.length || filters.types.length ? searched.filter(row =>
-    (!filters.projects.length || projectsForRow(row).some(key => focusMatchesProject(key, filters.projects))) &&
-    (!filters.types.length || focusMatchesTypes(typesForRow(row), filters.types))) : searched
-  const matched = filters.states.length ? matching.filter(row => focusMatchesState(row, filters.states)) : matching
   const revealRow = revealedContext?.lane === 'execution' ? revealedContext.context : null
   const executionIds = coordinationContexts.length ? new Set(executionRows.map(row => focusTopicContextKey(row.hostId, row.id))) : null
   const matchedExecution = executionIds ? matched.filter(row => executionIds.has(focusTopicContextKey(row.hostId, row.id))) : matched
@@ -659,9 +550,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const filtered = revealRow && !separateReveal && !matchedExecution.includes(revealRow) ? [...matchedExecution, revealRow] : matchedExecution
   const selected = sourceSelection?.context ?? (shownSessionId && projection?.selection[0]
     ? focusContextAtRegion(executionRows.filter(row => row.id === shownSessionId), projection.selection[0], agentRegionExecution) ?? undefined : undefined)
-  const addressedContext = mapAddress ? filterContexts.find(context => collaborationSubjectKey({
-    hostId: context.control?.hostId ?? context.hostId, agentSessionId: context.control?.agentSessionId ?? context.id
-  }) === mapAddress) : undefined
+  const { addressedContext, scope: mapScope, choices: mapChoices } = useFocusMapRoute(
+    mapAddress, filterContexts, mapMode && filtering ? matched : null, Boolean(trimmedQuery))
   const mapContext = revealedContext?.context ?? addressedContext ?? selected
   const filteredIds = useShallow((rows: readonly FocusContext[]) => new Set(rows.map(row => focusTopicContextKey(row.hostId, row.id))))(filtered)
   const selectedCreationKey = mapContext ? focusTopicContextKey(mapContext.hostId, mapContext.id) : undefined
@@ -674,18 +564,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const selectedContextKey = agentReveal && revealedContext ? focusContextIdentityKey(revealedContext.context.hostId, revealedContext.context.id)
     : addressedContext ? focusContextIdentityKey(addressedContext.hostId, addressedContext.id)
     : sourceSelection ? focusContextIdentityKey(sourceSelection.context.hostId, sourceSelection.context.id) : undefined
-  const { scope: mapScope, choices: mapChoices } = useMemo(() => {
-    const choices: MapSearchOption[] = []
-    if (!mapMode || !filtering) return { scope: undefined, choices }
-    const scope = new Set<string>()
-    for (const context of matched) {
-      const subject = context.control ?? { hostId: context.hostId, agentSessionId: context.id }
-      const id = collaborationSubjectKey(subject)
-      if (trimmedQuery && !scope.has(id)) choices.push({ id, name: context.name, detail: subject.hostId + ' · ' + subject.agentSessionId })
-      scope.add(id)
-    }
-    return { scope, choices }
-  }, [mapMode, filtering, trimmedQuery, matched])
   const selectMapWorkface = useCallback((context: FocusContext, reference: WorkbenchProjectionSelection) => {
     const applied = onSelectContext ? onSelectContext(context.id, reference) : storedFocusExecutionSession(context.id, reference)
     if (applied !== false) {
@@ -729,12 +607,11 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   [filters.projects, filteredIds, projectFilters])
   const boardLanes = useFocusProjectOrder({
     lanes: collectedLanes, visible: taskScanVisible, layout: focusLayoutRef, pointer: scanInteraction,
-    preferences: config?.focus?.projects, order: projectOrder.by, revision: projectOrder.revision,
-    times: groupInteractions ? observedTimes : undefined, filter: visibleMembers
+    preferences: config?.focus?.projects, choice: projectOrder, contexts: executionRows, interactions: observedTimes, filter: visibleMembers
   })
   const scansByContext = useMemo(() => focusLanesByContext(boardLanes), [boardLanes])
   const displayedCurrentLaneId = currentLaneId
-  const rowsByLane = new Map<string, typeof filtered>()
+  const rowsByLane = new Map<string, FocusContext[]>()
   for (const row of filtered) {
     for (const lane of scansByContext.get(focusTopicContextKey(row.hostId, row.id)) ?? []) {
       const rows = rowsByLane.get(lane.id)
@@ -805,29 +682,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     start()
     return () => { active = false; waitForLaneGrid.current = null; observer?.disconnect() }
   }, [visible, documentActive, hasBoardCards, hasBoardLanes, list])
-  const projectOptions = useMemo(() => {
-    const options = [...new Map([...projectFilters.options.values(),
-      ...retainedProjects.map(item => ({ id: item.key, name: item.name, hostId: item.hostId }))].map(item => [item.id, item])).values()]
-    const names = new Map<string, number>(), hosts = new Map(config?.hosts.map(host => [host.id, host.label]))
-    for (const item of options) names.set(item.name, (names.get(item.name) ?? 0) + 1)
-    return options.map(item => ({ ...item, name: names.get(item.name)! > 1 ? `${item.name} · ${hosts.get(item.hostId) || item.hostId}` : item.name, count: 0 }))
-  }, [projectFilters, retainedProjects, config?.hosts])
-  const filterOptions = useMemo(() => {
-    const states = new Map<FocusStateFilter, number>(), types = new Map<FocusSourceType, number>()
-    if (!visible || !inspectingFilters) return { projects: projectOptions, states, types }
-
-    // Each open-menu facet excludes only its own dimension.
-    const projectCounts = new Map<string, number>()
-    for (const row of searched) {
-      const keys = projectsForRow(row), sourceTypes = typesForRow(row)
-      const projectMatch = !filters.projects.length || keys.some(key => focusMatchesProject(key, filters.projects))
-      const typeMatch = focusMatchesTypes(sourceTypes, filters.types), stateMatch = focusMatchesState(row, filters.states)
-      if (typeMatch && stateMatch) for (const key of keys) projectCounts.set(key, (projectCounts.get(key) ?? 0) + 1)
-      if (projectMatch && typeMatch) for (const state of FOCUS_FILTER_STATES) if (focusMatchesState(row, [state.id])) states.set(state.id, (states.get(state.id) ?? 0) + 1)
-      if (projectMatch && stateMatch) for (const type of sourceTypes) types.set(type, (types.get(type) ?? 0) + 1)
-    }
-    return { projects: projectOptions.map(option => ({ ...option, count: projectCounts.get(option.id) ?? 0 })), states, types }
-  }, [visible, inspectingFilters, projectOptions, searched, projectsForRow, typesForRow, filters])
+  const projectOptions = filterOptions.projects
   const [moteChoices, setMoteChoices] = useState<{ id: string; references: WorkbenchProjectionSelection[] } | null>(null)
   const moteChoicesRef = useRef<HTMLDivElement>(null)
   const choiceFocusOrigin = useRef<Element | null>(null)
@@ -858,23 +713,11 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     if (choices) choiceFocusOrigin.current = document.activeElement
     setMoteChoices(choices ?? null)
   }
-  const compareSearchCards = useCallback((a: FocusContext, b: FocusContext, changes?: FocusGroupChanges) => {
-    if (searchResult) {
-      const tierA = searchResult.sessionMatches[focusSearchContextKey(a.hostId, a.id, a.kind)]?.tier ?? 5
-      const tierB = searchResult.sessionMatches[focusSearchContextKey(b.hostId, b.id, b.kind)]?.tier ?? 5
-      if (tierA !== tierB) return tierA - tierB
-    }
-    return compareCards(a, b, changes)
-  }, [searchResult, compareCards])
-  const sortedCoordination = useMemo(() => [...coordinationResults].sort((a, b) => {
-    if (searchResult) {
-      const tierA = searchResult.sessionMatches[focusSearchContextKey(a.hostId, a.id, a.kind)]?.tier ?? 5
-      const tierB = searchResult.sessionMatches[focusSearchContextKey(b.hostId, b.id, b.kind)]?.tier ?? 5
-      if (tierA !== tierB) return tierA - tierB
-    }
-    const bucketDiff = COORDINATION_BUCKET_RANK[a.bucket] - COORDINATION_BUCKET_RANK[b.bucket]
-    return bucketDiff !== 0 ? bucketDiff : compareCards(a, b)
-  }), [coordinationResults, searchResult, compareCards])
+  const compareSearchCards = useCallback((a: FocusContext, b: FocusContext, changes?: FocusGroupChanges) =>
+    compareFocusSearchTier(searchResult, a, b) || compareCards(a, b, changes), [searchResult, compareCards])
+  const sortedCoordination = useMemo(() => [...coordinationResults].sort((a, b) =>
+    compareFocusSearchTier(searchResult, a, b) || COORDINATION_BUCKET_RANK[a.bucket] - COORDINATION_BUCKET_RANK[b.bucket]
+    || compareCards(a, b)), [coordinationResults, searchResult, compareCards])
   const moteCardTopics = useMemo(() => {
     const topics = new Map<string, FocusTopicHeading>()
     if (!sortedCoordination.length) return topics
@@ -919,38 +762,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const moteCapped = !moteExplicitType && hasBoardLanes && sortedCoordination.length > MOTE_COORDINATION_DEFAULT_LIMIT
   const visibleCoordination = moteCapped && !moteExpanded ? sortedCoordination.slice(0, MOTE_COORDINATION_DEFAULT_LIMIT) : sortedCoordination
   const hiddenCoordinationCount = sortedCoordination.length - visibleCoordination.length
-  const contextsMatchCount = mapMode ? mapChoices.length : filtered.length + filteredRetainedProjects.length + sortedCoordination.length
-  const locationsMatchCount = (searchResult?.locations.length ?? 0) + (searchResult?.unplaced.length ?? 0)
-  const historySourcesCount = searchResult?.sources.length ?? 0
-  hasHistorySources.current = historySourcesCount > 0
-  const historySegmentCount = historySourcesCount + (historySearch.result?.hits.length ?? 0)
-  const defaultSearchSegment: FocusSearchSegment = contextsMatchCount > 0
-    ? 'contexts'
-    : locationsMatchCount > 0
-      ? 'locations'
-      : historySegmentCount > 0
-        ? 'history'
-        : 'contexts'
-  const activeSearchSegment: FocusSearchSegment = !trimmedQuery
-    ? 'contexts'
-    : manualSegment ?? (hasHistoryResult ? 'history' : defaultSearchSegment)
-  const showingContexts = activeSearchSegment === 'contexts'
-  const boardActive = taskScanVisible && showingContexts && documentActive
-  const historyHidden = Boolean(trimmedQuery) && activeSearchSegment !== 'history'
-  const showingHistoryResult = hasHistoryResult && !historyHidden
-  function searchOptions(): FocusSearchOption[] {
-    if (activeSearchSegment === 'contexts') {
-      // Map has its own visible options and cursor.
-      return mapMode ? [] : focusTaskSearchOptions(moteCollapsed ? [] : visibleCoordination, boardLanes, rowsByLane, compareSearchCards)
-    }
-    if (!searchResult) return []
-    if (activeSearchSegment === 'locations') {
-      return groupFocusSearchLocations(searchResult.locations, location => searchNames?.locationGroups.get(location.address) ?? null)
-        .flatMap(group => group.items.map(location => ({ kind: 'location' as const, key: location.address, location })))
-    }
-    return searchResult.sources.filter(source => source.state !== 'deleted')
-      .map(source => ({ kind: 'source', key: focusContextIdentityKey(source.hostId, source.agentSessionId), source }))
-  }
   const projectNameById = useMemo(() => new Map(projectOptions.map(option => [option.id, option.name])), [projectOptions])
   const selectSearchLocation = (location: import('../lib/focus-search').FocusSearchLocation) => {
     if (onSelectLocation) {
@@ -961,23 +772,26 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     if (location.sessionId) return focusExecutionSession(location.sessionId, location.reference)
     useAppStore.getState().reportError(new Error('The original location is kept. Its navigation is not confirmed in this view.'))
   }
-  const searchNavigation = useFocusSearchNavigation({
-    input: searchRef, query: trimmedQuery, manualSegment, mapMode, options: searchOptions, searchHistory: startHistorySearch,
-    enabled: taskSearchVisible && Boolean(trimmedQuery) && !showingHistoryResult,
-    activate(item) {
-      if (item.kind === 'location') selectSearchLocation(item.location)
-      else if (item.kind === 'source') { setManualSegment('history'); historySearch.start(item.source, searchNames?.sources.get(item.key)) }
-      else if (item.kind === 'mote') openMoteContext(item.id)
-      else selectTimelineContext(item.context)
-    }
-  })
-  const { active: activeSearchItem, optionId: activeSearchOptionId } = searchNavigation
-  const activeContextKey = activeSearchItem?.kind === 'mote' ? activeSearchItem.key : null
-  const activeLocationAddress = activeSearchItem?.kind === 'location' ? activeSearchItem.key : null
-  const activeSourceKey = activeSearchItem?.kind === 'source' ? activeSearchItem.key : null
   const locateMapChoice = (agentId: string) => {
     setMapAddress(agentId)
     setMapLocate({ agentId, token: {} })
+  }
+  const search = useFocusTaskSearch({
+    input: searchRef, query, onQuery: setQuery, visible: taskSearchVisible, workfaceScan,
+    result: searchResult, places: { rows: filterContexts, catalog: searchCatalog, tabs, config, layouts },
+    sources: catalogue.sources, visits: executionHistory, contextCount: filtered.length + filteredRetainedProjects.length + sortedCoordination.length,
+    map: mapMode ? { choices: mapChoices, target: mapTarget, locate: locateMapChoice } : null,
+    tasks: () => focusTaskSearchOptions(moteCollapsed ? [] : visibleCoordination, boardLanes, rowsByLane, compareSearchCards),
+    openContext: selectTimelineContext, openMote: openMoteContext, openLocation: selectSearchLocation,
+  })
+  const { showingContexts, navigation: searchNavigation } = search
+  const { active: activeSearchItem, optionId: activeSearchOptionId } = searchNavigation
+  const activeContextKey = activeSearchItem?.kind === 'mote' ? activeSearchItem.key : null
+  const boardActive = taskScanVisible && showingContexts && documentActive
+  const clearLocalFilters = () => {
+    search.clearQuery()
+    setFilters(EMPTY_FOCUS_FILTERS)
+    setAllTimelineProjects(false)
   }
   // An Agent can belong to several scan groups. A search option or reveal has one presented occurrence.
   const revealScanId = separateReveal ? undefined : revealedLanes?.[0]?.id
@@ -1075,7 +889,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         onClick={() => onMapExpandedChange(!mapExpanded)}>
         {mapExpanded ? <RestoreWorkspaceIcon size={15} /> : <ExpandMapIcon size={15} />}
       </IconButton> : null}
-    </div>} layoutRows={boardRowsRef} onOpenCollaboration={!mapMode && !projectLauncher && !sourceSelection && mapContext?.kind === 'agent' ? () => useAppStore.getState().openCollaborationMap({ kind: 'focus', subject: { hostId: mapContext.control?.hostId ?? mapContext.hostId, agentSessionId: mapContext.control?.agentSessionId ?? mapContext.id }, name: mapContext.name }) : undefined} active={addressingVisible} selectedId={mapMode || projectLauncher ? null : sourceSelection?.context.id ?? shownSessionId} selected={mapMode ? undefined : selected} tabId={mapMode || projectLauncher || sourceSelection ? null : selectedTab?.id ?? null} reference={!projectLauncher && projection?.selection.length === 1 ? projection.selection[0] : undefined} onReview={() => setRequestId(shownSessionId)} onCloseWorkspace={closeWorkspace} regionOnly={regionOnly} onToggleRegion={!projectLauncher && (projection || sourceSelection) ? onToggleRegion : undefined}>
+    </div>} layoutRows={boardRowsRef} onOpenCollaboration={!mapMode && !projectLauncher && !sourceSelection && mapContext?.kind === 'agent' ? () => useAppStore.getState().openCollaborationMap({ kind: 'focus', subject: focusMapSubject(mapContext), name: mapContext.name }) : undefined} active={addressingVisible} selectedId={mapMode || projectLauncher ? null : sourceSelection?.context.id ?? shownSessionId} selected={mapMode ? undefined : selected} tabId={mapMode || projectLauncher || sourceSelection ? null : selectedTab?.id ?? null} reference={!projectLauncher && projection?.selection.length === 1 ? projection.selection[0] : undefined} onReview={() => setRequestId(shownSessionId)} onCloseWorkspace={closeWorkspace} regionOnly={regionOnly} onToggleRegion={!projectLauncher && (projection || sourceSelection) ? onToggleRegion : undefined}>
       <div className="focus-filters">
         <div className="global-board-toolbar__controls">
           {onOpenWorkface && !mapMode ? <button type="button" className="focus-workface-control" aria-pressed={workfaceScan}
@@ -1084,23 +898,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
             {workfaceScan ? <TaskScanIcon size={14} /> : <WorkfacesIcon size={14} />}<span>{workfaceScan ? 'Tasks' : 'Tabs'}</span>
           </button> : null}
           {workfaceScan ? <FocusWorkfaceControls value={workfaceFilter} onChange={changeWorkfaceFilter} searchRef={workfaceSearchRef} /> : <>
-          <FocusFilters value={filters} onChange={changeFilters} onInspectChange={setInspectingFilters} visible={taskSearchVisible} onClear={clearLocalFilters} onHistory={() => startHistorySearch()} historyAvailable={Boolean(trimmedQuery)}
-            search={<>
-              <label className="global-board-search"><ThemeActionSearchIcon size={13} /><CollaborationMapSearchInput
-                inputRef={searchRef} choices={mapMode && taskSearchVisible && showingContexts ? mapChoices : undefined}
-                onLocate={locateMapChoice} aria-label="Search contexts" aria-activedescendant={activeSearchOptionId} placeholder="Find agents, IDs or links" title="Filter names, activity, paths and original object IDs or links. Use ↑/↓ and Enter to open a match, or ⌘Enter to search conversation history." onKeyDown={event => {
-                searchNavigation.onKeyDown(event)
-                if (event.key === 'Escape') {
-                  event.preventDefault(); event.stopPropagation()
-                  if (showingHistoryResult) closeHistorySearch()
-                  else if (query) setQuery('')
-                  else searchRef.current?.blur()
-                }
-              }} value={query} onChange={(event) => setQuery(event.target.value)} />{query ? <button type="button" className="focus-search-clear" aria-label="Clear search" title="Clear search · Esc" onClick={event => { event.preventDefault(); event.stopPropagation(); setQuery(''); searchRef.current?.focus({ preventScroll: true }) }}><ClearSearchIcon size={12} aria-hidden="true" /></button> : null}</label>
-              {trimmedQuery ? <button type="button" className="focus-search-history-trigger" aria-label="Search retained conversation text" title="Search conversations · ⌘↵" onClick={event => startHistorySearch(event.currentTarget)}><ConversationSearchIcon size={13} aria-hidden="true" /><span className="focus-search-history-trigger__label">History</span></button> : null}
-            </>}
-            options={filterOptions} />
-          {!mapMode ? <FocusScanActions active={taskScanVisible} order={projectOrder.by} onOrderChange={by => setProjectOrder(current => ({ by, revision: current.revision + 1 }))} onRefreshCards={() => setCardOrderRevision(value => value + 1)} onOpenLocation={onSelectLocation} /> : null}
+          <FocusFilters value={filters} onChange={changeFilters} onInspectChange={setInspectingFilters} visible={taskSearchVisible} onClear={clearLocalFilters}
+            onHistory={() => search.startHistory()} historyAvailable={Boolean(trimmedQuery)} search={search.field} options={filterOptions} />
+          {!mapMode ? <FocusScanActions active={taskScanVisible} {...orderControls} onRefreshCards={() => setCardOrderRevision(value => value + 1)} onOpenLocation={onSelectLocation} /> : null}
           {!mapMode && deriveSelection.size ? <button type="button" className="focus-derive-selection-clear" onClick={() => setDeriveSelection(new Map())}
             aria-label={`Clear Derive selection, ${deriveSelection.size} selected`}>{deriveSelection.size} selected <ClearSearchIcon size={12} aria-hidden="true" /></button> : null}
           </>}
@@ -1130,64 +930,24 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
             goalLinks={goalLinks} identities={contextIdentities} onSelect={revealedContext.lane === 'execution' ? selectCardExecutionSession : () => {}} />
         </WorkbenchPresentationContext.Provider>
       </div> : null}
-      {!workfaceScan && trimmedQuery ? <div className="focus-search-segments" role="tablist" aria-label="Search result views">
-        <button type="button" role="tab" className="focus-search-segment" data-focus-search-segment="contexts" aria-selected={activeSearchSegment === 'contexts'} onClick={() => setManualSegment('contexts')}>
-          <span>Contexts</span><span className="focus-search-segment__count">{contextsMatchCount}</span>
-        </button>
-        <button type="button" role="tab" className="focus-search-segment" data-focus-search-segment="locations" aria-selected={activeSearchSegment === 'locations'} title="Open locations and objects, independent of context filters" onClick={() => setManualSegment('locations')}>
-          <span>Locations</span><span className="focus-search-segment__count">{locationsMatchCount}</span>
-        </button>
-        <button type="button" role="tab" className="focus-search-segment" data-focus-search-segment="history" aria-selected={activeSearchSegment === 'history'} title="Recorded conversations and conversation body search" onClick={() => setManualSegment('history')}>
-          <span>History</span><span className="focus-search-segment__count">{historySegmentCount}</span>
-        </button>
-      </div> : null}
-      {!workfaceScan && searchResult?.issue ? <p role="status" className="focus-search-results__issue">{searchResult.issue}</p> : null}
-      {!workfaceScan && trimmedQuery && activeSearchSegment === 'locations' && searchResult && searchNames ? (locationsMatchCount > 0 ? <FocusSearchLocations embedded hideIssue query={trimmedQuery} sections="locations" result={searchResult}
-        onCopyLink={copySearchLink}
-        activeAddress={activeLocationAddress}
-        activeIdForAddress={address => address === activeLocationAddress ? activeSearchOptionId : undefined}
-        groupKeyLocation={location => searchNames.locationGroups.get(location.address) ?? null}
-        nameLocation={location => searchNames.locations.get(location.address)}
-        nameUnplaced={object => object.kind === 'zone' ? searchNames.unplaced.get(object.id) : undefined}
-        describeLocation={location => searchNames.descriptions.get(location.address) ?? 'Original location'}
-        onSelect={selectSearchLocation} /> : <p className="focus-project-lanes__empty"><span>No open locations or spatial objects match “{trimmedQuery}”.</span></p>) : null}
-      {!workfaceScan ? <FocusHistorySearch embedded={Boolean(trimmedQuery) && activeSearchSegment === 'history'} hidden={historyHidden} search={historySearch} active={taskSearchVisible && !historyHidden} onClose={closeHistorySearch} /> : null}
-      {!workfaceScan && trimmedQuery && activeSearchSegment === 'history' ? <div className="focus-search-history-view" hidden={hasHistoryResult}>
-        <div className="focus-search-history-banner">
-          <span>Search retained conversation text for “{trimmedQuery}”</span>
-          <Button type="button" onClick={event => startHistorySearch(event.currentTarget)}>Search history</Button>
-        </div>
-        {searchResult && searchNames && historySourcesCount > 0 ? <FocusSearchLocations embedded hideIssue hidden={hasHistoryResult} query={trimmedQuery} sections="history" result={searchResult}
-          onCopyLink={copySearchLink}
-          activeSourceKey={activeSourceKey}
-          activeIdForSource={sourceKey => sourceKey === activeSourceKey ? activeSearchOptionId : undefined}
-          onRead={(source, trigger, name) => {
-            historyOrigin.current = trigger
-            setManualSegment('history')
-            historySearch.start(source, name)
-          }}
-          nameSource={source => searchNames.sources.get(JSON.stringify([source.hostId, source.agentSessionId]))}
-          describeLocation={location => searchNames.descriptions.get(location.address) ?? 'Original location'}
-          onSelect={selectSearchLocation} /> : <p className="focus-project-lanes__empty"><span>No recorded conversation names match “{trimmedQuery}”. Search history to scan full conversation text.</span></p>}
-      </div> : null}
+      {!workfaceScan ? search.panels : null}
       {mapTarget ? <div className="focus-addressing-map" hidden={!mapMode || !showingContexts}>
         <AgentCollaborationMap request={mapTarget} active={addressingVisible && mapMode && showingContexts}
-          addressing={{ history: catalogue, scope: mapScope, creation, tools: mapTools, reading: mapReading, selected: mapContext ? {
-            hostId: mapContext.control?.hostId ?? mapContext.hostId, agentSessionId: mapContext.control?.agentSessionId ?? mapContext.id
-          } : undefined, onSelect: setMapAddress, locate: mapLocate, onSelectWorkface: mapExpanded ? undefined : selectMapWorkface }}
+          addressing={{ history: catalogue, scope: mapScope, creation, tools: mapTools, reading: mapReading,
+            selected: mapContext ? focusMapSubject(mapContext) : undefined, onSelect: setMapAddress, locate: mapLocate,
+            onSelectWorkface: mapExpanded ? undefined : selectMapWorkface }}
           onViewInFocus={(subject, presentationSessionId) => useAppStore.getState().revealFocusAgent(subject, presentationSessionId)}
           onOpen={openMapWorkface} />
       </div> : null}
       {executionRows.length === 0 && retainedProjects.length === 0 && coordinationContexts.length === 0 && !moteChoices ? (!mapMode && !workfaceScan && showingContexts && <div className="global-agents-empty" role="status"><ThemeObjectTeamIcon size={20} /><strong>No execution contexts yet</strong><span>Open an Agent from a Workspace to make it appear here.</span></div>) : <div className="global-board-columns" aria-label="Filtered Focus contexts" hidden={mapMode || workfaceScan || !showingContexts}>
         <FocusSavedHistory catalogue={catalogue} visible={taskScanVisible && documentActive}><div className="focus-project-board">
           <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-project-board__live" onClickCapture={rememberFocusCardPlacement} data-empty={!hasBoardLanes && !leadingResults || undefined}>
-            {hasBoardLanes || leadingResults ? <FocusProjectLanes resourceMenus onLaunch={openProjectLauncher} renderDiscussion={(lane, slot) => <FocusGroupDiscussion lane={lane} contexts={filterContexts} selection={deriveSelection} origin={slot.origin} active={slot.active && visible && documentActive} container={slot.container} />} quietLanes={quietLanes} protectedLanes={protectedLanes} forceExpanded={filtering} revealedLaneIds={revealedLaneIds} leading={leadingResults} visible={visible && documentActive} origins={laneOrigins} lanes={boardLanes} boardHistory={boardHistory} revealHistory={Boolean(trimmedQuery)} onRead={readProjectHistory} selectedProjectKey={filters.projects.length === 1 ? filters.projects[0]!.id : 'all'} currentLaneId={displayedCurrentLaneId} revealRequestId={agentReveal?.pending ? agentReveal.requestId : undefined} onSelect={key => setFilters(value => ({ ...value, projects: [{ id: key, name: projectOptions.find(option => option.id === key)?.name ?? key }] }))} renderLane={laneRows} rowsRef={boardRowsRef}
+            {hasBoardLanes || leadingResults ? <FocusProjectLanes resourceMenus pinnedFirst={projectOrder.pinnedFirst} onLaunch={openProjectLauncher} renderDiscussion={(lane, slot) => <FocusGroupDiscussion lane={lane} contexts={filterContexts} selection={deriveSelection} origin={slot.origin} active={slot.active && visible && documentActive} container={slot.container} />} quietLanes={quietLanes} protectedLanes={protectedLanes} forceExpanded={filtering} revealedLaneIds={revealedLaneIds} leading={leadingResults} visible={visible && documentActive} origins={laneOrigins} lanes={boardLanes} boardHistory={boardHistory} revealHistory={Boolean(trimmedQuery)} onRead={readProjectHistory} selectedProjectKey={filters.projects.length === 1 ? filters.projects[0]!.id : 'all'} currentLaneId={displayedCurrentLaneId} revealRequestId={agentReveal?.pending ? agentReveal.requestId : undefined} onSelect={key => setFilters(value => ({ ...value, projects: [{ id: key, name: projectOptions.find(option => option.id === key)?.name ?? key }] }))} renderLane={laneRows} rowsRef={boardRowsRef}
               rowsOverlay={boardActive && (cardRelations?.edges.length || !list && selectedCreationKey && filteredIds.has(selectedCreationKey))
                 ? <FocusCardRelations list={list} /> : null} /> : null}
             {filtered.length === 0 && filteredRetainedProjects.length === 0 && sortedCoordination.length === 0 ? <p className="focus-project-lanes__empty">
               <span>No contexts match these local filters.</span>
-              {trimmedQuery && locationsMatchCount > 0 ? <button type="button" className="focus-project-lanes__switch" onClick={() => setManualSegment('locations')}>View {locationsMatchCount} {locationsMatchCount === 1 ? 'location' : 'locations'}</button> : null}
-              {trimmedQuery && historySegmentCount > 0 ? <button type="button" className="focus-project-lanes__switch" onClick={() => setManualSegment('history')}>View History ({historySegmentCount})</button> : null}
+              {search.alternatives}
               {filtering ? <button type="button" className="focus-project-lanes__clear" onClick={clearLocalFilters}>Clear filters</button> : null}
             </p> : null}
           </div></WorkbenchPresentationContext.Provider>

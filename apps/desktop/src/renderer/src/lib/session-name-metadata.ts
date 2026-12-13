@@ -9,10 +9,18 @@ export function originalSessionNameMetadata(metadata: SessionNameMetadata | unde
 }
 
 /** The presentation ID is not a historical source. Match the original Host and Session again at consumption. */
-export function retainedTaskTime(metadata: SessionNameMetadata | undefined, reference: SessionHistoryReference, now: number) {
+export function originalTaskTimes(metadata: SessionNameMetadata | undefined, reference: SessionHistoryReference, now: number) {
   const entry = originalSessionNameMetadata(metadata, reference)
   if (!entry || entry.hostId !== reference.hostId || entry.agentSessionId !== reference.agentSessionId) return
-  return isKnownAgentTime(entry.retainedTaskActivityAt, now) ? entry.retainedTaskActivityAt : undefined
+  return {
+    promptTitle: entry.promptTitle,
+    retainedAt: isKnownAgentTime(entry.retainedTaskActivityAt, now) ? entry.retainedTaskActivityAt : undefined,
+    completedAt: isKnownAgentTime(entry.retainedTaskCompletedAt, now) ? entry.retainedTaskCompletedAt : undefined
+  }
+}
+
+export function retainedTaskTime(metadata: SessionNameMetadata | undefined, reference: SessionHistoryReference, now: number) {
+  return originalTaskTimes(metadata, reference, now)?.retainedAt
 }
 
 /** Snapshot-only reading facts. Reuse unchanged entries so unrelated names do not rerender a Tab. */

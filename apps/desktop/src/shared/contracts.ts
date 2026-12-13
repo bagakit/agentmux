@@ -1345,6 +1345,7 @@ export type AgentSessionNameMetadata = {
   promptTitle?: string
   /** A historical task time from the original Session directory, independent of the current Run. */
   retainedTaskActivityAt?: number
+  retainedTaskCompletedAt?: number
   state: 'active' | 'retired'
 }
 

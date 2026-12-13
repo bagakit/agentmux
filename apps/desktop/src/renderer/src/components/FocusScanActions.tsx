@@ -11,15 +11,18 @@ import * as Menu from './HoverDropdownMenu'
 import { InputHistoryPanel } from '../input-history/InputHistoryPanel'
 import type { InputHistoryFilter } from '../input-history/input-history-feed'
 
+const PinIcon = semanticIconComponent('action.pin')
 const MoreIcon = semanticIconComponent('action.more')
 const RefreshIcon = semanticIconComponent('action.refresh')
 const DraftIcon = semanticIconComponent('action.edit')
 const SelectedIcon = semanticIconComponent('status.selected')
-const orders: Record<FocusProjectOrder, string> = { priority: 'Task priority', activity: 'Recent activity', interaction: 'Recent interaction', name: 'Project name' }
+const orders: Record<FocusProjectOrder, string> = { priority: 'Task priority', activity: 'Recent activity', delivery: 'Recent deliveries', interaction: 'Recent interaction', name: 'Project name' }
 
-export function FocusScanActions({ order, onOrderChange, onRefreshCards, onOpenLocation, active = true }: {
+export function FocusScanActions({ order, onOrderChange, pinnedFirst = false, onTogglePinned, onRefreshCards, onOpenLocation, active = true }: {
   active?: boolean
   order: FocusProjectOrder
+  pinnedFirst?: boolean
+  onTogglePinned?: (() => void) | undefined
   onOrderChange(order: FocusProjectOrder): void
   onRefreshCards?: () => void
   onOpenLocation?: ((reference: WorkbenchProjectionSelection) => boolean | void) | undefined
@@ -48,11 +51,16 @@ export function FocusScanActions({ order, onOrderChange, onRefreshCards, onOpenL
   return <div className="focus-scan-actions">
     {hasDraft || hasProjectDraft ? <IconButton type="button" aria-label="Drafts" title="Review saved drafts" className="focus-scan-actions__draft"
       onClick={event => openInputs(event.currentTarget, 'draft')}><DraftIcon size={14} /></IconButton> : null}
+    {onTogglePinned ? <IconButton type="button" className="focus-scan-actions__pins" aria-label="Pinned first" aria-pressed={pinnedFirst}
+      title={pinnedFirst ? 'Pinned first · Use the selected order for all projects' : 'Show pinned projects first in saved order'}
+      onClick={onTogglePinned}><PinIcon size={14} /></IconButton> : null}
     <Menu.Root open={active && menuOpen} onOpenChange={setMenuOpen}>
-      <Menu.Trigger asChild><IconButton ref={menuRef} type="button" aria-label="Focus actions" title={`Focus actions · ${orders[order]}`}><MoreIcon size={15} /></IconButton></Menu.Trigger>
+      <Menu.Trigger asChild><IconButton ref={menuRef} type="button" aria-label="Focus actions" title={`Focus actions · ${orders[order]}`}>
+        {order === 'delivery' ? <span className="focus-scan-actions__order">Deliveries</span> : null}<MoreIcon size={15} />
+      </IconButton></Menu.Trigger>
       <Menu.Portal><Menu.Content className="tab-context-menu focus-scan-actions__menu" align="end" sideOffset={4} collisionPadding={8}
         onCloseAutoFocus={event => { if (opening.current) event.preventDefault() }}>
-        <Menu.Label className="tab-context-menu__hint">Sort projects</Menu.Label>
+        <Menu.Label className="tab-context-menu__hint">{pinnedFirst ? 'Sort unpinned projects' : 'Sort all projects'}</Menu.Label>
         <Menu.RadioGroup value={order}>
           {(Object.entries(orders) as [FocusProjectOrder, string][]).map(([value, label]) => <Menu.RadioItem key={value} value={value} onSelect={() => onOrderChange(value)} className="tab-context-menu__item">
             <span className="focus-scan-actions__mark"><Menu.ItemIndicator><SelectedIcon size={13} /></Menu.ItemIndicator></span>{label}

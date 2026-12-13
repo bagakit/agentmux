@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, type RefObject } from 'react'
 import { clickedScanControl, clickedScanTrigger, focusedScanControl, openScanControls, type FocusScanPointer } from './focus-scan-interaction'
 import { useShallow } from 'zustand/react/shallow'
+import type { FocusContext } from './focus-context'
 import type { FocusScanLane } from './focus-collection-lanes'
 import { EMPTY_FOCUS_PROJECTS, type FocusProjectPreference } from '../../../shared/focus-project-preferences'
-import { focusOrderGroups, focusProjectRoute, placeFocusProjects, type FocusPosition, type FocusProjectFilter, type FocusProjectOrder } from './focus-project-order'
+import { focusCompletionTimes, focusOrderGroups, focusProjectRoute, placeFocusProjects, type FocusPosition, type FocusProjectFilter, type FocusProjectOrder } from './focus-project-order'
 
 export type { FocusProjectOrder } from './focus-project-order'
 
@@ -14,25 +15,44 @@ function groupAt(root: HTMLElement, target: EventTarget | null) {
   return element && root.contains(element) ? element.closest<HTMLElement>('[data-focus-order-key]')?.dataset.focusOrderKey : undefined
 }
 
+type OrderChoice = { order: FocusProjectOrder; pinnedFirst: boolean; revision: number }
+const defaultOrder: OrderChoice = { order: 'activity', pinnedFirst: false, revision: 0 }
+
+/** A scan can change how it uses pins without editing the saved pin list. */
+export function useFocusOrderChoice(preferences: readonly FocusProjectPreference[] = EMPTY_FOCUS_PROJECTS) {
+  const [choice, change] = useReducer((previous: OrderChoice, action: FocusProjectOrder | 'toggle-pins'): OrderChoice => ({
+    order: action === 'toggle-pins' ? previous.order : action,
+    pinnedFirst: action === 'toggle-pins' ? !previous.pinnedFirst : previous.pinnedFirst,
+    revision: previous.revision + 1
+  }), defaultOrder)
+  return { choice, controls: {
+    order: choice.order, pinnedFirst: choice.pinnedFirst, onOrderChange: change,
+    onTogglePinned: choice.pinnedFirst || preferences.some(item => item.pinned) ? () => change('toggle-pins') : undefined
+  } }
+}
+
 type FocusProjectOrderOptions = {
   lanes: readonly FocusScanLane[]
   visible: boolean
   layout: RefObject<HTMLElement | null>
   pointer: RefObject<FocusScanPointer>
   preferences?: readonly FocusProjectPreference[] | undefined
-  order?: FocusProjectOrder
-  revision?: number
-  times?: ReadonlyMap<string, number> | undefined
+  choice?: OrderChoice
+  interactions?: ReadonlyMap<string, number> | undefined
+  contexts?: readonly FocusContext[]
   filter?: FocusProjectFilter
 }
 
 /** Translate live interactions to occupied project slots. */
 export function useFocusProjectOrder({ lanes, visible, layout, pointer, preferences = EMPTY_FOCUS_PROJECTS,
-  order = 'activity', revision = 0, times, filter }: FocusProjectOrderOptions): FocusScanLane[] {
+  choice = defaultOrder, interactions, contexts, filter }: FocusProjectOrderOptions): FocusScanLane[] {
+  const { order, revision, pinnedFirst } = choice
+  const times = useMemo(() => order === 'delivery' && contexts ? focusCompletionTimes(contexts)
+    : order === 'interaction' ? interactions : undefined, [order, contexts, interactions])
   const committed = useRef<FocusPosition | null>(null)
   const [, release] = useReducer(value => value + 1, 0)
-  const model = useMemo(() => focusOrderGroups(lanes, preferences, times, filter), [lanes, preferences, times, filter])
-  const { desired, pinned, rank, changed } = focusProjectRoute(model, order, revision, committed.current)
+  const model = useMemo(() => focusOrderGroups(lanes, preferences, order, times, filter), [lanes, preferences, order, times, filter])
+  const { desired, pinned, rank, changed } = focusProjectRoute(model, order, revision, committed.current, pinnedFirst)
   const root = layout.current
   const occupied = new Set<string>()
   if (root && changed) {
