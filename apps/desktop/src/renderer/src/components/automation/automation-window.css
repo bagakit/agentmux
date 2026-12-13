@@ -23,8 +23,19 @@
   .automation-window__target > header .automation-button { justify-self: start; }
 }
 .automation-window__body {
-  padding: 18px 20px 24px; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  container-type: inline-size; padding: 18px 20px 24px; min-height: 0; overflow: auto; overscroll-behavior: contain;
   font-size: var(--fs-body); line-height: 1.5; overflow-wrap: anywhere;
+}
+@container (max-width: 290px) {
+  .automation-window .calendar-schedules__fields, .automation-window .automation-choice--timing {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.automation-window .calendar-schedules__notice[data-error] {
+  border-inline-start: 2px solid var(--amber);
+  color: var(--text);
+  padding-inline-start: var(--sp-4);
+  scroll-margin-block: var(--sp-5);
 }
 .automation-window__picker { display: grid; gap: 8px; color: var(--text-2); margin-bottom: 12px; }
 .automation-window__picker select { width: 100%; min-width: 0; }

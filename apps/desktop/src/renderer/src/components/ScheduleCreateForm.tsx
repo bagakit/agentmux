@@ -1,7 +1,7 @@
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { MoteScheduleThreadChoice } from './MoteScheduleThreadChoice'
 import { mintObjectId } from '@agentmux/core/object-id'
-import { useEffect, useId, useRef, useState, type RefObject } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { ComposerTextarea, TextInput } from '@agentmux/client-ui/input'
 import { parseAgentScheduleCalendar, parseAgentScheduleAfterMs, parseAgentScheduleEveryMs } from '@agentmux/core/schedule'
 import type { ContinuousProgressLoop, ContinuousProgressTarget } from '@agentmux/core/continuous-progress-scheduler'
@@ -145,6 +145,10 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
   const exact = form.target ?? target
   const targetMatches = targetFields.every(key => exact?.[key] === target?.[key])
   const approved = !!review && review.form === form && review.destination === reviewDestination
+  const reviewPanel = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    if (approved) reviewPanel.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [approved])
   const discussion = targetMatches && calendarEditor?.discussion || exact?.agentSessionId
   const messageField = <label>Message<ComposerTextarea syntax="markdown" aria-label="Arranged message" rows={calendarEditor ? 2 : 3} value={form.prompt} disabled={locked}
     placeholder={mote ? 'What should this Mote do?' : calendarEditor ? 'What should this discussion do?' : undefined} onValueChange={prompt => update({ prompt })} /></label>
@@ -156,7 +160,7 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
     {form.checkIn ? <p className="continuous-progress-control__help">at least {form.checkInPolicy.silenceMs / 3600000}h silence; {form.checkInPolicy.minIntervalMs / 3600000}h between attempts; {form.checkInPolicy.dailyBudget} attempts per local day. Quiet hours {form.checkInPolicy.quiet.start}–{form.checkInPolicy.quiet.end}.</p> : null}
   </>
   const contents = <>
-    {embedded ? <ScheduleOperationNotice operation={operation} /> : null}
+    {embedded ? <ScheduleOperationNotice operation={operation} revealError /> : null}
     {reviewing && original ? <div className="calendar-schedules__original">
       <p className="continuous-progress-control__help">{original.afterMs === undefined ? scheduleRuleLabel(original) : `Countdown · ${original.afterMs / 1000} seconds`}</p>
       <p className="continuous-progress-control__prompt">{original.prompt}</p>
@@ -213,7 +217,7 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
         {notice ? <p className="calendar-schedules__notice" role="status">{notice}</p> : null}
         {!calendarEditor || form.timing === 'afterMs' ? <p className="continuous-progress-control__help automation-runtime-note">The Host must be running.{form.timing === 'afterMs' ? ' Countdown pause does not stop the clock.' : ''}</p> : null}
       </div>
-      {approved && <section className="automation-review" role="status">
+      {approved && <section ref={reviewPanel} className="automation-review" role="status">
         <strong>{reviewDestination}</strong><p>{draftWhen(form)}{mote ? ' · ' + (form.thread ?? 'reuse') : ''}</p>
         <p className="continuous-progress-control__prompt">{form.prompt}{form.context && '\n\n' + form.context}</p>
       </section>}
