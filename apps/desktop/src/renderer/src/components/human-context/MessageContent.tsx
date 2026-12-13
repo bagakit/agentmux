@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { ContextMessagePart, ContextSource, ContextSignal } from '@agentmux/core'
 import { ConversationLink, conversationLinkTarget } from '@agentmux/client-ui/components/ConversationMessageCard'
+import { ConversationFormattedText, readConversationMarkdown } from '@agentmux/client-ui/components/AgentMarkdown'
 import { terminalUriTokens } from '@agentmux/client-ui/terminal-path-link'
 import { api } from '../../lib/api'
 import { terminalHttpLinkText } from '../../lib/terminal-http-link'
@@ -20,8 +21,11 @@ export function MatchText({ text }: { text: string }) {
   return <>{text.slice(0, at)}<mark>{text.slice(at, at + term.length)}</mark>{text.slice(at + term.length)}</>
 }
 
+const openLink = (url: string) => api.ui.openExternal(url)
+const decorateText = (text: string) => <MatchText text={text} />
+
 function MessageLink({ text, href }: { text: string; href: string }) {
-  return <ConversationLink href={href} label={text || href} open={url => api.ui.openExternal(url)}>
+  return <ConversationLink href={href} label={text || href} open={openLink}>
     <MatchText text={text || href} />
   </ConversationLink>
 }
@@ -45,7 +49,7 @@ function* prose(text: string): Generator<ContextMessagePart> {
 function* projection(text: string, parts?: readonly ContextMessagePart[]) {
   if (!parts?.length) yield* prose(text)
   else for (const part of parts) {
-    if (part.kind === 'text') yield* prose(part.text)
+    if (part.kind === 'text' && !part.format) yield* prose(part.text)
     else yield part
   }
 }
@@ -59,6 +63,8 @@ export function messageLinks(row: Message) {
   if (row.deleted || row.retained || row.truncated || row.kind === 'document' || (!row.parts?.length && structured(row))) return links
   for (const part of projection(row.text, row.parts)) {
     if (part.kind === 'link' && conversationLinkTarget(part.href)) links.push(part)
+    if (part.kind === 'text' && part.format === 'markdown')
+      for (const link of readConversationMarkdown(part).links) links.push({kind:'link', ...link})
   }
   return links
 }
@@ -67,13 +73,19 @@ type MessageRef = { source: ContextSource; sequence: number }
 
 /** Reuse the projected words for display, searching, quotes and clipboard. */
 export function projectedText(parts: readonly ContextMessagePart[]) {
-  return parts.map(part => 'text' in part ? part.text : part.name ? attachmentName(part) : '[' + part.kind + ']').join('')
+  return parts.map(part => {
+    if (part.kind === 'table') return [part.header, ...part.rows].map(row => row.join('\t')).join('\n')
+    if (part.kind === 'text' && part.format === 'markdown') return readConversationMarkdown(part).text
+    return 'text' in part ? part.text : part.name ? attachmentName(part) : '[' + part.kind + ']'
+  }).join('')
 }
 
 /** Parts are a connector projection, never provider HTML or an executable card. */
 export function MessageContent({ source, sequence, text, parts }: MessageRef & { text: string; parts: ContextMessagePart[] | undefined }) {
   if (!parts?.length && !/https?:\/\//iu.test(text)) return <MatchText text={text} />
   return Array.from(projection(text, parts), (part, index) => {
+    if (part.kind === 'table' || part.kind === 'text' && part.format)
+      return <ConversationFormattedText key={index} part={part} decorateText={decorateText} openLink={openLink} />
     if (part.kind === 'text') return <MatchText key={index} text={part.text} />
     if (part.kind === 'link') return <MessageLink key={index} text={part.text} href={part.href} />
     return <MessageResource key={index + ':' + part.resourceId} source={source} sequence={sequence} part={part}>
