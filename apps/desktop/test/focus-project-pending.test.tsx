@@ -5,6 +5,7 @@ import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
 import { useAppStore } from '../src/renderer/src/store'
 import { hasProjectDraft, useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { api } from '../src/renderer/src/lib/api'
+import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
@@ -97,4 +98,46 @@ it('preserves both drafts when the selected location has work or a retained plac
     expect(state.placeProjectDraft(source.draftId, target)).toBe('occupied')
     expect(useLauncherState.getState().drafts).toBe(before)
   }
+})
+
+it('keeps an apparently empty project from editing an unread destination until its saved task is restored', async () => {
+  const state = useLauncherState.getState()
+  const saved = { prompt: 'Saved task', names: { agentName: 'Writer' }, note: '', browser: '' }
+  desktopUserFragments.write('launcher', JSON.stringify({ state: { drafts: { [destination]: saved } }, version: 0 }))
+  vi.spyOn(desktopUserFragments, 'read').mockImplementationOnce(() => { throw Error('Storage unavailable') })
+  await useLauncherState.persist.rehydrate()
+  try {
+    await dom.render(<NewTabSurface pendingProject={source} />)
+    expect(dom.editor().getAttribute('contenteditable')).toBe('false')
+    expect(state.placeProjectDraft(source.draftId, destination)).toBe('unread')
+    const retry = [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Retry saved input')
+    expect(retry).toBeDefined()
+    await act(async () => retry!.click())
+    expect(dom.editor().getAttribute('contenteditable')).toBe('true')
+    await enterTask('New task')
+    expect(state.placeProjectDraft(source.draftId, destination)).toBe('occupied')
+    expect(useLauncherState.getState().drafts[destination]).toEqual(saved)
+    expect(dom.editorText()).toBe('New task')
+  } finally {
+    if (!useLauncherState.persist.hasHydrated()) await act(async () => useLauncherState.persist.rehydrate())
+  }
+})
+
+it('retires only a confirmed original placement and preserves newer task and execution choices', () => {
+  const state = useLauncherState.getState()
+  const placement = { displayWorkspaceId: 'project', groupId: 'group', tabId: 'original', regionId: 'input' }
+  const newer = { ...placement, tabId: 'new' }
+  state.setFocusProject(destination, { placement: newer, executorId: 'alternate' })
+  state.setDraft(destination, 'prompt', 'Next task')
+  const before = useLauncherState.getState().drafts
+  state.releaseProjectPlacement(destination, placement)
+  expect(useLauncherState.getState().drafts).toBe(before)
+  state.releaseProjectPlacement(destination, newer)
+  expect(useLauncherState.getState().drafts[destination]).toEqual({ browser: '', note: '',
+    prompt: 'Next task', focusProject: { executorId: 'alternate' } })
+  state.setDraft(source.draftId, 'prompt', 'Project task')
+  state.setFocusProject('held', { placement })
+  expect(state.placeProjectDraft(source.draftId, 'held', newer)).toBe('occupied')
+  expect(state.placeProjectDraft(source.draftId, 'held', placement)).toBe('placed')
+  expect(useLauncherState.getState().drafts.held).toEqual({ browser: '', note: '', prompt: 'Project task' })
 })
