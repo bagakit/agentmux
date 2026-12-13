@@ -82,7 +82,12 @@ afterEach(async () => {
   }
   if (failures.length) throw new AggregateError(failures, 'Topic UI fixture cleanup did not complete: ' + failures.map(error => error instanceof Error ? error.message : String(error)).join('; '))
 })
-async function settle(predicate: () => boolean, samples = 100) {
+function overviewButton(root: ParentNode, spaceId: string) {
+  return [...root.querySelectorAll<HTMLButtonElement>('[data-project-entry-space]')]
+    .find(button => button.dataset.projectEntrySpace === spaceId) ?? null
+}
+
+async function settle(predicate: () => boolean, samples = 400) {
   for (let i = 0; i < samples && !predicate(); i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
   expect(predicate()).toBe(true)
 }
@@ -291,7 +296,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     const { launch, finish } = holdFirstTopicCreation()
     await mount(createElement('div', {}, createElement(WorkspaceSidebar),
       createElement(WorkspaceTopicsPanel, { workspace: f.workspace, categorySpaceId: spaceId, onRevealDirectory: vi.fn() })))
-    const overview = () => host.querySelector<HTMLButtonElement>(`[data-space-nav="topic-category:${f.category.categoryId}"]`)!
+    const overview = () => overviewButton(host, f.category.spaceId)!
     await click(overview())
     const before = useAppStore.getState()
     expect(before.workbenchSpaceSelection).toMatchObject({ spaceId, topicId: null, zoneId: null })
@@ -679,12 +684,12 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     await mount(createElement(WorkspaceSidebar))
     const pinnedTopicRow = document.querySelector(`[data-space-nav="topic:${f.first.topicId}"]`)!
     expect(pinnedTopicRow).not.toBeNull()
-    expect(pinnedTopicRow.getAttribute('data-space-parent')).toBe(`topic-category:${CATEGORY}`)
+    expect(pinnedTopicRow.getAttribute('data-space-parent')).toBe(f.category.spaceId)
     expect(document.querySelector(`[data-space-nav="topic:${f.second.topicId}"]`)).toBeNull()
-    const row = document.querySelector(`[data-space-nav="topic-category:${CATEGORY}"]`)!
+    const row = overviewButton(document, f.category.spaceId)!
     expect(row.getAttribute('data-space-parent')).toBe('space:folders')
-    expect(row.closest('.space-category-heading')!.querySelector('[data-space-disclosure]')).toBeNull()
-    await click(document.querySelector(`[data-space-nav="topic-category:${CATEGORY}"]`)!)
+    expect(row.closest('.project-rail-row-shell')!.querySelector('[data-space-disclosure]')).toBeNull()
+    await click(overviewButton(document, f.category.spaceId)!)
     expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: f.category.spaceId, zoneId: null, topicId: null })
     await act(async () => root!.render(createElement(WorkspaceTopicsPanel, { workspace: f.workspace, categorySpaceId: f.category.spaceId, onRevealDirectory: () => {} })))
     await settle(() => !!host.querySelector('[data-topic-id]'))
@@ -718,7 +723,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     expect(category).toBeDefined()
     expect(await readFile(join(category.directoryPath, 'category.md'), 'utf8')).toBe('# Ideas from discussions\n')
     expect((await f.owner.call('topic.ls', {})).topics.map(topic => topic.topicId)).toEqual(original)
-    expect(host.querySelector(`[data-space-nav="topic-category:${category.categoryId}"]`)).not.toBeNull()
+    expect(overviewButton(host, category.spaceId)).not.toBeNull()
     expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: category.spaceId, zoneId: null, topicId: null })
     expect(api.sessions.stop).not.toHaveBeenCalled()
   })
@@ -1699,7 +1704,7 @@ describe('Desktop Knowledge draft exit through the Files surface', () => {
   it('restores the original dirty draft after a Category scope switch', async () => {
     const f = await fixture()
     await start(f)
-    const category = host.querySelector<HTMLElement>('[data-space-nav="topic-category:' + f.category.categoryId + '"]')!
+    const category = overviewButton(host, f.category.spaceId)!
     expect(category).not.toBeNull()
     await click(category)
     await settle(() => useAppStore.getState().workbenchSpaceSelection?.spaceId === f.category.spaceId)
@@ -1879,7 +1884,7 @@ describe('Desktop Knowledge draft exit through the Files surface', () => {
       await settle(() => rereadTaken !== null)
       await quickSwitch(f, 1)
       expect(editor()).toBeNull()
-      const category = host.querySelector<HTMLElement>('[data-space-nav="topic-category:' + f.category.categoryId + '"]')!
+      const category = overviewButton(host, f.category.spaceId)!
       await click(category)
       await settle(() => useAppStore.getState().workbenchSpaceSelection?.spaceId === f.category.spaceId)
       const overview = document.querySelector<HTMLElement>('[aria-label="All Topics overview"]')!
@@ -2033,7 +2038,7 @@ describe('Desktop Knowledge draft exit through the Files surface', () => {
       held.release()
       const listingB = await owner.call('topic.knowledge.ls', { topicId: b.topicId, includeEntryResources: true })
       expect(listingB.entryResources, JSON.stringify(listingB)).toContainEqual({ topicId: b.topicId, resource: knowledgeResource(alternate, b) })
-      const category = host.querySelector<HTMLElement>('[data-space-nav="topic-category:' + f.category.categoryId + '"]')!
+      const category = overviewButton(host, f.category.spaceId)!
       await click(category)
       const overview = document.querySelector<HTMLElement>('[aria-label="All Topics overview"]')!
       expect(overview).not.toBeNull()

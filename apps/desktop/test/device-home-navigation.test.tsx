@@ -135,7 +135,7 @@ it('a late home reply cannot steal a later project or Tab selection, and busy st
 })
 
 it.each([
-  { target: 'project', selector: `[data-space-nav="topic-category:${topicCategory.categoryId}"]`, step: 'read' },
+  { target: 'project', selector: '[data-project-entry-space]', step: 'read' },
   { target: 'All Topics', selector: '[aria-label="All Topics overview"]', step: 'register' }
 ])('reopening the same $target overview supersedes a delayed device home $step', async ({ selector, step }) => {
   useAppStore.setState({ config: { ...config, workspaces: [...config.workspaces, topicWorkspace] }, topicCategories: [topicCategory] })
