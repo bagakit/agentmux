@@ -7,13 +7,18 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-test('builds detached sources and installs the resulting tarball offline in a TypeScript consumer', () => {
+test('packs detached sources via prepack and runs an extracted TypeScript consumer', () => checkPackage('extract'))
+test('installs the tarball offline in a TypeScript consumer', () => checkPackage('install'))
+
+function checkPackage(mode) {
   const root = mkdtempSync(join(tmpdir(), 'message-engine-'))
   const source = join(root, 'packages', 'source'), consumer = join(root, 'consumer')
   const pkg = fileURLToPath(new URL('../', import.meta.url))
   const ts = dirname(createRequire(import.meta.url).resolve('typescript/package.json'))
   const run = (cwd, file, ...args) => execFileSync(file, args, {
-    cwd, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '', npm_config_cache: join(root, 'cache') }, encoding: 'utf8'
+    cwd, encoding: 'utf8',
+    env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '', npm_config_cache: join(root, 'cache'),
+      npm_config_offline: 'true', npm_config_update_notifier: 'false' }
   })
   try {
     mkdirSync(join(source, 'node_modules'), { recursive: true })
@@ -23,16 +28,28 @@ test('builds detached sources and installs the resulting tarball offline in a Ty
     }
     symlinkSync(ts, join(source, 'node_modules', 'typescript'), 'junction')
     writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'agentmux-workspace', private: true }))
-    mkdirSync(join(source, 'dist'))
-    for (const suffix of ['js', 'd.ts']) writeFileSync(join(source, 'dist', 'obsolete.' + suffix), 'export {}')
-    run(source, process.execPath, 'scripts/build.mjs')
-    const [packed] = JSON.parse(run(source, 'npm', 'pack', '--offline', '--json', '--ignore-scripts'))
+    // Exercise prepack from both a clean checkout and a previously built tree.
+    if (mode === 'install') {
+      mkdirSync(join(source, 'dist'))
+      for (const suffix of ['js', 'd.ts']) writeFileSync(join(source, 'dist', 'obsolete.' + suffix), 'export {}')
+    }
+    const [packed] = JSON.parse(run(source, 'npm', 'pack', '--offline', '--json', '--ignore-scripts=false', '--foreground-scripts=false'))
+    const tarball = join(source, packed.filename)
+    for (const file of ['index.js', 'index.d.ts', 'conformance.js', 'conformance.d.ts']) {
+      assert.ok(packed.files.some(({ path }) => path === 'dist/' + file), 'Missing packed export ' + file)
+    }
     assert.ok(!packed.files.some(({ path }) => path.includes('obsolete')))
     assert.ok(packed.files.every(({ path }) => ['package.json', 'README.md'].includes(path) || /^dist\/[^/]+\.(js|d\.ts)$/.test(path)))
     writeFileSync(join(consumer, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
-    run(consumer, 'npm', 'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', join(source, packed.filename))
-    const installed = JSON.parse(readFileSync(join(consumer, 'package-lock.json'), 'utf8'))
-    assert.deepEqual(Object.keys(installed.packages), ['', 'node_modules/@agentmux/message-engine'])
+    if (mode === 'install') {
+      run(consumer, 'npm', 'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=true', '--lockfile-version=3', tarball)
+      const installed = JSON.parse(readFileSync(join(consumer, 'package-lock.json'), 'utf8'))
+      assert.deepEqual(Object.keys(installed.packages), ['', 'node_modules/@agentmux/message-engine'])
+    } else {
+      const target = join(consumer, 'node_modules', '@agentmux', 'message-engine')
+      mkdirSync(target, { recursive: true })
+      run(target, 'tar', '-xf', tarball, '--strip-components=1')
+    }
     writeFileSync(join(consumer, 'app.ts'), `
       import { decide, DeliveryJournal, RecipientScheduler, TransportAttempt, type Control, type KeyCodec, type ScheduledJob } from '@agentmux/message-engine'
       import { verifyTransport } from '@agentmux/message-engine/conformance'
@@ -93,4 +110,4 @@ test('builds detached sources and installs the resulting tarball offline in a Ty
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
-})
+}

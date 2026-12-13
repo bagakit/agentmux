@@ -304,6 +304,22 @@ test('public conformance suite exercises the same journal through independent ad
   }) }), /reserve the physical slot/)
 })
 
+for (const slot of ['original', 'attempt']) {
+  test('persistence conformance rejects a truthy non-boolean for a reserved ' + slot, async () => {
+    const db = storage()
+    const open = () => ({
+      ...db.open(), transaction: callback => db.open().transaction(tx => callback({
+        ...tx, occupied: async key => {
+          const reserved = tx.occupied(key)
+          return reserved && (key.attemptId === undefined ? 'original' : 'attempt') === slot ? 'true' : reserved
+        }
+      }))
+    })
+    await assert.rejects(verifyPersistence({ keys, ref, waiting: 'offline', sameWaiting: Object.is, open }),
+      slot === 'original' ? /reserve the physical slot/ : /binding after reopen/)
+  })
+}
+
 test('conformance detects a lost joined wake and a writer bypassing authorization', async () => {
   const first = job(1), second = job(2)
   await verifyScheduler({

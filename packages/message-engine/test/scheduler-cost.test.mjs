@@ -237,15 +237,14 @@ for (const tracked of [false, true]) {
 
 for (const kind of ['protected', 'continueGate', 'blocked']) {
   test('an exhausted priority burst cannot draw from behind a ' + kind + ' fence', async () => {
-    const waiting = job(0), high = job(1, 'priority'), later = job(3)
+    const waiting = job(0), high = Array.from({ length: 10 }, () => job(1, 'priority')), later = job(3)
     const fence = job(2, kind === 'protected' ? 'protected' : 'ordinary')
     if (kind === 'continueGate') fence.continueGate = true
     if (kind === 'blocked') fence.blocked = true
-    const queue = [waiting, high, fence, later, job(4, 'priority')]
+    const queue = [waiting, ...high, fence, later, job(4, 'priority')]
     const seen = []
     const engine = scheduler(queue, async current => {
       seen.push(current.sequence)
-      if (current === high && seen.length < 10) engine.requestRejoin(high)
       if (seen.length === 8) {
         waiting.cancelled = true
         void engine.schedule('r', waiting)
@@ -475,5 +474,131 @@ for (const tracked of [false, true]) {
     fence.blocked = false
     await engine.schedule('r', fence)
     assert.deepEqual(seen, [peer])
+  })
+}
+
+for (const tracked of [false, true]) {
+  for (const kind of ['protected', 'continueGate']) {
+    test(`reentries yield to a runnable ${kind} fence and its tail, tracked=${tracked}`, async t => {
+      for (const order of ['ordinary', 'priority']) for (const tailOrder of ['ordinary', 'priority']) {
+        const first = job(0, order), tail = job(2, tailOrder)
+        const fence = kind === 'protected' ? job(1, 'protected') : { ...job(1), continueGate: true }
+        const queue = new Set([first, fence, tail])
+        let reads = 0, probes = 0, attempts = 0, advances = 0
+        const turns = []
+        const engine = new RecipientScheduler({
+          jobs() { reads++; return queue },
+          ...(tracked ? { incremental: { has: (_, j) => { probes++; return queue.has(j) } } } : {}),
+          blocked: () => false, cancelled: () => false,
+          advance: async j => {
+            advances++
+            if (j !== first) { turns.push([j.sequence, advances]); return }
+            if (++attempts === 1) {
+              // Force a membership refresh in basic mode, including the reentry.
+              const added = { ...job(3), requested: false }
+              queue.add(added)
+              void engine.schedule('r', added)
+            }
+            if (attempts >= 2048) return
+            if (attempts % 2) engine.requestRejoin(j)
+            else { j.requested = true; void engine.schedule('r', j) }
+          },
+          failed: async (_, error) => { throw error }, report: (_, error) => { throw error }
+        })
+        await engine.schedule('r')
+        t.diagnostic(JSON.stringify({ order, tailOrder, turns, attempts, reads, probes }))
+        assert.deepEqual(turns, [[1, 2], [2, order === 'priority' && tailOrder === 'ordinary' ? 11 : 3]])
+        assert.equal(attempts, 2048)
+        assert.equal(reads, tracked ? 1 : 2)
+        assert.ok(probes <= 3 * advances)
+      }
+    })
+  }
+
+  test('a failed fence still parks the tail after earlier reentries, tracked=' + tracked, async () => {
+    const first = job(0), peer = job(1), high = job(2, 'priority')
+    const fence = job(3, 'protected'), tail = job(4, 'priority')
+    const queue = new Set([first, peer, high, fence, tail]), seen = []
+    const engine = new RecipientScheduler({
+      jobs: () => queue, ...(tracked ? { incremental: { has: (_, j) => queue.has(j) } } : {}),
+      blocked: j => !!j.blocked, cancelled: () => false,
+      advance: async j => {
+        seen.push(j.sequence)
+        if ((j === first || j === high) && seen.length <= 3) engine.requestRejoin(j)
+        if (j === fence && !j.recovered) throw Error('write failed')
+      },
+      failed: async j => { j.blocked = true }, report: (_, error) => { throw error }
+    })
+    await engine.schedule('r')
+    assert.deepEqual(seen, [2, 0, 1, 3, 2, 0])
+    Object.assign(fence, { blocked: false, recovered: true, requested: true })
+    await engine.schedule('r', fence)
+    assert.deepEqual(seen, [2, 0, 1, 3, 2, 0, 3, 4])
+  })
+}
+
+for (const tracked of [false, true]) for (const order of ['ordinary', 'priority']) {
+  test(`turns before an interrupted ${order} job preserve its original round, tracked=${tracked}`, async () => {
+    const first = job(0, order), retry = job(1, order), waiting = job(2, order), added = job(3, order)
+    const queue = new Set([first, retry, waiting]), seen = []
+    const engine = new RecipientScheduler({
+      jobs: () => queue, ...(tracked ? { incremental: { has: (_, j) => queue.has(j) } } : {}),
+      blocked: j => !!j.blocked, cancelled: () => false,
+      advance: async j => {
+        seen.push(j.sequence)
+        if (seen.length === 1) {
+          engine.requestRejoin(first)
+          queue.add(added)
+          void engine.schedule('r', added)
+        }
+        if (j === retry && !j.recovered) throw Error('cannot inspect handoff')
+      },
+      failed: async j => { j.blocked = true }, report: (_, error) => { throw error }
+    })
+    await engine.schedule('r')
+    assert.deepEqual(seen, [0, 1, 0])
+    Object.assign(retry, { blocked: false, recovered: true, requested: true })
+    await engine.schedule('r', retry)
+    assert.deepEqual(seen, [0, 1, 0, 1, 2, 3])
+  })
+}
+
+test('inserting a fence during an advance cannot promote new arrivals over the older tail', async () => {
+  const first = job(0), waiting = job(2), queue = [first, waiting], seen = []
+  const engine = scheduler(queue, async j => {
+    seen.push(j.sequence)
+    if (j === first && seen.length < 16) engine.requestRejoin(j)
+    if (seen.length === 1) for (const added of [job(1, 'protected'), job(3)]) {
+      queue.push(added)
+      void engine.schedule('r', added)
+    }
+  })
+  await engine.schedule('r')
+  assert.deepEqual(seen.slice(0, 5), [0, 0, 1, 2, 3])
+})
+
+for (const tracked of [false, true]) {
+  test('a storage failure reserves the recheck ahead of a new priority job, tracked=' + tracked, async () => {
+    const retry = job(1), later = job(2, 'priority')
+    const queue = new Set([retry]), seen = []
+    const engine = new RecipientScheduler({
+      jobs: () => queue, ...(tracked ? { incremental: { has: (_, j) => queue.has(j) } } : {}),
+      blocked: j => !!j.blocked, cancelled: () => false,
+      advance: async j => {
+        seen.push(j.sequence)
+        if (seen.length === 1) {
+          queue.add(later)
+          void engine.schedule('r', later)
+          throw Error('commit status unavailable')
+        }
+      },
+      failed: async j => { j.blocked = true }, report: (_, error) => { throw error }
+    })
+    await engine.schedule('r')
+    assert.deepEqual(seen, [1])
+    retry.blocked = false
+    retry.requested = true
+    await engine.schedule('r', retry)
+    assert.deepEqual(seen, [1, 1, 2])
   })
 }

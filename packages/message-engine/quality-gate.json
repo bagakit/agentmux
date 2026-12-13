@@ -9,6 +9,9 @@
     "scheduler-cost": "packages/message-engine/test/scheduler-cost.test.mjs",
     "external-scheduler": "packages/message-engine/test/external-adapter.test.mjs",
     "external-journal": "packages/message-engine/test/external-journal.test.mjs",
+    "round-index": "packages/message-engine/test/round-index.node-test.mjs",
+    "external-crash": "packages/message-engine/test/external-crash.test.mjs",
+    "external-disk": "packages/message-engine/test/external-disk.test.mjs",
     "recipient-wake-cost": "packages/core/test/controlled-input-retry.test.ts"
   },
   "coverage": {
@@ -16,12 +19,14 @@
       "control-recovery",
       "adapter-contracts",
       "scheduler-cost",
+      "round-index",
       "external-scheduler",
       "recipient-wake-cost"
     ],
     "fluency": [
       "adapter-contracts",
       "scheduler-cost",
+      "round-index",
       "external-scheduler",
       "recipient-wake-cost"
     ],
@@ -29,6 +34,8 @@
       "journal-consumer",
       "sqlite-conformance",
       "external-journal",
+      "external-crash",
+      "external-disk",
       "transport-restart"
     ],
     "memory": [
@@ -37,5 +44,5 @@
       "scheduler-cost"
     ]
   },
-  "revision": "d99ba94b98671b5a8d186f2d05a2162df27f8d9979a0d296c0a039a1226dbe89"
+  "revision": "df783d7674ed4b78f2f5efe3e39ba8362bfc0e159406fa7f8bbe031137128f5d"
 }
