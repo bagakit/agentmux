@@ -8,10 +8,15 @@ module.exports = async ({ win, report, read, until, capture, paint }) => {
   const before = await read('topicsQuality.originalWork()')
   const project = id => '[data-project-entry-space=' + JSON.stringify(id) + ']'
   const query = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
+  const resize = async (width, height) => {
+    win.setContentSize(width, height)
+    await until('Content size', 'innerWidth === ' + width + ' && innerHeight === ' + height)
+    await paint()
+  }
   const click = async (selector, button = 'left', index = 0) => {
     const node = 'document.querySelectorAll(' + JSON.stringify(selector) + ')[' + index + ']'
     await until(selector, node + '?.getBoundingClientRect().width > 0')
-    await read(node + '.scrollIntoView({block:"nearest"})')
+    await read('if (!' + node + '.closest("[data-project-home]")) ' + node + '.scrollIntoView({block:"nearest"})')
     await paint()
     const point = await read(`(() => {
       const element = ${node}
@@ -60,24 +65,82 @@ module.exports = async ({ win, report, read, until, capture, paint }) => {
   await until('Default project monogram', query(project(ids.inbox)) + '?.querySelector("[data-monogram]")?.textContent === "I"')
   const tab = '[aria-label="Open tabs"] button'
   await until('Original Agent Tab', query(tab) + '?.textContent.includes("Interview follow-up")')
-  await capture('projects-inbox-dark', 'Inbox, pinned Topic, Git branch and registered projects')
+  assert.ok(await read(query(tab) + '?.innerText.includes("Shared Agent tab")'))
+  await capture('projects-inbox-dark', 'Inbox, pinned Topic, Git branch and registered projects', [tab])
+  await resize(760, 560)
+  await capture('projects-inbox-narrow-dark', 'The shared Agent tab is visible without scrolling', [tab])
   await click(tab)
+  await resize(1200, 800)
   await home(ids.library)
   await click(tab)
   const targets = await read('topicsQuality.placements().map(request => request.target)')
   assert.deepEqual(targets.map(item => item.spaceId), [ids.inbox, ids.library])
   for (const item of targets) assert.deepEqual({ tabId: item.tabId, regionId: item.regionId, zoneId: item.zoneId }, ids.original)
-  await capture('projects-library-dark', 'Another knowledge project opens the same Agent workface')
+  await capture('projects-library-dark', 'Another knowledge project opens the same Agent workface', [tab])
   await home(ids.hybrid)
-  await capture('projects-combined-dark', 'A directory and its topic description share one entry')
+  const directory = '[data-topics-visible] .workspace-topic-entry'
+  const topics = '[data-project-home] [aria-label="Topics"] .project-home__recent-item'
+  const browse = '.project-home__browse'
+  const expectDirectory = async () => {
+    await until('Project directory shows its six Topics',
+      `[...document.querySelectorAll('${directory}')].filter(node => node.checkVisibility()).length === 6`)
+    assert.equal(await read(`[...document.querySelectorAll('${topics}, ${browse}')].some(node => node.checkVisibility())`),
+      false, 'The visible directory already lists the project Topics')
+  }
+  await expectDirectory()
+  assert.equal(await read('document.querySelector("[data-project-home] .project-home__lead") === null'), true,
+    'No known activity means no preferred Topic')
+  await capture('projects-combined-dark', 'The project directory lists its Topics once', ['.project-home__guide', '[aria-label="Open project Knowledge"]'])
+  const directoryTopic = await read(`document.querySelectorAll('${directory}')[1].dataset.topicId`)
+  await click(directory, 'left', 1)
+  assert.equal(await read('topicsQuality.facts().selection.topicId'), directoryTopic)
+  await home(ids.hybrid)
+  await click('[data-surface-tools-toggle][aria-pressed="true"]')
+  await until('Collapsed directory', query(browse) + '?.checkVisibility()')
+  const topicActions = [browse, topics + ':nth-of-type(1)', topics + ':nth-of-type(2)']
+  await capture('projects-combined-collapsed-dark', 'Project Home offers choices while the directory is closed', topicActions)
+  await click(browse)
+  await expectDirectory()
+  await click('[aria-label="Show Knowledge"]')
+  await until('Project Knowledge', query('.topic-navigation-panel__knowledge') + '?.checkVisibility()')
+  await resize(760, 560)
+  await capture('projects-combined-narrow-dark', 'Choose a Topic while reading project Knowledge', topicActions)
+  const choices = await read(`[...document.querySelectorAll('${topics}')].map(node => node.querySelector('strong')?.innerText)`)
+  assert.ok(choices.length >= 2, 'Multiple known Topics are available for selection')
+  const selected = await read('topicsQuality.topics.find(item => item.title === ' + JSON.stringify(choices[1]) + ')')
+  await click(topics, 'left', 1)
+  const choice = await read('topicsQuality.facts().selection')
+  assert.equal(choice.topicId, selected.id)
+  assert.equal(choice.spaceId, ids.hybrid)
+  assert.deepEqual(await read('topicsQuality.facts().controls'), [], 'Topic navigation preserves execution')
+  report.assertions.push({ name: 'choose-project-topic', directoryTopic, choices, choice, passed: true })
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await read('topicsQuality.theme("light")')
-  win.setContentSize(960, 680)
-  await paint()
+  await resize(960, 680)
   await home(ids.folder)
-  await capture('projects-folder-light', 'A directory with no Topics')
+  const branches = '[aria-label="Open branches and worktrees"]'
+  const pinned = '[aria-label="Pinned branches"] [aria-label="Open pinned branch · review"]'
+  const folderActions = ['[aria-label="Create first Topic"]', '[aria-label="Open project Knowledge"]']
+  await capture('projects-folder-light', 'A directory with no Topics', folderActions)
+  await resize(760, 560)
+  await capture('projects-folder-narrow-light', 'The plain directory exposes its first action', folderActions)
+  assert.equal(await read(query('[data-project-home] ' + branches + ', [data-project-home] [aria-label="Pinned branches"]') + ' === null'), true,
+    'A plain directory cannot offer repository actions')
+  await resize(960, 680)
   await home(ids.repo)
-  await capture('projects-repo-light', 'A repository with a pinned worktree')
+  await capture('projects-repo-light', 'A repository with a pinned worktree', [branches, pinned])
+  await resize(760, 560)
+  const repository = await capture('projects-repo-narrow-light', 'Open the pinned review worktree directly', [branches, pinned])
+  assert.equal(repository.lead, '', 'A pinned checkout takes precedence over first Topic creation')
+  const reads = await read('topicsQuality.branchReads()')
+  assert.ok(reads.some(item => item.id === ids.folderWorkspace && item.kind === 'not-a-git-repository'))
+  assert.ok(reads.some(item => item.id === ids.repoWorkspace && item.kind === 'git-repository'))
+  await click('[data-project-home] ' + pinned)
+  const workspace = await read('topicsQuality.activeWorkspace()')
+  assert.equal(workspace, ids.reviewWorkspace)
+  assert.deepEqual(await read('topicsQuality.facts().controls'), [], 'Worktree navigation preserves execution')
+  report.assertions.push({ name: 'open-pinned-worktree', reads, workspace, passed: true })
+  await resize(960, 680)
   await home(ids.inbox)
   const device = '[data-folder-host="local"] [data-space-disclosure]'
   await click(device)

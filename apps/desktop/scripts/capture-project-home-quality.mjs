@@ -7,6 +7,7 @@ import { join, relative, resolve } from 'node:path'
 import { build } from 'vite'
 import { menuRendererSources } from './lib/menu-renderer-sources.mjs'
 import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
+import { privatePackageSmokeEnvironment } from './package-smoke-context.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
 const fixture = join(root, 'apps/desktop/scripts/fixtures/project-home-quality')
@@ -29,7 +30,7 @@ const receipt = {
   aestheticReview: 'not-performed',
   inputs,
   frames: [],
-  boundary: 'Real desktop renderer, ProjectHomeSurface, Store consumer, controlled Topic and focus transports, Chromium screenshots and no execution lifecycle calls.'
+  boundary: 'Real desktop renderer, ProjectHomeSurface, Store and pointer input. Controlled Topic, branch list and focus responses. No Git process or execution lifecycle calls.'
 }
 
 await mkdir(evidence, { recursive: true })
@@ -57,8 +58,10 @@ try {
   assert.ok(inputs['packages/client-ui/src/lib/project-rail-tree.ts'])
   assert.ok(inputs['apps/desktop/src/renderer/src/styles/project-home.css'])
   receipt.compiled = Object.fromEntries(await Promise.all((await files(compiled)).map(async file => [relative(compiled, file), hash(await readFile(file))])))
-  const env = { ...process.env }
-  delete env.ELECTRON_RUN_AS_NODE
+  const env = privatePackageSmokeEnvironment(process.env, {
+    userData: join(temporary, 'user-data'), runtimeRoot: join(temporary, 'runtime'), readyFile: join(temporary, 'ready')
+  })
+  await Promise.all([env.HOME, env.TMPDIR].map(directory => mkdir(directory, { recursive: true })))
   const logs = []
   receipt.process = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), join(compiled, 'index.html'), temporary, evidence], {
     temporaryRoot: temporary,
@@ -78,11 +81,16 @@ try {
   receipt.failure = { name: error.name, message: error.message, stack: error.stack }
   process.exitCode = 1
 } finally {
-  receipt.cleanup = { remaining: await listProbeProcesses(-1, temporary) }
-  if (!receipt.cleanup.remaining.length) {
+  try {
+    receipt.cleanup = { remaining: await listProbeProcesses(receipt.process?.originalPid ?? -1, temporary) }
+    assert.deepEqual(receipt.cleanup.remaining, [], 'Project Home probe left owned processes')
     await rm(temporary, { recursive: true, force: true })
     receipt.cleanup.removed = true
+  } catch (error) {
+    receipt.cleanup = { ...receipt.cleanup, temporary, error: error.message }
+    receipt.passed = false
+    process.exitCode = 1
   }
   await writeFile(join(evidence, 'receipt.json'), JSON.stringify(receipt, null, 2))
-  console.log(JSON.stringify({ passed: receipt.passed, evidence, failure: receipt.failure?.message }))
+  console.log(JSON.stringify({ passed: receipt.passed, evidence, failure: receipt.failure?.message ?? receipt.cleanup.error }))
 }

@@ -3,10 +3,21 @@ import { INBOX_CATEGORY_ID } from '@agentmux/core/spatial-graph'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { directoryIdentity } from '../../../src/shared/space-addresses'
 import { api } from '../../../src/renderer/src/lib/api'
+import { useLauncherState } from '../../../src/renderer/src/lib/launcher-state'
 import { createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { qualityTopics, topicCategory, topicWorkspace } from '../../../test/fixtures/topics-navigation-quality'
 import { fixturePath } from '../../lib/fixture-values.mjs'
+
+window.topicsQuality.addRecentTopic = () => {
+  const [active] = useAppStore.getState().sessions
+  const id = 'project-home-recent'
+  useAppStore.setState({ sessions: [active, {
+    ...active, id, workspacePath: qualityTopics[1].physicalDirectoryPath, label: 'Interviews',
+    status: { ...active.status, state: 'idle' }, updatedAt: active.updatedAt - 60000,
+    control: { ...active.control, agentSessionId: id, run: { runId: id + '-run' } }
+  }] })
+}
 
 window.topicsQuality.projectTree = () => {
   const state = useAppStore.getState()
@@ -19,6 +30,34 @@ window.topicsQuality.projectTree = () => {
   const repo = { ...hybrid, id: 'app', name: 'Desktop', path: fixturePath('app'), branch: 'main' }
   const worktree = { ...repo, id: 'review', path: fixturePath('branches/review'), repoPath: repo.path, kind: 'worktree', branch: 'review' }
   const workspaceProjects = [hybrid, notes, repo, worktree]
+  // The empty checkout opens a Launcher. Keep its terminal preview collapsed so
+  // navigating the pinned branch never needs a warm shell in this private profile.
+  useLauncherState.getState().setSection(worktree.id, 'terminal', 'collapsed')
+  const branchReads = []
+  api.scratch.readTopic = async (id, topicId) => id === workspaceId ? qualityTopics.find(topic => topic.id === topicId) : null
+  const workspaceFor = id => {
+    const workspace = [topicWorkspace, ...workspaceProjects].find(item => item.id === id)
+    if (!workspace) throw new Error('Unconfigured workspace ' + id)
+    return workspace
+  }
+  window.agentmux.git.status = async id => {
+    const workspace = workspaceFor(id)
+    return workspace === repo || workspace === worktree
+      ? { kind: 'git-repository', hostId, repoPath: workspace.path, repoRelativePrefix: '', branch: workspace.branch, changes: [] }
+      : { kind: 'not-a-git-repository', hostId, workspacePath: workspace.path }
+  }
+  api.workspaces.listBranches = async id => {
+    const workspace = workspaceFor(id)
+    const snapshot = workspace === repo || workspace === worktree
+      ? { kind: 'git-repository', hostId, repoPath: repo.path, branches: [repo, worktree].map(item => ({
+          name: item.branch, worktreePath: item.path, workspaceId: item.id, isCurrent: item === workspace
+        })) }
+      : { kind: 'not-a-git-repository', hostId, workspacePath: workspace.path }
+    branchReads.push({ id, kind: snapshot.kind })
+    return snapshot
+  }
+  window.topicsQuality.branchReads = () => branchReads
+  window.topicsQuality.activeWorkspace = () => useAppStore.getState().activeWorkspaceId
   const library = { ...topicCategory, categoryId: '00000000-0000-4000-8000-000000000011', title: '阅读笔记',
     directoryPath: fixturePath('private/categories/library'), spaceId: directoryIdentity(hostId, fixturePath('private/categories/library')) }
   const spaceId = directoryIdentity(hostId, topicWorkspace.path)
@@ -66,5 +105,6 @@ window.topicsQuality.projectTree = () => {
   }
   window.topicsQuality.placements = () => placements
   return { inbox: inbox.spaceId, library: library.spaceId, hybrid: topicCategory.spaceId,
-    repo: repoId, folder: directoryIdentity(hostId, notes.path), original: { tabId: tab.id, regionId, zoneId } }
+    repo: repoId, folder: directoryIdentity(hostId, notes.path), reviewWorkspace: worktree.id, repoWorkspace: repo.id, folderWorkspace: notes.id,
+    original: { tabId: tab.id, regionId, zoneId } }
 }
