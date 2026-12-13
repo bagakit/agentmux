@@ -14,18 +14,19 @@ import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { api, createRendererScheduleApi } from '../src/renderer/src/lib/api'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { ContinuousProgressControl } from '../src/renderer/src/components/ContinuousProgressControl'
+import { ScheduleCreateForm } from '../src/renderer/src/components/ScheduleCreateForm'
 
 const dom = composerDOM()
 const cleanup:Array<()=>Promise<void>>=[]
 afterEach(async()=>{for(const close of cleanup.splice(0).reverse())await close();bridge.invoke.mockClear();vi.restoreAllMocks();vi.unstubAllEnvs()})
-async function fixture(ids = ['recipient']){
+async function fixture(ids = ['recipient'], now = () => 100){
  const h=await rpcOwnerFixture(ids);cleanup.push(h.close)
  const cut=await h.store.admitRecoveryInputCut({operationId:'original-ipc-recovery',sourceSHA256:'a'.repeat(64)})
  if(cut.state!=='admitted')throw Error('Expected qualified cut')
  await Reflect.get(h.client,'registry').refresh('recipient',{runId:'run-recipient'})
  const target={hostId:'local',agentSessionId:'recipient',providerId:'codex',workspacePath:h.root}
  const store=new ContinuousProgressLoopStore(join(h.root,'loops.json')),runtime=createGoalRuntime({clients:h.coreClients,inputOccupied:async()=>false,checkIn:async()=>{throw Error('No check-in fixture')}})
- const manager=new ContinuousProgressLoopManager(store,async()=>{throw Error('No automatic Native fixture')},()=>100,(loop,tick,now,signal)=>runtime.observeContinuousProgress(loop,tick,now,signal),runtime);await manager.start();cleanup.push(()=>manager.stop())
+ const manager=new ContinuousProgressLoopManager(store,async()=>{throw Error('No automatic Native fixture')},now,(loop,tick,at,signal)=>runtime.observeContinuousProgress(loop,tick,at,signal),runtime);await manager.start();cleanup.push(()=>manager.stop())
  const server=new AgentMuxControlServer({socketPath:join(h.root,'actual-ipc.sock'),coreClients:h.coreClients,schedules:manager,progress:{call:(m,p,c)=>manager.callProgress(m,p,c)}});await server.start();cleanup.push(()=>server.stop())
  const ipc=await owningBridge({client:h.client,store:h.store,publicCoreEndpointPath:server.path,config:{...structuredClone(DEFAULT_CONFIG),workspaces:[{id:'fixture-workspace',hostId:'local',path:h.root,name:'Fixture',kind:'folder'}]}});cleanup.push(ipc.dispose)
  return{...h,sessionStore:h.store,target,cut,manager,store}
@@ -66,6 +67,54 @@ it('actual preload IPC never upgrades a legacy schedule request, while a new exa
  expect(f.manager.list().find(record => record.loopId === fresh.schedule.loopId)?.status).toBe('active')
  expect(await f.client.readAgentFuturePromptIntent('recipient',fresh.schedule.futureIntentId!)).toMatchObject({active:true,inputEpoch,operationId:'new-explicit-request'})
  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('retries the original one-time save after expiry through registered IPC (Host received it %s)', async received => {
+  const day = 86_400_000
+  let now = 100
+  const f = await fixture(undefined, () => now)
+  const owner = createRendererScheduleApi(bridge.api!.schedule)
+  const draftKey = 'schedule-create:' + JSON.stringify(f.target)
+  const draft = () => useLauncherState.getState().drafts[draftKey]?.schedule
+  const message = 'Original one-time arrangement'
+  const accepted = vi.fn()
+  useLauncherState.setState({ drafts: {}, persistenceIssue: null })
+  vi.spyOn(api.sessions, 'readInputEpoch').mockImplementation(bridge.api!.sessions.readInputEpoch)
+  const inspect = vi.spyOn(api.schedule, 'inspect').mockImplementation(owner.inspect)
+  const create = vi.spyOn(api.schedule, 'create').mockImplementationOnce(async request => {
+    if (received) await owner.create(request)
+    throw new Error('Connection lost')
+  }).mockImplementation(owner.create)
+  await dom.render(createElement(ScheduleCreateForm, { draftKey, target: f.target, onReceipt: accepted,
+    initialMessage: message, initialDate: new Date(3 * day).toISOString().slice(0, 10), defaultKind: 'once' }))
+  await act(async () => {
+    dom.container.querySelector<HTMLButtonElement>('.calendar-schedules__form button[type="submit"]')!.click()
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce())
+    await expect(create.mock.results[0]!.value).rejects.toThrow('Connection lost')
+  })
+  const retry = () => dom.container.querySelector<HTMLButtonElement>('.calendar-schedules__actions button:last-child')
+  expect(retry()?.disabled).toBe(false)
+  const original = create.mock.calls[0]![0]
+  expect(original.inputEpoch).toBe(f.cut.inputEpoch)
+  expect(draft()?.pending?.params).toEqual(original)
+  expect(f.manager.list()).toHaveLength(received ? 1 : 0)
+  now = 6 * day
+  await act(async () => {
+    retry()!.click()
+    await vi.waitFor(() => expect(draft()?.pending).toBeUndefined())
+  })
+  expect(create.mock.calls).toEqual([[original], [original]])
+  expect(accepted).toHaveBeenCalledTimes(received ? 1 : 0)
+  expect(draft()?.form?.prompt).toBe(received ? '' : message)
+  if (received) {
+    expect(accepted.mock.calls[0]![0]).toMatchObject({ creationOperationId: original.operationId, inputEpoch: f.cut.inputEpoch })
+    expect(inspect).not.toHaveBeenCalled()
+  } else {
+    expect(inspect).toHaveBeenCalledExactlyOnceWith({ operationId: original.operationId })
+    expect(dom.container.querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')!.disabled).toBe(false)
+  }
+  expect(await f.store.load()).toHaveLength(received ? 1 : 0)
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })
 
 it('returns only the original creation through registered IPC after progress changes owners', async () => {

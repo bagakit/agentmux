@@ -21,6 +21,7 @@ const draft = () => useLauncherState.getState().drafts[key]?.schedule
 const prompt = '[aria-label="Arranged message"]'
 const picker = '[aria-label="Automation destination"]'
 const submit = '.calendar-schedules__form button[type="submit"]'
+const retry = '.calendar-schedules__actions button:last-child'
 const message = 'Original first line\nLast line of the message.'
 const element = <T extends HTMLElement = HTMLButtonElement,>(selector: string) => document.querySelector<T>(selector)!
 const click = (selector: string) => act(async () => element(selector).click())
@@ -99,6 +100,70 @@ it('unlocks a rejected creation at its original destination and accepts a newly 
   expect(draft()?.form?.prompt).toBe('')
 })
 
+it('returns an undispatched creation to the editable draft even after reopening during a failed checkpoint', async () => {
+  const create = vi.spyOn(api.schedule, 'create').mockImplementation(async request => saved(request))
+  const accepted = vi.fn()
+  const form = <CreateArrangement fixed={a} draft={message} onSaved={accepted} />
+  await dom.render(form)
+  await click(submit)
+  let reject!: (failure: Error) => void
+  vi.spyOn(desktopUserFragments, 'checkpoint').mockImplementationOnce(() => new Promise<void>((_, fail) => { reject = fail }))
+  await click(submit)
+  const held = draft()?.pending
+  expect(held?.action).toBe('create')
+  await dom.render(null)
+  await dom.render(form)
+  await click(retry)
+  expect(create).not.toHaveBeenCalled()
+  await act(async () => reject(Error('Local write failed')))
+  expect(draft()?.pending).toBeUndefined()
+  expect(input().value).toBe(message)
+  expect(input().disabled).toBe(false)
+  await click(submit)
+  expect(create).not.toHaveBeenCalled()
+  await click(submit)
+  expect(create).toHaveBeenCalledOnce()
+  expect(create.mock.calls[0]![0].operationId).not.toEqual(held?.params.operationId)
+  expect(accepted).toHaveBeenCalledOnce()
+})
+
+it('requires both the original one-time refusal and a matching owner check before releasing an uncertain request', async () => {
+  const create = vi.spyOn(api.schedule, 'create').mockRejectedValueOnce(Error('Response lost'))
+    .mockRejectedValueOnce(refusal('SCHEDULE_OPERATION_CONFLICT'))
+    .mockRejectedValue(refusal('SCHEDULE_NO_FUTURE_OCCURRENCE'))
+  const absent = { schedule: null, executionScope: 'connected-host' as const }
+  const inspect = vi.spyOn(api.schedule, 'inspect').mockResolvedValue(absent)
+  await dom.render(<CreateArrangement fixed={a} draft={message} onSaved={vi.fn()} />)
+  await click('[aria-label="Arrangement timing"] input[value="calendar"]')
+  await change('[aria-label="Arrangement repeat"]', 'once')
+  await click(submit)
+  await click(submit)
+  const original = create.mock.calls[0]![0]
+  await click('.calendar-schedules__actions button:first-child')
+  expect(draft()?.pending?.params).toEqual(original)
+  vi.spyOn(desktopUserFragments, 'checkpoint').mockRejectedValueOnce(Error('Local retry write failed'))
+  await click(retry)
+  expect(create).toHaveBeenCalledOnce()
+  expect(draft()?.pending?.params).toEqual(original)
+  await click(retry)
+  expect(inspect).toHaveBeenCalledOnce()
+  expect(draft()?.pending?.params).toEqual(original)
+  inspect.mockRejectedValueOnce(refusal('CONTROL_PERMISSION_DENIED'))
+    .mockResolvedValueOnce({ schedule: saved({ target, everyMs: 300000, operationId: original.operationId, prompt: message }).schedule, executionScope: 'connected-host' })
+    .mockResolvedValueOnce({ ...absent, executionScope: 'another-host' } as unknown as typeof absent)
+  for (let index = 0; index < 3; index++) {
+    await click(retry)
+    expect(draft()?.pending?.params).toEqual(original)
+    expect(input().disabled).toBe(true)
+  }
+  await click(retry)
+  expect(inspect.mock.calls).toEqual(Array(5).fill([{ operationId: original.operationId }]))
+  expect(create.mock.calls).toEqual(Array(6).fill([original]))
+  expect(draft()?.pending).toBeUndefined()
+  expect(input().disabled).toBe(false)
+  expect(input().value).toBe(message)
+})
+
 it('keeps the exact unknown request despite similar text and a conflicting retry', async () => {
   const create = vi.spyOn(api.schedule, 'create')
     .mockRejectedValueOnce(Error('SCHEDULE_NO_FUTURE_OCCURRENCE'))
@@ -109,7 +174,6 @@ it('keeps the exact unknown request despite similar text and a conflicting retry
   await click(submit)
   await click(submit)
   const original = create.mock.calls[0]![0]
-  const retry = '.calendar-schedules__actions button:last-child'
   await click(retry)
   expect(draft()?.pending?.params).toEqual(original)
   expect(input().disabled).toBe(true)
@@ -117,6 +181,22 @@ it('keeps the exact unknown request despite similar text and a conflicting retry
   expect(create.mock.calls.map(([request]) => request)).toEqual([original, original, original])
   expect(accepted).toHaveBeenCalledOnce()
   expect(draft()?.pending).toBeUndefined()
+})
+
+it('preserves a newer draft with identical text when another view retries after a lost receipt', async () => {
+  const create = vi.spyOn(api.schedule, 'create').mockRejectedValueOnce(Error('Lost reply'))
+    .mockImplementation(async request => saved(request))
+  const form = <CreateArrangement fixed={a} draft={message} onSaved={vi.fn()} />
+  await dom.render(form)
+  await click(submit)
+  await click(submit)
+  await dom.render(null)
+  useLauncherState.getState().setScheduleDraft(key, { form: { ...draft()!.form!, delay: '17' } })
+  await dom.render(form)
+  await click(retry)
+  expect(create.mock.calls[1]).toEqual(create.mock.calls[0])
+  expect(draft()?.pending).toBeUndefined()
+  expect(draft()?.form).toMatchObject({ prompt: message, delay: '17' })
 })
 
 it('keeps the original request when the Host has only prepared the arrangement', async () => {
