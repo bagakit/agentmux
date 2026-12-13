@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, SearchInput } from '@agentmux/client-ui/input'
@@ -12,6 +12,7 @@ import { ConversationCollection, type DateDraft } from './ConversationCollection
 import { ConversationAvatar } from './ConversationAvatar'
 import { FindConversation, type OpenConversation } from './FindConversation'
 import { useConversationCollection } from './useConversationCollection'
+import { useEarlierPages } from './earlierPages'
 import { createReadingMemory, MessageTimeline } from './MessageTimeline'
 import { preview, readConversation, readSources, shortDate, useInboxPages, type Conversation } from './inboxPages'
 import './HumanInbox.css'
@@ -31,15 +32,18 @@ function ConversationMark({ row }: { row: Conversation }) {
   </span>
 }
 
+function previewAuthor({ latest, selfSenderId }: Conversation) {
+  if (!latest || latest.retained || latest.deleted || latest.kind === 'document') return
+  return latest.senderId === selfSenderId ? 'You' : latest.senderName?.trim()
+}
+
 function ConversationRow({ row, selected, disambiguate, account, choose, collecting }: {
   row: Conversation; selected: boolean; disambiguate: boolean; account: string; choose(): void; collecting: boolean
 }) {
   const { latest, source } = row
   const adapter = humanConnectorName(source.adapterId)
   const identity = [row.displayName, adapter, source.accountId, source.channelId].filter(Boolean).join(' · ')
-  const author = latest && !latest.retained && !latest.deleted && latest.kind !== 'document'
-    ? latest.senderId === row.selfSenderId ? 'You' : latest.senderName?.trim()
-    : undefined
+  const author = previewAuthor(row)
   return <button className="hi-row" aria-current={selected ? 'true' : undefined} onClick={choose}
     title={identity} aria-label={disambiguate ? identity : undefined}>
     <ConversationMark row={row} />
@@ -141,9 +145,27 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const [platform, filterBy] = useState('')
   const platforms = [...new Set(rows.map(row => row.source.adapterId))]
   const needle = filter.trim().toLowerCase()
-  const visible = rows.filter(({ source, displayName, latest }) => (!platform || platform === source.adapterId) && (!needle ||
-    [displayName, source.accountId, source.channelId, humanConnectorName(source.adapterId), latest && preview(latest)]
-      .some(value => value?.toLowerCase().includes(needle))))
+  const visible = rows.filter(row => {
+    const { source, displayName, latest } = row
+    if (platform && platform !== source.adapterId) return false
+    return !needle || [displayName, source.accountId, source.channelId, humanConnectorName(source.adapterId),
+      previewAuthor(row), latest && preview(latest)].some(value => value?.toLowerCase().includes(needle))
+  })
+  const scope = active && (needle || platform) ? JSON.stringify([platform, needle]) : ''
+  const scan = useEarlierPages(list, { scope, count: visible.length, limit: 5 })
+  // One automatic walk per settled filter. Paging, retry and stop never rearm it.
+  const tried = useRef('')
+  const begin = useEffectEvent(() => {
+    tried.current = scope
+    scan.start()
+  })
+  useEffect(() => { tried.current = '' }, [scope])
+  const ready = !!scope && !visible.length && !!list.next && !list.busy && !list.error
+  useEffect(() => {
+    if (!ready || tried.current === scope) return
+    const timer = setTimeout(begin, 250)
+    return () => clearTimeout(timer)
+  }, [ready, scope])
   const status = key ? receipts.get(key) : undefined
   const current = rows.find(item => sourceKey(item.source) === key) ?? selected
   const collecting = status?.state === 'collecting'
@@ -202,7 +224,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           <SemanticIcon name="action.refresh" size={15} />
         </button>
       </header>
-      <SearchInput aria-label="Search loaded conversations" clearLabel="Clear conversation search"
+      <SearchInput aria-label="Search saved conversations" clearLabel="Clear conversation search"
         placeholder="Search saved chats" value={filter} onValueChange={search} />
       <div className="hi-filters">
         {platforms.length > 1 || platform ? <NativeSelect aria-label="Filter by connector" value={platform} onChange={e => filterBy(e.target.value)}>
@@ -219,11 +241,14 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           choose={() => { if (key !== sourceKey(row.source)) { settings(undefined); choose(row) } }} />)}
         {list.error && <p role="alert">{list.error} <Button onClick={list.retry}>Retry</Button></p>}
         {!list.busy && !list.error && !visible.length && <p>{needle || platform ? <>
-          No matches in loaded conversations.
+          {list.next ? 'No matches in loaded conversations.' : 'No matching saved conversations.'}
           <Button onClick={() => { search(''); filterBy('') }}>Clear filters</Button>
         </> : 'No saved conversations yet.'}</p>}
-        {list.busy ? <p role="status">Reading conversations… <Button onClick={list.retry}>Retry</Button></p> :
-          list.next && !list.error && <Button onClick={list.more}>Load more conversations</Button>}
+        {scan.running ? <p role="status">Searching saved conversations… <Button onClick={scan.stop}>Stop</Button></p> :
+          list.busy ? <p role="status">Reading conversations… <Button onClick={list.retry}>Retry</Button></p> :
+          list.next && !list.error && (scope
+            ? <Button onClick={() => { tried.current = scope; scan.start() }}>Search more conversations</Button>
+            : <Button onClick={list.more}>Load more conversations</Button>)}
       </div>
       <div className="hi-tools hi-rail-actions">
         <Button className="hi-find" onClick={() => discover(true)}>
