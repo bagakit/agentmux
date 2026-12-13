@@ -43,6 +43,7 @@ export function inputMailboxPresentation(item: AgentInputMailboxItem, nativeAdmi
 
 export type InputMailboxRecordProps = {
   item: AgentInputMailboxItem; hostId: string; failed?: AgentInputMailboxItem | undefined
+  copyDiagnostic?: ((text: string) => Promise<boolean>) | undefined
   reading?: ConversationReadingProps | undefined; onCopy?: ((text: string) => Promise<boolean>) | undefined
   compact?: boolean; expanded?: boolean; externalSelection?: boolean; detailOnly?: boolean
   group?: SessionInputGroup | undefined; local?: ReactNode; related?: ReactNode; receiptActions?: ReactNode
@@ -62,7 +63,7 @@ function OriginalInputFacts({ item, failed }: Pick<InputMailboxRecordProps, 'ite
 }
 
 /** One original journal row or its detail; source reads and selection stay with the containing surface. */
-export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, compact = false, expanded = false,
+export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, copyDiagnostic, compact = false, expanded = false,
   externalSelection = false, detailOnly = false, group, local, related, receiptActions, actions, messageActions, onOpen, onExpand }: InputMailboxRecordProps) {
   const id = useId(), platform = useClientUiPlatform()
   const nativeAdmitted = group?.nativeAdmitted
@@ -114,10 +115,10 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, comp
       ? <MessageDeliveryDisclosure summary={state ?? view.state} kind={deliveryKind} preserveOnClose={Boolean(receiptActions)}>
           <MessageDeliveryFailure embedded error={item.failure ?? null} inputReceipt={item.receipt ?? undefined} nativeAdmitted={nativeAdmitted}
             originalReadFailure={originalReadFailure} originalActions={receiptActions} originalRecord={originalFacts}
-            copyText={onCopy ?? (text => platform.copyText(text, () => {}))} />
+            copyText={copyDiagnostic ?? onCopy ?? (text => platform.copyText(text, () => {}))} />
         </MessageDeliveryDisclosure>
       : <MessageDeliveryFailure compact error={item.failure ?? null} inputReceipt={item.receipt ?? undefined} nativeAdmitted={nativeAdmitted}
-          originalReadFailure={originalReadFailure} copyText={onCopy ?? (text => platform.copyText(text, () => {}))} /> : null}
+          originalReadFailure={originalReadFailure} copyText={copyDiagnostic ?? onCopy ?? (text => platform.copyText(text, () => {}))} /> : null}
     {item.kind === 'submission' && item.failure ? <p role="status">{item.failure.message}</p> : null}
     {related}
     {!compact || view.text === null && item.kind === 'submission' ? originalFacts : null}

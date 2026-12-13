@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { SemanticIcon } from '../theme/icons.js'
 import { DeliveryLogDetails } from './DeliveryLogDetails.js'
+import { originalInputIsInspectionOnly } from '@agentmux/core/input-receipt-projection'
 import { messageDeliveryDiagnosticExport, messageDeliveryDiagnosticReport, presentMessageDeliveryFailure, type MessageDeliveryDiagnostic } from '../lib/message-delivery-presentation.js'
 
 export type MessageDeliveryFailureProps = MessageDeliveryDiagnostic & {
@@ -53,26 +54,31 @@ type CopyResult = { source: MessageDeliveryDiagnostic; kind: CopyKind; state: 'c
 const idleCopy = { kind: 'summary', state: 'idle' } as const
 
 export function MessageDeliveryFailure({ copyText, onRetry, onDismiss, compact = false, embedded = false, originalActions, originalRecord, pendingMessage,
-  error, errorCode, logId, log, preparationReason, inputUnconfirmed, unappliedRecovery, originalDeliveryRunChanged,
+  operation, error, errorCode, logId, log, preparationReason, inputUnconfirmed, unappliedRecovery, originalDeliveryRunChanged,
   inputReceipt, inputSubmission, nativeAdmitted, inputStopReceipt, originalReadFailure, context
 }: MessageDeliveryFailureProps) {
   const failedItem = originalReadFailure?.item
   const retainedItem = originalReadFailure?.retained
   const { diagnostic, readSummary, readFull } = useMemo(() => {
-    const diagnostic = { error, errorCode, logId, log, preparationReason, inputUnconfirmed, unappliedRecovery, originalDeliveryRunChanged,
+    const diagnostic = { operation, error, errorCode, logId, log, preparationReason, inputUnconfirmed, unappliedRecovery, originalDeliveryRunChanged,
       inputReceipt, inputSubmission, nativeAdmitted, inputStopReceipt, context,
       originalReadFailure: failedItem ? { item: failedItem, retained: retainedItem === true } : undefined }
     let summary: string | undefined, full: string | undefined
     return { diagnostic, readSummary: () => summary ??= messageDeliveryDiagnosticReport(diagnostic),
       readFull: () => full ??= messageDeliveryDiagnosticExport(diagnostic) }
-  }, [error, errorCode, logId, log, preparationReason, inputUnconfirmed, unappliedRecovery, originalDeliveryRunChanged,
+  }, [operation, error, errorCode, logId, log, preparationReason, inputUnconfirmed, unappliedRecovery, originalDeliveryRunChanged,
     inputReceipt, inputSubmission, nativeAdmitted, inputStopReceipt, failedItem, retainedItem, context])
   const summary = presentMessageDeliveryFailure(diagnostic)
   const informational = summary.kind === 'native-admitted' || summary.kind === 'saved-waiting' || summary.kind === 'stopped' || summary.kind === 'admitted' || summary.kind === 'terminal-confirmed' || summary.kind === 'launch-carried'
   const compactCause = 'compactCause' in summary ? summary.compactCause : undefined
   const continueHandoff = diagnostic.inputReceipt?.persistence === 'confirmed' && diagnostic.inputReceipt.continuation === 'continue-handoff'
-  const retryLabel = continueHandoff ? '继续原投递' : summary.kind === 'saved-waiting' || summary.kind === 'stopped' ? '继续确认' : compact ? '重试' : '重试此操作'
-  const canRetry = onRetry && !['condition-changed', 'recovery-required', 'terminal-confirmed', 'admitted', 'launch-carried', 'not-applied'].includes(summary.kind)
+  const retryLabel = 'retryLabel' in summary ? summary.retryLabel : continueHandoff ? '继续原投递' : summary.kind === 'saved-waiting' || summary.kind === 'stopped' ? '继续确认' : compact ? '重试' : '重试此操作'
+  const canRetry = onRetry && !originalReadFailure && !originalInputIsInspectionOnly(inputReceipt) &&
+    !['condition-changed', 'recovery-required', 'terminal-confirmed', 'native-admitted', 'admitted', 'launch-carried', 'not-applied'].includes(summary.kind)
+  const readOnly = embedded && !canRetry && !originalActions
+  const next = readOnly && !originalReadFailure && (summary.kind === 'saved-waiting' || summary.kind === 'not-applied')
+    ? '请回到原对话查看这条消息的可用操作。'
+    : readOnly && originalInputIsInspectionOnly(inputReceipt) ? '先回到原对话核对这条消息，避免重复发送。' : summary.action
   const [technicalOpen, setTechnicalOpen] = useState(false)
   const [originalOpen, setOriginalOpen] = useState(false)
   const [copyResult, setCopy] = useState<CopyResult | null>(null)
@@ -86,59 +92,48 @@ export function MessageDeliveryFailure({ copyText, onRetry, onDismiss, compact =
     try { copied = await copyText(kind === 'summary' ? readSummary() : readFull()) === true } catch { /* Visible failure; no Input replay. */ }
     setCopy(current => current === attempt ? { ...attempt, state: copied ? 'copied' : 'failed' } : current)
   }
-  function copyLabel(kind: CopyKind) {
-    if (embedded) return kind === 'summary' ? '复制诊断摘要' : '复制完整资料'
-    if (copy.kind !== kind || copy.state === 'idle') return kind === 'summary' ? '复制诊断' : '复制完整资料'
-    return copy.state === 'copied' ? '已复制' : copy.state === 'failed' ? '复制失败' : '复制中'
-  }
   const pending = embedded && pendingMessage != null
   const feedback = copy.state === 'copied' ? `${copy.kind === 'summary' ? '诊断摘要' : '完整资料'}已复制`
-    : copy.state === 'failed' ? (pending ? '复制失败，请重试或展开技术资料手动复制。' : '复制失败，请重试或在详情中选取原文。') : copy.state === 'copying' ? '正在复制…' : ''
-  const primaryCopy = !embedded || pending
+    : copy.state === 'failed' ? (copy.kind === 'summary' ? '复制失败。请再点“复制诊断摘要”，或在详情中手动复制。' : '复制失败。请再点“复制完整资料”，或展开原文手动复制。') : copy.state === 'copying' ? '正在复制…' : ''
   const copyFeedback = <span role="status" aria-live="polite" data-copy-state={copy.state} data-copy-kind={copy.kind}>{feedback}</span>
-  const copySummary = <button type="button" className="message-delivery-failure__copy" onClick={() => void copyReport('summary')}
-    disabled={!embedded && copying('summary')} aria-disabled={embedded && copying('summary') || undefined} aria-label="复制诊断摘要">
-    <SemanticIcon name={copy.kind === 'summary' && copy.state === 'copied' ? 'action.confirm' : 'action.copy'} size={13} aria-hidden="true" />{copyLabel('summary')}
-  </button>
-  const copyFullReport = <>
-    <button type="button" onClick={() => void copyReport('full')}
-      disabled={!embedded && copying('full')} aria-disabled={embedded && copying('full') || undefined} aria-label="复制完整资料">
-      <SemanticIcon name="action.copy" size={13} aria-hidden="true" />{copyLabel('full')}
+  function copyButton(kind: CopyKind) {
+    const label = kind === 'summary' ? '复制诊断摘要' : '复制完整资料'
+    return <button type="button" className={kind === 'summary' ? 'message-delivery-failure__copy' : undefined}
+      aria-label={label} aria-disabled={copying(kind) || undefined} onClick={() => void copyReport(kind)}>
+      <SemanticIcon name={copy.kind === kind && copy.state === 'copied' ? 'action.confirm' : 'action.copy'} size={13} aria-hidden="true" />{label}
     </button>
-    {!embedded ? <span role="status" aria-live="polite" data-full-copy-state={copy.kind === 'full' ? copy.state : 'idle'}>{copy.kind === 'full' ? feedback : ''}</span> : null}
-  </>
+  }
   return <section className="message-delivery-failure" data-compact={compact && !embedded || undefined} data-embedded={embedded || undefined} data-pending={pending || undefined} data-kind={summary.kind} aria-label="Message Tool 操作说明">
     {!embedded ? <div className="message-delivery-failure__heading" role={compact ? informational ? 'status' : 'alert' : undefined} title={compact ? summary.state : undefined}><SemanticIcon name={informational ? 'status.info' : 'status.warning'} size={15} aria-hidden="true" />
       <strong>{summary.title}{compact && compactCause ? ` · ${compactCause}` : ''}</strong>
     </div> : null}
-    {!compact || embedded ? <><div className="message-delivery-failure__state" role={embedded ? undefined : informational ? 'status' : 'alert'}>{summary.state}</div>
-      <p className="message-delivery-failure__next">{summary.action}</p></> : null}
-    {primaryCopy || canRetry || originalActions ? <div className="message-delivery-failure__actions">
+    {!compact || embedded ? <div className="message-delivery-failure__state" role={embedded ? undefined : informational ? 'status' : 'alert'}>{summary.state}</div>
+      : null}
+    <p className="message-delivery-failure__next">{next}</p>
+    <div className="message-delivery-failure__actions">
       {canRetry ? <button type="button" onClick={onRetry}>{retryLabel}</button> : null}
       {originalActions}
-      {primaryCopy ? copySummary : null}
+      {copyButton('summary')}
       {onDismiss && !embedded ? <button type="button" className="message-delivery-failure__dismiss" onClick={onDismiss} aria-label="关闭操作说明" title="关闭操作说明"><SemanticIcon name="action.close" size={14} /></button> : null}
-      {!embedded || pending && copy.kind === 'summary' ? copyFeedback : null}
-    </div> : null}
+      {copy.kind === 'summary' ? copyFeedback : null}
+    </div>
     {pendingMessage}
     <details className="message-delivery-failure__details" onToggle={event => {
       const open = event.currentTarget.open
       setTechnicalOpen(open)
-      if (embedded && !open) setCopy(current => pending && current?.kind === 'summary' ? current : null)
+      if (!open) setCopy(current => current?.kind === 'full' ? null : current)
     }}>
       <summary><span>{embedded ? '原回执与技术资料' : compact ? '详情' : '技术详情'}</span><SemanticIcon name="navigation.disclosure" size={12} className="message-delivery-failure__chevron" aria-hidden="true" /></summary>
-      {compact && !embedded ? <><p className="message-delivery-failure__state">{summary.state}</p><p className="message-delivery-failure__next">{summary.action}</p></> : null}
+      {compact && !embedded ? <p className="message-delivery-failure__state">{summary.state}</p> : null}
       {!embedded || technicalOpen ? originalRecord : null}
-      {embedded ? <div className="message-delivery-failure__actions">
-        {!pending ? copySummary : null}
-        {copyFullReport}
-        {!pending || copy.kind === 'full' ? copyFeedback : null}
-      </div> : null}
+      <div className="message-delivery-failure__actions">
+        {copyButton('full')}
+        {copy.kind === 'full' ? copyFeedback : null}
+      </div>
       {diagnostic.logId ? <DeliveryLogDetails logId={diagnostic.logId} log={diagnostic.log} copyText={copyText} /> : null}
       <pre tabIndex={0} aria-label="诊断摘要">{technicalOpen ? readSummary() : ''}</pre>
       <details className="message-delivery-failure__original" onToggle={event => setOriginalOpen(event.currentTarget.open)}>
         <summary><span>{embedded ? '查看完整诊断原文' : '完整技术资料'}</span><SemanticIcon name="navigation.disclosure" size={12} className="message-delivery-failure__chevron" aria-hidden="true" /></summary>
-        {embedded ? null : copyFullReport}
         <pre tabIndex={0} aria-label="完整诊断原文">{technicalOpen && originalOpen ? readFull() : ''}</pre>
       </details>
     </details>

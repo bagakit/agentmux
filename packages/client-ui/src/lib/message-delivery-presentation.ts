@@ -7,7 +7,20 @@ import type { AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
 import { originalInputAcceptance, originalInputIsInspectionOnly, originalInputUnavailableImage } from '@agentmux/core/input-receipt-projection'
 import { deliveryFailure } from '@agentmux/core/delivery-attempt'
 
+// The action belongs to the caller. Error codes describe failures and cannot identify what the user clicked.
+const toolOperations = {
+  'move-to-draft': ['移至草稿未确认', '先检查当前草稿，再回原消息核对，避免重复添加。', '重试移至草稿'],
+  archive: ['归档未确认', '先查看邮箱中的原记录，确认它是否已经归档。', '重试归档'],
+  restore: ['恢复待发未确认', '先查看待发列表，再核对原记录。', '重试恢复待发'],
+  cancel: ['取消发送未确认', '请核对原消息的投递状态，取消请求可能尚未生效。', '重试取消发送'],
+  stop: ['停止等待未确认', '请核对原消息是否仍在等待，再决定是否停止。', '重试停止等待'],
+  inspect: ['核对原投递未完成', '回到原消息再次核对，不要重复发送。', '再次核对'],
+  copy: ['复制未完成', '请重新复制，或选中原文手动复制。', '重新复制原文'],
+  tool: ['操作未完成', '请检查输入框中的内容，再决定是否重试。', '重试此操作']
+} as const
+
 export type MessageDeliveryDiagnostic = {
+  operation?: keyof typeof toolOperations | undefined
   error: unknown
   errorCode?: string | undefined
   logId?: string | undefined
@@ -70,6 +83,12 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
   const receipt = input.inputReceipt
   const status = receipt?.status ?? input.inputSubmission?.status
   const accepted = originalInputAcceptance(receipt ?? input.inputSubmission, input.nativeAdmitted)
+  if (input.operation && !receipt && !input.inputSubmission && !accepted) {
+    const [title, action, retryLabel] = toolOperations[input.operation]
+    const reason = code === 'STALE_AGENT_SESSION' ? '原对话或终端已切换。' : cause
+    return { kind: 'failed', title, retryLabel, compactCause: reason || undefined,
+      state: reason || '没有收到这次操作的确认。', action }
+  }
   if (accepted === 'native-admitted') {
     const prior = !input.nativeAdmitted && receipt?.nativeAdoption?.state === 'observed' && receipt.nativeAdoption.refresh === 'unavailable'
     const transport = status === 'terminal-confirmed' ? '终端已确认写入原消息。'
@@ -81,8 +100,8 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
       action: '可在原对话查看后续回复。' }
   }
   if (receipt?.persistence === 'observed') return { kind: 'unknown', title: '已读到原输入 · 保存未确认',
-    state: 'Core 读到了原记录，尚未确认它的耐久性。原消息和投递记录会保留。',
-    action: '可以再次核对原输入。' }
+    state: '已找到原消息，但还不能确认它已保存。',
+    action: '先核对原记录，避免重复发送。' }
   // A terminal original-owner receipt resolves prior uncertainty. The old error remains in the report.
   if (status === 'launch-carried') return { kind: 'launch-carried', title: '恢复启动已携带消息',
     state: '恢复启动已携带原消息；Agent 是否接收尚未确认。', action: '可检查原输入与 Agent 回复；不会重新发送这条消息。' }
@@ -91,20 +110,21 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
   if (accepted === 'admitted') return { kind: 'admitted', title: '输入已确认',
     state: '原消息已接收；Agent 后续处理尚未确认。', action: '可在原对话查看 Agent 回复。' }
   if (status === 'not-applied') return { kind: 'not-applied', title: '尚未送出',
-    state: '这次输入尚未送达，原消息已保留。', action: '可在原条目查看重新发送或移回草稿的可用操作。' }
-  if (isOriginalInputWaitStopped(receipt, input.inputStopReceipt)) return { kind: 'stopped', title: '已停止等待',
-    state: 'Core 已确认停止这一代等待，原消息保留。', action: '再次发送会重新确认这条原消息。' }
+    state: '这次输入尚未送达，原消息已保留。', action: '请查看原消息上的可用操作，确认后再发送。' }
+  if (status === 'stopped' || isOriginalInputWaitStopped(receipt, input.inputStopReceipt)) return { kind: 'stopped', title: '已停止等待',
+    state: '这次等待已停止，原消息仍保留。', action: '可查看原记录。停止等待不会撤回已经送达的消息。' }
   if (receipt?.continuation === 'continue-handoff') return { kind: 'saved-waiting', title: '可继续原投递',
-    state: 'Core 保留了原投递记录。继续时会重新核对原输入的接纳状态。',
-    action: '可明确继续同一次投递。' }
+    state: '原消息已保存，投递还没有完成。',
+    action: '继续原投递会先核对接收状态，再按原记录继续。' }
   const unknown = input.inputUnconfirmed || control?.disposition === 'unknown' ||
     typeof control?.confirmedInputBytes === 'number' && control.confirmedInputBytes > 0 ||
     status === 'unknown' || receipt && (receipt.admission !== null || receipt.control.state === 'dispatch-authorized')
-  const noInput = !unknown && control?.disposition === 'not_applied' && control.confirmedInputBytes === 0
+  const attemptNotApplied = control?.disposition === 'not_applied' && control.confirmedInputBytes === 0
+  const noInput = !unknown && attemptNotApplied
   if (noInput && (capacity || code === 'AGENT_INPUT_INTAKE_RETRYABLE')) return {
     kind: 'not-applied', title: knownCause ?? '无法保存原消息',
     state: `${cause ? cause + '。' : ''}本次尝试未写入输入。`,
-    action: '原消息已保留。可在待发详情查看接续状态。'
+    action: capacity ? '请先为目标主机腾出存储空间或增加配额，再回原消息查看投递状态。' : '请返回原消息，检查保存和投递状态。'
   }
   const reason = input.preparationReason ?? readAgentPromptPreparationWait(failure)?.reason
   if (input.unappliedRecovery && !receipt && !input.inputSubmission && !unknown) return {
@@ -113,16 +133,20 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
     action: '选择“移至草稿”可把原文追加到已有草稿并归档原记录。检查后再发送。'
   }
   if (code === 'AGENT_PROMPT_CONDITION_CHANGED') return { kind: 'condition-changed', title: '发送条件已变化',
-    state: '本次尝试未写入输入；原消息此前的投递结果仍需核对。',
-    action: '请先查看 Agent 回复。可将原文移至草稿，核对后作为新消息发送；原记录会保留。' }
+    state: attemptNotApplied ? '本次尝试未写入输入。原消息此前的投递结果仍需核对。' : '发送条件发生变化，还不能确认原消息是否送达。',
+    action: '先核对原对话和投递记录，避免重复发送。' }
+  if (code === 'STALE_AGENT_SESSION' && !receipt && !input.inputSubmission) return {
+    kind: 'condition-changed', title: '原对话或终端已切换',
+    state: noInput ? '这次操作没有写入消息。' : '还不能确认原操作是否完成。',
+    action: '回到原对话核对消息和草稿，避免重复操作。' }
   if (status === 'unknown' && receipt?.nativeAdoption && receipt.nativeAdoption.state !== 'observed') {
     const checked = receipt.nativeAdoption.state
     const title = { ambiguous: '找到多条候选记录', unavailable: '原生记录暂不可读',
       unconfirmed: '已核对，接收仍待确认' }[checked]
     const state = { ambiguous: '原对话有多条匹配记录，无法唯一确认这次投递。',
-      unavailable: '本次未能读取原投递的原生证据，原传输回执仍待核实。',
-      unconfirmed: '本次未找到能确认这条原输入的记录，原传输回执仍待核实。' }[checked]
-    return { kind: 'unknown', title, state, action: '可在原对话查看后续回复。' }
+      unavailable: '这次没能读取原对话，暂时无法确认 Agent 是否收到消息。',
+      unconfirmed: '原对话里暂时没有找到这条消息，仍无法确认是否送达。' }[checked]
+    return { kind: 'unknown', title, state, action: '请先比对原对话中的消息和回复，避免重复发送。' }
   }
   if (unknown) return { kind: 'unknown', title: '发送结果待核实',
     compactCause: knownCause,
@@ -137,35 +161,33 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
   if (unavailable !== undefined) return { kind: 'saved-waiting', title: `第 ${unavailable} 张图片不可用`,
     state: `第 ${unavailable} 张图片不可用，原消息已保存，尚未派发。`, action: '可接回原等待，或停止等待后更换图片。' }
   if (receipt) {
-    if (receipt.status === 'stopped') return { kind: 'stopped', title: '已停止等待',
-      state: 'Core 已确认停止这一代等待，原消息保留。', action: '再次发送会重新确认这条原消息。' }
     if (receipt.status === 'waiting' && receipt.control.state === 'enabled' && receipt.admission === null) {
       const wait = receipt.control.waiting
       const owned = receipt.observation === 'owned'
       // First save may precede all observations. Ownership alone provides
       // no failure reason and does not imply that a diagnostic exists.
       if (!wait && owned) return { kind: 'saved-waiting', title: '已保存 · 等待确认',
-        state: '原消息已保存，正在等待投递回执。', action: '可核对原消息的最新状态，或停止这一代等待。' }
+        state: '原消息已保存，正在等待投递回执。', action: '无需重复发送。可核对进度或停止等待。' }
       if (wait?.phase === 'service' && wait.wake === 'session-restored' && owned) return {
         kind: 'saved-waiting', title: '已保存 · 等待确认',
         state: '暂时无法核对原消息的投递条件。连接或会话恢复后，Core 会继续核对。',
-        action: '可核对原消息的最新状态，或停止这一代等待。' }
+        action: '无需重复发送。可核对进度或停止等待。' }
       const starting = wait?.reason === 'native-session-starting'
       return { kind: 'saved-waiting', title: !owned && (wait?.phase === 'runtime' || wait?.phase === 'session') ? '已保存 · 等待确认' : wait?.phase === 'runtime' ? '已保存 · 等待连接' : starting ? '已保存 · 等待启动' : wait?.phase === 'session' ? '已保存 · 等待恢复' : '已保存 · 等待确认',
-        state: !owned && (wait?.phase === 'runtime' || wait?.phase === 'session') ? '原消息由 Core 保存；当前等待尚未接回，需要继续确认原输入。'
-          : wait?.phase === 'observer' ? '本次观察已结束，原消息仍由 Core 保存。'
-          : wait?.phase === 'authorization' ? '原消息已保存；需要原作者的当前授权才能继续确认。'
-          : wait?.phase === 'runtime' ? '原消息已保存；原 Runtime 连接恢复后继续确认这条消息。'
-          : starting ? '原消息由 Core 保存；Agent 完成启动后自动继续首次投递。'
-          : wait?.phase === 'session' ? '原消息由 Core 保存；原 Session 语义恢复后自动继续首次投递。'
+        state: !owned && (wait?.phase === 'runtime' || wait?.phase === 'session') ? '原消息已保存，当前等待尚未接回。'
+          : wait?.phase === 'observer' ? '已停止跟踪这次投递，原消息仍然保留。'
+          : wait?.phase === 'authorization' ? '消息已保存，正在等待原作者授权。'
+          : wait?.phase === 'runtime' ? '消息已保存。与原终端重新连接后会自动继续。'
+          : starting ? '消息已保存，Agent 完成启动后自动继续首次投递。'
+          : wait?.phase === 'session' ? '消息已保存，原对话恢复后会自动继续首次投递。'
           : cause ? `原消息已保存。输入环境尚未确认：${cause}` : '原消息已保存，输入环境尚未确认。完整原因保留在详情中。',
-        action: owned && (wait?.wake === 'runtime-restored' || wait?.wake === 'session-restored') ? '可停止这一代等待。' : '可继续确认原环境，或停止这一代等待。' }
+        action: wait?.phase === 'authorization' ? '请原作者回到原对话确认授权。'
+          : owned && (wait?.wake === 'runtime-restored' || wait?.wake === 'session-restored')
+            ? '无需重复发送。若不再需要，可停止等待。' : '可继续确认原环境，或停止这次等待。' }
     }
   }
   if (!receipt && input.inputSubmission?.status === 'waiting') return { kind: 'saved-waiting', title: '已保存 · 等待确认',
     state: '原消息已保存，正在等待输入条件确认。', action: '可查看原输入记录。' }
-  if (!receipt && input.inputSubmission?.status === 'stopped') return { kind: 'stopped', title: '已停止等待',
-    state: '原输入已停止等待，原消息保留。', action: '可查看原输入记录。' }
   if (code === 'AGENT_NATIVE_IDENTITY_UNCONFIRMED' && noInput) return { kind: 'recovery-required', title: '消息未送出',
     compactCause: '尚未确认原会话的续接标识。', state: '尚未确认原会话的续接标识，本次消息未送出。',
     action: '原文已保留。请到原对话查看接续选项。' }
@@ -179,7 +201,7 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
   return { kind: noInput ? 'failed' : 'unknown', title: input.context === 'tool' ? '操作未完成' : '发送未完成',
     compactCause: cause || undefined,
     state: cause || '未能确认这次操作的结果，完整原因保留在技术详情中。',
-    action: input.context === 'tool' ? '草稿已保留，请查看具体原因与可用动作。' : noInput ? '原消息已保留，可以重试。' : '输入结果未知，请先核对原对话与投递记录。' }
+    action: input.context === 'tool' ? '先检查当前草稿和原消息，避免重复操作。' : noInput ? '原消息已保留，可以重试。' : '输入结果未知，请先核对原对话与投递记录。' }
 }
 
 function diagnosticJSON(value: unknown, space = 2): string {

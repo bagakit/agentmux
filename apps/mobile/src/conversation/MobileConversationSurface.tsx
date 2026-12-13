@@ -641,7 +641,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
                   {key !== attemptKey ? <button type="button" onClick={() => { void platform.copyText(original.draft, error => setCopyNotice(errorMessage(error))) }}>复制正文</button> : null}
                   {onShowTerminal ? <button type="button" onClick={onShowTerminal}>终端</button> : null}
                 </>}
-                copyText={text => platform.copyText(text, error => setCopyNotice(errorMessage(error)))} />}
+                copyText={text => platform.copyText(text, () => {})} />}
 
           </> : <>
           <div className="mobile-send-status__summary">

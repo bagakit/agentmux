@@ -2,7 +2,7 @@ import { canWakeOwnedInput } from '../lib/owned-input-wait'
 import { useEffect, useRef, useState } from 'react'
 import type { AgentInputSubmissionReceipt, AgentInputWaitRef, AgentInputWaitStopReceipt, AgentPromptInputKey } from '@agentmux/core'
 import { agentPromptInputId } from '@agentmux/core/prompt-condition'
-import { originalInputAcceptance, originalInputCanRejoin } from '@agentmux/core/input-receipt-projection'
+import { originalInputAcceptance, originalInputCanRejoin, originalInputIsInspectionOnly } from '@agentmux/core/input-receipt-projection'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { api } from '../lib/api'
@@ -38,6 +38,7 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nati
   const observed = checked?.source === receipt ? checked.value ?? receipt : receipt
   const changed = referenceKey(observed.ref) !== referenceKey(ref)
   const accepted = originalInputAcceptance(observed, nativeAdmitted)
+  const inspectOnly = !accepted && !changed && originalInputIsInspectionOnly(observed)
   const enabled = !accepted && !changed && observed.status === 'waiting' && observed.control.state === 'enabled'
   const needsRejoin = !accepted && !changed && (originalInputCanRejoin(observed) || canWakeOwnedInput(observed))
   const handoff = observed.continuation === 'continue-handoff'
@@ -67,7 +68,9 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nati
         if (JSON.stringify(inputKey(result.key)) !== JSON.stringify(inputKey(ref.key))) throw new Error('接回回执与原输入不匹配。')
         setChecked({ source: receipt, value: result }); setRejoined(true); setRejoinUnconfirmed(false)
       } else {
-        const result = await api.sessions.inspectInput(control, ref.key)
+        // The original journal may be the only remaining surface for this input.
+        // Ask for adoption evidence only on the explicit check of that exact key.
+        const result = inspectOnly ? await api.sessions.inspectInput(control, ref.key, true) : await api.sessions.inspectInput(control, ref.key)
         if (!alive.current) return
         if (result && JSON.stringify(inputKey(result.key)) !== JSON.stringify(inputKey(ref.key))) {
           throw new Error('检查结果与原输入不匹配。')
@@ -86,13 +89,13 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nati
     }
   }
 
-  if (!showReceipt && !enabled && !needsRejoin && observed.status !== 'launch-carried' && !changed && !ack && !checked && !error && !busy) return null
+  if (!showReceipt && !enabled && !needsRejoin && !inspectOnly && observed.status !== 'launch-carried' && !changed && !ack && !checked && !error && !busy) return null
   const explanation = showReceipt ? originalInputExplanation(accepted ? 'admitted' : observed.status, observed.control.waiting) : null
   return <section className="original-input-waiting" aria-label="原输入等待操作" data-original-input-waiting data-show-receipt={showReceipt || undefined}>
     {explanation ? <><strong>{explanation.title}</strong><small>{explanation.detail}</small></> : null}
     <div className="original-input-waiting__actions">
       {needsRejoin && !ack ? <button className={showReceipt ? 'primary-button' : 'small-button'} type="button" data-input-wait-action="rejoin" disabled={busy !== null || rejoinUnconfirmed} onClick={() => void run('rejoin')}>{actionLabel}</button> : null}
-      <button className="small-button" type="button" data-input-wait-action="check" disabled={busy !== null} onClick={() => void run('check')}>{showReceipt ? busy === 'check' ? 'Checking…' : 'Check input result' : busy === 'check' ? '正在检查…' : '检查原输入'}</button>
+      <button className="small-button" type="button" data-input-wait-action="check" disabled={busy !== null} onClick={() => void run('check')}>{showReceipt ? busy === 'check' ? 'Checking…' : 'Check input result' : busy === 'check' ? '正在检查…' : inspectOnly ? '核对原投递' : '检查原输入'}</button>
       {enabled && !ack ? <button className={showReceipt ? 'original-input-waiting__quiet' : 'small-button'} type="button" data-input-wait-action="stop" disabled={busy !== null} onClick={() => void run('stop')}>{showReceipt ? 'Stop waiting' : '停止这次等待'}</button> : null}
     </div>
     {busy === 'stop' ? <p role="status">正在停止这次等待…</p> : null}

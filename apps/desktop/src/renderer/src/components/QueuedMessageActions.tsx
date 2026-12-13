@@ -33,9 +33,8 @@ export function QueuedEditAction({ editable, onEdit, labelled }: {
     disabled={disabled} onClick={onEdit}><EditIcon size={14} aria-hidden="true" />{labelled ? '编辑' : null}</button>
 }
 
-export function QueuedDeliveryFailure({ entry, copy, embedded, originalActions, pendingMessage }: {
+export function QueuedDeliveryFailure({ entry, embedded, originalActions, pendingMessage }: {
   entry: ComposerQueuedMessage
-  copy?: ((text: string) => Promise<boolean>) | undefined
   embedded?: boolean
   originalActions?: ReactNode
   pendingMessage?: ReactNode
@@ -50,7 +49,7 @@ export function QueuedDeliveryFailure({ entry, copy, embedded, originalActions, 
   }, [logId])
   if (!diagnostic) return null
   return <MessageDeliveryFailure {...diagnostic} compact embedded={embedded ?? false} originalActions={originalActions} pendingMessage={pendingMessage}
-    log={log?.record.logId === logId ? log : undefined} copyText={copy ?? (async () => false)} />
+    log={log?.record.logId === logId ? log : undefined} copyText={copyDeliveryDiagnostic} />
 }
 
 /** The disclosure is read-only. Only explicit actions can change the queue or the draft. */
@@ -76,7 +75,7 @@ export function QueuedMessageDetails({ id, entry, fallback, onFill, onEdit, deli
   </div>
   return <div className="composer-pending__details" id={id}>
     {queuedMessageDiagnostic(entry)
-      ? <QueuedDeliveryFailure entry={entry} copy={copyDeliveryDiagnostic} embedded originalActions={deliveryActions} pendingMessage={message} />
+      ? <QueuedDeliveryFailure entry={entry} embedded originalActions={deliveryActions} pendingMessage={message} />
       : <><p>{fallback}</p>{message}</>}
   </div>
 }

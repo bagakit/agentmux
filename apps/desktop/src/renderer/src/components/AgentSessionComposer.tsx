@@ -43,7 +43,7 @@ import {
 import { ComposerResubmitGuard } from '../lib/composer-resubmit-guard'
 import { needsInputReceipt } from '../lib/owned-input-wait'
 import { observeVisibleInputReceipts, editedThreadDraftOperation, useAppStore, agentSteerCanCancel, agentSteerCanEdit, agentSteerImageDraftRef, agentInputIntakeWait, agentSteerExecution, originalMoteRecoveryNotSent, type AgentSteerQueueEntry } from '../store'
-import { originalInputDeliveryConfirmed } from '@agentmux/core/input-receipt-projection'
+import { originalInputDeliveryConfirmed, originalInputIsInspectionOnly } from '@agentmux/core/input-receipt-projection'
 import { steerEntryTargetsRun, steerEntryWakesItself, steerQueueCanEverDrain } from '../lib/agent-steer-queue-drain'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { AgentComposer, type AgentComposerProps } from '@agentmux/client-ui/components/AgentComposer'
@@ -336,6 +336,8 @@ export function AgentSessionComposer({
   const insertionRef = useRef<ComposerInsertionHandle>(null)
   useEffect(() => { void reportMessageDeliveryDiagnostics() }, [])
   const feedback = useComposerFeedback(ownerKey)
+  const queueScope = useRef({ readOnly, draftOwner, sessionId })
+  queueScope.current = { readOnly, draftOwner, sessionId }
   const historyNavigation = useObservedAppStore('composer', visible, consumerScope, state => historyForSession(state.agentComposerHistoryNavigation[draftOwner], ownerKey))
   const preview = historyNavigation?.entries?.[historyNavigation.cursor]
   const setAgentComposerDraft = useAppStore.getState().setAgentComposerDraft
@@ -621,9 +623,9 @@ export function AgentSessionComposer({
         ? { ...notice, action: { label: 'Open terminal', run: onOpenTerminal } }
       : notice)
   if (feedback.failure) notices.push({ id: 'tool', notice: { kind: 'indeterminate', notice: {
-    step: 'A message tool action did not complete', mode: feedback.failure.message,
-    restore: 'Your draft is kept. Review the original cause and available actions.'
-  } }, ...(feedback.failure.retry ? { action: { label: 'Retry', run: feedback.failure.retry } } : {}) })
+    step: '消息操作未完成', mode: feedback.failure.message,
+    restore: '请回到原消息查看当前状态和可用操作。'
+  } }, ...(feedback.failure.retry ? { action: { label: '重试', run: feedback.failure.retry } } : {}) })
   const missingSourceTools = source ? [source.originalMail ? '' : 'The original Agent mail reader is unconfirmed.',
     source.inputReading ? '' : 'The original input history and Skills reader are unconfirmed.',
     source.retainImage ? '' : 'Image upload needs the original Run metadata.'].filter(Boolean) : []
@@ -713,6 +715,24 @@ export function AgentSessionComposer({
   }, [ownerKey, source, control, continuityOperations, capabilities, structuredInput, runId, canDrain, sendingId, sendingPhase, timeline, timelineRevision])
   const queued = useMemo(() => queuedEntries.map(presentQueueEntry), [queuedEntries, presentQueueEntry])
   const sendImmediately = useMemo(() => queued.some(entry => entry.immediateSend), [queued])
+  // The same operation ID may now point at a new wait or a different action.
+  // Recheck the immutable queue entry and the live binding even before React repaints.
+  function runQueueAction(id: string, action: 'send' | 'stop' | 'archive' | 'cancel' | 'restore' | 'move-to-draft', run: () => Promise<void>) {
+    const entry = queuedEntries.find(item => item.operationId === id)
+    const operation = action === 'send' ? originalInputIsInspectionOnly(entry?.inputReceipt) ? 'inspect' : undefined : action
+    return feedback.run(run, `${action}:${id}`, {
+      operation,
+      canRetry() {
+        const scope = queueScope.current
+        if (scope.readOnly || scope.draftOwner !== draftOwner || scope.sessionId !== sessionId || !control || !entry) return false
+        const state = useAppStore.getState()
+        const current = source ? currentSourceSession.current : readSession(state)
+        return current?.kind === 'agent' && current.control.hostId === control.hostId &&
+          current.control.agentSessionId === control.agentSessionId && current.control.run.runId === control.run.runId &&
+          state.agentSteerQueues[ownerKey]?.find(item => item.operationId === id) === entry
+      }
+    })
+  }
   const inlineRollover = moteWorkface?.inlineRollover
 
   return (
@@ -720,7 +740,7 @@ export function AgentSessionComposer({
         inlinePendingId={inlineRollover?.sessionId === ownerKey && inlineRollover.hostId === control?.hostId ? inlineRollover.operationId : undefined}
         key={sessionId} inputHistory={inputHistory} historyResourceReader={inputHistory.resourceReader} userMessages={inputHistory.messages} onHistoryVisible={inputHistory.setMailboxOpen} mailboxOrigin={mailboxOrigin} reading={reading} onRevealMessage={onRevealMessage} visible={visible} system={inbox} timeline={timeline}
         unverifiedDelivery={delivery && delivery.run.runId === runId ? delivery : undefined}
-        noticePresentation={feedback.failure ? { id: 'tool', content: <ComposerFeedback compact failure={feedback.failure} onDismiss={feedback.dismiss} /> } : undefined}
+        noticePresentation={feedback.failure ? { id: 'tool', revision: feedback.failure.error, content: <ComposerFeedback compact failure={feedback.failure} onDismiss={feedback.dismiss} /> } : undefined}
         originalMail={source?.originalMail}
         control={source ? null : control}
         {...(control && session?.processState === 'running' && onOpenTerminal ? {
@@ -740,23 +760,23 @@ export function AgentSessionComposer({
         archiveOwner={source ? { ownerKey, present: presentQueueEntry }
           : control ? { ownerKey, target: control, present: presentQueueEntry } : undefined}
         {...(!readOnly ? { onArchiveQueued: async (operationId: string, expectedText: string, archive: boolean | 'cancel') => {
-          await feedback.run(async () => { await archiveAgentSteer(ownerKey, operationId, expectedText, archive) })
+          await runQueueAction(operationId, archive === 'cancel' ? 'cancel' : archive ? 'archive' : 'restore', async () => { await archiveAgentSteer(ownerKey, operationId, expectedText, archive) })
         } } : {})}
         {...(!readOnly && session?.kind === 'agent' ? { onMoveQueuedToDraft: async (operationId: string, expectedText: string, imageWait?: import('@agentmux/core').AgentInputWaitRef) => {
-          await feedback.run(async () => { await useAppStore.getState().moveQueuedAgentSteerToDraft(ownerKey, operationId, expectedText, session.control.run.runId, moteDraftKey, imageWait) })
+          await runQueueAction(operationId, 'move-to-draft', async () => { await useAppStore.getState().moveQueuedAgentSteerToDraft(ownerKey, operationId, expectedText, session.control.run.runId, moteDraftKey, imageWait) })
         } } : {})}
         onMoveQueued={(operationId, direction) => moveAgentSteer(ownerKey, operationId, direction)}
         sendImmediately={sendImmediately}
         pendingInteraction={session?.kind === 'agent' && Boolean(session.pendingInteraction)}
         {...(!readOnly ? { onSendQueued: (operationId: string) => {
-          void feedback.run(async () => { await sendQueuedAgentSteer(ownerKey, operationId) }, `send-queued:${operationId}`)
+          void runQueueAction(operationId, 'send', async () => { await sendQueuedAgentSteer(ownerKey, operationId) })
         } } : {})}
-        {...(!readOnly ? { onCancelQueuedPreparation: (operationId: string) => { void feedback.run(async () => { if (!await useAppStore.getState().cancelAgentSteerPreparation(ownerKey, operationId)) throw new Error('当前未确认停止等待。请查看这条原消息的最新投递状态。') }) } } : {})}
+        {...(!readOnly ? { onCancelQueuedPreparation: (operationId: string) => { void runQueueAction(operationId, 'stop', async () => { if (!await useAppStore.getState().cancelAgentSteerPreparation(ownerKey, operationId)) throw new Error('当前未确认停止等待。请查看这条原消息的最新投递状态。') }) } } : {})}
         {...(!disabled && !readOnly ? { onEditQueued: async (id: string, expectedText: string, nextText: string) => {
           feedback.dismiss()
           return useAppStore.getState().editQueuedAgentSteer(ownerKey, id, expectedText, nextText)
         } } : {})}
-        onCopyQueued={async (text) => { feedback.dismiss(); return copyTextToClipboard(text, feedback.report) }}
+        onCopyQueued={async (text) => { feedback.dismiss(); return copyTextToClipboard(text, error => feedback.report(error, undefined, undefined, { operation: 'copy' })) }}
     >
     {(mailbox, pending, composerRef) => (
     <>

@@ -38,7 +38,7 @@ function revealQueueRow(card: HTMLElement, y = card.offsetTop, height = card.off
 }
 
 /** Original queue facts, viewed by operation identity; this surface owns no delivery state. */
-export function ComposerPendingDelivery({ queued, pendingInteraction, composerRef, anchorRef, layout, surfaceRef, onSend, onCancelPreparation, onCopy, onFill, onEdit, onArchive, onMoveToDraft, sendImmediately = false, suppressed = false, returning = false, onMore, notice }: {
+export function ComposerPendingDelivery({ queued, pendingInteraction, composerRef, anchorRef, layout, surfaceRef, onSend, onCancelPreparation, onCopy, onFill, onEdit, onArchive, onMoveToDraft, sendImmediately = false, suppressed = false, returning = false, onMore, notice, noticeRevision }: {
   queued: readonly ComposerQueuedMessage[]
   pendingInteraction: boolean
   composerRef: RefObject<HTMLElement | null>
@@ -58,6 +58,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
   onMore: (id: string) => void
   /** Existing notice owner supplies presentation only, never queue or delivery state. */
   notice?: ReactNode
+  noticeRevision?: unknown
 }) {
   const [editRequest, setEditingId] = useState<string | null>(null)
   const [selection, setSelectedId] = useState<string | null>(null)
@@ -119,6 +120,15 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
     }, 1600)
   }
 
+  // A failure is inserted before the open card. Do not let the card's resize
+  // observer scroll the failure away, or move focus out of the user's editor.
+  const readingNotice = useRef(false)
+  useLayoutEffect(() => {
+    const list = listRef.current
+    readingNotice.current = Boolean(notice && !suppressed)
+    if (readingNotice.current && list?.scrollTop) list.scrollTop = 0
+  }, [Boolean(notice), noticeRevision, suppressed])
+
   useLayoutEffect(() => {
     const list = listRef.current
     if (!list || suppressed) return
@@ -139,7 +149,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
       const height = list.offsetHeight
       const openId = editingId ?? detailsId
       const open = openId && offsets.find(({ card }) => card.dataset.operationId === openId)
-      if (open) revealQueueRow(open.card, open.y, open.height)
+      if (open && !readingNotice.current) revealQueueRow(open.card, open.y, open.height)
       updateScrollPivot()
       list.style.setProperty('--queue-pivot-x', right + 'px')
       list.style.setProperty('--queue-viewport-height', height + 'px')
@@ -163,7 +173,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
   // their measured size above. A focused row keeps its place as delivery advances.
   const revealId = !editingId && !detailsId && (queued.length > 1 || notice) ? selectedId ?? active?.id : undefined
   useLayoutEffect(() => {
-    if (suppressed || !revealId) return
+    if (suppressed || !revealId || readingNotice.current) return
     const card = Array.from(listRef.current?.children ?? []).find(node => (node as HTMLElement).dataset.operationId === revealId)
     if (card) revealQueueRow(card as HTMLElement)
   }, [revealId, suppressed])
@@ -297,7 +307,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
         }
         const node = event.target as Node
         const target = node.nodeType === Node.ELEMENT_NODE ? node as Element : null
-        if (target?.closest('.composer-pending__details')) return
+        if (target?.closest('.composer-pending__details, .composer-pending__notice')) return
         const focusedIndex = Number(target?.closest<HTMLElement>('[data-queue-index]')?.dataset.queueIndex ?? currentIndex)
         if (event.key === 'ArrowDown') { event.preventDefault(); move(focusedIndex + 1) }
         else if (event.key === 'ArrowUp') { event.preventDefault(); move(focusedIndex - 1) }
@@ -305,7 +315,9 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
         else if (event.key === 'End') { event.preventDefault(); move(queued.length - 1) }
       }}>
 
-        <ol ref={listRef} className="composer-pending__cards" aria-label="逐条待发消息">
+        <ol ref={listRef} className="composer-pending__cards" aria-label="逐条待发消息"
+          onFocusCapture={event => { readingNotice.current = !!event.target.closest('.composer-pending__notice') }}
+          onPointerDownCapture={event => { readingNotice.current = !!(event.target as Element).closest('.composer-pending__notice') }}>
           {!suppressed && notice ? <li className="composer-pending__notice">{notice}</li> : null}
           {queued.map((entry, index) => {
             const state = queuedMessageState(entry, pendingInteraction)

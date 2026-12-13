@@ -94,25 +94,18 @@ export function queuedMessageState(entry: ComposerQueuedMessage, pendingInteract
       return { label: '已停止等待', detail: 'Core 已确认停止这一代等待，原消息保留。刷新观察失败不会撤销这条停止回执；再次发送会重新确认原消息。', busy: false }
     }
     if (input.status === 'waiting') {
-      const wait = input.control.waiting
-      if (input.observation === 'owned' && (!wait || wait.phase === 'service' && wait.wake === 'session-restored')) {
-        const { title, state } = presentMessageDeliveryFailure({ inputReceipt: input, error: null })
-        return { label: title, detail: state, busy: Boolean(entry.preparing || entry.sending) }
-      }
-      return { label: wait?.phase === 'runtime' ? '已保存 · 等待连接' : '已保存 · 等待确认',
-        detail: wait?.wake === 'runtime-restored' ? '原消息已由 Core 保存；原 Runtime 连接恢复后继续确认这条消息。可停止等待。'
-          : wait?.phase === 'authorization' ? '原消息已保存；需要原作者的当前授权才能继续确认。不会自动派发，可停止等待。'
-          : wait?.phase === 'observer' ? '本次观察已结束，原消息保留。可重新确认原环境，或停止这一代等待；这不是撤回输入的回执。'
-          : wait?.phase === 'service' ? '原消息已保存；输入观察服务未完成，原原因保留在详情中。不会自动重试，可继续确认或停止等待。'
-          : wait?.phase === 'native-environment' && wait.mechanism === 'unavailable' ? '原消息已保存；当前 Provider 未提供本次输入的机器接口。等待不会新建通道；可继续核实原环境，原终端仍可用。'
-          : '原消息已保存；原生输入环境尚未确认。不会自动重试或新建通道；可查看原原因后继续确认，或停止等待。', busy: Boolean(entry.preparing || entry.sending) }
+      const { title, state } = presentMessageDeliveryFailure({ inputReceipt: input, error: null })
+      return { label: title, detail: state, busy: Boolean(entry.preparing || entry.sending) }
     }
     if (input.status === 'stopped') return { label: '已停止等待', detail: 'Core 已停止这一代等待，原消息保留。点击发送可重新确认这条消息；不会投递到其他 Run。', busy: false }
     if (input.status === 'not-applied') return { label: '原输入未接纳', detail: '这次投递未生效。可重试原消息，之前的回执会保留。', busy: false }
     return { label: '已保存 · 结果待核实', detail: '原消息已保存，派发或回执仍未确认。这条原操作不会自动重放；可检查原终端与回执。', busy: false }
   }
   if (entry.archived) return { label: entry.confirmed ? '已归档 · 输入已确认' : '已归档', detail: entry.confirmed ? '原输入已由 Core 确认；归档不会撤回输入。可读取原记录，不能恢复为待发。' : `这条原消息已退出待发队列，不会自动发送。${entry.unconfirmed ? '\n此前是否已输入仍待核实；归档保留原操作，恢复也不会重建或重发。' : ''}${entry.error ? `\n此前记录：${entry.error}` : ''}`, busy: false }
-  if (entry.errorCode === 'AGENT_PROMPT_CONDITION_CHANGED' && !entry.preparing && !entry.sending) return { label: '发送条件已变化', detail: '本次尝试未写入输入；原消息此前的投递结果仍需核对。查看对话后，可移至草稿，作为新消息编辑。', busy: false }
+  if (entry.errorCode === 'AGENT_PROMPT_CONDITION_CHANGED' && !entry.preparing && !entry.sending) {
+    const { title, state } = presentMessageDeliveryFailure({ error: entry.error, errorCode: entry.errorCode, inputUnconfirmed: entry.unconfirmed })
+    return { label: title, detail: state, busy: false }
+  }
   if (entry.preparationWait) {
     const wait = entry.preparationWait, reason = wait.reason === 'context-compaction' ? '正在整理上下文' : 'Agent 正在准备输入'
     if (wait.state === 'waiting') return { label: `${reason} · 等待重试 ${wait.attempt}/${wait.maxAttempts}`, detail: `${reason}，原消息已保留。${wait.nextAttemptAt ? `${new Date(wait.nextAttemptAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })} 自动重试（${wait.attempt}/${wait.maxAttempts}）；可停止本条等待。` : ''}`, busy: true }

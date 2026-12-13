@@ -93,9 +93,10 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
         const deliveryLabel = deliverySummary ? deliverySummary.title : state.label
         const ownFailure = failure?.id === entry.id && failure.text === entry.text ? failure.message : null
         const canStop = actions.stop && !(entry.storageWait === 'waiting' && state.busy)
-        const moveWaitingActions = selected && !accepted && !retainedActionsOnly && Boolean(diagnostic) && entry.inputReceipt?.status === 'waiting'
+        const detailActions = selected && !accepted && !retainedActionsOnly && Boolean(diagnostic)
+        const moveWaitingActions = detailActions && (entry.inputReceipt?.status === 'waiting' || Boolean(continuation && send))
         const waitingActions = moveWaitingActions ? <>
-          {continuation && onSend ? <button type="button" disabled={!canSend} onClick={() => onSend(entry.id)}>
+          {continuation && send ? <button type="button" disabled={!canSend} onClick={() => send(entry.id)}>
             <ThemeActionRefreshIcon size={13} aria-hidden="true" />{continuation}
           </button> : null}
           {canStop && onCancelPreparation ? <button type="button" onClick={() => onCancelPreparation(entry.id)}>停止等待</button> : null}
@@ -117,10 +118,10 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
           onClick={() => send(entry.id)}>{continuation ? <ThemeActionRefreshIcon size={14} aria-hidden="true" /> : <ThemeActionSubmitIcon size={14} aria-hidden="true" />}</button> : null
         const fillAction = onFill ? <QueuedDraftAction key={`fill:${entry.id}`} entry={entry} onFill={onFill} /> : null
         const secondaryQueueActions = <>
-            {moveToDraft && onMoveToDraft ? <button type="button" className="composer-tool" disabled={state.busy || Boolean(editingId)} aria-label="移至草稿" title={entry.imageWait ? '停止原等待并移至草稿，替换图片后再发送' : '退出待发队列并追加正文到草稿；保留原投递记录，不会发送'} onClick={async () => {
+            {moveToDraft && onMoveToDraft ? <button type="button" className={detailActions ? "composer-tool composer-outbox__move-to-draft" : "composer-tool"} disabled={state.busy || Boolean(editingId)} aria-label="移至草稿" title={entry.imageWait ? '停止原等待并移至草稿，替换图片后再发送' : '退出待发队列并追加正文到草稿；保留原投递记录，不会发送'} onClick={async () => {
               setFailure(null)
               try { await onMoveToDraft(entry.id, entry.text, entry.imageWait) } catch (error) { setFailure({ id: entry.id, text: entry.text, message: presentError(error) }) }
-            }}><DraftIcon size={14} aria-hidden="true" /></button> : null}
+            }}><DraftIcon size={14} aria-hidden="true" />{detailActions ? '移至草稿' : null}</button> : null}
             {!moveWaitingActions && canStop && onCancelPreparation ? <button type="button" className="composer-tool" aria-label="停止等待" title="停止这一代等待，保留原消息与投递记录" onClick={() => onCancelPreparation(entry.id)}><StopIcon size={14} aria-hidden="true" /></button> : null}
             {showRetainedEdit ? <QueuedEditAction editable={actions.edit} onEdit={editingId ? undefined : event => {
               onSelect(entry.id, event); setEditingId(entry.id)
@@ -176,7 +177,7 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
                   </div>
                 </div> : null}
                 <MessageDeliveryDisclosure summary={deliveryLabel} kind={deliverySummary?.kind}>
-                  {diagnostic ? <QueuedDeliveryFailure entry={entry} copy={onCopy} embedded originalActions={waitingActions ?? renderReceiptAction?.(entry)} /> : <p>{state.detail}</p>}
+                  {diagnostic ? <QueuedDeliveryFailure entry={entry} embedded originalActions={waitingActions ?? renderReceiptAction?.(entry)} /> : <p>{state.detail}</p>}
                 </MessageDeliveryDisclosure>
             </>
           </article>}</MailboxLocationContext> : <MailboxRecordRow recordKey={`queue:${entry.id}`} label={state.label}

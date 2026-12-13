@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { describeError, presentError } from '@agentmux/client-ui/error-presentation'
-import { presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'
+import { describeError } from '@agentmux/client-ui/error-presentation'
+import { presentMessageDeliveryFailure, type MessageDeliveryDiagnostic } from '@agentmux/client-ui/message-delivery-presentation'
 import { MessageDeliveryFailure } from '@agentmux/client-ui/components/MessageDeliveryFailure'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { messageDeliveryDiagnostics } from '../lib/message-delivery-diagnostics'
 
 type Action = () => void | Promise<void>
-type Failure = { generation: number; source: string | Action | undefined; message: string; error: unknown; retry?: () => void }
+type Target = Pick<MessageDeliveryDiagnostic, 'operation'> & { canRetry?(): boolean }
+type Failure = Target & { generation: number; source?: string | Action | undefined; message: string; error: unknown; retry?: (() => void) | undefined }
 
 /** Local user actions own their feedback; delivery/Runtime facts remain with their existing owners. */
 export function useComposerFeedback(scope: string) {
@@ -22,20 +23,29 @@ export function useComposerFeedback(scope: string) {
   const generation = currentScope.current.generation
   const [failure, setFailure] = useState<Failure | null>(null)
   const isCurrent = () => mounted.current && currentScope.current.generation === generation
-  function report(error: unknown, retry?: Action, source: string | Action | undefined = retry) {
+  function report(error: unknown, retry?: Action, source: string | Action | undefined = retry, target?: Target) {
     if (!isCurrent()) return
-    const presented = presentError(error)
-    const entry: Failure = { generation, source, message: presentMessageDeliveryFailure({ error, context: 'tool' }).state || presented, error }
-    if (retry) entry.retry = () => { void run(retry, source, entry) }
+    const message = presentMessageDeliveryFailure({ error, context: 'tool', operation: target?.operation }).state
+    const entry: Failure = { generation, source, message, error, ...target }
+    if (retry) {
+      let running = false
+      entry.retry = async () => {
+        if (running || !isCurrent() || target?.canRetry?.() === false) return
+        running = true
+        try { await run(retry, source, target, entry) } finally { running = false }
+      }
+    }
     setFailure(entry)
   }
-  async function run(action: Action, source: string | Action = action, prior = failure): Promise<void> {
+  async function run(action: Action, source: string | Action = action, target: Target = { operation: 'tool' }, prior = failure): Promise<void> {
     try {
       await action()
       if (isCurrent() && prior?.source === source) setFailure(current => current === prior ? null : current)
-    } catch (error) { report(error, action, source) }
+    } catch (error) { report(error, action, source, target) }
   }
-  return { failure: failure?.generation === generation ? failure : null, isCurrent, report, run, dismiss: () => setFailure(null) }
+  const current = failure?.generation === generation ? failure : null
+  const shown = current?.canRetry?.() === false ? { ...current, retry: undefined } : current
+  return { failure: shown, isCurrent, report, run, dismiss: () => setFailure(null) }
 }
 
 // A diagnostic panel reports its own clipboard result. Reporting the failure
@@ -55,6 +65,6 @@ export function ComposerFeedback({ failure, onDismiss, compact = false }: { fail
     update()
     return messageDeliveryDiagnostics.subscribe(update)
   }, [logId])
-  return failure ? <div className="composer-feedback"><MessageDeliveryFailure compact={compact} error={failure.error} context="tool"
+  return failure ? <div className="composer-feedback"><MessageDeliveryFailure compact={compact} error={failure.error} operation={failure.operation} context="tool"
     logId={logId} log={log?.record.logId === logId ? log : undefined} copyText={copyDeliveryDiagnostic} onRetry={failure.retry} onDismiss={onDismiss} /></div> : null
 }

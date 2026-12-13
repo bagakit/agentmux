@@ -94,7 +94,16 @@
 .composer-mailbox__local-label { color: var(--text-3); font-size: var(--fs-micro); font-weight: 550; }
 .composer-mailbox__local-row > .composer-outbox__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); margin: 0; }
 .composer-mailbox__local-row > .composer-outbox__actions > .composer-outbox__send { margin-inline-end: 0; }
-.composer-mailbox__local-row > .composer-outbox__actions > .composer-tool:not(.composer-tool--cancel-send) { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; }
+.composer-mailbox__local-row > .composer-outbox__actions > .composer-tool:not(.composer-tool--cancel-send, .composer-outbox__move-to-draft) { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; }
+.composer-mailbox__local-row > .composer-outbox__actions > .composer-outbox__move-to-draft {
+  display: inline-flex;
+  flex: none;
+  width: auto;
+  gap: 4px;
+  padding-inline: 8px;
+  white-space: nowrap;
+  font: inherit;
+}
 .composer-mailbox .composer-tool--cancel-send { flex: none; width: auto; min-width: auto; padding: 2px 9px; min-height: 24px; border-radius: var(--radius-sm); background: var(--wash-2); color: var(--text-2); font-size: var(--fs-micro); font-weight: 500; white-space: nowrap; }
 .composer-mailbox .composer-tool--cancel-send:hover:not(:disabled) { background: var(--wash-3); color: var(--text); }
 .mote-input-receipt { margin-top: var(--sp-4); border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--surface-1); overflow: hidden; font-size: var(--fs-meta); }
