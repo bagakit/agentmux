@@ -1,4 +1,4 @@
-import type { ContextMessagePart, ContextSignal } from '@agentmux/core'
+import { contextTableText, type ContextMessagePart, type ContextSignal } from '@agentmux/core'
 import { resourceUnavailable } from './message-resource.js'
 
 type Node = Record<string, unknown>
@@ -75,6 +75,28 @@ function cardContent(node: Node) {
   return localized(node.i18n_content ?? node.i18nContent, nonblank) ?? localized(node.i18n, nonblank) ?? node.content
 }
 
+// A table cell is authored display data. Preserve separators inside cells,
+// but never traverse metadata, button payloads or undeclared columns.
+function cellText(value: unknown, depth = 0): string {
+  if (depth > 12) return ''
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (Array.isArray(value)) return value.map(item => cellText(item, depth + 1)).join('')
+  if (!object(value)) return ''
+  const node = cardField(value)
+  return cellText(node.text ?? cardContent(node) ?? node.name, depth + 1)
+}
+
+function tableParts(columns: unknown[], items: unknown[]): Extract<ContextMessagePart, {kind:'table'}> | undefined {
+  const labels = new Map<string, string>()
+  for (const field of columns) if (object(field) && nonblank(field.name))
+    labels.set(field.name, line(field.display_name) || line(field.name))
+  if (!labels.size || labels.size * (items.length + 1) > 2048) return
+  const keys = [...labels.keys()]
+  const rows = items.filter(object).map(row => keys.map(key => cellText(row[key])))
+  const table = {kind:'table' as const, header:[...labels.values()], rows}
+  if (contextTableText(table).length <= 65536) return table
+}
+
 function boundedParts(parts: ContextMessagePart[]) {
   if (parts.length > 1024 || parts.some(part => 'text' in part && part.text.length > 65536)) return
   if (!parts.some(part => part.kind !== 'text' || part.text.trim())) return
@@ -102,7 +124,7 @@ export function feishuMessageParts(event: ContextSignal) {
   function text(value: string) {
     if (!value) return
     const last = parts.at(-1)
-    if (last?.kind === 'text') last.text += value
+    if (last?.kind === 'text' && !last.format) last.text += value
     else parts.push({ kind: 'text', text: value })
   }
   function separate() {
@@ -116,16 +138,13 @@ export function feishuMessageParts(event: ContextSignal) {
       parts.push({ kind: 'link', text: label || String(href), href: String(href) })
     else text(label)
   }
+  // Keep the complete authored block. Splitting URLs here loses emphasis
+  // across links and makes code examples look like navigation actions.
   function markdown(value: string) {
-    let start = 0
-    const inline = /\[([^\]\n]{1,256})\]\((https?:\/\/[^\s)]{1,4096})\)|<at\s+id=["']?([\w-]{1,128})["']?\s*>([^<\n]{0,256})<\/at>/giu
-    for (const match of value.matchAll(inline)) {
-      text(value.slice(start, match.index))
-      if (match[3]) text(mention(line(match[4]) || match[3]))
-      else link(match[2], match[1]!)
-      start = match.index + match[0].length
-    }
-    text(value.slice(start))
+    const inline = /<at\s+id=["']?([\w-]{1,128})["']?\s*>([^<\n]{0,256})<\/at>/giu
+    const body = value.replace(inline, (_match, id: string, name: string) =>
+      mention(line(name) || id).replace(/[\\`*_{}[\]()<>~]/gu, '\\$&'))
+    if (body) parts.push({ kind:'text', format:'markdown', text:body })
   }
   function media(id: unknown, kind: 'image'|'file'|'audio'|'video', name = '') {
     if (typeof id === 'string' && missing.delete(id))
@@ -133,7 +152,7 @@ export function feishuMessageParts(event: ContextSignal) {
   }
   function visit(value: unknown, depth = 0, separated = true) {
     if (depth > 24 || parts.length > 1024) return
-    if (typeof value === 'string') { markdown(value); return }
+    if (typeof value === 'string') { text(value); return }
     if (Array.isArray(value)) {
       value.forEach((child, i) => {
         if (separated && i) text('\n')
@@ -154,25 +173,17 @@ export function feishuMessageParts(event: ContextSignal) {
       if (name) text(mention(name))
       return
     }
-    if (tag === 'md' && caption) { markdown(caption); return }
+    if (tag === 'md' || tag === 'markdown' || tag === 'lark_md') {
+      const value = cardContent(node)
+      if (nonblank(value) || caption) { markdown(nonblank(value) ? value : caption); return }
+    }
+    if (tag === 'code_block' && caption) {
+      parts.push({ kind:'text', format:'code', text:caption })
+      return
+    }
     if (tag === 'table' && Array.isArray(node.columns) && Array.isArray(node.rows)) {
-      // Only declared columns, in display order. No hidden fields or actions.
-      const columns = new Map<string, string>()
-      for (const column of node.columns) if (object(column) && nonblank(column.name))
-        columns.set(column.name, line(column.display_name) || line(column.name))
-      if (!columns.size || columns.size * node.rows.length > 2048) return
-      const keys = [...columns.keys()]
-      text([...columns.values()].join('\t'))
-      for (const row of node.rows) {
-        if (!object(row)) continue
-        text('\n')
-        keys.forEach((name, i) => {
-          if (i) text('\t')
-          const value = row[name]
-          if (typeof value === 'number' || typeof value === 'boolean') text(String(value))
-          else visit(value, depth + 1)
-        })
-      }
+      const table = tableParts(node.columns, node.rows)
+      if (table) parts.push(table)
       return
     }
     if (tag === 'emotion') { text('[' + line(node.emoji_type) + ']'); return }
