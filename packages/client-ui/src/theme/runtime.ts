@@ -8,7 +8,7 @@ export { themeCssVariables } from './css-variables.js'
 
 export type ThemeInitialDocument = { kind: 'observed'; document: ThemeDocument; appearance: AppAppearanceId }
 type ThemeInput = { kind: 'selection'; selection: ThemeSelection } | ThemeInitialDocument
-type Controller = { input: ThemeInput; preview?: ThemeDocument; previewMode?: ThemeMode; resolved: ResolvedTheme; signature?: string; transitionFrame?: number; apply(): void }
+type Controller = { input: ThemeInput; preview?: ThemeDocument; previewMode?: ThemeMode; resolved: ResolvedTheme; palette?: string; drawings?: string; transitionFrame?: number; apply(): void }
 const controllers = new WeakMap<Window, Controller>()
 
 /** Exactly one root media subscription. Consumers observe this projection, never resolve independently. */
@@ -31,12 +31,12 @@ export function mountThemeRuntime(host: Window = window, initial: ThemeSelection
         : resolveThemeDocument(input.document, input.appearance, media.matches)
       const resolved = controller.preview ? resolveThemeDocument(controller.preview, controller.previewMode ?? base.mode, media.matches) : base
       controller.resolved = resolved
-      const signature = JSON.stringify({ id: resolved.id, mode: resolved.mode, variant: resolved.variant, icons: resolved.value.icons, iconStyle: resolved.value.iconStyle })
-      if (controller.signature === signature) return
-      const hadProjection = controller.signature !== undefined
-      controller.signature = signature
+      const palette = JSON.stringify([resolved.id, resolved.mode, resolved.variant, resolved.value.iconStyle])
+      const drawings = JSON.stringify(resolved.value.icons)
+      const paletteChanged = controller.palette !== palette
+      if (!paletteChanged && controller.drawings === drawings) return
       const root = host.document.documentElement
-      if (hadProjection) {
+      if (paletteChanged && controller.palette !== undefined) {
         if (controller.transitionFrame !== undefined) host.cancelAnimationFrame(controller.transitionFrame)
         root.dataset.themeChanging = ''
         // Keep the whole palette atomic through its first paint, then restore ordinary hover motion.
@@ -48,10 +48,14 @@ export function mountThemeRuntime(host: Window = window, initial: ThemeSelection
         })
       }
       updateIconSprite(host.document, resolved.value, resolved.variant.colors.text)
-      root.dataset.theme = resolved.id
-      root.dataset.appearance = resolved.mode
-      root.style.colorScheme = resolved.mode
-      for (const [key, value] of Object.entries(themeCssVariables(resolved))) root.style.setProperty(key, value)
+      if (paletteChanged) {
+        root.dataset.theme = resolved.id
+        root.dataset.appearance = resolved.mode
+        root.style.colorScheme = resolved.mode
+        for (const [key, value] of Object.entries(themeCssVariables(resolved))) root.style.setProperty(key, value)
+      }
+      controller.palette = palette
+      controller.drawings = drawings
       host.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: resolved }))
     }
   }

@@ -1,108 +1,129 @@
-import { ICON_GLYPHS, SEMANTIC_ICON_IDS, type SemanticIconId, type IconShape } from './icon-catalog.js'
+import { ICON_GLYPHS, SEMANTIC_ICON_CATALOG, SEMANTIC_ICON_IDS, type SemanticIconId, type IconShape } from './icon-catalog.js'
 import { iconShapes } from './icon-assets.js'
 import { themeColorSchema, type ThemeValue } from './schema.js'
 import { semanticIconHref, workIconHref, SEMANTIC_ICON_PEN, type SemanticIconPresentation } from './icon-presentation.js'
-
-/** CSS and native widgets consume these semantic masks while retaining their original DOM state. */
-const NATIVE_ICON_PROJECTIONS = {
-  '--native-checkbox-mask': 'control.checkbox-checked',
-  '--native-checkbox-mixed-mask': 'control.checkbox-mixed',
-  '--native-radio-mask': 'control.radio-checked',
-  '--native-disclosure-mask': 'navigation.disclosure',
-  '--native-select-open-mask': 'control.select-open',
-  '--native-window-resize-mask': 'layout.resize-window',
-  '--native-connection-connected-mask': 'status.connection-connected',
-  '--native-connection-unconfirmed-mask': 'status.connection-unconfirmed',
-  '--native-presence-unknown-mask': 'status.presence-unknown',
-  '--native-presence-starting-mask': 'status.presence-starting',
-  '--native-presence-neutral-mask': 'status.presence-neutral',
-  '--native-presence-working-mask': 'status.presence-working',
-  '--native-presence-running-mask': 'status.presence-running',
-  '--native-presence-waiting-mask': 'status.presence-waiting',
-  '--native-presence-blocked-mask': 'status.presence-blocked',
-  '--native-presence-error-mask': 'status.presence-error',
-  '--native-presence-exited-mask': 'status.presence-exited',
-  '--native-presence-done-mask': 'status.presence-done',
-  '--native-presence-disconnected-mask': 'status.presence-disconnected',
-  '--native-permission-safe-mask': 'status.permission-safe',
-  '--native-permission-caution-mask': 'status.permission-caution',
-  '--native-permission-danger-mask': 'status.permission-danger',
-  '--native-permission-unknown-mask': 'status.permission-unknown'
-} as const satisfies Record<string, SemanticIconId>
-
-const NATIVE_ICON_IMAGES = {
-  '--native-select-open-image': 'control.select-open',
-  '--native-date-open-image': 'control.date-open',
-  '--native-time-open-image': 'control.time-open'
-} as const satisfies Record<string, SemanticIconId>
+import { NATIVE_ICON_IMAGES, NATIVE_ICON_PROJECTIONS } from './icon-native.js'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
-const sprites = new WeakMap<Document, { element: SVGSVGElement; signature: string; nativeSignature: string; imageSignature: string }>()
-/** The document root owns one sprite. Existing React and editor DOM keep stable references. */
-export function updateIconSprite(document: Document, theme: Pick<ThemeValue, 'icons' | 'iconStyle'>, nativeTextColor: string): void {
-  let sprite = sprites.get(document)
-  const signature = JSON.stringify(theme.icons)
-  if (!sprite) {
-    const element = document.createElementNS(SVG_NS, 'svg')
-    element.setAttribute('aria-hidden', 'true')
-    element.setAttribute('width', '0')
-    element.setAttribute('height', '0')
-    element.setAttribute('data-semantic-icon-sprite', '')
-    element.style.cssText = 'position:absolute;overflow:hidden;pointer-events:none'
-    // No display:none: several browsers omit its referenced symbols from rendering.
-    document.body.prepend(element)
-    sprite = { element, signature: '', nativeSignature: '', imageSignature: '' }
-    sprites.set(document, sprite)
+type IconTheme = Pick<ThemeValue, 'icons' | 'iconStyle'>
+type Sprite = {
+  element: SVGSVGElement
+  workStyle: SVGStyleElement
+  pens: Map<SemanticIconId, SVGSymbolElement>
+  overrides: Map<SemanticIconId, string>
+  stroke?: string
+  textColor?: string
+}
+const sprites = new WeakMap<Document, Sprite>()
+
+function createSprite(document: Document): Sprite {
+  const element = document.createElementNS(SVG_NS, 'svg')
+  element.setAttribute('aria-hidden', 'true')
+  element.setAttribute('width', '0')
+  element.setAttribute('height', '0')
+  element.setAttribute('data-semantic-icon-sprite', '')
+  // display:none prevents some browsers from rendering referenced symbols.
+  element.style.cssText = 'position:absolute;overflow:hidden;pointer-events:none'
+  const workStyle = document.createElementNS(SVG_NS, 'style')
+  element.append(workStyle)
+  return { element, workStyle, pens: new Map(), overrides: new Map() }
+}
+
+// Snapshot only deviations from the catalog. A parsed theme can contain fresh
+// objects in any key order, and the caller may edit an old path in place.
+function drawingKeys(icons: IconTheme['icons']) {
+  const keys = new Map<SemanticIconId, string>()
+  for (const name of Object.keys(icons) as SemanticIconId[]) {
+    const asset = icons[name]
+    if (asset?.kind === 'paths') keys.set(name, JSON.stringify(asset.paths))
+    if (asset?.kind === 'glyph' && asset.glyph !== SEMANTIC_ICON_CATALOG[name].glyph) keys.set(name, asset.glyph)
   }
-  const root = document.documentElement.style
-  // Retained avatar nodes follow the same resolved asset, without per-avatar subscriptions.
-  const companion = iconShapes('object.mote', theme.icons) === ICON_GLYPHS['mote-companion']
-  root.setProperty('--mote-companion-rest-display', companion ? 'none' : 'inline')
-  root.setProperty('--mote-companion-rig-display', companion ? 'inline' : 'none')
-  root.setProperty('--icon-stroke-width', String(theme.iconStyle.strokeWidth))
-  root.setProperty('--icon-linecap', theme.iconStyle.linecap)
-  root.setProperty('--icon-linejoin', theme.iconStyle.linejoin)
-  const nativeSignature = JSON.stringify([theme.icons, theme.iconStyle])
-  if (sprite.nativeSignature !== nativeSignature) {
-    for (const [property, name] of Object.entries(NATIVE_ICON_PROJECTIONS)) root.setProperty(property, iconMaskDataUrl(iconShapes(name, theme.icons), theme.iconStyle))
-    sprite.nativeSignature = nativeSignature
-  }
-  const imageSignature = JSON.stringify([Object.values(NATIVE_ICON_IMAGES).map(name => theme.icons[name]), theme.iconStyle, nativeTextColor])
-  if (sprite.imageSignature !== imageSignature) {
-    for (const [property, name] of Object.entries(NATIVE_ICON_IMAGES)) root.setProperty(property, iconSvgDataUrl(iconShapes(name, theme.icons), theme.iconStyle, nativeTextColor))
-    sprite.imageSignature = imageSignature
-  }
-  if (sprite.signature === signature) return
-  const symbols = document.createDocumentFragment()
-  const workRules: string[] = []
-  for (const name of SEMANTIC_ICON_IDS) {
-    const symbol = document.createElementNS(SVG_NS, 'symbol')
-    symbol.id = semanticIconHref(name).slice(1)
-    symbol.setAttribute('viewBox', '0 0 24 24')
-    const pen = document.createElementNS(SVG_NS, 'symbol')
-    pen.id = `${symbol.id}--work-pen`
-    pen.setAttribute('viewBox', '0 0 24 24')
-    for (const [tag, attributes] of iconShapes(name, theme.icons)) {
+  return keys
+}
+
+function createSymbol(document: Document, href: string) {
+  const symbol = document.createElementNS(SVG_NS, 'symbol')
+  symbol.id = href.slice(1)
+  symbol.setAttribute('viewBox', '0 0 24 24')
+  return symbol
+}
+
+function drawSymbols(sprite: Sprite, icons: IconTheme['icons'], changed: Set<SemanticIconId>) {
+  const document = sprite.element.ownerDocument
+  const additions = document.createDocumentFragment()
+  let workChanged = false
+  for (const name of changed) {
+    const symbol = createSymbol(document, semanticIconHref(name))
+    let pen: SVGSymbolElement | undefined
+    for (const [tag, attributes] of iconShapes(name, icons)) {
       const shape = document.createElementNS(SVG_NS, tag)
       for (const [key, value] of Object.entries(attributes)) shape.setAttribute(key, value)
       symbol.append(shape)
       if (attributes['data-semantic-icon-part'] === 'writing-pen') {
+        pen ??= createSymbol(document, workIconHref(name, 'pen'))
         const drawing = shape.cloneNode(true) as SVGElement
         drawing.removeAttribute('data-semantic-icon-part')
         pen.append(drawing)
       }
     }
-    symbols.append(symbol)
-    if (pen.childElementCount) {
-      symbols.append(pen)
-      workRules.push(`.semantic-icon-motion[data-semantic-work="${name}"]{--icon-work-part-animation:semantic-icon-work-pen}`)
+    const previous = sprite.element.isConnected && document.getElementById(symbol.id)
+    if (previous && previous.parentNode === sprite.element) previous.replaceWith(symbol)
+    else additions.append(symbol)
+
+    const oldPen = sprite.pens.get(name)
+    if (Boolean(oldPen) !== Boolean(pen)) workChanged = true
+    oldPen?.remove()
+    if (pen) {
+      additions.append(pen)
+      sprite.pens.set(name, pen)
+    } else sprite.pens.delete(name)
+  }
+  sprite.element.append(additions)
+  if (workChanged) {
+    sprite.workStyle.textContent = Array.from(sprite.pens.keys(), name =>
+      `.semantic-icon-motion[data-semantic-work="${name}"]{--icon-work-part-animation:semantic-icon-work-pen}`
+    ).join('\n')
+  }
+}
+
+/** Retained React and native consumers reference one stable sprite per document. */
+export function updateIconSprite(document: Document, theme: IconTheme, nativeTextColor: string): void {
+  const current = sprites.get(document)
+  if (current && !current.element.isConnected) document.body.prepend(current.element)
+  const sprite = current ?? createSprite(document)
+  const next = drawingKeys(theme.icons)
+  const changed = current ? new Set([...sprite.overrides.keys(), ...next.keys()]) : new Set(SEMANTIC_ICON_IDS)
+  if (current) {
+    for (const name of changed) if (sprite.overrides.get(name) === next.get(name)) changed.delete(name)
+  }
+
+  const root = document.documentElement.style
+  const stroke = JSON.stringify(theme.iconStyle)
+  const penChanged = sprite.stroke !== stroke
+  if (penChanged) {
+    root.setProperty('--icon-stroke-width', String(theme.iconStyle.strokeWidth))
+    root.setProperty('--icon-linecap', theme.iconStyle.linecap)
+    root.setProperty('--icon-linejoin', theme.iconStyle.linejoin)
+  }
+  if (changed.has('object.mote')) {
+    const companion = iconShapes('object.mote', theme.icons) === ICON_GLYPHS['mote-companion']
+    root.setProperty('--mote-companion-rest-display', companion ? 'none' : 'inline')
+    root.setProperty('--mote-companion-rig-display', companion ? 'inline' : 'none')
+  }
+  for (const [property, name] of Object.entries(NATIVE_ICON_PROJECTIONS)) {
+    if (penChanged || changed.has(name)) root.setProperty(property, iconMaskDataUrl(iconShapes(name, theme.icons), theme.iconStyle))
+  }
+  for (const [property, name] of Object.entries(NATIVE_ICON_IMAGES)) {
+    if (penChanged || sprite.textColor !== nativeTextColor || changed.has(name)) {
+      root.setProperty(property, iconSvgDataUrl(iconShapes(name, theme.icons), theme.iconStyle, nativeTextColor))
     }
   }
-  const workStyle = document.createElementNS(SVG_NS, 'style')
-  workStyle.textContent = workRules.join('\n')
-  symbols.append(workStyle)
-  sprite.element.replaceChildren(symbols)
-  sprite.signature = signature
+  if (changed.size) drawSymbols(sprite, theme.icons, changed)
+  if (!current) document.body.prepend(sprite.element)
+  sprite.overrides = next
+  sprite.stroke = stroke
+  sprite.textColor = nativeTextColor
+  sprites.set(document, sprite)
 }
 export function removeIconSprite(document: Document): void {
   sprites.get(document)?.element.remove()
