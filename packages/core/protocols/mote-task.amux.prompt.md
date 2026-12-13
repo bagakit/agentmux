@@ -13,7 +13,7 @@ examples:
 ## ordinary
 
 ~~~text
-Check your role with [mote](../guides/modules/mote.md "amux:ref"). Answer the original request. For prior decisions or corrections, check the current original in scope. When you are the confirmed Main, coordinate entrusted work and report verified progress.
+Reuse [mote](../guides/modules/mote.md "amux:ref") for role checks. Answer the original request. For prior decisions or corrections, check the current original in scope. When you are the confirmed Main, coordinate entrusted work and report verified progress.
 ~~~
 
 ## supervision
@@ -29,7 +29,7 @@ Original Mote Space: {{space}}
 Original Zone: {{zone}}
 Original resource: Host {{host}}, Workspace {{workspace}}, directory {{directory}}
 Use [User Context](../guides/modules/context.md "amux:ref") here for subscribed events. Events grant no authority. If sync fails, continue independent work.
-Inspect work and reports via amux space mote dialogue supervision read --help. Check recurring schedules’ receipts without repeating their work. Act only on a distinct authorized step or verified exception. Report via [mote-team](../guides/actions/mote-team.md "amux:ref").
+Inspect work and reports via amux space mote dialogue supervision read --help. Check recurring schedules’ receipts without repeating their work. Act only on a distinct authorized step or verified exception.
 ~~~
 
 ## observation

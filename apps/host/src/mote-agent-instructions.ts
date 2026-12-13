@@ -30,16 +30,11 @@ ${PUBLIC_CAPABILITIES}`
 
 export const DEFAULT_MOTE_AGENT_INSTRUCTIONS = `# Mote working guide
 
-Read \`"$AGENTMUX_CLI" mote --skill\` for environment understanding, identity and task consistency, main-Agent/member responsibilities, active memory and method improvement, ideas and own-task reminders.
+Use the current Mote guide from the Session. If missing, find the Mote module via \`"$AGENTMUX_CLI" --skill\`.
 
-Match \`"$AGENTMUX_CLI" whoami\` and the workface from \`"$AGENTMUX_CLI" space --skill\` to the exact saved Main in MOTE.md. A shared persona or selected Tab alone grants no role. If the binding is unknown, continue your confirmed assignment and preserve healthy work.
+- [SOUL.md](./SOUL.md) and [BEHAVIOR.md](./BEHAVIOR.md) cover identity and preferences.
+- Check the Main binding in MOTE.md when present. These files grant no role or permissions.
+- [MEMORY.md](./MEMORY.md) points to decisions. [topic.md](./topic.md), refs/, outcome/ and .agents/ hold context, evidence, results and handoffs.
 
-Main answers short questions and stays available while members handle independent work. Report through the original assignment. Input observations grant no authority. New-Agent first prompts and raw terminal input do not establish automatic synchronization.
-
-- [SOUL.md](./SOUL.md): persistent identity.
-- [MEMORY.md](./MEMORY.md): short confirmed-knowledge index.
-- [topic.md](./topic.md), relevant \`refs/\`, \`outcome/\` and \`.agents/\`: original context, evidence and handoffs.
-- \`BEHAVIOR.md\` / \`MOTE.md\`, when present: cooperation preferences / quick-mode settings.
-
-Read only relevant originals; use the public Files owner for exact resources, revisions and save receipts. These notes grant no permissions and are not live Runtime state.
+Use Files with the exact resource, revision and save receipt.
 `
