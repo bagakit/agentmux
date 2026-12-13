@@ -90,6 +90,10 @@ Goals 的 Work 导航归属、跨上下文打开和无唯一已知关联时不�
 
 - **Goal 在主 Mote 中有专属 Tab**。主 Mote 的固定默认身份唯一见[《主 Mote》](motes-and-coordination.md#主-mote)；New Goal 在这同一个主 Mote 内建立该 Goal 的专属讨论 Tab，各 Goal 保持各自独立的 Agent 上下文，不能把新 Tab、Region 或 AgentSession 说成新 Mote。原主 Mote 名称、目录、SOUL、头像、Wiki 与资料保留，不按 Goal 或 Project 复制 Mote 实体或人格；Goal 所关联 Project 只提供该目标的真实上下文，不决定另一个主 Mote 身份。已有关联的 Goal 继续指向原专属 Tab，重入、重试与重启先保留并恢复同一 Goal/Tab/Region/Session 关系，恢复未知沿原服务窗说明，不借其他 Goal 的讨论冒充恢复。 同一个 Mote 目录不足以证明已经复用主 bot。常用探索、New Goal 与已有 Goal 的讨论都归原主 Mote：探索只在其中建立独立讨论 Tab，不新建 Mote，不提前造空 Goal/Project；New Goal 和已有 Goal 沿各自专属 Tab 与同一 Goal ID。新讨论沿原明确目标及已知 bot 的真实 Executor/Provider 配置，保原名称、SOUL、Wiki 和资料，不因配置顺序、产品名或活动项目静默换一个 bot；既有专属 Tab 映射的 Session 继续原上下文，不以复用 bot 为由暗中合并或更换这些会话。同一个真实提需或 PMO 对话可以创建、参与多个 Goal；默认 Supervisor 直接引用该准确来源 Session，不因此新建专属会话。专属讨论与默认指派是不同关系。明确指令的适用 Provider 限制仍成立，不匹配须可见，不另建每 Mote 偏好或身份名册。
 
+**本次核验的去向**。默认在原专属讨论请求核验。Desktop 传入的初始执行器建议只在尚无已知配置、原 bot 或对话引用时使用，不能覆盖已有配置或被当成显式指定。人或已授权设备可在发送前为这一次核验选择具体 Mote、指定位置的新 Agent 或已有 Agent，由 Host 核实实际位置与执行身份。只为本次核验投递，不替换原讨论或主 Mote，不移交 Supervisor，不授予接受结果、结束或更改计划的权限。新会话的首条核验随创建提交，分别核对原会话与首条输入回执。新建时由原 Demand 的 `verificationCreations` 保存授权者、准确目的地、执行器与首次请求。已有会话沿 `discussionInputs[].verification` 保留授权、所选身份和 Runtime，按原 Run 与输入回执核对。
+
+已确认目标冲突且未投递时，可改选后明确发起。原操作已经准备输入或回执未知时，保留原操作、接收者和输入，重开后仍沿同一请求核对。不能改发给另一个接收者或凭窗口切换推断送达。
+
 已有 Goal 的首次讨论与原讨论恢复必须区分。用户明确打开该 Goal 的讨论，或对该 Goal 发出真实的澄清、结果核查请求时，若原 Goal owner 与 Core 的权威读取均确认没有既有讨论操作、冻结请求或讨论绑定，可以在同一 Goal 上显式建立首次专属讨论；不能因 Goal 早已存在或没有首次讨论记录而永久拒绝这个入口。首次登记由原 Goal owner 核对当前记录版本，保存同一首次操作与完整意图，再沿原主 Mote 和讨论 owner 建立工作面；不重建 Goal，不改写其创建来源、Supervisor、目标提案、执行关系或人的确认，不自动为旧 Goal 生成计划或派工。
 
 任一已知原讨论操作、冻结请求、Tab／Region／Session 引用或绑定存在时，都先保留并核对同一原关联；缺少投影、读取失败、来源不可用或解析不明不能当成从未有过讨论。首次登记的并发或回执未知继续沿同一操作读回，不新建另一次讨论或覆盖已保存的关联。清单读取、详情浏览、启动恢复或后台观察不自行登记首次讨论。

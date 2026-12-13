@@ -150,6 +150,10 @@ Run and operation; inspect it with `agent input inspect`.
 - `goal create --help` explains creating a new Goal with the actual routing and authorization.
 - `goal discuss --help` explains dedicated discussion, clarification, result inspection,
   planning and explicit closeout. The existing conversation is sufficient for ordinary edits.
+  For `--mode grounding`, a person or device can choose a Mote, an existing Agent or a
+  new Agent with `--verification-target`. This choice applies to one check. It preserves
+  the dedicated discussion and gives no closeout authority. On uncertain delivery keep
+  the original operation ID and target. Do not start another check to recover a reply.
 - `goal activity --help` covers history, evidence and an original activity receipt.
 - `goal patrol --help` inspects one Goal through its Supervisor. `goal patrol all --help`
   requests an inspection of all Goals in a new background PMO discussion.
