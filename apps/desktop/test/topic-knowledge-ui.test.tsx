@@ -27,6 +27,7 @@ import { createHostContent } from '../../host/src/content-owner'
 import { AgentMuxError } from '@agentmux/core'
 import { ipcResult, unwrapIpcResult } from '../src/shared/ipc-result'
 import { TopicNavigationPanel } from '../src/renderer/src/components/TopicNavigationPanel'
+import { INBOX_CATEGORY_ID } from '@agentmux/core/spatial-graph'
 import { TopicKnowledgeCapture, TopicKnowledgeEditor } from '../src/renderer/src/components/TopicKnowledgeEditor'
 import { TopicCategoryDialog } from '../src/renderer/src/components/TopicCategoryDialog'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
@@ -1470,6 +1471,21 @@ describe('Desktop Knowledge draft exit through the Files surface', () => {
     await settle(() => !!editor()?.querySelector('textarea'))
     return { source, close, saved, open }
   }
+
+  it('shows the actual renamed default project once when collecting to a new Topic', async () => {
+    await fixture()
+    const categories = useAppStore.getState().topicCategories
+    const inbox = categories.find(category => category.categoryId === INBOX_CATEGORY_ID)!
+    expect(inbox).toBeDefined()
+    useAppStore.setState({ topicCategories: categories.map(item => item === inbox ? { ...item, title: 'My notebook' } : item) })
+    await mount(createElement(TopicKnowledgeCapture, { target: { title: 'Research', sources: [{ kind: 'survey', zoneId: 'research' }] }, onClose: () => {} }))
+    await settle(() => document.querySelectorAll('select option').length >= 3)
+    await input(document.querySelector<HTMLSelectElement>('select')!, '__new_topic__')
+    const project = document.querySelectorAll('select')[1]!
+    expect(project.selectedOptions[0]?.textContent).toBe('My notebook')
+    expect([...project.options].filter(option => option.textContent === 'My notebook')).toHaveLength(1)
+    expect(project.options.length).toBeGreaterThan(1)
+  })
 
   it('leaves no Topic or Zone on either layer of collection cancellation', async () => {
     const f = await fixture(), original = await f.state.read(), before = await f.owner.call('topic.ls', {})
