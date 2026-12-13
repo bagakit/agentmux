@@ -177,3 +177,24 @@ it('pairs each item with exactly its original operation and preserves unconfirme
   expect(() => inspect({ ...receipt, batchId: 'other' })).toThrow()
   expect(() => inspect({ ...receipt, items: [confirmed, { ...unknown, operationId: a.operationId }] })).toThrow()
 })
+
+it('checks the connected owner without rewriting the execution Host or accepting a foreign receipt', () => {
+  const routed = { ...page, rows: [{ ...row, targetHostId: 'elsewhere' }] }
+  expect(parseAutomationResult('automation.list', routed, query, hostId)).toEqual(routed)
+  expect(() => parseAutomationResult('automation.list', routed, query, 'elsewhere')).toThrow()
+  const input = { batchId: 'batch', planId: 'plan', items: [{ itemId: 'item', operationId: 'op' }] }
+  const result = { hostId, batchId: input.batchId, items: [{ ...input.items[0], status: 'confirmed' }] }
+  expect(parseAutomationResult('automation.batch.apply', result, input, hostId)).toEqual(result)
+  expect(() => parseAutomationResult('automation.batch.apply', result, input, 'elsewhere')).toThrow()
+  expect(() => parseAutomationResult('automation.batch.inspect', result, { batchId: input.batchId }, 'elsewhere')).toThrow()
+  expect(parseAutomationResult('automation.batch.inspect', null, { batchId: input.batchId }, hostId)).toBeNull()
+})
+
+it('represents a preparation issue separately from the last occurrence', () => {
+  const { last, ...unticked } = row
+  const input = { ...page, rows: [{ ...unticked, ref: { kind: 'schedule', scheduleId: 'x', hostId },
+    state: 'paused', issue: 'preparation-unconfirmed' }] }
+  expect(list(input, { ...query, view: 'attention' })).toEqual(input)
+  expect(() => list(input, { ...query, view: 'latest' })).toThrow()
+  expect(() => list({ ...page, rows: [{ ...unticked, issue: 'private details' }] })).toThrow()
+})

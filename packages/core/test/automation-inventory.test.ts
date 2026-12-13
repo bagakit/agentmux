@@ -130,3 +130,14 @@ it('reports an unavailable owner without treating absent coverage as an empty in
   onTestFinished(() => rpc.dispose())
   await expect(rpc.call('automation.list', query, user)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
 })
+
+it('binds inventory and receipts to the original Host independently of the execution target', () => {
+  const page = { asOf: 1, rows: [{ ...rule, targetHostId: 'worker' }], coverage }
+  expect(parseRpcNativeResult('automation.list', page, query)).toEqual(page)
+  expect(() => parseRpcNativeResult('automation.list',
+    { ...page, rows: [{ ...rule, ref: { ...rule.ref, hostId: 'worker' } }] }, query)).toThrow()
+  const foreign = { ...receipt, hostId: 'worker' }
+  expect(() => parseRpcNativeResult('automation.batch.apply', foreign, apply)).toThrow()
+  expect(() => parseRpcNativeResult('automation.batch.inspect', foreign, { batchId: receipt.batchId })).toThrow()
+  expect(parseRpcNativeResult('automation.batch.inspect', receipt, { batchId: receipt.batchId })).toEqual(receipt)
+})

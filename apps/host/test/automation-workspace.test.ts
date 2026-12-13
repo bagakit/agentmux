@@ -337,3 +337,73 @@ it('bounds previews, persists only the selected receipt and keeps duplicate call
   console.log(JSON.stringify({ probe: 'automation-receipt', previews: plans.length, duplicates: 20,
     originalBytes: before!.bytes, acceptedBytes: saved.bytes, receiptBytes: Buffer.byteLength(JSON.stringify(saved.items)) }))
 })
+
+it('keeps first preparation failures actionable without fabricating a tick or flagging manual pauses', async () => {
+  const f = await open([
+    arrangement('not-ready', { status: 'paused', pause: { reason: 'preparation' }, lastOutcome: 'unknown' }),
+    arrangement('manual', { status: 'paused', pause: { reason: 'manual' } }),
+  ])
+  const attention = await f.service.call('automation.list', { ...all, view: 'attention' }, user)
+  expect(attention.rows).toMatchObject([{ state: 'paused', issue: 'preparation-unconfirmed', ref: { scheduleId: 'not-ready' } }])
+  expect(attention.rows[0]?.last).toBeUndefined()
+  expect((await f.service.call('automation.list', { ...all, view: 'latest' }, user)).rows).toEqual([])
+  expect(f.probes).toEqual([])
+})
+
+it('retains healthy rows and marks an unrepresentable saved deadline for repair', async () => {
+  const broken = arrangement('far', { nextCheckAt: 8_700_000_000_000_000, afterMs: 8_700_000_000_000_000 })
+  delete broken.everyMs
+  const f = await open([broken, arrangement('ready')])
+  const page = await f.list()
+  expect(page.rows).toMatchObject([{ issue: 'invalid-time' }, { nextEligibleAt: 60100 }])
+  expect(page.rows[0]?.nextEligibleAt).toBeUndefined()
+  expect((await f.service.call('automation.list', { ...all, view: 'upcoming' }, user)).rows).toEqual([page.rows[1]])
+  expect((await f.service.call('automation.list', { ...all, view: 'attention' }, user)).rows).toEqual([page.rows[0]])
+  expect(f.probes).toEqual([])
+})
+
+it('reads only the selected Agent across execution Hosts even on a sparse or absent match', async () => {
+  const f = await open([...Array.from({ length: 1024 }, (_, n) => arrangement('unrelated-' + n)),
+    arrangement('one', { targetAgentId: 'wanted' }), arrangement('two', { hostId: 'worker', targetAgentId: 'wanted' })])
+  const timing = f.progress.timingSource()!
+  const original = timing.scheduleCandidates.bind(timing)
+  let visits = 0
+  vi.spyOn(timing, 'scheduleCandidates').mockImplementation(function *(...args) {
+    for (const entry of original(...args)) { visits++; yield entry }
+  })
+  const read = (id: string, cursor?: string) => f.service.call('automation.list', {
+    scope: { kind: 'agent', id }, kind: 'schedule', view: 'all', limit: 1, ...(cursor && { cursor }),
+  }, user)
+  const first = await read('wanted')
+  expect(first.rows).toMatchObject([{ ref: { scheduleId: 'one' } }])
+  expect(first.nextCursor).toBeTruthy()
+  expect(visits).toBe(2)
+  expect((await read('wanted',first.nextCursor)).rows).toMatchObject([{ ref: { scheduleId: 'two' }, targetHostId: 'worker' }])
+  expect((await read('absent')).rows).toEqual([])
+  expect(visits).toBe(3)
+  expect(f.probes).toEqual([])
+})
+
+it('keeps the last heartbeat recording when a newer event executes on the same subscription', async () => {
+  const c = fixture(true)
+  await c.grant()
+  await c.set(true)
+  c.batch('first')
+  await c.sync()
+  await c.tick('first-heartbeat')
+  const f = await open([], undefined, c.host.readSharing)
+  const latest = async () => (await f.service.call('automation.list', { ...all, view: 'latest' }, user)).rows
+  const [recording] = await latest()
+  expect(recording?.last?.kind).toBe('recorded')
+  c.host.runner.start({ resource: async () => ({ path: '/private' }), threads: { validateDestination: async () => {} } as never })
+  await c.host.automationHooks.call('automation.hook', { ...ref, target, enabled: true,
+    rule: { event: 'group', prompt: 'Review', thread: 'shared', debounceMs: 30000, maxWaitMs: 40000, revision: 0 } }, person)
+  c.collect.mockResolvedValueOnce({ cursor: 'two', more: false, events: [
+    { id: 'second', senderId: 'other', kind: 'text', text: 'second', automationEvent: 'group', at: Date.now() + 1 },
+  ] })
+  await c.host.runner.poll()
+  const rows = await latest()
+  expect(rows.find(row => row.ref.kind === 'event')?.last).toBeDefined()
+  expect(rows.find(row => row.ref.kind === 'recording')?.last).toEqual(recording!.last)
+  expect(c.send).not.toHaveBeenCalled()
+})

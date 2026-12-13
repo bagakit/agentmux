@@ -300,3 +300,20 @@ it('bounds projection by loaded rows and reads no source while switching views',
   expect(props.onInspect).not.toHaveBeenCalled()
   expect(props.onManage).not.toHaveBeenCalled()
 })
+
+it('shows first preparation and clock issues separately from occurrence history', async () => {
+  const held = rule('Waiting', 'host-a', { state: 'paused', issue: 'preparation-unconfirmed' })
+  const invalid = rule('Clock', 'host-a', { issue: 'invalid-time' })
+  const manual = rule('Manual', 'host-a', { state: 'paused' })
+  props.hosts = [host('host-a', [held, invalid, manual])]
+  draw()
+  expect(views([held, invalid, manual], Date.now()).attention).toEqual([held, invalid])
+  expect(views([held, invalid, manual], Date.now()).latest).toEqual([])
+  const [first, second] = all('.aw-rule')
+  expect(first!.textContent).toContain('Preparation unconfirmed')
+  expect(first!.textContent).not.toContain('Last ·')
+  expect(second!.textContent).toContain('Check schedule time')
+  await click(first!)
+  expect(find('.aw-detail').textContent).toContain('Preparation unconfirmed')
+  expect(find('.aw-detail').textContent).toContain('No record')
+})

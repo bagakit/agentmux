@@ -16,6 +16,7 @@
   "include": [
     "runtime-cli.test.ts",
     "../../core/test/automation-inventory.test.ts",
-    "../../../apps/host/test/automation-workspace.test.ts"
+    "../../../apps/host/test/automation-workspace.test.ts",
+    "../../../apps/host/test/automation-batch-authority.test.ts"
   ]
 }

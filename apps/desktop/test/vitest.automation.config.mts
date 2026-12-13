@@ -11,6 +11,8 @@ export default defineConfig({
   ] },
   test: { ...base.test, include: [
     'apps/desktop/test/automation-workspace*.test.ts*',
+    'apps/desktop/test/automation-schedule-review*.test.tsx',
+    'apps/desktop/test/arrangement-ipc-input-cut.test.ts',
     'apps/desktop/test/calendar-schedule-control.test.tsx',
     'apps/desktop/test/continuous-progress-panel.test.tsx',
     'apps/desktop/test/surface-nav-density.test.ts',
