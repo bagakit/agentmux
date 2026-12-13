@@ -1043,7 +1043,9 @@
     "automation-remote-inspection": "apps/desktop/test/automation-workspace-remote.test.tsx",
     "automation-creation": "apps/desktop/test/automation-schedule-review.test.tsx",
     "automation-delivery": "apps/desktop/test/arrangement-ipc-input-cut.test.ts",
-    "automation-session": "apps/desktop/test/continuous-progress-panel.test.tsx"
+    "automation-session": "apps/desktop/test/continuous-progress-panel.test.tsx",
+    "nested-prompts": "apps/desktop/test/settings-prompts-nesting.test.tsx",
+    "mobile-prompt-commands": "apps/desktop/test/mobile-custom-prompts-rpc.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1266,7 +1268,8 @@
       "focus-timeline-measurement",
       "message-projection-cost",
       "automation-directory",
-      "automation-bridge"
+      "automation-bridge",
+      "nested-prompts"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1628,7 +1631,9 @@
       "message-projection-cost",
       "automation-directory",
       "automation-creation",
-      "automation-session"
+      "automation-session",
+      "nested-prompts",
+      "mobile-prompt-commands"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1692,8 +1697,9 @@
       "browser-memory-scope",
       "message-projection-cost",
       "automation-directory",
-      "automation-bridge"
+      "automation-bridge",
+      "nested-prompts"
     ]
   },
-  "revision": "e86fe844ed0f50fcf87138306d7f71df91b3cf139b0e0753dec09b461fe5a412"
+  "revision": "db086555f437b9ca58c5772260d422808f87e102a1178c762dfdb24453e4f62f"
 }

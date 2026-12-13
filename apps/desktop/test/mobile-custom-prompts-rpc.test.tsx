@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
+import '../../mobile/test/device-locks.js'
 import { act } from 'react'
 import { join, resolve } from 'node:path'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
 import { connectAgentMuxRpc, type AgentMuxRpcClient } from '../../../packages/core/src/public-rpc-client.js'
@@ -65,6 +66,12 @@ it('the executable CLI and mounted mobile Commands share the original durable pr
     const expectedItems = prompts.map(({ id, ...value }) => ({ id, value }))
     expect(await cli('ls')).toEqual({ resource: 'prompts', items: expectedItems, partial: true })
     expect(await rpc.call('settings.prompts.ls', {})).toEqual({ resource: 'prompts', items: expectedItems, partial: true })
+    const edit = join(directory, 'edit.json')
+    await writeFile(edit, JSON.stringify({ changes: { body: 'Before {{amux:prompt:global-review}} after' } }))
+    await cli('update', 'codex-review', '--input', edit)
+    await writeFile(edit, JSON.stringify({ changes: { keyword: 'changed', label: '改名', body: '更新后的原文' } }))
+    await cli('update', 'global-review', '--input', edit)
+    expect((await cli('inspect', 'codex-review')).item.value.body).toBe('Before {{amux:prompt:global-review}} after')
     const bytes = await config.bytes()
     const f = fixture()
     const forwardRpc = vi.fn(rpc.call.bind(rpc))
@@ -83,31 +90,33 @@ it('the executable CLI and mounted mobile Commands share the original durable pr
     expect(menu.textContent).toContain('Agent commands')
     expect(menu.textContent).toContain(prompts[1]!.label)
     expect(menu.textContent).not.toContain(prompts[2]!.label)
-    const select = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
-      .find(item => item.querySelector('strong')?.textContent === prompts[0]!.label)
+    const select = [...menu.querySelectorAll<HTMLButtonElement>('button[data-choice]')]
+      .find(item => item.querySelector('strong')?.textContent === prompts[1]!.label)
     expect(select, 'The actual mounted item comes from the original ConfigOwner').toBeDefined()
     await click(select!)
+    await act(async () => { await forwardRpc.mock.results.at(-1)!.value })
     expect(editor(view.element)).toBe(originalEditor)
     expect(originalEditor.textContent).toContain('保留原草稿')
     expect(originalEditor.querySelector('[data-tool-reference="subcommand"]')?.getAttribute('title'))
-      .toBe(`Expand prompt: ${prompts[0]!.body}`)
+      .toBe('Expand prompt: Before 更新后的原文 after')
     expect(f.submit).not.toHaveBeenCalled()
     expect(await config.bytes()).toBe(bytes)
 
     // Deleting the original settings through the CLI is visible on the next explicit open.
-    for (const prompt of prompts) expect(await cli('delete', prompt.id)).toMatchObject({ id: prompt.id, removed: true })
+    for (const prompt of [...prompts].reverse()) expect(await cli('delete', prompt.id)).toMatchObject({ id: prompt.id, removed: true })
     expect((await new ConfigStore(config.store.filePath).get()).composerShortcuts).toEqual([])
     expect(await cli('ls')).toEqual({ resource: 'prompts', items: [], partial: true })
+    const readsBeforeOpen = forwardRpc.mock.calls.length
     await click(button(view.element, 'Choose a command'))
-    expect(forwardRpc).toHaveBeenCalledTimes(2)
+    expect(forwardRpc).toHaveBeenCalledTimes(readsBeforeOpen + 1)
     await act(async () => { await forwardRpc.mock.results.at(-1)!.value })
-    expect(document.querySelector('.mobile-command-menu')?.textContent).not.toContain(prompts[0]!.label)
+    expect(document.querySelector('.mobile-command-menu')?.textContent).not.toContain('改名')
     expect(document.querySelector('.mobile-command-menu [role=group][aria-label="Agent commands"]')).not.toBeNull()
     expect(document.querySelector('.mobile-command-menu')?.textContent).not.toContain(prompts[1]!.label)
     expect(f.submit).not.toHaveBeenCalled()
     expect(editor(view.element)).toBe(originalEditor)
     expect(originalEditor.textContent).toContain('保留原草稿')
-    expect(seen.filter(request => request.operation === 'settings.resource.list')).toHaveLength(5)
+    expect(seen.filter(request => request.operation === 'settings.resource.list')).toHaveLength(3 + forwardRpc.mock.calls.length)
     expect(seen.every(request => 'resource' in request && request.resource === 'prompts')).toBe(true)
   } finally {
     await rpc?.dispose()

@@ -12,7 +12,7 @@ import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core'
 import type { AgentMuxControlSettingsResourceRequest, AgentMuxControlSettingsResourceFields } from '@agentmux/core'
 const envelope={schemaVersion:AGENTMUX_CONTROL_SCHEMA_VERSION,requestId:'resource-test'}
 const prompts=[{id:'one',keyword:'one',label:'One',body:'literal $TOKEN\nsecond line'},{id:'two',keyword:'two',label:'Two',body:'second'}]
-const template={label:'Local',providerId:'codex',command:'cat',args:[],env:{},injectAgentMuxGuide:false}
+const template={label:'Local',providerId:'codex',command:'cat',args:[],env:{},injectAgentMuxGuide:false,terminalOnly:true as const}
 type Input<T> = T extends unknown ? Omit<T, 'requestId' | 'schemaVersion'> : never
 const request=(value:Input<AgentMuxControlSettingsResourceRequest>)=>({...envelope,...value}) as AgentMuxControlSettingsResourceRequest
 const get=async(f:Awaited<ReturnType<typeof configOwnerFixture>>,resource:'prompts'|'executors',id:string)=>{
@@ -25,7 +25,8 @@ describe('typed Settings resources through the sole Main owner',()=>{
   const f=await configOwnerFixture({composerShortcuts:prompts})
   await execute(request({operation:'settings.resource.update',resource:'prompts',id:'one',changes:{states:[...COMPOSER_PROMPT_STATES]}}),f.owner)
   expect((await get(f,'prompts','one')).states).toEqual([...COMPOSER_PROMPT_STATES])
-  expect((await new ConfigStore(f.store.filePath).get()).composerShortcuts![0]!.states).toEqual([...COMPOSER_PROMPT_STATES])
+  // A live owner still holds this configuration. A startup get() would backfill Scratch behind it.
+  expect((await new ConfigStore(f.store.filePath).readSaved()).composerShortcuts![0]!.states).toEqual([...COMPOSER_PROMPT_STATES])
   const bytes=await f.bytes()
   await expect(execute(request({operation:'settings.resource.update',resource:'prompts',id:'one',changes:{states:['invented']}}),f.owner)).rejects.toMatchObject({code:'INVALID_SETTING_VALUE'})
   expect(await f.bytes()).toBe(bytes)

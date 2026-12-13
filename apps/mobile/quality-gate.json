@@ -20,7 +20,8 @@
     "attachment-body-recovery": "apps/mobile/test/mobile-attachment-upload-exit.test.tsx",
     "attachment-process-reopen": "apps/mobile/scripts/fixtures/mobile-product-redesign/attachment-draft.cjs",
     "draft-page-cost": "apps/mobile/test/device-draft-pages.test.ts",
-    "manual-input-retry": "apps/mobile/test/manual-input-receipt.test.tsx"
+    "manual-input-retry": "apps/mobile/test/manual-input-receipt.test.tsx",
+    "mobile-prompt-commands": "apps/desktop/test/mobile-custom-prompts-rpc.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -38,5 +39,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "d9000277830100801d860c442a71b7be92f5bded6bb0d9dc2e918f2b574706d6"
+  "revision": "07209bbacc7957730d8cef148012b8d82f75c4c60d5cc12912d6c73e33f74197"
 }
