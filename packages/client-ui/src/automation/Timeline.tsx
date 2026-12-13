@@ -50,10 +50,8 @@ export function Timeline({
     <section className="aw-time" aria-label={heading}>
       {stops.length ? (
         <>
-          <h3>
-            {heading}
-            {current && <span> · {relative(current.nextEligibleAt, now)}</span>}
-          </h3>
+          {/* Keep a single text node. Removing a hint during Tab can trigger the dialog's lost-focus recovery. */}
+          <h3>{current ? heading + ' · ' + relative(current.nextEligibleAt, now) : heading}</h3>
           <div className="aw-stops">
             {stops.map((row) => {
               const key = rowKey(row)

@@ -74,7 +74,6 @@
 .aw-time, .aw-bar, .aw-filters, .aw-footer { flex: none; margin-inline:var(--aw-inset) }
 .aw-time { padding-block:5px 7px; border-bottom:1px solid var(--aw-line); color:var(--aw-muted); font-size:var(--aw-small) }
 .aw-time h3 { font-size:inherit; font-weight:550; padding-block:3px }
-.aw-time h3 span { color:var(--green-text) }
 .aw-time p { padding-block:3px }
 .aw-stops { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:10px }
 .aw-stops button.aw-stop:not(.agent-button) {
