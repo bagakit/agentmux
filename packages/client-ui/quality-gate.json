@@ -188,7 +188,7 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "e13e93f625ac6869faa3e5843b3e4aae30a695de1a4db9343c981e78403c0475",
+  "revision": "8fbf1a1cf6dead7d6d19dd8111629784b516aedb13e42cbfca795204273a7dd2",
   "benchmarks": {
     "composer-editing": {
       "config": "packages/client-ui/test/composer-editing.config.mts",
