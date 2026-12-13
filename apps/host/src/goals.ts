@@ -243,13 +243,19 @@ export function createHostGoals(options: HostAutomationOptions & {
     if (choices.length !== 1) throw new AgentMuxError('The exact original Project is unavailable or ambiguous. The Goal and input are retained.', 'UNKNOWN_WORKSPACE')
     return choices[0]!
   }
-  const update = async (goal: Demand, patch: Parameters<DemandStore['update']>[1], operationId: string, name: AgentMuxNameContext | undefined, context: AgentMuxRpcCallContext, expectedUpdatedAt?: number, relationAccess?: import('@agentmux/core/control').GoalRelationAccess[]) => {
+  const routingDecision = (decision: import('@agentmux/core/control').AgentMuxDemandDecision) => ({
+    question: decision.input, decision: decision.selectedProjectId ?? '(unassigned)',
+    rationale: decision.candidates.map(candidate => candidate.reason).join('; ') || 'Explicit routing decision', actorId: decision.sourceSessionId,
+  })
+  const update = async (goal: Demand, patch: Parameters<DemandStore['update']>[1], operationId: string, name: AgentMuxNameContext | undefined, context: AgentMuxRpcCallContext,
+    { expectedUpdatedAt, relationAccess, decision }: Pick<import('@agentmux/core/control').AgentMuxControlDemandUpdateRequest, 'expectedUpdatedAt' | 'relationAccess' | 'decision'> = {}) => {
     await assertNewGoalSourceRelations(goal, patch, relationAccess, (access, runtimeId) => goalSourceRpc({ runtime: options.runtime, clients }, access, runtimeId, context), context.signal)
     const originalProject = Object.hasOwn(patch, 'projectId') ? await project(patch.projectId) : undefined
     const participation = patch.description !== undefined || patch.alignment !== undefined ? participant(name, 'requirements') : undefined
     await current(context)
     return await demands.update(goal.id, { ...patch, ...(originalProject === undefined ? {} : { projectName: originalProject?.name ?? null }) },
-      { ...(name ? { context: name } : {}), operationId, ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }), ...(participation ? { participation } : {}) })
+      { operationId, ...(name ? { context: name } : {}), ...(participation ? { participation } : {}),
+        ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }), ...(decision ? { routingDecision: routingDecision(decision) } : {}) })
   }
   const matchesSupervisor = async (goal: Demand, author: Extract<DemandAlignmentConfirmer, { kind: 'agent' }>) => {
     const supervisor = goal.supervisorSessionId
@@ -257,10 +263,6 @@ export function createHostGoals(options: HostAutomationOptions & {
       ? supervisor.execution.runtimeId === author.runtimeId && supervisor.execution.agentSessionId === author.id
       : await isGoalSupervisor(goal, { actor: { kind: 'agent', id: author.id }, hostId: author.hostId, runtimeId: author.runtimeId }, runtime)
   }
-  const routingDecision = (decision: import('@agentmux/core/control').AgentMuxDemandDecision) => ({
-    question: decision.input, decision: decision.selectedProjectId ?? '(unassigned)',
-    rationale: decision.candidates.map(candidate => candidate.reason).join('; ') || 'Explicit routing decision', actorId: decision.sourceSessionId,
-  })
   const execute = async (request: AgentMuxControlRequest, name: AgentMuxNameContext | undefined, context: AgentMuxRpcCallContext = {}): Promise<AgentMuxControlResult | undefined> => {
     if (!request.operation.startsWith('demand.')) return undefined
     await current(context)
@@ -324,7 +326,7 @@ export function createHostGoals(options: HostAutomationOptions & {
       const saved = await demands.create({ title: req.title, description: req.description ?? '', projectId: req.projectId ?? null, projectName: selected?.name ?? null,
         ...(req.priority ? { priority: req.priority } : {}), ...(req.status ? { status: req.status } : {}), ...(req.assigneeSessionIds ? { assigneeSessionIds: req.assigneeSessionIds } : {}),
         ...(req.supervisorSessionId === undefined ? {} : { supervisorSessionId: req.supervisorSessionId }), ...(req.sessionIds ? { sessionIds: req.sessionIds } : {}), ...(req.tags ? { tags: req.tags } : {}), ...(req.plannedStartAt === undefined ? {} : { plannedStartAt: req.plannedStartAt }), ...(req.targetAt === undefined ? {} : { targetAt: req.targetAt }), ...(req.parentDemandId === undefined ? {} : { parentDemandId: req.parentDemandId }), ...(req.phaseIndex === undefined ? {} : { phaseIndex: req.phaseIndex }),  ...(req.contentRefs ? { contentRefs: req.contentRefs } : {}) },
-        { goalOwner, operationId: req.requestId, discussionOperationId, initialDecision: routingDecision(req.decision),
+        { goalOwner, operationId: req.requestId, discussionOperationId, routingDecision: routingDecision(req.decision),
           ...(name ? { context: name } : {}), ...(participation ? { participation } : {}), creationOrigin: { ...optionalInputEpoch(birth.inputEpoch), ...(birth.inputRuntimeId === undefined ? {} : { inputRuntimeId: birth.inputRuntimeId }), requesterAsSupervisor: resolveGoalsPreferences(preferences as GoalsPreferences).requesterAsSupervisor } })
       return { operation: req.operation, demand: await projectGoal(await get(saved.demand.id)), receipt: { demandId: saved.demand.id, createdAt: saved.demand.createdAt } }
     }
@@ -344,15 +346,19 @@ export function createHostGoals(options: HostAutomationOptions & {
     if (req.operation === 'demand.decision-log') return { operation: req.operation, demandId: goal.id, decisions: goal.decisions }
     if (req.operation === 'demand.update') {
       const { activityLog, ...patch } = req.patch
-      const originalLog = goal.activities.map(activity => `${activity.kind}: ${activity.message}`)
-      if (activityLog && originalLog.some((message, index) => activityLog[index] !== message)) throw new AgentMuxError('Goal activity is append-only. Original records remain available.', 'CONTROL_REQUEST_CONFLICT')
-      await update(goal, patch, req.requestId, name, context, req.expectedUpdatedAt, req.relationAccess)
-      for (const [index, message] of (activityLog?.slice(originalLog.length) ?? []).entries()) { await current(context); await demands.addActivity(goal.id, { kind: 'board', message, actorId: name?.actor.id ?? null, operationId: req.requestId + ':activity:' + index }) }
-      if (req.decision) {
+      if (activityLog && goal.activities.some((activity, index) => activityLog[index] !== `${activity.kind}: ${activity.message}`)) throw new AgentMuxError('Goal activity is append-only. Original records remain available.', 'CONTROL_REQUEST_CONFLICT')
+      // Board appends have independent operation IDs and authorization. Routing follows the last confirmed append.
+      const messages = activityLog?.slice(goal.activities.length)
+      const { decision, ...edit } = req
+      let { demand: saved } = await update(goal, patch, req.requestId, name, context, messages?.length ? edit : req)
+      for (const [index, message] of messages?.entries() ?? []) {
         await current(context)
-        await demands.addDecision(goal.id, { id: routingDecisionId(req.requestId), ...routingDecision(req.decision) })
+        saved = (await demands.addActivity(goal.id, { kind: 'board', message, actorId: name?.actor.id ?? null, operationId: req.requestId + ':activity:' + index })).demand
       }
-      const saved = await get(goal.id)
+      if (messages?.length && decision) {
+        await current(context)
+        saved = (await demands.addDecision(goal.id, { id: routingDecisionId(req.requestId), ...routingDecision(decision) })).demand
+      }
       return { operation: req.operation, demand: await projectGoal(saved), receipt: { demandId: goal.id, updatedAt: saved.updatedAt } }
     }
     if (req.operation === 'demand.decision') {
@@ -463,7 +469,7 @@ export function createHostGoals(options: HostAutomationOptions & {
     }
     if (req.operation === 'demand.assign' || req.operation === 'demand.handoff') {
       const saved = await update(goal, { ...(req.assigneeSessionIds ? { assigneeSessionIds: req.assigneeSessionIds } : req.operation === 'demand.handoff' && req.sessionId ? { assigneeSessionIds: [req.sessionId] } : {}),
-        ...(req.supervisorSessionId === undefined ? {} : { supervisorSessionId: req.supervisorSessionId }), ...(req.operation === 'demand.assign' && req.projectId !== undefined ? { projectId: req.projectId } : {}) }, req.requestId, name, context, req.expectedUpdatedAt ?? goal.updatedAt, req.relationAccess)
+        ...(req.supervisorSessionId === undefined ? {} : { supervisorSessionId: req.supervisorSessionId }), ...(req.operation === 'demand.assign' && req.projectId !== undefined ? { projectId: req.projectId } : {}) }, req.requestId, name, context, { ...req, expectedUpdatedAt: req.expectedUpdatedAt ?? goal.updatedAt })
       if (req.operation === 'demand.assign') {
         if (req.start) await startGoal(saved.demand, req.sessionId, req.requestId, context, undefined, undefined, req.inputEpoch)
         return { operation: req.operation, demand: await projectGoal((await get(goal.id))), receipt: { demandId: goal.id, assignedAt: saved.demand.updatedAt, startRequested: req.start } }

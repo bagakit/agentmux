@@ -73,7 +73,11 @@ class SnapshotWriteError extends DemandStoreError {
   }
 }
 
-type TitleAttempt = DemandTitleMutationOptions & { targetId: string; requested: string | null }
+type TitleAttempt = Pick<DemandTitleMutationOptions, 'context' | 'operationId' | 'expectedRevision'> & {
+  targetId: string
+  requested: string | null
+  route: DecisionInput | undefined
+}
 type ActivityAttempt = { targetId: string; kind: string; message: string; actorId: string | null }
 type DecisionInput = Omit<DemandDecision, 'id' | 'createdAt'> & { id?: string; createdAt?: number }
 type DemandSnapshotRead = {
@@ -86,6 +90,11 @@ type DemandSnapshotRead = {
 
 export function routingDecisionId(operationId: string): string {
   return 'routing:' + operationId
+}
+
+function routingRecord(operationId: string, route: DemandCreateOptions['routingDecision']) {
+  return route && { id: routingDecisionId(operationId), question: route.question, decision: route.decision,
+    rationale: route.rationale, actorId: route.actorId }
 }
 
 function snapshotFileIdentity(stat: BigIntStats): string {
@@ -591,11 +600,10 @@ export class DemandStore {
     if (Object.hasOwn(input, 'dispatches')) throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Only the actual Goal Start input owner records dispatch facts.')
     const operationId = options.operationId ?? mintObjectId()
     return this.mutate('create', (snapshot) => {
-      const { participation: source, initialDecision: route } = options
+      const { participation: source, routingDecision: route } = options
       if (route && (source && source.kind !== 'create' || route.actorId !== (source?.agentSessionId ?? null)))
         throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The routing decision must match the original creation author.')
-      const initialDecision = route && { id: routingDecisionId(operationId), question: route.question, decision: route.decision,
-        rationale: route.rationale, actorId: route.actorId }
+      const initialDecision = routingRecord(operationId, route)
       const owner = options.goalOwner
       const bound = owner ? snapshot.demands.find(goal => goal.creationOrigin?.operationId === operationId) : undefined
       const id = owner ? bound?.id ?? deriveBoundGoalId(owner.runtimeId, owner.namespace, operationId) : mintObjectId()
@@ -615,14 +623,14 @@ export class DemandStore {
         if (Object.entries(expected).some(([key, value]) => JSON.stringify(original[key as keyof Demand]) !== JSON.stringify(value)))
           throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original Goal creation is retained but its current content differs. Inspect that same Goal without creating another.')
         // A prior writer could have stopped after persisting only the creation.
-        return initialDecision ? this.recordDecision(original, initialDecision) : { unchanged: original }
+        return initialDecision ? this.recordDecision(original, initialDecision, 'creation') : { unchanged: original }
       }
       if (snapshot.demands.some((entry) => entry.id === id)) {
         throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, `Demand ${id} already exists`)
       }
       const demand = this.createRecord(input, options, id, operationId)
       snapshot.demands.push(demand)
-      return initialDecision ? this.recordDecision(demand, initialDecision) : demand
+      return initialDecision ? this.recordDecision(demand, initialDecision, 'creation') : demand
     }, undefined, operationId)
   }
 
@@ -1670,11 +1678,18 @@ export class DemandStore {
     rejectProvenanceInput(patch)
     if (Object.hasOwn(patch, 'dispatches')) throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Only the actual Goal Start input owner records dispatch facts.')
     patch = structuredClone(patch)
+    const operationId = options.operationId ?? mintObjectId()
+    const route = routingRecord(operationId, options.routingDecision)
+    const decisionOnly = route && !options.participation && !Object.keys(patch).length
     return this.mutate('update', (snapshot) => {
       const demand = findDemand(snapshot, id, this.storePath)
-      if (options.expectedUpdatedAt !== undefined && (!Number.isSafeInteger(options.expectedUpdatedAt) || options.expectedUpdatedAt < 0 || options.expectedUpdatedAt !== demand.updatedAt)) {
+      const expected = options.expectedUpdatedAt
+      if (expected !== undefined && expected !== demand.updatedAt) {
+        // Only a decision-only request has a complete receipt independent of later edits.
+        if (decisionOnly && Number.isSafeInteger(expected) && expected >= 0 && this.hasDecision(demand, route)) return { unchanged: demand }
         throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Goal changed. Inspect the original record before appending its content association.')
       }
+      if (decisionOnly) return this.recordDecision(demand, route)
       if (patch.contentRefs !== undefined) {
         try { demand.contentRefs = appendDemandContentReferences(demand.contentRefs ?? [], patch.contentRefs) } catch (error) {
           throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, error instanceof Error ? error.message : String(error), error)
@@ -1725,11 +1740,12 @@ export class DemandStore {
       } catch (error) {
         throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, error instanceof Error ? error.message : String(error), error)
       }
-      if (options.participation) appendParticipation(demand, options.participation, options.operationId ?? mintObjectId(), Date.now())
+      if (options.participation) appendParticipation(demand, options.participation, operationId, Date.now())
       demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
       validateNewDemand(demand, this.storePath)
+      if (route && patch.title === undefined) this.recordDecision(demand, route)
       return demand
-    }, patch.title === undefined ? undefined : { ...options, targetId: id, requested: typeof patch.title === 'string' ? patch.title : null }, options.operationId)
+    }, patch.title === undefined ? undefined : { ...options, route, targetId: id, requested: typeof patch.title === 'string' ? patch.title : null }, operationId)
   }
 
   /** Atomically reserve the first explicit discussion source before any Core creation. */
@@ -2079,13 +2095,18 @@ export class DemandStore {
     }))
   }
 
-  private recordDecision(demand: Demand, input: DecisionInput): Demand | { unchanged: Demand } {
-    const original = input.id ? demand.decisions.find(decision => decision.id === input.id) : undefined
-    if (original) {
-      if (original.question !== input.question || original.decision !== input.decision || original.rationale !== input.rationale || original.actorId !== input.actorId)
-        throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original decision identity belongs to different content or author.')
-      return { unchanged: demand }
-    }
+  private hasDecision(demand: Demand, input: DecisionInput): boolean {
+    const original = input.id && demand.decisions.find(decision => decision.id === input.id)
+    if (!original) return false
+    if (original.question !== input.question || original.decision !== input.decision || original.rationale !== input.rationale || original.actorId !== input.actorId)
+      throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original decision identity belongs to different content or author.')
+    return true
+  }
+
+  private recordDecision(demand: Demand, input: DecisionInput, source: 'creation' | 'edit' = 'edit'): Demand | { unchanged: Demand } {
+    if (this.hasDecision(demand, input)) return { unchanged: demand }
+    if (source !== 'creation' && demand.creationOrigin && input.id === routingDecisionId(demand.creationOrigin.operationId))
+      throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Only the original Goal creation can supply its routing decision.')
     const decision = parseDecision({
       id: input.id ?? mintObjectId(), question: input.question, decision: input.decision,
       rationale: input.rationale, actorId: input.actorId, createdAt: input.createdAt ?? Date.now(),
@@ -2143,6 +2164,8 @@ export class DemandStore {
               previous.context.actor.kind !== context!.actor.kind || previous.context.actor.id !== context!.actor.id || previous.context.actor.verified !== context!.actor.verified) {
             throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The title operation ID already belongs to a different request or caller.')
           }
+          if (previous.status === 'applied' && titleAttempt?.route && !this.hasDecision(original!, titleAttempt.route))
+            throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original rename has no such routing decision.')
           try { await this.confirmSnapshot() } catch (error) {
             const failure = new DemandStoreError('WRITE_FAILED', 'write', this.storePath,
               'Could not confirm the current Demand snapshot without replaying the title operation.', error)
@@ -2180,6 +2203,8 @@ export class DemandStore {
           }
           demand = updated
         }
+        // A routing conflict must not be published as a failed rename.
+        if (!failure && titleAttempt?.route) this.recordDecision(demand, titleAttempt.route)
         snapshot.revision += 1
         snapshot.updatedAt = Date.now()
         let nameChange: DemandNameChangeRecord | undefined

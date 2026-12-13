@@ -53,7 +53,12 @@ export type DemandNameChangeRecord = {
   reason: string | null
 }
 
-export type DemandTitleMutationOptions = {
+/** Authenticated routing belongs to the operation, never to a user-editable patch. */
+type DemandRoutingOptions = {
+  routingDecision?: Omit<DemandDecision, 'id' | 'createdAt'>
+}
+
+export type DemandTitleMutationOptions = DemandRoutingOptions & {
   context?: DemandNameContext
   operationId?: string
   /** CAS against this owner snapshot; callers may omit it for an unconditional update. */
@@ -172,12 +177,10 @@ export type UpdateDemandInput = Partial<Pick<
   'title' | 'description' | 'status' | 'priority' | 'projectId' | 'projectName' | 'assigneeSessionIds' | 'supervisorSessionId' | 'sessionIds' | 'tags' | 'plannedStartAt' | 'targetAt' | 'parentDemandId' | 'phaseIndex' | 'contentRefs'
 >> & { alignment?: DemandAlignmentInput; grounding?: DemandGroundingProposal }
 
-export type DemandCreateOptions = {
+export type DemandCreateOptions = DemandRoutingOptions & {
   goalOwner?: { runtimeId: string; namespace: string }
   discussionOperationId?: string
   operationId?: string
-  /** Original routing record admitted with this creation by the Host. */
-  initialDecision?: Omit<DemandDecision, 'id' | 'createdAt'>
   context?: DemandNameContext
   participation?: DemandParticipationSource
   /** Creation policy snapshot admitted by the original host. */
