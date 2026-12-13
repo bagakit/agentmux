@@ -109,3 +109,64 @@ it('does not grant usage to inherited turn boundaries, malformed headers or the 
   const foreign = await fixture({ ...boundary, id: 'sibling' }, [counter(11)])
   await expect(foreign.usage()).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
 })
+
+const timed = (ms: number, record: object) => ({ ...record, timestamp: new Date(ms).toISOString() })
+const tool = (ms: number, payload: object) => timed(ms, { type: 'response_item', payload })
+const total = (ms: number, output: number) => timed(ms, counter(undefined, {
+  response_id: 'response-' + ms, turn_token_usage: { output_tokens: output }
+}))
+const stamp = { internal_chat_message_metadata_passthrough: { turn_id: 'turn' } }
+const search = { ...stamp, type: 'tool_search_call', call_id: 'lookup', execution: 'client', arguments: { query: 'private query' } }
+const found = { ...stamp, type: 'tool_search_output', call_id: 'lookup', execution: 'client', status: 'completed',
+  tools: [{ type: 'function', name: 'private result', parameters: { type: 'object' } }] }
+const shell = { ...stamp, type: 'local_shell_call', call_id: 'shell', status: 'completed', action: { type: 'exec', command: ['private command'] } }
+
+it('subtracts client tool search and local shell waits without publishing their envelopes as usage or input', async () => {
+  const f = await fixture(split, [total(1000, 50), tool(2000, search), total(2100, 100), tool(12000, found),
+    tool(13000, shell), total(13100, 150), tool(23000, { ...stamp, type: 'function_call_output', call_id: 'shell', output: 'private output' }),
+    total(24000, 200)])
+  const usage = await f.usage()
+  expect(usage.modelUsage?.turn).toMatchObject({ waiting: false, measuredMs: 3000, measuredTokens: 150,
+    samples: [{ rate: 50 }, { rate: 50 }, { rate: 50 }] })
+  expect(JSON.stringify(usage)).not.toContain('private')
+  const { items } = await f.page()
+  for (const [index, payload] of [[1, search], [3, found], [4, shell]] as const) {
+    const item = items[index]!
+    expect(item).toMatchObject({ kind: 'activity', turnId: 'turn', contentParts: [{
+      kind: payload === found ? 'tool-result' : 'tool-call', callId: payload.call_id, contentEligibility: 'unconfirmed'
+    }] })
+    expect(item.conversation?.nativeInput).toBeUndefined()
+    const part = item.contentParts[0]!
+    expect(JSON.parse(part.kind === 'tool-call' ? part.input : part.kind === 'tool-result' ? part.output : 'null')).toEqual(payload)
+    expect((await f.record(item.id, 'turn')).contentParts).toEqual(item.contentParts)
+  }
+})
+
+it('keeps server, unkeyed and malformed records readable without inferring a client tool from text', async () => {
+  const payloads = [{ ...search, execution: 'server' }, { ...found, execution: 'server' }, { ...search, call_id: null },
+    { ...found, call_id: ' ' }, { ...search, arguments: {} }, { ...found, status: 'running' }, { ...found, tools: '[]' },
+    { ...shell, action: { type: 'other' } }, { type: 'unknown', text: JSON.stringify(search) }]
+  const f = await fixture(split, [total(1000, 50), ...payloads.map((p, i) => tool(2000 + i, p)), total(14000, 200)])
+  const { items } = await f.page()
+  for (const [i, payload] of payloads.entries()) {
+    const item = items[i + 1]!
+    expect(item.contentParts).toEqual([{ kind: 'text', contentEligibility: 'unconfirmed', text: JSON.stringify(payload) }])
+    expect(item.conversation).toBeUndefined()
+  }
+  expect((await f.usage()).modelUsage?.turn).toMatchObject({ measuredMs: 13000, measuredTokens: 150 })
+})
+
+it('does not close a wait with another call or turn, or charge ambiguous tools against verified output', async () => {
+  for (const change of [{ call_id: 'unrelated' }, { internal_chat_message_metadata_passthrough: { turn_id: 'other' } }]) {
+    const f = await fixture(split, [total(1000, 50), tool(2000, search), tool(12000, { ...found, ...change }), total(14000, 200)])
+    expect((await f.usage()).modelUsage?.turn).toMatchObject({ waiting: true, outputTokens: 200, samples: [] })
+  }
+  const f = await fixture(split, [total(1000, 50), total(2000, 100), tool(3000, { ...search, turn_id: 'conflict' }),
+    tool(4000, { ...found, thread_id: 'sibling' })])
+  expect((await f.usage()).modelUsage?.turn).toMatchObject({ outputTokens: 100, samples: [], waiting: false })
+  const inherited = await fixture(boundary, [{ ...tool(1000, shell), ordinal: 9 }])
+  for (const item of [...(await f.page()).items.slice(2), ...(await inherited.page()).items]) {
+    expect(item.metricsDiagnostic?.code).toBe('NATIVE_HISTORY_METRICS_SOURCE_UNCONFIRMED')
+    expect(item.conversation?.nativeInvocationScope?.source).toEqual(source)
+  }
+})
