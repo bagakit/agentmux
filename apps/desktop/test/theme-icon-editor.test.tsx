@@ -39,7 +39,7 @@ it('browses a complete same-source catalog with meaningful groups, labels and ac
     expect(metadata.groups.some(group => group.id === icon.groupId)).toBe(true)
     expect(icon.label.length).toBeGreaterThan(0); expect(icon.description.length).toBeGreaterThan(icon.label.length)
   }
-  expect(host.querySelector('.theme-icon-editor__meaning svg')?.children.length).toBeGreaterThan(0)
+  expect(host.querySelector('[aria-label="Edit status.working"] [data-semantic-icon-part="writing-pen"]')).not.toBeNull()
 })
 it('searches meaning or drawing name and changes exactly one meaning through the visual picker', async () => {
   await fill('Find semantic icon', 'work-')
@@ -48,7 +48,11 @@ it('searches meaning or drawing name and changes exactly one meaning through the
   expect(host.querySelectorAll('.theme-icon-editor__glyphs button').length).toBe(1)
   await click('Use circle-play')
   expect(draft.icons).toEqual({ 'status.working': { kind: 'glyph', glyph: 'circle-play' } })
-  expect(host.querySelector('.theme-icon-editor__comparison')?.textContent).toContain('circle-play')
+  const comparison = host.querySelector('.theme-icon-editor__comparison')!
+  expect(comparison.textContent).toContain('circle-play')
+  expect([...comparison.querySelectorAll('svg')].map(svg => svg.getAttribute('width'))).toEqual(['14', '24', '14', '24'])
+  await fill('Find semantic icon', 'CIRCLE-PLAY')
+  expect(host.querySelector('[aria-label="Edit status.working"]')).not.toBeNull()
   await act(async () => host.querySelector<HTMLInputElement>('.theme-icon-editor__modified input')!.click())
   expect(host.querySelectorAll('.theme-icon-editor__meaning').length).toBe(1)
   await click('Restore default drawing'); expect(draft.icons).toEqual({})
