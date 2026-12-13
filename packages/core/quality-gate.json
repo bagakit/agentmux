@@ -332,6 +332,7 @@
     "public-performance-observation": "packages/core/test/performance-public-diagnostics.test.ts",
     "token-enrollment-ownership": "packages/connectors/test/telegram-channel.test.ts",
     "spatial-backup-idle": "packages/core/test/storage-recovery-idle.test.ts",
+    "background-check-priority": "packages/core/test/storage-recovery-check-worker.test.ts",
     "session-backup-cut-reuse": "packages/core/test/storage-recovery-session-reuse.test.ts",
     "terminal-creation-durability": "packages/core/test/terminal-initial-creation.test.ts",
     "capsule-quiet-observation": "packages/core/test/capsule-recovery.test.ts",
@@ -453,6 +454,7 @@
       "public-performance-observation",
       "token-enrollment-ownership",
       "spatial-backup-idle",
+      "background-check-priority",
       "session-backup-cut-reuse",
       "terminal-creation-durability",
       "capsule-quiet-observation",
@@ -607,5 +609,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "658348753268af6bb19b3e9dedc4f7d81caec08e6270f48ebf4ba145375271c4"
+  "revision": "9acdf3ceab15611718a1bcdc05fe7a0c82de909f540abfe5d6579b73155f6e6b"
 }

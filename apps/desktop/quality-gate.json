@@ -98,9 +98,9 @@
     },
     "focus-projection-cost": {
       "config": "apps/desktop/test/vitest.focus-composable-filters.config.mts",
-      "scenario": "Change one Agent status after projecting all retained identities.",
+      "scenario": "Update one Agent status and its Timeline after projecting all retained identities.",
       "invariant": "Update the original row and Focus navigation counts without reading interrupted peers.",
-      "adversary": "Replace the last Agent and repeat the same status with a different snapshot.",
+      "adversary": "Replace the last Agent, repeat the status, publish the Timeline alone and together with the Session, then remove the Timeline.",
       "samples": {
         "stopped-16": [
           "interrupted",
@@ -271,10 +271,17 @@
     },
     "terminal-live-queue": {
       "config": "apps/desktop/test/vitest.terminal-search.config.mts",
-      "scenario": "Recover a missing prefix before parsing live terminal bytes.",
-      "invariant": "Compose one batch after backfill and preserve the original user input and query response.",
-      "adversary": "Overlap events and replay across a native query while manual input arrives.",
+      "scenario": "Parse live terminal output after a missing prefix or a stalled parser.",
+      "invariant": "Recover only missing bytes, preserve input and query ownership, and keep fragmented output within the original queue budgets.",
+      "adversary": "Mix overlapping replay with a native query and manual input. Hold a hidden parser across a burst of single-byte events.",
       "samples": {
+        "fragmented": [
+          "events",
+          "bytes",
+          "peakQueuedItems",
+          "evictedBytes",
+          "writes"
+        ],
         "overlap": [
           "prefixBytes",
           "liveBytes",
@@ -1656,5 +1663,5 @@
       "browser-memory-scope"
     ]
   },
-  "revision": "83e69695774aef2b7128c5c0f3177a8852f62c4a753a4a5b6b35411a9d6a63f6"
+  "revision": "547555a883374ded1bd17eed4a600c77180797ea646fcf9f83f484357aa93165"
 }
