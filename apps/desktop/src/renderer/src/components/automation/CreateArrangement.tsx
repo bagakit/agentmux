@@ -26,6 +26,7 @@ function Form({ destination, draft, onSaved, onLateSaved, active }: SaveHandlers
     {draft !== undefined && <p role="note">This is a separate copy. The original message will stay in your draft.</p>}
     <ScheduleCreateForm key={key} draftKey={key} target={target} mote={home && { target: home.target, title: home.name }}
       onReceipt={source.accept} onCreated={onSaved} onLateSaved={() => onLateSaved?.(destination.label)} records={source.records} initialMessage={draft}
+      {...(draft !== undefined ? { defaultTiming: 'afterMs', defaultKind: 'once' } as const : {})}
       embedded reviewDestination={destination.label} />
   </section>
 }

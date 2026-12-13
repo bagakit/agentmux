@@ -38,10 +38,10 @@ function draftWhen(form: ScheduleFormDraft) {
 }
 
 export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialMessage, initialMessageContext, onMessageChange, initialDate, records = [],
-  defaultKind = 'daily', calendarEditor, onShowSaved, embedded = false, reviewDestination, onCreated, onLateSaved, reviewOriginal = false }: {
+  defaultTiming, defaultKind = 'daily', calendarEditor, onShowSaved, embedded = false, reviewDestination, onCreated, onLateSaved, reviewOriginal = false }: {
   draftKey: string; target?: ContinuousProgressTarget | undefined; mote?: { target: MotePreferencesTarget | null; title: string } | undefined; onReceipt(record: ContinuousProgressLoop): void
   initialMessage?: string | undefined; initialMessageContext?: string | undefined; onMessageChange?: ((value: string) => void) | undefined
-  initialDate?: string; defaultKind?: ScheduleFormDraft['kind']
+  initialDate?: string; defaultTiming?: ScheduleFormDraft['timing']; defaultKind?: ScheduleFormDraft['kind']
   records?: readonly ContinuousProgressLoop[]
   calendarEditor?: CalendarEditor
   onShowSaved?: ((record: ContinuousProgressLoop) => void) | undefined
@@ -56,7 +56,7 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
   const [fallback] = useState<ScheduleFormDraft>(() => {
     const defaults = resolveAutomationPreferences(useAppStore.getState().config?.automation)
     const timezone = automationCalendarTimezone(defaults)
-    return { open: !!initialMessage, timing: embedded ? 'everyMs' : 'calendar', kind: defaultKind,
+    return { open: !!initialMessage, timing: defaultTiming ?? (embedded ? 'everyMs' : 'calendar'), kind: defaultKind,
       timezone, time: [9, 0].map(value => String(value).padStart(2, '0')).join(':'), date: initialDate ?? DateTime.now().setZone(timezone).toISODate()!, weekday: '1', day: '1', month: '1',
       fold: 'earlier', delay: '5', delayUnit: 'minutes', prompt: initialMessage ?? '', checkIn: false, checkInPolicy: automationCheckInPolicy(defaults),
       ...(target ? { target } : {}), ...(initialMessageContext ? { context: initialMessageContext } : {}) }
