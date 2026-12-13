@@ -45,7 +45,9 @@ beforeEach(async () => {
   useAppStore.setState({ ...initial, initialize: async () => () => {}, loading: false,
     config: composerConfig, sessions: [{ ...session, workspacePath: workspace.path }], providerCatalog: await api.providers.list(),
     activeWorkspaceId: workspace.id, mainSurface: 'workbench', toolsOpen: false, tabs: {}, layouts: {}, error: null,
-    timelines: {}, agentNames: {}, agentComposerDrafts: { [session.id]: 'Original unsent draft' } }, true)
+    // Focus observes this local fixture, which isn't part of the preview Runtime's directory.
+    timelines: { [session.id]: { agentSessionId: session.control.agentSessionId, sourceHostId: session.control.hostId, revision: 1, items: [] } },
+    agentNames: {}, agentComposerDrafts: { [session.id]: 'Original unsent draft' } }, true)
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
   await act(async () => root.render(createElement(App)))
 })
@@ -54,10 +56,10 @@ afterEach(async () => {
   surfaceSwitchObservation.ownerDeparted(); clock.frames.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
-it('observes the actual footer→Store→App commit→snapshot/strict codec for all five surfaces without changing original work', async () => {
+it('observes the actual footer→Store→App commit→snapshot/strict codec for all primary surfaces without changing original work', async () => {
   const before = useAppStore.getState(), draft = container.querySelector<HTMLTextAreaElement>('[aria-label="Original reading draft"]')!
   expect(draft).not.toBeNull(); draft.focus(); draft.setSelectionRange(2, 7)
-  for (const [label, internal, publicId] of [['Focus', 'agents', 'focus'], ['Goals', 'board', 'goals'], ['Survey', 'survey', 'survey'], ['Recall', 'recall', 'recall'], ['Space', 'workbench', 'space']] as const) {
+  for (const [label, internal, publicId] of [['Focus', 'agents', 'focus'], ['Goals', 'board', 'goals'], ['Human Context', 'human-context', 'human-context'], ['Survey', 'survey', 'survey'], ['Recall', 'recall', 'recall'], ['Space', 'workbench', 'space']] as const) {
     await act(async () => button(label).click())
     expect(useAppStore.getState().mainSurface).toBe(internal)
     const selected = records().at(-1)!
@@ -72,8 +74,8 @@ it('observes the actual footer→Store→App commit→snapshot/strict codec for 
     await frame(); expect(records().at(-1)!.frameMs).toBeNull(); await frame()
     expect(records().at(-1)).toMatchObject({ state: 'observed', frameMs: 32, pendingStage: null })
   }
-  expect(records()).toHaveLength(5)
-  expect(records().map(record => [record.from, record.to])).toEqual([['space', 'focus'], ['focus', 'goals'], ['goals', 'survey'], ['survey', 'recall'], ['recall', 'space']])
+  expect(records()).toHaveLength(6)
+  expect(records().map(record => [record.from, record.to])).toEqual([['space', 'focus'], ['focus', 'goals'], ['goals', 'human-context'], ['human-context', 'survey'], ['survey', 'recall'], ['recall', 'space']])
   expect(parseRendererPerformanceSnapshot(rendererPerformance.snapshot()).surfaceSwitches).toEqual(rendererPerformance.snapshot().surfaceSwitches)
   const after = useAppStore.getState()
   expect(after.sessions).toBe(before.sessions); expect(after.sessions[0]!.control).toBe(before.sessions[0]!.control)
@@ -124,4 +126,32 @@ it('waits through actual Settings/quick switch/loading/document coverage and fre
   await act(async () => root.render(null))
   expect(records()[0]).toMatchObject({ state: 'superseded', frameMs: null }); expect(clock.frames.size).toBe(0)
   current(clock.time); expect(records()[0]!.frameMs).toBeNull()
+})
+
+it('keeps the local archive mounted but inert across Space switches without reading another page', async () => {
+  const reads = vi.spyOn(api.userContext, 'call').mockResolvedValue({ sources: [], next: null })
+  const before = useAppStore.getState()
+  expect(container.querySelector('[data-human-context-view]')).toBeNull()
+  await act(async () => button('Human Context').click())
+  await act(async () => vi.dynamicImportSettled())
+  const archive = container.querySelector<HTMLElement>('[data-human-context-view]')!
+  expect(archive.closest('[data-desktop-surface="human-context"]')).not.toBeNull()
+  expect(archive.closest('[role="dialog"]')).toBeNull()
+  expect(archive.hidden).toBe(false)
+  expect(button('Human Context').getAttribute('aria-current')).toBe('page')
+  const field = archive.querySelector<HTMLInputElement>('input')!
+  expect(field).not.toBeNull()
+  field.focus()
+  await act(async () => button('Space').click())
+  expect(archive.hidden).toBe(true)
+  expect(archive.hasAttribute('inert')).toBe(true)
+  expect(button('Space').getAttribute('aria-current')).toBe('page')
+  await act(async () => button('Human Context').click())
+  expect(container.querySelector('[data-human-context-view]')).toBe(archive)
+  expect(archive.querySelector('input')).toBe(field)
+  expect(archive.hidden).toBe(false)
+  expect(archive.hasAttribute('inert')).toBe(false)
+  expect(reads).toHaveBeenCalledExactlyOnceWith('context.sources', { previews: true })
+  expect(useAppStore.getState().sessions).toBe(before.sessions)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
 })

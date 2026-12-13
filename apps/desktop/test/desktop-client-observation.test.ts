@@ -269,6 +269,18 @@ it('reports unavailable during an actual loader transaction, then preserves its 
   current.dispose()
 })
 
+it('observes the selected Human Context surface without attaching conversation previews to inspect.client', async () => {
+  workbench()
+  const state = useAppStore.getState()
+  state.setMainSurface('human-context')
+  const result = await state.executeControl(request)
+  if (result.operation !== 'inspect.client') throw new Error('wrong operation')
+  const observed = desktopWorkbenchObservationSchema.parse(result.observation)
+  expect(observed.mainSurface).toBe('human-context')
+  expect(observed.desktop?.selection).toMatchObject({ surface: 'human-context', mainSurface: 'human-context', focusView: null })
+  expect(() => desktopWorkbenchObservationSchema.parse({ ...observed, sources: [] })).toThrow()
+})
+
 it('rejects additional body fields rather than accepting a truncated or expanded workbench schema', async () => {
   workbench()
   const result = await useAppStore.getState().executeControl(request)

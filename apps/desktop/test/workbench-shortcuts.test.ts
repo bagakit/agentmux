@@ -589,6 +589,13 @@ describe('接线：命令转发到 store action', () => {
     expect(store.calls).toEqual([])
   })
 
+  it('Human Context 阅读时不对身后的 Space 分屏、关闭或切换活动格', () => {
+    const store = spyStore({ mainSurface: 'human-context', tabs: { t2: sideBySideTab('r2L') } })
+    for (const command of ['workbench.close-region', 'workbench.close-tab', 'workbench.split.down', 'workbench.focus-region.right'] as const)
+      expect(dispatchId(command, store)).toBe(false)
+    expect(store.calls).toEqual([])
+  })
+
   it('非 Workbench 主面时换位也不接管', () => {
     const store = spyStore({ mainSurface: 'board', tabs: { t2: sideBySideTab('r2L') } })
     expect(dispatchId('workbench.swap-region.right', store)).toBe(false)

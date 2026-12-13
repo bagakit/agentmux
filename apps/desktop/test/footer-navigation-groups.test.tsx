@@ -15,7 +15,8 @@ const original = useAppStore.getState()
 let root: Root, container: HTMLDivElement
 const openSettings = vi.fn(), closeSettings = vi.fn()
 const button = (name: string) => container.querySelector<HTMLButtonElement>(`button[aria-label^="${name}"]`)!
-const mount = (settingsOpen = false) => act(async () => root.render(createElement(SettingsNavigation.Provider, { value: { open: openSettings, openToolkit: vi.fn(), openHost: vi.fn() } }, createElement(SurfaceSwitch, { settingsOpen, onCloseSettings: closeSettings }))))
+const mount = (settingsOpen = false) => act(async () => root.render(createElement(SettingsNavigation.Provider, { value: { open: openSettings, openToolkit: vi.fn(), openHost: vi.fn(),
+    openChannel: vi.fn(), channelEntries: [], channelPresentation: () => null, openMoteConnection: vi.fn(), chooseAgent: vi.fn() } }, createElement(SurfaceSwitch, { settingsOpen, onCloseSettings: closeSettings }))))
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const config = await api.config.get(), { sessions } = await api.sessions.snapshot(), base = sessions.find(item => item.kind === 'agent')!
@@ -28,9 +29,9 @@ beforeEach(async () => {
   openSettings.mockClear(); closeSettings.mockClear(); await mount()
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); document.getElementById('agentmux-window-overlay-host')?.remove(); useAppStore.setState(original, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })
-it('makes the three Work views one readable group, with independent Survey, settings and Mote entries', () => {
+it('makes the four Work views one readable group, with independent Survey, settings and Mote entries', () => {
   const work = container.querySelector('[role="group"][aria-label="Work surfaces"]')!, utilities = container.querySelector('[role="group"][aria-label="Survey and Recall"]')!
-  expect([...work.querySelectorAll('button')].map(item => item.getAttribute('aria-label')?.split(':')[0])).toEqual(['Space', 'Focus', 'Goals'])
+  expect([...work.querySelectorAll('button')].map(item => item.getAttribute('aria-label')?.split(':')[0])).toEqual(['Space', 'Focus', 'Goals', 'Human Context'])
   expect(work.textContent).not.toContain('Work')
   expect(work.querySelectorAll('[tabindex]')).toHaveLength(0)
   expect([...utilities.querySelectorAll('button')].map(item => item.getAttribute('aria-label')?.split(':')[0])).toEqual(['Survey', 'Recall'])
