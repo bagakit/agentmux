@@ -79,29 +79,96 @@ export async function verifyPersistence<K, W, H, E extends { control: Control<K,
   })
 }
 
+/** Tracked adapters supply two runnable negative controls. The replaced
+ * object has the second job's business key but is no longer registered.
+ * Count actual index probes or records examined, including misses. */
+export type SchedulerIndexProbe<J extends ScheduledJob> = {
+  otherRecipient: string
+  foreign: J
+  replaced: J
+  visits(): number
+  maxVisitsPerLookup?: number
+}
+
+function checkedIndex<J extends ScheduledJob>(
+  host: SchedulerAdapter<J>, recipient: string, live: ReadonlySet<J>, probe?: SchedulerIndexProbe<J>
+): SchedulerAdapter<J>['incremental'] {
+  const index = host.incremental
+  if (!index) {
+    check(!probe, 'index probe requires a tracked adapter')
+    return
+  }
+  check(probe, 'tracked adapter requires an index probe')
+  const { otherRecipient, foreign, replaced, maxVisitsPerLookup: limit = 1 } = probe
+  check(otherRecipient !== recipient && foreign !== replaced && new Set(host.jobs(otherRecipient)).has(foreign),
+    'live foreign job on another recipient')
+  for (const job of [foreign, replaced]) {
+    check(!live.has(job) && job.requested && !job.active && !host.blocked(job) && !host.cancelled(job),
+      'negative controls must be distinct, runnable nonmembers')
+  }
+  check(Number.isSafeInteger(limit) && limit > 0, 'finite positive lookup budget')
+  const has = (id: string, job: J) => {
+    const before = probe.visits()
+    const member = index.has(id, job)
+    const after = probe.visits()
+    // A foreign recipient can be rejected before consulting the index.
+    check(Number.isSafeInteger(before) && before >= 0 && Number.isSafeInteger(after) &&
+      after - before >= (member ? 1 : 0) && after - before <= limit, 'member visits outside the lookup budget')
+    return member
+  }
+  let dormant = false
+  for (const job of live) {
+    check(has(recipient, job) === true, 'index must recognize every live member')
+    if (!job.requested) dormant = true
+  }
+  check(dormant, 'include an unrequested live member in the index probe')
+  check(has(otherRecipient, foreign) === true, 'other recipient must recognize its own member')
+  check(has(recipient, foreign) === false, 'reject foreign member')
+  check(has(recipient, replaced) === false, 'reject replaced object')
+  return { has }
+}
+
 /** Supply two requested jobs in order. The first must fail and be released by
- * failed(), the second must succeed. The harness adds a diagnostic failure. */
-export async function verifyScheduler<J extends ScheduledJob>(host: SchedulerAdapter<J>, recipient: string): Promise<void> {
-  const [first, second] = host.jobs(recipient)
-  check(first && second && first.requested && second.requested, 'two requested jobs')
+ * failed(), the second must succeed. Tracked hosts must include at least
+ * one unrequested live member and provide an index probe. */
+export async function verifyScheduler<J extends ScheduledJob>(
+  host: SchedulerAdapter<J>, recipient: string, probe?: SchedulerIndexProbe<NoInfer<J>>
+): Promise<void> {
+  const live = new Set<J>(), requested: J[] = []
+  for (const job of host.jobs(recipient)) {
+    if (host.cancelled(job)) continue
+    live.add(job)
+    if (job.requested) requested.push(job)
+  }
+  const [first, second] = requested
+  check(first && second && first !== second && requested.length === 2, 'two requested jobs')
   const seen: J[] = [], failures: J[] = []
-  let reported = 0
+  let reported = 0, reconciled = false, joined: Promise<void> | undefined
+  const index = checkedIndex(host, recipient, live, probe)
   const scheduler = new RecipientScheduler<J>({
-    ...(host.incremental ? { incremental: host.incremental } : {}),
-    jobs: id => host.jobs(id), blocked: j => host.blocked(j), cancelled: j => host.cancelled(j),
+    ...(index ? { incremental: index } : {}),
+    jobs: id => { if (joined) reconciled = true; return host.jobs(id) },
+    blocked: j => host.blocked(j), cancelled: j => host.cancelled(j),
     advance: async j => { seen.push(j); await host.advance(j) },
     failed: async (j, error) => {
       await host.failed(j, error)
       failures.push(j)
-      void scheduler.schedule(recipient)
+      joined = scheduler.schedule(recipient)
       throw new Error('Deliberate diagnostic failure')
     },
     report: (id, error) => { reported++; return host.report(id, error) }
   })
-  await scheduler.schedule(recipient)
+  if (index && probe) {
+    for (const job of [probe.foreign, probe.replaced]) {
+      await scheduler.schedule(recipient, job)
+      check(!seen.length && job.requested && !job.active, 'nonmember consumed by a targeted wake')
+    }
+  }
+  const pending = scheduler.schedule(recipient)
+  await pending
   await scheduler.waitForIdle()
   check(failures.length === 1 && failures[0] === first, 'only the first job must fail and finish failure handling')
-  check(reported === 1 && seen.length === 2 && seen[0] === first && seen[1] === second &&
+  check(joined === pending && reconciled && reported === 1 && seen.length === 2 && seen[0] === first && seen[1] === second &&
     !first.active && !second.active && !second.requested, 'joined wake after diagnostic failure')
 }
 
