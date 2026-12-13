@@ -27,6 +27,7 @@ import { WorkbenchWindows } from '../../src/main/workbench-windows'
 import { WorkbenchWindowStore } from '../../src/main/workbench-window-store'
 import { AgentMuxApplicationAccessOwner } from '@agentmux/core'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false))
+const repository = await vi.hoisted(async () => (await import('node:path')).resolve(import.meta.dirname, '../../../..'))
 const bridge = vi.hoisted(() => ({  api: null as AgentMuxPreloadApi | null, invoke: vi.fn(),
   storagePath: '', listenerPackagePath: '', controlOptions: null as any,
   handlers: new Map<string, (...args: any[]) => any>(), renderer: new Map<string, Set<(...args: any[]) => any>>(),
@@ -45,7 +46,7 @@ vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn
     on: (channel: string, fn: (...args: any[]) => any) => { const set = bridge.main.get(channel) ?? new Set(); set.add(fn); bridge.main.set(channel, set) },
     removeListener: (channel: string, fn: (...args: any[]) => any) => bridge.main.get(channel)?.delete(fn) },
   globalShortcut: { register: vi.fn(() => true), unregister: vi.fn() },
-  webFrame: { getZoomFactor: () => 1 }, app: { once: vi.fn(), on: vi.fn(), off: vi.fn(), getPath: () => bridge.storagePath, getAppPath: () => process.env.AGENTMUX_DAILY_GOAL_REPOSITORY + '/apps/desktop', isPackaged: false },
+  webFrame: { getZoomFactor: () => 1 }, app: { once: vi.fn(), on: vi.fn(), off: vi.fn(), getPath: () => bridge.storagePath, getAppPath: () => repository + '/apps/desktop', isPackaged: false },
   safeStorage: { isAsyncEncryptionAvailable: async () => false },
   clipboard: {}, dialog: {}, nativeImage: {}, shell: {}
 }))
@@ -66,7 +67,6 @@ const { browserSourceBuild } = require('../../../../packages/browser/scripts/sou
 const { build } = browserSourceBuild(createRequire(require.resolve('vite'))('esbuild'))
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
@@ -74,10 +74,16 @@ import { parseAgentMuxCliInvocation } from '../../../../packages/core/src/agentm
 import { issueAgentCapability, hashAgentCapability } from '../../../../packages/core/src/agent-capability'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
 import { readFile } from 'node:fs/promises'
-vi.mock('../../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class { storage = { setConfirmationHandler() {} }; cookieFiles = { setFileOwner() {}, setConfirmationHandler() {} }; extensions = { setConfirmationHandler() {} }; listProfiles() { return [] }; async initialize() {} async dispose() {} onChange() { return () => {} }; onEnvironmentApplicationChange() { return () => {} } } }))
+vi.mock('../../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class { storage = { setConfirmationHandler() {} }; cookieFiles = { setFileOwner() {}, setConfirmationHandler() {} }; extensions = { setConfirmationHandler() {} }; listProfiles() { return [] }; async initialize() {} async cleanupApprovedTrash() {} async dispose() {} onChange() { return () => {} }; onEnvironmentApplicationChange() { return () => {} } } }))
 vi.mock('../../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private.json', BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../../src/main/browser-view-manager', () => ({ BrowserViewManager: class { async flushProfileActivity() {} setPresentationWindowOwner() {} async release() { throw new Error('Browser release is outside this Goal fixture') } dispose() {} } }))
+vi.mock('../../src/main/browser-view-manager', () => ({ BrowserViewManager: class {
+  setPresentationWindowOwner() {}
+  resourceTargets() { return [] }
+  async flushProfileActivity() {}
+  async release() { throw new Error('Browser release is outside this Goal fixture') }
+  dispose() {}
+} }))
 vi.mock('../../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 // Install the actual mocked Electron bridge before transitive renderer consumers load api.
 await vi.hoisted(async () => { await import('../../src/preload/index') })
@@ -106,8 +112,7 @@ import { SESSION_EVENT_CHANNEL } from '../../src/shared/contracts'
 let cliRoot: string, sourceCli: string
 beforeAll(async () => {
   cliRoot = await mkdtemp(join(tmpdir(), 'ag-goal-cli-')); sourceCli = join(cliRoot, 'agentmux.mjs')
-  const repository = process.env.AGENTMUX_DAILY_GOAL_REPOSITORY!, proof = process.env.AGENTMUX_DAILY_GOAL_PROOF ?? process.env.AGENTMUX_GOAL_CONTENT_PROOF
-  expect(repository).toBeTruthy()
+  const proof = process.env.AGENTMUX_DAILY_GOAL_PROOF ?? process.env.AGENTMUX_GOAL_CONTENT_PROOF
   // The actual Source CLI keeps dynamic native dependencies at their owning Core package.
   await symlink(resolve(repository, 'packages/core/node_modules'), join(cliRoot, 'node_modules'))
   const listenerPackage = join(cliRoot, 'source-core'), worker = resolve(repository, 'packages/core/src/control-endpoint-listener-worker.ts')
