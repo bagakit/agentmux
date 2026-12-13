@@ -23,7 +23,7 @@ afterEach(() => {
   cleanup.clear()
 })
 
-function fixture(events: ContextSignal[], quota?: number) {
+function fixture(events: ContextSignal[], quota?: number, capabilities?: UserContextChannel['capabilities']) {
   const dir = mkdtempSync(join(tmpdir(),'context-people-'))
   cleanup.add(() => rmSync(dir,{recursive:true,force:true}))
   const path = join(dir,'context.sqlite')
@@ -32,7 +32,7 @@ function fixture(events: ContextSignal[], quota?: number) {
     return ids.map(senderId => ({senderId,avatarDataUrl,name:'Ada'}))
   })
   const channel: UserContextChannel = {
-    adapterId:source.adapterId, account:async () => source.accountId, senderProfiles,
+    adapterId:source.adapterId, account:async () => source.accountId, senderProfiles, ...(capabilities && { capabilities }),
     async collect(_,cursor,current) {
       await current()
       return {cursor:(cursor ?? '') + 'x',more:false,events}
@@ -219,9 +219,8 @@ it('keeps a committed page eligible after the one-shot RPC closes and ordinary c
 
 it('never fills a dated, continued backfill or topic from unrelated recent authors', async () => {
   const events = [{ ...message(10), threadId: 'topic' }]
-  const { owner, channel, senderProfiles } = fixture(events)
+  const { owner, channel, senderProfiles } = fixture(events, undefined, ['account', 'history', 'topic-history', 'range'])
   delete channel.senderProfiles
-  channel.capabilities = ['account', 'history', 'topic-history', 'range']
   channel.openWindow = (_source, _cursor, range) => range ? 'range' : 'latest'
   await owner.call('context.collect', { source }, caller)
   channel.senderProfiles = senderProfiles
