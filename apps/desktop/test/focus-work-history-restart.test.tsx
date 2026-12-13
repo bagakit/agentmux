@@ -356,6 +356,55 @@ it('the original Conversation reader Refresh source action can retry a failed mi
   expect(h.onSelect).not.toHaveBeenCalled()
 })
 
+it('selecting a retired Conversation after a cold mount restores both original work intervals without a current Context', async () => {
+  const h = await fixture([{ id: 'original-request', body: NATIVE_INPUT_BODY, at: NOW - 2 * HOUR }], 1, { retire: false, sourceHostId: 'local' })
+  const items = [
+    observed('first-work', NOW - 2 * HOUR, 'working'),
+    observed('first-done', NOW - 1.5 * HOUR, 'done', 'first-work'),
+    observed('second-work', NOW - HOUR, 'working', 'first-done'),
+    observed('second-done', NOW - HOUR / 2, 'done', 'second-work')
+  ]
+  for (const item of items) await h.store.applyTimelineMutation({ type: 'append', agentSessionId: SID, item })
+  const retirement = { kind: 'stop' as const, reservationId: 'retire-observed', ownerId: 'private-owner', ownerPid: process.pid,
+    agentSessionId: SID, expectedRun: { runId: RUN }, operationId: 'retire-operation', expiresAt: Date.now() + 60_000,
+    stopOperation: { daemonInstance: 'no-runtime', operationKey: 'fixture-retirement', runId: RUN } }
+  await h.store.reserveLifecycle(retirement)
+  await h.store.commitLifecycle(retirement, null)
+  const reopened = new AgentMuxFileAgentSessionStore(join(h.directory, 'sessions.json'))
+  expect((await reopened.loadTimeline(SID)).items.filter(item => item.activityState)).toEqual(items)
+  await h.openConversationRead()
+  const original = conversationView.useConversationView
+  let inspect: ReturnType<typeof original>['inspect'] | undefined
+  vi.spyOn(conversationView, 'useConversationView').mockImplementation((...args) => {
+    const view = original(...args)
+    if (args[2] && args[1]?.hostId === h.reference.hostId && args[1].agentSessionId === SID) inspect = view.inspect
+    return view
+  })
+  const bands = () => [...h.element.querySelectorAll<HTMLElement>('[data-work-end]')].map(({ dataset }) =>
+    [dataset.runId, Number(dataset.workingEnteredAt), Number(dataset.workingThrough), dataset.workEnd])
+  await h.render()
+  expect(useAppStore.getState().sessions).toEqual([])
+  expect(bands()).toEqual([])
+  expect(api.conversation.readAgentConversation).not.toHaveBeenCalled()
+  await h.selectSource(SID)
+  await h.wait(() => expect(inspect?.()).toMatchObject({ loading: false, error: null,
+    snapshot: { hostId: h.reference.hostId, sourceHostId: 'local', agentSessionId: SID } }))
+  const frame = inspect!().snapshot!
+  // Public process headers carry the typed state even when their bodies are deferred.
+  const records = frame.units.flatMap(unit => unit.records)
+  const captured = records.flatMap(({ original }) => {
+    const source = original.kind === 'deferred' ? original.item : original
+    return source.kind === 'captured' && source.item.activityState ? [source.item] : []
+  }).sort((a, b) => a.createdAt - b.createdAt)
+  evidence.retired = { captured, bands: bands(), records: records.map(record => record.original.kind) }
+  expect(captured).toEqual(items)
+  h.noRuntime()
+  await h.wait(() => expect(bands()).toEqual([
+    [RUN, NOW - 2 * HOUR, NOW - 1.5 * HOUR, 'state-change'], [RUN, NOW - HOUR, NOW - HOUR / 2, 'state-change']
+  ]))
+  h.noRuntime()
+})
+
 it('read-only recovery preserves the pinned original Reader DOM, Range, scroll, draft and a later user focus', async () => {
   // The Desktop route addresses a remote Core whose own Session namespace is local.
   const h = await durable(1, true, { sourceHostId: 'local' })

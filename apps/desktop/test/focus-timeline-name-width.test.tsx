@@ -100,8 +100,8 @@ it('keyboard bounds and the original durable partialize/restore chain preserve w
   const persisted = useAppStore.persist.getOptions().partialize!(useAppStore.getState())
   expect(persisted.focusTimelineNameWidth).toBe(320)
   expect(restorePersistedUiState(config, persisted).focusTimelineNameWidth).toBe(320)
-  expect(restorePersistedUiState(config, { workbenchSpaceSelection: null }).focusTimelineNameWidth).toBe(112)
-  expect([NaN, -1, 999, '200'].map(clampFocusTimelineNameWidth)).toEqual([112, 96, 320, 112])
+  expect(restorePersistedUiState(config, { workbenchSpaceSelection: null }).focusTimelineNameWidth).toBe(180)
+  expect([NaN, -1, 999, '200'].map(clampFocusTimelineNameWidth)).toEqual([180, 96, 320, 180])
   expect([h.timeline.dataset.windowStart, h.timeline.dataset.windowEnd, useAppStore.getState().focusTimelineHeight]).toEqual(before)
 })
 it('narrow actual geometry only limits the rendered column and an unchanged gesture never overwrites the saved wider preference', async () => {

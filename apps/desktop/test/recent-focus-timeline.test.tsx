@@ -10,7 +10,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { agentCardConversationFixture } from './helpers/agent-card-conversation-fixture'
 import { waitForConversation } from './helpers/wait-for-conversation'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline.js'
-import { useAppStore } from '../src/renderer/src/store'
+import { restorePersistedUiState, useAppStore } from '../src/renderer/src/store'
 import { focusExecution, restoreAgentFocus, EMPTY_AGENT_FOCUS, executionFocusHistory, type AgentFocusHistoryEntry } from '../src/renderer/src/lib/agent-focus'
 import { HOUR_MS, localDateTime } from '../src/renderer/src/lib/focus-time-window'
 
@@ -47,6 +47,68 @@ describe('Recent Focus timeline', () => {
     expect([...container.querySelectorAll<HTMLElement>('.recent-focus__playhead')].map(line => line.style.left)).toEqual(['75%', '75%', '75%'])
     expect(container.querySelector<HTMLButtonElement>('[data-focus-timeline-id="one"] .recent-focus__segment')!.style.width).toBe('37.5%')
     await act(async () => container.querySelector<HTMLButtonElement>('[data-focus-timeline-id="one"] .recent-focus__segment')!.click()); expect(onSelect).toHaveBeenCalledWith('one')
+  })
+
+  it('shows actual elapsed work independently of the visible left edge and never invents a start', async () => {
+    const current = contexts().map(context => ({ ...context, state: 'working' as const, activitySemantic: 'active' as const,
+      workingEnteredAt: context.id === 'one' ? NOW - 5 * HOUR_MS : null }))
+    await act(async () => root.render(createElement(RecentFocusTimeline, {
+      contexts: current, currentSessionId: 'one', currentContext: current[0]!, entries: [], onSelect: vi.fn()
+    })))
+    const bands = container.querySelectorAll<HTMLElement>('.recent-focus__working')
+    expect(bands).toHaveLength(1)
+    expect(bands[0]!.style.left).toBe('0%')
+    expect(bands[0]!.querySelector('b')?.textContent).toBe('5h00m00s')
+    expect(bands[0]!.textContent).toContain('Now')
+    expect(container.querySelector('[data-focus-timeline-id="two"] .recent-focus__working')).toBeNull()
+  })
+
+  it('restores the chosen historical window and follows the new clock only after returning to Now', async () => {
+    const config = await api.config.get()
+    const reopen = async (now: number) => {
+      await act(async () => root.unmount())
+      const saved = useAppStore.persist.getOptions().partialize!(useAppStore.getState())
+      vi.setSystemTime(now)
+      useAppStore.setState({ focusTimelineWindow: baseline.focusTimelineWindow })
+      useAppStore.setState(restorePersistedUiState(config, JSON.parse(JSON.stringify(saved))))
+      root = createRoot(container)
+      await render()
+    }
+    const old = NOW - 7 * 24 * HOUR_MS
+    await render()
+    await act(async () => {
+      const select = container.querySelector<HTMLSelectElement>('[aria-label="Focus window size"]')!
+      select.value = '12'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await changeDate(old)
+    await reopen(NOW + HOUR_MS)
+    expect(range()).toEqual([old - 9 * HOUR_MS, old + 3 * HOUR_MS])
+    await click('Return to current focus window')
+    await reopen(NOW + 2 * HOUR_MS)
+    expect(range()).toEqual([NOW - 7 * HOUR_MS, NOW + 5 * HOUR_MS])
+    expect(restorePersistedUiState(config, { workbenchSpaceSelection: null, focusTimelineWindow: { hours: 99, anchor: Infinity } }).focusTimelineWindow).toEqual({ hours: 4, anchor: null })
+  })
+
+  it('commits a pan once on settle, lets Now cancel a pending pan, and never persists live ticks', async () => {
+    const save = vi.spyOn(useAppStore.getState(), 'setFocusTimelineWindow')
+    await render()
+    const scale = container.querySelector<HTMLElement>('.recent-focus__time-scale')!
+    vi.spyOn(scale, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 24))
+    const pan = () => act(async () => {
+      for (let i = 0; i < 20; i++) scale.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: -10 }))
+    })
+    await pan()
+    expect(range()).toEqual([NOW - 4 * HOUR_MS, NOW])
+    expect(save).not.toHaveBeenCalled()
+    await act(async () => vi.advanceTimersByTime(200))
+    expect(save.mock.calls).toEqual([[{ hours: 4, anchor: NOW - HOUR_MS }]])
+    await pan()
+    await click('Return to current focus window')
+    await act(async () => vi.advanceTimersByTime(60_000))
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(useAppStore.getState().focusTimelineWindow).toEqual({ hours: 4, anchor: null })
+    expect(range()[0]).toBeGreaterThan(NOW - 3 * HOUR_MS)
   })
 
   it('compares the same clock position across lanes without selecting a Context', async () => {

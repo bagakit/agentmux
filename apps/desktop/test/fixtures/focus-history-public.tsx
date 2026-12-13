@@ -48,10 +48,11 @@ vi.mock('../../src/main/browser-profile-manager', () => ({ BrowserProfileManager
 } }))
 vi.mock('../../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private-renderer-journal.json', BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../../src/main/browser-view-manager', () => ({ BrowserViewManager: class { setPresentationWindowOwner() {} capsuleDocumentIds() { return [] } async release() {} dispose() {} async flushProfileActivity() {} } }))
+vi.mock('../../src/main/browser-view-manager', () => ({ BrowserViewManager: class { setPresentationWindowOwner() {} capsuleDocumentIds() { return [] } resourceTargets() { return [] } async release() {} dispose() {} async flushProfileActivity() {} } }))
 vi.mock('../../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 import { RuntimeController } from '../../src/main/runtime-controller'
 import { createDesktopApplicationAccessOwner } from '../../src/main/application-access-owner'
+import { NotesStorageOwner } from '../../src/main/notes-storage-owner'
 import { registerIpc } from '../../src/main/ipc'
 import { ScratchTopics } from '../../src/main/scratch-topics'
 import { DEFAULT_CONFIG } from '../../src/main/config-store'
@@ -104,6 +105,7 @@ export async function fixture(records: Input[] = [{ id: 'one', body: BODY, at: N
   vi.spyOn(controller, 'prepare').mockResolvedValue({ hosts: [], removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
   const sender = Object.assign(new EventEmitter(), { id: 91, isDestroyed: () => false, send: vi.fn() })
   const applicationAccess = createDesktopApplicationAccessOwner(controller, join(directory, 'application-access.sqlite'))
+  const notesStartup = vi.spyOn(NotesStorageOwner.prototype, 'initialize')
   const dispose = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config, window: { setBackgroundColor: vi.fn(), webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow, runtime: controller,
     configStore: { get: async () => config, validate: (value: AppConfig) => value, save: async (value: AppConfig) => value } as never,
     applicationAccess,
@@ -119,6 +121,9 @@ export async function fixture(records: Input[] = [{ id: 'one', body: BODY, at: N
     for (const close of conversationCleanups.reverse()) await close()
     await dispose(); await applicationAccess.dispose(); await client.dispose(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 })
   })
+  // Main starts Notes recovery in parallel. Drain it before the isolated state directory can be removed.
+  await Promise.all(notesStartup.mock.results.map(call => call.value))
+  notesStartup.mockRestore()
   expect(bridge.api).not.toBeNull()
   const sources = await bridge.api!.sessions.historySources()
   expect(sources.map(source => [source.agentSessionId, source.state])).toEqual(Array.from({ length: count }, (_, i) => [`archived-${i}`, options.retire === false ? 'active' : 'retired']))

@@ -100,7 +100,7 @@ describe('Goal plan graph', () => {
   it('folds earlier attempts of one Ticket and reveals the exact original selected outside the chart', async () => {
     const first = reported('api')
     const attempts = [first, ...[2, 3].map(n => attempt('api', { operationId: 'retry-' + n,
-      sourceMessageId: 'source-' + n, preparedAt: n * 10, linkedAt: n * 10 + 1 }))]
+      sourceMessageId: 'source-' + n, workerAgentSessionId: 'worker-' + n, preparedAt: n * 10, linkedAt: n * 10 + 1 }))]
     seed(goal({ plan: plan(nodes), delegations: attempts }))
     await dom.render(<GlobalBoardSurface />)
     const group = graph()!.querySelector<HTMLDetailsElement>('.goal-execution-time__history')!
@@ -111,6 +111,10 @@ describe('Goal plan graph', () => {
     await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-goal-coordination-attempt="d-api"]')!.click())
     expect(group.open).toBe(true)
     expect(group.querySelector('[data-goal-time-row="d-api"][data-selected]')).not.toBeNull()
+    const assignee = (id: string) => graph()!.querySelector(`[data-goal-time-row="${id}"] .goal-execution-time__assignee`)?.textContent
+    expect(assignee('d-api')).toBe('worker-api')
+    expect(assignee('retry-2')).toBe('worker-2')
+    expect(assignee('retry-3')).toBe('worker-3')
   })
 
   it('opens the same original attempt from coordination and the time chart', async () => {
@@ -431,6 +435,9 @@ describe('Goal plan graph', () => {
     expect(apiTag.textContent).toBe('Review passed')
     expect(apiTag.dataset.goalTimeKind).toBe('pass')
     expect(apiTag.dataset.goalTimeSide).toBe('left')
+    const reportCaption = apiRow.querySelector<HTMLElement>('[data-goal-time-event="Report recorded"] .goal-execution-time__milestone')!
+    expect(reportCaption.textContent).toBe('Report')
+    expect(timeline.querySelector('[data-goal-time-progress]')?.textContent).toBe('1/4 done')
     const summary = timeline.querySelector('.goal-execution-time__axis .timeline-band')!
     expect(summary.querySelector('[data-band="observed"]')).toBeNull()
     expect(summary.querySelector('[data-band="pass"]')?.getAttribute('d')).toContain('M100 ')
@@ -439,6 +446,10 @@ describe('Goal plan graph', () => {
     const docsRow = timeline.querySelector<HTMLElement>('[data-goal-time-row="d-docs"]')!
     expect(docsRow.querySelector('.goal-execution-time__span')?.getAttribute('data-goal-time-outcome')).toBe('changes')
     expect(docsRow.querySelector('[data-goal-time-event="Changes requested"]')?.getAttribute('data-goal-time-kind')).toBe('changes')
+    await act(async () => reportCaption.click())
+    const detail = timeline.querySelector('.goal-execution-time__detail')!
+    expect(detail.querySelector('h4')?.textContent).toBe('Report recorded')
+    expect(detail.textContent).toContain('reply-api')
   })
 
   it('formats multi-day and multi-hour timeline spans cleanly in the Gantt header', async () => {
@@ -1045,6 +1056,11 @@ describe('plan graph navigation and list progress', () => {
     expect(assignment.textContent).not.toContain('Tools')
     const author = (event: string) => dom.container.querySelector(`[data-goal-coordination="${event}"] .goal-supervisor-rail__author`)
     expect(author('report:d-api')?.textContent).toBe('Exact execution lead')
+    const timelineOwner = () => graph()!.querySelector('[data-goal-time-row="d-api"] .goal-execution-time__assignee')!
+    expect(timelineOwner().textContent).toBe('Exact execution lead')
+    await act(async () => useAppStore.setState({ agentNames: { 'local-presentation': 'Atlas · Original owner', 'other-presentation': 'Another Agent' } }))
+    expect(timelineOwner().textContent).toBe('Atlas')
+    expect(timelineOwner().getAttribute('title')).toContain('Atlas · Original owner · worker-api · worker-host')
     expect(author('report:d-api')?.getAttribute('title')).toBe('Agent worker-api · Host worker-host')
     expect(author('review:rv-api')?.textContent).toBe('Agent worker-api · Host unobserved-host')
   })
