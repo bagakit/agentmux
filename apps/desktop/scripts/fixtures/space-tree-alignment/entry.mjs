@@ -47,6 +47,7 @@ const secondMote = { id: 'launcher:review', title: 'Release coordinator', summar
   directoryPath: 'topic--launcher--review', topicPath: 'topic--launcher--review/topic.md', soul: { content: '# Review role', path: 'topic--launcher--review/SOUL.md' } }
 api.scratch.listTopics = async () => [...topics, secondMote]
 const automaticAsset = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#586a62" d="M2 2h12v12H2z"/></svg>')
+api.spaceObjects.appearance = async () => ({ local: true, icon: null })
 api.workspaces.appearance = async id => ({ kind: id === 'alpha' ? 'repository' : 'directory', icon: id === 'alpha' ? automaticAsset : null })
 api.config.save = async updated => { useAppStore.setState({ config: updated }); return updated }
 window.spaceTreeOpenCalls = []
@@ -123,7 +124,7 @@ window.spaceTreeGeometry = () => {
     rail: rect(rail), indent: parseFloat(style.getPropertyValue('--rail-indent')),
     rowMin: parseFloat(style.getPropertyValue('--rail-row-min')),
     mote: row('.space-mote-row'), topics: row('[aria-label="All Topics overview"]'),
-    category: row('[data-project-entry-space]'), pinnedTopic: row('[data-space-pin-owner="__scratch__"]'),
+    category: row('[data-space-nav][data-project-entry-space]'), pinnedTopic: row('[data-space-pin-owner="__scratch__"]'),
     standalone: row('[data-workspace-id="standalone"]'), alpha: row('[data-workspace-id="alpha"]'),
     core: row('[data-workspace-id="core"]'), beta: row('[data-workspace-id="beta"]'),
     group: row('.project-rail-group__header'),
@@ -188,10 +189,10 @@ window.spaceTreeIdentityFacts = () => {
     id:node.dataset.spaceFolder, box:rect(node), fill:getComputedStyle(node).backgroundColor,
     pinned:node.classList.contains('project-rail-folder-block--pinned'),
     ownPins:[...node.querySelectorAll('[data-space-pin-owner]')].map(pin => ({
-      owner:pin.dataset.spacePinOwner, label:pin.getAttribute('aria-label'), box:rect(pin),
+      owner:pin.dataset.spacePinOwner, parent:pin.dataset.spaceParent, label:pin.getAttribute('aria-label'), box:rect(pin),
       icon:rect(pin.querySelector('.project-rail-row__icon')), title:rect(pin.querySelector('strong')) })),
     nestedFolders:[...node.querySelectorAll('[data-space-folder]')].map(child=>child.dataset.spaceFolder),
-    row:rect(node.querySelector('[data-workspace-id]')), icon:rect(node.querySelector('.project-rail-row__icon')),
+    row:rect(node.querySelector('[data-space-nav]')), icon:rect(node.querySelector('.project-rail-row__icon')),
     parentGroup:node.closest('.project-rail-group')?.querySelector('.project-rail-group__label')?.textContent ?? null }))
   }
 }

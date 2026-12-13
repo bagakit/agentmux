@@ -133,7 +133,8 @@ app.whenReady().then(async () => {
       assert.ok(pin.target.width>pin.box.width&&pin.target.height>pin.box.height,'pin retains a larger target')
     }
     const pinned=facts.folders.filter(folder=>folder.ownPins.length>0)
-    assert.ok(pinned.length>=2,'parent Folder and nested Folder each have self-owned pins')
+    assert.equal(pinned.length, 3, 'The Topic project, parent repository and nested repository each have their own pins')
+    assert.equal(pinned.flatMap(folder => folder.ownPins).filter(pin => pin.owner === '__scratch__').length, 1)
     for(const folder of facts.folders) {
       assert.deepEqual(folder.nestedFolders,[],'Folder background excludes real nested Folder descendants')
       assert.equal(folder.pinned,folder.ownPins.length>0)
@@ -141,10 +142,11 @@ app.whenReady().then(async () => {
       assert.notEqual(folder.fill,'rgba(0, 0, 0, 0)','continuous pinned owner has a real background')
       assert.ok(folder.row.width>0&&folder.box.width>0)
       for(const pin of folder.ownPins) {
-        assert.equal(pin.owner,folder.id)
+        assert.equal(pin.parent, folder.id)
+        if (pin.owner !== '__scratch__') assert.equal(pin.owner, folder.id)
         assert.ok(pin.box.y>=folder.box.y&&pin.box.bottom<=folder.box.bottom+.5,'self pin is inside Folder background')
         assert.ok(pin.box.x>=folder.box.x&&pin.box.right<=folder.box.right+.5)
-        aligned(pin.icon.x-folder.icon.x,12,'branch pin identity adds one real child level')
+        aligned(pin.icon.x-folder.icon.x,12,'a pinned branch or Topic adds one real child level')
       }
       for(const other of facts.folders.filter(other=>other.id!==folder.id))
         assert.ok(other.box.y>=folder.box.bottom-.5||other.box.bottom<=folder.box.y+.5,'background does not swallow sibling or nested Folder')
@@ -217,7 +219,7 @@ app.whenReady().then(async () => {
     result.default = g
     check(g)
     result.restraint = { default:await checkRestraint(12) }
-    const rich = await read('(() => { const category = document.querySelector("[data-project-entry-space]"); return { title:category?.querySelector("strong")?.textContent ?? "", count:category?.querySelector("small")?.textContent ?? "", categoryLabel:category?.getAttribute("aria-label") ?? "", topicRows:document.querySelectorAll(".space-topic-row").length } })()')
+    const rich = await read('(() => { const category = document.querySelector("[data-space-nav][data-project-entry-space]"); return { title:category?.querySelector("strong")?.textContent ?? "", count:category?.closest(".project-rail-row-shell")?.querySelector(".project-topic-overview")?.textContent ?? "", categoryLabel:category?.getAttribute("aria-label") ?? "", topicRows:document.querySelectorAll(".space-topic-row").length } })()')
     assert.equal(rich.topicRows, 0)
     assert.equal(rich.title, 'Knowledge')
     assert.equal(rich.count, '13')
@@ -251,7 +253,7 @@ app.whenReady().then(async () => {
     result.pinNavigation=await read('window.spaceTreeOpenCalls')
     assert.deepEqual(result.pinNavigation,[{kind:'folder',id:'alpha-review'}],'actual branch pin reaches its registered worktree')
     await read('window.spaceTreeOpenCalls.length=0')
-    for (const label of ['Create Mote', 'New Topic in default project']) {
+    for (const label of ['Create Mote', 'New Topic in Inbox']) {
       await click('[aria-label="Add Space"]')
       await clickMenuItem(label)
     }
@@ -424,14 +426,14 @@ app.whenReady().then(async () => {
     assert.equal(await read('document.querySelector(".space-tree").scrollTop'), savedScroll)
     assert.ok(!await read('!!document.querySelector(\'[data-workspace-id="alpha"]\')'))
     await input('Input.insertText', { text: 'Release planning' })
-    await until('!!document.querySelector("[data-project-entry-space]") && !document.querySelector("[data-workspace-id]")')
-    result.topicSearch = await read('(() => { const row = document.querySelector("[data-project-entry-space]"); return { title:row.querySelector("strong")?.textContent ?? "", count:row.querySelector("small")?.textContent ?? "", label:row.getAttribute("aria-label"), topicRows:document.querySelectorAll(".space-topic-row").length, pinnedRows:document.querySelectorAll("[data-space-pin-owner=\\"__scratch__\\"]").length, pinnedParent:document.querySelector("[data-space-pin-owner=\\"__scratch__\\"]")?.dataset.spaceParent } })()')
+    await until('!!document.querySelector("[data-space-nav][data-project-entry-space]") && !document.querySelector("[data-workspace-id]")')
+    result.topicSearch = await read('(() => { const row = document.querySelector("[data-space-nav][data-project-entry-space]"); return { title:row.querySelector("strong")?.textContent ?? "", count:row.closest(".project-rail-row-shell").querySelector(".project-topic-overview")?.textContent ?? "", label:row.getAttribute("aria-label"), topicRows:document.querySelectorAll(".space-topic-row").length, pinnedRows:document.querySelectorAll("[data-space-pin-owner=\\"__scratch__\\"]").length, pinnedParent:document.querySelector("[data-space-pin-owner=\\"__scratch__\\"]")?.dataset.spaceParent } })()')
     assert.equal(result.topicSearch.title, 'Knowledge')
     assert.equal(result.topicSearch.count, '13')
     assert.equal(result.topicSearch.label, 'Knowledge overview · 13 Topics')
     assert.equal(result.topicSearch.topicRows, 0)
     assert.equal(result.topicSearch.pinnedRows, 1)
-    assert.equal(result.topicSearch.pinnedParent, 'topic-category:00000000-0000-4000-8000-000000000099')
+    assert.equal(result.topicSearch.pinnedParent, await read('document.querySelector("[data-space-nav][data-project-entry-space]").dataset.projectEntrySpace'))
     await click('[aria-label="Clear Space search"]')
     await until('document.querySelector(\'[aria-label="Find Spaces"]\').value === ""')
     await input('Input.insertText', { text: 'nothing-available' })
@@ -445,15 +447,15 @@ app.whenReady().then(async () => {
     assert.deepEqual((await read('window.spaceTreeGeometry()')).original, original)
     await capture('restored.png')
     result.navigation = { input: 'CDP Input.insertText and keyDown/keyUp through actual mounted handlers', query: 'core', savedDisclosure, savedScroll, preserved: true, exactFolderEnter: true }
-    result.visual = await read('(() => { const node=document.querySelector("[data-project-entry-space]"); return { categoryTitle:node ? (node.querySelector("strong")?.textContent ?? null) : null, categoryIcon:node ? (node.querySelector(".project-rail-row__icon svg")?.getAttribute("data-semantic-icon") ?? null) : null, topicRows:document.querySelectorAll(".space-topic-row").length } })()')
+    result.visual = await read('(() => { const node=document.querySelector("[data-space-nav][data-project-entry-space]"); return { categoryTitle:node ? (node.querySelector("strong")?.textContent ?? null) : null, categoryIcon:node ? (node.closest(".project-rail-row-shell").querySelector("[data-monogram]")?.textContent ?? null) : null, topicRows:document.querySelectorAll(".space-topic-row").length } })()')
     assert.equal(result.visual.categoryTitle, 'Knowledge')
-    assert.equal(result.visual.categoryIcon, 'object.notebook')
+    assert.equal(result.visual.categoryIcon, 'K')
     assert.equal(result.visual.topicRows, 0)
     const category = (await read('window.spaceTreeGeometry()')).category.box
     await input('Input.dispatchMouseEvent', { type: 'mouseMoved', x: category.x + category.width / 2, y: category.y + category.height / 2 })
     await settle()
     result.projectHover = await read(`(() => {
-      const row = document.querySelector('[data-project-entry-space]')
+      const row = document.querySelector('[data-space-nav][data-project-entry-space]')
       const active = document.querySelector('[data-workspace-id="standalone"].project-rail-row--active')
       return { hovered: row.matches(':hover'), fill: getComputedStyle(row).backgroundColor,
         selectedFill: getComputedStyle(active).backgroundColor, weight: getComputedStyle(row.querySelector('strong')).fontWeight,
@@ -466,7 +468,7 @@ app.whenReady().then(async () => {
     await capture('project-hover.png')
     const deviceDisclosure = '[data-folder-host="local"] [data-space-disclosure]'
     await click(deviceDisclosure)
-    await until('!document.querySelector("[data-workspace-id]") && !document.querySelector("[data-project-entry-space]")')
+    await until('!document.querySelector("[data-workspace-id]") && !document.querySelector("[data-space-nav][data-project-entry-space]")')
     result.folderSummary = await read(`(() => {
       const node = document.querySelector('[data-folder-host="local"] .space-section-heading .project-activity')
       return { label: node.getAttribute('aria-label'), metrics: node.querySelectorAll('.project-activity__metric').length,
@@ -478,7 +480,7 @@ app.whenReady().then(async () => {
     assert.ok(summary.title.width > 0 && summary.right <= result.narrow.width)
     await capture('device-collapsed.png')
     await click(deviceDisclosure)
-    await until('!!document.querySelector("[data-project-entry-space]")')
+    await until('!!document.querySelector("[data-space-nav][data-project-entry-space]")')
     assert.deepEqual((await read('window.spaceTreeGeometry()')).original, original)
     win.setContentSize(260, 760)
     await until('innerWidth === 260 && innerHeight === 760')
