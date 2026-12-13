@@ -1,3 +1,4 @@
+import { ExecutorModelUsage } from './ExecutorModelUsage'
 import { missingExecutableLabel } from '../../lib/executor-detection'
 import { HostExecutorProbe } from './HostExecutorProbe'
 import { ExecutorLaunchPreview } from './ExecutorLaunchPreview'
@@ -227,6 +228,8 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
       {compactDetail && !displayedExecutor ? <button className="small-button" type="button" onClick={backToExecutors}><ThemeNavigationBackIcon size={13} />All executors</button> : null}
       {selectedExecutor ? <section className="agent-settings-card">{displayedExecutor ? null : <header className="agent-settings-card__header"><AgentAvatar executorId={selectedExecutor.executorId} providerId={selectedExecutor.providerId} label={selectedExecutor.label} size={22} /><strong>{selectedExecutor.label}</strong></header>}
         <dl className="settings-executor-identity"><div><dt>Host</dt><dd>{host?.label ?? hostId}</dd></div><div><dt>Command</dt><dd><code>{selectedExecutor.command}</code></dd></div><div><dt>Resolved executable</dt><dd><code>{selectedExecutor.executable ?? 'Not confirmed'}</code></dd></div><div><dt>Source</dt><dd>{selectedExecutor.source === 'registered' ? 'Registered on this Host' : selectedExecutor.source === 'configured' ? 'Saved on this Host' : 'Provider default'}</dd></div></dl>
+        {host && observed?.result && <ExecutorModelUsage key={observed.result.runtimeId} active={active && (!narrow || compactDetail)}
+          hostId={hostId} executorId={selectedExecutor.executorId} providerId={selectedExecutor.providerId} />}
         {host && observed?.result && active ? <HostExecutorProbe
           key={JSON.stringify([hostId, observed.result.runtimeId, selectedExecutor.executorId, selectedExecutor.configRevision, selectedExecutor.registrationRevision])}
           host={host} runtimeId={observed.result.runtimeId} executor={selectedExecutor}

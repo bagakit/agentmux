@@ -175,6 +175,9 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
   }
 
   function metrics(record: Record<string, unknown>, payload: Record<string, unknown>, nativeSessionId: string): object {
+    if (record.type === 'event_msg' && payload.type === 'task_started' && sameSource(payload, nativeSessionId) && payload.turn_id) {
+      return normalizeSessionHistoryMetrics({ turnId: payload.turn_id, metrics: { scope: 'turn', turnStart: true } })
+    }
     if (record.type === 'event_msg' && (payload.type === 'task_complete' || payload.type === 'turn_aborted')) return payload.duration_ms === undefined ? {} : normalizeSessionHistoryMetrics({
       turnId: payload.turn_id,
       metrics: { scope: 'turn',
@@ -186,10 +189,15 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     // This record reports a cumulative whole-turn snapshot. Keep each native snapshot,
     // never sum them or replace them with token_count.info.last_token_usage (one response).
     const usage = object(payload.turn_token_usage)
-    return normalizeSessionHistoryMetrics({ turnId: payload.turn_id, metrics: { scope: 'turn', usage: {
-      inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, totalTokens: usage.total_tokens,
-      cachedInputTokens: usage.cached_input_tokens, reasoningOutputTokens: usage.reasoning_output_tokens
-    } } })
+    const outputTokens = object(payload.usage).output_tokens
+    return normalizeSessionHistoryMetrics({ turnId: payload.turn_id, metrics: { scope: 'turn',
+      ...(payload.response_id && outputTokens !== undefined
+        ? { response: { id: payload.response_id, model: payload.model, outputTokens } } : {}),
+      usage: {
+        inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, totalTokens: usage.total_tokens,
+        cachedInputTokens: usage.cached_input_tokens, reasoningOutputTokens: usage.reasoning_output_tokens
+      }
+    } })
   }
 
   function systemMessage(payload: Record<string, unknown>): { kind: 'system-message'; title: string } | undefined {

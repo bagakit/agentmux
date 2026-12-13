@@ -3,6 +3,7 @@ import { AgentMuxError } from './errors.js'
 import type { AgentMuxClient } from './client.js'
 import type { AgentSessionHistoryItem, AgentTimelineItem, AgentSessionHistorySource, AgentSessionHistoryDescriptor, AgentCapturedTimelineRead, AgentCapturedTimelinePage, AgentSessionHistoryPage, AgentSessionHistoryPageOptions } from './types.js'
 import { readAgentSessionHistoryQuery } from './session-history-query.js'
+import { observeModelUsage } from './model-usage.js'
 import { latestFollowUpReply } from './agent-follow-up-prompts.js'
 import type { AgentPromptInputKey } from './agent-prompt-condition.js'
 import type { AgentInputMoteSource } from './mote/input-source.js'
@@ -73,6 +74,18 @@ export async function readAgentSessionHistory(client: Reader, input: AgentSessio
     if (page.agentSessionId !== input.agentSessionId || !descriptor.history?.nativeHandle ||
       page.source.providerId !== descriptor.history.providerId || page.source.nativeSessionId !== descriptor.history.nativeHandle.sessionId) {
       return fail('Native history belongs to another Session source.', 'CONTROL_PROTOCOL_ERROR')
+    }
+    if (input.kind === 'model-usage') {
+      options.signal?.throwIfAborted()
+      const modelUsage = observeModelUsage(page.items, page.nextCursor !== null, Date.now())
+      const result: AgentSessionHistoryReadPage = {
+        hostId: input.hostId, sourceHostId: descriptor.hostId, agentSessionId: input.agentSessionId,
+        source: 'native', nativeSource: page.source, kind: input.kind, availability: 'available',
+        revision: digest(JSON.stringify({ ...modelUsage, observedAt: undefined })), order: 'chronological-page',
+        items: [], nextCursor: null, budgetBytes: input.maxBytes ?? 64 * 1024, modelUsage
+      }
+      if (Buffer.byteLength(JSON.stringify(result)) > result.budgetBytes - 1024) return fail('Model usage exceeds the requested budget.', 'AGENT_SESSION_HISTORY_BUDGET')
+      return result
     }
     if (input.kind === 'follow-ups') {
       let reply = latestFollowUpReply(page.items)

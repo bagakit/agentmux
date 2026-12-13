@@ -7,7 +7,7 @@ const sampleTime = (at: number) => new Date(at).toLocaleTimeString('en-GB', { ho
 
 /** A local reader of the original owner's bounded samples; it never collects history. */
 export function PerformanceTrend({ points, color, label, unit, compact = false, live = false, emptyLabel = 'Collecting history' }: {
-  points: Point[]; color: string; label: string; unit: '%' | 'KiB'; compact?: boolean; live?: boolean; emptyLabel?: string | undefined
+  points: Point[]; color: string; label: string; unit: '%' | 'KiB' | 'tok/s'; compact?: boolean; live?: boolean; emptyLabel?: string | undefined
 }) {
   const detailId = useId()
   const gradientId = useId().replace(/:/g, '')
@@ -43,9 +43,9 @@ export function PerformanceTrend({ points, color, label, unit, compact = false, 
     return point ? { id: point.id, at: point.at } : null
   }
   const clear = () => { setSelected(null); setHover(null) }
-  const value = point ? available(point.value) ? `${String(point.value)}${unit === '%' ? '%' : ' KiB'}` : 'Unavailable' : expired ? 'Sample expired' : 'Explore samples'
+  const value = point ? available(point.value) ? `${String(point.value)}${unit === '%' ? '%' : ' ' + unit}` : 'Unavailable' : expired ? 'Sample expired' : 'Explore samples'
   return <div className="performance-trend-reader" style={{ color }} data-compact={compact || undefined} data-live={live || undefined}>
-    <svg ref={chart} className="performance-trend" viewBox="0 0 180 48" role="group" aria-roledescription="sample chart" tabIndex={points.length ? 0 : undefined}
+    <svg ref={chart} className="performance-trend" viewBox="0 0 180 48" preserveAspectRatio={unit === 'tok/s' ? 'none' : undefined} role="group" aria-roledescription="sample chart" tabIndex={points.length ? 0 : undefined}
       aria-label={`${label} history`} aria-describedby={detailId} data-toolkit-local-escape={selected !== null || hover !== null ? '' : undefined}
       onPointerMove={event => { if (selected === null && event.pointerType !== 'touch') setHover(nearest(event)) }}
       onPointerLeave={() => setHover(null)}

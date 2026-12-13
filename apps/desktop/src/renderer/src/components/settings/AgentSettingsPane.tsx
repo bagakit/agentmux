@@ -1,3 +1,4 @@
+import { ExecutorModelUsage } from './ExecutorModelUsage'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ExecutorLaunchPreview } from './ExecutorLaunchPreview'
 import { ConfigConflict, configValuesEqual } from '../../../../shared/config-edit'
@@ -529,7 +530,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
         onBack={() => setHookDestination(undefined)} onExecutor={openHostExecutors} /> : null}
       <div className="settings-pane-toolbar settings-agent-toolbar" data-settings-field="executors" hidden={scope === 'providers'}>
         {scopeControl}
-        <span className="settings-resource-count">{scope === 'templates' ? `${executors.length} global templates · Checked on ${detectionHost?.label ?? hostId}` : null}</span>
+        <span className="settings-resource-count">{scope === 'templates' ? `${executors.length} global ${executors.length === 1 ? 'template' : 'templates'} · Checked on ${detectionHost?.label ?? hostId}` : null}</span>
       </div>
       <div className="settings-agent-body" data-settings-field="host-executors" hidden={scope !== 'host'}><HostExecutorSettings config={config} active={active && scope === 'host'}
         destination={hostDestination} onHooks={(hostId, providerId, executorId) => {
@@ -573,6 +574,8 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
                 {detection?.detail ? <p className="settings-inline-error">{detection.detail}</p> : null}
                 {Object.hasOwn(resource.expected, id) ? <dl className="settings-executor-identity"><div><dt>Provider</dt><dd>{agentProviderLabel(draft.providerId)}</dd></div><div><dt>Executor ID</dt><dd><code>{id}</code></dd></div></dl> :
                   <label><span>Provider</span><NativeSelect data-executor-provider disabled={saving} value={draft.providerId} onChange={(event) => chooseProvider(id, event.target.value)}>{!providerCatalog.some(provider => provider.id === draft.providerId) ? <option value={draft.providerId}>{agentProviderLabel(draft.providerId)} · current draft</option> : null}{providerCatalog.map((provider) => <option key={provider.id} value={provider.id}>{provider.label}</option>)}</NativeSelect></label>}
+                {saved && detectionHost && <ExecutorModelUsage active={active && scope === 'templates' && (!narrow || view === 'editor')}
+                  hostId={hostId} executorId={id} providerId={draft.providerId} />}
                 <label data-draft-field="command"><span>Executable</span><TextInput aria-label="Executor executable" value={draft.command} onChange={(event) => update(id, { command: event.target.value })} /></label>
                 <p className="settings-group-note">One executable name or path, without arguments or shell quotes. Paths may contain spaces.</p>
                 <label data-draft-field="args"><span>Arguments <small>shell-style quoting</small></span><ComposerTextarea aria-label="Executor arguments" value={draft.args} onValueChange={(value) => update(id, { args: value })} placeholder={'--model "model name" --effort high'} rows={2} /></label>

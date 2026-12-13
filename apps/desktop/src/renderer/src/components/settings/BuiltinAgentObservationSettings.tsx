@@ -12,7 +12,7 @@ export function BuiltinAgentObservationSettings({ enabled, onSave }: { enabled: 
   return <div className="settings-pane-stack toolkit-settings">
     <section className="toolkit-settings__tool" aria-label="Agent observation">
       <label className="toolkit-settings__toggle">
-        <span><strong>Show Agent observation</strong><small>Display output tokens per second for the selected Agent’s last completed turn when its native history reports both output tokens and elapsed time.</small></span>
+        <span><strong>Show Agent observation</strong><small>Estimate active output speed from native token counts. Open the chart to compare it with elapsed turn throughput.</small></span>
         <Switch checked={draft.value} onChange={event => draft.setValue(event.currentTarget.checked)} />
       </label>
     </section>

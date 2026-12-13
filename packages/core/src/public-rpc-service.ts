@@ -4045,7 +4045,7 @@ export class AgentMuxRpcService {
         const page = await client.forwardRpc('agent.history', { ...input, hostId: 'local' }, readContext)
         return { ...page, hostId: input.hostId } as AgentMuxRpcResult<M>
       }
-      if (isSessionHistoryQuery(input) || input.kind === 'follow-ups') {
+      if (isSessionHistoryQuery(input) || input.kind === 'follow-ups' || input.kind === 'model-usage') {
         const page = await client.readAgentSessionHistory({ ...input, hostId: 'local' }, context.signal ? { signal: context.signal } : {})
         return { ...page, hostId: input.hostId } as AgentMuxRpcResult<M>
       }

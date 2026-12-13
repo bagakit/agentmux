@@ -3,17 +3,19 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { useShallow } from 'zustand/react/shallow'
 import { AGENT_OBSERVATION_TOOL_ID } from '../../../../shared/toolkit-preferences'
-import { api } from '../../lib/api'
+import type { AgentModelUsage } from '@agentmux/core'
+import { observeModelUsage } from '../../lib/model-usage'
 import { sessionPresentationById } from '../../lib/session-presentation'
 import { useWorkbenchDocumentVisibility } from '../../lib/workbench-window-registry'
 import { useAppStore } from '../../store'
 import { SettingsNavigation } from '../SettingsNavigation'
 import { ToolkitPopover, type ToolkitPopoverSelection } from '../performance/PerformancePopover'
 import { ToolkitStatusMetricDetails, type ToolkitStatusMetric } from './ToolkitStatusMetrics'
-import { agentTurnThroughput, type AgentTurnThroughput } from './agent-turn-throughput'
+import { PerformanceTrend } from '../performance/PerformanceTrend'
 
 const AgentIcon = semanticIconComponent('toolkit.agent')
 const CloseIcon = semanticIconComponent('action.close')
+const count = new Intl.NumberFormat()
 const format = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 3 })
 
 export const AgentObservationToolkit = memo(function AgentObservationToolkit({ showMetrics, ...selection }: ToolkitPopoverSelection & { showMetrics: boolean }) {
@@ -22,59 +24,83 @@ export const AgentObservationToolkit = memo(function AgentObservationToolkit({ s
     const sessionId = state.agentFocus.execution.sessionId
     const session = sessionId ? sessionPresentationById(state.sessions).get(sessionId) : undefined
     if (session?.kind !== 'agent') return null
-    const source = session.nativeHandle?.kind === 'provider' && !session.nativeSourceObservation ? session.nativeHandle : undefined
+    const source = session.nativeHandle?.kind === 'provider' && session.nativeHandle.providerId === session.providerId && !session.nativeSourceObservation ? session.nativeHandle : undefined
     return {
       hostId: session.control.hostId, agentSessionId: session.control.agentSessionId, runId: session.control.run.runId,
       nativeSessionId: source?.sessionId, providerId: source?.providerId, label: session.label, providerLabel: session.providerId,
-      finishedTurn: session.semanticStatus?.state === 'done' ? session.semanticStatus.nativeTurnId : undefined
+      state: session.semanticStatus?.state, turnId: session.semanticStatus?.nativeTurnId
     }
   }))
-  const { hostId, agentSessionId, runId, providerId, nativeSessionId, finishedTurn } = agent ?? {}
-  const target = JSON.stringify([hostId, agentSessionId, runId, providerId, nativeSessionId])
-  const [completion, setCompletion] = useState({ target, turn: finishedTurn })
-  useEffect(() => {
-    if (finishedTurn) setCompletion(current => current.target === target && current.turn === finishedTurn ? current : { target, turn: finishedTurn })
-  }, [target, finishedTurn])
+  const { hostId, agentSessionId, runId, providerId, nativeSessionId, state, turnId } = agent ?? {}
   const [open, setOpen] = useState(false)
   const onVisible = useCallback((visible: boolean) => setOpen(visible), [])
+  const [offline, setOffline] = useState<string>()
   const [refresh, setRefresh] = useState(0)
-  const foreground = useWorkbenchDocumentVisibility(document)
-  const active = foreground && (showMetrics || open)
-  const lastFinishedTurn = finishedTurn ?? (completion.target === target ? completion.turn : undefined)
-  const key = JSON.stringify([target, lastFinishedTurn, refresh])
-  const [reading, setReading] = useState<{ key: string; sample: AgentTurnThroughput | null; detail?: string }>()
+  const active = useWorkbenchDocumentVisibility(document) && (showMetrics || open)
+  const key = JSON.stringify([hostId, agentSessionId, runId, providerId, nativeSessionId, turnId, state, refresh])
+  const [reading, setReading] = useState<{ key: string; usage?: AgentModelUsage; detail?: string; expired?: boolean }>()
   useEffect(() => {
-    if (!active || !hostId || !agentSessionId || !providerId || !nativeSessionId) return
-    const controller = new AbortController()
-    void api.sessions.readHistory({ hostId, agentSessionId }, { source: 'native', limit: 24, maxBytes: 128 * 1024 }, { signal: controller.signal }).then(page => {
-      if (controller.signal.aborted) return
-      if (page.nativeSource?.providerId !== providerId || page.nativeSource.nativeSessionId !== nativeSessionId) {
-        setReading({ key, sample: null, detail: 'The original native source could not be confirmed.' })
-      } else setReading({ key, sample: agentTurnThroughput(page) })
-    }, cause => {
-      if (!controller.signal.aborted) setReading({ key, sample: null, detail: presentError(cause) })
-    })
-    return () => controller.abort()
+    if (!active) { setReading(undefined); return }
+    if (!hostId || !agentSessionId || !providerId || !nativeSessionId) return
+    let expiry: ReturnType<typeof setTimeout> | undefined
+    setOffline(undefined)
+    const stop = observeModelUsage({ hostId, agentSessionId, providerId, nativeSessionId }, usage => {
+      clearTimeout(expiry)
+      const sample = usage.turn?.samples.at(-1)
+      const age = sample ? usage.observedAt - sample.at : Infinity
+      const expired = age < 0 || age >= 60000
+      setReading({ key, usage, expired })
+      if (!expired && !usage.turn?.ended) expiry = setTimeout(() => setReading({ key, usage, expired: true }), 60000 - age)
+    }, cause => { clearTimeout(expiry); setReading({ key, detail: presentError(cause) }) }, () => setOffline(key))
+    return () => { stop(); clearTimeout(expiry) }
   }, [active, key, agentSessionId, hostId, providerId, nativeSessionId])
-  const current = reading?.key === key ? reading : undefined
-  const sample = current?.sample
-  const basis = sample ? [
-    `${format.format(sample.outputTokens)} output tokens / ${format.format(sample.durationMs / 1000)}s elapsed`,
-    sample.completedAt === null ? null : new Date(sample.completedAt).toLocaleTimeString()
-  ].filter(Boolean).join(' · ') : null
-  const metric: ToolkitStatusMetric = {
+  const current = reading?.key === key && active ? reading : undefined
+  const usage = current?.usage
+  const live = state === 'working' || state === 'waiting' || state === 'blocked'
+  const turn = usage?.turn && (!turnId || turnId === usage.turn.id) && !(live && usage.turn.ended)
+    && !(state === 'done' && !usage.turn.ended) ? usage.turn : undefined
+  const completed = usage?.completed
+  const last = turn?.samples.at(-1)
+  const paused = turn?.waiting || state === 'waiting' || state === 'blocked'
+  const average = turn?.measuredMs ? turn.measuredTokens * 1000 / turn.measuredMs : null
+  const rate = turn?.ended ? average : !paused && !current?.expired ? last?.rate : undefined
+  const elapsed = completed && completed.outputTokens * 1000 / completed.durationMs
+  const detail = current?.detail ?? (!agent ? 'Select an Agent to observe.' : !nativeSessionId ? 'Original native history is unconfirmed.' :
+    !current ? 'Reading recent native history…' : paused ? 'Waiting for the next measured interval.' :
+      current.expired && last ? 'The previous sample has expired.' : 'No paired native timing in this window.')
+  const wall: ToolkitStatusMetric = {
     id: 'throughput', label: 'Last completed turn', shortLabel: 'Turn',
-    value: sample ? `${format.format(sample.tokensPerSecond)} tok/s` : null,
-    detail: basis ?? current?.detail ?? (!agent ? 'Select an Agent to observe.' : !nativeSessionId ? 'Original native history is unconfirmed.' :
-      !current ? 'Reading recent native history…' : 'Recent records lack matching output tokens and elapsed turn time.')
+    value: elapsed === undefined ? null : format.format(elapsed) + ' tok/s',
+    detail: completed ? [count.format(completed.outputTokens) + ' output tokens / ' + format.format(completed.durationMs / 1000) + 's elapsed',
+      completed.at === undefined ? null : new Date(completed.at).toLocaleTimeString()].filter(Boolean).join(' · ') : turn ? 'No completed turn with both output and duration in this window.' : detail
   }
+  const measured: ToolkitStatusMetric = {
+    id: 'throughput', label: turn?.ended ? 'Measured intervals' : 'Recent active estimate',
+    shortLabel: turn?.ended ? 'Avg' : 'TPS',
+    value: rate == null ? null : '≈' + format.format(rate) + ' tok/s',
+    detail: rate != null && last ? new Date(last.at).toLocaleTimeString() : detail
+  }
+  const metric = rate != null ? measured : turn && !turn.ended && turn.outputTokens !== undefined
+    ? { ...measured, label: 'Current turn output', shortLabel: 'Out', value: format.format(turn.outputTokens) + ' tok' }
+    : completed && !live && (!turnId || completed.id === turnId) && (!usage?.turn || completed.id === usage.turn.id) ? wall : measured
   return <ToolkitPopover {...selection} toolId={AGENT_OBSERVATION_TOOL_ID} name="Agent observation" icon={<AgentIcon size={14} aria-hidden="true" />} metrics={showMetrics ? [metric] : undefined} onVisibleChange={onVisible}>
     {close => <>
       <header className="performance-header"><div className="performance-title"><AgentIcon size={15} /><h2>Agent observation</h2></div><button type="button" className="performance-icon-button" data-toolkit-close aria-label="Close Agent observation" onClick={close}><CloseIcon size={14} /></button></header>
       <div className="performance-body">
         {agent ? <p className="performance-note">{agent.label} · {agent.providerLabel} · {agent.hostId}</p> : null}
-        <ToolkitStatusMetricDetails metrics={[metric]} />
-        <p className="performance-note">Turn throughput uses elapsed wall time, including tool use and waiting. Live model generation speed is unavailable from this observation.</p>
+        {offline === key && <p className="performance-note">Automatic updates unavailable. Refresh to retry.</p>}
+        {turn && <section className="usage-speed" aria-label="Active output estimate">
+          <div className="usage-speed__head"><span>{turn.ended ? 'Measured average' : paused ? 'Waiting' : 'Recent speed'}</span>
+            <strong>{measured.value ?? '—'}</strong></div>
+          {turn.samples.length > 1 && <PerformanceTrend key={turn.id} live={!turn.ended && !paused && !current?.expired} color="var(--green)" unit="tok/s" label="Estimated speed"
+            points={turn.samples.map(point => ({ id: String(point.at), at: point.at, value: Number(point.rate.toFixed(1)) }))} />}
+          <dl>{[['Output', turn.outputTokens], ['Avg · tok/s', average], ['Peak · tok/s', last && Math.max(...turn.samples.map(s => s.rate))]].map(([label, value]) =>
+            <div key={label}><dt>{label}</dt><dd>{typeof value === 'number' ? (label === 'Output' ? count : format).format(value) : '—'}</dd></div>)}</dl>
+          <p className="performance-note">{measured.detail}{turn.measuredMs > 0 && <> · {count.format(turn.measuredTokens)} tokens in {format.format(turn.measuredMs / 1000)}s measured</>}</p>
+          <p className="performance-note">Estimates exclude paired tool waits and include first-token latency.</p>
+        </section>}
+        <ToolkitStatusMetricDetails metrics={[wall]} />
+        {completed && <p className="performance-note">Turn time includes tools, approvals and network waits.</p>}
       </div>
       <div className="performance-actions">
         <button type="button" onClick={() => setRefresh(value => value + 1)}>Refresh</button>

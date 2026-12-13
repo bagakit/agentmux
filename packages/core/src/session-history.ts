@@ -196,7 +196,16 @@ export function normalizeSessionHistoryMetrics(item: { metrics?: unknown; metric
         }
         if (Object.keys(usage).length) metrics.usage = usage
       }
-      if (metrics.durationMs !== undefined || metrics.usage !== undefined) result.metrics = metrics
+      if (value.turnStart === true && value.scope === 'turn') metrics.turnStart = true
+      if (value.response !== undefined) {
+        const response = optionalObject(value.response)
+        const label = (v: unknown): v is string => typeof v === 'string' && v.length <= 512 && !!v.trim() && !/[\u0000-\u001f\u007f]/u.test(v)
+        if (response && label(response.id) && Number.isSafeInteger(response.outputTokens) && Number(response.outputTokens) >= 0) {
+          metrics.response = { id: response.id, outputTokens: Number(response.outputTokens),
+            ...(label(response.model) ? { model: response.model } : {}) }
+        }
+      }
+      if (metrics.turnStart || metrics.response || metrics.durationMs !== undefined || metrics.usage !== undefined) result.metrics = metrics
       else invalid.push('unreported values')
     }
   }

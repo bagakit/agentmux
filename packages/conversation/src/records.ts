@@ -105,6 +105,10 @@ export type AgentSessionHistoryMetrics = {
   /** Native wall-clock elapsed milliseconds, not inference time or a locally started timer. */
   durationMs?: number
   usage?: AgentSessionHistoryTokenUsage
+  /** Explicit native boundary. No start time is inferred from a message. */
+  turnStart?: true
+  /** One native response, independent of any cumulative turn counters above. */
+  response?: { id: string; model?: string; outputTokens: number }
 }
 
 /** A result of the original native turn, never current activity or task acceptance. */

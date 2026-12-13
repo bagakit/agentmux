@@ -175,7 +175,8 @@ export function createClaudeNativeHistory<Text extends { length: number }, Conte
           outputTokens: object(message.usage)?.output_tokens,
           totalTokens: object(message.usage)?.total_tokens,
           cachedInputTokens: object(message.usage)?.cache_read_input_tokens
-        } }
+        }, ...(message.id && object(message.usage)?.output_tokens !== undefined
+          ? { response: { id: message.id, model: message.model, outputTokens: object(message.usage)?.output_tokens } } : {}) }
       }) : {}),
       ...(kind === 'system-message' ? { title: systemOriginInput ? originKind === 'task-notification' ? 'Task notification' : 'Claude system input' : 'System instructions' }
         : queuedInput && kind === 'user-message' ? { title: '运行中追加' } :
