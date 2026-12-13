@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createRequire, isBuiltin } from 'node:module'
 import { existsSync } from 'node:fs'
-import { mkdtemp, mkdir, readFile, writeFile, rm, readdir, realpath } from 'node:fs/promises'
+import { copyFile, mkdtemp, mkdir, readFile, writeFile, rm, readdir, realpath } from 'node:fs/promises'
 import { join, resolve, relative, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runProbeProcess, listProbeProcesses, stopProbeProcesses } from './probe-process.mjs'
@@ -70,6 +70,10 @@ export async function verifyWorkbenchRestart({ root, evidence }) {
   }
   await mkdir(evidence, { recursive: true })
   try {
+    // The terminal loader resolves a sibling CJS file generated at package build
+    // time. Supply that same dependency next to this private Main bundle.
+    const headless = join(root, 'packages/terminal-semantics/src/headless.ts')
+    await copyFile(createRequire(headless).resolve('@xterm/headless'), join(temporary, 'xterm-headless.cjs'))
     const { bundleIdentityRuntime } = await import(pathToFileURL(join(root, 'packages/identity/scripts/runtime-bundle.mjs')).href)
     const identityRuntime = await bundleIdentityRuntime(), identityRuntimeSource = join(temporary, 'identity-runtime-source.mjs')
     await writeFile(identityRuntimeSource, `export const identityRuntimeSource = ${JSON.stringify(identityRuntime.source)};\n`)
@@ -113,7 +117,7 @@ export async function verifyWorkbenchRestart({ root, evidence }) {
           // when the current modules are bundled into this private executable.
           const loader = args.path.endsWith('.tsx') ? 'tsx' : args.path.endsWith('.ts') ? 'ts' : 'js'
           const transformed = await transform(original, { loader, format: 'esm', target: 'node24', define: {
-            'import.meta.url': JSON.stringify(pathToFileURL(args.path).href), 'import.meta.dirname': JSON.stringify(dirname(args.path)) } })
+            'import.meta.url': JSON.stringify(pathToFileURL(args.path === headless ? main : args.path).href), 'import.meta.dirname': JSON.stringify(dirname(args.path)) } })
           return { contents: transformed.code, loader: 'js' }
         })
       } }] })
