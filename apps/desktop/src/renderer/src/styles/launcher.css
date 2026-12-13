@@ -148,6 +148,7 @@
 @keyframes launcher-browser-open { from { opacity: 0; clip-path: inset(0 28% 0 0 round var(--radius)); } to { opacity: 1; clip-path: inset(0 0 0 0 round var(--radius)); } }
 .launcher-note-composer { margin-top: var(--sp-2); min-height: 6rem; max-height: 10rem; }
 .launcher-note-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); margin-top: var(--sp-3); }
+.launcher-note-actions > button { flex: none; white-space: nowrap; }
 .launcher-note-actions > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-3); font-size: var(--fs-meta); }
 .launcher-restores { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-5); }
 .launcher-restore { display: inline-flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border: 0; border-radius: var(--radius-sm); color: var(--text-3); background: transparent; font-size: var(--fs-meta); cursor: pointer; }
