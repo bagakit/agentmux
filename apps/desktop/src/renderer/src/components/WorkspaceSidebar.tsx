@@ -421,7 +421,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
                 [...device.hostIds, ...device.opened].some(id => sourceFolders.forHost(id, device.context).length > 0)} />)}
           </div>
         </SpaceFolderImages>
-        {filtering ? <p className="space-tree-empty space-devices-empty" role="status">No matching Projects</p> : null}
+        {filtering ? <p className="space-tree-empty space-devices-empty" role="status">No matches in loaded Spaces</p> : null}
       </div>
       <TopicCategoryDialog target={projectEditor} onClose={() => setProjectEditor(null)} returnFocus={() => projectInvoker.current}
         onCreated={category => {

@@ -126,15 +126,18 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
     }))
   }, [catalog, entries, workspace, bindings])
 
-  function moteSection(objects: typeof motes) {
-    const label = 'Motes', key = 'space:motes', heading = label
+  const moteLabel = 'Motes'
+  const directoryMotes = showArchived ? motes : moteDirectoryTopics(motes, 'new-targets')
+  const matchedMotes = filtering ? directoryMotes.filter(topic =>
+    matchesSpaceQuery(query, moteLabel, topic.title, topic.summary, scratchTopicPhysicalPath(workspace, topic), workspace.hostId)) : directoryMotes
+  function moteSection() {
+    const key = 'space:motes'
     const expanded = filtering || collapsedGroups[key] !== true
-    const byId = new Map(objects.map((topic) => [topic.id, topic]))
-    const filtered = objects.filter((topic) => matchesSpaceQuery(query, heading, label, topic.title, topic.summary, scratchTopicPhysicalPath(workspace, topic), workspace.hostId))
-    const ids = partitionPinned(orderTopics(filtered.map((topic) => topic.id), order), pinned ?? [])
-    const sectionSessions = objects.flatMap((topic) => byTopic.get(topic.id) ?? [])
-    return <nav className="space-section space-motes-section" aria-label={heading}>
-      <div className="space-category-heading"><SpaceSectionHeader label={heading} count={objects.length} icon={<MoteIcon size={14} />}
+    const byId = new Map(matchedMotes.map(topic => [topic.id, topic]))
+    const ids = partitionPinned(orderTopics(matchedMotes.map(topic => topic.id), order), pinned ?? [])
+    const sectionSessions = directoryMotes.flatMap(topic => byTopic.get(topic.id) ?? [])
+    return <nav className="space-section space-motes-section" aria-label={moteLabel}>
+      <div className="space-category-heading"><SpaceSectionHeader label={moteLabel} count={directoryMotes.length} icon={<MoteIcon size={14} />}
         countLabel={directoryStatus || !ids.length ? null : String(ids.length)}
         expanded={expanded} filtering={filtering} onToggle={() => toggleGroup(key)}
         navigationId={key} createLabel="Create Mote" onCreate={() => createTopic('mote')}
@@ -143,7 +146,6 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
           onClick={() => setShowArchived(value => !value)}><ThemeActionArchiveIcon size={13} />
           {!directoryStatus && archivedCount > 0 ? <span>{archivedCount}</span> : null}</button>}
         activity={!expanded && sectionSessions.some((session) => session.kind === 'agent') ? <ProjectActivity compact visible={visible} sessions={sectionSessions} /> : undefined} /></div>
-      {filtering && !directoryStatus && ids.length === 0 ? <p className="space-tree-empty" role="status">No matching {label}</p> : null}
       <div className="mote-directory" data-mote-directory-view={directoryView} style={{ '--mote-directory-avatar-size': `${avatarSize}px` } as CSSProperties}>
       {expanded ? ids.map((id) => {
         const topic = byId.get(id)!
@@ -263,8 +265,9 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
       {uncategorized.size && !filtering ? <p className="space-tree-empty" role="status">Project not confirmed for {uncategorized.size} Topic{uncategorized.size === 1 ? '' : 's'}. Open All Topics to access them.</p> : null}
     </nav>
   }
-  return <div ref={tree} className="space-topics-tree">
-    {moteSection(showArchived ? motes : moteDirectoryTopics(motes, 'new-targets'))}
+  const searchEmpty = status === 'ready' && !matchedMotes.length && !results.length
+  return <div ref={tree} className="space-topics-tree" data-search-empty={filtering ? searchEmpty : undefined}>
+    {moteSection()}
     {topicSection()}
     <MoteArchiveNotice workspaceId={workspace.id} issue={archive.issue} failure={archive.failure} />
     <MoteRenameDialog target={renameTarget ? { topic: renameTarget, workspace } : null} onClose={() => setRenameTarget(null)}
