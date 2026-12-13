@@ -274,7 +274,7 @@ and withdraw unused approvals. Treat the latest saved event as a receipt, not a 
 List with {target,after?}. Only this Mote's private current Main can consume its grant.
 Use {subscriptionId} for the shared profile, one incremental sync page or default
 event previews. Collection and review are separate. Check issue, more and collectedAt.
-The first attempt fixes the original 24-hour window even if it fails. If a continuation
+The first sync keeps its original seven-day window across retries. If a continuation
 fails and the adapter supports reopening a window, use `context sync` with
 `{"subscriptionId":"project-a","restartWindow":true}` to reread the same unfinished
 window from its first page. Already stored messages and review positions are preserved.
