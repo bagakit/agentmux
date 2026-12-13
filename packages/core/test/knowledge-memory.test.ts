@@ -376,8 +376,10 @@ it('rejects uncertain structured identities before opening any file and preserve
 const northRoute = '- 周一 [北区](refs/dispatch.md)'
 const sharedIndex = 'User note\r\n' + route + '\r\n' + northRoute + '\r\n'
 const north = { ...scope, scopeRef: 'north' }
-it('selects one reviewed navigation row and keeps verified same-file neighbors through changes and a withdrawal', async () => {
+it.each(['', '\n', '\r\n'])('keeps the reviewed same-file neighbor readable when the withdrawal includes %j', async ending => {
   const f = fixture()
+  const eol = ending || '\n'
+  f.data.set(path, original + eol + other)
   f.data.set(index, sharedIndex)
   const startEast = f.begin()
   for (const keepLines of [undefined, [route], ['wrong'], [northRoute, 'invented']]) {
@@ -391,7 +393,8 @@ it('selects one reviewed navigation row and keeps verified same-file neighbors t
   const east = await f.finish(first.ticket!, f.draft())
   expect(east.status).toBe('current')
   const second = await f.submit({ ...f.begin('replace', undefined, 'second'), ...north, previousLine: northRoute })
-  const edit = { ...f.draft('北区周四', other), keep: [] }
+  const neighbor = '- `memory:north` 北区周四'
+  const edit = { ...f.draft(neighbor, other), keep: [] }
   const finish = { ...north, action: 'finish' as const, ticket: second.ticket!, draft: edit }
   const keepEast = [{ scopeRef: 'east', text: '东区周五' }]
   f.calls.length = 0
@@ -401,13 +404,16 @@ it('selects one reviewed navigation row and keeps verified same-file neighbors t
   expect(await f.inspect()).toMatchObject({ status: 'current', ticket: first.ticket, entryRevision: hash(f.body(path)) })
   const retired = await f.submit(f.begin('withdraw',first.ticket))
   expect((await f.inspect()).recall).toBe('withdrawn')
-  const remove = { ...f.draft('', '东区周五'), keep: [] }
+  const remove = { ...f.draft('', '东区周五' + ending), keep: [] }
+  f.calls.length = 0
   expect((await f.submit({ ...scope, action: 'finish', ticket: retired.ticket!, draft: remove,
-    preserve: [{ scopeRef: 'north', text: '北区周四' }] })).status).toBe('withdrawn')
+    preserve: [{ scopeRef: 'north', text: neighbor }] })).status).toBe('withdrawn')
+  expect(f.calls).toEqual(['read MEMORY.md', 'read refs/dispatch.md', 'save refs/dispatch.md',
+    'read refs/dispatch.md', 'save MEMORY.md', 'read MEMORY.md'])
   expect((await f.inspect()).status).toBe('withdrawn')
-  expect(await f.submit({ ...north, action: 'inspect' })).toMatchObject({ status: 'current', ticket: second.ticket })
-  expect(f.body(path)).not.toContain('东区')
-  expect(f.body(path)).toContain('北区周四')
+  expect(await f.submit({ ...north, action: 'inspect', includeContent: 'entry' }))
+    .toMatchObject({ status: 'current', ticket: second.ticket, content: neighbor })
+  expect(f.body(path)).toBe('<!-- amux-withdrawn:' + retired.ticket + ' -->' + eol + neighbor)
   expect(f.body(index).split('<!-- amux-memory:')).toHaveLength(3)
   expect(f.body(index).split('\r\n')).toHaveLength(4)
 })
