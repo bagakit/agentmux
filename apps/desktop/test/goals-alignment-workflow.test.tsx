@@ -17,6 +17,7 @@ import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
 import { GlobalBoardSurface } from '../src/renderer/src/components/GlobalBoardSurface'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { api } from '../src/renderer/src/lib/api'
+import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { useAppStore, currentCoreSpatialGraph, prepareRendererUpdate } from '../src/renderer/src/store'
 import { readGoalDiscussionBinding } from '../../host/src/goal-discussion-bindings'
 import { serializeMoteQuickMode } from '../../host/src/mote-quick-mode'
@@ -475,6 +476,19 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     await act(async () => useAppStore.setState({ sessions: [related, { ...unrelated, latestOutputBytes: 99999, updatedAt: _reshape_fixtureEpoch(0, 0, 9) }], tabs: { ...useAppStore.getState().tabs } }))
     expect(commits.mock.calls.length).toBe(count)
   })
+})
+
+it('suggests the launcher choice independently of the active Mote Tab and honors the saved Mote configuration', async () => {
+  await save(proposal, true)
+  const current = useAppStore.getState().config!, launcher = useLauncherState.getState()
+  await writeFile(join(discussion.topic.physicalDirectoryPath!, 'MOTE.md'), serializeMoteQuickMode('', { executorId: discussion.primary.executorId }))
+  useAppStore.setState({ config: { ...current, executors: { ...current.executors, alternate: { ...current.executors[discussion.primary.executorId]!, label: 'Launcher choice' } } } })
+  useLauncherState.setState({ executors: { [SCRATCH_WORKSPACE_ID]: 'alternate' } })
+  try {
+    await useAppStore.getState().requestDemandPmoTask('goal', 'grounding')
+    expect(host.bodies('demand.discuss')).toMatchObject([{ initialExecutorId: 'alternate', mode: 'grounding' }])
+    expect((await owner.get('goal'))?.discussionIntent?.executorId).toBe(discussion.primary.executorId)
+  } finally { useLauncherState.setState(launcher, true) }
 })
 
 it('requests a check for the exact Goal before offering acceptance of unverified results', async () => {

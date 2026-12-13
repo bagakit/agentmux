@@ -258,11 +258,40 @@ describe('actual mobile Goal panel consumer', () => {
     expect(f.calls.some(call => call.method === 'goal.focus')).toBe(false)
     expect(view.element.textContent).toContain('不能在当前 Mac 上打开这个目标')
   })
+  it('uses only current report provenance and never assumes a human accepted the result', async () => {
+    const f = goalFixture(), item = f.state.goal
+    item.status = 'in_review'
+    item.grounding = { alignmentRevision: 1, summary: '原成果', checks: [{ criterionId: 'criterion', outcome: 'met', evidence: ['proof.md'], note: '原证据' }], submissionId: 'first', acceptedAt: null }
+    item.resultScope = { submissionId: 'first', ticketOnly: ['criterion'] }
+    const view = await mount(renderPanel(f)); await click(button(view.element, `查看目标 ${goal.title}`))
+    const read = async () => click(button(view.element, '刷新目标状态'))
+    expect(view.element.textContent).toContain('仅有工单证据')
+    expect(view.element.textContent).toContain('待核对整体目标')
+    item.grounding.submissionId = 'replacement'
+    item.grounding.checks[0]!.evidence = []
+    await read()
+    expect(view.element.textContent).not.toContain('仅有工单证据')
+    expect(view.element.textContent).toContain('结果待核验')
+    item.grounding.checks[0]!.evidence = ['renewed.md']
+    item.closeoutHandoff = { operationId: 'handoff', basis: 'basis', hostId: 'mac', agentSessionId: 'mote', delivery: 'confirmed' }
+    await read()
+    expect(view.element.textContent).toContain('已交给 Mote 核验')
+    expect(view.element.textContent).not.toContain('等待人验收')
+    item.grounding.acceptedAt = 4
+    item.status = 'done'
+    await read()
+    expect(view.element.textContent).toContain('已验收')
+    expect(view.element.textContent).not.toContain('已由人确认验收')
+    item.alignment!.revision++
+    await read()
+    expect(view.element.textContent).toContain('旧报告曾通过验收')
+    expect(f.calls.every(call => call.method === 'goal.ls' || call.method === 'goal.inspect')).toBe(true)
+  })
   it('requires scope confirmation, shows original acceptance separately, and starts only the exact selected Core Session', async () => {
     const f = goalFixture(); f.state.goal.grounding = { alignmentRevision: 1, summary: '原成果', checks: [{ criterionId: 'criterion', outcome: 'met', evidence: ['relative/result.md'], note: '原证据' }], submissionId: 'original-submission', acceptedAt: null }
     f.state.goal.alignment!.confirmedAt = null
     const view = await mount(renderPanel(f)); await click(button(view.element, `查看目标 ${goal.title}`))
-    expect(view.element.textContent).toContain('等待人验收'); expect(view.element.textContent).toContain('relative/result.md')
+    expect(view.element.textContent).toContain('目标待确认'); expect(view.element.textContent).not.toContain('等待人验收'); expect(view.element.textContent).toContain('relative/result.md')
     expect(view.element.textContent).toContain('Agent 报告已达成'); expect(view.element.textContent).not.toContain('已满足')
     const sections = [...view.element.querySelectorAll('.mobile-goal-work > .mobile-goal-section')]
     expect(sections[1]?.textContent).toContain('成果与验收')

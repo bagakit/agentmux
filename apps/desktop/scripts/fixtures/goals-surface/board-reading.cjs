@@ -99,6 +99,11 @@ function sample() {
     { ...base, id: 'workspace-check', title: 'Verify the original workspace', status: 'done', alignment: {
       summary: 'Keep working in the same workspace.', revision: 1, confirmedAt: null, openQuestions: [], criteria: [{ id: 'workspace', text: 'Restore the same workspace.' }] } }
   ]
+  if (process.env.AGENTMUX_BOARD_REMINDER_ONLY === '1') {
+    for (let index = 1; index <= 20; index++) inventory.push({
+      ...base, id: 'earlier-' + index, title: 'Review workspace snapshot ' + index, status: 'cancelled', cancelledAt: createdAt + index * 86_400_000
+    })
+  }
   const observations = Object.fromEntries(inventory.map(goal => [goal.id, { goalId: goal.id, goalUpdatedAt: goal.updatedAt,
     delegations: [], diskDurability: 'confirmed', dispatches: goal.dispatches ?? [] }]))
   observations[plannedGoal.id].plan = plannedGoal.plan
@@ -116,6 +121,71 @@ function sample() {
 }
 
 const q = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
+
+// Hold the passed plan and report constant. Only an open question or handoff changes the next step.
+async function reviewSteps({ evaluate, size, click, capture, waitFor, paint, result }) {
+  const sampleGoals = sample().inventory
+  const review = sampleGoals.find(goal => goal.id === 'review-recovery')
+  const createdAt = Date.now() - 3_600_000
+  const base = { ...review, createdAt, updatedAt: Date.now(), alignment: { ...review.alignment, confirmedAt: createdAt } }
+  const { plan, planState } = sampleGoals.find(goal => goal.id === 'multi-review-plan')
+  const decision = { id: 'storage', basis: 'restore', question: 'Which copy should we keep?', context: 'The local and shared copies both reopened.',
+    askedAt: base.updatedAt, askedBy: { hostId: 'local', agentSessionId: 'review-mote', runtimeId: 'workspace' }, recommendedId: 'shared',
+    options: [{ id: 'shared', label: 'Shared copy', consequence: 'Keep the shared workspace as the team default.' },
+      { id: 'local', label: 'Local copy', consequence: 'Use the restored copy on this Mac.' }] }
+  const handoff = sampleGoals.find(goal => goal.id === 'handed-off-closeout').closeoutHandoff
+  const cases = [
+    ['verify-scope', 'Check restored documents', 'Check coverage', 'Scope to check', {}],
+    ['awaiting-decision', 'Choose the restored workspace', 'Decision needed', 'Decision needed', { decisionRequests: [decision] }],
+    ['mote-verifying', 'Verify the saved session', 'Mote verifying', 'Mote verifying', { closeoutHandoff: handoff }],
+    ['handoff-unconfirmed', 'Check unsent drafts', 'Handoff unconfirmed', 'Handoff unconfirmed',
+      { closeoutHandoff: { ...handoff, operationId: 'pending-handoff', delivery: 'unconfirmed' } }]
+  ]
+  const inventory = cases.map(([id, title, , , patch]) => ({
+    ...base, id, title, ...patch, closureBasis: 'workspace-' + id,
+    plan: { ...plan, nodes: plan.nodes.slice(0, 2) },
+    planState: { ...planState, nodes: planState.nodes.slice(0, 2), total: 2, done: 2, next: [] },
+    grounding: { ...base.grounding, submissionId: id }, resultScope: { submissionId: id, ticketOnly: ['restored'] }
+  }))
+  const observations = Object.fromEntries(inventory.map(goal => [goal.id, { goalId: goal.id, goalUpdatedAt: goal.updatedAt,
+    diskDurability: 'confirmed', delegations: [], plan: goal.plan, planState: goal.planState, grounding: goal.grounding, resultScope: goal.resultScope }]))
+  const input = JSON.stringify({ inventory, observations, loops: [] })
+  result.source = { kind: 'portable-review-steps', sha256: createHash('sha256').update(input).digest('hex'), goals: inventory.length }
+  await evaluate('goalsWorkScenes.readBoard(' + input + ')')
+  await waitFor('Boolean(' + q('[aria-label="List view"]') + ')')
+  await click(q('[aria-label="List view"]'))
+  for (const [width, height, theme] of [[1520, 1040, 'dark'], [620, 880, 'light']]) {
+    await size(width, height)
+    await evaluate('goalsVisual.appearance(' + JSON.stringify(theme) + ')')
+    const take = async (name, selector) => {
+      const element = q(selector)
+      await evaluate(element + '.scrollIntoView({block:"center",inline:"nearest"})')
+      await paint()
+      assert.ok(await evaluate(element + '.checkVisibility() && document.documentElement.scrollWidth <= innerWidth'), name)
+      await capture(width + '-' + theme + '-' + name, width)
+    }
+    assert.equal(await evaluate(q('.goals-list [data-demand-id="mote-verifying"] .goals-row__next') + '.textContent'), 'Mote to check coverage')
+    await take('review-steps', '.goals-list')
+    for (const [id, , finish, caption] of cases) {
+      const report = '[data-goal-grounding-submission="' + id + '"]'
+      await click(q('.goals-list [data-demand-id="' + id + '"] .goals-row__copy > strong'))
+      await waitFor('Boolean(' + q(report) + ')')
+      const status = await evaluate(q(report + ' .goal-review__status') + '.textContent')
+      assert.equal(status, caption)
+      if (id === 'verify-scope') assert.equal(await evaluate(q(report + ' [data-goal-grounding].primary-button') + '?.textContent.trim()'), 'Verify scope')
+      if (id === 'awaiting-decision') await take(id + '-question', '.goal-decision')
+      await take(id + '-report', report + ' .goal-review__cover')
+      const boundary = '[data-goal-plan-boundary="finish"]'
+      const label = await evaluate(q(boundary + ' small') + '.textContent')
+      assert.equal(label, finish)
+      assert.equal(await evaluate('document.querySelectorAll(\'[data-goal-plan-node][data-goal-plan-state="done"]\').length'), 2)
+      await take(id + '-plan', boundary)
+      result.observations.push({ width, id, status, label })
+      await click(q('[aria-label="Back to goals"]'))
+      await waitFor('Boolean(' + q('.goals-list') + ')')
+    }
+  }
+}
 const goalRow = id => '.goals-board [data-demand-id=' + JSON.stringify(id) + ']'
 const pressEnter = async session => {
   for (const type of ['rawKeyDown', 'char', 'keyUp']) await session.sendCommand('Input.dispatchKeyEvent', {
@@ -194,11 +264,24 @@ async function reviewReminder({ id, evaluate, size, click, pointer, capture, wai
     await waitFor(q('.goals-detail') + '?.dataset.goalDetailId === ' + JSON.stringify(id))
     await click(q('[aria-label="Back to goals"]'))
     await waitFor('Boolean(' + row + ')')
+    const finished = q('[data-goal-flow-stage="finished"]')
+    const historySize = 'document.querySelectorAll(".goals-history [data-demand-id]").length'
+    assert.ok(await evaluate(finished + '.textContent.includes("Finished")'))
+    await click(finished)
+    await waitFor(historySize + ' === 20')
+    assert.equal(await evaluate('Boolean(' + q('[data-goal-spotlight]') + ')'), false)
+    await take(theme + '-compact-finished', width)
+    await click(q('.goals-history > button'))
+    await waitFor(historySize + ' === 21')
+    await click(q('[data-goal-flow-all]'))
+    await waitFor(historySize + ' === 0 && Boolean(' + row + ')')
+    await take(theme + '-compact-all', width)
     await click(compact)
   }
 }
 
 module.exports = async ({ evaluate, size, click, pointer, capture, waitFor, paint, result, debuggerSession }) => {
+  if (process.env.AGENTMUX_GOAL_REVIEW_STEPS_ONLY === '1') return reviewSteps({ evaluate, size, click, capture, waitFor, paint, result })
   const snapshot = process.env.AGENTMUX_BOARD_READING_SNAPSHOT
   const source = snapshot ? await readFile(snapshot) : Buffer.from(JSON.stringify(sample()))
   const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal, readyGoal, reviewGoal, unverifiedReviewGoal, retainedGoal, archivedGoal, needsVerification, needsAdvance, advancing } = input
@@ -529,14 +612,15 @@ module.exports = async ({ evaluate, size, click, pointer, capture, waitFor, pain
     await take(width + '-' + theme + '-compact-board', width)
     if (!snapshot) {
       const compactCard = q(goalRow(unverifiedGoal))
-      const compactBtn = `${compactCard}.parentElement.querySelector('[data-goal-closeout-handoff] button')`
+      const compactBtn = q('[data-goal-next-entry="' + unverifiedGoal + '"]')
+      assert.equal(await evaluate(`${compactBtn}?.getAttribute('aria-label')`), 'Review handoff')
       await evaluate(`${compactCard}.scrollIntoView({block:'nearest', inline:'nearest'})`)
       await evaluate(`${compactCard}.focus()`)
       for (const type of ['rawKeyDown', 'keyUp']) await debuggerSession.sendCommand('Input.dispatchKeyEvent', {
         type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9
       })
       await paint()
-      assert.equal(await evaluate(`document.activeElement === ${compactBtn}`), true, 'Tab moves from compact board card to its compact handoff action')
+      assert.equal(await evaluate(`document.activeElement === ${compactBtn}`), true, 'Tab moves from the compact card to review before a new handoff')
       await take(width + '-' + theme + '-compact-board-focus', width)
       await evaluate(`${compact}.focus()`)
     }

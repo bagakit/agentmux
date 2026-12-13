@@ -8,7 +8,7 @@ import { decideGoalProgressSource, readContinuousProgressTaskSource, type GoalPr
 /**
  * Monitoring a Goal with a plan: the Supervisor's continuous progress keeps checking while any
  * node has work, keeps checking through unknown nodes (asking to reconcile), and pauses only for
- * human acceptance or a plan that cannot move. A Goal without a plan keeps its existing behavior.
+ * a result decision, an active handoff or a plan that cannot move. A Goal without a plan keeps its existing behavior.
  */
 const source = { kind: 'goal' as const, goalId: 'goal', alignmentRevision: 1 }
 const criteria = [{ id: 'api', text: 'API' }]
@@ -97,6 +97,23 @@ describe('Goal plan monitoring', () => {
     reported.checks[0]!.evidence = ['tests/api.log']
     expect(decideGoalProgressSource(source, { ...g, grounding: reported })).toMatchObject({ action: 'pause', reason: expect.stringContaining('person to accept') })
     expect(decideGoalProgressSource(source, { ...g, grounding: { ...reported, acceptedAt: 12 } })).toMatchObject({ action: 'pause', reason: expect.stringContaining('been accepted') })
+  })
+
+  it('keeps the original handoff ahead of acceptance until its authority expires', () => {
+    const recipient = { operationId: 'transfer', agentSessionId: 'mote', hostId: 'local' }
+    const grant = { authorizedBy: { kind: 'user' as const, id: 'owner' }, workRound: 0, basis: 'original',
+      projectId: null, runtimeId: 'runtime', confirmedRevision: 1 }
+    const g = goal({ status: 'in_review', projectId: null, participations: [],
+      discussionInputs: [{ ...recipient, mode: 'closeout', runId: 'run', afterSubmissionId: null, prompt: 'Check outcomes',
+        agentMuxNote: 'Check the goal', closeout: grant }],
+      grounding: { alignmentRevision: 1, submissionId: 'original', summary: 'Review', acceptedAt: null,
+        checks: [{ criterionId: 'api', outcome: 'met', evidence: ['tests/api.log'], note: '' }] } })
+    const decision = () => decideGoalProgressSource(source, g)
+    expect(decision()).toMatchObject({ action: 'pause', reason: expect.stringContaining('original Mote handoff') })
+    g.participations = [{ ...recipient, kind: 'discussion', entryPoint: 'goal', id: 'delivered', recordedAt: 8 }]
+    expect(decision()).toMatchObject({ action: 'pause', reason: expect.stringContaining('Mote to verify') })
+    g.projectId = 'changed'
+    expect(decision()).toMatchObject({ action: 'pause', reason: expect.stringContaining('person to accept') })
   })
 
   it('reads only the original Goal and keeps the same input size as unrelated work and past attempts grow', async () => {

@@ -1,19 +1,20 @@
 import { createHash } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import base from './vitest.goal-current-work.config.mts'
 
-const consumer = resolve(import.meta.dirname, '../src/renderer/src/components/GlobalBoardSurface.tsx')
-const compactConsumer = resolve(import.meta.dirname, '../src/renderer/src/components/GoalsCollection.tsx')
-const teamConsumer = resolve(import.meta.dirname, '../src/renderer/src/components/GoalAgentGroup.tsx')
-const projection = resolve(import.meta.dirname, '../src/renderer/src/lib/global-demand-board.ts')
-const bypassedStage = 'const columns = useMemo(() => goalBoardColumns(visibleDemands, statusFilter), [visibleDemands, statusFilter])'
-const mergedCloseout = 'goalConclusion(goal).closed ? finished : pending'
-function withEvidence(source: string, changed: string, mutation: string) {
-  const evidence = process.env.GOALS_WORKFLOW_MUTATION_EVIDENCE
-  if (!evidence) return changed
-  const hash = (text: string) => createHash('sha256').update(text).digest('hex')
-  return `import {writeFileSync as __compactProof} from 'node:fs';__compactProof(${JSON.stringify(evidence)},${JSON.stringify(JSON.stringify({ originalSHA256: hash(source), loadedSHA256: hash(changed), mutation }) + '\n')});\n` + changed
+const surface = 'components/GlobalBoardSurface.tsx'
+const row = 'components/GoalsCollection.tsx'
+const mutations: Record<string, [string, string, string]> = {
+  'ignore-stage': [surface, 'goalBoardColumns(visibleDemands, statusFilter)', 'goalBoardColumns(filteredDemands, statusFilter)'],
+  'leak-history': [surface, 'setLimit(limit =>', 'if (showMatches) setHistoryLimit(matchLimit + historyPageSize)\n    setLimit(limit =>'],
+  'keep-scroll': [surface, 'collectionRef.current.scrollTop = 0', 'void collectionRef.current.scrollTop'],
+  'reverse-stage-order': ['lib/goal-groups.tsx', 'GOAL_STAGES.flatMap', '[...GOAL_STAGES].reverse().flatMap'],
+  'merge-closeout': ['lib/global-demand-board.ts', '!goalConclusion(goal).closed', 'false'],
+  'compact-done': [row, 'finished: GOAL_GROUP_LABELS.finished', "finished: 'Done'"],
+  'compact-keeps-preview': [row, '{board && !compact && !inHistory ? <GoalPlanThumbnail', '{board && !inHistory ? <GoalPlanThumbnail'],
+  'compact-keeps-verbose-team': ['components/GoalAgentGroup.tsx', 'const label = compact ? null : <GoalTeamMenu', 'const label = <GoalTeamMenu'],
+  'compact-keeps-tall-header': [surface, "data-goals-density={compactGoals && !selectedDemandId && !tickets ? 'compact' : 'regular'}", 'data-goals-density="regular"'],
+  'compact-drops-alert-mark': [row, 'const responsibilityAlert = compact && !inHistory ? goalResponsibilityAlert(demand) : null', 'const responsibilityAlert = null']
 }
 export default {
   ...base,
@@ -21,34 +22,17 @@ export default {
     name: 'goals-workflow-board-consumer-mutation',
     enforce: 'pre' as const,
     transform(source: string, id: string) {
-      const file = id.split('?')[0], mutation = process.env.GOALS_WORKFLOW_MUTATION
-      if (mutation === 'compact-keeps-preview' && file === compactConsumer) {
-        const original = '{board && !compact && !inHistory ? <GoalPlanThumbnail'
-        if (source.split(original).length !== 2) throw new Error('Expected one compact workflow preview consumer')
-        return withEvidence(source, source.replace(original, '{board && !inHistory ? <GoalPlanThumbnail'), mutation)
-      }
-      if (mutation === 'compact-keeps-verbose-team' && file === teamConsumer) {
-        const original = 'const label = compact ? null : <GoalTeamMenu'
-        if (source.split(original).length !== 2) throw new Error('Expected one compact team label consumer')
-        return withEvidence(source, source.replace(original, 'const label = <GoalTeamMenu'), mutation)
-      }
-      if (mutation === 'compact-keeps-tall-header' && file === consumer) {
-        const original = "data-goals-density={compactGoals && !selectedDemandId && !tickets ? 'compact' : 'regular'}"
-        if (source.split(original).length !== 2) throw new Error('Expected one compact header density consumer')
-        return withEvidence(source, source.replace(original, "data-goals-density=\"regular\""), mutation)
-      }
-      if (mutation === 'compact-drops-alert-mark' && file === compactConsumer) {
-        const original = 'const responsibilityAlert = compact ? goalResponsibilityAlert(demand) : null'
-        if (source.split(original).length !== 2) throw new Error('Expected one compact responsibility alert consumer')
-        return withEvidence(source, source.replace(original, 'const responsibilityAlert = null'), mutation)
-      }
-      if (mutation === 'merge-closeout' && file === projection) {
-        if (source.split(mergedCloseout).length !== 2) throw new Error('Expected one closeout lane projection')
-        return source.replace(mergedCloseout, 'finished')
-      }
-      if (mutation !== 'ignore-stage' || file !== consumer) return
-      if (source.split(bypassedStage).length !== 2) throw new Error('Expected exactly one Goals board column consumer')
-      return source.replace(bypassedStage, 'const columns = useMemo(() => goalBoardColumns(filteredDemands, statusFilter), [filteredDemands, statusFilter])')
+      const mutation = process.env.GOALS_WORKFLOW_MUTATION
+      if (!mutation) return
+      const [file, original, replacement] = mutations[mutation]!
+      if (id.split('?')[0] !== resolve(import.meta.dirname, '../src/renderer/src', file)) return
+      if (source.split(original).length !== 2) throw new Error('Expected one Goals consumer for ' + mutation)
+      const changed = source.replace(original, replacement)
+      const evidence = process.env.GOALS_WORKFLOW_MUTATION_EVIDENCE
+      if (!evidence) return changed
+      const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+      const record = { file, mutation, originalSHA256: hash(source), loadedSHA256: hash(changed) }
+      return `import {writeFileSync as __boardProof} from 'node:fs';__boardProof(${JSON.stringify(evidence)},${JSON.stringify(JSON.stringify(record) + '\n')});\n` + changed
     }
   }],
   test: { ...base.test, include: ['apps/desktop/test/goal-workflow-filter.test.tsx'], passWithNoTests: false }

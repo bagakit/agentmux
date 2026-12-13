@@ -5,7 +5,7 @@ const components = resolve(import.meta.dirname, '../src/renderer/src/components'
 const mutation = process.env.GOAL_TICKET_MUTATION
 const cuts: Record<string, [string, string, string]> = {
   project: ['GoalActiveTickets', '[owner.runtimeId, owner.namespace, projectId]', '[projectId]'],
-  decisions: ['GoalActiveTickets', "!stale && resultState === 'awaiting-acceptance'", 'true'],
+  decisions: ['GoalActiveTickets', "!stale && (resultState === 'awaiting-acceptance' || resultState === 'awaiting-decision')", 'true'],
   delivery: ['RemoteTicketDetail', 'item.operationId === status?.attempt?.delegationOperationId', 'true'],
   refresh: ['GoalActiveTickets', '<RemoteTicketDetail hostId=', '<RemoteTicketDetail key={rows.length} hostId='],
   queue: ['GlobalBoardSurface', "setStageFilter(current => current === 'you' ? null : 'you')", "setStageFilter(null)"],

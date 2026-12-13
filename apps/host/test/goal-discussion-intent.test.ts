@@ -8,6 +8,7 @@ import { createHostGoalDiscussions } from '../src/goal-discussions.js'
 import { ScratchTopics } from '../src/mote-resources.js'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '../src/mote-topic-model.js'
 import type { AgentMuxControlRequest } from '@agentmux/core/control'
+import { AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE } from '@agentmux/core/spatial-state'
 import { goalPmoOperation } from '../src/goal-pmo-origin.js'
 import { rpcControlRequest, assertControlResultTarget } from '../../../packages/core/src/rpc-business-codec.js'
 const cleanup: Array<() => Promise<void>> = []
@@ -89,6 +90,36 @@ it('retains the chosen Mote and exact first input after an uncertain creation ev
   await expect(f.owner.execute({ ...f.request, mode: 'grounding' }, actor)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
   expect(f.call).toHaveBeenCalledTimes(2)
 })
+it.each(['only verifier', 'explicit conversation', 'other Session', 'unrelated creation'] as const)(
+  'infers a first discussion configuration from original Mote membership (%s)', async scenario => {
+    const f = await fixture()
+    const target = { kind: 'new-agent' as const, spaceId: 'original-space', zoneId: 'original-zone', executorId: 'claude' }
+    const actor = { principal: { kind: 'user' as const, id: 'person' } }
+    const list = vi.spyOn(f.demands, 'list')
+    await expect(f.owner.execute({ ...f.request, mode: 'grounding', verificationTarget: target }, actor)).rejects.toThrow('native-boundary')
+    const saved = (await f.demands.get(f.request.demandId))!.verificationCreations![0]!
+    const operationId = scenario === 'unrelated creation' ? saved.operationId + '-other' : saved.operationId
+    f.bot()
+    const region = f.graph.regions[0]
+    f.graph.tabs[0].regionIds = [region.regionId]
+    region.creationOperationId = operationId
+    f.graph.resources[AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE] = { schema: 'agentmux.spatial-agent-open.v1', requests: {
+      [operationId]: { requestId: operationId, executorId: 'claude', digest: 'original', execution: { hostId: 'local', workspacePath: f.graph.zones[0].directoryPath },
+        agentSessionId: scenario === 'other Session' ? 'previous-occupant' : region.agentSessionId,
+        address: { tabId: region.tabId, regionId: region.regionId, spaceId: target.spaceId, zoneId: target.zoneId } }
+    } }
+    if (scenario === 'explicit conversation') {
+      f.graph.layouts.scratch = { groups: [{ id: 'group', tabOrder: [region.tabId] }] }
+      f.quick({ status: 'saved', defaults: { conversation: { hostId: 'local', tabId: region.tabId, regionId: region.regionId,
+        sessionId: region.agentSessionId, displayWorkspaceId: 'scratch', groupId: 'group' } } })
+    }
+    await seedStoredDemand(f.demands, { id: 'following', title: 'Another Goal' })
+    await expect(f.owner.execute({ ...f.request, demandId: 'following', requestId: 'following-request', initialExecutorId: 'codex' }, actor)).rejects.toThrow('native-boundary')
+    const next = f.call.mock.calls[1]![1] as any
+    expect(next.content.executorId).toBe(scenario === 'only verifier' ? 'codex' : 'claude')
+    expect(await f.owner.contextForSpatialOpen({ ...next, operation: 'agent.open', requestId: next.operationId })).toContain('Another Goal')
+    expect(list).not.toHaveBeenCalled()
+  })
 it('requires one complete verification destination, an explicit operation and a matching receipt', () => {
   const target = { kind: 'agent', hostId: 'local', agentSessionId: 'agent', tabId: 'tab', regionId: 'region' }
   const params = { goalId: 'goal', mode: 'grounding', verificationTarget: target, operationId: 'request' }

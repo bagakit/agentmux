@@ -288,6 +288,7 @@ export function goalPlanPreview(seed: (mode: string) => void, render: () => void
       ] }
       const results = [
         { goalId: 'release', title: 'Restore unsent drafts after an update', resultState: 'awaiting-acceptance' },
+        { goalId: 'coverage', title: 'Check recovery on every supported device', resultState: 'verify-scope' },
         { goalId: 'evidence', title: 'Verify the offline upgrade path', resultState: 'awaiting-evidence' },
         { goalId: 'report', title: 'Publish recovery notes', resultState: 'awaiting-report' }
       ].map(item => ({ ...item, ...project, nodes: [], goalUpdatedAt: first!.updatedAt, done: 1, total: 1 }))

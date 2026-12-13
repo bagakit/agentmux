@@ -123,9 +123,9 @@ it('exposes the choice through the compiled CLI and points the Supervisor back t
   for (const identity of [goalId, decisionId, operationId, 'goal inspect', 'decisionRequests']) expect(note).toContain(identity)
 })
 
-it('keeps a pending decision in the management view without making new work claimable', () => {
+it.each(['awaiting-decision', 'verify-scope'])('keeps %s in management without making completed work claimable', resultState => {
   const summary = { goalId, title: goal.title, goalUpdatedAt: 3, projectId: null, projectName: null,
-    done: 2, total: 2, resultState: 'awaiting-decision', nodes: [] }
+    done: 2, total: 2, resultState, nodes: [] }
   const result = { owner: { namespace: 'original', runtimeId: 'runtime' }, view: 'manage', goals: [summary] }
   expect(parseGoalDelegationRpcResult('goal.plan.active', result, { view: 'manage' })).toEqual(result)
   expect(() => parseGoalDelegationRpcResult('goal.plan.active', { ...result, view: 'claimable' }, { view: 'claimable' })).toThrow()

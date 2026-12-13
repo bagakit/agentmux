@@ -630,6 +630,11 @@ const client = {
       if (inspectFails) throw Error('原生消耗读取暂不可用，原会话仍可使用。')
       return { routeHostId: 'host-original', session: sessions.find(session => session.agentSessionId === (params.target as { agentSessionId: string }).agentSessionId), displayName: { override: '原 Agent', availability: 'observed' } }
     }
+    if (method === 'goal.discuss' && brandGoalScene === 'ticket') {
+      if (calls.filter(item => item.method === method).length === 1) throw Error('Mac 暂未确认核对请求。')
+      return { goal, receipt: { mode: 'grounding', route: 'rejected', reason: 'target-unavailable', operationId: params.operationId,
+        goalId: goal.id, hostId: null, agentSessionId: null } }
+    }
     if (method === 'goal.ls') {
       if (brandGoalScene === 'pending') await new Promise<never>((_resolve, reject) => { rejectBrandGoalRead = () => reject(Error('原目标目录读取尚未确认，已读内容和草稿保留。')) })
       return { goals: densityWorkfacesFixture ? densityGoals : brandGoalScene === 'empty' ? [] : [goal] }
@@ -856,9 +861,13 @@ function Scene() {
       publishClientEvent({ type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' } } as AgentMuxClientEvent)
       refresh(value => value + 1)
     },
-    setBrandGoalScene: (scene: 'empty' | 'pending' | 'long') => {
+    setBrandGoalScene: (scene: 'empty' | 'pending' | 'long' | 'ticket') => {
       brandGoalScene = scene
       Object.assign(goal, structuredClone(brandOriginalGoal))
+      if (scene === 'ticket') {
+        goal.status = 'in_review'
+        goal.resultScope = { submissionId: goal.grounding!.submissionId, ticketOnly: ['criterion-original'] }
+      }
       if (scene === 'long') { goal.title = '把研究资料、两个原始想法和保留完整上下文的长目标一起整理成可以开始的小实验'; goal.alignment!.confirmedAt = null }
       if (scene === 'pending') remountDensity(value => value + 1)
     },

@@ -21,6 +21,7 @@ async function originalMote(f: Awaited<ReturnType<typeof mobileWebFixture>>) {
   await mkdir(scratch)
   config.workspaces.push({ id: SCRATCH_WORKSPACE_ID, name: 'Original Mote Workspace', hostId: 'local', kind: 'folder', path: scratch })
   config.executors.codex = { ...config.executors.codex, command: join(f.native.root, 'managed.mjs'), args: [], env: { AGENTMUX_FAKE_READY_MODE: 'before', AGENTMUX_FAKE_NATIVE_RECORD: '1' }, injectAgentMuxGuide: false }
+  config.executors.verifier = { ...config.executors.codex, label: 'One-off verifier' }
   await writeFile(configurationPath, JSON.stringify(config))
   const mote = await new ScratchTopics().ensure({ id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: scratch }, PMO_TEAMS_TOPIC_ID)
   const spaceId = JSON.stringify(['local', mote.physicalDirectoryPath]), zoneId = 'original-mote-home'
@@ -260,17 +261,17 @@ it('verifies with a chosen Mote, new Agent or exact Session while preserving the
   const { goal } = await user.call('goal.create', { title: 'Inspect the whole goal', operationId: 'create-original', risk: 'low', confirmation: 'user' })
   const original = { goalId: goal.id, mode: 'grill' as const, operationId: 'clarify-original', executorId: 'codex' }
   const initial = await user.call('goal.discuss', original)
-  const stop = (id: string) => cleanup.push(async () => {
+  const stop = (id: string | null) => id && cleanup.push(async () => {
     const client = await f.native.client(), session = await client.readAgentSession(id)
     if (session) await client.stopAgent(id, session.run)
   })
-  stop(initial.receipt.agentSessionId!)
+  stop(initial.receipt.agentSessionId)
   const base = { goalId: goal.id, mode: 'grounding' as const }
   const next = await user.call('goal.create', { title: 'Another Goal needing verification', operationId: 'create-second', risk: 'low', confirmation: 'user' })
   const refused = await user.call('goal.discuss', { ...base, goalId: next.goal.id, executorId: 'wrong', operationId: 'wrong-default' })
   expect(refused.receipt).toMatchObject({ route: 'rejected', reason: 'executor-conflict', agentSessionId: null })
   const mote = { kind: 'mote' as const, spaceId, zoneId }
-  const chosen = { kind: 'new-agent' as const, spaceId, zoneId, executorId: 'codex' }
+  const chosen = { kind: 'new-agent' as const, spaceId, zoneId, executorId: 'verifier' }
   const input = { ...base, operationId: 'check-new-agent', verificationTarget: chosen }
   await expect(managed.call('goal.discuss', input)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   const result = await execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.discuss', demandId: goal.id, requestId: input.operationId, mode: 'grounding', verificationTarget: chosen })
@@ -279,6 +280,7 @@ it('verifies with a chosen Mote, new Agent or exact Session while preserving the
   const { agentSessionId, tabId, regionId, hostId } = result.receipt
   stop(agentSessionId)
   expect(agentSessionId).not.toBe(initial.receipt.agentSessionId)
+  expect((await f.client.readAgentSession(agentSessionId))?.executorId).toBe('verifier')
   expect(result.demand.supervisorSessionId).toBe(initial.goal.supervisorSessionId)
   expect(result.demand.closeoutHandoff).toBeUndefined()
   const existing = { kind: 'agent' as const, hostId, agentSessionId, tabId, regionId }
@@ -286,8 +288,9 @@ it('verifies with a chosen Mote, new Agent or exact Session while preserving the
   await expect(user.call('goal.discuss', { ...base, operationId: input.operationId })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
   const another = { ...base, verificationTarget: mote, operationId: 'check-in-mote' }
   const viaMote = await user.call('goal.discuss', another)
-  stop(viaMote.receipt.agentSessionId!)
+  stop(viaMote.receipt.agentSessionId)
   expect(viaMote.receipt).toMatchObject({ route: 'discussion', agentSessionId: expect.any(String) })
+  expect((await f.client.readAgentSession(viaMote.receipt.agentSessionId!))?.executorId).toBe('codex')
   expect([initial.receipt.agentSessionId, agentSessionId]).not.toContain(viaMote.receipt.agentSessionId)
   const wrong = await user.call('goal.discuss', { ...base, operationId: 'moved', verificationTarget: { ...existing, agentSessionId: f.session.agentSessionId } })
   expect(wrong.receipt).toMatchObject({ route: 'rejected', reason: 'target-unavailable' })
@@ -310,4 +313,7 @@ it('verifies with a chosen Mote, new Agent or exact Session while preserving the
   expect((await resumed.call('goal.discuss', input)).receipt.agentSessionId).toBe(agentSessionId)
   expect((await spatial.read())!.graph.tabs).toHaveLength(before)
   expect((await (await f.native.client()).sessionTimeline(agentSessionId)).items.filter(entry => entry.kind === 'user_message')).toEqual(sent)
+  const following = await resumed.call('goal.discuss', { goalId: next.goal.id, mode: 'open', initialExecutorId: 'verifier', operationId: 'after-one-off-check' })
+  stop(following.receipt.agentSessionId)
+  expect((await (await f.native.client()).readAgentSession(following.receipt.agentSessionId!))?.executorId).toBe('codex')
 }, 150_000)

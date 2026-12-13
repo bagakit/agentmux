@@ -6,7 +6,7 @@ import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { openDemandStore } from '../src/demand-store.js'
 import { goalTicketFindings, currentGoalGrounding, goalResultScope, goalClosureBasis, goalScopeReview } from '../src/goal-grounding.js'
 import { parseGoalPlan, projectGoalPlan, type GoalPlanNodeInput, type GoalTicketRecheck } from '../src/goal-plan.js'
-import { alignmentConfirmationIssue, groundingAcceptanceIssue, parseAlignmentProposal } from '../src/goals.js'
+import { goalReviewFacts, alignmentConfirmationIssue, groundingAcceptanceIssue, parseAlignmentProposal } from '../src/goals.js'
 import { goalTickets } from './helpers/goal-tickets.js'
 
 const cleanup: string[] = []
@@ -248,15 +248,22 @@ it('shows a pending human decision in the completed Ticket index and restores th
   await f.pass('base')
   const goal = await f.read()
   const states = async () => (await openDemandStore({ root: f.root }).readActivePlans({ goalId: goal.id })).map(p => p.resultState)
-  expect(await states()).toEqual(['awaiting-acceptance'])
+  expect(await states()).toEqual(['verify-scope'])
   const pending = await f.store.decideGoal(goal.id, 'ask', { kind: 'ask', basis: goalClosureBasis(goal), question: 'Keep this layout?',
     context: 'The paragraph remained visible.', recommendedId: 'keep', options: [
       { id: 'keep', label: 'Keep', consequence: 'Use the verified layout.' },
       { id: 'revise', label: 'Revise', consequence: 'Review the compact layout next.' }
     ] }, { ...manager, hostId: 'local', runtimeId: 'owner-runtime' }, goal.updatedAt)
   expect(await states()).toEqual(['awaiting-decision'])
+  const handoff = { operationId: 'transfer', basis: 'current', hostId: 'local', agentSessionId: 'mote', delivery: 'confirmed' as const }
+  const grounding = currentGoalGrounding(goal)
+  const review = { status: 'in_review' as const, alignment: goal.alignment, grounding,
+    resultScope: goalResultScope(goal, grounding), closeoutHandoff: handoff }
+  expect(goalReviewFacts({ ...pending.demand, ...review })).toMatchObject({ step: 'awaiting-decision', checkScope: false })
+  expect(goalReviewFacts(review)).toMatchObject({ step: 'mote-verifying', ready: true, checkScope: false })
+  expect(goalReviewFacts({ ...review, closeoutHandoff: { ...handoff, delivery: 'unconfirmed' } }).step).toBe('handoff-unconfirmed')
   await f.store.decideGoal(goal.id, 'choose', { kind: 'answer', decisionId: 'ask', optionId: 'keep' }, { kind: 'user', id: 'reader' }, pending.demand.updatedAt)
-  expect(await states()).toEqual(['awaiting-acceptance'])
+  expect(await states()).toEqual(['verify-scope'])
 })
 
 it('distinguishes signed Ticket evidence from a separate check of the full Goal without rewriting acceptance', async () => {
@@ -267,6 +274,9 @@ it('distinguishes signed Ticket evidence from a separate check of the full Goal 
   const independent = { ...goal, grounding: { ...report, submissionId: 'standalone', summary: 'Separate inspection of the full criterion' } }
   const next = currentGoalGrounding(independent)!
   expect(next.submissionId).not.toEqual(report.submissionId)
+  const review = { status: 'in_review' as const, alignment: goal.alignment, grounding: report, resultScope: goalResultScope(goal, report) }
+  expect(goalReviewFacts(review)).toMatchObject({ checkScope: true, ready: true })
+  expect(goalReviewFacts({ ...review, grounding: next })).toMatchObject({ checkScope: false, ready: true })
   expect(goalResultScope(independent, next)).toBeUndefined()
   expect(goalResultScope(goal, { ...report, acceptedAt: 1 })).toBeUndefined()
   expect((await f.read()).grounding).toEqual(goal.grounding)

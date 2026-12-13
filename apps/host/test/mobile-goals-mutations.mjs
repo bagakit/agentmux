@@ -11,6 +11,7 @@ export const goalMutations = {
   'continuation-input': ['apps/host/src/goal-runtime.ts', 'if (automation && !automation.isCurrent())', 'if (automation) return; if (automation && !automation.isCurrent())'],
   'discussion-message-producer': ['apps/host/src/goal-discussions.ts', "await options.call('agent.send', {", "if (false) await options.call('agent.send', {"],
   'discussion-platform-validation': ['apps/host/src/goal-discussions.ts', 'if (!frozenRequestMatches)', 'if (false && !frozenRequestMatches)'],
+  'discussion-inherits-verifier': ['apps/host/src/goal-discussions.ts', "if (source?.kind !== 'verification') return true", 'return true'],
   'explicit-pause': ['apps/host/src/goal-automation-pause.ts', "loop.status !== 'stopped')", "loop.status === 'never-active')"]
 }
 const observed = new Set(['apps/host/src/host.ts', 'apps/host/src/goals.ts', 'apps/host/src/goal-runtime.ts', 'apps/host/src/continuous-progress-loop-manager.ts', 'apps/host/src/goal-automation-pause.ts', 'apps/desktop/src/main/desktop-goals.ts', 'apps/host/src/goal-discussions.ts', 'apps/host/src/spatial-agent-control.ts', 'apps/host/src/goal-participation-owner.ts', 'packages/core/src/agent-progress.ts', 'packages/core/src/goal-participation.ts', 'packages/core/src/public-rpc-service.ts', 'packages/core/src/client.ts', 'packages/demand/dist/src/demand-store.js', 'packages/demand/dist/src/discussion.js'])

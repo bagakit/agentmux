@@ -215,14 +215,15 @@ it('Ticket discovery separates only actionable results from Agent review, missin
     if (!hostId) return { owner: local, view: 'manage', goals: [] }
     if (method === 'goal.plan') return { ...plan(remote), grounding, goalState: { status: 'in_review', alignment, supervisorSessionId: null } }
     return { ...work, goals: [{ ...task, goalId: 'independent-review' }, results(remote, 'awaiting-acceptance'),
-      ...(['awaiting-evidence', 'awaiting-report', 'mote-verifying', 'handoff-unconfirmed'] as const).map(resultState => ({ ...results(remote, resultState), goalId: resultState }))] }
+      ...(['verify-scope', 'awaiting-evidence', 'awaiting-report', 'mote-verifying', 'handoff-unconfirmed'] as const).map(resultState => ({ ...results(remote, resultState), goalId: resultState }))] }
   })
   expect(read).toHaveBeenCalledTimes(2)
   const needs = '[data-ticket-stage="you"]'
   expect(dom.container.querySelectorAll(needs)).toHaveLength(1)
   expect(select(needs)?.textContent).toContain('Review results')
   expect(select(needs)?.textContent).toContain('2/2')
-  expect(dom.container.querySelectorAll('[data-ticket-stage="results"]')).toHaveLength(4)
+  expect(dom.container.querySelectorAll('[data-ticket-stage="results"]')).toHaveLength(5)
+  expect(select('[data-ticket-stage="results"][data-ticket-result="verify-scope"]')?.textContent).toContain('Check coverage')
   expect(select('[data-ticket-result="mote-verifying"]')?.textContent).toContain('Mote to verify results')
   expect(select('[data-ticket-stage="review"]')?.textContent).toContain('Awaiting independent review')
   expect(select('[data-ticket-stage="review"]')?.textContent).toContain('agent-1 · build')

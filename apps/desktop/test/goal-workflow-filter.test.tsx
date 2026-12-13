@@ -121,6 +121,55 @@ it('exposes accepted history by explicit Finished selection and preserves other 
   expect(visible()).toEqual(['api', 'other', 'ui'])
 })
 
+it('keeps paged history in its reading scope across filters and a visit to the last result', async () => {
+  await mount()
+  const archive = Array.from({ length: 20 }, (_, index) => goal('archive-' + index, 'Release ' + index, { status: 'cancelled', cancelledAt: 2 }))
+  await act(async () => useAppStore.setState(state => ({ demands: { ...state.demands, ...Object.fromEntries(archive.map(item => [item.id, item])) } })))
+  const history = () => [...dom.container.querySelectorAll<HTMLElement>('.goals-history [data-demand-id]')].map(item => item.dataset.demandId)
+  const more = '.goals-history > button'
+  expect(history()).toEqual([])
+  await dom.click(stage('finished'))
+  expect(history()).toHaveLength(20)
+  await dom.click(more)
+  expect(history()).toHaveLength(21)
+  await dom.click('[data-demand-id="archive-19"]')
+  expect(useAppStore.getState().selectedDemandId).toBe('archive-19')
+  await dom.click('[aria-label="Back to goals"]')
+  expect(history().at(-1)).toBe('archive-19')
+  await dom.click('[data-goal-flow-all]')
+  expect(history(), 'Returning to All restores hidden history after paging Finished').toEqual([])
+
+  await dom.click(more)
+  const beforeSearch = history()
+  expect(beforeSearch).toHaveLength(20)
+  await search('Release')
+  const collection = dom.container.querySelector('.goals-collection')!
+  Object.defineProperties(collection, { scrollTop: { value: 450, writable: true }, scrollHeight: { value: 1000 }, clientHeight: { value: 500 } })
+  await act(async () => collection.dispatchEvent(new Event('scroll')))
+  expect(history()).toHaveLength(21)
+  await search('')
+  expect(collection.scrollTop, 'A shorter result must not inherit the last page scroll position').toBe(0)
+  await act(async () => collection.dispatchEvent(new Event('scroll')))
+  expect(history(), 'Clearing a search restores the exact manually expanded page').toEqual(beforeSearch)
+})
+
+it('keeps the compact Finished stage distinct from the Done work status', async () => {
+  await mount()
+  const cancelled = goal('skipped', 'Skip this rollout', { status: 'cancelled', cancelledAt: Date.now() })
+  await act(async () => useAppStore.setState(state => ({ demands: { ...state.demands, skipped: cancelled } })))
+  await dom.click('[aria-label="Compact goals"]')
+  await dom.click(stage('finished'))
+  expect(visible()).toEqual(['skipped'])
+  expect(row('accepted').closest('.goals-history')).not.toBeNull()
+  await dom.click('[aria-label="Goal filters"]')
+  await chooseField(button('[aria-label="Filter work status"]'), 'done')
+  expect(visible()).toEqual([])
+  expect(row('accepted').closest('.goals-history')).not.toBeNull()
+  expect(button(stage('finished')).textContent, 'The compact stage must be distinguishable from Done').toContain('Finished')
+  await dom.click('[data-goal-flow-all]')
+  expect(visible()).toEqual(['api', 'other'])
+})
+
 it('keeps the stage when switching to List and supports keyboard discovery without selecting a stage or goal', async () => {
   await mount()
   const attention = button(stage('attention'))
@@ -191,7 +240,7 @@ it('toggles Compact in place with symbolized telemetry and retains the workbench
   expect(original.querySelector('[data-goal-responsibility-alert]')?.getAttribute('aria-label')).toBe('Supervisor unconfirmed')
   expect(original.querySelector('[data-goal-plan-ring="0/1"]')?.getAttribute('aria-label')).toBe('0 of 1 Tickets passed')
   expect(original.querySelector('[data-goal-workflow-preview]')).toBeNull()
-  expect([...dom.container.querySelectorAll('.goals-flow__step > span:nth-child(2)')].map(el => el.textContent)).toEqual(['Define', 'Agents', 'You', 'Done', 'Attn', 'Unk'])
+  expect([...dom.container.querySelectorAll('.goals-flow__step > span:nth-child(2)')].map(el => el.textContent)).toEqual(['Define', 'Agents', 'You', 'Finished', 'Attn', 'Unk'])
 
   const workbench = useAppStore.persist.getOptions()
   const persisted = workbench.partialize!(useAppStore.getState())
@@ -248,12 +297,17 @@ it('reads the next owner only from the original Run of the operation named in th
 
 it('leads with the next human handoff in this view and only opens the original reading surface', async () => {
   const mine = goal('mine', 'Confirm the release plan', {
-    status: 'in_review', alignment: { ...records[3]!.alignment!, confirmedAt: null }
+    status: 'in_review', alignment: { ...records[3]!.alignment!, confirmedAt: null }, updatedAt: 3
   })
+  const earlier = { ...mine, id: 'earlier', title: 'Confirm the previous plan', priority: 'urgent' as const, updatedAt: 2 }
+  const draft = goal('draft', 'Define the next plan', { status: 'in_review', updatedAt: 4 })
   await mount()
-  await act(async () => useAppStore.setState(state => ({ demands: { ...state.demands, mine } })))
+  await act(async () => useAppStore.setState(state => ({ demands: { ...state.demands, earlier, draft, mine } })))
   const lead = () => button('[data-goal-spotlight]')
   expect(lead().dataset.goalSpotlight).toBe(mine.id)
+  const review = dom.container.querySelectorAll<HTMLElement>('[data-status="in_review"] [data-demand-id]')
+  expect([...review].map(item => item.dataset.demandId)).toEqual(['mine', 'earlier', 'draft'])
+  expect(lead().textContent).toContain('1 of 2')
   expect(lead().textContent).toContain(mine.title)
   expect(lead().textContent).toContain('Review proposal')
   expect(row('mine').querySelector('[data-goal-workflow-preview]')).toBeNull()

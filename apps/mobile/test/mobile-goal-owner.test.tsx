@@ -21,7 +21,7 @@ import { createBrowserPlatform } from '../src/platform/browser'
 import { fixture, session } from './conversation-fixture'
 import { openPrimary } from './mobile-root-navigation'
 import { getDeviceWorkface, emptyDeviceWorkface, DEVICE_WORKFACE_KEY, DeviceWorkfaceStore } from '../src/recovery/device-workface'
-import { freezeMobileGoalUpdateRequest } from '../src/recovery/goal-drafts'
+import { freezeMobileGoalUpdateRequest, type MobileGoalDraft } from '../src/recovery/goal-drafts'
 import { mobileWorkfaceLayout } from '../src/layout/workface-presentation'
 import { bindMobileViewport, readMobileViewport } from '../src/platform/native/device'
 
@@ -460,12 +460,18 @@ it.each(['runtime', 'instance', 'both'])('same client %s rebind refuses a late A
 it('actual successful writer plus settlement quota failure preserves the full original unknown request in device export without resending', async () => {
   const view = await existingGoal(); await view.click('编辑目标正文'); await editBody(view, 'Host确认但设备回执写入失败的正文')
   const write = localStorage.setItem.bind(localStorage)
+  // The root key publishes the index. Fail the draft page which actually settles the request.
+  const reject = vi.fn(() => { throw new DOMException('Settlement quota failure', 'QuotaExceededError') })
   const set = vi.spyOn(localStorage, 'setItem').mockImplementation((key, bytes) => {
-    const record = JSON.parse(bytes)
-    if (key === DEVICE_WORKFACE_KEY && record.goalDrafts?.some((value: any) => value.description === 'Host确认但设备回执写入失败的正文' && value.operations.length === 0)) throw new Error('Settlement quota failure')
+    if (key.startsWith(DEVICE_WORKFACE_KEY + '/') && JSON.parse(bytes)?.goalDrafts?.some((value: MobileGoalDraft) =>
+      value.goalId === 'original-goal' && value.baseline.description === 'Host确认但设备回执写入失败的正文' && value.operations.length === 0)) {
+      set.mockRestore()
+      reject()
+    }
     write(key, bytes)
   })
   await saveBody(view); await view.wait('这台手机还没记下确认')
+  expect(reject).toHaveBeenCalledOnce()
   const calls = view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.update')
   expect(calls).toHaveLength(1)
   const request = calls[0]![1]
@@ -476,7 +482,6 @@ it('actual successful writer plus settlement quota failure preserves the full or
   expect(view.element.querySelector<HTMLTextAreaElement>('[aria-label="目标正文草稿"]')?.value).toBe(request.patch.description)
   await view.render(false); await view.render(true)
   expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.update')).toHaveLength(1)
-  set.mockRestore()
 })
 
 it('same-key device conflict has an explicit recovery even when the Host version is unchanged, preserving both original requests', async () => {
@@ -822,6 +827,56 @@ it('mobile discussion actions retain grill and grounding modes on the same exact
 })
 
 
+it('retains a lost verification receipt across reopening without replay or blocking independent actions', async () => {
+  const view = await existingGoal()
+  await view.click('确认当前目标'); await view.wait('已确认读过的当前目标提案')
+  const forward = view.forwardRpc.getMockImplementation()!
+  view.forwardRpc.mockImplementation(async (method, params) => {
+    const result = await forward(method, params)
+    if (method === 'goal.discuss' && params.mode === 'grounding') throw new Error('Verification ACK lost')
+    return result
+  })
+  await view.click('请求核对结果'); await view.wait('Verification ACK lost')
+  const request = view.forwardRpc.mock.calls.find(([method]) => method === 'goal.discuss')![1]
+  const durable = () => new DeviceWorkfaceStore(() => localStorage).snapshot().record.goalIntents
+  expect(durable()).toMatchObject([{ ...request, kind: 'discuss', phase: 'unknown', runtimeId: creationRuntime }])
+  await view.click('打开目标讨论'); await view.wait(discussionName)
+  expect(durable()).toHaveLength(1)
+  await unmount(view)
+  const reopened = await mount({ goalId: 'original-goal', mode: 'detail', discussion: null })
+  await reopened.wait('核对结果尚未确认')
+  expect(reopened.forwardRpc.mock.calls.some(([method]) => method === 'goal.discuss')).toBe(false)
+  await reopened.click('继续核对结果'); await reopened.wait(discussionName)
+  expect(reopened.forwardRpc.mock.calls.filter(([method]) => method === 'goal.discuss')).toEqual([['goal.discuss', request]])
+  expect(durable()).toEqual([])
+  expect(discussions.size).toBe(1)
+})
+
+it('keeps optional acceptance secondary when the exact report only has Ticket checks', async () => {
+  const view = await existingGoal()
+  await owner.confirmAlignment('original-goal', 1)
+  await owner.update('original-goal', { status: 'in_review', grounding: { alignmentRevision: 1, summary: 'Ticket only', checks: [{ criterionId: 'c', outcome: 'met', evidence: ['ticket.log'], note: '' }] } })
+  const report = (await owner.get('original-goal'))!.grounding!
+  const forward = view.forwardRpc.getMockImplementation()!
+  view.forwardRpc.mockImplementation(async (method, params) => {
+    const result = await forward(method, params)
+    if (method === 'goal.inspect') result.goal.resultScope = { submissionId: report.submissionId, ticketOnly: ['c'] }
+    return result
+  })
+  await view.click('刷新目标'); await view.wait('仅有工单证据')
+  const primary = view.buttons('请求核对整体结果')[0]!
+  expect(primary.classList.contains('mobile-goal-decision')).toBe(true)
+  expect(view.buttons('接受并结束目标')[0]!.classList.contains('mobile-goal-decision')).toBe(false)
+  expect(view.buttons('接受当前结果')[0]!.disabled).toBe(false)
+  await view.click('请求核对整体结果'); await view.wait(discussionName)
+  expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.discuss')).toEqual([['goal.discuss', { goalId: 'original-goal', mode: 'grounding', operationId: expect.any(String) }]])
+  expect((await owner.get('original-goal'))!.grounding!.acceptedAt).toBeNull()
+  await view.click('返回目标')
+  await view.click('接受当前结果'); await view.wait('已验收，目标仍开放')
+  expect(view.element.textContent).not.toContain('仅有工单证据')
+  expect((await owner.get('original-goal'))!.grounding!.acceptedAt).not.toBeNull()
+})
+
 it('current human stage action follows evidence before secondary discussion and low-frequency properties', async () => {
   const view = await existingGoal()
   const article = view.element.querySelector('article')!, section = article.querySelector('[aria-label="目标确认与讨论"]')!
@@ -972,7 +1027,7 @@ it('mobile brand proposal actions retain the exact Goal owner, draft, confirmati
   await owner.update('brand-original-goal', { alignment: proposal })
   const view = await mount(undefined, true)
   await view.wait('Original brand proposal')
-  await view.click('Original brand proposal未分配项目 · 待检查'); await view.wait(proposal.summary)
+  await view.click('Original brand proposal未分配项目 · 待出结果报告'); await view.wait(proposal.summary)
   const illustration = view.element.querySelector<HTMLImageElement>('.mobile-goal-discussion-heading img')!
   expect(illustration.src).toContain('demand-dialogue.png'); expect(illustration.getAttribute('loading')).toBe('lazy')
   await view.click('编辑目标正文')

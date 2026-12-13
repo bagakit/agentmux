@@ -47,13 +47,26 @@ async function mount(initial = [original], onBackChange?: (back: (() => void) | 
   const openSession = vi.fn(), client = { forwardRpc, runtimeOwnerIdentity: () => ({ ...goalOwner, availability: 'connected' }) } as any
   const render = async (visible = true, connected = true) => { await act(async () => root.render(<MobileGoalsSurface client={client} connected={connected} visible={visible} openSession={openSession} {...(onBackChange ? { onBackChange } : {})} />)) }
   await render()
+  const openGoal = async (name = original.title) => {
+    const row = [...element.querySelectorAll('.mobile-goals-list button')].find(node => node.querySelector('strong')?.textContent === name && !node.closest('[hidden]'))
+    expect(row, name).toBeDefined()
+    await act(async () => (row as HTMLButtonElement).click())
+  }
   const click = async (text: string) => { const button = [...element.querySelectorAll('button')].find(button => (button.getAttribute('aria-label') ?? button.textContent) === text && !button.closest('[hidden]')); expect(button).toBeDefined(); await act(async () => button!.click()) }
   const text = async (input: HTMLInputElement | HTMLTextAreaElement, value: string) => { await act(async () => { Object.getOwnPropertyDescriptor(input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) }) }
   const change = async (label: string, value: string) => { const input = [...element.querySelectorAll(`[aria-label="${label}"]`)].find(node => !node.closest('[hidden]')) as HTMLSelectElement; await act(async () => { input.value = value; input.dispatchEvent(new Event('change', { bubbles: true })) }) }
-  return { element, root, client, forwardRpc, openSession, click, change, render, text }
+  return { element, root, client, forwardRpc, openSession, openGoal, click, change, render, text }
 }
 
 describe('Mobile Goals original owner slice', () => {
+  it('keeps a historical Done with an older report separate from an accepted result', async () => {
+    const view = await mount()
+    await view.click('原目标原项目 · 已标记完成，结果待核验原用户意图')
+    expect(view.element.querySelector('[aria-label="结果与证据"]')!.textContent).toContain('旧报告标准')
+    expect(view.element.textContent).not.toContain('接受并结束目标')
+    expect(view.element.textContent).not.toContain('开始执行此目标')
+  })
+
   it('shows the result step for completed Tickets in the actual Goal list', async () => {
     const planned = { revision: 1, done: 1, total: 1, next: [], nodes: [] }
     const alignment = { ...original.alignment!, revision: 2, openQuestions: [], confirmedAt: 3 }
@@ -95,7 +108,7 @@ describe('Mobile Goals original owner slice', () => {
     expect(element.querySelector('[aria-label="目标详情"]')?.textContent).toContain('还没读到这个目标')
   })
   it('does not apply a late same-SID B presentation to the original A Goal after the same client rebinds Runtime and owner instance', async () => {
-    const view = await mount(); await view.click('原目标原项目 · 已完成原用户意图')
+    const view = await mount(); await view.openGoal()
     let release!: (value: unknown) => void
     view.forwardRpc.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
     await view.click('刷新关联会话')
@@ -117,7 +130,7 @@ describe('Mobile Goals original owner slice', () => {
       { ...dispatch, operationId: 'confirmed-original', stage: 'confirmed' as const, submittedAt: 11, receipt: { kind: 'core-prompt' as const, itemId: 'prompt:confirmed-original', createdAt: 12 } },
       { ...dispatch, operationId: 'unknown-original', stage: 'unknown' as const, submittedAt: 11, issue: '原回执未查明' }
     ] }
-    const view = await mount([goal]); await view.click('原目标原项目 · 已完成原用户意图')
+    const view = await mount([goal]); await view.openGoal()
     const progress = view.element.querySelector('[aria-label="目标协作与输入记录"]')!
     expect(progress.textContent).toContain('负责人：原 Agent 名称')
     expect(progress.textContent).toContain('Supervisor：原 Agent 名称')
@@ -129,7 +142,7 @@ describe('Mobile Goals original owner slice', () => {
   it('reports stable visible edit → detail → list back handlers and keeps drafts in retained Goal details', async () => {
     const back = vi.fn(), view = await mount([original, { ...original, id: 'second', title: '第二目标' }], back)
     expect(back).toHaveBeenLastCalledWith(null)
-    await view.click('原目标原项目 · 已完成原用户意图'); await view.click('编辑目标正文')
+    await view.openGoal(); await view.click('编辑目标正文')
     const editBack = back.mock.calls.at(-1)![0], registrations = back.mock.calls.length
     const draft = view.element.querySelector('article textarea')!
     await view.text(draft, '逐层返回保留的原目标草稿'); await view.render()
@@ -140,12 +153,12 @@ describe('Mobile Goals original owner slice', () => {
     expect(detailBack).not.toBe(editBack)
     await act(async () => detailBack())
     expect(back).toHaveBeenLastCalledWith(null)
-    await view.click('第二目标原项目 · 已完成原用户意图'); await view.click('编辑目标正文')
+    await view.openGoal('第二目标'); await view.click('编辑目标正文')
     const secondBack = back.mock.calls.at(-1)![0]
     await act(async () => secondBack())
     expect(view.element.querySelector('article[aria-label="目标详情"]:not([hidden]) h2')?.textContent).toBe('第二目标')
     await act(async () => back.mock.calls.at(-1)![0]())
-    await view.click('原目标原项目 · 已完成原用户意图'); await view.click('编辑目标正文')
+    await view.openGoal(); await view.click('编辑目标正文')
     expect(view.element.querySelector<HTMLTextAreaElement>('article textarea')?.value).toBe('逐层返回保留的原目标草稿')
     await view.render(false); const hiddenRegistrations = back.mock.calls.length
     await view.render(false)
@@ -170,7 +183,7 @@ describe('Mobile Goals original owner slice', () => {
   it('reads original identity, proposal, unresolved questions, old results, evidence and decisions', async () => {
     const view = await mount()
     expect(view.forwardRpc).toHaveBeenCalledWith('goal.ls', { limit: 1000 })
-    await view.click('原目标原项目 · 已完成原用户意图')
+    await view.openGoal()
     expect(view.forwardRpc).toHaveBeenCalledWith('goal.inspect', { goalId: 'goal-original' })
     expect(view.forwardRpc).toHaveBeenCalledWith('goal.decisions', { goalId: 'goal-original' })
     for (const text of ['原用户意图', '真实成功标准', '重要未决问题', '目标尚未确认', '结果未知', 'src/result.ts:42', '旧报告标准 criterion-original', '尚不能对应当前目标标准', '尚未验收', '原决策', '原活动']) expect(view.element.textContent).toContain(text)
@@ -178,7 +191,7 @@ describe('Mobile Goals original owner slice', () => {
     expect(view.forwardRpc.mock.calls.every(([method]) => !['goal.start', 'goal.create', 'agent.send'].includes(method))).toBe(true)
   })
   it('updates only the exact original Goal through RPC and does not turn done into acknowledgement', async () => {
-    const view = await mount(); await view.click('原目标原项目 · 已完成原用户意图')
+    const view = await mount(); await view.openGoal()
     await view.change('工作状态', 'blocked')
     expect(view.forwardRpc).toHaveBeenCalledWith('goal.update', { goalId: 'goal-original', patch: { status: 'blocked' }, expectedUpdatedAt: 2, operationId: expect.any(String) })
     expect(view.element.textContent).toContain('目标尚未确认'); expect(view.element.textContent).toContain('尚未验收')
@@ -187,7 +200,7 @@ describe('Mobile Goals original owner slice', () => {
     await view.click('返回目标列表'); expect(view.element.textContent).toContain('原项目 · 受阻')
   })
   it('retains the goal, exact Session and edit form through failed reads, disconnected hints and hide/show', async () => {
-    const view = await mount(); await view.click('原目标原项目 · 已完成原用户意图'); await view.click('编辑目标正文')
+    const view = await mount(); await view.openGoal(); await view.click('编辑目标正文')
     view.forwardRpc.mockRejectedValueOnce(new Error('list probe')).mockRejectedValueOnce(new Error('detail probe'))
     await view.click('刷新目标')
     expect(view.element.querySelector('.mobile-goals-list')?.textContent).toContain('原目标');
@@ -199,7 +212,7 @@ describe('Mobile Goals original owner slice', () => {
     expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.inspect').length).toBeGreaterThan(1)
   })
   it('retains draft on unknown mutation receipt and never automatically replays a write', async () => {
-    const view = await mount(); await view.click('原目标原项目 · 已完成原用户意图'); await view.click('编辑目标正文')
+    const view = await mount(); await view.openGoal(); await view.click('编辑目标正文')
     view.forwardRpc.mockRejectedValueOnce(new Error('receipt lost'))
     await act(async () => { const textarea = view.element.querySelector('article textarea')!; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, '待保存正文'); textarea.dispatchEvent(new Event('input', { bubbles: true })) })
     await act(async () => view.element.querySelector('article form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
@@ -212,14 +225,14 @@ describe('Mobile Goals original owner slice', () => {
     const view = await mount()
     let resolve!: (value: any) => void
     view.forwardRpc.mockImplementationOnce(() => new Promise(done => { resolve = done }))
-    await view.click('原目标原项目 · 已完成原用户意图')
+    await view.openGoal()
     await view.change('工作状态', 'blocked')
     await act(async () => resolve({ goal: original }))
     expect((view.element.querySelector('[aria-label="工作状态"]') as HTMLSelectElement).value).toBe('blocked')
   })
   it('preserves draft and unknown receipt across another goal and independent property saves', async () => {
     const view = await mount([original, { ...original, id: 'second', title: '第二目标' }])
-    await view.click('原目标原项目 · 已完成原用户意图'); await view.click('编辑目标正文')
+    await view.openGoal(); await view.click('编辑目标正文')
     const textarea = view.element.querySelector('article textarea')!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, '未保存的真实草稿')
@@ -233,9 +246,9 @@ describe('Mobile Goals original owner slice', () => {
     await act(async () => view.element.querySelector('article form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
     await view.change('优先级', 'normal')
     expect(view.element.textContent).toContain('unknown original write')
-    await view.click('返回目标列表'); await view.click('第二目标原项目 · 已完成原用户意图')
+    await view.click('返回目标列表'); await view.openGoal('第二目标')
     await view.click('返回目标列表')
-    await view.click('原目标原项目 · 已完成原用户意图')
+    await view.openGoal()
     await view.click('编辑目标正文')
     const shown = view.element.querySelector('[aria-label="目标详情"]')!
     expect(shown.querySelector('textarea')?.value).toBe('未保存的真实草稿'); expect(shown.textContent).toContain('unknown original write')
@@ -244,14 +257,14 @@ describe('Mobile Goals original owner slice', () => {
     const view = await mount()
     let resolve!: (value: any) => void
     view.forwardRpc.mockImplementationOnce(() => new Promise(done => { resolve = done })).mockRejectedValueOnce(new Error('decision read failed'))
-    await view.click('原目标原项目 · 已完成原用户意图')
+    await view.openGoal()
     await act(async () => resolve({ goal: original }))
     expect(view.element.textContent).toContain('decision read failed')
   })
   it('uses original Agent presentation only for visible related sessions and keeps SID opening available without presentation', async () => {
     const view = await mount()
     expect(view.forwardRpc.mock.calls.some(([method]) => method === 'space.ls')).toBe(false)
-    await view.click('原目标原项目 · 已完成原用户意图')
+    await view.openGoal()
     expect(view.forwardRpc).toHaveBeenCalledWith('space.ls', { target: {}, presentation: true })
     const sessions = view.element.querySelector('[aria-label="关联会话"]')!
     expect(sessions.textContent).toContain('原 Agent 名称'); expect(sessions.textContent).toContain('原 recap')
@@ -267,11 +280,11 @@ describe('Mobile Goals original owner slice', () => {
     const view = await mount()
     const implementation = view.forwardRpc.getMockImplementation()!
     view.forwardRpc.mockImplementation(async (method, params) => method === 'space.ls' ? { catalog: {} } : implementation(method, params))
-    await view.click('原目标原项目 · 已完成原用户意图'); await view.click('打开关联会话')
+    await view.openGoal(); await view.click('打开关联会话')
     expect(view.openSession).toHaveBeenLastCalledWith('session-exact', { name: 'Agent 名称未确认', project: '项目未确认' })
   })
   it('retains original Agent presentation after hiding when the next presentation read fails', async () => {
-    const view = await mount(); await view.click('原目标原项目 · 已完成原用户意图')
+    const view = await mount(); await view.openGoal()
     const implementation = view.forwardRpc.getMockImplementation()!
     view.forwardRpc.mockImplementation(async (method, params) => {
       if (method === 'space.ls') throw new Error('presentation unavailable after hiding')
@@ -285,7 +298,7 @@ describe('Mobile Goals original owner slice', () => {
     expect(view.openSession).toHaveBeenLastCalledWith('session-exact', { name: '原 Agent 名称', project: '原 Agent 项目' })
   })
   it('writes real original Project and Session links with exact identities', async () => {
-    const view = await mount(); await view.click('原目标原项目 · 已完成原用户意图')
+    const view = await mount(); await view.openGoal()
     const input = view.element.querySelector('[aria-label="关联会话 ID"]') as HTMLInputElement
     await view.text(input, 'new-session-exact')
     await act(async () => input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
@@ -298,13 +311,13 @@ describe('Mobile Goals original owner slice', () => {
   })
   it('does not relabel old accepted checks as current criteria or current acceptance', async () => {
     const view = await mount([{ ...original, grounding: { ...original.grounding!, acceptedAt: 5 } }])
-    await view.click('原目标原项目 · 已完成原用户意图')
+    await view.openGoal()
     const result = view.element.querySelector('[aria-label="结果与证据"]')!
     expect(result.textContent).toContain('旧报告曾通过验收，当前结果尚未验收')
     expect(result.textContent).not.toContain('真实成功标准'); expect(result.textContent).not.toContain('已验收')
   })
   it('saves only edited body fields and keeps unrelated remote title changes', async () => {
-    const view = await mount(); await view.click('原目标原项目 · 已完成原用户意图'); await view.click('编辑目标正文')
+    const view = await mount(); await view.openGoal(); await view.click('编辑目标正文')
     await view.text(view.element.querySelector('article textarea')!, '只有原意修改')
     await act(async () => { await view.forwardRpc('goal.update', { goalId: original.id, patch: { title: '远端新标题' } }) })
     await view.click('读取当前目标')
@@ -325,7 +338,7 @@ describe('Mobile Goals original owner slice', () => {
     expect(view.forwardRpc).toHaveBeenCalledWith('goal.inspect', { goalId: 'original-1000' })
   })
   it('advances body baselines after successful saves before later remote edits', async () => {
-    const view = await mount(); await view.click('原目标原项目 · 已完成原用户意图'); await view.click('编辑目标正文')
+    const view = await mount(); await view.openGoal(); await view.click('编辑目标正文')
     await view.text(view.element.querySelector('article form input') as HTMLInputElement, '已保存标题')
     await act(async () => view.element.querySelector('article form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
     await act(async () => { await view.forwardRpc('goal.update', { goalId: original.id, patch: { title: '后来的远端标题' } }) })
@@ -337,20 +350,20 @@ describe('Mobile Goals original owner slice', () => {
     expect(view.element.querySelector('h2')?.textContent).toBe('后来的远端标题')
   })
   it('preserves unknown link operation and exact input through another goal and hide/show', async () => {
-    const view = await mount([original, { ...original, id: 'second', title: '第二目标' }]); await view.click('原目标原项目 · 已完成原用户意图')
+    const view = await mount([original, { ...original, id: 'second', title: '第二目标' }]); await view.openGoal()
     const input = view.element.querySelector('[aria-label="关联会话 ID"]') as HTMLInputElement
     await view.text(input, 'pending-exact-session')
     view.forwardRpc.mockRejectedValueOnce(new Error('unknown link receipt'))
     await act(async () => input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
     const call = view.forwardRpc.mock.calls.find(([method]) => method === 'goal.link-session')!
-    await view.click('返回目标列表'); await view.click('第二目标原项目 · 已完成原用户意图'); await view.click('返回目标列表'); await view.click('原目标原项目 · 已完成原用户意图')
+    await view.click('返回目标列表'); await view.openGoal('第二目标'); await view.click('返回目标列表'); await view.openGoal()
     await view.render(false); await view.render(true)
     expect(view.element.querySelector<HTMLInputElement>('[aria-label="关联会话 ID"]')?.value).toBe('pending-exact-session')
     expect(view.element.textContent).toContain('unknown link receipt'); expect(view.element.textContent).toContain(call[1].operationId)
     expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.link-session')).toHaveLength(1)
   })
   it('does not roll back newer attributes when an older link receipt arrives later', async () => {
-    const view = await mount(); await view.click('原目标原项目 · 已完成原用户意图')
+    const view = await mount(); await view.openGoal()
     const input = view.element.querySelector('[aria-label="关联会话 ID"]') as HTMLInputElement
     await view.text(input, 'new-session-exact')
     let resolve!: (value: any) => void
@@ -366,7 +379,7 @@ describe('Mobile Goals original owner slice', () => {
     expect(view.element.textContent).toContain('new-session-exact')
   })
   it('assigns exact public responsible Sessions without starting, starts only explicitly and records actual handoff links', async () => {
-    const view = await mount(); await view.click('原目标原项目 · 已完成原用户意图')
+    const view = await mount([{ ...original, status: 'todo' }]); await view.openGoal()
     const assignees = view.element.querySelector('[aria-label="负责人会话 ID"]') as HTMLInputElement
     await view.text(assignees, 'session-exact, session-explicit'); await view.click('保存负责人分配')
     expect(view.forwardRpc).toHaveBeenCalledWith('goal.assign', { goalId: original.id, assigneeSessionIds: ['session-exact', 'session-explicit'], supervisorSessionId: 'session-exact', expectedUpdatedAt: 2, start: false, operationId: expect.any(String) }, undefined, goalOwner)
@@ -380,7 +393,7 @@ describe('Mobile Goals original owner slice', () => {
     expect(view.element.textContent).toContain('未自动发送新任务')
   })
   it('requires the explicit deletion step and keeps the original Goal on an unknown deletion receipt', async () => {
-    const view = await mount(); await view.click('原目标原项目 · 已完成原用户意图'); await view.click('删除目标…')
+    const view = await mount(); await view.openGoal(); await view.click('删除目标…')
     expect(view.forwardRpc.mock.calls.some(([method]) => method === 'goal.delete')).toBe(false)
     view.forwardRpc.mockRejectedValueOnce(new Error('delete receipt lost'))
     await view.click('确认删除此目标')
@@ -394,7 +407,7 @@ describe('Mobile Goals original owner slice', () => {
     expect(view.forwardRpc.mock.calls.some(([method]) => method === 'agent.stop')).toBe(false)
   })
   it('does not resurrect a confirmed deleted Goal from older reads or link receipts', async () => {
-    const view = await mount(); await view.click('原目标原项目 · 已完成原用户意图')
+    const view = await mount(); await view.openGoal()
     const link = view.element.querySelector('[aria-label="关联会话 ID"]') as HTMLInputElement
     await view.text(link, 'late-session')
     let resolve!: (value: any) => void
@@ -411,12 +424,12 @@ describe('Mobile Goals original owner slice', () => {
     let resolve!: (value: any) => void
     view.forwardRpc.mockImplementationOnce(() => new Promise(done => { resolve = done }))
     await act(async () => input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
-    await view.click('原目标原项目 · 已完成原用户意图'); await view.click('删除目标…'); await view.click('确认删除此目标')
+    await view.openGoal(); await view.click('删除目标…'); await view.click('确认删除此目标')
     await act(async () => resolve({ goal: original }))
     expect(view.element.querySelector('h2')).toBeNull(); expect(view.element.querySelectorAll('.mobile-goals-list li')).toHaveLength(0)
   })
   it('retains the exact original action target and operation ID after editing inputs, switching goals and hide/show', async () => {
-    const view = await mount([original, { ...original, id: 'second', title: '第二目标' }]); await view.click('原目标原项目 · 已完成原用户意图')
+    const view = await mount([original, { ...original, id: 'second', title: '第二目标' }]); await view.openGoal()
     const input = view.element.querySelector('[aria-label="执行或交接的会话 ID"]') as HTMLInputElement
     await view.text(input, 'original-request-session')
     await view.text(view.element.querySelector('[aria-label="负责人会话 ID"]') as HTMLInputElement, 'original-request-session')
@@ -424,7 +437,7 @@ describe('Mobile Goals original owner slice', () => {
     view.forwardRpc.mockRejectedValueOnce(new Error('handoff receipt lost')); await view.click('保存交接关系')
     const operationId = view.forwardRpc.mock.calls.find(([method]) => method === 'goal.handoff')![1].operationId
     await view.text(input, 'later-input-session')
-    await view.click('返回目标列表'); await view.click('第二目标原项目 · 已完成原用户意图'); await view.click('返回目标列表'); await view.click('原目标原项目 · 已完成原用户意图')
+    await view.click('返回目标列表'); await view.openGoal('第二目标'); await view.click('返回目标列表'); await view.openGoal()
     await view.render(false); await view.render(true)
     expect(view.element.textContent).toContain('original-request-session'); expect(view.element.textContent).toContain(operationId)
     expect(view.element.querySelector<HTMLInputElement>('[aria-label="执行或交接的会话 ID"]')?.value).toBe('later-input-session')
@@ -436,12 +449,12 @@ describe('Mobile Goals original owner slice', () => {
     await view.click('刷新目标')
     expect(view.element.querySelector('.mobile-goals-list')?.textContent).toContain('原目标')
     expect(view.element.textContent).toContain('读取目标失败')
-    await view.click('原目标原项目 · 已完成原用户意图'); await view.click('打开关联会话')
+    await view.openGoal(); await view.click('打开关联会话')
     expect(view.openSession).toHaveBeenCalledWith('session-exact', { name: '原 Agent 名称', project: '原 Agent 项目' })
   })
   it('refreshes only the visible Goal while its list is hidden and observes original remote changes', async () => {
     vi.useFakeTimers()
-    const view = await mount(); await view.click('原目标原项目 · 已完成原用户意图')
+    const view = await mount(); await view.openGoal()
     const listReads = view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.ls').length
     await act(async () => { await view.forwardRpc('goal.update', { goalId: original.id, patch: { description: '原 owner 的新原意' } }) })
     await act(async () => vi.advanceTimersByTime(10000))
@@ -458,7 +471,7 @@ describe('Mobile Goals original owner slice', () => {
     await view.render(true)
     let resolve!: (value: any) => void
     view.forwardRpc.mockImplementationOnce(() => new Promise(done => { resolve = done }))
-    await view.click('原目标原项目 · 已完成原用户意图')
+    await view.openGoal()
     await view.click('返回目标列表')
     await act(async () => resolve({ goal: { ...original, title: '过时读回' } }))
     expect(view.element.textContent).not.toContain('过时读回')

@@ -1,24 +1,42 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 
 const cwd = resolve(import.meta.dirname, '../../..')
-const common = ['run', '--config', 'apps/desktop/test/vitest.goals-workflow-filter.config.mts']
-function check(args, mutation = '') {
-  const run = spawnSync(resolve(cwd, 'node_modules/.bin/vitest'), [...common, ...args], {
-    cwd, env: { ...process.env, GOALS_WORKFLOW_MUTATION: mutation, NO_COLOR: '1' }, encoding: 'utf8',
-    timeout: 120000, maxBuffer: 8 * 1024 * 1024
+const common = ['run', '--config', 'apps/desktop/test/vitest.goals-workflow-filter.config.mts', '--reporter=json']
+const cases = [
+  ['ignore-stage', 'filters the actual board lanes by workflow', 'ui'],
+  ['leak-history', 'keeps paged history in its reading scope', 'Returning to All restores hidden history'],
+  ['keep-scroll', 'keeps paged history in its reading scope', 'A shorter result must not inherit'],
+  ['compact-done', 'keeps the compact Finished stage distinct', 'The compact stage must be distinguishable'],
+  ['reverse-stage-order', 'leads with the next human handoff', 'mine'],
+  ['merge-closeout', 'separates unfinished closeout', 'Needs closeout goals']
+]
+const directory = mkdtempSync(resolve(tmpdir(), 'goals-workflow-filter-'))
+function check(mutation = '', name = '') {
+  const evidence = resolve(directory, mutation + '.json')
+  const run = spawnSync(resolve(cwd, 'node_modules/.bin/vitest'), [...common, ...(name ? ['-t', name] : [])], {
+    cwd, env: { ...process.env, GOALS_WORKFLOW_MUTATION: mutation, GOALS_WORKFLOW_MUTATION_EVIDENCE: evidence, NO_COLOR: '1' },
+    encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024
   })
   if (run.error) throw run.error
-  return { status: run.status, output: run.stdout + run.stderr }
+  assert.equal(run.status, mutation ? 1 : 0, run.stderr + run.stdout)
+  return JSON.parse(run.stdout).testResults.flatMap(file => file.assertionResults)
 }
-const original = check([])
-assert.equal(original.status, 0, original.output)
-assert.match(original.output, /4 passed/)
-const name = 'filters the actual board lanes by workflow'
-const mutant = check(['-t', name], 'ignore-stage')
-assert.equal(mutant.status, 1, mutant.output)
-assert.match(mutant.output, /AssertionError/, mutant.output)
-assert.match(mutant.output, /1 failed/, mutant.output)
-assert.ok(mutant.output.includes(name) && mutant.output.includes('ui'), mutant.output)
-console.log('Four product filtering tests passed. Ignoring the selected workflow in the actual board lanes failed the original row-identity assertion.')
+try {
+  const original = check()
+  for (const [mutation, name, reason] of cases) {
+    assert.ok(original.some(test => test.title.includes(name) && test.status === 'passed'), name)
+    const failed = check(mutation, name).filter(test => test.status === 'failed')
+    const proof = JSON.parse(readFileSync(resolve(directory, mutation + '.json'), 'utf8'))
+    assert.equal(proof.mutation, mutation)
+    assert.notEqual(proof.loadedSHA256, proof.originalSHA256)
+    assert.equal(failed.length, 1)
+    const message = failed[0].failureMessages.join('\n')
+    assert.ok(failed[0].title.includes(name) && message.includes('AssertionError') && message.includes(reason), message)
+    console.log(JSON.stringify({ ...proof, title: failed[0].title, assertion: message.split('\n')[0] }))
+  }
+  console.log(original.length + ' board tests passed and all targeted product mutations failed their behavior assertions.')
+} finally { rmSync(directory, { recursive: true, force: true }) }
