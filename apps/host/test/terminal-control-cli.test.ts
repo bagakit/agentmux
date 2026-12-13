@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -18,7 +19,7 @@ afterEach(async () => {
   if (failures.length) throw new AggregateError(failures, 'Private raw control fixture cleanup failed.')
 })
 async function fixture() {
-  const root = await mkdtemp('/tmp/tc-'); cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const root = await mkdtemp(join(tmpdir(), 'tc-')); cleanup.push(() => rm(root, { recursive: true, force: true }))
   const environment = objectCliEnvironment(root)
   for (const [name, value] of Object.entries(environment)) if (name.startsWith('AGENTMUX_')) vi.stubEnv(name, value!)
   await mkdir(join(root, 'state/ctxmux'), { recursive: true, mode: 0o700 })
@@ -34,7 +35,7 @@ async function fixture() {
   const capability = core.issueAgentCapability(), agent: core.AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'private-original-agent', providerId: 'codex', executorId: 'codex', hostId: 'local', workspacePath: root,
     run: { runId: other.runId }, retiredRuns: [], hookBindingId: 'private-hook', hookToken: 'private-token', capabilityHash: core.hashAgentCapability(capability), createdAt: 1, updatedAt: 1 }
   await store.compareAndSwap(null, agent)
-  type Inner = { registry: { load(host: string): Promise<void> }; kernel: { input: (...args: any[]) => Promise<any>; interrupt: (...args: any[]) => Promise<any>; stop: (...args: any[]) => Promise<any>; status: (...args: any[]) => Promise<any>; client: { attachRecoverableStop: (...args: any[]) => Promise<any> } } }
+  type Inner = { registry: { load(host: string): Promise<void> }; kernel: { input: (...args: any[]) => Promise<any>; interrupt: (...args: any[]) => Promise<any>; stop: (...args: any[]) => Promise<any>; status: (...args: any[]) => Promise<any>; client: { stop: (...args: any[]) => Promise<any> } } }
   const inner = () => host.client as unknown as Inner
   await inner().registry.load('local')
   const runtime = host.client.terminalCreationRuntimeIdentity(), target = { hostId: 'local', runtimeId: runtime.runtimeId, run: { runId: run.runId } }
@@ -272,7 +273,7 @@ it('a failed Native Stop keeps the original visible Attachment and healthy input
   const f = await fixture(), visible: Buffer[] = []
   await f.host.client.attachTerminal(f.run.runId, 5)
   const off = f.host.client.onRunEvent(f.run.runId, event => { if (event.type === 'terminal-output') visible.push(Buffer.from(event.dataBytes)) }); cleanup.push(async () => off())
-  const nativeStop = vi.spyOn(f.inner().kernel.client, 'attachRecoverableStop').mockRejectedValueOnce(new Error('Private Stop transport unavailable before effect'))
+  const nativeStop = vi.spyOn(f.inner().kernel.client, 'stop').mockRejectedValueOnce(new Error('Private Stop transport unavailable before effect'))
   const input = f.wire('unknown-stop'), stopped = receipt(await f.cli('stop', input), 1)
   expect(stopped).toMatchObject({ outcome: 'unknown', acknowledgement: null })
   expect(receipt(await f.cli('stop', input), 1)).toEqual(stopped)

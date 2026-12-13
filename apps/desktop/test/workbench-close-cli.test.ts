@@ -48,7 +48,7 @@ it.runIf(!nativeBranch)('executes the shipping persistence branch in an isolated
 
 async function fixture(options: { originalSource?: boolean; unplacedAgent?: boolean } = {}) {
   vi.resetModules(); window.localStorage.clear(); vi.stubGlobal('crypto', webcrypto)
-  const root = process.env.AGENTMUX_WORKBENCH_CLOSE_ROOT ?? await mkdtemp('/tmp/wc-')
+  const root = process.env.AGENTMUX_WORKBENCH_CLOSE_ROOT ?? await mkdtemp(join(tmpdir(), 'wc-'))
   if (!restartMode) cleanup.push(() => rm(root, { recursive: true, force: true }))
   const env = objectCliEnvironment(root)
   for (const [key, value] of Object.entries(env)) if (key.startsWith('AGENTMUX_')) vi.stubEnv(key, value!)
@@ -1300,9 +1300,9 @@ it.runIf(business)('input typed during a real external Stop wait survives final 
   const f = await fixture(), prepared = f.prepared(await f.prepare('dirty-during-stop'))
   let entered!: () => void, release!: () => void
   const started = new Promise<void>(yes => { entered = yes }), held = new Promise<void>(yes => { release = yes })
-  const attach = (f.host.client as any).kernel.client
-  const originalAttach = attach.attachRecoverableStop.bind(attach)
-  vi.spyOn(attach, 'attachRecoverableStop').mockImplementationOnce(async (...args: any[]) => { entered(); await held; return originalAttach(...args) })
+  const native = (f.host.client as any).kernel.client
+  const originalStop = native.stop.bind(native)
+  vi.spyOn(native, 'stop').mockImplementationOnce(async (...args: any[]) => { entered(); await held; return originalStop(...args) })
   const applying = f.apply(prepared)
   await started
   const state = f.store.getState()
@@ -1344,8 +1344,8 @@ it.runIf(business)('wrong decisions, a new outside View and a single-Region targ
 it.runIf(business)('obtained Native ACK survives a missing Main receipt member; a cold read lists that original ID as unconfirmed without replay', async () => {
   const f = await fixture(), plan = f.prepared(await f.prepare('ack-before-member-loss'))
   const path = f.user.path + '.close-operations/' + createHash('sha256').update(plan.operationId).digest('hex') + '.json'
-  const native = (f.host.client as any).kernel.client, actual = native.attachRecoverableStop.bind(native)
-  vi.spyOn(native, 'attachRecoverableStop').mockImplementationOnce(async (...args: any[]) => {
+  const native = (f.host.client as any).kernel.client, actual = native.stop.bind(native)
+  vi.spyOn(native, 'stop').mockImplementationOnce(async (...args: any[]) => {
     const ack = await actual(...args)
     await rm(path)
     return ack
@@ -1367,8 +1367,8 @@ it.runIf(business)('a late real Stop ACK updates only the original facts and nev
   const f = await fixture(), plan = f.prepared(await f.prepare('late-original-stop'))
   let entered!: () => void, release!: () => void
   const started = new Promise<void>(yes => { entered = yes }), held = new Promise<void>(yes => { release = yes })
-  const native = (f.host.client as any).kernel.client, actual = native.attachRecoverableStop.bind(native)
-  vi.spyOn(native, 'attachRecoverableStop').mockImplementationOnce(async (...args: any[]) => { entered(); await held; return actual(...args) })
+  const native = (f.host.client as any).kernel.client, actual = native.stop.bind(native)
+  vi.spyOn(native, 'stop').mockImplementationOnce(async (...args: any[]) => { entered(); await held; return actual(...args) })
   const applying = f.apply(plan); await started
   await f.host.client.writeAgent({ agentSessionId: f.agent.agentSessionId, expectedRun: f.agent.run, data: 'healthy-during-close-observation', source: 'user' })
   const result = await applying
@@ -1481,9 +1481,9 @@ it.runIf(business).each(['Keep Session & Close', 'Stop & Close'])('actual GUI %s
   const { AgentOperationFeedback } = await import('../src/renderer/src/components/AgentOperationFeedback.js')
   let releaseVisual: (() => void) | undefined
   if (visual) {
-    const native = (f.host.client as any).kernel.client, stop = native.attachRecoverableStop.bind(native)
+    const native = (f.host.client as any).kernel.client, stop = native.stop.bind(native)
     const held = new Promise<void>(resolve => { releaseVisual = resolve })
-    vi.spyOn(native, 'attachRecoverableStop').mockImplementationOnce(async (...args: any[]) => { await held; return stop(...args) })
+    vi.spyOn(native, 'stop').mockImplementationOnce(async (...args: any[]) => { await held; return stop(...args) })
     cleanup.push(async () => releaseVisual?.())
   }
   const { createClientUiRoot } = await import('./helpers/client-ui-render.js')
@@ -1712,7 +1712,7 @@ it.runIf(Boolean(restartMode) && process.env.AGENTMUX_SOURCE_CLOSE_RESTART === '
 })
 
 it.runIf(!nativeBranch)('an applied Source close survives two actual original owner process restarts without replaying original input', async () => {
-  const root = await mkdtemp('/tmp/wcsr-')
+  const root = await mkdtemp(join(tmpdir(), 'wcsr-'))
   cleanup.push(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, 'state/ctxmux'), { recursive: true, mode: 0o700 })
   const native = await activateRuntime({ executable: resolve('packages/core/vendor/ctxmux', `${process.platform}-${process.arch}`, 'bin/ctxmuxd'),
@@ -1888,7 +1888,7 @@ it.runIf(Boolean(restartMode) && process.env.AGENTMUX_SOURCE_CLOSE_RESTART !== '
 })
 
 it.runIf(!nativeBranch).each([false, true])('reopens Main, Host and Renderer in two real OS processes while retaining the private healthy Native Runtime (unplaced close: %s)', async unplaced => {
-  const root = await mkdtemp('/tmp/wcr-')
+  const root = await mkdtemp(join(tmpdir(), 'wcr-'))
   await mkdir(join(root, 'state/ctxmux'), { recursive: true, mode: 0o700 })
   // The outer fixture owns activation and shutdown; workers only borrow it.
   const native = await activateRuntime({ executable: resolve('packages/core/vendor/ctxmux', `${process.platform}-${process.arch}`, 'bin/ctxmuxd'),

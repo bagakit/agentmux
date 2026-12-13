@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 // Establish isolation before test modules import Core. A fixture's vi.unstubAllEnvs()
 // can only restore this private baseline, never the launching user's journal.
-const fixtureOverrides = Object.fromEntries(['AGENTMUX_TEST_OBJECT_CLI', 'AGENTMUX_TEST_CODEX_BINARY', 'AGENTMUX_TEST_CODEX_VERSION']
+const fixtureOverrides = Object.fromEntries(['AGENTMUX_TEST_OBJECT_CLI', 'AGENTMUX_TEST_CODEX_BINARY', 'AGENTMUX_TEST_CODEX_VERSION', 'AGENTMUX_WORKBENCH_CLOSE_NATIVE']
   .flatMap(key => process.env[key] === undefined ? [] : [[key, process.env[key]]]))
 function selectPrivate(root) {
   for (const key of Object.keys(process.env)) if (/^(AGENTMUX_|CTXMUX_)/.test(key)) delete process.env[key]
