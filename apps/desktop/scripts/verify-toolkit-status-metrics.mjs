@@ -8,6 +8,7 @@ const owners = {
   builtins: ['apps/desktop/test/host-resource-public.test.ts', 'apps/desktop/test/toolkit-phone-result-chain.test.tsx'],
   custom: ['apps/desktop/test/toolkit-custom-document.test.ts', 'apps/desktop/test/toolkit-local-package.test.ts'],
   agent: [],
+  executor: [],
   resident: [],
   'save-receipt': []
 }
@@ -33,11 +34,16 @@ function run(files, pattern, mutation) {
   }
 }
 
-run([renderer], scope)
-run([renderer], scope, scope)
-run([renderer], scope)
+const cases = scope === 'agent' ? 'agent shows|coalesces live' : scope === 'executor' ? 'samples only|caps concurrent' : scope
+run([renderer], cases)
+run([renderer], cases, scope)
+run([renderer], cases)
 if (owners[scope].length) run(owners[scope])
 if (scope === 'agent') {
+  const timing = ['packages/core/test/model-usage.test.ts']
+  run(timing)
+  run(timing, 'overlapping waits', 'waits')
+  run(timing)
   const result = spawnSync('pnpm', ['exec', 'vitest', 'run', '--testTimeout', '45000', 'packages/core/test/native-turn-summary.test.ts',
     '-t', 'preserves exact native turn snapshots'], { cwd: root, stdio: 'inherit' })
   assert.ifError(result.error)

@@ -12,6 +12,7 @@ import { deepMetricsSnapshot } from '../../../packages/core/test/helpers/toolkit
 import { executeSettingsControl } from '../src/main/settings-control'
 import { ToolkitOwner } from '../src/main/toolkit-owner'
 import { ToolkitStatusBar } from '../src/renderer/src/components/toolkit/ToolkitStatusBar'
+import { ExecutorModelUsage } from '../src/renderer/src/components/settings/ExecutorModelUsage'
 import { BuiltinPerformanceSettings } from '../src/renderer/src/components/settings/BuiltinPerformanceSettings'
 import { toolkitSettingsModule } from '../src/renderer/src/components/settings/modules/toolkit'
 import { api } from '../src/renderer/src/lib/api'
@@ -223,12 +224,8 @@ it('agent shows only native output and elapsed time joined on the same completed
   const session = { ...composerSession(), nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'source' } } as const
   const page: AgentSessionHistoryReadPage = { source: 'native', hostId: 'local', agentSessionId: session.id, availability: 'available',
     budgetBytes: 131072, revision: 'revision', order: 'chronological-page', nativeSource: { providerId: 'codex', nativeSessionId: 'source' }, nextCursor: null,
-    items: [
-      { kind: 'item', item: { id: 'first', kind: 'activity', turnId: 'wanted', contentParts: [], metrics: { scope: 'turn', usage: { outputTokens: 12 } } } },
-      { kind: 'item', item: { id: 'cumulative', kind: 'activity', turnId: 'wanted', contentParts: [], metrics: { scope: 'turn', usage: { outputTokens: 42 } } } },
-      { kind: 'item', item: { id: 'other', kind: 'activity', turnId: 'unrelated', contentParts: [], metrics: { scope: 'turn', usage: { outputTokens: 100 } } } },
-      { kind: 'item', item: { id: 'outcome', kind: 'activity', turnId: 'wanted', contentParts: [], metrics: { scope: 'turn', durationMs: 2000 }, turnOutcome: { status: 'completed' } } }
-    ] }
+    items: [], kind: 'model-usage', modelUsage: { observedAt: 2500, truncated: false, responses: [],
+      completed: { id: 'wanted', outputTokens: 42, durationMs: 2000 } } }
   const read = vi.spyOn(api.sessions, 'readHistory').mockResolvedValue(page)
   useAppStore.setState(state => ({ ...state, sessions: [session], agentFocus: { ...state.agentFocus, execution: { ...state.agentFocus.execution, sessionId: session.id } },
     config: { ...composerConfig, toolkit: { agentObservation: { enabled: true } } } }))
@@ -236,9 +233,108 @@ it('agent shows only native output and elapsed time joined on the same completed
   expect(metricIn('builtin:agent-observation', 'throughput')?.textContent).toBe('Turn21 tok/s')
   expect(read).toHaveBeenCalledOnce()
   expect(read.mock.calls[0]?.[0]).toEqual({ hostId: 'local', agentSessionId: session.id })
-  read.mockResolvedValue({ ...page, nativeSource: { providerId: 'codex', nativeSessionId: 'another-source' } })
+  expect(read.mock.calls[0]?.[1]).toEqual({ source: 'native', kind: 'model-usage', limit: 80, maxBytes: 131072 })
+  read.mockResolvedValue({ ...page, modelUsage: { ...page.modelUsage!, completed: { ...page.modelUsage!.completed!, id: 'new' } }, nativeSource: { providerId: 'codex', nativeSessionId: 'another-source' } })
   await act(async () => useAppStore.setState({ sessions: [{ ...session, semanticStatus: { state: 'done', source: 'native-hook', observedAt: 21, nativeTurnId: 'new' } }] }))
-  expect(metricIn('builtin:agent-observation', 'throughput')?.textContent).toBe('Turn—')
+  expect(metricIn('builtin:agent-observation', 'throughput')?.textContent).toBe('TPS—')
+})
+
+const nativeSession = (id: string, source = id) => ({ ...composerSession(id),
+  nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: source } } as const)
+const usagePage = (id: string): AgentSessionHistoryReadPage => ({
+  source: 'native', hostId: 'local', agentSessionId: id, availability: 'available',
+  budgetBytes: 131072, revision: 'revision', order: 'chronological-page', nativeSource: { providerId: 'codex', nativeSessionId: id },
+  nextCursor: null, items: [], kind: 'model-usage', modelUsage: { observedAt: 5100, truncated: false,
+    responses: [{ model: 'small', outputTokens: 100, at: 1000 }, { model: 'large', outputTokens: 300, at: 5100 }],
+    turn: { id: 'current', outputTokens: 200, waiting: false, ended: false, measuredMs: 5000, measuredTokens: 200,
+      samples: [{ at: 5000, rate: 40 }] } }
+})
+
+it('coalesces live TPS invalidations, pauses during tools and releases the hidden reader', async () => {
+  vi.useFakeTimers()
+  try {
+    const session = nativeSession('live')
+    const page = usagePage(session.id)
+    const dispose = vi.fn()
+    const watch = vi.spyOn(api.sessions, 'observeHistory').mockResolvedValue({ source: page.nativeSource!, dispose })
+    const read = vi.spyOn(api.sessions, 'readHistory').mockResolvedValue(page)
+    useAppStore.setState(state => ({ sessions: [session], agentFocus: { ...state.agentFocus, execution: { ...state.agentFocus.execution, sessionId: session.id } },
+      config: { ...composerConfig, toolkit: { agentObservation: { enabled: true } } } }))
+    await dom.render(footer)
+    const text = () => metricIn('builtin:agent-observation', 'throughput')?.textContent
+    expect(text()).toBe('TPS≈40 tok/s')
+    const notify = () => watch.mock.calls[0]![1]({ agentSessionId: session.id, kind: 'invalidated', source: page.nativeSource! })
+    let release!: (page: AgentSessionHistoryReadPage) => void
+    read.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+    for (let i = 0; i < 200; i++) notify()
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
+    for (let i = 0; i < 200; i++) notify()
+    await act(async () => vi.advanceTimersByTimeAsync(2000))
+    expect(read).toHaveBeenCalledTimes(2)
+    await act(async () => release({ ...page, modelUsage: { ...page.modelUsage!, turn: { ...page.modelUsage!.turn!, waiting: true } } }))
+    expect(text()).toBe('Out200 tok')
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
+    expect(read).toHaveBeenCalledTimes(3)
+    expect(text()).toBe('TPS≈40 tok/s')
+    await act(async () => vi.advanceTimersByTimeAsync(60000))
+    expect(text()).toBe('Out200 tok')
+    await act(async () => useAppStore.setState({ sessions: [] }))
+    expect(dispose).toHaveBeenCalledOnce()
+    notify()
+    await act(async () => vi.advanceTimersByTimeAsync(2000))
+    expect(read).toHaveBeenCalledTimes(3)
+  } finally { vi.useRealTimers() }
+})
+
+it('samples only the visible Executor on the correct Host, once per unambiguous native source', async () => {
+  const remote = nativeSession('remote')
+  const read = vi.spyOn(api.sessions, 'readHistory').mockImplementation(async ref => usagePage(ref.agentSessionId))
+  useAppStore.setState({ sessions: [nativeSession('matching'), nativeSession('alias', 'matching'),
+    nativeSession('shared'), { ...nativeSession('other', 'shared'), executorId: 'another' },
+    { ...remote, hostId: 'away', control: { ...remote.control, hostId: 'away' } }] })
+  const view = (active = true) => <ExecutorModelUsage active={active} executorId="codex" hostId="local" providerId="codex" />
+  await dom.render(view())
+  expect(read).not.toHaveBeenCalled()
+  const details = dom.container.querySelector('details')!
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  expect(read).toHaveBeenCalledOnce()
+  expect(read.mock.calls[0]![0]).toEqual({ hostId: 'local', agentSessionId: 'matching' })
+  expect(details.textContent).toContain('400 output tokens')
+  expect(details.textContent).toContain('75.0%')
+  expect(details.textContent).toContain('1 of 2')
+  await dom.click('.model-usage__rows button')
+  expect(details.textContent).toContain('300 output tokens')
+  expect(details.querySelectorAll('[data-dim]')).toHaveLength(1)
+  await dom.render(view(false))
+  expect(details.textContent).not.toContain('output tokens')
+  expect(read).toHaveBeenCalledOnce()
+})
+
+it('caps concurrent Executor reads, cancels on close and never queues a full history scan', async () => {
+  const sessions = Array.from({ length: 25 }, (_, i) => nativeSession('source-' + i))
+  useAppStore.setState({ sessions })
+  let inFlight = 0, peak = 0
+  const read = vi.spyOn(api.sessions, 'readHistory').mockImplementation(async (ref, options) => {
+    peak = Math.max(++inFlight, peak)
+    await Promise.resolve()
+    inFlight--
+    expect(options.limit).toBe(80)
+    return usagePage(ref.agentSessionId)
+  })
+  await dom.render(<ExecutorModelUsage active executorId="codex" hostId="local" providerId="codex" />)
+  const details = dom.container.querySelector('details')!
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  expect(read).toHaveBeenCalledTimes(12)
+  expect(peak).toBe(2)
+  expect(details.textContent).toContain('12 of 25')
+  const blocked = Promise.withResolvers<AgentSessionHistoryReadPage>()
+  read.mockImplementation(() => blocked.promise)
+  await dom.click('.model-usage__scope button')
+  expect(read).toHaveBeenCalledTimes(14)
+  await act(async () => { details.open = false; details.dispatchEvent(new Event('toggle')) })
+  expect(read.mock.calls.at(-1)![2]?.signal?.aborted).toBe(true)
+  await act(async () => blocked.resolve(usagePage('source-0')))
+  expect(read).toHaveBeenCalledTimes(14)
 })
 
 it('save-receipt confirms the first Toolkit save with an explicit Mobile device count preference', async () => {

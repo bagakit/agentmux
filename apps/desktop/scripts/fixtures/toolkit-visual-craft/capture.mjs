@@ -19,7 +19,7 @@ export async function captureCraft({ root, evidence, bind, proofFiles, mode = 'c
   const receipt = { schema: 'agentmux.toolkit-visual-craft-capture.v1', completed: false, privateRoot, phases, inputs, compiled: artifacts, frames: [], mode, mutation, loadedCSS: [],
     boundary: mode === 'current-phone-link'
       ? 'Actual Phone component and full product CSS with synthetic presentation DTO only; no configuration Store, Host query, system clipboard, App/Run/Runtime or installation.'
-      : mode === 'status-metrics' ? 'Actual Toolkit footer and Performance settings with product CSS and controlled observation DTOs.'
+      : mode === 'status-metrics' ? 'Actual Toolkit footer, Agent observation, Executor and Performance settings with product CSS and controlled observation DTOs.'
         : 'Actual selected product components and configuration owner only; no App/Run/Runtime, built CLI, real account query or installation. Controlled result DTO is synthetic.' }
   async function input(file) {
     const key = relative(root, file), bytes = await bind(key)
@@ -96,7 +96,7 @@ export async function captureCraft({ root, evidence, bind, proofFiles, mode = 'c
         assert.ok(receipt.loadedCSS.some(item => item.originalOwningRulesSHA256 !== item.consumedOwningRulesSHA256))
         receipt.specificAssertionRED = true
       } else assert.equal(scene.completed, true)
-      if (stage === 'control' && (mode === 'capture' || sceneEntry)) { assert.equal(scene.frames.length, mode === 'status-metrics' ? 8 : mode === 'capture' ? 6 : 4); receipt.frames = scene.frames }
+      if (stage === 'control' && (mode === 'capture' || sceneEntry)) { assert.equal(scene.frames.length, mode === 'status-metrics' ? 12 : mode === 'capture' ? 6 : 4); receipt.frames = scene.frames }
       else if (stage === 'restart') { assert.equal(scene.restart.sameId, true); assert.equal(scene.restart.allFields, true); assert.deepEqual(scene.restart.executionCalls, []) }
     }
     assert.ok(Object.keys(inputs).length > 0); assert.ok(Object.keys(inputs).some(file => file.endsWith('settings-toolkit.css')))

@@ -24,9 +24,19 @@ const mutations: Record<string, { path: string; before: string; after: string }>
     after: 'const result = scriptStatusMetric({ ...preferred.document.statusMetric, value: null },'
   },
   agent: {
-    path: 'apps/desktop/src/renderer/src/components/toolkit/agent-turn-throughput.ts',
-    before: "item.turnId !== completion.turnId || item.metrics?.scope !== 'turn'",
-    after: "item.metrics?.scope !== 'turn'"
+    path: 'apps/desktop/src/renderer/src/lib/model-usage.ts',
+    before: "page.nativeSource.nativeSessionId !== nativeSessionId",
+    after: "false"
+  },
+  waits: {
+    path: 'packages/core/src/model-usage.ts',
+    before: 'else if (!pending.size) activeMs += at - lastTime',
+    after: 'else activeMs += at - lastTime'
+  },
+  executor: {
+    path: 'apps/desktop/src/renderer/src/components/settings/ExecutorModelUsage.tsx',
+    before: "s.control.hostId === scope.hostId",
+    after: "true"
   },
   'save-receipt': {
     path: 'apps/desktop/src/main/toolkit-bundled.ts',
@@ -46,6 +56,7 @@ export default { ...base, esbuild: { jsx: 'automatic' as const },
     return source.replace(edit.before, edit.after)
   } }],
   test: { ...base.test, passWithNoTests: false, include: [
+    'packages/core/test/model-usage.test.ts',
     'apps/desktop/test/toolkit-status-metrics.test.tsx',
     'apps/desktop/test/host-resource-public.test.ts',
     'apps/desktop/test/run-tools.test.ts',

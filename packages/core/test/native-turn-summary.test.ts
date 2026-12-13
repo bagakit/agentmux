@@ -43,6 +43,14 @@ const usage = (id: string, turnId: string, input: number, output: number, total:
 const speech = (id: string, turnId: string, phase: string, text: string) => ({ type: 'response_item',
   payload: { type: 'message', id, turn_id: turnId, role: 'assistant', phase, content: [{ type: 'output_text', text }] } })
 
+// The first public frame can legitimately arrive before the native source opens.
+async function openedConversation(read: (cursor?: string) => Promise<AgentConversationReadPage>) {
+  const page = await read()
+  const cursor = page.coverage.flatMap(source => source.gaps)
+    .find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+  return conversationItems(cursor ? await read(cursor) : page)
+}
+
 async function fixture(providerId: 'codex' | 'claude', rows: unknown[] = []) {
   const root = await mkdtemp(join(tmpdir(), 'amx-summary-'))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
@@ -100,8 +108,8 @@ it('preserves exact native turn snapshots, duration, response phase and public C
   expect(byId.get('progress')?.messagePhase).toBe('progress')
   expect(byId.get('answer')).toMatchObject({ turnId: 'turn-one', messagePhase: 'final', contentParts: [{ kind: 'text', text: originalText }] })
   expect(byId.get('answer')?.metrics).toBeUndefined()
-  expect(byId.get('usage-early')?.metrics).toEqual({ scope: 'turn', usage: { inputTokens: 10, outputTokens: 20, totalTokens: 39, cachedInputTokens: 4, reasoningOutputTokens: 5 } })
-  expect(byId.get('usage-final')?.metrics).toEqual({ scope: 'turn', usage: { inputTokens: 110, outputTokens: 220, totalTokens: 339, cachedInputTokens: 4, reasoningOutputTokens: 5 } })
+  expect(byId.get('usage-early')?.metrics).toEqual({ scope: 'turn', response: { id: 'response-usage-early', outputTokens: 2 }, usage: { inputTokens: 10, outputTokens: 20, totalTokens: 39, cachedInputTokens: 4, reasoningOutputTokens: 5 } })
+  expect(byId.get('usage-final')?.metrics).toEqual({ scope: 'turn', response: { id: 'response-usage-final', outputTokens: 2 }, usage: { inputTokens: 110, outputTokens: 220, totalTokens: 339, cachedInputTokens: 4, reasoningOutputTokens: 5 } })
   expect(byId.get('complete')).toMatchObject({ turnId: 'turn-one', turnOutcome: { status: 'completed' }, metrics: { scope: 'turn', durationMs: 12345 } })
   expect(byId.get('other-turn')).toMatchObject({ turnOutcome: { status: 'completed' }, metrics: { scope: 'turn', durationMs: 98765 } })
   expect(byId.get('interrupted')?.turnOutcome).toEqual({ status: 'interrupted' })
@@ -113,16 +121,19 @@ it('preserves exact native turn snapshots, duration, response phase and public C
   const history = await f.rpc.call('agent.history', input)
   expect(history.nativeSource).toEqual(source)
   expect(history.items.map(entry => entry.kind === 'item' ? entry.item : null)).toEqual(page.items)
-  const conversation = await f.rpc.call('agent.conversation.inspect', { ...f.reference, limit: 30 })
-  expect(conversationItems(conversation)).toEqual(page.items)
+  expect(await openedConversation(cursor => f.rpc.call('agent.conversation.inspect',
+    { ...f.reference, limit: 30, ...(cursor ? { cursor } : {}) }))).toEqual(page.items)
   const context = await f.rpc.call('agent.context', f.reference)
   expect(context.native?.items).toEqual(page.items)
   const historyOutput = await f.cli(['agent', 'history', '--host', 'local', '--session', f.session.agentSessionId, '--source', 'native'])
   expect(historyOutput.code, historyOutput.stdout + historyOutput.stderr).toBe(0)
   expect(JSON.parse(historyOutput.stdout).result.items.map((entry: { item: AgentSessionHistoryItem }) => entry.item)).toEqual(page.items)
-  const conversationOutput = await f.cli(['agent', 'conversation', 'inspect', '--host', 'local', '--session', f.session.agentSessionId])
-  expect(conversationOutput.code, conversationOutput.stdout + conversationOutput.stderr).toBe(0)
-  expect(conversationItems(JSON.parse(conversationOutput.stdout).result)).toEqual(page.items)
+  expect(await openedConversation(async cursor => {
+    const conversation = await f.cli(['agent', 'conversation', 'inspect', '--host', 'local', '--session', f.session.agentSessionId,
+      ...(cursor ? ['--cursor', cursor] : [])])
+    expect(conversation.code, conversation.stdout + conversation.stderr).toBe(0)
+    return JSON.parse(conversation.stdout).result
+  })).toEqual(page.items)
   const output = await f.cli(['agent', 'context', '--host', 'local', '--session', f.session.agentSessionId])
   expect(output.code, output.stdout + output.stderr).toBe(0)
   expect(JSON.parse(output.stdout).result.native.items).toEqual(page.items)
@@ -178,7 +189,7 @@ it('retains physical record identities from the actual id-less Codex usage and c
   const page = await f.client.sessionHistoryPage(f.session.agentSessionId)
   expect(page.items.map(item => item.id)).toEqual(expectedIds)
   expect(page.items.map(item => item.turnId)).toEqual(['exact-native-turn', 'exact-native-turn', 'exact-native-turn', undefined])
-  expect(page.items[0]!.metrics).toEqual({ scope: 'turn', usage: { inputTokens: 42, cachedInputTokens: 9, outputTokens: 17, reasoningOutputTokens: 8, totalTokens: 59 } })
+  expect(page.items[0]!.metrics).toEqual({ scope: 'turn', response: { id: 'different-response', outputTokens: 2 }, usage: { inputTokens: 42, cachedInputTokens: 9, outputTokens: 17, reasoningOutputTokens: 8, totalTokens: 59 } })
   expect(page.items[1]!.metrics).toEqual({ scope: 'turn', durationMs: 1234 })
   expect(page.items[1]!.turnOutcome).toEqual({ status: 'completed' })
   expect(page.items[2]!.metrics).toBeUndefined()
@@ -209,9 +220,24 @@ it('retains Claude response usage and original mixed parts without fabricating a
   expect(page.items[2]!.metrics).toBeUndefined()
   expect(page.items[2]!.metricsDiagnostic?.code).toBe('NATIVE_HISTORY_METRICS_UNAVAILABLE')
   expect(page.items[2]!.contentParts).toEqual(page.items[0]!.contentParts)
-  const output = await f.cli(['agent', 'conversation', 'inspect', '--host', 'local', '--session', f.session.agentSessionId])
-  expect(output.code, output.stdout + output.stderr).toBe(0)
-  expect(conversationItems(JSON.parse(output.stdout).result)).toEqual(page.items)
+  expect(await openedConversation(async cursor => {
+    const output = await f.cli(['agent', 'conversation', 'inspect', '--host', 'local', '--session', f.session.agentSessionId,
+      ...(cursor ? ['--cursor', cursor] : [])])
+    expect(output.code, output.stdout + output.stderr).toBe(0)
+    return JSON.parse(output.stdout).result
+  })).toEqual(page.items)
+  await f.unchanged()
+})
+
+it('uses the original assistant response once across multiple native blocks, without inventing generation time', async () => {
+  const block = (uuid: string, output: number) => ({ type: 'assistant', uuid, sessionId: nativeSessionId,
+    message: { id: 'shared-response', model: 'model-a', role: 'assistant', usage: { output_tokens: output },
+      content: [{ type: 'text', text: 'private block' }] } })
+  const f = await fixture('claude', [block('first', 2), block('last', 110)])
+  const page = await f.rpc.call('agent.history', { ...f.reference, source: 'native', kind: 'model-usage' })
+  expect(page.modelUsage?.responses).toEqual([{ model: 'model-a', outputTokens: 110 }])
+  expect(page.modelUsage?.turn).toBeUndefined()
+  expect(page.items).toEqual([])
   await f.unchanged()
 })
 
@@ -254,3 +280,28 @@ it('labels existing Hook samples as response scope and preserves unknown old per
   expect(normalizeAgentSession((await store.load())[0]).turnUsage).toEqual(codex)
   await f.unchanged()
 })
+
+it('projects model usage through native history, RPC and CLI without shipping message or tool bodies', async () => {
+  const timed = (ms: number, record: object) => ({ ...record, timestamp: new Date(ms).toISOString() })
+  const sample = (name: string, output: number) => {
+    const item = usage(name, 'first', 30, output, output + 30)
+    return { ...item, payload: { ...item.payload, model: 'test-model', usage: { output_tokens: 200 } } }
+  }
+  const f = await fixture('codex', [
+    timed(1000, event('begin', 'first', 'task_started')),
+    timed(6000, { type: 'response_item', payload: { type: 'function_call', name: 'tool', arguments: 'private-tool-argument', call_id: 'a' } }),
+    timed(6100, sample('one', 200)),
+    timed(16000, { type: 'response_item', payload: { type: 'function_call_output', output: 'private-tool-result', call_id: 'a' } }),
+    timed(21000, sample('two', 400)), timed(21000, event('end', 'first', 'task_complete', { duration_ms: 20000 }))])
+  const input = { ...f.reference, source: 'native', kind: 'model-usage', limit: 80 } as const
+  const page = await f.rpc.call('agent.history', input)
+  expect(page.modelUsage).toMatchObject({ turn: { id: 'first', measuredMs: 10000, samples: [{ rate: 40 }, { rate: 40 }] },
+    completed: { outputTokens: 400, durationMs: 20000 }, responses: [{ model: 'test-model', outputTokens: 200 }, { model: 'test-model', outputTokens: 200 }] })
+  expect(page.items).toEqual([])
+  const result = await f.cli(['agent', 'history', '--host', 'local', '--session', f.session.agentSessionId, '--source', 'native', '--kind', 'model-usage', '--limit', '80'])
+  expect(result.code, result.stderr + result.stdout).toBe(0)
+  expect(JSON.parse(result.stdout).result.revision).toBe(page.revision)
+  expect(result.stdout).not.toContain('private-tool')
+  await expect(f.rpc.call('agent.history', { ...input, source: 'captured' })).rejects.toThrow()
+  await f.unchanged()
+}, 45000)

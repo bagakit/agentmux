@@ -374,6 +374,7 @@
     "user-context-channel-cost": "apps/host/test/user-context-store.test.ts",
     "context-api": "packages/core/test/user-context.test.ts",
     "derive-cli-source-scope": "packages/core/test/agent-open-derive.test.ts",
+    "model-usage": "packages/core/test/model-usage.test.ts",
     "retained-session-pages": "packages/core/test/retired-session-history.test.ts",
     "focus-source-discovery": "apps/desktop/test/focus-history-discovery.test.tsx",
     "hosted-source-observation": "packages/core/test/search-source-observation.test.ts",
@@ -488,6 +489,7 @@
       "route-window-ownership",
       "existing-takeover-delivery",
       "user-context-channel-cost",
+      "model-usage",
       "retained-session-pages",
       "focus-source-discovery",
       "hosted-source-observation",
@@ -643,5 +645,5 @@
       "message-field-cost"
     ]
   },
-  "revision": "aac0594b8de59c60b23984f83e2bcd849d11273fb9e37f38dc035cd04721848a"
+  "revision": "9fe685d273ad2ca01a41a6b5899e3470e3ec06670c17785b622f935d7bf61c87"
 }
