@@ -262,7 +262,7 @@ it('keeps raw message IDs, updates and references, a frozen cursor and the exact
   expect(second.more).toBe(false)
   expect(second.events).toEqual([{ id: row.message_id, at, senderId: 'ou_author', kind: 'other', text: '', deleted: true }])
   const q = { container_id_type: 'chat', container_id: source.channelId, sort_type: 'ByCreateTimeAsc', page_size: '50',
-    start_time: String(eventSecond), end_time: String(eventSecond + 1), card_msg_content_type: 'user_card_content' }
+    start_time: String(eventSecond), end_time: String(eventSecond + 1), card_msg_content_type: 'user_card_content', with_sender_name: 'true' }
   expect(requests().map(c => c.args[2])).toEqual([info, messages, info, messages])
   expect(requests().filter(c => c.args[2] === messages).map(c => c.params)).toEqual([q, { ...q, page_token: 'secret-next' }])
   expect(calls().flatMap(c => c.args)).not.toContain('secret-next')
