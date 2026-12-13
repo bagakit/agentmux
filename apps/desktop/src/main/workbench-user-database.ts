@@ -453,8 +453,8 @@ export class WorkbenchUserDatabase {
     return { draft: value, before, after }
   }
 
-  /** Read the requested Cluster settings without loading drafts or opening a writer. */
-  private async readSavedMeshFields(names: readonly ('meshGatewayRuntimeId' | 'meshDeviceLinks')[]) {
+  /** Read the requested fields without loading drafts or opening a writer. */
+  private async readSavedFields(names: readonly ('meshGatewayRuntimeId' | 'meshDeviceLinks' | 'surveyCollectedZones')[]) {
     const presence = await this.presence()
     let fields: JsonObject = {}
     if (presence === 'database') {
@@ -469,8 +469,18 @@ export class WorkbenchUserDatabase {
     return { presence, fields }
   }
 
+  async readSurveyZoneIds(): Promise<ReadonlySet<string>> {
+    const { fields, presence } = await this.readSavedFields(['surveyCollectedZones'])
+    if (presence !== 'database') throw invalid()
+    const collected = fields.surveyCollectedZones
+    if (collected === undefined) return new Set()
+    if (!collected || typeof collected !== 'object' || Array.isArray(collected) ||
+        Object.entries(collected).some(([id, value]) => !id.trim() || value !== true)) throw invalid()
+    return new Set(Object.keys(collected))
+  }
+
   async readSavedMeshRuntimeId(): Promise<string | null> {
-    const { fields: { meshGatewayRuntimeId } } = await this.readSavedMeshFields(['meshGatewayRuntimeId'])
+    const { fields: { meshGatewayRuntimeId } } = await this.readSavedFields(['meshGatewayRuntimeId'])
     if (meshGatewayRuntimeId != null && typeof meshGatewayRuntimeId !== 'string') throw invalid()
     return meshGatewayRuntimeId ?? null
   }
@@ -478,7 +488,7 @@ export class WorkbenchUserDatabase {
   /** Read only already paired endpoints bound to this original Runtime. An
    * unbound link or a draft can never supply an automatic connection. */
   async savedDeviceRoutes(runtimeId: string) {
-    const { fields: { meshDeviceLinks: links } } = await this.readSavedMeshFields(['meshDeviceLinks'])
+    const { fields: { meshDeviceLinks: links } } = await this.readSavedFields(['meshDeviceLinks'])
     if (!object(links) || !Array.isArray(links.saved) || !object(links.bindings)) return []
     const result: ReturnType<typeof readMeshDeviceLink>[] = []
     for (const value of new Set(links.saved)) {
@@ -492,7 +502,7 @@ export class WorkbenchUserDatabase {
   }
 
   async meshDiagnosticSettings() {
-    const { presence, fields } = await this.readSavedMeshFields(['meshGatewayRuntimeId', 'meshDeviceLinks'])
+    const { presence, fields } = await this.readSavedFields(['meshGatewayRuntimeId', 'meshDeviceLinks'])
     const selected = fields.meshGatewayRuntimeId, links = fields.meshDeviceLinks
     if (selected != null && typeof selected !== 'string' || links != null &&
         (!object(links) || !Array.isArray(links.saved) || links.bindings != null && !object(links.bindings))) throw invalid()

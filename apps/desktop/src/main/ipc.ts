@@ -1764,9 +1764,10 @@ export async function registerIpc(args: {
   })
   const topicKnowledge = new TopicKnowledgeOwner(args.scratchTopics, files, () => workspace(config, SCRATCH_WORKSPACE_ID))
   topicKnowledge.setFileReadPort(publicFiles)
-  topicKnowledge.setSpatialPort(new TopicSpatialOwner({ state: spatialState,
+  const topicSpatial = new TopicSpatialOwner({ state: spatialState, inbox: topicKnowledge,
     workspace: () => workspace(config, SCRATCH_WORKSPACE_ID), topics: () => topicKnowledge.listTopicSnapshots(),
-    categories: () => topicKnowledge.listCategories(), ensureDefaultCategory: () => topicKnowledge.ensureDefaultCategoryContent() }))
+    categories: () => topicKnowledge.listCategories(), ensureDefaultCategory: () => topicKnowledge.ensureDefaultCategoryContent() })
+  topicKnowledge.setSpatialPort(topicSpatial)
   const spaceObjectImages = new SpaceObjectImages(async target => {
     if (target.kind === 'category') return topicKnowledge.categoryAppearanceDirectory(target.categoryId, target.objectKey)
     return { hostId: workspace(config, target.workspaceId).hostId,
@@ -1922,6 +1923,15 @@ export async function registerIpc(args: {
     return workbenchUserState.read(() => {
       assertAppDocumentSender(event, contents, args.appDocumentSources())
       workbenchWriter = { hydration }
+    }).then(document => {
+      // Only the admitted Desktop document knows the user's Survey collection.
+      // Do not hold up restoration while the Host checks legacy workfaces.
+      if (document && config.workspaces.some(item => item.id === SCRATCH_WORKSPACE_ID && !item.closeout)) {
+        void topicSpatial.upgradeInboxWorkfaces(() => workbenchUserState.readSurveyZoneIds()).then(report => {
+          if (report.issues.length) console.warn('Inbox upgrade deferred:', report.issues.map(issue => issue.message))
+        }).catch(error => console.warn('Inbox upgrade deferred. Original workfaces are retained.', error))
+      }
+      return document
     })
   })
   handleWithEvent('ui:readWorkbenchInputArchive', (_event, query: unknown) => ipcResult(() =>

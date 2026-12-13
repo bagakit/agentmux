@@ -98,6 +98,16 @@ export class WorkbenchUserStateStore {
 
   observe(): WorkbenchUserStateObservation { return structuredClone(this.observation) }
   get databasePath(): string { return this.database.path }
+  readSurveyZoneIds() {
+    return this.queue(async () => {
+      const stamp = this.confirmedDatabaseFile
+      if (!stamp || this.observation.availability !== 'present' || stamp !== this.database.fileStamp())
+        throw recoveryUnavailable('WORKBENCH_USER_DATABASE_UNAVAILABLE')
+      const ids = await this.database.readSurveyZoneIds()
+      if (stamp !== this.database.fileStamp()) throw recoveryUnavailable('WORKBENCH_USER_DATABASE_CHANGED')
+      return ids
+    })
+  }
   readSavedMeshRuntimeId() { return this.database.readSavedMeshRuntimeId() }
   savedDeviceRoutes(runtimeId: string) { return this.database.savedDeviceRoutes(runtimeId) }
   meshDiagnosticSettings() { return this.database.meshDiagnosticSettings() }
