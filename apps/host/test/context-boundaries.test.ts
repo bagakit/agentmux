@@ -245,15 +245,13 @@ it('keeps an ordinary grant and its pending check off the same source’s privat
       const queries=trace.mock.calls.map(([sql])=>sql)
       trace.mockRestore()
       expect(result).toMatchObject({events:[],subscription:{pending:false}})
-      const pending=queries.find(sql=>sql.includes('AS available'))
-      const history=queries.find(sql=>sql.includes('ORDER BY seq LIMIT'))
-      expect(pending).toBeDefined()
-      expect(history).toBeDefined()
-      const key=JSON.stringify(source)
-      const plan=[...db.prepare('EXPLAIN QUERY PLAN '+pending).all(key,0),
-        ...db.prepare('EXPLAIN QUERY PLAN '+history).all(key,0,11)]
-      expect(plan).toHaveLength(2)
-      for (const row of plan) expect(row.detail).toMatch(/SEARCH .* USING (?:COVERING )?INDEX by_channel/)
+      // Observe both pending and page access in the executed plans, independent of SQL spelling.
+      const plan=queries.flatMap(sql=>db.prepare('EXPLAIN QUERY PLAN '+sql).all().map(row=>String(row.detail)))
+      expect(plan).toEqual(expect.arrayContaining([
+        expect.stringMatching(/SEARCH .* USING COVERING INDEX by_channel\b/),
+        expect.stringMatching(/SEARCH .* USING INDEX by_channel\b/)
+      ]))
+      expect(plan.filter(step=>/SCAN |personal_signals|by_personal|TEMP B-TREE/.test(step))).toEqual([])
       return queries.length
     }
     const baseline=await observe()
