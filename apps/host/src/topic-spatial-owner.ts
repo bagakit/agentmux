@@ -1,5 +1,6 @@
 import { confirmInboxDescription, prepareInbox, type InboxUpgrade } from './inbox-storage.js'
 import type { TopicKnowledgeOwner } from './topic-knowledge.js'
+import { isDeepStrictEqual } from 'node:util'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { join, dirname } from 'node:path'
 
@@ -302,13 +303,30 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     if (current) confirmInboxDescription(current.graph, category, true)
   }
   async ensureCategory(category: TopicCategory, intent?: 'rename'): Promise<void> {
+    const register = async (state: AgentMuxSpatialState | null) => {
+      const original = state?.graph ?? emptyGraph()
+      if (intent !== 'rename') confirmInboxDescription(original, category)
+      const graph = { ...original, spaces: [...original.spaces], resources: { ...original.resources } }
+      if (registerProjectDescription(graph, category))
+        await this.ports.state.commit({ expectedRevision: state?.revision ?? 0, graph })
+    }
     const current = await this.ports.state.read()
-    const original = current?.graph ?? emptyGraph()
-    if (intent !== 'rename') confirmInboxDescription(original, category)
-    // Registration only replaces Space and resource records. Leave unrelated layouts and drafts untouched.
-    const graph = { ...original, spaces: [...original.spaces], resources: { ...original.resources } }
-    if (registerProjectDescription(graph, category))
-      await this.ports.state.commit({ expectedRevision: current?.revision ?? 0, graph })
+    try { await register(current) }
+    catch (cause) {
+      if (!(cause instanceof AgentMuxError) || cause.code !== 'SPATIAL_STATE_CONFLICT') throw cause
+      // A layout checkpoint can win between saving category.md and registering it.
+      // Replay only the same description, never another rename or a stale graph.
+      const latest = await this.ports.state.read()
+      const target = (state: AgentMuxSpatialState | null) => [
+        state?.graph.spaces.find(space => space.spaceId === category.spaceId),
+        state?.graph.resources['space:' + category.spaceId]
+      ]
+      if (!latest || !isDeepStrictEqual(target(current), target(latest))) throw cause
+      const disk = (await this.ports.categories()).find(entry => entry.categoryId === category.categoryId)
+      if (disk?.spaceId !== category.spaceId || disk.readError || disk.revision !== category.revision || disk.title !== category.title)
+        throw cause
+      await register(latest)
+    }
   }
   private async destination(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecord,
     topic: ScratchTopicSnapshot, requested: TopicDestination) {
