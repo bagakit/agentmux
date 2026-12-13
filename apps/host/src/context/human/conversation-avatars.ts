@@ -53,13 +53,16 @@ export class ConversationAvatars {
       await current()
       const image = await observeRead(channel.conversationAvatar({ ...saved.source }, current, signal), signal)
       if (!image || image.length > maxLength || !validProfileAvatar(image)) return
-      await current()
-      if (!this.select) {
-        this.db.exec('CREATE TABLE IF NOT EXISTS personal_avatars(source TEXT PRIMARY KEY REFERENCES personal_sources(source) ON DELETE CASCADE, image TEXT NOT NULL, updated INTEGER NOT NULL)')
-        delete this.select
-      }
-      this.db.prepare('INSERT OR REPLACE INTO personal_avatars(source,image,updated) VALUES(?,?,?)').run(key, image, Date.now())
-      this.db.prepare('DELETE FROM personal_avatars WHERE source IN (SELECT source FROM personal_avatars ORDER BY updated DESC, rowid DESC LIMIT -1 OFFSET ?)').run(capacity)
+      await caller.assertCurrent()
+      signal.throwIfAborted()
+      this.sources.writeCache(saved.source, saved, db => {
+        if (!this.select) {
+          db.exec('CREATE TABLE IF NOT EXISTS personal_avatars(source TEXT PRIMARY KEY REFERENCES personal_sources(source) ON DELETE CASCADE, image TEXT NOT NULL, updated INTEGER NOT NULL)')
+          delete this.select
+        }
+        db.prepare('INSERT OR REPLACE INTO personal_avatars(source,image,updated) VALUES(?,?,?)').run(key, image, Date.now())
+        db.prepare('DELETE FROM personal_avatars WHERE source IN (SELECT source FROM personal_avatars ORDER BY updated DESC, rowid DESC LIMIT -1 OFFSET ?)').run(capacity)
+      })
     } catch { /* The committed page remains usable even if this optional observation fails. */ }
   }
 }

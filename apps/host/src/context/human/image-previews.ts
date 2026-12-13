@@ -12,6 +12,10 @@ const schema = `
     source TEXT NOT NULL REFERENCES personal_sources(source) ON DELETE CASCADE,
     seq INTEGER NOT NULL, resource TEXT NOT NULL, generation INTEGER NOT NULL,
     image BLOB NOT NULL CHECK(length(image) <= 262144), UNIQUE(source,seq,resource));
+  CREATE TRIGGER IF NOT EXISTS limit_personal_images AFTER INSERT ON personal_image_previews BEGIN
+    DELETE FROM personal_image_previews WHERE rowid <=
+      (SELECT rowid FROM personal_image_previews ORDER BY rowid DESC LIMIT 1 OFFSET 96);
+  END;
   CREATE TRIGGER IF NOT EXISTS expire_source_images AFTER UPDATE OF generation ON personal_sources
     WHEN NEW.generation <> OLD.generation BEGIN
     DELETE FROM personal_image_previews WHERE source=OLD.source;
@@ -45,9 +49,6 @@ export class PersonalImagePreviews {
     try {
       this.db.prepare('INSERT OR REPLACE INTO personal_image_previews(source,seq,resource,generation,image) VALUES(?,?,?,?,?)')
         .run(sourceKey(source), sequence, resourceId, generation, bytes)
-      // At most 96 x 256 KiB. No scan of the archive, no writes on cache hits.
-      this.db.exec(`DELETE FROM personal_image_previews WHERE rowid <=
-        (SELECT rowid FROM personal_image_previews ORDER BY rowid DESC LIMIT 1 OFFSET 96)`)
     } catch { /* Reusable only. The authorized in-memory preview remains valid. */ }
   }
 }

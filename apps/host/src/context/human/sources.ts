@@ -188,6 +188,16 @@ export class PersonalSources {
     return { source, generation: row.generation, retention: row.retention }
   }
 
+  // The page owns admission. A later profile response can survive ordinary
+  // pagination but never a new policy. Serialize both checks with publication.
+  writeCache<T>(source: ContextSource, expected: { revision: string } | { generation: number },
+    write: (db: DatabaseSync, generation: number) => T) {
+    return this.transaction(db => {
+      const access = 'revision' in expected ? this.access(source, undefined, expected.revision) : this.access(source, expected.generation)
+      return write(db, access.generation)
+    })
+  }
+
   checkpoint(source: ContextSource, expected?: Pick<UserContextParamsMap['context.collect'], 'expectedRevision'>) {
     const row = this.row(source, expected)
     const replay = row.replay_cursor !== null
