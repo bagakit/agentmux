@@ -1,13 +1,15 @@
+import { settledConversationOpening } from '../../core/test/helpers/settled-conversation-opening.js'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
 import { appendFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { PublicationStore } from '../dist/publication-store.js'
+import { PublicationStore } from '../dist/publication-store.js'
 import { defaultHttpInstance } from '@larksuiteoapi/node-sdk'
 import * as core from '../../core/dist/index.js'
 import * as conversation from '../../core/dist/conversation.js'
 import type { ConnectionDeliveryGap } from '../../core/dist/connections.js'
+import { sourceReviewItems } from '../dist/publication-source-review.js'
 import { publicationContent } from '../dist/publication-content.js'
 import { PublicationHost } from '../dist/publication-host.js'
 import { ConnectionSecrets } from '../dist/connection-secrets.js'
@@ -34,6 +36,8 @@ afterEach(async () => {
   if (errors.length) throw new AggregateError(errors, 'Native content consumer cleanup failed')
 })
 const source = { providerId: 'codex', nativeSessionId: 'original-native-content' }
+const audience = { bindingId: 'fixture', connectionId: 'fixture-connection', externalConversationId: 'fixture-conversation',
+  scope: { input: 'mentions-and-replies', publication: 'future-shared-conversation' } } as const
 const jsonl = (rows: unknown[]) => rows.map(row => JSON.stringify(row)).join('\n') + '\n'
 const response = (id: string, role: string, text: string) => ({ type: 'response_item', payload: {
   id, type: 'message', role, content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text }]
@@ -142,27 +146,28 @@ it('original saved context and native input copies stay locally complete while t
   expect(JSON.stringify(f.posts())).not.toContain('Opaque original native envelope')
   expect(JSON.stringify(f.posts())).toContain('Independent public Agent reply')
   expect(JSON.stringify(f.posts())).not.toContain('Independent permitted tool output')
-  const page = await f.rpc.call('agent.conversation.inspect', f.ref), assembled = core.consumeConversationWindowPage(page)
+  const page = await settledConversationOpening(input => f.rpc.call('agent.conversation.inspect', input), f.ref), assembled = core.consumeConversationWindowPage(page)
   expect(assembled.kind).toBe('complete'); if (assembled.kind !== 'complete') throw new Error('Original source window incomplete')
   const native = assembled.snapshot.units.flatMap(unit => unit.records).filter(record => record.original.kind === 'native')
   expect(native).toHaveLength(10)
   expect(JSON.stringify(native)).toContain(privateContext); expect(JSON.stringify(native)).toContain('Opaque original native envelope')
-  const cliWindow = core.consumeConversationWindowPage(await f.cli(['agent', 'conversation', 'inspect', '--input', '-'], f.ref))
+  const cliWindow = core.consumeConversationWindowPage(await settledConversationOpening(input => f.cli(['agent', 'conversation', 'inspect', '--input', '-'], input), f.ref))
   expect(cliWindow.kind).toBe('complete'); if (cliWindow.kind === 'complete') expect(cliWindow.snapshot.units).toEqual(assembled.snapshot.units)
   const listed = await f.rpc.call('connection.delivery.ls', { connectionId: f.binding.connectionId, bindingId: f.binding.bindingId, bindingRevision: f.binding.revision })
   expect(listed.coverage!.gaps.length).toBeGreaterThan(0)
   expect(await f.cli(['connection', 'delivery', 'ls', '--connection', f.binding.connectionId, '--binding', f.binding.bindingId, '--binding-revision', String(f.binding.revision)])).toEqual(listed)
   const agent = native.find(record => record.original.kind === 'native' && record.original.item.id === 'original-agent-reply')!
-  const exactInput = { ...f.ref, record: agent.reference! }
+  const location = { ...f.ref, record: agent.reference! }
+  const exactInput = { ...f.ref, anchor: { record: agent.reference!, revision: agent.revision, frontier: page.window.checkpoint } }
   const exact = await f.rpc.call('agent.conversation.inspect', exactInput), exactWindow = core.consumeConversationWindowPage(exact)
   expect(exactWindow.kind).toBe('complete'); if (exactWindow.kind === 'complete') expect(exactWindow.snapshot.units.flatMap(unit => unit.records).map(record => record.reference)).toEqual([agent.reference])
   const cliExact = core.consumeConversationWindowPage(await f.cli(['agent', 'conversation', 'inspect', '--input', '-'], exactInput))
   expect(cliExact.kind).toBe('complete'); if (exactWindow.kind === 'complete' && cliExact.kind === 'complete') expect(cliExact.snapshot.units).toEqual(exactWindow.snapshot.units)
-  await expect(f.rpc.call('agent.conversation.inspect', { ...exactInput, record: { ...agent.reference!, hostId: 'foreign-original-host' } })).rejects.toBeDefined()
+  await expect(f.rpc.call('agent.conversation.inspect', { ...location, record: { ...agent.reference!, hostId: 'foreign-original-host' } })).rejects.toBeDefined()
   const originalSource = agent.reference!.source
   if (originalSource.kind !== 'native') throw new Error('Expected original native source')
-  await expect(f.rpc.call('agent.conversation.inspect', { ...exactInput, record: { ...agent.reference!, source: { ...originalSource, nativeSessionId: 'foreign-native' } } })).rejects.toBeDefined()
-  expect(() => conversation.parseConversationTimelineReadInput({ ...exactInput, anchor: exact.window.anchor })).toThrow()
+  await expect(f.rpc.call('agent.conversation.inspect', { ...location, record: { ...agent.reference!, source: { ...originalSource, nativeSessionId: 'foreign-native' } } })).rejects.toBeDefined()
+  expect(() => conversation.parseConversationTimelineReadInput({ ...location, anchor: exact.window.anchor })).toThrow()
   const oldAnchor = { ...exact.window.anchor!, revision: '0'.repeat(64) }
   const unavailable = await f.rpc.call('agent.conversation.inspect', { ...f.ref, anchor: oldAnchor })
   expect(unavailable.items).toEqual([]); expect(unavailable.coverage.flatMap(value => value.gaps).some(gap => gap.code === 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')).toBe(true)
@@ -203,7 +208,7 @@ it.each(['claude'] as const)('%s mixed native tool results cannot qualify adjace
   }, { timeout: 10_000 })
   expect(JSON.stringify(f.posts())).not.toContain(hidden)
   expect(JSON.stringify(f.posts())).not.toContain(tool); expect(JSON.stringify(f.posts())).toContain(answer)
-  const read = core.consumeConversationWindowPage(await f.rpc.call('agent.conversation.inspect', f.ref))
+  const read = core.consumeConversationWindowPage(await settledConversationOpening(input => f.rpc.call('agent.conversation.inspect', input), f.ref))
   expect(read.kind).toBe('complete'); if (read.kind !== 'complete') throw new Error('Original native mixed window incomplete')
   const originals = read.snapshot.units.flatMap(unit => unit.records).filter(value => value.original.kind === 'native')
   const mixed = originals.find(value => value.original.kind === 'native' && value.original.item.id === 'mixed-tool')!
@@ -243,7 +248,7 @@ it('Claude typed API error containers stay locally complete without publishing t
   expect(JSON.stringify(f.posts())).not.toContain(hidden)
   expect(JSON.stringify(f.posts())).not.toContain(hiddenTool)
   expect(JSON.stringify(f.posts())).not.toContain(failedTool)
-  const read = core.consumeConversationWindowPage(await f.rpc.call('agent.conversation.inspect', f.ref))
+  const read = core.consumeConversationWindowPage(await settledConversationOpening(input => f.rpc.call('agent.conversation.inspect', input), f.ref))
   expect(read.kind).toBe('complete'); if (read.kind !== 'complete') throw new Error('Original Claude error window incomplete')
   const originals = read.snapshot.units.flatMap(unit => unit.records).filter(record => record.original.kind === 'native')
   const error = originals.find(record => record.original.kind === 'native' && record.original.item.id === 'original-api-error')!
@@ -279,15 +284,22 @@ it('the actual Droid Reader preserves deferred tool purpose before common public
       { type: 'thinking', thinking: hidden[3], signature: hidden[2] },
       { type: 'tool_result', tool_use_id: 'original-tool', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'cGlj' } }] }
     ] } }]))
-  const page = await f.client.readAgentConversation(ref), local = core.consumeConversationWindowPage(page)
+  const page = await settledConversationOpening(input => f.client.readAgentConversation(input), ref), local = core.consumeConversationWindowPage(page)
   expect(local.kind).toBe('complete'); if (local.kind !== 'complete') throw new Error('Original Droid mixed conversation incomplete')
-  const binding = { scope: { publication: 'future-shared-conversation' } } as never
+  const binding = { ...audience, revision: 1 }
+  const db = new DatabaseSync(':memory:'); closes.push(() => db.close())
+  const store = new PublicationStore(db), retained = vi.spyOn(store, 'retainedResource')
   const adapter = createBuiltinConnectionAdapters().find(adapter => adapter.adapterId === 'feishu')!.publication!
   // Droid has no incremental source capability. Exercise its actual Reader and the production resolver without inventing a live Binding.
   const resolved: Map<string, ResolvedPublicationPart> = await Reflect.get(PublicationHost.prototype, 'resolve').call(
-    { options: { conversation: port } }, ref, local.snapshot.units, new AbortController().signal, binding, adapter)
+    { store, options: { conversation: port } }, ref, local.snapshot.units, new AbortController().signal, binding, adapter)
   const plans = local.snapshot.units.map(unit => publicationContent(unit, binding, page.window.checkpoint, { resolved, origin: () => undefined }))
   expect(plans.map(plan => plan.text).join('\n')).toContain(allowed)
+  const review = sourceReviewItems(local.snapshot.units, binding, page.window.checkpoint)
+  expect(review.items.map(item => item.text)).toContain(allowed)
+  expect(review.items.flatMap(item => item.resources)).toEqual([])
+  for (const value of hidden) expect(JSON.stringify(review)).not.toContain(value)
+  expect(retained.mock.calls.map(([, part]) => part.selector)).toEqual([{ kind: 'native-part', partIndex: 0 }])
   expect(readResource).not.toHaveBeenCalled()
   for (const value of hidden) expect(JSON.stringify(plans)).not.toContain(value)
   expect(plans.flatMap(plan => plan.gaps)).toEqual([])
@@ -344,7 +356,7 @@ it('unattributed Hook snapshots remain local while canonical speech and confirme
   const reopened = new core.AgentMuxFileAgentSessionStore(join(f.root, 'sessions.json'))
   const saved = (await reopened.loadTimeline(f.ref.agentSessionId)).items.find(item => item.id === captured.item.id)
   expect(saved).toMatchObject({ content: hidden + '\nOriginal updated diagnostic', contentEligibility: 'unconfirmed' })
-  const read = core.consumeConversationWindowPage(await f.rpc.call('agent.conversation.inspect', f.ref))
+  const read = core.consumeConversationWindowPage(await settledConversationOpening(input => f.rpc.call('agent.conversation.inspect', input), f.ref))
   expect(read.kind).toBe('complete'); if (read.kind !== 'complete') throw new Error('Original Hook conversation incomplete')
   const original = read.snapshot.units.flatMap(unit => unit.records).find(record => record.original.kind === 'captured' && record.original.item.id === captured.item.id)
   expect(original?.original).toMatchObject({ kind: 'captured', item: saved })
@@ -367,7 +379,7 @@ it('known model context is an accounted scope exclusion rather than a permanent 
   const scopes = f.services.database!.prepare("SELECT decision_json FROM connector_publication_decision WHERE json_extract(decision_json,'$.kind')='scope'").all()
   expect(scopes.map(row => JSON.parse(String(row.decision_json))).flatMap(row => row.excluded)).toHaveLength(2)
   expect(privateResource).not.toHaveBeenCalled()
-  const page = await f.rpc.call('agent.conversation.inspect', f.ref), read = core.consumeConversationWindowPage(page)
+  const page = await settledConversationOpening(input => f.rpc.call('agent.conversation.inspect', input), f.ref), read = core.consumeConversationWindowPage(page)
   if (read.kind !== 'complete') throw new Error('Original private window incomplete')
   const unit = read.snapshot.units.find(unit => unit.records.some(record => record.original.kind === 'native' && record.original.item.id === 'system-private-only'))!
   const original = unit.records.find(record => record.original.kind === 'native')!
@@ -405,16 +417,18 @@ it('the physical OpenCode mixed record preserves separate original part purposes
   if (record.original.kind !== 'native') throw new Error('Original SQLite record missing')
   expect(record.original.item.contentParts.map(part => part.contentEligibility)).toEqual(['public', 'unconfirmed', 'unconfirmed', 'private', 'public', 'public'])
   expect(JSON.stringify(record.original)).toContain('Unknown synthetic mixed context')
-  const plan = publicationContent(unit, { scope: { publication: 'future-shared-conversation' } } as never, page.window.checkpoint, { resolved: new Map(), origin: () => undefined })
+  const plan = publicationContent(unit, audience, page.window.checkpoint, { resolved: new Map(), origin: () => undefined })
   expect(plan.text).toContain('Allowed original mixed answer'); expect(plan.text).not.toContain('Allowed original mixed tool')
   expect(plan.text).not.toContain('Unknown'); expect(plan.excluded).toHaveLength(3); expect(plan.gaps).toHaveLength(2)
   expect(original.inner.kernel.input).not.toHaveBeenCalled(); expect(original.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
 it('accepted native part evidence survives a Host restart and more than one bounded drain without exact-record capability', async () => {
-  const f = await fixture('claude'), original = 'Original public page-only reply '.repeat(2500)
+  const f = await fixture('claude')
+  // Independent original records force a second drain even if a platform increases its fragment size.
+  const originals = Array.from({ length: 17 }, (_, index) => `Original public page-only reply ${index}`)
   f.credentials(false)
-  await appendFile(f.transcript, jsonl([{ sessionId: source.nativeSessionId, uuid: 'page-only-original', type: 'assistant', message: { role: 'assistant', content: original } }]))
+  await appendFile(f.transcript, jsonl(originals.map((content, index) => ({ sessionId: source.nativeSessionId, uuid: 'page-only-' + index, type: 'assistant', message: { role: 'assistant', content } }))))
   f.services.publication!.refresh()
   await vi.waitFor(() => {
     const operations = contentOperations(f.services.publication!.store, f.binding, 100)
@@ -483,7 +497,7 @@ it('an old mixed frozen representation recovers ordinary conversation after excl
   active.publication!.close()
   const old = contentOperations(active.publication!.store, f.binding).find(value => value.state === 'pending')!, db = active.database!
   expect(old.attempt).toBeUndefined()
-  const read = core.consumeConversationWindowPage(await f.rpc.call('agent.conversation.inspect', f.ref))
+  const read = core.consumeConversationWindowPage(await settledConversationOpening(input => f.rpc.call('agent.conversation.inspect', input), f.ref))
   if (read.kind !== 'complete') throw new Error('Original mixed window incomplete')
   const unit = read.snapshot.units.find(unit => unit.records.some(record => record.original.kind === 'native' && record.original.item.id === 'old-mixed'))!
   const record = unit.records.find(record => record.original.kind === 'native')!
@@ -550,7 +564,7 @@ it('the original Droid Reader assigns a mixed user tool block separately before 
     { type: 'message', id: 'droid-private-unknown', message: { role: 'assistant', visibility: 'llm_only', content: { secret: 'Private Droid opaque content' } } }]))
   const page = await original.client.readAgentConversation({ hostId: 'local', agentSessionId: 'original-agent' }), read = core.consumeConversationWindowPage(page)
   if (read.kind !== 'complete') throw new Error('Original Droid window incomplete')
-  const plans = read.snapshot.units.map(unit => publicationContent(unit, { scope: { publication: 'future-shared-conversation' } } as never, page.window.checkpoint, { resolved: new Map(), origin: () => undefined }))
+  const plans = read.snapshot.units.map(unit => publicationContent(unit, audience, page.window.checkpoint, { resolved: new Map(), origin: () => undefined }))
   const text = plans.map(plan => plan.text).join('\n')
   expect(text).not.toContain('Allowed Droid typed result'); expect(text).not.toContain('Unknown Droid'); expect(text).not.toContain('Private Droid')
   expect(text).not.toContain('Original visible Droid user message')
@@ -627,22 +641,31 @@ it('an exact old record can assemble more than a fixed count of small legal frag
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 }, 20_000)
 
-it.each(['requested-record', 'unrelated-record'] as const)('exact current record anchors use the original post-read cut when %s arrives after the opening cut', async incoming => {
+it.each(['requested-record', 'unrelated-record'] as const)('an exact anchor uses the located page cut when %s arrives as its native source opens', async incoming => {
   const f = await fixture(); f.services.publication!.close()
   const body = 'Original requested public record', record = { ...f.ref, source: { kind: 'native' as const, ...source, recordId: 'after-opening-cut' } }
   if (incoming === 'unrelated-record') await appendFile(f.transcript, jsonl([response('after-opening-cut', 'assistant', body)]))
-  const cut = f.client.sessionHistoryCheckpoint.bind(f.client)
+  const reader = f.client as unknown as { readSessionHistoryPage: typeof f.client.sessionHistoryPage }
+  const read = reader.readSessionHistoryPage.bind(f.client)
   let inserted = false
-  vi.spyOn(f.client, 'sessionHistoryCheckpoint').mockImplementation(async (agentSessionId, options = {}) => {
-    const before = await cut(agentSessionId, options)
+  vi.spyOn(reader, 'readSessionHistoryPage').mockImplementation(async (...args) => {
     if (!inserted) { inserted = true; await appendFile(f.transcript, jsonl([response(incoming === 'requested-record' ? 'after-opening-cut' : 'independent-after-cut', 'assistant', incoming === 'requested-record' ? body : 'Independent append must not block the requested record')])) }
-    return before
+    return read(...args)
   })
   const page = await f.rpc.call('agent.conversation.inspect', { ...f.ref, record }), consumed = core.consumeConversationWindowPage(page)
   expect(consumed.kind).toBe('complete'); if (consumed.kind !== 'complete') throw new Error('Exact current unit incomplete')
-  expect(consumed.snapshot.units).toHaveLength(1); expect(JSON.stringify(consumed.snapshot.units)).toContain(body)
-  const native = page.window.anchor!.frontier.frontier.cuts.find(cut => cut.kind === 'native')
+  expect(inserted).toBe(true)
+  const located = consumed.snapshot.units.flatMap(unit => unit.records).find(row => row.reference?.source.recordId === record.source.recordId)!
+  expect(located.reference).toEqual(record)
+  const frontier = page.window.checkpoint
+  const exact = await f.rpc.call('agent.conversation.inspect', { ...f.ref, anchor: { record, revision: located.revision, frontier } })
+  expect(exact.window.anchor).toEqual({ record, revision: located.revision, frontier })
+  const frozen = core.consumeConversationWindowPage(exact)
+  if (frozen.kind !== 'complete') throw new Error('Original version not returned')
+  expect(frozen.snapshot.units).toHaveLength(1)
+  expect(JSON.stringify(frozen.snapshot.units)).toContain(body)
+  const native = frontier.frontier.cuts.find(cut => cut.kind === 'native')
   expect(native?.kind).toBe('native'); if (native?.kind !== 'native') throw new Error('Original post-read cut missing')
-  expect(native.checkpoint).toEqual(await cut(f.ref.agentSessionId))
+  expect(native.checkpoint).toEqual(await f.client.sessionHistoryCheckpoint(f.ref.agentSessionId))
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })

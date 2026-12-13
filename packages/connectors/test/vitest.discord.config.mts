@@ -18,7 +18,7 @@ export default defineConfig({ root, cacheDir: resolve(root, '.cache/discord-chan
       'reference-kind': ['adapters/discord/index.ts', "if (discordReplyTo(payload.d) !== event.replyToMessageId) return 'message'", 'void 0'],
       'reply-address-wire': ['adapters/discord/render.ts', 'message_id: discordId(address.replyToMessageId)', "message_id: '99999'"],
       resource: ['adapters/discord/publication.ts', 'data: Buffer.from(context.readResource(file))', 'data: Buffer.from("Changed original bytes")'],
-      purpose: ['publication-content.ts', "if (item.kind === 'activity') return part.kind === 'resource'", "if (item.kind === 'activity') return false && part.kind === 'resource'"],
+      purpose: ['publication-access.ts', "if (item.kind === 'activity') return part.kind === 'resource'", "if (item.kind === 'activity') return false && part.kind === 'resource'"],
       question: ['adapters/discord/actions.ts', 'question.options[Number(value)]?.id', 'question.options[0]?.id'],
       permission: ['adapters/discord/render.ts', "custom_id: 'p:' + option.actionRef", "custom_id: 'p:missing-original-action'"],
       callback: ['adapters/discord/actions.ts', 'else input.callbackObservation?.(false)', 'else throw error'],

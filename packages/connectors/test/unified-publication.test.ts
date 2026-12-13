@@ -8,9 +8,9 @@ import { renderAgentMuxMessageEnvelope, type AgentTimelineItem } from '@agentmux
 import { FeishuAdapter } from '../src/adapters/feishu/index.js'
 import { PublicationHost } from '../src/publication-host.js'
 import { createPublicationConversationPort } from '../src/core-conversation-port.js'
-import { roomBindingFixture, context, core } from './fixtures/room-binding.js'
+import { roomBindingFixture, core, publicationBinding } from './fixtures/room-binding.js'
 import { feishuConfig } from './fixtures/feishu.js'
-import { feishuPublicationHttp } from './fixtures/feishu-publication.js'
+import { feishuCardElements, feishuPublicationHttp } from './fixtures/feishu-publication.js'
 import { ingressFixture } from './fixtures/ingress.js'
 import { normalizeAgentTimelineItem } from '../../core/src/session-timeline.js'
 import { savedQuestionFixture, savedQuestionEvent, savedQuestionReply, savedQuestionJsonl, savedQuestionPrompt, savedQuestionAnswer, savedQuestionId } from '../../core/test/helpers/codex-saved-question.js'
@@ -27,6 +27,23 @@ const row = (id: string, at: number, content: unknown[], type = 'assistant') => 
   timestamp: new Date(at).toISOString(), message: { role: type, content } }) + '\n'
 const captured = (agentSessionId: string, id: string, at: number, fields: Partial<AgentTimelineItem> = {}): AgentTimelineItem => ({
   id, agentSessionId, kind: 'tool_call', source: 'native-hook', status: 'complete', title: 'Original process', createdAt: at, updatedAt: at, ...fields })
+function publicObservation(agentSessionId: string, id: string, observedAt: number, fields: Partial<AgentTimelineItem>) {
+  const mutation = core.agentTimelineMutationFromAcpEvent(agentSessionId, { type: 'activity', operation: 'append', activityId: id,
+    kind: 'assistant_message', status: 'complete', title: 'Original contribution', content: fields.content! },
+  { source: 'acp', acpAdapterId: 'fixture', acpSessionId: 'original', run: { runId: 'run-original' }, observedAt })
+  if (!mutation || mutation.type === 'update') throw Error('Expected an original public assistant message')
+  return { ...mutation.item, id, ...fields }
+}
+// The conversation records its original sender. The ingress retains the separate authorization receipt.
+function externalOrigin<T extends { grantId?: string; grantRevision?: number }>(author: T) {
+  const { grantId, grantRevision, ...origin } = author
+  expect(grantId).toBe('original-grant')
+  expect(grantRevision).toBe(1)
+  return origin
+}
+function cardText(card: Parameters<typeof feishuCardElements>[0]): string {
+  return feishuCardElements(card).filter(element => element.tag === 'markdown').map(element => element.content).join('\n')
+}
 function allOperations(store: PublicationStore, boundary: PublicationBoundary) {
   const result: ReturnType<PublicationStore['list']> = []; let after: string | undefined
   for (;;) { const page = store.list(boundary, 100, after); result.push(...page); if (page.length < 100) return result; after = page.at(-1)!.operationId }
@@ -40,12 +57,12 @@ async function fixture(publication: 'future-native-user-facing' | 'future-shared
   const adapter = new FeishuAdapter({ http: remote.http })
   const f = await roomBindingFixture(true, { adapters: [adapter], retired: false, config: feishuConfig, secrets: { resolve: async () => 'isolated-credential' } }); cleanup.push(f.close)
   const port = createPublicationConversationPort(() => [{ hostId: 'local', client: f.client }])
-  const bound = await f.bindings.bind({ ...f.input, scope: { ...f.input.scope, publication } }, context)
-  expect(bound.state).toBe('applied'); if (bound.state !== 'applied') throw Error('Binding not applied')
+  const binding = await publicationBinding({ database: f.connections.database, bindings: f.bindings }, f.client, feishuConfig.application,
+    { ...f.input, scope: { ...f.input.scope, publication } })
   const host = new PublicationHost({ connections: f.connections, bindings: f.bindings, conversation: port }); cleanup.push(() => host.close())
   const posts = () => remote.messageCalls().filter(call => call.method === 'POST')
-  const texts = () => posts().map(call => { const body = JSON.parse(call.body), content = JSON.parse(body.content); return body.msg_type === 'interactive' ? content.elements.map((element: { text: { content: string } }) => element.text.content).join('\n') : content.zh_cn.content[0][0].text as string })
-  return { ...f, remote, adapter, port, binding: bound.binding, host, posts, texts }
+  const texts = () => posts().map(call => { const body = JSON.parse(call.body), content = JSON.parse(body.content); return body.msg_type === 'interactive' ? cardText(content) : content.zh_cn.content[0][0].text as string })
+  return { ...f, remote, adapter, port, binding, host, posts, texts }
 }
 
 it('actual Core unified units carry ordinary text and public input without captured process through the real Feishu SDK while durable unsupported gaps do not stop later effects', async () => {
@@ -66,7 +83,8 @@ it('actual Core unified units carry ordinary text and public input without captu
   }, { timeout: 10_000 })
   const text = f.texts().join('\n')
   for (const value of ['Original public answer', 'Qualified public original input', 'Supported text beside image', 'Later supported reply']) expect(text).toContain(value)
-  expect(text).toContain('via amux'); for (const hidden of ['Complete original output', '{"command":"pwd"}', 'Tool input']) expect(text).not.toContain(hidden); expect(text).not.toContain('Never export unknown native input span')
+  expect(f.posts().some(call => call.body.includes('Qualified public original input') && call.body.includes('via amux'))).toBe(true)
+  for (const hidden of ['Complete original output', '{"command":"pwd"}', 'Tool input']) expect(text).not.toContain(hidden); expect(text).not.toContain('Never export unknown native input span')
   const coverage = f.host.store.coverage(f.binding)
   expect(coverage.state).toBe('incomplete')
   expect(coverage.gaps.some(g => g.reason === 'public-content-unconfirmed' && g.part?.record.source.recordId === 'unqualified-user')).toBe(true)
@@ -86,7 +104,9 @@ it('the original native user-facing grant excludes private native reasoning and 
   const text = JSON.stringify([...f.remote.records.values()])
   expect(text).toContain('Complete original public reply')
   for (const privateText of ['Private reasoning', 'private-command', 'Private tool result']) expect(text).not.toContain(privateText)
-  expect(f.binding.sourceFrontier!.frontier.scope.sources.every(source => source.kind === 'native')).toBe(true)
+  expect(f.binding.sourceFrontier).toBeUndefined()
+  const { sources } = f.host.store.checkpoint(f.binding, 'local').frontier.scope
+  expect(sources).toEqual([expect.objectContaining({ kind: 'native', nativeSessionId: 'original-native' })])
   expect(f.host.store.coverage(f.binding)).toMatchObject({ state: 'complete', gaps: [] })
 }, 20_000)
 
@@ -108,7 +128,7 @@ it('a late exact same-event contribution preserves already represented native co
   f.host.refresh()
   await vi.waitFor(() => expect(f.host.store.list(f.binding)[0]?.state).toBe('confirmed'), { timeout: 10_000 })
   const first = f.host.store.list(f.binding)[0]!
-  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: captured(id, 'later-observation', _historyFixtureEpoch(0, 0, 200), {
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: publicObservation(id, 'later-observation', _historyFixtureEpoch(0, 0, 200), {
     kind: 'assistant_message', content: 'Complete original observation', conversation: {
       sameEvent: { hostId: 'local', agentSessionId: id, source: { kind: 'native', providerId: 'claude', nativeSessionId: 'original-native', recordId: 'canonical-reply' } }
     }
@@ -133,7 +153,7 @@ it('a late exact same-event contribution preserves already represented native co
 
 it('an unread canonical target never hides its captured body; the later native contribution updates the same original platform mapping', async () => {
   const f = await fixture(), id = f.session.agentSessionId
-  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: captured(id, 'captured-first', _historyFixtureEpoch(0, 0, 200), {
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: publicObservation(id, 'captured-first', _historyFixtureEpoch(0, 0, 200), {
     kind: 'assistant_message', content: 'Original captured body before canonical arrival', conversation: {
       sameEvent: { hostId: 'local', agentSessionId: id, source: { kind: 'native', providerId: 'claude', nativeSessionId: 'original-native', recordId: 'native-after' } }
     }
@@ -156,7 +176,7 @@ it('an unread canonical target never hides its captured body; the later native c
 it('a payload-noop canonical coalescence retains its mapping for a later canonical-only update', async () => {
   const f = await fixture(), id = f.session.agentSessionId
   const reads = vi.spyOn(f.port, 'changes')
-  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: captured(id, 'noop-first', _historyFixtureEpoch(0, 0, 200), {
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: publicObservation(id, 'noop-first', _historyFixtureEpoch(0, 0, 200), {
     kind: 'assistant_message', content: 'Original body retained during canonical arrival', conversation: {
       sameEvent: { hostId: 'local', agentSessionId: id, source: { kind: 'native', providerId: 'claude', nativeSessionId: 'original-native', recordId: 'noop-canonical' } }
     }
@@ -193,7 +213,7 @@ it('removing an earlier same-event relation cannot silently split or duplicate a
   await appendFile(f.transcript, row('retained-canonical', _historyFixtureEpoch(0, 0, 100), [{ type: 'text', text: 'Retained canonical body' }]))
   f.host.refresh()
   await vi.waitFor(() => expect(f.host.store.list(f.binding)[0]?.state).toBe('confirmed'), { timeout: 10_000 })
-  const observation = captured(id, 'retained-contribution', _historyFixtureEpoch(0, 0, 200), { kind: 'assistant_message', content: 'Retained original contribution', conversation: {
+  const observation = publicObservation(id, 'retained-contribution', _historyFixtureEpoch(0, 0, 200), { kind: 'assistant_message', content: 'Retained original contribution', conversation: {
     sameEvent: { hostId: 'local', agentSessionId: id, source: { kind: 'native', providerId: 'claude', nativeSessionId: 'original-native', recordId: 'retained-canonical' } }
   } })
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: observation }); f.host.refresh()
@@ -215,7 +235,7 @@ it('late same-event materialization cannot rewrite or replay an unknown frozen c
   f.host.refresh()
   await vi.waitFor(() => expect(f.host.store.list(f.binding)[0]?.state).toBe('unknown'), { timeout: 10_000 })
   const first = structuredClone(f.host.store.list(f.binding)[0]!)
-  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: captured(id, 'unknown-contribution', _historyFixtureEpoch(0, 0, 200), { kind: 'assistant_message', content: 'Later original contribution', conversation: {
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: publicObservation(id, 'unknown-contribution', _historyFixtureEpoch(0, 0, 200), { kind: 'assistant_message', content: 'Later original contribution', conversation: {
     sameEvent: { hostId: 'local', agentSessionId: id, source: { kind: 'native', providerId: 'claude', nativeSessionId: 'original-native', recordId: 'unknown-canonical' } }
   } }) })
   f.host.refresh()
@@ -300,7 +320,7 @@ it('actual ingress submission carries its typed original Input key through Core 
     recorded = (await f.client.sessionTimeline(f.session.agentSessionId)).items.find(item => item.authorExternal?.externalMessageId === received.ingress.externalMessageId)
     expect(recorded?.inputRef).toEqual({ kind: 'message', agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, messageId: input.messageId })
   }, { timeout: 10_000 })
-  expect(recorded).toMatchObject({ source: 'user', kind: 'user_message', publicContent: 'confirmed', content: received.ingress.body, authorExternal: input.author })
+  expect(recorded).toMatchObject({ source: 'user', kind: 'user_message', publicContent: 'confirmed', content: received.ingress.body, authorExternal: externalOrigin(input.author) })
   host.refresh()
   await vi.waitFor(() => expect(host.store.coverage(binding).origins).toHaveLength(1), { timeout: 10_000 })
   const represented = host.store.coverage(binding).origins[0]!
@@ -310,18 +330,20 @@ it('actual ingress submission carries its typed original Input key through Core 
   expect(remote.messageCalls()).toHaveLength(0)
   expect(f.inner.kernel.input).toHaveBeenCalledOnce()
 
-  const original = recorded!, { inputRef: _ref, ...unlinked } = original, { publicContent: _public, ...hookCopy } = unlinked
+  const original = recorded!
+  const { inputOrigin: _journal, inputSubmission: _receipt, externalInput: _intake, ...claim } = original
+  const { inputRef: _ref, ...unlinked } = claim, { publicContent: _public, authorExternal: _sender, ...hookCopy } = unlinked
   const originalInput = { kind: 'message' as const, agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, messageId: input.messageId }
   const copies: AgentTimelineItem[] = [
     unlinked,
-    { ...original, inputRef: { ...originalInput, messageId: 'another-input-message' } },
-    { ...original, inputRef: { ...originalInput, expectedRun: { runId: 'another-original-run' } } },
-    { ...original, authorExternal: { ...original.authorExternal!, grantId: 'another-grant' } },
-    { ...original, authorExternal: { ...original.authorExternal!, bindingId: 'another-binding' } },
+    { ...claim, inputRef: { ...originalInput, messageId: 'another-input-message' } },
+    { ...claim, inputRef: { ...originalInput, expectedRun: { runId: 'another-original-run' } } },
+    { ...claim, authorExternal: { ...original.authorExternal!, externalMessageId: 'another-original-message' } },
+    { ...claim, authorExternal: { ...original.authorExternal!, bindingId: 'another-binding' } },
     { ...hookCopy, source: 'native-hook', kind: 'assistant_message' }
   ]
   for (const [index, fields] of copies.entries()) {
-    const item = { ...fields, id: 'unqualified-copy-' + index, createdAt: original.createdAt + index + 1, updatedAt: original.updatedAt + index + 1 }
+    const item = { ...fields, status: 'complete' as const, id: 'unqualified-copy-' + index, createdAt: original.createdAt + index + 1, updatedAt: original.updatedAt + index + 1 }
     if (index === 0 || index === 5) delete item.inputRef
     await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId, item })
   }
@@ -332,10 +354,10 @@ it('actual ingress submission carries its typed original Input key through Core 
   expect(f.inner.kernel.input).toHaveBeenCalledOnce()
   const savedClaim = f.connections.database.prepare('SELECT record_json FROM connection_ingress_message WHERE ingress_id=?').get(received.ingress.ingressId)!
   for (const [index, wrong] of [{ hostId: 'foreign-execution-host' }, { agentSessionId: 'foreign-session' }].entries()) {
-    const claim = JSON.parse(String(savedClaim.record_json))
-    claim.input = { ...claim.input, ...wrong }
-    f.connections.database.prepare('UPDATE connection_ingress_message SET record_json=? WHERE ingress_id=?').run(JSON.stringify(claim), received.ingress.ingressId)
-    const copied = { ...original, id: 'foreign-claim-' + index, createdAt: original.createdAt + 20 + index, updatedAt: original.updatedAt + 20 + index }
+    const wrongIngress = JSON.parse(String(savedClaim.record_json))
+    wrongIngress.input = { ...wrongIngress.input, ...wrong }
+    f.connections.database.prepare('UPDATE connection_ingress_message SET record_json=? WHERE ingress_id=?').run(JSON.stringify(wrongIngress), received.ingress.ingressId)
+    const copied = { ...claim, status: 'complete' as const, id: 'foreign-claim-' + index, createdAt: original.createdAt + 20 + index, updatedAt: original.updatedAt + 20 + index }
     await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId, item: copied })
     host.refresh()
     await vi.waitFor(() => expect(host.store.coverage(binding).gaps).toContainEqual(expect.objectContaining({ reason: 'public-content-unconfirmed', part: expect.objectContaining({ record: expect.objectContaining({ source: { kind: 'captured', recordId: copied.id } }) }) })), { timeout: 10_000 })
@@ -348,28 +370,64 @@ it('actual ingress submission carries its typed original Input key through Core 
   const sdk = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => sdk.dispose())
   const params = { connectionId: binding.connectionId, bindingId: binding.bindingId, bindingRevision: binding.revision, limit: 1 }
   const firstPage = await sdk.call('connection.delivery.ls', params)
-  expect(firstPage.coverage).toMatchObject({ state: 'incomplete', origins: [represented], nextContent: expect.any(String) })
+  expect(firstPage.coverage).toMatchObject({ state: 'incomplete', nextContent: expect.any(String) })
   const args = ['--endpoint', 'unix:' + server.path, 'connection', 'delivery', 'ls', '--connection', binding.connectionId, '--binding', binding.bindingId,
     '--binding-revision', String(binding.revision), '--limit', '1', '--after-content', firstPage.coverage!.nextContent!]
   const cli = await runCompiledObjectCli(args, objectCliEnvironment(f.root))
   expect(cli.code, cli.stdout + cli.stderr).toBe(0)
   const visible = JSON.parse(cli.stdout).result
-  expect(visible.coverage).toMatchObject({ state: 'incomplete', gaps: [expect.objectContaining({ reason: 'public-content-unconfirmed', part: expect.objectContaining({ record: expect.objectContaining({ hostId: 'local', agentSessionId: input.agentSessionId }) }) })] })
-  expect(JSON.stringify(visible)).not.toMatch(/payload|prepared|isolated-credential|Original external body|Message from External/)
+  const pages = [firstPage.coverage!], visited = new Set<string>()
+  for (let cursor = firstPage.coverage!.nextContent; cursor;) {
+    expect(visited.has(cursor)).toBe(false)
+    visited.add(cursor)
+    const page = (await sdk.call('connection.delivery.ls', { ...params, afterContent: cursor })).coverage!
+    expect(page.gaps.length + page.origins.length).toBe(1)
+    pages.push(page)
+    cursor = page.nextContent
+  }
+  expect(visible.coverage).toEqual(pages[1])
+  expect(pages.flatMap(page => page.origins)).toEqual([represented])
+  const gaps = pages.flatMap(page => page.gaps)
+  expect(gaps).toEqual(host.store.coverage(binding).gaps)
+  expect(gaps.some(gap => gap.reason === 'public-content-unconfirmed' && gap.part?.record.source.recordId === 'unqualified-copy-0')).toBe(true)
+  expect(JSON.stringify([visible, ...pages])).not.toMatch(/payload|prepared|isolated-credential|Original external body|Message from External/)
   await expect(sdk.call('connection.delivery.ls', { ...params, connectionId: 'foreign-connection' })).rejects.toThrow()
   await expect(sdk.call('connection.delivery.ls', { ...params, afterContent: 'foreign-content-cursor' })).rejects.toThrow()
   for (const wrong of [{ ...original.inputRef!, agentSessionId: 'foreign-session' }, { ...original.inputRef!, extra: true }, { ...original.inputRef!, expectedRun: { runId: '' } }])
     expect(() => normalizeAgentTimelineItem({ ...original, inputRef: wrong })).toThrow()
-  await f.store.applyTimelineMutation({ type: 'update', agentSessionId: f.session.agentSessionId, itemId: original.id, updatedAt: original.updatedAt + 100, content: 'An ordinary later content update is another unqualified body' })
-  const currentRead = f.store.readCapturedHistory(f.session.agentSessionId, { recordId: original.id })
-  await expect(currentRead).resolves.toHaveProperty('records.0.item.content', 'An ordinary later content update is another unqualified body')
-  const current = (await currentRead).records[0]!.item
-  expect(current).not.toHaveProperty('inputRef'); expect(current).not.toHaveProperty('publicContent')
-  const old = (await f.store.readCapturedHistory(f.session.agentSessionId, { recordId: original.id, recordRevision: represented.part.recordRevision })).records[0]!.item
-  expect(old.inputRef).toEqual(original.inputRef); expect(old.content).toBe(original.content)
+  const prior = (await f.store.readCapturedHistory(f.session.agentSessionId, { recordId: original.id })).records[0]!.item
+  await expect(f.store.applyTimelineMutation({ type: 'update', agentSessionId: f.session.agentSessionId, itemId: original.id,
+    updatedAt: prior.updatedAt + 1, content: 'An ordinary later content update cannot rewrite the saved input' }))
+    .rejects.toMatchObject({ code: 'AGENT_TIMELINE_ID_CONFLICT' })
+  const current = (await f.store.readCapturedHistory(f.session.agentSessionId, { recordId: original.id })).records[0]!
+  expect(current.item).toMatchObject({ content: received.ingress.body, inputRef: original.inputRef, publicContent: 'confirmed' })
+  const revision = represented.part.recordRevision
+  const old = (await f.store.readCapturedHistory(f.session.agentSessionId, { recordId: original.id, recordRevision: revision })).records[0]!
+  expect(old.revision).toBe(revision)
+  // A later submission observation retires the prior body. Never return the new body under that old anchor.
+  if (revision === current.revision) expect(old.item).toEqual(current.item)
+  else expect(old).toMatchObject({ item: null, recordId: original.id })
+  expect(host.store.coverage(binding).origins).toEqual([represented])
+
+  // Reopen a journal that has the same origin under per-version keys and the current stable key.
+  const db = host.store.database
+  const keys = [binding.bindingId, binding.revision] as const
+  const select = "FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND json_extract(decision_json,'$.kind')='origin'"
+  const saved = db.prepare('SELECT record_id,decision_json ' + select).all(...keys)
+  expect(saved).toHaveLength(1)
+  db.prepare("UPDATE connector_publication_decision SET record_id='origin-before-upgrade',source_revision=? WHERE binding_id=? AND binding_revision=? AND record_id=?")
+    .run(revision, ...keys, String(saved[0]!.record_id))
+  const restore = db.prepare("INSERT INTO connector_publication_decision (binding_id,binding_revision,source_key,record_id,source_revision,reason,decision_json) VALUES (?,?,'unified',?,?,'content-accounted',?)")
+  restore.run(...keys, 'origin-next-observation', current.revision, String(saved[0]!.decision_json))
+  restore.run(...keys, String(saved[0]!.record_id), 'original', String(saved[0]!.decision_json))
+  const reopened = new PublicationStore(db)
+  expect(reopened.coverage(binding).origins).toEqual([represented])
+  expect(reopened.coverage(binding, 1, 'origin-before-upgrade').origins).toEqual([])
+  expect(reopened.coverage(binding, 1, 'origin-next-observation')).toMatchObject({ origins: [], nextContent: null })
+  expect(db.prepare('SELECT count(*) AS n ' + select).get(...keys)!.n).toBe(3)
 }, 20_000)
 
-it('original ingress body keeps its typed platform origin across wire formatter changes; a content edit loses that boundary', async () => {
+it('original ingress keeps its platform origin across wire changes while an edited copy has no matching receipt', async () => {
   const remote = await feishuPublicationHttp(); cleanup.push(remote.close)
   const adapter = new FeishuAdapter({ http: remote.http })
   const f = await ingressFixture(true, feishuConfig, { resolve: async () => 'isolated-credential' }, { adapters: [adapter], publication: 'future-shared-conversation' }); cleanup.push(f.close)
@@ -395,7 +453,7 @@ it('original ingress body keeps its typed platform origin across wire formatter 
   }, { timeout: 10_000 })
   oldProducer.mockRestore()
   const input = dispatched.ingress.input
-  expect(original).toMatchObject({ publicContent: 'confirmed', authorExternal: input.author,
+  expect(original).toMatchObject({ publicContent: 'confirmed', authorExternal: externalOrigin(input.author),
     inputRef: { kind: 'message', agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, messageId: input.messageId } })
   expect(previousWire).not.toBe(renderAgentMuxMessageEnvelope({ messageId: input.messageId, sender: input.author, senderSessionId: null, body: received.ingress.body }))
   host.refresh()
@@ -404,13 +462,13 @@ it('original ingress body keeps its typed platform origin across wire formatter 
   expect(origin.origin).toMatchObject({ externalMessageId: received.ingress.externalMessageId, externalConversationId: binding.externalConversationId })
   expect(host.store.list(binding)).toEqual([]); expect(remote.messageCalls()).toEqual([])
 
-  await f.store.applyTimelineMutation({ type: 'update', agentSessionId: input.agentSessionId, itemId: original!.id,
-    updatedAt: original!.updatedAt + 1, content: 'An ordinary edited body' })
-  const edited = (await f.store.readCapturedHistory(input.agentSessionId, { recordId: original!.id })).records[0]!.item
-  expect(edited).not.toHaveProperty('inputRef'); expect(edited).not.toHaveProperty('publicContent')
+  // The saved input is immutable. A separate observation with a changed body must not reuse its origin.
+  const { inputOrigin: _journal, inputSubmission: _receipt, externalInput: _intake, ...claimed } = original!
+  const edited = { ...claimed, id: 'edited-copy', status: 'complete' as const, updatedAt: original!.updatedAt + 1, content: 'An ordinary edited body' }
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: input.agentSessionId, item: edited })
   host.refresh()
   await vi.waitFor(() => expect(host.store.coverage(binding).gaps).toContainEqual(expect.objectContaining({
-    reason: 'public-content-unconfirmed', part: expect.objectContaining({ record: expect.objectContaining({ source: expect.objectContaining({ recordId: original!.id }) }) })
+    reason: 'public-content-unconfirmed', part: expect.objectContaining({ record: expect.objectContaining({ source: expect.objectContaining({ recordId: edited.id }) }) })
   })), { timeout: 10_000 })
   expect(host.store.coverage(binding).origins).toEqual([origin])
   expect(host.store.list(binding)).toEqual([]); expect(remote.messageCalls()).toEqual([])
@@ -422,7 +480,7 @@ it('a separate original outbox process reopens the same vector cut, unknown froz
   await appendFile(f.transcript, row('reopened-original', _historyFixtureEpoch(0, 0, 100), [{ type: 'text', text: 'Original immutable unknown request' }, { type: 'image', source: { type: 'url', url: 'https://unread.example/original.png' } }]))
   f.host.refresh()
   await vi.waitFor(() => expect(f.host.store.list(f.binding)[0]?.state).toBe('unknown'), { timeout: 10_000 })
-  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: captured(id, 'restart-contribution', _historyFixtureEpoch(0, 0, 200), { kind: 'assistant_message', content: 'Original late content retained across process restart', conversation: {
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: publicObservation(id, 'restart-contribution', _historyFixtureEpoch(0, 0, 200), { kind: 'assistant_message', content: 'Original late content retained across process restart', conversation: {
     sameEvent: { hostId: 'local', agentSessionId: id, source: { kind: 'native', providerId: 'claude', nativeSessionId: 'original-native', recordId: 'reopened-original' } }
   } }) })
   f.host.refresh()
@@ -450,8 +508,12 @@ it('an unavailable complete text resource keeps its exact gap while adjacent con
   })
   // The original native reader defers physical string extents above 2 MiB.
   // JSON escaping reaches that real boundary without thousands of platform effects.
-  const prefix = 'Original supported prefix', text = '\0'.repeat(360_000) + '完整原资源🙂'
-  await appendFile(f.transcript, row('deferred-original', _historyFixtureEpoch(0, 0, 100), [{ type: 'text', text: prefix }, { type: 'text', text }]) +
+  const phrase = 'Original source text. '
+  const run = phrase.repeat(16_000), text = run + '完整原资源🙂', prefix = 'Original supported prefix'
+  const encoded = Array.from(phrase, char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0')).join('').repeat(16_000)
+  expect(Buffer.byteLength(encoded)).toBeGreaterThan(2 * 1024 * 1024)
+  await appendFile(f.transcript, row('deferred-original', _historyFixtureEpoch(0, 0, 100), [{ type: 'text', text: prefix }, { type: 'text', text }])
+    .replace(run, encoded) +
     row('unblocked-later', _historyFixtureEpoch(0, 0, 200), [{ type: 'text', text: 'Later supported original still flows' }]))
   f.host.refresh()
   await vi.waitFor(() => expect(f.host.store.coverage(f.binding).gaps.some(gap => gap.reason === 'resource-unavailable')).toBe(true), { timeout: 10_000 })
@@ -470,17 +532,24 @@ it('an unavailable complete text resource keeps its exact gap while adjacent con
   available = true
   resumed.refresh()
   await vi.waitFor(() => expect(f.host.store.coverage(f.binding).gaps.filter(value => value.reason === 'resource-unavailable' || value.reason === 'version-unavailable')).toHaveLength(0), { timeout: 15_000 })
-  await vi.waitFor(() => expect(allOperations(f.host.store, f.binding).every(operation => operation.state === 'confirmed')).toBe(true), { timeout: 20_000 })
+  await vi.waitFor(() => {
+    const deliveries = allOperations(resumed.store, f.binding)
+    expect(deliveries.length).toBeGreaterThan(before.length)
+    expect(deliveries.every(operation => operation.state === 'confirmed')).toBe(true)
+  }, { timeout: 20_000, interval: 250 })
   expect(exact.mock.calls.map(([input]) => input.anchor)).toContainEqual(gap.anchor)
   expect(f.binding).toEqual(originalBinding)
   for (const operation of before) expect(resumed.store.inspect(operation.operationId)).toEqual(operation)
   const projection = before.find(operation => originalRecordId(operation) === 'deferred-original')!.projectionId
   const versions = allOperations(f.host.store, f.binding).filter(operation => operation.projectionId === projection), latest = new Map(versions.map(operation => [operation.fragment.ordinal, operation]))
-  const platform = [...latest.values()].sort((a, b) => a.fragment.ordinal - b.fragment.ordinal).map(operation => {
+  const delivered = [...latest.values()].sort((a, b) => a.fragment.ordinal - b.fragment.ordinal)
+  // The receipt contains exact source slices. Markdown cards omit outer whitespace at block boundaries.
+  expect(delivered.map(operation => operation.payload.kind === 'speech' ? operation.payload.text : '').join('')).toBe(prefix + '\n\n' + text)
+  for (const operation of delivered) {
     const content = f.remote.records.get(operation.mapping!.messageId)!.body as { content: string }
-    return JSON.parse(content.content).elements[0].text.content as string
-  }).join('')
-  expect(platform).toBe(prefix + '\n\n' + text)
+    if (operation.payload.kind !== 'speech') throw Error('Expected a speech fragment')
+    expect(cardText(JSON.parse(content.content))).toBe(operation.payload.text.trim())
+  }
   expect(latest.get(0)!.mapping).toEqual(before.find(operation => operation.projectionId === projection)!.mapping)
   expect(new Set(versions.map(operation => operation.projectionId)).size).toBe(1)
   expect(f.remote.messageCalls().filter(call => call.method !== 'GET').every(call => Buffer.byteLength(call.body) <= 30 * 1024)).toBe(true)
@@ -522,9 +591,9 @@ it('the actual canonical saved question publishes complete original options; its
     const receipt = await adapter.publication!.dispatch(operation.prepared!, operation.target, 'isolated-credential', signal, operation.mapping)
     store.settle(operation.operationId, operation.attempt!, receipt)
   }
-  const outgoing = remote.messageCalls().filter(call => call.method === 'POST').map(call => JSON.parse(JSON.parse(call.body).content).elements[0].text.content).join('')
+  const outgoing = remote.messageCalls().filter(call => call.method === 'POST').map(call => cardText(JSON.parse(JSON.parse(call.body).content))).join('')
   expect(outgoing).toContain(savedQuestionPrompt)
-  expect(outgoing).toContain('- Keep the original work'); expect(outgoing).toContain('- Review the direction'); expect(outgoing).toContain('Original recorded question.')
+  expect(outgoing).toMatch(/^[-*] Keep the original work$/m); expect(outgoing).toMatch(/^[-*] Review the direction$/m); expect(outgoing).toContain('Original recorded question.')
   const answer = accepted.flatMap(unit => unit.records).find(record => record.original.kind === 'native' && record.original.item.questionAnswers?.length)!
   expect(answer.original.kind === 'native' && answer.original.item.questionAnswers).toEqual([expect.objectContaining({ questionId: savedQuestionId, answer: savedQuestionAnswer })])
   expect(store.coverage(boundary).gaps).toContainEqual(expect.objectContaining({ reason: 'public-content-unconfirmed', part: expect.objectContaining({ record: answer.reference }) }))

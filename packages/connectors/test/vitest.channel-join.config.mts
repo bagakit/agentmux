@@ -7,7 +7,7 @@ const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.CHANNEL_JOIN_MUTANT, marker = process.env.CHANNEL_JOIN_LOADED
 const mutations = {
   audience: ['packages/connectors/src/publication-host.ts', 'for (const binding of current.values())', 'for (const binding of [...current.values()].slice(0, 1))'],
-  echo: ['packages/connectors/src/publication-content.ts', 'if (external && external.connectionId === binding.connectionId', 'if (false && external && external.connectionId === binding.connectionId']
+  echo: ['packages/connectors/src/publication-access.ts', 'if (external && external.connectionId === binding.connectionId', 'if (false && external && external.connectionId === binding.connectionId']
 } as const
 if (mutation && !(mutation in mutations)) throw Error('Unknown cross-channel join mutation')
 export default defineConfig({ root, cacheDir: resolve(root, '.cache/channel-native-join'), plugins: [{ name: 'actual-cross-channel-owner', enforce: 'pre',

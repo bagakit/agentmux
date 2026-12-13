@@ -6,13 +6,14 @@ import { defaultHttpInstance, type HttpInstance } from '@larksuiteoapi/node-sdk'
 import * as core from '../../core/dist/index.js'
 import { parseConnectionDelivery } from '../../core/dist/connections.js'
 import { createPublicationConversationPort } from '../dist/index.js'
-import { isConversationPublicationPart, publicationContent, publicationPartKey } from '../dist/publication-content.js'
+import { publicationPartDisposition } from '../dist/publication-access.js'
+import { publicationContent, publicationPartKey } from '../dist/publication-content.js'
 import { createConnectionServices } from '../src/connection-services.js'
 import { rpcOwnerFixture } from '../../core/test/helpers/public-rpc-owner.js'
 import { createWorkspaceLayout } from '../../core/src/spatial-layout.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../core/test/helpers/object-cli-rpc.js'
 import { feishuConfig } from './fixtures/feishu.js'
-import { context } from './fixtures/room-binding.js'
+import { context, publicationBinding } from './fixtures/room-binding.js'
 
 const source = { providerId: 'codex', nativeSessionId: '00000000-0000-4000-8000-000000000001' }
 const bytes = Buffer.from([0, 255, 17, 29, ...Buffer.from('Original recorded document 中文')])
@@ -102,10 +103,9 @@ async function fixture(scope: 'future-shared-conversation' | 'future-native-user
   let services = await openServices(); closes.push(() => services.close())
   const credential = await services.secrets.store({ operationId: 'file-credential', secret: 'fixture-file-credential' })
   await services.connections.configure({ operationId: 'file-configuration', expectedRevision: null, connection: { ...feishuConfig, credentialRef: credential.credentialRef } })
-  const bound = await services.connections.bindings!.bind({ operationId: 'bind-original-file', bindingId: 'original-binding', connectionId: feishuConfig.connectionId,
+  const binding = await publicationBinding(services, h.client, feishuConfig.application, { operationId: 'bind-original-file', bindingId: 'original-binding', connectionId: feishuConfig.connectionId,
     expectedConnectionRevision: 1, executionHostId: 'local', agentSessionId: 'original-agent', regionAnchor: { regionId: 'original-region' }, externalConversationId: 'original-room',
-    scope: { input: 'mentions-and-replies', publication: scope }, expectedSource: source }, context)
-  expect(bound.state).toBe('applied'); if (bound.state !== 'applied') throw new Error('The original file sharing Binding is required')
+    scope: { input: 'mentions-and-replies', publication: scope }, expectedSource: source })
   const server = new core.AgentMuxControlServer({ socketPath: join(h.root, 'files.sock'), connections: new Proxy({} as typeof services.connections, { get: (_target, key) => Reflect.get(services.connections, key) }), spatialState: spatial, coreClients: h.coreClients })
   await server.start(); closes.push(() => server.stop())
   const rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
@@ -114,8 +114,8 @@ async function fixture(scope: 'future-shared-conversation' | 'future-native-user
     const result = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'connection', 'delivery', 'inspect', '--operation-id', operationId], objectCliEnvironment(h.root))
     expect(result.code, result.stdout + result.stderr).toBe(0); return JSON.parse(result.stdout).result
   }
-  return { ...h, remote, port, transcript, binding: bound.binding, rpc, cli, get services() { return services },
-    async restart() { services.close(); services = await openServices(); closes.push(() => services.close()) } }
+  return { ...h, remote, port, transcript, binding, rpc, cli, get services() { return services },
+    async restart() { await services.close(); services = await openServices(); closes.push(() => services.close()) } }
 }
 
 function completed(names: Array<string | undefined> = [undefined]) {
@@ -359,7 +359,9 @@ it('the same original artifact bytes do not grant private, unconfirmed, tool-rol
   const unit = entry.item, record = unit.records.find(record => record.original.kind === 'native')!
   if (record.original.kind !== 'native') throw Error('The actual native resource is required')
   expect(unit.event.role).toBe('process'); expect(unit.event.author).toEqual({ kind: 'unknown' })
-  expect(isConversationPublicationPart(record, { kind: 'native-part', partIndex: 0 }, unit.event.author)).toBe(true)
+  expect(publicationPartDisposition(f.binding, unit.event, record, { kind: 'native-part', partIndex: 0 })).toBe('publish')
+  const historical = { ...f.binding, scope: { ...f.binding.scope, publication: 'future-native-user-facing' as const } }
+  expect(publicationPartDisposition(historical, unit.event, record, { kind: 'native-part', partIndex: 0 })).toBe('exclude')
   // Probe the existing consumer with distinct owner-declared purposes over the same retained reference.
   // These clones do not claim that the immutable native source changed.
   for (const change of [{ contentEligibility: 'private' }, { contentEligibility: 'unconfirmed' }, { contentRole: 'tool' }, { contentRole: 'reasoning' }]) {
@@ -367,12 +369,12 @@ it('the same original artifact bytes do not grant private, unconfirmed, tool-rol
     if (changed.original.kind !== 'native') throw Error('The actual native resource is required')
     Object.assign(changed.original.item.contentParts[0]!, change)
     expect(changed.original.item.contentParts[0]!.kind === 'resource' && changed.original.item.contentParts[0]!.reference).toBe(reference)
-    expect(isConversationPublicationPart(changed, { kind: 'native-part', partIndex: 0 }, unit.event.author)).toBe(false)
+    expect(publicationPartDisposition(f.binding, unit.event, changed, { kind: 'native-part', partIndex: 0 })).toBe('exclude')
   }
   const raw = structuredClone(record)
   if (raw.original.kind !== 'native') throw Error('The original raw tool metadata is required')
   Object.assign(raw.original.item.contentParts[1]!, { contentEligibility: 'public' })
-  expect(isConversationPublicationPart(raw, { kind: 'native-part', partIndex: 1 }, unit.event.author)).toBe(false)
+  expect(publicationPartDisposition(f.binding, unit.event, raw, { kind: 'native-part', partIndex: 1 })).toBe('exclude')
   expect(f.remote.uploads).toHaveLength(1); expect(filePosts(f)).toHaveLength(1)
   expect(JSON.stringify(posts(f))).not.toContain(privateMarker)
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()

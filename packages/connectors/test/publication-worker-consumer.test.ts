@@ -46,6 +46,20 @@ async function fixture(effect?: PublicationAdapter['dispatch'], agentActor = fal
       return effect ? await effect(request, target, credential, signal, mapping) : { state: 'confirmed', mapping: JSON.parse(request.request.body!).mapping ?? { messageId: 'message-' + request.requestKey } }
     } }
   const conversation = createPublicationConversationPort(() => [{ hostId: 'local', client: original.client }])
+  // Shutdown cancels waiting, but an in-flight local reader can still own the temporary Session store.
+  const pending = new Set<Promise<unknown>>()
+  function track<T>(read: Promise<T>) {
+    pending.add(read)
+    const done = () => { pending.delete(read) }
+    void read.then(done, done)
+    return read
+  }
+  const { changes, checkpoint, observe, inspect } = conversation
+  conversation.changes = (...args) => track(changes(...args))
+  conversation.checkpoint = (...args) => track(checkpoint(...args))
+  conversation.observe = (...args) => track(observe(...args))
+  conversation.inspect = (...args) => track(inspect(...args))
+  cleanup.push(async () => { await Promise.allSettled(pending) })
   const services = await createConnectionServices({ directory: join(original.root, 'desktop-publication'),
     adapters: [{ adapterId: 'sample', publication: adapter, test: async () => ({ authentication: { state: 'ready' }, transport: { state: 'unknown', reason: 'not-started' }, intake: { state: 'unknown', reason: 'not-started' }, delivery: { state: 'unknown', reason: 'not-started' } }) }],
     bindings: { spatial: original.spatial, checkpoint: original.checkpoint }, publication: conversation, ...(speaker ? { speaker } : {}) })
@@ -129,6 +143,8 @@ it('publication reuses decision preparation across pages, rollback and a new dat
 
 it('publication reuses original page validation through the port, worker and durable receipt', async () => {
   const f = await fixture(), digest = conversationStream.conversationRevision
+  const store = f.services.publication!.store
+  const commits = vi.spyOn(store, 'commitPage')
   const counts = { port: 0, workerPage: 0, assembly: 0, storePage: 0, storeUnits: 0 }
   const stackLimit = Error.stackTraceLimit
   Error.stackTraceLimit = 40
@@ -149,15 +165,31 @@ it('publication reuses original page validation through the port, worker and dur
   expect(operation.payload.text).toContain('Original publication body')
   expect(f.dispatched).toHaveLength(1)
   expect(counts.port, 'The actual routed original page must enter strict content validation').toBeGreaterThan(0)
-  expect(counts.storeUnits, 'Independently supplied assembled units retain strict commit validation').toBeGreaterThan(0)
+  expect(counts.storeUnits, 'Commit must reuse the parsed originals owned by this page').toBe(0)
   expect(counts.workerPage, 'The worker must reuse the exact original page content validation').toBe(0)
   expect(counts.assembly, 'Assembly must retain validation of complete owned items').toBe(0)
   expect(counts.storePage, 'Commit must recheck the request envelope without rehashing owned items').toBe(0)
+  const ownedPage = { ...counts }
+  // Only the exact page-owned unit may reuse validation. A separate object must prove its original revision.
+  const call = commits.mock.calls.find(([, , , , options]) => options.units.some(unit =>
+    unit.records.some(record => record.reference?.source.recordId === 'page-validation-original')))
+  if (!call) throw Error('Missing original publication commit')
+  const [boundary, after, page, authorized, options] = call
+  const units = structuredClone(options.units)
+  const record = units.flatMap(unit => unit.records).find(value => value.reference?.source.recordId === 'page-validation-original')!
+  Object.assign(record, { revision: '0'.repeat(64) })
+  const checkpoint = store.retainedCheckpoint(boundary)
+  expect(() => store.commitPage(boundary, after, page, authorized, { ...options, units }))
+    .toThrowError(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+  expect(counts.storeUnits).toBeGreaterThan(0)
+  expect(store.retainedCheckpoint(boundary)).toEqual(checkpoint)
+  expect(store.inspect(operation.operationId)).toEqual(operation)
+  expect(f.dispatched).toHaveLength(1)
   const receipt = await f.sdk.call('connection.delivery.inspect', { operationId: operation.operationId })
   expect(receipt.delivery).toMatchObject({ operationId: operation.operationId, state: 'confirmed' })
   expect(await f.cli(['inspect', '--operation-id', operation.operationId])).toEqual(receipt)
   if (process.env.PUBLICATION_PAGE_REUSE_FACTS) await writeFile(process.env.PUBLICATION_PAGE_REUSE_FACTS,
-    JSON.stringify({ counts, deliveries: f.dispatched.length, sdkAndCliReceiptEqual: true }, null, 2) + '\n')
+    JSON.stringify({ counts: ownedPage, rejectedCopyHashes: counts.storeUnits, deliveries: f.dispatched.length, sdkAndCliReceiptEqual: true }, null, 2) + '\n')
 })
 
 it('gap lookup keeps exact recovery and bounded work as unrelated unresolved history grows', async () => {
@@ -751,7 +783,7 @@ it.each([
     boundary: 'Controlled original reader exception; real PublicationHost, durable source/effect journal and public diagnosis/SDK/compiled CLI.' })
 }, 30_000)
 
-it('publication wire budget continues the original oversized coverage window without replaying an unknown effect', async () => {
+it('publication wire budget streams original diagnostics with their contributions without replaying an unknown effect', async () => {
   const unknownText = 'Original publication effect remains unconfirmed'
   const f = await fixture(async request => JSON.parse(request.request.body!).text === unknownText
     ? { state: 'unknown', reason: 'effect-unconfirmed' }
@@ -779,31 +811,32 @@ it('publication wire budget continues the original oversized coverage window wit
     type: 'assistant', message: { role: 'assistant', stop_reason, content: [{ type: 'text', text }] } }) + '\n'
   await appendFile(f.transcript, nativeRow('budget-progress', progressText, 'tool_use') + nativeRow('budget-final', finalText, 'end_turn'))
   const request = { ...reference, checkpoint: retained, limit: 100 }
-  await expect(f.sdk.call('agent.conversation.changes', request)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_BUDGET' })
-
-  // Independently consume a bounded fragmented public window. Its envelope alone
-  // exceeds the default budget even when all event bodies are excluded.
+  // The original diagnostics now travel on their records instead of multiplying the page envelope.
+  // The complete evidence is larger than the default budget. Every physical page stays within it.
   let cursor: string | undefined, pending: core.ConversationWindowAssembly | undefined, snapshot: core.ConversationWindowSnapshot | undefined
   const pageBytes: number[] = [], envelopeBytes: number[] = []
   let fragments = 0
   for (let reads = 0; reads < 40; reads++) {
-    const page = await f.sdk.call('agent.conversation.changes', { ...request, maxBytes: 128 * 1024, ...(cursor ? { cursor } : {}) })
+    const page = await f.sdk.call('agent.conversation.changes', { ...request, ...(cursor ? { cursor } : {}) })
     const bytes = Buffer.byteLength(JSON.stringify(page))
     pageBytes.push(bytes); envelopeBytes.push(Buffer.byteLength(JSON.stringify({ ...page, items: [] })))
-    expect(bytes).toBeLessThanOrEqual(128 * 1024)
+    expect(bytes).toBeLessThanOrEqual(64 * 1024)
     fragments += page.items.filter(item => item.kind === 'fragment').length
     const assembled = core.consumeConversationWindowPage(page, pending)
     if (assembled.kind === 'complete') { snapshot = assembled.snapshot; break }
     pending = assembled.pending; expect(page.nextCursor).toBeTruthy(); expect(page.nextCursor).not.toBe(cursor); cursor = page.nextCursor!
   }
   expect(snapshot, 'The complete original window must assemble through real public fragments').toBeDefined()
-  expect(Math.min(...envelopeBytes)).toBeGreaterThan(64 * 1024)
+  expect(Math.max(...envelopeBytes)).toBeLessThan(64 * 1024)
+  expect(pageBytes.length).toBeGreaterThan(1)
   expect(fragments).toBeGreaterThan(0)
   const readRecords = snapshot!.units.flatMap(unit => unit.records).filter(core.isCompleteConversationRecord)
   for (const [id, text, phase] of [['budget-progress', progressText, 'progress'], ['budget-final', finalText, 'final']] as const)
     expect(readRecords.find(record => record.original.kind === 'native' && record.original.item.id === id)?.original)
       .toMatchObject({ kind: 'native', item: { messagePhase: phase, contentParts: [{ kind: 'text', text }] } })
-  expect(snapshot!.coverage.flatMap(source => source.gaps)).toHaveLength(12)
+  const gaps = conversationStream.conversationCoverageWithDiagnostics(snapshot!.coverage, snapshot!.units).flatMap(source => source.gaps)
+  expect(gaps).toHaveLength(12)
+  expect(Buffer.byteLength(JSON.stringify(gaps))).toBeGreaterThan(64 * 1024)
 
   const { PublicationHost } = await import('../src/publication-host.js')
   const connections = new ConnectionHost({ database: f.services.database!, secrets: { resolve: async () => 'original-private-credential' },
@@ -842,11 +875,11 @@ it('publication wire budget continues the original oversized coverage window wit
   expect(JSON.stringify(retained)).toBe(retainedBytes); expect(continued).not.toEqual(retained)
   expect((await f.services.bindings!.list({ connectionId: config.connectionId })).bindings[0]).toEqual(binding)
   expect(await f.store.readMetadata(f.session.agentSessionId)).toEqual(metadata); expect(f.client.connect).not.toHaveBeenCalled()
-  wireBudgetFacts.push({ case: 'oversized-coverage', defaultFailure: 'AGENT_SESSION_HISTORY_BUDGET', envelopeBytes, pageBytes, fragments,
-    gapCount: snapshot!.coverage.flatMap(source => source.gaps).length, phases: ['progress', 'final'], originalBindingUnchanged: true,
+  wireBudgetFacts.push({ case: 'oversized-coverage', defaultBudget: 64 * 1024, envelopeBytes, pageBytes, fragments,
+    gapCount: gaps.length, phases: ['progress', 'final'], originalBindingUnchanged: true,
     originalCheckpointUnedited: true, originalUnknownOperation: unknown.operationId, initialPosts, publishedPosts: published,
     strictRpcAndCompiledCliMatched: true, runtimeConnectionCalls: 0,
-    boundary: 'Real Claude protocol bytes and typed captured observations generate the large envelope through the real Core reader; actual Host/Store/Outbox with controlled external adapter receipts. No live root-cause or platform delivery claim.' })
+    boundary: 'Real Claude protocol bytes and typed captured observations generate multi-page diagnostics through the real Core reader; actual Host/Store/Outbox with controlled external adapter receipts. No live root-cause or platform delivery claim.' })
 }, 30_000)
 
 it('original Desktop Host automatically publishes shared Core source changes, retaining exact records through compiled CLI inspection', async () => {

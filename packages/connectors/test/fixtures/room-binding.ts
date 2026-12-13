@@ -3,7 +3,7 @@ import { historyReaderFixture, core } from '../../../core/test/fixtures/session-
 import { AgentMuxSpatialStateStore } from '../../../core/dist/spatial-state.js'
 import { createWorkspaceLayout } from '../../../core/src/spatial-layout.js'
 import type { AgentMuxSpatialGraph } from '../../../core/src/spatial-graph.js'
-import type { ConnectionConfig, RoomBindingBindInput } from '../../../core/src/connections.js'
+import type { ConnectionConfig, RoomBinding, RoomBindingBindInput, RoomBindingRecordedBindInput } from '../../../core/src/connections.js'
 import { ConnectionHost, type ConnectionAdapter, type SecretPort } from '../../src/connection-host.js'
 import { RoomBindingHost } from '../../src/room-binding.js'
 
@@ -36,3 +36,26 @@ export async function roomBindingFixture(native = true, options: { adapters?: re
   }
 }
 export { core }
+
+/** New grants must go through the current bind API. Only historical native-only fixtures predate it. */
+export async function publicationBinding(owner: Pick<import('../../src/connection-services.js').ConnectionServices, 'database' | 'bindings'>,
+  client: Pick<InstanceType<typeof core.AgentMuxClient>, 'conversationCheckpoint'>,
+  application: ConnectionConfig['application'], input: RoomBindingRecordedBindInput) {
+  const { bindingId, connectionId, externalConversationId, agentSessionId, executionHostId, regionAnchor, scope } = input
+  if (scope.publication === 'future-shared-conversation') {
+    const result = await owner.bindings!.bind({ ...input, scope: { input: scope.input, publication: scope.publication } }, context)
+    if (result.state !== 'applied') throw Error('Expected a new conversation binding')
+    return result.binding
+  }
+  const db = owner.database!
+  const source = await client.conversationCheckpoint({ agentSessionId, hostId: executionHostId })
+  const sourceCheckpoints = source.checkpoint.frontier.cuts.flatMap(cut => cut.kind === 'native' ? [cut.checkpoint] : [])
+  if (sourceCheckpoints.length !== 1) throw Error('This historical grant needs its original native checkpoint')
+  const binding: RoomBinding = { bindingId, revision: 1, state: 'active', connectionId, application, externalConversationId,
+    agentSessionId, executionHostId, ...(regionAnchor ? { regionAnchor } : {}), authorizedBy: context.actor, sourceCheckpoints,
+    scope: { input: scope.input, publication: 'future-native-user-facing' } }
+  db.prepare('INSERT INTO room_binding_revision(binding_id,revision,snapshot_json) VALUES(?,?,?)').run(bindingId, 1, JSON.stringify(binding))
+  db.prepare('INSERT INTO room_binding_head(binding_id,revision,connection_id,domain,app_id,room_id,host_id,session_id) VALUES(?,?,?,?,?,?,?,?)')
+    .run(bindingId, 1, connectionId, application.domain, application.appId, externalConversationId, executionHostId, agentSessionId)
+  return binding
+}

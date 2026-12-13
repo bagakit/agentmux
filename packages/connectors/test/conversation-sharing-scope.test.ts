@@ -10,7 +10,7 @@ import { PublicationStore, publicDelivery, type PublicationBoundary } from '../s
 import { ConnectionHost } from '../src/connection-host.js'
 import type { PublicationAdapter } from '../src/publication-adapter.js'
 import { publicationPage } from './fixtures/publication-page.js'
-import { roomBindingFixture, config, core } from './fixtures/room-binding.js'
+import { roomBindingFixture, config, core, publicationBinding } from './fixtures/room-binding.js'
 
 const cleanup: Array<() => void | Promise<void>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks() })
@@ -51,7 +51,11 @@ function result(value: { code: number; stdout: string; stderr: string }) {
 }
 
 it('public sharing consent keeps the old scope and unknown effect, then explicitly revises the same Binding at a fresh source cut', async () => {
-  const f = await fixture(), metadata = await readFile(f.storePath), bound = result(await f.cli(['bind', '--input', '-'], f.input)).binding
+  const f = await fixture(), metadata = await readFile(f.storePath)
+  const rejected = await f.cli(['bind', '--input', '-'], { ...f.input, scope: { ...f.input.scope, publication: original } })
+  expect(rejected.code).not.toBe(0)
+  const bound = await publicationBinding(f.services, f.client, config.application, { ...f.input, scope: { ...f.input.scope, publication: original } })
+  f.services.publication!.refresh()
   expect(bound.scope.publication).toBe(original)
   await appendFile(f.transcript, row('before-consent', 'assistant') + row('native-unknown-before', 'user'))
   await vi.waitFor(() => expect(f.dispatch).toHaveBeenCalledTimes(1), { timeout: 5000 })

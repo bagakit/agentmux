@@ -23,7 +23,7 @@ export default defineConfig({ ...native, cacheDir: '.cache/a2a-publication', plu
       if (code.split(before).length !== 2) throw Error('Original direct consumer mutation did not load exactly once')
       code = code.replace(before, 'notice ? notice.messageIds : []')
     }
-    if (process.env.A2A_PUBLICATION_MUTANT === 'hook-snapshot-speech' && path === 'packages/connectors/src/publication-content.ts') {
+    if (process.env.A2A_PUBLICATION_MUTANT === 'hook-snapshot-speech' && path === 'packages/connectors/src/publication-access.ts') {
       const before = "conversationRecordRole(record) === 'message' &&"
       if (code.split(before).length !== 2) throw Error('Original Hook observation qualification mutation did not load exactly once')
       code = code.replace(before, 'true &&')

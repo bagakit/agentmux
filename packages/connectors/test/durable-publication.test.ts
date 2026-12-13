@@ -437,7 +437,7 @@ it.each([false, true])('deferred process headers preserve the original checkpoin
   const next = page([{ ...artifact, contentParts: empty ? [] : artifact.contentParts }, speech('independent', 'Independent original speech')], 'second-cut')
   const readUnits = next.items.flatMap(entry => entry.kind === 'item' ? [entry.item] : []).map(unit => unit.event.role === 'process'
     ? { ...unit, records: unit.records.map(record => deferConversationProcessRecord(record as import('@agentmux/core/conversation').ConversationSourceRecord)) } : unit)
-  expect(() => owner.commitPage(shared, first.checkpoint, next, () => true, { units: readUnits, resolvedText: new Map() })).toThrowError(/requires complete original records/)
+  expect(() => owner.commitPage(shared, first.checkpoint, next, () => true, { units: readUnits, resolvedText: new Map() })).toThrowError(expect.objectContaining({ code: 'PUBLICATION_COMPLETE_RECORDS_REQUIRED' }))
   expect(owner.inspect(claimed.operationId)).toEqual(before)
   expect(owner.list(shared)).toEqual([before])
   expect(owner.checkpoint(shared, 'host-a')).toEqual(first.checkpoint)

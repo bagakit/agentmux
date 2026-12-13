@@ -7,17 +7,17 @@ import original from '../../../vitest.config.ts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.AGENTMUX_PUBLICATION_MUTANT
 const mutations: Record<string, { path: string; before: string; after: string }> = {
-  'ignore-conversation-purpose': { path: 'packages/connectors/src/publication-content.ts', before: 'if (!isConversationPublicationPart(record, slot.selector, unit.event.author)) { excluded.push(part); continue }', after: 'if (false) { excluded.push(part); continue }' },
+  'ignore-conversation-purpose': { path: 'packages/connectors/src/publication-access.ts', before: "if (!isConversationPublicationPart(record, selector, event.author)) return 'exclude'", after: '' },
   'skip-pending-purpose': { path: 'packages/connectors/src/publication-store.ts', before: "retained.purpose === 'conversation' && (retained.part.record.source.kind !== 'native' || retained.contentEligibility === 'public')", after: "retained.part.record.source.kind !== 'native' || retained.contentEligibility === 'public'" },
   'bypass-backend-window': { path: 'packages/connectors/src/publication-host.ts', before: 'limit: 100, ...(state.cursor ? { cursor: state.cursor } : {}), ...(lane.view ? { view: lane.view } : {})', after: 'limit: 100, ...(state.cursor ? { cursor: state.cursor } : {})' },
   'forget-retained-parts': { path: 'packages/connectors/src/publication-store.ts', before: 'this.queueRepresentation(boundary, projectionId, unit, materialized, options.fragmentBytes ?? 4096)', after: 'this.queueRepresentation(boundary, projectionId, unit, plan, options.fragmentBytes ?? 4096)' },
   'forget-retained-relation': { path: 'packages/connectors/src/publication-store.ts', before: 'if (prior.some(row => { const intent = JSON.parse(String(row.decision_json)) as RepresentationIntent; return intent.text && !qualified(intent.projectionId) })) ambiguous.add(record.id)', after: 'if (false) ambiguous.add(record.id)' },
   'replay-unknown-effect': { path: 'packages/connectors/src/publication-store.ts', before: ': { ...retained, state: result.state, reason: result.reason, receipt: result }', after: ": { ...retained, state: result.state === 'unknown' ? 'pending' : result.state, reason: result.reason, receipt: result }" },
   'clear-empty-source-gap': { path: 'packages/connectors/src/publication-store.ts', before: 'if (targetRead || sourceRecovered)', after: 'if (d.sourceKey === key)' },
-  'trust-author-without-input': { path: 'packages/connectors/src/publication-store.ts', before: " || item.inputRef?.kind !== 'message'", after: '' },
-  'broaden-native-consent': { path: 'packages/connectors/src/publication-content.ts', before: "const narrow = binding.scope.publication === 'future-native-user-facing'", after: 'const narrow = false' },
+  'trust-author-without-input': { path: 'packages/connectors/src/publication-store.ts', before: "item.id !== externalConversationRecordId(author) || ingress.body !== item.content ||", after: '' },
+  'broaden-native-consent': { path: 'packages/connectors/src/publication-access.ts', before: "const narrow = binding.scope.publication === 'future-native-user-facing'", after: 'const narrow = false' },
   'omit-original-input-ref': { path: 'packages/core/src/client.ts', before: "        ...(source === 'user' && delivery.inputRef ? { inputRef: delivery.inputRef } : {}),", after: '' },
-  'retain-ref-after-content-update': { path: 'packages/core/src/session-timeline-reducer.ts', before: 'publicContent: _publicContent, inputRef: _inputRef, ...unqualified', after: 'publicContent: _publicContent, ...unqualified' },
+  'retain-ref-after-content-update': { path: 'packages/core/src/session-timeline-reducer.ts', before: 'if (previous.inputOrigin && mutation.content !== undefined && mutation.content !== previous.content)', after: 'if (false)' },
   'leak-record-source-into-provider': { path: 'packages/core/src/client.ts', before: 'source: originalSource, recordId, signal: controller.signal', after: 'source, recordId, signal: controller.signal' }
 }
 if (mutation && !mutations[mutation]) throw Error('Unknown publication source mutant')

@@ -6,6 +6,14 @@ import { defineConfig } from 'vitest/config'
 const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.PUBLICATION_ISOLATION_MUTANT, marker = process.env.PUBLICATION_ISOLATION_LOADED
 export const mutations = {
+  narrow_consent: ['packages/connectors/src/publication-access.ts', "const narrow = binding.scope.publication === 'future-native-user-facing'", 'const narrow = false'],
+  resource_qualification: ['packages/connectors/src/publication-host.ts', " || publicationPartDisposition(binding, unit.event, record, slot.selector) !== 'publish'", ''],
+  review_qualification: ['packages/connectors/src/publication-source-review.ts', "publicationPartDisposition(binding, unit.event, record, { kind: 'native-part', partIndex }) === 'publish'", 'true'],
+  copied_origin: ['packages/connectors/src/publication-store.ts', 'item.id !== externalConversationRecordId(author) || ingress.body !== item.content ||', ''],
+  origin_cursor: ['packages/connectors/src/publication-store.ts', 'AND prior.rowid<current.rowid', 'AND 0'],
+  origin_by_revision: ['packages/connectors/src/publication-store.ts', "const key = 'origin-' + digest(publicationPartKey(representation.part))", "const key = 'origin-' + digest(representation.part)"],
+  owned_reattest: ['packages/core/src/conversation-changes.ts', 'ownedItems.has(unit) ? unit : parseConversationUnit(unit, ref, page.scope)', 'parseConversationUnit(unit, ref, page.scope)'],
+  foreign_unit: ['packages/core/src/conversation-changes.ts', 'ownedItems.has(unit) ? unit : parseConversationUnit(unit, ref, page.scope)', 'unit'],
   recoverable_gap_index: ['packages/connectors/src/publication-store.ts', '      DROP INDEX IF EXISTS connector_publication_content_gap;\n      CREATE INDEX IF NOT EXISTS connector_publication_recoverable_gap ON connector_publication_decision(binding_id,binding_revision)\n        WHERE ${recoverableGapPredicate};\n', "      CREATE INDEX IF NOT EXISTS connector_publication_content_gap ON connector_publication_decision(binding_id,binding_revision)\n      WHERE json_extract(decision_json,'$.kind')='gap' AND json_extract(decision_json,'$.state')='unresolved';\n"],
   decision_prepare: ['packages/connectors/src/publication-store.ts', 'this.decisionWrite.run(', 'this.database.prepare(this.decisionWrite.sourceSQL).run('],
   selection: ['packages/connectors/src/publication-store.ts', "AND original.state='pending'", "AND original.state='pending' AND NOT EXISTS (SELECT 1 FROM connector_publication_operation blocker WHERE blocker.binding_id=original.binding_id AND blocker.binding_revision=original.binding_revision AND blocker.state IN ('unknown','dispatching'))"],

@@ -8,7 +8,7 @@ import { createPublicationConversationPort } from '../../src/index.js'
 import { createConnectionServices } from '../../src/connection-services.js'
 import { ingressFixture } from './ingress.js'
 import { feishuConfig } from './feishu.js'
-import { context } from './room-binding.js'
+import { publicationBinding } from './room-binding.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../core/test/helpers/object-cli-rpc.js'
 
 export const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0K8AAAAASUVORK5CYII=', 'base64')
@@ -35,8 +35,8 @@ export async function fixture(scope: 'future-shared-conversation' | 'future-nati
   closes.push(() => services.close())
   const credential = await services.secrets.store({ operationId: 'image-credential', secret: 'fixture-image-credential' })
   await services.connections.configure({ operationId: 'image-configuration', expectedRevision: null, connection: { ...feishuConfig, credentialRef: credential.credentialRef } })
-  const bound = await services.connections.bindings!.bind({ ...original.input, scope: { ...original.input.scope, publication: scope } }, context)
-  expect(bound.state).toBe('applied'); if (bound.state !== 'applied') throw new Error('Original image sharing Binding required')
+  const binding = await publicationBinding(services, original.client, feishuConfig.application,
+    { ...original.input, scope: { ...original.input.scope, publication: scope } })
   let ownerInstanceId = 'original-image-owner'
   const runtime = new core.AgentMuxHostedRuntimeService(original.client, null, () => ({ runtimeId: 'original-image-runtime', ownerInstanceId,
     protocolVersion: 2, processId: process.pid, availability: 'connected', ctxmux: null }))
@@ -52,7 +52,7 @@ export async function fixture(scope: 'future-shared-conversation' | 'future-nati
     const result = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'connection', 'delivery', 'inspect', '--operation-id', operationId], objectCliEnvironment(original.root))
     expect(result.code, result.stderr).toBe(0); return JSON.parse(result.stdout).result
   }
-  return { ...original, remote, get services() { return services }, runtime, replaceRuntime() { ownerInstanceId = 'replacement-image-owner' }, port, binding: bound.binding, rpc, managed, cli, retryCli,
+  return { ...original, remote, get services() { return services }, runtime, replaceRuntime() { ownerInstanceId = 'replacement-image-owner' }, port, binding, rpc, managed, cli, retryCli,
     async restart() { await services.close(); services = await openServices(); closes.push(() => services.close()); return services } }
 }
 
