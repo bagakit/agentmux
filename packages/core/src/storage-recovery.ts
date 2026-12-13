@@ -97,7 +97,7 @@ export class AgentMuxStorageRecovery {
   private readonly sources = new Map<string, RecoverySource>()
   private scheduler: BackupScheduler | undefined
   private manualOnly = false
-  private startupMaintenance = true
+  private cleanupDue: 'startup' | 'interrupted' | undefined = 'startup'
   private capturing: Promise<RecoveryGeneration> | undefined
   private latest: RecoveryGeneration | null = null
   private failure: string | null = null
@@ -304,7 +304,11 @@ export class AgentMuxStorageRecovery {
       if (!entry.isDirectory() || !isObjectId(entry.name) || selected.has(entry.name)) continue
       const path = join(staging, entry.name)
       const attributes = await lstat(path).catch(error => { if (absent(error)) return null; throw error })
-      if (attributes?.isDirectory() && (attributes.mode & 0o077) === 0) await this.releaseCaptureStage(path)
+      if (attributes?.isDirectory() && (attributes.mode & 0o077) === 0) {
+        // Earlier sources can already have linked objects without a manifest.
+        this.cleanupDue = 'interrupted'
+        await this.releaseCaptureStage(path)
+      }
     }
   }
 
@@ -315,9 +319,9 @@ export class AgentMuxStorageRecovery {
   private async requireCaptureSpace({ selected, importSource }: { selected?: ReadonlySet<string> | undefined; importSource?: string }): Promise<void> {
     // A snapshot can exceed the available space even above the reserve.
     // Only a capacity check or SQLITE_FULL proves this. A watch can also report ENOSPC.
-    const retry = !importSource && this.latest?.gaps.some(({ sourceId, code }) =>
-      code === 'RECOVERY_SPACE_UNAVAILABLE' && (!selected || selected.has(sourceId)))
-    if (!retry) {
+    const reclaimFirst = !importSource && (this.cleanupDue === 'interrupted' || this.latest?.gaps.some(({ sourceId, code }) =>
+      code === 'RECOVERY_SPACE_UNAVAILABLE' && (!selected || selected.has(sourceId))))
+    if (!reclaimFirst) {
       try { await requireRecoverySpace(this.directory, 0n); return }
       catch (error) { if (issueCode(error) !== 'RECOVERY_SPACE_UNAVAILABLE') throw error }
     }
@@ -330,7 +334,7 @@ export class AgentMuxStorageRecovery {
       catch (error) { this.maintenanceIssue ??= issueCode(error) }
     }
     if (!importSource) {
-      this.startupMaintenance = false
+      this.cleanupDue = undefined
       this.restoreCleanupIssue = null
       try { await this.restoreOperations.reclaimUnusedPreparations() }
       catch (error) { this.restoreCleanupIssue ??= issueCode(error) }
@@ -522,7 +526,7 @@ export class AgentMuxStorageRecovery {
       for (const [digest, checked] of acknowledged) if (this.objectChecks.get(digest) === checked) checked.published = true
       // Publication already collects unreferenced objects. An unchanged first
       // observation has no publication, but may inherit a crashed writer's files.
-      const firstObservation = automatic && this.startupMaintenance
+      const firstObservation = automatic && this.cleanupDue === 'startup'
       if (firstObservation || (!same && this.restoreCleanupIssue)) await this.reclaimUnusedStorage(same ? 'check' : 'prune-on-publication')
       if (same) return verified
       this.maintenanceIssue = null
