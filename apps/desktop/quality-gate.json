@@ -1029,7 +1029,9 @@
     "window-close-document": "apps/desktop/test/window-close-checkpoint.test.ts",
     "native-workbench-restart": "apps/desktop/scripts/verify-workbench-restart.mjs",
     "source-projection-reconciliation": "apps/desktop/test/source-projection-reconciler.test.tsx",
-    "agent-close-receipts": "apps/desktop/test/closed-agent-tabs.test.ts"
+    "agent-close-receipts": "apps/desktop/test/closed-agent-tabs.test.ts",
+    "focus-window-restart": "apps/desktop/scripts/fixtures/focus-composable-filters/window-main.cjs",
+    "focus-work-restart": "apps/desktop/test/focus-work-history-restart.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1246,6 +1248,8 @@
       "run-tool-disclosure",
       "browser-history-lookup",
       "goal-timeline-viewport",
+      "focus-window-restart",
+      "focus-work-restart",
       "focus-timeline-measurement"
     ],
     "fluency": [
@@ -1592,6 +1596,8 @@
       "message-attachment-recovery",
       "focus-timeline-reading",
       "goal-timeline-viewport",
+      "focus-window-restart",
+      "focus-work-restart",
       "reloaded-document",
       "workbench-checkpoint",
       "final-window-flush",
@@ -1663,5 +1669,5 @@
       "browser-memory-scope"
     ]
   },
-  "revision": "547555a883374ded1bd17eed4a600c77180797ea646fcf9f83f484357aa93165"
+  "revision": "91191e30dfbf1c431cee01936e766ae04384913edfdb8bad37aee89540955a96"
 }
