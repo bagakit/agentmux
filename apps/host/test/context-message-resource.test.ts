@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { PersonalImagePreviews } from '../src/context/human/image-previews.js'
 import { sourceKey } from '../src/context/human/sources.js'
 import { it, expect, vi } from 'vitest'
@@ -7,6 +8,54 @@ import { ContextMux } from '../src/context/amux/index.js'
 
 const source = { adapterId:'test', accountId:'owner', channelId:'channel' }
 const user = { assertCurrent: async () => {} }
+
+it.each(['withdrawal', 'shutdown'])('discards a pending image on %s', async reason => {
+  const started = Promise.withResolvers<AbortSignal | undefined>()
+  const held = Promise.withResolvers<Buffer>()
+  const message = { id:'id', at:10, kind:'image' as const, senderId:'person', text:'' }
+  const channel: UserContextChannel = {
+    adapterId:source.adapterId, account:async () => source.accountId,
+    collect:async (_, cursor) => ({ cursor:(cursor ?? '') + 'x', more:false,
+      events:[cursor ? { ...message, deleted:true } : { ...message, resources:['photo'] }] }),
+    messageParts:() => [{ kind:'image', resourceId:'photo' }],
+    resource:vi.fn(async (_, _event, _id, current, signal) => {
+      await current()
+      started.resolve(signal)
+      return held.promise
+    })
+  }
+  const mux = new ContextMux({ path:':memory:', channels:[channel], authorize:vi.fn(), profile:vi.fn() })
+  const input = { source, sequence:1, resourceId:'photo', purpose:'preview' } as const
+  const rpc = new AbortController()
+  let closed = false
+  try {
+    await mux.call('context.source', { source, enabled:true, retention:'full' }, user)
+    await mux.call('context.collect', { source }, user)
+    const pending = mux.call('context.resource', input, { ...user, signal:rpc.signal })
+    const signal = await started.promise
+    expect(signal?.aborted).toBe(false)
+    if (reason === 'shutdown') {
+      mux.close()
+      closed = true
+      // The connector deliberately ignores cancellation. The caller still gets the Host error.
+      await expect(Promise.race([pending, nextTurn()])).rejects.toMatchObject({ code:'CONTROL_UNAVAILABLE' })
+    } else {
+      await mux.call('context.collect', { source }, user)
+      held.resolve(Buffer.from('late'))
+      await expect(pending).rejects.toMatchObject({ code:'INVALID_CONTROL_REQUEST' })
+    }
+    expect(signal?.aborted).toBe(reason === 'shutdown')
+    expect(rpc.signal.aborted).toBe(false)
+    if (reason === 'withdrawal') {
+      expect((await mux.call('context.history', { source }, user)).events[0]?.deleted).toBe(true)
+      await expect(mux.call('context.resource', input, user)).rejects.toMatchObject({ code:'INVALID_CONTROL_REQUEST' })
+    }
+    expect(channel.resource).toHaveBeenCalledOnce()
+  } finally {
+    held.resolve(Buffer.from('late'))
+    if (!closed) mux.close()
+  }
+})
 
 it('keeps previews bounded and invalidates an in-flight attachment on policy change', async () => {
   const started = Promise.withResolvers<void>(), held = Promise.withResolvers<Buffer>()
@@ -115,12 +164,14 @@ it('bounds the preview cache independently of history size and retires derived p
     expect(cache.read(request(5),1)).toEqual(data)
     db.exec('DROP TRIGGER eviction_fault')
     db.exec("DELETE FROM personal_signals WHERE seq=5; UPDATE personal_signals SET data='revised' WHERE seq=6")
+    cache.save(request(5),1,data)
     expect(cache.read(request(5),1)).toBeUndefined()
     expect(cache.read(request(6),1)).toBeUndefined()
     expect(cache.read(request(7),1)).toEqual(data)
     cache.save(request(101),1,data)
     expect(cache.read(request(101),1)).toEqual(data)
     db.exec('UPDATE personal_sources SET generation=generation+1')
+    cache.save(request(7),1,data)
     expect(db.prepare('SELECT count(*) AS n FROM personal_image_previews').get()?.n).toBe(0)
   } finally { db.close() }
 })
