@@ -94,6 +94,8 @@ let collected = false
 const other = { ...base, source: { ...account, channelId: 'oc_new' }, displayName: 'New conversation', collectedAt: null }
 const second = { ...events[0]!, text: 'First import', sequence: 11, senderId: 'Leo' }
 const newlySaved = { ...other, revision: 'v2', collectedAt: now, savedSpan: { earliestAt: second.at, latestAt: second.at } }
+let rejectEarlier: ((cause: Error) => void) | undefined
+let holdEarlier = false
 api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input: UserContextParamsMap[M]) => {
   calls.push(method)
   let data: unknown
@@ -107,6 +109,10 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
     if (!('order' in input) || input.order !== 'sent' || !('recent' in input) || !input.recent) throw Error('Expected sent order')
     const cursor = research[19]!
     if (input.after !== undefined && (input.after !== cursor.sequence || input.beforeAt !== cursor.at)) throw Error('Invalid time cursor')
+    if (input.after !== undefined && holdEarlier) {
+      holdEarlier = false
+      await new Promise<never>((_, reject) => { rejectEarlier = reject })
+    }
     data = { source: input.source, events: input.after === undefined ? research.slice(0, 20) : research.slice(20),
       next: input.after === undefined ? cursor.sequence : null }
   }
@@ -149,7 +155,9 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
   } else throw Error('Unexpected operation ' + method)
   return structuredClone(data) as UserContextResultMap[M]
 }
-const proof = { calls, errors: [] as string[], reset() { calls.length = 0; pending = undefined; collected = false; full = false; imported = false; render(++generation) },
+const proof = { calls, delayNextRead() { holdEarlier = true },
+  failRead() { rejectEarlier?.(Error('Could not read earlier messages.')); rejectEarlier = undefined },
+  errors: [] as string[], reset() { calls.length = 0; pending = undefined; collected = false; full = false; imported = false; render(++generation) },
   theme(appAppearance: 'light' | 'dark') { updateThemeSelection({ ...config.appearance, appAppearance }) } }
 Object.assign(window, { inboxProof: proof })
 window.addEventListener('error', event => proof.errors.push(event.message))

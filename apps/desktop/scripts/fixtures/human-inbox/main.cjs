@@ -70,7 +70,15 @@ app.whenReady().then(async () => {
       // brought into view even if the existing results filled the whole screen.
       await type('.hi-toolbar input', 'interviews')
       await until('document.querySelector(".hi-search-summary")?.textContent.includes("20 checked")')
+      await capture('search-first')
+      await read('window.inboxProof.delayNextRead()')
       await click('[aria-label="Search earlier messages"]')
+      await until('document.querySelector(".hi-search-summary")?.textContent.includes("Stop searching")')
+      await capture('searching')
+      await read('window.inboxProof.failRead()')
+      await until('document.querySelector(".hi-search-summary [role=alert]")')
+      await capture('search-retry')
+      await click('.hi-search-summary [role=alert] button')
       await until('document.querySelector(".hi-search-summary")?.textContent.includes("40 checked")')
       await settle()
       const target = '[data-message-id="research-23"]'
