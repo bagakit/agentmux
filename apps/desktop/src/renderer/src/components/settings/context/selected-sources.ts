@@ -1,6 +1,6 @@
 import type { ContextSource, HumanSource } from '@agentmux/core'
 import { api } from '../../../lib/api'
-import { sourceKey } from './ContextConversation'
+import { sourceKey } from '../../../lib/context-source'
 
 export async function readSavedSource(source: ContextSource): Promise<HumanSource> {
   const { sources } = await api.userContext.call('context.sources', { source })

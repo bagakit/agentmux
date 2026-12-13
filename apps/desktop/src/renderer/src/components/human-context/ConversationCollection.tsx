@@ -21,8 +21,8 @@ function savedDates(span: NonNullable<HumanSource['savedSpan']>): RangeDraft {
 }
 
 /** Returning from another chat may restore dates, but never approval of a different source revision. */
-export function ConversationCollection({ item, busy, collect, back, draft, onEdit }: {
-  item: HumanSource; busy: boolean; collect(choice: CollectionChoice): void; back(): void
+export function ConversationCollection({ item, busy, collect, draft, onEdit }: {
+  item: HumanSource; busy: boolean; collect(choice: CollectionChoice): void
   draft: DateDraft | undefined; onEdit(next: DateDraft): void
 }) {
   const { enabled, source, revision, retention, coverage, range, savedSpan } = item
@@ -42,7 +42,6 @@ export function ConversationCollection({ item, busy, collect, back, draft, onEdi
     <div className="hi-import-title">
       <h3>{!enabled ? 'Collection paused' : document ? 'Document updates' :
         pending ? 'Unfinished collection' : keepText ? 'Save message text' : 'Collect by date'}</h3>
-      <Button onClick={back}>Back to chat</Button>
     </div>
     {document ? <p>Only the latest edit time and editor are available.</p> : <>
       <SavedSpan span={item.savedSpan} />

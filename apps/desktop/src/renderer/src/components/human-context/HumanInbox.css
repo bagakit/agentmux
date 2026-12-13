@@ -115,6 +115,7 @@
 .hi-import .hi-notice { padding: var(--sp-4) var(--sp-5); background: var(--green-bg); border-radius: var(--radius); }
 .hi-import .hi-actions { display: flex; flex-wrap: wrap; margin-top: var(--sp-6); gap: var(--sp-4); }
 .human-inbox .hi-back { display: none; align-items: center; gap: var(--sp-2); }
+.human-inbox .hi-back[data-to-chat] { display: inline-flex; }
 /* Keep the origin and policy one click away without pushing the conversation
    down several lines on a narrow window. Collection state stays in view. */
 @media (max-width: 1120px) {
@@ -138,8 +139,6 @@
   .hi-room-heading { grid-column: 1 / -1; grid-row: 2; }
   .hi-collect-actions { grid-column: 2; grid-row: 1; max-width: none; gap: var(--sp-2); }
   .hi-room-head .hi-avatar { width: 32px; height: 32px; }
-  /* The window back control already returns to this chat. */
-  .hi-import-title > button { display: none; }
 }
 @media (max-width: 410px) {
   .hi-collect-actions button { padding-inline: var(--sp-2); }

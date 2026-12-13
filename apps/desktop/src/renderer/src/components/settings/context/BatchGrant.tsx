@@ -5,8 +5,9 @@ import type { ContextSubscription, HumanSource } from '@agentmux/core'
 import { BatchHooks } from '../automation/BatchHooks'
 import { acceptRetention, grantSelection, useGrantWaiters, type GrantWrites } from './grantReview'
 import { forSelected, readSavedSource } from './selected-sources'
-import { GrantLimits, GrantPolicy, levels, ReadingScope, subscribe } from './BatchGrantPolicy'
-import { ConversationTitle } from './ContextConversation'
+import { GrantEffect, GrantLimits, GrantPolicy, ReadingScope, SourceRetention } from './GrantControls'
+import { grantDecision, levels, subscribe } from './grantPolicy'
+import { ConversationTitle, repeatedNames } from './ContextConversation'
 import { larkDocument } from './HumanConnectorCatalog'
 import { parseRange } from './ContextRange'
 import type { useHumanConnectors } from './HumanConnectors'
@@ -46,10 +47,29 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
   const waiting = useGrantWaiters(writes, home.id, entries.filter(entry => !entry.stage).map(entry => entry.key), reload)
   const access = useExistingGrants(home, sources, subscriptions, paginated, inventoryError)
   const capabilities = new Map(connectors?.map(item => [item.adapterId, item.capabilities]))
-  const remaining = entries.filter(entry => {
-    const observed = access(entry.key)
-    return !waiting.has(entry.key) && !entry.result?.item && !previouslyShared.has(entry.key) && !(observed && 'item' in observed && observed.item)
+  const rows = entries.map(entry => {
+    const { key, saved, result, stage } = entry
+    const check = checks.get(key)
+    const item = check && 'current' in check ? check.current : undefined
+    // A receipt can supersede the pre-submit page, never a later observation.
+    const fresh = pending && pending.startedWith === subscriptions && pending.submitted.has(key)
+    const decision = grantDecision(access(key), !!result?.item || previouslyShared.has(key), fresh ? result?.item : undefined)
+    const { action, shared, removed, issue } = decision
+    const granted = shared && entry.request === shared.subscriptionId
+    const supported = capabilities.has(saved.source.adapterId)
+    const editing = !waiting.has(key) && action !== 'manage' && action !== 'reselect'
+    const eligible = editing && !stage && supported && item?.retention === saved.retention
+    const ready = eligible && action === 'grant'
+    const status = removed ? 'No longer shared'
+      : waiting.has(key) ? 'Another request is in progress'
+      : stage === 'sending' ? 'Granting…' : stage === 'queued' ? 'Queued'
+      : issue ? 'Access unknown' : action === 'wait' || action === 'reselect' ? 'Checking access…'
+      : result?.error ? 'Retry needed' : ready ? 'Ready' : ''
+    const name = item ? item.displayName : saved.displayName
+    return { ...decision, name, entry, check, item, granted, supported, ready, status, editing, verify: eligible && action === 'verify' }
   })
+  const duplicate = repeatedNames(rows.map(row => row.name || row.entry.saved.source.channelId))
+  const remaining = rows.filter(row => row.editing).map(row => row.entry)
   const documents = remaining.every(({ saved }) => saved.source.adapterId === larkDocument.id)
   const hasDocuments = remaining.some(({ saved }) => saved.source.adapterId === larkDocument.id)
   const archiveOnly = remaining.some(({ saved }) => capabilities.get(saved.source.adapterId)?.includes('on-demand'))
@@ -88,43 +108,22 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
     return () => { pending.listeners.delete(receive) }
   }, [pending])
 
-  const rows = entries.map(entry => {
-    const { key, saved, result, stage } = entry
-    const check = checks.get(key)
-    const item = check && 'current' in check ? check.current : undefined
-    const observed = access(key)
-    const prior = observed && 'item' in observed ? observed.item : undefined
-    const receipt = result?.item
-    // Use a write receipt over the pre-submit page, never over a later refresh.
-    const fresh = pending && pending.startedWith === subscriptions && pending.submitted.has(key)
-    const shared = prior ?? (fresh ? receipt : undefined)
-    const granted = shared && entry.request === shared.subscriptionId
-    const wasShared = !!receipt || previouslyShared.has(key)
-    const removed = wasShared && !shared && prior === null
-    const supported = capabilities.has(saved.source.adapterId)
-    const eligible = !waiting.has(key) && !wasShared && !stage && !prior && supported && item?.retention === saved.retention
-    const ready = eligible && prior === null
-    const issue = observed && 'error' in observed ? observed.error : undefined
-    const status = granted ? 'Grant saved' : prior ? 'Already shared' : removed ? 'No longer shared'
-      : waiting.has(key) ? 'Another request is in progress'
-      : stage === 'sending' ? 'Granting…' : stage === 'queued' ? 'Queued'
-      : !observed ? 'Checking access…' : issue ? 'Access unknown' : result?.error ? 'Retry needed' : ready ? 'Ready' : ''
-    return { entry, check, item, shared, granted, supported, ready, status, removed, issue, eligible, wasShared }
-  })
   useLayoutEffect(() => {
     for (const row of rows) if (row.shared) previouslyShared.add(row.entry.key)
   }, [rows, previouslyShared])
   const ready = rows.filter(row => row.ready).map(row => row.entry)
   const retries = ready.filter(entry => entry.request)
   const first = ready.filter(entry => !entry.request)
-  const unchecked = rows.filter(row => row.eligible && row.issue).map(row => row.entry)
+  const unchecked = rows.filter(row => row.verify).map(row => row.entry)
   const confirmed = rows.filter(row => row.shared).length
   const added = rows.filter(row => row.granted).length
   const complete = confirmed === entries.length && !pending
   const automationRows = rows.filter(({ shared }) => shared && !shared.scope?.range && capabilities.get(shared.source.adapterId)?.includes('automation'))
   const enabledCount = automationRows.filter(({ shared }) => shared?.receiving !== false).length
-  const subscriptionsToReview = rows.flatMap(({ shared, entry, item }) => shared
-    ? [{ subscriptionId: shared.subscriptionId, source: shared.source, displayName: item ? item.displayName : entry.saved.displayName }] : [])
+  const subscriptionsToReview = rows.flatMap(({ shared, name }) => shared
+    ? [{ subscriptionId: shared.subscriptionId, source: shared.source, displayName: name }] : [])
+  const showPolicy = !complete && remaining.length > 0
+  const preferred = retries.length ? retries : first.length ? first : unchecked
   const disabled = !!pending || (history && !range)
 
   // A complete selection can include grants that predate this visit.
@@ -151,81 +150,100 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
   function action(group: Entry[], label: string) {
     if (!group.length) return null
     const only = group.length === 1 ? group[0] : undefined
-    const check = only && checks.get(only.key)
-    const name = check && 'current' in check ? check.current.displayName : only?.saved.displayName
-    return <div>
-      {only && <p>Only {name && <><bdi>{name}</bdi> · </>}<code>{only.saved.source.channelId}</code> · <code>{only.saved.source.accountId}</code></p>}
-      <Button variant="primary" disabled={disabled} onClick={() => submit(group)}>
+    const name = only && rows.find(row => row.entry === only)?.name
+    return <div className="grant-operation">
+      {only && <strong>Only <bdi>{name || only.saved.source.channelId}</bdi>
+        {duplicate.has(name || only.saved.source.channelId) && <> · <code>{only.saved.source.channelId}</code> · <code>{only.saved.source.accountId}</code></>}
+      </strong>}
+      <Button variant={preferred[0] === group[0] ? 'primary' : 'secondary'} disabled={disabled} onClick={() => submit(group)}>
         {label} {group.length} {group.length === 1 ? 'source' : 'sources'}
       </Button>
     </div>
   }
 
-  return <section aria-label="Grant selected sources">
+  function group(label: string, items: typeof rows) {
+    if (!items.length) return null
+    return <section className="grant-group" aria-label={label}>
+      <h4>{label} · {items.length}</h4>
+      <ul>{items.map(({ name, entry, check, item, granted, shared, supported, ready: isReady, status, removed, issue, action }) => {
+        const { key, saved, result } = entry
+        const retention = item?.retention
+        return <li key={key}>
+          <div className="context-line">
+            <ConversationTitle source={saved.source} displayName={name} distinguish={duplicate.has(name || saved.source.channelId)} />
+            {shared && <div className="context-actions grant-delivery">
+              <strong>{shared.scope?.range && 'Archive access only · '}{shared.receiving === false ? 'Paused' : shared.scope?.range ? 'Archive reading on' : 'Receiving'}</strong>
+              {shared.receiving === false && <Button onClick={() => inspect(shared.subscriptionId, false)}>Manage receiving</Button>}
+            </div>}
+            {status && !shared && <strong className="context-source-state" data-enabled={isReady}>
+              {status}
+            </strong>}
+          </div>
+          {item && <SourceRetention item={item} />}
+          {entry.stage === 'sending' && (shared || removed) && <p>Waiting for receipt from this request.</p>}
+          {issue && <p role="alert">{issue}</p>}
+          {shared ? <>
+            {entry.request && !granted && <p role="alert">Existing access was kept. The requested settings were not applied.</p>}
+            <ReadingScope item={shared} label="Read access" />
+          </>
+            : waiting.has(key) ? <p>Access will refresh when it finishes.</p>
+            : removed ? <p>Choose this source again to grant new access.</p>
+            : action === 'reselect' ? <p>Previously shared. Current access is unconfirmed.</p> : <>
+            {capabilities.get(saved.source.adapterId)?.includes('on-demand') && <p>Archive only · Select dates or remove this source for live access.</p>}
+            {!supported && connectors && <p role="alert">Connector unavailable. <Button onClick={retryConnectors}>Retry connectors</Button></p>}
+            {!check ? <p role="status">{pending ? 'Waiting for the Host…' : 'Checking saved source…'}</p> : 'error' in check ?
+              <p role="alert">{check.error} <Button disabled={!!pending} onClick={() => refresh(n => n + 1)}>Retry source</Button></p> :
+              retention && retention !== saved.retention && <p className="context-actions" role="alert">
+                Retention changed from {levels[saved.retention].toLowerCase()} to {levels[retention].toLowerCase()}.
+                <Button disabled={!!pending} onClick={() => {
+                  if (!item) return
+                  acceptRetention(item)
+                  show({ ...draft, entries: entries.map(row => row === entry ? { ...row, saved: grantSelection(item) } : row) })
+                }}>Use current retention</Button>
+              </p>}
+            {!entry.stage && result?.error && <p role="alert">{result.error}</p>}
+          </>}
+        </li>
+      })}</ul>
+    </section>
+  }
+
+  return <section className="grant-batch" aria-label="Grant selected sources">
     <div className="context-line">
-      <h3>{entries.length} sources for {home.name}</h3>
+      <h3 className="context-grant-target">Share with {home.name}</h3>
       <div className="context-actions">
         <Button onClick={change}>Change sources</Button>
         <Button onClick={close}>{complete ? 'Done' : 'Switch to single grant'}</Button>
       </div>
     </div>
     {rows.some(row => row.issue) && <p role="alert">Some grants could not be checked. The Host keeps existing access unchanged. <Button onClick={reload}>Retry check</Button></p>}
-    <ul>{rows.map(({ entry, check, item, granted, shared, supported, status, removed, issue, wasShared }) => {
-      const { key, saved, result } = entry
-      const retention = item?.retention
-      return <li key={key}>
-        <div className="context-line">
-          <ConversationTitle source={saved.source} displayName={item ? item.displayName : saved.displayName} />
-          <strong className="context-source-state" data-enabled={!!granted}>
-            {status}
-          </strong>
-        </div>
-        <p>Account <code>{saved.source.accountId}</code>{retention && <> · {shared ? 'Source retention' : 'New records'} · {levels[retention]}</>}</p>
-        {entry.stage === 'sending' && (shared || removed) && <p>Waiting for receipt from this request.</p>}
-        {issue && <p role="alert">{issue}</p>}
-        {shared ? <>
-          {entry.request && !granted && <p role="alert">Existing access was kept. The requested settings were not applied.</p>}
-          <ReadingScope item={shared} label="Read access" />
-          <p>{shared.scope?.range && 'Archive access only · '}{shared.receiving === false ? 'Paused' : shared.scope?.range ? 'Archive reading on' : 'Receiving'}</p>
-          {shared.receiving === false && <Button onClick={() => inspect(shared.subscriptionId, false)}>Manage receiving</Button>}
-        </>
-          : waiting.has(key) ? <p>Access will refresh when it finishes.</p>
-          : removed ? <p>Choose this source again to grant new access.</p>
-          : wasShared ? <p>Previously shared. Current access is unconfirmed.</p> : <>
-          {capabilities.get(saved.source.adapterId)?.includes('on-demand') && <p>Archive only · Select dates or remove this source for live access.</p>}
-          {!supported && connectors && <p role="alert">Connector unavailable. <Button onClick={retryConnectors}>Retry connectors</Button></p>}
-          {!check ? <p role="status">{pending ? 'Waiting for the Host…' : 'Checking saved source…'}</p> : 'error' in check ?
-            <p role="alert">{check.error} <Button disabled={!!pending} onClick={() => refresh(n => n + 1)}>Retry source</Button></p> :
-            retention && retention !== saved.retention && <p className="context-actions" role="alert">
-              Retention changed from {levels[saved.retention].toLowerCase()} to {levels[retention].toLowerCase()}.
-              <Button disabled={!!pending} onClick={() => {
-                if (!item) return
-                acceptRetention(item)
-                show({ ...draft, entries: entries.map(row => row === entry ? { ...row, saved: grantSelection(item) } : row) })
-              }}>Use current retention</Button>
-            </p>}
-          {!entry.stage && result?.error && <p role="alert">{result.error}</p>}
-        </>}
-      </li>
-    })}</ul>
-    {!!confirmed && <p role="status">{confirmed} of {entries.length} grants confirmed for {home.name}. {added} new · {confirmed - added} already shared</p>}
+    {group('New access', rows.filter(row => row.ready || row.entry.stage))}
+    {group('Verify with Host', rows.filter(row => row.verify))}
+    {group('Needs review', rows.filter(row => !row.ready && !row.verify && !row.entry.stage && !row.shared))}
+    {showPolicy &&
+      <fieldset className="grant-policy" disabled={!!pending || !!saved.length}>
+        {!!saved.length && <p>Keeping the same limits for this batch.</p>}
+        <GrantPolicy documents={documents} form={policy} available={available} archiveOnly={archiveOnly} automation={automation}
+          edit={next => show({ ...draft, policy: { ...policy, ...(archiveOnly && { history: true }), ...next }, entries: entries.map(entry => entry.result?.item ? entry : { key: entry.key, saved: entry.saved }) })} />
+        <details className="grant-explanation">
+          <summary>What can {home.name} read?</summary>
+          <GrantLimits documents={documents} read={policy.read} available={available} history={history} />
+          <p className="context-policy-note">{!documents && 'Each chat keeps its own retention policy. Saved history may include text even when new records contain only metadata.'}
+          {hasDocuments && (documents ? 'No document titles or text are shared.' : ' Documents share only the editor and time, regardless of the chat reading level.')}</p>
+        </details>
+      </fieldset>}
+    {group('Grant saved', rows.filter(row => row.granted && !row.entry.stage))}
+    {group('Already shared · unchanged', rows.filter(row => row.shared && !row.granted && !row.entry.stage))}
+    {added > 0 && <p role="status">{confirmed} of {entries.length} grants confirmed for {home.name}. {added} new · {confirmed - added} already shared</p>}
     {complete && automationRows.length > 0 && (enabledCount
       ? <><p>{enabledCount} {enabledCount === 1 ? 'source is' : 'sources are'} receiving and can be checked for hooks.</p>
         <BatchHooks home={home} sources={subscriptionsToReview} onInspect={inspect} /></>
       : <p>Turn on receiving for a source to set up hooks.</p>)}
-    {!complete && rows.some(row => !row.shared && !row.wasShared && !waiting.has(row.entry.key)) && <>
-      <fieldset disabled={!!pending || !!saved.length}>
-        <GrantPolicy documents={documents} form={policy} available={available} archiveOnly={archiveOnly} automation={automation}
-          edit={next => show({ ...draft, policy: { ...policy, ...(archiveOnly && { history: true }), ...next }, entries: entries.map(entry => entry.result?.item ? entry : { key: entry.key, saved: entry.saved }) })} />
-        <p className="context-policy-note">{!documents && 'Each chat keeps its own retention policy. Saved history may include text even when new records contain only metadata.'}
-          {hasDocuments && (documents ? 'No document titles or text are shared.' : ' Documents share only the editor and time, regardless of the chat reading level.')}</p>
-      </fieldset>
-      <div className="context-line context-grant-review">
+    {showPolicy &&
+      <div className="context-grant-review">
         <div>
-          <p className="context-grant-target"><strong>{home.name}</strong> · {pending
-            ? entries.filter(entry => entry.stage).length + ' remaining'
-            : ready.length + ' of ' + entries.length + ' sources ready'}</p>
-          <GrantLimits documents={documents} read={policy.read} available={available} history={history} />
+          <GrantEffect receiving={policy.receiving} history={history} />
+          {pending && <p role="status">{entries.filter(entry => entry.stage).length} remaining</p>}
         </div>
         <div className="context-actions">
           {pending ? <Button disabled>Granting…</Button> : <>
@@ -236,7 +254,6 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
             {action(unchecked.filter(entry => !entry.request), 'Check and grant via Host for')}
           </>}
         </div>
-      </div>
-    </>}
+      </div>}
   </section>
 }

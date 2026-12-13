@@ -1,4 +1,3 @@
-.context-grant-review > :first-child:not(:only-child) { flex-basis: 25rem; }
 .context-approval, .context-lookup fieldset { margin-top: var(--sp-3); }
 .context-approval > *, .context-receipt { min-width: 0; }
 .context-approval .context-message { margin: var(--sp-2) 0; }
@@ -11,3 +10,82 @@
   border-radius: var(--radius);
   white-space: pre-wrap;
 }
+
+/* One decision surface shared by direct, saved and batch grants. */
+.context-settings .grant-batch, .context-settings .grant-single > fieldset:not([hidden]),
+.context-settings .conversation-picker__next:not([hidden]) { display: grid; gap: var(--sp-4); min-width: 0; }
+.grant-batch > .context-line:first-child > h3, .grant-single .context-line > h3 {
+  flex-basis: auto;
+  font-size: var(--fs-title);
+  letter-spacing: -.02em;
+}
+.grant-batch > .context-line:first-child > .context-actions { gap: var(--sp-2); }
+.grant-batch > .context-line:first-child .small-button:not(:hover),
+.grant-single .context-line .small-button:not(:hover) { background: transparent; box-shadow: none; }
+.context-settings .grant-group { min-width: 0; margin: 0; padding: 0; border: 0; }
+.grant-group h4 { color: var(--text-2); margin: 0; font-size: var(--fs-meta); font-weight: 600; }
+.grant-group:has([data-enabled=true]) h4 { color: var(--green-text); }
+.context-settings .grant-group ul { margin: 0; }
+.context-settings .grant-group li { border-top: 0; padding-block: var(--sp-3); }
+.context-settings .grant-group li + li { border-top: 1px solid var(--line-soft); }
+.context-settings .grant-group li:last-child { padding-bottom: 0; }
+.grant-group .context-line > .conversation-identity { flex-basis: 12rem; }
+.context-settings .grant-group li > p:not([role=alert]), .context-settings .grant-explanation p,
+.context-settings .grant-options p, .context-settings .context-grant-target p { font-size: var(--fs-meta); }
+.context-settings .grant-delivery { color: var(--text); font-weight: 600; }
+.grant-options {
+  display: grid;
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  padding-inline: var(--sp-4);
+  min-width: 0;
+}
+.grant-options > * { min-width: 0; padding-block: var(--sp-3); }
+.grant-options > * + * { border-top: 1px solid var(--line-soft); }
+.context-settings .grant-options > label, .grant-start { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.context-settings .grant-options > label > span, .context-settings .grant-start > h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: auto;
+  font-weight: 500;
+}
+.grant-options svg { flex: none; color: var(--text-2); }
+.context-settings .grant-options > label > :last-child { max-width: 62%; width: auto; flex: 1 1 auto; margin-inline-start: auto; }
+.context-settings .grant-options select { width: 100%; max-width: 100%; min-width: 0; }
+.context-settings fieldset.grant-policy:not([hidden]) { gap: var(--sp-2); }
+.context-settings .grant-explanation { margin: 0; color: var(--text-2); }
+.context-grant-review, .grant-operation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  justify-content: space-between;
+}
+.context-grant-review {
+  position: sticky;
+  bottom: 0;
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--line-soft);
+  background: var(--surface-1);
+  border-radius: var(--radius);
+  padding-inline: var(--sp-4);
+  z-index: 1;
+}
+.grant-effect { font-size: var(--fs-meta); color: var(--text-2); font-weight: 500; }
+.grant-operation strong { min-width: 0; flex: 1 1 auto; font-weight: 550; color: var(--text); }
+.grant-operation button { max-width: 100%; white-space: normal; }
+.grant-single > fieldset > div:first-child .context-line + .context-line { margin-top: var(--sp-4); }
+@container context (max-width: 24rem) {
+  .context-settings .grant-options > label { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
+  .context-settings .grant-options > label > :last-child { max-width: none; width: 100%; }
+  .context-settings .grant-operation { flex: 1 1 100%; }
+  .context-settings .context-grant-review { padding: var(--sp-3); }
+}
+@media (max-height: 540px) {
+  .context-grant-review { position: static; }
+}
+.grant-group .context-line > .conversation-identity:only-child { flex: 1 1 auto; }
+.grant-delivery { font-size: var(--fs-meta); }
+.context-settings .grant-policy + .grant-group { border-top: 1px solid var(--line-soft); padding-top: var(--sp-4); }
+.context-settings .grant-options > .grant-scope-summary { margin: 0; padding-block: 0 var(--sp-3); border: 0; }

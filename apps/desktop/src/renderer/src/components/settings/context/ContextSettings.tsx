@@ -1,17 +1,19 @@
 import { useLayoutEffect, useMemo, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import type { ContextReadScope, ContextSource, ContextSubscription, HumanSource, UserContextParamsMap } from '@agentmux/core'
+import type { ContextSource, ContextSubscription, UserContextParamsMap } from '@agentmux/core'
 import { sourceSetupDraftSession } from '../../../lib/source-setup-draft'
 import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { useSettingsSave } from '../SettingsSaveBar'
 import { MessageApproval, ReceiptLookup } from './ContextApproval'
-import { ConversationTitle, GrantTarget, sourceKey } from './ContextConversation'
+import { ConversationTitle, GrantTarget, repeatedNames } from './ContextConversation'
+import { sourceKey } from '../../../lib/context-source'
 import { parseRange } from './ContextRange'
 import { BatchGrant } from './BatchGrant'
 import { acceptRetention, grantSelection, GrantWrites, useGrantWaiters } from './grantReview'
 import { clearUnsubmittedDrafts, useExistingGrants, type BatchDrafts, type SavedSelection } from './batchGrantState'
-import { defaultPolicy, GrantLimits, GrantPolicy, levels, ReadingScope, subscribe } from './BatchGrantPolicy'
+import { GrantEffect, GrantLimits, GrantPolicy, ReadingScope, SourceRetention } from './GrantControls'
+import { contextRetentionNotice, defaultPolicy, grantDecision, levels, subscribe } from './grantPolicy'
 import { selectedSubscription } from './ContextHome'
 import { ContextDeliverySwitch } from './ContextDeliverySwitch'
 import { conversationId, ConversationPicker, SavedSourcePicker, useConversationPicker, type ConversationChoice } from './ConversationPicker'
@@ -25,15 +27,6 @@ import './ContextAccess.css'
 
 type View = 'access' | 'subscriptions'
 type ReceiptRef = UserContextParamsMap['context.inspect']
-export { levels }
-export function contextRetentionNotice(current: HumanSource['retention'] | undefined, read: ContextReadScope['read']) {
-  if (!current)
-    return `Source retention is separate from this grant. The Host may keep full messages locally, while this Mote can read ${levels[read].toLowerCase()} within the grant.`
-  return current === 'metadata'
-    ? `Source retention is metadata only for new records. This Mote grant is ${levels[read].toLowerCase()}, but full message bodies are unavailable for new records.`
-    : `Current source retention allows full messages for new records. This Mote can read ${levels[read].toLowerCase()} within the grant.`
-}
-
 // In-memory drafts belong to one Settings session, the exact Home and the selected input method.
 function emptyGrant() {
   return { ...defaultPolicy(), observedGrant: false, saved: undefined as SavedSelection | undefined,
@@ -103,16 +96,16 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   const identity = source && sourceKey(source)
   const sources = useMemo(() => source ? [source] : [], [identity])
   const waiting = useGrantWaiters(writes, home.id, active && identity && !form.pending ? [identity] : [], inventory.reload)
-  const access = useExistingGrants(home, sources, inventory.subscriptions, active && !!source && inventory.paginated, inventory.error)
-  const observed = identity ? access(identity) : undefined
-  const shared = observed && 'item' in observed && observed.item
+  const access = useExistingGrants(home, sources, inventory.subscriptions, active && !!source && inventory.paginated,
+    inventory.error, !savedMode && typeof chat === 'string')
+  const { action, shared, removed, issue } = grantDecision(identity ? access(identity) : undefined, form.observedGrant)
   const unresolved = identity && waiting.has(identity)
   const savedHere = shared && shared.subscriptionId === request
   // The review belongs to the draft, even while a different input or grant is open.
   useLayoutEffect(() => {
     if (shared && !form.observedGrant) setForm(current => ({ ...current, observedGrant: true }))
   }, [shared, form.observedGrant])
-  const removed = form.observedGrant && observed && 'item' in observed && !shared
+  const canSubmit = (action === 'grant' || action === 'verify') && confirmed && !!connector && (!history || !!range)
 
   function edit(next: Partial<typeof form>) {
     const request = crypto.randomUUID()
@@ -120,7 +113,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
   }
 
   function submit() {
-    if (!source || !identity || shared || removed || drafts.get(key)?.pending || !writes.reserve(home.id, [identity])) return
+    if (!source || !identity || !canSubmit || drafts.get(key)?.pending || !writes.reserve(home.id, [identity])) return
     const pending = subscribe({
       subscriptionId: request, target: home.target, userId: 'local', source, receiving,
       ...(saved && { expectedRetention: saved.retention }),
@@ -154,36 +147,39 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
     return () => { mounted = false }
   }, [form.pending, active])
 
-  return <section>
+  return <section className="grant-single">
     <fieldset disabled={!!form.pending}>
-      <div className="context-line">
-        <h3>Grant access</h3>
-        <Button onClick={toggle}>
-          {savedMode ? 'Check a new account' : 'Use a saved source'}
-        </Button>
+      <div className={saved ? 'context-grant-target' : undefined}>
+        <div className="context-line">
+          <h3>{saved ? <>Share with <strong>{home.name}</strong></> : 'Grant access'}</h3>
+          <Button onClick={toggle}>
+            {savedMode ? 'Check a new account' : 'Use a saved source'}
+          </Button>
+        </div>
+        {savedMode ? <>
+          {saved ? <div className="context-line">
+            <div>
+              <ConversationTitle source={saved.source} displayName={displayName} />
+              {current ? <>
+                <SourceRetention item={current} />
+                {!document && current.retention === 'metadata' && <p>Saved history may include text.</p>}
+                {!confirmed && <p className="context-actions" role="alert">Retention changed from {levels[saved.retention].toLowerCase()} to {levels[current.retention].toLowerCase()}.
+                  <Button onClick={() => { acceptRetention(current); edit({ saved: grantSelection(current) }) }}>Use current retention</Button>
+                </p>}
+              </> : check.error || check.page ? <p role="alert">{check.error || 'Saved source unavailable.'}
+                <Button onClick={check.reload}>Retry source</Button>
+              </p> : <p role="status">Checking saved source…</p>}</div>
+            {action !== 'reselect' && <Button onClick={() => edit(emptyGrant())}>Change source</Button>}
+          </div> : <SavedSourcePicker active={active} onSelect={item =>
+            setForm(restoreGrant(drafts, home.id, true, item, true))} />}
+        </> : <AccountPicker active={active} initialAdapter={form.account?.adapterId} initialAccount={account?.accountId}
+          initialAccountId={form.rechecking ? form.account?.accountId : undefined} initialFile={form.fromFile || undefined}
+          onReset={reason => setForm(reason === 'check' && form.account ? { ...form, rechecking: true } : emptyGrant())}
+          onVerified={(adapterId, accountId, fromFile) => {
+            const same = form.account?.adapterId === adapterId && form.account.accountId === accountId && form.fromFile === fromFile
+            setForm(same ? { ...form, rechecking: false } : { ...emptyGrant(), account: { adapterId, accountId }, fromFile })
+          }} />}
       </div>
-      {savedMode ? <>
-        {saved ? <div className="context-line">
-          <div className={shared ? 'context-grant-target' : undefined}><ConversationTitle source={saved.source} displayName={displayName} /><p>Account <code>{saved.source.accountId}</code></p>
-            {current ? <>
-              <p>{document ? 'This source records the latest observed change.' : current.retention === 'metadata' ? 'Only metadata is kept for new messages. Saved history may include text.' :
-                'New records may include full messages.'}</p>
-              {!confirmed && <p className="context-actions" role="alert">Retention changed from {levels[saved.retention].toLowerCase()} to {levels[current.retention].toLowerCase()}.
-                <Button onClick={() => { acceptRetention(current); edit({ saved: grantSelection(current) }) }}>Use current retention</Button>
-              </p>}
-            </> : check.error || check.page ? <p role="alert">{check.error || 'Saved source unavailable.'}
-              <Button onClick={check.reload}>Retry source</Button>
-            </p> : <p role="status">Checking saved source…</p>}</div>
-          {!removed && <Button onClick={() => edit(emptyGrant())}>Change source</Button>}
-        </div> : <SavedSourcePicker active={active} onSelect={item =>
-          setForm(restoreGrant(drafts, home.id, true, item, true))} />}
-      </> : <AccountPicker active={active} initialAdapter={form.account?.adapterId} initialAccount={account?.accountId}
-        initialAccountId={form.rechecking ? form.account?.accountId : undefined} initialFile={form.fromFile || undefined}
-        onReset={reason => setForm(reason === 'check' && form.account ? { ...form, rechecking: true } : emptyGrant())}
-        onVerified={(adapterId, accountId, fromFile) => {
-          const same = form.account?.adapterId === adapterId && form.account.accountId === accountId && form.fromFile === fromFile
-          setForm(same ? { ...form, rechecking: false } : { ...emptyGrant(), account: { adapterId, accountId }, fromFile })
-        }} />}
       {(saved || account) && <fieldset>
         <ConversationPicker picker={picker} choice={chat} onSelect={chat => edit({ chat, observedGrant: false })}>
           {shared ? <div className="context-detail">
@@ -193,26 +189,30 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
             <p>{shared.receiving === false ? 'Paused' : shared.scope?.range ? 'Archive reading on' : 'Receiving'}</p>
             {form.pending && <p>Waiting for receipt from this request.</p>}
             <Button onClick={() => inspect(shared)}>View grant</Button>
-          </div> : removed ? <div className="context-actions">
-            <p role="status">No longer shared. Choose this source again to grant new access.</p>
+          </div> : action === 'reselect' ? <div className="context-actions">
+            <p role="status">{removed ? 'No longer shared. Choose this source again to grant new access.'
+              : 'Previously shared. Current access is unconfirmed.'}</p>
+            {issue && <Button onClick={inventory.reload}>Retry check</Button>}
             <Button onClick={() => edit(savedMode ? emptyGrant() : { chat: undefined, observedGrant: false, ...defaultPolicy() })}>Choose again</Button>
           </div> : unresolved ? <p role="status">Another request is in progress. Access will refresh when it finishes.</p> : <>
             <GrantPolicy documents={document} form={form} edit={edit} available={!!connector} archiveOnly={archiveOnly}
               automation={!!connector?.capabilities.includes('automation')} />
-            <p className="context-policy-note" data-context-boundary="retention">
-              {saved && !current ? check.error || check.page ? 'Current source retention could not be confirmed.' : 'Checking the current source retention…'
-                : document ? 'No title or document text is shared.' : contextRetentionNotice(current?.retention, read)}
-            </p>
-            <div className="context-line context-grant-review">
-              <div>
-                {source && <GrantTarget name={home.name} source={source} displayName={displayName} />}
-                <GrantLimits documents={document} read={read} history={history} available={!!connector} />
-              </div>
-              <Button variant="primary" disabled={!confirmed || !connector || !source || !observed || (history && !range)} onClick={submit}>
-                {form.pending ? 'Granting…' : observed && 'error' in observed ? 'Check and grant via Host' : 'Grant read access'}
+            <details className="grant-explanation">
+              <summary>What can {home.name} read?</summary>
+              <GrantLimits documents={document} read={read} history={history} available={!!connector} />
+              <p className="context-policy-note" data-context-boundary="retention">
+                {saved && !current ? check.error || check.page ? 'Current source retention could not be confirmed.' : 'Checking the current source retention…'
+                  : document ? 'No title or document text is shared.' : contextRetentionNotice(current?.retention, read)}
+              </p>
+            </details>
+            {!saved && source && <GrantTarget name={home.name} source={source} displayName={displayName} />}
+            <div className="context-grant-review">
+              <GrantEffect receiving={receiving} history={history} />
+              <Button variant="primary" disabled={!canSubmit} onClick={submit}>
+                {form.pending ? 'Granting…' : action === 'verify' ? 'Check and grant via Host' : 'Grant read access'}
               </Button>
             </div>
-            {observed && 'error' in observed && <p role="alert">Access could not be checked. Existing access will stay unchanged. <Button onClick={inventory.reload}>Retry check</Button></p>}
+            {action === 'verify' && <p role="alert">Access could not be checked. Existing access will stay unchanged. <Button onClick={inventory.reload}>Retry check</Button></p>}
             {form.error && <p role="alert">{form.error}</p>}
           </>}
         </ConversationPicker>
@@ -263,6 +263,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
   const grant = listed || exact.page?.subscriptions.find(item => item.active && item.subscriptionId === receipt)
   const names = useSourceNames(active ? pageKey : undefined, page?.subscriptions)
   const title = (source: ContextSource) => names.get(sourceKey(source))
+  const duplicate = repeatedNames(page?.subscriptions.map(({ source }) => title(source) || source.channelId) ?? [])
 
   const [changing, setChanging] = useState<Set<ContextSubscription>>(new Set())
   useLayoutEffect(() => { if (!active) setReceipt(undefined) }, [active])
@@ -327,7 +328,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
       </div>
       {focus && <div className="context-line"><p>Showing the selected grant.</p>
         <Button onClick={() => { clear(navigationRequest); go(null) }}>Show all</Button></div>}
-      {access && <p>To change a reading limit, revoke access and grant it again.</p>}
+      {access && !!page?.subscriptions.length && <details className="grant-explanation"><summary>Change a reading limit</summary><p>Revoke access and grant it again.</p></details>}
       {receipt && page && !grant && <p role="status">{!page.next || exact.page
         ? 'The original grant is no longer shared.' : exact.error ? 'Current access could not be confirmed.' : 'Checking current access…'}</p>}
       {grant && <div className="context-detail">
@@ -349,11 +350,10 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
           const canSend = !home.archived && discovery.connectors?.find(c => c.adapterId === source.adapterId)?.capabilities.includes('send')
           const syncing = action.saving && subject?.subscriptionId === id
           const live = !item.scope?.range
-          return <li key={id} data-subscription={id}>
+          return <li className="subscription-row" key={id} data-subscription={id}>
             <div className="context-line">
               <div>
-                <ConversationTitle source={source} displayName={title(source)} />
-                <p>Account <code>{source.accountId}</code></p>
+                <ConversationTitle source={source} displayName={title(source)} distinguish={duplicate.has(title(source) || source.channelId)} />
                 <ReadingScope item={item} />
                 {access && <p>{item.receiving === false ? 'Paused' : live ? 'Receiving' : 'Archive reading on'}</p>}
               </div>
@@ -443,8 +443,8 @@ export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }:
   // Keep only receipt identifiers, even if the original Home or draft is gone.
   const [receipts, setReceipts] = useState<ReceiptRef[]>([])
   function remember(ref: ReceiptRef) { setReceipts(previous => [ref, ...previous]) }
-  return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest} intro={<ContextScene scene={view} />}
-    footer={view === 'access' ? <ReceiptLookup key={receipts[0]?.operationId} receipts={receipts} />
+  return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest} intro={view === 'subscriptions' && <ContextScene scene={view} />}
+    footer={view === 'access' ? <><ContextScene scene={view} /><ReceiptLookup key={receipts[0]?.operationId} receipts={receipts} /></>
       : <section className="context-line" aria-label="Reading permissions">
         <div><h3>Reading permissions</h3><p>Choose sources to share or review existing grants for this Mote.</p></div>
         <div className="context-actions">

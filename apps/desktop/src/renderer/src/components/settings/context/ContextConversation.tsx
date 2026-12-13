@@ -1,12 +1,33 @@
 import type { ContextSignal, ContextSource } from '@agentmux/core'
 import { HumanConnectorIcon, humanConnectorName } from './HumanConnectorCatalog'
 
-export function sourceKey({ adapterId, accountId, channelId }: ContextSource) {
-  return JSON.stringify([adapterId, accountId, channelId])
+// Only compact unambiguous personal labels. Never use the shortened text as an identity.
+export function repeatedNames(names: Iterable<string | undefined>) {
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const name of names) {
+    if (!name) continue
+    if (seen.has(name)) repeated.add(name)
+    seen.add(name)
+  }
+  return repeated
 }
 
-export function ConversationTitle({ source, displayName }: { source: ContextSource; displayName?: string | undefined }) {
-  return <h3><HumanConnectorIcon adapterId={source.adapterId} />{displayName && <><bdi>{displayName}</bdi> · </>}{humanConnectorName(source.adapterId)} · <code>{source.channelId}</code></h3>
+export function ConversationTitle({ source, displayName, distinguish }: {
+  source: ContextSource; displayName?: string | undefined; distinguish?: boolean
+}) {
+  const { accountId, adapterId, channelId } = source
+  const short = (id: string) => !distinguish && id.length > 14 ? '…' + id.slice(-9) : id
+  return <div className="conversation-identity">
+    <HumanConnectorIcon adapterId={adapterId} />
+    <div>
+      <h3><bdi>{displayName || channelId}</bdi></h3>
+      <details key={accountId + '/' + channelId}>
+        <summary>{humanConnectorName(adapterId)} · {short(accountId)}{displayName && ' · ' + short(channelId)}</summary>
+        <div>ID <code>{channelId}</code><br />Account <code>{accountId}</code></div>
+      </details>
+    </div>
+  </div>
 }
 
 export function GrantTarget({ name, source, displayName }: { name: string; source: ContextSource; displayName?: string | undefined }) {

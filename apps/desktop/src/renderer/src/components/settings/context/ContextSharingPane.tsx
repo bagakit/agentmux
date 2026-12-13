@@ -9,8 +9,7 @@ import { useSettingsSave } from '../SettingsSaveBar'
 import { HookActivity } from '../automation/HookActivity'
 import { ContextDeliverySwitch } from './ContextDeliverySwitch'
 import { ContextHome } from './ContextHome'
-import { RangeLabel } from './ContextRange'
-import { levels } from './ContextSettings'
+import { ReadingScope } from './GrantControls'
 import { HumanConnectorIcon, humanConnectorName } from './HumanConnectorCatalog'
 import { useLocalMoteHomes } from './LocalMotePane'
 import { useInlinePanel } from './useInlinePanel'
@@ -27,25 +26,31 @@ function SharingDetails({ item, archived }: { item: Sharing; archived?: boolean 
   const rules = hook.rules?.filter(rule => rule.enabled) ?? []
   const hold = range ? 'History only' : sub.receiving === false ? 'Paused' : archived ? 'Archived' :
     archived === undefined || !hook.context ? 'Status unknown' : !hook.executable ? 'Unavailable' : ''
-  return <dl className="context-sharing-facts">
-    <div><dt>Personal collection</dt><dd>{!personal ? 'No personal archive' : !personal.enabled ? 'Off' :
-      personal.continuous ? 'Background' : 'On demand'}
-      {personal?.issue ? ' · Check source' : personal?.more ? ' · Partial' : ''}</dd></div>
-    <div><dt>New records</dt><dd>{retention === 'metadata' ? 'Metadata only' :
-      retention === 'full' ? 'Full messages' : 'Retention unknown'}</dd></div>
-    <div><dt>Reading limit</dt><dd>{levels[sub.scope?.read ?? 'full']}
-      {range && <> · <RangeLabel range={range} /></>}</dd></div>
-    <div><dt>Shared source sync</dt><dd>{range ? 'History only' :
-      sub.issue ? 'Check subscription' : sub.collectedAt === null ? 'No confirmed sync' :
-        time(sub.collectedAt) + (sub.more ? ' · Partial' : '')}</dd></div>
-    <div><dt>Wake rules</dt><dd>{hold && hold + ' · '}
-      {rules.length ? rules.map(rule => hookLabels[rule.event]).join(', ') : 'None enabled'}
-      {hook.enabled && ' · Calendar recording enabled'}
-      {rules.some(rule => rule.issue) && ' · Check rules'}</dd></div>
-    <div><dt>Last activity</dt><dd>{latest ? <>
-      {latest.execution ? hookLabels[latest.execution.event] + ' · ' + latest.execution.status : 'Calendar record'}
-      {' · ' + time(latest.at)}</> : 'None recorded'}</dd></div>
-  </dl>
+  return <>
+    <div className="sharing-limit">
+      <ReadingScope item={sub} />
+    </div>
+    <details className="sharing-detail">
+      <summary>Collection &amp; activity{(personal?.issue || sub.issue || rules.some(rule => rule.issue)) && ' · Check settings'}</summary>
+      <dl className="context-sharing-facts">
+        <div><dt>Personal collection</dt><dd>{!personal ? 'No personal archive' : !personal.enabled ? 'Off' :
+          personal.continuous ? 'Background' : 'On demand'}
+          {personal?.issue ? ' · Check source' : personal?.more ? ' · Partial' : ''}</dd></div>
+        <div><dt>New records</dt><dd>{retention === 'metadata' ? 'Metadata only' :
+          retention === 'full' ? 'Full messages' : 'Retention unknown'}</dd></div>
+        <div><dt>Shared source sync</dt><dd>{range ? 'History only' :
+          sub.issue ? 'Check subscription' : sub.collectedAt === null ? 'No confirmed sync' :
+            time(sub.collectedAt) + (sub.more ? ' · Partial' : '')}</dd></div>
+        <div><dt>Wake rules</dt><dd>{hold && hold + ' · '}
+          {rules.length ? rules.map(rule => hookLabels[rule.event]).join(', ') : 'None enabled'}
+          {hook.enabled && ' · Calendar recording enabled'}
+          {rules.some(rule => rule.issue) && ' · Check rules'}</dd></div>
+        <div><dt>Last activity</dt><dd>{latest ? <>
+          {latest.execution ? hookLabels[latest.execution.event] + ' · ' + latest.execution.status : 'Calendar record'}
+          {' · ' + time(latest.at)}</> : 'None recorded'}</dd></div>
+      </dl>
+    </details>
+  </>
 }
 
 export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
@@ -102,13 +107,14 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
                 if (home) select(home.id)
                 onNavigate(section, JSON.stringify({ target, subscriptionId }))
               }
-              return <li key={subscriptionId}>
+              return <li key={subscriptionId} className="sharing-row">
                 <div className="context-line">
                   <div>
-                    <h3><HumanConnectorIcon adapterId={chat.adapterId} />{title && <><bdi>{title}</bdi> · </>}{humanConnectorName(chat.adapterId)} · {suffix(chat.channelId)} → {name}</h3>
-                    <p className="context-home">Account {suffix(chat.accountId)} · Grant {suffix(subscriptionId)}
-                      {home?.archived && ' · Archived'}</p>
-                    <Button aria-expanded={identified} onClick={() => reveal(identified ? undefined : item)}>{identified ? 'Hide IDs' : 'Show IDs'}</Button>
+                    <h3><HumanConnectorIcon adapterId={chat.adapterId} /><bdi>{title || humanConnectorName(chat.adapterId)}</bdi> → {name}</h3>
+                    <div className="context-home">{title && humanConnectorName(chat.adapterId) + ' · '}{suffix(chat.channelId)} · Account {suffix(chat.accountId)}
+                      {home?.archived && ' · Archived'}
+                      <Button aria-expanded={identified} onClick={() => reveal(identified ? undefined : item)}>{identified ? 'Hide IDs' : 'Show IDs'}</Button>
+                    </div>
                     {identified && <p>Source <code>{chat.channelId}</code><br />Account <code>{chat.accountId}</code><br />Grant <code>{subscriptionId}</code></p>}
                   </div>
                   <ContextDeliverySwitch subscription={sub} disabled={action.saving || (!home || home.archived) && sub.receiving === false}
@@ -118,15 +124,20 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
                 {(!home || home.archived) && sub.receiving === false && <p>Restore this Mote’s original home to resume.</p>}
                 <SharingDetails item={item} archived={home?.archived} />
                 {active && home && item.latest && <HookActivity name={name} target={target} source={chat} subscriptionId={subscriptionId} />}
-                <div className="context-actions">
-                  {!source && <Button onClick={() => show(chat)}>Same conversation</Button>}
-                  {home ? <>
-                    <Button onClick={() => navigate('context-subscriptions')}>Subscriptions</Button>
-                    <Button onClick={() => navigate('automation-hooks')}>Hooks</Button>
-                    <Button onClick={() => navigate('context-access')}>Permissions</Button>
-                  </> : <Button onClick={() => onNavigate('mote')}>Mote settings</Button>}
-                  <Button disabled={action.saving || uncertain.has(item)} aria-expanded={revoking === subscriptionId}
-                    onClick={event => { trigger.current = event.currentTarget; confirm(subscriptionId) }}>Revoke…</Button>
+                <div className="context-actions sharing-tools">
+                  {home && <Button onClick={() => navigate('context-subscriptions')}>Subscriptions</Button>}
+                  <details>
+                    <summary>More actions</summary>
+                    <div className="context-actions">
+                      {!source && <Button onClick={() => show(chat)}>Same conversation</Button>}
+                      {home ? <>
+                        <Button onClick={() => navigate('automation-hooks')}>Hooks</Button>
+                        <Button onClick={() => navigate('context-access')}>Permissions</Button>
+                      </> : <Button onClick={() => onNavigate('mote')}>Mote settings</Button>}
+                      <Button disabled={action.saving || uncertain.has(item)} aria-expanded={revoking === subscriptionId}
+                        onClick={event => { trigger.current = event.currentTarget; confirm(subscriptionId) }}>Revoke…</Button>
+                    </div>
+                  </details>
                 </div>
                 {revoking === subscriptionId && <div ref={panel} className="context-detail">
                   <p>Revoke this grant for <strong>{name}</strong>{title && <> · <bdi>{title}</bdi></>}?</p>
@@ -134,7 +145,7 @@ export function ContextSharingPane({ active, onNavigate }: SettingsPaneProps) {
                     <div><dt>Account</dt><dd><code>{chat.accountId}</code></dd></div>
                     <div><dt>Conversation</dt><dd><code>{chat.channelId}</code></dd></div>
                     <div><dt>Grant</dt><dd><code>{subscriptionId}</code></dd></div>
-                    <div><dt>Reading limit</dt><dd>{levels[sub.scope?.read ?? 'full']}{sub.scope?.range && <> · <RangeLabel range={sub.scope.range} /></>}</dd></div>
+                    <div><dt>Reading limit</dt><dd><ReadingScope item={sub} /></dd></div>
                   </dl>
                   <details><summary>Home identifiers</summary>
                     <code>{target.expectedResource.workspacePath} · {target.spaceId} / {target.zoneId}</code>

@@ -5,8 +5,8 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { AutomationHook, AutomationHookRule } from '@agentmux/core'
 import { api } from '../../../lib/api'
 import { hookEvents, hookLabels, hookTiming } from '../../../lib/mote-automation'
-import { levels } from '../context/BatchGrantPolicy'
-import { sourceKey } from '../context/ContextConversation'
+import { levels } from '../context/grantPolicy'
+import { sourceKey } from '../../../lib/context-source'
 import { humanConnectorName } from '../context/HumanConnectorCatalog'
 import { HookSetupSession } from '../context/ContextHome'
 import type { Home } from '../context/LocalMotePane'
@@ -217,7 +217,7 @@ function BatchEditor({ home, sources, onSaved, onInspect, draftKey, close }: Pro
         {timing && <p>Wait {timing.debounceMs / 1000} s after the last match, up to {timing.maxWaitMs / 1000} s.
           {event === 'group' && ' A separate @mention rule takes priority.'}</p>}
       </>}
-      <ul>{rows.map(({ row, scope, reason, checked, outcome, label }) => {
+      <ul>{rows.map(({ row, scope, reason, checked, outcome, label, limit }) => {
         const { source, displayName, subscriptionId: id } = row
         return <li key={id} className="context-line">
           <div>
@@ -231,7 +231,8 @@ function BatchEditor({ home, sources, onSaved, onInspect, draftKey, close }: Pro
                 }} />
               <span>{displayName ?? humanConnectorName(source.adapterId)} · <code>{source.channelId}</code></span>
             </label>
-            <small>{source.accountId} · {label}</small>
+            <small>{source.accountId}</small>
+            <strong className="hook-reading" data-limited={checked && (!!limit || !!fixedReading) || undefined}>{label}</strong>
             {outcome && <small>{outcome}</small>}
           </div>
           {scope && !scope.archive && <Button onClick={() => onInspect(id, scope.receiving)}>
@@ -249,10 +250,10 @@ function BatchEditor({ home, sources, onSaved, onInspect, draftKey, close }: Pro
         {!!limited.length && <div>{limited.map(({ row: { source, displayName, subscriptionId }, scope, reason }) =>
           <details key={subscriptionId}>
             <summary>
-              <strong>{displayName ?? humanConnectorName(source.adapterId)}</strong> · <code>{source.channelId}</code> · Check access
-              <small>Account <code>{source.accountId}</code></small>
+              <strong>{displayName ?? humanConnectorName(source.adapterId)}</strong> · {reason}
+              <small>Check access · <code>{source.channelId}</code> · Account <code>{source.accountId}</code></small>
             </summary>
-            <p>{reason} · Subscription <code>{subscriptionId}</code></p>
+            <p>Subscription <code>{subscriptionId}</code></p>
             <p>Retention · {levels[scope.retention]}<br />Reading access · {levels[scope.read]}</p>
           </details>)}</div>}
       </div>}

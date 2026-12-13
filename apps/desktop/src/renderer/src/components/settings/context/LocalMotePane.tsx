@@ -43,7 +43,7 @@ export function LocalMotePane({ active, onNavigate, children, intro, footer, nav
   const home = key ? homes.find(item => item.id === key) : homes.length === 1 ? homes[0] : undefined
   return <div className="settings-pane-stack context-settings">
     {intro}
-    <section data-settings-field={route && navigationRequest?.field}>
+    <section className="mote-destination" data-settings-field={route && navigationRequest?.field}>
       {homes.length ? <label>Mote
         <NativeSelect value={home?.id ?? ''} onChange={event => select(event.target.value)}>
           <option value="" disabled>Choose a Mote</option>

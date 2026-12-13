@@ -6,7 +6,7 @@ import type { HumanSource } from '@agentmux/core'
 import reader from '@agentmux/client-ui/brand/illustrations/concepts/human-route-reader.webp'
 import { SettingsNavigation } from '../SettingsNavigation'
 import { HumanConnectorIcon, humanConnectorName, larkDocument } from '../settings/context/HumanConnectorCatalog'
-import { sourceKey } from '../settings/context/ContextConversation'
+import { sourceKey } from '../../lib/context-source'
 import { savedSpanLabel } from '../settings/context/CollectionRange'
 import { ConversationCollection, type DateDraft } from './ConversationCollection'
 import { ConversationAvatar } from './ConversationAvatar'
@@ -264,14 +264,14 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
       if (manage === key && event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) settings(undefined)
     }}>
       <div className="hi-tools hi-room-head">
-        <button className="hi-link hi-back" aria-label={manage === key ? 'Back to chat' : 'Back to conversations'}
+        <button className="hi-link hi-back" data-to-chat={manage === key || undefined} aria-label={manage === key ? 'Back to chat' : 'Back to conversations'}
           onClick={event => {
             if (manage === key) return settings(undefined)
             const inbox = event.currentTarget.closest('.human-inbox')
             returnTo.current = inbox?.querySelector<HTMLElement>('.hi-row[aria-current]') ?? inbox?.querySelector('input') ?? null
             choose(undefined)
           }}>
-          <SemanticIcon name="navigation.back" size={16} aria-hidden="true" />{manage === key ? 'Chat' : 'Conversations'}
+          <SemanticIcon name="navigation.back" size={16} aria-hidden="true" />{manage === key ? 'Back to chat' : 'Conversations'}
         </button>
         <div className="hi-room-heading">
           <ConversationMark row={current} />
@@ -323,7 +323,6 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           : status?.message && <p className="hi-receipt" data-saved={status.state === 'saved'} role="status">{status.message}</p>}
       {manage === key && <ConversationCollection key={key} item={current} busy={collecting}
         draft={drafts.current.get(key)} onEdit={draft => drafts.current.set(key, draft)}
-        back={() => settings(undefined)}
         collect={choice => {
           const draft = drafts.current.get(key)
           settings(undefined)

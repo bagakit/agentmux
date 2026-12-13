@@ -3,7 +3,7 @@ import type { ContextMessagePart, ContextSource, HumanSource, UserContextResultM
 import { ConversationAttachment, type ConversationAttachmentGallery } from '@agentmux/client-ui/components/ConversationMessageCard'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
-import { sourceKey } from '../settings/context/ContextConversation'
+import { sourceKey } from '../../lib/context-source'
 import type { Message } from './inboxPages'
 import { createImagePreviews } from './imagePreviews'
 

@@ -1,11 +1,11 @@
 import { forSelected } from './selected-sources'
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextSource, ContextSubscription, HumanSource, UserContextResultMap } from '@agentmux/core'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { api } from '../../../lib/api'
-import { defaultPolicy, type subscribe } from './BatchGrantPolicy'
-import { sourceKey } from './ContextConversation'
+import { defaultPolicy, type subscribe, type GrantLookup } from './grantPolicy'
+import { sourceKey } from '../../../lib/context-source'
 import type { Home } from './LocalMotePane'
 
 export type SavedSelection = Pick<HumanSource, 'source' | 'retention' | 'displayName'>
@@ -79,13 +79,13 @@ export function startBatch(drafts: BatchDrafts, key: string, draft: Draft, selec
   return progress.current
 }
 
-type Lookup = { item: ContextSubscription | null } | { error: string }
 type Page = ContextSubscription[] | undefined
 
 // Absence is conclusive only on a complete page or at the end of this source's
 // sharing history. Never reuse another page's negative observation on refresh.
-export function useExistingGrants(home: Home, sources: readonly ContextSource[], subscriptions: Page, paginated: boolean, error: string | undefined) {
-  const [extra, setExtra] = useState<{ page: Page; sources: readonly ContextSource[]; results: Map<string, Lookup> }>()
+export function useExistingGrants(home: Home, sources: readonly ContextSource[], subscriptions: Page, paginated: boolean, error: string | undefined, typing = false) {
+  const checked = useRef<readonly ContextSource[]>(undefined)
+  const [extra, setExtra] = useState<{ page: Page; sources: readonly ContextSource[]; results: Map<string, GrantLookup> }>()
   const known = new Map<string, ContextSubscription>()
   for (const item of subscriptions ?? []) if (item.active) known.set(sourceKey(item.source), item)
   useLayoutEffect(() => {
@@ -94,12 +94,18 @@ export function useExistingGrants(home: Home, sources: readonly ContextSource[],
       return
     }
     let active = true
-    const results = new Map<string, Lookup>()
-    function report(key: string, result: Lookup) {
+    const results = new Map<string, GrantLookup>()
+    function report(key: string, result: GrantLookup) {
       results.set(key, result)
       setExtra({ page: subscriptions, sources, results: new Map(results) })
     }
-    void forSelected(sources.filter(source => !known.has(sourceKey(source))), async source => {
+    const missing = sources.filter(source => !known.has(sourceKey(source)))
+    if (!missing.length) return
+    function check() {
+      checked.current = sources
+      void forSelected(missing, lookup)
+    }
+    async function lookup(source: ContextSource) {
       const key = sourceKey(source)
       try {
         let after: string | null = null
@@ -117,10 +123,15 @@ export function useExistingGrants(home: Home, sources: readonly ContextSource[],
           after = page.next
         }
       } catch (cause) { if (active) report(key, { error: presentError(cause) }) }
-    })
-    return () => { active = false }
-  }, [subscriptions, paginated, sources])
-  return (key: string): Lookup | undefined => {
+    }
+    // Only free text can produce multiple valid prefixes. A changed selection
+    // invalidates the previous lookup immediately, before the next read starts.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    if (typing && checked.current !== sources) timer = setTimeout(check, 250)
+    else check()
+    return () => { active = false; clearTimeout(timer) }
+  }, [subscriptions, paginated, sources, typing])
+  return (key: string): GrantLookup | undefined => {
     if (!subscriptions) return error ? { error } : undefined
     const item = known.get(key)
     if (item || !paginated) return { item: item ?? null }

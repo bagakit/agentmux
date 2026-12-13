@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
@@ -12,8 +12,9 @@ import { useSettingsSave } from '../SettingsSaveBar'
 import { grantSelection } from './grantReview'
 import { SourceGuide } from './SourceGuide'
 import { SourceAction, SourceHint, SourceHintScope } from './SourceHint'
-import { ConversationTitle, sourceKey } from './ContextConversation'
-import { CollectionRange, SavedSpan } from './CollectionRange'
+import { ConversationTitle, repeatedNames } from './ContextConversation'
+import { sourceKey } from '../../../lib/context-source'
+import { CollectionRange, SavedSpan, savedSpanLabel } from './CollectionRange'
 import { parseRange, RangeLabel } from './ContextRange'
 import { SourceAccount } from './HumanConnectors'
 import { humanConnectorName, humanConnectorPage, larkCli, larkDocument } from './HumanConnectorCatalog'
@@ -45,7 +46,9 @@ function PageResult({ received, written }: NonNullable<Check['page']>) {
     : received + ' received · ' + (written ? written + ' new or updated' : 'No changes')}</strong>
 }
 
-function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selected, onSelect, onCommitted, onCreated, openAccounts }: {
+function SourceRow({ selecting, distinguish, initial, receipt, visible, pinned, retain, onGrant, selected, onSelect, onCommitted, onCreated, openAccounts }: {
+  selecting: boolean
+  distinguish: boolean
   initial: HumanSource
   receipt: SavedReceipt | undefined
   selected: boolean
@@ -58,6 +61,8 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
   retain(item: HumanSource, keep: boolean): void
   onGrant(item: HumanSource): void
 }) {
+  const outlet = useRef<HTMLDivElement>(null)
+  const [expanded, expand] = useState(false)
   const [item, update] = useState(initial)
   const [check, setCheck] = useState<Check>()
   const { source, enabled, continuous = false, issue, more, range, retention } = item
@@ -157,8 +162,8 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
     : document ? 'Check the most recent edit. No document text is read.'
     : more ? 'Read the next page for the same period. A page can be empty even when more are available.'
     : 'Read one page. The first regular check starts 7 days back. Later checks resume from saved progress.'
-  return <SourceHintScope.Provider value={item.displayName || source.channelId}>
-    <li data-personal-source={source.channelId} data-just-saved={!!receipt || undefined}>
+  return <SourceHintScope.Provider value={{ name: item.displayName || source.channelId, outlet }}>
+    <li data-personal-source={source.channelId} data-selecting={selecting || undefined} data-compact={selecting && !expanded && !tool && !issue && !pendingRange || undefined} data-just-saved={!!receipt || undefined}>
     {receipt && <p role="status" className="source-receipt">
       {receipt.existing ? 'Already saved' : 'Saved source'}
       {receipt.existing ? '. Settings and progress are unchanged.' :
@@ -168,7 +173,7 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
       <div className="source-row-title">
         <input type="checkbox" role="checkbox" aria-label={'Select ' + (item.displayName ? item.displayName + ' · ' : '') + source.channelId + ' · ' + source.accountId}
           checked={selected} onChange={event => onSelect(item, event.target.checked)} />
-        <ConversationTitle source={source} displayName={item.displayName} />
+        <ConversationTitle source={source} displayName={item.displayName} distinguish={distinguish} />
       </div>
       <strong className="context-source-state" data-enabled={enabled}>
         <SourceHint label={timing} detail={!enabled ? 'Personal collection is paused. Saved history and Mote permissions stay in place.'
@@ -176,13 +181,17 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
           : 'This source reads only when requested. Saving it does not start background checks.'} />
       </strong>
     </div>
-    <p>Account <code>{source.accountId}</code> · <SourceHint label={retentionTitles[retention]} detail={keepHint} /></p>
-    <p data-collection-status role="status">
+    <p className="source-policy-line"><SourceHint label={retentionTitles[retention]} detail={keepHint} /></p>
+    <p data-collection-status role="status" hidden={selecting && !issue && !page && !more}>
       {page && <><PageResult {...page} /> · </>}
       {item.collectedAt === null ? 'No successful check yet' : 'Last successful check ' + new Date(item.collectedAt).toLocaleString()}
       {document && ' · Latest edit only'}{more && ' · More available'}
     </p>
-    <SavedSpan span={item.savedSpan} />
+    {item.savedSpan && <details className="saved-coverage">
+      <summary>{savedSpanLabel(item.savedSpan, true)}</summary>
+      <SavedSpan span={item.savedSpan} />
+    </details>}
+    {item.savedSpan === null && <SavedSpan span={null} />}
     {range && <p>{pendingRange ? 'Pending' : 'Last'} backfill · <RangeLabel range={range} /></p>}
     {issue && <p role="alert">{issue}</p>}
     {changed && <p role="alert">The saved source changed. Review the current settings above before using this draft.
@@ -190,11 +199,22 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
       <Button onClick={discard}>Use saved settings</Button>
     </p>}
     <fieldset disabled={action.saving || changed}>
-      <div className="context-actions">
+      <div className="context-actions source-row-actions" data-expanded={expanded || undefined}>
         {enabled && <SourceAction detail={issue ? 'Retry the original check. ' + checkHint : checkHint}
-          variant="primary" onClick={() => collect()}>
+          icon="action.download" className="source-collect" data-attention={!!issue || !!pendingRange || undefined} onClick={() => collect()}>
           {issue ? 'Retry page' : more ? 'Collect next page' : pendingRange ? 'Resume backfill' : 'Collect now'}
         </SourceAction>}
+        <SourceAction icon="object.history" detail={tool === 'history' ? 'Close the local history viewer.' : 'Read saved records on this Host without contacting the platform.'}
+          aria-expanded={tool === 'history'} onClick={() => choose('history')}>{tool === 'history' ? 'Close history' : 'History'}</SourceAction>
+        <SourceAction icon="toolkit.key" detail={source.adapterId === larkCli.id
+          ? 'Share saved history for chosen dates. Lark CLI cannot run live Hooks.'
+          : 'Review the Mote, reading level and dates before granting access. Hooks are configured separately.'}
+          onClick={() => onGrant(item)}>Share with Mote…</SourceAction>
+        <Button className="source-more" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+          {expanded ? 'Less' : selecting ? 'Manage' : 'More'}
+        </Button>
+      </div>
+      <div className="context-actions source-extra" hidden={!expanded}>
         {issue && accountPage && <SourceAction detail="Verify the original account without changing this source."
           aria-expanded={tool === 'account'} onClick={() => choose('account')}>Review account</SourceAction>}
         {enabled && issue && more && <SourceAction detail="Read the same period again from its first page. Keep saved records."
@@ -203,16 +223,11 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
           aria-expanded={tool === 'cancel'} onClick={() => choose('cancel')}>Stop backfill…</SourceAction> :
           !document && enabled && item.coverage !== 'partial' && <SourceAction detail="Choose any start and end time or fill the last 7 or 30 days. Read one page at a time. Regular progress is unchanged."
           ref={backfill.trigger} aria-expanded={tool === 'range'} onClick={() => choose('range')}>Backfill dates</SourceAction>}
-        <SourceAction detail={tool === 'history' ? 'Close the local history viewer.' : 'Read saved records on this Host without contacting the platform.'}
-          aria-expanded={tool === 'history'} onClick={() => choose('history')}>{tool === 'history' ? 'Close history' : 'History'}</SourceAction>
-        <SourceAction detail="Change the name, collection timing or what gets saved. Existing records stay in place."
+        <SourceAction icon="action.edit" detail="Change the name, collection timing or what gets saved. Existing records stay in place."
           aria-expanded={tool === 'policy'} onClick={() => choose('policy')}>Edit source</SourceAction>
         {target && <SourceAction detail="Verify a separate OpenAPI source for this chat. New sources keep details only. History, grants and Hooks stay here."
           aria-expanded={tool === 'background'} onClick={() => choose('background')}>Set up background checks</SourceAction>}
-        <SourceAction detail={source.adapterId === larkCli.id
-          ? 'Share saved history for chosen dates. Lark CLI cannot run live Hooks.'
-          : 'Review the Mote, reading level and dates before granting access. Hooks are configured separately.'}
-          onClick={() => onGrant(item)}>Grant this source to a Mote</SourceAction>
+        {item.savedSpan === undefined && <SavedSpan span={item.savedSpan} />}
       </div>
       {tool === 'background' && target && <div className="context-detail">
         <h3>Check this chat in the background</h3>
@@ -257,6 +272,7 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
       </div>}
     </fieldset>
     {action.error && <p role="alert">{action.error}</p>}
+    <div className="source-help" ref={outlet} />
     {action.saving && <p role="status">Waiting for the Host…</p>}
     {action.state === 'saved' && !issue && !check && <p role="status">Updated on this Host.</p>}
     </li>
@@ -264,6 +280,7 @@ function SourceRow({ initial, receipt, visible, pinned, retain, onGrant, selecte
 }
 
 export function HumanSourcesPane({ active, onNavigate, navigationRequest }: SettingsPaneProps) {
+  const headerHelp = useRef<HTMLDivElement>(null)
   const [after, move] = useState<ContextSource>()
   const [adding, add] = useState(false)
   // Reuse only a successful selection on this visit. Never retain a token or carry over its policy.
@@ -383,6 +400,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     const text = [displayName, humanConnectorName(source.adapterId), source.accountId, source.channelId].join(' ').toLowerCase()
     if (!terms.every(word => text.includes(word))) visible.delete(key)
   }
+  const duplicate = repeatedNames(Array.from(visible.values(), item => item.displayName || item.source.channelId))
   const rows = new Map(visible)
   for (const [key, item] of retained) if (!visible.has(key)) rows.set(key, item)
   const batch = [...saved.values()].filter(item => item.inBatch)
@@ -428,25 +446,31 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         remember(verified)
         add(false)
         created(values, true)
-      }} /> : <SourceGuide />}
+      }} /> : null}
     <section hidden={adding} className="personal-sources">
       <div className="context-line">
         <h3>Personal sources</h3>
-        <div className="context-actions">
-          <SourceAction detail="Reload saved sources and check times from this Host without collecting new messages."
-            onClick={() => { clearReceipts(); reload() }}>Refresh</SourceAction>
-          <Button variant="primary" onClick={() => { filter(''); clearReceipts(); session.openEditor(); add(true) }}>{draft?.adding ? 'Resume adding sources' : 'Add source'}</Button>
-        </div>
+        <SourceHintScope.Provider value={{ name: '', outlet: headerHelp }}>
+          <div className="context-actions">
+            <SourceAction icon="action.refresh" detail="Reload saved sources and check times from this Host without collecting new messages."
+              onClick={() => { clearReceipts(); reload() }}>Refresh</SourceAction>
+            <Button variant={selected.size || batch.length > 1 ? 'secondary' : 'primary'}
+              onClick={() => { filter(''); clearReceipts(); session.openEditor(); add(true) }}>
+              <SemanticIcon name="action.add-item" aria-hidden="true" size={14} />{draft?.adding ? 'Resume adding sources' : 'Add source'}
+            </Button>
+          </div>
+        </SourceHintScope.Provider>
       </div>
+      <div className="source-help" ref={headerHelp} />
       {!adding && (query || visible.size > 0) && <SearchInput aria-label="Filter personal sources" placeholder="Filter this page by name, ID or account"
         value={query} onValueChange={filter} clearLabel="Clear filter" />}
       {batch.length > 1 && !query.trim() && <div className="context-line context-detail" data-saved-batch>
         <details>
-          <summary>{batch.length - existing} new · {existing} already saved. Review all {batch.length}</summary>
+          <summary>{batch.length - existing} new · {existing} already saved</summary>
           <ConfirmedSources receipts={batch} />
         </details>
-        <Button variant="primary" onClick={() => onNavigate({ section: 'context-access', humanSources: batch.map(grantSelection) })}>
-          Grant {batch.length} saved sources to a Mote
+        <Button variant={selected.size ? 'secondary' : 'primary'} onClick={() => onNavigate({ section: 'context-access', humanSources: batch.map(grantSelection) })}>
+          <SemanticIcon name="toolkit.key" size={14} aria-hidden="true" />Review access for {batch.length} sources
         </Button>
       </div>}
       {batch.map(item => item.error && <p role="alert" key={sourceKey(item.source)}>
@@ -461,7 +485,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
           <Button aria-expanded={expanded} onClick={() => expand(!expanded)}>Selected sources ({selected.size})</Button>
           <div className="context-actions">
             <Button onClick={() => { expand(false); setSelected(new Map()) }}>Clear selection</Button>
-            <Button variant="primary" onClick={grant}>{selected.size === 1 ? 'Grant selected source to a Mote' : 'Grant ' + selected.size + ' selected sources to a Mote'}</Button>
+            <Button variant="primary" onClick={grant}><SemanticIcon name="toolkit.key" size={14} aria-hidden="true" />Review access</Button>
           </div>
         </div>
         {expanded && <div className="source-selection__items" role="group" aria-label="Selected sources">
@@ -482,7 +506,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
           Use Backfill dates for a custom period. The saved span runs from the earliest to the latest saved record, including details-only records and withdrawals. There may be gaps between them.</p>
       </details>}
       <ul>{[...rows].map(([key, item]) =>
-        <SourceRow key={key} initial={item} receipt={saved.get(key)} selected={selected.has(key)} onSelect={select} onCommitted={committed} visible={visible.has(key)} pinned={retained.has(key)} retain={retain}
+        <SourceRow distinguish={duplicate.has(item.displayName || item.source.channelId)} selecting={selected.size > 0} key={key} initial={item} receipt={saved.get(key)} selected={selected.has(key)} onSelect={select} onCommitted={committed} visible={visible.has(key)} pinned={retained.has(key)} retain={retain}
           onCreated={value => { filter(''); created([savedReceipt(value)]) }}
           openAccounts={() => {
             const page = item.backgroundSource && humanConnectorPage(item.backgroundSource.adapterId)
@@ -494,6 +518,10 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         {page?.next && <Button onClick={() => changePage(page.next!)}>Next page</Button>}
       </div>
     </section>
+    {!adding && <details className="sources-guide" key={visible.size ? 'list' : 'empty'} open={!visible.size && !query && !!page && !after}>
+      <summary>How sources work</summary>
+      <SourceGuide />
+    </details>}
     <section hidden={adding} className="context-line">
       <div><h3>Sharing with Motes</h3><p>Review existing grants by source or set reading limits for a Mote.</p></div>
       <div className="context-actions">

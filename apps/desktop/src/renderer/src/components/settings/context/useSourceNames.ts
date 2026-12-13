@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ContextSubscription } from '@agentmux/core'
 import { api } from '../../../lib/api'
-import { sourceKey } from './ContextConversation'
+import { sourceKey } from '../../../lib/context-source'
 import { forSelected, readSavedSource } from './selected-sources'
 
 // Private labels are optional presentation data. Keep them out of grants and

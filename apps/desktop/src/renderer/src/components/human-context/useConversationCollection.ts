@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
-import { sourceKey } from '../settings/context/ContextConversation'
+import { sourceKey } from '../../lib/context-source'
 import type { CollectionChoice } from './ConversationCollection'
 import { readConversation, type Conversation } from './inboxPages'
 

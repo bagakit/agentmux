@@ -2,7 +2,7 @@ import { useLayoutEffect } from 'react'
 import type { ContextSource, HumanSource } from '@agentmux/core'
 import { api } from '../../../lib/api'
 import { sourceSetupDraftSession } from '../../../lib/source-setup-draft'
-import { sourceKey } from './ContextConversation'
+import { sourceKey } from '../../../lib/context-source'
 
 // A transient lock belongs to one request, including the time it spends in the
 // batch queue. Completion invalidates the other editor's observation, not its draft.
