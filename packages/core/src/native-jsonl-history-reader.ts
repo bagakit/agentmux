@@ -680,6 +680,20 @@ export class NativeJsonlHistoryReader {
     return null
   }
 
+  /** Bootstrap a bounded observer at a complete line boundary. The ordinary
+   * changes cursor then follows only committed appends, including a split EOF. */
+  async seekRecentChanges(maxBytes: number): Promise<boolean> {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) return failure('INVALID_CURSOR', 'Invalid history tail size.')
+    if (this.cut <= maxBytes) { this.forwardPosition = 0; return false }
+    let position = this.cut - maxBytes - 1
+    while (position < this.cut) {
+      const block = await this.blockStartingAt(position), newline = block.indexOf(10)
+      if (newline >= 0) { this.forwardPosition = position + newline + 1; return true }
+      position += block.length
+    }
+    return failure('TOO_LARGE', 'The recent history has no complete record boundary.')
+  }
+
   /** Reuse the physical source boundary for durable append reads, independently of UI page cursors. */
   async seekChanges(after?: string, tail = false): Promise<void> {
     if (after !== undefined) {
