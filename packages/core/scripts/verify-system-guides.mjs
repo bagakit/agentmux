@@ -653,7 +653,7 @@ async function verifyToolkitHelp(directory, root) {
     [['toolkit', '--skill'], text => {
       for (const command of ['toolkit inspect performance', 'system metrics get', 'settings inspect toolkit.performance'])
         assert(text.includes(command), `Toolkit skill must route ${command}`)
-      assert.match(text, /Agent observation is a Desktop view/u)
+      assert.match(text, /toolkit inspect builtin:agent-observation/u)
       assert.doesNotMatch(text, /cancelPendingLaunch|capsule runtime inspect/u)
     }],
     [['--help', 'toolkit', 'create'], text => {
