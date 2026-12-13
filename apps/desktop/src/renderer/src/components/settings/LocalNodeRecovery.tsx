@@ -1,3 +1,4 @@
+import { NoticeDiagnostics } from '@agentmux/client-ui/components/Notice'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import type { useLocalRuntimeRecovery } from '../../lib/use-local-runtime-recovery'
@@ -21,11 +22,8 @@ export function LocalNodeRecovery({ recovery }: { recovery: ReturnType<typeof us
           {recovery.action ? 'Reconnecting…' : 'Reconnect'}
         </Button>
       </div>
-      {recovery.failed ? <p role="alert">Couldn’t complete the recovery check. Try again.</p> : null}
-      {issue.code ? <details>
-        <summary>Technical details</summary>
-        <code>{issue.code}</code>
-      </details> : null}
+      {recovery.failure ? <p role="alert">Couldn’t complete the recovery check. Try again.</p> : null}
+      <NoticeDiagnostics text={recovery.diagnostic} summary="Technical details" actionLabel="Copy diagnostics" />
     </div>
   </section>
 }

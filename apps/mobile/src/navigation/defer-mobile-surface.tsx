@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom'
+import { NoticeDiagnostics } from '@agentmux/client-ui/components/Notice'
 import { MobileHeaderMenu } from './MobileHeaderMenu'
 import { Component, Suspense, lazy, useState, type ComponentType, type ReactNode } from 'react'
 
@@ -22,9 +23,9 @@ export function LoadFailure({ active, label, failure, onReturn }: { active: bool
   const { busy, issue, reload, cancel } = useMobileWebReloadAction(active)
   return <section className="mobile-deferred-surface" role="status">
     <p>{label}暂时无法打开。可保全当前内容后重新打开网页。</p>
-    <details><summary>加载详情</summary><p>{failure}</p></details>
     <button type="button" className="mobile-text-button" disabled={busy} onClick={() => { void reload() }}>{busy ? '正在保全…' : '保全并重新打开网页'}</button>
     <button type="button" className="mobile-text-button" onClick={() => { cancel(); onReturn() }}>返回</button>
+    <NoticeDiagnostics summary="加载详情" text={failure} identity={label} copyLabel={`复制${label}加载诊断`} />
     {issue && <MobileNotice identity={[issue.message, issue.attempt]}>{issue.message}</MobileNotice>}
   </section>
 }

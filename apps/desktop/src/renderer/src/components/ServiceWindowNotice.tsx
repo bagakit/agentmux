@@ -1,4 +1,5 @@
 import { NoticeIcon, NoticeSurface } from '@agentmux/client-ui/components/Notice'
+import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
 import type { ReactNode } from 'react'
 import { serviceNoticeAriaLive, serviceNoticeTone, type RenderableServiceNotice } from '../lib/service-window-notice'
 import { ServiceNoticeDisclosure } from './ServiceNoticeDisclosure'
@@ -49,6 +50,7 @@ export function ServiceWindowNotice({
   // 需要打断的那一档才 assertive。role 跟着音量走，保持 ARIA 语义一致（assertive⟺alert）。
   const ariaLive = serviceNoticeAriaLive(notice.kind)
   const visible = summary ?? notice.notice
+  const { step, mode, restore } = notice.notice
   return (
     <NoticeSurface as="aside" appearance="row"
       className={`service-window service-window--${layout}`}
@@ -60,7 +62,8 @@ export function ServiceWindowNotice({
         identity={<NoticeIcon tone={serviceNoticeTone(notice.kind)} size={layout === 'surface' ? 24 : 14} />}
         title={visible.step}
         description={<><span className="service-window__mode">{visible.mode}</span><span className="service-window__restore">{visible.restore}</span></>}
-        actions={actions}
+        actions={<>{actions}<ContentCopyButton identity={notice.kind} className="ui-notice__copy-action" text={[step, mode, restore].join('\n')}
+          label="Copy diagnostics" actionLabel="Copy diagnostics" /></>}
         details={summary ? { summary: 'Details', content:
           <div className="service-window__original" tabIndex={0} aria-label={`Complete details: ${notice.notice.step}`}>
             <strong>{notice.notice.step}</strong>

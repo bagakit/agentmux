@@ -1,9 +1,10 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { LocalRuntimeRecoveryStatus } from '../../../shared/contracts'
 import { api } from './api'
 import type { ServiceNoticeItem } from './use-service-notices'
 
-type Snapshot = { result: LocalRuntimeRecoveryStatus; action?: 'retry'; failed?: boolean }
+type Snapshot = { result: LocalRuntimeRecoveryStatus; action?: 'retry'; failure?: string }
 let snapshot: Snapshot = { result: null }
 let reading: Promise<void> | undefined
 const listeners = new Set<() => void>()
@@ -37,7 +38,8 @@ function observe() {
   const request = api.ui.readLocalRuntimeRecovery().then(result => {
     if (snapshot !== original) return
     const next = observed(result)
-    publish({ result: next, ...(original.failed && next?.state === original.result?.state ? { failed: true } : {}) })
+    publish({ result: next, ...(original.failure && next?.state === 'connecting' && original.result?.state === 'connecting' &&
+      next.code === original.result.code ? { failure: original.failure } : {}) })
   }, () => {}).finally(() => { if (reading === request) reading = undefined })
   reading = request
   return request
@@ -49,12 +51,12 @@ async function perform() {
   try {
     const result = await api.ui.retryLocalRuntimeRecovery()
     publish({ result: observed(result) })
-  } catch { publish({ result: snapshot.result, failed: true }) }
+  } catch (error) { publish({ result: snapshot.result, failure: presentError(error) }) }
 }
 const retry = () => { void perform() }
 
 export function useLocalRuntimeRecovery(active: boolean, onRestored?: () => void, follow = false) {
-  const { result, action, failed } = useSyncExternalStore(subscribe, readSnapshot)
+  const { result, action, failure } = useSyncExternalStore(subscribe, readSnapshot)
   const previous = useRef(result)
   useEffect(() => { if (active) void observe() }, [active])
   useEffect(() => {
@@ -79,14 +81,15 @@ export function useLocalRuntimeRecovery(active: boolean, onRestored?: () => void
 
   const issue = active ? problem(result) : null
   const guidance = 'Reconnect to the background service on this Mac. Your saved work stays in place.'
+  const diagnostic = [issue?.code, failure].filter(Boolean).join('\n')
   const notice: ServiceNoticeItem | null = issue ? {
     id: 'local-runtime-connection', cause: issue.code ?? issue.state,
     notice: { kind: 'indeterminate', notice: {
       step: 'Reconnect this Mac’s Node',
-      mode: 'This Mac’s Node hasn’t responded.', restore: guidance
+      mode: failure ? 'The reconnection check failed. The connection is still unconfirmed.' : 'This Mac’s Node hasn’t responded.', restore: guidance
     } },
-    ...(issue.code ? { detail: issue.code } : {}),
+    ...(diagnostic ? { detail: [diagnostic, guidance].join('\n') } : {}),
     action: { label: 'Reconnect', run: retry }
   } : null
-  return { notice, issue, guidance, action, failed, restoring: Boolean(action), refresh: observe, retry }
+  return { notice, issue, guidance, action, failure, diagnostic, restoring: Boolean(action), refresh: observe, retry }
 }

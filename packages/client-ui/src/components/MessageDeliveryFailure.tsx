@@ -79,6 +79,8 @@ export function MessageDeliveryFailure({ copyText, onRetry, onDismiss, compact =
   const next = readOnly && !originalReadFailure && (summary.kind === 'saved-waiting' || summary.kind === 'not-applied')
     ? '请回到原对话查看这条消息的可用操作。'
     : readOnly && originalInputIsInspectionOnly(inputReceipt) ? '先回到原对话核对这条消息，避免重复发送。' : summary.action
+  // The containing row already names the outcome. Keep the full fact in reports and read failures.
+  const state = !originalReadFailure && 'briefState' in summary ? summary.briefState : summary.state
   const [technicalOpen, setTechnicalOpen] = useState(false)
   const [originalOpen, setOriginalOpen] = useState(false)
   const [copyResult, setCopy] = useState<CopyResult | null>(null)
@@ -104,17 +106,21 @@ export function MessageDeliveryFailure({ copyText, onRetry, onDismiss, compact =
     </button>
   }
   return <section className="message-delivery-failure" data-compact={compact && !embedded || undefined} data-embedded={embedded || undefined} data-pending={pending || undefined} data-kind={summary.kind} aria-label="Message Tool 操作说明">
-    {!embedded ? <div className="message-delivery-failure__heading" role={compact ? informational ? 'status' : 'alert' : undefined} title={compact ? summary.state : undefined}><SemanticIcon name={informational ? 'status.info' : 'status.warning'} size={15} aria-hidden="true" />
-      <strong>{summary.title}{compact && compactCause ? ` · ${compactCause}` : ''}</strong>
+    {!embedded ? <div className="message-delivery-failure__header">
+      <div className="message-delivery-failure__heading" role={compact ? informational ? 'status' : 'alert' : undefined} title={compact ? summary.state : undefined}>
+        <SemanticIcon name={informational ? 'status.info' : 'status.warning'} size={15} aria-hidden="true" />
+        <strong>{summary.title}{compact && compactCause ? ` · ${compactCause}` : ''}</strong>
+      </div>
+      {onDismiss ? <button type="button" className="message-delivery-failure__dismiss" onClick={onDismiss} aria-label="关闭操作说明" title="关闭操作说明"><SemanticIcon name="action.close" size={14} /></button> : null}
     </div> : null}
-    {!compact || embedded ? <div className="message-delivery-failure__state" role={embedded ? undefined : informational ? 'status' : 'alert'}>{summary.state}</div>
-      : null}
-    <p className="message-delivery-failure__next">{next}</p>
+    <p className="message-delivery-failure__explanation">
+      {!compact || embedded ? <span className="message-delivery-failure__state" role={embedded ? undefined : informational ? 'status' : 'alert'}>{state}</span> : null}
+      <span className="message-delivery-failure__next">{next}</span>
+    </p>
     <div className="message-delivery-failure__actions">
       {canRetry ? <button type="button" onClick={onRetry}>{retryLabel}</button> : null}
       {originalActions}
       {copyButton('summary')}
-      {onDismiss && !embedded ? <button type="button" className="message-delivery-failure__dismiss" onClick={onDismiss} aria-label="关闭操作说明" title="关闭操作说明"><SemanticIcon name="action.close" size={14} /></button> : null}
       {copy.kind === 'summary' ? copyFeedback : null}
     </div>
     {pendingMessage}

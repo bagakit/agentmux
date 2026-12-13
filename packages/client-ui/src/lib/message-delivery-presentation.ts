@@ -129,8 +129,8 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
   const reason = input.preparationReason ?? readAgentPromptPreparationWait(failure)?.reason
   if (input.unappliedRecovery && !receipt && !input.inputSubmission && !unknown) return {
     kind: 'condition-changed', title: '恢复对话时消息未发出',
-    state: '恢复对话时，这条消息没有发出。原文已保留。',
-    action: '选择“移至草稿”可把原文追加到已有草稿并归档原记录。检查后再发送。'
+    state: '这条消息没有发出。原文已保留。', briefState: '原文已保留。',
+    action: '移至草稿会追加原文并归档原记录，不会自动发送。'
   }
   if (code === 'AGENT_PROMPT_CONDITION_CHANGED') return { kind: 'condition-changed', title: '发送条件已变化',
     state: attemptNotApplied ? '本次尝试未写入输入。原消息此前的投递结果仍需核对。' : '发送条件发生变化，还不能确认原消息是否送达。',
@@ -154,7 +154,7 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
       ? '终端已切换，还不能确认 Agent 是否收到这条消息。后续消息单独确认。'
       : '这条消息此前是否已输入仍待核实，原消息和操作会保留。'].filter(Boolean).join('\n'),
     action: originalInputIsInspectionOnly(receipt)
-      ? '先核对原投递。查询不会重发消息。'
+      ? '核对时不会重发消息。'
       : '先查看原对话与投递记录，避免重复发送。' }
   const unavailable = receipt ? originalInputUnavailableImage(receipt)
     : input.inputSubmission?.status === 'waiting' ? input.inputSubmission.unavailableImage : undefined
@@ -167,11 +167,11 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
       // First save may precede all observations. Ownership alone provides
       // no failure reason and does not imply that a diagnostic exists.
       if (!wait && owned) return { kind: 'saved-waiting', title: '已保存 · 等待确认',
-        state: '原消息已保存，正在等待投递回执。', action: '无需重复发送。可核对进度或停止等待。' }
+        state: '原消息已保存，正在等待投递回执。', action: '无需重复发送。' }
       if (wait?.phase === 'service' && wait.wake === 'session-restored' && owned) return {
         kind: 'saved-waiting', title: '已保存 · 等待确认',
         state: '暂时无法核对原消息的投递条件。连接或会话恢复后，Core 会继续核对。',
-        action: '无需重复发送。可核对进度或停止等待。' }
+        action: '无需重复发送。' }
       const starting = wait?.reason === 'native-session-starting'
       return { kind: 'saved-waiting', title: !owned && (wait?.phase === 'runtime' || wait?.phase === 'session') ? '已保存 · 等待确认' : wait?.phase === 'runtime' ? '已保存 · 等待连接' : starting ? '已保存 · 等待启动' : wait?.phase === 'session' ? '已保存 · 等待恢复' : '已保存 · 等待确认',
         state: !owned && (wait?.phase === 'runtime' || wait?.phase === 'session') ? '原消息已保存，当前等待尚未接回。'

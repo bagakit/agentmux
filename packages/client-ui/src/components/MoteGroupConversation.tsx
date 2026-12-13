@@ -12,7 +12,7 @@ import { ConversationSpeakerScope, createSpeakerResolver } from '../lib/conversa
 import { Button } from './Button.js'
 import { IconButton } from './IconButton.js'
 import { SearchInput } from '../input/SearchInput.js'
-import { Notice } from './feedback/Notice.js'
+import { Notice, NoticeDiagnostics } from './feedback/Notice.js'
 import { MoteAssignmentButton } from './MoteAssignment.js'
 import { MoteChatAvatar, MoteGroupAvatar, MoteGroupDetails, MoteGroupMemberAvatar, MoteGroupSettingsFields, type MoteGroupSettingsValue, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
 import type { MoteGroupLinkedInvites } from './MoteGroupInvitePicker.js'
@@ -109,6 +109,7 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 export function useMoteGroups(call: MoteGroupCall, { enabled = true, moteId }: { enabled?: boolean; moteId?: string } = {}) {
   const [page, setPage] = useState<{ key: string | undefined; groups: MoteGroupSummary[]; next: number | null; confirmed?: true }>({ key: moteId, groups: [], next: null })
   const [error, setError] = useState<string | null>(null)
+  const [pageIssue, setPageIssue] = useState<{ key: string | undefined; cursor: number; message: string }>()
   const [loading, setLoading] = useState(false)
   const version = useRef(0)
   const inFlight = useRef(false)
@@ -133,9 +134,12 @@ export function useMoteGroups(call: MoteGroupCall, { enabled = true, moteId }: {
         }
         return { key: moteId, groups: observed, next: result.nextBeforeSequence, confirmed: true }
       })
-      setError(null)
+      if (cursor === undefined) setError(null)
+      else setPageIssue(undefined)
     } catch (issue) {
-      if (current === version.current) setError(errorText(issue))
+      if (current !== version.current) return
+      if (cursor === undefined) setError(errorText(issue))
+      else setPageIssue({ key: moteId, cursor, message: errorText(issue) })
     } finally {
       if (current === version.current) { inFlight.current = false; setLoading(false) }
     }
@@ -155,12 +159,12 @@ export function useMoteGroups(call: MoteGroupCall, { enabled = true, moteId }: {
     }
     void read()
   }, [moteId, read])
-  const refresh = useCallback(() => { void read() }, [read])
-  const loadMore = useCallback(() => {
-    if (page.key === moteId && page.next !== null) void read(page.next)
-  }, [read, moteId, page])
+  const failedPage = pageIssue?.key === moteId ? pageIssue : undefined
+  const next = failedPage?.cursor ?? (page.key === moteId ? page.next : null)
+  const refresh = useCallback(() => { void read(error ? undefined : failedPage?.cursor) }, [read, error, failedPage])
+  const loadMore = useCallback(() => { if (next !== null) void read(next) }, [read, next])
   return { groups: page.key === moteId ? page.groups : [], confirmed: page.key === moteId && page.confirmed === true,
-    error, loading, refresh, observe, loadMore, hasMore: page.key === moteId && page.next !== null }
+    error: error ?? (failedPage ? '更多群聊未读到。' + failedPage.message : null), loading, refresh, observe, loadMore, hasMore: next !== null }
 }
 
 function CopyMoteGroupLink({ groupId }: { groupId: string }) {
@@ -195,7 +199,7 @@ function GroupCreate({ call, candidates, topicCandidates = [], renderMoteAvatar,
   const [setup, setSetup] = useState<MoteGroupSettingsValue>(() => ({
     avatarMoteIds: saved?.avatarMoteIds ?? [], announcement: saved?.announcement ?? '', topic: saved?.topic ?? null
   }))
-  const [issue, setIssue] = useState<string | null>(null)
+  const [issue, setIssue] = useState<{ step: string; detail: string }>()
   const attempted = useRef(saved)
   const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
@@ -228,13 +232,16 @@ function GroupCreate({ call, candidates, topicCandidates = [], renderMoteAvatar,
     attempted.current = input
     submitting.current = true
     setPending(true)
+    let step = '创建记录未保存，本次未发起建群'
     try {
       await creation?.write(input)
+      step = '建群结果未确认'
       const receipt = await call('space.mote.group.create', input)
+      step = '群聊已创建，本地记录未更新'
       onChanged?.(receipt.group)
       await creation?.clear(input.operationId)
       if (mounted.current) onOpen(receipt.group.id)
-    } catch (error) { setIssue(errorText(error)) }
+    } catch (error) { setIssue({ step, detail: errorText(error) }) }
     finally { submitting.current = false; setPending(false) }
   }
   return <section className="mote-group mote-group--create" aria-label="创建群聊">
@@ -276,10 +283,13 @@ function GroupCreate({ call, candidates, topicCandidates = [], renderMoteAvatar,
           </details>
         </section>
       </div>
-      {issue ? <Notice tone="warning" density="compact" heading="建群请求待核对" messageRole="status">{issue}</Notice> : null}
+      {issue ? <Notice tone="unknown" density="compact" heading={issue.step} messageRole="status">
+        继续时沿用原群名和成员，已创建的群聊会直接打开。
+        <NoticeDiagnostics text={issue.detail} identity={attempted.current?.operationId} />
+      </Notice> : null}
       <div className="mote-group__create-actions">
         <output className="mote-group__muted">已选 {members.length} 位成员</output>
-        <Button type="submit" variant="primary" disabled={pending || !name.trim() || selected.length === 0}>{pending ? '正在创建…' : locked ? '核对原建群请求' : '创建群聊'}</Button>
+        <Button type="submit" variant="primary" disabled={pending || !name.trim() || selected.length === 0}>{pending ? '正在创建…' : locked ? '继续原建群请求' : '创建群聊'}</Button>
       </div>
     </form>
   </section>
@@ -404,7 +414,8 @@ type GroupPublicMessagesProps = {
   active: boolean
   locked: boolean
   retrying: boolean
-  onRetry(messageId: string, memberId: string): void
+  retryIssues: ReadonlyMap<string, string>
+  onRetry(messageId: string, memberId: string, operationId: string): void
   onObserve(messageId: string): void
   onOpenReply(messageId: string): void
   onReply(messageId: string): void
@@ -421,7 +432,7 @@ const GroupPublicMessages = memo(function GroupPublicMessages({ messages, byMess
 })
 
 const GroupPublicMessage = memo(function GroupPublicMessage({ message, members, roster, viewerId, reply, replies, observed, discussions, readingViewport,
-  call, renderMoteAvatar, openHttpLink, active, locked, retrying, onRetry, onObserve, onOpenReply, onReply }:
+  call, renderMoteAvatar, openHttpLink, active, locked, retrying, retryIssues, onRetry, onObserve, onOpenReply, onReply }:
     Omit<GroupPublicMessagesProps, 'messages' | 'byMessage' | 'byReply' | 'progress' | 'discussions'> & {
       message: MoteGroupMessage; reply: MoteGroupMessage | undefined; replies: ReadonlyMap<string, MoteGroupMessage> | undefined
       observed: MoteGroupDelivery[] | undefined; discussions: MoteGroupDiscussion[] | undefined
@@ -455,7 +466,8 @@ const GroupPublicMessage = memo(function GroupPublicMessage({ message, members, 
         </ConversationMessageBody>} />
     </ConversationMessageSurface>
     {deliveries.length || discussions?.length ? <MoteGroupProgress deliveries={deliveries} discussions={discussions} members={roster}
-      replies={replies} renderAvatar={renderMoteAvatar} retrying={retrying} onRetry={id => onRetry(message.id, id)} onOpenReply={onOpenReply}
+      replies={replies} renderAvatar={renderMoteAvatar} retrying={retrying} retryIssues={retryIssues}
+      onRetry={delivery => onRetry(message.id, delivery.moteId, delivery.operationId)} onOpenReply={onOpenReply}
       active={active} own={own} onObserve={() => onObserve(message.id)} messageSurface={messageSurface} readingViewport={readingViewport} /> : null}
   </article>
 })
@@ -479,11 +491,13 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   const committedDraft = useRef(value)
   useLayoutEffect(() => { committedDraft.current = value }, [value])
   const [issue, setIssue] = useState<string | null>(null)
-  const [sendIssue, setSendIssue] = useState<string | null>(null)
+  const [earlierIssue, setEarlierIssue] = useState<string | null>(null)
+  const [sendIssue, setSendIssue] = useState<{ submitted: boolean; detail: string } | null>(null)
   const [draftIssue, setDraftIssue] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [sending, setSending] = useState(false)
   const [retrying, setRetrying] = useState<string | null>(null)
+  const [retryIssues, setRetryIssues] = useState(() => new Map<string, string>())
   const sendingRef = useRef(false)
   const observing = useRef(0)
   const reading = useRef<number | null>(null)
@@ -611,8 +625,11 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
         if (beforeSequence === undefined) setNewerAvailable(false)
       }
       loaded.current = true
-      setIssue(null)
-    } catch (error) { if (request === observing.current) setIssue(errorText(error)) }
+      if (beforeSequence === undefined) setIssue(null)
+      if (beforeSequence !== undefined || replace) setEarlierIssue(null)
+    } catch (error) {
+      if (request === observing.current) (beforeSequence === undefined ? setIssue : setEarlierIssue)(errorText(error))
+    }
     finally {
       if (reading.current === request) reading.current = null
       if (request === observing.current) setLoading(false)
@@ -671,8 +688,10 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     const operationId = value.operationId ?? mintObjectId()
     const participation = value.operationId ? value.participation : requested.length ? undefined : 'contextual'
     const exact: MoteGroupDraft = { ...value, recipientIds: receiverIds, operationId, ...(participation ? { participation } : {}) }
+    let submitted = false
     try {
       await change(exact)
+      submitted = true
       const receipt = await call('space.mote.group.send', { groupId, body, recipientIds: receiverIds, operationId, receiptProjection: 'stored',
         ...(participation ? { participation } : {}), ...(value.replyToMessageId ? { replyToMessageId: value.replyToMessageId } : {}) })
       setHistory(previous => indexMessages([...previous.messages, receipt.message]))
@@ -684,23 +703,28 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       }
       void clear().then(() => setDraftIssue(null), error => setDraftIssue(errorText(error)))
       void read()
-    } catch (error) { setSendIssue(errorText(error)) }
+    } catch (error) { setSendIssue({ submitted, detail: errorText(error) }) }
     finally { sendingRef.current = false; setSending(false) }
   }
 
-  const retry = useCallback(async (messageId: string, memberId: string) => {
+  const retry = useCallback(async (messageId: string, memberId: string, operationId: string) => {
     if (retrying) return
     setRetrying(memberId)
-    setIssue(null)
     try {
       const { delivery } = await call('space.mote.group.retry', { groupId, messageId, memberId })
+      setRetryIssues(previous => {
+        if (!previous.has(operationId)) return previous
+        const next = new Map(previous)
+        next.delete(operationId)
+        return next
+      })
       setHistory(previous => {
         const message = previous.byMessage.get(messageId)
         return message ? indexMessages([...previous.messages,
           { ...message, deliveries: message.deliveries.map(old => old.moteId === memberId ? delivery : old) }]) : previous
       })
       void read()
-    } catch (error) { setIssue(errorText(error)) }
+    } catch (error) { setRetryIssues(previous => new Map(previous).set(operationId, errorText(error))) }
     finally { setRetrying(null) }
   }, [call, groupId, read, retrying])
 
@@ -791,7 +815,9 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     {membersOpen && group ? <MoteGroupDetails group={group} candidates={candidates} linkedInvites={linkedInvites} topicCandidates={topicCandidates} call={call}
       onReload={() => void read()} onUpdated={summary => { ++observing.current; setGroup(summary); onChanged?.(summary); void read() }}
       onPerspective={selectView} renderMoteAvatar={renderMoteAvatar} renderMemberPresence={renderMemberPresence} /> : null}
-    {issue ? <Notice tone="warning" density="compact" messageRole="status" actions={<Button onClick={() => void read()}>重读</Button>}>{issue}</Notice> : null}
+    {issue ? <Notice tone="unknown" density="compact" messageRole="status" heading="群聊暂未更新"
+      actions={<Button onClick={() => void read()} disabled={loading}>重读群聊</Button>}>
+      <NoticeDiagnostics text={issue} identity={groupId} /></Notice> : null}
     {moteId && !membersOpen ? <div key={moteId} className="mote-group__original-thread" data-workbench-reading-scroll id={timelineId} role="tabpanel" tabIndex={0}
       aria-label={member ? `${member.name} 的群内会话` : '成员群内会话'}>
       {originalThread != null && member?.thread && group ? <MoteGroupThreadIdentity thread={member.thread} members={group.members} {...(renderMoteAvatar ? { renderAvatar: renderMoteAvatar } : {})}>
@@ -804,7 +830,10 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     {publicView ? <div className="mote-group__reading">
       <div className="mote-group__timeline" id={timelineId} ref={list} data-workbench-reading-scroll role="tabpanel" tabIndex={0} aria-label="公开群聊记录">
         <ClientUiProvider platform={readingPlatform}><ConversationBodyWorkContext.Provider value={bodyScope}><div className="mote-group__reading-content" ref={scroll.content}>
-          {cursor !== null ? <Button type="button" disabled={loading} onClick={() => { scroll.detach(); void read(cursor) }}>更早的消息</Button> : null}
+          {cursor !== null && (earlierIssue ? <Notice tone="warning" density="compact" messageRole="status" heading="更早的消息未读到"
+            actions={<Button disabled={loading} onClick={() => { scroll.detach(); void read(cursor) }}>重读更早的消息</Button>}>
+            <NoticeDiagnostics text={earlierIssue} identity={groupId} /></Notice>
+            : <Button type="button" disabled={loading} onClick={() => { scroll.detach(); void read(cursor) }}>更早的消息</Button>)}
           {!messages.length && !issue ? <div className="mote-group__empty">
             <h3>{!loaded.current ? '正在读取消息' : '开始群聊'}</h3>
             {loaded.current ? <p>你可以直接发言，也可以选择希望回答的 Mote。</p> : null}
@@ -812,15 +841,19 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
           <GroupPublicMessages messages={messages} members={group?.members ?? noMembers} roster={roster} viewerId={viewerId}
             byMessage={byMessage} byReply={byReply} progress={observedProgress} discussions={discussions} readingViewport={list}
             call={call} renderMoteAvatar={renderMoteAvatar} openHttpLink={openHttpLink} active={readingActive} locked={locked}
-            retrying={retrying !== null} onRetry={retry} onObserve={observeMessage} onOpenReply={revealReply} onReply={replyToMessage} />
+            retrying={retrying !== null} retryIssues={retryIssues} onRetry={retry} onObserve={observeMessage} onOpenReply={revealReply} onReply={replyToMessage} />
           <div ref={scroll.tail} className="mote-group__tail" aria-hidden="true" />
         </div></ConversationBodyWorkContext.Provider></ClientUiProvider>
       </div>
       {!scroll.atTail || newerAvailable ? <div className="mote-group__latest"><ConversationLatestButton onClick={jumpToLatest} /></div> : null}
     </div> : null}
     {group && publicView ? <form className="mote-group__composer" ref={composer} onSubmit={send}>
-      {sendIssue || (locked && !sending) ? <Notice tone="warning" density="compact" heading="原发送结果待确认" messageRole="status"
-        actions={<Button type="submit" disabled={sending || !body.trim() || overLimit}>核对发送</Button>}>{sendIssue ?? '继续确认同一个发送请求。'}</Notice> : null}
+      {sendIssue || (locked && !sending) ? <Notice tone="unknown" density="compact" messageRole="status"
+        heading={sendIssue && !sendIssue.submitted ? '发送记录未保存，本次未发送' : '原发送结果待确认'}
+        actions={<Button type="submit" disabled={sending || !body.trim() || overLimit}>继续原发送</Button>}>
+        沿用原消息和收件人，已发布的消息不会重复发布。
+        {sendIssue ? <NoticeDiagnostics text={sendIssue.detail} identity={value.operationId} /> : null}
+      </Notice> : null}
       {draftIssue ? <Notice tone="warning" density="compact" heading="草稿保存待核对" messageRole="status">{draftIssue}</Notice> : null}
       {unavailableRecipients.length ? <Notice tone="warning" density="compact" messageRole="status"
         actions={<Button onClick={() => removeRecipients(unavailableRecipients)}>清除失效点名</Button>}>{unavailableRecipients.length} 个点名已失效</Notice> : null}

@@ -1,4 +1,5 @@
 import type { HTMLAttributes, ReactNode } from 'react'
+import { ContentCopyButton } from '../ContentCopyButton.js'
 import { SemanticIcon } from '../../theme/semantic-icon.js'
 
 const statusIcons = {
@@ -66,4 +67,23 @@ export function Notice({ tone = 'info', heading, actions, children, messageRole,
       {actions ? <div className="ui-notice__actions">{actions}</div> : null}
     </div>
   </NoticeSurface>
+}
+
+/** Only the original, already displayable cause. Copying never runs the recovery action. */
+export function NoticeDiagnostics({ text, identity, summary = '诊断详情', actionLabel = '复制诊断', copyLabel = actionLabel, scrollOnOpen = true, className }: {
+  text: string
+  identity?: string | undefined
+  summary?: string
+  copyLabel?: string
+  actionLabel?: string
+  scrollOnOpen?: boolean
+  className?: string
+}) {
+  if (!text) return null
+  return <div className={className ? `ui-notice-diagnostics ${className}` : 'ui-notice-diagnostics'}>
+    <ContentCopyButton identity={identity} text={text} label={copyLabel} actionLabel={actionLabel} />
+    <NoticeDetails key={identity} summary={summary} scrollOnOpen={scrollOnOpen}>
+      <p>{text}</p>
+    </NoticeDetails>
+  </div>
 }

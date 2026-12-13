@@ -165,6 +165,15 @@ function createNoticeSessionsSelector(project: (session: SessionSnapshot, observ
   return { select, collect }
 }
 
+function storageSubject(id: string) {
+  if (id === 'workbench-save') return 'Workbench storage'
+  if (id === 'storage-recovery') return 'Backups'
+  if (id === 'browser-history') return 'Browser history'
+  if (id === 'local-runtime-connection') return 'Local Node'
+  if (id.startsWith('name-save:') || id.startsWith('name-edit:')) return 'Name change'
+  return 'Storage'
+}
+
 /** One window-level inbox. Reading a service notice never changes its owner's current facts. */
 export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWarning?: string | undefined } = {}) {
   const document = useWorkbenchDocument()
@@ -508,7 +517,7 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
           action: navigationAction({ label: 'View Session', run: () => selectSession(session.id) }),
           actions: <SessionRunEndedActions key={key} session={session} /> })
       }
-      append(storageInbox, 'operations', item => ({ key: JSON.stringify(['storage', item.id]), label: item.id === 'workbench-save' ? 'Workbench storage' : item.id === 'storage-recovery' ? 'Backups' : 'Name change' }))
+      append(storageInbox, 'operations', item => ({ key: JSON.stringify(['storage', item.id]), label: storageSubject(item.id) }))
       append(chromeInbox, 'system', system('window', 'Application window'))
       append(navigationInbox, 'operations', system('navigation', 'Workspace navigation'))
       append(currentErrorInbox, 'operations', item => ({ key: JSON.stringify(['workflow', item.id]), label: 'Original operation', context: 'Object not recorded' }))

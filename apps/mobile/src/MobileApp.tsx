@@ -2,6 +2,7 @@ import type { MobileFocusRequest } from './conversation/use-mobile-interaction-c
 import { mobileMemberDraftScope, mobileMemberSelection } from './navigation/mobile-member-target'
 import { hasMobileTerminal } from './conversation/mobile-conversation-client'
 import { useMobileMember } from './conversation/mobile-member'
+import { NoticeDiagnostics } from '@agentmux/client-ui/components/Notice'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
@@ -266,7 +267,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           // Only a verified Source-local session has no member route. An uncertain
           // lookup returns its own issue and keeps the original target isolated.
           setObjectIdentity(current => current?.member === retained ? { ...current, member } : current)
-        }).catch(error => { if (originalConnection.current.client === source && navigationRevision.current === revision) setNotice(error instanceof Error ? error.message : String(error)) })
+        }).catch(error => { if (originalConnection.current.client === source && navigationRevision.current === revision) setNotice('主对话位置尚未确认。请在团队中核对，原草稿已保留。', error instanceof Error ? error.message : String(error)) })
       }
       return
     }
@@ -295,7 +296,10 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
       const topic = value.catalog.spaces.find(item => item.spaceId === spaceId)?.topicId
       if (topic) { topicsNavigation.send({ type: 'topic', topicId: topic, categoryId: null }); setSecondary('topics') }
       else setNotice('这项研究对应的 Topic 还没确认，请刷新后重试。')
-    }).catch(error => setNotice(error instanceof Error ? error.message : String(error)))
+    }).catch(error => {
+      if (revision === navigationRevision.current && originalConnection.current.client === client)
+        setNotice('研究对应的 Topic 未能打开。请返回研究列表重新核对。', error instanceof Error ? error.message : String(error))
+    })
   }
   const sessionTitle = objectIdentity?.name ?? null
   const [sheet, updateSheet] = useState<'connection' | 'settings' | 'identity' | 'actions' | 'agent' | 'create' | 'notices' | 'team' | 'groups' | null>(restoreWorkface && initial.current.presentation?.profile ? 'identity' : null)
@@ -725,9 +729,9 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   }
   composeScope.current = { client, sessionId: workface.selectedSessionId, visible: conversationVisible && !welcomeVisible && !historyVisible, focusComposer }
   // Conversation diagnostics live in its fixed action entry, outside the reading layout.
-  const serviceNotices = [...new Set([notice, hostAppearance.issue,
-    !conversationVisible ? connection.issue ?? (hasConnected && !connected ? connection.message : null) : null
-  ].filter((message): message is string => Boolean(message)))]
+  const connectionNotice = !conversationVisible && workspaceVisible
+    ? connected ? connection.issue : connection.message
+    : null
   // Root pages carry the needs-you count on the tab bar; drilled pages carry it on back.
   const backBadge = !rootPage && (attention.unconfirmed || needsYouElsewhere > 0)
   const headerName = moteConversation && !threadDetail ? moteTitle : sessionTitle ?? selected?.providerId ?? '对话'
@@ -756,7 +760,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const moteContext = workspaceVisible && current.session && teamSpaceId && !workPanel ? moteRoot ? 'main' as const : 'member' as const : null
   const spatialRoot = focusRoot || moteDirectoryRoot
   const sidebarLabel = moteConversation ? ' Mote 目录' : '会话列表'
-  return <MobileLocalDraftsOwner><MobileHeaderMenuContext.Provider value={menuButton}><MobileAgentMenuContext.Provider value={openAgentMenu}><MobileNoticeScope owner={client} identity={[ getDeviceWorkface().recordIdentity()]}><MobileGoalOperationSafety /><div className="mobile-app" data-wide-shell={wideShell || undefined} data-wide-workface={wideWorkface || undefined} data-short={layout.short || undefined} data-sidebar-collapsed={sidebarCollapsed || undefined} data-focus-root={focusRoot || undefined} data-spatial-root={spatialRoot || undefined} data-connection={connection.state} data-mobile-workface={moteConversation ? 'mote' : 'workspace'} data-page-header={primaryHeader ? 'inline' : 'shell'}>
+  return <ClientUiProvider platform={platform}><MobileLocalDraftsOwner><MobileHeaderMenuContext.Provider value={menuButton}><MobileAgentMenuContext.Provider value={openAgentMenu}><MobileNoticeScope owner={client} identity={[ getDeviceWorkface().recordIdentity()]}><MobileGoalOperationSafety /><div className="mobile-app" data-wide-shell={wideShell || undefined} data-wide-workface={wideWorkface || undefined} data-short={layout.short || undefined} data-sidebar-collapsed={sidebarCollapsed || undefined} data-focus-root={focusRoot || undefined} data-spatial-root={spatialRoot || undefined} data-connection={connection.state} data-mobile-workface={moteConversation ? 'mote' : 'workspace'} data-page-header={primaryHeader ? 'inline' : 'shell'}>
     <aside ref={setFocusTarget} className="mobile-companion-pane mobile-focus-pane" role={focusRoot ? 'main' : undefined} aria-label="Focus 会话列表" hidden={!focusShown} />
     <aside ref={attachMoteDirectory} className="mobile-companion-pane mobile-mote-pane" role={moteDirectoryRoot ? 'main' : undefined} aria-label="Mote 目录" hidden={!moteDirectoryShown} />
     <div className="mobile-primary-pane">
@@ -791,10 +795,10 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           recentMoteSpaceId={recentMoteSpaceId} onSelectMote={selectMote} onOpenGroups={openGroupDirectory}
           initialContext={spatialContext} onContextChange={updateSpatialContext} openHttpLink={openBrowserHttpLink} /></div>
         <MobileWorkfaceFrame className="mobile-topics-host" presentation={sourcePanes} data-source-active={topicSourceActive || undefined} hidden={!topicsPresented}><MobileWorkfacePane className="mobile-topics-directory-host" pane="navigation" presentation={sourcePanes.navigation}>
-          <ClientUiProvider platform={platform}><MobileTopicsSurface wide={wideShell} navigation={topicsNavigation} loadWhen={topicsPresented && sourcePanes.navigation.presented} onLoadReturn={returnToConversation} rpc={rpc} visible={sourcePanes.navigation.observed}
+          <MobileTopicsSurface wide={wideShell} navigation={topicsNavigation} loadWhen={topicsPresented && sourcePanes.navigation.presented} onLoadReturn={returnToConversation} rpc={rpc} visible={sourcePanes.navigation.observed}
           client={client} connected={connected} openSource={openSource} openHttpLink={openBrowserHttpLink} onBackChange={registerTopicsBack}
           renderWorkface={(topic, visible) => <MobileZoneWorkface loadWhen={visible} onLoadReturn={returnToConversation} key={topic.topicId} client={client} zoneId={topic.zoneId} name={topic.title} visible={visible} onCreateAgent={createAgent}
-            {...(source?.kind === 'topic' && source.topicId === topic.topicId ? { tabId: source.chatId, regionId: source.threadId } : {})} openSession={openSession} />} /></ClientUiProvider>
+            {...(source?.kind === 'topic' && source.topicId === topic.topicId ? { tabId: source.chatId, regionId: source.threadId } : {})} openSession={openSession} />} />
         </MobileWorkfacePane><MobileWorkfacePane className="mobile-source-host" pane="content" presentation={sourcePanes.content}>{topicsSourceContent}</MobileWorkfacePane></MobileWorkfaceFrame>
         <div hidden={current.directory !== 'survey'}><MobileSurveySurface loadWhen={current.directory === 'survey'} onLoadReturn={returnToConversation} client={client} connected={connected} visible={exposed && current.directory === 'survey'} openSession={openSession}
           openTopic={openSurveyTopic} initialContext={surveyContext} onContextChange={updateSurveyContext} onBackChange={registerSurveyBack} openHttpLink={openBrowserHttpLink} /></div>
@@ -836,19 +840,19 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           onConfigure={() => openProfile(objectIdentity)} onBound={() => { teamReading.refresh(); moteDialogue.refresh() }}
           onOpenMain={reference => openMainAgent(reference.sessionId, objectIdentity, reference.hostId)} onOpenPeriod={source => { navigationRevision.current++; setMoteHistory(source) }} />}
         {historyVisible && moteHistory && <section className="mobile-mote-period-view" data-workbench-reading-scroll aria-label="主对话历史"><button type="button" onClick={() => setMoteHistory(null)}>返回本次对话</button>
-          <ClientUiProvider platform={platform}><MotePeriodConversation source={moteHistory} client={client} visible={exposed && conversationVisible}
+          <MotePeriodConversation source={moteHistory} client={client} visible={exposed && conversationVisible}
             name={moteTitle} onOpenOriginal={() => {
               let original
               try { original = client?.agentSession(moteHistory.reference.sessionId) } catch { /* A missing observation preserves this exact history reference. */ }
               if (!original || original.hostId !== moteHistory.reference.hostId) { setNotice('这段历史对应的 Mac 或 Agent 还没匹配上，暂时无法打开。'); return }
               openSession(moteHistory.reference.sessionId, objectIdentity!)
-            }} /></ClientUiProvider></section>}
+            }} /></section>}
         {!welcomeVisible && !historyVisible && moteConversation && !moteDirectAgent && moteTarget && objectIdentity && <MobileMoteStartRecovery client={client} target={moteTarget} visible={exposed && conversationVisible}
           onConfigure={() => openProfile(objectIdentity)} onBound={() => { teamReading.refresh(); moteDialogue.refresh() }} onOpenMain={reference => openMainAgent(reference.sessionId, objectIdentity, reference.hostId)} />}
         {!historyVisible && moteConversation && !moteDirectAgent && moteTarget &&
-          <ClientUiProvider platform={platform}><MoteDirectThreads
+          <MoteDirectThreads
             key={JSON.stringify([client?.runtimeOwnerIdentity?.()?.runtimeId, moteTarget])}
-            mote={moteTarget} active={exposed && conversationVisible} read={readMoteConversation} readGroup={readMoteConversation} /></ClientUiProvider>}
+            mote={moteTarget} active={exposed && conversationVisible} read={readMoteConversation} readGroup={readMoteConversation} />}
         <div hidden={welcomeVisible || historyVisible} className={`mobile-conversation-slot${workface.selectedSessionId ? ' is-active' : ''}`}>
 
           {workface.selectedSessionId && <MobileConversationSurface client={conversationClient} peerNames={conversationClient === client ? attention.names : undefined} focusRequest={home === 'focus' ? focusRequest : null} onShowCurrentRequest={() => setFocusRequest(null)} onReturnFocus={() => openPrimaryWorkface('focus')} draftScope={memberSelection ? mobileMemberDraftScope(memberSelection, workface.selectedSessionId, objectIdentity?.context) : undefined} memberIssue={memberSelection ? member.issue : undefined} onRetryMember={member.issue ? member.retry : undefined} attachmentOwner={attachmentOwner} agentSessionId={workface.selectedSessionId} onStatusChange={reportConversationStatus} moteMemberName={moteMemberName} moteTarget={moteTarget} moteDialogue={moteDialogue} moteDirectAgent={moteConversation ? moteDirectAgent : home === 'focus' && moteDirectAgent ? true : undefined} moteName={moteTitle} moteAppearance={team?.appearance ?? objectIdentity?.mote?.appearance}
@@ -892,12 +896,28 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
       </MobileNotice>}
       {!directoryVisible && !focusVisible && attention.issue && <MobileAttentionNotice owner={client} issue={attention.issue} retry={attention.refresh} />}
       {!primaryHeader && !focusVisible && !moteDirectoryShown && <MobileAvatarNoticeOutlet />}
-      {(serviceNotices.length > 0 || !canPersist) && <MobileNotice owner={client} kind="feedback" identity={[notice,noticeDetail,hostAppearance.issue,connection.issue,connection.state,canPersist]} className="mobile-service-notice"><span className="mobile-notice-mark"><ThemeStatusInfoIcon size={15} /></span><div>{serviceNotices.map(message => <p key={message}>{message}</p>)}{notice && noticeDetail && <details><summary>技术信息</summary><p>{noticeDetail}</p></details>}{!canPersist && <button onClick={restoreNavigationStorage}>用当前工作面替换记录</button>}</div></MobileNotice>}
+      {connectionNotice && <MobileNotice owner={client} identity={[connection.state, connectionNotice, connection.issue, connection.diagnostic]}
+        className="mobile-service-notice mobile-connection-notice">
+        <button type="button" className="mobile-text-button" onClick={() => setSheet('connection')} aria-label={`${connectionNotice} 查看连接`}>
+          <ThemeStatusInfoIcon size={15} /><span>{connectionNotice}</span><ThemeNavigationSubmenuIcon size={14} />
+        </button>
+      </MobileNotice>}
+      {hostAppearance.issue && <MobileNotice owner={client} identity={[hostAppearance.issue]} className="mobile-service-notice">
+        <ThemeStatusInfoIcon size={15} /><p>{hostAppearance.issue}</p>
+      </MobileNotice>}
+      {(notice || !canPersist) && <MobileNotice owner={client} kind={noticeDetail || !canPersist ? 'warning' : 'feedback'}
+        identity={[notice, noticeDetail, canPersist]} className="mobile-service-notice">
+        <span className="mobile-notice-mark"><ThemeStatusInfoIcon size={15} /></span>
+        <div>{notice && <p>{notice}</p>}
+          {!canPersist && <button type="button" onClick={restoreNavigationStorage}>用当前工作面替换记录</button>}
+          {notice && noticeDetail && <NoticeDiagnostics summary="技术信息" text={noticeDetail} identity={notice} />}
+        </div>
+      </MobileNotice>}
     </div>
     {rootPage && <footer className="mobile-navigation-bar" {...(tabBar.current.entering ? { 'data-motion': 'enter' } : {})}><MobilePrimaryNavigation current={primary === 'survey' ? null : primary} onSelect={openPrimaryWorkface} needsYou={needsYou.length} needsYouUnconfirmed={attention.unconfirmed} /></footer>}
     </div>
     <MobileAgentCreate client={client} connected={connected} visible={sheet === 'create'} target={createTarget} platform={platform} onClose={() => setSheet(null)} openSession={id => openSession(id, { name: 'Agent', project: '项目未确认' })} />
-    <ClientUiProvider platform={platform}><Dialog.Root open={sheet !== null && sheet !== 'create'} onOpenChange={open => { if (!open) setSheet(null) }}>
+    <Dialog.Root open={sheet !== null && sheet !== 'create'} onOpenChange={open => { if (!open) setSheet(null) }}>
       <Dialog.Portal container={platform.overlayContainer()}><Dialog.Overlay className={sheet === 'settings' ? 'mobile-drawer-backdrop' : `mobile-sheet-backdrop${positionOverlay ? ' mobile-sheet-backdrop--underlay' : ''}`} /><Dialog.Content className={sheet === 'settings' ? 'mobile-drawer' : `mobile-sheet${sheet === 'agent' || sheet === 'actions' ? ' mobile-sheet--agent' : sheet === 'groups' ? ' mobile-sheet--mote-groups' : ''}${positionOverlay ? ' mobile-sheet--underlay' : ''}`} aria-describedby="mobile-sheet-description" onCloseAutoFocus={event => {
         const target = sheetFocus.current
         sheetFocus.current = null
@@ -921,7 +941,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
         <MobileSheetHeader onClose={() => setSheet(null)} title={sheet === 'groups' ? '群聊' : sheet === 'team' ? `${team?.name ?? moteTitle} · 团队` : sheet === 'agent' ? menuTarget?.identity.name ?? 'Agent' : sheet === 'notices' ? '提醒与诊断' : sheet === 'identity' ? profileIdentity?.mote ? profileIdentity.mote.name ?? 'Mote 名称未确认' : profileIdentity?.name ?? 'Mote' : sheet === 'actions' ? '当前对话' : sheet === 'settings' ? 'AgentMux' : workspaceVisible ? '连接与设备' : '连接你的 Mac'} closeLabel="关闭面板" />
         {sheet === 'groups' ? <>
           <Dialog.Description id="mobile-sheet-description" className="mobile-mote-groups-description">{groupMoteId ? '查看这个 Mote 参与的群聊' : '打开或创建群聊'}</Dialog.Description>
-          <ClientUiProvider platform={platform}><MobileMoteGroups client={client} connected={connected} positions={groupReadingPositions} openHttpLink={openBrowserHttpLink} onBackChange={registerGroupBack} {...(groupMoteId ? { moteId: groupMoteId } : {})} /></ClientUiProvider>
+          <MobileMoteGroups client={client} connected={connected} positions={groupReadingPositions} openHttpLink={openBrowserHttpLink} onBackChange={registerGroupBack} {...(groupMoteId ? { moteId: groupMoteId } : {})} />
         </> : sheet === 'team' ? <>
           <Dialog.Description id="mobile-sheet-description">团队的当前工作与请求</Dialog.Description>
           <MobileMoteTeamPanel team={team} issue={teamReading.issue} currentSessionId={workface.selectedSessionId} currentHostId={selected?.hostId}
@@ -978,10 +998,12 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           <p>{gatewayEndpoint ? '网关：' + gatewayEndpoint : 'Mac：' + location.origin}</p>
           <p className="mobile-connection-state" role="status">{connection.message}</p>
           {connectionPanel}
+          {connection.issue && <p>{connection.issue}</p>}
+          {connection.diagnostic && <NoticeDiagnostics text={connection.diagnostic} summary="连接详情" copyLabel="复制连接诊断" identity={connection.state} />}
           <MobileRecoveryPanel {...(native ? { exportFile: exportNativeWorkfaceFile } : {})} />
           <button className="mobile-menu-row" aria-label="提醒与诊断" onClick={() => setSheet('notices')}><ThemeStatusInfoIcon size={18} /><span>提醒与诊断</span><ThemeNavigationSubmenuIcon size={16} /></button>
         </>}
       </Dialog.Content></Dialog.Portal>
-    </Dialog.Root></ClientUiProvider>
-  </div></MobileNoticeScope></MobileAgentMenuContext.Provider></MobileHeaderMenuContext.Provider></MobileLocalDraftsOwner>
+    </Dialog.Root>
+  </div></MobileNoticeScope></MobileAgentMenuContext.Provider></MobileHeaderMenuContext.Provider></MobileLocalDraftsOwner></ClientUiProvider>
 }

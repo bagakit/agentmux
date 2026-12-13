@@ -156,7 +156,14 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
   const scope = { draftKey, sessionId: agentSessionId, runtimeId, threadScope, memberSource, memberHost }
   const scopedAttempts = () => visiblePromptAttempts(attempts.current, scope)
   const scopedAttempt = (key: string) => scopedAttempts().find(([candidate]) => candidate === key)?.[1]
-  const ownDraftEdits = useRef(0), draftEdits = textDraft?.edits ?? ownDraftEdits, producers = useRef(new WeakMap<PromptAttempt, { key: string; revision: number }>())
+  // The same mounted editor can visit several Sessions while an earlier receipt is pending.
+  // Only edits in its own draft slot invalidate the producer, including edits back to identical text.
+  const revisions = useMemo(() => new Map<string, number>(), [local])
+  const draftEdits = textDraft?.edits ?? {
+    get current() { return revisions.get(draftKey) ?? 0 },
+    set current(value: number) { revisions.set(draftKey, value) }
+  }
+  const producers = useRef(new WeakMap<PromptAttempt, { key: string; revision: number }>())
   const draft = textDrafts.get(textDraftKey) ?? ''
   const allAttempts = scopedAttempts()
   const draftAttempt = allAttempts.find(([key]) => key === draftKey)

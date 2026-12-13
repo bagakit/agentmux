@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { conversationReplyPreview } from '../lib/conversation-reply-preview.js'
 import { MoteGroupMemberAvatar, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
 import { AnchoredChoice } from './AnchoredChoice.js'
+import { NoticeDiagnostics } from './feedback/Notice.js'
 import { Button } from './Button.js'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import { SemanticIcon } from '../theme/semantic-icon.js'
@@ -49,11 +50,12 @@ function GroupReplyPreview({ reply, onOpenReply }: { reply: MoteGroupMessage; on
   return <button className="mote-group__progress-preview" type="button" title="打开原回复" onClick={() => onOpenReply(reply.id)}>{preview || '打开原回复'}</button>
 }
 
-export function MoteGroupProgress({ deliveries, discussions = [], members, replies, renderAvatar, retrying, onRetry, onOpenReply, onObserve, active, own, messageSurface, readingViewport }: {
+export function MoteGroupProgress({ deliveries, discussions = [], members, replies, renderAvatar, retrying, retryIssues, onRetry, onOpenReply, onObserve, active, own, messageSurface, readingViewport }: {
   deliveries: MoteGroupMessage['deliveries']; members: ReadonlyMap<string, MoteGroupMember>;
   discussions?: readonly MoteGroupDiscussion[] | undefined;
   replies?: ReadonlyMap<string, MoteGroupMessage> | undefined; renderAvatar?: RenderMoteGroupAvatar | undefined;
-  retrying: boolean; onRetry(memberId: string): void; onOpenReply(messageId: string): void; onObserve(): void
+  retryIssues: ReadonlyMap<string, string>
+  retrying: boolean; onRetry(delivery: Delivery): void; onOpenReply(messageId: string): void; onObserve(): void
   active: boolean; own: boolean
   messageSurface: RefObject<HTMLDivElement | null>; readingViewport: RefObject<HTMLDivElement | null>
 }) {
@@ -123,6 +125,7 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
         <ul className="mote-group__receipts">{list.map(delivery => {
           const member = peer(delivery.moteId)
           const reply = replies?.get(delivery.moteId)
+          const retryIssue = delivery.status !== 'accepted' && retryIssues.get(delivery.operationId)
           const status = delivery.status === 'accepted' && phase !== 'read' && phase !== 'accepted'
             ? delivery.read ? '已读' : '读取待确认' : fallback
           return <li key={delivery.operationId}>
@@ -132,8 +135,13 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
                 <strong>{member.name}</strong>
                 {delivery.participation === 'contextual' ? <small>按需参与</small> : null}
                 {status ? <small>{status}</small> : null}
-                {action ? <Button className="mote-group__receipt-action" disabled={retrying} onClick={phase === 'pending' || phase === 'unknown' ? onObserve : () => onRetry(delivery.moteId)}>{action}</Button> : null}
+                {action ? <Button className="mote-group__receipt-action" disabled={retrying} onClick={phase === 'pending' || phase === 'unknown' ? onObserve : () => onRetry(delivery)}>{action}</Button> : null}
               </div>
+              {retryIssue ? <>
+                <small role="status">本次投递结果未确认</small>
+                {phase !== 'unknown' && phase !== 'pending' ? <Button className="mote-group__receipt-action" onClick={onObserve}>核对投递</Button> : null}
+                <NoticeDiagnostics text={retryIssue} identity={delivery.operationId} />
+              </> : null}
               {reply ? <GroupReplyPreview reply={reply} onOpenReply={messageId => {
                 restoreFocus.current = false
                 setOpen(false)

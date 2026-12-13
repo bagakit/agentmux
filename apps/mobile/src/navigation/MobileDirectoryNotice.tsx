@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { NoticeDiagnostics } from '@agentmux/client-ui/components/Notice'
 import { MobileSheetHeader } from './MobileSheetHeader'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
@@ -21,9 +22,10 @@ function DirectoryIssueDialog({ issues, retry }: DirectoryNoticeProps) {
       <MobileSheetHeader onClose={() => setOpen(false)} title="目录信息" closeLabel="关闭目录信息" />
       <Dialog.Description id={description}>部分资料尚未确认，已读目录和对话仍可使用。</Dialog.Description>
       <button type="button" className="mobile-text-button mobile-directory-retry" onClick={retry}><SemanticIcon name="action.refresh" size={16} />重新读取目录</button>
-      <div className="mobile-directory-issue-list">{issues.map((issue, index) => <section key={index}>
-        <h3>{issue.source}</h3><p>这项资料尚未确认，可重新读取；已有工作保留。</p>
-        <details className="mobile-directory-technical"><summary>原因与技术信息</summary><p>{issue.message}</p></details>
+      <div className="mobile-directory-issue-list">{issues.map((issue, index) => <section key={JSON.stringify([issue.source, index])}>
+        <h3>{issue.source}</h3>
+        <NoticeDiagnostics className="mobile-directory-technical" summary="原因与技术信息" text={issue.message}
+          identity={issue.source} copyLabel={`复制${issue.source}的诊断`} />
       </section>)}</div>
     </Dialog.Content></Dialog.Portal>
   </Dialog.Root>

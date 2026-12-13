@@ -455,14 +455,14 @@ button:disabled { opacity: .5; cursor: default; }
 .mobile-directory-notice:focus-visible, .mobile-space-directory summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 1px; }
 .mobile-directory-issues .mobile-directory-retry { min-height: 44px; gap: var(--sp-3); margin-block: var(--sp-3); }
 .mobile-directory-issue-list { display: grid; gap: var(--sp-5); padding-bottom: var(--sp-4); }
-.mobile-directory-issue-list > section { padding: var(--sp-5); background: var(--surface-2); border-radius: var(--mobile-radius); overflow-wrap: anywhere; }
+.mobile-directory-issue-list > section { min-width: 0; overflow-wrap: anywhere; }
+.mobile-directory-issue-list > section + section { border-top: 1px solid var(--line-soft); padding-block-start: var(--sp-4); }
 .mobile-directory-issue-list h3 { margin: 0; color: var(--text); font-size: var(--fs-body); font-weight: 600; }
 .mobile-directory-issue-list p, .mobile-session-diagnostic p { margin: var(--sp-3) 0 0; font-size: var(--fs-body); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-.mobile-directory-technical > summary { display: flex; align-items: center; gap: var(--sp-3); min-height: 44px; color: var(--text-3); font-size: var(--fs-meta); cursor: pointer; }
-.mobile-directory-technical > summary::before { content: '›'; font-size: var(--fs-body); }
-.mobile-directory-technical[open] > summary::before { rotate: 90deg; }
-.mobile-directory-technical > summary::-webkit-details-marker { display: none; }
-.mobile-directory-technical > p { margin: 0; padding-block: var(--sp-3); color: var(--text-3); }
+.mobile-directory-technical summary { color: var(--text-2); }
+:is(.mobile-app, .mobile-sheet) .ui-notice-diagnostics :is(summary, .content-copy) { min-height: 44px; }
+.mobile-service-notice .ui-notice-diagnostics .content-copy { display: inline-flex; text-decoration: none; }
+.mobile-service-notice .mobile-notice__body > div { min-width: 0; flex: 1; }
 .mobile-session-diagnostic { padding-block: var(--sp-3); }
 .mobile-session-diagnostic h3 { margin: 0; font-size: var(--fs-body); }
 .mobile-session-diagnostic .mobile-text-button { min-height: 44px; }
@@ -536,7 +536,7 @@ button:disabled { opacity: .5; cursor: default; }
 .mobile-compact-notice { align-items: center; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; }
 .mobile-compact-notice p { margin: 0; }
 .mobile-compact-notice summary { display: flex; align-items: center; gap: var(--sp-2); min-height: 44px; cursor: pointer; color: var(--amber-text); }
-.mobile-compact-notice__detail { margin: 0 0 var(--sp-4); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-3); user-select: text; }
+.mobile-compact-notice .ui-notice-diagnostics { flex-direction: row-reverse; justify-content: flex-end; }
 
 .mobile-conversation-slot[hidden], .mobile-session-tool-slot[hidden] { display: none; }
 .mobile-mote-composer { flex: none; padding: 0 6px max(4px, env(safe-area-inset-bottom)); }

@@ -369,6 +369,10 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
                 if (originalInputIsInspectionOnly(entry.inputReceipt)) { select(entry.id); setDetailsId(entry.id) }
                 onSend?.(entry.id)
               }}>{continuation ? <ThemeActionRefreshIcon size={14} aria-hidden="true" /> : <ThemeActionSubmitIcon size={14} aria-hidden="true" />}{showDeliveryActions ? continuation : null}</button> : null
+            const stopAction = detailsOpen && controls.stop && !storageWaiting && onCancelPreparation ? <button type="button" className={showDeliveryActions ? undefined : 'composer-tool'}
+              onClick={() => { disclosureRef.current?.focus(); onCancelPreparation(entry.id) }}>停止等待</button> : null
+            const deliveryActions = showDeliveryActions && ((continuation && sendAction) || moveAction || stopAction)
+              ? <>{continuation && sendAction}{moveAction}{stopAction}</> : null
             const actions = <div className="composer-pending__actions">
               {storageWaiting ? onCancelPreparation && <button type="button" className="composer-tool composer-pending__stop"
                 disabled={state.busy} title={state.busy ? state.detail : '停止等待并保留原消息'} onClick={event => {
@@ -400,11 +404,10 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
                 onClick={hasDetails ? toggle : beginEdit}>{detailsOpen ? label : entry.text.replace(/\s+/g, ' ').trim()}</button>}
               {editing ? null : <>{status}{actions}</>}
               {detailsOpen && !suppressed ? <QueuedMessageDetails id={disclosureId} entry={entry} fallback={state.detail}
-                deliveryActions={showDeliveryActions ? <>{continuation && sendAction}{moveAction}</> : null}
+                deliveryActions={deliveryActions}
                 onFill={onFill} onEdit={onEdit && !editingId ? beginEdit : undefined}>
                 {copyOriginal}
-                {controls.stop && !storageWaiting && onCancelPreparation ? <button type="button" className="composer-tool"
-                  onClick={() => { disclosureRef.current?.focus(); onCancelPreparation(entry.id) }}>停止等待</button> : null}
+                {!showDeliveryActions && stopAction}
                 {cancel || storageWaiting ? null : archive}
               </QueuedMessageDetails> : null}
             </li>

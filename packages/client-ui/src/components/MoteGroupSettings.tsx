@@ -4,7 +4,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import type { MoteGroupMember, MoteGroupSummary } from '@agentmux/core/mote/group'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { Button } from './Button.js'
-import { Notice } from './feedback/Notice.js'
+import { Notice, NoticeDiagnostics } from './feedback/Notice.js'
 import { Switch } from '../input/Switch.js'
 import { MoteGroupInvitePicker, type MoteGroupLinkedInvites } from './MoteGroupInvitePicker.js'
 import { SemanticIcon } from '../theme/semantic-icon.js'
@@ -99,7 +99,7 @@ export function MoteGroupSettingsFields({ value, members, topicCandidates, rende
 }
 
 type SettingsMethod = 'space.mote.group.update' | 'space.mote.group.members.add' | 'space.mote.group.members.remove'
-type Pending = { [M in SettingsMethod]: { method: M; input: AgentMuxRpcParams<M> } }[SettingsMethod]
+type Pending = { action: string; target: string } & { [M in SettingsMethod]: { method: M; input: AgentMuxRpcParams<M> } }[SettingsMethod]
 type SettingsEdit = { revision: number; baseline: MoteGroupSettingsValue; value: MoteGroupSettingsValue }
 
 function changedSettings({ baseline, value }: SettingsEdit): Partial<MoteGroupSettingsValue> {
@@ -182,8 +182,11 @@ export function MoteGroupDetails({ group, candidates, linkedInvites, topicCandid
       <button type="button" aria-pressed={page === 'settings'} onClick={() => setPage('settings')}>公告与设置</button>
     </nav> : null}
     <div className="mote-group-settings__body">
-    {error && pending ? <Notice tone="warning" heading="原群操作待核对" messageRole="status" density="compact"
-      actions={<Button onClick={() => void submit(pending)} disabled={busy}>核对原操作</Button>}>{error}</Notice> : null}
+    {error && pending ? <Notice tone="unknown" heading={pending.action + ' · ' + pending.target + ' · 结果未确认'} messageRole="status" density="compact"
+      actions={<Button onClick={() => void submit(pending)} disabled={busy}>继续{pending.action}</Button>}>
+      沿用原请求，尚未生效的更改可能会执行。
+      <NoticeDiagnostics text={error} identity={pending.input.operationId} />
+    </Notice> : null}
     {conflictRevision !== null && (page === 'members' || !staleEdit || awaitingRevision) ? <Notice tone="warning" density="compact" messageRole="status"
       actions={awaitingRevision ? <Button onClick={onReload}>重读群资料</Button> : null}>
       {awaitingRevision ? '群资料已更新，正在读取新版本。' : '已读取新版本，请按最新成员和群资料确认本次操作。'}
@@ -206,15 +209,16 @@ export function MoteGroupDetails({ group, candidates, linkedInvites, topicCandid
           <Button disabled={changing} onClick={() => {
             const adminMoteIds = active.filter(item => item.role === 'admin' && item.moteId !== member.moteId).map(item => item.moteId)
             if (member.role !== 'admin') adminMoteIds.push(member.moteId)
-            void submit({ method: 'space.mote.group.update', input: { ...base(), adminMoteIds } })
+            void submit({ method: 'space.mote.group.update', action: member.role === 'admin' ? '撤下管理员' : '设为管理员',
+              target: member.name, input: { ...base(), adminMoteIds } })
           }}>{member.role === 'admin' ? '撤下管理员' : '设为管理员'}</Button>
-          <Button className="mote-group-settings__remove" disabled={changing} onClick={() => void submit({ method: 'space.mote.group.members.remove',
+          <Button className="mote-group-settings__remove" disabled={changing} onClick={() => void submit({ method: 'space.mote.group.members.remove', action: '移出群聊', target: member.name,
             input: { ...base(), memberIds: [member.moteId] } })}>移出</Button>
         </div> : null}
       </div>)}</div>
       {ready ? <MoteGroupInvitePicker candidates={candidates} linked={linkedInvites} active={active} value={invite} onChange={setInvite} disabled={changing}
         renderAvatar={member => <MoteGroupMemberAvatar member={member} render={renderMoteAvatar} size="small" />}
-        onInvite={members => void submit({ method: 'space.mote.group.members.add', input: { ...base(), members } })} /> : null}
+        onInvite={members => void submit({ method: 'space.mote.group.members.add', action: '邀请成员', target: members.length + ' 位成员', input: { ...base(), members } })} /> : null}
     </> : <>
       {staleEdit && !changing ? <Notice tone="warning" density="compact" messageRole="status"
         actions={<Button onClick={() => {
@@ -234,7 +238,7 @@ export function MoteGroupDetails({ group, candidates, linkedInvites, topicCandid
         if (!edit) return
         const { announcement, ...changes } = changedSettings(edit)
         if (announcement === undefined && !Object.keys(changes).length) { setEdit(null); return }
-        void submit({ method: 'space.mote.group.update', input: { ...base(), expectedRevision: edit.revision, ...changes,
+        void submit({ method: 'space.mote.group.update', action: '保存群资料', target: group.name, input: { ...base(), expectedRevision: edit.revision, ...changes,
           ...(announcement === undefined ? {} : { announcement: announcement.trim() || null }) } })
       }}>保存群资料</Button>
     </>}

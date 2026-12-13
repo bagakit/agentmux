@@ -1,4 +1,4 @@
-import { NoticeDetails } from '@agentmux/client-ui/components/Notice'
+import { NoticeDetails, NoticeDiagnostics } from '@agentmux/client-ui/components/Notice'
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import type { MobileConversationClient } from './mobile-conversation-client'
 import type { MobileConnection } from './use-hosted-conversation'
@@ -30,7 +30,9 @@ export function MobileConversationStatusDetails({ status, onConnection, returnTo
   status: MobileConversationStatus; onConnection(): void; returnToConversation?(): void
 }) {
   const historical = status.metadata.state === 'retired'
-  const connectionIssue = status.connection.issue ?? (status.connection.state !== 'connected' ? status.connection.message : null)
+  const { connection, agentSessionId } = status
+  const diagnostic = connection.diagnostic ?? connection.issue
+  const identity = agentSessionId ?? ''
   const retryReading = status.retryReading
   const read = (action: (afterActivation?: boolean) => Promise<unknown>) => {
     void action(Boolean(returnToConversation))
@@ -43,15 +45,19 @@ export function MobileConversationStatusDetails({ status, onConnection, returnTo
       : status.metadata.state === 'deleted' ? <p>这段记录已删除。本设备保留的草稿和请求仍可查看。</p>
       : status.metadata.state === 'loading' ? <p>正在读取对话信息。</p>
       : status.metadata.state === 'unconfirmed' ? <p>暂时读不到对话信息。草稿会保留，可重新核对这段对话。</p> : null}
-    {connectionIssue ? <div className="mobile-session-diagnostic__source"><h4>Mac 连接</h4><p>{status.connection.state === 'connected' ? '连接状态暂未确认，对话和草稿会保留。' : status.connection.message}</p>
-      {status.connection.issue ? <NoticeDetails scrollOnOpen={false} summary="连接详情"><p>{connectionIssue}</p></NoticeDetails> : null}
-      <button type="button" className="mobile-text-button" onClick={onConnection}>查看连接</button></div> : null}
+    {diagnostic || connection.state !== 'connected' ? <div className="mobile-session-diagnostic__source"><h4>Mac 连接</h4>
+      <p>{connection.state === 'connected' ? 'Mac 已连接，部分信息待确认。对话和草稿会保留。' : connection.message}</p>
+      <button type="button" className="mobile-text-button" onClick={onConnection}>查看连接</button>
+      {diagnostic && <NoticeDiagnostics scrollOnOpen={false} summary="连接详情" text={diagnostic} identity={connection.state} copyLabel="复制连接诊断" />}
+    </div> : null}
     {status.readingIssue ? <div className="mobile-session-diagnostic__source"><h4>对话记录</h4><p>暂时未能更新记录，已读内容会保留。</p>
-      <NoticeDetails scrollOnOpen={false} summary="读取详情"><p>{status.readingIssue}</p></NoticeDetails>
-      {retryReading && <button type="button" className="mobile-text-button" onClick={() => read(retryReading)}>{returnToConversation ? '返回并重试原读取' : '重试原读取'}</button>}</div> : null}
+      {retryReading && <button type="button" className="mobile-text-button" onClick={() => read(retryReading)}>{returnToConversation ? '返回并重试原读取' : '重试原读取'}</button>}
+      <NoticeDiagnostics scrollOnOpen={false} summary="读取详情" text={status.readingIssue} identity={identity} copyLabel="复制对话读取诊断" />
+    </div> : null}
     {status.agentIssue ? <div className="mobile-session-diagnostic__source"><h4>Agent 最近报告</h4><p>{status.agentIssue}</p></div> : null}
-    {status.metadata.issue ? <NoticeDetails scrollOnOpen={false} className="mobile-session-diagnostic__source" summary="对话信息详情"><p>{status.metadata.issue}</p></NoticeDetails> : null}
     <button type="button" className="mobile-text-button" onClick={() => read(status.refresh)}>{returnToConversation ? `返回并${readLabel}` : readLabel}</button>
+    {status.metadata.issue && <NoticeDiagnostics scrollOnOpen={false} className="mobile-session-diagnostic__source" summary="对话信息详情"
+      text={status.metadata.issue} identity={identity} copyLabel="复制对话信息诊断" />}
     <NoticeDetails scrollOnOpen={false} summary="对话身份"><code>{status.agentSessionId}</code></NoticeDetails>
   </section>
 }

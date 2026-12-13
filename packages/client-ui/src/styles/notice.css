@@ -63,3 +63,8 @@
     animation: notice-details-reveal var(--dur-fast, 120ms) var(--ease-enter, ease-out);
   }
 }
+
+.ui-notice-diagnostics { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: var(--sp-1, 4px); }
+.ui-notice-diagnostics > .content-copy, .ui-notice .ui-notice__copy-action { max-width: 100%; font-size: var(--fs-meta, 12px); white-space: normal; overflow-wrap: anywhere; }
+.ui-notice-diagnostics > .ui-notice-details[open] { flex-basis: 100%; }
+.ui-notice-diagnostics .ui-notice-details__body > p { margin: var(--sp-1, 4px) 0; white-space: pre-wrap; user-select: text; }

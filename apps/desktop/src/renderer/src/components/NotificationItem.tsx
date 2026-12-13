@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import { Button } from '@agentmux/client-ui/components/Button'
+import { useContentCopyAction } from '@agentmux/client-ui/use-content-copy-action'
 import { NoticeIcon, NoticeSurface } from '@agentmux/client-ui/components/Notice'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { serviceNoticeAriaLive, serviceNoticeTone, type ServiceNoticeKind } from '../lib/service-window-notice'
 import { notificationPreview } from '../lib/notification-preview'
 import { notificationLevels, type notificationTimestamp } from '../lib/notification-center'
 
+const CopyIcon = semanticIconComponent('action.copy')
 const ReadIcon = semanticIconComponent('status.selected')
 const ChevronIcon = semanticIconComponent('navigation.disclosure')
 
@@ -29,26 +30,23 @@ export type NotificationItemProps = {
   subjectHeading?: ReactNode
 }
 
-// Mount-lifetime closures outside the render scope do not retain the first render's props and their owners.
-function useInvalidateOnUnmount(generation: RefObject<number>) {
-  useEffect(() => () => { ++generation.current }, [generation])
+// Mount only for the open original. A copy receipt cannot follow a changed body or a new reader.
+function NotificationCopy({ detail }: { detail: string }) {
+  const copy = useContentCopyAction(detail, copyTextToClipboard)
+  const busy = copy.state === 'copying'
+  return <div className="notification-item__copy">
+    <button type="button" className="content-copy" aria-disabled={busy || undefined} aria-busy={busy || undefined}
+      onClick={() => void copy.copy(detail)}>
+      <CopyIcon size={13} aria-hidden="true" />Copy details
+    </button>
+    <span role="status">{busy ? 'Copying…' : copy.state === 'copied' ? 'Copied'
+      : copy.state === 'failed' ? `Copy failed: ${presentError(copy.error)}. Select Copy details to try again.` : null}</span>
+  </div>
 }
 
 /** Shared compact presentation. Reading, copying and navigation never settle the original issue. */
 export function NotificationItem({ title, kind, detail, summary, impact, children, action, actions, eventId, noticeId, unread, onRead, timestamp, occurrences, subjectHeading }: NotificationItemProps) {
-  const [copy, setCopy] = useState<{ detail: string; label: string } | null>(null)
   const [expanded, setExpanded] = useState(false)
-  const generation = useRef(0), currentDetail = useRef(detail)
-  if (currentDetail.current !== detail) { currentDetail.current = detail; ++generation.current }
-  useInvalidateOnUnmount(generation)
-  async function copyDetails() {
-    const action = ++generation.current
-    setCopy({ detail, label: 'Copying…' })
-    let failure: unknown
-    const accepted = await copyTextToClipboard(detail, cause => { failure = cause })
-    if (generation.current === action) setCopy({ detail,
-      label: accepted ? 'Copied' : `Copy failed: ${presentError(failure)}` })
-  }
   const volume = serviceNoticeAriaLive(kind)
   const heading = useMemo(() => notificationPreview(title, 'title'), [title])
   return <NoticeSurface as="article" appearance="row" className="notification-item" data-kind={kind} data-unread={unread ?? false} data-event-id={eventId} data-notice-id={noticeId}
@@ -75,12 +73,11 @@ export function NotificationItem({ title, kind, detail, summary, impact, childre
             <ChevronIcon size={12} className="notification-item__disclosure" aria-hidden="true" />
           </summary>
           {expanded ? <div className="notification-item__original" tabIndex={0} aria-label={`Complete details: ${heading}`}>
+            <NotificationCopy detail={detail} />
             {title !== heading && title !== summary && !detail.includes(title) ? <p>{title}</p> : null}
             {summary && !detail.includes(summary) ? <p>{summary}</p> : null}
             {impact && !detail.includes(impact) ? <p>{impact}</p> : null}
             {children ?? <p>{detail}</p>}
-            <Button type="button" disabled={copy?.detail === detail && copy.label === 'Copying…'} onClick={() => void copyDetails()}>Copy details</Button>
-            {copy?.detail === detail ? <span role="status">{copy.label}</span> : null}
           </div> : null}
         </details>
         {unread && onRead ? <button type="button" className="notification-item__read" aria-label={`Mark read: ${heading}`} title={`Mark read: ${heading}`} onClick={onRead}><ReadIcon size={14} /></button> : null}

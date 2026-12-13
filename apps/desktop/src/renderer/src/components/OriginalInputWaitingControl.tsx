@@ -2,7 +2,7 @@ import { canWakeOwnedInput } from '../lib/owned-input-wait'
 import { useEffect, useRef, useState } from 'react'
 import type { AgentInputSubmissionReceipt, AgentInputWaitRef, AgentInputWaitStopReceipt, AgentPromptInputKey } from '@agentmux/core'
 import { agentPromptInputId } from '@agentmux/core/prompt-condition'
-import { originalInputAcceptance, originalInputCanRejoin, originalInputIsInspectionOnly } from '@agentmux/core/input-receipt-projection'
+import { originalInputAcceptance, originalInputCanRejoin, originalInputIsInspectionOnly, projectInputReceipt } from '@agentmux/core/input-receipt-projection'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { api } from '../lib/api'
@@ -16,6 +16,13 @@ const stopMessages: Record<AgentInputWaitStopReceipt['outcome'], string> = {
   'observation-stopped': '已停止等待观察；原输入可能已派发，未撤回。',
   'already-settled': '原输入已结束等待；请检查原输入结果。',
   'stale-generation': '等待批次已变化；未停止新的等待。重新打开详情查看当前等待。'
+}
+
+// Parent refreshes and explicit checks can complete in either order. Only Core can
+// order these observations, including two reads of the same waiting generation.
+function observe(previous: AgentInputSubmissionReceipt, next: AgentInputSubmissionReceipt) {
+  try { return { value: projectInputReceipt(previous, next), conflict: false } }
+  catch { return { value: previous, conflict: true } }
 }
 
 /** The original Core journal owns waiting and its recovery. A repeated explicit click uses the same original action identity. */
@@ -33,14 +40,20 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nati
   const [rejoined, setRejoined] = useState(false)
   const [rejoinUnconfirmed, setRejoinUnconfirmed] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [checked, setChecked] = useState<{ source: AgentInputSubmissionReceipt; value: AgentInputSubmissionReceipt | null } | null>(null)
+  const [checked, setChecked] = useState<'read' | 'missing' | null>(null)
+  const [latest, setLatest] = useState({ source: receipt, value: receipt, conflict: false })
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
-  const observed = checked?.source === receipt ? checked.value ?? receipt : receipt
+  if (latest.source !== receipt) setLatest({ source: receipt, ...observe(latest.value, receipt) })
+  function record(result: AgentInputSubmissionReceipt | null) {
+    setChecked(result ? 'read' : 'missing')
+    if (result) setLatest(current => ({ source: current.source, ...observe(current.value, result) }))
+  }
+  const { value: observed, conflict } = latest
   const changed = referenceKey(observed.ref) !== referenceKey(ref)
   const accepted = originalInputAcceptance(observed, nativeAdmitted)
   const inspectOnly = !accepted && !changed && originalInputIsInspectionOnly(observed)
-  const enabled = !accepted && !changed && observed.status === 'waiting' && observed.control.state === 'enabled'
-  const needsRejoin = !accepted && !changed && (originalInputCanRejoin(observed) || canWakeOwnedInput(observed))
+  const enabled = !conflict && !accepted && !changed && observed.status === 'waiting' && observed.control.state === 'enabled'
+  const needsRejoin = !conflict && !accepted && !changed && (originalInputCanRejoin(observed) || canWakeOwnedInput(observed))
   const handoff = observed.continuation === 'continue-handoff'
   const retry = observed.status === 'not-applied'
   const actionLabel = retry ? (showReceipt ? 'Retry original message' : '重试原消息')
@@ -66,7 +79,7 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nati
         const result = retry ? await api.sessions.rejoinInputWaiting(control, ref) : await api.sessions.rejoinInputWaiting(control, ref, "wake-only")
         if (!alive.current) return
         if (JSON.stringify(inputKey(result.key)) !== JSON.stringify(inputKey(ref.key))) throw new Error('接回回执与原输入不匹配。')
-        setChecked({ source: receipt, value: result }); setRejoined(true); setRejoinUnconfirmed(false)
+        record(result); setRejoined(true); setRejoinUnconfirmed(false)
       } else {
         // The original journal may be the only remaining surface for this input.
         // Ask for adoption evidence only on the explicit check of that exact key.
@@ -75,7 +88,7 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nati
         if (result && JSON.stringify(inputKey(result.key)) !== JSON.stringify(inputKey(ref.key))) {
           throw new Error('检查结果与原输入不匹配。')
         }
-        setChecked({ source: receipt, value: result })
+        record(result)
         if (result) setRejoinUnconfirmed(false)
       }
       if (alive.current) await refresh()
@@ -89,8 +102,18 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nati
     }
   }
 
-  if (!showReceipt && !enabled && !needsRejoin && !inspectOnly && observed.status !== 'launch-carried' && !changed && !ack && !checked && !error && !busy) return null
+  if (!showReceipt && !enabled && !needsRejoin && !inspectOnly && observed.status !== 'launch-carried' && !changed && !conflict && !ack && !checked && !error && !busy) return null
   const explanation = showReceipt ? originalInputExplanation(accepted ? 'admitted' : observed.status, observed.control.waiting) : null
+  const known = accepted ? '原输入已被 Agent 接收。'
+    : observed.status === 'stopped' ? '原输入已停止等待。'
+    : observed.status === 'launch-carried' ? '恢复启动已携带消息，Agent 是否接收未确认。不会重新发送这条消息。'
+    : observed.status === 'terminal-confirmed' ? '原输入已写入终端；Agent 是否接收仍未确认。'
+    : observed.status === 'not-applied' ? '原输入未应用。' : null
+  const observation = checked === 'missing'
+    ? known ? showReceipt || changed ? '本次未读到回执，已保留此前的记录。' : `本次未读到回执。此前记录显示，${known}`
+      : '未读到原输入回执，本次检查结果仍未确认。'
+    : !showReceipt && !changed && (checked || observed.status === 'launch-carried')
+      ? known ?? (observed.status === 'waiting' ? '原输入仍在等待。' : '原输入结果未确认。') : null
   return <section className="original-input-waiting" aria-label="原输入等待操作" data-original-input-waiting data-show-receipt={showReceipt || undefined}>
     {explanation ? <><strong>{explanation.title}</strong><small>{explanation.detail}</small></> : null}
     <div className="original-input-waiting__actions">
@@ -105,13 +128,8 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nati
     {ack ? <p role="status" data-input-stop-outcome={ack.outcome}>{ack.outcome === 'already-settled' && receipt.status === 'waiting'
       ? '上方等待状态是此前观测。原输入已结束等待；请检查原输入结果。' : stopMessages[ack.outcome]}</p> : null}
     {changed && ack?.outcome !== 'stale-generation' ? <p role="status" data-input-wait-generation>等待批次已变化；当前操作仍绑定原批次。重新打开详情可查看新的等待。</p> : null}
-    {(!showReceipt || checked?.value === null) && (checked || observed.status === 'launch-carried') && !changed ? <p role="status" data-input-wait-observation>{checked?.value === null ? '未读到原输入回执，结果仍未确认。'
-      : accepted ? '原输入已被 Agent 接收。'
-      : observed?.status === 'waiting' ? '原输入仍在等待。'
-      : observed?.status === 'stopped' ? '原输入已停止等待。'
-      : observed?.status === 'launch-carried' ? '恢复启动已携带消息，Agent 是否接收未确认。不会重新发送这条消息。'
-      : observed?.status === 'terminal-confirmed' ? '原输入已写入终端；Agent 是否接收仍未确认。'
-      : observed?.status === 'not-applied' ? '原输入未应用。' : '原输入结果未确认。'}</p> : null}
+    {observation ? <p role="status" data-input-wait-observation>{observation}</p> : null}
+    {conflict ? <p role="status" data-input-wait-error>原输入回执不一致，已保留上次结果。请检查原输入。</p> : null}
     {error ? <p role="status" data-input-wait-error>{error}</p> : null}
   </section>
 }

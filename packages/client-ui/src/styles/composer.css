@@ -119,8 +119,8 @@
 .queued-message-body__images { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .queued-message-body__images img { display: block; max-width: 100%; max-height: 96px; object-fit: contain; }
 .queued-message-body__attachments, .queued-message-hint { font-size: var(--fs-meta); color: var(--text-3); line-height: 1.5; }
-.queued-message-tools { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; padding-block: 0 6px; }
-.queued-message-tools .composer-tool { display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: auto; min-width: 0; min-height: 26px; padding-inline: 7px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text-2); font: inherit; white-space: nowrap; }
+.queued-message-tools { display: flex; gap: 3px; align-items: center; flex-wrap: wrap; padding-block: 0 4px; }
+.queued-message-tools .composer-tool { display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: auto; min-width: 0; min-height: 26px; padding-inline: 4px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text-2); font: inherit; white-space: nowrap; }
 .queued-message-tools .composer-tool:disabled { opacity: .55; cursor: default; }
 .queued-message-tools .composer-tool:is(:hover, :focus-visible):enabled { color: var(--text); background: var(--surface-3); }
 .composer-pending__details .message-delivery-failure[data-pending] { padding-top: 8px; }
@@ -128,7 +128,7 @@
 .composer-pending__details .message-delivery-failure__next { color: var(--text); font-weight: 500; }
 .composer-pending__details .message-delivery-failure__actions { margin-top: 8px; }
 .composer-pending__details .message-delivery-failure[data-pending] > .message-delivery-failure__actions button {
-  width: auto; height: auto; min-height: 28px; padding-inline: 9px; font-size: var(--fs-meta); white-space: nowrap;
+  width: auto; height: auto; min-height: 28px; padding-inline: 7px; font-size: var(--fs-meta); white-space: nowrap;
 }
 .composer-pending__details .message-delivery-failure__actions :is(.composer-pending__send, .composer-pending__recover) {
   color: var(--green-text); border-color: var(--green-line); background: var(--green-bg);
@@ -136,7 +136,7 @@
 .composer-pending__details .message-delivery-failure__actions :is(.composer-pending__send, .composer-pending__recover):hover:enabled { background: var(--green-bg-hover); }
 .composer-pending__details .message-delivery-failure__actions [data-copy-state='copied'] { color: var(--green-text); }
 .composer-pending__details .message-delivery-failure > .queued-message-original { margin-top: 10px; border-top: 1px solid var(--line-soft); }
-.composer-pending__details .queued-message-tools .composer-tool { border: none; padding-block: 0; font: var(--fs-meta)/1.5 var(--font-ui); }
+.composer-pending__details .queued-message-tools .composer-tool { background: transparent; border: none; padding-block: 0; font: var(--fs-meta)/1.5 var(--font-ui); }
 .composer-pending__details .queued-message-tools .composer-tool:disabled { cursor: default; }
 .composer-pending__details .queued-message-hint { color: var(--text-2); }
 

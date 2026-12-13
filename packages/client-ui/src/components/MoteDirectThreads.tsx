@@ -3,7 +3,7 @@ import type { AgentMuxRpcParams, AgentMuxRpcResult, MoteDirectMessage, MoteDirec
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { Button } from './Button.js'
 import * as Dialog from './Modal.js'
-import { Notice } from './feedback/Notice.js'
+import { Notice, NoticeDiagnostics } from './feedback/Notice.js'
 import { MoteAssignmentDetails, MoteAssignmentMessage, MoteAssignmentProgress, moteAssignmentDeliveryLabel, type MoteAssignmentTarget } from './MoteAssignment.js'
 import '../styles/mote-direct.css'
 
@@ -43,6 +43,8 @@ export function MoteDirectThreads({ mote, active, inline = false, read, readGrou
   const [more, setMore] = useState<MoteDirectThread[]>([])
   const [listCursor, setListCursor] = useState<number | null | undefined>(undefined)
   const [pageLoading, setPageLoading] = useState(false)
+  const [moreIssue, setMoreIssue] = useState('')
+  const [olderIssue, setOlderIssue] = useState('')
   const pageGeneration = useRef(0)
   const returnFocus = useRef<HTMLButtonElement | null>(null)
   const returnToReport = useRef<string | null>(null)
@@ -109,7 +111,7 @@ export function MoteDirectThreads({ mote, active, inline = false, read, readGrou
   const pick = (id: string | null) => {
     pageGeneration.current++
     setPageLoading(false)
-    setDetail(null); setDetailIssue(''); setOlder([]); setCursor(undefined); setSelected(id); setSelectedAssignment(null)
+    setDetail(null); setDetailIssue(''); setOlderIssue(''); setOlder([]); setCursor(undefined); setSelected(id); setSelectedAssignment(null)
   }
   const changeOpen = (next: boolean) => {
     if (next) { setOpen(true); return }
@@ -137,8 +139,8 @@ export function MoteDirectThreads({ mote, active, inline = false, read, readGrou
   const moreThreads = listCursor === undefined ? list?.nextBeforeSequence : listCursor
   const moreMessages = cursor === undefined ? detail?.nextBeforeSequence : cursor
   useEffect(() => {
-    if (active) onCount?.({ value: list ? threads.length : null, more: Boolean(moreThreads), unavailable: Boolean(issue) })
-  }, [active, list !== null, threads.length, moreThreads, issue, onCount])
+    if (active) onCount?.({ value: list ? threads.length : null, more: Boolean(moreThreads), unavailable: Boolean(issue || moreIssue) })
+  }, [active, list !== null, threads.length, moreThreads, issue, moreIssue, onCount])
   const recent = [
     ...(list?.threads ?? []).flatMap(thread => {
       const original = thread.lastAssignment
@@ -156,15 +158,20 @@ export function MoteDirectThreads({ mote, active, inline = false, read, readGrou
       if (selected && moreMessages) {
         const past = await read('space.mote.direct.inspect', { mote, threadId: selected, beforeSequence: moreMessages, limit: 30 })
         if (generation === pageGeneration.current) {
-          setOlder(previous => mergeMessages(previous, past.messages)); setCursor(past.nextBeforeSequence); setDetailIssue('')
+          setOlder(previous => mergeMessages(previous, past.messages)); setCursor(past.nextBeforeSequence); setOlderIssue('')
         }
       } else if (!selected && moreThreads) {
         const past = await read('space.mote.direct.list', { mote, beforeSequence: moreThreads, limit: 12 })
         if (generation === pageGeneration.current) {
-          setMore(values => [...values, ...past.threads]); setListCursor(past.nextBeforeSequence); setIssue('')
+          setMore(values => [...values, ...past.threads]); setListCursor(past.nextBeforeSequence); setMoreIssue('')
         }
       }
-    } catch (error) { if (generation === pageGeneration.current) (selected ? setDetailIssue : setIssue)(issueText(error)) }
+    } catch (error) {
+      if (generation !== pageGeneration.current) return
+      // Refreshing the newest page cannot verify the failed page or move its retry cursor.
+      if (selected) { setCursor(moreMessages); setOlderIssue(issueText(error)) }
+      else { setListCursor(moreThreads); setMoreIssue(issueText(error)) }
+    }
     finally { if (generation === pageGeneration.current) setPageLoading(false) }
   }
   const face = (id: string, name: string) => renderAvatar?.(id, name) ?? Array.from(name)[0]
@@ -174,9 +181,13 @@ export function MoteDirectThreads({ mote, active, inline = false, read, readGrou
   const title = assignment ? '作业与回报' : currentPeer?.name ?? 'Mote 私聊'
   const body = assignment ? <MoteAssignmentDetails key={assignment.messageId} target={assignment} initialReply={selectedAssignment?.anchor} />
     : selected ? <div className="mote-direct-panel__body" aria-label="私聊消息">
-      {detailIssue && <Notice density="compact" heading="私聊暂未更新">{detailIssue}</Notice>}
+      {detailIssue && <Notice tone="unknown" density="compact" messageRole="status" heading="私聊暂未更新，稍后自动重读">
+        <NoticeDiagnostics text={detailIssue} identity={selected} /></Notice>}
       {!detail && !detailIssue && <p role="status">正在读取私聊…</p>}
-      {moreMessages && <Button disabled={pageLoading} onClick={() => void loadOlder()}>更早的消息</Button>}
+      {olderIssue ? <Notice tone="warning" density="compact" messageRole="status" heading="更早的消息未读到"
+        actions={<Button disabled={pageLoading} onClick={() => void loadOlder()}>重读更早的消息</Button>}>
+        <NoticeDiagnostics text={olderIssue} identity={selected} /></Notice>
+        : moreMessages ? <Button disabled={pageLoading} onClick={() => void loadOlder()}>更早的消息</Button> : null}
       {mergeMessages(older, detail?.messages ?? []).map(message => {
         const messageId = assignmentId(message)
         return <MoteAssignmentMessage key={message.id} message={message} own={message.author.moteId === mote.spaceId} opensFromReply={!message.deliveries.length}
@@ -184,7 +195,8 @@ export function MoteDirectThreads({ mote, active, inline = false, read, readGrou
           onOpenAssignment={messageId ? () => setSelectedAssignment({ messageId, anchor: message }) : undefined} />
       })}
     </div> : <div className="mote-direct-panel__body" data-task-layout={renderRow ? 'list' : undefined}>
-      {issue && <Notice density="compact" heading="私聊列表暂未更新">{issue}</Notice>}
+      {issue && <Notice tone="unknown" density="compact" messageRole="status" heading="私聊列表暂未更新，稍后自动重读">
+        <NoticeDiagnostics text={issue} identity={mote.spaceId} /></Notice>}
       {inline && !threads.length && !issue ? <p className="mote-conversation__muted">{list ? '还没有 Mote 私聊。' : '正在读取 Mote 私聊…'}</p> : null}
       {threads.map(entry => {
         const peer = entry.participants.find(person => person.moteId !== mote.spaceId)
@@ -199,7 +211,10 @@ export function MoteDirectThreads({ mote, active, inline = false, read, readGrou
           </>}
         </button>
       })}
-      {moreThreads && <Button disabled={pageLoading} onClick={() => void loadOlder()}>更多私聊</Button>}
+      {moreIssue ? <Notice tone="warning" density="compact" messageRole="status" heading="更多私聊未读到"
+        actions={<Button disabled={pageLoading} onClick={() => void loadOlder()}>重读更多私聊</Button>}>
+        <NoticeDiagnostics text={moreIssue} identity={mote.spaceId} /></Notice>
+        : moreThreads ? <Button disabled={pageLoading} onClick={() => void loadOlder()}>更多私聊</Button> : null}
     </div>
   if (inline) return <section ref={dialog} className="mote-direct-directory" aria-label="Mote 私聊">
     {selected ? <header>{backToList}<h3 ref={reportHeading} tabIndex={-1}>{title}</h3></header> : null}
@@ -237,7 +252,8 @@ export function MoteDirectThreads({ mote, active, inline = false, read, readGrou
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>
-    {active && groupIssue ? <Notice density="compact" heading="群作业暂未更新">{groupIssue}</Notice> : null}
+    {active && groupIssue ? <Notice tone="unknown" density="compact" messageRole="status" heading="群作业暂未更新，稍后自动重读">
+      <NoticeDiagnostics text={groupIssue} identity={mote.spaceId} /></Notice> : null}
     {active && recent.length ? <div className="mote-assignment-progress-list">
       {recent.map(work => <RecentMoteAssignment key={JSON.stringify([work.kind, work.conversationId, work.messageId])}
         {...work} mote={mote} read={read} readGroup={readGroup} openPrivate={(conversationId, messageId, button) => {

@@ -135,6 +135,8 @@
 .agent-interaction:has(.mobile-send-status[data-original-response]) .agent-interaction__actions { opacity: .45; }
 .mobile-send-status__diagnosis { grid-column: 1 / -1; min-width: 0; color: var(--text-2); }
 .mobile-send-status__diagnosis[open] { grid-column: 1 / -1; max-height: min(22dvh, 140px); padding-bottom: 6px; overflow: auto; overscroll-behavior: contain; }
+.mobile-send-status__diagnosis .ui-notice-details__body > p { margin: 0; white-space: pre-wrap; user-select: text; }
+.mobile-send-status__diagnosis :is(.content-copy, .ui-notice-details > summary) { min-height: 44px; }
 .mobile-send-status__diagnosis dl { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 2px 8px; margin: 0 0 4px; }
 .mobile-send-status__diagnosis dt { color: var(--text-3); }
 .mobile-send-status__diagnosis dd { margin: 0; overflow-wrap: anywhere; user-select: text; }

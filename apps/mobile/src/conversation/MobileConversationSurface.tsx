@@ -56,6 +56,8 @@ import { MobileMoteSpeakerAvatar } from './MobileMoteSpeakerAvatar'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import type { AgentMuxSpaceAppearance } from '@agentmux/core/control'
 import './conversation.css'
+import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
+import { NoticeDetails, NoticeDiagnostics } from '@agentmux/client-ui/components/Notice'
 import { DELIVERY_DISMISSAL_STORAGE, MobileNotice, MobileNoticeScope, useMobileNotices } from '../notices/MobileNotice'
 import { useMobileWebAttachmentOwner, useMobileWebUpdateSafetyOwner } from '../mobile-web/update-safety'
 import type { AttachmentPageOwner } from './attachment-page-owner'
@@ -638,7 +640,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
                   {canStop ? <button type="button" onClick={() => { void stopManualInput(key, original) }}>
                     {original.manualInput!.stopIntent && !original.manualInput!.stopReceipt ? '重试停止等待' : '停止等待'}</button> : null}
                   {canResend ? <button type="button" onClick={() => { clearDismissedForOperation(); void submit(true, original, key) }}>重新发送</button> : null}
-                  {key !== attemptKey ? <button type="button" onClick={() => { void platform.copyText(original.draft, error => setCopyNotice(errorMessage(error))) }}>复制正文</button> : null}
+                  {key !== attemptKey && <ContentCopyButton text={original.draft} identity={original.operationId} label="复制正文" actionLabel="复制正文" />}
                   {onShowTerminal ? <button type="button" onClick={onShowTerminal}>终端</button> : null}
                 </>}
                 copyText={text => platform.copyText(text, () => {})} />}
@@ -658,14 +660,16 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           {original.phase !== 'sending' ? <details className="mobile-send-status__diagnosis"><summary>发送详情</summary>
             <p>{original.movedToDraft ? '原投递结果仍可核对，编辑器中的草稿可另行发送。'
               : (original.moteMain || original.mainThread) ? '可以核对这次发送的原始结果。' : original.phase === 'unknown' ? 'Mac 尚未确认这次发送；正文已保留。核对后可重试同一次请求。' : '这条消息尚未发送；正文已保留，可核对原因后重试。'}</p>
-            <details><summary>消息正文</summary><pre>{original.draft}</pre>
-              <button type="button" onClick={() => { void platform.copyText(original.draft, error => setCopyNotice(`正文没有复制：${errorMessage(error)}`))
-                .then(copied => { if (copied) setCopyNotice('已复制正文。') }) }}>复制正文</button>
-            </details>
-            <details><summary>技术信息</summary><p role="alert">{original.message}</p>
+            <NoticeDetails summary="消息正文"><pre>{original.draft}</pre>
+              <ContentCopyButton text={original.draft} identity={original.operationId} label="复制正文" actionLabel="复制正文" />
+            </NoticeDetails>
+            <NoticeDetails summary="技术信息">
+              <p>{original.message}</p>
               <dl><dt>操作</dt><dd>{original.operationId}</dd><dt>运行</dt><dd>{original.runId ?? '尚未确认'}</dd></dl>
-              {original.logId ? <DeliveryLogDetails log={diagnostics.get(original.logId)} logId={original.logId} copyText={text => platform.copyText(text, error => setCopyNotice(errorMessage(error)))} /> : null}
-            </details>
+              <ContentCopyButton identity={original.operationId} label="复制发送诊断" actionLabel="复制诊断"
+                text={[`操作 ${original.operationId}`, `运行 ${original.runId ?? '尚未确认'}`, original.logId && `logid: ${original.logId}`, original.message].filter(Boolean).join('\n')} />
+              {original.logId && <DeliveryLogDetails key={original.logId} log={log} logId={original.logId} copyText={text => platform.copyText(text, () => {})} />}
+            </NoticeDetails>
             {onShowTerminal ? <button type="button" onClick={onShowTerminal}>终端</button> : null}
           </details> : null}</>}
         </aside>
@@ -694,8 +698,9 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     <section className="mobile-conversation" aria-label="会话" data-agent-surface-mode="activity" data-agent-session-id={agentSessionId ?? ''}>
       {readers}
       {questionCapability.issue ? <MobileNotice identity={[questionCapability.issue]} className="mobile-conversation__notice" role="status">
-        异步问题能力观察未确认，普通输入照常可用。{questionCapability.issue}
+        异步问题能力观察未确认，普通输入照常可用。
         <button type="button" onClick={() => redraw(value => value + 1)}>重新核对问题能力</button>
+        <NoticeDiagnostics text={questionCapability.issue} identity={agentSessionId ?? undefined} copyLabel="复制问题能力诊断" />
       </MobileNotice> : null}
       {local.notice ? <MobileNotice identity={[local.notice]} className="mobile-conversation__notice" role="status">{local.notice}
         {local.canSave ? <button type="button" onClick={() => { void local.save().then(() => { if (mounted.current) redraw(value => value + 1) }); redraw(value => value + 1) }}>重试保存</button> : null}
@@ -863,7 +868,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           />
         <div className="mobile-composer-feedback">
         {preparationIssue ? <MobileNotice identity={[agentSessionId,preparationIssue]} role="status" className="mobile-compact-notice">{preparationDetail
-          ? <details><summary>{preparationIssue}</summary><p className="mobile-compact-notice__detail">{preparationDetail}</p></details>
+          ? <NoticeDiagnostics summary={preparationIssue} text={preparationDetail} identity={agentSessionId ?? undefined} copyLabel="复制输入准备诊断" />
           : <p>{preparationIssue}</p>}</MobileNotice> : null}
         {attempt && showAttempt && !representedByConversation(attempt) ? renderPromptAttempt([attemptKey, attempt]) : null}
         {unsent.length ? <details className="mobile-retained-prompts">

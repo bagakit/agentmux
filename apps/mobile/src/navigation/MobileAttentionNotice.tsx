@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { NoticeDiagnostics } from '@agentmux/client-ui/components/Notice'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { MobileNotice } from '../notices/MobileNotice'
@@ -17,7 +18,7 @@ export function MobileAttentionNotice({ issue, owner, retry }: { issue: string; 
       <MobileSheetHeader onClose={() => setOpen(false)} title="需要你列表尚未确认" closeLabel="关闭需要你列表信息" />
       <Dialog.Description id={description}>保留了最近一次列表，数量可能已变化；你可以继续对话，也可以重新读取。</Dialog.Description>
       <button type="button" className="mobile-text-button" onClick={retry}><SemanticIcon name="action.refresh" size={16} />重新读取需要你列表</button>
-      <details className="mobile-directory-technical"><summary>技术信息</summary><p>{issue}</p></details>
+      <NoticeDiagnostics className="mobile-directory-technical" summary="技术信息" text={issue} copyLabel="复制需要你列表诊断" />
     </Dialog.Content></Dialog.Portal>
   </Dialog.Root>
 }

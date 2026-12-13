@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
-import { NoticeSurface } from '@agentmux/client-ui/components/Notice'
+import { NoticeDiagnostics, NoticeSurface } from '@agentmux/client-ui/components/Notice'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 
 export const DELIVERY_DISMISSAL_STORAGE = 'agentmux-mobile-dismissed-delivery-v1'
@@ -75,7 +75,7 @@ export function MobileAvatarNoticeOutlet({ header = false }: { header?: boolean 
         {entries.length > 1 && <strong>{entry.name}</strong>}
         <p>图标暂未显示，仍可继续使用。</p>
         {entry.retry ? <button type="button" onClick={entry.retry}>重新读取头像</button> : <p>连接可用后可重新读取。</p>}
-        <details><summary>技术信息</summary><p>{entry.issue}</p></details>
+        <NoticeDiagnostics summary="技术信息" text={entry.issue} identity={entry.key} copyLabel={`复制${entry.name}的头像诊断`} />
       </section>)}</div>
     </details>
   </MobileNotice>}</div>
@@ -127,7 +127,7 @@ export function MobileNoticeRestore({ onRestored }: { onRestored?(): void }) {
   const notices = useMobileNotices()
   return <div className="mobile-notice-settings">
     {notices?.hasDismissed ? <>
-      <p>恢复显示后，可在原位置查看提醒和可用操作。</p>
+      <p>有已收起的提醒。恢复后可在原处查看和处理。</p>
       <button type="button" className="mobile-secondary" onClick={() => { notices.restore(); onRestored?.() }}>恢复已收起提醒</button>
     </> : <p>没有已收起的提醒。</p>}
   </div>

@@ -16,8 +16,10 @@ export function useComposerFeedback(scope: string) {
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
+  const pending = useRef(new Map<string | Action, symbol>()).current
   const currentScope = useRef({ scope, generation: 0 })
   if (currentScope.current.scope !== scope) {
+    pending.clear()
     currentScope.current = { scope, generation: currentScope.current.generation + 1 }
   }
   const generation = currentScope.current.generation
@@ -28,20 +30,28 @@ export function useComposerFeedback(scope: string) {
     const message = presentMessageDeliveryFailure({ error, context: 'tool', operation: target?.operation }).state
     const entry: Failure = { generation, source, message, error, ...target }
     if (retry) {
-      let running = false
-      entry.retry = async () => {
-        if (running || !isCurrent() || target?.canRetry?.() === false) return
-        running = true
-        try { await run(retry, source, target, entry) } finally { running = false }
+      entry.retry = () => {
+        if (!isCurrent() || pending.has(source ?? retry) || target?.canRetry?.() === false) return
+        void run(retry, source, target, entry)
       }
     }
     setFailure(entry)
   }
   async function run(action: Action, source: string | Action = action, target: Target = { operation: 'tool' }, prior = failure): Promise<void> {
+    if (!isCurrent()) return
+    // Independent actions can overlap. Only the latest invocation of this source owns its feedback.
+    const attempt = Symbol()
+    pending.set(source, attempt)
     try {
       await action()
-      if (isCurrent() && prior?.source === source) setFailure(current => current === prior ? null : current)
-    } catch (error) { report(error, action, source, target) }
+      if (pending.get(source) === attempt && isCurrent() && prior?.source === source) {
+        setFailure(current => current === prior ? null : current)
+      }
+    } catch (error) {
+      if (pending.get(source) === attempt) report(error, action, source, target)
+    } finally {
+      if (pending.get(source) === attempt) pending.delete(source)
+    }
   }
   const current = failure?.generation === generation ? failure : null
   const shown = current?.canRetry?.() === false ? { ...current, retry: undefined } : current
