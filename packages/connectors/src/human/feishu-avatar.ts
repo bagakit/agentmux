@@ -1,7 +1,11 @@
-/** Only fetch native chat thumbnails. Neither credential nor redirect may follow an avatar URL. */
+/** Only fetch native thumbnails. Neither credential nor redirect may follow an avatar URL. */
 export async function feishuConversationAvatar(chat: Record<string, unknown>, id: string, current: () => Promise<void>, signal: AbortSignal) {
   if (chat.chat_id !== undefined && chat.chat_id !== id || typeof chat.avatar !== 'string') return
-  const url = URL.parse(chat.avatar)
+  return thumbnail(chat.avatar, current, signal)
+}
+
+async function thumbnail(value: string, current: () => Promise<void>, signal: AbortSignal) {
+  const url = URL.parse(value)
   if (!url || url.protocol !== 'https:' || url.username || url.password || url.port ||
       !/\.(?:feishucdn\.com|larksuitecdn\.com|feishu\.cn|larksuite\.com|larkofficeimg\.com)$/u.test(url.hostname) ||
       !/^\/static-resource\/v1\/[\w+:.\-]{1,500}~?$/u.test(url.pathname)) return
@@ -21,4 +25,26 @@ export async function feishuConversationAvatar(chat: Record<string, unknown>, id
     chunks.push(chunk)
   }
   return 'data:' + mime + ';base64,' + Buffer.concat(chunks).toString('base64')
+}
+
+// User-authorized contact lookup. Accept only identities requested for this
+// page. Contact details and original URLs never leave the adapter.
+export const contactsPath = '/contact/v3/users/batch'
+export async function feishuProfiles(senderIds: readonly string[], read: (ids: string[]) => Promise<Record<string, unknown>>,
+  current: () => Promise<void>, signal: AbortSignal) {
+  const ids = [...new Set(senderIds.filter(id => /^ou_[\w-]{1,128}$/u.test(id)))]
+  if (!ids.length || ids.length > 8) return []
+  const { items } = await read(ids)
+  if (!Array.isArray(items) || items.length > ids.length) return []
+  const pending = new Set(ids)
+  // The single contact batch caps concurrent native thumbnail reads at eight.
+  const profiles = await Promise.all(items.map(async row => {
+    const senderId: unknown = row?.open_id
+    if (typeof senderId !== 'string' || !pending.delete(senderId)) return
+    const name = typeof row.name === 'string' && row.name.length <= 256 && !/[\p{Cc}]/u.test(row.name) && row.name.trim()
+    const avatar = row.avatar?.avatar_72 || row.avatar?.avatar_240
+    const avatarDataUrl = typeof avatar === 'string' && await thumbnail(avatar,current,signal).catch(() => undefined)
+    if (name || avatarDataUrl) return { senderId, ...(name && { name }), ...(avatarDataUrl && { avatarDataUrl }) }
+  }))
+  return profiles.filter(profile => profile !== undefined)
 }

@@ -35,7 +35,7 @@ export function larkCli(signal?: AbortSignal) {
     return undefined
   }
 
-  async function run(args: string[], params?: Record<string, string>, limit = 512 * 1024, timeoutMs = params ? 20_000 : 10_000, downloadDirectory?: string): Promise<unknown> {
+  async function run(args: string[], params?: Record<string, string | string[]>, limit = 512 * 1024, timeoutMs = params ? 20_000 : 10_000, downloadDirectory?: string): Promise<unknown> {
     signal?.throwIfAborted()
     if (!env.PATH) throw unconfirmed()
     const timeout = AbortSignal.timeout(timeoutMs)

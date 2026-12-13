@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { CONTEXT_RESOURCE_LIMIT, type ContextSignal } from '@agentmux/core'
 import { feishuMessageParts, feishuResourceType } from './feishu-content.js'
 import { resourceUnavailable } from './message-resource.js'
-import { feishuConversationAvatar } from './feishu-avatar.js'
+import { contactsPath, feishuConversationAvatar, feishuProfiles } from './feishu-avatar.js'
 import { AgentMuxError, type UserContextChannel } from '@agentmux/core'
 import { chatPage, chats, directSearchPage, directSearchSize, groupSearchPage, joinedGroupTypes, messagePage, messagePageBytes, messages, topicPage, type MessagePath } from './feishu-history.js'
 import { discoveryCursor, discoverySize } from './discovery.js'
@@ -91,10 +91,10 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
   }
   const asUser = ['--as', 'user', '--profile', self.profile, '--json', '--jq', '.']
   // --jq . requires JSON instead of letting the CLI save a binary response.
-  function get(path: typeof identityPath | typeof chats | MessagePath | `/im/v1/chats/${string}`) {
+  function get(path: typeof contactsPath | typeof identityPath | typeof chats | MessagePath | `/im/v1/chats/${string}`) {
     return ['api', 'GET', '/open-apis' + path, ...asUser, '--params', '-']
   }
-  async function read(args: string[], params: Record<string, string> | undefined, assertCurrent?: () => Promise<void>, limit?: number) {
+  async function read(args: string[], params: Record<string, string | string[]> | undefined, assertCurrent?: () => Promise<void>, limit?: number) {
     if (assertCurrent) await assertCurrent()
     check()
     const reply = await cli.run(args, params, limit, 20_000)
@@ -131,6 +131,9 @@ async function verify(account: ReturnType<typeof selection> | undefined, signal?
     },
     read(path: typeof chats | MessagePath, params: Record<string, string>, assertCurrent: () => Promise<void>) {
       return read(get(path), params, assertCurrent, path === chats ? undefined : messagePageBytes)
+    },
+    profiles(ids: string[], assertCurrent: () => Promise<void>) {
+      return read(get(contactsPath), { user_id_type:'open_id', user_ids:ids }, assertCurrent)
     },
     chat(channelId: string, assertCurrent: () => Promise<void>) {
       return read(get(`/im/v1/chats/${encodeURIComponent(channelId)}`), {}, assertCurrent)
@@ -183,6 +186,13 @@ export function createFeishuCliContextChannel(): UserContextChannel {
     async searchGroups(accountId, query, after, assertCurrent, signal) {
       const user = await verify(selection(accountId), signal)
       return groupSearchPage(await user.searchGroups(query, after, assertCurrent), after, 'cli')
+    },
+    async senderProfiles(source, senderIds, current, signal) {
+      if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId)) throw sourceInvalid()
+      return feishuProfiles(senderIds, async ids => {
+        const user = await verify(selection(source.accountId), signal)
+        return user.profiles(ids, current)
+      }, current, signal)
     },
     async conversationAvatar(source, assertCurrent, signal) {
       if (source.adapterId !== adapterId || !/^oc_[\w-]+$/u.test(source.channelId)) throw sourceInvalid()

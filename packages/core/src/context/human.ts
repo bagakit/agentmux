@@ -40,6 +40,10 @@ export type UserContextChannel = {
   backgroundSource?(source: ContextSource): ContextSource | undefined
   /** Optional local thumbnail for the exact user conversation. Return static raster data only, never a URL to fetch. */
   conversationAvatar?(source: ContextSource, assertCurrent: () => Promise<void>, signal: AbortSignal): Promise<string | undefined>
+  /** Optional batch observation of original message authors, using this user account only.
+   * Names are display hints. Images must be static local raster data, never remote URLs. */
+  senderProfiles?(source: ContextSource, senderIds: readonly string[], assertCurrent: () => Promise<void>, signal: AbortSignal):
+    Promise<{ senderId: string; name?: string; avatarDataUrl?: string }[]>
   /** Local account metadata only. No credentials or network requests. */
   accounts?(signal?: AbortSignal): Promise<{ adapterId: string; accountIds: string[]; unconfirmed?: number; custom: boolean; hasDefault: boolean }>
   /** Verify the original user without accessing a conversation. Return the exact connector account ID. */
