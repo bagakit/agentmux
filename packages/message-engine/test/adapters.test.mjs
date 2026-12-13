@@ -309,6 +309,15 @@ test('conformance detects a lost joined wake and a writer bypassing authorizatio
   await assert.rejects(verifyTransport({ keys, ref, key, open: open(true) }), /writer under declined/)
 })
 
+test('scheduler conformance detects the wrong failed job even when both jobs ran', async () => {
+  const first = job(1), second = job(2)
+  await assert.rejects(verifyScheduler({
+    jobs: () => [first, second], blocked: () => false, cancelled: j => j.cancelled,
+    advance: async j => { if (j === second) throw new Error('second failed') },
+    failed: async j => { j.cancelled = true }, report: () => {}
+  }, 'recipient'), /first job/)
+})
+
 test('even a rejected diagnostic sink is surfaced only after the joined work runs', async () => {
   const a = job(1), b = job(2), jobs = [a], seen = []
   const engine = new RecipientScheduler({
