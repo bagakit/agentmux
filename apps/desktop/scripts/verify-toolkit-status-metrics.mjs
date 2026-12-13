@@ -34,7 +34,7 @@ function run(files, pattern, mutation) {
   }
 }
 
-const cases = scope === 'agent' ? 'agent shows|coalesces live' : scope === 'executor' ? 'samples only|caps concurrent|same model colour' : scope
+const cases = scope === 'agent' ? 'agent shows|coalesces live|defaults to all local|pins Decode|groups AgentMux' : scope === 'executor' ? 'samples only|caps concurrent|same model colour' : scope
 run([renderer], cases)
 run([renderer], cases, scope)
 run([renderer], cases)
@@ -48,6 +48,8 @@ if (scope === 'executor') {
 if (scope === 'agent') {
   const timing = ['packages/core/test/model-usage.test.ts']
   run(timing)
+  run(timing, 'first-token latency', 'decode')
+  run([renderer], 'groups AgentMux', 'fleet')
   run(timing, 'overlapping waits', 'waits')
   run(timing, 'first positive report', 'startup')
   run(timing)

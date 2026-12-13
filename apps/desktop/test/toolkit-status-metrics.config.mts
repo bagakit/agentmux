@@ -28,6 +28,16 @@ const mutations: Record<string, { path: string; before: string; after: string }>
     before: "page.nativeSource.nativeSessionId !== nativeSessionId",
     after: "false"
   },
+  decode: {
+    path: 'packages/core/src/model-usage.ts',
+    before: 'measuredMs: first.receipt.ms - ttft',
+    after: 'measuredMs: first.receipt.ms'
+  },
+  fleet: {
+    path: 'apps/desktop/src/renderer/src/lib/usage-sources.ts',
+    before: 'JSON.stringify([hostId, providerId, source.sessionId])',
+    after: 'JSON.stringify([providerId, source.sessionId])'
+  },
   startup: {
     path: 'packages/core/src/model-usage.ts',
     before: 'resetTiming()\n      lastTime = at',
@@ -44,9 +54,9 @@ const mutations: Record<string, { path: string; before: string; after: string }>
     after: 'date.hour'
   },
   executor: {
-    path: 'apps/desktop/src/renderer/src/components/settings/ExecutorModelUsage.tsx',
-    before: "s.control.hostId === scope.hostId",
-    after: "true"
+    path: 'apps/desktop/src/renderer/src/lib/usage-sources.ts',
+    before: "scope.hostId && hostId !== scope.hostId",
+    after: "false"
   },
   'save-receipt': {
     path: 'apps/desktop/src/main/toolkit-bundled.ts',
