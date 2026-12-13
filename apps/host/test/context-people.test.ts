@@ -46,7 +46,7 @@ function fixture(events: ContextSignal[], quota?: number) {
   }
   const first = open()
   first.store.sources.configure({source,enabled:true,retention:'full'})
-  return {...first,path,open,senderProfiles}
+  return {...first,path,open,senderProfiles,channel}
 }
 
 it('deduplicates authors and stores a thumbnail once; ordinary history and another account never receive it',async () => {
@@ -124,4 +124,43 @@ it('fills older archives on an empty personal check and ignores data arriving af
   vi.spyOn(Date,'now').mockReturnValue(Date.now()+310_000)
   await owner.call('context.collect',{source},caller)
   expect((await owner.call('context.history',read,caller)).people?.[0]?.avatarDataUrl).toEqual(avatarDataUrl)
+})
+
+it('reuses observed names across chats on the same account without rewriting old messages or storing bare IDs', async () => {
+  const events = [message(1)]
+  const { owner, store, path, channel } = fixture(events)
+  delete channel.senderProfiles
+  await owner.call('context.collect', { source }, caller)
+  const db = new DatabaseSync(path)
+  try {
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name='personal_people'").get()).toBeUndefined()
+  } finally { db.close() }
+
+  const chat = { ...source, channelId: 'second' }
+  store.sources.configure({ source: chat, enabled: true, retention: 'full' })
+  events[0] = { ...message(2), senderName: 'Maya' }
+  await owner.call('context.collect', { source: chat }, caller)
+  const page = await owner.call('context.history', read, caller)
+  expect(page.people).toEqual([{ senderId: 'same', observedAt: 2, name: 'Maya' }])
+  expect(page.events[0]).not.toHaveProperty('senderName')
+})
+
+it('evicts old thumbnails above the cache budget without dropping people or messages', async () => {
+  const events = [message(1, 'first')]
+  const { owner, path } = fixture(events)
+  await owner.call('context.collect', { source }, caller)
+  const db = new DatabaseSync(path)
+  try {
+    // Fill the remaining slots with older images without issuing 255 provider reads.
+    db.prepare(`WITH RECURSIVE older(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM older WHERE i<255)
+      INSERT INTO personal_people(account,sender,name,observed,image,checked)
+      SELECT 'archive','old-' || i,'Old',i,?,i FROM older`).run(avatarDataUrl)
+    events[0] = message(2, 'second')
+    await owner.call('context.collect', { source }, caller)
+    expect(db.prepare('SELECT count(*) AS profiles,count(image) AS images FROM personal_people').get())
+      .toEqual({ profiles: 257, images: 256 })
+    const page = await owner.call('context.history', read, caller)
+    expect(page.events).toHaveLength(2)
+    expect(page.people?.map(person => person.avatarDataUrl)).toEqual([avatarDataUrl, avatarDataUrl])
+  } finally { db.close() }
 })
