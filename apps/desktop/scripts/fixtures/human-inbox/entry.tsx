@@ -6,6 +6,7 @@ import { DesktopClientUiProvider } from '../../../src/renderer/src/components/De
 import { HumanContextSurface } from '../../../src/renderer/src/components/human-context/HumanContextSurface'
 import { SurfaceSwitch } from '../../../src/renderer/src/components/TopRowChrome'
 import { SettingsNavigation } from '../../../src/renderer/src/components/SettingsNavigation'
+import { projectedText } from '../../../src/renderer/src/components/human-context/MessageContent'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
 import '../../../src/renderer/src/styles/index.css'
@@ -99,6 +100,7 @@ const rows: UserContextResultMap['context.sources']['sources'] = [
 const savedPage = Array.from({ length: 50 }, (_, i) => ({ ...base, collectedAt: null,
   source: { ...account, channelId: 'oc_archive_' + i }, displayName: 'Planning ' + (i + 1) }))
 let paged = false
+let native: UserContextResultMap['context.history']['events'] | undefined
 let collected = false
 let mixed = false
 const other = { ...base, source: { ...account, channelId: 'oc_new' }, displayName: 'New conversation', collectedAt: null }
@@ -113,8 +115,18 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
     const sources = collected ? [{ ...newlySaved, latest: second }, ...rows] : rows
     const list = sources.map(row => row.source.channelId === details.channelId && full ?
       pending ? { ...failed(), latest: withheld } : { ...design, latest: imported ? original : withheld, revision: imported ? 'v3' : 'v2' } : row)
-    if (paged && !('source' in input) && !('after' in input)) data = { sources: savedPage, next: savedPage.at(-1)!.source }
+    if (native) {
+      const {parts,...latest} = native[0]!
+      data = {sources:[{...rows[0],canReadRichHistory:'styled',
+        latest:{...latest,text:projectedText(parts!).slice(0,240)},
+        savedSpan:{earliestAt:native[1]!.at,latestAt:latest.at} }],next:null}
+    }
+    else if (paged && !('source' in input) && !('after' in input)) data = { sources: savedPage, next: savedPage.at(-1)!.source }
     else data = { sources: 'source' in input ? list.filter(item => item.source.channelId === input.source?.channelId) : list, next: null }
+  }
+  else if (method === 'context.history' && native) {
+    if (!('rich' in input) || input.rich !== 'styled') throw Error('The source format did not reach history')
+    data = { source, next:null, events:native }
   }
   else if (method === 'context.history' && 'source' in input && input.source?.channelId === 'C103') {
     if (!('order' in input) || input.order !== 'sent' || !('recent' in input) || !input.recent) throw Error('Expected sent order')
@@ -184,7 +196,7 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
 }
 const proof = { calls, extend() {long=true}, delayNextRead() { holdEarlier = true },
   failRead() { rejectEarlier?.(Error('Could not read earlier messages.')); rejectEarlier = undefined },
-  errors: [] as string[], reset(paginate = false) { paged = paginate; topicImported=false; long=false;calls.length = 0; pending = undefined; mixed = false; collected = false; full = false; imported = false; render(++generation) },
+  errors: [] as string[], reset(paginate = false, sample?: typeof native) { native = sample; paged = paginate; topicImported=false; long=false;calls.length = 0; pending = undefined; mixed = false; collected = false; full = false; imported = false; render(++generation) },
   showMixedHistory() { mixed = true },
   theme(appAppearance: 'light' | 'dark') { updateThemeSelection({ ...config.appearance, appAppearance }) } }
 Object.assign(window, { inboxProof: proof })

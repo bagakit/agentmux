@@ -20,7 +20,7 @@ const receipt = { passed: false, captureOnly: guide || inbox || process.argv.inc
   candidate: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(), mutations: [], inputs: {} }
 const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
 try {
-  for (const file of ['verify-conversation-channels.mjs', ...['entry.tsx', 'main.cjs', ...(inbox ? [] : ['vitest.config.mts']), 'index.html'].map(name => 'fixtures/' + scenario + '/' + name)]) {
+  for (const file of ['verify-conversation-channels.mjs', ...['entry.tsx', 'main.cjs', ...(inbox ? ['native-sample.mjs'] : ['vitest.config.mts']), 'index.html'].map(name => 'fixtures/' + scenario + '/' + name)]) {
     const path = 'apps/desktop/scripts/' + file
     receipt.inputs[path] = sha(await readFile(resolve(root, path)))
   }
@@ -83,6 +83,13 @@ try {
     receipt.inputs[art] = digest
     receipt.compiled[output] = digest
   }
+  if (inbox) {
+    const { nativeSample } = await import('./fixtures/human-inbox/native-sample.mjs')
+    const sample = await nativeSample()
+    const identity = 'packages/connectors/dist/.agentmux-build-identity.json'
+    receipt.inputs[identity] = sha(await readFile(resolve(root,identity)))
+    await writeFile(resolve(temporary, 'native-sample.json'), JSON.stringify(sample))
+  }
   const visual = resolve(evidence, 'visual'); await mkdir(visual)
   const lines = []
   const execution = await runProbeProcess(desktopRequire('electron'), [resolve(fixture, 'main.cjs'), resolve(compiled, 'index.html'), temporary, visual, ...(guide ? ['source-guide'] : [])],
@@ -94,7 +101,7 @@ try {
   assert.deepEqual([...render.frames].sort(), guide
     ? ['route', 'detail', 'hint', 'retention', 'range'].flatMap(view => ['dark', 'light'].flatMap(theme =>
         [1380, 520].map(width => view + '-' + theme + '-' + width + '.png'))).sort()
-    : inbox ? ['footer', 'conversations', 'saved-search', 'timeline', 'sender', 'sender-long', 'author', 'thread', 'thread-import', 'thread-reopened', 'matches', 'search-first', 'searching', 'search-retry', 'search', 'context', 'archive', 'archive-context', 'archive-files', 'archive-long', 'archive-last-context', 'latest', 'earlier', 'metadata', 'details', 'import', 'retry', 'restored', 'mixed', 'delayed', 'account', 'directory', 'collect', 'collected'].flatMap(view => ['dark','light'].flatMap(theme =>
+    : inbox ? ['footer', 'conversations', 'saved-search', 'timeline', 'sender', 'sender-long', 'native-content', 'author', 'thread', 'thread-import', 'thread-reopened', 'matches', 'search-first', 'searching', 'search-retry', 'search', 'context', 'archive', 'archive-context', 'archive-files', 'archive-long', 'archive-last-context', 'latest', 'earlier', 'metadata', 'details', 'import', 'retry', 'restored', 'mixed', 'delayed', 'account', 'directory', 'collect', 'collected'].flatMap(view => ['dark','light'].flatMap(theme =>
         [1360, 1028, 480].map(width => view + '-' + theme + '-' + width + '.png'))).sort()
     : ['draft-check-wide.png', 'draft-check-light-wide.png', 'draft-restored-wide.png', 'draft-restored-light-wide.png', 'overview-wide.png', 'overview-connectors.png', 'connector-picker.png', 'conversation-wide.png', 'mobile-wide.png', 'lark-wide.png', 'lark-original-unknown.png', 'conversation-narrow.png', 'mobile-narrow.png', 'lark-narrow.png',
     ...['automation', 'automation-hooks', ...['group', 'mention', 'direct', 'off', 'light'].map(name => 'automation-preview-' + name), 'automation-target', 'automation-delegation-on', 'automation-delegation-off', 'automation-progress', 'automation-continuation', 'automation-check-in', 'agent-directory', 'human-directory', 'account-default', 'account-custom', 'account-cli', 'account-cli-light', 'account-cli-setup', 'human-directory-light', 'source-ready', 'source-ready-light', 'source-cli', 'source-cli-light', 'source-search', 'source-search-light', 'source-keep', 'source-keep-light', 'source-saved', 'source-saved-light', 'source-change', 'source-manual', 'source-setup', 'source-setup-light', 'source-edit', 'source-backfill', 'source-history', 'source-history-light', 'context-retention', 'context-retention-light', 'context-grant-cli', 'context-grant', 'context-grant-on', 'context-approval', 'context-disclose', 'context-confirm', 'context-lookup', 'context-lookup-unknown', 'context-lookup-revoked', 'context-revoke',
