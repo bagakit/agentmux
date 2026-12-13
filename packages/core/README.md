@@ -52,6 +52,7 @@ JS
 | Agent 间消息与收件 | `./agent-outbound-message`、`./agent-message-render`、`./agent-input-mailbox` | [`message`](guides/modules/message.md) |
 | 空间图、布局与导航 | `./spatial-state`、`./spatial-graph`、`./spatial-layout`、`./control` | [`space`](guides/modules/space.md)、[`app`](guides/modules/app.md) |
 | Goal、Supervisor 委派与 PMO 巡查 | `./goal-delegation`、`./goal-responsibility`、`./goal-patrol`、`./continuous-progress` | [`goal`](guides/modules/goal.md) |
+| 本机 Automation 总览、预览、批量控制与回执 | `AutomationPort`、`AutomationParamsMap`、`AutomationResultMap` | [`automation`](guides/modules/automation.md) |
 | 定时 Prompt | `./schedule`、`./schedule-calendar` | [`schedule`](guides/modules/schedule.md) |
 | Mote | `./mote-chat`、`./mote-dialogue`、`./mote-face`、`./mote-avatar-series` | [`mote`](guides/modules/mote.md) |
 | Notebook、Note 与 Topic | `./notebook-store`、`./notebook-catalog`、`./note-merge`、`./note-history`、`./search` | [`notebook`](guides/modules/notebook.md)、[`topic`](guides/modules/topic.md) |

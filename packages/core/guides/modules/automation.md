@@ -1,7 +1,7 @@
 ---
-summary: "Event hooks and their calendar history for a local Mote"
+summary: "Automation inventory, batch control and local Mote event hooks"
 roles: "Local users, delegated private Main Sessions and authorized event executors"
-when: "Delegate a chat watch, set a hook or check a recorded occurrence"
+when: "Find an arrangement, preview changes, recover a receipt or check event hooks"
 ---
 
 # Automation
@@ -9,6 +9,26 @@ when: "Delegate a chat watch, set a hook or check a recorded occurrence"
 <!-- amux:content -->
 Use [schedule](schedule.md "amux:ref code") for time rules. Provider lifecycle hooks are separate.
 For a request to watch a conversation or stop watching, read [mote-watch](../actions/mote-watch.md "amux:ref code").
+
+## Review arrangements on this Host
+
+Only the original local user can read the inventory or manage batches. An Agent cannot
+inherit these rights from a plan. Existing single-target controls keep their own rules.
+
+1. Read `amux automation list --input FILE` with `{"scope":{"kind":"authorized"},"view":"all"}`.
+   Check coverage. Page by copying nextCursor to cursor with the same scope and filters.
+   A scheduled check does not promise delivery. Confirm task results at their source.
+2. Use `amux automation batch preview --input FILE` with a new batchId, action
+   `pause` or `resume-schedule`, and items with distinct itemId plus each original
+   ref and basis. Select at most 100 items from the same Host. Review effects before applying.
+3. Use `amux automation batch apply --input FILE` with that batchId, planId and only
+   the confirmed ready items. Each needs its itemId and a unique operationId. Pausing
+   does not stop an Agent. Resume continuous progress individually because it checks immediately.
+4. Check each outcome separately. After a lost response use
+   `amux automation batch inspect --input FILE` with the same batchId. Null leaves
+   submission unknown. Do not resubmit or derive a result from the current rule state.
+   Apply and inspect exit nonzero on a missing receipt or any item other than
+   confirmed or unchanged. Read the returned items even on a nonzero exit.
 
 ## Delegate one subscription
 
