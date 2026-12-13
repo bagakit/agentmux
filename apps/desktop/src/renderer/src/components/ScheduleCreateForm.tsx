@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { ComposerTextarea, TextInput } from '@agentmux/client-ui/input'
 import { parseAgentScheduleCalendar, parseAgentScheduleAfterMs, parseAgentScheduleEveryMs } from '@agentmux/core/schedule'
 import type { ContinuousProgressLoop, ContinuousProgressTarget } from '@agentmux/core/continuous-progress-scheduler'
+import { parseScheduleRpcParams } from '@agentmux/core/schedule-rpc'
 import { DateTime } from 'luxon'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { useAppStore } from '../store'
@@ -37,7 +38,7 @@ function draftWhen(form: ScheduleFormDraft) {
 }
 
 export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialMessage, initialMessageContext, onMessageChange, initialDate, records = [],
-  defaultKind = 'daily', calendarEditor, onShowSaved, embedded = false, reviewDestination, onCreated, reviewOriginal = false }: {
+  defaultKind = 'daily', calendarEditor, onShowSaved, embedded = false, reviewDestination, onCreated, onLateSaved, reviewOriginal = false }: {
   draftKey: string; target?: ContinuousProgressTarget | undefined; mote?: { target: MotePreferencesTarget | null; title: string } | undefined; onReceipt(record: ContinuousProgressLoop): void
   initialMessage?: string | undefined; initialMessageContext?: string | undefined; onMessageChange?: ((value: string) => void) | undefined
   initialDate?: string; defaultKind?: ScheduleFormDraft['kind']
@@ -46,7 +47,8 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
   onShowSaved?: ((record: ContinuousProgressLoop) => void) | undefined
   embedded?: boolean
   onCreated?: () => void
-  reviewDestination?: string
+  onLateSaved?: (() => void) | undefined
+  reviewDestination?: string | undefined
   reviewOriginal?: boolean
 }) {
   const [review, setReview] = useState<{ form: ScheduleFormDraft; destination: string }>()
@@ -75,17 +77,13 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
     useLauncherState.getState().setScheduleDraft(draftKey, { form: { ...held, ...patch } })
     if (patch.prompt !== undefined) onMessageChange?.(patch.prompt)
   }
-  const confirmed = (record: ContinuousProgressLoop, request: ScheduleRequest) => {
+  const confirmed = (record: ContinuousProgressLoop, request: ScheduleRequest, current: boolean) => {
+    if (request.action !== 'create') return
+    if (!current) { onLateSaved?.(); return }
     const held = useLauncherState.getState().drafts[draftKey]?.schedule?.form
-    if (request.action === 'create' && held && (held.context ? held.prompt + '\n\n' + held.context : held.prompt) === request.params.prompt) {
-      const next = { ...held, prompt: '', open: false }
-      untouched.current = next
-      useLauncherState.getState().setScheduleDraft(draftKey, { form: next })
-    }
-    if (request.action === 'create') {
-      setSavedArrangement({ key: draftKey, record })
-      onCreated?.()
-    }
+    if (held && !held.prompt && !held.open) untouched.current = held
+    setSavedArrangement({ key: draftKey, record })
+    onCreated?.()
   }
   const operation = useScheduleOperation(draftKey, onReceipt, confirmed)
   const original = operation.pending?.action === 'create' ? operation.pending.params : undefined
@@ -139,8 +137,9 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
       setSavedArrangement(undefined)
       if (!mote) update({ target: exact })
       const destination = mote?.target ? { mote: { target: mote.target, thread: form.thread ?? 'reuse' as const } } : { target: exact! }
-      void operation.perform({ action: 'create', params: { ...destination, ...timing,
-        prompt: form.context ? form.prompt + '\n\n' + form.context : form.prompt, operationId: 'schedule-' + mintObjectId() } })
+      const params = parseScheduleRpcParams('schedule.create', { ...destination, ...timing,
+        prompt: form.context ? form.prompt + '\n\n' + form.context : form.prompt, operationId: 'schedule-' + mintObjectId() })
+      void operation.perform({ action: 'create', params })
     } catch (error) { setNotice(error instanceof Error ? error.message : String(error)) }
   }
   const exact = form.target ?? target

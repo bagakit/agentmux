@@ -25,6 +25,7 @@ import type {
   AgentExecutorConfig,
   AgentTimelineSnapshot,
   AgentMuxDesktopApi,
+  ScheduleWrite,
   AgentMuxPreloadApi,
   AppConfig,
   BrowserEvent,
@@ -1883,6 +1884,12 @@ export function createRendererSpatialApi(preload: AgentMuxPreloadApi['spatial'])
   return unwrapIpcResultMethods<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'>(preload, ['openAgent', 'commit'])
 }
 
+/** Preserve typed Host refusals across both Electron invoke and contextBridge. */
+export function createRendererScheduleApi(preload: AgentMuxPreloadApi['schedule']): AgentMuxDesktopApi['schedule'] {
+  return unwrapIpcResultMethods<AgentMuxDesktopApi['schedule'], ScheduleWrite>(preload,
+    ['create', 'subscribe', 'editOccurrence', 'pause', 'resume', 'cancel'])
+}
+
 function requireDesktopApi(): AgentMuxDesktopApi {
   if (!window.agentmux) throw new Error('AgentMux preload API is unavailable')
   const preload: AgentMuxPreloadApi = window.agentmux
@@ -1890,6 +1897,7 @@ function requireDesktopApi(): AgentMuxDesktopApi {
     ...preload,
     topics: { call: (method, params) => preload.topics.call(method, params).then(unwrapIpcResult) },
     spatial: createRendererSpatialApi(preload.spatial),
+    schedule: createRendererScheduleApi(preload.schedule),
     automation: {
       call: (method, input) => preload.automation.call(method, input).then(unwrapIpcResult),
       workspace: (hostId, method, input) => preload.automation.workspace(hostId, method, input).then(unwrapIpcResult)

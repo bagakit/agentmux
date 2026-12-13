@@ -1,4 +1,4 @@
-import { useContext, useState } from 'react'
+import { useContext, useRef, useState } from 'react'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { DocumentOverlayPortal } from '../WindowOverlayHost'
@@ -19,14 +19,18 @@ export default function AutomationWindow({ session, name, draft, opener, onClose
   const [global, setGlobal] = useState(!session)
   const [copySaved, setCopySaved] = useState(false)
   const settings = useContext(SettingsNavigation)
+  const content = useRef<HTMLDivElement>(null)
   const local = session && !global
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}>
     <DocumentOverlayPortal component={Dialog.Portal}>
       <Dialog.Overlay className="dialog-scrim automation-window-scrim" />
-      <Dialog.Content className="dialog-surface automation-window" data-mode={local ? 'session' : 'global'}
+      <Dialog.Content ref={content} className="dialog-surface automation-window" data-mode={local ? 'session' : 'global'}
         onEscapeKeyDown={event => {
-          const back = event.target instanceof Element && event.target.closest('.automation-window')?.querySelector('[data-automation-back]')
-          if (back) event.preventDefault()
+          const editorBack = local && content.current?.querySelector<HTMLButtonElement>('[data-automation-editor-back]')
+          if (editorBack) {
+            event.preventDefault()
+            editorBack.click()
+          } else if (content.current?.querySelector('[data-automation-back]')) event.preventDefault()
         }}
         onCloseAutoFocus={event => {
           if (opener?.isConnected) { event.preventDefault(); opener.focus({ preventScroll: true }) }

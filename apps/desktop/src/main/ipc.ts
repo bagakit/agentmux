@@ -2390,7 +2390,7 @@ export async function registerIpc(args: {
   handleWithEvent('schedule:readResult', async (_event, input: import('@agentmux/core').ScheduleParamsMap['schedule.result.read']) =>
     callUserRpc('schedule.result.read', input))
   handleWithEvent('schedule:subscribe', async (_event, input: import('@agentmux/core').ScheduleParamsMap['schedule.subscribe']) =>
-    callUserRpc('schedule.subscribe', input))
+    ipcResult(() => callUserRpc('schedule.subscribe', input)))
   handleWithEvent('schedule:list', async (event, input: import('@agentmux/core').ScheduleParamsMap['schedule.list']) => {
     return callUserRpc('schedule.list', input)
   })
@@ -2401,21 +2401,17 @@ export async function registerIpc(args: {
     return ownerHostId === undefined ? callUserRpc('schedule.inspect', input)
       : args.runtime.callOriginalCore(ownerHostId, 'schedule.inspect', input, { transport: 'unix' })
   })
-  handleWithEvent('schedule:create', async (event, input: import('@agentmux/core').ScheduleParamsMap['schedule.create']) => {
-    return callUserRpc('schedule.create', input)
-  })
+  handleWithEvent('schedule:create', async (_event, input: import('@agentmux/core').ScheduleParamsMap['schedule.create']) =>
+    ipcResult(() => callUserRpc('schedule.create', input)))
   handleWithEvent('schedule:editOccurrence', async (_event, input: import('@agentmux/core').ScheduleParamsMap['schedule.occurrence.edit']) =>
-    sessionInputOperationResult(() => callUserRpc('schedule.occurrence.edit', input)))
-  handleWithEvent('schedule:pause', async (event, input: import('@agentmux/core').ScheduleParamsMap['schedule.pause']) => {
-    return callUserRpc('schedule.pause', input)
-  })
-  handleWithEvent('schedule:resume', async (event, input: import('@agentmux/core').ScheduleParamsMap['schedule.resume'], ownerHostId?: string) => {
-    return ownerHostId === undefined ? callUserRpc('schedule.resume', input)
-      : args.runtime.callOriginalCore(ownerHostId, 'schedule.resume', input, { transport: 'unix' })
-  })
-  handleWithEvent('schedule:cancel', async (event, input: import('@agentmux/core').ScheduleParamsMap['schedule.cancel']) => {
-    return callUserRpc('schedule.cancel', input)
-  })
+    ipcResult(() => callUserRpc('schedule.occurrence.edit', input)))
+  handleWithEvent('schedule:pause', async (_event, input: import('@agentmux/core').ScheduleParamsMap['schedule.pause']) =>
+    ipcResult(() => callUserRpc('schedule.pause', input)))
+  handleWithEvent('schedule:resume', async (_event, input: import('@agentmux/core').ScheduleParamsMap['schedule.resume'], ownerHostId?: string) =>
+    ipcResult(() => ownerHostId === undefined ? callUserRpc('schedule.resume', input)
+      : args.runtime.callOriginalCore(ownerHostId, 'schedule.resume', input, { transport: 'unix' })))
+  handleWithEvent('schedule:cancel', async (_event, input: import('@agentmux/core').ScheduleParamsMap['schedule.cancel']) =>
+    ipcResult(() => callUserRpc('schedule.cancel', input)))
   handleWithEvent('continuousProgress:list', async (event, target: ContinuousProgressTarget, operationId?: string) => {
     return callUserRpc('agent.progress.list', { target, ...(operationId === undefined ? {} : { operationId }) })
   })

@@ -14,7 +14,9 @@ const forAgent = (agent: ContinuousProgressSession): Destination => ({
   id: JSON.stringify(agentScheduleTarget(agent)), label: ['Agent', agent.label, agent.control.hostId, agent.control.agentSessionId].join(' · '), agent
 })
 
-function Form({ destination, draft, onSaved, active }: { active: boolean; destination: Destination; draft?: string | undefined; onSaved(): void }) {
+type SaveHandlers = { onSaved(): void; onLateSaved?: ((destination: string) => void) | undefined }
+
+function Form({ destination, draft, onSaved, onLateSaved, active }: SaveHandlers & { active: boolean; destination: Destination; draft?: string | undefined }) {
   const { agent, home } = destination
   const target = agent && agentScheduleTarget(agent)
   const source = useScheduleRecords(target ? { target } : { mote: home!.target }, active)
@@ -23,14 +25,14 @@ function Form({ destination, draft, onSaved, active }: { active: boolean; destin
     {draft !== undefined && <p className="continuous-progress-control__help">{destination.label}</p>}
     {draft !== undefined && <p role="note">This is a separate copy. The original message will stay in your draft.</p>}
     <ScheduleCreateForm key={key} draftKey={key} target={target} mote={home && { target: home.target, title: home.name }}
-      onReceipt={source.accept} onCreated={onSaved} records={source.records} initialMessage={draft}
+      onReceipt={source.accept} onCreated={onSaved} onLateSaved={() => onLateSaved?.(destination.label)} records={source.records} initialMessage={draft}
       embedded reviewDestination={destination.label} />
   </section>
 }
 
-export function CreateArrangement({ fixed, draft, onSaved, active = true }: {
+export function CreateArrangement({ fixed, draft, onSaved, onLateSaved, active = true }: SaveHandlers & {
   active?: boolean
-  fixed?: ContinuousProgressSession; draft?: string; onSaved(): void
+  fixed?: ContinuousProgressSession; draft?: string
 }) {
   const sessions = useAppStore(state => fixed ? undefined : state.sessions)
   const { homes, directory } = useLocalMoteHomes(!fixed)
@@ -49,6 +51,6 @@ export function CreateArrangement({ fixed, draft, onSaved, active = true }: {
     </label>}
     {!fixed && directory.error && <p role="status">Mote homes are unconfirmed. Available Agents can still be selected.</p>}
     {!choice && id && <p role="status">The selected target is unavailable. Its saved draft was not moved.</p>}
-    {choice && <Form active={active} key={choice.id} destination={choice} draft={draft} onSaved={onSaved} />}
+    {choice && <Form active={active} key={choice.id} destination={choice} draft={draft} onSaved={onSaved} onLateSaved={onLateSaved} />}
   </>
 }

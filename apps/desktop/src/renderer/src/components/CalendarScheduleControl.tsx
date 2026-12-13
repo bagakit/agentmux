@@ -91,7 +91,7 @@ export function CalendarScheduleControl({ target, mote, onStatusChange, initialM
       </> : null}
     </div>
     {unified ? <div className="automation-editor" data-automation-view="editor" hidden={editor === null}>
-      <header className="automation-editor__heading"><button type="button" className="automation-button automation-editor__back" aria-label="Back to automations" onClick={back}><BackIcon size={14} aria-hidden="true" /><span>All automations</span></button>
+      <header className="automation-editor__heading"><button type="button" className="automation-button automation-editor__back" data-automation-editor-back={!!editor || undefined} aria-label="Back to automations" onClick={back}><BackIcon size={14} aria-hidden="true" /><span>Back</span></button>
         <h3 ref={editorHeading} tabIndex={-1}>{editor === 'progress' ? 'Edit continuous progress' : editor === 'request' ? 'Original request' : 'New automation'}</h3>
       </header>
       <div className="automation-create__body">
@@ -102,6 +102,7 @@ export function CalendarScheduleControl({ target, mote, onStatusChange, initialM
         </fieldset>
         {editor !== 'request' ? <p className="continuous-progress-control__help">{creationKind === 'schedule' ? 'Sent to this Agent when due and input is available.' : 'Continue after completed work. Busy checks are skipped.'}</p> : null}
         <div hidden={creationKind !== 'schedule'}><ScheduleCreateForm key={draftKey} draftKey={draftKey} target={target} mote={mote} onReceipt={source.accept} records={source.records}
+          reviewDestination={target ? ['Agent', target.hostId, target.agentSessionId].join(' · ') : mote?.title}
           initialMessage={initialMessage} initialMessageContext={initialMessageContext} onMessageChange={onMessageChange} embedded reviewOriginal={editor === 'request'} /></div>
         <div hidden={creationKind !== 'progress'}>{progressForm}</div>
       </div>

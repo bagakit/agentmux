@@ -746,8 +746,7 @@ const api: AgentMuxPreloadApi = {
     history: (params: import('@agentmux/core').ScheduleParamsMap['schedule.history']) => ipcRenderer.invoke('schedule:history', params),
     inspect: (params: import('@agentmux/core').ScheduleParamsMap['schedule.inspect'], ownerHostId?: string) => ipcRenderer.invoke('schedule:inspect', params, ownerHostId),
     create: (params: import('@agentmux/core').ScheduleParamsMap['schedule.create']) => ipcRenderer.invoke('schedule:create', params),
-    editOccurrence: async (params: import('@agentmux/core').ScheduleParamsMap['schedule.occurrence.edit']) =>
-      unwrapSessionInputOperationResult<import('@agentmux/core').ScheduleResultMap['schedule.occurrence.edit']>(await ipcRenderer.invoke('schedule:editOccurrence', params)),
+    editOccurrence: (params: import('@agentmux/core').ScheduleParamsMap['schedule.occurrence.edit']) => ipcRenderer.invoke('schedule:editOccurrence', params),
     pause: (params: import('@agentmux/core').ScheduleParamsMap['schedule.pause']) => ipcRenderer.invoke('schedule:pause', params),
     resume: (params: import('@agentmux/core').ScheduleParamsMap['schedule.resume'], ownerHostId?: string) => ipcRenderer.invoke('schedule:resume', params, ownerHostId),
     cancel: (params: import('@agentmux/core').ScheduleParamsMap['schedule.cancel']) => ipcRenderer.invoke('schedule:cancel', params)

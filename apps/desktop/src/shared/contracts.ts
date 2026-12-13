@@ -2683,7 +2683,10 @@ export type LocalRuntimeRecoveryStatus = { state: 'unchanged' | 'restored' }
 /** Electron's invoke keeps only an error's message; this envelope carries its typed refusal. */
 export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string; detail?: string; creationFailure?: AgentMuxCreationFailure } }
 
-export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'control' | 'sessions' | 'scratch' | 'notebooks' | 'search' | 'browser' | 'hosts' | 'nodePublishing' | 'mesh' | 'hostRoutes' | 'spaceMounts' | 'applications' | 'conversation' | 'landmarks' | 'toolkit' | 'workbenchClose' | 'storageRetention' | 'workbenchRecovery' | 'sourceFiles' | 'automation' | 'userContext' | 'moteGroup' | 'topics' | 'spatial'> & {
+export type ScheduleWrite = 'create' | 'subscribe' | 'editOccurrence' | 'pause' | 'resume' | 'cancel'
+
+export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'schedule' | 'control' | 'sessions' | 'scratch' | 'notebooks' | 'search' | 'browser' | 'hosts' | 'nodePublishing' | 'mesh' | 'hostRoutes' | 'spaceMounts' | 'applications' | 'conversation' | 'landmarks' | 'toolkit' | 'workbenchClose' | 'storageRetention' | 'workbenchRecovery' | 'sourceFiles' | 'automation' | 'userContext' | 'moteGroup' | 'topics' | 'spatial'> & {
+  schedule: Omit<AgentMuxDesktopApi['schedule'], ScheduleWrite> & import('./ipc-result').IpcResultApi<Pick<AgentMuxDesktopApi['schedule'], ScheduleWrite>>
   storageRetention: import('./ipc-result').IpcResultApi<AgentMuxDesktopApi['storageRetention']>
   workbenchRecovery: import('./ipc-result').IpcResultApi<AgentMuxDesktopApi['workbenchRecovery']>
   spatial: Omit<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'> & import('./ipc-result').IpcResultApi<Pick<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'>>
