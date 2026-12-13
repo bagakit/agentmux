@@ -1470,3 +1470,60 @@ it('restores only the verified file draft while listing is stalled and ignores a
   expect(saveButton()?.disabled).toBe(false)
   expect(calls.some(([name]) => ['context.collect', 'context.source', 'context.subscribe'].includes(name))).toBe(false)
 })
+
+it('explains both routes without collecting, granting or switching away from the selected source', async () => {
+  await render()
+  const guide = dom.container.querySelector('[aria-label="Source guide"]')!
+  expect(guide.textContent).toContain('24 hours')
+  const selection = dom.container.querySelector<HTMLInputElement>('[data-personal-source] input[type=checkbox]')!
+  await act(async () => selection.click())
+  for (const [label, detail] of [
+    ['Save', 'Full message'], ['Collect', 'Backfill dates'], ['Read history', 'saved'],
+    ['Grant access', 'OpenAPI'], ['Receive', 'Access & Permissions'], ['Create Hook', 'Automation']
+  ] as const) {
+    const step = guide.querySelector<HTMLButtonElement>('[aria-label="About ' + label + '"]')!
+    await act(async () => step.click())
+    expect(step.getAttribute('aria-pressed')).toBe('true')
+    expect(guide.querySelector('[role=status]')?.textContent).toContain(detail)
+  }
+  expect(selection.checked).toBe(true)
+  expect(calls).toEqual([['context.sources', {}]])
+  expect(navigate).not.toHaveBeenCalled()
+})
+
+async function hoverHint(trigger: HTMLElement) {
+  vi.useFakeTimers()
+  try {
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      await vi.advanceTimersByTimeAsync(350)
+    })
+  } finally { vi.useRealTimers() }
+  const tooltip = document.querySelector('[role=tooltip]')!
+  expect(trigger.getAttribute('aria-describedby')).toBe(tooltip.id)
+  const message = tooltip.textContent!
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  expect(document.querySelector('[role=tooltip]')).toBeNull()
+  return message
+}
+
+it('explains the regular chat window, retention and date backfill without fetching any messages', async () => {
+  await render()
+  const button = dom.container.querySelector<HTMLButtonElement>('[data-personal-source] .primary-button')!
+  const check = await hoverHint(button)
+  expect(check).toContain('24 hours')
+  expect(check).toContain('resume')
+  expect(await hoverHint(dom.container.querySelector('[data-personal-source] p .source-hint')!)).toContain('Full message')
+  const backfill = [...dom.container.querySelectorAll('button')].find(item => item.textContent === 'Backfill dates')!
+  expect(await hoverHint(backfill)).toContain('Regular progress is unchanged')
+  expect(calls).toEqual([['context.sources', {}]])
+})
+
+it('keeps document and dated checks distinct from the initial chat window', async () => {
+  items = [row({ source: { ...source, adapterId: 'feishu-docx' } }), row({ range, coverage: 'partial' })]
+  await render()
+  const [doc, dated] = dom.container.querySelectorAll<HTMLButtonElement>('[data-personal-source] .primary-button')
+  expect(await hoverHint(doc!)).toContain('most recent edit')
+  expect(await hoverHint(dated!)).toContain('pending date range')
+  expect(calls).toEqual([['context.sources', {}]])
+})
