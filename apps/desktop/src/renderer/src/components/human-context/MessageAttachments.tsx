@@ -1,10 +1,11 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ContextMessagePart, ContextSource, HumanSource, UserContextResultMap } from '@agentmux/core'
 import { ConversationAttachment, type ConversationAttachmentGallery } from '@agentmux/client-ui/components/ConversationMessageCard'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
 import { sourceKey } from '../settings/context/ContextConversation'
 import type { Message } from './inboxPages'
+import { createImagePreviews } from './imagePreviews'
 
 type Part = Extract<ContextMessagePart, { resourceId: string }>
 type Attachment = { source: ContextSource; sequence: number; resourceId: string }
@@ -22,7 +23,7 @@ export function attachmentName(part: Part) {
 // changes a displayed attachment. Host checks the actual generation and the
 // exact saved version again on every read, including a save after preview.
 export function mediaRevision(item: HumanSource) {
-  return item.enabled && item.retention === 'full' && item.issue === null
+  return item.enabled && item.retention === 'full'
     ? sourceKey(item.source) : JSON.stringify([sourceKey(item.source), item.enabled, item.retention, item.revision])
 }
 
@@ -30,29 +31,50 @@ function identity({ source, sequence, resourceId }: Attachment) {
   return JSON.stringify([sourceKey(source), sequence, resourceId])
 }
 
-// The stream, thread and gallery share withdrawal notifications. There is
-// deliberately no cache of bytes or authorization, including for a save.
+// Only an authoritative denial, retired version or mismatched response
+// invalidates sibling views. A network failure leaves a valid preview alone.
+function invalidates(cause: unknown) {
+  return !!cause && typeof cause === 'object' && 'code' in cause &&
+    (cause.code === 'CONTROL_PERMISSION_DENIED' || cause.code === 'INVALID_CONTROL_REQUEST')
+}
+
+const changed = 'The attachment no longer matches this message. Refresh messages and try again.'
 function createReader() {
   const events = new EventTarget()
-  function onWithdraw(key: string, hide: () => void) {
-    events.addEventListener(key, hide)
-    return () => events.removeEventListener(key, hide)
+  const previews = createImagePreviews()
+  let policy: string | undefined
+  let generation = 0
+  function revise(revision: string) {
+    if (policy === revision) return
+    policy = revision
+    generation++
+    previews.reset()
   }
-  async function read(input: Attachment) {
+  function onWithdraw(key: string, hide: (reason: string) => void) {
+    const listener = (event: Event) => hide((event as CustomEvent<string>).detail)
+    events.addEventListener(key, listener)
+    return () => events.removeEventListener(key, listener)
+  }
+  async function read(input: Attachment, purpose?: 'preview') {
+    const started = generation
     const key = identity(input)
     let withdrawn = false
     const stop = onWithdraw(key, () => { withdrawn = true })
     try {
-      const file = await api.userContext.call('context.resource', input)
-      if (withdrawn || identity(file) !== key)
-        throw Error('The attachment no longer matches this message. Refresh messages and try again.')
+      const file = await api.userContext.call('context.resource', purpose ? { ...input, purpose } : input)
+      if (withdrawn || started !== generation) throw Error(changed)
+      if (identity(file) !== key || file.purpose !== purpose) throw Object.assign(Error(changed), { code: 'INVALID_CONTROL_REQUEST' })
       return file
     } catch (cause) {
-      if (!withdrawn) events.dispatchEvent(new Event(key))
-      throw Error(presentError(cause) || 'Could not read the attachment.')
+      const reason = presentError(cause) || 'Could not read the attachment.'
+      if (!withdrawn && started === generation && invalidates(cause)) {
+        previews.withdraw(key)
+        events.dispatchEvent(new CustomEvent(key, { detail: reason }))
+      }
+      throw Error(reason)
     } finally { stop() }
   }
-  return { onWithdraw, read }
+  return { onWithdraw, read, previews, revise }
 }
 
 function verifyMedia(file: Resource, kind: Part['kind']) {
@@ -84,14 +106,19 @@ export function MessageMediaSession({ children }: { children: ReactNode }) {
   return <Readers.Provider value={reader}>{children}</Readers.Provider>
 }
 
-const Media = createContext<{ reader: ReturnType<typeof createReader>; images: ConversationAttachmentGallery } | null>(null)
+const Media = createContext<{
+  autoImages: boolean
+  reader: ReturnType<typeof createReader>
+  gallery(id: string, input: Attachment, name: string): ConversationAttachmentGallery
+} | null>(null)
 
-export function MessageMediaScope({ source, revision, rows, children }: {
-  source: ContextSource; revision: string; rows: readonly Message[]; children: ReactNode
+export function MessageMediaScope({ source, revision, rows, children, autoImages = false }: {
+  autoImages?: boolean; source: ContextSource; revision: string; rows: readonly Message[]; children: ReactNode
 }) {
   const shared = useContext(Readers)
   const key = sourceKey(source)
   const reader = useMemo(() => shared ?? createReader(), [shared, revision])
+  useLayoutEffect(() => reader.revise(revision), [reader, revision])
   const scope = useMemo(() => {
     const inputs = new Map<string, Attachment>()
     const references: ConversationAttachmentGallery['references'][number][] = []
@@ -107,18 +134,27 @@ export function MessageMediaScope({ source, revision, rows, children }: {
         references.push({ path, text: label, label })
       }
     }
+    async function original(input: Attachment) {
+      const file = await reader.read(input)
+      verifyMedia(file, 'image')
+      return { dataUrl: 'data:' + file.mimeType + ';base64,' + file.base64 }
+    }
     const images: ConversationAttachmentGallery = {
       references, onWithdraw: reader.onWithdraw,
       async readImage(key) {
         const input = inputs.get(key)
         if (!input) throw Error('This image is no longer in this conversation.')
-        const file = await reader.read(input)
-        verifyMedia(file, 'image')
-        return { dataUrl: 'data:' + file.mimeType + ';base64,' + file.base64 }
+        return original(input)
       }
     }
-    return { reader, images }
-  }, [reader, rows, key])
+    function gallery(id: string, input: Attachment, name: string) {
+      // A newly expanded long message may not be in the page's image index.
+      if (inputs.has(id)) return images
+      return { references: [{ path: id, text: name, label: name }],
+        onWithdraw: reader.onWithdraw, readImage: () => original(input) }
+    }
+    return { reader, gallery, autoImages }
+  }, [reader, autoImages, rows, key])
   return <Media.Provider value={scope}>{children}</Media.Provider>
 }
 
@@ -126,16 +162,38 @@ export function MessageResource({ source, sequence, part, children }: {
   source: ContextSource; sequence: number; part: Part; children: ReactNode
 }) {
   const scope = useContext(Media)
-  const [file, preview] = useState<Blob>()
+  const [file, preview] = useState<{ bytes: Blob; thumbnail: boolean }>()
+  const [manual, takeOver] = useState(false)
+  const target = useRef<HTMLSpanElement>(null)
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
   const input = { source, sequence, resourceId: part.resourceId }
   const id = identity(input)
   const name = attachmentName(part)
   const reader = scope?.reader
+  const auto = scope?.autoImages && part.kind === 'image' && !manual
+  useLayoutEffect(() => reader?.onWithdraw(id, reason => {
+    takeOver(true)
+    preview(undefined)
+    fail(reason)
+  }), [reader, id])
   useLayoutEffect(() => {
-    if (file) return reader?.onWithdraw(id, () => preview(undefined))
-  }, [file, reader, id])
+    const node = target.current
+    if (!node || !reader || !auto) return
+    return reader.previews.observe(node, {
+      key: id,
+      async load() {
+        const data = await reader.read(input, 'preview')
+        verifyMedia(data, 'image')
+        return blob(data, data.mimeType)
+      },
+      receive(result) {
+        if ('image' in result) preview({ bytes: result.image, thumbnail: true })
+        else fail(presentError(result.error) || 'Preview unavailable. Try opening the original.')
+      }
+    })
+    // id includes the original source, message version and resource.
+  }, [reader, id, auto])
 
   async function open(button: HTMLButtonElement, action: 'preview' | 'save') {
     fail('')
@@ -143,20 +201,26 @@ export function MessageResource({ source, sequence, part, children }: {
     try {
       if (!reader) throw Error('Reopen the conversation to read this attachment.')
       const data = await reader.read(input)
-      if (!button.isConnected) return
+      // A virtual row may be recycled while saving. An explicit download
+      // belongs to this request, not the button's lifetime.
       if (action === 'save') {
         download(data, name === part.kind ? name + '.' + (media.get(data.mimeType) ?? 'bin') : name)
-      } else {
+      } else if (button.isConnected) {
         verifyMedia(data, part.kind)
-        preview(blob(data, data.mimeType))
+        preview({ bytes: blob(data, data.mimeType), thumbnail: false })
       }
     } catch (cause) {
       if (button.isConnected) fail(presentError(cause) || 'Could not read the attachment.')
     } finally { wait(false) }
   }
   return <ConversationAttachment className="hi-resource" id={id} name={name} label={children} kind={part.kind}
-    busy={busy} preview={file} error={error} images={scope?.images}
-    onPreview={button => file ? preview(undefined) : void open(button, 'preview')}
+    busy={busy} preview={file?.bytes} error={error} images={part.kind === 'image' ? scope?.gallery(id, input, name) : undefined}
+    previewRef={target} thumbnail={file?.thumbnail ?? false}
+    onPreview={button => {
+      takeOver(true)
+      if (file) preview(undefined)
+      else void open(button, 'preview')
+    }}
     onSave={button => void open(button, 'save')}
-    onError={() => { preview(undefined); fail('Could not display this attachment.') }} />
+    onError={() => { takeOver(true); preview(undefined); fail('Could not display this attachment.') }} />
 }
