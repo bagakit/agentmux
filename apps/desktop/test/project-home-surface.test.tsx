@@ -133,26 +133,27 @@ it('renders a Project home and routes actions through existing Topic and Workspa
   expect(dom.container.querySelector('[data-project-home]')).not.toBeNull()
   expect(dom.container.textContent).toContain('Product research')
   expect(dom.container.textContent).toContain('Design direction')
-  expect(dom.container.textContent).toContain('Recent work')
+  expect(dom.container.querySelector('[aria-label="Recent work"]')).toBeNull()
+  expect(dom.container.textContent?.split(topic.title)).toHaveLength(2)
   expect(dom.container.textContent).toContain('Branches & worktrees')
   expect(dom.container.textContent).toContain('In progress')
   expect(dom.container.textContent).toContain('Browse Topics')
   expect(dom.container.querySelector('[aria-label="Continue Design direction"]')).not.toBeNull()
 
-  await dom.click('[aria-label="Open Design direction"]')
+  await dom.click('[aria-label="Continue Design direction"]')
   expect(open).toHaveBeenCalledWith(topic.id, scratch.id, { displaySpaceId: category.spaceId })
   const newTopic = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('New Topic'))!
   await act(async () => newTopic.click())
   expect(create).toHaveBeenCalledWith(undefined, undefined, { spaceId: category.spaceId })
 
-  const files = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Open Knowledge'))!
+  const files = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.getAttribute('aria-label') === 'Open project Knowledge')!
   await act(async () => files.click())
   expect(selectWorkspace).not.toHaveBeenCalled()
   expect(useAppStore.getState().activeWorkspaceId).toBe(scratch.id)
   expect(useAppStore.getState().workbenchSpaceSelection?.spaceId).toBe(category.spaceId)
   expect(useAppStore.getState().topicDirectoryViewRequest?.view).toBe('knowledge')
 
-  const branches = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Open branches & worktrees'))!
+  const branches = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.getAttribute('aria-label') === 'Open branches and worktrees')!
   await act(async () => branches.click())
   expect(setWorkspaceGitView).toHaveBeenCalledWith('branches')
   expect(setWorkspaceTool).toHaveBeenCalledWith('git')
@@ -504,6 +505,39 @@ it.each([
   expect(dom.container.querySelector('[aria-label="Create first Topic"]') !== null).toBe(expectedCount === 0)
 })
 
+it('keeps choices equal until a local Agent works there and deduplicates the current and recent Topics', async () => {
+  const other = { ...topic, id: 'view:notes', title: 'Notes', directoryPath: 'topic--view--notes',
+    identityDirectoryPath: fixturePath('topics/topic--view--notes'), physicalDirectoryPath: fixturePath('topics/topic--view--notes'),
+    topicPath: 'topic--view--notes/topic.md' }
+  const topics = [topic, other]
+  const older = { ...composerSession('older'), workspacePath: topic.physicalDirectoryPath }
+  const newer = { ...composerSession('newer'), workspacePath: other.physicalDirectoryPath, updatedAt: older.updatedAt + 1 }
+  const open = vi.fn(async () => true)
+  useAppStore.setState({
+    config: { ...composerConfig, workspaces: [scratch] }, topicCategories: [category], spaceObjectIcons: {},
+    sessions: [{ ...newer, hostId: 'remote', control: { ...newer.control, hostId: 'remote' } }],
+    recoveryCandidates: [], openScratchTopic: open, reportError: vi.fn(),
+    scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics, error: null, reading: false } },
+    spaceZoneBindings: Object.fromEntries(topics.map(entry => [originalTopicAddress(scratch, entry, {})!.zoneId, {
+      spaceId: category.spaceId, workspaceId: scratch.id, topicId: entry.id, contentKind: 'topic', relations: { [category.spaceId]: true }
+    }]))
+  })
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
+  expect(dom.container.querySelector('[aria-label="Next step"]')).toBeNull()
+  expect(dom.container.querySelectorAll('[aria-label="Topics"] button')).toHaveLength(2)
+  await dom.click('[aria-label="Open Notes"]')
+  expect(open).toHaveBeenCalledWith(other.id, scratch.id, { displaySpaceId: category.spaceId })
+
+  await act(async () => useAppStore.setState({ sessions: [older, newer] }))
+  expect(dom.container.querySelector('[aria-label="Continue Notes"]')).not.toBeNull()
+  const recent = dom.container.querySelectorAll('[aria-label="Recent work"] button')
+  expect(recent).toHaveLength(1)
+  expect(recent[0]?.textContent).toContain(topic.title)
+  await act(async () => useAppStore.setState({ sessions: [older, { ...newer, processState: 'interrupted' }] }))
+  expect(dom.container.querySelector('[aria-label="Continue Design direction"]')).not.toBeNull()
+  expect(dom.container.querySelector('[aria-label="Recent work"]')?.textContent).toContain(other.title)
+})
+
 it('opens an existing Topic when there is no recent or recoverable session', async () => {
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
   vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('not a git repository'))
@@ -552,11 +586,15 @@ async function renderRecovery(recoveryCandidates: AgentSessionRecoveryCandidate[
 }
 
 it('recovers only the selected Host and directory when other candidates share its Session ID', async () => {
+  const selected = { ...candidate, updatedAt: candidate.updatedAt + 1 }
   const recover = vi.spyOn(api.sessions, 'recover')
     .mockRejectedValueOnce(sessionRecoveryReplyUnconfirmed(new Error('Reply lost')))
-    .mockResolvedValue({ kind: 'reattachable', session: original })
+    .mockResolvedValue({ kind: 'reattachable', session: {
+      ...original, agentSessionUpdatedAt: selected.updatedAt, updatedAt: selected.updatedAt
+    } })
   const report = await renderRecovery([{ ...candidate, hostId: 'remote' }, { ...candidate, workspacePath: project.path },
-    { ...candidate, run: { runId: 'prior-run' } }, { ...candidate, updatedAt: candidate.updatedAt + 1 }])
+    { ...candidate, run: { runId: 'prior-run' } }, selected])
+  expect(dom.container.querySelector('[data-home-state="recovery"]')?.textContent).toContain(topic.title)
   await resume()
   expect(recover).toHaveBeenCalledTimes(2)
   expect(recover.mock.calls[0]).toEqual([original.control, original.workspacePath, expect.any(String), { trigger: 'manual' }])
@@ -586,6 +624,30 @@ it.each([
   await resume()
   expect(recover).toHaveBeenCalledExactlyOnceWith(original.control, original.workspacePath, expect.any(String), { trigger: 'manual' })
   expect(stop).not.toHaveBeenCalled()
+  expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('retains the unconfirmed original workface until a current recovery reply arrives', async () => {
+  const selected = { ...candidate, updatedAt: original.agentSessionUpdatedAt + 1 }
+  const current = { ...original, agentSessionUpdatedAt: selected.updatedAt, updatedAt: selected.updatedAt }
+  const recover = vi.spyOn(api.sessions, 'recover')
+    .mockResolvedValueOnce({ kind: 'reattachable', session: original })
+    .mockResolvedValueOnce({ kind: 'reattachable', session: current })
+  await renderRecovery([selected])
+  await resume()
+  expect(useAppStore.getState().sessions).toMatchObject([{
+    control: original.control, runUnobserved: true, agentSessionUpdatedAt: selected.updatedAt
+  }])
+  expect(dom.container.querySelector('[role="status"]')?.textContent).toContain('Recovery is not confirmed yet')
+  const { tabs } = useAppStore.getState()
+  expect(Object.values(tabs)).toHaveLength(1)
+  expect(dom.draft()).toBe('Keep my draft')
+  await resume()
+  expect(recover).toHaveBeenCalledTimes(2)
+  expect(recover.mock.calls.map(([control]) => control)).toEqual([original.control, original.control])
+  expect(useAppStore.getState().sessions).toMatchObject([{ control: original.control, processState: 'running' }])
+  expect(useAppStore.getState().tabs).toEqual(tabs)
+  expect(dom.container.textContent).not.toContain('Recovery is not confirmed yet')
   expect(dom.draft()).toBe('Keep my draft')
 })
 
@@ -650,7 +712,8 @@ it.each(['Session', 'Run'])('isolates pending recovery feedback when the selecte
   useAppStore.setState({ recoverSession: recover })
   await renderRecovery([candidateA])
 
-  expect(dom.container.textContent).toContain('Resume your work')
+  expect(dom.container.textContent).toContain('Resume session')
+  expect(dom.container.querySelector('.project-home__lead')?.textContent).toContain(topic.title)
   await dom.click('[aria-label="Resume Design direction session A"]')
   expect(recover.mock.calls[0]?.[0]).toBe(candidateA.agentSessionId)
   await act(async () => useAppStore.setState({ recoveryCandidates: [candidateA, candidateB] }))
@@ -689,6 +752,8 @@ it.each([INBOX_CATEGORY_ID, category.categoryId])('opens the original Agent tab 
   const buttons = dom.container.querySelectorAll<HTMLButtonElement>('[aria-label="Open tabs"] button')
   expect(buttons).toHaveLength(1)
   expect(buttons[0]!.textContent).toContain('Research notes')
+  expect(dom.container.querySelector('[aria-label="Next step"]')).toBeNull()
+  expect(dom.container.querySelectorAll('[aria-label="Project actions"] button')[0]?.textContent).toContain('New Topic')
   await act(async () => { buttons[0]!.click() })
   expect(execute).toHaveBeenCalledWith(expect.objectContaining({
     operation: 'focus', inputPolicy: 'preserve', target: { kind: 'space', spaceId: owner.spaceId, zoneId, tabId, regionId,
