@@ -125,8 +125,8 @@ function endedScheduleRun(observed: ContinuousProgressObservation): string {
 const officialSchedulePlugins = createDefaultAgentMuxPluginRegistry()
 const SCHEDULE_CATALOG_REFRESH_MS = 60_000
 type ScheduleThreads = Pick<ReturnType<typeof createMoteScheduleThreads>,
-  'resource' | 'hasUnpreparedOccurrence' | 'dispatch' | 'reportingInput' | 'readHistory' |
-  'inspectOccurrence' | 'reconcileOccurrence' | 'isDispatching' | 'retainRetiredDispatch'>
+  'resource' | 'dispatch' | 'reportingInput' | 'readHistory' |
+  'inspectOccurrence' | 'reconcileOccurrence' | 'isDispatching'>
 type AutomationIdentity = import('@agentmux/core/agent-takeover').TakeoverAutomationIdentity
 type AutomationTransfer = import('@agentmux/core/agent-takeover').TakeoverAutomationReceipt
 type PreparedAutomationTransfer = { receipt: AutomationTransfer; candidates: ContinuousProgressLoop[] }
@@ -2176,34 +2176,7 @@ export class ContinuousProgressLoopManager {
     }
     if (now === undefined) checkAt = Math.max(checkAt, this.now())
     const work = loop.moteWork ?? workspaceScheduleThread(loop)
-    if (loop.pendingCompletion && (work?.kind === 'internal' || work?.kind === 'workspace')) {
-      const latest = latestScheduleOccurrence(loop, checkAt)
-      if (latest > loop.nextCheckAt && this.moteThreads &&
-          loop.pendingCompletion.operationId === `scheduled/${loopId}/${loop.nextCheckAt}`) {
-        const unprepared = this.moteThreads.hasUnpreparedOccurrence(work, loopId, loop.nextCheckAt, loop.lastMotePublication)
-        const source = loop.subscription ? await this.subscriptionSource(loop) : { action: 'continue' }
-        if (!preparingCurrent()) return
-        let advance = false
-        try {
-          advance = source.action === 'continue' && (unprepared || await this.moteThreads.retainRetiredDispatch(
-            work, loopId, loop.nextCheckAt, loop.workspacePath, preparingCurrent))
-        } catch (error) {
-          if (!preparingCurrent()) return
-          this.deferCheck(loopId, checkAt)
-          this.patch(loopId, { lastOutcome: 'unknown',
-            lastDecision: `Could not verify the original Thread dispatch. Its occurrence is retained. ${error instanceof Error ? error.message : String(error)}` })
-          return await this.persist(loopId)
-        }
-        if (!preparingCurrent()) return
-        if (advance) {
-          const { pendingCompletion: _preparation, ...prior } = loop
-          deliveryState.inputStarted = false
-          this.scheduler.replace(loopId, { ...prior, nextCheckAt: latest, lastOutcome: unprepared ? 'skipped' : 'unknown',
-            lastDecision: unprepared ? 'Missed unprepared occurrences; only the latest due occurrence is eligible.'
-              : 'The retired Run’s delivery remains unconfirmed in history. Checking the latest independent occurrence.' })
-        }
-      }
-    } else refreshLatest()
+    refreshLatest()
     if (work) return await this.runMoteWork(this.require(loopId), work, checkAt, deliveryState)
     // A direct schedule observes before creating an input operation. Core
     // still qualifies the actual claim against the exact Run and input fence.
@@ -2483,6 +2456,8 @@ export class ContinuousProgressLoopManager {
     const threads = this.moteThreads
     if (internal ? !threads : !owner) return
     const operationId = `scheduled/${loopId}/${occurrenceAt}`
+    const rechecking = internal && loop.pendingCompletion?.operationId === operationId
+    const latest = rechecking ? latestScheduleOccurrence(loop, checkAt) : occurrenceAt
     const assertCurrent = async () => {
       // Core can retain this authority beyond the active check that submitted the wait.
       if (!this.running || delivery.controller.signal.aborted || this.require(loopId).status !== 'active' ||
@@ -2499,8 +2474,18 @@ export class ContinuousProgressLoopManager {
       }
     } : undefined
     const prompt = scheduleDefinitionPrompt(loop)
-    this.patch(loopId, { pendingCompletion: { id: operationId, operationId, prompt }, lastTickId: operationId, lastTickAt: checkAt })
-    await this.saveLoop(loopId)
+    // Only a successfully saved preparation can be reused by the next check.
+    const prepare = async (patch: Partial<ContinuousProgressLoop>) => {
+      const prior = this.require(loopId)
+      this.patch(loopId, patch)
+      const saving = this.require(loopId)
+      try { await this.saveRecords([saving]) }
+      catch (error) {
+        if (isDeepStrictEqual(this.scheduler.get(loopId), saving)) this.scheduler.replace(loopId, prior)
+        throw error
+      }
+    }
+    if (!rechecking) await prepare({ pendingCompletion: { id: operationId, operationId, prompt }, lastTickId: operationId, lastTickAt: checkAt })
     try {
       await assertCurrent()
       let targetAgentId = loop.targetAgentId
@@ -2510,15 +2495,29 @@ export class ContinuousProgressLoopManager {
           throw new AgentMuxError('The original schedule execution scope is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
         targetAgentId = current.agentId
         await assertCurrent()
-        this.patch(loopId, { targetAgentId })
-        await this.saveLoop(loopId)
+        await prepare({ targetAgentId })
       }
       const occurrence = { scheduleId: loopId, occurrenceAt, operationId, ...(loop.lastMotePublication ? { previous: loop.lastMotePublication } : {}) }
-      let publication: Awaited<ReturnType<NonNullable<ScheduleThreads['dispatch']>>>
+      let publication: Omit<MoteWorkPublication, 'operationId' | 'occurrenceAt'>
       if (internal) {
-        publication = await threads!.dispatch(work, prompt, occurrence, assertCurrent, Boolean(loop.subscription), loop.workspacePath, authorizeNewInput,
-          loop.threadMigration || loop.threadSpace ? loop.agentSessionId : undefined, targetAgentId, undefined,
-          () => { delivery.inputStarted = true })
+        const original = this.require(loopId)
+        const result = await threads!.dispatch(work, prompt,
+          rechecking ? { ...occurrence, recheck: latest > occurrenceAt ? 'overdue' : 'pending' } : occurrence, assertCurrent,
+          Boolean(loop.subscription), loop.workspacePath, authorizeNewInput, loop.threadMigration || loop.threadSpace ? loop.agentSessionId : undefined,
+          targetAgentId, undefined, () => { delivery.inputStarted = true })
+        if ('advance' in result) {
+          if (!this.running || delivery.controller.signal.aborted || !isDeepStrictEqual(this.scheduler.get(loopId), original)) return
+          const { pendingCompletion: _preparation, ...prior } = original
+          const unprepared = result.advance === 'unprepared'
+          delivery.inputStarted = false
+          this.deferredChecks.delete(loopId)
+          this.scheduler.replace(loopId, { ...prior, nextCheckAt: latest, lastOutcome: unprepared ? 'skipped' : 'unknown',
+            lastDecision: unprepared ? 'Missed unprepared occurrences; only the latest due occurrence is eligible.'
+              : 'The retired Run’s delivery remains unconfirmed in history. Checking the latest independent occurrence.' })
+          // The latest occurrence can have a different destination and needs its own durable preparation.
+          return this.runMoteWork(this.require(loopId), work, checkAt, delivery)
+        }
+        publication = result
       } else {
         delivery.inputStarted = true
         publication = await owner!.dispatch(work, prompt, occurrence, assertCurrent)
@@ -2532,6 +2531,7 @@ export class ContinuousProgressLoopManager {
       this.scheduler.replace(loopId, { ...settled, lastOutcome: 'sent', lastMotePublication: { ...publication, operationId, occurrenceAt } })
       this.deferredChecks.delete(loopId)
     } catch (error) {
+      if (rechecking && delivery.controller.signal.aborted) return
       const current = this.require(loopId)
       const lastDecision = error instanceof Error ? error.message : String(error)
       let sourceHandled = false
@@ -2556,6 +2556,7 @@ export class ContinuousProgressLoopManager {
         this.deferredChecks.delete(loopId)
       } else if (!sourceHandled) {
         if (afterSource.status === 'active') this.deferCheck(loopId, checkAt)
+        if (rechecking && afterSource.lastOutcome === 'unknown' && afterSource.lastDecision === lastDecision) return
         this.patch(loopId, { lastOutcome: 'unknown', lastDecision })
       }
     }

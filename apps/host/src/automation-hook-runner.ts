@@ -375,7 +375,7 @@ export class HookRunner {
             await this.privateAgent(sub.target,{hostId:'local',agentSessionId},check)
             await check()
           },ref => rules.beginSubmission(id,ref,deliveryIssue))
-        if (!this.stop.signal.aborted && result.agentSessionId)
+        if (!this.stop.signal.aborted && 'agentSessionId' in result && result.agentSessionId)
           rules.finish(id,'accepted',{...(!rule.destination || rule.destination.kind === 'thread' ? {threadId:result.conversationId} : {}),agentSessionId:result.agentSessionId})
       }
       if (threads.withPreparation) await threads.withPreparation(work,scheduleId,occurrenceAt,prepare)

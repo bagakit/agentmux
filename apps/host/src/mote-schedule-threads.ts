@@ -266,19 +266,20 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     const delivery = receipt.status === 'terminal-confirmed' ? 'terminal-confirmed'
       : receipt.status === 'admitted' || receipt.status === 'launch-carried' ? 'native-admitted' : undefined
     if (delivery) return { state: 'accepted', accepted: { delivery, runId: agentInputDeliveryKey(receipt.control).expectedRun.runId } } as const
+    return { state: 'unconfirmed', receipt } as const
   }
 
   async function inputFacts(claim: Claim, operationId: string): Promise<ReturnType<typeof projectContinuousProgressInputFacts> | undefined> {
     const receipt = await client().inspectAgentInput({ key: key(claim, operationId) })
-    if (!receipt || !originalReceipt(receipt, claim, operationId)) return
+    const outcome = deliveryOf(receipt, claim, operationId)
+    if (!receipt || !outcome) return
     const delivered = agentInputDeliveryKey(receipt.control)
     const runId = claim.accepted?.runId ?? claim.retainedRunId
     if (delivered.kind !== 'prompt' || delivered.expectedRun.runId !== runId) return
-    const outcome = deliveryOf(receipt, claim, operationId)
-    if (!claim.accepted && outcome?.state === 'refused')
+    if (!claim.accepted && outcome.state === 'refused')
       return { delivery: 'not-applied', nativeResult: { state: 'unknown' } } as const
     const original = receipt.admission
-    if (outcome?.state === 'accepted' && original?.admission && original.run.runId === runId && original.agentSessionId === claim.sessionId)
+    if (outcome.state === 'accepted' && original?.admission && original.run.runId === runId && original.agentSessionId === claim.sessionId)
       return { ...projectContinuousProgressInputFacts(original, original.admission, delivered), delivery: outcome.accepted.delivery }
   }
 
@@ -318,6 +319,23 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     pending.set(id,dispatching)
     try { return (await dispatching)! }
     finally { if (pending.get(id) === dispatching) pending.delete(id) }
+  }
+
+  // A later occurrence has its own authority only when the frozen dispatch
+  // can no longer write to its exact delivery Run.
+  async function retiredDeliveryRun(core: Client, receipt: NonNullable<Receipt>, claim: Claim, operationId: string, expectedPath: string) {
+    if (receipt.status !== 'unknown' || receipt.admissionFailure ||
+        receipt.continuation || (!receipt.admission && receipt.control.handoff) ||
+        receipt.control.state !== 'dispatch-authorized' || !receipt.control.gateId || receipt.observation !== 'closed' ||
+        !isDeepStrictEqual(receipt.control.ref, receipt.ref) || core.isObservingAgentInput?.(receipt.ref) !== false) return
+    const delivery = agentInputDeliveryKey(receipt.control)
+    if (delivery.kind !== 'prompt' || delivery.agentSessionId !== claim.sessionId || delivery.submissionId !== operationId) return
+    const runId = delivery.expectedRun.runId
+    const session = await core.inspectAgentCreation(claim.sessionId)
+    if (session.kind !== 'agent' || session.agentSessionId !== claim.sessionId || session.workspacePath !== expectedPath ||
+        session.inputEpoch !== claim.inputEpoch || session.run.runId === runId ||
+        !session.retiredRuns.some(run => run.runId === runId)) return
+    return runId
   }
 
   const owner = {
@@ -411,49 +429,11 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       }
       return occurrenceOf(outcome?.state === 'accepted' ? confirm(scheduleId, occurrenceAt, claim, outcome.accepted) : claim)
     },
-    // A later occurrence has its own authority. Only a frozen dispatch that can
-    // no longer write to its exact delivery Run may leave the scheduler cursor.
-    async retainRetiredDispatch(work: InternalScheduleThread, scheduleId: string, at: number, expectedPath: string, current: () => boolean) {
-      const address = conversationKey(work, scheduleId, at)
-      const claim = claimAt(scheduleId, at)
-      if (!claim || claim.accepted || claim.threadId !== address || claim.submission?.phase !== 'submitted') return false
-      const operationId = moteScheduleInputOperationId(scheduleId, at)
-      const core = client()
-      const receipt = await core.inspectAgentInput({ key: key(claim, operationId) })
-      if (!receipt || !originalReceipt(receipt, claim, operationId) || receipt.status !== 'unknown' || receipt.admissionFailure ||
-          receipt.continuation || (!receipt.admission && receipt.control.handoff) ||
-          receipt.control.state !== 'dispatch-authorized' || !receipt.control.gateId || receipt.observation !== 'closed' ||
-          !isDeepStrictEqual(receipt.control.ref, receipt.ref) || core.isObservingAgentInput?.(receipt.ref) !== false) return false
-      const delivery = agentInputDeliveryKey(receipt.control)
-      if (delivery.kind !== 'prompt' || delivery.agentSessionId !== claim.sessionId || delivery.submissionId !== operationId) return false
-      const runId = delivery.expectedRun.runId
-      const session = await core.inspectAgentCreation(claim.sessionId)
-      if (session.kind !== 'agent' || session.agentSessionId !== claim.sessionId || session.workspacePath !== expectedPath ||
-          session.inputEpoch !== claim.inputEpoch || session.run.runId === runId ||
-          !session.retiredRuns.some(run => run.runId === runId) || !current()) return false
-      // Save the history pointer before moving the cursor. A lost save or a
-      // concurrent settlement leaves the original occurrence in charge.
-      if (claim.retainedRunId) return claim.retainedRunId === runId
-      replacePending(scheduleId, at, claim, { ...claim, retainedRunId: runId })
-      return true
-    },
-    hasUnpreparedOccurrence(work: InternalScheduleThread, scheduleId: string, at: number, previous?: MoteWorkPublication) {
-      try {
-        if (claimAt(scheduleId, at)) return false
-        const id = conversationKey(work, scheduleId, at)
-        const generation = thread(id)
-        // Older records cannot identify an in-flight preparation. Keep the original occurrence.
-        if (generation) return generation.preparedOccurrenceAt !== undefined &&
-          (generation.preparedOccurrenceAt !== at || generation.preparedScheduleId !== undefined && generation.preparedScheduleId !== scheduleId)
-        return previous?.conversationId !== id
-      }
-      catch { return false }
-    },
-    async dispatch(work: InternalScheduleThread, body: string, tick: MoteWorkOccurrence & { previous?: MoteWorkPublication },
+    async dispatch(work: InternalScheduleThread, body: string, tick: MoteWorkOccurrence & { previous?: MoteWorkPublication; recheck?: 'pending' | 'overdue' },
       assertCurrent: () => Promise<void>, report: boolean, expectedPath: string, authorizeNewInput?: () => Promise<void>,
       originalSessionId?: string, agentId?: string, verifySession?: (sessionId: string) => Promise<void>,
       beforeSubmit?: (ref: { threadId?: string; agentSessionId: string }) => void | Promise<void>
-    ): Promise<Omit<MoteWorkPublication, 'operationId' | 'occurrenceAt'>> {
+    ): Promise<Omit<MoteWorkPublication, 'operationId' | 'occurrenceAt'> | { advance: 'unprepared' | 'retired' }> {
       let recipient: Awaited<ReturnType<typeof currentRecipient>> | undefined
       const scheduledAgent = work.kind === 'workspace' ? agentId : undefined
       const explicit = work.kind === 'internal' ? work.destination : undefined
@@ -475,8 +455,17 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       if (claim && (claim.threadId ?? claim.conversationId) !== address)
         return unconfirmed('This occurrence belongs to another Thread. Check its original target and input receipt.')
       if (!claim) {
-        if (previous?.conversationId === address && !thread(address))
+        const continuing = previous?.conversationId === address
+        const generation = tick.recheck === 'overdue' || continuing ? thread(address) : undefined
+        if (continuing && !generation)
           return unconfirmed('The saved Thread generation is unavailable. Restore its original Host records to continue this arrangement.')
+        // A generation without preparation identity cannot exclude an in-flight launch.
+        const preparedHere = generation && (generation.preparedOccurrenceAt === undefined ||
+          generation.preparedOccurrenceAt === occurrenceAt && (generation.preparedScheduleId === undefined || generation.preparedScheduleId === scheduleId))
+        if (tick.recheck === 'overdue' && !preparedHere) {
+          await assertDispatchAllowed()
+          return { advance: 'unprepared' }
+        }
         const original = await resource(work)
         if (original.path !== expectedPath) return unconfirmed('The original schedule execution directory changed. Keep this arrangement and its Thread.')
         await assertDispatchAllowed()
@@ -527,10 +516,13 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       }
       const reference = { conversationId: address, messageId: operationId, agentSessionId: claim.sessionId }
       if (claim.accepted) return { ...reference, runId: claim.accepted.runId }
-      let receipt = await client().inspectAgentInput({ key: key(claim,operationId) })
+      const core = client()
+      let receipt = await core.inspectAgentInput({ key: key(claim,operationId) })
       await assertCurrent()
       let sessionId = claim.sessionId
       if (!receipt && claim.submission) {
+        // The scheduler already retries this key with backoff outside the destination queue.
+        if (tick.recheck) return unconfirmed('The original Host reserved this submission. Its Core receipt is unavailable. The same input will be checked again.')
         const ownerExited = !processIsAlive(claim.submission.pid)
         receipt = await waitForSubmissionReceipt(claim, operationId) ?? null
         if (!receipt) return unconfirmed(ownerExited
@@ -673,8 +665,17 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       }
       const outcome = deliveryOf(receipt, claim, operationId)
       if (outcome?.state === 'refused') throw new AutomaticInputNotDispatchedError('Core confirmed this Thread occurrence was not delivered.')
-      if (!outcome) {
-        const exact = receipt && originalReceipt(receipt, claim, operationId) ? receipt : undefined
+      if (outcome?.state !== 'accepted') {
+        const exact = outcome?.receipt
+        if (tick.recheck === 'overdue' && exact && claim === saved && claim.threadId && claim.submission?.phase === 'submitted') {
+          const runId = await retiredDeliveryRun(core, exact, claim, operationId, expectedPath)
+          if (runId && (!claim.retainedRunId || claim.retainedRunId === runId)) {
+            await assertDispatchAllowed(sessionId)
+            // Persist the history pointer before the scheduler may move its cursor.
+            if (!claim.retainedRunId) replacePending(scheduleId, occurrenceAt, claim, { ...claim, retainedRunId: runId })
+            return { advance: 'retired' }
+          }
+        }
         const waiting = exact?.control.waiting
         const initialization = waiting && 'initialization' in waiting ? waiting.initialization : undefined
         const reason = !exact ? 'The exact durable Core receipt is unavailable.'
