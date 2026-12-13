@@ -1039,7 +1039,10 @@
     "message-projection-cost": "apps/desktop/test/message-projection-cost.test.tsx",
     "automation-mote-routing": "apps/desktop/test/automation-workspace-mote.test.tsx",
     "automation-directory": "apps/desktop/test/automation-workspace-ui.test.tsx",
-    "automation-bridge": "apps/desktop/test/automation-workspace.test.ts"
+    "automation-bridge": "apps/desktop/test/automation-workspace.test.ts",
+    "automation-creation": "apps/desktop/test/automation-schedule-review.test.tsx",
+    "automation-delivery": "apps/desktop/test/arrangement-ipc-input-cut.test.ts",
+    "automation-session": "apps/desktop/test/continuous-progress-panel.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1622,7 +1625,9 @@
       "source-projection-reconciliation",
       "agent-close-receipts",
       "message-projection-cost",
-      "automation-directory"
+      "automation-directory",
+      "automation-creation",
+      "automation-session"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1689,5 +1694,5 @@
       "automation-bridge"
     ]
   },
-  "revision": "d5bfc23cf554dc822ae164d9b86df95e8d953c5bca94747b32618b23b5c7812b"
+  "revision": "8101465d480613e5cf035fe3e79f530e775c073c861f7d079a61641212976cf0"
 }

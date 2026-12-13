@@ -8,7 +8,9 @@
     "resilience": "packages/automation/test/resilience.test.ts",
     "built-consumer": "packages/automation/test/exports.node-test.mjs",
     "core-boundary": "packages/core/test/automation-inventory.test.ts",
-    "desktop-bridge": "apps/desktop/test/automation-workspace.test.ts"
+    "desktop-bridge": "apps/desktop/test/automation-workspace.test.ts",
+    "authority": "apps/host/test/automation-batch-authority.test.ts",
+    "creation": "apps/desktop/test/automation-schedule-review.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -29,7 +31,7 @@
       "runtime"
     ]
   },
-  "revision": "ded65875472731b0bb9cb84d8566785fbbdc42adc065c2c1ee95cb162ba28889",
+  "revision": "ce899a3cd12c384f90801a1f8ca0c6da0d209833e884c3a0e261abb686932332",
   "benchmarks": {
     "catalog": {
       "config": "packages/automation/test/vitest.config.mts",

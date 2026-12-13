@@ -68,7 +68,8 @@
     "context-conversation-avatars": "apps/host/test/context-conversation-avatars.test.ts",
     "context-message-resource": "apps/host/test/context-message-resource.test.ts",
     "human-cli-resource": "apps/host/test/human-cli-resource.test.ts",
-    "human-collection-retry": "apps/host/test/human-collection-retry.test.ts"
+    "human-collection-retry": "apps/host/test/human-collection-retry.test.ts",
+    "automation-batch-authority": "apps/host/test/automation-batch-authority.test.ts"
   },
   "coverage": {
     "performance": [
@@ -132,5 +133,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "7569492440ef76b1680a7794e904f2096d1bf3b4530e73bd49d8a80fdc61dbfc"
+  "revision": "f7b6be1be8181b90812ad0ab138eec71901c26e0c41cb441abcf74b765081b33"
 }
