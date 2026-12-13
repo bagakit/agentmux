@@ -41,7 +41,7 @@ function useGoalsPromptDrafts(config: AppConfig) {
   const commonIds = [...new Set(common.items.flatMap(ref => ref.kind === 'prompt' && Object.hasOwn(resource.value, ref.id) ? [ref.id] : []))]
   const commonValues = { ...resource.expected }
   for (const id of commonIds) commonValues[id] = resource.value[id]!
-  const commonProblems = promptProblems(Object.values(commonValues)).filter(problem => commonIds.includes(problem.id))
+  const commonProblems = commonIds.length ? promptProblems(Object.values(commonValues)).filter(problem => commonIds.includes(problem.id)) : []
   const commonDirty = directory.dirty || commonIds.some(id => !configValuesEqual(resource.value[id], resource.expected[id]))
 
   function update(id: string, patch: Partial<ComposerShortcut>) {

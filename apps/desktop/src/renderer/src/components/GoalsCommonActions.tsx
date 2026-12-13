@@ -5,7 +5,7 @@ import understandArtwork from '@agentmux/client-ui/brand/illustrations/goals/goa
 import ideasArtwork from '@agentmux/client-ui/brand/illustrations/goals/goal-ideas.png'
 import nextArtwork from '@agentmux/client-ui/brand/illustrations/goals/goal-next.png'
 import customArtwork from '@agentmux/client-ui/brand/illustrations/goals/goal-custom.png'
-import { commonActionsDirectory, resolveGoalsCommonAction, type GoalsCommonAction } from '../lib/goals-common-actions'
+import { commonActionsDirectory, createGoalsCommonActionResolver, type GoalsCommonAction } from '../lib/goals-common-actions'
 import { saveGoalsCommonActions } from '../lib/goals-common-actions-config'
 import { goalExplorationPending, goalExplorationProject, startGoalExploration, subscribeGoalExploration } from '../lib/goals-entry-actions'
 import { useAppStore } from '../store'
@@ -42,7 +42,7 @@ export function GoalsCommonActions({ emptyGoals = false, contextCompact = false,
   const activeWorkspaceId = useAppStore(state => state.activeWorkspaceId)
   const project = useMemo(() => goalExplorationProject(config, focus, activeWorkspaceId), [config, focus, activeWorkspaceId])
   const directory = useMemo(() => commonActionsDirectory(config), [config])
-  const actions = useMemo(() => directory.items.map(ref => resolveGoalsCommonAction(ref, config, project, primaryExecutorId, initialExecutor)), [directory, config, project, primaryExecutorId, initialExecutor])
+  const actions = useMemo(() => directory.items.map(createGoalsCommonActionResolver(config, project, primaryExecutorId, initialExecutor)), [directory, config, project, primaryExecutorId, initialExecutor])
   const visible = actions.filter(action => !action.conditional)
   const pending = useSyncExternalStore(subscribeGoalExploration, goalExplorationPending, goalExplorationPending)
   const [expanded, setExpanded] = useState(false), [saving, setSaving] = useState(false)
