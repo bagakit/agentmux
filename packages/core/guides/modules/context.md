@@ -56,6 +56,13 @@ source. History sorts by descending event time (`at`), then descending local
 pass both `after` set to `next` and `beforeAt` set to the last event's `at`.
 Keep the same source, order and range. A later edit keeps the original event time.
 
+For one saved topic, add `topicId` to sent order and keep it across pages.
+It matches a native thread ID, or the direct parent when no thread ID is
+recorded, or a root with that message ID. To read the messages surrounding
+an exact current version, start sent order with its local sequence as `anchor`,
+without a topic, range or cursor. Omit `anchor` on continuation. A retired
+version cannot silently jump to a different message.
+
 For each version, `hooks` shows up to five
 recorded matches by descending receipt ID. `moreHooks:true` means more
 matches exist. Their `at` is the batch creation time. A batch may include later
