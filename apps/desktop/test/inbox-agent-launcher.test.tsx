@@ -12,6 +12,8 @@ import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
 import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { defaultTopicProjectName } from '../src/renderer/src/lib/topic-creation-authorization'
+import * as workbench from '../src/renderer/src/store'
 import { isInboxLauncher } from '../src/renderer/src/lib/inbox-agent-launcher'
 import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
 import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
@@ -135,6 +137,14 @@ it('keeps the same creation ID and draft through a lost Topic acknowledgement an
   expect((await state.read())!.graph.resources['region:' + regionId]).toMatchObject({ inboxTopicId: original!.id })
   expect(launch).not.toHaveBeenCalled()
   expect(dom.draft(regionId)).toBe('Private request')
+  reported.mockClear()
+  await dom.render(<WorkbenchPresentationContext.Provider value={{ active: true, surface: 'survey', retainedRegionId: null }}>
+    <NewTabSurface tabId={tabId} regionId={regionId} tabGroupId={group} />
+  </WorkbenchPresentationContext.Provider>)
+  await dom.click('.launcher-launch-button')
+  await act(async () => vi.waitFor(() => expect(reported).toHaveBeenCalled()))
+  expect(launch).not.toHaveBeenCalled()
+  expect(dom.draft(regionId)).toBe('Private request')
   await dom.render(<NewTabSurface tabId={tabId} regionId={regionId} tabGroupId={group} />)
   await dom.click('.launcher-launch-button')
   await act(async () => vi.waitFor(() => expect(launch).toHaveBeenCalledOnce(), { timeout: 12000 }))
@@ -204,4 +214,54 @@ it('keeps Shell creation explicit and independent of the Inbox Agent', async () 
   expect(promoteWarmTerminal).toHaveBeenCalledWith(group, slot, workspace.path)
   expect(create.mock.calls.some(([method]) => method === 'topic.create')).toBe(false)
   expect(launch).not.toHaveBeenCalled()
+})
+
+it('confirms the prepared Topic after a failed save and refuses a changed owner before dispatch', async () => {
+  const { create, launch } = await fixture()
+  const slot = await openAgent()
+  const reportError = vi.fn()
+  await act(async () => useAppStore.setState({ reportError }))
+  const checkpoint = workbench.checkpointSpatialWorkbench
+  const save = vi.spyOn(workbench, 'checkpointSpatialWorkbench')
+    .mockImplementationOnce(checkpoint)
+    .mockRejectedValueOnce(new Error('Placement save failed'))
+  await dom.click('.launcher-launch-button')
+  await act(async () => vi.waitFor(() => expect(reportError).toHaveBeenCalled(), { timeout: 12000 }))
+  expect(launch).not.toHaveBeenCalled()
+  const tab = useAppStore.getState().tabs[slot.tabId]!
+  const zoneId = tab.space!.zoneId
+  const binding = useAppStore.getState().spaceZoneBindings[zoneId]!
+  expect(tab.topicId).toBeTruthy()
+  const changeOwner = () => useAppStore.setState(state => ({ spaceZoneBindings: { ...state.spaceZoneBindings,
+    [zoneId]: { ...binding, ownerSpaceId: 'another', relations: { another: true } } } }))
+  reportError.mockClear()
+  save.mockImplementationOnce(async () => { await checkpoint(); changeOwner() })
+  await dom.render(null)
+  await dom.render(<NewTabSurface tabId={slot.tabId} regionId={slot.regionId} tabGroupId={group} />)
+  await dom.click('.launcher-launch-button')
+  await act(async () => vi.waitFor(() => expect(reportError).toHaveBeenCalled(), { timeout: 12000 }))
+  expect(save).toHaveBeenCalledTimes(3)
+  expect(launch).not.toHaveBeenCalled()
+  expect(dom.draft(slot.regionId)).toBe('Private request')
+  expect(create.mock.calls.filter(([method]) => method === 'topic.create')).toHaveLength(1)
+  save.mockRestore()
+})
+
+it('does not enumerate projects on unrelated updates and refreshes the label on replacement', () => {
+  let reads = 0
+  const items = Array.from({ length: 512 }, (_, id) => ({
+    categoryId: String(id), hostId: 'local', directoryPath: 'notes', spaceId: String(id), title: 'Notes', revision: null
+  }))
+  const topicCategories = new Proxy(items, {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) reads++
+      return Reflect.get(target, key, receiver)
+    }
+  })
+  expect(defaultTopicProjectName({ topicCategories })).toBe('Inbox')
+  expect(reads).toBeGreaterThan(0)
+  reads = 0
+  for (let index = 0; index < 256; index++) defaultTopicProjectName({ topicCategories })
+  expect(reads).toBe(0)
+  expect(defaultTopicProjectName({ topicCategories: [{ ...items[0]!, title: 'Inbox' }] })).toBe('Inbox (default)')
 })
