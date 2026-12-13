@@ -11,7 +11,7 @@ const request = parseAutomationParams('automation.list', {
 })
 const page = parseAutomationResult('automation.list', {
   asOf: Date.now(), rows: [], coverage: [{ source: 'timing', state: 'unavailable' }]
-}, request)
+}, request, 'local')
 ```
 
 An empty page with unavailable coverage leaves the source unknown. Copy
@@ -19,7 +19,12 @@ An empty page with unavailable coverage leaves the source unknown. Copy
 last observed occurrence. The next eligible time cannot guarantee delivery.
 Use `automationRuleKey(ref)` for comparisons and keep the original typed
 `ref` and opaque `basis` for operations. The execution destination can differ
-from the Host that owns the rule.
+from the Host that owns the rule. Pass the original owner as the fourth
+argument to `parseAutomationResult` at each transport boundary. A list,
+preview or receipt from another owner cannot settle the request.
+Rows with `issue` set to `invalid-time` or `preparation-unconfirmed` need
+attention even without a first occurrence. Never infer an execution time
+from the issue.
 
 For a Mote query set `scope.kind` to `mote` and copy `scope.id` from the
 original Host's opaque `homeRef`. A client that already knows an authorized
@@ -57,6 +62,9 @@ The runtime rechecks each pending turn immediately before invoking it. A source
 can cancel or replace a peer in the same tick. A failed source reports its
 error independently of other turns. Host adapters pass validated requests
 to the runtime and evaluate current authority at the point of mutation.
+Progress and event delivery to the same explicit Agent share a queue.
+Agent-scoped inventory queries use the scheduler's Agent index across
+execution Hosts, without scanning unrelated rules.
 
 ## Verification
 
@@ -65,7 +73,7 @@ Run these from the workspace root with the workspace dependencies available.
 | Command | Evidence |
 | --- | --- |
 | `pnpm --filter @agentmux/automation verify` | Builds Cadence, typechecks source and isolated tests, exercises the protocol and runtime, builds both exports and runs a Node consumer against them. |
-| `pnpm --filter @agentmux/automation verify:integration` | Builds dependencies and typechecks the shared CLI, Core and Host integration tests against one set of source contracts. Tests the Core authority boundary, original Host, native SQLite recovery, isolated Unix socket, shared UI, Desktop bridge and editors. |
+| `pnpm --filter @agentmux/automation verify:integration` | Builds dependencies and typechecks the shared CLI, Core and Host integration tests against one set of source contracts. Also checks Desktop production types. Tests the Core authority boundary, original Host, native SQLite recovery, isolated Unix socket, shared UI, Desktop bridge and editors. |
 | `node scripts/verify-quality-gates.mjs --run packages/automation:catalog` | Records source visits, rows returned and elapsed time, bound to the module revision and Git commit. |
 
 The package suite injects clocks, cancellation, failure and concurrent

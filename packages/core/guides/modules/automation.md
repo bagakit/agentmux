@@ -19,6 +19,7 @@ inherit these rights from a plan. Existing single-target controls keep their own
    Check coverage. Page by copying nextCursor to cursor with the same scope and filters.
    For a Mote scope, use `{"kind":"mote","id":"<homeRef>"}` with the opaque homeRef
    returned by this Host. A path, Space ID or name cannot select a Home.
+   Check rows with `issue` set to `preparation-unconfirmed` or `invalid-time` even before the first check.
    A scheduled check does not promise delivery. Confirm task results at their source.
 2. Use `amux automation batch preview --input FILE` with a new batchId, action
    `pause` or `resume-schedule`, and items with distinct itemId plus each original

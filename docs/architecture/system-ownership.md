@@ -88,7 +88,7 @@ Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](
 
 每个 Host 装配一个 [AutomationRuntime](../../packages/automation/src/runtime.ts)，为时间与事件来源安排唤醒，按实际争用的接收关系共用 Cadence 队列。来源各自维护到期索引、游标、授权、认领和回执，Core 仍决定一次输入的资格。关闭界面不停止后台调度。只读客户端可独立导入[协议](../../packages/automation/src/index.ts)，不会启动任务。
 
-[公共方法](../../packages/core/guides/modules/automation.md)包括 `automation.list` 和 `automation.batch.preview/apply/inspect`。CLI、SDK 和 Desktop 经 Core 核对原连接主体，调用 [Host 业务端口](../../apps/host/src/automation-workspace.ts)。一个请求只在一个 Host 上处理。预览保留原规则、动作和版本，不能授予权限。提交逐项重查并复用源业务写入；原批次查询只读已持久化的进度。创建、单项管理和历史继续走原日程、持续推进、事件和 Goal 协议。
+[公共方法](../../packages/core/guides/modules/automation.md)包括 `automation.list` 和 `automation.batch.preview/apply/inspect`。CLI、SDK 和 Desktop 经 Core 核对原连接主体，调用 [Host 业务端口](../../apps/host/src/automation-workspace.ts)。一个请求只在一个 Host 上处理。预览保留原规则、动作和版本，不能授予权限。提交逐项核对原授权和当前持久 Agent，沿用源业务写入。原批次查询只读已持久化的进度。同一 Agent 的事件与持续推进使用同一争用队列，历史仍按原会话及规则寻址。创建、单项管理和历史继续走原日程、持续推进、事件和 Goal 协议。
 
 [Desktop](../../apps/desktop/src/renderer/src/components/automation/AutomationOverview.tsx) 负责连接选择、原目标绑定和返回位置。[共享展示组件](../../packages/client-ui/src/automation/index.ts)消费已授权的摘要、回调和批次控制器。客户端不解释原触发策略。详见[全局和会话入口](../design/behavior/conversation-input.md#全局-automation-与会话安排)。
 
