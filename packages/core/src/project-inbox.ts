@@ -24,7 +24,7 @@ export function inboxCandidateZoneIds(graph: AgentMuxSpatialGraph, { workspaceId
     if (source?.spaceId !== spaceId || source.workspaceId !== workspaceId ||
         source.workspacePath !== undefined && source.workspacePath !== workspacePath ||
         source.directoryPath !== undefined && source.directoryPath !== workspacePath ||
-        source.topicId !== undefined || source.contentKind !== undefined || source.ownerSpaceId !== undefined) continue
+        source.inboxMigrated !== undefined || source.topicId !== undefined || source.contentKind !== undefined || source.ownerSpaceId !== undefined) continue
     candidates.add(zone.zoneId)
   }
   for (const binding of graph.bindings) if (binding.spaceId !== spaceId) candidates.delete(binding.zoneId)
@@ -56,5 +56,11 @@ export function planInboxBindings(graph: AgentMuxSpatialGraph, input: ScratchSou
   const zoneIds = inboxCandidateZoneIds(graph, input)
   if (!zoneIds.length) return { graph, zoneIds }
   const bindings = graph.bindings.concat(zoneIds.map(zoneId => ({ spaceId, zoneId })))
-  return { graph: { ...graph, bindings }, zoneIds }
+  // A later explicit unbind must survive maintenance and restart.
+  const resources = { ...graph.resources }
+  for (const zoneId of zoneIds) {
+    const key = 'zone:' + zoneId
+    resources[key] = { ...record(resources[key]), inboxMigrated: true }
+  }
+  return { graph: { ...graph, bindings, resources }, zoneIds }
 }
