@@ -6,7 +6,7 @@ import { MailboxNavigation } from './MailboxNavigation'
 const InputIcon = semanticIconComponent('object.mail')
 const AgentIcon = semanticIconComponent('object.inbox')
 const NoticeIcon = semanticIconComponent('object.notifications')
-export type MailboxFolder = 'inbox' | 'outbox' | 'user' | 'system' | 'progress' | 'collaboration'
+export type MailboxFolder = 'inbox' | 'outbox' | 'user' | 'system' | 'collaboration'
 export type MailboxDirection = 'inbox' | 'outbox'
 export const isMailboxDirection = (folder: MailboxFolder): folder is MailboxDirection =>
   folder === 'inbox' || folder === 'outbox'

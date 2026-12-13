@@ -54,10 +54,8 @@ type ContinuousProgressControlProps = {
   presented?: boolean
   /** Visibility controls presentation work without discarding retained forms. */
   visible?: boolean
-  /** The original status is also consumed by the visible mailbox entry. */
-  observing?: boolean
 } & ({ session: ContinuousProgressSession; original?: never } | { original: OriginalContinuousProgressControl; session?: never })
-export function ContinuousProgressControl({ session, original, targetName, selectedRule, onStatusChange, presented = true, visible = presented, observing = visible }: ContinuousProgressControlProps) {
+export function ContinuousProgressControl({ session, original, targetName, selectedRule, onStatusChange, presented = true, visible = presented }: ContinuousProgressControlProps) {
   const target = useMemo(() => original?.target ?? agentScheduleTarget(session!),
   [original?.identity, original?.target.hostId, original?.target.agentSessionId, original?.target.providerId, original?.target.workspacePath,
     session?.control.hostId, session?.control.agentSessionId, session?.providerId, session?.workspacePath])
@@ -109,7 +107,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     setPrompt(draft?.prompt ?? retained?.prompt ?? form.current.defaults.progressPrompt); setInterval(draft?.interval ?? String((retained?.intervalMs ?? form.current.defaults.progressIntervalMs) / 60_000))
   }, [target])
   useEffect(() => {
-    if (!observing) return
+    if (!visible) return
     let alive = true, reading = false, reread = false
     const refresh = async () => {
       if (!alive || document.hidden) return
@@ -136,7 +134,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     const visibility = () => { void refresh() }
     document.addEventListener('visibilitychange', visibility)
     return () => { alive = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', visibility) }
-  }, [target, targetKey, observing, progressApi])
+  }, [target, targetKey, visible, progressApi])
   async function run(action: () => Promise<ContinuousProgressLoop | undefined>, onFailure?: (error: unknown) => void) {
     if (busy) return
     const captured = target, before = ++updates.current
@@ -428,7 +426,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     {presented && previousRequests?.length ? <details><summary>Retained progress requests</summary>{previousRequests.map(request =>
       <div key={request.input.operationId}><p>{request.dispatch === 'prepared' ? 'Not dispatched.' : 'Original result remains unconfirmed.'}</p><code>{request.input.operationId}</code><pre className="continuous-progress-control__prompt">{JSON.stringify(request.input, null, 2)}</pre></div>)}</details> : null}
     {selectedRule ? <>{progress}{loop && !pendingRequest && (!pendingUpdate || pendingUpdate.expectedLoop?.loopId === loop.loopId) && progressForm}</>
-      : original ? <>{presented ? progress : null}{presented ? progressForm : null}<p className="continuous-progress-control__help">Calendar schedules are not connected through this original Session route.</p></> : <CalendarScheduleControl target={target} onStatusChange={setCalendarStatus} presented={visible} observing={observing} detailsPresented={presented} unified
+      : original ? <>{presented ? progress : null}{presented ? progressForm : null}<p className="continuous-progress-control__help">Calendar schedules are not connected through this original Session route.</p></> : <CalendarScheduleControl target={target} onStatusChange={setCalendarStatus} presented={visible} detailsPresented={presented} unified
       progressConfigured={!!loop}
       progress={presented ? progress : null} progressForm={presented ? progressForm : null} />}
     {presented ? <>

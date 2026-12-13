@@ -27,7 +27,6 @@ import type { AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
 import { describeConversationInputSource } from '@agentmux/client-ui/conversation-input-source'
 import type { useComposerInputHistory } from '../lib/use-composer-input-history'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { ContinuousProgressControl, type ContinuousProgressSession, type ContinuousProgressStatus } from './ContinuousProgressControl'
 import { ComposerPendingDelivery } from './ComposerPendingDelivery'
 import { OriginalInputWaitingControl } from './OriginalInputWaitingControl'
 import { useMailboxMotion } from './use-mailbox-motion'
@@ -61,21 +60,10 @@ import { channelProfileKey, useChannelActorProfiles } from '../lib/use-channel-a
 import type { RevealMailboxMessage } from '../lib/mailbox-message-navigation'
 import { createMailboxMessagesSelector, mailboxInputMessages, mailboxMessageKey as messageKey, isMailboxUserMessage as isUserMessage, type MailboxDisplayItem } from '../lib/session-mailbox-messages'
 
-const ThemeObjectAutomationIcon = semanticIconComponent('object.automation')
 const ThemeObjectMailIcon = semanticIconComponent('object.mail')
 const ThemeSessionMessagesIcon = semanticIconComponent('object.session-messages')
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
 const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
-const ThemeNavigationNextIcon = semanticIconComponent('navigation.next')
-const automationStatusText: Record<ContinuousProgressStatus, string> = {
-  checking: 'Checking…',
-  'not-configured': 'Not set up',
-  inactive: 'Not enabled',
-  active: 'Running',
-  paused: 'Paused',
-  unconfirmed: 'Status unknown',
-  'save-unconfirmed': 'Save unconfirmed'
-}
 const RevealIcon = semanticIconComponent('action.locate')
 
 
@@ -213,7 +201,7 @@ function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onC
 }
 
 /** Folders project durable delivery facts; read receipts never advance delivery state. */
-export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false, inlinePendingId, system, queued: workbenchQueue, archiveOwner, timeline, progressSession, originalProgress, originalMail, progressUnavailable, visible = true, control: propControl, userMessages: propUserMessages, onArchiveQueued, onMoveQueuedToDraft, onMoveQueued, onSendQueued, onCancelQueuedPreparation, onCopyQueued, onEditQueued, receiptTerminal, sendImmediately = false, reading: baseReading, onRevealMessage, mailboxOrigin, children, pendingInteraction = false, noticePresentation, unverifiedDelivery, inputHistory, historyResourceReader, onHistoryVisible }: {
+export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false, inlinePendingId, system, queued: workbenchQueue, archiveOwner, timeline, originalMail, visible = true, control: propControl, userMessages: propUserMessages, onArchiveQueued, onMoveQueuedToDraft, onMoveQueued, onSendQueued, onCancelQueuedPreparation, onCopyQueued, onEditQueued, receiptTerminal, sendImmediately = false, reading: baseReading, onRevealMessage, mailboxOrigin, children, pendingInteraction = false, noticePresentation, unverifiedDelivery, inputHistory, historyResourceReader, onHistoryVisible }: {
   pendingLayout?: PendingDeliveryLayout | undefined
   pendingDeliveryObscured?: boolean | undefined
   inlinePendingId?: string | undefined
@@ -232,10 +220,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   queued: readonly ComposerQueuedMessage[]
   archiveOwner?: { ownerKey: string; target?: { hostId: string; agentSessionId: string }; present(entry: AgentSteerQueueEntry): ComposerQueuedMessage } | undefined
   timeline?: AgentTimelineSnapshot | undefined
-  progressSession?: ContinuousProgressSession | undefined
-  originalProgress?: import('../../../shared/continuous-progress').OriginalContinuousProgressControl | undefined
   originalMail?: SessionMailReading | undefined
-  progressUnavailable?: { message: string; onRefresh?: (() => void) | undefined } | undefined
   visible?: boolean
   /** null retains an explicitly unavailable configured route without borrowing a timeline lookalike. */
   control?: AgentSessionControl | null | undefined
@@ -304,23 +289,9 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   const agentFolder = useRef<MailboxDirection>('inbox')
   const collaborationEntry = useRef<HTMLButtonElement>(null)
   const collaborationBack = useRef<HTMLButtonElement>(null)
-  const automationEntry = useRef<HTMLButtonElement>(null)
-  const automationReturn = useRef<{ scope: string; folder: Folder; scroll: number; selection: MailboxSelection | null } | null>(null)
-  const automationFocus = useRef<'back' | 'entry' | null>(null)
-  const progressVisible = open && visible && folder === 'progress'
-  const [progressPresented, setProgressPresented] = useState(false)
-  useEffect(() => { if (progressVisible) setProgressPresented(true) }, [progressVisible])
   useEffect(() => { onHistoryVisible?.(open && visible && folder === 'user'); return () => onHistoryVisible?.(false) },
     [open, visible, folder, onHistoryVisible])
-  const folderLabels = { inbox: 'Received', outbox: 'Sent', user: 'Inputs', system: 'Notices', progress: 'Automation', collaboration: 'Collaboration' }
-  const hasProgress = Boolean(progressSession || originalProgress || progressUnavailable)
-  const progressTarget = originalProgress?.identity ?? (progressSession ? JSON.stringify([progressSession.hostId, progressSession.id, progressSession.providerId, progressSession.workspacePath]) : '')
-  const [progress, setProgress] = useState<{ target: string; status: ContinuousProgressStatus }>()
-  const onProgressStatus = useCallback((status: ContinuousProgressStatus) => setProgress({ target: progressTarget, status }), [progressTarget])
-  const progressStatus = progressUnavailable ? 'unconfirmed'
-    : progress?.target === progressTarget ? progress.status : 'checking'
-  const saveUnconfirmed = progressStatus === 'save-unconfirmed'
-
+  const folderLabels = { inbox: 'Received', outbox: 'Sent', user: 'Inputs', system: 'Notices', collaboration: 'Collaboration' }
   const lookupId = propControl === undefined ? timeline?.agentSessionId : undefined
   const storeSession = useAppStoreWhen(Boolean(lookupId), state =>
     lookupId ? state.sessions.find(session => session.id === lookupId) : undefined)
@@ -455,21 +426,6 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   function returnFromCollaboration() {
     chooseFolder(agentFolder.current)
     focusAfter.current = 'collaboration-entry'
-  }
-  function openAutomation(event: MouseEvent<HTMLButtonElement>) {
-    automationReturn.current = { scope, folder, selection, scroll: body.current?.scrollTop ?? 0 }
-    automationFocus.current = document.activeElement === event.currentTarget ? 'back' : null
-    chooseFolder('progress')
-  }
-  function returnToMessages() {
-    const origin = automationReturn.current?.scope === scope ? automationReturn.current : null
-    automationFocus.current = 'entry'
-    const next = origin?.folder ?? 'user'
-    chooseFolder(next)
-    if (!isMailboxDirection(next)) {
-      viewportAfter.current = { top: origin?.scroll ?? 0 }
-      setSelection(origin?.selection ?? null)
-    }
   }
 
   const {
@@ -725,10 +681,9 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
       positions.current = {}; directionReading.current = {}; lastReadingFocus.current = null; focusAfter.current = null
       viewportAfter.current = null; lastDetail.current = null
       agentFolder.current = isMailboxDirection(folder) ? folder : 'inbox'
-      automationReturn.current = null; automationFocus.current = null
       if (body.current) body.current.scrollTop = 0
       if (selection) setSelection(null)
-      if (ownedFocus) (document.getElementById(`${id}-${folder}-tab`) ?? collaborationBack.current ?? popover.current?.querySelector<HTMLButtonElement>('[aria-label="Back to messages"]'))?.focus({ preventScroll: true })
+      if (ownedFocus) (document.getElementById(`${id}-${folder}-tab`) ?? collaborationBack.current)?.focus({ preventScroll: true })
       return
     }
     if (selection && !detail && !selectedQueue && visible && documentVisible && !archive.loading) {
@@ -751,14 +706,6 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
       const saved = positions.current[folder]
       const row = saved ? Array.from(body.current?.querySelectorAll<HTMLButtonElement>('button[data-record-key]') ?? []).find(row => row.dataset.recordKey === saved.key) : null
       ;(row ?? document.getElementById(`${id}-${folder}-tab`))?.focus({ preventScroll: true })
-    }
-    if (folder === 'progress' && automationFocus.current === 'back') {
-      automationFocus.current = null
-      popover.current?.querySelector<HTMLButtonElement>('[aria-label="Back to messages"]')?.focus({ preventScroll: true })
-    }
-    if (folder !== 'progress' && automationFocus.current === 'entry') {
-      automationFocus.current = null
-      automationEntry.current?.focus({ preventScroll: true })
     }
   }, [open, detail, selectedQueue, selection, scope, folder, id, visible, documentVisible, archive.loading])
   useLayoutEffect(() => {
@@ -804,7 +751,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   const readingMounted = open || motion.retaining
   const collaborationAvailable = Boolean(effectiveControl || originalMail)
   const collaborationVisible = folder === 'collaboration'
-  const retainCollaboration = folder === 'progress' && automationReturn.current?.scope === scope && automationReturn.current.folder === 'collaboration'
+
   const directionWindow = folder === 'outbox' ? outgoingWindow : incomingWindow
   // Retain the original reading DOM through exit paint so its native anchor baseline
   // cannot jump; native closed/inert state and delivery facts already apply immediately.
@@ -819,7 +766,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
       .find(node => node.dataset.recordKey === `queue:${intent.operationId}`)
     row?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [open, folder, scope, selection])
-  const mailboxLabel = `Mailbox: Agent messages ${unread} unread in loaded messages, Inputs ${pendingCount} pending, Notices ${system.unread.length} need attention${hasProgress ? `. Automation: ${automationStatusText[progressStatus]}` : ''}`
+  const mailboxLabel = `Mailbox: Agent messages ${unread} unread in loaded messages, Inputs ${pendingCount} pending, Notices ${system.unread.length} need attention`
   const noticeNeedsAction = !unread && system.unread.some(item => item.action || item.notice.kind === 'process-degraded')
   function showUserMessages(operationId: string) {
     motion.captureSource(Array.from(dock.current?.querySelectorAll<HTMLElement>('[data-operation-id]') ?? []).find(node => node.dataset.operationId === operationId))
@@ -851,7 +798,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
         {unread ? <span className="composer-mailbox__unread">{unread > 99 ? '99+' : unread}</span> : null}
       </span>
     </button>
-    <div ref={attachPopover} id={id} popover="auto" className="composer-mailbox" aria-label="Mailbox" data-view={folder === 'progress' ? 'automation' : 'messages'}
+    <div ref={attachPopover} id={id} popover="auto" className="composer-mailbox" aria-label="Mailbox"
       data-agent-reading={isMailboxDirection(folder) || folder === 'collaboration' ? '' : undefined}
       data-state={open && visible ? 'open' : 'closed'} inert={!open || !visible}
       onBeforeToggle={event => {
@@ -894,20 +841,18 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
         motion.afterToggle(event.newState)
       }}>
       <div className="composer-mailbox__heading">
-        {folder === 'progress' ? <button type="button" className="composer-tool" aria-label="Back to messages" title="Back to messages"
-          onClick={returnToMessages}><ThemeNavigationBackIcon size={15} /></button> : null}
         {folder === 'collaboration' ? <button ref={collaborationBack} type="button" className="composer-tool"
           aria-label="Back to Agent messages" title="Back to Agent messages" onClick={returnFromCollaboration}>
           <ThemeNavigationBackIcon size={15} aria-hidden="true" />
         </button> : null}
-        {folder === 'progress' ? <ThemeObjectAutomationIcon className="composer-mailbox__heading-icon" size={15} aria-hidden="true" /> : <ThemeObjectMailIcon className="composer-mailbox__heading-icon" size={15} aria-hidden="true" />}
+        <ThemeObjectMailIcon className="composer-mailbox__heading-icon" size={15} aria-hidden="true" />
         <div className="composer-mailbox__heading-text">
-          <strong>{folder === 'progress' ? 'Automation' : folder === 'collaboration' ? 'Collaboration' : 'Messages'}</strong>
+          <strong>{folder === 'collaboration' ? 'Collaboration' : 'Messages'}</strong>
           <span className="composer-mailbox__subject" title={mailboxSessionId}>{mailboxSessionId ? reading?.describeSpeaker?.({ role: 'agent', id: mailboxSessionId }, 18)?.name || mailboxSessionId : 'Agent unknown'}</span>
         </div>
         <button type="button" className="composer-tool" aria-label="Close mailbox" popoverTarget={id} popoverTargetAction="hide"
           onClick={() => trigger.current!.focus({ preventScroll: true })}><ThemeActionCloseIcon size={14} /></button></div>
-      {folder !== 'progress' && folder !== 'collaboration' ? <MailboxWorkspaceNavigation id={id} folder={folder} agentFolder={agentFolder.current}
+      {folder !== 'collaboration' ? <MailboxWorkspaceNavigation id={id} folder={folder} agentFolder={agentFolder.current}
         onSelect={chooseFolder} unread={unread} pending={pendingCount} notices={system.unread.length}
         active={readingMounted && visible && documentVisible} /> : null}
       {isMailboxDirection(folder) ? <MailboxDirectionBar id={id} direction={folder} onSelect={chooseFolder}
@@ -944,7 +889,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
       })}
       </div>
       <div id={`${id}-collaboration`} role="region" aria-label="Collaboration" hidden={!collaborationVisible}>
-        {readingMounted && (collaborationVisible || retainCollaboration) ? collaborationAvailable
+        {readingMounted && collaborationVisible ? collaborationAvailable
           ? <MailboxCollaboration key={scope} {...(originalMail ? { originalMail } : { control: effectiveControl! })} active={collaborationVisible && open && visible} reading={messageReading} onCopy={onCopyQueued} />
           : <MailboxEmpty title="The original Agent and Host are not yet known" /> : null}
       </div>
@@ -993,22 +938,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
             <ServiceNoticeRow item={item} unread={system.unread.includes(item)} onOpen={selectRecord} /></li>)}
         </ol> : <MailboxEmpty title={system.available ? 'No current notices' : 'Waiting for Session status'} /> : null}
       </div>
-      {hasProgress ? <div id={`${id}-progress`} className="composer-mailbox__automation-page" role="region" aria-label="Automation settings" hidden={folder !== 'progress'}>
-        {originalProgress || progressSession ? <ContinuousProgressControl key={progressTarget} {...(originalProgress ? { original: originalProgress } : { session: progressSession! })} targetName={originalProgress?.label ?? (progressSession ? reading?.describeSpeaker?.({ role: 'agent', id: progressSession.control.agentSessionId }, 18)?.name : undefined)} onStatusChange={onProgressStatus} presented={progressVisible || progressPresented} visible={progressVisible} observing={open && visible && documentVisible} />
-          : progressUnavailable ? <ServiceWindowNotice title="Automation details unconfirmed"
-            disclosure={{ scope, id: 'original-automation-target', occurrence: progressUnavailable.message, visible: progressVisible }}
-            notice={{ kind: 'indeterminate', notice: { step: 'Original automation target unconfirmed', mode: progressUnavailable.message,
-            restore: 'Refresh the original Session observation to read its metadata. No other Agent is substituted.' } }}
-            inlineActions={progressUnavailable.onRefresh ? <Button type="button" aria-label="Refresh original Session" title="Refresh original Session" onClick={progressUnavailable.onRefresh}>Refresh</Button> : undefined} /> : null}
-      </div> : null}
       </div>
-      {hasProgress && folder !== 'progress' ? <button ref={automationEntry} type="button" className="composer-mailbox__automation" aria-label="Automation"
-        aria-controls={`${id}-progress`} aria-describedby={`${id}-automation-status`} onClick={openAutomation}>
-        <span className="composer-mailbox__automation-icon"><ThemeObjectAutomationIcon size={14} aria-hidden="true" /></span><span>Automation</span>
-        <span id={`${id}-automation-status`} className="composer-mailbox__automation-status" data-status={saveUnconfirmed ? 'unconfirmed' : progressStatus}>
-          {automationStatusText[progressStatus]}</span>
-        <ThemeNavigationNextIcon size={14} className="composer-mailbox__automation-arrow" aria-hidden="true" />
-      </button> : null}
     </div>
     <ModalAttachmentDismissal active={Boolean(open && visible && popover.current && getModalOverlayContainer(popover.current))} targetRef={popover}
       onOwnerRemoved={() => popover.current?.hidePopover()}

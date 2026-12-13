@@ -1,7 +1,4 @@
 /* One neutral work surface. Mint identifies selection and the primary action. */
-.composer-mailbox[data-view='automation'] { background: var(--surface-0); border-color: var(--line); }
-.composer-mailbox[data-view='automation'] > .composer-mailbox__heading { background: var(--surface-1); border-bottom: 1px solid var(--line-soft); }
-.composer-mailbox[data-view='automation'] > .composer-mailbox__content > [role='region'] { padding: var(--sp-5); }
 .continuous-progress-control { min-width: 0; display: grid; gap: var(--sp-5); color: var(--text); font-size: var(--fs-body); line-height: 1.5; }
 .continuous-progress-control :is(h3, h4, p, dl), .continuous-progress-panel :is(h4, p, dl) { margin: 0; }
 .continuous-progress-control__notice { color: var(--text-2); overflow-wrap: anywhere; white-space: pre-wrap; }

@@ -1,4 +1,3 @@
-import { AutomationEntry } from './automation/AutomationEntry'
 import { timelineInputVersion } from '../lib/session-timeline-patch'
 import { useWorkbenchBrowserPresentation } from '../lib/workbench-presentation'
 import { observeAgentInputComposition } from '../lib/agent-closeout-input'
@@ -274,6 +273,7 @@ export function AgentSessionComposer({
   readOnly = false,
   tabName,
   aboveInput,
+  renderDraftAction,
   resultReview,
   reading,
   onRevealMessage,
@@ -298,13 +298,16 @@ export function AgentSessionComposer({
   // Authored Tab name is contextual; the Session identity remains primary.
   tabName?: string
   aboveInput?: ReactNode
+  renderDraftAction?: (session: Pick<AgentSession, 'id' | 'hostId' | 'label' | 'control' | 'providerId' | 'workspacePath'> & {
+    status: Pick<AgentSession['status'], 'state'>
+  }, readText: () => string | undefined) => ReactNode
   reading?: ConversationReadingProps | undefined
   onRevealMessage?: RevealMailboxMessage | undefined
   onOpenTerminal?(): void
   mailboxOrigin?: OpenHttpLinkOrigin | undefined
   resultReview?: ((onNavigate: () => void) => ReactNode) | undefined
   /** Foreign execution facts and locator; drafts and queues still use sessionId as their canonical owner. */
-  source?: { target: SpaceMountMemberTarget; viewMode?: SessionViewMode; session?: SessionSnapshot | undefined; inputReading?: ComposerInputReading | undefined; originalProgress?: import('../../../shared/continuous-progress').OriginalContinuousProgressControl | undefined; originalMail?: import('../lib/use-session-messages').SessionMailReading | undefined; retainImage?: ComposerImageRetention | undefined; onRefreshTools?: (() => void) | undefined } | undefined
+  source?: { target: SpaceMountMemberTarget; viewMode?: SessionViewMode; session?: SessionSnapshot | undefined; inputReading?: ComposerInputReading | undefined; originalMail?: import('../lib/use-session-messages').SessionMailReading | undefined; retainImage?: ComposerImageRetention | undefined; onRefreshTools?: (() => void) | undefined } | undefined
   visible?: boolean
   /** Activity's reader visibility for a projected Pane. A selected Mote Composer lives outside that reader. */
   projectedReaderVisible?: boolean | undefined
@@ -622,7 +625,7 @@ export function AgentSessionComposer({
     restore: 'Your draft is kept. Review the original cause and available actions.'
   } }, ...(feedback.failure.retry ? { action: { label: 'Retry', run: feedback.failure.retry } } : {}) })
   const missingSourceTools = source ? [source.originalMail ? '' : 'The original Agent mail reader is unconfirmed.',
-    source.inputReading ? '' : 'The original input history and Skills reader are unconfirmed.', source.originalProgress ? '' : 'Automation needs the original Session metadata.',
+    source.inputReading ? '' : 'The original input history and Skills reader are unconfirmed.',
     source.retainImage ? '' : 'Image upload needs the original Run metadata.'].filter(Boolean) : []
   if (source && missingSourceTools.length) notices.push({ id: 'source-message-tools', occurrence: JSON.stringify(source.target), notice: {
     kind: 'indeterminate', notice: {
@@ -718,10 +721,7 @@ export function AgentSessionComposer({
         key={sessionId} inputHistory={inputHistory} historyResourceReader={inputHistory.resourceReader} userMessages={inputHistory.messages} onHistoryVisible={inputHistory.setMailboxOpen} mailboxOrigin={mailboxOrigin} reading={reading} onRevealMessage={onRevealMessage} visible={visible} system={inbox} timeline={timeline}
         unverifiedDelivery={delivery && delivery.run.runId === runId ? delivery : undefined}
         noticePresentation={feedback.failure ? { id: 'tool', content: <ComposerFeedback compact failure={feedback.failure} onDismiss={feedback.dismiss} /> } : undefined}
-        progressSession={!source && !readOnly && session?.kind === 'agent' ? session : undefined}
-        originalProgress={!readOnly ? source?.originalProgress : undefined}
         originalMail={source?.originalMail}
-        progressUnavailable={source && !source.originalProgress ? { message: 'The original Session Provider and workspace metadata are unconfirmed. Its exact automation target cannot be formed yet. Existing arrangements and your draft are kept.', onRefresh: source.onRefreshTools } : undefined}
         control={source ? null : control}
         {...(control && session?.processState === 'running' && onOpenTerminal ? {
           receiptTerminal: {
@@ -811,14 +811,14 @@ export function AgentSessionComposer({
       commands={completion.commands} skills={completion.skills} references={completion.references} materials={completion.materials}
       promptKeywords={completion.promptKeywords} onCompletionQuery={completion.onCompletionQuery}
       completionFeedback={completion.completionFeedback}
-      draftAction={!source && !readOnly && session?.kind === 'agent' && !moteDraftKey && <AutomationEntry session={session} readMessage={() => {
+      draftAction={!source && !readOnly && session?.kind === 'agent' && !moteDraftKey && renderDraftAction?.(session, () => {
         const { text, inputImages } = expandComposerInput(readDraft().text)
         if (inputImages?.length || attachments.preparingImage) {
-          feedback.report(new Error('Only text can be scheduled. Your message and images are kept.'))
+          feedback.report(new Error('This action supports text only. Your message and images are kept.'))
           return
         }
         return text
-      }} />}
+      })}
       tools={(referenceTools) => <AgentComposerTools key={completion.scope} completionConfig={completion.completionConfig} active={visible} disabled={!submitMode.canType} materialPicker={{ context: completion.materialContext, onPick: completion.insertCandidate }} commands={completion.commands}
         referenceTools={<>{referenceTools}{submitMode.canType && workspace ? <ActiveFileReference visible={visible}
           workspaceId={workspace.id} onReference={path => { void attachments.referencePaths([path]) }} /> : null}</>}

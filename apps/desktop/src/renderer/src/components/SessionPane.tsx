@@ -40,6 +40,7 @@ import { useConversationSelfLabel } from '@agentmux/client-ui/platform'
 import { createSpeakerResolver } from '@agentmux/client-ui/conversation-speaker'
 import { createConversationSpeakerFactsSelector, currentConversationSenderDetails, currentConversationSpeakerMetadata } from '../lib/conversation-sender-details'
 import type { LinkClickModifiers } from '@agentmux/client-ui/components/AgentMarkdown'
+import { renderScheduleCopy } from './automation/AutomationEntry'
 import { AgentSessionComposer } from './AgentSessionComposer'
 import { LoadedConversationProseScope } from '../lib/loaded-conversation-prose'
 import { ConversationProcessSurface, ConversationProcessDockSlot } from './ConversationProcessSurface'
@@ -483,7 +484,7 @@ export function SessionPane({
   // All local Composer presentations use this same confirmed original owner.
   const paneSession = useMemo(() => agentControl ? { hostId: agentControl.hostId, agentSessionId: agentControl.agentSessionId } : null,
     [agentControl?.hostId, agentControl?.agentSessionId])
-  const composerExecutionProps = { paneSession, ownerKey: session?.id ?? sessionId, providerCatalogEntry: composerProviderCatalogEntry ?? null }
+  const composerExecutionProps = { paneSession, renderDraftAction: renderScheduleCopy, ownerKey: session?.id ?? sessionId, providerCatalogEntry: composerProviderCatalogEntry ?? null }
   const currentConversationActions = useAgentCurrentForkControls({ session: session?.kind === 'agent' ? session : null, linkOrigin: mailboxOrigin, readOnly })
   const legacyExecution = useLegacyExecutionRecovery(mailboxOrigin.tabId && mailboxOrigin.regionId
     ? { tabId: mailboxOrigin.tabId, regionId: mailboxOrigin.regionId, agentSessionId: sessionId } : undefined,

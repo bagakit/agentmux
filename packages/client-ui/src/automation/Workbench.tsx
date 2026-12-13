@@ -196,7 +196,7 @@ export function AutomationWorkbench({
     >
       <header className="aw-header">
         {onBack && (
-          <IconButton aria-label={t('Back to session', '返回会话')} onClick={onBack}>
+          <IconButton autoFocus aria-label={t('Back to session', '返回会话')} onClick={onBack}>
             <Icon name="navigation.back" size={17} />
           </IconButton>
         )}

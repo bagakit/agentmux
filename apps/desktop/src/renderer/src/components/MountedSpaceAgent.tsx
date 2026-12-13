@@ -24,7 +24,7 @@ import { MemberTerminalConnection } from './MemberTerminalConnection'
 import { FullPageLoadingSurface } from './FullPageLoadingSurface'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 import { ConversationReadingFeedback } from './ConversationReadingFeedback'
-import { sourceMemberProgress, sourceMemberImageRetention, sourceMemberMail } from '../lib/source-member-tools'
+import { sourceMemberImageRetention, sourceMemberMail } from '../lib/source-member-tools'
 import { attachTerminalReading, hasTerminalRegionReading, loadTerminalRegionReading, readTerminalRegionPreference, terminalRegionReadPosition, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
 
 function useMemberRecordReveal(intent: ConversationRevealIntent | undefined, ownerKey: string,
@@ -84,9 +84,6 @@ export function SpaceMemberWorkface({
   }, [target.hostId, target.target.reference.runtimeId, target.target.reference.spaceId, target.target.regionId, target.target.runtimeId, target.target.agentSessionId, target.target.expectedAdmission?.kind, target.target.expectedAdmission?.operationId])
   const readingKey = JSON.stringify(readingTarget ?? null)
   const originalMail = useMemo(() => readingTarget ? sourceMemberMail(api.spaceMounts, readingTarget) : undefined, [readingKey])
-  const originalProgress = useMemo(() => readingTarget && sessionMetadata ? sourceMemberProgress(api.spaceMounts,
-    { ...readingTarget, target: { ...readingTarget.target, kind: 'session' } }, { providerId: sessionMetadata.providerId, workspacePath: sessionMetadata.workspacePath }) : undefined,
-    [readingKey, sessionMetadata?.providerId, sessionMetadata?.workspacePath])
   const surfaceRef = useRef<HTMLDivElement>(null)
   const recoveryRef = useRef<HTMLDetailsElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -380,7 +377,7 @@ export function SpaceMemberWorkface({
       {...(original && session?.kind === 'agent' && session.processState === 'running' ? {
         onOpenTerminal: () => useAppStore.getState().setViewMode(ownerKey, 'terminal', { focus: false })
       } : {})}
-      source={{ target, viewMode: mode, ...(session ? { session } : {}), ...(inputReading ? { inputReading } : {}), ...(originalProgress ? { originalProgress } : {}), ...(originalMail ? { originalMail } : {}), ...(retainImage ? { retainImage } : {}), onRefreshTools: onRefreshSource }} resourceWorkspaceId={privateInput?.workspaceId} {...(session?.label === undefined ? {} : { tabName: session.label })} pendingLayout={pendingLayout} visible={visible} /></div>
+      source={{ target, viewMode: mode, ...(session ? { session } : {}), ...(inputReading ? { inputReading } : {}), ...(originalMail ? { originalMail } : {}), ...(retainImage ? { retainImage } : {}), onRefreshTools: onRefreshSource }} resourceWorkspaceId={privateInput?.workspaceId} {...(session?.label === undefined ? {} : { tabName: session.label })} pendingLayout={pendingLayout} visible={visible} /></div>
   </div></LoadedConversationProseScope>
 }
 export { SpaceMemberWorkface as MountedSpaceAgent }

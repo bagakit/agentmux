@@ -12,6 +12,7 @@ import { MoteWorkfaceContext, type MoteWorkfaceScope } from '../lib/mote-workfac
 import { agentSessionPresentationIndex, sessionPresentationById } from '../lib/session-presentation'
 import { sameWorkbenchProjectionSelection, type WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { useAppStore } from '../store'
+import { AutomationEntry, renderScheduleCopy } from './automation/AutomationEntry'
 import { AgentSessionComposer } from './AgentSessionComposer'
 import { LoadedConversationProseScope } from '../lib/loaded-conversation-prose'
 import { handsonDraftKey, MoteHandsonCreation } from './MoteHandsonCreation'
@@ -189,7 +190,7 @@ function HandsonThreadDetail({ thread, project, active, heading, onOpenProject }
     const address = preferredHandsonLocation(thread, handsonProjectLocations(state, thread, catalog))
     const region = address && state.tabs[address.tabId]?.regions[address.regionId]
     const session = region?.kind === 'agent' ? sessionPresentationById(state.sessions).get(region.sessionId) : undefined
-    return address && session?.kind === 'agent' ? { address, sessionId: session.id } : null
+    return address && session?.kind === 'agent' ? { address, session } : null
   }, [thread, catalog, knownSessionId])
   const [locations, setLocations] = useState<WorkbenchProjectionSelection[] | null>(null)
   const [locating, setLocating] = useState(false), [issue, setIssue] = useState('')
@@ -219,6 +220,7 @@ function HandsonThreadDetail({ thread, project, active, heading, onOpenProject }
   return <>
     <header className="mote-handson-thread__header">
       <div><span>Handson · {project}</span><h3 ref={heading} tabIndex={-1}>{thread.title}</h3></div>
+      {projection && <AutomationEntry key={projection.session.id} session={projection.session} name={thread.title} />}
       {agent ? <Button type="button" disabled={locating} onClick={() => void openProject()}>{locating ? '核对项目位置…' : '在项目中打开'}</Button> : null}
     </header>
     {issue ? <p role="status" className="mote-conversation__issue">{issue}</p> : null}
@@ -237,7 +239,7 @@ function HandsonThreadDetail({ thread, project, active, heading, onOpenProject }
     <LoadedConversationProseScope>{agent ? <MoteSessionConversation hostId={agent.hostId} agentSessionId={agent.agentSessionId} identity={handsonEvent(thread.operationId)} active={active} inspectLoadedProse />
       : <p className="mote-conversation__muted">项目 Agent 尚未确认。</p>}
     {agent && projection ? <MoteWorkfaceContext.Provider value={null}>
-      <AgentSessionComposer sessionId={projection.sessionId} paneSession={agent} visible={active}
+      <AgentSessionComposer renderDraftAction={renderScheduleCopy} sessionId={projection.session.id} paneSession={agent} visible={active}
         mailboxOrigin={{ workspaceId: projection.address.displayWorkspaceId, tabGroupId: projection.address.groupId, tabId: projection.address.tabId, regionId: projection.address.regionId }} />
     </MoteWorkfaceContext.Provider> : null}</LoadedConversationProseScope>
   </>

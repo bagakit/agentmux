@@ -6,6 +6,7 @@ import { ordinaryAgentSpaceMember, useAppStore } from '../store'
 import { isOriginalSourceSession } from '../lib/original-space-navigation'
 import { useObservedAppStore, useAppStoreWhen, useWorkfaceField } from '../lib/use-observed-app-store'
 import { spaceMountKey } from '../../../shared/space-mount'
+import { OriginalAutomationEntry } from './automation/OriginalAutomationEntry'
 import { SpaceMemberWorkface } from './MountedSpaceAgent'
 import { SurfaceState } from './SurfaceState'
 import { ordinaryMemberObservation } from '../lib/ordinary-space-member'
@@ -122,7 +123,9 @@ function Viewport({ tabId, groupId, regionId, sessionId, visible, active, intera
   return <section className="agent-surface ordinary-space-member" aria-label="Original Space member">
     <header className="ordinary-space-member__header"><MountedExecutionRelation member={occurrence.presentation} target={occurrence.source} occurrence={relation} />
     <details className="ordinary-space-member__reference"><summary>Original Agent</summary>{reference}
-      {sourceProjection ? <OriginalSourceMemberMetadata current={current} last={last} stale={stale} error={sourceError} /> : null}</details></header>
+      {sourceProjection ? <OriginalSourceMemberMetadata current={current} last={last} stale={stale} error={sourceError} /> : null}</details>
+    <OriginalAutomationEntry key={witness} member={currentTarget} metadata={confirmedSession?.session} onRefresh={refreshSource} />
+    </header>
     <SpaceMemberWorkface key={witness} reveal={reveal} target={currentTarget} privateInput={occurrence.source} sourceTabId={occurrence.presentation.tab.tabId} onRefreshSource={refreshSource} runtimeRecovery={runtimeRecovery}
       readingPlacement={sessionId ? { tabId, regionId, workbenchSessionId: sessionId, runtimeId: member.runtimeId } : undefined}
       sessionMetadata={confirmedSession ? { providerId: confirmedSession.session.providerId, workspacePath: confirmedSession.session.workspacePath, run: confirmedSession.session.run } : undefined}

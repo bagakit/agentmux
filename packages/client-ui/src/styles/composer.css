@@ -201,46 +201,6 @@
 .composer-mailbox__direction-refresh { justify-content: center; min-width: 28px; padding-inline: var(--sp-1); }
 .composer-mailbox__direction-refresh:disabled { opacity: .55; cursor: default; }
 
-.composer-mailbox__automation {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  flex: none;
-  align-items: center;
-  gap: var(--sp-2);
-  min-width: 0;
-  min-height: 36px;
-  padding: var(--sp-2) var(--sp-3);
-  border: 0;
-  border-top: 1px solid var(--line-soft);
-  color: var(--text-2);
-  background: var(--surface-1);
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-  transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
-}
-.composer-mailbox__automation-icon {
-  display: grid;
-  place-items: center;
-  width: var(--sp-7);
-  height: var(--sp-7);
-  border-radius: var(--radius-sm);
-  color: var(--text-2);
-  background: var(--wash-2);
-}
-.composer-mailbox__automation:is(:hover, :focus-visible) { color: var(--text); background: var(--surface-2); }
-.composer-mailbox__automation-arrow { color: var(--text-2); transition: transform var(--dur-fast) var(--ease-enter); }
-.composer-mailbox__automation:hover > .composer-mailbox__automation-arrow { transform: translateX(3px); }
-.composer-mailbox__automation:active > .composer-mailbox__automation-arrow { transform: translateX(1px); }
-.composer-mailbox__automation:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -3px; }
-.composer-mailbox__automation-status { color: var(--text-3); font-size: var(--fs-micro); }
-.composer-mailbox__automation-status[data-status="active"] { color: var(--green-text); }
-.composer-mailbox__automation-status[data-status="unconfirmed"] { color: var(--amber-text); }
-.composer-mailbox__automation-page:not([hidden]) { animation: composer-automation-reveal var(--dur-enter) var(--ease-enter); }
-@keyframes composer-automation-reveal {
-  from { opacity: .12; transform: translateY(12px); clip-path: inset(25% 0 0 round var(--radius-sm)); }
-  to { opacity: 1; transform: none; clip-path: inset(0); }
-}
 .composer-mailbox .composer-mailbox__coverage-details { margin: 0 0 0 auto; }
 .composer-mailbox__coverage-details[open] { flex-basis: 100%; }
 .composer-mailbox__coverage-details > span { display: block; padding-top: var(--sp-1); }
@@ -265,7 +225,7 @@
 @keyframes composer-notice-detail-arrive { from { opacity: 0; transform: translateX(5px); } to { opacity: 1; transform: none; } }
 @keyframes composer-mailbox-page-arrive { from { transform: translateY(3px); } to { transform: none; } }
 @keyframes composer-mailbox-detail-arrive { from { opacity: 0; transform: translateX(6px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .composer-mailbox__detail, .composer-mailbox__detail.composer-notice, .composer-mailbox__content > [role='tabpanel']:not([hidden]), .composer-mailbox__automation-page:not([hidden]) { animation: none; } .composer-notice__action, .composer-mailbox__row, .composer-mailbox__automation, .composer-mailbox__automation-arrow, .mote-input-receipt > summary, .mote-input-receipt__chevron { transition: none; } .composer-mailbox__row:active { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .composer-mailbox__detail, .composer-mailbox__detail.composer-notice, .composer-mailbox__content > [role='tabpanel']:not([hidden]) { animation: none; } .composer-notice__action, .composer-mailbox__row, .mote-input-receipt > summary, .mote-input-receipt__chevron { transition: none; } .composer-mailbox__row:active { transform: none; } }
 @media (hover: hover) and (pointer: fine) {
   .composer-mailbox__record:not(:has(.composer-mailbox__record-status, .composer-outbox__send, .composer-notice__action, [role="status"])) > .composer-mailbox__record-footer { position: absolute; top: 3px; right: var(--sp-3); padding: 0; opacity: 0; pointer-events: none; border-radius: var(--radius-sm); background: transparent; }
   .composer-mailbox__record:not(:has(.composer-mailbox__record-status, .composer-outbox__send, .composer-notice__action, [role="status"])) > .composer-mailbox__record-footer .composer-mailbox__record-actions > .composer-tool { min-width: 22px; min-height: 18px; width: 22px; height: 18px; padding: 0; }
@@ -282,7 +242,6 @@
   .composer-mailbox__direction-actions > .composer-tool,
   .composer-mailbox__directions > button { min-width: 44px; min-height: 44px; }
   .composer-mailbox__folders > button,
-  .composer-mailbox__automation { min-height: 44px; }
   .composer-mailbox .input-history__search > .composer-tool { flex-basis: 44px; min-width: 44px; min-height: 44px; }
   .composer-mailbox .input-history__search input { height: 44px; }
   .composer-mailbox__local-row > .composer-outbox__actions > .composer-tool,

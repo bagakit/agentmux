@@ -1,26 +1,60 @@
-import { useContext, useRef, useState } from 'react'
+import { useContext, useLayoutEffect, useRef, useState } from 'react'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { Button } from '@agentmux/client-ui/components/Button'
+import { ServiceWindowNotice } from '../ServiceWindowNotice'
+import type { OriginalAutomationSource } from './AutomationEntry'
 import { DocumentOverlayPortal } from '../WindowOverlayHost'
-import { ContinuousProgressControl, type ContinuousProgressSession } from '../ContinuousProgressControl'
+import { ContinuousProgressControl, type ContinuousProgressSession, type ContinuousProgressStatus } from '../ContinuousProgressControl'
 import { AutomationOverview } from './AutomationOverview'
 import { CreateArrangement } from './CreateArrangement'
 import { SettingsNavigation } from '../SettingsNavigation'
 import './automation-window.css'
 
 const Close = semanticIconComponent('action.close')
-export default function AutomationWindow({ session, name, draft, opener, onClose }: {
+const automationStatusText: Record<ContinuousProgressStatus, string> = {
+  checking: 'Checking…',
+  'not-configured': 'Not set up',
+  inactive: 'Not enabled',
+  active: 'Running',
+  paused: 'Paused',
+  unconfirmed: 'Status unknown',
+  'save-unconfirmed': 'Save unconfirmed'
+}
+
+function OriginalAutomation({ source }: { source: OriginalAutomationSource }) {
+  const { scope, original, onRefresh } = source
+  return original ? <ContinuousProgressControl key={original.identity} original={original} targetName={original.label} />
+    : <ServiceWindowNotice title="Automation details unconfirmed"
+      disclosure={{ scope, id: 'original-automation-target', occurrence: scope, visible: true }}
+      notice={{ kind: 'indeterminate', notice: { step: 'Original automation target unconfirmed',
+        mode: 'The original Session Provider and workspace metadata are unconfirmed. Existing arrangements and your draft are kept.',
+        restore: 'Refresh the original Session observation to read its metadata. No other Agent is substituted.' } }}
+      inlineActions={onRefresh ? <Button type="button" aria-label="Refresh original Session" title="Refresh original Session" onClick={onRefresh}>Refresh</Button> : undefined} />
+}
+
+export default function AutomationWindow({ session, source, name, draft, opener, onClose }: {
+  source?: OriginalAutomationSource | undefined
   session: ContinuousProgressSession | undefined
   name: string | undefined
   draft: string | undefined
   opener: HTMLButtonElement | null
   onClose(): void
 }) {
-  const [global, setGlobal] = useState(!session)
+  const [global, setGlobal] = useState(!session && !source)
+  const [status, setStatus] = useState<ContinuousProgressStatus>('checking')
   const [copySaved, setCopySaved] = useState(false)
   const settings = useContext(SettingsNavigation)
   const content = useRef<HTMLDivElement>(null)
-  const local = session && !global
+  const overviewTrigger = useRef<HTMLButtonElement>(null)
+  const wasGlobal = useRef(global)
+  useLayoutEffect(() => {
+    if (wasGlobal.current && !global) overviewTrigger.current?.focus({ preventScroll: true })
+    wasGlobal.current = global
+  }, [global])
+  const local = !global
+  const label = name || session?.label
+  const copying = draft !== undefined && !copySaved
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}>
     <DocumentOverlayPortal component={Dialog.Portal}>
       <Dialog.Overlay className="dialog-scrim automation-window-scrim" />
@@ -37,16 +71,17 @@ export default function AutomationWindow({ session, name, draft, opener, onClose
         }}>
         <Dialog.Title className="automation-window__sr">Automation</Dialog.Title>
         <Dialog.Description className="automation-window__sr">Check upcoming arrangements, inspect the original task or create an arrangement.</Dialog.Description>
-        {session && <div className="automation-window__target" hidden={!local}>
+        {(session || source) && <div className="automation-window__target" hidden={!local}>
           <header>
-            <strong title={name || session.label}>{name || session.label}</strong>
-            <button type="button" className="automation-button" onClick={() => setGlobal(true)}>All automations</button>
+            <strong title={label}>{label}</strong>
+            {session && !copying && <span className="automation-window__status" role="status" data-status={status}>{automationStatusText[status]}</span>}
+            {session && <button type="button" ref={overviewTrigger} className="automation-button" onClick={() => setGlobal(true)}>All automations</button>}
             <Dialog.Close className="icon-button" aria-label="Close Automation"><Close size={16} aria-hidden /></Dialog.Close>
           </header>
           <div className="automation-window__body">
-            {draft === undefined || copySaved
-              ? <ContinuousProgressControl session={session} targetName={name ?? session.label} presented={!!local} />
-              : <CreateArrangement fixed={session} draft={draft} active={!!local} onSaved={() => setCopySaved(true)} />}
+            {source ? <OriginalAutomation source={source} /> : session && (copying
+              ? <CreateArrangement fixed={session} draft={draft} active={local} onSaved={() => setCopySaved(true)} />
+              : <ContinuousProgressControl session={session} targetName={label} onStatusChange={setStatus} visible={local} />)}
           </div>
         </div>}
         {global && <AutomationOverview onBack={session ? () => setGlobal(false) : undefined} onClose={onClose}
