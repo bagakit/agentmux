@@ -39,7 +39,7 @@ async function startingAgent() {
   vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => spatial.subscribe(listener))
   vi.spyOn(api.config, 'get').mockResolvedValue(config)
   const snapshot = await api.sessions.snapshot()
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ ...snapshot, sessions: [], recoveryCandidates: [], timelines: {} })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ ...snapshot, sessions: [], recoveryCandidates: [] })
   const tab = createWorkbenchTab('original-tab', { regionId: 'original-region', kind: 'launcher', workspaceId: 'project' })
   const work = { config, sessions: [], tabs: { [tab.id]: tab },
     layouts: { project: createWorkspaceLayout('group', [tab.id]) }, spaceZoneBindings: {}, spatialRequests: {} }
@@ -59,7 +59,7 @@ async function startingAgent() {
   await vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(1))
   const id = input.agentSessionId!
   const session: Extract<SessionSnapshot, { kind: 'agent' }> = { id, kind: 'agent', providerId: 'codex', executorId: 'codex',
-    hostId: 'local', workspacePath: directory, label: 'Original Agent', createdAt: 1, updatedAt: 1,
+    hostId: 'local', workspacePath: directory, label: 'Original Agent', createdAt: 1, updatedAt: 1, agentSessionUpdatedAt: 1,
     processState: 'running', status: { state: 'working', source: 'native-hook', observedAt: 1 }, latestOutputBytes: 0,
     capabilities: { terminal: true, timeline: 'streaming', permission: 'observe', providerResume: true, replyCorrelation: 'none' },
     control: { kind: 'agent', hostId: 'local', agentSessionId: id, run: { runId: 'original-run' } } }

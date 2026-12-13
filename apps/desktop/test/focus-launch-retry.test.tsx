@@ -83,7 +83,7 @@ it('rechecks a manually chosen location without falling back to the root or repl
   expect(refresh).toHaveBeenCalledOnce()
   expect(dom.editorText()).toBe(edited)
   expect(launch().disabled).toBe(true)
-  refresh.mockImplementationOnce(async () => useAppStore.setState({ spaceZoneBindings: original }))
+  refresh.mockImplementationOnce(async () => { useAppStore.setState({ spaceZoneBindings: original }) })
   await act(async () => button()!.click())
   expect(launch().disabled).toBe(false)
   expect(button()).toBeUndefined()
