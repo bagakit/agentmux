@@ -61,7 +61,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 ### 查阅单一来源
 
-`context.sources` 按来源键每页最多 50 项，非空 `next` 传给 `after`。指定 `source` 则返回零或一项，不能传 `after`。加 `previews:true` 时可带会话头像 `avatarDataUrl` 和 `latest`，取本机序号最大的当前记录。再加 `order:"sent"` 改取发送时间最新的记录，同毫秒取较大序号。预览含序号与截断标记，正文最多 240 个 UTF-16 代码单元，省略资源和提及列表。无记录则无 `latest`。预览不改变目录顺序或来源修订。
+`context.sources` 按来源键每页最多 50 项，非空 `next` 传给 `after`。指定 `source` 则返回零或一项，不能传 `after`。加 `previews:true` 时可带会话头像 `avatarDataUrl` 和 `latest`，取本机序号最大的当前记录。再加 `order:"sent"` 改取发送时间最新的记录，同毫秒取较大序号。预览含序号与截断标记，正文最多 240 个 UTF-16 代码单元，省略资源和提及列表。无记录则无 `latest`。协商 `rich:"styled"` 后，最多 8192 个代码单元的原文可先由连接器提取可见文字，再压缩空白并截断。超出预算或无法提取时保留原预览。预览不改变原件、目录顺序或来源修订。
 
 `context.history` 只读本机当前版本，默认 10 条，最多 20 条。首读省略游标，`next` 非空时保持原来源、顺序和日期范围续读。
 
@@ -79,9 +79,10 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 倒序 `context.history` 加 `bodies:true` 返回预算内的正文。截断时用 `context.item` 按原 `source` 和 `sequence` 点读当前版本。两者都不访问平台。完整记录可带 `parts`，分别位于历史行或单项结果根部，按顺序给出文字、HTTP(S) 链接、图片、音视频和文件引用。
 
-先给 `context.sources` 加 `rich:true` 查询能力。省略读取请求的 `rich` 时沿用原部件类型。
+`context.sources` 的 `rich` 用于协商本人阅读格式。客户端可请求 `rich:"styled"`，按每个来源返回的 `canReadRichHistory` 原值读取倒序正文或 `context.item`。仅当旧 Host 明确拒绝该参数时，依次尝试 `rich:true` 和省略。续页沿用已确认的格式。省略时沿用原部件类型。
 
-- `canReadRichHistory:true` 时，倒序正文和 `context.item` 可加 `rich:true` 接收 Markdown、代码与表格。历史页可另带去重的 `people`，按页内 `senderId` 关联姓名、头像和观察时间。头像数据地址每页合计最多 256 KiB。
+- `"styled"` 在 `true` 的基础上允许文字与链接携带可选 `style`。连接器可指定角色、语气色与行内强调。取值见 [ContextMessageStyle](../../packages/core/src/context/message-content.ts)。客户端按主题呈现，不接受 CSS 或可执行动作。
+- `true` 支持 Markdown、代码与表格。历史页可另带去重的 `people`，按页内 `senderId` 关联姓名、头像和观察时间。头像数据地址每页合计最多 256 KiB。
 - `context.resource` 要求来源仍启用并保留全文。传原 `source, sequence, resourceId`，资源须在当前全文记录内，不接受 URL 或路径。默认用原账号取原件（最多 8 MiB），响应回显身份并返回 `mimeType, base64`。
 - `canPreviewImages:true` 时可加 `purpose:"preview"`，只接受明确的图片部件。回显用途，预览最多 256 KiB。命中[本机缓存](../architecture/context/human.md#个人资料与图片缓存)也核对读取资格，未命中可向原平台取图。Mote 订阅无权调用。
 
