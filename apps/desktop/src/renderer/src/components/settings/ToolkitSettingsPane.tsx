@@ -6,7 +6,7 @@ import { useSettingsLibraryView } from './use-settings-library-view'
 import { useSettingsDetailHeading } from './use-settings-detail-heading'
 import { DEFAULT_TOOLKIT_WORKSPACE_PATH, type ToolkitToolConfiguration, type ToolkitConfigurationFields, type ToolkitToolFields } from '@agentmux/core/control'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { AGENT_OBSERVATION_TOOL_ID, DEFAULT_MOBILE_CONNECTION_PREFERENCES, MOBILE_CONNECTION_TOOL_ID, type MobileConnectionPreferences, type PerformancePreferences } from '../../../../shared/toolkit-preferences'
+import { AGENT_OBSERVATION_TOOL_ID, DEFAULT_AGENT_OBSERVATION_PREFERENCES, type AgentObservationPreferences, DEFAULT_MOBILE_CONNECTION_PREFERENCES, MOBILE_CONNECTION_TOOL_ID, type MobileConnectionPreferences, type PerformancePreferences } from '../../../../shared/toolkit-preferences'
 import { ToolkitIcon } from '../toolkit/ToolkitIcon'
 import type { SettingsNavigationRequest } from '../SettingsNavigation'
 import { BuiltinMobileConnectionSettings } from './BuiltinMobileConnectionSettings'
@@ -45,11 +45,11 @@ function shortDirectory(path: string) {
 
 export type ReviewedTool = { kind: 'package' | 'inline'; revision: string }
 
-export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MOBILE_CONNECTION_PREFERENCES, agentObservation = false, tools, toolId, navigationRequest, active, writer, onSave, onSaveMobileConnection, onSaveAgentObservation, onRemoveTool, onRunTool }: {
+export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MOBILE_CONNECTION_PREFERENCES, agentObservation = DEFAULT_AGENT_OBSERVATION_PREFERENCES, tools, toolId, navigationRequest, active, writer, onSave, onSaveMobileConnection, onSaveAgentObservation, onRemoveTool, onRunTool }: {
   mobileConnection?: MobileConnectionPreferences
   onSaveMobileConnection?(value: MobileConnectionPreferences, expected: MobileConnectionPreferences): Promise<void>
-  agentObservation?: boolean
-  onSaveAgentObservation?(value: boolean, expected: boolean): Promise<void>
+  agentObservation?: AgentObservationPreferences
+  onSaveAgentObservation?(value: AgentObservationPreferences, expected: AgentObservationPreferences): Promise<void>
   performance: PerformancePreferences; tools: readonly ToolkitToolConfiguration[]; toolId?: string | undefined
   navigationRequest?: SettingsNavigationRequest | undefined
   active: boolean; writer: ToolkitDraftWriter
@@ -74,7 +74,7 @@ export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MO
   const visible = entries.filter(([id,entry]) => `${identityFor(id, entry).name} ${entry.value.workspacePath} ${'kind' in entry.value ? entry.value.packagePath : ''}`.toLowerCase().includes(normalized))
   const showMobileConnection = !normalized || '手机连接 phone mobile connection device official built-in 手机 设备 在线 授权'.includes(normalized)
   const showPerformance = !normalized || 'performance official built-in resource use'.includes(normalized)
-  const showAgentObservation = Boolean(onSaveAgentObservation) && (!normalized || 'agent observation official built-in tps token throughput 智能体 观测'.includes(normalized))
+  const showAgentObservation = Boolean(onSaveAgentObservation) && (!normalized || 'agent observation official built-in tps token throughput fleet session decode output speed 智能体 观测 吞吐 解码 速度'.includes(normalized))
   const builtIn = selectedId === 'performance' || selectedId === MOBILE_CONNECTION_TOOL_ID || selectedId === AGENT_OBSERVATION_TOOL_ID
   useEffect(() => { if (toolId) { setSelectedId(toolId); openEditor(); setQuery('') } }, [toolId, navigationRequest])
   useLayoutEffect(() => {
@@ -151,7 +151,7 @@ export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MO
         <div hidden={listStarter || selectedId !== MOBILE_CONNECTION_TOOL_ID} inert={selectedId !== MOBILE_CONNECTION_TOOL_ID}>{displayedTool ? null : <Button type="button" className="toolkit-editor__back" onClick={back}><ThemeNavigationBackIcon size={13} /> Back to tools</Button>}<BuiltinMobileConnectionSettings titleInHeader={displayedTool} preferences={mobileConnection} active={active && selectedId === MOBILE_CONNECTION_TOOL_ID && (!narrow || view === 'editor')} onSave={async (value, expected) => { if (!onSaveMobileConnection) throw new Error('Mobile connection preferences have not loaded. Your draft is kept.'); await onSaveMobileConnection(value, expected) }} /></div>
         {onSaveAgentObservation ? <div hidden={listStarter || selectedId !== AGENT_OBSERVATION_TOOL_ID} inert={selectedId !== AGENT_OBSERVATION_TOOL_ID}>
           {displayedTool ? null : <Button type="button" className="toolkit-editor__back" onClick={back}><ThemeNavigationBackIcon size={13} /> Back to tools</Button>}
-          <BuiltinAgentObservationSettings enabled={agentObservation} onSave={onSaveAgentObservation} />
+          <BuiltinAgentObservationSettings titleInHeader={displayedTool} active={active && selectedId === AGENT_OBSERVATION_TOOL_ID && (!narrow || view === 'editor')} preferences={agentObservation} onSave={onSaveAgentObservation} />
         </div> : null}
         {!listStarter && builtIn ? null : selected && selectedId !== null ? isPackageDraft(selected) ? <ToolkitPackageEditor titleInHeader={displayedTool} key={selectedId} id={selectedId} entry={selected} fact={selected.expected ? packageFact(selected.expected, metadata.packages) : undefined} active={active && (!narrow || view === 'editor')} pathInput={nameInput} save={resource.saveFor(selectedId)} onEdit={patch => resource.edit(selectedId, patch)} onSave={() => void resource.save(selectedId, writer)} onRemove={remove} onRun={() => onRunTool(selectedId, { kind: 'package', revision: selected.expected!.revision })} onBack={editorBack} onRefresh={metadata.refresh} /> : isInlineDraft(selected) ? <ToolkitToolEditor key={selectedId} id={selectedId} entry={selected} active={active && (!narrow || view === 'editor')} nameInput={nameInput} save={resource.saveFor(selectedId)} palette={palettes.forTool(selectedId)} onEdit={patch => resource.edit(selectedId, patch)} onSave={() => { const id = selectedId; void (async () => { if (toolkitDraftDirty(selected) && !await resource.save(id, writer)) return; await palettes.save(id) })() }} onRemove={remove} onRun={definition => onRunTool(definition.id, { kind: 'inline', revision: definition.revision })} onBack={editorBack} /> : null : !listStarter && selectedId !== null ? <section className="toolkit-workbench__empty">
           {editorBack ? <Button type="button" className="toolkit-editor__back" onClick={editorBack}><ThemeNavigationBackIcon size={13} /> Back to tools</Button> : null}
