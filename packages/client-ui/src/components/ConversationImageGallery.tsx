@@ -8,7 +8,9 @@ import { SemanticIcon } from '../theme/icons.js'
 type Loaded = { path: string; reader: ReadPastedImage; image: PastedImage }
 
 /** One open collection. Only the selected sibling adds a read, through the original reader. */
-export function ConversationImageGallery({ references, initial, onInitialError, onWithdraw }: {
+export function ConversationImageGallery({ references, initial, onInitialError, onWithdraw, readInitial = false }: {
+  /** A thumbnail is not a full-size image. Request the selected original on open. */
+  readInitial?: boolean
   references: readonly ConversationImageReference[]; initial: Loaded; onInitialError(): void
   onWithdraw?(key: string, hide: () => void): () => void
 }) {
@@ -18,14 +20,15 @@ export function ConversationImageGallery({ references, initial, onInitialError, 
   const [failed, setFailed] = useState<Loaded | null>(null)
   const [error, setError] = useState<{ path: string; message: string } | null>(null)
   const [attempt, setAttempt] = useState(0)
-  const current = reference.path === initial.path ? initial : loaded?.path === reference.path ? loaded : null
+  const needsRead = readInitial || reference.path !== initial.path
+  const current = !needsRead ? initial : loaded?.path === reference.path ? loaded : null
   const latest = useRef(current); latest.current = current
   const previousButton = useRef<HTMLButtonElement>(null), nextButton = useRef<HTMLButtonElement>(null)
   const focusDirection = useRef<-1 | 1 | null>(null)
   useEffect(() => {
     let alive = true
     setLoaded(null); setError(null); setFailed(null)
-    if (reference.path !== initial.path) initial.reader(reference.path).then(image => {
+    if (needsRead) initial.reader(reference.path).then(image => {
       if (!alive) return
       if (image) setLoaded({ path: reference.path, reader: initial.reader, image })
       else setError({ path: reference.path, message: '暂时无法读取这张图片。' })
@@ -33,7 +36,7 @@ export function ConversationImageGallery({ references, initial, onInitialError, 
       if (alive) setError({ path: reference.path, message: cause instanceof Error ? cause.message : '暂时无法读取这张图片。' })
     })
     return () => { alive = false }
-  }, [reference.path, initial, attempt])
+  }, [reference.path, initial, attempt, needsRead])
   useLayoutEffect(() => {
     if (!loaded || loaded.path !== reference.path) return
     return onWithdraw?.(loaded.path, () => {

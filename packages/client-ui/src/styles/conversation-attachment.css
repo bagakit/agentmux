@@ -39,3 +39,11 @@
 .conversation-attachment small { display: block; color: var(--text-2); overflow-wrap: anywhere; }
 .conversation-attachment small[role='alert'] { color: var(--red-text); }
 @media (pointer: coarse) { .conversation-attachment__row > button { min-height: 44px; } }
+
+/* In a chat, let a loaded photo lead. The compact filename and controls
+   remain reachable by keyboard and touch, without a second file icon. */
+.conversation-attachment[data-thumbnail] { padding: 0; border: 0; background: transparent; gap: 0; }
+.conversation-attachment[data-thumbnail] .md-conversation-image { grid-row: 1; justify-self: start; margin: 0; }
+.conversation-attachment[data-thumbnail] .conversation-file-visual { display: none; }
+.conversation-attachment[data-thumbnail] .conversation-attachment__row { color: var(--text-2); font-size: 11px; }
+.conversation-attachment[data-thumbnail] .conversation-attachment__row > bdi { font-weight: 400; }

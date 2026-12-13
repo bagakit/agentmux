@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode, type Ref } from 'react'
 import type { ConversationImageReference } from '../lib/conversation-image-references.js'
 import { SemanticIcon } from '../theme/icons.js'
 import { useClientUiPlatform } from '../platform.js'
@@ -6,17 +6,17 @@ import { ConversationFileVisual } from './ConversationFileVisual.js'
 import { ConversationImageGallery } from './ConversationImageGallery.js'
 import * as Dialog from './Modal.js'
 
-/** Opaque keys identify the exact attachments in reading order. An explicit
- * gallery move is the only action allowed to ask the host for another image. */
+/** Opaque keys identify the exact attachments in reading order. The host
+ * supplies originals for enlarged views independently of inline thumbnails. */
 export type ConversationAttachmentGallery = {
   references: readonly ConversationImageReference[]
   readImage(key: string): Promise<{ dataUrl: string }>
   onWithdraw(key: string, hide: () => void): () => void
 }
 
-function Photo({ id, name, url, images, onError }: {
+function Photo({ id, name, url, images, thumbnail, onError }: {
   id: string; name: string; url: string
-  images: ConversationAttachmentGallery | undefined; onError(): void
+  images: ConversationAttachmentGallery | undefined; thumbnail: boolean; onError(): void
 }) {
   const platform = useClientUiPlatform()
   // Snapshot the sequence on open. Prepending history must not change which
@@ -42,7 +42,7 @@ function Photo({ id, name, url, images, onError }: {
       <Dialog.Content className="md-conversation-image__lightbox" aria-describedby={undefined}
         onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation() }}>
         {gallery && <ConversationImageGallery initial={initial} references={gallery.references}
-          onInitialError={onError} onWithdraw={gallery.onWithdraw} />}
+          onInitialError={onError} onWithdraw={gallery.onWithdraw} readInitial={thumbnail} />}
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>
@@ -50,7 +50,7 @@ function Photo({ id, name, url, images, onError }: {
 
 function Media({ file, kind, ...props }: {
   file: Blob; kind: 'image' | 'audio' | 'video'; id: string; name: string
-  images: ConversationAttachmentGallery | undefined; onError(): void
+  images: ConversationAttachmentGallery | undefined; thumbnail: boolean; onError(): void
 }) {
   const [preview, setPreview] = useState<{ blob: Blob; url: string }>()
   useEffect(() => {
@@ -67,13 +67,14 @@ function Media({ file, kind, ...props }: {
 /** The host decides which bytes may be viewed or saved. A file name is a
  * label, never a filesystem path or a capability to acquire a thumbnail. */
 export function ConversationAttachment({ id, name, label, kind, className = '', preview, images,
-  busy, error, onPreview, onSave, onError }: {
+  previewRef, thumbnail = false, busy, error, onPreview, onSave, onError }: {
   id: string; name: string; label?: ReactNode; kind: 'file' | 'image' | 'audio' | 'video'
   className?: string; preview?: Blob | undefined; images?: ConversationAttachmentGallery | undefined
+  previewRef?: Ref<HTMLSpanElement> | undefined; thumbnail?: boolean
   busy: boolean; error?: ReactNode
   onPreview(button: HTMLButtonElement): void; onSave(button: HTMLButtonElement): void; onError(): void
 }) {
-  return <span className={'conversation-attachment ' + className} data-kind={kind}>
+  return <span ref={previewRef} className={'conversation-attachment ' + className} data-kind={kind} data-thumbnail={thumbnail || undefined}>
     <span className="conversation-attachment__row">
       <ConversationFileVisual name={name} />
       <bdi title={name}>{label ?? name}</bdi>
@@ -86,6 +87,6 @@ export function ConversationAttachment({ id, name, label, kind, className = '', 
     </span>
     {busy && <small role="status">Loading…</small>}
     {error && <small role="alert">{error}</small>}
-    {preview && kind !== 'file' && <Media file={preview} id={id} kind={kind} name={name} images={images} onError={onError} />}
+    {preview && kind !== 'file' && <Media file={preview} id={id} kind={kind} name={name} images={images} thumbnail={thumbnail} onError={onError} />}
   </span>
 }
