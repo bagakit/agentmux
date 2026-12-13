@@ -233,6 +233,6 @@ it('lists ninety-one sources and bounds parked readers at sixteen while protecti
   await h.wait(() => expect(h.inputs()).toEqual([]))
   expect(document.querySelector('[data-input-preview-id]')).toBe(body)
   expect(h.openings().at(-1)).toBe('archived-1')
-  expect(h.page.mock.calls.findLast(([request]) => !request.cursor)?.[0]).toMatchObject({ hostId: 'private-host', agentSessionId: 'archived-1' })
+  expect(h.page.mock.calls.filter(([request]) => !request.cursor).at(-1)?.[0]).toMatchObject({ hostId: 'private-host', agentSessionId: 'archived-1' })
   h.noRuntime()
 })
