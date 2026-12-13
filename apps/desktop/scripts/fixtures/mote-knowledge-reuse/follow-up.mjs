@@ -1,0 +1,164 @@
+// Offline review of authorized captured inputs. Only pseudonymous references leave the intake step.
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+
+const ref = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24)
+const tag = s => typeof s === 'string' && s.trim().length > 0
+
+function intake(reply, host, session, rule, start) {
+  const since = Date.parse(start)
+  const page = reply.result
+  assert.ok(reply.ok && reply.operation === 'agent.history' && ((page.availability === 'available' && page.userMessages.length > 0) ||
+    (page.availability === 'empty' && !page.userMessages.length)))
+  assert.ok(page.hostId === host && page.agentSessionId === session && tag(host) && tag(session))
+  assert.ok(page.source === 'captured' && page.kind === 'user-message' && page.order === 'newest-first')
+  assert.ok(tag(rule) && Number.isFinite(since))
+  assert.ok(!page.sourceHostId || page.sourceHostId === host, 'Review captured history at its original Host')
+  const rows = []
+  let undated = 0, excluded = 0
+  for (const item of page.userMessages) {
+    assert.ok(item.agentSessionId === session && item.source.kind === 'captured' && tag(item.rawId))
+    if (!Number.isSafeInteger(item.recordedAt)) { undated++; continue }
+    if (item.recordedAt <= since) continue
+    if (item.author.kind !== 'human' || item.declaredTrigger || item.deliveryStatus === 'failed') {
+      excluded++
+      continue
+    }
+    rows.push({ id: ref(host, session, item.rawId), at: item.recordedAt, unverified: item.deliveryStatus !== 'complete' })
+  }
+  return { rule, since, session: ref(host, session), rows, undated, excluded,
+    partial: !page.sourceHostId || page.capturedStream?.origin !== 'beginning' || !!page.nextCursor || !page.scan?.complete || !!page.capturedStream?.gaps?.length || undated > 0 }
+}
+
+// Reviewers resolve scope and inspect the FIRST deliverable. Missing feedback stays unknown.
+function review(pages) {
+  const events = new Map(), origins = new Map(), controls = new Set()
+  for (const { rule, since, session, rows } of pages) {
+    assert.ok(tag(rule) && tag(session) && Number.isSafeInteger(since))
+    if (!origins.has(rule)) origins.set(rule, { since, until: Infinity, tasks: [] })
+    assert.equal(origins.get(rule).since, since, 'Use one effective date per decision version')
+    for (const row of rows) {
+      const { id, at, kind, first, proof, read, prompted } = row
+      assert.ok(tag(id) && Number.isSafeInteger(at) && at > since)
+      assert.ok(!events.has(id), 'Duplicate task or overlapping pages')
+      assert.ok([undefined, 'apply', 'boundary', 'changed', 'other', 'correction'].includes(kind))
+      const opportunity = kind === 'apply' || kind === 'boundary'
+      if (kind) assert.ok(tag(proof), 'Point to the original evidence for each classification')
+      if (row.unverified && (opportunity || kind === 'correction')) assert.ok(tag(row.receipt), 'Check actual receipt before scoring')
+      if (first !== undefined) assert.ok(opportunity && ['right', 'wrong'].includes(first))
+      if (read !== undefined) assert.ok(opportunity && tag(read))
+      if (prompted !== undefined) assert.ok(opportunity && typeof prompted === 'boolean')
+      if (row.frozen !== undefined) {
+        assert.ok(!controls.has(row.control), 'Duplicate frozen observation')
+        controls.add(row.control)
+        assert.ok(first && prompted === false && ['right', 'wrong'].includes(row.frozen) &&
+          tag(row.control) && proof !== row.control, 'Require an independent control for the same unaided task')
+      }
+      const task = { ...row, rule, session, ageDays: Math.floor((at - since) / 86400000) }
+      events.set(id, task)
+      const origin = origins.get(rule)
+      if (kind === 'apply') origin.tasks.push(task)
+      if (kind === 'changed') origin.until = Math.min(origin.until, at)
+    }
+  }
+  const all = [...events.values()]
+  for (const task of all) {
+    if (task.kind === 'apply' || task.kind === 'boundary')
+      assert.ok(task.at < origins.get(task.rule).until, 'Do not credit a superseded version')
+  }
+  const corrected = new Set()
+  for (const reply of all.filter(r => r.kind === 'correction')) {
+    const task = events.get(reply.task)
+    assert.ok(task?.kind === 'apply' && task.rule === reply.rule && task.at < reply.at && task.first === 'wrong',
+      'Link a later repeat correction to the failed task under the same decision')
+    corrected.add(task.id)
+  }
+  const apply = all.filter(r => r.kind === 'apply')
+  const boundary = all.filter(r => r.kind === 'boundary')
+  const results = rows => {
+    const known = rows.filter(r => r.first)
+    const right = known.filter(r => r.first === 'right')
+    const pairs = known.filter(r => r.frozen)
+    const wins = pairs.filter(r => r.first === 'right' && r.frozen === 'wrong').length
+    const losses = pairs.filter(r => r.first === 'wrong' && r.frozen === 'right').length
+    return { tasks: rows.length, unknown: rows.length - known.length, right: right.length,
+      firstPass: known.length ? right.length / known.length : null,
+      withReadEvidence: rows.filter(r => r.read).length,
+      paired: pairs.length, wins, losses, netPerTask: pairs.length ? (wins - losses) / pairs.length : null }
+  }
+  const byRule = [...origins].map(([rule, { tasks }]) => {
+    tasks.sort((a, b) => a.at - b.at)
+    return { rule, sessions: new Set(tasks.map(r => r.session)).size,
+      trajectory: tasks.map(r => ({ day: r.ageDays, first: r.first ?? null, frozen: r.frozen ?? null, repeated: corrected.has(r.id) ? true : null })) }
+  })
+  return { pages: pages.length, partialPages: pages.filter(p => p.partial).length,
+    excluded: pages.reduce((n, p) => n + p.excluded, 0), undated: pages.reduce((n, p) => n + p.undated, 0),
+    unverified: all.filter(r => r.unverified && !r.receipt).length, unreviewed: all.filter(r => !r.kind).length,
+    changed: all.filter(r => r.kind === 'changed').length, apply: results(apply), boundary: results(boundary),
+    unaided: results(apply.filter(r => r.prompted === false)), confirmedRepeats: apply.length ? corrected.size : null, byRule }
+}
+
+function test() {
+  const item = { agentSessionId: 's', deliveryStatus: 'complete', author: { kind: 'human' }, source: { kind: 'captured' }, content: 'private material' }
+  const since = new Date(86_400_000).toISOString()
+  const message = (rawId, day) => ({ ...item, rawId, recordedAt: Date.parse(since) + day * 86400000 })
+  const reply = { ok: true, operation: 'agent.history', result: { hostId: 'h', agentSessionId: 's', source: 'captured',
+    availability: 'available', order: 'newest-first', kind: 'user-message', nextCursor: 'more', userMessages: [
+      { ...message('job', 99), declaredTrigger: 'calendar' }, { ...message('peer', 98), author: { kind: 'agent' } },
+      message('feedback', 40), message('retry', 3), message('old', 0)] } }
+  const page = intake(reply, 'h', 's', 'r', since)
+  assert.ok(!JSON.stringify(page).includes(item.content))
+  assert.throws(() => intake(reply, 'h', 'other', 'r', since))
+  assert.throws(() => intake({ ...reply, result: { ...reply.result, sourceHostId: 'other' } }, 'h', 's', 'r', since))
+  assert.equal(page.rows.length, 2)
+  const empty = { ...reply, result: { ...reply.result, availability: 'empty', userMessages: [] } }
+  const complete = { ...empty.result, sourceHostId: 'h', nextCursor: null, scan: { complete: true },
+    capturedStream: { origin: 'beginning', gaps: [] } }
+  const partial = result => intake({ ...empty, result }, 'h', 's', 'r', since).partial
+  assert.equal(partial(complete), false)
+  assert.equal(partial({ ...complete, nextCursor: 'more' }), true)
+  assert.equal(partial({ ...complete, capturedStream: { origin: 'unknown' } }), true)
+  assert.equal(review([page]).apply.firstPass, null)
+  assert.equal(review([page]).confirmedRepeats, null)
+  assert.throws(() => review([{ ...page, rows: [{ id: 'before', at: page.since }] }]))
+  assert.equal(review([page]).apply.netPerTask, null)
+  const [feedback, retry] = page.rows
+  Object.assign(retry, { kind: 'apply', first: 'wrong', proof: 'initial', prompted: true })
+  Object.assign(feedback, { kind: 'correction', task: retry.id, proof: 'reply' })
+  const next = { ...page, session: 'second', rows: [
+    { id: 'next', at: message('next', 180).recordedAt, kind: 'apply', first: 'right', prompted: false, proof: 'diff', read: 'receipt', frozen: 'wrong', control: 'baseline' },
+    { id: 'except', at: message('except', 181).recordedAt, kind: 'boundary', first: 'wrong', proof: 'exception' },
+    { id: 'open', at: message('open', 360).recordedAt, kind: 'apply', proof: 'request' }] }
+  const score = review([next, page])
+  assert.deepEqual(score.apply, { tasks: 3, unknown: 1, right: 1, firstPass: 0.5, withReadEvidence: 1,
+    paired: 1, wins: 1, losses: 0, netPerTask: 1 })
+  assert.equal(score.unaided.firstPass, 1)
+  assert.equal(score.boundary.firstPass, 0)
+  assert.equal(score.confirmedRepeats, 1)
+  const loss = { ...retry, prompted: false, frozen: 'right', control: 'baseline2' }
+  const paired = review([next, { ...page, rows: [loss, feedback, { ...feedback, id: 'again' }] }])
+  assert.equal(paired.confirmedRepeats, 1)
+  assert.equal(paired.apply.netPerTask, 0)
+  assert.equal(paired.apply.losses, 1)
+  assert.throws(() => review([next, { ...page, rows: [{ ...loss, control: 'baseline' }] }]), /Duplicate/)
+  assert.deepEqual(score.byRule[0].trajectory.map(t => t.day), [3, 180, 360])
+  assert.throws(() => review([{ ...page, rows: [{ ...retry, unverified: true }] }]), /receipt/)
+  assert.throws(() => review([{ ...next, rows: [{ ...next.rows[0], prompted: true }] }]), /independent/)
+  const update = { at: feedback.at, kind: 'changed', id: 'replacement', proof: 'new decision' }
+  assert.throws(() => review([next, { ...page, rows: [update] }]), /superseded/)
+  assert.throws(() => review([page, page]), /Duplicate/)
+  assert.throws(() => review([page, { ...next, rows: [{ ...feedback, id: 'early', at: retry.at }] }]), /later/)
+  console.log('Captured inputs, coverage, first attempts, repeat corrections and boundaries passed')
+}
+
+const [mode, ...args] = process.argv.slice(2)
+if (mode === '--self-test') test()
+else if (mode === '--window' && args.length === 4) {
+  const raw = readFileSync(0, 'utf8')
+  let reply
+  try { reply = JSON.parse(raw) } catch { throw Error('Expected an agent history reply on stdin') }
+  console.log(JSON.stringify(intake(reply, ...args), null, 2))
+} else if (mode === '--review' && args.length) {
+  console.log(JSON.stringify(review(args.map(path => JSON.parse(readFileSync(path, 'utf8')))), null, 2))
+} else throw Error('Use --window HOST SESSION RULE SINCE < history, --review PAGE... or --self-test')

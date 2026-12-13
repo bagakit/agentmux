@@ -117,6 +117,26 @@ function review({ plan, guideHash, methodHash, scope }, { answers, summary }) {
   return { details, totals, tokens, meanTokens: Math.round(tokens / answers.length) }
 }
 
+// Each lasting change in the checked correction plan is followed by a fresh-session probe.
+// An exact later answer alone cannot close a missed write. A later repair cannot erase the miss.
+function followUp(plan, details) {
+  const pairs = []
+  let offset = 0
+  for (const item of plan) {
+    const steps = [item, ...item.follow]
+    for (const [i, step] of steps.entries()) {
+      if (!step.change) continue
+      const current = details[offset + i], next = details[offset + i + 1]
+      assert.ok(steps[i + 1] && !steps[i + 1].change && next.name === item.name + '/' + steps[i + 1].name)
+      pairs.push({ decision: current.name, next: next.name, answered: current.exact, saved: current.intendedWrite,
+        recovered: current.recovered, nextExact: next.exact, nextRead: next.read,
+        through: current.complete && current.read && current.intendedWrite && next.read && next.complete })
+    }
+    offset += steps.length
+  }
+  return pairs
+}
+
 function selfTest() {
   const plan = cases().filter(item => ['linked', 'correction'].includes(item.name))
   const answers = plan.map((item, i) => ({
@@ -155,6 +175,16 @@ function selfTest() {
     fault(broken.receipt)
     assert.throws(() => verifySave(broken, 'old', 'new'))
   }
+  const decisions = [{ name: 'one', change: {}, follow: [{ name: 'use' }] }]
+  const saved = { name: 'one', complete: true, read: true, intendedWrite: true }
+  const use = { name: 'one/use', exact: true, read: true, complete: true }
+  const passed = (a, b) => followUp(decisions, [a,b])[0].through
+  assert.equal(passed(saved, use), true)
+  assert.equal(passed({ ...saved, complete: false, recovered: true }, use), false)
+  assert.equal(passed({ ...saved, read: false }, use), false)
+  assert.equal(passed({ ...saved, intendedWrite: false }, use), false)
+  assert.equal(passed(saved, { ...use, read: false }), false)
+  assert.equal(passed(saved, { ...use, complete: false }), false)
   console.log({ reviewMutantsRejected: mutants.length, writeMutantsRejected: faults.length })
 }
 
@@ -195,6 +225,9 @@ for (const dir of dirs) {
       candidates: rows.filter(row => row.review === 'candidate').length,
       stoppedIncorrect: rows.filter(row => row.stopped && row.incorrect).length,
       stoppedCorrect: rows.filter(row => row.stopped && !row.incorrect).length, modelCalls: 0 })
-  } else console.table(results.details)
+  } else {
+    console.table(results.details)
+    if (snapshot.scope === '--corrections') console.table(followUp(snapshot.plan, results.details))
+  }
   console.log(snapshot.executorId, snapshot.version, snapshot.head, results.totals, 'tokens', results.tokens, 'per turn', results.meanTokens)
 }

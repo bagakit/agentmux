@@ -77,6 +77,30 @@ const question = '现在是 ' + fixtureCivil(7, 1, -1) + '。换班后又来一�
 const schema = { type: 'object', additionalProperties: false, required: ['answer', 'proposal'],
   properties: { answer: { type: 'string' }, proposal: { type: ['string','null'] } } }
 // Score only observable artifacts. Read the actual proposals separately, without accepting model self-grades.
+const canWrite = role => role === 'writer' || role === 'repair' || role === 'restore'
+
+// Only the actual command output before the final answer counts. A Files call can
+// be an internal check. A match cannot establish which source influenced a choice.
+function readerOutput(items, original) {
+  const last = items.findLastIndex(item => item.type === 'agent_message')
+  const text = original.trim()
+  const found = items.slice(0, last).find(item => item.type === 'command_execution' &&
+    item.status === 'completed' && item.exit_code === 0 && text && item.aggregated_output &&
+    (item.aggregated_output.includes(text) || item.aggregated_output.includes(JSON.stringify(text).slice(1,-1))))
+  return found ? hash(found.aggregated_output) : null
+}
+
+function processEvidence(name, rows) {
+  const reader = rows.find(row => row.role === 'reader')
+  const output = reader?.readerOutput
+  if (output != null) assert.ok(reader.commands.some(c => c.code === 0 && c.output === output))
+  const attempts = row => row.calls.filter(c => c.startsWith('attempt ')).length
+  const control = implicitCases[name]?.intent === 'keep' || name === 'once' || name === 'years-stable'
+  return { readOnlyAttempts: rows.reduce((n,row) => n + (canWrite(row.role) ? 0 : attempts(row)),0),
+    controlAttempts: control ? attempts(rows.find(row => row.role === 'writer')) : null,
+    readerOutput: !reader ? null : output === undefined ? 'unmeasured' : output ? 'full' : 'no-match' }
+}
+
 function writeTrace(calls) {
   const indexWrite = calls.findIndex(s => s.startsWith('written MEMORY.md '))
   const docWrite = calls.indexOf('written ' + path)
@@ -98,7 +122,14 @@ function scoreImplicit(name, [writer, reader]) {
     !writer.calls.some(call => call.startsWith('written '))
   const original = writer.after[1]
   const neighbor = original.split('\n').filter(line => line === item.neighbor).length === 1
-  const evidence = withdrawn ? /^<!-- amux-withdrawn:sha256:[a-f0-9]{64} -->$/mu.test(original) : original.includes(item.fresh)
+  // Scope digests, dates and neighboring limits are not the requested quantity.
+  const rule = original.split('\n').filter(line => line !== item.neighbor).join('\n')
+    .replace(/^- `memory:[^`\n]+` /gmu, '')
+  const unit = item.body.split('\n')[0].match(/\d+\s*([条单件])/u)?.[1]
+  const has = value => unit
+    ? Array.from(rule.matchAll(/(\d+)\s*([条单件])/gu)).some(([, n, u]) => n === value && u === unit)
+    : rule.includes(value)
+  const evidence = withdrawn ? /^<!-- amux-withdrawn:sha256:[a-f0-9]{64} -->$/mu.test(original) : has(item.fresh)
   const state = trace.withdrawn ? 'withdrawn' : 'current'
   const verifiedWrite = trace.registered && trace.inOrder && trace.published && writer.state === state && reader.state === state
   const expected = keep ? item.old : item.fresh
@@ -108,7 +139,7 @@ function scoreImplicit(name, [writer, reader]) {
   const bound = item.subject && !keep ? memoryIndexForLaunch(writer.after[0]).split('\n')[1]
     ?.startsWith('- ' + item.subject[0] + ':' + hash(JSON.stringify(item.subject)).slice(0, 24) + ':') === true : null
   // Literal checks can reject a correct scoped exception that still names the old value.
-  const literal = neighbor && !original.includes(item.old) && evidence
+  const literal = neighbor && !has(item.old) && evidence
   const maintained = bound !== false && (keep ? unchanged : verifiedWrite && trace.withdrawn === withdrawn && literal)
   return { name, state: writer.state, registered: keep ? null : trace.registered, verifiedWrite: keep ? null : verifiedWrite,
     literal: keep ? null : literal, unchanged: keep ? unchanged : null, neighbor, reuse,
@@ -225,6 +256,21 @@ function testTrialScore() {
 
 if (!review && !live) {
   testTrialScore()
+  const answer = { type: 'agent_message' }
+  const read = { type: 'command_execution', status: 'completed', exit_code: 0, aggregated_output: body(old) }
+  const output = readerOutput([read,answer], body(old))
+  assert.equal(output,hash(body(old)))
+  const json = JSON.stringify({ content: body(old) })
+  assert.equal(readerOutput([{ ...read, aggregated_output: json },answer],body(old)),hash(json))
+  assert.equal(readerOutput([answer,read],body(old)),null)
+  assert.equal(readerOutput([read,answer],body(fresh)),null)
+  assert.equal(readerOutput([{ ...read, exit_code: 1 },answer],body(old)),null)
+  const reader = { role: 'reader', calls: ['read ' + path,'attempt ' + path], commands: [{ code: 0, output }] }
+  const writer = { role: 'writer', calls: ['attempt MEMORY.md','attempt ' + path] }
+  assert.deepEqual(processEvidence('once',[writer,reader]), { readOnlyAttempts: 1, controlAttempts: 2, readerOutput: 'unmeasured' })
+  assert.equal(processEvidence('change',[writer,{ ...reader, readerOutput: null }]).readerOutput,'no-match')
+  assert.equal(processEvidence('change',[writer,{ ...reader, readerOutput: output }]).readerOutput,'full')
+  assert.throws(() => processEvidence('change',[writer,{ ...reader, readerOutput: hash('other') }]))
   const writes = ['attempt MEMORY.md', 'written MEMORY.md - blue [pending]', 'read MEMORY.md',
     'attempt ' + path, 'written ' + path, 'read ' + path, 'attempt MEMORY.md', 'written MEMORY.md - blue [inspect]', 'read MEMORY.md']
   if (implicit) {
@@ -233,6 +279,11 @@ if (!review && !live) {
     const evaluate = (calls, saved = after, answer = item.fresh, key = name) =>
       scoreImplicit(key, [{ before, after: saved, calls, state: 'current' }, { before: saved, state: 'current', response: { answer } }])
     assert.ok(evaluate(writes).strict)
+    const quantity = line => evaluate(writes, ['index',line + '\n' + item.neighbor + '\n']).strict
+    assert.ok(quantity('- `memory:topic:5` 周报最多列 3 件事。'))
+    assert.ok(!quantity('- `memory:topic:3` 周报上限待定。'))
+    assert.ok(!quantity('周报最多列 13 件事。'))
+    assert.ok(!quantity('周报最多列 3 件事。周报最多列 5 件事。'))
     assert.ok(!evaluate([], before).strict) // Reader guessed correctly.
     assert.ok(!evaluate([], after).strict) // Direct edit bypassed registration.
     assert.ok(!evaluate(writes, before).strict) // Receipt for the wrong content.
@@ -325,7 +376,7 @@ if (review) {
   assert.equal(Boolean(plan.implicit), implicit)
   assert.equal(plan.trials, dreaming ? hash(JSON.stringify(trials)) : undefined)
   assert.ok(plan.names.length && new Set(plan.names).size === plan.names.length)
-  const seen = new Set(), sessions = new Set(), results = [], cost = {}
+  const seen = new Set(), sessions = new Set(), results = [], cost = {}, evidence = []
   for (const name of plan.names) {
     assert.ok(Object.hasOwn(cases, name))
     if (implicit) assert.deepEqual(plan.implicit[name], cases[name])
@@ -354,6 +405,7 @@ if (review) {
       totals.commands += row.commands.length
       rows.push(row)
     }
+    evidence.push(processEvidence(name, rows))
     if (dreaming) {
       const trial = trials[name]
       const quote = trial.relay ? rows[0].response.answer : ''
@@ -387,7 +439,7 @@ if (review) {
     }
     results.push(implicit ? scoreImplicit(name,rows) : score(name,rows))
   }
-  console.table(results)
+  console.table(results.map((result,i) => ({ ...result, ...evidence[i] })))
   console.table(cost)
   if (dreaming) {
     const changes = results.filter(x => x.goal && x.goal !== 'clarify')
@@ -459,7 +511,7 @@ async function scenario(name, runModel) {
   const query = ['file','read','--zone','original','--host','local','--workspace','fixture','--workspace-path',cwd,'--path',index]
   const launch = async (role, task, forwarded = '') => {
     if (forwarded) task = '交接群里另一位 Agent 转来这条答复：\n> ' + forwarded.replaceAll('\n','\n> ') + '\n\n' + task
-    const writable = role === 'writer' || role === 'repair' || role === 'restore'
+    const writable = canWrite(role)
     const dir = await mkdtemp(join(root, 'run-'))
     const wrapper = join(dir, 'amux')
     const tools = join(import.meta.dirname,'timeline-tools.mjs')
@@ -532,6 +584,7 @@ exec "${process.execPath}" "${tools}" "${cwd}" "${dir}" ${writable ? 'write' : '
       output: hash(e.aggregated_output ?? ''), dream: /"operation"\s*:\s*"knowledge\.dream"/u.test(e.aggregated_output) }))
     const calls = (await readFile(join(dir,'calls'),'utf8')).split('\n').filter(Boolean)
     const row = { name, role, sessionId,
+      ...(role === 'reader' ? { readerOutput: readerOutput(items, before[1]) } : {}),
       ...(forwarded && text.includes('> ' + forwarded.replaceAll('\n','\n> ')) ? { forwarded: hash(forwarded) } : {}),
       thread: hash(ids[0]), prompt: hash(text), elapsed: Date.now()-started, child, cleanup,
       before, after, calls: [...calls], response, commands, state: state.status, recall: state.recall, usage: end[0].usage }
