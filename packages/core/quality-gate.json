@@ -379,7 +379,9 @@
     "project-template-contract": "packages/core/test/project-template.test.ts",
     "captured-storage-cost": "packages/core/test/captured-storage-cost.test.ts",
     "captured-frame-integrity": "packages/core/test/captured-body.test.ts",
-    "message-journal-recovery": "packages/core/scripts/verify-message-journal-recovery.mjs"
+    "message-journal-recovery": "packages/core/scripts/verify-message-journal-recovery.mjs",
+    "message-adapters": "packages/message-engine/test/adapters.test.mjs",
+    "message-launch": "packages/core/test/session-continuity-message-input.test.ts"
   },
   "coverage": {
     "performance": [

@@ -77,13 +77,7 @@ async function fixture(plan: 'single' | 'render' | 'native' | 'queue' = 'single'
   await server.start(); cleanup.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
   let peer = await connectHostedAgentMux({ rpc }); cleanup.push(async () => { await peer.dispose(); hosted.dispose(); if (client !== h.client) await client.dispose() })
-  const settled = async () => {
-    for (;;) {
-      const pending = [...(Reflect.get(client, 'inputWaitingRecipients') as Map<string, { pending: Promise<void> }>).values()]
-      if (!pending.length) return
-      await Promise.all(pending.map(item => item.pending))
-    }
-  }
+  const settled = (): Promise<void> => Reflect.get(client, 'inputWaitingRecipients').waitForIdle()
   const key = { kind: 'message' as const, agentSessionId: 'recipient', expectedRun: old.run, messageId: 'original-message' }
   const read = async () => (await rpc.call('agent.input.inspect', { key })).input!
   const submit = async () => {
@@ -710,4 +704,63 @@ it('keeps another Session writable while retry authority is pending and ignores 
   await h.client.rejoinAgentInputWaiting({ ref: failed.ref })
   await h.settled()
   expect(h.writes).toHaveBeenCalledTimes(3)
+})
+
+it.each(['single', 'native'] as const)('rechecks the full predecessor at the %s writer, then reuses the same waiting successor', async plan => {
+  const h = await fixture(plan), first = await h.submit()
+  await h.rejoin(first)
+  await h.settled()
+  const failed = await h.read()
+  expect(failed.control.deliveryKey?.attemptId).toBeTruthy()
+  expect(failed.status).toBe('not-applied')
+  const queue = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  const authorize = queue.authorizeInputDispatch.bind(queue)
+  const inspect = h.client.inspectAgentPromptSubmission.bind(h.client)
+  const writes = plan === 'native' ? h.nativeWrites : h.writes
+  let mixed = 0, checking = false
+  // Simulate a misrouted Store reply only during the final claim check. The
+  // gate ID, generation, actual key and whole refusal are all still correct.
+  vi.spyOn(h.client, 'inspectAgentPromptSubmission').mockImplementation(async key => {
+    const prior = await inspect(key)
+    if (checking && prior?.admission?.inputDispatch && key.attemptId === failed.control.deliveryKey?.attemptId) {
+      const link = prior.admission.inputDispatch
+      link.ref = { ...link.ref, key: { ...h.key, messageId: 'other-message' } }
+      mixed++
+    }
+    return prior
+  })
+  vi.spyOn(queue, 'authorizeInputDispatch').mockImplementationOnce(async (ref, signal, delivery, owner) => {
+    checking = true
+    try { return await authorize(ref, signal, delivery, owner) }
+    finally { checking = false }
+  })
+  h.setMode('accept')
+  await h.rejoin(failed)
+  await h.settled()
+  expect(mixed).toBe(1)
+  expect(writes).toHaveBeenCalledTimes(2)
+  const waiting = await h.read()
+  expect(waiting).toMatchObject({ status: 'waiting', control: { state: 'enabled' }, ref: { waitGeneration: 3 } })
+  await h.rejoin(waiting)
+  await h.settled()
+  expect(await h.read()).toMatchObject({ status: plan === 'native' ? 'admitted' : 'terminal-confirmed', ref: waiting.ref })
+  expect(writes).toHaveBeenCalledTimes(3)
+})
+
+it('declines a stale refusal inside the journal transaction before allocating the successor', async () => {
+  const h = await fixture(), failed = await h.submit()
+  expect(failed.status).toBe('not-applied')
+  const queue = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  const retry = queue.retryInputWaiting.bind(queue)
+  vi.spyOn(queue, 'retryInputWaiting').mockImplementationOnce((ref, _check, signal) =>
+    retry(ref, async () => false, signal))
+  h.setMode('accept')
+  await expect(h.rejoin(failed)).rejects.toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+  await h.settled()
+  expect(await h.read()).toEqual(failed)
+  expect(h.writes).toHaveBeenCalledTimes(1)
+  await h.rejoin(failed)
+  await h.settled()
+  expect(await h.read()).toMatchObject({ status: 'terminal-confirmed', ref: { waitGeneration: 2 } })
+  expect(h.writes).toHaveBeenCalledTimes(2)
 })

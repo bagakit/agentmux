@@ -30,7 +30,7 @@ test('builds detached sources and installs the resulting tarball offline in a Ty
     const installed = JSON.parse(readFileSync(join(consumer, 'package-lock.json'), 'utf8'))
     assert.deepEqual(Object.keys(installed.packages), ['', 'node_modules/@agentmux/message-engine'])
     writeFileSync(join(consumer, 'app.ts'), `
-      import { decide, type Control } from '@agentmux/message-engine'
+      import { decide, DeliveryJournal, RecipientScheduler, TransportAttempt, type Control, type ScheduledJob } from '@agentmux/message-engine'
       const current: Control = { state: 'enabled', at: 1, ref: { waitGeneration: 1,
         key: { kind: 'message', agentSessionId: 'inbox', expectedRun: { runId: 'r' }, messageId: 'm' } } }
       const result = decide(current, { kind: 'dispatch', gateId: 'g', ref: current.ref, at: 2 })
@@ -38,6 +38,32 @@ test('builds detached sources and installs the resulting tarball offline in a Ty
       const recovered: Control = JSON.parse(JSON.stringify(result.control))
       const again = decide(recovered, { kind: 'dispatch', gateId: 'other', ref: current.ref, at: 3 })
       if (again.kind !== 'rejected') throw new Error('Duplicate dispatch')
+      let saved = current
+      const journal = new DeliveryJournal({
+        now: () => 2, newId: () => 'durable-gate',
+        transaction: async fn => fn({
+          read: () => ({ control: saved }), readStop: () => undefined,
+          appendControl: control => { saved = control }, appendStop: () => { throw Error('unused') }
+        })
+      })
+      const job: ScheduledJob = { sequence: 1, requested: true, active: false, backgroundOrder: 'protected' }
+      const writes: string[] = []
+      await new RecipientScheduler<ScheduledJob>({
+        jobs: () => [job], blocked: () => false, cancelled: () => false,
+        advance: async () => new TransportAttempt(current.ref, current.ref.key).run({
+          authorize: async (plan: string) => {
+            const result = await journal.dispatch(current.ref, { prepare: async () => ({ handoff: plan }) })
+            return result.kind === 'authorized' ? result.link : null
+          },
+          submit: async authorize => {
+            const link = await authorize('payload')
+            if (!link || link.gateId !== saved.gateId) throw Error('missing commit')
+            writes.push(link.gateId)
+          }
+        }),
+        failed: async (_, error) => { throw error }, report: (_, error) => { throw error }
+      }).schedule('inbox')
+      if (writes.join() !== 'durable-gate') throw Error('wrong write')
       // @ts-expect-error No retry without proof of a whole refusal.
       const unsafe: import('@agentmux/message-engine').Command = {kind: 'retry', ref: current.ref, attemptId: 'a', at: 4}
     `)

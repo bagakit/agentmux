@@ -52,8 +52,7 @@ async function fixture() {
   const rpc = new AgentMuxRpcService({ coreClients: h.coreClients })
   const resource = () => rpc.call('agent.input.resource', { key, index: 0, revision: upload.revision, maxBytes: bytes.length }, principal)
   const settled = async () => {
-    const recipients = Reflect.get(h.client, 'inputWaitingRecipients') as Map<string, { pending: Promise<void> }>
-    while (recipients.size) await Promise.all([...recipients.values()].map(recipient => recipient.pending))
+    await Reflect.get(h.client, 'inputWaitingRecipients').waitForIdle()
     return (await h.client.inspectAgentInput({ key }))!
   }
   return { ...h, input, image, key, current, install, resource, rpc, settled, inspect, read, writes: h.inner.kernel.input }

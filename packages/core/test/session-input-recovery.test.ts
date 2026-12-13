@@ -630,9 +630,9 @@ it.each([[0, false], [32, false], [32, true]] as const)('reads each distinct cla
   const checks: string[][] = []
   vi.spyOn(h.queue, 'authorizeInputDispatch').mockImplementation(async (ref, signal, delivery, owner) => {
     if (!delivery) return gate(ref, signal, delivery, owner)
-    return gate(ref, signal, { ...delivery, claimsAbsent: async () => {
+    return gate(ref, signal, { ...delivery, claimsAbsent: async control => {
       const start = reads.mock.calls.length
-      const absent = await delivery.claimsAbsent()
+      const absent = await delivery.claimsAbsent(control)
       checks.push(reads.mock.calls.slice(start).map(([, run]) => run.runId))
       return absent
     } }, owner)

@@ -236,8 +236,17 @@ it.each(['stop', 'replacement', 'revoke'] as const)('does not Start when the ori
   try {
     const probe = h.core.probePreparedAgent.getMockImplementation()
     h.core.probePreparedAgent.mockImplementationOnce(async (...args: unknown[]) => {
-      if (action === 'revoke') h.revoke()
-      else {
+      if (action === 'revoke') {
+        h.revoke()
+        // Let the waiting observer finish first. Its release must not erase the
+        // actual authorization failure while the launch recipe is being prepared.
+        const [observer] = h.core.inputWaitingContexts.values()
+        observer.requested = true
+        await h.core.scheduleInputWaiting('recipient')
+        expect(await h.client.inspectAgentInput({ key: h.saved.key })).toMatchObject({
+          observation: 'rejoin-needed', control: { waiting: { phase: 'authorization', failure: { code: 'EXTERNAL_AUTHORITY_REVOKED' } } }
+        })
+      } else {
         await h.client.stopAgentInputWaiting({ ref: h.saved.ref, cancelOperationId: 'stop-before-start' })
         if (action === 'replacement') await h.client.rejoinAgentInputWaiting({ ref: h.saved.ref }, h.context)
       }
@@ -287,6 +296,27 @@ it.each(['stop', 'replacement', 'revoke'] as const)('does not Start when the ori
     }
     expect(h.core.kernel.input).not.toHaveBeenCalled()
   } finally { await reopened?.dispose(); await h.close() }
+})
+
+it('a scheduler wake after the launch claim cannot cancel its own final authority check', async () => {
+  const h = await fixture()
+  try {
+    const record = h.core.recordAcceptedInput.bind(h.core)
+    let observed = 0
+    vi.spyOn(h.core, 'recordAcceptedInput').mockImplementationOnce(async (...args: unknown[]) => {
+      await record(...args)
+      const [observer] = h.core.inputWaitingContexts.values()
+      observer.requested = true
+      await h.core.scheduleInputWaiting('recipient')
+      observed++
+    })
+    const result = await h.client.ensureAgentContinuity(h.request, h.context)
+    expect(observed).toBe(1)
+    expect(result.kind).toBe('resumed')
+    expect(h.started).toHaveLength(1)
+    expect(await h.client.inspectAgentInput({ key: h.saved.key })).toMatchObject({ status: 'launch-carried', ref: h.saved.ref })
+    expect(h.core.kernel.input).not.toHaveBeenCalled()
+  } finally { await h.close() }
 })
 
 it('settles the durable claim not-applied when its original author is revoked before Start', async () => {

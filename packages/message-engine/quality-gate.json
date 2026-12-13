@@ -2,20 +2,25 @@
   "checks": {
     "control-recovery": "packages/message-engine/test/control.test.mjs",
     "isolated-consumer": "packages/message-engine/test/standalone.test.mjs",
-    "journal-consumer": "packages/core/test/session-input-recovery.test.ts"
+    "journal-consumer": "packages/core/test/session-input-recovery.test.ts",
+    "adapter-contracts": "packages/message-engine/test/adapters.test.mjs",
+    "transport-restart": "packages/core/test/controlled-input-retry-restart.test.ts"
   },
   "coverage": {
     "performance": [
-      "control-recovery"
+      "control-recovery",
+      "adapter-contracts"
     ],
-    "fluency": {
-      "notApplicable": "纯状态计算无视图和输入事件循环。"
-    },
-    "disk": {
-      "notApplicable": "引擎无文件访问，事务与恢复由 Core 验证。"
-    },
+    "fluency": [
+      "adapter-contracts"
+    ],
+    "disk": [
+      "journal-consumer",
+      "transport-restart"
+    ],
     "memory": [
-      "control-recovery"
+      "control-recovery",
+      "adapter-contracts"
     ]
   },
   "revision": "2b752f07b2b7af29a45ff039dbc15e86326887813f4f791d335d469aefa533d1"
