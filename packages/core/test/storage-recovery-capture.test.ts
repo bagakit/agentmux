@@ -1728,20 +1728,31 @@ it('semantic sources scan only the composing owner roots, preserving unrelated a
   expect(await readFile(join(path, 'browser-profile/large-private-file'), 'utf8')).toBe('unrelated')
 })
 
+async function abandonedPreparation(recovery: AgentMuxStorageRecovery, sourceId: string) {
+  const cut = recoveryDigest(sourceId) + '-' + mintObjectId()
+  const path = join(recovery.directory, 'restore-operations', 'abandoned-operation', 'prepared', cut)
+  await mkdir(path, { recursive: true, mode: 0o700 })
+  await writeFile(join(path, 'orphan'), 'unadmitted')
+  return path
+}
+
 it('a failed source watch stays visible until that subscription actually recovers, without blocking other owners', async () => {
   const path = await root(), file = join(path, 'original'); await writeFile(file, 'original')
   const healthyFile = join(path, 'healthy'); await writeFile(healthyFile, 'healthy')
   let broken = true
-  const failing = { ...fileSource('watch-failure', file), subscribe: vi.fn(() => { if (broken) throw Object.assign(Error('watch unavailable'), { code: 'EACCES' }); return () => {} }) }
+  const failing = { ...fileSource('watch-failure', file), subscribe: vi.fn(() => { if (broken) throw Object.assign(Error('watch unavailable'), { code: 'ENOSPC' }); return () => {} }) }
   const healthy = { ...fileSource('healthy', healthyFile), subscribe: vi.fn(() => () => {}) }
   const recovery = owner(path, [failing, healthy]); recovery.start()
   expect(healthy.subscribe).toHaveBeenCalledTimes(1)
   expect(recovery.status().state).toBe('unavailable')
   const captured = await recovery.capture()
-  expect(captured.gaps).toContainEqual({ sourceId: 'watch-failure', code: 'EACCES' })
+  expect(captured.gaps).toContainEqual({ sourceId: 'watch-failure', code: 'ENOSPC' })
   expect(recovery.status().state).toBe('unavailable')
+  // An exhausted watch quota says nothing about the backup volume.
+  const abandoned = await abandonedPreparation(recovery, failing.id)
   broken = false
   await recovery.capture()
+  expect(existsSync(abandoned)).toBe(true)
   expect(recovery.status().state).toBe('idle'); expect(healthy.subscribe).toHaveBeenCalledTimes(1)
 })
 
@@ -2208,9 +2219,7 @@ it('reclaims only unadmitted restore preparations after a failure or a cold retr
     control.directoryFailure = ''
     control.afterTarget = ''
 
-    const abandoned = join(operations, 'abandoned-operation', 'prepared', staleName)
-    await mkdir(abandoned, { recursive: true, mode: 0o700 })
-    await writeFile(join(abandoned, 'orphan'), 'unadmitted')
+    const abandoned = await abandonedPreparation(recovery, 'core.sessions')
     control.availableBytes = () => existsSync(abandoned) ? 512n : 128n * 1024n * 1024n
     const captured = await client.call('storage.backup.create', {}).catch((error: NodeJS.ErrnoException) => ({ code: error.code }))
     expect(captured).toHaveProperty('generation')
@@ -2322,4 +2331,45 @@ it('captures a first dirty notification even when its deadline falls inside a ma
     expect(await bytes(last.generationId)).toBe('draft during backup')
     expect(recovery.status().pending).toBe(false)
   } finally { resume(); vi.useRealTimers() }
+})
+
+it('reclaims abandoned preparations on the affected SQLite retry while unrelated drafts keep advancing', async () => {
+  const path = await root(), original = join(path, 'original.sqlite'), draft = join(path, 'draft')
+  await writeFile(draft, 'first')
+  const writer = walOriginal(original)
+  const recovery = owner(path, [recoveryFileSource('sqlite', original, 'sqlite'), fileSource('draft', draft)])
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+  try {
+    const next = () => {
+      vi.advanceTimersByTime(30_000)
+      expect(recovery.status().state).toBe('capturing')
+      return recovery.capture({ changedOnly: true })
+    }
+    // The reserve probe passes, but the committed WAL snapshot cannot fit.
+    control.availableBytes = reserve + 4096n
+    recovery.changed('sqlite')
+    const first = await recovery.capture()
+    expect(first.gaps).toEqual([{ sourceId: 'sqlite', code: 'RECOVERY_SPACE_UNAVAILABLE' }])
+    expect((await next()).gaps).toEqual(first.gaps)
+
+    const abandoned = await abandonedPreparation(recovery, 'sqlite')
+    control.availableBytes = () => existsSync(abandoned) ? reserve + 4096n : reserve * 2n
+    await writeFile(draft, 'second')
+    recovery.changed('draft')
+    const interim = await next()
+    expect(interim.gaps).toEqual(first.gaps)
+    expect(interim.generationId).not.toBe(first.generationId)
+    expect(existsSync(abandoned)).toBe(true)
+
+    const recovered = await next()
+    expect(recovered.gaps).toEqual([])
+    expect(existsSync(abandoned)).toBe(false)
+    const { manifest } = await recovery.readManifest(recovered.generationId)
+    const member = (id: string) => recovery.blobPath(manifest.sources.find(source => source.id === id)!.members[0]!.sha256)
+    expect(await readFile(member('draft'), 'utf8')).toBe('second')
+    const copy = new DatabaseSync(member('sqlite'), { readOnly: true })
+    try { expect(copy.prepare('SELECT count(*) AS rows FROM original').get()?.rows).toBe(64) }
+    finally { copy.close() }
+    expect((await recovery.inspect(first.generationId)).manifestHash).toBe(first.manifestHash)
+  } finally { vi.useRealTimers(); writer.close() }
 })
