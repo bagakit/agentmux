@@ -129,12 +129,18 @@ it('draws only known future checks, mirrors keyboard focus and preserves simulta
   const stops = all('.aw-stop')
   expect(stops.map((el) => el.querySelector('b')!.textContent)).toEqual(['Soon', 'Later'])
   act(() => stops[0]!.focus())
-  expect(find('.aw-upcoming h3').textContent).toContain('10 min away')
-  expect(find('.aw-orbit circle[pathLength]').getAttribute('stroke-dasharray')).toBe('10 60')
+  expect(find('.aw-time h3').textContent).toContain('10 min away')
   act(() => stops[1]!.focus())
-  expect(find('.aw-orbit circle[pathLength]')).toBeNull()
+  expect(find('.aw-time h3').textContent).toContain('1 h 30 min away')
+  act(() => stops[0]!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
+  expect(find('.aw-time h3').textContent).toContain('10 min away')
+  act(() => stops[0]!.dispatchEvent(new MouseEvent('mouseout', { bubbles: true })))
+  expect(find('.aw-time h3').textContent).toContain('1 h 30 min away')
   expect(props.onInspect).not.toHaveBeenCalled()
-  await click(find('.aw-review'))
+  const attention = all('button').filter((node) => node.textContent?.startsWith('Needs review'))
+  expect(attention).toHaveLength(1)
+  expect(attention[0]!.textContent).toContain('1')
+  await click(attention[0]!)
   expect(all('.aw-rule')).toHaveLength(1)
   await click(stops[1]!)
   expect(props.onInspect).toHaveBeenCalledWith(later)
@@ -142,6 +148,33 @@ it('draws only known future checks, mirrors keyboard focus and preserves simulta
   await click(action('Hide timeline'))
   expect(all('.aw-rule')).toHaveLength(5)
   expect(find('.aw-time')).toBeNull()
+})
+
+it('keeps a single local clock and an explicit scope even without any confirmed checks', async () => {
+  props.hosts = [host('host-a', [])]
+  draw()
+  expect(all('.aw-board time')).toHaveLength(1)
+  await click(action('Show timeline'))
+  expect(all('.aw-board time')).toHaveLength(1)
+  expect(find('.aw-time').textContent).toContain('No upcoming times in this view.')
+  expect(all('.aw-stop')).toHaveLength(0)
+  props.hosts = [{ hostId: 'host-a', label: 'Station', issue: 'Link unavailable' }]
+  draw()
+  expect(find('.aw-time').textContent).toContain('No confirmed times in the loaded range.')
+  expect(props.onInspect).not.toHaveBeenCalled()
+})
+
+it('distinguishes simultaneous checks with the same title and routes each to its own original', async () => {
+  const nextEligibleAt = Date.now() + 90 * minute
+  const rows = ['first', 'second'].map((id) => rule(id, 'host-a', { title: 'Review', nextEligibleAt }))
+  props.hosts = [host('host-a', rows)]
+  draw()
+  await click(action('Show timeline'))
+  const stops = all('.aw-stop')
+  expect(stops[0]!.textContent).toContain('first')
+  expect(stops[1]!.textContent).toContain('second')
+  await click(stops[1]!)
+  expect(props.onInspect).toHaveBeenCalledExactlyOnceWith(rows[1])
 })
 
 it('keeps the loaded scope explicit and never turns failed coverage into a confirmed empty inventory', async () => {
