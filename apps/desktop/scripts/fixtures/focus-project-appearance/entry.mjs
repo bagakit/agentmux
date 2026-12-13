@@ -186,6 +186,8 @@ const savedInputArchiveCalls = [], inputHistoryCalls = []
 let knownInputContext
 let emptyInputHistory = false
 if (savedInputs) {
+  const orphan = 'focus-project:' + JSON.stringify(['host', 'former', 'private-project-address', 'zone', 'display', 'group'])
+  useLauncherState.getState().setDraft(orphan, 'prompt', 'Recover the plan after closing its worktree')
   const now = Date.now(), day = 86_400_000
   const capturedSession = 'alpha-working'
   const originalMote = topics.find(topic => topic.kind === 'mote')
@@ -282,6 +284,7 @@ window.appearanceProof = {
   savedInputHistoryPhrases: () => JSON.parse(localStorage.getItem(WORKBENCH_USER_STATE_KEY) ?? 'null')?.state?.inputHistoryBlockedPhrases ?? null,
   isolateSingleRecord() {
     emptyInputHistory = true
+    useLauncherState.setState({ drafts: {} })
     useAppStore.setState({ agentComposerDrafts: {}, agentSteerQueues: {} })
   },
   inputHistoryCalls: () => inputHistoryCalls.slice(),
