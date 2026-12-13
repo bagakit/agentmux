@@ -46,6 +46,7 @@ export type FocusAgentCreations = {
   project(visible?: ReadonlySet<string>): Projection
   index: ReturnType<typeof agentCreationIndex>
   originalKey(subject: { hostId: string; agentSessionId: string }): string
+  contextIdentity(context: FocusContext): string | undefined
   endpoint(key: string): FocusContext | null | undefined
   ambiguous: ReadonlySet<string>
   describe(edge: AgentCreationPath): FocusCreationPath
@@ -201,7 +202,7 @@ export function focusAgentCreations({ index, endpoints, originalKey, created }: 
     last = { visible, result }
     return result
   }
-  return { parents, children, project, index, originalKey, endpoint, ambiguous, describe }
+  return { parents, children, project, index, originalKey, contextIdentity: identity, endpoint, ambiguous, describe }
 }
 
 type Bucket = FocusContext['bucket']

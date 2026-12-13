@@ -116,7 +116,19 @@
 .focus-source-status .service-disclosure__content section + section { margin-top: 14px; }
 .focus-source-status .service-disclosure__content p { margin: 4px 0 8px; overflow-wrap: anywhere; }
 .focus-source-status__entry { padding: 6px 0 8px; border-top: 1px solid var(--line-soft); }
-.focus-source-status__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.focus-source-status__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.focus-source-status__actions strong { flex: 1 1 120px; min-width: 0; display: flex; align-items: center; gap: var(--sp-2); color: var(--text); overflow-wrap: anywhere; }
+.focus-source-status__actions svg { flex: none; color: var(--text-3); }
+.focus-source-status__names { margin-block: 2px 4px; line-height: 1.5; overflow-wrap: anywhere; }
+.focus-source-status__names span { white-space: nowrap; color: var(--text-3); }
+.focus-source-status__details { color: var(--text-2); font-size: var(--fs-micro); }
+.focus-source-status__details summary { width: fit-content; max-width: 100%; padding-block: 3px; cursor: pointer; color: var(--text-3); }
+.focus-source-status__details summary:hover { color: var(--text); }
+.focus-source-status__details dl { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--sp-2); margin: var(--sp-2) 0; }
+.focus-source-status__details dt { grid-column: 1; color: var(--text-3); }
+.focus-source-status__details dd { display: flex; align-items: center; gap: var(--sp-2); margin: 0; overflow-wrap: anywhere; user-select: text; }
+.focus-source-status__details dd span { flex: 1; min-width: 0; }
+.focus-source-status__details dd strong { display: block; color: var(--text); }
 .focus-source-status__cause { margin: 0 0 var(--sp-3); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .focus-agent-reveal { display: flex; flex: none; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line-soft); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-meta); }
 .focus-agent-reveal > span { min-width: 0; overflow-wrap: anywhere; }

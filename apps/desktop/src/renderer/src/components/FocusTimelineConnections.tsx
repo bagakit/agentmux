@@ -188,7 +188,7 @@ function TrackLinks({ edges, range }: { edges: readonly FocusCardConnection[]; r
         if (!key || !keys.has(key) || node.closest('[hidden], [data-collapsed=true]')) continue
         rows.set(key, rows.has(key) ? null : { node, top: NaN, center: NaN, anchors: new Map() })
         if (timed) clips.observe(node, { childList: true, subtree: true, attributes: true,
-          attributeFilter: ['data-working-entered-at', 'data-working-through', 'data-work-end', 'data-run-id', 'data-message-at', 'data-message-through', 'data-record-count', 'class'] })
+          attributeFilter: ['data-clips-deferred', 'data-working-entered-at', 'data-working-through', 'data-work-end', 'data-run-id', 'data-message-at', 'data-message-through', 'data-record-count', 'class'] })
       }
     }
     index()

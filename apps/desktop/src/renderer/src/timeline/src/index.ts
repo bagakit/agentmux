@@ -51,20 +51,24 @@ type Interval = Pick<TimeWindow, 'start' | 'end'>
 const intervalStart = (item: Interval) => item.start
 const intervalEnd = (item: Interval) => item.end
 
-/** Group three or more visible linear intervals under one movable CSS box.
- * Pass original, unclipped endpoints. For short or compressed rows, use
- * the individual timePosition projections instead. */
+/** Group three or more intervals under one movable CSS box. Pass original,
+ * unclipped endpoints and fall back to timePosition when no box is returned. */
 export function timelineRowBounds<T>(...args:
   | [items: readonly Interval[], range: TimeWindow]
   | [items: readonly T[], range: TimeWindow, startOf: (item: T) => number, endOf: (item: T) => number]
 ) {
-  return args.length === 2 ? linearRow(args[0], args[1], intervalStart, intervalEnd) : linearRow(...args)
+  return args.length === 2 ? rowBounds(args[0], args[1], intervalStart, intervalEnd) : rowBounds(...args)
 }
 
-function linearRow<T>(items: readonly T[], range: TimeWindow, startOf: (item: T) => number, endOf: (item: T) => number) {
-  const { start: left, end: right } = range
+function rowBounds<T>(items: readonly T[], range: TimeWindow, startOf: (item: T) => number, endOf: (item: T) => number) {
+  const { start: left, end: right, anchor } = range
+  const compression = range.compression ?? 1
   const span = right - left
-  if (items.length < 3 || (range.compression ?? 1) !== 1 || !Number.isFinite(span) || span <= 0) return
+  if (items.length < 3 || !Number.isFinite(span) || span <= 0) return
+  const curve = curves[compression - 1]
+  // A linear tail tangent at the 75% join stays inside the extrapolated box.
+  if (compression !== 1 && (!curve || anchor === undefined || !(left < anchor && anchor < right)
+    || anchor - left !== 3 * compression * (right - anchor))) return
   let start = Infinity, end = -Infinity
   for (const item of items) {
     const from = startOf(item), to = endOf(item)
@@ -72,9 +76,32 @@ function linearRow<T>(items: readonly T[], range: TimeWindow, startOf: (item: T)
     start = Math.min(start, from)
     end = Math.max(end, to)
   }
+  if (start > right || end < left) return
+  if (curve && anchor !== undefined) {
+    if (start >= anchor || start < left - span || end > right + span || end - start > 2 * span) return
+    // Translating an exponential changes only its offset and scale. Keep
+    // both time bounds fixed, even when the last clip crosses the join.
+    const rate = curve.rate / (anchor - left)
+    const offset = rate * (start - left)
+    const extent = Math.expm1(rate * (end - start))
+    const origin = 75 * Math.expm1(offset) / curve.span
+    const width = 75 * Math.exp(offset) * extent / curve.span
+    // Avoid dividing by a vanishing CSS width or expanding past two viewports.
+    if (!(width >= 1e-6 && width <= 200)) return
+    const local = (at: number) => at <= anchor
+      ? Math.expm1(rate * (at - start)) / extent * 100
+      : (timePosition(at, range) - origin) / width * 100
+    return {
+      start, end,
+      style: { left: `${origin}%`, width: `${width}%` },
+      place(from: number, to: number) {
+        const x = local(Math.max(left, from))
+        return { left: `${x}%`, width: `${Math.max(0, local(Math.min(right, to)) - x)}%` }
+      }
+    }
+  }
   // Share one viewport of overscan across both edges. A clip crossing
   // the right edge need not move every other clip's local coordinates.
-  if (start > right || end < left) return
   start = Math.max(start, left - span)
   end = Math.min(end, right + span, start + 2 * span)
   const duration = end - start

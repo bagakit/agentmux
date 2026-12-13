@@ -1,3 +1,4 @@
+import { focusCreationIndentLimit, type FocusAgentCreations, type FocusCreationRow } from './focus-agent-creations'
 import type { AgentFocusHistoryEntry, AgentFocusHistoryIdentity } from './agent-focus'
 import type { FocusContext } from './focus-context'
 import type { AppConfig } from '../../../shared/contracts'
@@ -27,6 +28,54 @@ export type FocusTimelineProject = {
   workspaceId: string | undefined
   tracks: FocusTimelineTrack[]
 }
+/** Only join unique, visible endpoints in this project. A hidden parent, a
+ * parallel branch or a takeover must never redirect a clip to another Session. */
+export function focusTimelineBranches(tracks: readonly FocusTimelineTrack[], present: ReadonlySet<string>, creation?: FocusAgentCreations) {
+  if (!creation?.index.direct.size || present.size < 2) return
+  const bySubject = new Map<string, FocusTimelineTrack | null>()
+  for (const track of tracks) {
+    if (!present.has(track.key) || track.current?.kind === 'terminal' || track.identity?.kind === 'terminal') continue
+    const hostId = track.inputReference?.hostId ?? track.identity?.hostId
+    const key = track.current ? creation.contextIdentity(track.current)
+      : hostId && creation.originalKey({ hostId, agentSessionId: track.inputReference?.agentSessionId ?? track.sessionId })
+    if (!key || creation.ambiguous.has(key)) continue
+    if (track.current && creation.endpoint(key) !== track.current) continue
+    bySubject.set(key, bySubject.has(key) ? null : track)
+  }
+  const children = new Map<string, FocusTimelineTrack[]>()
+  const paths = new Map<string, NonNullable<FocusCreationRow['path']>>()
+  for (const [key, child] of bySubject) {
+    const edge = creation.index.direct.get(key)
+    const parent = edge && bySubject.get(edge.parent)
+    if (!edge || !parent || !child) continue
+    let group = children.get(parent.key)
+    if (!group) children.set(parent.key, group = [])
+    group.push(child)
+    paths.set(child.key, creation.describe({ ...edge, hops: 1, path: () => [edge.parent, key] }))
+  }
+  if (!paths.size) return
+  const ordered: FocusTimelineTrack[] = []
+  const branches = new Map<string, FocusCreationRow>()
+  // Preserve the timeline order for roots and siblings. Unlike List, a
+  // timeline has no state buckets, and hidden tracks must stay subscribed.
+  for (const root of tracks) {
+    if (paths.has(root.key)) continue
+    if (!children.has(root.key)) { ordered.push(root); continue }
+    const stack: { track: FocusTimelineTrack; depth: number; guides: number[] }[] = [{ track: root, depth: 0, guides: [] }]
+    while (stack.length) {
+      const { track, depth, guides } = stack.pop()!
+      const group = children.get(track.key) ?? []
+      branches.set(track.key, { depth, guides, path: paths.get(track.key), childCount: group.length, expanded: true, references: [] })
+      ordered.push(track)
+      const through = depth < focusCreationIndentLimit && group.length > 1 ? [...guides, depth] : guides
+      for (let i = group.length - 1; i >= 0; i--) {
+        stack.push({ track: group[i]!, depth: depth + 1, guides: i === group.length - 1 ? guides : through })
+      }
+    }
+  }
+  return { ordered, branches }
+}
+
 const UNKNOWN_PROJECT = 'unknown-project'
 type TimelineAddress = Pick<FocusTimelineIdentity, 'hostId' | 'project'>
 function projectKey(identity: TimelineAddress | undefined, hostId?: string): string {

@@ -1021,7 +1021,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     </aside></> : null}
     </div>
     <div ref={setMapReading} className="focus-map-reading" hidden={!mapMode || !showingContexts} />
-    <div className="focus-addressing-history" hidden={mapMode}><RecentFocusTimeline projectScope={timelineProjectScope} onToggleProjectScope={!filters.projects.length && timelineProject ? toggleTimelineProjects : undefined} entries={executionHistory} currentSessionId={selectedId} currentContext={currentContext} contexts={executionRows} orderSubjects={orderSubjects} lanes={timelineLanes} hierarchy={facts} onSelect={focusExecutionSession} onSelectContext={selectTimelineContext} onReveal={revealFocusRecord} historyWindowRequest={historyWindowRequest} catalogue={catalogue} visible={visible}
+    <div className="focus-addressing-history" hidden={mapMode}><RecentFocusTimeline creation={creation} projectScope={timelineProjectScope} onToggleProjectScope={!filters.projects.length && timelineProject ? toggleTimelineProjects : undefined} entries={executionHistory} currentSessionId={selectedId} currentContext={currentContext} contexts={executionRows} orderSubjects={orderSubjects} lanes={timelineLanes} hierarchy={facts} onSelect={focusExecutionSession} onSelectContext={selectTimelineContext} onReveal={revealFocusRecord} historyWindowRequest={historyWindowRequest} catalogue={catalogue} visible={visible}
       sourceStatus={sourceStatus} /></div>
     </FocusRelationScope>
     {visible && requestId ? <AttentionRequestPanel sessionId={requestId} onClose={() => setRequestId(null)} onReturnFocus={() => {

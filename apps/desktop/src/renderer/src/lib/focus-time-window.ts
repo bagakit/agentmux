@@ -52,12 +52,28 @@ export function focusWorkSegment(enteredAt: number | null, window: FocusTimeWind
 }
 
 export function focusTimeSegments(entries: readonly AgentFocusHistoryEntry[], window: FocusTimeWindow, now: number): Map<string, FocusTimeSegment[]> {
+  return projectFocusVisits(orderedFocusVisits(entries, now), window)
+}
+
+export function orderedFocusVisits(entries: readonly AgentFocusHistoryEntry[], now: number) {
   // History is newest first. Restore insertion order before the stable time sort so ties end on the last visit.
-  const ordered = entries.filter(entry => entry.focusedAt <= now).reverse().sort((a, b) => a.focusedAt - b.focusedAt)
+  return entries.filter(entry => entry.focusedAt <= now).reverse().sort((a, b) => a.focusedAt - b.focusedAt)
+}
+
+export function projectFocusVisits(ordered: readonly AgentFocusHistoryEntry[], window: FocusTimeWindow) {
   const tracks = new Map<string, FocusTimeSegment[]>()
-  for (let index = 0; index < ordered.length; index++) {
+  // Include the previous visit if it intersects the leading edge. Preserve
+  // every tie on the boundary, including zero-duration visits.
+  let lo = 0, hi = ordered.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (ordered[mid]!.focusedAt < window.start) lo = mid + 1
+    else hi = mid
+  }
+  for (let index = Math.max(0, lo - 1); index < ordered.length; index++) {
     const entry = ordered[index]!, end = ordered[index + 1]?.focusedAt
-    if (entry.focusedAt > window.end || (end === undefined ? entry.focusedAt : end) < window.start) continue
+    if (entry.focusedAt > window.end) break
+    if ((end ?? entry.focusedAt) < window.start) continue
     const left = timePosition(Math.max(window.start, entry.focusedAt), window)
     const width = end === undefined ? undefined : Math.max(0, timePosition(Math.min(window.end, end), window) - left)
     const track = tracks.get(entry.sessionId) ?? []

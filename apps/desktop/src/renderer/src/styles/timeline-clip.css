@@ -2,12 +2,12 @@
    lower third for the caption. The transparent seam belongs to each lane. */
 [data-timeline-clip] {
   --clip-ink: var(--clip-tint, var(--text-2));
-  font: 500 var(--fs-micro)/14px var(--font-sans);
+  font: 450 var(--fs-micro)/14px var(--font-sans);
   padding-block-end: 4px;
   background-image: linear-gradient(to bottom,
-    color-mix(in srgb, var(--clip-ink) 12%, transparent), transparent 65%);
-  box-shadow: inset 0 1px color-mix(in srgb, var(--clip-ink) 32%, transparent),
-              inset 0 0 0 1px color-mix(in srgb, var(--clip-ink) 12%, transparent);
+    color-mix(in srgb, var(--clip-ink) 8%, transparent), transparent 58%);
+  box-shadow: inset 0 1px color-mix(in srgb, var(--clip-ink) 22%, transparent),
+              inset 0 0 0 1px color-mix(in srgb, var(--clip-ink) 7%, transparent);
 }
 [data-timeline-clip='empty'] {
   background-image: repeating-linear-gradient(115deg,
@@ -16,7 +16,7 @@
 
 /* Two lines fit inside a single 30px edit. Keep the area under an
    overlapping message to one line so the control stays readable. */
-.recent-focus__working > .recent-focus__clip-body[data-plain='short'] {
+.recent-focus__working > .recent-focus__clip-body:is([data-plain='short'], [data-plain='narrow']) {
   display: block;
   overflow: hidden;
   line-height: 11px;
@@ -24,14 +24,14 @@
   padding-inline: .5px;
   white-space: normal;
   overflow-wrap: anywhere;
-  text-wrap: balance;
+  font-weight: 450;
   text-overflow: clip;
   text-align: center;
 }
-.recent-focus__working > .recent-focus__clip-body[data-plain='short'][data-caption-below] { max-height: 11px; }
+.recent-focus__working > .recent-focus__clip-body:is([data-plain='short'], [data-plain='narrow'])[data-caption-below] { max-height: 11px; }
 .recent-focus__shared-caption {
   position: absolute;
-  bottom: 7px;
+  bottom: 8px;
   z-index: 1;
   display: flex;
   align-items: baseline;
@@ -40,7 +40,40 @@
   padding-inline: 4px;
   pointer-events: none;
   color: var(--text);
-  font: 500 var(--fs-micro)/14px var(--font-sans);
+  font: 450 var(--fs-micro)/14px var(--font-sans);
 }
 .recent-focus__shared-caption span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .recent-focus__shared-caption small { flex: none; color: var(--text-2); font: inherit; font-variant-numeric: tabular-nums; }
+
+.recent-focus__working > .recent-focus__clip-body[data-plain='narrow'] {
+  padding-inline: 0;
+  font-size: 9px;
+  letter-spacing: -.2px;
+  line-height: 10px;
+  max-height: 20px;
+}
+.recent-focus__working > .recent-focus__clip-body[data-stack] {
+  inset: auto 0 2px;
+  display: grid;
+  gap: 0;
+  place-items: center;
+  line-height: 8px;
+  max-height: 24px;
+  font-weight: 550;
+  letter-spacing: normal;
+}
+.recent-focus__working > .recent-focus__clip-body[data-stack] span { overflow: visible; }
+.recent-focus__working > .recent-focus__clip-body svg { color: var(--text-2); }
+.recent-focus__activity {
+  position: absolute;
+  inset: auto 5px 4px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-2);
+  font: 450 var(--fs-micro)/12px var(--font-sans);
+}
+.recent-focus__activity:is([data-fit='short'], [data-fit='narrow']) {
+  inset-inline: 0;
+  justify-content: center;
+}

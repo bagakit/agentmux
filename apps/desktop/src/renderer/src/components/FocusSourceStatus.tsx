@@ -1,8 +1,9 @@
-import { useContext, useEffect, useRef, useState } from 'react'
+import { Fragment, useContext, useEffect, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { useAppStore } from '../store'
+import { hostIdentityProjection } from '../lib/region-execution-host'
 import type { FocusHistoryCatalogue } from '../lib/focus-history-sources'
 import type { FocusSourceIssue } from '../lib/use-focus-sources'
 import { useReadReceipts, type ServiceNoticeItem } from '../lib/use-service-notices'
@@ -53,6 +54,64 @@ function FocusCoreUpgradeHint({ issues, visible, open }: {
   </span>
 }
 
+// Group a common diagnostic only within the same route and Runtime.
+// A route-only lookup has its own retry scope. Keep every Space reader.
+function locationGroups(issues: readonly FocusSourceIssue[]) {
+  const groups = new Map<string, FocusSourceIssue[]>()
+  for (const issue of issues) {
+    const key = JSON.stringify([issue.hostId, issue.reference?.runtimeId, issue.message])
+    const group = groups.get(key)
+    if (group) group.push(issue)
+    else groups.set(key, [issue])
+  }
+  return groups
+}
+
+function LocationIssueGroup({ issues, canConfigure }: { issues: FocusSourceIssue[]; canConfigure: boolean }) {
+  const settings = useContext(SettingsNavigation)
+  const first = issues[0]!
+  const { hostId, reference, message } = first
+  const host = first.host && first.host !== hostId ? first.host : hostIdentityProjection(hostId).label
+  const multiple = issues.length > 1
+  const ready = issues.filter(issue => !issue.reading)
+  const names = issues.slice(0, 3).map(issue => issue.label)
+  return <div className="focus-source-status__entry">
+    <div className="focus-source-status__actions">
+      <strong><SemanticIcon name="object.host" size={14} />{host}</strong>
+      <button className="small-button" type="button" disabled={!ready.length} aria-busy={!ready.length}
+        onClick={() => { for (const issue of ready) issue.refresh() }}>
+        {!ready.length ? 'Checking…' : multiple ? `Check ${ready.length} ${ready.length === 1 ? 'location' : 'locations'}` : 'Check again'}
+      </button>
+    </div>
+    {reference && <div className="focus-source-status__names">
+      {names.join(' · ')}{issues.length > names.length && <span> +{issues.length - names.length} more</span>}
+    </div>}
+    {/* A nested toggle must not close the outer notice’s React state or resize observer. */}
+    <details className="focus-source-status__details" onToggle={event => event.stopPropagation()}>
+      <summary>{multiple ? 'Details and individual checks' : 'Source details'}</summary>
+      <p>{message}</p>
+      <dl>
+        <dt>Host</dt><dd>{hostId}</dd>
+        {reference && <><dt>Runtime</dt><dd>{reference.runtimeId}</dd></>}
+        {issues.map(issue => issue.reference && <Fragment key={issue.key}>
+          <dt>Space</dt>
+          <dd>
+            <span>{multiple && <strong>{issue.label}</strong>}{issue.reference.spaceId}</span>
+            {multiple && <button type="button" className="small-button" aria-label={`Check ${issue.label}`}
+              disabled={issue.reading} aria-busy={issue.reading} onClick={issue.refresh}>
+              {issue.reading ? 'Checking…' : 'Check'}
+            </button>}
+          </dd>
+        </Fragment>)}
+      </dl>
+      {canConfigure && settings && <button className="small-button" type="button" onClick={event => {
+        event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover()
+        settings.open('hosts', undefined, 'mesh-devices', hostId)
+      }}>Host settings</button>}
+    </details>
+  </div>
+}
+
 /** Catalogue coverage can be partial while existing tasks and their controls stay usable. */
 export function FocusSourceStatus({ catalogue, laneErrors, laneReads, onRetryLanes, visible, locationIssues = [] }: {
   catalogue: FocusHistoryCatalogue
@@ -96,19 +155,9 @@ export function FocusSourceStatus({ catalogue, laneErrors, laneReads, onRetryLan
     title="History and project sources" className="focus-source-status">
     {diagnoses.length ? <section aria-label="Agent locations">
       <h4>Agent locations</h4>
-      {diagnoses.map(issue => <div className="focus-source-status__entry" key={issue.key}>
-        <strong>{issue.host}{issue.reference ? ` · ${issue.label}` : ''}</strong>
-        <p>{issue.message}</p>
-        {issue.reference ? <details className="focus-source-status__cause"><summary>Source identity</summary>
-          <p>Runtime: {issue.reference.runtimeId}<br />Space: {issue.reference.spaceId}</p></details> : null}
-        <div className="focus-source-status__actions">
-          <button className="small-button" type="button" disabled={issue.reading} aria-busy={issue.reading} onClick={issue.refresh}>{issue.reading ? 'Checking…' : 'Check again'}</button>
-          {settings && hosts?.some(host => host.id === issue.hostId && host.kind === 'ssh') ? <button className="small-button" type="button" onClick={event => {
-            event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover()
-            settings.open('hosts', undefined, 'mesh-devices', issue.hostId)
-          }}>Host settings</button> : null}
-        </div>
-      </div>)}
+      <p>{diagnoses.length === 1 ? 'One location is unconfirmed.' : `${diagnoses.length} locations are unconfirmed.`} Existing tasks are kept.</p>
+      {Array.from(locationGroups(diagnoses), ([key, issues]) =>
+        <LocationIssueGroup key={key} issues={issues} canConfigure={Boolean(hosts?.some(host => host.id === issues[0]!.hostId && host.kind === 'ssh'))} />)}
     </section> : null}
     {hasSourceIssue ? <section>
       <h4>Retained conversations</h4>
