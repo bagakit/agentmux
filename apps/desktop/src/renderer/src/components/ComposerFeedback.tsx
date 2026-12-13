@@ -38,6 +38,15 @@ export function useComposerFeedback(scope: string) {
   return { failure: failure?.generation === generation ? failure : null, isCurrent, report, run, dismiss: () => setFailure(null) }
 }
 
+// A diagnostic panel reports its own clipboard result. Reporting the failure
+// through the composer again would create a second, unrelated diagnostic.
+export async function copyDeliveryDiagnostic(text: string): Promise<boolean> {
+  let issue: unknown
+  const copied = await copyTextToClipboard(text, error => { issue = error })
+  if (!copied) throw issue
+  return copied
+}
+
 export function ComposerFeedback({ failure, onDismiss, compact = false }: { failure: Failure | null; onDismiss(): void; compact?: boolean }) {
   const logId = failure ? describeError(failure.error).logId : undefined
   const [log, setLog] = useState(() => logId ? messageDeliveryDiagnostics.get(logId) : undefined)
@@ -47,10 +56,5 @@ export function ComposerFeedback({ failure, onDismiss, compact = false }: { fail
     return messageDeliveryDiagnostics.subscribe(update)
   }, [logId])
   return failure ? <div className="composer-feedback"><MessageDeliveryFailure compact={compact} error={failure.error} context="tool"
-    logId={logId} log={log?.record.logId === logId ? log : undefined} copyText={async text => {
-      let issue: unknown
-      const copied = await copyTextToClipboard(text, error => { issue = error })
-      if (!copied) throw issue
-      return copied
-    }} onRetry={failure.retry} onDismiss={onDismiss} /></div> : null
+    logId={logId} log={log?.record.logId === logId ? log : undefined} copyText={copyDeliveryDiagnostic} onRetry={failure.retry} onDismiss={onDismiss} /></div> : null
 }

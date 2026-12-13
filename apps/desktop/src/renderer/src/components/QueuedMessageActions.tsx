@@ -4,6 +4,7 @@ import { restoreComposerInput } from '@agentmux/client-ui/composer-semantic-refe
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { queuedMessageActions, queuedMessageDiagnostic, type ComposerQueuedMessage } from '../lib/queued-message'
 import { messageDeliveryDiagnostics } from '../lib/message-delivery-diagnostics'
+import { copyDeliveryDiagnostic } from './ComposerFeedback'
 import { QueuedMessageBody } from './QueuedMessageBody'
 import { MailboxDraftAction } from './MailboxReading'
 
@@ -32,7 +33,13 @@ export function QueuedEditAction({ editable, onEdit, labelled }: {
     disabled={disabled} onClick={onEdit}><EditIcon size={14} aria-hidden="true" />{labelled ? '编辑' : null}</button>
 }
 
-export function QueuedDeliveryFailure({ entry, copy, embedded, originalActions }: { entry: ComposerQueuedMessage; copy?: ((text: string) => Promise<boolean>) | undefined; embedded?: boolean; originalActions?: ReactNode }) {
+export function QueuedDeliveryFailure({ entry, copy, embedded, originalActions, pendingMessage }: {
+  entry: ComposerQueuedMessage
+  copy?: ((text: string) => Promise<boolean>) | undefined
+  embedded?: boolean
+  originalActions?: ReactNode
+  pendingMessage?: ReactNode
+}) {
   const diagnostic = queuedMessageDiagnostic(entry), logId = diagnostic?.logId
   const [log, setLog] = useState(() => logId ? messageDeliveryDiagnostics.get(logId) : undefined)
   useEffect(() => {
@@ -42,22 +49,22 @@ export function QueuedDeliveryFailure({ entry, copy, embedded, originalActions }
     return messageDeliveryDiagnostics.subscribe(update)
   }, [logId])
   if (!diagnostic) return null
-  return <MessageDeliveryFailure {...diagnostic} compact embedded={embedded ?? false} originalActions={originalActions}
+  return <MessageDeliveryFailure {...diagnostic} compact embedded={embedded ?? false} originalActions={originalActions} pendingMessage={pendingMessage}
     log={log?.record.logId === logId ? log : undefined} copyText={copy ?? (async () => false)} />
 }
 
 /** The disclosure is read-only. Only explicit actions can change the queue or the draft. */
-export function QueuedMessageDetails({ id, entry, fallback, onFill, onEdit, onCopy, children }: {
+export function QueuedMessageDetails({ id, entry, fallback, onFill, onEdit, deliveryActions, children }: {
   id: string
   entry: ComposerQueuedMessage
   fallback: string
   onFill: FillQueuedDraft | undefined
   onEdit: (() => void) | undefined
-  onCopy: ((text: string) => Promise<boolean>) | undefined
+  deliveryActions: ReactNode
   children: ReactNode
 }) {
   const { edit } = queuedMessageActions(entry)
-  return <div className="composer-pending__details" id={id}>
+  const message = <div className="queued-message-original">
     <QueuedMessageBody entry={entry} />
     <div className="queued-message-tools" role="group" aria-label="原消息操作">
       <QueuedDraftAction entry={entry} onFill={onFill} labelled />
@@ -66,6 +73,10 @@ export function QueuedMessageDetails({ id, entry, fallback, onFill, onEdit, onCo
     </div>
     {!edit ? <p className="queued-message-hint">{onFill
       ? '原文已锁定。填入草稿可另行编辑，不影响原投递。' : '此处只读，可复制原文。'}</p> : null}
-    {queuedMessageDiagnostic(entry) ? <QueuedDeliveryFailure entry={entry} copy={onCopy} embedded /> : <p>{fallback}</p>}
+  </div>
+  return <div className="composer-pending__details" id={id}>
+    {queuedMessageDiagnostic(entry)
+      ? <QueuedDeliveryFailure entry={entry} copy={copyDeliveryDiagnostic} embedded originalActions={deliveryActions} pendingMessage={message} />
+      : <><p>{fallback}</p>{message}</>}
   </div>
 }

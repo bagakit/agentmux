@@ -76,8 +76,12 @@ export function queuedMessageState(entry: ComposerQueuedMessage, pendingInteract
     detail: '恢复启动已携带原消息；Agent 是否接收尚未确认。归档不会撤回输入，不能恢复为待发重投。', busy: false }
   if (entry.resumeInputReceipt?.state === 'launch-carried') return { label: entry.archived ? '已归档 · 随恢复启动提交' : '随恢复启动提交',
     detail: 'Runtime 已确认恢复启动携带这条原消息；CLI 是否采用、Agent 是否完成另行核对。不会再通过终端重发；归档不会撤回启动输入。', busy: false }
-  if (entry.resumeInputReceipt?.state === 'not-applied') return { label: '原恢复输入未应用',
-    detail: 'Core 已确认这条恢复输入未应用；原消息与已有草稿保留。可移至草稿，明确编辑并发送一条新消息。', busy: false }
+  if (entry.resumeInputReceipt?.state === 'not-applied') {
+    const { input, lifecycleOperationId } = entry.resumeInputReceipt
+    const { title, state } = presentMessageDeliveryFailure({ error: null,
+      unappliedRecovery: { submissionId: input.submissionId, lifecycleOperationId } })
+    return { label: title, detail: state, busy: false }
+  }
   if (entry.resumeInputReceipt?.state === 'terminal-confirmed') return { label: entry.archived ? '已归档 · 终端输入已确认' : '终端输入已确认',
     detail: '原终端已确认恢复后的输入字节；Native 是否采用与任务完成另行核对。不会重新派发这条原输入。', busy: false }
   if (entry.inputReceipt?.status === 'terminal-confirmed') {

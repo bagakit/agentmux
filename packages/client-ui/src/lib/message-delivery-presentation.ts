@@ -4,7 +4,7 @@ import { agentPromptInputId } from '@agentmux/core/prompt-condition'
 import { readAgentPromptPreparationWait } from '@agentmux/core/prompt-preparation'
 import type { AgentInputSubmissionReceipt, AgentInputWaitStopReceipt, AgentSessionUserMessage } from '@agentmux/core'
 import type { AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
-import { originalInputAcceptance, originalInputUnavailableImage } from '@agentmux/core/input-receipt-projection'
+import { originalInputAcceptance, originalInputIsInspectionOnly, originalInputUnavailableImage } from '@agentmux/core/input-receipt-projection'
 import { deliveryFailure } from '@agentmux/core/delivery-attempt'
 
 export type MessageDeliveryDiagnostic = {
@@ -108,9 +108,9 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
   }
   const reason = input.preparationReason ?? readAgentPromptPreparationWait(failure)?.reason
   if (input.unappliedRecovery && !receipt && !input.inputSubmission && !unknown) return {
-    kind: 'condition-changed', title: '原恢复输入未应用',
-    state: 'Core 已确认这次恢复没有输入原消息。',
-    action: '移至草稿会追加原文并归档这条记录。核对后可自行发送。'
+    kind: 'condition-changed', title: '恢复对话时消息未发出',
+    state: '恢复对话时，这条消息没有发出。原文已保留。',
+    action: '选择“移至草稿”可把原文追加到已有草稿并归档原记录。检查后再发送。'
   }
   if (code === 'AGENT_PROMPT_CONDITION_CHANGED') return { kind: 'condition-changed', title: '发送条件已变化',
     state: '本次尝试未写入输入；原消息此前的投递结果仍需核对。',
@@ -127,9 +127,11 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
   if (unknown) return { kind: 'unknown', title: '发送结果待核实',
     compactCause: knownCause,
     state: [cause, input.originalDeliveryRunChanged
-      ? '旧 Run 上的原消息曾进入派发阶段，结果仍待核实。当前终端的新输入有独立回执。'
+      ? '终端已切换，还不能确认 Agent 是否收到这条消息。后续消息单独确认。'
       : '这条消息此前是否已输入仍待核实，原消息和操作会保留。'].filter(Boolean).join('\n'),
-    action: '先查看原对话与投递记录，避免重复发送。' }
+    action: originalInputIsInspectionOnly(receipt)
+      ? '先核对原投递。查询不会重发消息。'
+      : '先查看原对话与投递记录，避免重复发送。' }
   const unavailable = receipt ? originalInputUnavailableImage(receipt)
     : input.inputSubmission?.status === 'waiting' ? input.inputSubmission.unavailableImage : undefined
   if (unavailable !== undefined) return { kind: 'saved-waiting', title: `第 ${unavailable} 张图片不可用`,

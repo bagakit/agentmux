@@ -349,7 +349,14 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
               }}>{cancel ? <span>取消</span> : <><ThemeActionArchiveIcon size={13} aria-hidden="true" />{detailsOpen ? '归档' : null}</>}</button> : null
             const copyOriginal = <button type="button" className="composer-tool composer-pending__copy" aria-label="复制这条待发消息"
               title={copied === 'copied' ? '已复制' : copied === 'failed' ? '复制未确认，请重试' : '复制全文'} data-copy-state={copied} disabled={!onCopy}
-              onClick={() => { void copy(entry) }}>{copied === 'copied' ? <ThemeStatusCopiedIcon size={13} aria-hidden="true" /> : copied === 'failed' ? <ThemeStatusWarningIcon size={13} aria-hidden="true" /> : <ThemeActionCopyIcon size={13} aria-hidden="true" />}{detailsOpen ? copied === 'copied' ? '已复制' : '复制' : null}</button>
+              onClick={() => { void copy(entry) }}>{copied === 'copied' ? <ThemeStatusCopiedIcon size={13} aria-hidden="true" /> : copied === 'failed' ? <ThemeStatusWarningIcon size={13} aria-hidden="true" /> : <ThemeActionCopyIcon size={13} aria-hidden="true" />}{detailsOpen ? copied === 'copied' ? '原文已复制' : '复制原文' : null}</button>
+            const showDeliveryActions = detailsOpen && !!diagnostic && !storageWaiting
+            const moveAction = !editing && moveToDraft && onMoveToDraft ? <button type="button" className="composer-tool composer-pending__recover" disabled={Boolean(editingId) || state.busy} title={entry.imageWait ? '停止原等待并移至草稿，替换图片后再发送' : '保留原投递记录，将正文追加到当前草稿；不会立即发送'} onClick={() => { void onMoveToDraft(entry.id, entry.text, entry.imageWait) }}>移至草稿</button> : null
+            const sendAction = !editing && controls.send && (!hasDetails || canSend) ? <button type="button" className="composer-pending__send" aria-label={continuation ?? (entry.terminalSend ? '将这条待发消息发送至终端' : immediate ? '立即发送这条待发消息' : '发送这条待发消息')} title={canSend ? continuation ?? queuedSendDetail(entry) : !onSend ? '当前显示面只读' : state.detail}
+              disabled={!canSend} onClick={() => {
+                if (originalInputIsInspectionOnly(entry.inputReceipt)) { select(entry.id); setDetailsId(entry.id) }
+                onSend?.(entry.id)
+              }}>{continuation ? <ThemeActionRefreshIcon size={14} aria-hidden="true" /> : <ThemeActionSubmitIcon size={14} aria-hidden="true" />}{showDeliveryActions ? continuation : null}</button> : null
             const actions = <div className="composer-pending__actions">
               {storageWaiting ? onCancelPreparation && <button type="button" className="composer-tool composer-pending__stop"
                 disabled={state.busy} title={state.busy ? state.detail : '停止等待并保留原消息'} onClick={event => {
@@ -358,12 +365,8 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
                   onCancelPreparation(entry.id)
                 }}><span>停止等待</span></button> : <>
                 {hasDetails && !cancel ? null : archive}
-                {!editing && moveToDraft && onMoveToDraft ? <button type="button" className="composer-tool composer-pending__recover" disabled={Boolean(editingId) || state.busy} title={entry.imageWait ? '停止原等待并移至草稿，替换图片后再发送' : '保留原投递记录，将正文追加到当前草稿；不会立即发送'} onClick={() => { void onMoveToDraft(entry.id, entry.text, entry.imageWait) }}>移至草稿</button> : null}
-                {!editing && controls.send && (!hasDetails || canSend) ? <button type="button" className="composer-pending__send" aria-label={continuation ?? (entry.terminalSend ? '将这条待发消息发送至终端' : immediate ? '立即发送这条待发消息' : '发送这条待发消息')} title={canSend ? continuation ?? queuedSendDetail(entry) : !onSend ? '当前显示面只读' : state.detail}
-                  disabled={!canSend} onClick={() => {
-                    if (originalInputIsInspectionOnly(entry.inputReceipt)) { select(entry.id); setDetailsId(entry.id) }
-                    onSend?.(entry.id)
-                  }}>{continuation ? <ThemeActionRefreshIcon size={14} aria-hidden="true" /> : <ThemeActionSubmitIcon size={14} aria-hidden="true" />}</button> : null}
+                {!showDeliveryActions && moveAction}
+                {!showDeliveryActions || !continuation ? sendAction : null}
                 {!hasDetails || editing ? copyOriginal : null}
               </>}
               <button type="button" className="composer-tool composer-pending__more" aria-label="全文 · 在 Outbox 查看这条待发消息" title="在 Mail 查看全文、状态和原操作" disabled={Boolean(editingId)} onClick={() => onMore(entry.id)}>
@@ -385,7 +388,8 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
                 onClick={hasDetails ? toggle : beginEdit}>{detailsOpen ? label : entry.text.replace(/\s+/g, ' ').trim()}</button>}
               {editing ? null : <>{status}{actions}</>}
               {detailsOpen && !suppressed ? <QueuedMessageDetails id={disclosureId} entry={entry} fallback={state.detail}
-                onFill={onFill} onEdit={onEdit && !editingId ? beginEdit : undefined} onCopy={onCopy}>
+                deliveryActions={showDeliveryActions ? <>{continuation && sendAction}{moveAction}</> : null}
+                onFill={onFill} onEdit={onEdit && !editingId ? beginEdit : undefined}>
                 {copyOriginal}
                 {controls.stop && !storageWaiting && onCancelPreparation ? <button type="button" className="composer-tool"
                   onClick={() => { disclosureRef.current?.focus(); onCancelPreparation(entry.id) }}>停止等待</button> : null}
