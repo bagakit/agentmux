@@ -121,6 +121,13 @@ export function FocusMessagePreview({ nearby, headerRef, initialBounds, active =
     const previous = document.activeElement as HTMLElement | null
     const surface = element.current
     if (!surface) return
+    // The window Portal outlives the visible Timeline. Keep its reading position
+    // while releasing focus, positioning and document input to the active surface.
+    if (!active) {
+      surface.style.removeProperty('visibility')
+      if (previous && surface.contains(previous)) previous.blur()
+      return
+    }
     const priorDescription = anchor.getAttribute('aria-describedby')
     anchor.setAttribute('aria-describedby', previewId)
     returnFocus.current = 'previous'
@@ -182,14 +189,14 @@ export function FocusMessagePreview({ nearby, headerRef, initialBounds, active =
         if (priorDescription) anchor.setAttribute('aria-describedby', priorDescription)
         else anchor.removeAttribute('aria-describedby')
       }
-      if (interactive && returnFocus.current && surface.contains(document.activeElement)) {
+      if (!surface.hidden && interactive && returnFocus.current && surface.contains(document.activeElement)) {
         const target = returnFocus.current === 'marker' && anchor.dataset.messageId
           ? anchor.isConnected ? anchor : replacementMarker(header, anchor)
           : previous
         if (target?.isConnected) target.focus()
       }
     }
-  }, [anchor, headerRef, initialBounds, expanded, hasContext, interactive, onClose, closePreview, previewId])
+  }, [active, anchor, headerRef, initialBounds, expanded, hasContext, interactive, onClose, closePreview, previewId])
   const navigate = (context: FocusContext | undefined) => {
     if (!context) return
     returnFocus.current = false
@@ -218,7 +225,8 @@ export function FocusMessagePreview({ nearby, headerRef, initialBounds, active =
       if (generation === revealGeneration.current) setNavigationFeedback({ kind: 'unavailable', message: cause instanceof Error ? cause.message : String(cause) })
     }
   }
-  return <WindowOverlayPortal layer={interactive ? 'popover' : 'tooltip'}><div ref={element} id={previewId} tabIndex={interactive ? -1 : undefined} className="recent-focus__message-preview" data-interactive={interactive} data-state="open"
+  return <WindowOverlayPortal layer={interactive ? 'popover' : 'tooltip'}><div ref={element} id={previewId} tabIndex={interactive ? -1 : undefined} className="recent-focus__message-preview" data-interactive={interactive}
+    hidden={!active} inert={!active} data-state={active ? 'open' : 'closed'}
     data-with-context={hasContext || undefined}
     data-expanded-reader={expanded || undefined}
     data-record-list={reader && reader.messages.length > 1 ? '' : undefined}
