@@ -106,6 +106,89 @@ describe('Recent Focus timeline', () => {
     expect(onSelect).toHaveBeenCalledWith('one')
   })
 
+  it.each(['same', 'text', 'source', 'image', 'gap', 'prefix'])('shares a narrow caption only for adjacent identical text clips (%s)', async variant => {
+    let measure: (width: number) => void
+    vi.stubGlobal('ResizeObserver', class {
+      private targets = new Set<Element>()
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.targets.add(target)
+        if (target.matches('.recent-focus__time-scale')) measure = width => {
+          const entries = [...this.targets].map(node => ({
+            target: node, borderBoxSize: [{ inlineSize: node === target ? width : 48, blockSize: 18 }]
+          })) as unknown as ResizeObserverEntry[]
+          this.callback(entries, this as unknown as ResizeObserver)
+        }
+      }
+      unobserve(target: Element) { this.targets.delete(target) }
+      disconnect() { this.targets.clear() }
+    })
+    // At 300 px on the four-hour ruler these clips are 23.4 px wide,
+    // with either a 4.7 px seam or a 14.1 px gap.
+    const starts = Array.from({ length: 4 }, (_, i) => 2.75 - i * (variant === 'gap' ? .5 : .375))
+    const text = variant === 'prefix' ? '已完成索引检查' : '验证会话恢复'
+    const items: AgentTimelineItem[] = starts.flatMap((start, i) => {
+      const alternate = i % 2 === 1
+      const at = ago(start - .125)
+      const record = variant === 'source' && alternate
+        ? { ...message('prompt' + i, 'one', at), authorHuman: true as const }
+        : { ...message('recap' + i, 'one', at, 'assistant_message'), source: 'native-hook' as const, authorAgentSessionId: 'one',
+            ...(variant === 'image' && alternate && { displayHasImage: true as const }) }
+      return [
+        activity('run' + i, start, 'working', i ? 'done' + (i - 1) : undefined),
+        { ...record, updatedAt: at, content: variant === 'prefix' && alternate ? '已完成草稿修复' : variant === 'text' && alternate ? '检查历史' : text },
+        activity('done' + i, start - .3125, 'done', 'run' + i)
+      ]
+    })
+    useAppStore.setState({ sessions: [agent('one'), agent('two')], timelines: { one: { agentSessionId: 'one', revision: 1, items } } })
+    const onSelect = vi.fn()
+    await render(onSelect)
+    await act(async () => measure(300))
+    const row = container.querySelector<HTMLElement>('[data-focus-timeline-id="one"]')!
+    const shared = () => [...row.querySelectorAll('.recent-focus__shared-caption')]
+    const clips = [...row.querySelectorAll<HTMLButtonElement>('button.recent-focus__working')]
+    expect(clips).toHaveLength(4)
+    expect(shared().map(node => node.textContent)).toEqual(variant === 'same' ? [text + '×4'] : [])
+    if (variant !== 'same') {
+      if (variant === 'prefix') {
+        expect(clips.map(clip => clip.textContent)).toEqual(['索引检查', '草稿修复', '索引检查', '草稿修复'])
+        expect(clips[1]!.getAttribute('aria-label')).toContain('已完成草稿修复')
+      }
+      if (variant === 'image') expect(clips[1]!.getAttribute('aria-label')).toContain('with image')
+      if (variant === 'source') expect(clips[1]!.dataset.clipSource).toBe('Query')
+      if (variant === 'text') expect(clips[1]!.getAttribute('aria-label')).toContain('检查历史')
+      return
+    }
+    expect(shared()[0]!.getAttribute('aria-hidden')).toBe('true')
+    const project = row.closest('.recent-focus__project')!
+    const summary = project.querySelector('[data-band="working"]')!
+    expect(project.querySelectorAll('[data-band="online"]')).toHaveLength(1)
+    expect(summary.getAttribute('d')?.match(/M/g)).toHaveLength(4)
+    const { dateClock } = createFocusTimeFormatters('system')
+    for (const [i, clip] of clips.entries()) {
+      const start = ago(starts[i]!), end = ago(starts[i]! - .3125)
+      expect(clip.querySelector('.recent-focus__clip-body')).toBeNull()
+      expect([Number(clip.dataset.workingEnteredAt), Number(clip.dataset.workingThrough)]).toEqual([start, end])
+      expect(clip.getAttribute('aria-label')).toContain(`started ${dateClock(start)}, through ${dateClock(end)}, Reply during this interval, ${text}`)
+      await act(async () => clip.click())
+      expect(onSelect).toHaveBeenNthCalledWith(i + 1, 'one')
+    }
+    await act(async () => measure(900))
+    expect(shared()).toHaveLength(0)
+    for (const clip of clips) {
+      expect(row.contains(clip)).toBe(true)
+      expect(clip.querySelector('.recent-focus__clip-body')?.textContent).toBe(text)
+    }
+    const initialPath = summary.getAttribute('d')
+    await act(async () => project.querySelector<HTMLButtonElement>('.recent-focus__project-heading')!.click())
+    await click('Zoom out Focus timeline')
+    expect(summary.getAttribute('d')).not.toBe(initialPath)
+    expect(summary.getAttribute('d')?.match(/M/g)).toHaveLength(4)
+    await changeDate(ago(24))
+    expect(summary.getAttribute('d')).toBe('')
+    expect(project.querySelector('[data-band="online"]')?.getAttribute('d')).toBe('')
+  })
+
   it('moves a linear row once during a pan and keeps each observed interval aligned when the scale changes', async () => {
     const items = [2.75, 2, 1.5, 1].flatMap((hours, i) => [
       activity('run' + i, hours, 'working', i ? 'done' + (i - 1) : undefined),

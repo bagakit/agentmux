@@ -85,3 +85,16 @@ test('single pass over custom records, bounded overscan and no grouping on a cur
     assert.equal(timelineRowBounds([point, point, point], window), undefined)
   }
 })
+
+test('panning through the right edge keeps interior clips fixed and clips the tail', () => {
+  const clips = [{ start: 12, end: 24 }, { start: 32, end: 46 }, { start: 64, end: 104 }]
+  const full = timelineRowBounds(clips, { start: 8, end: 108 })
+  for (let end = 103; end >= 70; end--) {
+    const row = timelineRowBounds(clips, { start: end - 100, end })
+    assert.deepEqual(row.place(32, 46), full.place(32, 46))
+    const tail = row.place(64, 104)
+    const x = parseFloat(row.style.left) + (parseFloat(tail.left) + parseFloat(tail.width)) * parseFloat(row.style.width) / 100
+    assert.ok(Math.abs(x - 100) < 1e-8)
+  }
+  assert.equal(timelineRowBounds(clips, { start: -100, end: 11 }), undefined)
+})
