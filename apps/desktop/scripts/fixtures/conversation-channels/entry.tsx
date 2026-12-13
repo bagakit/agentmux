@@ -9,11 +9,13 @@ import type { SettingsPageId } from '../../../src/renderer/src/components/settin
 import { DesktopClientUiProvider } from '../../../src/renderer/src/components/DesktopClientUiProvider'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
+import { sourceKey } from '../../../src/renderer/src/lib/context-source'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import { deviceInvitation, deviceList } from '../settings-connections/data'
 import '../../../src/renderer/src/styles/index.css'
 
 // Controlled public DTOs exercise production presentation; no real device or tenant is contacted.
+const savedSources = new Map<string, UserContextResultMap['context.source']>()
 const calls: Array<{ method: string; input?: unknown }> = []
 const connection: ConnectionRecord = {
   config: { connectionId: 'preview-bot', adapterId: 'feishu', application: { domain: 'open.feishu.cn', appId: 'preview-app' },
@@ -117,6 +119,7 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
       || !input.createOnly || input.continuous || !input.enabled) throw new Error('Unexpected conversation or policy')
     const saved: UserContextResultMap['context.source'] = { ...input as UserContextParamsMap['context.source'], revision: 'demo-selected',
       more: false, issue: null, collectedAt: null, coverage: 'unknown', range: null }
+    savedSources.set(sourceKey(saved.source), saved)
     return saved as UserContextResultMap[M]
   }
   if (method === 'context.collect' && 'source' in input && input.source.channelId === slack.channelId) {
@@ -139,11 +142,12 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
     }
     const exact = (input as UserContextParamsMap['context.sources']).source
     if (!exact) return { sources, next: null } as UserContextResultMap[M]
-    const row = sources.find(({ source }) => source.adapterId === exact.adapterId &&
-      source.accountId === exact.accountId && source.channelId === exact.channelId)
+    // The list is a fixed page. Exact reads also include this run's create receipts.
+    const key = sourceKey(exact)
+    const row = savedSources.get(key) ?? sources.find(({ source }) => sourceKey(source) === key)
     if (!row) throw new Error('Unexpected saved source')
     // The CLI source changed between choosing the list entry and confirming the grant.
-    if (row.source.adapterId === cli.adapterId) row.retention = 'full'
+    if (row.source.channelId === 'oc_design_history') row.retention = 'full'
     return { sources: [row], next: null } as UserContextResultMap[M]
   }
   if (method === 'context.history') return { source: slack, events: [{ ...note, sequence: 8, truncated: false }], next: null } as UserContextResultMap[M]
