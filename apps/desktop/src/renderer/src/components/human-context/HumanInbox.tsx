@@ -1,4 +1,4 @@
-import { useContext, useMemo, useState } from 'react'
+import { useContext, useMemo, useState, useEffect, useRef } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, SearchInput } from '@agentmux/client-ui/input'
@@ -25,13 +25,16 @@ function conversationTitle({ displayName, source }: HumanSource) {
 }
 
 function ConversationMark({ row }: { row: Conversation }) {
+  const [broken, fail] = useState<string>()
   const name = conversationTitle(row).trim()
   const words = name.match(/[\p{L}\p{N}]+/gu) ?? []
   const initials = words.length > 1 && /^[a-z]/i.test(words[0]!)
     ? words.slice(0, 2).map(word => Array.from(word)[0]).join('')
     : Array.from(words[0] ?? name).slice(0, 2).join('')
   return <span className="hi-mark" aria-hidden="true" data-tint={(name.charCodeAt(0) + name.length) % 5}>
-    {row.displayName ? initials.toUpperCase() : <SemanticIcon name="object.human-context" size={19} />}
+    {row.avatarDataUrl && row.avatarDataUrl !== broken
+      ? <img alt="" draggable={false} className="hi-avatar" src={row.avatarDataUrl} onError={() => fail(row.avatarDataUrl)} />
+      : row.displayName ? initials.toUpperCase() : <SemanticIcon name="object.human-context" size={19} />}
     <HumanConnectorIcon adapterId={row.source.adapterId} size={14} />
   </span>
 }
@@ -85,10 +88,11 @@ export function HumanInbox() {
       .some(value => value?.toLowerCase().includes(needle))))
   const key = selected && sourceKey(selected.source)
   const status = key ? receipts.get(key) : undefined
-  const current = rows.find(item => sourceKey(item.source) === key) ?? selected
+  const current: Conversation | undefined = rows.find(item => sourceKey(item.source) === key) ?? selected
   const collecting = status?.state === 'collecting'
   const isDocument = current?.source.adapterId === larkDocument.id
-  const canImport = current?.enabled && !isDocument && current.retention === 'metadata'
+  const canImport = current?.enabled && !isDocument && !current.issue
+  const needsText = canImport && current.retention === 'metadata'
 
   // Keep the page cursor and every other conversation intact while this source changes.
   function remember(receipt: Receipt) {
@@ -101,28 +105,62 @@ export function HumanInbox() {
     }, () => { /* The original receipt remains valid even if the optional preview cannot refresh. */ })
   }
 
+  const imports = useRef(new Map<string, AbortController>())
+  useEffect(() => {
+    const active = imports.current
+    return () => { for (const job of active.values()) job.abort() }
+  }, [])
+
   async function collectPage(item: Conversation, choice: CollectionChoice = {}) {
-    if (!item.enabled || receipts.get(sourceKey(item.source))?.state === 'collecting') return
-    remember({ item, message: '', state: 'collecting' })
     const { source } = item
+    const id = sourceKey(source)
+    if (!item.enabled || imports.current.has(id)) return
+    const job = new AbortController()
+    imports.current.set(id, job)
+    remember({ item, message: '', state: 'collecting' })
     let confirmed = item
+    let received = 0, written = 0, pages = 0
+    const enable = choice.keepText && item.retention === 'metadata'
     try {
-      if (choice.keepText && item.retention === 'metadata') {
+      if (enable) {
         confirmed = await api.userContext.call('context.source', {
           source, enabled: true, retention: 'full', expectedRevision: item.revision
         })
       }
-      const { page, ...updated } = await api.userContext.call('context.collect', {
-        source, expectedRevision: confirmed.revision, ...(choice.range && { range: choice.range })
-      })
-      const message = page ? !page.received ? 'No records returned'
-        : page.received + ' received · ' + (page.written ? page.written + ' new or updated' : 'No changes')
-        : 'Source checked. No page counts available.'
-      remember({ item: updated, message: (confirmed !== item ? 'Full messages enabled. ' : '') + message, state: 'saved' })
+      // Each response owns the next revision. Never resubmit dates, retry an uncertain write or
+      // start another check beyond the finite window chosen by the user.
+      while (!job.signal.aborted) {
+        const { page, ...updated } = await api.userContext.call('context.collect', {
+          source, expectedRevision: confirmed.revision, ...(!pages && choice.range && { range: choice.range })
+        })
+        if (updated.issue) {
+          remember({ item: updated, message: updated.issue, state: 'failed' })
+          return
+        }
+        if (!page) {
+          remember({ item: updated, state: 'opened', message: 'No page receipt. Showing the latest saved messages.' })
+          return
+        }
+        pages++
+        received += page.received
+        written += page.written
+        const counts = !received ? 'No records returned'
+          : received + ' received · ' + (written ? written + ' new or updated' : 'No changes')
+        const more = updated.more && updated.coverage === 'partial' && updated.revision !== confirmed.revision
+        if (!more || job.signal.aborted) {
+          remember({ item: updated, message: (more ? 'Paused · ' : '') + counts, state: 'saved' })
+          return
+        }
+        confirmed = updated
+        remember({ item: updated, message: pages + (pages === 1 ? ' page · ' : ' pages · ') + counts, state: 'collecting' })
+      }
+      remember({ item: confirmed, message: 'Import paused.', state: 'opened' })
     } catch (error) {
       const reason = presentError(error) || 'Check the original source.'
-      const message = confirmed !== item ? 'Full messages enabled. Import unconfirmed. ' + reason : reason
+      const message = enable && confirmed !== item ? 'Full messages enabled. Import unconfirmed. ' + reason : reason
       remember({ item: confirmed, message, state: 'failed' })
+    } finally {
+      imports.current.delete(id)
     }
   }
 
@@ -154,7 +192,7 @@ export function HumanInbox() {
         </button>
       </header>
       <SearchInput aria-label="Search loaded conversations" clearLabel="Clear conversation search"
-        placeholder="Search saved conversations" value={filter} onValueChange={search} />
+        placeholder="Search chats" value={filter} onValueChange={search} />
       <div className="hi-filters">
         {platforms.length > 1 || platform ? <NativeSelect aria-label="Filter by connector" value={platform} onChange={e => filterBy(e.target.value)}>
           <option value="">All connectors</option>
@@ -188,41 +226,44 @@ export function HumanInbox() {
         <ConversationMark row={current} />
         <div className="hi-room-title">
           <h3 title={current.displayName || current.source.channelId}><bdi>{conversationTitle(current)}</bdi></h3>
-          <button className="hi-identity" title={[current.source.accountId, current.source.channelId, current.collectedAt !== null &&
+          <button className="hi-identity" aria-label="Conversation information and collection settings" title={[humanConnectorName(current.source.adapterId), current.source.accountId, current.source.channelId, current.collectedAt !== null &&
               'Checked ' + new Date(current.collectedAt).toLocaleString()].filter(Boolean).join(' · ')} aria-expanded={manage === key}
             onClick={() => settings(manage === key ? undefined : key)}>
-            <span>{humanConnectorName(current.source.adapterId)} · <bdi>{shortId(current.source.accountId)}</bdi></span>
+            <span className="hi-scope">
+              {(titleCounts.get(conversationTitle(current)) ?? 0) > 1 && <span>{shortId(current.source.accountId)}</span>}
+              <span data-automatic={current.enabled && !!current.continuous}>{!current.enabled ? 'Collection off' : current.continuous ? 'Background' : 'On demand'}</span>
+              <span>{isDocument ? 'Latest edit only' :
+                current.retention === 'metadata' ? 'Text off' : 'Text on'}</span>
+              {current.savedSpan !== undefined && <span title="Earliest and latest saved records may have gaps between them.">
+                {current.savedSpan && 'Saved · '}{savedSpanLabel(current.savedSpan, true)}
+              </span>}
+            </span>
             <SemanticIcon name="status.info" size={13} aria-hidden="true" />
           </button>
         </div>
         {current.enabled && manage !== key && <div className="hi-collect-actions">
-          {!isDocument && (canImport || current.coverage !== 'partial') &&
+          {canImport && (needsText || current.coverage !== 'partial') &&
             <Button disabled={collecting} onClick={() => settings(key)}>
-              <SemanticIcon name={canImport ? 'action.download' : 'control.date-open'} size={14} aria-hidden="true" />
-              {canImport ? 'Import text…' : 'Choose dates'}
+              <SemanticIcon name={needsText ? 'action.download' : 'control.date-open'} size={14} aria-hidden="true" />
+              {needsText ? 'Import text…' : 'Choose dates'}
             </Button>}
-          <Button onClick={() => void collectPage(current)} disabled={collecting}
-            title={canImport ? 'Check for new message details without saving text' : 'Continue from the current collection position'}>
-            {collecting ? 'Collecting…' : current.issue ? 'Retry page' : current.more ? 'Collect next page'
+          {collecting ? <Button onClick={() => imports.current.get(key)?.abort()} title="Pause after this page">Pause</Button> :
+          <Button onClick={() => void collectPage(current)}
+            title={needsText ? 'Check for new message details without saving text' : 'Continue from the current collection position'}>
+            {current.issue ? 'Retry page' : current.more ? 'Collect next page'
               : current.range && current.coverage === 'partial' ? 'Resume backfill'
-              : canImport ? 'Collect details' : 'Collect now'}
-          </Button>
+              : needsText ? 'Collect details' : 'Collect now'}
+          </Button>}
         </div>}
       </div>
-      <div className="hi-scope">
-        <span data-automatic={current.enabled && !!current.continuous}>{!current.enabled ? 'Collection off' : current.continuous ? 'Background' : 'On demand'}</span>
-        <span>{isDocument ? 'Latest edit only' :
-          current.retention === 'metadata' ? 'Details only' : 'Full messages'}</span>
-        {current.savedSpan !== undefined && <span title="Earliest and latest saved records may have gaps between them.">
-          {current.savedSpan && 'Saved · '}{savedSpanLabel(current.savedSpan, true)}
-        </span>}
-      </div>
-      {status && status.message && <p className="hi-receipt" role={status.state === 'failed' ? 'alert' : 'status'}>{status.message}</p>}
-      {current.issue && <p className="hi-receipt" role="alert">{current.issue}</p>}
+      {collecting ? <p className="hi-receipt" role="status">Collecting… {status.message}</p> :
+        status?.state === 'failed' || current.issue
+          ? <p className="hi-receipt" role="alert">{status?.state === 'failed' ? status.message : current.issue}</p>
+          : status?.message && <p className="hi-receipt" data-saved={status.state === 'saved'} role="status">{status.message}</p>}
       {manage === key && <ConversationCollection key={key} item={current} busy={collecting} back={() => settings(undefined)}
         collect={choice => { settings(undefined); void collectPage(current, choice) }} />}
       <div className="hi-reading-pane" hidden={manage === key}>
-        <MessageTimeline key={key} item={current} collected={status?.state === 'saved'} collecting={collecting}
+        <MessageTimeline key={key} item={current} collected={status?.state === 'saved' || !!status && !collecting && status.item.revision !== selected?.revision} collecting={collecting}
           onImport={canImport ? () => settings(key) : undefined} />
       </div>
     </section> : <div className="hi-welcome">

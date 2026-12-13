@@ -13,7 +13,7 @@ export function readSources(after: ContextSource | undefined): Promise<Page<Conv
 }
 
 export function readMessages(source: ContextSource, after?: number): Promise<Page<Message, number>> {
-  return api.userContext.call('context.history', { source, recent: true, limit: 20, ...(after && { after }) })
+  return api.userContext.call('context.history', { source, recent: true, bodies: true, limit: 20, ...(after && { after }) })
     .then(({ events, next }) => ({ items: events, next }))
 }
 
@@ -43,7 +43,11 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor) => Promise<Page<
 export function preview(event: ContextSignal) {
   if (event.deleted) return 'Deleted message'
   if (event.kind === 'document') return 'Document edited'
-  if (event.retained === 'metadata') return 'Details only'
+  if (event.retained === 'metadata') return 'Message text unavailable'
+  if (event.kind !== 'text' && /^[\s]*[\[{]/u.test(event.text)) {
+    const labels = { post: 'Rich text', card: 'Card', video: 'Video', image: 'Photo', file: 'File', audio: 'Audio', other: 'Message' }
+    return labels[event.kind]
+  }
   return event.text || '[' + event.kind + ']'
 }
 

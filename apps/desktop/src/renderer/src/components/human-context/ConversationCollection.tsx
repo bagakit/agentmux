@@ -37,7 +37,7 @@ export function ConversationCollection({ item, busy, collect, back }: {
       : !document && <fieldset disabled={busy}>
         {pending ? <p>{range ? <>Pending dates · <RangeLabel range={range} /></> : 'A regular check is unfinished.'} Finish this check before choosing other dates.</p> :
         <>
-          <p>Import one page at a time. Regular checks keep their place.</p>
+          <p>Import all pages for these dates. You can pause after any page. Regular checks keep their place.</p>
           <CollectionRange value={dates} onChange={edit} />
         </>}
         {(!pending || keepText) && <div className="context-actions hi-actions">

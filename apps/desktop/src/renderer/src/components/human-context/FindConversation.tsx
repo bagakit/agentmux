@@ -63,7 +63,7 @@ export function FindConversation({ collecting, onBack, onOpen }: FindProps) {
           {error && <div role="alert">{error} <Button onClick={reload}>Retry capabilities</Button></div>}
           <ConversationPicker picker={picker} choice={choice} onSelect={select}>
             {ready && <div className="inbox-find__save">
-              <p>Account <bdi>{account.accountId}</bdi> · Collect one page on this Host. New sources are on demand. No access is granted to a Mote.</p>
+              <p>Account <bdi>{account.accountId}</bdi> · Collect on this Host until caught up or paused. New sources are on demand. No access is granted to a Mote.</p>
               <SegmentedControl aria-label="Keep from new messages" value={retention}
                 options={[{ value: 'full', label: 'Full messages' }, { value: 'metadata', label: 'Details only' }]}
                 onValueChange={value => { retain(value); action.resolve() }} />

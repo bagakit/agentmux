@@ -15,7 +15,7 @@ import { AccountPicker, useHumanConnectors } from './HumanConnectors'
 import './SourceSetup.css'
 
 export type Policy = Pick<HumanSource, 'enabled' | 'retention' | 'continuous'>
-const defaultPolicy: Policy = { enabled: true, continuous: false, retention: 'metadata' }
+const defaultPolicy: Policy = { enabled: true, continuous: false, retention: 'full' }
 export const retentionTitles = { metadata: 'Details only', full: 'Full message' }
 
 const PolicyCatalog = createContext<(ReturnType<typeof useHumanConnectors> & { observe(): () => void }) | null>(null)

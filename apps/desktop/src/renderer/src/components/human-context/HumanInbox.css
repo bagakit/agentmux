@@ -1,6 +1,6 @@
 .human-inbox {
   --hi-muted: var(--text-2);
-  flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(286px, 24vw, 348px) minmax(0, 1fr);
+  flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(258px, 24vw, 314px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr); font-size: 13px; line-height: 1.5; background: var(--surface-0);
 }
 .human-inbox[hidden] { display: none; }
@@ -9,17 +9,20 @@
 .human-inbox small, .human-inbox time { font-size: 11.5px; color: var(--text-3); }
 .hi-rail, .hi-room, .hi-welcome { min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .hi-rail {
-  padding: 0 12px 19px; gap: 10px; border-right: 1px solid var(--line-soft);
+  padding: 0 10px 10px; gap: 7px; border-right: 1px solid var(--line-soft);
   background: linear-gradient(135deg, var(--wash-1), transparent 48%), var(--surface-1);
 }
 .hi-room, .hi-welcome { background: var(--surface-1); }
 .hi-tools { display: flex; align-items: center; gap: 10px; flex: none; }
 .hi-titlebar {
-  min-height: 54px; justify-content: space-between; -webkit-app-region: drag;
+  min-height: 40px; justify-content: space-between; -webkit-app-region: drag;
   padding-left: max(2px, calc(var(--window-controls-inset) - 12px));
 }
-.hi-titlebar h2 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 16px; font-weight: 620; letter-spacing: -.02em; }
+.hi-titlebar h2 { display: flex; align-items: center; gap: 5px; margin: 0; white-space: nowrap; font-size: 14px; font-weight: 620; letter-spacing: -.02em; }
 .hi-titlebar h2 svg { color: var(--green); }
+@media (min-width: 721px) and (max-width: 1150px) {
+  .hi-titlebar h2 svg { display: none; }
+}
 .hi-titlebar button, .hi-room-head button, .hi-room-head h3 { -webkit-app-region: no-drag; }
 .hi-rail-actions { padding-top: 12px; border-top: 1px solid var(--line-soft); }
 .hi-rail-actions button.icon-button { width: 32px; height: 32px; flex: none; }
@@ -29,7 +32,7 @@
 .hi-rows > p { padding: 16px 10px; color: var(--hi-muted); overflow-wrap: anywhere; }
 .human-inbox button.hi-row {
   display: flex; border: none; border-radius: 10px; width: 100%; align-items: center; text-align: left; gap: 9px;
-  font: inherit; background: transparent; padding: 11px 10px; margin: 0 0 3px; color: var(--text); cursor: pointer;
+  font: inherit; background: transparent; padding: 7px; margin: 0 0 1px; color: var(--text); cursor: pointer;
 }
 .human-inbox button.hi-row:hover { background: var(--surface-3); }
 .human-inbox button.hi-row[aria-current] { background: color-mix(in srgb, var(--green) 12%, var(--surface-1));
@@ -37,11 +40,12 @@
 .hi-mark {
   --tint: var(--green);
   position: relative; display: grid; place-items: center; flex: none;
-  width: 38px; height: 38px; margin-right: 5px; border-radius: 13px;
+  width: 34px; height: 34px; margin-right: 2px; border-radius: 50%;
   color: color-mix(in srgb, var(--tint) 32%, var(--text));
   background: color-mix(in srgb, var(--tint) 23%, var(--surface-2));
   font-size: 13px; font-weight: 600; line-height: 1;
 }
+.hi-avatar { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .hi-mark[data-tint='1'] { --tint: #9981e9; }
 .hi-mark[data-tint='2'] { --tint: #5298de; }
 .hi-mark[data-tint='3'] { --tint: #cf9d57; }
@@ -51,29 +55,30 @@
 }
 .hi-mark .human-connector-icon span { display: none; }
 .hi-label { flex: 1; min-width: 0; }
-.hi-label > span:first-child { display: flex; gap: 5px; justify-content: space-between; align-items: center; font-weight: 600; font-size: 13.5px; }
+.hi-label > span:first-child { display: flex; gap: 5px; justify-content: space-between; align-items: center; font-weight: 600; font-size: 13px; }
 .hi-label time { flex: none; font-weight: 400; }
 .hi-label > span bdi, .hi-label > small, .hi-label > span:last-child {
   display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.hi-label > span:last-child { color: var(--hi-muted); margin-top: 2px; font-size: 12.5px; }
+.hi-label > span:last-child { color: var(--hi-muted); margin-top: 2px; font-size: 12px; }
 .hi-welcome { justify-content: center; align-items: center; text-align: center; gap: 12px; padding: 32px; }
 .hi-welcome h3 { font-size: 19px; letter-spacing: -.02em; }
 .hi-welcome p { color: var(--hi-muted); max-width: 40ch; margin-bottom: 6px; }
 .hi-welcome img { width: min(280px, 62%); min-height: 0; max-height: 190px; object-fit: contain; }
-.hi-room-head { padding: 16px 22px 10px; -webkit-app-region: drag; }
+.hi-room-head { padding: 8px 15px; -webkit-app-region: drag; }
 .hi-room-title { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; }
 
 .hi-scope {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; color: var(--hi-muted);
-  padding: 0 22px 12px; font-size: 11.5px; user-select: text;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 1px 8px; color: var(--hi-muted);
+  padding: 0; font-size: 11.5px; user-select: text;
 }
 .hi-scope > span { display: inline-flex; align-items: center; gap: 6px; }
 .hi-scope > [data-automatic='true']::before {
   content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--green);
 }
-.hi-scope > span + span { border-left: 1px solid var(--line); padding-left: 10px; }
-.hi-receipt { padding: 7px 22px; color: var(--green); background: var(--green-bg); overflow-wrap: anywhere; }
+.hi-scope > span + span { border-left: 1px solid var(--line); padding-left: 8px; }
+.hi-receipt { padding: 4px 15px; color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
+.hi-receipt[data-saved='true'] { color: var(--green); }
 .hi-receipt[role='alert'] { color: var(--text); background: var(--surface-3); }
 .hi-filters { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--hi-muted); }
 .hi-filters > :first-child { width: auto; max-width: 70%; min-width: 0; }
@@ -81,10 +86,10 @@
 .hi-filters > span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .hi-room-title h3 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 16px; }
 .hi-identity {
-  display: flex; align-items: center; gap: 6px; padding: 0; margin-top: 3px; max-width: 100%;
+  display: flex; align-items: center; gap: 6px; padding: 0; margin-top: 1px; max-width: 100%; text-align: left;
   border: 0; background: transparent; color: var(--hi-muted); font: inherit; font-size: 12px; cursor: pointer;
 }
-.hi-identity > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hi-identity > span:first-child { min-width: 0; }
 .hi-identity svg { flex: none; }
 .hi-identity:hover, .hi-identity[aria-expanded="true"] { color: var(--text); }
 .hi-collect-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; }
@@ -112,9 +117,9 @@
   .human-inbox[data-reading='true'] .hi-rail, .hi-welcome { display: none; }
   .hi-room-head { padding-top: 10px; }
   .hi-room-head .hi-back { margin-left: calc(var(--window-controls-inset) - 12px); }
-  .hi-room-head .hi-mark { display: none; }
-  .hi-room-head .hi-collect-actions { margin-top: 8px; }
-  .hi-room-head, .hi-receipt, .hi-scope { padding-inline: 12px; gap: 3px 8px; }
+  .hi-room-head .hi-mark { width: 29px; height: 29px; margin-right: 4px; }
+  .hi-room-head .hi-collect-actions { margin-top: 2px; }
+  .hi-room-head, .hi-receipt { padding-inline: 12px; gap: 3px 8px; }
 
 }
 @media (max-width: 390px) {
