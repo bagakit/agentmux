@@ -75,6 +75,7 @@ class SnapshotWriteError extends DemandStoreError {
 
 type TitleAttempt = DemandTitleMutationOptions & { targetId: string; requested: string | null }
 type ActivityAttempt = { targetId: string; kind: string; message: string; actorId: string | null }
+type DecisionInput = Omit<DemandDecision, 'id' | 'createdAt'> & { id?: string; createdAt?: number }
 type DemandSnapshotRead = {
   identity: string | null
   snapshot: DemandStoreSnapshot
@@ -597,16 +598,25 @@ export class DemandStore {
           assigneeSessionIds: [...(input.assigneeSessionIds ?? [])], supervisorSessionId: input.supervisorSessionId ?? null,
           sessionIds: mergeDemandAgentReferences(input.sessionIds ?? [], input.assigneeSessionIds ?? []), tags: [...(input.tags ?? [])],
           plannedStartAt: input.plannedStartAt ?? null, targetAt: input.targetAt ?? null, parentDemandId: input.parentDemandId ?? null, phaseIndex: phaseIndex(input.phaseIndex, 'phaseIndex'), contentRefs: input.contentRefs }
+        const creator = original.participations.find(item => item.id === original.creationOrigin!.requesterParticipationId && item.kind === 'create' && item.operationId === operationId)
+        if (creator && options.initialDecision) {
+          const source = options.participation
+          if (creator.agentSessionId !== options.initialDecision.actorId || source && (source.agentSessionId !== creator.agentSessionId || source.hostId !== creator.hostId))
+            throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original Goal creation belongs to another author.')
+          if (original.creationOrigin.requesterAsSupervisor && !Object.hasOwn(input, 'supervisorSessionId') && original.supervisorSessionId === creator.agentSessionId)
+            assignRequesterSupervisor(expected, creator.agentSessionId)
+        }
         if (Object.entries(expected).some(([key, value]) => JSON.stringify(original[key as keyof Demand]) !== JSON.stringify(value)))
           throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original Goal creation is retained but its current content differs. Inspect that same Goal without creating another.')
-        return { unchanged: original }
+        // A prior writer could have stopped after persisting only the creation.
+        return options.initialDecision ? this.recordDecision(original, options.initialDecision) : { unchanged: original }
       }
       if (snapshot.demands.some((entry) => entry.id === id)) {
         throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, `Demand ${id} already exists`)
       }
       const demand = this.createRecord(input, options, id, operationId)
       snapshot.demands.push(demand)
-      return demand
+      return options.initialDecision ? this.recordDecision(demand, options.initialDecision) : demand
     }, undefined, operationId)
   }
 
@@ -2063,31 +2073,27 @@ export class DemandStore {
     }))
   }
 
-  async addDecision(id: string, input: Omit<DemandDecision, 'id' | 'createdAt'> & { id?: string; createdAt?: number }): Promise<DemandReceipt> {
-    return this.mutate('decision-log', (snapshot) => {
-      const demand = findDemand(snapshot, id, this.storePath)
-      const original = input.id ? demand.decisions.find(decision => decision.id === input.id) : undefined
-      if (original) {
-        if (original.question !== input.question || original.decision !== input.decision || original.rationale !== input.rationale || original.actorId !== input.actorId)
-          throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original decision identity belongs to different content or author.')
-        return { unchanged: demand }
-      }
-      const decision: DemandDecision = {
-        id: input.id ?? mintObjectId(),
-        question: input.question,
-        decision: input.decision,
-        rationale: input.rationale,
-        actorId: input.actorId,
-        createdAt: input.createdAt ?? Date.now(),
-      }
-      parseDecision(decision, 'decision')
-      demand.decisions.push(decision)
-      demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
-      return demand
-    })
+  private recordDecision(demand: Demand, input: DecisionInput): Demand | { unchanged: Demand } {
+    const original = input.id ? demand.decisions.find(decision => decision.id === input.id) : undefined
+    if (original) {
+      if (original.question !== input.question || original.decision !== input.decision || original.rationale !== input.rationale || original.actorId !== input.actorId)
+        throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original decision identity belongs to different content or author.')
+      return { unchanged: demand }
+    }
+    const decision = parseDecision({
+      id: input.id ?? mintObjectId(), question: input.question, decision: input.decision,
+      rationale: input.rationale, actorId: input.actorId, createdAt: input.createdAt ?? Date.now(),
+    }, 'decision')
+    demand.decisions.push(decision)
+    demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
+    return demand
   }
 
-  async appendDecision(id: string, input: Omit<DemandDecision, 'id' | 'createdAt'> & { id?: string; createdAt?: number }): Promise<DemandReceipt> {
+  async addDecision(id: string, input: DecisionInput): Promise<DemandReceipt> {
+    return this.mutate('decision-log', snapshot => this.recordDecision(findDemand(snapshot, id, this.storePath), input))
+  }
+
+  async appendDecision(id: string, input: DecisionInput): Promise<DemandReceipt> {
     return this.addDecision(id, input)
   }
 
@@ -2423,14 +2429,18 @@ function appendParticipation(demand: Demand, source: DemandParticipationSource, 
   demand.participations.push({ ...parsed, id: mintObjectId(), operationId, recordedAt })
 }
 
+function assignRequesterSupervisor(goal: Pick<Demand, 'supervisorSessionId' | 'assigneeSessionIds' | 'sessionIds'>, sessionId: string): void {
+  goal.supervisorSessionId = sessionId
+  goal.assigneeSessionIds = mergeDemandAgentReferences(goal.assigneeSessionIds, [sessionId])
+  goal.sessionIds = mergeDemandAgentReferences(goal.sessionIds, [sessionId])
+}
+
 function resolveCreationRequester(demand: Demand, source: DemandParticipationSource, operationId: string, allowSupervisorDefault: boolean): void {
   const origin = demand.creationOrigin!
   const participation = demand.participations.find(item => item.operationId === operationId && item.kind === source.kind && item.agentSessionId === source.agentSessionId)!
   origin.requesterParticipationId = participation.id
   if (origin.supervisorDefaultPending && origin.requesterAsSupervisor && allowSupervisorDefault && demand.supervisorSessionId === null) {
-    demand.supervisorSessionId = source.agentSessionId
-    demand.assigneeSessionIds = mergeDemandAgentReferences(demand.assigneeSessionIds, [source.agentSessionId])
-    demand.sessionIds = mergeDemandAgentReferences(demand.sessionIds, [source.agentSessionId])
+    assignRequesterSupervisor(demand, source.agentSessionId)
   }
   origin.supervisorDefaultPending = false
 }

@@ -176,6 +176,8 @@ export type DemandCreateOptions = {
   goalOwner?: { runtimeId: string; namespace: string }
   discussionOperationId?: string
   operationId?: string
+  /** Original routing record admitted with this creation by the Host. */
+  initialDecision?: Omit<DemandDecision, 'createdAt'>
   context?: DemandNameContext
   participation?: DemandParticipationSource
   /** Creation policy snapshot admitted by the original host. */
