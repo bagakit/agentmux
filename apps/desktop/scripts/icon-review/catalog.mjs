@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { resolve, relative, join, extname, basename } from 'node:path'
 
 export const root = resolve(import.meta.dirname, '../../../..')
-export const sourceRoots = ['packages/client-ui/src', 'apps/desktop/src/renderer/src', 'apps/desktop/src/shared', 'apps/mobile/src']
+export const sourceRoots = ['packages/client-ui/src', 'packages/editor-extensions/src', 'apps/desktop/src/renderer/src', 'apps/desktop/src/shared', 'apps/mobile/src']
 const source = import.meta.dirname
 const sha = value => createHash('sha256').update(value).digest('hex')
 
