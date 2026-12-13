@@ -2,7 +2,7 @@ import { usageSample } from './usage-sample'
 import { createRoot } from 'react-dom/client'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import type { ToolkitConfirmedResult, ToolkitInlineToolConfiguration } from '@agentmux/core/control'
-import { deepMetricsSnapshot } from '../../../../../packages/core/test/helpers/toolkit-metrics'
+import { deepMetricsSnapshot, usageTurnFixture } from '../../../../../packages/core/test/helpers/toolkit-metrics'
 import { ToolkitStatusBar } from '../../../src/renderer/src/components/toolkit/ToolkitStatusBar'
 import { WindowUtilityBar } from '../../../src/renderer/src/components/WindowUtilityBar'
 import { AgentSettingsPane } from '../../../src/renderer/src/components/settings/AgentSettingsPane'
@@ -56,14 +56,16 @@ api.deviceManagement.ls = async () => ({ hostId: 'local', mobileAccess: { state:
 let showUsage = false
 const responses = usageSample(now)
 const sampledAt = responses.at(-1)!.at + 12 * 3_600_000
+const turn = usageTurnFixture('active', sampledAt, 2000, [
+  200, 252, 322, 400, 484, 562, 654, 738, 812, 876, 944, 1030, 1140, 1258, 1364, 1484, 1604, 1736, 1826
+])
 api.sessions.observeHistory = async () => ({ source: { providerId: 'codex', nativeSessionId: 'native-source' }, dispose() {} })
 api.sessions.readHistory = async reference => ({
   ...reference, source: 'native', revision: 'test-version', availability: 'available', order: 'chronological-page', budgetBytes: 131072,
   nativeSource: { providerId: 'codex', nativeSessionId: 'native-source' }, nextCursor: null, items: [],
   kind: 'model-usage', modelUsage: {
     observedAt: sampledAt, truncated: true, responses,
-    ...(showUsage ? { turn: { id: 'active', outputTokens: 1740, measuredMs: 36000, measuredTokens: 1740, ended: false, waiting: false,
-      samples: [26, 35, 39, 42, 39, 46, 42, 37, 32, 34, 43, 55, 59, 53, 51, 58, 62, 57].map((rate, i) => ({ at: sampledAt - (17 - i) * 2000, rate })) } } : {}),
+    ...(showUsage ? { turn } : {}),
     completed: { id: 'turn', outputTokens: 42, durationMs: 2000, at: sampledAt - 60000 }
   }
 })

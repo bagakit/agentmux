@@ -1,8 +1,18 @@
 import type { HostResourceSnapshot, MetricsObservation, RendererMemorySnapshot } from '../../src/metrics.js'
 import type { ToolkitMetricsSnapshot } from '../../src/toolkit.js'
+import { observeModelUsage } from '../../src/model-usage.js'
 import { performanceFixture, terminalCostFixture } from './renderer-performance.js'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../../test/fixture-values.mjs'
 
+
+/** Exercise the same baseline and weighting as native history in UI scenarios. */
+export function usageTurnFixture(turnId: string, sampledAt: number, intervalMs: number, totals: number[]) {
+  return observeModelUsage(totals.map((outputTokens, i) => ({
+    id: String(i), turnId, kind: 'activity', contentParts: [],
+    startedAt: sampledAt - (totals.length - 1 - i) * intervalMs,
+    metrics: { scope: 'turn', usage: { outputTokens } }
+  })), false, sampledAt).turn
+}
 
 export function rendererMemoryFixture(pid = 1): RendererMemorySnapshot {
   return { process: { pid, creationTime: 1 }, memory: { sampledAt: 1000, scope: 'renderer-v8-isolate',

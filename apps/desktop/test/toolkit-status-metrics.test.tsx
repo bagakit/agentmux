@@ -8,7 +8,7 @@ import { AgentMuxControlServer, type AgentSessionHistoryReadPage } from '@agentm
 import { parseToolkitResultDocument, type ToolkitConfirmedResult, type ToolkitInlineToolConfiguration } from '@agentmux/core/control'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc'
 import { compileRendererProfileCli } from '../../../packages/core/test/helpers/renderer-profile-cli'
-import { deepMetricsSnapshot } from '../../../packages/core/test/helpers/toolkit-metrics'
+import { deepMetricsSnapshot, usageTurnFixture } from '../../../packages/core/test/helpers/toolkit-metrics'
 import { executeSettingsControl } from '../src/main/settings-control'
 import { ToolkitOwner } from '../src/main/toolkit-owner'
 import { ToolkitStatusBar } from '../src/renderer/src/components/toolkit/ToolkitStatusBar'
@@ -247,14 +247,13 @@ const usagePage = (id: string): AgentSessionHistoryReadPage => ({
   budgetBytes: 131072, revision: 'revision', order: 'chronological-page', nativeSource: { providerId: 'codex', nativeSessionId: id },
   nextCursor: null, items: [], kind: 'model-usage', modelUsage: { observedAt: 5100, truncated: false,
     responses: [{ model: 'small', outputTokens: 100, at: 1000 }, { model: 'large', outputTokens: 300, at: 5100 }],
-    turn: { id: 'current', outputTokens: 200, waiting: false, ended: false, measuredMs: 5000, measuredTokens: 200,
-      samples: [{ at: 5000, rate: 40 }] } }
+    turn: usageTurnFixture('current', 5000, 4000, [40, 200]) }
 })
 
 it('agent shows the known output while only the baseline is available', async () => {
   const session = nativeSession('baseline')
   const page = usagePage(session.id)
-  const turn = { ...page.modelUsage!.turn!, samples: [], measuredMs: 0, measuredTokens: 0 }
+  const turn = usageTurnFixture('current', 5000, 4000, [200])
   vi.spyOn(api.sessions, 'observeHistory').mockResolvedValue({ source: page.nativeSource!, dispose() {} })
   vi.spyOn(api.sessions, 'readHistory').mockResolvedValue({ ...page, modelUsage: { ...page.modelUsage!, turn } })
   useAppStore.setState(state => ({ sessions: [session], agentFocus: { ...state.agentFocus,
