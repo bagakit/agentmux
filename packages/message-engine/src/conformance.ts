@@ -84,7 +84,7 @@ export async function verifyPersistence<K, W, H, E extends { control: Control<K,
 export async function verifyScheduler<J extends ScheduledJob>(host: SchedulerAdapter<J>, recipient: string): Promise<void> {
   const [first, second] = host.jobs(recipient)
   check(first && second && first.requested && second.requested, 'two requested jobs')
-  const seen: J[] = []
+  const seen: J[] = [], failures: J[] = []
   let reported = 0
   const scheduler = new RecipientScheduler<J>({
     ...(host.incremental ? { incremental: host.incremental } : {}),
@@ -92,6 +92,7 @@ export async function verifyScheduler<J extends ScheduledJob>(host: SchedulerAda
     advance: async j => { seen.push(j); await host.advance(j) },
     failed: async (j, error) => {
       await host.failed(j, error)
+      failures.push(j)
       void scheduler.schedule(recipient)
       throw new Error('Deliberate diagnostic failure')
     },
@@ -99,6 +100,7 @@ export async function verifyScheduler<J extends ScheduledJob>(host: SchedulerAda
   })
   await scheduler.schedule(recipient)
   await scheduler.waitForIdle()
+  check(failures.length === 1 && failures[0] === first, 'only the first job must fail and finish failure handling')
   check(reported === 1 && seen.length === 2 && seen[0] === first && seen[1] === second &&
     !first.active && !second.active && !second.requested, 'joined wake after diagnostic failure')
 }
