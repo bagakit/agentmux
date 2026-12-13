@@ -38,7 +38,7 @@ export type ConnectionServices = {
   close(): Promise<void>
 }
 type ConnectionDirectory = { lease?: number; database: DatabaseSync; connections: ConnectionHost; secrets: ConnectionSecrets }
-type LiveServices = ConnectionDirectory & { bindings?: RoomBindingHost; rooms?: RoomProvisioningHost; publication?: PublicationHost; ingress?: DurableIngressHost; receivers?: ConnectionReceivers; moteChat?: MoteChatHost }
+type LiveServices = ConnectionDirectory & { publication?: PublicationHost; ingress?: DurableIngressHost; receivers?: ConnectionReceivers; moteChat?: MoteChatHost }
 /** Optional failure stays local. A later exact operation retries storage on the same Host and database. */
 export async function createConnectionServices(options: { directory: string | undefined; adapters?: readonly ConnectionAdapter[];
   connectionProxy?: import('./adapters/discord/egress.js').ResolveConnectionProxy;
@@ -83,14 +83,11 @@ export async function createConnectionServices(options: { directory: string | un
     return await openingDirectory
   }
   // Binding and chat policy do not require an active receiver or outbox.
-  const publicationOwner = () => {
-    if (!live?.publication) throw new AgentMuxError('The original publication transaction is unavailable.', 'CONNECTION_STORAGE_UNAVAILABLE')
-    return live.publication.store
-  }
-  function openPolicy({ connections }: ConnectionDirectory) {
+  function openPolicy(directory: ConnectionDirectory) {
+    const { connections } = directory
     const bindings: RoomBindingHost | undefined = options.bindings ? new RoomBindingHost({ ...options.bindings, connections, ...(options.publication ? { lifecycle: {
-      queueBindingNotice: (...args) => publicationOwner().queueBindingNotice(...args),
-      retireBindingPending: binding => publicationOwner().retireBindingPending(binding)
+      queueBindingNotice: (...args) => receiptsFor(directory).queueBindingNotice(...args),
+      retireBindingPending: binding => receiptsFor(directory).retireBindingPending(binding)
     } } : {}) }) : undefined
     const moteChat = options.moteChat ? new MoteChatHost({ connections, sharedAudience: reference => { if (!bindings) throw new Error('Original publication owner unavailable'); return bindings.listCurrent(reference) }, ...(bindings ? { ordinaryAudience: reference => bindings.audience(reference) } : {}), ...(options.bindings?.executionRuntimeId ? { executionRuntimeId: options.bindings.executionRuntimeId } : {}), publication: () => live?.publication, ...(options.moteChat.replyAtOriginalOwner ? { replyAtOriginalOwner: options.moteChat.replyAtOriginalOwner } : {}), ...(options.moteChat.main ? { main: options.moteChat.main } : {}),
       session: async (hostId, sessionId, executionRuntimeId) => options.ingress?.core(hostId, executionRuntimeId)?.readAgentSession(sessionId, executionRuntimeId) ?? null, agents: options.moteChat.agents, assertTarget: options.moteChat.assertTarget,
@@ -104,14 +101,14 @@ export async function createConnectionServices(options: { directory: string | un
       relink: (input, context) => bindings.relink(input, context),
       inherit: (input, context) => bindings.inherit(input, context),
       grant: (input, context) => bindings.grant(input, context),
-      list: async input => ({ bindings: [...(await bindings.list(input)).bindings, ...moteChat.listBindings(input)] }),
-      inspect: async input => {
+      list: async input => routing!.discover!(input),
+      inspect: async (input, projection) => {
         if ('bindingId' in input && input.bindingId) {
           const current = moteChat.readCurrent(input.bindingId)
           if (current) { const binding = input.revision === undefined ? current : moteChat.readExact(input.bindingId, input.revision)
             return { binding, current, operation: null, grants: binding ? moteChat.grants(binding.bindingId, binding.revision) : [], ...(current.inputOnly ? { inputOnly: true as const } : {}) } }
         }
-        return await bindings.inspect(input)
+        return await bindings.inspect(input, projection)
       }
     } : bindings
     const rooms = options.bindings ? new RoomProvisioningHost({ connections, spatial: options.bindings.spatial, ...(options.bindings.session ? { session: options.bindings.session } : {}) }) : undefined
@@ -136,13 +133,15 @@ export async function createConnectionServices(options: { directory: string | un
       ],
       current: id => {
         const { bindings, moteChat } = policyFor(directory)
-        return moteChat?.readCurrent(id) ? moteChat.apiBinding(id) : bindings!.readCurrent(id)
+        if (!moteChat?.readCurrent(id)) return bindings!.readCurrent(id)
+        if (bindings?.readCurrent(id)) throw new AgentMuxError('Two original bindings share this identifier. Verify the original target.', 'ROOM_BINDING_MAPPING_CONFLICT')
+        return moteChat.apiBinding(id)
       }
     })
   }
   // Retain the record owners independently of the live workers. Only ensure() starts traffic.
   let receipts: PublicationStore | undefined, ingressOwner: DurableIngressHost | undefined
-  function receiptsFor(directory: ConnectionDirectory) {
+  function receiptsFor(directory: ConnectionDirectory): PublicationStore {
     try {
       return receipts ??= new PublicationStore(directory.database,
         { readExact: (id, revision) => policyFor(directory).routing?.readExact(id, revision) ?? null },
@@ -156,7 +155,7 @@ export async function createConnectionServices(options: { directory: string | un
     const { bindings, routing, moteChat, connections } = policyFor(directory)
     if (!routing || !options.ingress) throw new AgentMuxError('The original ingress owner is unavailable.', 'CONTROL_UNAVAILABLE')
     ingressOwner = new DurableIngressHost({ connections, bindings: routing, authenticators: connections.ingressAuthenticators(), core: options.ingress.core, ...(options.ingress.authoritySource ? { authoritySource: options.ingress.authoritySource } : {}),
-      ...(options.publication ? { contextPublications: { knownContextMessages: (...args) => publicationOwner().knownContextMessages(...args) }, queryReceived: (binding, record) => live?.publication?.receiveQuery(binding, record) } : {}),
+      ...(options.publication ? { contextPublications: { knownContextMessages: (...args) => receiptsFor(directory).knownContextMessages(...args) }, queryReceived: (binding, record) => live?.publication?.receiveQuery(binding, record) } : {}),
       ...(moteChat ? { moteGroupAtIntake: input => moteChat.groupAtIntake(input), ...(bindings ? { groupBindingAtIntake: input => bindings.findActiveAudience(input) } : {}),
       inputRoute: record => moteChat.inputRoute(record.ingressId), inputTarget: (record, binding) => (record.conversationKind === 'direct' || record.group?.mote) && moteChat.hasAdmission(record.ingressId, binding.bindingId, record.actor)
         ? { kind: 'session-conversation' as const } : undefined,
@@ -198,7 +197,7 @@ export async function createConnectionServices(options: { directory: string | un
       const { connections } = directory
       let publication: PublicationHost | undefined, ingress: DurableIngressHost | undefined, receivers: ConnectionReceivers | undefined
       try {
-        const { bindings, rooms, moteChat, routing } = await policyServices()
+        const { moteChat, routing } = policyFor(directory)
         if (closed) throw new Error('Owner closed while opening.')
         const publicationStore = options.publication ? receiptsFor(directory) : undefined
         ingress = routing && options.ingress ? ingressFor(directory) : undefined
@@ -217,13 +216,22 @@ export async function createConnectionServices(options: { directory: string | un
         if (ingress) connections.ingress = ingress
         if (publication && routing && ingress) connections.sharedReply = sharedReplyPort(connections, routing, ingress, publication.store)
         receivers = ingress ? new ConnectionReceivers(connections, ingress) : undefined
-        return live = { ...directory, ...(bindings ? { bindings } : {}), ...(rooms ? { rooms } : {}), ...(publication ? { publication } : {}), ...(ingress ? { ingress } : {}), ...(receivers ? { receivers } : {}), ...(moteChat ? { moteChat } : {}) }
+        return live = { ...directory, ...(publication ? { publication } : {}), ...(ingress ? { ingress } : {}), ...(receivers ? { receivers } : {}), ...(moteChat ? { moteChat } : {}) }
       } catch (error) {
         receivers?.close(); publication?.close()
         throw new AgentMuxError('Connection storage is unavailable on this Host. Existing Agents remain available. Restore access to the Host connection storage and retry the original operation.', 'CONNECTION_STORAGE_UNAVAILABLE')
       }
     })().finally(() => { opening = undefined })
     return await opening
+  }
+  // The transaction (including pending retirement) has returned its durable result.
+  // Receiver configuration is independent of member and binding edits.
+  function changed(result: import('@agentmux/core/connections').RoomBindingOperation) {
+    if (result.state === 'applied') {
+      if (result.action === 'grant' || result.action === 'inherit') live?.publication?.refreshMember(result.binding.bindingId)
+      else live?.publication?.refresh()
+    }
+    return result
   }
   // An old owner can relinquish this exact database after startup. Recover without a GUI read;
   // only an unopened owner is retried, never a healthy receiver or an unknown native effect.
@@ -235,8 +243,8 @@ export async function createConnectionServices(options: { directory: string | un
   await ensure().catch(() => {})
   return {
     onChannelMetadataChanged: listener => { metadataListeners.add(listener); return () => { metadataListeners.delete(listener) } },
-    get bindings() { return live?.bindings ?? null },
-    get rooms() { return live?.rooms ?? null },
+    get bindings() { return policy?.bindings ?? null },
+    get rooms() { return policy?.rooms ?? null },
     get publication() { return live?.publication ?? null },
     get ingress() { return live?.ingress ?? null },
     get database() { return directoryOwner?.database ?? null },
@@ -249,9 +257,9 @@ export async function createConnectionServices(options: { directory: string | un
       })().finally(() => { backingUp = undefined })
     },
     ...(options.moteChat ? {
-      assertOwnAgent: async (target, context) => (await ensure()).moteChat!.assertOwnAgent(target, context),
+      assertOwnAgent: async (target, context) => (await policyServices()).moteChat!.assertOwnAgent(target, context),
       moteChat: {
-      groupPolicy: async (input, context) => (await ensure()).moteChat!.groupPolicy(input, context),
+      groupPolicy: async (input, context) => (await policyServices()).moteChat!.groupPolicy(input, context),
       reply: async (input, context) => (await ensure()).moteChat!.reply(input, context),
       replies: async (input, context) => {
         if (options.ingress) await readIngress()
@@ -325,20 +333,20 @@ export async function createConnectionServices(options: { directory: string | un
         createLink: async (input, context) => (await ensure()).connections.rooms!.createLink!(input, context),
         inspectLink: async input => (await directoryServices()).connections.rooms!.inspectLink!(input),
         ...(options.bindings ? {
-          create: async (input, context) => (await ensure()).rooms!.create(input, context),
+          create: async (input, context) => (await policyServices()).rooms!.create(input, context),
           inspect: async input => (await policyServices()).rooms!.inspect(input)
         } satisfies import('@agentmux/core/connections').RoomProvisioningPort : {})
       } satisfies import('@agentmux/core/connections').RoomPort,
       ...(options.bindings ? { bindings: {
-        bind: async (input, context) => { const owner = await ensure(); const result = await owner.bindings!.bind(input, context); owner.publication?.refresh(); owner.receivers?.refresh(); return result },
-        inspect: async input => (await policyServices()).connections.bindings!.inspect(input),
+        inspect: async (input, projection) => (await policyServices()).connections.bindings!.inspect(input, projection),
         list: async input => (await policyServices()).connections.bindings!.list(input),
-        pause: async (input, context) => { const owner = await ensure(); const result = await owner.bindings!.pause(input, context); owner.publication?.refresh(); owner.receivers?.refresh(); return result },
-        resume: async (input, context) => { const owner = await ensure(); const result = await owner.bindings!.resume(input, context); owner.publication?.refresh(); owner.receivers?.refresh(); return result },
-        detach: async (input, context) => { const owner = await ensure(); const result = await owner.bindings!.detach(input, context); owner.publication?.refresh(); owner.receivers?.refresh(); return result },
-        relink: async (input, context) => { const owner = await ensure(); const result = await owner.bindings!.relink(input, context); owner.publication?.refresh(); owner.receivers?.refresh(); return result },
-        inherit: async (input, context) => { const owner = await policyServices(), result = await owner.bindings!.inherit(input, context); if (result.state === 'applied') { const config = owner.connections.readConfiguration(result.binding.connectionId)?.config; if (config) live?.publication?.refreshAccess(config.adapterId, result.binding.application, result.binding.bindingId) }; return result },
-        grant: async (input, context) => { const owner = await policyServices(); const result = await owner.bindings!.grant(input, context); live?.publication?.refresh(); live?.receivers?.refresh(); return result }
+        bind: async (input, context) => changed(await (await policyServices()).bindings!.bind(input, context)),
+        pause: async (input, context) => changed(await (await policyServices()).bindings!.pause(input, context)),
+        resume: async (input, context) => changed(await (await policyServices()).bindings!.resume(input, context)),
+        detach: async (input, context) => changed(await (await policyServices()).bindings!.detach(input, context)),
+        relink: async (input, context) => changed(await (await policyServices()).bindings!.relink(input, context)),
+        inherit: async (input, context) => changed(await (await policyServices()).bindings!.inherit(input, context)),
+        grant: async (input, context) => changed(await (await policyServices()).bindings!.grant(input, context))
       } satisfies import('@agentmux/core/connections').RoomBindingsPort } : {}),
       ...(options.publication && options.bindings ? { delivery: {
         inspect: async input => {

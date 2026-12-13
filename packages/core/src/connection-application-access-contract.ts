@@ -42,7 +42,7 @@ export type ConnectionEffectiveGrant = {
 }
 export type ConnectionMemberAccess = {
   actor: ConnectionActor
-  local: { kind: 'none'; previousDecision: boolean } | { kind: 'override' | 'review-required'; grant: ConnectionGrant }
+  local: { kind: 'none'; previousDecision: boolean; inheritanceId?: string } | { kind: 'override' | 'review-required'; grant: ConnectionGrant }
   effective: ConnectionEffectiveGrant | null
 }
 

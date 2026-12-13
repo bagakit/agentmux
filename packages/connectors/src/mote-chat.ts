@@ -1,3 +1,4 @@
+import { combineBindings, discoverBindings, type BindingDiscovery } from './binding-discovery.js'
 import { publicationFragmentAddress, publicationSpeechFragments } from './publication-store.js'
 import type { PublicationHost, PublicationBindingsPort, MoteReplyPublication } from './publication-host.js'
 import { connectionApplicationScope } from '@agentmux/core/connections'
@@ -17,7 +18,7 @@ import { parseConnectionActor, parseConnectionGrant, parseRoomBinding, type Conn
   type RoomBinding, type RoomBindingListInput, type RoomBindingReadPort } from '@agentmux/core/connections'
 import type { ConnectionHost } from './connection-host.js'
 import type { DurableIngressHost, IngressApplicationMessage } from './durable-ingress.js'
-import { MoteChatStore, type MoteChatGenerationRow, type MoteChatPersonRow, type MoteChatPreparedLaunch, type MoteChatMainAdmission, type MoteChatReplySource, type MoteChatReplyRecord } from './mote-chat-store.js'
+import { chatIdPrefix, MoteChatStore, type MoteChatGenerationRow, type MoteChatPersonRow, type MoteChatPreparedLaunch, type MoteChatMainAdmission, type MoteChatReplySource, type MoteChatReplyRecord } from './mote-chat-store.js'
 import { readMoteChatDiagnosis, type MoteChatDiagnosisOwner } from './mote-chat-diagnosis.js'
 import type { MoteChatRepliesInput, MoteChatReplyEntry, MoteGroupInputGuidance, MoteGroupPolicy, MoteGroupPolicyInput } from '@agentmux/core/mote-chat'
 
@@ -87,10 +88,13 @@ function position(scope: unknown, value: string | undefined, initial: string | n
 
 /** One durable business owner; borrows Core lifecycle, input and publication rather than duplicating them. */
 export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
-  readonly store: MoteChatStore
+  private opened?: MoteChatStore
+  get store(): MoteChatStore {
+    return this.opened ??= new MoteChatStore(this.options.connections.database)
+  }
   private readonly pending = new Map<string, Promise<RoomBinding>>()
   private readonly now: () => number
-  constructor(private readonly options: MoteChatHostOptions) { this.store = new MoteChatStore(options.connections.database); this.now = options.now ?? Date.now }
+  constructor(private readonly options: MoteChatHostOptions) { this.now = options.now ?? Date.now }
   private exact(target: MoteChatTarget): MoteChatConfiguration | null {
     const c = this.store.configuration(target.spaceId)
     if (c && !sameMotePreferencesTarget(c.target, target)) fail('MOTE_CHAT_TARGET_CHANGED', 'The original Mote home changed. Read the exact Mote again; its existing conversations and files are retained.')
@@ -584,6 +588,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     return fail('INGRESS_INPUT_OUTSIDE_SCOPE', 'This group accepts only original mentions in its current mode.')
   }
   quietGroupResponse(bindingId: string, text: string): string | undefined {
+    if (!bindingId.startsWith(chatIdPrefix.binding)) return
     const wire = text.trim()
     if (!quietFrameStart || !quietFrameEnd || !wire.startsWith(quietFrameStart) || !wire.endsWith(quietFrameEnd)) return
     const ingressId = wire.slice(quietFrameStart.length, -quietFrameEnd.length)
@@ -762,11 +767,11 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
         this.assertService(current.values.connection!.connectionId)
         if (executionRuntimeId !== this.options.executionRuntimeId?.(source.current!.hostId)) return fail('MOTE_CHAT_MAIN_UNCONFIRMED', 'The original Main execution owner changed before admission. This incoming message is retained.')
         this.assertMainInputAudience(source.current!.hostId, source.current!.sessionId, executionRuntimeId)
-        const binding = parseRoomBinding({ bindingId: `mote-main-input:${incoming.ingressId}`, revision: 1, state: 'active', inputOnly: true,
+        const binding = parseRoomBinding({ bindingId: `${chatIdPrefix.mainInput}${incoming.ingressId}`, revision: 1, state: 'active', inputOnly: true,
           connectionId: current.values.connection!.connectionId, application: incoming.application, externalConversationId: incoming.externalConversationId,
           executionHostId: source.current!.hostId, ...(executionRuntimeId ? { executionRuntimeId } : {}), agentSessionId: source.current!.sessionId, regionAnchor: { regionId: source.current!.regionId },
           scope: { input: 'all-messages', publication: 'future-native-user-facing' }, sourceCheckpoints: [], authorizedBy: this.configurationAuthority(current) })
-        const grant = parseConnectionGrant({ grantId: `mote-main-grant:${incoming.ingressId}`, revision: 1, state: 'active', bindingId: binding.bindingId,
+        const grant = parseConnectionGrant({ grantId: `${chatIdPrefix.mainGrant}${incoming.ingressId}`, revision: 1, state: 'active', bindingId: binding.bindingId,
           bindingRevision: binding.revision, connectionId: binding.connectionId, externalConversationId: binding.externalConversationId, actor: incoming.actor, capabilities: ['input'] })
         const admission: MoteChatMainAdmission = { ...incoming, kind: 'main', target: current.target, identity: source.identity!, roleRevision: source.roleRevision!,
           reference: source.current!, binding, grant }
@@ -859,17 +864,30 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       const current = this.store.generation(id)!
       if (current.binding) return current.binding
       const group = current.generation.conversationKind === 'group', executionRuntimeId = group ? this.options.executionRuntimeId?.(result.executionHostId) : undefined
-      const binding = parseRoomBinding({ bindingId: `mote-chat-binding:${id}`, revision: 1, state: 'active', connectionId: current.connectionId,
+      const binding = parseRoomBinding({ bindingId: `${chatIdPrefix.binding}${id}`, revision: 1, state: 'active', connectionId: current.connectionId,
         application: current.generation.application, externalConversationId: current.generation.externalConversationId, executionHostId: result.executionHostId,
         agentSessionId: result.agentSessionId, ...(executionRuntimeId ? { executionRuntimeId } : {}), ...(result.regionId ? { regionAnchor: { regionId: result.regionId } } : {}), scope: { input: group ? 'mentions-and-replies' : 'all-messages', publication: 'future-native-user-facing' },
         sourceCheckpoints: [], publicationOrigin: { createOperationId: current.generation.createOperationId }, authorizedBy: current.authorizedBy })
-      const grant = group ? null : parseConnectionGrant({ grantId: `mote-chat-grant:${id}`, revision: 1, bindingId: binding.bindingId, bindingRevision: 1, connectionId: binding.connectionId,
+      const grant = group ? null : parseConnectionGrant({ grantId: `${chatIdPrefix.grant}${id}`, revision: 1, bindingId: binding.bindingId, bindingRevision: 1, connectionId: binding.connectionId,
         externalConversationId: binding.externalConversationId, actor: current.generation.actor, capabilities: ['input', 'answer'], state: 'active' })
       this.store.saveGeneration({ ...current, generation: { ...current.generation, phase: 'ready' }, binding, grant }); return binding
     })
   }
-  readExact(bindingId: string, revision: number): RoomBinding | null { const main = this.store.mainAdmission(bindingId, 'binding'); if (main) return revision === 1 ? main.binding : null; const row = this.store.generationByBinding(bindingId); return revision === 1 ? row?.binding ?? null : null }
-  readCurrent(bindingId: string): RoomBinding | null { const main = this.store.mainAdmission(bindingId, 'binding'); if (main) return this.mainBinding(main); const row = this.store.generationByBinding(bindingId); return row?.binding ? { ...row.binding, state: this.active(row) ? 'active' : 'paused' } : null }
+  // Only the two ID families minted above can nominate a chat lookup. The original
+  // stored admission or generation is always required, including for lookalike room IDs.
+  readExact(bindingId: string, revision: number): RoomBinding | null {
+    if (revision !== 1) return null
+    if (bindingId.startsWith(chatIdPrefix.mainInput)) return this.store.mainAdmission(bindingId, 'binding')?.binding ?? null
+    return bindingId.startsWith(chatIdPrefix.binding) ? this.store.generationByBinding(bindingId)?.binding ?? null : null
+  }
+  readCurrent(bindingId: string): RoomBinding | null {
+    if (bindingId.startsWith(chatIdPrefix.mainInput)) {
+      const main = this.store.mainAdmission(bindingId, 'binding')
+      return main ? this.mainBinding(main) : null
+    }
+    const row = bindingId.startsWith(chatIdPrefix.binding) ? this.store.generationByBinding(bindingId) : null
+    return row?.binding ? { ...row.binding, state: this.active(row) ? 'active' : 'paused' } : null
+  }
   /** On-demand identity authority comes from the current lane/policy, independently of automatic traffic. */
   apiBinding(bindingId: string): RoomBinding | null {
     const row = this.store.generationByBinding(bindingId)
@@ -886,12 +904,18 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     return generation.generation.conversationKind !== 'group' && generation.binding && this.active(generation) ? generation.binding : null
   }
   knowsAudience(input: { application: RoomBinding['application']; externalConversationId: string }): boolean { return this.store.knowsAudience(input.application, input.externalConversationId) }
+  discover(input: RoomBindingListInput) {
+    const page = discoverBindings(() => this.store.bindingIds(input.agentSessionId), id => this.readCurrent(id))
+    page.bindings = page.bindings.filter(b => (!input.connectionId || input.connectionId === b.connectionId) &&
+      (!input.executionHostId || input.executionHostId === b.executionHostId) && (!input.agentSessionId || input.agentSessionId === b.agentSessionId))
+    return page
+  }
   listBindings(input: RoomBindingListInput = {}): RoomBinding[] {
     return this.store.allBindings(input).map(row => ({ ...row.binding!, state: this.active(row) ? 'active' as const : 'paused' as const }))
   }
   listActive(input: RoomBindingListInput = {}): RoomBinding[] { return this.listBindings(input).filter(binding => binding.state === 'active') }
   publicationAuthority(bindingId: string, revision: number) {
-    const main = this.store.mainAdmission(bindingId, 'binding')
+    const main = bindingId.startsWith(chatIdPrefix.mainInput) && this.store.mainAdmission(bindingId, 'binding')
     if (main) return { binding: revision === 1 ? main.binding : null, authorized: false, reason: 'input-only' as const }
     const binding = this.readExact(bindingId, revision), row = this.store.generationByBinding(bindingId)
     if (!binding || !row) return { binding, authorized: false, reason: 'missing' as const }
@@ -900,8 +924,23 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     if (!this.options.connections.automaticTrafficEnabled(connection.config.adapterId)) return { binding, authorized: false, reason: 'service-disabled' as const }
     return this.active(row) ? { binding, authorized: true } : { binding, authorized: false, reason: 'paused' as const }
   }
-  readGrant(grantId: string, revision?: number) { const main = this.store.mainAdmission(grantId, 'grant'); if (main) return revision === undefined || revision === 1 ? { ...main.grant, state: this.mainActive(main) ? 'active' as const : 'revoked' as const } : null; const row = this.store.generationByGrant(grantId); return row?.grant && (revision === undefined || revision === row.grant.revision) ? { ...row.grant, state: this.active(row) ? 'active' as const : 'revoked' as const } : null }
-  grants(bindingId: string, revision: number) { const main = this.store.mainAdmission(bindingId, 'binding'); if (main) { const grant = this.readGrant(main.grant.grantId); return revision === 1 && grant ? [grant] : [] }; const row = this.store.generationByBinding(bindingId); const grant = row?.grant ? this.readGrant(row.grant.grantId) : null; return revision === 1 && grant ? [grant] : [] }
+  readGrant(grantId: string, revision?: number) {
+    if (grantId.startsWith(chatIdPrefix.mainGrant)) {
+      const main = this.store.mainAdmission(grantId, 'grant')
+      return main && (revision === undefined || revision === 1)
+        ? { ...main.grant, state: this.mainActive(main) ? 'active' as const : 'revoked' as const } : null
+    }
+    const row = grantId.startsWith(chatIdPrefix.grant) ? this.store.generationByGrant(grantId) : null
+    return row?.grant && (revision === undefined || revision === row.grant.revision)
+      ? { ...row.grant, state: this.active(row) ? 'active' as const : 'revoked' as const } : null
+  }
+  grants(bindingId: string, revision: number) {
+    if (revision !== 1) return []
+    const original = bindingId.startsWith(chatIdPrefix.mainInput) ? this.store.mainAdmission(bindingId, 'binding')?.grant
+      : this.store.generationByBinding(bindingId)?.grant
+    const grant = original && this.readGrant(original.grantId)
+    return grant ? [grant] : []
+  }
   effectiveGrant(bindingId: string, revision: number, actor: ConnectionActor): ConnectionEffectiveGrant | null {
     const row = this.store.generationByBinding(bindingId)
     if (row?.generation.conversationKind === 'group') {
@@ -909,7 +948,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       const config = this.store.configuration(row.generation.target.spaceId)!, authority = this.groupAuthority(config, actor)
       if (!authority) return null
       return { actor, state: 'active', capabilities: ['input'], source: authority.kind === 'creator'
-        ? { kind: 'room', grantId: `mote-chat-grant:${row.generation.generationId}`, revision: config.groupRouteRevision ?? config.revision }
+        ? { kind: 'room', grantId: `${chatIdPrefix.grant}${row.generation.generationId}`, revision: config.groupRouteRevision ?? config.revision }
         : { kind: 'application', grantId: authority.grant.grantId, revision: authority.grant.revision } }
     }
     const grant = this.grants(bindingId, revision).find(g => same(g.actor, actor))
@@ -932,8 +971,9 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
 }
 
 /** Exact native IDs do not fall through to another owner after a known Mote binding is paused. */
-export function composeMoteChatBindings(groups: RoomBindingReadPort, chat: MoteChatHost): PublicationBindingsPort {
+export function composeMoteChatBindings(groups: RoomBindingReadPort & { discover?: BindingDiscovery }, chat: MoteChatHost): PublicationBindingsPort {
   return {
+    ...(groups.discover ? { discover: combineBindings(input => groups.discover!(input), input => chat.discover(input)) } : {}),
     effectiveGrant: (id, revision, actor) => chat.readExact(id, revision) ? chat.effectiveGrant(id, revision, actor) : groups.effectiveGrant(id, revision, actor),
     effectiveGrants: (id, revision) => chat.readExact(id, revision) ? chat.effectiveGrants(id, revision) : groups.effectiveGrants(id, revision),
     readMoteReply: id => chat.readMoteReply(id),

@@ -1,5 +1,6 @@
 import { canChangeRoomAccess, connectionApplicationScope } from '@agentmux/core/connections'
-import { effectiveRoomGrant } from './effective-grant.js'
+import { discoverBindings } from './binding-discovery.js'
+import { effectiveRoomGrant, inheritanceId } from './effective-grant.js'
 import type { ConnectionApplicationGrant, ConnectionMemberAccess, ConnectionEffectiveGrant, ConnectionEffectiveGrants, RoomBindingInheritInput, RoomBindingInspection, RoomBindingMappingConflict, RoomBindingMappingDifference } from '@agentmux/core/connections'
 import { AgentMuxError } from '@agentmux/core'
 import { parseConversationCheckpointPage, type ConversationCheckpointPage, type ConversationRef } from '@agentmux/core/conversation'
@@ -89,7 +90,8 @@ export class RoomBindingHost implements RoomBindingsPort, RoomBindingReadPort {
   listActive(input: RoomBindingListInput = {}): RoomBinding[] { return this.heads(input, true) }
   /** Exact current relationships, including paused ones whose publication can resume. */
   listCurrent(input: RoomBindingListInput = {}): RoomBinding[] { return this.heads(input, false) }
-  async list(input: RoomBindingListInput): Promise<{ bindings: RoomBinding[] }> { return { bindings: this.listCurrent(input) } }
+  discover(input: RoomBindingListInput) { return discoverBindings(() => this.bindingIds(input), id => this.readCurrent(id)) }
+  async list(input: RoomBindingListInput) { return this.discover(input) }
   publicationAuthority(bindingId: string, revision: number): RoomPublicationAuthority {
     const binding = this.readExact(bindingId, revision), current = this.readCurrent(bindingId)
     const result = (reason: NonNullable<RoomPublicationAuthority['reason']>): RoomPublicationAuthority => ({ binding, authorized: false, reason })
@@ -199,6 +201,11 @@ export class RoomBindingHost implements RoomBindingsPort, RoomBindingReadPort {
       }
       if (revisions.get(revision)) members.set(key, { actor, local: { kind: 'none', previousDecision: true }, effective: member?.effective ?? null })
     }
+    // Inherited -> overridden -> inherited again is a different editing baseline, even with the same defaults.
+    for (const row of this.database.prepare('SELECT actor_json,operation_id FROM room_inheritance_head WHERE binding_id=?').iterate(binding.bindingId)) {
+      const member = members.get(String(row.actor_json))
+      if (member?.local.kind === 'none') member.local.inheritanceId = String(row.operation_id)
+    }
     return { access: [...members.values()], ...(issue ? { accessIssue: issue } : {}) }
   }
   readOperation(operationId: string): RoomBindingOperation | null { return this.safe(() => this.saved(operationId)?.operation ?? null) }
@@ -235,15 +242,24 @@ export class RoomBindingHost implements RoomBindingsPort, RoomBindingReadPort {
     }
     return { status: 'checked', current }
   }
-  async inspect(value: RoomBindingInspectInput): Promise<RoomBindingInspection> {
+  async inspect(value: RoomBindingInspectInput, projection?: 'binding'): Promise<RoomBindingInspection> {
     const input = parseRoomBindingParams('connection.binding.inspect', value)
     return this.safe(() => {
       const saved = input.operationId ? this.saved(input.operationId) : null, operation = saved?.operation ?? null
       const binding = input.bindingId ? input.revision === undefined ? this.readCurrent(input.bindingId) : this.readExact(input.bindingId, input.revision) : operation?.state === 'applied' ? operation.binding : null
       let mappingConflict: RoomBindingMappingConflict | undefined
-      try { mappingConflict = saved ? this.mappingConflict(saved) : undefined }
+      try { mappingConflict = saved && !projection ? this.mappingConflict(saved) : undefined }
       catch { /* Optional current observations cannot erase an already recorded refusal. Absence remains unknown. */ }
-      return { binding, current: binding ? this.readCurrent(binding.bindingId) : null, operation, grants: this.bindingGrants(binding), ...(binding && input.bindingId && input.revision === undefined ? this.memberAccess(binding) : {}), ...(mappingConflict ? { mappingConflict } : {}) }
+      let current = input.operationId ? null : binding, grants: ConnectionGrant[] = []
+      try {
+        if (binding && (input.operationId || input.revision !== undefined)) current = this.readCurrent(binding.bindingId)
+        grants = this.bindingGrants(binding)
+      } catch (error) {
+        if (operation?.state !== 'applied') throw error
+        // The recorded operation is independent of these two present-day observations.
+        return { binding, current, operation, grants: [], observationUnconfirmed: true as const }
+      }
+      return { binding, current, operation, grants, ...(binding && !projection && input.bindingId && input.revision === undefined ? this.memberAccess(binding) : {}), ...(mappingConflict ? { mappingConflict } : {}) }
     })
   }
   private writeBinding(binding: RoomBinding): void {
@@ -455,9 +471,16 @@ export class RoomBindingHost implements RoomBindingsPort, RoomBindingReadPort {
         const binding = this.readCurrent(input.bindingId)
         if (!binding || !canChangeRoomAccess(binding, null, 'inherit') || binding.revision !== input.expectedBindingRevision) refuse('ROOM_BINDING_REVISION_CONFLICT')
         if (!equal(binding.application, input.actor.application)) refuse('ROOM_GRANT_ACTOR_MISMATCH')
-        const current = this.localDecision(binding, input.actor)
+        const heads = this.localHeads(binding, input.actor), current = this.latestDecision(heads)
         if (!current || current.grantId !== input.expectedGrant.grantId || current.revision !== input.expectedGrant.revision) refuse('ROOM_GRANT_REVISION_CONFLICT')
-        const grants = this.localHeads(binding, input.actor).map(g => ({ grantId: g.grantId, revision: g.revision }))
+        const preview = input.expectedApplication
+        if (preview) {
+          const config = this.options.connections.readConfiguration(binding.connectionId)
+          const grant = this.options.connections.applicationAccess.grants(binding.connectionId, input.actor)[0]
+          if (config?.revision !== preview.connectionRevision || !equal(config.config.application, binding.application) ||
+              (grant?.grantId ?? null) !== (preview.grant?.grantId ?? null) || grant?.revision !== preview.grant?.revision) refuse('ROOM_APPLICATION_REVISION_CONFLICT')
+        }
+        const grants = heads.map(g => ({ grantId: g.grantId, revision: g.revision }))
         for (const g of grants) this.database.prepare('DELETE FROM room_grant_head WHERE grant_id=? AND revision=?').run(g.grantId, g.revision)
         this.database.prepare('INSERT INTO room_inheritance_head(binding_id,actor_json,operation_id) VALUES (?,?,?) ON CONFLICT(binding_id,actor_json) DO UPDATE SET operation_id=excluded.operation_id')
           .run(binding.bindingId, JSON.stringify(input.actor), input.operationId)
@@ -477,6 +500,13 @@ export class RoomBindingHost implements RoomBindingsPort, RoomBindingReadPort {
         if (!equal(binding.application, input.actor.application)) refuse('ROOM_GRANT_ACTOR_MISMATCH')
         if ((current?.revision ?? null) !== input.expectedRevision) refuse('ROOM_GRANT_REVISION_CONFLICT')
         if (current && (current.bindingId !== binding.bindingId || !equal(current.actor, input.actor))) refuse('ROOM_GRANT_ACTOR_MISMATCH')
+        // A historical revision proves what was edited, not that the decision still owns this member.
+        // Explicit denial must remain possible even when the application defaults are unreadable.
+        if (input.state !== 'revoked') {
+          const head = this.localDecision(binding, input.actor)
+          if (current && (current.grantId !== head?.grantId || current.revision !== head.revision)) refuse('ROOM_GRANT_REVISION_CONFLICT')
+          if (!current && !head && inheritanceId(this.database, binding.bindingId, input.actor) !== input.expectedInheritanceId) refuse('ROOM_GRANT_REVISION_CONFLICT')
+        }
         const other = this.findGrant({ connectionId: binding.connectionId, externalConversationId: binding.externalConversationId, actor: input.actor })
         if (other && other.grantId !== input.grantId) refuse('ROOM_GRANT_ACTOR_CONFLICT')
         const grant: ConnectionGrant = { grantId: input.grantId, revision: (current?.revision ?? 0) + 1, bindingId: binding.bindingId, bindingRevision: binding.revision, connectionId: binding.connectionId, actor: input.actor, externalConversationId: binding.externalConversationId, state: input.state, capabilities: input.capabilities }

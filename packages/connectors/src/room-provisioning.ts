@@ -11,9 +11,10 @@ type Prepared = { adapter: RoomProvisioningAdapter; credential: string; config: 
 
 /** One original Host owner; inspect and recovered dispatching operations never call the adapter. */
 export class RoomProvisioningHost implements RoomProvisioningPort {
-  private readonly store: RoomProvisioningStore
+  private opened?: RoomProvisioningStore
+  private get store() { return this.opened ??= new RoomProvisioningStore(this.options.connections) }
   private readonly pending = new Map<string, Promise<RoomProvisioningOperation>>()
-  constructor(private readonly options: RoomProvisioningHostOptions) { this.store = new RoomProvisioningStore(options.connections) }
+  constructor(private readonly options: RoomProvisioningHostOptions) {}
   async inspect(value: RoomProvisioningInspectInput): Promise<{ operation: RoomProvisioningOperation | null }> {
     const input = parseRoomProvisioningParams('connection.room.inspect', value)
     return { operation: this.store.read(input.operationId) }

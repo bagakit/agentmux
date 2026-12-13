@@ -43,7 +43,7 @@ type LaneWatch = { handle?: ConversationObservationHandle; viewId: string | unde
 type SourceRead = { observation: ConnectionDeliverySourceObservation; checkpoint: ConversationCheckpoint | null }
 type Lane = { rateLimitAfter?: PublicationRateLimitCursor; rateLimitPendingAfter?: PublicationRateLimitPendingCursor; portraitAfter?: string; queryInput?: PublicationQueryInputObserver; querySkipAfter?: string | undefined; binding: RoomBinding; abort: AbortController; dirty: boolean; notice?: PublicationOperation; work?: Promise<void> | undefined; inspection?: Promise<void> | undefined; originalReading?: Promise<void> | undefined; contentReads?: Map<string, Promise<void>>; inspectionAfter?: string; watch?: LaneWatch | undefined; permissionStop?: (() => void) | undefined; observation: PublicationObservation; sourceRead?: SourceRead; gapAfter?: number; nativeRecoveryWork?: Promise<void> | undefined; nativeScan?: { view?: string | undefined; cursor?: string; pending?: ConversationWindowAssembly } | undefined; view?: string | undefined; viewId?: string | undefined; read?: { view?: string | undefined; after: ConversationCheckpoint; cursor?: string; recover?: ConversationCheckpoint; pending?: ConversationWindowAssembly | undefined } | undefined }
 export type MoteReplyPublication = { bindingId: string; ingressId: string; deliveryOperationIds: string[]; address?: PublicationAddress; payloads: Array<Extract<import('./publication-store.js').PublicationPayload, { kind: 'speech' }>> }
-export type PublicationBindingsPort = RoomBindingReadPort & { readMoteReply?(operationId: string): MoteReplyPublication | null }
+export type PublicationBindingsPort = RoomBindingReadPort & { discover?: import('./binding-discovery.js').BindingDiscovery; readMoteReply?(operationId: string): MoteReplyPublication | null }
 export type PublicationHostOptions = { connections: ConnectionHost; bindings: PublicationBindingsPort; conversation: PublicationConversationPort; permissions?: PublicationPermissionsPort; store?: PublicationStore; queryFeedback?: true; queryInput?: PublicationQueryInputPort; speaker?: PublicationSpeakerReader }
 
 // Reading retained receipts never creates a worker, resumes sharing or schedules delivery.
@@ -67,7 +67,8 @@ const OPTIONAL_DISPLAY_WAIT_MS = 750
 export class PublicationHost implements ConnectionDeliveryPort {
   readonly store: PublicationStore
   private readonly lanes = new Map<string, Lane>()
-  private readonly notices = new Map<string, Lane>()
+  private readonly noticeQueues = (['pendingBindingNotices', 'pendingMoteReplies', 'pendingInputOnlyFeedback'] as const)
+    .map(read => ({ read, lanes: new Map<string, Lane>() }))
   private readonly resourcePreparations = new Map<string, Promise<unknown>>()
   private readonly portraitReads = new Map<string, Promise<NonNullable<PublicationSpeaker['avatar']>>>()
   private readonly speakerLifetime = new AbortController()
@@ -104,24 +105,38 @@ export class PublicationHost implements ConnectionDeliveryPort {
     for (const view of views) void this.releaseRead(lane.binding, { view })
   }
   private stopLane(lane: Lane): void {
-    lane.abort.abort(); lane.permissionStop?.(); this.resetLaneRead(lane)
+    lane.abort.abort()
+    try { lane.permissionStop?.() } catch { /* This lane is already fenced and cannot keep siblings alive or block them. */ }
+    this.resetLaneRead(lane)
     if (lane.nativeScan) void this.releaseRead(lane.binding, lane.nativeScan)
     lane.nativeScan = undefined
   }
   refresh(recoveryOnly = false): void {
     if (this.closed) return
     this.refreshNotices()
-    let active: RoomBinding[]
-    try { active = this.options.bindings.listActive().flatMap(current => { const original = readRoomPublicationBinding(this.options.bindings, current); return original ? [original] : [] }) } catch { for (const lane of this.lanes.values()) lane.observation = { state: 'unavailable', reason: 'storage-unconfirmed' }; return }
-    const current = new Map(active.map(binding => [binding.bindingId, binding]))
+    const current = new Map<string, RoomBinding>()
+    const unknown = new Set<string>()
+    let partial = false
+    try {
+      const page = this.options.bindings.discover?.({})
+      partial = !!page?.bindingsUnconfirmed
+      for (const binding of page?.bindings ?? this.options.bindings.listActive()) {
+        if (binding.state !== 'active') continue
+        try {
+          const original = readRoomPublicationBinding(this.options.bindings, binding)
+          if (original) current.set(binding.bindingId, original)
+          else unknown.add(binding.bindingId)
+        } catch { unknown.add(binding.bindingId) }
+      }
+    } catch { partial = true }
     for (const [id, lane] of this.lanes) {
       const authority = this.authority(lane.binding)
-      if (authority === null) { lane.observation = { state: 'unavailable', reason: 'storage-unconfirmed' }; continue }
+      if (authority === null || authority.authorized && (unknown.has(id) || partial && !current.has(id))) { lane.observation = { state: 'unavailable', reason: 'storage-unconfirmed' }; continue }
       if (current.get(id)?.revision !== lane.binding.revision || !authority.authorized) {
         this.stopLane(lane); this.lanes.delete(id)
       }
     }
-    for (const binding of active) {
+    for (const binding of current.values()) {
       if (!this.authorized(binding)) continue
       let lane = this.lanes.get(binding.bindingId)
       if (!lane) {
@@ -143,15 +158,16 @@ export class PublicationHost implements ConnectionDeliveryPort {
     }
     const lane: Lane = { binding, abort: new AbortController(), dirty: false, observation: { state: 'unknown', reason: 'not-started' } }
     this.lanes.set(binding.bindingId, lane)
-    if (this.options.queryInput && this.options.connections.publicationAdapter(binding.connectionId)?.queryFeedback) {
-      const current = lane
-      lane.queryInput = new PublicationQueryInputObserver(this.store, binding, this.options.queryInput, lane.abort.signal,
-        () => this.authorized(binding), () => this.wake(current))
-      lane.queryInput.wake()
-    }
     try {
-      const current = lane, adapter = this.options.connections.publicationAdapter(binding.connectionId)
-      lane.permissionStop = adapter?.permissionActions === true || adapter?.questionActions === true ? this.options.permissions?.observe(binding, () => this.wake(current)) : undefined
+      const adapter = this.options.connections.publicationAdapter(binding.connectionId)
+      if (this.options.queryInput && adapter?.queryFeedback) {
+        lane.queryInput = new PublicationQueryInputObserver(this.store, binding, this.options.queryInput, lane.abort.signal,
+          () => this.authorized(binding), () => this.wake(lane))
+        lane.queryInput.wake()
+      }
+      if (adapter?.permissionActions || adapter?.questionActions) {
+        lane.permissionStop = this.options.permissions?.observe(binding, () => this.wake(lane))
+      }
     } catch { lane.observation = { state: 'unavailable', reason: 'source-unconfirmed' } }
     return lane
   }
@@ -200,13 +216,19 @@ export class PublicationHost implements ConnectionDeliveryPort {
       // Group history may recover feedback. Direct persistence failure stays an observation; input remains usable.
     }
   }
-  /** A member rule changes only existing lanes for that original application; receiver configuration is unchanged. */
-  refreshAccess(adapterId: string, application: RoomBinding['application'], bindingId?: string): void {
+  refreshMember(bindingId: string): void {
+    const lane = this.lanes.get(bindingId)
+    if (lane && !this.closed) this.wake(lane)
+  }
+  /** Aliases of the same application share defaults, but each refresh has its own failure boundary. */
+  refreshAccess(adapterId: string, application: RoomBinding['application']): void {
     if (this.closed) return
     for (const lane of this.lanes.values()) {
-      if (bindingId && lane.binding.bindingId !== bindingId || !sameConnectionApplication(lane.binding.application, application)) continue
-      const config = this.options.connections.readConfiguration(lane.binding.connectionId)?.config
-      if (config?.adapterId === adapterId) this.wake(lane)
+      if (!sameConnectionApplication(lane.binding.application, application)) continue
+      try {
+        const config = this.options.connections.readConfiguration(lane.binding.connectionId)?.config
+        if (config?.adapterId === adapterId) this.wake(lane)
+      } catch { lane.observation = { state: 'unavailable', reason: 'storage-unconfirmed' } }
     }
   }
   private authority(binding: Pick<RoomBinding, 'bindingId' | 'revision'>) {
@@ -246,18 +268,28 @@ export class PublicationHost implements ConnectionDeliveryPort {
       binding.externalConversationId === notice.target.externalConversationId && binding.executionHostId === notice.reference.hostId && binding.agentSessionId === notice.reference.agentSessionId
   }
   private refreshNotices(): void {
-    let pending: PublicationOperation[]
-    try { pending = [...this.store.pendingBindingNotices(), ...this.store.pendingMoteReplies(), ...this.store.pendingInputOnlyFeedback()] } catch { for (const lane of this.notices.values()) lane.observation = { state: 'unavailable', reason: 'storage-unconfirmed' }; return }
+    for (const { read, lanes } of this.noticeQueues) {
+      let pending: PublicationOperation[]
+      try { pending = this.store[read]() }
+      catch {
+        // Only a successful read can retire a notice in this queue.
+        for (const lane of lanes.values()) lane.observation = { state: 'unavailable', reason: 'storage-unconfirmed' }
+        continue
+      }
+      this.refreshNoticeQueue(lanes, pending)
+    }
+  }
+  private refreshNoticeQueue(notices: Map<string, Lane>, pending: PublicationOperation[]): void {
     const ids = new Set(pending.map(item => item.operationId))
-    for (const [id, lane] of this.notices) if (!ids.has(id)) { lane.abort.abort(); this.notices.delete(id) }
+    for (const [id, lane] of notices) if (!ids.has(id)) { lane.abort.abort(); notices.delete(id) }
     for (const notice of pending) {
-      let lane = this.notices.get(notice.operationId)
+      let lane = notices.get(notice.operationId)
       if (!lane) {
         let binding: RoomBinding | null
         try { binding = this.options.bindings.readExact(notice.bindingId, notice.bindingRevision) } catch { continue /* Original pending notice survives this unavailable read. */ }
         if (!binding) continue
         lane = { binding, notice, abort: new AbortController(), dirty: false, observation: { state: 'unknown', reason: 'not-started' } }
-        this.notices.set(notice.operationId, lane)
+        notices.set(notice.operationId, lane)
       }
       if (notice.inputOnlyFeedback && notice.queryPending && this.options.queryInput) {
         const binding = lane.binding
@@ -1164,7 +1196,9 @@ export class PublicationHost implements ConnectionDeliveryPort {
     this.speakerLifetime.abort(); this.portraitReads.clear()
     for (const lane of this.lanes.values()) this.stopLane(lane)
     this.lanes.clear()
-    for (const lane of this.notices.values()) lane.abort.abort()
-    this.notices.clear()
+    for (const { lanes } of this.noticeQueues) {
+      for (const lane of lanes.values()) lane.abort.abort()
+      lanes.clear()
+    }
   }
 }

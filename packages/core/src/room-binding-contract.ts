@@ -79,9 +79,16 @@ export type RoomBindingPauseInput = { operationId: string; bindingId: string; ex
 export type RoomBindingGrantInput = {
   operationId: string; bindingId: string; expectedBindingRevision: number
   grantId: string; expectedRevision: number | null
+  /** Creating a new local override after restoring inheritance must name the observed interval. */
+  expectedInheritanceId?: string
   actor: ConnectionGrant['actor']; capabilities: ConnectionGrant['capabilities']; state: ConnectionGrant['state']
 }
-export type RoomBindingInheritInput = { operationId: string; bindingId: string; expectedBindingRevision: number; actor: ConnectionGrant['actor']; expectedGrant: { grantId: string; revision: number } }
+export type RoomBindingInheritInput = {
+  operationId: string; bindingId: string; expectedBindingRevision: number; actor: ConnectionGrant['actor']
+  expectedGrant: { grantId: string; revision: number }
+  /** Compare a displayed preview atomically. An explicit unconditional follow has no preview. */
+  expectedApplication?: { connectionRevision: number; grant: { grantId: string; revision: number } | null }
+}
 export type RoomBindingAction = 'bind' | 'pause' | 'resume' | 'detach' | 'relink' | 'grant' | 'inherit'
 export type RoomBindingOperation =
   | { operationId: string; action: RoomBindingAction; state: 'preparing' }
@@ -99,15 +106,16 @@ export type RoomBindingMappingConflict = {
     differences: RoomBindingMappingDifference[]
   }>
 }
-export type RoomBindingInspection = { binding: RoomBinding | null; current: RoomBinding | null; operation: RoomBindingOperation | null; grants: ConnectionGrant[]; access?: ConnectionMemberAccess[]; accessIssue?: 'application-unconfirmed'; mappingConflict?: RoomBindingMappingConflict;
+export type RoomBindingPage = { bindings: RoomBinding[]; bindingsUnconfirmed?: true }
+export type RoomBindingInspection = { observationUnconfirmed?: true; binding: RoomBinding | null; current: RoomBinding | null; operation: RoomBindingOperation | null; grants: ConnectionGrant[]; access?: ConnectionMemberAccess[]; accessIssue?: 'application-unconfirmed'; mappingConflict?: RoomBindingMappingConflict;
   /** Its grantees’ replies reach the Agent, but nothing the Agent says is published through it. */
   inputOnly?: true }
 export type RoomBindingListInput = { connectionId?: string; executionHostId?: string; agentSessionId?: string }
 export type RoomBindingCallContext = { actor: RoomBindingAuthority; assertCurrent?(): void | Promise<void> }
 export interface RoomBindingsPort {
   bind(input: RoomBindingBindInput, context: RoomBindingCallContext): Promise<RoomBindingOperation>
-  inspect(input: RoomBindingInspectInput): Promise<RoomBindingInspection>
-  list(input: RoomBindingListInput): Promise<{ bindings: RoomBinding[] }>
+  inspect(input: RoomBindingInspectInput, projection?: 'binding'): Promise<RoomBindingInspection>
+  list(input: RoomBindingListInput): Promise<RoomBindingPage>
   pause(input: RoomBindingPauseInput, context: RoomBindingCallContext): Promise<RoomBindingOperation>
   resume(input: RoomBindingPauseInput, context: RoomBindingCallContext): Promise<RoomBindingOperation>
   detach(input: RoomBindingPauseInput, context: RoomBindingCallContext): Promise<RoomBindingOperation>
@@ -150,7 +158,7 @@ export type RoomBindingParamsMap = {
 export type RoomBindingResultMap = {
   'connection.bind': RoomBindingOperation
   'connection.binding.inspect': RoomBindingInspection
-  'connection.binding.ls': { bindings: RoomBinding[] }
+  'connection.binding.ls': RoomBindingPage
   'connection.binding.pause': RoomBindingOperation
   'connection.binding.resume': RoomBindingOperation
   'connection.binding.detach': RoomBindingOperation

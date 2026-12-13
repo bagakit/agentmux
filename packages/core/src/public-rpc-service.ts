@@ -2425,7 +2425,10 @@ export class AgentMuxRpcService {
           assertCurrent: async () => { await administration.assertCurrent(); await this.assertRuntimeFence(context) } })
         return parseConnectionResult(method, result, input) as unknown as AgentMuxRpcResult<M>
       }
-      if (caller) await assertAgentConnectionAccess(owner, method, input, caller.agentSessionId, caller.hostId)
+      if (caller) {
+        const authorizedRead = await assertAgentConnectionAccess(owner, method, input, caller.agentSessionId, caller.hostId)
+        if (authorizedRead) return parseConnectionResult(method, authorizedRead, input) as unknown as AgentMuxRpcResult<M>
+      }
       if (isConnectionDeletionMethod(method)) {
         if (caller) throw new AgentMuxError('Deleting saved identities requires the original person or device.', 'CONTROL_PERMISSION_DENIED')
         const result = method === 'connection.delete'
@@ -2548,17 +2551,13 @@ export class AgentMuxRpcService {
           : method === 'connection.binding.relink' ? await bindings.relink(parseRoomBindingParams(method, params), administration)
           : method === 'connection.binding.member.inherit' ? await bindings.inherit(parseRoomBindingParams(method, params), { ...administration, assertCurrent: async () => { await administration.assertCurrent(); await this.assertRuntimeFence(context) } })
           : await bindings.grant(parseRoomBindingParams(method, params), administration)
-        // Refused operations have no binding subject for managed discovery authorization.
-        // Keep their original receipts readable without exposing other current relationships.
-        if (caller && method === 'connection.binding.inspect') {
-          const inspection = result as import('./room-binding-contract.js').RoomBindingInspection
-          delete inspection.access
-          delete inspection.mappingConflict
-        }
         if (caller && method === 'connection.binding.ls') {
           const page = result as import('./room-binding-contract.js').RoomBindingResultMap['connection.binding.ls']
-          const owned = await Promise.all(page.bindings.map(async binding => binding.executionHostId === caller.hostId && binding.authorizedBy.kind === 'agent' && binding.authorizedBy.id === caller.agentSessionId &&
-            await owner.ownsEnrollmentConnection?.(binding.connectionId, caller.agentSessionId, caller.hostId) ? binding : null))
+          const owned = await Promise.all(page.bindings.map(async binding => {
+            if (binding.executionHostId !== caller.hostId || binding.authorizedBy.kind !== 'agent' || binding.authorizedBy.id !== caller.agentSessionId) return null
+            try { return await owner.ownsEnrollmentConnection?.(binding.connectionId, caller.agentSessionId, caller.hostId) ? binding : null }
+            catch { page.bindingsUnconfirmed = true; return null }
+          }))
           page.bindings = owned.filter((binding): binding is NonNullable<typeof binding> => binding !== null)
         }
         return parseConnectionResult(method, result, input) as unknown as AgentMuxRpcResult<M>

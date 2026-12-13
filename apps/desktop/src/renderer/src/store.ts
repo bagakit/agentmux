@@ -6704,7 +6704,14 @@ export async function retainConnectorRoomIntent(intent: ConnectorRoomIntent): Pr
   const parsed = restoredConnectorRoomIntents({ [key]: intent })[key]
   if (!parsed) throw new Error('The exact original connector intent is required.')
   const previous = useAppStore.getState().connectorRoomIntents[key]
-  if (previous && JSON.stringify({ ...previous, phase: parsed.phase }) !== JSON.stringify(parsed)) throw new Error('Inspect the original connector operation without replacing its target or input.')
+  if (previous) {
+    // A confirmed unsent inheritance may attach the member preview just reviewed.
+    // Nothing in an already dispatched request, or the original target and rule, can change.
+    const reviewed = previous.method === 'connection.binding.member.inherit' && parsed.method === previous.method &&
+      previous.phase === 'not-dispatched' && parsed.phase === previous.phase && parsed.input.expectedApplication
+    const original = reviewed ? { ...previous, input: { ...previous.input, expectedApplication: reviewed } } : previous
+    if (JSON.stringify({ ...original, phase: parsed.phase }) !== JSON.stringify(parsed)) throw new Error('Inspect the original connector operation without replacing its target or input.')
+  }
   useAppStore.setState(state => ({ connectorRoomIntents: { ...state.connectorRoomIntents, [key]: parsed } }))
   return await saveWorkbenchSelection(false)
 }

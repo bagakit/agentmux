@@ -7,6 +7,12 @@ import type { MoteDefaultConversation } from '@agentmux/core/mote-preferences'
 import type { DatabaseSync } from 'node:sqlite'
 import type { MoteChatRepliesInput, MoteGroupPolicy } from '@agentmux/core/mote-chat'
 
+// The generation index, original records and lookup filters must use the same persisted identifiers.
+export const chatIdPrefix = {
+  mainInput: 'mote-main-input:', mainGrant: 'mote-main-grant:',
+  binding: 'mote-chat-binding:', grant: 'mote-chat-grant:'
+} as const
+
 /** Prior frozen full launches retain their exact operation. New Host launches use its saved Executor. */
 export type MoteChatPreparedLaunch =
   | { executionHostId: string; input: AgentMuxAgentCreateInput; executorRevision?: never }
@@ -215,10 +221,12 @@ export class MoteChatStore {
     return this.safe(() => this.database.prepare('SELECT sequence,snapshot_json FROM mote_chat_generation g WHERE space_id=? AND sequence<?' + source + (laneKey === undefined ? '' : ' AND lane_key=?') + (actor === undefined ? '' : " AND json_extract(snapshot_json,'$.generation.actor')=?") + ' ORDER BY sequence DESC LIMIT ?')
       .all(spaceId, before, ...(laneKey === undefined ? [] : [laneKey]), ...(actor === undefined ? [] : [json(actor)]), limit).map(row => generationRow(row as { sequence: unknown; snapshot_json: unknown })))
   }
-  bindingIds(agentSessionId: string): string[] {
-    // Nominate from the indexed Session only. apiBinding checks the current generation and owner.
-    return this.safe(() => this.database.prepare('SELECT binding_id FROM mote_chat_generation WHERE session_id=? AND binding_id IS NOT NULL ORDER BY sequence')
-      .all(agentSessionId).map(row => String(row.binding_id)))
+  bindingIds(agentSessionId?: string): string[] {
+    // A generation reserves its ID before creation. Only ready rows can have bindings.
+    // Keep malformed rows visible to the per-item reader so it can report partial discovery.
+    return this.safe(() => this.database.prepare('SELECT binding_id FROM mote_chat_generation WHERE binding_id IS NOT NULL' +
+      (agentSessionId ? ' AND session_id=?' : '') +
+      " AND CASE WHEN json_valid(snapshot_json) THEN json_extract(snapshot_json,'$.generation.phase')='ready' ELSE 1 END ORDER BY sequence").all(...(agentSessionId ? [agentSessionId] : [])).map(row => String(row.binding_id)))
   }
   allBindings(input: RoomBindingListInput = {}): MoteChatGenerationRow[] {
     const entries = Object.entries(input).filter(([, value]) => value !== undefined), columns = { connectionId: "json_extract(snapshot_json,'$.connectionId')", executionHostId: "json_extract(snapshot_json,'$.generation.executionHostId')", agentSessionId: 'session_id' } as const
@@ -227,7 +235,7 @@ export class MoteChatStore {
   }
   insertGeneration(row: MoteChatGenerationRow): MoteChatGenerationRow {
     const id = row.generation.generationId
-    const saved = this.database.prepare('INSERT INTO mote_chat_generation(generation_id,lane_key,space_id,session_id,binding_id,grant_id,snapshot_json) VALUES(?,?,?,?,?,?,?)').run(id, row.laneKey, row.generation.target.spaceId, row.generation.agentSessionId, `mote-chat-binding:${id}`, `mote-chat-grant:${id}`, json(row))
+    const saved = this.database.prepare('INSERT INTO mote_chat_generation(generation_id,lane_key,space_id,session_id,binding_id,grant_id,snapshot_json) VALUES(?,?,?,?,?,?,?)').run(id, row.laneKey, row.generation.target.spaceId, row.generation.agentSessionId, `${chatIdPrefix.binding}${id}`, `${chatIdPrefix.grant}${id}`, json(row))
     return { ...row, sequence: Number(saved.lastInsertRowid) }
   }
   saveGeneration(row: MoteChatGenerationRow): void { assertPrepared(row.prepared); this.database.prepare('UPDATE mote_chat_generation SET snapshot_json=? WHERE generation_id=?').run(json(row), row.generation.generationId) }

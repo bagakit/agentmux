@@ -8,7 +8,7 @@ import { TextInput, Textarea } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { SelectionField } from './SelectionField'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import { canChangeRoomAccess, sameConnectionApplication, channelMetadataSubjectKey, parseConnectionParams, type ConnectionActor, type ConnectionGrant, type ConnectionMemberAccess, type ConnectionRecord, type RoomBinding, type RoomBindingInspection, type RoomBindingOperation, type RoomBindingTarget, type RoomLinkOperation, type RoomProvisioningOperation } from '@agentmux/core/connections'
+import { sameConnectionApplication, channelMetadataSubjectKey, parseConnectionParams, type ConnectionActor, type ConnectionGrant, type ConnectionMemberAccess, type ConnectionRecord, type RoomBinding, type RoomBindingInspection, type RoomBindingOperation, type RoomBindingTarget, type RoomLinkOperation, type RoomProvisioningOperation } from '@agentmux/core/connections'
 import type { AgentNativeSourceReference } from './AgentNativeSourceControls'
 import { api } from '../lib/api'
 import { clearConnectorRoomIntent, retainConnectorRoomIntent, useAppStore, setAuthoredWorkbench } from '../store'
@@ -33,7 +33,7 @@ import { parseMotePreferencesReadResult, type MoteConnectionRef } from '@agentmu
 import { connectionIdentityObservation, connectionNeedsInitialSetup, moteConnectionChoice, type AgentMoteConnectionSource } from '../lib/mote-connection-default'
 import { useMoteIdentityReadings } from './settings/MoteIdentityCards'
 import { linkedMoteUses } from './settings/ConnectionIdentityFacts'
-import { ConnectorMemberAccess } from './ConnectorMemberAccess'
+import { ConnectorMemberAccess, type MemberEdit } from './ConnectorMemberAccess'
 import { acknowledgeConnectorMemberDraft, connectorMemberKey, reviewConnectorMemberDraft, type ConnectorMemberDrafts } from '../lib/connector-member-draft'
 
 type ConnectorRoomIntent = Exclude<StoredConnectorIntent, { method: 'connection.receiver.recover' | 'connection.delivery.retry' }>
@@ -267,7 +267,8 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
       value = read.operation
       setBindingChecks(previous => ({ ...previous, [intent.input.operationId]: read }))
       if (value?.state === 'applied') {
-        observeBinding(value.binding.bindingId, read.current)
+        if (read.observationUnconfirmed) setIssue('The change was saved. Refresh to check the current group and member settings.')
+        else observeBinding(value.binding.bindingId, read.current)
         memberReadOrder.current++
         const source = value.binding
         if (intent.method === 'connection.grant') setMemberDrafts(current => acknowledgeConnectorMemberDraft(current, source, intent.input.actor, intent.input.capabilities))
@@ -288,7 +289,9 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
     if (audience.status === 'fulfilled') setBindings(audience.value.bindings)
     // A failed binding read must not hide otherwise readable saved bots. Automatic
     // initialization still waits for the original bindings; manual choice stays available.
-    setLoaded(apps.status === 'fulfilled' && audience.status === 'fulfilled')
+    const incomplete = audience.status === 'fulfilled' && audience.value.bindingsUnconfirmed
+    setLoaded(apps.status === 'fulfilled' && audience.status === 'fulfilled' && !incomplete)
+    if (incomplete) setIssue('Some group connections could not be checked. Refresh to check the missing groups.')
     if (apps.status === 'rejected' || audience.status === 'rejected') throw new Error([apps, audience].flatMap(result => result.status === 'rejected' ? [presentError(result.reason)] : []).join(' '))
     for (const intent of Object.values(useAppStore.getState().connectorRoomIntents).filter(groupIntent)) if (epoch.current === token && sameConnectorTarget(intent.target, target) && sameHosting(intent.hostingTarget, hostingTarget)) await inspect(intent)
   }
@@ -438,19 +441,20 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
     return (intent.method === 'connection.grant' || intent.method === 'connection.binding.member.inherit') && !!binding && intent.input.bindingId === binding.bindingId &&
       intent.input.expectedBindingRevision === binding.revision && sameConnectionApplication(intent.input.actor.application, binding.application)
   }
-  function grant(actor: ConnectionActor, capabilities: ConnectionGrant['capabilities'], baseline: ConnectionGrant | null, source: 'room' | 'application') {
-    if (!binding || !canChangeRoomAccess(binding, baseline, source === 'application' ? 'inherit' : capabilities.length ? capabilities : 'revoke')) return
+  function grant(actor: ConnectionActor, capabilities: ConnectionGrant['capabilities'], baseline: ConnectionGrant | null, edit: MemberEdit) {
+    const { source } = edit
+    if (!binding) return
     const previous = currentMemberIntents.find(intent => intent.input.actor.idType === actor.idType && intent.input.actor.userId === actor.userId && !['applied', 'refused'].includes(memberReceiptState(intent)))
     const key = memberKey(actor)
     if (previous) { void memberWork(key, async () => { await inspect(previous) }); return }
     if (source === 'application') {
       if (!baseline) return
-      void memberWork(key, () => execute({ method: 'connection.binding.member.inherit', target, phase: 'not-dispatched', input: { operationId: mintObjectId(), bindingId: binding.bindingId, expectedBindingRevision: binding.revision, actor, expectedGrant: { grantId: baseline.grantId, revision: baseline.revision } } }), 'saving')
+      void memberWork(key, () => execute({ method: 'connection.binding.member.inherit', target, phase: 'not-dispatched', input: { operationId: mintObjectId(), bindingId: binding.bindingId, expectedBindingRevision: binding.revision, actor, expectedGrant: { grantId: baseline.grantId, revision: baseline.revision }, expectedApplication: edit.preview } }), 'saving')
       return
     }
     void memberWork(key, () => execute({ method: 'connection.grant', target, phase: 'not-dispatched', input: {
       operationId: mintObjectId(), bindingId: binding.bindingId, expectedBindingRevision: binding.revision,
-      grantId: baseline?.grantId ?? mintObjectId(), expectedRevision: baseline?.revision ?? null, actor,
+      grantId: baseline?.grantId ?? mintObjectId(), expectedRevision: baseline?.revision ?? null, actor, ...(edit.inheritanceId ? { expectedInheritanceId: edit.inheritanceId } : {}),
       capabilities, state: capabilities.length ? 'active' : 'revoked'
     } }), 'saving')
   }
@@ -464,7 +468,7 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
       const baseline = local ? local.kind === 'none' ? null : local.grant : inspected.grants.find(grant => JSON.stringify(grant.actor) === JSON.stringify(actor))
       if (baseline === undefined && inspected.access === undefined) throw new Error('The original local decision is not confirmed. Your draft and original request are kept.')
       const reviewed = currentMemberIntents.filter(intent => intent.input.actor.idType === actor.idType && intent.input.actor.userId === actor.userId && memberReceiptState(intent) === 'refused').map(intent => intent.input.operationId)
-      setMemberDrafts(current => reviewConnectorMemberDraft(current, source, actor, baseline ?? null, draftKey, reviewed, refused?.method === 'connection.grant' ? refused.input.capabilities : refused ? [] : undefined, refused?.method === 'connection.binding.member.inherit' ? 'application' : 'room'))
+      setMemberDrafts(current => reviewConnectorMemberDraft(current, source, actor, baseline ?? null, draftKey, reviewed, refused?.method === 'connection.grant' ? refused.input.capabilities : refused ? [] : undefined, refused?.method === 'connection.binding.member.inherit' ? 'application' : 'room', local?.kind === 'none' ? local.inheritanceId : undefined))
     })
   }
   function newContext() {
@@ -584,7 +588,10 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
     access={actors?.bindingId === binding.bindingId && actors.revision === binding.revision ? actors.access : null}
     creator={creatorInvitation.creator} drafts={memberDrafts} changeDrafts={setMemberDrafts}
     account={{ idType: actorType, userId: actorId, change: (idType, userId) => { setActorType(idType); setActorId(userId) } }}
-    requests={currentMemberIntents.map(intent => ({ intent, state: memberReceiptState(intent) }))} flights={memberFlights}
+    requests={currentMemberIntents.map(intent => {
+      const result = facts[intent.input.operationId]
+      return { intent, state: memberReceiptState(intent), previewChanged: !!result && 'code' in result && result.code === 'ROOM_APPLICATION_REVISION_CONFLICT' }
+    })} flights={memberFlights}
     save={grant} inspect={intent => { void memberWork(memberKey(intent.input.actor), async () => { await inspect(intent) }) }}
     resume={intent => { if (currentGrantIntent(intent) && memberReceiptState(intent) === 'not-dispatched') void memberWork(memberKey(intent.input.actor), () => execute(intent, true), 'saving') }} review={reviewMember} /> : null
 

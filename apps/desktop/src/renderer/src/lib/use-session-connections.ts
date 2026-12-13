@@ -20,7 +20,7 @@ export function useSessionConnections(target: Pick<RoomBindingTarget, 'execution
         const value = await api.connections.call('connection.binding.ls', target, hostingTarget)
         return { value, hostingTarget }
       })().then(({ value, hostingTarget }) => {
-        if (live && request === generation) setRead({ identity, bindings: value.bindings, hostingTarget, issue: '', loading: false, version: request })
+        if (live && request === generation) setRead({ identity, bindings: value.bindings, hostingTarget, issue: value.bindingsUnconfirmed ? 'Some group connections could not be checked.' : '', loading: false, version: request })
       }).catch(error => {
         if (live && request === generation) setRead(previous => ({ identity, hostingTarget: previous?.identity === identity ? previous.hostingTarget : null, bindings: previous?.identity === identity ? previous.bindings : [],
           issue: presentError(error), loading: false, version: previous?.identity === identity ? previous.version : 0 }))
