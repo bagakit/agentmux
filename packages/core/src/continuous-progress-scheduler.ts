@@ -18,6 +18,15 @@ export function continuousProgressRequestDigest(input: unknown): string {
   return Array.from(sha256(new TextEncoder().encode(JSON.stringify(canonical(input)))), byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
+/**
+ * A directory-backed space ID embeds its private absolute path. Use this
+ * opaque equality key in Automation inventory and Mote scopes only.
+ * It is not authority to read the Home or to resolve a resource.
+ */
+export function automationHomeRef(spaceId: string): string {
+  return 'home-' + continuousProgressRequestDigest(['automation.home.v1', spaceId])
+}
+
 export type ContinuousProgressTarget = {
   hostId: string
   agentSessionId: string
@@ -523,6 +532,9 @@ export class ContinuousProgressScheduler {
     const claim = this.clock.claim(loop, now, isAgentSchedule(loop) ? loop.nextCheckAt : now + loop.intervalMs)
     if (!claim) return null
     const updated = { ...loop, ...claim }
+    // A fresh claim has no delivery outcome yet. Only reconciliation of an
+    // existing pending operation can inherit its previously unknown result.
+    if (!updated.pendingCompletion || updated.lastOutcome !== 'unknown') delete updated.lastOutcome
     this.setLoop(updated)
     return { loop: { ...updated }, tickId: claim.lastTickId }
   }
