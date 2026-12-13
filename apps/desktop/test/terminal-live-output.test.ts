@@ -5,7 +5,10 @@ import { planTerminalRepair } from '../src/renderer/src/lib/terminal-repair'
 import {
   TerminalLiveOutputQueue,
   composeTerminalLiveOutputWrite,
+  terminalLiveOutputChunk,
   TERMINAL_LIVE_OUTPUT_BACKLOG_BYTES,
+  TERMINAL_LIVE_OUTPUT_BATCH_BYTES,
+  type TerminalLiveItem,
   type TerminalLiveOutputChunk
 } from '@agentmux/client-ui/terminal/live-output'
 
@@ -176,6 +179,114 @@ function admitAll(
 }
 
 describe('live 输出积压的上界', () => {
+  it.each([512, 16_384])('keeps %i short packets within the copy and parser budgets', count => {
+    const size = 51
+    const original = Uint8Array.from({ length: count * size }, (_, i) => i % 251)
+    const queue = new TerminalLiveOutputQueue()
+    let dropped = 0, peak = 0, cursor = 0
+    const copied = vi.spyOn(Uint8Array.prototype, 'set')
+    const copiedBytes = () => copied.mock.calls.reduce((sum, [data]) => sum + data.length, 0)
+    try {
+      for (let startByte = 0; startByte < original.length; startByte += size) {
+        const endByte = startByte + size
+        dropped += queue.admit({ startByte, endByte, dataBytes: original.slice(startByte, endByte), queryEndBytes: [] })
+        peak = Math.max(peak, queue.length)
+      }
+      expect({ dropped, retained: queue.byteLength, peak }).toEqual({
+        dropped: 0, retained: original.length, peak: Math.min(count, 4096)
+      })
+      const packed = copiedBytes()
+      expect(packed).toBeLessThanOrEqual(count <= 4096 ? 0 : original.length)
+      for (const item of queue) {
+        if ('dataBytes' in item && item.dataBytes.length > size) expect(item.dataBytes.length).toBeLessThanOrEqual(TERMINAL_LIVE_OUTPUT_BATCH_BYTES)
+      }
+      while (queue.length) {
+        const write = composeTerminalLiveOutputWrite(queue.take().batch, cursor)
+        expect(write.gap).toBe(false)
+        expect(write.dataBytes.length).toBeLessThanOrEqual(TERMINAL_LIVE_OUTPUT_BATCH_BYTES)
+        expect(Buffer.compare(write.dataBytes, original.subarray(cursor, write.cursor))).toBe(0)
+        cursor = write.cursor
+        expect(queue.byteLength).toBe(original.length - cursor)
+      }
+      expect(cursor).toBe(original.length)
+      expect(copiedBytes() - packed).toBeLessThanOrEqual(original.length)
+    } finally { copied.mockRestore() }
+  })
+
+  it('never repacks preserved live bytes or evicts a whole packed batch for a small byte overflow', () => {
+    const count = 8193, limit = count + 7
+    const original = Uint8Array.from({ length: count + 16 }, (_, i) => i % 251)
+    const queue = new TerminalLiveOutputQueue(limit)
+    const snapshot = { run: { latestOutputBytes: count }, resizeRevision: 1, terminal: { type: 'basic-vt' } } as AgentMuxRunAttachment
+    let copiedBytes = 0
+    const copied = vi.spyOn(Uint8Array.prototype, 'set')
+    try {
+      for (let i = 0; i < count; i++) {
+        queue.admit({ startByte: i, endByte: i + 1, dataBytes: original.slice(i, i + 1), queryEndBytes: [] })
+        if (i === 4096 || i === 7000) queue.admitSnapshot(snapshot, 'preserve-live')
+      }
+      copiedBytes = copied.mock.calls.reduce((sum, [data]) => sum + data.length, 0)
+    } finally { copied.mockRestore() }
+    expect(copiedBytes).toBeLessThanOrEqual(count)
+    expect(queue.admit({ startByte: count, endByte: original.length, dataBytes: original.slice(count), queryEndBytes: [] })).toBe(9)
+    expect(queue.byteLength).toBe(limit)
+    expect(queue.take().snapshot?.snapshot).toBe(snapshot)
+    const suffix = composeTerminalLiveOutputWrite(queue.take().batch, 9)
+    expect(suffix).toMatchObject({ cursor: original.length, gap: false })
+    expect(Buffer.compare(suffix.dataBytes, original.subarray(9))).toBe(0)
+    expect(queue.length).toBe(0)
+  })
+
+  it('keeps the byte limit when the 4097th packet also crosses that limit', () => {
+    const queue = new TerminalLiveOutputQueue(4096)
+    for (let i = 0; i < 4096; i++) queue.admit({ ...chunk(i, 1), queryEndBytes: [] })
+    expect(queue.admit({ ...chunk(4096, 1), queryEndBytes: [] })).toBe(1)
+    expect(queue.byteLength).toBe(4096)
+    expect(queue.take().batch[0]?.startByte).toBe(1)
+  })
+
+  it('respects original boundaries and Native ownership when looking for a safe run under pressure', () => {
+    const plain = (startByte: number, profile: 'native_dsr_da' | 'xterm_sixel_identity' = 'native_dsr_da') =>
+      terminalLiveOutputChunk({
+        dataBytes: Uint8Array.of(startByte),
+        evidence: { source: 'terminal-output', observedAt: 1, outputByteRange: { startByte, endByte: startByte + 1 } },
+        terminalReplies: { profile, queryEndBytes: [] }
+      })
+    const barrier: TerminalLiveItem[] = [
+      plain(0), { size: { cols: 81, rows: 24 }, throughByte: 1, resizeRevision: 1 }, plain(1),
+      plain(3), plain(3), plain(4, 'xterm_sixel_identity'), plain(5),
+      { ...plain(6), queryEndBytes: [7] }, plain(7), { ...plain(8), cancelBytes: [8] }, plain(9),
+      chunk(10, 1), plain(11), { ...chunk(12, 1), unclassifiedNativeReplies: 'native_dsr_da' }, plain(13),
+      { type: 'snapshot', snapshot: { terminal: { type: 'unknown' } } as AgentMuxRunAttachment }, plain(14),
+      { ...chunk(15, 1), queryEndBytes: [] }, chunk(16, 1), { ...chunk(17, 1), queryEndBytes: [] },
+      { ...chunk(18, 1), queryEndBytes: [], unclassifiedNativeReplies: 'native_dsr_da' }
+    ]
+    const queue = new TerminalLiveOutputQueue()
+    for (const item of barrier) queue.admit(item)
+    for (let i = 0; i < 4098 - barrier.length; i++) queue.admit(plain(20 + i))
+    const retained = [...queue]
+    expect(queue.length).toBeLessThanOrEqual(4096 + 1) // snapshot has a separate bound
+    for (const [index, item] of barrier.entries()) expect(retained[index]).toBe(item)
+    expect(retained[barrier.length]).toMatchObject({ startByte: 20, queryEndBytes: [] })
+  })
+
+  it('does not rescan the backlog on each overflow with no mergeable neighbours', () => {
+    const queue = new TerminalLiveOutputQueue()
+    const count = 8192
+    let reads = 0, dropped = 0
+    for (let i = 0; i < count; i++) {
+      dropped += queue.admit({
+        dataBytes: Uint8Array.of(i), queryEndBytes: [],
+        get startByte() { reads++; return i * 2 },
+        get endByte() { reads++; return i * 2 + 1 }
+      })
+    }
+    expect(reads).toBeLessThanOrEqual(count * 10)
+    expect(queue.length).toBe(4096)
+    expect(dropped).toBe(count - queue.byteLength)
+    expect([...queue].at(-1)).toMatchObject({ endByte: count * 2 - 1 })
+  })
+
   it('积压不超过上限——退回无界 push 时这条红', () => {
     const { queue } = admitAll(Array.from({ length: 40 }, () => 100), 1_000)
     // 先证队列真的非空（否则「0 ≤ 上限」是在空队列上恒真）。
