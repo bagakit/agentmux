@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { createRequire } from 'node:module'
 import { PassThrough } from 'node:stream'
-import { appendFile, chmod, cp, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, cp, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, symlink, writeFile, type FileHandle } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
@@ -1067,21 +1067,47 @@ it('[prepared-stage] default installation still copies and qualifies the selecte
   expect(await readdir(dirname(f.app))).toEqual(['AgentMux.app'])
 })
 
-it.runIf(process.platform === 'darwin')('[prepared-stage] shares unchanged Electron Framework extents with the retained App on APFS', async () => {
+it.runIf(process.platform === 'darwin').each([
+  { variant: 'alone', unchangedMiB: null },
+  { variant: 'with a fully changed library', unchangedMiB: 0 },
+  // The final 317 bytes push a previously eligible 2 MiB difference over half the file.
+  { variant: 'with a library over budget on the last page', unchangedMiB: 2 }
+])('[prepared-stage] shares unchanged Electron Framework extents with the retained App on APFS $variant', async ({ unchangedMiB }) => {
   const f = await fixture()
   const framework = (app: string) => join(app, 'Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework')
+  const library = (app: string) => join(dirname(framework(app)), 'Libraries/different.dylib')
   const mib = 1024 * 1024
   const original = randomBytes(4 * mib + 317), selected = Buffer.from(original)
   for (const offset of [0, 2 * mib - 1, 2 * mib, selected.length - 1]) selected[offset] = selected[offset]! ^ 0xff
+  const unrelated = unchangedMiB === null ? null : [
+    Buffer.alloc(original.length, 0x11), Buffer.alloc(original.length, 0x22).fill(0x11, 0, unchangedMiB * mib)
+  ] as const
   for (const [app, bytes] of [[f.app, original], [f.candidate, selected]] as const) {
     await mkdir(dirname(framework(app)), { recursive: true })
     await writeFile(framework(app), bytes, { flag: 'wx' })
     await chmod(framework(app), app === f.app ? 0o700 : 0o755)
+    if (unrelated) {
+      await mkdir(dirname(library(app)))
+      await writeFile(library(app), unrelated[app === f.app ? 0 : 1])
+    }
   }
 
   const koffi = createRequire(import.meta.url)('koffi') as typeof import('koffi')
   const system = koffi.load('/usr/lib/libSystem.B.dylib')
   const fcntl = system.func('int fcntl(int fd, int command, ...)')
+  const get = system.func('int fgetattrlist(int fd, const void *attributes, void *result, size_t size, unsigned long options)')
+  const privateBytes = async (app: string) => {
+    const attributes = Buffer.alloc(24), result = Buffer.alloc(32)
+    attributes.writeUInt16LE(5)
+    attributes.writeUInt32LE(0x80000000, 4) // ATTR_CMN_RETURNED_ATTRS
+    attributes.writeUInt32LE(0x8, 20) // ATTR_CMNEXT_PRIVATESIZE
+    const file = await open(framework(app), 'r')
+    try {
+      expect(get(file.fd, attributes, result, result.length, 0x20)).toBe(0)
+      expect(result.readUInt32LE(20)).toBe(0x8)
+      return Number(result.readBigUInt64LE(24))
+    } finally { await file.close() }
+  }
   const unchangedOffsets = async (app: string) => {
     const file = await open(framework(app), 'r')
     try {
@@ -1101,8 +1127,17 @@ it.runIf(process.platform === 'darwin')('[prepared-stage] shares unchanged Elect
     const before = await unchangedOffsets(f.app)
     const candidate = await unchangedOffsets(f.candidate)
     candidate.forEach((address, index) => expect(address).not.toBe(before[index]))
-    const result = await install(f, 'full')
-    expect(result.ui.status).toBe('committed')
+    // Include writes to rejected clones even when the installer publishes no bytes for them.
+    const probe = await open(framework(f.app), 'r')
+    const prototype = Object.getPrototypeOf(probe) as FileHandle
+    await probe.close()
+    const writes = vi.spyOn(prototype, 'write'), reads = vi.spyOn(prototype, 'read')
+    let written = 0, read = 0
+    try {
+      expect((await install(f, 'full')).ui.status).toBe('committed')
+      for (const op of writes.mock.settledResults) if (op.type === 'fulfilled') written += op.value.bytesWritten
+      for (const op of reads.mock.settledResults) if (op.type === 'fulfilled') read += op.value.bytesRead
+    } finally { writes.mockRestore(); reads.mockRestore() }
     expect(io.signaturePaths).toHaveLength(1)
     expect(io.signaturePaths[0]).toMatch(new RegExp(`^${dirname(f.app)}/\\.AgentMux\\.install-${process.pid}-[a-f0-9-]{36}\\.app$`))
     const trash = join(f.home, '.Trash'), retained = await readdir(trash)
@@ -1111,10 +1146,18 @@ it.runIf(process.platform === 'darwin')('[prepared-stage] shares unchanged Elect
     for (const [app, bytes] of [[previous, original], [f.app, selected], [f.candidate, selected]] as const) {
       expect((await readFile(framework(app))).equals(bytes), app).toBe(true)
       expect((await stat(framework(app))).mode & 0o777).toBe(app === previous ? 0o700 : 0o755)
+      if (unrelated) expect((await readFile(library(app))).equals(unrelated[app === previous ? 0 : 1]), app).toBe(true)
     }
     expect(await readdir(dirname(f.app))).toEqual(['AgentMux.app'])
     expect(await unchangedOffsets(previous)).toEqual(before)
     expect(await unchangedOffsets(f.app), 'The staged App must share the original unchanged pages').toEqual(before)
+    const exclusive = await privateBytes(f.app)
+    const unrelatedBytes = unrelated?.[0].length ?? 0
+    io.resultFacts = { frameworkBytes: original.length, unrelatedBytes, read, written, exclusive }
+    expect(exclusive).toBeLessThanOrEqual(256 * 1024)
+    expect(written).toBeGreaterThan(0)
+    expect(written, 'Only three changed pages and the short tail need writing').toBeLessThanOrEqual(3 * 65536 + 317)
+    expect(read, 'Only changed ranges need a second comparison').toBeLessThanOrEqual(2 * (original.length + unrelatedBytes + written))
   } finally { system.unload() }
 })
 
