@@ -265,12 +265,13 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
     const { expectedResource } = q.draft
     if (q.draft.path !== previous.path || expectedResource.path !== expected.path ||
       !sameKnowledgeZone(expectedResource, expected)) return conflict('CHANGED_ORIGINAL')
-    if (previous.kind === 'withdraw' && (!q.draft.before || q.draft.after !== '')) return conflict('REMOVE_EXACT_TEXT')
-    if (previous.kind !== 'withdraw' && !q.draft.after.trim()) return conflict('WITHDRAWAL_REQUIRED')
-    // Positive evidence of removal also lets a partial save resume with a fresh
-    // revision. An absent, mistyped anchor alone never proves withdrawal.
-    const entry = previous.kind === 'withdraw'
-      ? { ...q.draft, after: '<!-- amux-withdrawn:' + previous.ticket + ' -->' } : q.draft
+    const entry = { ...q.draft }
+    if (previous.kind === 'withdraw') {
+      if (!entry.before || entry.after !== '') return conflict('REMOVE_EXACT_TEXT')
+      // Keep the exact anchor for retries, including any line breaks separating adjacent entries.
+      const marker = '<!-- amux-withdrawn:' + previous.ticket + ' -->'
+      entry.after = entry.before.replace(entry.before.trim(), marker)
+    } else if (!entry.after.trim()) return conflict('WITHDRAWAL_REQUIRED')
     // A same-file edit changes its revision for everyone. Carry only explicitly
     // reviewed siblings from that exact version through the same guarded write.
     const siblings: Marker[] = []
