@@ -8,7 +8,9 @@ module.exports = async ({ phase, result, win, evidence, read, click, until }) =>
     spaceId:node.dataset.projectEntrySpace, host:node.closest('[data-folder-host]')?.dataset.folderHost,
     selected:node.getAttribute('aria-current'), title:node.querySelector('strong').textContent
   }))`)
-  assert.deepEqual(entry, [{spaceId:result.state.selection.spaceId,host:'local',selected:'page',title:'Product research'}])
+  assert.deepEqual(entry, [{spaceId:result.state.selection.spaceId,host:'local',selected:null,title:'Product research'}])
+  const current = await read(`[...document.querySelectorAll('.workspace-topic-entry[aria-current="page"]')].map(node => node.dataset.topicId)`)
+  assert.deepEqual(current, [result.state.selection.topicId], 'Only the restored Topic is current')
   assert.equal(result.spatial.graph.bindings.filter(b=>b.spaceId===entry[0].spaceId).length,8)
   result.projectEntry = entry
   if (phase === 'restore') {

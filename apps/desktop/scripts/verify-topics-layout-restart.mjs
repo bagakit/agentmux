@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os'
 import {join,resolve,relative} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {build} from 'vite'
+import { menuRendererSources } from './lib/menu-renderer-sources.mjs'
 import {runProbeProcess,listProbeProcesses} from './probe-process.mjs'
 const root=resolve(import.meta.dirname,'../../..'),fixture=join(root,'apps/desktop/scripts/fixtures/topics-navigation-quality')
 export async function verifyTopicsLayoutRestart(options={}) {
@@ -21,7 +22,7 @@ const receipt={schema:projectEntry?'agentmux.project-entry-restart.v1':project?'
   boundary:project?'Two real Electron processes and one private Core file. Actual project Topic creation form, renderer App, Store, layout, selection and original launcher drafts. Controlled configuration, Git, empty directory, read-only knowledge listing before and after an external Markdown document appears, template preview, controlled links and Markdown sections. Real manual navigation preference across restart. No live Sessions, Runtime or installation claim.':'Two sequential real Electron processes with the same private Chromium profile and original Core AgentMuxSpatialStateStore file. Original App initialize, DesktopSpatialPersistence and UI persistence restore the same file Tabs/Regions, split geometry, selection, unsaved file and composer drafts, focus and explicit expanded Files preference. Only first process seeds. Files/config/Topics metadata are controlled public transport facts. No Session or Run exists in this layout proof; no Agent recovery or installation claim.'}
 await mkdir(evidence,{recursive:true})
 try{
-  if (!prepared) await build({configFile:false,root:fixture,base:'./',logLevel:'error',esbuild:{jsx:'automatic'},worker:{format:'es'},
+  if (!prepared) await build({configFile:false,root:fixture,base:'./',resolve:{alias:await menuRendererSources(root),dedupe:['react','react-dom']},logLevel:'error',esbuild:{jsx:'automatic'},worker:{format:'es'},
     define:{__AGENTMUX_WEB_PREVIEW__:'true','process.env.NODE_ENV':'"production"'},
     plugins:[{name:'topics-restart-original-inputs',enforce:'pre',async transform(_code,id){await record(id)},async generateBundle(){await Promise.all(this.getWatchFiles().map(record))}}],
     build:{target:'esnext',minify:false,outDir:compiled,emptyOutDir:true,rollupOptions:{cache:false,input:join(fixture,'restart.html')}}})
@@ -29,9 +30,12 @@ try{
   receipt.compiled=Object.fromEntries(await Promise.all((await files(compiled)).map(async file=>[relative(compiled,file),hash(await readFile(file))])))
   // Share only the renderer build. Each probe gets a private Chromium profile and Core file.
   if (project && entryEvidencePath) await verifyScene({ projectEntry:true, evidencePath: entryEvidencePath }, { compiled, inputs })
-  if(projectEntry)await record(join(fixture,'project-entry-restart.cjs'))
+  if(projectEntry){
+    await record(join(fixture,'project-entry-restart.cjs'))
+    assert.ok(inputs['packages/client-ui/src/lib/project-rail-tree.ts'])
+  }
   if(project)await record(join(fixture,'project-topic-restart.cjs'))
-  for(const file of projectEntry?['App.tsx','store.ts','WorkspaceSidebar.tsx','TopicProjectEntry.tsx']:project?['App.tsx','store.ts','WorkspaceZonesPanel.tsx','ProjectViewLinks.tsx','workspace-zones.css']:['App.tsx','store.ts','WorkspaceFilesFrame.tsx','TopicFilesTool.tsx','topic-knowledge.css'])assert.ok(Object.keys(inputs).some(path=>path.endsWith('/'+file)),file+' is a compiled production input')
+  for(const file of projectEntry?['App.tsx','store.ts','WorkspaceSidebar.tsx','ProjectRailRow.tsx','ProjectMenu.tsx']:project?['App.tsx','store.ts','WorkspaceZonesPanel.tsx','ProjectViewLinks.tsx','workspace-zones.css']:['App.tsx','store.ts','WorkspaceFilesFrame.tsx','TopicFilesTool.tsx','topic-knowledge.css'])assert.ok(Object.keys(inputs).some(path=>path.endsWith('/'+file)),file+' is a compiled production input')
   const env={...process.env};delete env.ELECTRON_RUN_AS_NODE
   for(const phase of ['seed','restore']){
     const logs=[]
