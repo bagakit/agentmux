@@ -62,6 +62,37 @@ it('the actual Inputs reader keeps a journaled unknown local operation reachable
   expect(f.read).toHaveBeenCalled()
 })
 
+it('checks an uncertain journal input without a local queue or a second delivery on the current Run', async () => {
+  const f = await scene(), read = f.read.getMockImplementation()!
+  const key = f.original.inputOrigin!.key, hostId = 'original-host'
+  const control = { ...f.session.control, hostId }
+  const current = { ...control, run: { runId: 'current-run' } }
+  f.read.mockImplementation(async (...args) => {
+    const page = await read(...args)
+    return { ...page, items: page.items.map(entry => entry.kind === 'item' && entry.item.kind === 'controlled' && entry.item.receipt
+      ? { ...entry, item: { ...entry.item, receipt: { key: entry.item.intent.key, ref: entry.item.receipt.ref,
+        persistence: 'confirmed' as const, status: 'unknown' as const, observation: 'closed' as const, admission: null,
+        control: { state: 'dispatch-authorized' as const, at: 1, gateId: 'original-gate', ref: entry.item.receipt.ref } } } } : entry) }
+  })
+  const inspect = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
+  const stop = vi.spyOn(api.sessions, 'stopInputWaiting'), rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting')
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  await dom.render(<SessionMailbox control={current} system={system} queued={[]} />)
+  await open()
+  const row = '[data-input-mailbox-key] [data-record-key]'
+  await wait(() => expect(dom.container.querySelector(row)).not.toBeNull())
+  await dom.click(row)
+  await dom.click('.message-delivery-disclosure > summary')
+  const actions = () => Array.from(dom.container.querySelectorAll<HTMLElement>('[data-input-wait-action]'), el => el.dataset.inputWaitAction)
+  expect(actions()).toEqual(['check'])
+  expect(inspect).not.toHaveBeenCalled()
+  await dom.click('[data-input-wait-action="check"]')
+  await wait(() => expect(inspect).toHaveBeenCalledExactlyOnceWith(control, key, true))
+  expect(actions()).toEqual(['check'])
+  expect(submit).not.toHaveBeenCalled(); expect(stop).not.toHaveBeenCalled(); expect(rejoin).not.toHaveBeenCalled()
+  expect(f.submit).not.toHaveBeenCalled(); expect(f.rejoin).not.toHaveBeenCalled()
+})
+
 it('a journal from another Host cannot hide the original local action even with the same original input key', async () => {
   const f = await scene()
   await dom.render(<SessionMailbox control={{ ...f.session.control, hostId: 'other-host' }} system={system} queued={[f.original]} />)

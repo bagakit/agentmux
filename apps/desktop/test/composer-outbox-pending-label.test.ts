@@ -33,3 +33,9 @@ it.each([
 it('without a pending request the same entry is ordinary queued work', () => {
   expect(queuedMessageState(queued(), false).label).toBe('排队中')
 })
+
+it('a changed condition without a receipt cannot prove that no input was written', () => {
+  const state = queuedMessageState(queued({ errorCode: 'AGENT_PROMPT_CONDITION_CHANGED', unconfirmed: true }))
+  expect(state.detail).toContain('还不能确认原消息是否送达')
+  expect(state.detail).not.toContain('未写入')
+})

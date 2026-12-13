@@ -39,7 +39,7 @@ async function resize(target: Element) {
 
 beforeEach(() => {
   observers.clear(); sizes.clear(); offsetReads = 0; cardObserverRegistrations = 0
-  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   useAppStore.setState({ agentSteerQueues: { 'agent-1': entries() }, agentSteerInFlight: {}, agentSteerInFlightPhase: {}, timelines: {}, noticeReadReceipts: {} })
   vi.stubGlobal('ResizeObserver', class {
     targets = new Set<Element>()
@@ -90,7 +90,10 @@ it('shows the first pending operation without scrolling the workface on each pre
   await dom.click('.composer-tool--mode')
   await dom.click('[aria-label="Reference files for the Agent to read"]')
   expect(card('first').parentElement!.querySelector('.composer-pending__notice')?.textContent).toContain('Picker unavailable')
-  expect(writes).toEqual([28])
+  // The only visible row fits the notice. Automatic queue scrolling would hide the error.
+  expect(writes).toEqual([])
+  await resize(card('first'))
+  expect(writes).toEqual([])
 })
 
 it('reveals a long queue target once and leaves keyboard reading in place through other preparations', async () => {
@@ -262,4 +265,26 @@ it('changes hovered selection without remeasuring cards and still observes the o
   expect(last.style.getPropertyValue('--queue-card-height')).toBe('130px')
   expect(writes).toEqual([14, 56])
   expect(card('last')).toBe(last); expect(editor()).toBe(originalEditor); expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('reveals a new tool failure above the active queue without scrolling the workface or overriding subsequent reading', async () => {
+  await render()
+  const { list, writes } = viewport(28)
+  await prepare('last')
+  expect(list.scrollTop).toBeGreaterThan(0)
+  writes.length = 0
+  vi.spyOn(api.ui, 'chooseFiles').mockRejectedValueOnce(new Error('Picker offline'))
+  await dom.click('.composer-tool--mode')
+  await dom.click('[aria-label="Reference files for the Agent to read"]')
+  const notice = list.querySelector<HTMLElement>('.composer-pending__notice')!
+  expect(notice.textContent).toContain('Picker offline')
+  expect(writes).toEqual([0])
+  list.scrollTop = 12
+  await resize(notice)
+  expect(list.scrollTop).toBe(12)
+  await act(async () => card('last').focus())
+  await dom.press('Home', {}, card('last'))
+  expect(document.activeElement).toBe(card('first'))
+  expect(list.scrollTop).toBe(28)
+  expect(ancestorReveals).toEqual([])
 })

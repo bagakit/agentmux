@@ -1,7 +1,7 @@
 import { fixtureEpoch as _liveTailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AgentInputSubmissionReceipt } from '@agentmux/core'
+import type { AgentInputSubmissionReceipt, AgentTimelineItem } from '@agentmux/core'
 import { MobileConversationHeaderFixture as MobileConversationSurface } from './conversation-header-fixture'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
@@ -9,6 +9,8 @@ import { acceptedPrompt, button, click, deferred, editor, evidence, fixture, mou
 
 const draftKey = JSON.stringify(['draft', 'session-original'])
 const body = 'A distinct explicit input for the original terminal'
+const restored = { type: 'connection-state', state: 'restored', evidence,
+  observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' } } as const
 const props = (f: ReturnType<typeof fixture>) => ({ client: f.client, agentSessionId: 'session-original',
   connection: { state: 'connected' as const, message: 'Private original connection' }, platform: createBrowserPlatform({ clipboard: { writeText: vi.fn(async () => {}) } }) })
 const attempt = () => getDeviceWorkface().snapshot().record.conversation.attempts.find(([key]) => key === draftKey)![1]
@@ -117,9 +119,13 @@ it('does not turn a late first-save ACK or captured timeline into terminal adopt
   await act(async () => f.emit({ type: 'agent-input', receipt: saved }))
   await paste(v.element, ' Neighbor draft')
   const neighbor = editor(v.element).textContent
-  f.setTimeline({ agentSessionId: 'session-original', revision: 2, items: [{ id: `prompt:${terminal.key.kind === 'prompt' ? terminal.key.submissionId : ''}`,
-    agentSessionId: 'session-original', kind: 'user_message', content: body, status: 'complete', title: 'Captured input', source: 'agentmux', createdAt: _liveTailFixtureEpoch(0, 0, 1), updatedAt: _liveTailFixtureEpoch(0, 0, 1) }] })
-  await act(async () => f.emit({ type: 'agent-timeline', agentSessionId: 'session-original', revision: 2 }))
+  const item: AgentTimelineItem = { id: `prompt:${terminal.key.kind === 'prompt' ? terminal.key.submissionId : ''}`,
+    agentSessionId: 'session-original', kind: 'user_message', content: body, status: 'complete', title: 'Captured input', source: 'agentmux', createdAt: _liveTailFixtureEpoch(0, 0, 1), updatedAt: _liveTailFixtureEpoch(0, 0, 1) }
+  f.setTimeline({ agentSessionId: item.agentSessionId, revision: 2, items: [item] })
+  await act(async () => f.emit({ type: 'agent-timeline', agentSessionId: item.agentSessionId, revision: 2, evidence, sourceHostId: 'host-original',
+    mutation: { type: 'append', agentSessionId: item.agentSessionId, item },
+    stream: { epoch: 'original-mobile-stream', sequence: 1, revision: 2, origin: 'beginning', gaps: [] },
+    position: { id: item.id, firstSequence: 1, sequence: 1, revision: 'captured-input' } }))
   expect(attempt().phase).toBe('unknown')
   await act(async () => f.emit({ type: 'agent-input', receipt: terminal }))
   await act(async () => reply.resolve(saved))
@@ -347,7 +353,7 @@ it('keeps exact input observation and stop available when current Runtime metada
  await settled(()=>expect(attempt().phase).toBe('unknown'))
  f.client.runtimeOwnerIdentity=()=>null
  f.inspectInput.mockResolvedValue(receipt!)
- await act(async()=>f.emit({type:'connection-state',state:'restored',evidence:{source:'native-hook',observedAt:_liveTailFixtureEpoch(0, 0, 1),run:{runId:'run-original'}}}))
+ await act(async()=>f.emit(restored))
  expect(f.inspectInput).toHaveBeenCalledWith({key:receipt!.key})
  f.stopInput.mockImplementation(async input=>({...input,outcome:'stopped-before-dispatch',at:_liveTailFixtureEpoch(0, 0, 2)}))
  await setDeliveryDisclosure(view.element, true)
@@ -377,7 +383,7 @@ it('rejects a foreign first input receipt and settles only an observation of the
   await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle', { bubbles: true })) })
   expect(details.textContent).toContain('返回的是另一条消息的确认')
   f.inspectInput.mockResolvedValue(original!)
-  await act(async () => f.emit({ type: 'connection-state', state: 'restored', evidence }))
+  await act(async () => f.emit(restored))
   await settled(() => expect(attempt().phase).toBe('confirmed'))
   expect(f.inspectInput).toHaveBeenCalledWith({ key: original!.key })
   expect(f.submit).toHaveBeenCalledOnce()
@@ -390,13 +396,14 @@ it('discards a reconnect observation after the selected Host client changes with
     original = await receiptFor(input)
     return waiting(original)
   })
-  second.client.runtimeOwnerIdentity = () => ({ runtimeId: 'different-runtime' })
+  second.client.runtimeOwnerIdentity = () => ({ runtimeId: 'different-runtime', ownerInstanceId: 'different-owner',
+    protocolVersion: 2, processId: 2, ctxmux: null, availability: 'connected' })
   second.sessions.get('session-original')!.hostId = 'different-host'
   const view = await mount(<MobileConversationSurface {...props(first)} />)
   await paste(view.element, body); await click(button(view.element, 'Send'))
   await settled(() => expect(attempt().phase).toBe('unknown'))
   first.inspectInput.mockImplementation(() => observed.promise)
-  await act(async () => first.emit({ type: 'connection-state', state: 'restored', evidence }))
+  await act(async () => first.emit(restored))
   await settled(() => expect(first.inspectInput).toHaveBeenCalledWith({ key: original!.key }))
   await view.render(<MobileConversationSurface {...props(second)} />)
   await paste(view.element, ' New selected-owner draft')
@@ -408,6 +415,41 @@ it('discards a reconnect observation after the selected Host client changes with
   expect(first.submit).toHaveBeenCalledOnce()
   expect(second.submit).not.toHaveBeenCalled()
   expect(second.inspectInput).not.toHaveBeenCalled()
+})
+
+it.each(['conversation', 'mailbox'])('copies the original diagnostic directly from the mobile %s without retrying delivery', async surface => {
+  const f = fixture()
+  let saved: AgentInputSubmissionReceipt | undefined
+  f.submit.mockImplementation(async input => saved = waiting(await receiptFor(input)))
+  const writeText = vi.fn(async (_text: string) => {}).mockRejectedValueOnce(new Error('clipboard temporarily unavailable'))
+  const platform = createBrowserPlatform({ clipboard: { writeText } })
+  const view = await mount(<MobileConversationSurface {...props(f)} platform={platform} />)
+  await paste(view.element, body); await click(button(view.element, 'Send'))
+  await settled(() => expect(attempt().phase).toBe('unknown'))
+  const original = structuredClone(attempt())
+  if (surface === 'mailbox') await click(view.element.querySelector<HTMLButtonElement>('.mobile-message-tools__trigger')!)
+  const root = surface === 'mailbox' ? document.body.querySelector('.mobile-message-tools__attempt')! : view.element
+  const panel = await setDeliveryDisclosure(root, true)
+  const summary = button(panel, '复制诊断摘要')
+  expect(summary.closest('details')?.open).toBe(true)
+  await click(summary)
+  expect(panel.textContent).toContain('复制失败')
+  await click(summary)
+  expect(panel.textContent).toContain('诊断摘要已复制')
+  expect(document.body.textContent).not.toContain('clipboard temporarily unavailable')
+  expect(writeText).toHaveBeenCalledTimes(2)
+  expect(writeText.mock.calls[1]).toEqual(writeText.mock.calls[0])
+  expect(writeText.mock.calls[1]![0]).toContain(original.operationId)
+  expect(writeText.mock.calls[1]![0]).not.toContain(body)
+  const technical = panel.querySelector<HTMLDetailsElement>('details')!
+  expect(technical.open).toBe(false)
+  await act(async () => { technical.open = true; technical.dispatchEvent(new Event('toggle')) })
+  await click(button(technical, '复制完整资料'))
+  expect(JSON.parse(writeText.mock.calls[2]![0]).inputReceipt.ref).toEqual(saved!.ref)
+  expect(f.submit).toHaveBeenCalledOnce()
+  expect(f.stopInput).not.toHaveBeenCalled()
+  expect(f.rejoinInput).not.toHaveBeenCalled()
+  expect(attempt()).toEqual(original)
 })
 
 it('collapses and re-opens an unconfirmed manual receipt without deleting the attempt, resetting the draft, or re-sending across refresh, navigation and remount', async () => {

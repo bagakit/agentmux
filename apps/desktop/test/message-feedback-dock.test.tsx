@@ -41,6 +41,14 @@ it('folded full diagnostics and real copy failure preserve every original byte a
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockRejectedValueOnce(new Error('Clipboard denied')).mockResolvedValueOnce(undefined)
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
   await dom.click('.composer-tool--mode'); await dom.click('[aria-label="Reference files for the Agent to read"]')
+  expect(dock().querySelector('[aria-label="完整诊断原文"]')!.textContent).toBe('')
+  for (const selector of ['.message-delivery-failure__details', '.message-delivery-failure__original']) {
+    await click(selector + ' > summary')
+    await vi.waitFor(async () => {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+      expect(dock().querySelector(selector + ' pre')?.textContent).toBeTruthy()
+    })
+  }
   const complete = dock().querySelector('[aria-label="完整诊断原文"]')!.textContent!
   expect(JSON.parse(complete).error).toMatchObject({ message: raw, stack: error.stack, detail: error.detail })
   for (const value of ['original-host', 'agent-1', 'run-agent-1', 'original-operation', 'original-message', 'original-log', tail]) expect(complete).toContain(value)

@@ -7,7 +7,7 @@ import { AgentMuxControlServer, agentInputSubmissionStatus, type AgentInputSubmi
 import { projectSessionUserMessages } from '@agentmux/core/session-user-messages'
 import { createHistoryQueryFixture } from '../../../packages/core/test/helpers/session-history-query'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc'
-import { fixture, raw } from './helpers/native-async-question-fixture'
+import { fixture, raw, source as questionSource } from './helpers/native-async-question-fixture'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { SessionMailbox } from '../src/renderer/src/components/SessionMailbox'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
@@ -16,7 +16,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 
 const dom = composerDOM(), cleanups: Array<() => Promise<unknown>> = []
-const system = { available: true, notices: [], unread: [], acknowledge: vi.fn() }
+const system = { scope: 'mailbox-conversation-reference', available: true, notices: [], unread: [], acknowledge: vi.fn() }
 const body = Array.from({ length: 32 }, (_, index) => `Original line ${index}: every word retained`).join('\n')
 const panel = () => dom.container.querySelector<HTMLElement>('.composer-mailbox')!
 async function open() {
@@ -41,8 +41,8 @@ function inputReceipt(agentSessionId: string, runId: string, operationId: string
 beforeEach(() => {
   vi.stubEnv('AGENTMUX_TEST_OBJECT_CLI', resolve('packages/core/bin/amux'))
   useAppStore.setState({ noticeReadReceipts: {}, timelines: {}, agentSteerInFlight: {}, agentSteerInFlightPhase: {} })
-  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
-  vi.spyOn(api.sessions, 'observeHistory').mockResolvedValue({ dispose: vi.fn() })
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
+  vi.spyOn(api.sessions, 'observeHistory').mockResolvedValue({ source: questionSource, dispose: vi.fn() })
 })
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); vi.unstubAllEnvs() })
 
@@ -82,19 +82,22 @@ it.each(['enabled', 'dispatch-authorized'] as const)('original Composer and comp
   const operationId = 'original-input', receipt = inputReceipt(sid, session.control.run.runId, operationId, state)
   const entry = { operationId, runId: session.control.run.runId, text: body, status: 'deferred' as const, execution: 'immediate' as const,
     promptCondition: null, directInputBinding: { expectedRun: session.control.run, admissionIntent: { kind: 'manual-actor' as const } }, directInputControl: session.control,
-    inputIntakeStarted: true, inputReceipt: receipt, sourceChannel: 'message-tool' as const }
+    inputIntakeStarted: true as const, inputReceipt: receipt, sourceChannel: 'message-tool' as const }
   const timeline = await f.client.sessionTimeline(sid)
   useAppStore.setState({ sessions: [session], timelines: { [sid]: timeline }, agentComposerDrafts: { [sid]: 'Original unsent draft' }, agentSteerQueues: { [sid]: [entry] } })
   vi.spyOn(api.sessions, 'historyPage').mockImplementation((_control, options) => f.client.sessionHistoryPage(sid, options))
+  vi.mocked(api.sessions.observeHistory).mockImplementation(async () => ({ source: (await f.client.sessionHistoryPage(sid)).source, dispose: vi.fn() }))
   vi.spyOn(api.sessions, 'readHistory').mockImplementation((reference, input, context) => f.client.readAgentSessionHistory({ ...input, ...reference }, context))
   const submit = vi.spyOn(api.sessions, 'submitPrompt')
   await dom.render(<AgentSessionComposer sessionId={sid} />); await open()
   const originalRow = panel().querySelector<HTMLElement>(`[data-operation-id="${operationId}"]`)!
   expect(originalRow).not.toBeNull()
-  await read(`queue:${operationId}`)
-  expect(originalRow.textContent).toContain(state === 'enabled' ? '已保存 · 等待连接' : '已保存 · 结果待核实')
+  expect(originalRow.textContent).toContain(state === 'enabled' ? '已保存 · 等待确认' : '已保存 · 结果待核实')
   expect(originalRow.textContent).not.toContain('输入已确认')
-  expect(originalRow.querySelector('.log-turn__body')!.textContent).toBe(body)
+  await read(`queue:${operationId}`)
+  const detail = panel().querySelector(`article[data-record-key="queue:${operationId}"]`)
+  expect(detail?.querySelector('.log-turn__body')?.textContent).toBe(body)
+  expect(detail?.textContent).not.toContain('输入已确认')
   expect(useAppStore.getState().agentSteerQueues[sid]).toEqual([entry])
   expect(dom.draft(sid)).toBe('Original unsent draft')
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }],

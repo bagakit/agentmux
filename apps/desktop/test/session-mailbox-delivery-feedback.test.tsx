@@ -8,14 +8,14 @@ import { feedbackMessage, feedbackSessionId } from './helpers/mailbox-delivery-f
 
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 const dom = composerDOM(), session = composerSession(feedbackSessionId)
-const system = { available: true, notices: [], unread: [], acknowledge: vi.fn() }
-async function show(message: ReturnType<typeof feedbackMessage>) {
+const system = { scope: feedbackSessionId, available: true, notices: [], unread: [], acknowledge: vi.fn() }
+async function show(message: ReturnType<typeof feedbackMessage>, onCopyQueued?: (text: string) => Promise<boolean>) {
   const read = vi.spyOn(api.sessions, 'inputMailbox').mockImplementation(async (_target, options) => ({
     agentSessionId: feedbackSessionId, queueId: 'original-mailbox', cut: { incarnation: 'original-cut', throughSequence: 0 },
     budgetBytes: options?.maxBytes ?? 65536, items: [], nextCursor: null, coverage: { kind: 'recorded-inputs', unrecorded: 'unconfirmed' }
   }))
   const inspect = vi.spyOn(api.sessions, 'inspectInput'), rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting'), submit = vi.spyOn(api.sessions, 'submitPrompt')
-  await dom.render(<SessionMailbox control={session.control} system={system} queued={[]} userMessages={[message]} />)
+  await dom.render(<SessionMailbox control={session.control} system={system} queued={[]} userMessages={[message]} {...(onCopyQueued ? { onCopyQueued } : {})} />)
   const event = new Event('toggle'); Object.defineProperty(event, 'newState', { value: 'open' })
   await act(async () => dom.container.querySelector('.composer-mailbox')!.dispatchEvent(event))
   await dom.click('[role="tab"][id$="-user-tab"]')
@@ -54,6 +54,32 @@ it.each([
   expect(entry.querySelector('.message-delivery-failure')).toBeNull()
   expect(calls.read).toHaveBeenCalledTimes(1)
   expect(calls.inspect).not.toHaveBeenCalled(); expect(calls.rejoin).not.toHaveBeenCalled(); expect(calls.submit).not.toHaveBeenCalled()
+})
+
+it('copies a history diagnostic directly without routing clipboard failure through the original-message action', async () => {
+  const copyOriginal = vi.fn(async () => false)
+  const write = vi.spyOn(api.ui, 'writeClipboardText').mockRejectedValueOnce(Error('Clipboard unavailable')).mockResolvedValue()
+  const message = feedbackMessage('unknown-history', 'unknown')
+  const calls = await show(message, copyOriginal)
+  await dom.click('[data-record-key="timeline:unknown-history"]')
+  const disclosure = dom.container.querySelector<HTMLDetailsElement>('.message-delivery-disclosure')!
+  await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')) })
+  const technical = disclosure.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!
+  const summary = disclosure.querySelector<HTMLButtonElement>('[aria-label="复制诊断摘要"]')!
+  expect(technical.contains(summary)).toBe(false)
+  await act(async () => summary.click())
+  expect(write).toHaveBeenCalledOnce()
+  expect(disclosure.querySelector('[data-copy-state="failed"]')?.textContent).toContain('复制失败')
+  await act(async () => summary.click())
+  expect(disclosure.querySelector('[data-copy-state="copied"]')?.textContent).toContain('已复制')
+  expect(technical.open).toBe(false)
+  expect(copyOriginal).not.toHaveBeenCalled()
+  expect(write).toHaveBeenCalledTimes(2)
+  expect(write.mock.calls[1]![0]).toContain('发送结果待核实')
+  expect(write.mock.calls[1]![0]).not.toContain(message.content)
+  expect(calls.inspect).not.toHaveBeenCalled()
+  expect(calls.rejoin).not.toHaveBeenCalled()
+  expect(calls.submit).not.toHaveBeenCalled()
 })
 
 it('keeps missing original input observation unknown without claiming non-application', async () => {

@@ -11,6 +11,7 @@ import { MailboxRecordRow } from '../src/renderer/src/components/MailboxReading'
 import { originalInputDeliveryConfirmed } from '@agentmux/core/input-receipt-projection'
 import * as messageGrammar from '@agentmux/core/agent-message-render'
 import { useAppStore } from '../src/renderer/src/store'
+import { api } from '../src/renderer/src/lib/api'
 import type { AgentSessionUserMessage, AgentTimelineItem } from '@agentmux/core'
 
 const dom = composerDOM()
@@ -289,6 +290,7 @@ it('reads native structured resources and pasted images through the shared body 
 
 
 it('keeps one delivery disclosure after the complete Pending body and reads original diagnostics only on demand', async () => {
+  const clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue()
   const pending = {id:'risk',text:longText,status:'deferred' as const,deliverable:true}
   const copy = vi.fn(async (_value: string) => true)
   const send = vi.fn()
@@ -329,7 +331,8 @@ it('keeps one delivery disclosure after the complete Pending body and reads orig
   expect(JSON.parse(original.textContent!)).toMatchObject({ error: recordedReason })
   expect(copy).not.toHaveBeenCalled()
   await act(async () => diagnostic.querySelector<HTMLButtonElement>('[aria-label="复制完整资料"]')!.click())
-  expect(copy).toHaveBeenCalledExactlyOnceWith(original.textContent)
+  expect(clipboard).toHaveBeenCalledExactlyOnceWith(original.textContent)
+  expect(copy).not.toHaveBeenCalled()
 
   await show({deliverable:false,error:undefined}, true)
   expect(info.textContent).toContain('绑定的 Run 不可用或已改变')

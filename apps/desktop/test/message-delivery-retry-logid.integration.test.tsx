@@ -128,11 +128,17 @@ it('carries the Core waiting and stop receipts through Composer, Outbox and comp
   expect(disclosure.textContent?.split('已保存 · 等待确认')).toHaveLength(2)
   expect(diagnostic.querySelector('[role="alert"]')).toBeNull()
   expect(action(diagnostic, '接回原等待').disabled).toBe(false)
-  await expand(diagnostic.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!)
-  await click(action(diagnostic, '复制诊断摘要'))
+  const technical = diagnostic.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!
+  const summary = action(diagnostic, '复制诊断摘要')
+  expect(technical.open).toBe(false)
+  expect(technical.contains(summary)).toBe(false)
+  expect(summary.textContent).toContain('复制诊断')
+  await click(summary)
   expect(copy.mock.calls[0]![0]).toContain(JSON.stringify(inputReceipt.ref.key))
   expect(copy.mock.calls[0]![0]).toContain('等待代次: 1')
   expect(copy.mock.calls[0]![0]).not.toContain('\"stack\"')
+  expect(technical.open).toBe(false)
+  await expand(technical)
   await click(action(diagnostic, '复制完整资料'))
   const exported = JSON.parse(copy.mock.calls[1]![0])
   expect(exported.inputReceipt).toEqual(inputReceipt)
@@ -162,14 +168,20 @@ it('copies the exact original native reason through mounted Outbox, with separat
   useAppStore.setState({ agentSteerQueues: { [sid]: [entry(originalOp, { inputReceipt, error: 'Old transport stopped' })] } })
   const before = structuredClone(original()), draft = dom.draft()
   await dom.render(<AgentSessionComposer sessionId={sid} />); await showMailbox()
-  const diagnostic = await openMailboxDiagnostic()
+  await expand(row().querySelector<HTMLDetailsElement>('.message-delivery-disclosure')!)
+  const diagnostic = row().querySelector('.message-delivery-failure')!
+  const technical = diagnostic.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!
   await click(action(diagnostic, '复制诊断摘要'))
-  expect(diagnostic.querySelector('[role="status"][data-copy-kind="summary"][data-copy-state="failed"]')).not.toBeNull()
+  const failed = diagnostic.querySelector('[role="status"][data-copy-kind="summary"][data-copy-state="failed"]')!
+  expect(failed.textContent).toContain('复制失败')
+  expect(technical.contains(failed)).toBe(false)
+  expect(technical.open).toBe(false)
   await click(action(diagnostic, '复制诊断摘要'))
   const brief = copy.mock.calls[1]![0]
   for (const value of [JSON.stringify(key), '等待代次: 7', 'original-connection-absent', '"truncated":true']) expect(brief).toContain(value)
   expect(brief).not.toContain('RECEIVED_NATIVE_STACK')
   expect(diagnostic.querySelector('[role="status"][data-copy-kind="summary"][data-copy-state="copied"]')!.textContent).toBe('诊断摘要已复制')
+  await expand(technical)
   await click(action(diagnostic, '复制完整资料'))
   const full = JSON.parse(copy.mock.calls[2]![0])
   expect(full.inputReceipt).toEqual(inputReceipt)
@@ -179,6 +191,76 @@ it('copies the exact original native reason through mounted Outbox, with separat
   expect(diagnostic.querySelector('[role="status"][data-copy-kind="full"][data-copy-state="copied"]')!.textContent).toBe('完整资料已复制')
   expect(original()).toEqual(before); expect(dom.draft()).toBe(draft); expect(submit).not.toHaveBeenCalled()
 })
+
+it('keeps a refused diagnostic copy in the original Mail record without adding a tool notice', async () => {
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockRejectedValueOnce(Error('OS clipboard refused'))
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  const before = structuredClone(queue())
+  await dom.render(<AgentSessionComposer sessionId={sid} />)
+  await showMailbox()
+  const diagnostic = await openMailboxDiagnostic()
+  await click(action(diagnostic, '复制完整资料'))
+  expect(copy).toHaveBeenCalledOnce()
+  expect(diagnostic.querySelector('[data-copy-kind="full"][data-copy-state="failed"]')?.textContent).toContain('复制失败')
+  await dom.click('[id$="-system-tab"]')
+  expect(dom.container.querySelector('[data-record-key^="notice:tool:"]')).toBeNull()
+  expect(document.querySelector('.composer-feedback')).toBeNull()
+  expect(queue()).toEqual(before)
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it.each(['stop', 'same wait', 'inspect', 'changed Run'] as const)('keeps tool retry bound to the original wait and execution (%s)', async kind => {
+  const key = { kind: 'prompt' as const, agentSessionId: sid, expectedRun: condition.expectedRun, submissionId: originalOp }
+  const waiting = (waitGeneration: number): AgentInputSubmissionReceipt => {
+    const ref = { key, waitGeneration }
+    return { key, ref, status: 'waiting', observation: 'rejoin-needed', persistence: 'confirmed', admission: null,
+      control: { ref, state: 'enabled', at: waitGeneration } }
+  }
+  const initial = waiting(1)
+  const stopping = kind === 'stop' || kind === 'same wait'
+  const inputReceipt: AgentInputSubmissionReceipt = stopping ? initial : { ...initial, status: 'unknown',
+    observation: 'closed', control: { ref: initial.ref, state: 'dispatch-authorized', gateId: 'original-gate', at: 1 } }
+  const first = entry(originalOp, { inputReceipt, inputIntakeStarted: true, promptCondition: null,
+    directInputControl: composerSession().control, directInputBinding: { expectedRun: key.expectedRun, admissionIntent: { kind: 'manual-actor' } } })
+  const stop = vi.spyOn(useAppStore.getState(), 'cancelAgentSteerPreparation').mockResolvedValue(true)
+  const inspect = vi.spyOn(useAppStore.getState(), 'resendRefusedAgentSteer').mockResolvedValue('unconfirmed')
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  const request = stopping ? stop : inspect
+  request.mockRejectedValueOnce(Error('Temporary read failure')).mockRejectedValueOnce(Error('Second failure'))
+  useAppStore.setState({ agentSteerQueues: { [sid]: [first] } })
+  await dom.render(<AgentSessionComposer sessionId={sid} />)
+  await click(action(card(), '查看原消息'))
+  await click(action(card(), stopping ? '停止等待' : '核对原投递'))
+  expect(request).toHaveBeenCalledExactlyOnceWith(sid, originalOp)
+  const feedback = document.querySelector('.composer-feedback')!
+  expect(feedback.querySelector('strong')?.textContent).toContain(stopping ? '停止等待未确认' : '核对原投递未完成')
+  expect(feedback.querySelector('.message-delivery-failure__next')?.textContent).toContain(stopping ? '是否仍在等待' : '不要重复发送')
+  // An unrelated queue update leaves this action valid.
+  const neighbor = entry('neighbor')
+  await act(async () => useAppStore.setState({ agentSteerQueues: { [sid]: [first, neighbor] } }))
+  const retry = () => action(document.querySelector('.composer-feedback')!, stopping ? '重试停止等待' : '再次核对')
+  await click(retry())
+  expect(request).toHaveBeenCalledTimes(2)
+  const stale = retry(), session = composerSession()
+  const next = kind === 'changed Run' ? first
+    : { ...first, inputReceipt: kind === 'same wait' ? { ...initial, observation: 'owned' as const } : waiting(2) }
+  await act(async () => {
+    if (kind === 'changed Run') useAppStore.setState({ sessions: [{ ...session, control: { ...session.control, run: { runId: 'new-run' } } }] })
+    else useAppStore.setState({ agentSteerQueues: { [sid]: [next, neighbor] } })
+    // Zustand already has the new facts, but the old button has not repainted.
+    stale.click()
+  })
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(stale.isConnected).toBe(false)
+  const current = action(card(), stopping ? '停止等待' : kind === 'inspect' ? '接回原等待' : '核对原投递')
+  expect(current.disabled).toBe(false)
+  await click(current)
+  expect(request).toHaveBeenCalledTimes(3)
+  expect(original()).toEqual(next)
+  expect(dom.draft()).toBe('Keep my draft')
+  expect(submit).not.toHaveBeenCalled()
+})
+
 afterEach(async () => {
   for (const release of releases.splice(0)) release()
   await act(async () => { await useAppStore.getState().flushAgentSteerQueue(sid) })
@@ -568,6 +650,12 @@ it('preserves the draft and all original queue records when admission refuses tw
   await settled(() => expect(api.sessions.recordDeliveryFailure).toHaveBeenCalledTimes(1))
   const firstRecord = (api.sessions.recordDeliveryFailure as ReturnType<typeof vi.fn>).mock.calls[0]![0] as DeliveryAttempt
   expect(firstRecord.stage).toBe('queue-admission')
+  const failure = document.querySelector('.composer-feedback .message-delivery-failure')!
+  const technical = failure.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!
+  const next = failure.querySelector('.message-delivery-failure__next')!
+  expect(technical.open).toBe(false)
+  expect(technical.contains(next)).toBe(false)
+  expect(next.textContent).toContain('草稿')
   const summary = async () => {
     const failure = document.querySelector('.composer-feedback .message-delivery-failure')!
     await expand(failure.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!)

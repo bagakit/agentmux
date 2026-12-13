@@ -62,7 +62,7 @@ it('shows concise preparation cause and state while preserving the original erro
   expect(container.querySelector('[aria-label="完整诊断原文"]')!.textContent).toBe(report)
 })
 
-it('the compact host presentation folds explanations without clipping original diagnostics or changing retry and copy receipts', async () => {
+it('the compact host presentation shows the next action and folds technical explanations without clipping original diagnostics or changing retry and copy receipts', async () => {
   const copy = vi.fn<(text: string) => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
   const retry = vi.fn(), error = failure(), diagnostic = log()
   await render(<MessageDeliveryFailure compact error={error} logId={logId} log={diagnostic} copyText={copy} onRetry={retry} />)
@@ -120,7 +120,7 @@ it('separates a known condition refusal from the original unknown delivery witho
   expect(result).toMatchObject({ kind: 'condition-changed', title: '发送条件已变化' })
   expect(result.state).toContain('本次尝试未写入')
   expect(result.state).toContain('此前的投递结果仍需核对')
-  expect(result.action).toContain('新消息')
+  expect(result.action).toContain('避免重复发送')
   expect(result.action).not.toContain('重试')
   expect(presentMessageDeliveryFailure({ error: Object.assign(error, { code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' }),
     inputUnconfirmed: true }).kind).toBe('unknown')
@@ -173,7 +173,7 @@ it('keeps named copy actions ahead of the diagnostic text and reports a failure 
   await act(async () => finishCopy(false))
   expect(full.textContent).toBe('复制完整资料')
   expect(document.activeElement).toBe(full)
-  expect([...technical.querySelectorAll('[role="status"]')].map(status => status.textContent)).toEqual(['复制失败，请重试或在详情中选取原文。'])
+  expect([...technical.querySelectorAll('[role="status"]')].map(status => status.textContent)).toEqual(['复制失败。请再点“复制完整资料”，或展开原文手动复制。'])
   await click('复制完整资料')
   expect(technical.querySelector('[data-copy-state]')?.textContent).toBe('完整资料已复制')
   expect(copy.mock.calls[0]![0]).toBe(copy.mock.calls[1]![0])
@@ -224,7 +224,7 @@ it('cannot let an old delayed clipboard completion acknowledge a different repor
   let release!: (copied: boolean) => void
   const copy = vi.fn(() => new Promise<boolean>(resolve => { release = resolve }))
   await render(<MessageDeliveryFailure error={failure()} logId={logId} copyText={copy} />)
-  await click(); expect(container.querySelector('[aria-label="复制诊断摘要"]')!.hasAttribute('disabled')).toBe(true)
+  await click(); expect(container.querySelector('[aria-label="复制诊断摘要"]')!.getAttribute('aria-disabled')).toBe('true')
   await render(<MessageDeliveryFailure error="A different original error" copyText={copy} />)
   await act(async () => release(true))
   expect(container.querySelector('[data-copy-state]')!.getAttribute('data-copy-state')).toBe('idle')
@@ -349,7 +349,8 @@ it('invalidates a delayed copy when only full source changes, even while the sum
   await render(<MessageDeliveryFailure error={second} copyText={copy} />)
   await act(async () => release(true))
   expect(container.querySelector('[data-copy-state]')!.getAttribute('data-copy-state')).toBe('idle')
-  expect(container.querySelector('[data-full-copy-state]')!.getAttribute('data-full-copy-state')).toBe('idle')
+  expect(container.querySelector('[data-copy-kind="full"]')).toBeNull()
+  expect(container.textContent).not.toContain('完整资料已复制')
 })
 
 it('keeps the two Clipboard actions separate and rejects stale results from the other action', async () => {
@@ -360,8 +361,8 @@ it('keeps the two Clipboard actions separate and rejects stale results from the 
   await click('复制完整资料')
   await act(async () => release(false))
   expect(container.querySelector('[data-copy-state]')!.getAttribute('data-copy-kind')).toBe('full')
-  expect(container.querySelector('[data-full-copy-state]')!.textContent).toBe('完整资料已复制')
-  expect(container.querySelector('[aria-label="复制诊断摘要"]')!.textContent).toBe('复制诊断')
+  expect(container.querySelector('.message-delivery-failure__details [data-copy-kind="full"]')!.textContent).toBe('完整资料已复制')
+  expect(container.querySelector('[aria-label="复制诊断摘要"]')!.textContent).toBe('复制诊断摘要')
   expect(copy.mock.calls[0]![0]).not.toContain('"stack"')
   expect(JSON.parse(copy.mock.calls[1]![0]).error.stack).toBeDefined()
 })
@@ -423,8 +424,8 @@ it('explains Core-owned first delivery after Session recovery without asking for
   await render(<MessageDeliveryFailure compact error={null} inputReceipt={inputReceipt} copyText={vi.fn()} />)
   expect(container.querySelector('section')!.dataset.kind).toBe('saved-waiting')
   expect(container.querySelector('.message-delivery-failure__heading')!.textContent).toBe('已保存 · 等待恢复')
-  expect(container.textContent).toContain('原 Session 语义恢复后自动继续首次投递')
-  expect(container.querySelector('.message-delivery-failure__next')!.textContent).toBe('可停止这一代等待。')
+  expect(container.textContent).toContain('原对话恢复后会自动继续首次投递')
+  expect(container.querySelector('.message-delivery-failure__next')!.textContent).toBe('无需重复发送。若不再需要，可停止等待。')
 })
 
 
@@ -546,4 +547,64 @@ it('distinguishes a confirmed recovery refusal from a missing ordinary input rec
   expect(report).not.toContain('未知')
   expect(messageDeliveryDiagnosticReport({ ...refusal, inputReceipt: savedInput() })).not.toContain('launchInput.state')
   expect(messageDeliveryDiagnosticReport({ error: null, errorCode: refusal.errorCode })).toContain('未收到 Core 输入回执')
+})
+
+it('offers the same summary and inline feedback before technical details in every density', async () => {
+  for (const props of [{ embedded: true }, { compact: true }, {}]) {
+    const copy = vi.fn<(text: string) => Promise<boolean>>().mockRejectedValueOnce(new Error('OS clipboard unavailable')).mockResolvedValueOnce(true)
+    const error = new Error('Failed while opening attachment')
+    await render(<MessageDeliveryFailure {...props} context="tool" error={error} copyText={copy} />)
+    const button = container.querySelector<HTMLButtonElement>('[aria-label="复制诊断摘要"]')!
+    expect(button.closest('details')).toBeNull()
+    expect(button.textContent).toContain('复制诊断摘要')
+    expect(container.querySelectorAll('[aria-label="复制诊断摘要"]')).toHaveLength(1)
+    expect(container.querySelector('details')!.open).toBe(false)
+    const full = container.querySelector('[aria-label="复制完整资料"]')!
+    expect(full.closest('details')).toBe(container.querySelector('details'))
+    expect(full.compareDocumentPosition(container.querySelector('pre[aria-label="诊断摘要"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await click()
+    expect(container.querySelector('[data-copy-state="failed"]')?.closest('details')).toBeNull()
+    await click()
+    expect(container.querySelector('[data-copy-state="copied"]')?.textContent).toContain('诊断摘要已复制')
+    expect(copy.mock.calls[0]).toEqual(copy.mock.calls[1])
+    expect(container.querySelector('details')!.open).toBe(false)
+  }
+})
+
+it('does not infer a zero-byte refusal from a changed condition code alone', () => {
+  const condition = { code: 'AGENT_PROMPT_CONDITION_CHANGED', message: 'changed' }
+  for (const controlFailure of [undefined, { disposition: 'unknown', confirmedInputBytes: 2 }]) {
+    const result = presentMessageDeliveryFailure({ error: { ...condition, controlFailure } })
+    expect(result.state).not.toContain('未写入')
+    expect(result.action).not.toContain('作为新消息发送')
+  }
+})
+
+it('keeps an exact stopped receipt ahead of a stale error, without confusing a stop with cancellation', () => {
+  const inputReceipt = { ...savedInput(), status: 'stopped' as const }
+  const error = { code: 'AGENT_PROMPT_CONDITION_CHANGED', controlFailure: { disposition: 'unknown', confirmedInputBytes: 1 } }
+  expect(presentMessageDeliveryFailure({ error, inputReceipt })).toMatchObject({ kind: 'stopped' })
+  expect(presentMessageDeliveryFailure({ error, inputSubmission: { status: 'stopped', observation: 'closed' } })).toMatchObject({ kind: 'stopped' })
+})
+
+it('keeps a clipboard or draft problem distinct from an unknown send result', () => {
+  const error = { code: 'STALE_AGENT_SESSION', message: 'stale', controlFailure: { disposition: 'unknown', confirmedInputBytes: 0 } }
+  const outcome = presentMessageDeliveryFailure({ error, context: 'tool', operation: 'move-to-draft' })
+  expect(outcome.title).toContain('移至草稿')
+  expect(outcome.state).toContain('原对话')
+  expect(outcome.action).toContain('草稿')
+  expect(outcome.action).not.toContain('发送')
+  expect(presentMessageDeliveryFailure({ error, context: 'tool', operation: 'copy' }).title).toContain('复制')
+})
+
+it('directs read-only history back to the conversation and never offers a replay after native adoption', async () => {
+  const inputReceipt = savedInput(), retry = vi.fn()
+  await render(<MessageDeliveryFailure embedded error={null} inputReceipt={inputReceipt} copyText={vi.fn()} />)
+  const next = container.querySelector('.message-delivery-failure__next')!
+  expect(next.textContent).toContain('回到原对话')
+  expect(next.textContent).not.toContain('停止等待')
+  await render(<MessageDeliveryFailure embedded nativeAdmitted error={null} inputReceipt={inputReceipt} onRetry={retry} copyText={vi.fn()} />)
+  expect(container.querySelector('section')?.dataset.kind).toBe('native-admitted')
+  expect(container.querySelector('.message-delivery-failure__actions')?.textContent).toBe('复制诊断摘要')
+  expect(retry).not.toHaveBeenCalled()
 })
