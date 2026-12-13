@@ -94,7 +94,25 @@ Continue a prepared, unclaimed handoff with `dispatch(ref, { gateId, key, confir
 
 ## Scheduling and observations
 
-The adapter indexes stable, live job objects by recipient. Mark a job requested before scheduling. A blocked storage retry fences later jobs. Priority moves only within an unprotected segment. A parked target can stay unrequested without blocking peers. A second schedule joins the running drain.
+The adapter indexes stable, live job objects by recipient. Mark a job requested before scheduling. A blocked storage retry fences later jobs. Priority moves only within an unprotected segment. A parked target can stay unrequested without blocking peers. A second schedule joins the running drain. Equal sequence numbers use the initial enumeration order, then the order of registration.
+
+- Use `schedule(recipient)` to read the current list. Repeated calls during a drain coalesce into one reconciliation when the current batch empties or reaches a barrier.
+- Use `schedule(recipient, job)` for each change that must affect the **next** selection. This includes insertion, removal, reordering, changes to a barrier and wakes of sleeping jobs. Mark a removed job cancelled before notifying. The scheduler rechecks the active job after it finishes. A changed object unknown to a basic adapter requires a snapshot to establish membership.
+- For a fully tracked host provide `incremental.has(recipient, job)`, a synchronous check against the exact live object. Start empty or seed existing work once with `schedule(recipient)`. Notify all changes, including cancellations while idle. A targeted wake then updates only the affected jobs, even across idle periods. A blocked queue retains the barrier and pending work. A failed index read rejects the drain and requires a new snapshot on the next wake.
+
+A host migrating from bare wakes must send the changed object for changes to order or membership during a drain. A bare wake alone cannot reveal an inserted barrier before the batch boundary. Keep authorization and effect checks in the writer.
+
+```ts
+const scheduler = new RecipientScheduler({
+  ...adapter,
+  incremental: { has: (recipient, job) => live.get(recipient)?.has(job) === true }
+})
+// After registering a job in the live set, request it and notify the scheduler.
+job.requested = true
+await scheduler.schedule(recipient, job)
+```
+
+The scheduler maintains three indexed min-heaps for ordinary work, priority work and fences. With constant-time host checks, one targeted update or selection costs O(log n) for n eligible jobs. Scheduling a whole batch costs O(n log n) plus the initial list read. A targeted wake does not enumerate unrelated sleepers in tracked mode. The [cost tests](test/scheduler-cost.test.mjs) count membership visits and host probes separately from delivery work.
 
 Use `requestRejoin(job)` during an active observation. When the probe fails, check `hasRejoin(job)` before retiring the observer or parking a timer. Preserve the request for one fresh pass. Cancel on explicit stop, revoked authority or replacement. Use `clearRejoin` when changing generations. The scheduler never persists credentials or transfers requests to replacement jobs. A failure handler must park, cancel or release its job. Diagnostic failures do not drop joined work. A failed diagnostic sink rejects the drain after eligible work completes. Parked timers are outside `waitForIdle()`.
 
