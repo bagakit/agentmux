@@ -2,8 +2,10 @@ import { chmod, mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AgentMuxStorageRecovery, recoveryDigest, recoveryDirectorySource, type RecoverySource } from '../src/storage-recovery.js'
+import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
+import { AgentMuxStorageRecovery, hashRecoveryFile, recoveryDigest, recoveryDirectorySource, type RecoverySource } from '../src/storage-recovery.js'
 import { openAgentMuxStorageRecovery } from '../src/storage-recovery-maintenance.js'
+import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
 
 const faults = vi.hoisted(() => ({ policyDirectory: '', afterValue: 0, observedManifest: '', manifestReads: 0, unreadableDirectory: '' }))
 vi.mock('node:fs/promises', async original => {
@@ -164,6 +166,84 @@ it('preserves the most recent complete point when the requested ordinary point h
   expect(plan.extraRetainedGenerations).toEqual([{ generationId: complete.generationId, createdAt: complete.createdAt, reasons: ['latest-complete'] }])
   expect((await owner.retentionApply(plan)).policy.ordinaryGenerations).toBe(1)
   expect((await owner.inspect(complete.generationId)).manifestHash).toBe(complete.manifestHash)
+})
+
+it.each([false, true])('preserves missing native history across an offline Session import and a cold retention sweep (supplement = %s)', async supplement => {
+  const f = await fixture()
+  const offline = new AgentMuxFileAgentSessionStore(join(f.root, 'offline.sqlite'))
+  await offline.initializeRuntimeAddress(async () => ({ runtimeId: namespace, signerPublicKey: null }))
+  const live = new AgentMuxFileAgentSessionStore(join(f.root, 'live.sqlite'))
+  const sessions = sessionRecoverySource(live)
+  if (supplement) await live.compareAndSwap(null, {
+    kind: 'agent', agentSessionId: 'wanted', run: { runId: 'run' }, providerId: 'codex', executorId: 'codex',
+    hostId: 'local', workspacePath: f.root, retiredRuns: [], hookBindingId: 'hook', hookToken: 'fixture',
+    nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'native', transcriptPath: f.original }, createdAt: 1, updatedAt: 1
+  })
+  const native: RecoverySource = { restoreMissing: f.source.restoreMissing!, id: 'provider.native', async capture(directory) {
+    const cut = await f.source.capture(directory)
+    return { ...cut, members: cut.members.map(member => ({ ...member, id: JSON.stringify(['wanted', member.id]) })),
+      gaps: [{ sourceId: this.id, memberId: 'unavailable', code: 'RECOVERY_NATIVE_LOCATOR_UNAVAILABLE' }] }
+  } }
+  const writer = open(f.directory, supplement ? [native, sessions] : [native], 5)
+  const original = await f.capture('only retained transcript', writer)
+  await unlink(f.original)
+  const partial = open(f.directory, [native])
+  await partial.capture()
+  const policy = { ordinaryGenerations: 1 }
+  expect((await writer.retentionPreview(policy)).removeGenerations).toEqual([])
+  await writer.dispose(); await partial.dispose()
+
+  const importer = open(f.directory, [sessions])
+  // A newer Session-only cut lets Core verify the original native binding.
+  if (supplement) await importer.capture()
+  const imported = await importer.importSessionBackup({ sourcePath: offline.path, sha256: (await hashRecoveryFile(offline.path)).sha256 })
+  const plan = await importer.retentionPreview(policy)
+  const retained = plan.extraRetainedGenerations.find(point => point.sources?.some(source => source.sourceId === native.id))
+  expect(retained).toMatchObject({ ...(supplement ? { proposed: true } : { generationId: original.generationId }),
+    sources: [{ sourceId: native.id, latestComplete: false, memberCount: 1 }] })
+  expect((await importer.retentionApply(plan)).reclaimedBytes).toBe(0)
+  const generation = await importer.inspect(retained!.generationId)
+  await importer.dispose()
+
+  const cold = open(f.directory, [native, sessions])
+  await cold.retentionApply(await cold.retentionPreview(policy))
+  expect((await cold.inspect(imported.generationId)).manifestHash).toBe(imported.manifestHash)
+  const request = { operationId: 'restore-native', generationId: generation.generationId, manifestHash: generation.manifestHash }
+  expect((await cold.restorePreflight(request)).state).toBe('prepared')
+  expect((await cold.restoreApply(request.operationId)).state).toBe('complete')
+  expect(await readFile(f.original, 'utf8')).toBe('only retained transcript')
+})
+
+it.each(['failed', 'pending'] as const)('keeps a %s source gap through omissions until a complete observation', async failure => {
+  const f = await fixture()
+  let phase: 'partial' | 'complete' | 'failed' | 'pending' = 'partial'
+  const source: RecoverySource = { id: f.source.id, async capture(directory) {
+    if (phase === 'failed') throw Object.assign(new Error('No files could be read'), { code: 'EIO' })
+    const cut = await f.source.capture(directory)
+    const gaps = phase === 'complete' ? [] : [{ sourceId: this.id, code: phase === 'pending' ? 'RECOVERY_CAPTURE_PENDING' : 'EIO' }]
+    return { ...cut, gaps }
+  } }
+  const owner = open(f.directory, [source], 5)
+  const old = await f.capture('only historical file', owner)
+  await unlink(f.original)
+  phase = 'complete'
+  await owner.capture()
+  phase = failure
+  const latest = await owner.capture()
+  expect(latest.gaps).toEqual([{ sourceId: source.id, code: failure === 'pending' ? 'RECOVERY_CAPTURE_PENDING' : 'EIO' }])
+  const other = open(f.directory, [])
+  await other.capture()
+  const policy = { ordinaryGenerations: 2 }
+  const plan = await other.retentionPreview(policy)
+  expect(plan.extraRetainedGenerations.map(point => point.generationId)).toContain(old.generationId)
+  await other.retentionApply(plan)
+  expect((await other.inspect(old.generationId)).manifestHash).toBe(old.manifestHash)
+
+  phase = 'complete'
+  await owner.capture()
+  await other.capture()
+  await expect(other.inspect(old.generationId)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(readFile(other.blobPath(recoveryDigest('only historical file')))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
 it('adopts an increased ordinary window for later captures without removing the currently available point', async () => {
