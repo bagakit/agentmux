@@ -295,6 +295,10 @@ Renderer 桥使用 Core [`conversation-changes`](../../packages/core/src/convers
 
 [`RecentFocusTimeline`](../../apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx) 只为已选择的 Context 挂载共同 view；已读 Context 的完整 frame 在呈现预算内保留，未选中的观察停放而不读取。淘汰以完整 frame 为单位，当前与 pin 的内容保留；Core 暂存的 view 已过期时明确显示错误，不把旧 frame 当成可继续的 cursor。Context 目录、已记录的工作区间与时间尺由 Focus owner 提供，不成为对话关联的来源。
 
+**时间轴的内容投影。** [Focus 片段规则](../../apps/desktop/src/renderer/src/lib/focus-work-clips.ts) 分开处理原消息、工作区间和封面。`focusClipCues` 从已读记录提取有归属的短摘录和惰性图片引用，`focusMessageCues` 按原记录 ID 保留逐条入口。`matchFocusClipCues` 只接纳区间与 Run 可唯一匹配的材料。`focusClipStory` 分别选择摘要、封面和按时刻排列的预览帧。纯图消息不会遮掉说明任务的提问。图像只与各自来源绑定，不根据同段出现推断问答关系。
+
+[消息标记](../../apps/desktop/src/renderer/src/lib/focus-message-markers.ts) 根据 Core 已投影的作者、输入、协作和通知身份分配图标，命中区域按原时间布局。A2A 和普通回复分开，其他 Agent 的消息不作为当前 Agent 的工作结果。时间、时长和未确认的边界由 [Focus 事件信息](../../apps/desktop/src/renderer/src/lib/focus-timeline-event-facts.ts) 在检视时生成。[Goal 执行时间轴](../../apps/desktop/src/renderer/src/components/GoalExecutionTimeline.tsx) 使用原尝试的请求、报告、执行人和核验项，只有打开预览才统计核验项。[胶片组件](../../apps/desktop/src/renderer/src/components/TimelineFilm.tsx) 复用已有可见帧和缓存。指针移动更新局部播放头，切帧时才换图，不触发会话查询。缩略图、头像、文字和悬停选择均不写入 Runtime，也不新增 JSON-RPC 或 CLI 能力。
+
 用户命名的阅读点由 [`SaveConversationLandmark`](../../apps/desktop/src/renderer/src/components/ConversationLandmarks.tsx) 经 Main 与公共控制服务写入 [`ConversationLandmarkStore`](../../packages/core/src/conversation-landmark-store.ts)，该 Store 只持引用元数据。`ConversationLandmarkList` 沿 SessionPane 的导航返回原记录。写入未确认时保留 operation 与暂存草稿，不另建一份已保存事实。
 
 资源读取沿 `SessionPane.readHistoryResource` → IPC → [`RuntimeController`](../../apps/desktop/src/main/runtime-controller.ts) → `sessionHistoryResource`。共同的 [`ConversationResourceImage`](../../packages/client-ui/src/components/ConversationResourceImage.tsx) 与 [`readSessionHistoryTextResource`](../../packages/core/src/session-history-content.ts) 校验记录、part、引用、完整 extent 与 digest。粘贴的图片另经 Main 受限的 [`readPastedImage`](../../apps/desktop/src/main/pasted-image-read.ts) 读取，它不能替代原生资源 owner。 已合并的含图输入有唯一且可见的原上传引用时，共同正文会在该引用位置读取对应的原生资源。冻结选区末尾的分隔空白留在原文中，读取按准确的引用和资源摘要进行。
