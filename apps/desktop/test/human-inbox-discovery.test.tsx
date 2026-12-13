@@ -126,7 +126,7 @@ it('keeps the exact ID and metadata choice after a failed save, and clears the c
   await verify()
   await click('Enter ID')
   await type('[aria-label="Conversation ID"]', 'oc_design')
-  await click('Metadata only')
+  await click('Details only')
   await click('Save and collect')
   expect(dom.container.textContent).toContain('Storage busy')
   expect(open).not.toHaveBeenCalled()
