@@ -20,7 +20,9 @@ function project(row: Record<string, unknown>, chat: string): ContextSignal {
     id: feishuIdentity(row.message_id), at: Number(row.create_time), senderId: feishuIdentity(sender.id), kind: 'other', text: ''
   }
   if (row.parent_id) event.parentId = feishuIdentity(row.parent_id)
-  if (row.thread_id) event.threadId = feishuIdentity(row.thread_id)
+  // A root groups replies but is not necessarily the immediate parent.
+  const thread = row.thread_id || row.root_id
+  if (thread) event.threadId = feishuIdentity(thread)
   if (row.update_time !== undefined) {
     if (typeof row.update_time !== 'string' || !/^\d+$/u.test(row.update_time)) return invalid()
     event.updatedAt = Number(row.update_time)

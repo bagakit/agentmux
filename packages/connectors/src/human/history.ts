@@ -19,7 +19,7 @@ function backfill(input: ContextRange) {
 
 function restore(source: ContextSource, cursor: string | null): Cursor {
   const now = Math.floor(Date.now() / 1000)
-  if (cursor === null) return { start: now - 86400, end: now }
+  if (cursor === null) return { start: now - 7 * 86400, end: now }
   let saved: Cursor & Pick<ContextSource, 'accountId' | 'channelId'>
   try { saved = JSON.parse(cursor) } catch { return invalid(source) }
   if (saved?.accountId !== source.accountId || saved.channelId !== source.channelId) return invalid(source)
