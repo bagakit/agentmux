@@ -29,7 +29,7 @@ it('delivers one short recall rule in daily Mote input and defers consolidation 
   expect(daily).toContain('Begin before drafting')
   expect(daily).toContain('Use finish receipts for the save')
   expect(daily).toContain('Inspect on uncertainty and before later reuse')
-  expect(daily).toContain('includeContent:true if authorized to read the note')
+  expect(daily).toContain('includeContent:"entry" only for the relevant scope')
   expect(daily).toContain('One-off exceptions and proposals leave defaults alone')
   expect(Buffer.byteLength(getAmuxProtocolTemplate('topic-context', 'mote-role'))).toBeLessThan(1800)
   const guide = agentMuxModuleSkill('mote')!
@@ -159,9 +159,15 @@ it('holds the withdrawn navigation in a subsequent Mote launch even with an omit
       previousTicket: registered.ticket!, previousLine: null, sourceRef: 'approved-new', path, indexRevision: cleaned.indexRevision! })
     const restored = await manageKnowledgeMemory(client, { ...scope, action: 'finish', ticket: later.ticket!,
       draft: { path, expectedResource: after.resource, expectedRevision: after.revision,
-        before: after.content.split('\n')[0]!, after: 'cold-15', keep: ['warm-8'] } })
+        before: after.content.split('\n')[0]!, after: '- `memory:cold` cold-15', keep: ['warm-8'] } })
     expect(restored.status).toBe('current')
-    expect(await launch('reapproved')).toContain('cold [inspect]')
+    const next = await launch('reapproved')
+    expect(next).toContain('cold [inspect]')
+    expect(next).not.toContain('cold-15')
+    expect(next).not.toContain('warm-8')
+    const isolated = await manageKnowledgeMemory(client, { ...scope, action: 'inspect', includeContent: 'entry' })
+    expect(isolated.content).toBe('- `memory:cold` cold-15')
+    expect(JSON.stringify(isolated)).not.toContain('warm-8')
     expect(await manageKnowledgeMemory(client, { ...scope, action: 'inspect' })).toMatchObject({
       recall: 'current', entryRevision: (await read(path)).revision })
     expect((await reviewKnowledgeMemory(client, scope)).status).toBe('unchanged')

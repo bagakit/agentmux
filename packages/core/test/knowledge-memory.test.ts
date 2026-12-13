@@ -85,7 +85,7 @@ it('persists an explicit omission across CLI processes, compares both arms witho
     expect(await run('dream', scope)).toMatchObject({ status: 'candidate', comparison: { pass: true, kind: 'replace' },
       adoption: 'requires-separate-decision', observation: { ticket: registered.ticket, status: 'omitted' } })
     expect(f.calls).toEqual(['read ' + index, 'read ' + index])
-    expect(await run('memory', { ...request, draft: f.draft() })).toMatchObject({ status: 'current', entry: { status: 'verified' } })
+    expect(await run('memory', { ...request, draft: f.draft('- `memory:east` 东区周五') })).toMatchObject({ status: 'current', entry: { status: 'verified' } })
     const inspect = { ...scope, action: 'inspect' }
     const metadata = await run('memory', inspect)
     expect(metadata).toMatchObject({ recall: 'current', entryRevision: hash(f.body(path)) })
@@ -93,10 +93,39 @@ it('persists an explicit omission across CLI processes, compares both arms witho
     f.calls.length = 0
     expect(await run('memory', { ...inspect, includeContent: true })).toEqual({ ...metadata, content: f.body(path) })
     expect(f.calls).toEqual(['read ' + index, 'read ' + path, 'read ' + index])
-    expect(f.body(path)).toBe('东区周五\n' + other)
+    expect(f.body(path)).toBe('- `memory:east` 东区周五\n' + other)
+    f.calls.length = 0
+    expect(await run('memory', { ...inspect, includeContent: 'entry' })).toEqual({ ...metadata, content: '- `memory:east` 东区周五' })
+    expect(f.calls).toEqual(['read ' + index, 'read ' + path, 'read ' + index])
     expect((await f.dream()).status).toBe('unchanged')
   } finally { await server.stop(); await rm(root, { recursive: true, force: true }) }
 }, 90_000)
+
+it('isolates the literal complete rule without falling back to surrounding text', async () => {
+  const target = '- `memory:east` 东区周五，节假日除外'
+  for (const [body, available] of [
+    [target + '\r\n- `memory:east.1` 相似范围', true],
+    ['东区周五', false],
+    ['- `memory:east.1` 同名不同范围', false],
+    [target + '\n- `memory:east` 冲突', false],
+    ['- `memory:east`   ', false]
+  ] as const) {
+    const f = fixture()
+    const pending = await f.submit(f.begin())
+    expect((await f.finish(pending.ticket!, f.draft(body))).status).toBe('current')
+    const read = () => f.submit({ ...scope, action: 'inspect', includeContent: 'entry' })
+    const result = await read()
+    expect(result.status).toBe('current')
+    if (available) expect(result.content).toBe(target)
+    else {
+      expect(result.code).toBe('ENTRY_NOT_ISOLATED')
+      expect(result).not.toHaveProperty('content')
+    }
+    f.data.set(path, other + '\n' + body)
+    expect(await read()).toMatchObject({ status: 'stale', recall: 'hold' })
+    expect(await read()).not.toHaveProperty('content')
+  }
+})
 
 it('returns the verified version only on explicit inspect, never on a stale or withdrawn read', async () => {
   const f = fixture()
