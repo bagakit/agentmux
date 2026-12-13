@@ -35,7 +35,7 @@ it('executes unrelated Mote schedules while their neighbor is held', async () =>
   manager.setMoteScheduleThreads({
     resource: async work => ({ path: join(directory, work.mote.spaceId), executors: () => [] }),
     dispatch,
-    hasUnpreparedOccurrence: () => false, reportingInput: async () => null,
+    reportingInput: async () => null,
     readHistory: async () => ({ coverage: 'recorded-inputs', entries: [], nextCursor: null })
   })
   let running: Promise<void> | undefined
@@ -139,6 +139,12 @@ it.each(['resumed', 'unsaved', 'unproven', 'handed-off'] as const)('reconciles t
       return
     }
     if (state === 'unsaved') {
+      const reads = vi.spyOn(f.client, 'inspectAgentInput')
+      try {
+        await manager.check(now += 60_000, scheduleId)
+        await manager.check(now += 60_000, scheduleId)
+        expect(reads.mock.calls.map(([input]) => input)).toEqual([{ key }, { key }])
+      } finally { reads.mockRestore() }
       expect((await rpc.call('schedule.inspect', { scheduleId })).schedule).toMatchObject({ nextCheckAt: due, lastOutcome: 'unknown' })
       expect(f.inner.kernel.input).not.toHaveBeenCalled()
       expect(submit).toHaveBeenCalledOnce()
@@ -167,7 +173,7 @@ it.each(['resumed', 'unsaved', 'unproven', 'handed-off'] as const)('reconciles t
   }
 })
 
-it.each(['lost-ack', 'gate', 'live-delivery', 'handoff', 'waiting', 'stopped', 'refused', 'unproven'] as const)(
+it.each(['lost-ack', 'gate', 'cancel', 'live-delivery', 'handoff', 'waiting', 'stopped', 'refused', 'unproven'] as const)(
   'separates a retired delivery Run from the next independent Thread occurrence (%s)', async mode => {
     const executor = { providerId: 'grok', executorId: 'grok' }
     const f = await rpcOwnerFixture(['worker'], undefined, () => executor)
@@ -178,9 +184,11 @@ it.each(['lost-ack', 'gate', 'live-delivery', 'handoff', 'waiting', 'stopped', '
     let now = 10_000
     const open = () => createMoteScheduleThreads({ path: join(f.root, 'threads.sqlite'), client: () => f.client,
       resource: async () => ({ path: f.root, executors: () => ['grok'] }), launch: async () => 'worker' })
-    const scheduler = () => new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')),
+    const storage = () => new ContinuousProgressLoopStore(join(f.root, 'loops.json'))
+    const store = storage()
+    const scheduler = (disk = storage()) => new ContinuousProgressLoopManager(disk,
       async () => { throw Error('Unexpected direct input') }, () => now)
-    const manager = scheduler()
+    const manager = scheduler(store)
     manager.setMoteScheduleThreads(open())
     const server = new AgentMuxControlServer({ socketPath: join(f.root, 'schedule.sock'), schedules: manager })
     let rpc: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
@@ -243,15 +251,60 @@ it.each(['lost-ack', 'gate', 'live-delivery', 'handoff', 'waiting', 'stopped', '
       const latest = due + 96 * 60_000
       if (mode === 'lost-ack' || mode === 'gate') {
         await manager.check(now = latest, scheduleId)
-        expect(await inspect()).toMatchObject(pending)
-        expect(submit).toHaveBeenCalledOnce()
+        const before = await inspect()
+        expect(before).toMatchObject(pending)
+        const reads = vi.spyOn(f.client, 'inspectAgentInput')
+        const claims = vi.spyOn(StatementSync.prototype, 'get')
+        const saves = vi.spyOn(store, 'save')
+        try {
+          await manager.check(now += 5_000, scheduleId)
+          expect({
+            claims: claims.mock.calls.filter(([id, at]) => id === scheduleId && at === due).length,
+            receipts: reads.mock.calls.map(([input]) => input),
+            saves: saves.mock.calls.length
+          }).toEqual({ claims: 1, receipts: [{ key }], saves: 0 })
+          expect(await inspect()).toEqual(before)
+          expect(submit).toHaveBeenCalledOnce()
+        } finally {
+          reads.mockRestore()
+          claims.mockRestore()
+          saves.mockRestore()
+        }
       }
       const old = (await f.store.readMetadata('worker'))!
       const { promptCompletionAdmission: _, terminalPromptSubmission: __, terminalPromptDelivery: ___, ...session } = old
       await f.store.compareAndSwap(old, { ...session, run: nextRun, retiredRuns: mode === 'unproven' ? [] : [old.run], updatedAt: old.updatedAt + 1 })
       await f.inner.registry.load('local')
       manager.setMoteScheduleThreads(open())
-      await manager.check(now = latest + 5_000, scheduleId)
+      if (mode === 'cancel') {
+        const original = f.client.inspectAgentCreation.bind(f.client)
+        const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+        vi.spyOn(f.client, 'inspectAgentCreation').mockImplementationOnce(async id => {
+          entered.resolve()
+          await release.promise
+          return original(id)
+        })
+        const checking = manager.check(now = latest, scheduleId)
+        try {
+          await entered.promise
+          await rpc.call('schedule.cancel', { scheduleId, expectedRevision: schedule.revision!, operationId: 'cancel-clock' })
+        } finally { release.resolve(); await checking }
+        expect(await inspect()).toMatchObject({ ...pending, status: 'stopped' })
+        expect(submit).toHaveBeenCalledOnce()
+        expect(write).not.toHaveBeenCalled()
+        return
+      }
+      if (mode === 'gate') {
+        const saves = vi.spyOn(store, 'save').mockRejectedValueOnce(Error('Could not save the next occurrence'))
+        try {
+          await expect(manager.check(now = latest + 15_000, scheduleId)).rejects.toThrow('Could not save the next occurrence')
+          expect(submit).toHaveBeenCalledOnce()
+          expect(manager.inspectLoop(scheduleId)?.pendingCompletion).toBeUndefined()
+          await manager.check(now, scheduleId)
+          expect(saves.mock.calls[1]?.[0][0]?.pendingCompletion?.operationId).toBe(`scheduled/${scheduleId}/${latest}`)
+          expect(saves.mock.invocationCallOrder[1]).toBeLessThan(submit.mock.invocationCallOrder[1]!)
+        } finally { saves.mockRestore() }
+      } else await manager.check(now = latest + 15_000, scheduleId)
       if (mode === 'waiting' || mode === 'live-delivery' || mode === 'handoff' || mode === 'unproven') {
         expect(await inspect()).toMatchObject(pending)
         expect(write).not.toHaveBeenCalled()
