@@ -1,6 +1,8 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { INBOX_CATEGORY_ID } from '@agentmux/core/spatial-graph'
+import { InboxWork } from './InboxWork'
 import { projectWorkspaces } from '../lib/workspace-projects'
 import { focusProjectZone, openDirectoryTopic, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import type { ProjectOverview } from '../lib/project-topic-navigation'
@@ -293,6 +295,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
     </section>
 
     <div className="project-home__grid">
+      {category.categoryId === INBOX_CATEGORY_ID ? <InboxWork spaceId={category.spaceId} /> : null}
       {recent.length ? <section className="project-home__card project-home__card--recent" aria-label="Recent work">
         <div className="project-home__card-heading"><span><TopicIcon size={14} />Recent work</span><small>{activeSessions ? `${activeSessions} active` : 'Start anywhere'}</small></div>
         <div className="project-home__recent-list">

@@ -99,10 +99,10 @@ export function useDesktopProjectCatalog() {
   return useAppStore(desktopProjectCatalog)
 }
 
-export async function focusProjectZone(spaceId: string, zoneId: string): Promise<void> {
+export async function focusProjectZone(spaceId: string, zoneId: string, position?: { tabId: string; regionId: string }): Promise<void> {
   try {
     const result = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: mintObjectId(),
-      operation: 'focus', target: { kind: 'space', spaceId, zoneId }, inputPolicy: 'preserve' })
+      operation: 'focus', target: { kind: 'space', spaceId, zoneId, ...position }, inputPolicy: 'preserve' })
     if (result.operation !== 'focus' || result.navigation.state === 'rejected' || result.navigation.state === 'unconfirmed') {
       const detail = result.operation === 'focus' ? result.issues.map(issue => `${issue.message} ${issue.recovery}`).join('\n') : ''
       throw new Error(detail || 'Zone navigation is unconfirmed. The original workface is kept. Inspect this Space and retry the exact Zone.')
