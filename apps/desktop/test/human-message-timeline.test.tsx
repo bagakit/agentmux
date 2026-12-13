@@ -919,3 +919,44 @@ it('requires an explicit import for a verified thread, preserves the original pa
   expect(messages('.hi-thread')).toEqual(['message known','message extra'])
   expect(collect).toHaveBeenCalledTimes(2)
 })
+
+it('opens saved history from a profile by exact sender across name changes and clears the identity', async () => {
+  history.mockResolvedValue({ source, next: null,
+    people: [{ senderId: 'reader', name: 'Maya', observedAt: 100 }],
+    events: [row('latest', 3, { senderName: 'Maya' }), row('namesake', 2, { senderName: 'Maya', senderId: 'Reader' }),
+      row('previous', 1, { senderName: 'Mei' })] })
+  await dom.render(<MessageTimeline item={{ ...item, canReadRichHistory: true }} collected={false} />)
+  await dom.click('[aria-label="View profile · Maya"]')
+  const from = document.querySelector<HTMLButtonElement>('.hi-profile-card button')!
+  await act(async () => from.click())
+  expect(document.querySelector('.hi-profile-card')).toBeNull()
+  expect(messages('.hi-archive-results')).toEqual(['message latest', 'message previous'])
+  await dom.click('[aria-label="Clear sender · Maya"]')
+  expect(messages('.hi-archive-results')).toContain('message namesake')
+  expect(new Set(methods)).toEqual(new Set(['context.history']))
+})
+
+it.each(['You', '我'])('resolves the sender filter %s from the confirmed account only', async alias => {
+  history.mockResolvedValue({ source, next: null, events: [row('local', 2), row('namesake', 1, { senderName: alias, senderId: 'other' })] })
+  await dom.render(<MessageTimeline item={{ ...item, selfSenderId: 'reader' }} collected={false} />)
+  await dom.click('.hi-open-archive')
+  const field = dom.container.querySelector<HTMLInputElement>('[aria-label="From sender"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, alias)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await dom.click('.hi-archive-search button[type="submit"]')
+  expect(messages('.hi-archive-results')).toEqual(['message local'])
+})
+
+it('ignores unrelated truncated messages before reading full bodies without losing page progress', async () => {
+  const local = row('local', 1, { senderName: 'Maya' })
+  const others = Array.from({ length: 19 }, (_, i) => row(String(i), 20 - i, { senderId: 'others', truncated: true }))
+  history.mockResolvedValue({ source, next: null, people: [{senderId:'reader', name:'Maya', observedAt:100}], events: [...others, local] })
+  await dom.render(<MessageTimeline item={{...item, canReadRichHistory:true}} collected={false} />)
+  await dom.click('[aria-label="View profile · Maya"]')
+  await act(async () => document.querySelector<HTMLButtonElement>('.hi-profile-card button')!.click())
+  expect(dom.container.querySelector('.hi-archive .hi-search-summary')?.textContent).toContain('1 match · 20 checked')
+  expect(messages('.hi-archive-results')).toEqual(['message local'])
+  expect(body).not.toHaveBeenCalled()
+})
