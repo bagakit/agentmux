@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { matchesMessage } from '../src/renderer/src/components/human-context/MessageSearch'
 import { expect, it, vi } from 'vitest'
 import { feishuMessageParts } from '../../../packages/connectors/src/human/feishu-content'
 import { api } from '../src/renderer/src/lib/api'
@@ -24,6 +25,7 @@ it('reads a card through the connector and the shared message DOM, preserving ma
   ]}})
   const card = {...row, kind:'card' as const, text}
   const message = {...card, parts:feishuMessageParts(card)!}
+  expect(matchesMessage(message,'example.org/brief',false)).toBe(true)
   await view(message, 'review')
   const root = dom.container
   expect(root.querySelector('strong [role=link] mark')?.textContent).toBe('review')

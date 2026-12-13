@@ -370,7 +370,7 @@ it('keeps previews in send order after backfill and crosses equal timestamps wit
   history.mockResolvedValueOnce({ source: first, events: [latest, old], next: old.sequence })
     .mockResolvedValueOnce({ source: first, events: [{ ...old, sequence: 999, id: 'peer', text: 'Same instant' }], next: null })
   await dom.render(<HumanInbox />)
-  expect(api.userContext.call).toHaveBeenCalledWith('context.sources', { previews: true, order: 'sent' })
+  expect(api.userContext.call).toHaveBeenCalledWith('context.sources', { previews: true, order: 'sent', rich:true })
   expect(rail()[0]?.title).toContain(first.accountId)
   await act(async () => rail()[0]!.click())
   await click('Earlier messages')
@@ -378,9 +378,9 @@ it('keeps previews in send order after backfill and crosses equal timestamps wit
   expect(log()).toContain('Same instant')
 })
 
-it('uses a single fallback for an older local reader and does not switch order mid-read', async () => {
+it('negotiates rich and sent fields on the first directory read and does not switch order mid-read', async () => {
   const unsupported = Object.assign(Error('Unsupported read'), { code: 'INVALID_CONTROL_REQUEST' })
-  vi.mocked(api.userContext.call).mockRejectedValueOnce(unsupported)
+  vi.mocked(api.userContext.call).mockRejectedValueOnce(unsupported).mockRejectedValueOnce(unsupported)
   history.mockRejectedValueOnce(unsupported)
     .mockResolvedValueOnce({ source: first, next: 14, events: [{ ...latest, truncated: true }] })
     .mockRejectedValueOnce(unsupported)
@@ -518,7 +518,7 @@ it('refreshes a selected conversation beyond the first directory page and discar
   directory.mockImplementation(async ({ source }) => source ? { sources: [updated], next: null } : page)
   history.mockResolvedValueOnce({ source: second, events: [incoming], next: null })
   await dom.click('[aria-label="Refresh conversations"]')
-  expect(directory).toHaveBeenLastCalledWith({ source: second, previews: true, order: 'sent' })
+  expect(directory).toHaveBeenLastCalledWith({ source: second, previews: true, order: 'sent', rich:true })
   expect(rail()).toHaveLength(2)
   expect(rail()[0]?.getAttribute('aria-current')).toBe('true')
   expect(rail()[0]?.textContent).toContain(incoming.text)
