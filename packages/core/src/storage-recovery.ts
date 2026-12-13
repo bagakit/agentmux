@@ -310,18 +310,22 @@ export class AgentMuxStorageRecovery {
     try { await rm(path, { recursive: true, force: true }) }
     catch (error) { this.stagingIssue ??= issueCode(error) }
   }
-  private async requireCaptureSpace(importSource?: string): Promise<void> {
-    try { await requireRecoverySpace(this.directory, 0n) }
-    catch (error) {
-      if (issueCode(error) !== 'RECOVERY_SPACE_UNAVAILABLE') throw error
-      try { await this.reclaimUnpublishedObjects(importSource) }
-      catch (cleanupError) { this.stagingIssue ??= issueCode(cleanupError) }
-      if (!importSource) {
-        try { await this.restoreOperations.reclaimAbandonedPreparations() }
-        catch (cleanupError) { this.stagingIssue ??= issueCode(cleanupError) }
-      }
-      await requireRecoverySpace(this.directory, 0n)
+  private async requireCaptureSpace({ selected, importSource }: { selected?: ReadonlySet<string>; importSource?: string }): Promise<void> {
+    // A snapshot can exceed the available space even above the reserve.
+    // Only a capacity check or SQLITE_FULL proves this. A watch can also report ENOSPC.
+    const retry = !importSource && this.latest?.gaps.some(({ sourceId, code }) =>
+      code === 'RECOVERY_SPACE_UNAVAILABLE' && (!selected || selected.has(sourceId)))
+    if (!retry) {
+      try { await requireRecoverySpace(this.directory, 0n); return }
+      catch (error) { if (issueCode(error) !== 'RECOVERY_SPACE_UNAVAILABLE') throw error }
     }
+    try { await this.reclaimUnpublishedObjects(importSource) }
+    catch (error) { this.stagingIssue ??= issueCode(error) }
+    if (!importSource) {
+      try { await this.restoreOperations.reclaimAbandonedPreparations() }
+      catch (error) { this.stagingIssue ??= issueCode(error) }
+    }
+    await requireRecoverySpace(this.directory, 0n)
   }
   private manifestPath(id: string): string { if (!/^[A-Za-z0-9_-]{1,100}$/u.test(id)) invalid('An exact recovery generation is required.'); return join(this.directory, 'generations', id + '.json') }
   blobPath(hash: string): string { if (!/^[a-f0-9]{64}$/u.test(hash)) invalid('Invalid recovery digest.'); return join(this.directory, 'objects', hash) }
@@ -365,7 +369,7 @@ export class AgentMuxStorageRecovery {
     return verified
   }
   private async captureGeneration(selected: ReadonlySet<string> | undefined, automatic: boolean, costs: Map<string, CaptureCost>): Promise<RecoveryGeneration> {
-    await this.requireCaptureSpace()
+    await this.requireCaptureSpace({ selected })
     const generationId = mintObjectId(), output = join(await this.captureStagingDirectory(), generationId)
     await mkdir(output, { recursive: true, mode: 0o700 })
     const manifest: RecoveryManifest = { schema: 'agentmux.recovery-generation.v1', generationId, namespace: this.namespace, createdAt: Date.now(), sources: [], gaps: [] }
@@ -547,7 +551,7 @@ export class AgentMuxStorageRecovery {
       for (const suffix of ['-wal', '-journal']) {
         try { if ((await lstat(request.sourcePath + suffix)).size > 0) invalid('The original has a live SQLite companion. Capture through its original owner instead.') } catch (error) { if (!absent(error)) throw error }
       }
-      await this.requireCaptureSpace(request.sourcePath)
+      await this.requireCaptureSpace({ importSource: request.sourcePath })
       const generationId = mintObjectId(), output = join(await this.captureStagingDirectory(), generationId)
       await mkdir(output, { recursive: true, mode: 0o700 })
       try {
