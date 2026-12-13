@@ -96,6 +96,8 @@ SQLite Store 的普通首窗在一次读事务内核定 captured 的原切点与
 
 已有两个原切点的相对实时追赶，自来源资格核对后并行读两路。临时窗口持有每路正在读取的原切点，仍经同一个窗口版本提交入口合并。已推进来源只续读自己的下一页。绑定观察允许同一有界读取跨 RPC 继续，取消向下传至 Provider 或 Store 的等候，切回时沿原窗口已接纳的版本重读。传输分片沿独立的冻结帧游标输送。
 
+联合刷新先收到一路空结果时，`unchanged` 和 `more` 同时出现表示另一路尚未交付。跟随最新的可见读者优先处理已排队的来源通知，否则立即从原切点普通续读，复用在途工作。刷新前开始的读取若迟到且为空，不能证明刷新后也无变化。有人等待时 Core 当场复查，无人等待时只保留待查切点，由下一次续读或刷新合并核对。
+
 声明 `changesCursor` 与 `replayCursor` 的 Provider（字段见 [`AgentSessionHistoryPage`](../../packages/core/src/types.ts)）从同一次冻结读取取得页快照的 changes 边界与页起点，通常经共享的 [`NativeJsonlHistoryReader`](../../packages/core/src/native-jsonl-history-reader.ts)；这避免了另做一次 checkpoint 时，checkpoint 与页读取之间同一 ID 的版本竞态。支持耐久变化读取的 Provider 在 `AgentProvider` 上声明 `readConversationChanges`（[agent-provider.ts](../../packages/core/src/agent-provider.ts)）。Pi 的 [`readPiConversationChanges`](../../packages/providers/src/pi/native-history.ts) 从切点之前的叶记录继续逐项校验 parent 关系；分支改变由 Reader 表达为来源 gap，之后的 Current 读取重新读取选中的分支。
 
 调用关联以每个 part 对其 scoped invocation 的 `invocation-member` 归属表达，单个成员也保留；`conversationInvocationId` 由对话语义包唯一定义。归属及其所在事件的版本，不依赖同一批是否读到另一个成员，公共 Reader 也不为此反查全部历史。相同的调用身份不合并父发言，也不表示未读的对端内容已经可读。
