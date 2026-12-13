@@ -101,7 +101,10 @@ function Avatar({ event, self }: { event: Message; self: string | undefined }) {
 
 function Sender({ event, self, source }: { event: Message; self: string | undefined; source: ContextSource }) {
   const label = senderLabel(event, self)
-  const caption = <bdi title={event.senderId}><MatchText text={label} /></bdi>
+  const recorded = event.senderName?.trim() || event.person?.name
+  const caption = <bdi title={recorded && recorded !== event.senderId ? recorded + ' · ' + event.senderId : event.senderId}>
+    <MatchText text={label} />
+  </bdi>
   if (!event.person) return caption
   const { name, observedAt } = event.person
   return <ConversationProfileTrigger className="hi-profile-trigger" label={'View profile · ' + label} title="Sender profile"

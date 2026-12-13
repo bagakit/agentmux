@@ -3,7 +3,7 @@ import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, SearchInput } from '@agentmux/client-ui/input'
 import type { HumanSource } from '@agentmux/core'
-import chart from '@agentmux/client-ui/brand/illustrations/concepts/human-source-map.avif'
+import reader from '@agentmux/client-ui/brand/illustrations/concepts/human-route-reader.webp'
 import { SettingsNavigation } from '../SettingsNavigation'
 import { HumanConnectorIcon, humanConnectorName, larkDocument } from '../settings/context/HumanConnectorCatalog'
 import { sourceKey } from '../settings/context/ContextConversation'
@@ -37,16 +37,20 @@ function ConversationRow({ row, selected, disambiguate, account, choose, collect
   const { latest, source } = row
   const adapter = humanConnectorName(source.adapterId)
   const identity = [row.displayName, adapter, source.accountId, source.channelId].filter(Boolean).join(' · ')
+  const author = latest && !latest.retained && !latest.deleted && latest.kind !== 'document'
+    ? latest.senderId === row.selfSenderId ? 'You' : latest.senderName?.trim()
+    : undefined
   return <button className="hi-row" aria-current={selected ? 'true' : undefined} onClick={choose}
     title={identity} aria-label={disambiguate ? identity : undefined}>
     <ConversationMark row={row} />
     <span className="hi-label">
       <span><bdi>{conversationTitle(row)}</bdi>{latest && <time title={new Date(latest.at).toLocaleString()}>{shortDate(latest.at)}</time>}</span>
       {disambiguate && <small>{adapter} · <bdi>{account}</bdi> · <bdi>{shortId(source.channelId)}</bdi></small>}
-      <span dir="auto">
+      <span className="hi-preview">
         {collecting ? 'Collecting…' : <>
-          {row.issue && <strong className="hi-retry-mark" title={row.issue}>Retry · </strong>}
-          {latest ? preview(latest) : row.collectedAt === null ? 'Not collected yet' : 'No saved records'}
+          {row.issue ? <strong className="hi-retry-mark" title={row.issue}>Retry · </strong> :
+            author && author !== row.displayName && <><bdi title={author}>{author}</bdi> · </>}
+          <span dir="auto">{latest ? preview(latest) : row.collectedAt === null ? 'Not collected yet' : 'No saved records'}</span>
         </>}
       </span>
     </span>
@@ -223,10 +227,12 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
       </div>
       <div className="hi-tools hi-rail-actions">
         <Button className="hi-find" onClick={() => discover(true)}>
-          Find a conversation
+          <SemanticIcon name="action.search" size={14} aria-hidden="true" />Find a conversation
         </Button>
         {navigation && <Button aria-label="Manage sources" title="Manage sources"
-          onClick={() => navigation.open('context-sources')}>Sources</Button>}
+          onClick={() => navigation.open('context-sources')}>
+          <SemanticIcon name="object.settings" size={14} aria-hidden="true" />Sources
+        </Button>}
       </div>
     </aside>
     {current && key ? <section className="hi-room" aria-label="Conversation" onKeyDown={event => {
@@ -242,23 +248,25 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           }}>
           <SemanticIcon name="navigation.back" size={16} aria-hidden="true" />{manage === key ? 'Chat' : 'Conversations'}
         </button>
-        <ConversationMark row={current} />
-        <div className="hi-room-title">
-          <h3 title={current.displayName || current.source.channelId}><bdi>{conversationTitle(current)}</bdi></h3>
-          <button className="hi-identity" aria-label="Conversation information and collection settings" title={[humanConnectorName(current.source.adapterId), current.source.accountId, current.source.channelId, current.collectedAt !== null &&
-              'Checked ' + new Date(current.collectedAt).toLocaleString()].filter(Boolean).join(' · ')} aria-expanded={manage === key}
-            onClick={() => settings(manage === key ? undefined : key)}>
-            <span className="hi-scope">
-              <span title={current.source.accountId}>{humanConnectorName(current.source.adapterId)} · <bdi>{accountLabel(current.source.accountId)}</bdi></span>
-              <span data-automatic={current.enabled && !!current.continuous}>{!current.enabled ? 'Collection off' : current.continuous ? 'Background' : 'On demand'}</span>
-              <span>{isDocument ? 'Latest edit only' :
-                current.retention === 'metadata' ? 'Text off' : 'Full messages'}</span>
-              {current.savedSpan !== undefined && <span title="Earliest and latest saved records may have gaps between them.">
-                {current.savedSpan && 'Saved span · '}{savedSpanLabel(current.savedSpan, true)}
-              </span>}
-            </span>
-            <SemanticIcon name="status.info" size={13} aria-hidden="true" />
-          </button>
+        <div className="hi-room-heading">
+          <ConversationMark row={current} />
+          <div className="hi-room-title">
+            <h3 title={current.displayName || current.source.channelId}><bdi>{conversationTitle(current)}</bdi></h3>
+            <button className="hi-identity" aria-label="Conversation information and collection settings" title={[humanConnectorName(current.source.adapterId), current.source.accountId, current.source.channelId, current.collectedAt !== null &&
+                'Checked ' + new Date(current.collectedAt).toLocaleString()].filter(Boolean).join(' · ')} aria-expanded={manage === key}
+              onClick={() => settings(manage === key ? undefined : key)}>
+              <span className="hi-scope">
+                <span title={current.source.accountId}>{humanConnectorName(current.source.adapterId)} · <bdi>{accountLabel(current.source.accountId)}</bdi></span>
+                <span data-automatic={current.enabled && !!current.continuous}>{!current.enabled ? 'Collection off' : current.continuous ? 'Background' : 'On demand'}</span>
+                <span>{isDocument ? 'Latest edit only' :
+                  current.retention === 'metadata' ? 'Text off' : 'Full messages'}</span>
+                {(manage !== key || isDocument) && current.savedSpan !== undefined && <span title="Earliest and latest saved records may have gaps between them.">
+                  {current.savedSpan && 'Saved span · '}{savedSpanLabel(current.savedSpan, true)}
+                </span>}
+              </span>
+              <SemanticIcon name="status.info" size={13} aria-hidden="true" />
+            </button>
+          </div>
         </div>
         {current.enabled && manage !== key && <div className="hi-collect-actions">
           {!collecting && !isDocument && (pendingDates || canImport && (needsText || !current.more)) &&
@@ -306,10 +314,10 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           onImport={canImport ? () => settings(key) : undefined} />
       </div>
     </section> : <div className="hi-welcome">
-      <img src={chart} alt="" draggable={false} />
-      <h3>{rows.length ? 'Open a conversation' : 'Your conversations, together'}</h3>
-      <p>{rows.length ? 'Read saved messages, explore threads and see which messages triggered a Hook. Reading here won’t change read status on the platform.'
-        : 'Find a conversation to save messages on this device. You choose what to collect and what to share.'}</p>
+      <img src={reader} alt="" draggable={false} />
+      <h3>{rows.length ? 'Select a conversation' : 'Read your saved chats here'}</h3>
+      <p>{rows.length ? 'Reading saved messages here won’t mark them as read on the platform.'
+        : 'Choose conversations to save on this device. You decide what to share.'}</p>
       {!rows.length && <Button variant="primary" onClick={() => discover(true)}>Find a conversation</Button>}
     </div>}
   </div>

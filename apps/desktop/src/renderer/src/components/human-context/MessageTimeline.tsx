@@ -241,8 +241,8 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
       <MessageSearchBar search={search} page={page} scan={scan} threadOpen={!!active}
         filter={filter} backToResults={backToResults}>
         {browse && <button className="hi-open-archive" ref={archiveButton} aria-label="Search saved history"
-          title="Search by sender, date, media, files or links" onClick={() => { scan.stop(); browse({query,hooks}) }}>
-          <SemanticIcon name="action.filter" size={15}/><span>History</span>
+          title="Search saved history by sender, date, media, files or links" onClick={() => { scan.stop(); browse({query,hooks}) }}>
+          <SemanticIcon name="object.history" size={15} aria-hidden="true" /><span>History</span>
         </button>}
         {!anchor && !folded && stream.jump && <ConversationLatestButton label={stream.jump} onClick={stream.latest} />}
       </MessageSearchBar>
