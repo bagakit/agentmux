@@ -17,6 +17,7 @@ import { GRAPHITE_THEME, mountThemeRuntime, previewTheme, type ThemeDocument } f
 import { semanticIconHref, type SemanticIconId } from '@agentmux/client-ui/icons'
 import { FilePathLabel } from '../src/renderer/src/components/FilePathLabel'
 import { mountMonacoIcons } from '../src/renderer/src/lib/monaco-icons'
+import { mountExcalidrawIcons } from '../../../packages/editor-extensions/src/ui/excalidraw-icons'
 
 let host: HTMLDivElement, root: Root, releaseTheme: () => void
 const cleanups: Array<() => void> = []
@@ -86,6 +87,45 @@ function maskSvg(style: HTMLStyleElement, machineId: string): Document {
   expect(svg.querySelector('svg')).not.toBeNull(); expect(svg.querySelector('parsererror')).toBeNull()
   return svg
 }
+
+it('updates only the editor stylesheets that consume the changed drawing, pen or color', () => {
+  cleanups.push(mountMonacoIcons(), mountExcalidrawIcons())
+  const monaco = document.querySelector<HTMLStyleElement>('style[data-monaco-semantic-icons]')!
+  const drawing = document.querySelector<HTMLStyleElement>('style[data-excalidraw-semantic-icons]')!
+  const originalMonaco = monaco.firstChild!, originalDrawing = drawing.firstChild!
+  expect(originalMonaco.textContent).toContain('.monaco-editor')
+  expect(originalDrawing.textContent).toContain('.excalidraw')
+
+  const theme = themeWithPaths(['status.presence-working', 'status.presence-done'])
+  const apply = () => expect(previewTheme(theme, window, 'light').applied).toBe(true)
+  apply()
+  theme.icons = Object.fromEntries(Object.entries(theme.icons).reverse())
+  apply()
+  expect(monaco.firstChild).toBe(originalMonaco)
+  expect(drawing.firstChild).toBe(originalDrawing)
+
+  theme.icons['editor.fold'] = { kind: 'paths', paths: [{ d: 'M4 4H20' }] }
+  apply()
+  expect(maskSvg(monaco, 'fold').querySelector('path')?.getAttribute('d')).toBe('M4 4H20')
+  expect(drawing.firstChild).toBe(originalDrawing)
+  const changedMonaco = monaco.firstChild
+
+  for (const [id, d] of [['action.open-external', 'M3 3H15'], ['control.select-open', 'M5 5H17']] as const) {
+    theme.icons[id] = { kind: 'paths', paths: [{ d }] }
+    apply()
+    expect(drawing.textContent).toContain(encodeURIComponent(d))
+    expect(monaco.firstChild).toBe(changedMonaco)
+  }
+  theme.variants.light.colors.text = '#112233'
+  apply()
+  expect(drawing.textContent).toContain('%23112233')
+  expect(monaco.firstChild).toBe(changedMonaco)
+
+  theme.iconStyle.strokeWidth = 2.5
+  apply()
+  expect(maskSvg(monaco, 'fold').documentElement.getAttribute('stroke-width')).toBe('2.5')
+  expect(drawing.textContent).toContain(encodeURIComponent('stroke-width="2.5"'))
+})
 
 it('the actual Monaco mask owner separates settings from tools and follows one root update without replacing its style', async () => {
   const release = mountMonacoIcons(window); cleanups.push(release)
