@@ -154,6 +154,16 @@ it('keeps unconfirmed Tabs visible without guessing a project and preserves the 
   expect(dom.container.querySelector('.launcher-environment__path')?.textContent).toBe(folder.path)
 })
 
+it('keeps a single directory project heading for a managed Topic in Tabs even without a saved owner', async () => {
+  const tab = { ...active, space: { ...address(roadmap), spaceId: folderSpace }, topicId: roadmap.id }
+  useAppStore.setState({ tabs: { [active.id]: tab }, workbenchSpaceSelection: null })
+  await dom.render(<TabBoard />)
+  const triggers = dom.container.querySelectorAll(`[aria-label="New Agent · ${folder.name}"]`)
+  expect(triggers).toHaveLength(1)
+  expect(triggers[0]?.closest('[data-focus-workface-project]')?.getAttribute('data-focus-workface-project')).toBe(folderSpace)
+  expect(triggers[0]?.closest('[data-focus-workface-project]')?.querySelector('[data-focus-workface-tab]')).toBeTruthy()
+})
+
 it('uses the entire project intersection when Tabs shows a shared Topic', async () => {
   const shared = { ...active, space: address(target), topicId: target.id }
   useAppStore.setState({ tabs: { [active.id]: shared }, workbenchSpaceSelection: selectedHome })

@@ -77,7 +77,7 @@ it('restores the same Home from Focus and public selection even with other Proje
     .map(item => ({ ...item, spaceId: mote.spaceId }))
   expect(extra).toHaveLength(1)
   const directory = focusWorkfaceDirectory({ ...catalog, spaces: [...catalog.spaces, mote], locations: [...catalog.locations, ...extra] },
-    observed.config!.workspaces, observed.spaceZoneBindings)
+    observed.config!.workspaces, { bindings: observed.spaceZoneBindings, categories: observed.topicCategories })
   expect(directory.projects.find(item => item.key === spaceId)?.rows.map(row => row.occurrence.tabId)).toEqual([reference.tabId])
 })
 
