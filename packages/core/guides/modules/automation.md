@@ -107,6 +107,9 @@ accepted input in the same Session and Run. A number alone grants no access.
 Use next as after. For an exact match pass its sequence to hit. Only full grants expose a full
 current original. Previews of structured text or native mentions can be withheld. With around,
 before and after select bounded previews of adjacent shared arrivals, never personal-only items.
+Adjacent arrivals may be backfilled or from a different thread. Use a parent or thread ID
+to establish a reply relationship. A resource ID is a reference. The personal attachment
+reader is unavailable to Motes, so do not claim to have seen image contents from a hit.
 Checks never move the Main review position. Missing, replaced and withdrawn items stay unavailable.
 
 ## Private mention review (optional)
