@@ -21,7 +21,7 @@ import { useSpaceContentPresentation } from '../lib/space-content-presentation'
 import { useCalendarReceipts } from '../lib/mote-calendar-receipts'
 import { threadLabels } from '../lib/mote-automation'
 import { calendarPreviewAt, useCalendarHooks, type CalendarPreviewLine } from '../lib/mote-calendar-hooks'
-import { calendarDayWindow, calendarHourWindows } from '../lib/calendar-windows'
+import { calendarDayWindow, calendarHourWindows, dayStart } from '../lib/calendar-windows'
 import { calendarScheduleGroups } from '../lib/mote-calendar-range'
 import { SurfaceModeSwitch } from './SurfaceModeSwitch'
 import { ScheduleArrangementRow, scheduleCalendarLabel, scheduleRuleLabel, scheduleStateLabel } from './ScheduleArrangementRow'
@@ -224,7 +224,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const timed = mode !== 'month' && mode !== 'upcoming'
   const gridStart = mode === 'week' ? periodDate.startOf('week') : timed ? periodDate : start.minus({ days: start.weekday - 1 })
   const cellCount = mode === 'week' ? 7 : mode === 'three-days' ? 3 : mode === 'day' ? 1 : Math.ceil((start.weekday - 1 + start.daysInMonth!) / 7) * 7
-  const windowFrom = gridStart.startOf('day').toMillis(), windowTo = gridStart.plus({ days: cellCount }).startOf('day').toMillis()
+  const windowFrom = dayStart(gridStart), windowTo = dayStart(gridStart.plus({ days: cellCount }))
   const minute = Math.floor(now / 60000) * 60000
   const occurrences = useMemo(() => active && mode !== 'upcoming'
     ? projectScheduleOccurrences(visibleRecords, { from: windowFrom, to: windowTo }, minute)
@@ -245,7 +245,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     const groups = calendarScheduleGroups(items, byId, minute)
     return [key, { items, window, groups, planned: groups.reduce((sum, group) => sum + group.planned, 0) }]
   }) : []), [active, hourWindows, occurrences, byId, minute])
-  const bucketStarts = useMemo(() => timed ? Array.from(hourWindows.values(), window => window.from) : visibleDates.map(date => date.toMillis()), [timed, hourWindows, visibleDates])
+  const bucketStarts = useMemo(() => timed ? Array.from(hourWindows.values(), window => window.from) : visibleDates.map(dayStart), [timed, hourWindows, visibleDates])
   const forecasts = useMemo(() => new Map([...(timed ? hourly : days).values()].map(slot => [slot.window.from, slot.groups])),
     [timed, hourly, days])
   const dueLabel = useCallback((record: ContinuousProgressLoop) => scheduleStateLabel(record, minute), [minute])
@@ -533,7 +533,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
           {visibleDates.map(date => {
             const key = date.toISODate()!, day = days.get(key)
             const planned = day?.planned ?? 0
-            const preview = timed ? undefined : calendarPreviewAt(date.toMillis(), history.cells, hooks.buckets)
+            const preview = timed || !day ? undefined : calendarPreviewAt(day.window.from, history.cells, hooks.buckets)
             const lines = preview?.lines ?? [], count = preview?.count ?? 0
             return <div className="mote-calendar__cell" key={key} data-outside-month={mode === 'month' && date.month !== start.month} data-selected={selected === key} data-today={key === today}
               onClick={event => { if (!(event.target as HTMLElement).closest('button')) prepare(event.currentTarget.querySelector('button') ?? event.currentTarget, date) }}>

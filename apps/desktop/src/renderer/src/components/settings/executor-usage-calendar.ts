@@ -1,5 +1,5 @@
 import { DateTime } from 'luxon'
-import { calendarHourWindows } from '../../lib/calendar-windows'
+import { calendarHourWindows, dayStart } from '../../lib/calendar-windows'
 import type { AgentModelUsage } from '@agentmux/core'
 
 export type UsageResponse = AgentModelUsage['responses'][number]
@@ -16,12 +16,6 @@ export type UsageCell = {
 
 export function hasReportTime(response: UsageResponse): response is UsageResponse & { at: number } {
   return response.at !== undefined && Number.isFinite(new Date(response.at).getTime())
-}
-
-// Resolve each civil boundary independently. A skipped midnight can shift to 01:00,
-// and a repeated midnight starts at its first occurrence regardless of the anchor.
-function dayStart(date: DateTime): number {
-  return Math.min(...date.startOf('day').getPossibleOffsets().map(time => time.toMillis()))
 }
 
 /** Calendar positions are civil dates and local clock hours, not elapsed-hour offsets.
