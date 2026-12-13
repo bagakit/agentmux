@@ -26,7 +26,9 @@
     "main-reply-isolation": "packages/connectors/test/mote-creator-main.integration.test.ts",
     "human-automation": "packages/connectors/test/human-automation.test.ts",
     "feishu-cli": "packages/connectors/test/feishu-cli.test.ts",
-    "human-discovery": "packages/connectors/test/human-discovery.test.ts"
+    "human-discovery": "packages/connectors/test/human-discovery.test.ts",
+    "retained-message-fields": "packages/connectors/test/adaptive-intake-consumer.test.ts",
+    "retained-fields-reopen": "packages/connectors/test/adaptive-intake-restart.test.ts"
   },
   "coverage": {
     "performance": [
@@ -46,7 +48,8 @@
       "main-reply-isolation",
       "human-automation",
       "feishu-cli",
-      "human-discovery"
+      "human-discovery",
+      "retained-message-fields"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -58,5 +61,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "5328e6648efb665a52ffdd86d964942bb408cc85001921a2768ef087b5261ea2"
+  "revision": "4be7b9e74cc4f499956def00bccb7ac38c700d2887971522322b4c2cd5fe3f78"
 }

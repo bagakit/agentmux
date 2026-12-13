@@ -73,7 +73,8 @@
     "note-raw-source": "packages/client-ui/test/note-raw-block.test.tsx",
     "conversation-detail-editor": "apps/desktop/test/conversation-detail-editor.test.tsx",
     "theme-preview-runtime": "apps/desktop/test/theme-editor-runtime.test.tsx",
-    "input-failure-explanation": "packages/client-ui/test/message-delivery-failure.test.tsx"
+    "input-failure-explanation": "packages/client-ui/test/message-delivery-failure.test.tsx",
+    "mailbox-window-cost": "packages/client-ui/test/input-mailbox-cost.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -116,7 +117,8 @@
       "composer-completion-editor",
       "composer-editing-frames",
       "composer-stream",
-      "note-message-previews"
+      "note-message-previews",
+      "mailbox-window-cost"
     ],
     "fluency": [
       "focus-dense-map",
@@ -176,7 +178,8 @@
       "note-raw-source",
       "conversation-detail-editor",
       "theme-preview-runtime",
-      "input-failure-explanation"
+      "input-failure-explanation",
+      "mailbox-window-cost"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -185,7 +188,7 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "ac31f0c924ba0b5774a4971e57e1cf7eb84a3bddcf4b4248404bebafd7b89415",
+  "revision": "e13e93f625ac6869faa3e5843b3e4aae30a695de1a4db9343c981e78403c0475",
   "benchmarks": {
     "composer-editing": {
       "config": "packages/client-ui/test/composer-editing.config.mts",
