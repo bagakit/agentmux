@@ -14,7 +14,9 @@ const changes: Record<string, Edits | Edits[]> = {
   'spatial-ignore-newer-point': { file: 'spatial-state.ts', edits: [['if (previous.revision > point.revision)', 'if (false)']] },
   'spatial-owner-unenrolled': { file: 'storage-recovery-maintenance.ts', edits: [["if (source.id === 'core.spatial') enrolled.set", "if (false) enrolled.set"]] },
   'headless-empty-after-recovery': { file: 'headless-runtime.ts', edits: [['if (await retainedSessionRecovery(stateDirectory, storePath)) throw', 'if (false) throw']] },
-  'read-unrelated-artifacts': { file: 'storage-recovery.ts', edits: [['if (selected === undefined || selected.has(key)) await this.verifyObject(member, force)', 'await this.verifyObject(member, force)']] },
+  'read-unrelated-artifacts': { file: 'storage-recovery.ts', edits: [['if (selected === undefined || selected.has(key)) {', '{']] },
+  'rehash-shared-references': { file: 'storage-recovery.ts', edits: [['forced !== undefined && !forced.has(member.sha256)', 'force']] },
+  'ignore-object-size': { file: 'storage-recovery.ts', edits: [['!Number.isSafeInteger(member.bytes) || before.size !== BigInt(member.bytes)', 'false']] },
   'operation-without-lock': { file: 'storage-recovery.ts', edits: [["return await this.withOwnerLock('write', () => this.restoreOperations.preflight(request))", 'return await this.restoreOperations.preflight(request)']] },
   'arm-manual-capture': { file: 'storage-recovery.ts', edits: [['    const scheduler = this.scheduler\n', '    const scheduler = this.automaticScheduler()\n']] },
   'republish-on-maintenance-error': { file: 'storage-recovery.ts', edits: [['const same = automatic && previous', 'const same = automatic && !this.maintenanceIssue && previous']] },
@@ -109,6 +111,7 @@ const changes: Record<string, Edits | Edits[]> = {
   'race-private-split': { file: 'agent-session-store.ts', edits: [['if (split) await waitForSessionSplit(split, signal)', '/* Commit during a shared extent split. */']] },
   'leave-live-extents-shared': { file: 'agent-session-store.ts', edits: [['isolateSourceWrites: completion => trackSessionSplit(path, completion)', '/* Defer separation to the foreground commit. */']] },
   'rewrite-session-clone': { file: 'native-file-clone.ts', edits: [['Buffer.alloc(Number(current.blksize))', 'Buffer.alloc(Number(current.size))']] },
+  'invalidate-separated-cut': { file: 'native-file-clone.ts', edits: [['await prepared', "await prepared; if (nativeDataGeneration(source) !== generation) throw new AgentMuxError('Late write', 'AGENT_SESSION_HISTORY_BUSY')"]] },
   'ignore-session-clone-generation': { file: 'agent-session-store.ts', edits: [['if (cut.dataGeneration === generation) return true', 'return true']] },
   'recopy-unrelated': { file: 'storage-recovery.ts', edits: [['if (selected && !selected.has(source.id) && previous && (retainedSource || this.scheduler?.deferred(source.id)))', 'if (false)']] },
   'recopy-confirmed-members': [{ file: 'storage-snapshot.ts', edits: [

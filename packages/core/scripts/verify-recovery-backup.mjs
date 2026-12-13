@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), mode = process.argv[2]
-const expectedCount = mode === '--restore' ? 23 : 81, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
+const expectedCount = mode === '--restore' ? 23 : 83, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
 assert.ok(['--capture', '--restore'].includes(mode), 'Select one exact backup owner gate')
 if (process.argv.includes('--verify-existing-proof')) {
   const { readdir } = await import('node:fs/promises')
@@ -96,6 +96,7 @@ try {
     ['ignore-rechecked-bytes', 'charges every completed digest'], ['drop-racing-cohort', 'retries a changed native cohort'],
     ['publish-idle-cut', 'keeps the previous cut on a notification'], ['repeat-slow-source', 'paces expensive successful sources'],
     ['read-manifests-twice', 'charges retention object checks'], ['sqlite-default-steps', 'bounds synchronous volume checks'],
+    ['rehash-shared-references', 'shared recovery object'], ['ignore-object-size', 'shared recovery object'],
     ['probe-repeated-references', 'charges retention object checks'], ['ignore-concurrent-disk-use', 'yields SQLite staging'],
     ['invalidate-verified-session-cut', 'original automatic Session snapshot'],
     ['lose-concurrent-session-write', 'original automatic Session snapshot'],
@@ -128,6 +129,7 @@ try {
       ['race-private-split', 'pending extent split'],
       ['leave-live-extents-shared', 'original automatic Session snapshot'],
       ['rewrite-session-clone', 'original automatic Session snapshot'],
+      ['invalidate-separated-cut', 'during private extent separation'],
       ['hold-session-clone-lock', 'admits a second Store write after'],
       ['ignore-session-clone-generation', 'admits a second Store write before'],
       ['abandon-interrupted-session-lock', 'admits a second Store write after']

@@ -710,6 +710,47 @@ it('keeps the original automatic Session snapshot and retries a racing write wit
   } finally { vi.useRealTimers() }
 })
 
+it('keeps the automatic Session snapshot when another process commits during private extent separation', async () => {
+  const path = await root(), store = new AgentMuxFileAgentSessionStore(join(path, 'sessions.sqlite'))
+  const original = normalizeStoredAgentSession({ kind: 'agent', agentSessionId: 'existing', providerId: 'codex', executorId: 'codex',
+    hostId: 'local', workspacePath: path, run: { runId: 'original' }, retiredRuns: [], createdAt: 1, updatedAt: 1, hookBindingId: 'binding', hookToken: 'token' })
+  await store.compareAndSwap(null, original)
+  if (!await qualifiedSessionClone(store.path)) return
+  await unlink(join(path, 'probe'))
+  const recovery = owner(path, [sessionRecoverySource(store)])
+  const online = control.beforeBackup = vi.fn(async () => {})
+  // A different process shares the Store lock but not the local split wait.
+  control.splitWrite = async () => {
+    control.splitWrite = undefined
+    const child = spawn(process.execPath, ['--no-warnings', '--experimental-loader',
+      fileURLToPath(new URL('./helpers/prompt-receipt-source-loader.mjs', import.meta.url)),
+      fileURLToPath(new URL('./fixtures/session-durability/writer.mjs', import.meta.url)), 'insert', store.path, 'later'],
+    { env: { ...process.env, AGENTMUX_TEST_DURABILITY_STORE_MODULE: new URL('../src/agent-session-store.ts', import.meta.url).href },
+      stdio: ['pipe', 'ignore', 'inherit'] })
+    child.stdin.end('commit')
+    const [code] = await once(child, 'exit')
+    if (code !== 0) throw Error('The independent Session writer failed')
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+  try {
+    recovery.changed('core.sessions')
+    for (const pending of [true, false]) {
+      vi.advanceTimersByTime(30_000)
+      expect(recovery.status().state).toBe('capturing')
+      const cut = await recovery.capture({ changedOnly: true })
+      expect((await store.readMetadata('later'))?.run.runId).toBe('run-later')
+      expect(cut.gaps).toEqual([])
+      expect(recovery.status().pending).toBe(pending)
+      const { manifest } = await recovery.readManifest(cut.generationId)
+      const database = manifest.sources[0]!.members.find(member => member.id === 'database')!
+      const snapshot = new AgentMuxFileAgentSessionStore(recovery.blobPath(database.sha256))
+      expect((await snapshot.readMetadata('existing'))?.run).toEqual(original.run)
+      expect((await snapshot.readMetadata('later'))?.run.runId).toBe(pending ? undefined : 'run-later')
+    }
+    expect(online).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
 it('isolates a pending extent split from unrelated writers, cancellation and a failed backup', async () => {
   const path = await root(), h = await rpcOwnerFixture(['recipient', 'other'])
   const hosted = await hostedTestClient(h.client)
@@ -1266,6 +1307,47 @@ it.for([false, true])('coalesces repeated native reads and preserves the origina
       historyBytes: size, initialWorkerBytes: initialBytes, interimWorkerBytes, refreshWorkerBytes, siblingWorkerBytes: hashed
     } } })
   } finally { vi.useRealTimers(); await recovery.dispose(); await close() }
+})
+
+it('verifies a shared recovery object once per inspection and rechecks selected references', async () => {
+  const path = await root(), directory = join(path, 'originals'), data = Buffer.alloc(64 * 1024, 7)
+  await mkdir(directory, { mode: 0o700 })
+  for (const name of ['a', 'b', 'c', 'd']) await writeFile(join(directory, name), data)
+  const recovery = owner(path, [recoveryDirectorySource('owner', directory)])
+  const { generationId, manifestHash } = await recovery.capture()
+  const blob = recovery.blobPath(recoveryDigest(data))
+  let bytes = 0, opens = 0, probes = 0
+  control.backupIo = (operation, target, size) => {
+    if (target !== blob) return
+    if (operation === 'read') bytes += size!
+    if (operation === 'open') opens++
+    if (operation === 'lstat') probes++
+  }
+  // The first selected reference still needs fresh evidence even when earlier ones were skipped.
+  await recovery.readManifest(generationId, true, new Set([JSON.stringify(['owner', 'd'])]))
+  expect({ bytes, opens }).toEqual({ bytes: data.length, opens: 1 })
+  const singleProbes = probes
+  for (let round = 0; round < 2; round++) {
+    bytes = opens = 0
+    expect(await recovery.inspect(generationId)).toMatchObject({ manifestHash, memberCount: 4, verification: 'members' })
+    expect({ bytes, opens }).toEqual({ bytes: data.length, opens: 1 })
+  }
+  // Replace the object after one complete check, before a later reference observes it.
+  const replacement = join(path, 'replacement'), { renameSync } = await import('node:fs')
+  await writeFile(replacement, Buffer.alloc(data.length, 8), { mode: 0o600 })
+  const record = control.backupIo
+  probes = bytes = opens = 0
+  control.backupIo = (operation, target, size) => {
+    record(operation, target, size)
+    if (target === blob && operation === 'lstat' && probes === singleProbes + 1) renameSync(replacement, blob)
+  }
+  await expect(recovery.inspect(generationId)).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
+  expect(bytes).toBe(2 * data.length)
+  control.backupIo = record
+  await truncate(blob, data.length - 1)
+  bytes = opens = 0
+  await expect(recovery.inspect(generationId)).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
+  expect({ bytes, opens }).toEqual({ bytes: 0, opens: 0 })
 })
 
 it('charges retention object checks to distinct objects even across many identical historical cuts', async () => {
