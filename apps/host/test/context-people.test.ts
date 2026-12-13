@@ -185,7 +185,7 @@ it('reuses observed names across chats on the same account without rewriting old
 
 it('evicts old thumbnails above the cache budget without dropping people or messages', async () => {
   const events = [message(1, 'first')]
-  const { owner, path } = fixture(events)
+  const { owner, path, close, open } = fixture(events)
   await owner.call('context.collect', { source }, caller)
   const db = new DatabaseSync(path)
   try {
@@ -194,10 +194,23 @@ it('evicts old thumbnails above the cache budget without dropping people or mess
       INSERT INTO personal_people(account,sender,name,observed,image,checked)
       SELECT 'archive','old-' || i,'Old',i,?,i FROM older`).run(avatarDataUrl)
     events[0] = message(2, 'second')
+    db.exec(`CREATE TRIGGER reject_trim BEFORE UPDATE OF image ON personal_people
+      WHEN NEW.image IS NULL BEGIN SELECT RAISE(ABORT,'busy'); END`)
     await owner.call('context.collect', { source }, caller)
+    await nextTurn()
+    close()
     expect(db.prepare('SELECT count(*) AS profiles,count(image) AS images FROM personal_people').get())
       .toEqual({ profiles: 257, images: 256 })
-    const page = await owner.call('context.history', read, caller)
+    db.exec('DROP TRIGGER reject_trim')
+    const retry = open()
+    const local = await retry.owner.call('context.history', read, caller)
+    expect(local.people?.map(person => person.avatarDataUrl)).toEqual([undefined, avatarDataUrl])
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 310_000)
+    expect((await retry.owner.call('context.collect', { source }, caller)).page?.written).toBe(0)
+    await nextTurn()
+    expect(db.prepare('SELECT count(*) AS profiles,count(image) AS images FROM personal_people').get())
+      .toEqual({ profiles: 257, images: 256 })
+    const page = await retry.owner.call('context.history', read, caller)
     expect(page.events).toHaveLength(2)
     expect(page.people?.map(person => person.avatarDataUrl)).toEqual([avatarDataUrl, avatarDataUrl])
   } finally { db.close() }

@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { parseUserContextResult, type UserContextChannel } from '@agentmux/core'
 import { ContextMux } from '../src/context/amux/index.js'
@@ -43,7 +44,7 @@ function setup(observe: NonNullable<UserContextChannel['conversationAvatar']> = 
   }
   const fixture = open()
   fixture.store.sources.configure({source,enabled:true,retention:'full'})
-  return { ...fixture, conversationAvatar, channel, open }
+  return { ...fixture, conversationAvatar, channel, open, path }
 }
 
 it('only requests conversation artwork after a confirmed page, without throttling the retry', async () => {
@@ -130,7 +131,7 @@ it('bounds the page payload and retains only the latest 256 entries, without dro
   // Bounded static JPEG with a padding segment, one 1x1 frame and a final marker.
   const data = Buffer.concat([Buffer.from([255,216,255,224,46,226]),Buffer.alloc(12_000),Buffer.from([255,192,0,8,8,0,1,0,1,0,255,217])])
   const image = 'data:image/jpeg;base64,' + data.toString('base64')
-  const { owner,store,previews } = setup(async () => image)
+  const { owner,store,previews,path,open,close } = setup(async () => image)
   for (let index=0; index<=256; index++) {
     const item = index===0 ? source : {...source,channelId:'room-' + index}
     if (index) store.sources.configure({source:item,enabled:true,retention:'full'})
@@ -143,4 +144,20 @@ it('bounds the page payload and retains only the latest 256 entries, without dro
   expect(page.sources.filter(v=>v.avatarDataUrl)).toHaveLength(16)
   const inflated = {...page,sources:page.sources.map(row=>({...row,avatarDataUrl:image}))}
   expect(()=>parseUserContextResult('context.sources',inflated,{previews:true})).toThrow()
+
+  const db = new DatabaseSync(path)
+  try {
+    db.exec("CREATE TRIGGER reject_trim BEFORE DELETE ON personal_avatars BEGIN SELECT RAISE(ABORT,'busy'); END")
+    const next = { ...source, channelId: 'new' }
+    store.sources.configure({ source: next, enabled: true, retention: 'full' })
+    expect((await owner.call('context.collect', { source: next }, caller)).page?.written).toBe(1)
+    close()
+    expect(db.prepare('SELECT count(*) AS n FROM personal_avatars').get()?.n).toBe(256)
+    db.exec('DROP TRIGGER reject_trim')
+    const retry = open()
+    expect(retry.store.avatars.read(next, 16_384)).toBeUndefined()
+    expect((await retry.owner.call('context.collect', { source: next }, caller)).page?.written).toBe(0)
+    expect(retry.store.avatars.read(next, 16_384)).toBe(image)
+    expect(db.prepare('SELECT count(*) AS n FROM personal_avatars').get()?.n).toBe(256)
+  } finally { db.close() }
 })
