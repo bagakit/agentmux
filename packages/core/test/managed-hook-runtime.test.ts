@@ -215,7 +215,11 @@ describe('managed Hook runtime preserves its executable lifetime', () => {
     const first = { runtimeId: 'private-a', operationId: 'start' }
     const second = { runtimeId: 'private-b', operationId: 'start' }
     const [a, b] = await Promise.all([first, second].map(use => prepareManagedHookRuntime(f.state, f.source, use)))
-    expect(a).toEqual(b)
+    // Paths are shared, rollback authority belongs to the individual admission.
+    expect(a).toMatchObject({ nodePath: b!.nodePath, runnerPath: b!.runnerPath })
+    expect(a!.discardUndispatched).toBeTypeOf('function')
+    expect(b!.discardUndispatched).toBeTypeOf('function')
+    expect(a!.discardUndispatched).not.toBe(b!.discardUndispatched)
     await reclaimManagedHookInterpreters(f.state, [first])
     await verifyOriginalReceipt(f, b!)
     // A second reconciliation for the same original operation must be harmless.
