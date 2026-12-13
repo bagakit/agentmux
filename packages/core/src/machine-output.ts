@@ -51,7 +51,7 @@ async function readFile(file: OutputFile, old: Reading | undefined, signal: Abor
   const reader = await NativeJsonlHistoryReader.open({
     source: { providerId: provider.id, nativeSessionId: 'machine-output' },
     transcriptPath: path, command: '', args: [], env: {}, workspacePath: '', limit: 1, signal
-  }, { startedAt: now, bytesRead: 0, maxBytes: 2 * SESSION_HISTORY_MAX_PAGE_BYTES })
+  }, { startedAt: Date.now(), bytesRead: 0, maxBytes: 2 * SESSION_HISTORY_MAX_PAGE_BYTES })
   try {
     if (reader.sourceIdentity.dev !== dev || reader.sourceIdentity.ino !== ino) return
     let reading: Reading
