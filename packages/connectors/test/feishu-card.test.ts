@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { feishuMessageParts } from '../src/human/feishu-content.js'
+import { feishuMessageParts, feishuResourceType } from '../src/human/feishu-content.js'
 import { messagePage } from '../src/human/feishu-history.js'
 import { openHistoryWindow } from '../src/human/history.js'
 
@@ -19,6 +19,7 @@ function read(card: object) {
 }
 const plain = (content: string) => ({tag:'plain_text',property:{content}})
 const text = (text: string) => ({kind:'text',text})
+const mention = (value: string) => ({...text(value),style:{role:'mention'}})
 const url = 'https://example.org/brief'
 
 it('reads compact user cards by row, keeping title, link label, mention and line breaks', () => {
@@ -27,7 +28,7 @@ it('reads compact user cards by row, keeping title, link label, mention and line
     [{tag:'text',text:'Today'}]
   ]})
   expect(styled).toEqual([{...text('Report'),style:{role:'title'}},text('\nSee '),
-    {kind:'link',text:'brief',href:url},text(' for @Taylor\nToday')])
+    {kind:'link',text:'brief',href:url},text(' for '),mention('@Taylor'),text('\nToday')])
   for (const rich of [true,false]) expect(feishuMessageParts(event,rich)).toEqual([
     text('Report\nSee '),{kind:'link',text:'brief',href:url},text(' for @Taylor\nToday')])
 })
@@ -61,7 +62,7 @@ it('keeps adjacent markdown runs inline, resolves nested addresses once and dist
     {tag:'link',property:{content:'Other',anchor:{href:url+'/other'}}},
     {tag:'link',property:{content:'Forbidden',url:'file:///tmp/unsafe'}}
   ]}}]}})
-  expect(styled).toEqual([text('A & B\n@Sam / @all'),{kind:'link',text:'Brief',href:url},
+  expect(styled).toEqual([text('A & B\n'),mention('@Sam'),text(' / '),mention('@all'),{kind:'link',text:'Brief',href:url},
     {kind:'link',text:'Other',href:url+'/other'},text('Forbidden')])
 })
 
@@ -121,4 +122,72 @@ it('uses only explicit navigation targets on buttons and never promotes a callba
   ]}})
   expect(styled).toEqual([{kind:'link',href:url,text:'Open',style:{role:'action'}},text('\n'),
     {...text('Open'),style:{role:'action'}},text('\n'),{...text('Open'),style:{role:'action'}}])
+})
+
+it('preserves the displayed body and native image keys when newer alternatives or fallbacks are blank', () => {
+  for (const fallback of [{}, {tag:'fallback_text',property:{content:''}}, {tag:'markdown',elements:[plain(' ')]}]) {
+    const {event,styled} = read({newBody:{elements:[]},body:{elements:[
+      {tag:'markdown_v1',property:{elements:[plain('A'),{tag:'img',img_key:'img_a'}]},fallback}
+    ]}})
+    expect(event.resources).toEqual(['img_a'])
+    expect(feishuResourceType(event,'img_a')).toBe('image')
+    expect(styled).toEqual([text('A'),{kind:'image',resourceId:'img_a'}])
+  }
+})
+
+it('projects both image-list spellings without authorizing adjacent callback or inactive media', () => {
+  for (const field of ['img_list','imgList']) {
+    const group = {tag:'img_combination', [field]:[
+      {tag:'img',img_key:'img_a',alt:plain('Example')},{tag:'img',img_key:'img_b'},
+      {tag:'button',value:{image_key:'img_hidden'}}
+    ]}
+    const {event,styled} = read({body:{elements:[{tag:'img',img_key:'img_old'}]},newBody:{elements:[group]}})
+    expect(event.resources).toEqual(['img_a','img_b'])
+    expect(styled?.filter(part => part.kind === 'image')).toEqual([
+      {kind:'image',resourceId:'img_a',name:'Example'},{kind:'image',resourceId:'img_b'}
+    ])
+    const saved = {...event,resources:['img_a','img_hidden','img_old']}
+    expect(feishuResourceType(saved,'img_a')).toBe('image')
+    expect(() => feishuResourceType(saved,'img_hidden')).toThrow()
+    expect(() => feishuResourceType(saved,'img_old')).toThrow()
+  }
+})
+
+it('keeps header tags, emoji and a nested link label without inventing a navigation target from a control', () => {
+  const {styled} = read({header:{tag:'card_header',property:{title:plain('Title'),textTagList:[
+    {tag:'text_tag',property:{color:'red',text:plain('Pending')}}]}},body:{elements:[
+    {tag:'markdown',property:{elements:[
+      {tag:'emoji',property:{key:'OK'}},plain(' see '),
+      {tag:'link',property:{url:{url},elements:[plain('this '),plain('Q&amp;A')]}},plain(' now')
+    ]}},
+    {tag:'button',text:plain('Next'),behaviors:[{type:'open_url',default_url:url}]},
+    {tag:'button',text:plain('Submit'),behaviors:[{type:'callback',default_url:url}]}
+  ]}})
+  expect(styled).toEqual([{...text('Title'),style:{role:'title'}},text(' '),
+    {...text('Pending'),style:{tone:'danger'}},text('\n[OK] see '),{kind:'link',href:url,text:'this Q&A'},
+    text(' now\n'),{kind:'link',href:url,text:'Next',style:{role:'action'}},text('\n'),
+    {...text('Submit'),style:{role:'action'}}])
+})
+
+it('uses an available name instead of a person id and never infers a name from nearby mentions', () => {
+  const person = (name?: string) => ({tag:'markdown_v1',property:{elements:[
+    plain('Owner '),{tag:'person_v1',property:{userID:'ou_peer',name}}
+  ]},fallback:{tag:'fallback_text',property:{content:'Owner Morgan'}}})
+  const {styled} = read({elements:[person(),person('Jules'),{tag:'at',property:{userID:'ou_peer'}}]})
+  expect(styled).toEqual([text('Owner Morgan\nOwner '),mention('Jules'),text('\n'),mention('@ou_peer')])
+})
+
+it('keeps native color and exact placeholders on plain runs, preserving mixed Markdown as one source', () => {
+  const color = '<font color="red">Urgent</font>'
+  const at = '<at id="@_user_1"></at>'
+  const {styled,event} = read({elements:[
+    {tag:'markdown',content:color+' '+at},
+    {tag:'markdown',content:'**'+at+'** '+color+' [link]('+url+')'}
+  ]})
+  expect(styled).toEqual([{...text('Urgent'),style:{tone:'danger'}},text(' '),mention('@Taylor'),text('\n'),
+    {...text('**@Taylor** Urgent [link]('+url+')'),format:'markdown'}])
+  expect(feishuMessageParts(event,true)).toContainEqual({...text('Urgent @Taylor'),format:'markdown'})
+  expect(feishuMessageParts(event,false)).toContainEqual({kind:'link',href:url,text:'link'})
+  const wrapped = read({elements:[{tag:'markdown',content:'<font color="red">**Keep emphasis**</font>'}]})
+  expect(wrapped.styled).toEqual([{...text('**Keep emphasis**'),format:'markdown'}])
 })
