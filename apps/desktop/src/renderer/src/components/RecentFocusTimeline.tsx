@@ -4,23 +4,23 @@ import { TimelineKeyframeSettings } from './TimelineKeyframeSettings'
 import { TimelineFilmStrip } from './TimelineFilm'
 import { focusFilmFrames } from '../lib/focus-film-resource'
 import { COLLECTED_REPLY_TITLE } from '@agentmux/client-ui/conversation-sources'
-import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
-import { desktopConversationDiagnostics } from '../lib/conversation-diagnostic-options'
-import { createFocusReadingBudget, EMPTY_READING_WINDOW, focusRecordDeleted, type FocusReadingWindow } from '../lib/focus-reading-budget'
+import { FOCUS_READING_BYTES, focusRecordDeleted } from '../lib/focus-reading-budget'
+import { EMPTY_FOCUS_MESSAGES, focusPreviewOrigin, originalRecipient, type PreviewOrigin } from '../lib/focus-timeline-records'
+import { useFocusTimelineReader } from '../lib/use-focus-timeline-reader'
 import { TextInput } from '@agentmux/client-ui/input'
 import { TIMELINE_MARKER_HEIGHT, TIMELINE_MARKER_SIZE } from '../lib/timeline-marker-layout'
-import { conversationItemRef, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
+import { conversationItemRef } from '@agentmux/core/conversation'
 import { focusMessageVoice, focusClipInsets, focusMarkerLabelSpace, focusMessageMarkers } from '../lib/focus-message-markers'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { describeConversationWindow, projectConversationWindow, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
-import { EMPTY_FOCUS_WORK_ITEMS, clipFocusWorkInterval, createFocusWorkSelector, mergeFocusWorkItems, projectFocusWorkHistory, type FocusWorkFacts, type FocusWorkInterval } from '../lib/focus-work-history'
+import type { ConversationRecord } from '@agentmux/client-ui/conversation-records'
+import { EMPTY_FOCUS_WORK_ITEMS, clipFocusWorkInterval, createFocusWorkSelector, projectFocusWorkHistory, type FocusWorkFacts, type FocusWorkInterval } from '../lib/focus-work-history'
 import { useShallow } from 'zustand/react/shallow'
-import type { AgentSessionHistoryPage, AgentTimelineItem, AgentTimelineSnapshot } from '@agentmux/core'
-import type { AgentSessionControl, SessionHistoryReference } from '../../../shared/contracts'
+import type { AgentTimelineItem } from '@agentmux/core'
+import type { SessionHistoryReference } from '../../../shared/contracts'
 import type { AgentFocusHistoryEntry, AgentFocusHistoryIdentity } from '../lib/agent-focus'
 import { addFocusKeyframes, focusClipCues, matchFocusClipCues, focusClipText, focusMessageCues, focusClipStory, EMPTY_CLIP_CUES, type FocusClip, type FocusClipCue } from '../lib/focus-work-clips'
 import { createFocusClipSelector, focusTimelineForSession, type FocusContext } from '../lib/focus-context'
@@ -44,7 +44,7 @@ import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProvider
 import { ProjectIcon } from './ProjectIcon'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
-import { createFocusTimelineOrder, extendFocusTimelineOrder, focusTimelineOrderCandidates, focusTimelineTrackKey, groupFocusTimeline, observeFocusInputTracks, orderFocusTimelineProjects, replaceFocusTimelineContext, resolveFocusInputTrack, type FocusTimelineOrderSubject, type FocusTimelineProject, type FocusTimelineTrack } from '../lib/focus-history-timeline'
+import { createFocusTimelineOrder, extendFocusTimelineOrder, focusTimelineOrderCandidates, focusTimelineTrackKey, groupFocusTimeline, orderFocusTimelineProjects, replaceFocusTimelineContext, type FocusTimelineOrderSubject, type FocusTimelineProject, type FocusTimelineTrack } from '../lib/focus-history-timeline'
 import { createFocusPreviewTransit } from '../lib/focus-preview-transit'
 import { FocusMessagePreview } from './FocusMessagePreview'
 import type { RevealConversationItem } from '../lib/mailbox-message-navigation'
@@ -52,12 +52,8 @@ import { FocusTimelineEventPreview } from './FocusTimelineEventPreview'
 import { focusVisitFacts, focusWorkingFacts, focusClipDetails, focusLiveFacts, focusGapFacts, type FocusTimelineEventFacts } from '../lib/focus-timeline-event-facts'
 import { FocusTimelineRulerSettings, type FocusDateChoice } from './FocusTimelineRulerSettings'
 import { createFocusTimeFormatters, focusDateCandidates, focusRulerLabels, focusRulerTicks, focusUtcOffset, resolvedFocusTimeZone, type FocusTimeFormatters } from '../lib/focus-timeline-ruler'
-import { describeFocusRecordSource, focusRecordArchives, focusRecordSources } from '../lib/focus-record-sources'
-import { useFocusHistorySources, type FocusHistoryCatalogue } from '../lib/focus-history-sources'
+import type { FocusHistoryCatalogue } from '../lib/focus-history-sources'
 import { useSessionTimelineObservation } from '../lib/use-session-timeline-observation'
-import { api } from '../lib/api'
-import type { ConversationReadApi } from '../../../shared/conversation-read'
-import { presentError } from '@agentmux/client-ui/error-presentation'
 import { focusLanesByContext, uniqueFocusLane, type FocusHierarchyFacts, type FocusProjectLane } from '../lib/focus-project-lanes'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { FOCUS_WINDOW_HOURS, HOUR_MS, focusTimeSegments, focusTimeWindow, focusWheelTimeDelta, focusWindowLabel, focusWorkSegment, type FocusTimeSegment, type FocusTimeWindow } from '../lib/focus-time-window'
@@ -145,149 +141,6 @@ function useFocusSpeakerResolver(messages: readonly ConversationRecord[], visibl
   return useMemo(() => {
     return focusSpeakerResolver(selfLabel, profiles, ids.length ? focusSpeakerMetadata(ids) : undefined, local)
   }, [ids, facts, topics, icons, profiles, selfLabel, local])
-}
-
-type LatestInputs = { messages: readonly ConversationRecord[]; loading: boolean; error: Error | null; observationError: Error | null; windowFrozen: boolean; windowIncomplete: boolean; refresh(): Promise<void> }
-const EMPTY_LATEST_INPUTS: LatestInputs = { messages: [], loading: false, error: null, observationError: null, windowFrozen: false, windowIncomplete: false, refresh: async () => {} }
-type PreviewOrigin = { scope: string; runtimeId: string | null | undefined; presentationReference: SessionHistoryReference }
-function originalRecipient(contexts: readonly FocusContext[], origin: PreviewOrigin, message: ConversationRecord) {
-  const { hostId, agentSessionId } = origin.presentationReference
-  return contexts.find(context => context.id === agentSessionId && context.hostId === hostId &&
-    context.access?.identity.runtimeId === origin.runtimeId && (!context.access || context.access.identity.agentSessionId === message.agentSessionId))
-}
-
-type NativeWindow = {
-  scope: string; reference: SessionHistoryReference | undefined
-  port?: ConversationReadApi; runtimeId?: string | null | undefined; presentationReference?: SessionHistoryReference | undefined
-  frame?: ConversationWindowSnapshot | undefined
-  page: AgentSessionHistoryPage | null; timeline: AgentTimelineSnapshot | undefined; messages: readonly ConversationRecord[]
-  work: (FocusWorkFacts & { tracks: ReadonlyMap<string, AgentFocusHistoryIdentity | undefined>; firstAt: number }) | null
-  loading: boolean; error: string | null; capturedError: string | null; rotated: boolean; read: boolean
-  capturedCursor?: string | null | undefined; latest?: LatestInputs | undefined
-  earlier?(): Promise<unknown>; newer?(): Promise<unknown>; refresh?(): Promise<void>
-}
-const EMPTY_NATIVE_WINDOW: NativeWindow = { scope: '', reference: undefined, page: null, timeline: undefined, messages: [], work: null, loading: false, error: null, capturedError: null, rotated: false, read: false }
-type ReadingWindow = FocusReadingWindow<NativeWindow>
-type MessagePage = readonly ConversationRecord[]
-type RoutedMessages = { pages: MessagePage[]; trackKey: string; messages: MessagePage; routes: ReadonlyMap<string, string> }
-
-/** Sources sharing one presentation share the observed track. Preserve their
- * order and keep the first public record ID, including across source pages. */
-function routeMessages(pages: MessagePage[], trackKey: string, prior?: RoutedMessages): RoutedMessages {
-  if (prior?.trackKey === trackKey && pages.length === prior.pages.length && pages.every((page, i) => page === prior.pages[i])) return prior
-  const routes = new Map<string, string>(), messages: ConversationRecord[] = []
-  for (const page of pages) for (const message of page) {
-    const id = message.id
-    if (routes.has(id)) continue
-    routes.set(id, trackKey)
-    messages.push(message)
-  }
-  return { pages, messages, routes, trackKey }
-}
-
-/** Each admitted Context keeps one original public view. Inactive leaves park it without reads. */
-const FocusInputSource = memo(function FocusInputSource({ reference, port, runtimeId, presentationReference, scope, active, historical, pinned, onChange }: {
-  reference: SessionHistoryReference; port: ConversationReadApi; runtimeId?: string | null | undefined; presentationReference?: SessionHistoryReference | undefined; scope: string; active: boolean; historical: boolean; pinned: ConversationRecord | undefined; onChange(part: NativeWindow): void
-}) {
-  const previous = useRef<readonly ConversationRecord[]>([])
-  const view = useConversationView(port, reference, active, { identity: scope,
-    diagnostics: desktopConversationDiagnostics('focus-preview'), beforeCommit: frame => {
-    if (!pinned || !previous.current.some(record => record.id === pinned.id)) return true
-    return projectConversationWindow(frame).records.some(record => record.id === pinned.id && record.event?.revision === pinned.event?.revision)
-  } })
-  const projection = useMemo(() => view.reading ? describeConversationWindow(view.reading) : null, [view.reading])
-  const messages = useMemo(() => projection?.records.filter(record => record.role !== 'process') ?? EMPTY_LATEST_INPUTS.messages, [projection])
-  previous.current = messages
-  useEffect(() => { view.acceptHeld() }, [pinned, view.acceptHeld])
-  // A parked reader still owns its page turn. Only a new original window
-  // gets another automatic request, even if it opens on the same connection.
-  const requestedEarlier = useRef<{ port: ConversationReadApi; windowId: string } | null>(null)
-  const windowId = view.snapshot?.window.id, readEarlier = view.earlier
-  const earlier = useCallback(() => {
-    // A click always turns its own page. Entering history in the same action
-    // must not also schedule the automatic turn.
-    if (windowId) requestedEarlier.current = { port, windowId }
-    return readEarlier()
-  }, [port, windowId, readEarlier])
-  useEffect(() => {
-    if (!historical || !active || !windowId || !view.hasMore || view.loading || view.held) return
-    if (requestedEarlier.current?.port === port && requestedEarlier.current.windowId === windowId) return
-    // During reconnection the displayed frame may still belong to the old
-    // connection. Only the reader that accepted this view can turn its page.
-    let current = true
-    void view.settle().then(result => {
-      if (!current || result?.snapshot !== view.snapshot) return
-      requestedEarlier.current = { port, windowId }
-      void readEarlier()
-    })
-    return () => { current = false }
-  }, [port, active, historical, windowId, view.snapshot, view.loading, view.held, view.hasMore, view.settle, readEarlier])
-  useLayoutEffect(() => {
-    onChange({ ...EMPTY_NATIVE_WINDOW, reference, port, runtimeId, presentationReference, scope, frame: view.snapshot ?? undefined,
-      page: projection?.historyPage ?? null, timeline: projection?.captured, messages,
-      loading: view.loading, error: view.error ? presentError(view.error) : null,
-      capturedError: view.observationError ? presentError(view.observationError) : view.held ? 'The pinned original frame is retained. Close its preview to accept newer records.' : null,
-      rotated: Boolean(view.snapshot?.window.outside.older || view.snapshot?.window.outside.newer), read: !!view.snapshot,
-      capturedCursor: view.snapshot?.window.navigation.older ?? (view.snapshot ? null : undefined),
-      earlier, newer: view.newer, refresh: view.refresh,
-      latest: { messages, loading: view.loading, error: view.error, observationError: view.observationError,
-        windowFrozen: view.historical, windowIncomplete: Boolean(view.snapshot?.window.outside.older), refresh: view.refresh } })
-  }, [reference, port, runtimeId, presentationReference, scope, projection, messages, view.snapshot, view.loading, view.error, view.observationError, view.historical, view.held, earlier, onChange])
-  return null
-})
-
-/** Presentation retention of whole accepted frames, never a private native/captured merge. */
-function useFocusInputWindow(deleted: ReadonlySet<string>, control: SessionHistoryReference | undefined, port: ConversationReadApi | undefined, runtimeId: string | null | undefined, presentationReference: SessionHistoryReference | undefined, scope: string, enabled: boolean, historical: boolean, pinned: ConversationRecord | undefined, pinnedScope: string | undefined) {
-  const [window, setWindow] = useState<ReadingWindow>(EMPTY_READING_WINDOW)
-  const windowRef = useRef(window); windowRef.current = window
-  const pin = useRef(pinnedScope); pin.current = pinnedScope
-  const selected = useRef(scope); selected.current = scope
-  const [admitPartition] = useState(createFocusReadingBudget)
-  const revoked = useRef(deleted); revoked.current = deleted
-  useLayoutEffect(() => {
-    if (!deleted.size) return
-    const before = windowRef.current
-    const remaining = admitPartition(before, { deleted }, selected.current, pin.current)
-    if (remaining !== before) { windowRef.current = remaining; setWindow(remaining) }
-  }, [deleted, admitPartition])
-  const admit = useCallback((next: NativeWindow) => {
-    if (focusRecordDeleted(revoked.current, next.reference, next.runtimeId)) return
-    const result = admitPartition(windowRef.current, next, selected.current, pin.current)
-    windowRef.current = result; setWindow(result)
-  }, [admitPartition])
-  useEffect(() => {
-    if (!enabled || !control || !port || windowRef.current.partitions.has(scope)) return
-    admit({ ...EMPTY_NATIVE_WINDOW, reference: control, port, runtimeId, presentationReference, scope })
-  }, [control?.hostId, control?.agentSessionId, port, runtimeId, presentationReference, scope, enabled, admit])
-  const observeWork = useCallback((reference: SessionHistoryReference, items: readonly AgentTimelineItem[], identity: AgentFocusHistoryIdentity | undefined) => {
-    // Visible tracks supply already observed work even when there is no
-    // selected conversation. This partition has no port and starts no reader.
-    if (!items.length) return
-    const workScope = JSON.stringify(['work', reference.hostId, reference.agentSessionId])
-    const before = windowRef.current.partitions.get(workScope) ?? { ...EMPTY_NATIVE_WINDOW, scope: workScope, reference }
-    const merged = mergeFocusWorkItems(before.work?.items ?? EMPTY_FOCUS_WORK_ITEMS, items)
-    if (before.work && merged === before.work.items) return
-    const identities = new Map(before.work?.identities)
-    const tracks = new Map<string, AgentFocusHistoryIdentity | undefined>()
-    for (const item of merged) {
-      if (!identities.has(item.id)) identities.set(item.id, identity)
-      const original = identities.get(item.id)
-      tracks.set(focusTimelineTrackKey(reference.agentSessionId, original, reference.hostId), original)
-    }
-    // mergeFocusWorkItems publishes an ordered, immutable partition.
-    admit({ ...before, work: { items: merged, identities, tracks, firstAt: merged[0]!.createdAt, trimmed: before.work?.trimmed ?? false, error: before.work?.error ?? null } })
-  }, [admit])
-  const current = window.partitions.get(scope) ?? EMPTY_NATIVE_WINDOW
-  const readers = [...window.partitions].flatMap(([key, part]) => {
-    if (!part.reference || !part.port) return []
-    const active = enabled && key === scope
-    // Inactive views keep custody of their accepted frame. The selected
-    // reader resumes observation through the current connection.
-    return [<FocusInputSource key={key} scope={key} active={active} historical={key === scope && historical}
-      reference={part.reference} port={active && port ? port : part.port} runtimeId={part.runtimeId}
-      presentationReference={part.presentationReference} pinned={key === pinnedScope ? pinned : undefined} onChange={admit} />]
-  })
-  return { ...current, window, readers, observeWork, continueReading: () => void current.earlier?.(), refresh: () => void current.refresh?.() }
 }
 
 // Long-lived cleanup must not own the Track render scope and its complete Session.
@@ -417,7 +270,7 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
     providerLabel: agentProviderLabel(context?.providerId ?? identity?.providerId ?? '') })
   const observedName = !context && identity?.name && identity.name !== name ? identity.name : undefined
   const trackRecords = useMemo(() => nativeMessages?.filter(item =>
-    !recordedMessageTracks?.has(item.id) || recordedMessageTracks.get(item.id) === track.key) ?? EMPTY_LATEST_INPUTS.messages,
+    !recordedMessageTracks?.has(item.id) || recordedMessageTracks.get(item.id) === track.key) ?? EMPTY_FOCUS_MESSAGES,
   [nativeMessages, recordedMessageTracks, track.key])
   // Record facts are checked when observed; the slowly refreshed playhead is not their arrival fence.
   const messages = useMemo(() => { const observedNow = Date.now(); return trackRecords.filter(item =>
@@ -427,7 +280,7 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   // Same-fact window replies must not cancel a pending hover. Only the displayed group's facts matter.
   const messageGroupVersion = useMemo(() => JSON.stringify(messageGroups.map(group => [group.startAt, group.endAt,
     group.records.map(record => [record.id, record.role, record.author?.kind, Boolean(record.input)])])), [messageGroups])
-  const describeMessageSpeaker = useFocusSpeakerResolver(originalSource ? EMPTY_LATEST_INPUTS.messages : messages, observing, !originalSource)
+  const describeMessageSpeaker = useFocusSpeakerResolver(originalSource ? EMPTY_FOCUS_MESSAGES : messages, observing, !originalSource)
   const position = focusTimePosition(now, window)
   const liveNow = context?.processState === 'running' && position >= 0 && position <= 100
   const activitySemantic = agent?.activity ?? context?.activitySemantic
@@ -727,15 +580,16 @@ const FocusTimeProject = memo(function FocusTimeProject({ project, registered, c
     </button>
     <div className="recent-focus__project-tracks" data-collapsed={collapsed} inert={collapsed} aria-hidden={collapsed || undefined}>
       {project.tracks.map(track => {
-        const lane = track.current ? lanesByContext.get(focusContextIdentityKey(track.current.hostId, track.sessionId)) : undefined
+        const address = JSON.stringify([track.current?.hostId ?? track.inputReference?.hostId ?? track.identity?.hostId, track.sessionId])
+        const lane = track.current ? lanesByContext.get(address) : undefined
         const prior = !track.current ? messagesByTrack.get(track.key) : undefined
-        return <FocusTimeTrack key={track.key} track={track} selected={!!track.current && track.sessionId === currentContext?.id && track.current.hostId === currentContext.hostId} onEvent={onEvent} onEventChanged={onEventChanged} onCurrentPresence={onCurrentPresence} recordedMessageTracks={recordedMessageTracks.get(JSON.stringify([track.current?.hostId ?? track.inputReference?.hostId ?? track.identity?.hostId, track.sessionId]))} retainedWork={workByReference.get(JSON.stringify([track.current?.hostId ?? track.inputReference?.hostId ?? track.identity?.hostId, track.sessionId]))} observeWork={observeWork} observing={observing && !collapsed} nativeMessages={track.current ? messagesByReference.get(JSON.stringify([track.current.hostId, track.sessionId])) : prior?.messages} mountedMessages={prior?.runtimeId !== undefined} window={window} now={now} scaleWidth={scaleWidth} lanePath={lane?.labels.slice(1).join(' / ')} laneProject={lane?.labels[0]} laneSummary={lane?.summary} time={time} onSelect={onSelect} onPreview={onPreview} onDismiss={onDismiss} onInspect={onInspect} onInspectWork={onInspectWork} onPresence={observePresence} />
+        return <FocusTimeTrack key={track.key} track={track} selected={!!track.current && track.sessionId === currentContext?.id && track.current.hostId === currentContext.hostId} onEvent={onEvent} onEventChanged={onEventChanged} onCurrentPresence={onCurrentPresence} recordedMessageTracks={recordedMessageTracks.get(address)} retainedWork={workByReference.get(address)} observeWork={observeWork} observing={observing && !collapsed} nativeMessages={track.current ? messagesByReference.get(address) : prior?.messages} mountedMessages={prior?.runtimeId !== undefined} window={window} now={now} scaleWidth={scaleWidth} lanePath={lane?.labels.slice(1).join(' / ')} laneProject={lane?.labels[0]} laneSummary={lane?.summary} time={time} onSelect={onSelect} onPreview={onPreview} onDismiss={onDismiss} onInspect={onInspect} onInspectWork={onInspectWork} onPresence={observePresence} />
       })}
     </div>
   </section>
 })
 
-function FocusTimelineLegend({ active, reading, sources, serviceNotice, latestIncomplete, onRead }: { active: boolean; reading: ReadingWindow; sources: number; serviceNotice: string | null; latestIncomplete: boolean; onRead(anchor: HTMLElement): void }) {
+function FocusTimelineLegend({ active, reading, sources, serviceNotice, latestIncomplete, onRead }: { active: boolean; reading: { sourceCount: number; trimmed: boolean }; sources: number; serviceNotice: string | null; latestIncomplete: boolean; onRead(anchor: HTMLElement): void }) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const readingNext = useRef(false)
@@ -765,7 +619,7 @@ function FocusTimelineLegend({ active, reading, sources, serviceNotice, latestIn
           <p>The current Context can also show latest inputs. This count describes explicitly read history sources.</p>
           <p>Other sources have not been read. Select one in conversation records to add its real records to this window.</p>
           <p>Conversation records without a recorded time remain in the record reader. Earlier pages, missing native identities and unavailable sources are explained there.</p>
-          <p>{reading.trimmed ? 'Older read records or sources were released. Re-read a source or continue its earlier pages to inspect them.' : 'The history reading window retains up to 200 state observations, 90 native and 200 captured conversation records within 12 MiB. It does not cover the entire history.'}</p>
+          <p>{reading.trimmed ? 'Older read records or sources were released. Re-read a source or continue its earlier pages to inspect them.' : `The timeline keeps whole conversation windows within a ${FOCUS_READING_BYTES / (1024 * 1024)} MiB reading budget. It releases older sources first and protects the selected source and pinned preview. It does not cover the entire history.`}</p>
           <p>Scroll the tracks to see more Contexts. Focus visits are limited to retained observations.</p>
         </section>
         <footer><Button type="button" onClick={() => { readingNext.current = true; setOpen(false); if (trigger.current) onRead(trigger.current) }}>Open conversation records</Button></footer>
@@ -885,12 +739,10 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const clockObserved = useRef(false)
   const [documentActive, setDocumentActive] = useState(document.visibilityState !== 'hidden')
   const documentVisible = visible && documentActive
-  const [readingKey, setReadingKey] = useState<string | null>(null)
   const [readerOpen, setReaderOpen] = useState(false)
   const [currentTrackPresent, setCurrentTrackPresent] = useState(false)
   const onCurrentPresence = useCallback((present: boolean) => setCurrentTrackPresent(present), [])
   const readerOpenRef = useRef(readerOpen); readerOpenRef.current = readerOpen
-  const [earlier, setEarlier] = useState(false)
   const previewFocusIntent = useRef(false)
   const [preview, setPreview] = useState<{ message: ConversationRecord | undefined; interactive: boolean; anchor: HTMLElement; initialBounds?: DOMRect | undefined; records?: readonly ConversationRecord[] | undefined; nearby?: readonly FocusMessageLine[] | undefined; event?: FocusTimelineEventFacts; eventKey?: string; eventTrack?: string; origin?: PreviewOrigin | undefined } | null>(null)
   const previewRef = useRef(preview); previewRef.current = preview
@@ -912,7 +764,6 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     observe(); document.addEventListener('visibilitychange', observe)
     return () => { if (timer) clearInterval(timer); document.removeEventListener('visibilitychange', observe) }
   }, [mode, visible])
-  const displayPath = usePathDisplay()
   const config = useAppStore(state => state.config)
   const registeredProjects = useMemo(() => new Set(config?.workspaces.map(workspace => JSON.stringify([workspace.hostId, workspace.id]))), [config])
   const lanesByContext = useMemo(() => new Map([...focusLanesByContext(lanes ?? [])].flatMap(([key, values]) => {
@@ -1034,48 +885,19 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     document.addEventListener('keydown', dismiss)
     return () => document.removeEventListener('keydown', dismiss)
   }, [cancelPreviewIntent])
-  const localCatalogue = useFocusHistorySources(!sharedCatalogue && mode !== 'collapsed' && documentVisible, undefined, false)
-  const catalogue = sharedCatalogue ?? localCatalogue
-  const [sourceLimit, setSourceLimit] = useState(30)
-  const observations = useMemo(() => observeFocusInputTracks(entries), [entries])
-  const archives = useMemo(() => focusRecordArchives(catalogue.sources), [catalogue.sources])
+  const { reader, window: reading, readers, observeWork, records: retained, messagesByReference,
+    deleted, sourceCount, sourceIdentity, latestIncomplete, inputContext, inputName, inputReference, runId, origin } =
+    useFocusTimelineReader({ active: mode !== 'collapsed' && documentVisible, collapsed: mode === 'collapsed', open: readerOpen,
+      contexts, currentSessionId, entries, lanes, projectScope, catalogue: sharedCatalogue, preview })
+  const { sources: readSources, readInputTracks, recordedMessageTracks, messagesByTrack, workByReference } = retained
+  const { messages: inputMessages, scope: readingScope, serviceNotice: inputObservationNotice } = reader
+  const access = inputContext?.access
   useLayoutEffect(() => {
-    if (!preview?.message || !archives.deleted.size) return
+    if (!preview?.message || !deleted.size) return
     const { executionHostId, agentSessionId } = preview.message
     const original = executionHostId ? { hostId: executionHostId, agentSessionId } : preview.origin?.presentationReference
-    if (focusRecordDeleted(archives.deleted, original, preview.origin?.runtimeId)) closePreview()
-  }, [archives.deleted, preview, closePreview])
-  const sources = useMemo(() => focusRecordSources(contexts, archives, currentSessionId), [contexts, archives, currentSessionId])
-  const inputKey = readingKey ?? sources.automaticKey
-  const inputSource = inputKey ? sources.get(inputKey) : undefined
-  const inputContext = inputKey ? sources.current.get(inputKey) : undefined
-  const listedSources = useMemo(() => {
-    if (!readerOpen) return []
-    const choices = []
-    for (const [key, source] of sources.choices()) {
-      choices.push(describeFocusRecordSource(key, source, observations, displayPath))
-      if (choices.length === sourceLimit) break
-    }
-    if (inputKey && inputSource && !choices.some(choice => choice.id === inputKey)) {
-      choices.push(describeFocusRecordSource(inputKey, inputSource, observations, displayPath))
-    }
-    return choices
-  }, [readerOpen, sources, sourceLimit, inputKey, inputSource, observations, displayPath])
-  const presentationReference = useMemo(() => inputSource && ({
-    hostId: inputSource.hostId, agentSessionId: 'kind' in inputSource ? inputSource.id : inputSource.agentSessionId
-  }), [inputSource])
-  const access = inputContext?.access
-  const inputReference = useMemo(() => {
-    if (!inputSource) return undefined
-    if (access) return access.conversationReference
-    const control = inputContext?.control
-    return control ? { hostId: control.hostId, agentSessionId: control.agentSessionId } : presentationReference
-  }, [inputSource, access, inputContext?.control, presentationReference])
-  const inputControl = useAppStore(state => {
-    const session = access ? access.session : inputContext ? sessionPresentationById(state.sessions).get(inputContext.id) : undefined
-    return session?.kind === 'agent' && session.control.hostId === inputReference?.hostId &&
-      session.control.agentSessionId === inputReference.agentSessionId ? session.control : undefined
-  })
+    if (focusRecordDeleted(deleted, original, preview.origin?.runtimeId)) closePreview()
+  }, [deleted, preview, closePreview])
   const observedFocusSession = useRef(currentSessionId)
   useEffect(() => {
     cancelPreviewIntent()
@@ -1094,69 +916,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   useEffect(() => {
     cancelPreviewIntent()
     setPreview(current => current?.interactive ? current : null)
-  }, [inputReference?.hostId, inputReference?.agentSessionId, inputControl?.run.runId, cancelPreviewIntent])
-  const readonlyReading = !!inputReference && !inputControl
-  const inputInProjectScope = !projectScope?.projects.length || (inputContext && lanes?.some(lane =>
-    lane.contextRefs.some(ref => ref.hostId === inputContext.hostId && ref.id === inputContext.id)
-    && projectScope.projects.some(project => project.id === JSON.stringify([lane.hostId, lane.projectId]))))
-  const readingEnabled = mode !== 'collapsed' && documentVisible && !!inputReference && (readingKey !== null || !!preview?.interactive || !!inputInProjectScope)
-  const historical = earlier || readonlyReading
-  // The viewport filters a bounded snapshot; it is not another reading intent.
-  const readingScope = JSON.stringify([inputKey, access?.identity.runtimeId, inputReference?.hostId, inputReference?.agentSessionId, inputControl?.run.runId])
-  const nativeWindow = useFocusInputWindow(archives.deleted, inputReference, access ? access.conversationPort : api.conversation, access?.identity.runtimeId, presentationReference, readingScope, readingEnabled, historical, preview?.message, preview?.origin?.scope)
-  // A retired source has no mounted track to supply work. Use only the
-  // explicitly selected, accepted frame, including its typed process headers.
-  // The original reader owns coverage and paging. No detail fetch is needed.
-  const archivedFrame = readingEnabled && readingKey !== null && !inputContext ? nativeWindow.frame : undefined
-  const observeWork = nativeWindow.observeWork
-  useLayoutEffect(() => {
-    if (!archivedFrame || !inputReference || archivedFrame.hostId !== inputReference.hostId ||
-      archivedFrame.agentSessionId !== inputReference.agentSessionId) return
-    const items: AgentTimelineItem[] = []
-    for (const unit of archivedFrame.units) for (const { original } of unit.records) {
-      const source = original.kind === 'deferred' ? original.item : original
-      if (source.kind === 'captured' && source.item.agentSessionId === inputReference.agentSessionId && source.item.activityState) items.push(source.item)
-    }
-    if (items.length) observeWork(inputReference, items, resolveFocusInputTrack(observations, inputReference).identity)
-  }, [archivedFrame, inputReference, observations, observeWork])
-  const latest = nativeWindow.latest ?? EMPTY_LATEST_INPUTS
-  const readSources = useMemo(() => [...nativeWindow.window.partitions.values()].filter(part => part.reference && (part.page || part.timeline || part.work)).map(part => ({
-    scope: part.scope, runtimeId: part.runtimeId, reference: part.presentationReference ?? part.reference!, originalReference: part.reference!, messages: part.messages, conversationRead: !!(part.page || part.timeline), work: part.work, capturedError: part.capturedError
-  })), [nativeWindow.window.partitions])
-  const priorMessages = useRef(new Map<string, RoutedMessages>())
-  const { readMessagesByReference, recordedMessageTracks } = useMemo(() => {
-    const grouped = new Map<string, { reference: SessionHistoryReference; pages: MessagePage[] }>()
-    for (const source of readSources) {
-      if (!source.conversationRead && !source.messages.length) continue
-      const key = focusContextIdentityKey(source.reference.hostId, source.reference.agentSessionId)
-      const group = grouped.get(key)
-      if (group) group.pages.push(source.messages)
-      else grouped.set(key, { reference: source.reference, pages: [source.messages] })
-    }
-    const next = new Map<string, RoutedMessages>()
-    const readMessagesByReference = new Map<string, MessagePage>()
-    const recordedMessageTracks = new Map<string, ReadonlyMap<string, string>>()
-    for (const [key, { reference, pages }] of grouped) {
-      const group = routeMessages(pages, resolveFocusInputTrack(observations, reference).key, priorMessages.current.get(key))
-      next.set(key, group)
-      readMessagesByReference.set(key, group.messages)
-      recordedMessageTracks.set(key, group.routes)
-    }
-    priorMessages.current = next
-    return { readMessagesByReference, recordedMessageTracks }
-  }, [readSources, observations])
-  const projected = inputKey && inputReference ? historical
-    ? readMessagesByReference.get(inputKey) ?? EMPTY_LATEST_INPUTS.messages
-    : latest.messages : EMPTY_LATEST_INPUTS.messages
-  const inputMessages = useMemo(() => projected.filter(item => item.agentSessionId === inputReference?.agentSessionId), [projected, inputReference?.agentSessionId])
-  const messagesByReference = useMemo(() => {
-    const result = new Map(readMessagesByReference)
-    if (inputKey && inputReference && !historical) result.set(inputKey, inputMessages)
-    return result
-  }, [readMessagesByReference, inputKey, inputReference, historical, inputMessages])
-
-  const inputNativeSource = useMemo(() => inputMessages.find(item => item.source.kind === 'native')?.source, [inputMessages])
-  const sourceIdentity = inputNativeSource?.kind === 'native' ? JSON.stringify([inputNativeSource.providerId, inputNativeSource.nativeSessionId]) : undefined
+  }, [inputReference?.hostId, inputReference?.agentSessionId, runId, cancelPreviewIntent])
   const observedNativeSource = useRef<{ scope: string; source: string } | undefined>(undefined)
   useEffect(() => {
     if (!sourceIdentity) return
@@ -1169,7 +929,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   }, [sourceIdentity, readingScope, cancelPreviewIntent])
   useEffect(() => {
     if (!documentVisible) { setObservation(null); setWorkObservation(null); previewFocusIntent.current = false; cancelPreviewIntent(); setPreview(current => current?.interactive ? current : null) }
-    if (mode === 'collapsed') { cancelPreviewIntent(); setPreview(null); setObservation(null); setWorkObservation(null); setReaderOpen(false); setReadingKey(null); setEarlier(false) }
+    if (mode === 'collapsed') { cancelPreviewIntent(); setPreview(null); setObservation(null); setWorkObservation(null); setReaderOpen(false) }
   }, [documentVisible, mode, cancelPreviewIntent])
   const drag = useRef<{ y: number; height: number; next: number } | null>(null)
   const [draftHeight, setDraftHeight] = useState<number | null>(null)
@@ -1217,36 +977,9 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const multiDay = compression > 1 && time.calendarDate(range.start) !== time.calendarDate(range.end)
   const guideTime = useCallback((at: number) => multiDay ? `${time.shortDate(at)} ${time.clock(at)}` : time.clock(at), [multiDay, time])
   const tracks = useMemo(() => focusTimeSegments(entries, range, now), [entries, range, now])
-  const workByReference = useMemo(() => {
-    const result = new Map<string, FocusWorkFacts>()
-    for (const source of readSources) {
-      const key = JSON.stringify([source.reference.hostId, source.reference.agentSessionId])
-      if (source.work) result.set(key, source.work)
-      else if (source.capturedError && !result.has(key)) result.set(key, { items: EMPTY_FOCUS_WORK_ITEMS, trimmed: false, error: source.capturedError })
-    }
-    return result
-  }, [readSources])
-  const readInputTracks = useMemo(() => {
-    const result = new Map<string, ReturnType<typeof resolveFocusInputTrack> & { reference: SessionHistoryReference; messages: MessagePage; runtimeId: string | null | undefined; work: NativeWindow['work'] }>()
-    for (const source of readSources) {
-      const { reference, work } = source
-      const remember = (key: string, identity: AgentFocusHistoryIdentity | undefined, messages?: MessagePage) => {
-        const before = result.get(key)
-        result.set(key, { sessionId: reference.agentSessionId, key, identity, reference,
-          runtimeId: before?.messages.length ? before.runtimeId : source.runtimeId,
-          messages: messages ?? before?.messages ?? EMPTY_LATEST_INPUTS.messages, work: work ?? before?.work ?? null })
-      }
-      if (source.messages.length) {
-        const { key, identity } = resolveFocusInputTrack(observations, reference)
-        remember(key, identity, readMessagesByReference.get(focusContextIdentityKey(reference.hostId, reference.agentSessionId)))
-      }
-      if (work) for (const [key, identity] of work.tracks) remember(key, identity)
-    }
-    return [...result.values()]
-  }, [readSources, observations, readMessagesByReference])
   // Cache the first possible timestamp, not a visibility verdict. Now and the
   // right edge can move independently of this page's records.
-  const firstMessageInRange = useMemo(() => new WeakMap<MessagePage, number>(), [range.start])
+  const firstMessageInRange = useMemo(() => new WeakMap<readonly ConversationRecord[], number>(), [range.start])
   const visibleInputTracks = useMemo(() => {
     const recordedThrough = Math.min(Date.now(), range.end)
     return readInputTracks.filter(source => {
@@ -1267,11 +1000,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     if (!interactive && previewRef.current?.interactive) return
     // Capture the marker's address before a delayed hover or recipient selection
     // can replace it. The preview must not retain a reader or its entire frame.
-    const hostId = track.current?.hostId ?? track.inputReference?.hostId ?? track.identity?.hostId
-    const source = previewTargets.current.readSources.find(item => item.conversationRead && item.reference.hostId === hostId &&
-      item.reference.agentSessionId === track.sessionId && item.originalReference.agentSessionId === message.agentSessionId &&
-      (!message.executionHostId || message.executionHostId === item.originalReference.hostId))
-    const origin = source && { scope: source.scope, runtimeId: source.runtimeId, presentationReference: source.reference }
+    const origin = focusPreviewOrigin(previewTargets.current.readSources, track, message)
     const open = () => {
       if (!target.isConnected || target.closest('[inert]') || document.visibilityState === 'hidden') return
       const { contexts, selectContext } = previewTargets.current
@@ -1286,7 +1015,6 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     if (interactive || immediate) { previewTransit.cancel(); open() }
     else previewTransit.enter(message.id, open)
   }, [previewTransit])
-  const messagesByTrack = useMemo(() => new Map(readInputTracks.map(source => [source.key, source])), [readInputTracks])
   // A viewport filters facts, not the page's established display order.
   const orderCandidates = useMemo(() => focusTimelineOrderCandidates(orderSubjects, lanes ?? [], entries, readInputTracks), [orderSubjects, lanes, entries, readInputTracks])
   const [timelineOrder, setTimelineOrder] = useState(() => createFocusTimelineOrder(orderCandidates))
@@ -1364,7 +1092,6 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const previewRecordEnd = preview?.records ? Math.max(...preview.records.map(record => record.recordedAt!)) : undefined
   const previewContext = preview?.message ? preview.origin && originalRecipient(contexts, preview.origin, preview.message) : inputContext
   const localPreview = preview?.origin !== undefined && preview.origin.runtimeId === undefined
-  const inputName = inputContext?.name ?? listedSources.find(choice => choice.id === inputKey)?.name
   const previewSpeaker = preview?.message ? preview.message.speaker : undefined
   const senderId = previewSpeaker?.role === 'agent' ? previewSpeaker.id : undefined
   const sender = senderId && localPreview ? contexts.find(context => !context.access && context.id === senderId && context.kind === 'agent') : undefined
@@ -1372,9 +1099,9 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   // One local subscription covers only the authors actually presented by this
   // window. A pinned record and the current menu can belong to different Runtimes.
   const localMessages = useMemo(() => {
-    if (!preview || preview.event) return EMPTY_LATEST_INPUTS.messages
-    if (preview.records) return localPreview ? preview.records : EMPTY_LATEST_INPUTS.messages
-    const listed = readerOpen && !access ? inputMessages : EMPTY_LATEST_INPUTS.messages
+    if (!preview || preview.event) return EMPTY_FOCUS_MESSAGES
+    if (preview.records) return localPreview ? preview.records : EMPTY_FOCUS_MESSAGES
+    const listed = readerOpen && !access ? inputMessages : EMPTY_FOCUS_MESSAGES
     return localPreview && preview.message ? [...listed, preview.message] : listed
   }, [preview, localPreview, readerOpen, access, inputMessages])
   const describeLocal = useFocusSpeakerResolver(localMessages, documentVisible)
@@ -1395,20 +1122,8 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     cancelPreviewIntent()
     setReaderOpen(true); setPreview({ message: undefined, interactive: true, anchor: target })
   }
-  const inputCoverage = !inputReference ? 'Choose a Context to read its conversation records.' : historical ? nativeWindow.page
-    ? `${nativeWindow.page.items.length} native records retained${nativeWindow.rotated ? ' · Some records are outside this bounded reading window' : ''}. ${nativeWindow.page.nextCursor === null && nativeWindow.capturedCursor === null ? 'Beginning of these available sources reached.' : 'Coverage incomplete. Earlier records can still be read.'} ${nativeWindow.timeline?.items.length ?? 0} captured records retained.`
-    : 'Native history has not been read for this window. Coverage unknown.'
-    : latest.windowIncomplete ? 'Some latest conversation records are outside this bounded window. Read earlier records to inspect available history; refresh the source to read latest records.'
-      : 'Latest conversation view. Earlier coverage is unknown; read earlier records to inspect the native snapshot.'
-  const inputObservationNotice = !access && inputKey && archives.deleted.has(inputKey) && !inputSource ? 'This AgentMux record was deleted. Choose another Context.'
-    : access && !inputSource ? access.issue ?? 'The original conversation target is unconfirmed. Its task and workface are retained.'
-    : readingKey && !inputSource ? 'The selected source is unavailable. Refresh the source or choose another Context.'
-    : !readingKey && sources.ambiguous ? 'This Session is present on multiple Hosts. Choose its Context to read records.'
-    : historical ? null : latest.windowFrozen
-    ? 'Automatic updates are paused. The current reading window is kept. Read latest records to open a new window.'
-    : latest.observationError ? `Automatic updates unavailable: ${presentError(latest.observationError)} Existing records are kept.` : null
-  return <section ref={timelineRef} style={{ height: mode === 'collapsed' ? 28 : height, '--focus-name-width': `${nameWidth}px`, '--focus-track-height': `${TRACK_HEIGHT}px` } as CSSProperties} className="recent-focus" aria-label="Recent Focus" data-focus-project-scope={JSON.stringify(projectScope?.projects.map(project => project.id) ?? [])} data-mode={mode} data-compression={compression} data-ruler-mode={ruler.mode} data-time-zone={time.zone} data-read-source-count={nativeWindow.window.sourceCount} data-mounted-reader-count={nativeWindow.window.readerCount} data-native-record-count={nativeWindow.window.nativeCount} data-captured-record-count={nativeWindow.window.capturedCount} data-work-record-count={nativeWindow.window.workCount} data-read-bytes={nativeWindow.window.bytes} data-reading-trimmed={nativeWindow.window.trimmed || undefined} data-window-start={range.start} data-window-end={range.end}>
-    {nativeWindow.readers}
+  return <section ref={timelineRef} style={{ height: mode === 'collapsed' ? 28 : height, '--focus-name-width': `${nameWidth}px`, '--focus-track-height': `${TRACK_HEIGHT}px` } as CSSProperties} className="recent-focus" aria-label="Recent Focus" data-focus-project-scope={JSON.stringify(projectScope?.projects.map(project => project.id) ?? [])} data-mode={mode} data-compression={compression} data-ruler-mode={ruler.mode} data-time-zone={time.zone} data-read-source-count={reading.sourceCount} data-mounted-reader-count={reading.readerCount} data-native-record-count={reading.nativeCount} data-captured-record-count={reading.capturedCount} data-work-record-count={reading.workCount} data-read-bytes={reading.bytes} data-reading-trimmed={reading.trimmed || undefined} data-window-start={range.start} data-window-end={range.end}>
+    {readers}
     {mode !== 'collapsed' ? <div ref={nameResize.containerRef} className="recent-focus__name-column-resize" data-resizing={nameResize.isResizing} style={{ top: headerHeight + 8 }}>
       <div ref={nameHandleRef} className="recent-focus__name-separator" role="separator" tabIndex={0} aria-label="Resize timeline names" aria-orientation="vertical" aria-valuemin={FOCUS_TIMELINE_NAME_WIDTH_MIN} aria-valuemax={nameMaximum} aria-valuenow={nameWidth}
         title="Drag to resize timeline names · Double-click or Enter to reset" onDoubleClick={nameResize.onResizeReset}
@@ -1437,7 +1152,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
         if (control instanceof HTMLButtonElement) event.preventDefault()
       }}>
         {sourceStatus}
-        {mode !== 'collapsed' ? <><FocusTimelineLegend active={documentVisible} reading={nativeWindow.window} sources={sources.size} serviceNotice={inputObservationNotice} latestIncomplete={!historical && latest.windowIncomplete} onRead={openInputRecords} /><IconButton data-focus-window-control type="button" aria-label="Locate current Context track" title="Scroll to the current Context without changing the time window" disabled={!currentContext || !currentTrackPresent} onClick={locateCurrentTrack}><ThemeActionLocateIcon size={12} /></IconButton><IconButton type="button" aria-label="View conversation records" aria-expanded={readerOpen} title={`Conversation records${inputName ? ` · ${inputName}` : ''}, including speech without a recorded time${inputObservationNotice ? ` · ${inputObservationNotice}` : ''}`} onClick={event => openInputRecords(event.currentTarget)}><ThemeObjectConversationIcon size={12} /></IconButton><TextInput data-focus-window-control type="datetime-local" className="recent-focus__date" aria-label="Focus history date and time" aria-invalid={dateError !== null} title={`Clock time in ${time.zone}`} value={dateDraft ?? time.dateInput(anchor ?? now)} onChange={event => inspectDate(event.target.value)} />
+        {mode !== 'collapsed' ? <><FocusTimelineLegend active={documentVisible} reading={reading} sources={sourceCount} serviceNotice={inputObservationNotice} latestIncomplete={latestIncomplete} onRead={openInputRecords} /><IconButton data-focus-window-control type="button" aria-label="Locate current Context track" title="Scroll to the current Context without changing the time window" disabled={!currentContext || !currentTrackPresent} onClick={locateCurrentTrack}><ThemeActionLocateIcon size={12} /></IconButton><IconButton type="button" aria-label="View conversation records" aria-expanded={readerOpen} title={`Conversation records${inputName ? ` · ${inputName}` : ''}, including speech without a recorded time${inputObservationNotice ? ` · ${inputObservationNotice}` : ''}`} onClick={event => openInputRecords(event.currentTarget)}><ThemeObjectConversationIcon size={12} /></IconButton><TextInput data-focus-window-control type="datetime-local" className="recent-focus__date" aria-label="Focus history date and time" aria-invalid={dateError !== null} title={`Clock time in ${time.zone}`} value={dateDraft ?? time.dateInput(anchor ?? now)} onChange={event => inspectDate(event.target.value)} />
         <button data-focus-window-control type="button" className="icon-button" aria-label="Previous focus window" onClick={() => inspectWindow((anchor ?? now) - pageHours * HOUR_MS)}><ThemeNavigationPreviousIcon size={12} /></button>
         <IconButton data-focus-window-control type="button" aria-label="Zoom out Focus timeline" title="Zoom out · wider time window" disabled={zoomIndex === FOCUS_WINDOW_HOURS.length - 1} onClick={() => setHours(FOCUS_WINDOW_HOURS[zoomIndex + 1]!)}><ThemeActionZoomOutIcon size={12} /></IconButton>
         <select data-focus-window-control aria-label="Focus window size" value={hours} onChange={event => setHours(Number(event.target.value))}>{FOCUS_WINDOW_HOURS.map(size => <option key={size} value={size}>{focusWindowLabel(size * (3 * compression + 1) / 4)}</option>)}</select>
@@ -1485,35 +1200,9 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
         coverage: `${preview.records.length} records ${previewRecordStart === previewRecordEnd ? `at ${time.detailed(previewRecordStart!)}` : `from ${time.detailed(previewRecordStart!)} through ${time.detailed(previewRecordEnd!)}`}. Original source order; select a record to read it.`, error: null,
         onMessage: (message: ConversationRecord) => setPreview(current => current ? { ...current, message } : current)
       } } : readerOpen ? { reader: {
-        scope: readingScope, describeSpeaker: access ? describeRecorded : describeLocal,
+        ...reader, describeSpeaker: access ? describeRecorded : describeLocal,
         selectedId: preview.origin?.scope === readingScope ? preview.message?.id : undefined,
-        contexts: listedSources, contextId: inputSource && inputKey ? inputKey : null, messages: inputMessages,
-        sourceCoverage: catalogue.loading ? 'Discovering retained conversation sources…' : `${listedSources.length} of ${sources.size} discovered sources listed.${catalogue.loadMore ? ' More sources are available.' : ''} ${nativeWindow.window.sourceCount} ${nativeWindow.window.sourceCount === 1 ? 'source' : 'sources'} read in this window${nativeWindow.window.trimmed ? ' · Older read records or sources were released to keep this window bounded' : ''}. Sources not yet read are not evidence of no records.`,
-        sourceError: catalogue.error, onRefreshSources: catalogue.refresh,
-        onMoreSources: listedSources.length < sources.size || catalogue.loadMore ? () => {
-          if (listedSources.length >= sources.size) catalogue.loadMore?.()
-          setSourceLimit(value => value + 30)
-        } : undefined,
-        loading: historical ? nativeWindow.loading : latest.loading, coverage: inputCoverage,
-        serviceNotice: inputObservationNotice, windowFrozen: !historical && latest.windowFrozen,
-        error: !inputReference ? null : historical ? [nativeWindow.error, nativeWindow.capturedError].filter(Boolean).join(' ') || null : latest.error ? presentError(latest.error) : null,
-        canContinue: !!inputReference && (!historical || nativeWindow.page?.nextCursor !== null || nativeWindow.capturedCursor !== null),
-        onContext: (id: string) => { setReadingKey(id); setEarlier(false) },
-        onMessage: (message: ConversationRecord) => setPreview(current => current ? { ...current, message, origin: presentationReference && { scope: readingScope, runtimeId: access?.identity.runtimeId, presentationReference } } : current),
-        onContinue: () => { if (!historical) setEarlier(true); nativeWindow.continueReading() },
-        onRefresh: () => {
-          if (!inputSource) {
-            if (access) access.refresh()
-            else catalogue.refresh()
-            return
-          }
-          if (inputContext && !inputContext.access) {
-            const state = useAppStore.getState()
-            const timeline = focusTimelineForSession(state.timelines[inputContext.id], inputControl?.agentSessionId ?? inputContext.control?.agentSessionId)
-            if (!timeline) void state.resyncTimeline(inputContext.id, { observationOnly: true })
-          }
-          if (historical) nativeWindow.refresh(); else void latest.refresh()
-        }
+        onMessage: (message: ConversationRecord) => setPreview(current => current ? { ...current, message, origin } : current)
       } } : {})} /> : null}
   </section>
 })
