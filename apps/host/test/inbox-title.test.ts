@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { mintObjectId } from '@agentmux/core/object-id'
+import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
+import { TopicSpatialOwner } from '../src/topic-spatial-owner.js'
 import { INBOX_CATEGORY_ID } from '@agentmux/core/spatial-graph'
 import { ScratchTopics } from '../src/mote-resources.js'
 import { SCRATCH_WORKSPACE_ID, scratchTopicStorageRoots } from '../src/mote-topic-model.js'
@@ -22,7 +24,10 @@ async function fixture(content?: string, categoryId = INBOX_CATEGORY_ID) {
     await mkdir(directory, { recursive: true })
     await writeFile(file, content)
   }
-  return { owner, topics, directory, file, read: () => readFile(file, 'utf8') }
+  const state = new AgentMuxSpatialStateStore(join(root, 'graph.json'))
+  owner.setSpatialPort(new TopicSpatialOwner({ state, workspace: () => workspace, topics: () => owner.listTopicSnapshots(),
+    categories: () => owner.listCategories(), ensureDefaultCategory: () => owner.ensureDefaultCategoryContent() }))
+  return { owner, state, topics, directory, file, read: () => readFile(file, 'utf8') }
 }
 
 it('creates one Inbox at the original default address and preserves it on repeated creation', async () => {
@@ -102,4 +107,33 @@ it('distinguishes an absent Inbox from a damaged description without repairing i
   for (const load of [() => owner.readInbox(), () => owner.ensureDefaultCategoryContent()])
     await expect(load()).rejects.toMatchObject({ code: 'TOPIC_CATEGORY_INVALID' })
   expect(await readdir(directory)).toEqual(['notes.md'])
+})
+
+it('protects the original directory and alias through explicit Inbox creation', async () => {
+  const { directory, topics, owner, state } = await fixture()
+  const create = (title: string) => owner.call('topic.category.create', { categoryId: INBOX_CATEGORY_ID, title })
+  await expect(create('未分类')).rejects.toMatchObject({ code: 'TOPIC_CATEGORY_INVALID' })
+  await expect(stat(topics)).rejects.toMatchObject({ code: 'ENOENT' })
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'notes.md'), 'Keep')
+  await expect(create('Inbox')).rejects.toMatchObject({ code: 'TOPIC_CATEGORY_INVALID' })
+  expect(await readdir(directory)).toEqual(['notes.md'])
+  expect(await state.read()).toBeNull()
+})
+
+it('preserves a custom project name and does not recreate missing content on first default Topic save', async () => {
+  const { directory, file, owner, state, read } = await fixture()
+  const { category } = await owner.call('topic.category.create', { categoryId: INBOX_CATEGORY_ID, title: 'Personal' })
+  expect(category.title).toBe('Personal')
+  const original = await state.read()
+  const save = () => owner.call('topic.create', { topicId: mintObjectId(), title: 'Survey' })
+  await writeFile(file, old)
+  await expect(save()).rejects.toMatchObject({ code: 'SPACE_RESOURCE_CHANGED' })
+  expect(await read()).toBe(old)
+  expect(await state.read()).toEqual(original)
+  expect(await owner.listTopicSnapshots()).toEqual([])
+  await rename(directory, directory + '-kept')
+  await expect(save()).rejects.toMatchObject({ code: 'TOPIC_CATEGORY_UNAVAILABLE' })
+  await expect(stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await state.read()).toEqual(original)
 })
