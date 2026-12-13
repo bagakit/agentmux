@@ -446,8 +446,9 @@ it('loads an over-budget card by its original sequence, using the local parts ra
   expect(methods).toEqual(['context.history', 'context.item'])
 })
 
-it('drops a late attachment result when its message is no longer open', async () => {
+it('completes an explicit save even when a filter hides its row', async () => {
   const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:save')
   let finish!: (value: UserContextResultMap['context.resource']) => void
   resource.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
   history.mockResolvedValue({ source, next: null, events: [
@@ -457,7 +458,8 @@ it('drops a late attachment result when its message is no longer open', async ()
   await dom.click('[aria-label="Save a.pdf"]')
   await write('absent')
   await act(async () => finish({ source, sequence: 7, resourceId: 'a', mimeType: 'application/octet-stream', base64: 'QWJj' }))
-  expect(save).not.toHaveBeenCalled()
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(save.mock.contexts[0]).toMatchObject({ download: 'a.pdf' })
   expect(resource).toHaveBeenCalledTimes(1)
 })
 
@@ -662,7 +664,7 @@ it('requires a new matching Host read for every save and releases a preview when
   const input = { source, sequence: 4, resourceId: 'p' }
   const image = { ...input, mimeType: 'image/png', base64: 'QWJj' }
   resource.mockResolvedValueOnce(image).mockResolvedValueOnce({ ...image, base64: 'YQ==' })
-    .mockRejectedValueOnce(Error('Resource withdrawn')).mockResolvedValueOnce({ ...image, sequence: 5 })
+    .mockRejectedValueOnce(Object.assign(Error('Resource withdrawn'), { code: 'CONTROL_PERMISSION_DENIED' })).mockResolvedValueOnce({ ...image, sequence: 5 })
     .mockResolvedValueOnce(image)
   history.mockResolvedValue({ source, next: null, events: [
     row('photo', 4, { kind: 'image', resources: ['p'], parts: [{ kind: 'image', resourceId: 'p', name: 'p.png' }] })
@@ -712,7 +714,7 @@ it('retires the exact preview in the stream when the same attachment is denied f
   const revoke = vi.spyOn(URL, 'revokeObjectURL')
   const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   const image = { source, sequence: 4, resourceId: 'p', mimeType: 'image/png', base64: 'QWJj' }
-  resource.mockResolvedValueOnce(image).mockResolvedValueOnce({ ...image, sequence: 6 }).mockRejectedValueOnce(Error('Resource withdrawn'))
+  resource.mockResolvedValueOnce(image).mockResolvedValueOnce({ ...image, sequence: 6 }).mockRejectedValueOnce(Object.assign(Error('Resource withdrawn'), { code: 'CONTROL_PERMISSION_DENIED' }))
   const photo = { kind: 'image', resources: ['p'], parts: [{ kind: 'image', resourceId: 'p', name: 'p.png' }] } satisfies Partial<Message>
   history.mockResolvedValue({ source, next: null, events: [
     row('photo', 4, { ...photo, parentId: root }), row('other', 6, photo)
