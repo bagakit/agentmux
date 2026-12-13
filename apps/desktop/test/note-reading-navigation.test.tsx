@@ -73,7 +73,7 @@ beforeEach(() => {
   vi.spyOn(api.notebooks, 'read').mockResolvedValue(emptyNotebookState())
 })
 afterEach(async () => {
-  resetJourney(); useNotebookLibrary.setState(initialLibrary, true)
+  await act(async () => { resetJourney(); useNotebookLibrary.setState(initialLibrary, true) })
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
@@ -211,19 +211,20 @@ it.each(['applied', 'unconfirmed', 'later-navigation', 'cancelled-read'] as cons
   const catalog: NotebookState = emptyNotebookState()
   catalog.pages['target-note'] = { noteId: 'target-note', notebookId: 'quick-notes', parentNoteId: null, title: 'Original target',
     resource: { ...original, path: 'target.recall.md' }, workface: { zoneId, workspaceId: workspace.id }, sources: [], topics: [], createdAt: 1, updatedAt: 1 }
+  const readResult = { status: 'read' as const, document: { path: 'target.recall.md', content: serializeNoteDocument(target), revision: 'target-revision' } }
+  const delayedRead = outcome === 'later-navigation' || outcome === 'cancelled-read'
   useNotebookLibrary.setState({ state: catalog })
   useAppStore.setState({ mainSurface: 'recall', layouts: { [workspace.id]: layout }, tabs,
     documents: { [documentKey(workspace.id, original.path)]: { ...draft, content: serializeNoteDocument(link) },
-      [documentKey(workspace.id, 'target.recall.md')]: { path: 'target.recall.md', content: serializeNoteDocument(target), revision: 'target-revision' } },
+      ...(delayedRead ? {} : { [documentKey(workspace.id, readResult.document.path)]: readResult.document }) },
     spaceZoneBindings: {}, scratchTopicSnapshots: {}, spatialRequests: {}, recallZoneSelection: { zoneId, selection: [{ tabId: from.tabId, regionId: from.regionId }], active: { tabId: from.tabId, regionId: from.regionId } } })
   const projection = { entity: { kind: 'zone' as const, zoneId }, presentationId: 'recall-workbench', displayWorkspaceId: workspace.id,
     catalog: spatialCatalog(useAppStore.getState(), []), selection: [from], onSelect: vi.fn((reference: Reference) => {
       if (outcome === 'applied') useAppStore.getState().setRecallZoneSelection({ zoneId, selection: [reference], active: reference })
     }) }
-  const readResult = { status: 'read' as const, document: { path: 'target.recall.md', content: serializeNoteDocument(target), revision: 'target-revision' } }
   let release!: (result: typeof readResult) => void
   const read = vi.spyOn(api.files, 'read').mockResolvedValue(readResult)
-  if (outcome === 'later-navigation' || outcome === 'cancelled-read') read.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+  if (delayedRead) read.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
   vi.spyOn(api.files, 'observe').mockResolvedValue(undefined); vi.spyOn(api.files, 'unobserve').mockResolvedValue(undefined)
   await dom.render(<WorkbenchPresentationContext.Provider value={{ active: true, retainedRegionId: null, tabHostId: 'local', reference: from, projection }}>
     <NoteFileSurfaceView tabId={from.tabId} surface={tabs[from.tabId]!.regions[from.regionId] as never} />
@@ -231,20 +232,24 @@ it.each(['applied', 'unconfirmed', 'later-navigation', 'cancelled-read'] as cons
   const button = dom.container.querySelector('[data-note-inline-link]')!
   expect(button).not.toBeNull()
   await act(async () => button.dispatchEvent(new MouseEvent('click', { ctrlKey: true, bubbles: true, cancelable: true })))
+  if (delayedRead) {
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+    expect(read.mock.calls[0]?.slice(0, 2)).toEqual([workspace.id, readResult.document.path])
+    expect(projection.onSelect).not.toHaveBeenCalled()
+  }
   if (outcome === 'cancelled-read') {
-    await vi.waitFor(() => expect(read).toHaveBeenCalled())
     await dom.click('.note-link-lookup button')
     expect(dom.container.querySelector('.note-link-lookup')).toBeNull()
     await act(async () => release(readResult))
     expect(projection.onSelect).not.toHaveBeenCalled()
     expect(useAppStore.getState().recallZoneSelection?.active).toEqual({ tabId: from.tabId, regionId: from.regionId })
   } else if (outcome === 'later-navigation') {
-    await vi.waitFor(() => expect(read).toHaveBeenCalled())
     await act(async () => { useAppStore.setState({ recallNoteId: 'later-choice' }); release(readResult) })
     await vi.waitFor(() => expect(dom.container.textContent).toContain('Opening the original file was not confirmed'))
     expect(projection.onSelect).not.toHaveBeenCalled(); expect(useAppStore.getState().recallNoteId).toBe('later-choice')
   } else {
     await vi.waitFor(() => expect(projection.onSelect).toHaveBeenCalledWith(expect.objectContaining(actual)))
+    expect(read).not.toHaveBeenCalled()
     if (outcome === 'unconfirmed') await vi.waitFor(() => expect(dom.container.textContent).toContain('display position was not confirmed'))
   }
   await dom.render(<ReturnSurface reference={actual} />)
