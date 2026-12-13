@@ -108,6 +108,41 @@ it('revoking the last subscription cannot create personal authority, and an expl
   expect((await f.owner.call('context.history',{source},person)).events[0]!.id).toBe('manual')
 })
 
+it.each(['finish', 'cancel'])('keeps a failed regular cursor while importing independent dates (%s)', async outcome => {
+  const f = fixture()
+  const origin = await f.owner.call('context.source', settings, person)
+  f.collect.mockRejectedValueOnce(Error('regular page unavailable'))
+    .mockRejectedValueOnce(Error('date page unavailable'))
+  const failed = await f.owner.call('context.collect', { source, expectedRevision: origin.revision }, person)
+  expect(failed).toMatchObject({ coverage: 'partial', issue: expect.any(String), more: false, range: null })
+  await expect(f.owner.call('context.collect', { source, range, expectedRevision: origin.revision }, person)).rejects.toThrow()
+  await expect(f.owner.call('context.collect', { source, range }, agent)).rejects.toThrow()
+
+  const retry = await f.owner.call('context.collect', { source, range, expectedRevision: failed.revision }, person)
+  expect(retry).toMatchObject({ coverage: 'partial', issue: expect.any(String), more: false, range })
+  f.restart()
+  await expect(f.owner.call('context.collect', { source, range: { ...range, to: 2000 } }, person)).rejects.toThrow()
+  expect(f.collect.mock.calls.map(call => call[1])).toEqual(['live', 'range'])
+
+  if (outcome === 'finish') {
+    f.collect.mockResolvedValueOnce(page('dated-end', message('archive')))
+    expect(await f.owner.call('context.collect', { source, expectedRevision: retry.revision }, person))
+      .toMatchObject({ range, coverage: 'unknown', issue: null, page: { received: 1, written: 1 } })
+  } else {
+    await f.owner.call('context.source', { ...settings, cancelRange: range, expectedRevision: retry.revision }, person)
+  }
+  f.restart()
+  f.collect.mockResolvedValueOnce({ ...page('next'), more: true }).mockRejectedValueOnce(Error('continuation unavailable'))
+  const first = await f.owner.call('context.collect', { source }, person)
+  expect(f.collect.mock.calls.at(-1)?.[1]).toBe('live')
+  expect(first).toMatchObject({ more: true, range: null })
+  // A continuation, even a failed one, must never be replaced by new dates.
+  await expect(f.owner.call('context.collect', { source, range }, person)).rejects.toThrow()
+  expect(await f.owner.call('context.collect', { source }, person)).toMatchObject({ more: true, issue: expect.any(String) })
+  await expect(f.owner.call('context.collect', { source, range }, person)).rejects.toThrow()
+  expect(f.collect.mock.calls.slice(-2).map(call => call[1])).toEqual(['live', 'next'])
+})
+
 it('ends only the requested stuck backfill and resumes the original live position without marking a gap complete',async()=>{
   const f=fixture()
   await f.owner.call('context.source',settings,person)
