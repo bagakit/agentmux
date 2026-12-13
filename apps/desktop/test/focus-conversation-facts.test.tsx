@@ -195,7 +195,11 @@ it('invalidates independently captured revision and source facts even if the inp
   expect(project).toHaveBeenCalledTimes(1)
   project.mockClear(); accepted.agentSessionId = 'another-session'
   const changed = select({ ...original, timelines: { ...original.timelines } }).contexts[0]!
-  expect(project).toHaveBeenCalledTimes(1); expect(changed.recap).toBeNull()
+  expect(changed.recap).toBeNull()
+  expect(project).not.toHaveBeenCalled()
+  accepted.agentSessionId = session.control.agentSessionId
+  const restored = select({ ...original, timelines: { ...original.timelines } }).contexts[0]!
+  expect(restored.recap?.reading?.text).toBe('New revision of original response')
 })
 
 it.each(['metadata', 'full'] as const)('skips unrelated Store publications during %s Focus', mode => {
@@ -267,19 +271,24 @@ it('retires removed Session facts and preserves empty and process-only observati
 
 it('shares accepted conversation facts across the actual transient preview, Focus and Space directory', async () => {
   const accepted = timeline(), original = input(accepted)
+  // Toggling the tooltip must keep the open Timeline reader mounted in the same slot.
+  const views = (preview: boolean) => <>{preview && <FocusNavigationPreview />}<GlobalFocusSurface /></>
   original.sessions = [{ ...session, status: { ...session.status, state: 'done' } }]
   useAppStore.setState(original)
   await act(async () => root.render(<FocusNavigationPreview />))
   expect(container.querySelector('[data-preview-session]')?.textContent).toContain('Original observed response')
   expect(project).toHaveBeenCalledTimes(1)
   project.mockClear()
-  await act(async () => root.render(<><FocusNavigationPreview /><GlobalFocusSurface /></>))
+  await act(async () => root.render(views(true)))
   expect(container.querySelector('.focus-context')?.getAttribute('aria-label')).toContain('Original observed response')
   const directory = createWorkspaceAgentContextsSelector()
   expect(directory([session], original.timelines, {}, workspace, null)[0]!.recap?.reading?.text).toBe('Original observed response')
   expect(project).not.toHaveBeenCalled()
-  await act(async () => root.render(<GlobalFocusSurface />))
-  await act(async () => root.render(<><FocusNavigationPreview /><GlobalFocusSurface /></>))
+  await act(async () => root.render(views(false)))
+  expect(container.querySelector('[data-preview-session]')).toBeNull()
+  await act(async () => root.render(views(true)))
+  expect(container.querySelector('[data-preview-session]')?.textContent).toContain('Original observed response')
+  expect(useAppStore.getState().timelines[session.id]).toBe(accepted)
   expect(project).not.toHaveBeenCalled()
   accepted.revision++
   accepted.items[0] = { ...accepted.items[0]!, content: 'Current source response' }
@@ -289,6 +298,14 @@ it('shares accepted conversation facts across the actual transient preview, Focu
   expect(container.querySelector('.focus-context')?.getAttribute('aria-label')).toContain('Current source response')
   expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe('Keep the original draft')
   expect(useAppStore.getState().sessions[0]?.control.run).toEqual(session.control.run)
+  project.mockClear()
+  await act(async () => root.render(<FocusNavigationPreview />))
+  const released = useAppStore.getState().timelines
+  expect(released[session.id]?.bodyAvailable).toBe(false)
+  expect(released[session.id]?.items[0]).not.toHaveProperty('content')
+  expect(container.querySelector('[data-preview-session]')?.textContent).toContain('Current source response')
+  expect(directory([session], released, {}, workspace, null)[0]!.recap?.reading?.text).toBe('Current source response')
+  expect(project).toHaveBeenCalledTimes(1)
 })
 
 it('validates shared source facts even for a fresh reader and seeds a reused Timeline wrapper', () => {
@@ -302,13 +319,21 @@ it('validates shared source facts even for a fresh reader and seeds a reused Tim
     () => { wrapper.items = [{ ...wrapper.items[0]!, content: 'New items at the original revision' }] },
     () => { wrapper.revision++ },
     () => { wrapper.sourceHostId = 'original-source-moved' },
-    () => { wrapper.stream = { epoch: 'next-epoch', sequence: 1, revision: wrapper.revision, positions: [], gaps: [], origin: 'beginning' } },
-    () => { wrapper.agentSessionId = 'different-source-session' }
+    () => { wrapper.stream = { epoch: 'next-epoch', sequence: 1, revision: wrapper.revision, positions: [], gaps: [], origin: 'beginning' } }
   ]) {
     change(); project.mockClear()
     createFocusProjectionSelector()({ ...original, timelines: { [session.id]: wrapper } })
     expect(project).toHaveBeenCalledTimes(1)
   }
+  project.mockClear()
+  wrapper.agentSessionId = foreign.control.agentSessionId
+  wrapper.items[0] = { ...wrapper.items[0]!, agentSessionId: wrapper.agentSessionId, content: 'Other owner response' }
+  const rejected = createFocusProjectionSelector()({ ...original, timelines: { [session.id]: wrapper } })
+  expect(rejected.contexts[0]!.recap).toBeNull()
+  expect(project).not.toHaveBeenCalled()
+  const matched = createFocusProjectionSelector()({ ...original, sessions: [foreign], timelines: { [foreign.id]: wrapper } })
+  expect(matched.contexts[0]!.recap?.reading?.text).toBe('Other owner response')
+  expect(project.mock.calls.map(([input]) => input.agentSessionId)).toEqual([foreign.control.agentSessionId])
 })
 
 it('reuses the same small facts in the existing workspace selector and refreshes its actual owner', () => {
