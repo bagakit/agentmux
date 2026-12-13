@@ -19,7 +19,7 @@ For example, an anchor of `1_000`, an interval of `1_000`, and a check at `2_500
 
 `AutomationTarget` is a tuple of a namespace and zero or more identity strings. `AutomationQueue` keys contention by the full tuple, including element order. Reuse one queue instance for checks that can contend. Pass `undefined` for an independent check that needs no serialization.
 
-`enqueue` holds one promise tail per occupied key. It propagates the callback's result or error to that enqueue, then lets later work proceed. An abort before the callback starts returns `undefined`. An abort during the callback requires cooperation from the caller, and the queue keeps its place until the callback settles. Cancelling a waiter releases its wait while later checks still honor the earlier tail.
+`enqueue` holds one promise tail per occupied key. It propagates the callback's result or error to that enqueue, then lets later work proceed. A consumer that can defer work can call `busy(target)` before enqueueing. The result describes the current tail only. Enqueue synchronously to preserve that ordering and recheck admission inside the callback. An abort before the callback starts returns `undefined`. An abort during the callback requires cooperation from the caller, and the queue keeps its place until the callback settles. Cancelling a waiter releases its wait while later checks still honor the earlier tail.
 
 `AutomationAdmission<T>` provides a typed result for a consumer's destination resolver. `ready` carries the current destination, `waiting` carries a reason that eligibility is unresolved, and `revoked` carries a reason the scope is invalid. The consumer maps those results to its own lifecycle and decides whether and when to check again.
 
