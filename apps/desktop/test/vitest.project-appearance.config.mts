@@ -4,14 +4,14 @@ import { relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 
 const root = resolve(import.meta.dirname, '../../..')
-const appearance = 'apps/host/src/project-appearance.ts', image = 'apps/host/src/project-icon-image.ts'
+const appearance = 'apps/host/src/project-appearance.ts', image = 'apps/host/src/image-thumbnail.ts'
 export const mutations = {
   'unbounded-project-cache': [appearance, 'cache.size >= MAX_CACHED_PROJECTS', 'false'],
-  'headless-resize-disconnected': ['apps/host/src/project-icon-resize.ts', 'return image.asPng()', 'return null'],
+  'headless-resize-disconnected': ['apps/host/src/raster-resize.ts', 'return image.asPng()', 'return null'],
   'scan-home': [appearance, 'directory.dev === userHome.dev && directory.ino === userHome.ino', 'false'],
   'ignore-cancellation': [appearance, 'findIcon(root, decode, signal)', 'findIcon(root, decode)'],
   'small-input-cap': [appearance, 'const MAX_ICON_BYTES = 1024 * 1024', 'const MAX_ICON_BYTES = 256 * 1024'],
-  'unbounded-output': [image, 'output.length > PROJECT_ICON_OUTPUT_MAX_BYTES', 'false'],
+  'unbounded-output': [image, 'output.length > THUMBNAIL_MAX_BYTES', 'false'],
   'unbounded-candidates': [appearance, 'const MAX_CANDIDATES = 128', 'const MAX_CANDIDATES = 1024'],
   'unbounded-probe-bytes': [appearance, 'const MAX_PROBE_BYTES = 4 * 1024 * 1024', 'const MAX_PROBE_BYTES = 8 * 1024 * 1024'],
   'filesystem-dependent-order': [appearance, 'entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)', 'void entries'],
@@ -39,7 +39,7 @@ export default defineConfig({ root, cacheDir: resolve(root, '.tmp/project-appear
       if (code.split(before).length !== 2) throw Error('The unique project icon mutation anchor is missing')
       code = code.replace(before, after); applied = true
     }
-    if (process.env.AGENTMUX_PROJECT_ICON_LOAD_LOG && [appearance, image, 'apps/host/src/project-icon-resize.ts', 'apps/desktop/src/main/project-appearance.ts', 'apps/desktop/src/main/space-object-images.ts'].includes(file))
+    if (process.env.AGENTMUX_PROJECT_ICON_LOAD_LOG && [appearance, image, 'apps/host/src/raster-resize.ts', 'apps/desktop/src/main/project-appearance.ts', 'apps/desktop/src/main/space-object-images.ts'].includes(file))
       appendFileSync(process.env.AGENTMUX_PROJECT_ICON_LOAD_LOG, JSON.stringify({ file, sha256: createHash('sha256').update(code).digest('hex'), mutant: selected ?? null }) + '\n')
     return { code, map: null }
   }, buildEnd() { if (selected && !applied) throw Error('The owning project icon mutation was not loaded') } }],

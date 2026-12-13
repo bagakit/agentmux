@@ -11,7 +11,7 @@ const evidence = resolve(root, process.argv[2] ?? '.bagakit/feature-tracker/focu
 const logs = join(evidence, 'icon-behavior-logs')
 await mkdir(logs, { recursive: true })
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
-const files = ['apps/desktop/src/main/project-appearance.ts', 'apps/host/src/project-appearance.ts', 'apps/host/src/project-icon-image.ts', 'apps/host/src/project-icon-resize.ts',
+const files = ['apps/desktop/src/main/project-appearance.ts', 'apps/host/src/project-appearance.ts', 'apps/host/src/image-thumbnail.ts', 'apps/host/src/raster-resize.ts',
   'apps/desktop/src/main/ipc.ts', 'apps/desktop/src/main/space-object-images.ts', 'apps/host/src/object-avatar-files.ts',
   'apps/desktop/test/project-appearance.test.ts', 'apps/desktop/test/fixtures/mote-identity-image.ts',
   'apps/desktop/test/vitest.project-appearance.config.mts', 'apps/desktop/scripts/verify-project-icon-discovery-mutations.mjs',
