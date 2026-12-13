@@ -1,8 +1,10 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { ProjectOpenTabs } from './ProjectOpenTabs'
-import { projectWorkspaces } from '../lib/workspace-projects'
+import { ProjectOpenTabs, useProjectOpenTabs } from './ProjectOpenTabs'
+import { ProjectPinnedBranches } from './ProjectPinnedBranches'
+import { projectHomeWork } from '../lib/project-home-work'
+import { projectRailNavigation, projectWorkspaces } from '../lib/workspace-projects'
 import { focusProjectZone, openDirectoryTopic, useDesktopProjectCatalog } from '../lib/project-topic-navigation'
 import type { ProjectOverview } from '../lib/project-topic-navigation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -28,7 +30,6 @@ const FolderIcon = semanticIconComponent('object.folder')
 const ArrowIcon = semanticIconComponent('navigation.forward')
 const AddIcon = semanticIconComponent('action.create-topic')
 const ResumeIcon = semanticIconComponent('action.resume-session')
-const ACTIVE_SESSION_STATES = new Set(['starting', 'running', 'working'])
 
 // The global directory has no selected Project and no implicit write target.
 export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: WorkspaceRecord }) {
@@ -113,49 +114,28 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const creationTitle = creationIssue ?? (topicsKnown ? newTopicTitle(category.title) : 'Waiting for Topics')
   const creationDisabled = creating || !topicsKnown || Boolean(creationIssue)
   const topicPaths = useTopicSessionPaths(scratchWorkspace, topicList)
-  const projectWorkspace = config?.workspaces.find(item => item.hostId === category.hostId && item.path === category.directoryPath)
+  const folder = useMemo(() => projectRailNavigation(config?.workspaces ?? []).projects.find(item =>
+    item.id === category.spaceId && item.hostId === category.hostId && item.repoPath === category.directoryPath),
+    [config?.workspaces, category.spaceId, category.hostId, category.directoryPath])
+  const workspaceId = folder?.preferredWorkspaceId
+  const hostLabel = config?.hosts.find(host => host.id === category.hostId)?.label || category.hostId
   const target = projectOverviewIconTarget(category)
   const manualIcon = useAppStore(state => state.spaceObjectIcons[target.key] ?? null)
-  // Multiple directory Topics may share a cwd. Only confirmed managed aliases identify work here.
-  const activity = useMemo(() => {
-    const byPath = new Map<string, { latest: number; active: boolean }>()
-    let activeSessions = 0
-    for (const paths of topicPaths.values()) for (const path of paths) byPath.set(path, { latest: 0, active: false })
-    for (const session of sessions) {
-      if (session.hostId !== category.hostId) continue
-      const item = byPath.get(session.workspacePath)
-      if (!item) continue
-      item.latest = Math.max(item.latest, session.updatedAt)
-      if (session.processState === 'running' && ACTIVE_SESSION_STATES.has(session.status.state)) {
-        item.active = true
-        activeSessions++
-      }
-    }
-    const work = topicList.map(topic => {
-      let latest = 0, active = false
-      for (const path of topicPaths.get(topic.id) ?? []) {
-        const item = byPath.get(path)!
-        latest = Math.max(latest, item.latest)
-        active ||= item.active
-      }
-      return { topic, active, latest }
-    })
-    return { activeSessions, activeTopic: work.find(item => item.active)?.topic, byPath,
-      recent: work.filter(item => item.latest > 0).sort((a, b) => b.latest - a.latest || a.topic.title.localeCompare(b.topic.title)).slice(0, 3) }
-  }, [category.hostId, sessions, topicList, topicPaths])
-  const { recent, activeSessions, activeTopic } = activity
-  const recoveryCandidate = recoveryCandidates
-    .filter(candidate => candidate.hostId === category.hostId && activity.byPath.has(candidate.workspacePath))
-    .sort((left, right) => right.updatedAt - left.updatedAt)[0]
-  const { snapshot: branchSnapshot } = useWorkspaceBranches(projectWorkspace?.id ?? null, visible)
+  const { recovery, lead, recent } = useMemo(() =>
+    projectHomeWork(category.hostId, topicList, topicPaths, sessions, recoveryCandidates),
+    [category.hostId, topicList, topicPaths, sessions, recoveryCandidates])
+  const recoveryCandidate = recovery?.candidate
+  const positions = useProjectOpenTabs(project)
+  const hasPins = useAppStore(state => Boolean(folder && state.pinnedItems[folder.id]?.length))
+  const { snapshot: branchSnapshot } = useWorkspaceBranches(workspaceId ?? null, visible)
   const hasGit = branchSnapshot?.kind === 'git-repository'
-  const latestTopic = recent[0]?.topic
-  const existingTopic = topicList[0]
-  const firstDirectory = directories.find(topic => !topic.archived) ?? directories[0]
   const count = topicList.length + directories.length
   const hasTopics = count > 0
-  const leadState = !topicsKnown ? (topicDiscoveryError ? 'error' : 'unknown') :
-    recoveryCandidate ? 'recovery' : activeTopic ? 'active' : latestTopic ? 'recent' : hasTopics ? 'existing' : 'empty'
+  const chooseTopic = hasTopics && !lead && !recovery
+  const waitingForTopics = !topicsKnown && !hasTopics && !recovery
+  const firstTopic = topicsKnown && !hasTopics && !positions.length && !hasPins && !hasGit
+  const leadState = waitingForTopics ? (topicDiscoveryError ? 'error' : 'unknown') :
+    recovery ? 'recovery' : lead ? (lead.active ? 'active' : 'recent') : firstTopic ? 'empty' : null
   const recoveryKey = recoveryCandidate && JSON.stringify([recoveryCandidate.hostId, recoveryCandidate.workspacePath,
     recoveryCandidate.agentSessionId, recoveryCandidate.run.runId])
   const [resumeOperation, setResumeOperation] = useState<{ key: string; state: 'resuming' | 'unconfirmed' | 'failed' } | null>(null)
@@ -206,33 +186,14 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
     }
   }
 
-  const leadTopic = activeTopic ?? latestTopic ?? existingTopic
-  const existing = existingTopic ?? firstDirectory
-  const leadAction = activeTopic || latestTopic ? 'Continue' : 'Open Topic'
-  const leadButtonLabel = leadAction === 'Continue' ? 'Continue' : 'Open Topic'
-  const waitingForTopics = !topicsKnown && !existing && !recoveryCandidate
-  const leadTitle = waitingForTopics
-    ? topicDiscoveryError ? 'Topics unavailable' : 'Checking Topics…'
-    : recoveryCandidate
-    ? recoveryCandidate.label || 'Resume your previous work'
-    : activeTopic
-      ? `Continue ${activeTopic.title}`
-      : latestTopic
-        ? `Return to ${latestTopic.title}`
-        : existing
-          ? `Open ${existing.title}`
-        : 'Start your first Topic'
+  const openTopic = (id: string) => void openScratchTopic(id, SCRATCH_WORKSPACE_ID, { displaySpaceId: category.spaceId }).catch(reportError)
+  const leadTitle = waitingForTopics ? (topicDiscoveryError ? 'Topics unavailable' : 'Checking Topics…')
+    : recovery ? recovery.candidate.label || 'Previous session'
+    : lead ? lead.topic.title : 'Start your first Topic'
   const leadDescription = waitingForTopics
     ? topicDiscoveryError ? `Topics could not be refreshed: ${topicDiscoveryError}. Existing Topics and drafts remain available.` : 'You can browse project knowledge while the directory loads.'
-    : recoveryCandidate
-    ? 'Your original session is available for an explicit recovery attempt.'
-    : activeTopic
-      ? 'An active session is already moving this project forward.'
-      : latestTopic
-        ? 'Pick up the latest thread with its files and notes close by.'
-        : existing
-          ? 'Open the existing Topic and continue from its saved discussion and files.'
-        : 'A Topic keeps a discussion and its files together in a separate folder.'
+    : recovery ? `Topic · ${recovery.topic.title}`
+    : lead ? lead.topic.summary : 'Keep a discussion and its files together in this project.'
   const currentResumeState = resumeOperation && resumeOperation.key === recoveryKey
     ? resumeOperation.state : null
 
@@ -242,18 +203,17 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         <span className="project-home__paper project-home__paper--back" />
         <span className="project-home__paper project-home__paper--middle" />
         <span className="project-home__paper project-home__paper--front">
-          <SpaceObjectIcon workspaceId={projectWorkspace?.id ?? null} folderIdentityKey={target.key} kind={target.kind} name={category.title} manualIcon={manualIcon} imageTarget={target.imageTarget} visible={visible} />
+          <SpaceObjectIcon workspaceId={workspaceId ?? null} folderIdentityKey={target.key} kind={target.kind} name={category.title} manualIcon={manualIcon} imageTarget={target.imageTarget} visible={visible} />
         </span>
       </div>
       <div className="project-home__hero-copy">
         <span className="project-home__eyebrow">Project home</span>
         <h1>{category.title}</h1>
         <div className="project-home__hero-meta">
-          <span>{category.hostId}</span>
+          <span>{hostLabel}</span>
           <span title={category.directoryPath}>{category.directoryPath}</span>
           {!topicsKnown && !waitingForTopics ? <span>Topic count unavailable</span> : null}
           {topicsKnown && hasTopics ? <span>{count} {count === 1 ? 'Topic' : 'Topics'}</span> : null}
-          {activeSessions ? <span>{activeSessions} active</span> : null}
         </div>
       </div>
     </header>
@@ -266,15 +226,15 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
     {!topicsKnown && !waitingForTopics && !topicDiscoveryError && !category.readError ? <p className="project-home__notice" role="status">Topics are still being checked. Existing work remains available.</p> : null}
     {creationIssue && !topicDiscoveryError && !category.readError && topicsKnown ? <p className="project-home__notice" role="status">{creationIssue}</p> : null}
 
-    <section className={`project-home__lead project-home__lead--${leadState}`} aria-label="Next step" data-home-state={leadState} data-directory-feedback={waitingForTopics || undefined}
+    {leadState ? <section className={`project-home__lead project-home__lead--${leadState}`} aria-label="Next step" data-home-state={leadState} data-directory-feedback={waitingForTopics || undefined}
       aria-busy={currentResumeState === 'resuming' || undefined}>
       <div className="project-home__lead-copy">
-        <span className="project-home__lead-kicker">
-          {recoveryCandidate ? <ResumeIcon size={14} /> : activeTopic ? <TopicIcon size={14} /> : existing ? <TopicIcon size={14} /> : <ArrowIcon size={14} />}
-          {recoveryCandidate ? 'Resume your work' : activeTopic ? 'In progress' : latestTopic ? 'Continue working' : existing ? 'Existing Topic' : 'Next step'}
-        </span>
+        {recovery || lead ? <span className="project-home__lead-kicker">
+          {recovery ? <ResumeIcon size={14} /> : <TopicIcon size={14} />}
+          {recovery ? 'Resume session' : lead?.active ? 'In progress' : 'Last active Topic'}
+        </span> : null}
         <h2>{leadTitle}</h2>
-        <p role={waitingForTopics ? 'status' : undefined}>{leadDescription}</p>
+        {leadDescription ? <p role={waitingForTopics ? 'status' : undefined}>{leadDescription}</p> : null}
         {currentResumeState === 'resuming' ? <p className="project-home__lead-status" role="status">Restoring the original workface…</p> : null}
         {currentResumeState === 'unconfirmed' ? <p className="project-home__lead-status" role="status">The original workface is kept. Recovery is not confirmed yet.</p> : null}
         {currentResumeState === 'failed' ? <p className="project-home__lead-status" role="status">The original workface is kept. Recovery needs another review.</p> : null}
@@ -285,54 +245,55 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
       {!waitingForTopics ? <div className="project-home__lead-action">
         {recoveryCandidate
           ? <Button type="button" variant="primary" aria-label={`Resume ${recoveryCandidate.label || 'your previous work'}`} disabled={currentResumeState === 'resuming'} onClick={() => void resumeCandidate()}><ResumeIcon size={15} />{currentResumeState === 'resuming' ? 'Restoring…' : 'Resume'}</Button>
-          : leadTopic
-            ? <Button type="button" variant="primary" aria-label={`${leadAction === 'Open Topic' ? 'Open' : leadAction} ${leadTopic.title}`} onClick={() => void openScratchTopic(leadTopic.id, SCRATCH_WORKSPACE_ID, { displaySpaceId: category.spaceId }).catch(reportError)}><ArrowIcon size={15} />{leadButtonLabel}</Button>
-            : firstDirectory
-            ? <Button type="button" variant="primary" aria-label={`Open ${firstDirectory.title}`}
-                onClick={() => void openDirectoryTopic(firstDirectory, category.spaceId)}><ArrowIcon size={15} />Open Topic</Button>
+          : lead
+            ? <Button type="button" variant="primary" aria-label={`Continue ${lead.topic.title}`} onClick={() => openTopic(lead.topic.id)}><ArrowIcon size={15} />Continue</Button>
             : <Button type="button" variant="primary" aria-label="Create first Topic" title={creationTitle} disabled={creationDisabled} aria-busy={creating || undefined} onClick={() => void createTopic()}><AddIcon size={15} />{creating ? 'Creating…' : 'New Topic'}</Button>}
       </div> : null}
-    </section>
+    </section> : null}
 
-    <div className="project-home__grid">
-      {project?.directoryZoneIds.length ? <ProjectOpenTabs project={project} /> : null}
-      {recent.length ? <section className="project-home__card project-home__card--recent" aria-label="Recent work">
-        <div className="project-home__card-heading"><span><TopicIcon size={14} />Recent work</span><small>{activeSessions ? `${activeSessions} active` : 'Start anywhere'}</small></div>
+    {chooseTopic && !positions.length && !hasPins ? <p className="project-home__guide">
+      Choose a Topic from the list to open its conversations and files.
+    </p> : null}
+    <div className="project-home__actions" role="group" aria-label="Project actions">
+      {!firstTopic && !waitingForTopics ? <Button type="button" disabled={creationDisabled} aria-busy={creating || undefined} title={creationTitle} onClick={() => void createTopic()}><AddIcon size={14} />{creating ? 'Creating…' : 'New Topic'}</Button> : null}
+      {hasTopics ? <Button type="button" className="project-home__browse" onClick={() => showDirectory('topics')}><TopicIcon size={14} />Browse Topics</Button> : null}
+      <Button type="button" aria-label="Open project Knowledge" onClick={() => showDirectory('knowledge')}><KnowledgeIcon size={14} />Knowledge</Button>
+      {hasGit && workspaceId ? <Button type="button" aria-label="Open branches and worktrees"
+        onClick={() => void openProjectBranches(workspaceId, sidebars?.revealTools).catch(reportError)}>
+        <GitIcon size={14} />Branches &amp; worktrees
+      </Button> : null}
+    </div>
+
+    <div className="project-home__work">
+      <ProjectOpenTabs spaceId={category.spaceId} positions={positions} />
+      {folder && hasPins ? <ProjectPinnedBranches project={folder} /> : null}
+      {recent.length ? <section className="project-home__card" aria-label="Recent work">
+        <div className="project-home__card-heading"><span><TopicIcon size={14} />Recent work</span></div>
         <div className="project-home__recent-list">
-          {recent.map(({ topic }) => <button type="button" className="project-home__recent-item" key={topic.id}
-            aria-label={`Open ${topic.title}`} onClick={() => void openScratchTopic(topic.id, SCRATCH_WORKSPACE_ID, { displaySpaceId: category.spaceId }).catch(reportError)}>
-            <span className="project-home__recent-icon"><TopicIcon size={13} /></span>
-            <span><strong>{topic.title}</strong><small>{topic.summary || 'Open its discussion and files'}</small></span>
-            <ArrowIcon size={13} aria-hidden="true" />
-          </button>)}
-        </div>
-      </section>
-      : null}
-
-      {hasTopics ? <section className="project-home__card" aria-label="Start a Topic">
-        <div className="project-home__card-heading"><span><AddIcon size={14} />Start a Topic</span></div>
-        <p>Turn the next decision into a durable discussion with its own files and knowledge.</p>
-        <div className="project-home__actions">
-          <Button type="button" disabled={creationDisabled} aria-busy={creating || undefined} title={creationTitle} onClick={() => void createTopic()}><AddIcon size={14} />{creating ? 'Creating…' : 'New Topic'}</Button>
-          <Button type="button" className="project-home__browse" onClick={() => showDirectory('topics')}>Browse Topics</Button>
+          {recent.map(({ topic, active }) => <TopicLink key={topic.id} title={topic.title}
+            detail={active ? 'In progress' : topic.summary} onOpen={() => openTopic(topic.id)} />)}
         </div>
       </section> : null}
-
-      <section className="project-home__card" aria-label="Project knowledge">
-        <div className="project-home__card-heading"><span><KnowledgeIcon size={14} />Knowledge</span></div>
-        <p>Search this project’s Topics and Markdown files, then add verified sources to a Topic.</p>
-        <button type="button" className="project-home__text-action" aria-label="Open project Knowledge" onClick={() => showDirectory('knowledge')}>
-          <FolderIcon size={13} />Open Knowledge<ArrowIcon size={13} aria-hidden="true" />
-        </button>
-      </section>
-
-      {hasGit ? <section className="project-home__card" aria-label="Git worktrees">
-        <div className="project-home__card-heading"><span><GitIcon size={14} />Branches &amp; worktrees</span></div>
-        <p>{projectWorkspace ? 'Inspect the project repository, branches and saved worktrees.' : 'Register the original project folder to inspect Git branches and worktrees.'}</p>
-        <button type="button" className="project-home__text-action" aria-label="Open branches and worktrees" onClick={() => projectWorkspace && void openProjectBranches(projectWorkspace.id, sidebars?.revealTools).catch(reportError)}>
-          <GitIcon size={13} />Open branches &amp; worktrees<ArrowIcon size={13} aria-hidden="true" />
-        </button>
+      {chooseTopic ? <section className="project-home__card" aria-label="Topics" data-home-state="existing">
+        <div className="project-home__card-heading"><span><TopicIcon size={14} />Topics</span>
+          {count > 4 ? <small>4 of {count}</small> : null}
+        </div>
+        <div className="project-home__recent-list">
+          {topicList.slice(0, 4).map(topic =>
+            <TopicLink key={topic.id} title={topic.title} detail={topic.summary} onOpen={() => openTopic(topic.id)} />)}
+          {directories.slice(0, Math.max(0, 4 - topicList.length)).map(topic =>
+            <TopicLink key={topic.zoneId} title={topic.title || topic.topicId} detail={topic.archived ? 'Archived' : topic.directoryPath}
+              onOpen={() => void openDirectoryTopic(topic, category.spaceId)} />)}
+        </div>
       </section> : null}
     </div>
   </section>
+}
+
+function TopicLink({ title, detail, onOpen }: { title: string; detail: string | null | undefined; onOpen(): void }) {
+  return <button type="button" className="project-home__recent-item" aria-label={`Open ${title}`} onClick={onOpen} title={title}>
+    <span className="project-home__recent-icon"><TopicIcon size={13} /></span>
+    <span><strong>{title}</strong>{detail ? <small>{detail}</small> : null}</span>
+    <ArrowIcon size={13} aria-hidden="true" />
+  </button>
 }
