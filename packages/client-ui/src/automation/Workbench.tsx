@@ -1,0 +1,403 @@
+import { useCallback, useMemo, useRef, useState, useLayoutEffect, type KeyboardEvent } from 'react'
+import { matchesAutomationQuery, type Query, type Row } from '@agentmux/automation'
+import { Button } from '../components/Button.js'
+import { IconButton } from '../components/IconButton.js'
+import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
+import { SemanticIcon as Icon } from '../theme/semantic-icon.js'
+import { Batch, type BatchStart } from './Batch.js'
+import { RuleButton, RuleDetail } from './Rule.js'
+import { Sheet } from './Sheet.js'
+import { Timeline, useDisplayTime } from './Timeline.js'
+import { kindOf, rowKey, views, presentation } from './display.js'
+import type { AutomationWorkbenchProps, AutomationHostView } from './index.js'
+
+function incomplete(host: AutomationHostView) {
+  return (
+    !host.page || !!host.issue || !host.page.coverage.length || host.page.coverage.some((c) => c.state !== 'complete')
+  )
+}
+function hostNames(hosts: readonly AutomationHostView[]) {
+  const counts = new Map<string, number>()
+  for (const h of hosts) counts.set(h.label, (counts.get(h.label) ?? 0) + 1)
+  return new Map(hosts.map((h) => [h.hostId, counts.get(h.label) === 1 ? h.label : h.label + ' · ' + h.hostId]))
+}
+
+type View = Query['view']
+
+export function AutomationWorkbench({
+  hosts,
+  onCreate,
+  onBack,
+  onClose,
+  onManage,
+  onInspect,
+  renderDetail,
+  onRefresh,
+  onMore,
+  locale,
+  batch,
+}: AutomationWorkbenchProps) {
+  const display = useMemo(() => presentation(locale), [locale])
+  const { t, types, tabs } = display
+  const [view, setView] = useState<View>('all')
+  const [query, setQuery] = useState('')
+  const [hostId, setHostId] = useState('')
+  const [kind, setKind] = useState('')
+  const [filters, setFilters] = useState(false)
+  const [compact, setCompact] = useState(false)
+  const [selected, setSelected] = useState<string>()
+  const [sheet, setSheet] = useState<BatchStart | 'coverage'>()
+  const board = useRef<HTMLDivElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const opener = useRef<HTMLElement | null>(null)
+  const now = useDisplayTime()
+  const filtered = !!(hostId || query || kind)
+  const names = useMemo(() => hostNames(hosts), [hosts])
+  const scope = useMemo(() => hosts.filter((host) => !hostId || hostId === host.hostId), [hosts, hostId])
+  const pages = scope.filter((h) => h.page?.nextCursor)
+  const partial = !scope.length || scope.some(incomplete) || !!pages.length
+  const unavailable = hosts.filter((h) => h.issue || (!h.page && !h.loading))
+  const loading = scope.some((h) => h.loading)
+  const groups = useMemo(() => {
+    const search: Query = { scope: { kind: 'authorized' }, view: 'all', query }
+    const rows = scope.flatMap((h) => h.page?.rows ?? [])
+    return views(
+      rows.filter((row) => (!kind || kindOf(row) === kind) && (!query || matchesAutomationQuery(search, row))),
+      now
+    )
+  }, [scope, kind, query, now])
+  const rows: readonly Row[] = groups[view]
+  const current = selected && rows.find((row) => rowKey(row) === selected)
+  const hostName = (row: Row) => names.get(row.ref.hostId) ?? row.ref.hostId
+  const review = groups.attention.length
+  const tabNames = Object.keys(tabs) as View[]
+  const count = (key: View) => (key === 'attention' ? review : key === 'all' ? groups.all.length : undefined)
+  const more = !!pages.length && !!onMore
+  const enableBack = !sheet && !!(current || filters)
+
+  useLayoutEffect(() => {
+    if (selected && !current) setSelected(undefined)
+  }, [selected, current])
+  useLayoutEffect(() => {
+    if (filters) search.current?.focus()
+  }, [filters])
+  useLayoutEffect(() => {
+    if (!selected) return
+    board.current?.querySelector<HTMLButtonElement>('.aw-detail-back button')?.focus({ preventScroll: true })
+  }, [selected])
+
+  const choose = useCallback(
+    (row: Row) => {
+      opener.current = board.current?.ownerDocument.activeElement as HTMLElement | null
+      setSelected(rowKey(row))
+      onInspect?.(row)
+    },
+    [onInspect]
+  )
+  function back() {
+    setSelected(undefined)
+    const target = opener.current
+    board.current?.ownerDocument.defaultView?.requestAnimationFrame(() => {
+      if (target?.isConnected && target.offsetWidth) target.focus({ preventScroll: true })
+      else list.current?.querySelector('button')?.focus({ preventScroll: true })
+    })
+  }
+  function switchView(next: View) {
+    setView(next)
+    if (list.current) list.current.scrollTop = 0
+  }
+  function clear() {
+    setHostId('')
+    setQuery('')
+    setKind('')
+    switchView('all')
+  }
+  function keyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (
+      sheet ||
+      (e.defaultPrevented && e.key !== 'Escape') ||
+      e.metaKey ||
+      e.altKey ||
+      e.ctrlKey ||
+      isImeOwnedKeyboardEvent(e)
+    )
+      return
+    const target = e.target as HTMLElement
+    if (e.key === 'Escape' && enableBack) {
+      e.preventDefault()
+      e.stopPropagation()
+      if (current) back()
+      else if (query && target === search.current) setQuery('')
+      else {
+        setFilters(false)
+        board.current?.querySelector<HTMLButtonElement>('.aw-filter-button')?.focus()
+      }
+    }
+    if (e.key === '/' && !current && !target.closest('input,textarea,select,[contenteditable]')) {
+      e.preventDefault()
+      setFilters(true)
+      search.current?.focus()
+    }
+    if (target.matches('.aw-rule') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault()
+      const next = e.key === 'ArrowDown' ? target.nextElementSibling : target.previousElementSibling
+      if (next?.matches('.aw-rule')) (next as HTMLButtonElement).focus()
+    }
+  }
+  const empty = loading
+    ? t('Reading schedules…', '正在读取安排…')
+    : partial
+      ? t('No matches in the loaded range.', '已读取范围内没有匹配的安排。')
+      : filtered || view !== 'all'
+        ? t('No matching schedules.', '没有匹配的安排。')
+        : t('No schedules yet.', '还没有安排。')
+  return (
+    <div
+      className="aw-board"
+      ref={board}
+      data-automation-back={enableBack || undefined}
+      onKeyDown={keyDown}
+      aria-label="Automation"
+      role="region"
+    >
+      <header className="aw-header">
+        {onBack && (
+          <IconButton aria-label={t('Back to session', '返回会话')} onClick={onBack}>
+            <Icon name="navigation.back" size={17} />
+          </IconButton>
+        )}
+        <h2>
+          <Icon name="object.automation" size={24} />
+          Automation
+        </h2>
+        <IconButton aria-label={t('Refresh', '刷新')} onClick={onRefresh}>
+          <Icon name="action.refresh" size={17} />
+        </IconButton>
+        <button
+          type="button"
+          className="aw-coverage"
+          onClick={() => setSheet('coverage')}
+          title={t('Host coverage', '主机覆盖范围')}
+        >
+          <Icon name="object.host" size={16} />
+          <span>
+            {hosts.filter((h) => h.page && !h.issue).length} / {hosts.length} {t('hosts', '台主机')}
+          </span>
+          {unavailable.length ? (
+            <b>
+              {unavailable.length}
+              {t(' unavailable', ' 台不可用')}
+            </b>
+          ) : hosts.some(incomplete) ? (
+            <b>{t('Partial', '未读全')}</b>
+          ) : null}
+          <Icon name="navigation.down" />
+        </button>
+        <Button
+          variant="primary"
+          className="aw-create"
+          aria-label={t('New schedule', '新建安排')}
+          title={t('New schedule', '新建安排')}
+          onClick={onCreate}
+        >
+          <Icon name="action.create" size={17} />
+          <span>{t('New schedule', '新建安排')}</span>
+        </Button>
+        {onClose && (
+          <IconButton aria-label={t('Close', '关闭')} onClick={onClose}>
+            <Icon name="action.close" size={17} />
+          </IconButton>
+        )}
+      </header>
+      <div className="aw-stage" data-open={!!current}>
+        <div className="aw-main">
+          {!compact && (
+            <Timeline
+              display={display}
+              now={now}
+              upcoming={groups.upcoming}
+              review={review}
+              partial={partial}
+              onReview={() => switchView('attention')}
+              onChoose={(row) => {
+                if (!rows.includes(row)) switchView('all')
+                choose(row)
+              }}
+            />
+          )}
+          <div className="aw-bar">
+            <div className="aw-tabs" role="group" aria-label={t('View', '视图')}>
+              {tabNames.map((key) => (
+                <button key={key} type="button" aria-pressed={view === key} onClick={() => switchView(key)}>
+                  {tabs[key]}
+                  {count(key) !== undefined && (
+                    <small data-tone={key === 'attention' && review ? 'warn' : undefined}>{count(key)}</small>
+                  )}
+                </button>
+              ))}
+            </div>
+            <div className="aw-tools">
+              {!!batch?.receipts?.length && (
+                <button type="button" onClick={() => setSheet({ kind: 'history' })}>
+                  {t('Batches', '批次')} {batch.receipts.length}
+                </button>
+              )}
+              <IconButton
+                className="aw-filter-button"
+                aria-label={t('Search and filter', '搜索与筛选')}
+                aria-expanded={filters}
+                data-active={filtered}
+                onClick={() => setFilters(!filters)}
+              >
+                <Icon name="action.search" size={17} />
+              </IconButton>
+              {batch && (
+                <button
+                  type="button"
+                  className="aw-bulk"
+                  disabled={!rows.length}
+                  title={t('Batch actions', '批量管理')}
+                  aria-label={t('Batch actions', '批量管理')}
+                  onClick={() => setSheet({ kind: 'select', candidates: rows })}
+                >
+                  <Icon name="object.criteria" size={17} />
+                  <span>{t('Batch actions', '批量管理')}</span>
+                </button>
+              )}
+              <IconButton
+                aria-label={compact ? t('Show timeline', '展开时间区') : t('Hide timeline', '收起时间区')}
+                aria-expanded={!compact}
+                onClick={() => setCompact(!compact)}
+              >
+                <Icon name={compact ? 'navigation.down' : 'navigation.up'} size={17} />
+              </IconButton>
+            </div>
+          </div>
+          {filters && (
+            <div className="aw-filters">
+              <input
+                type="search"
+                ref={search}
+                value={query}
+                onChange={(e) => setQuery(e.currentTarget.value)}
+                placeholder={t('Search schedules or targets', '搜索安排或目标')}
+                aria-label={t('Search schedules or targets', '搜索安排或目标')}
+              />
+              <select value={hostId} onChange={(e) => setHostId(e.currentTarget.value)} aria-label={t('Host', '主机')}>
+                <option value="">{t('All hosts', '全部主机')}</option>
+                {hosts.map((h) => (
+                  <option key={h.hostId} value={h.hostId}>
+                    {names.get(h.hostId)}
+                  </option>
+                ))}
+                {hostId && !names.has(hostId) && <option value={hostId}>{hostId}</option>}
+              </select>
+              <select value={kind} onChange={(e) => setKind(e.currentTarget.value)} aria-label={t('Type', '类型')}>
+                <option value="">{t('All types', '全部类型')}</option>
+                {Object.entries(types).map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <button type="button" onClick={clear} disabled={!filtered}>
+                {t('Clear', '清除筛选')}
+              </button>
+            </div>
+          )}
+          <div className="aw-results" ref={list} aria-busy={loading}>
+            {rows.map((row) => (
+              <RuleButton
+                key={rowKey(row)}
+                row={row}
+                selected={current === row}
+                now={now}
+                display={display}
+                host={hostName(row)}
+                onChoose={choose}
+              />
+            ))}
+            {!rows.length && (
+              <div className="aw-empty">
+                <p>{empty}</p>
+                {(filtered || view !== 'all') && <Button onClick={clear}>{t('View all', '查看全部')}</Button>}
+                {partial && (
+                  <Button onClick={() => setSheet('coverage')}>{t('Check host coverage', '查看主机范围')}</Button>
+                )}
+              </div>
+            )}
+            {more &&
+              pages.map((h) => (
+                <Button key={h.hostId} disabled={h.loading} onClick={() => onMore(h.hostId)}>
+                  {t('Load more', '加载更多')} · {names.get(h.hostId)}
+                </Button>
+              ))}
+          </div>
+          <div className="aw-footer" role="status">
+            <span>
+              {rows.length}
+              {t(' shown', ' 项')} · {partial ? t('Loaded range only', '仅已读取范围') : t('Current view', '当前范围')}
+            </span>
+            <span>
+              {loading ? t('Reading…', '读取中…') : more ? t('More available', '还有更多') : display.timeZone}
+            </span>
+          </div>
+        </div>
+        {current && (
+          <RuleDetail
+            key={rowKey(current)}
+            row={current}
+            display={display}
+            host={hostName(current)}
+            now={now}
+            onBack={back}
+            onManage={() => onManage(current)}
+          >
+            {renderDetail?.(current)}
+          </RuleDetail>
+        )}
+      </div>
+      {sheet === 'coverage' && (
+        <Sheet display={display} title={t('Host coverage', '主机覆盖范围')} onClose={() => setSheet(undefined)}>
+          {!hosts.length && <p>{t('No connected hosts.', '尚未连接主机。')}</p>}
+          <div className="aw-items">
+            {hosts.map((h) => (
+              <div className="aw-item" key={h.hostId}>
+                <div>
+                  <b>
+                    {h.label} · {h.hostId}
+                  </b>
+                  {h.issue && <span data-tone="warn">{h.issue}</span>}
+                  {h.loading && <small>{t('Reading…', '读取中…')}</small>}
+                  {!h.page && !h.issue && !h.loading && <span data-tone="warn">{t('Unavailable', '暂不可用')}</span>}
+                  {h.page && (
+                    <small>
+                      {t('Read at ', '读取于 ')}
+                      {display.stamp(h.page.asOf, now)}
+                    </small>
+                  )}
+                  {h.page?.coverage.map((c) => (
+                    <span key={c.source} data-tone={c.state === 'complete' ? 'good' : 'warn'}>
+                      {c.source} ·{' '}
+                      {c.state === 'complete'
+                        ? t('Complete', '已读取')
+                        : c.state === 'partial'
+                          ? t('Partial', '未读全')
+                          : t('Unavailable', '暂不可用')}
+                      {c.issue && ' · ' + c.issue}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          <Button onClick={onRefresh}>{t('Refresh', '刷新')}</Button>
+        </Sheet>
+      )}
+      {sheet && sheet !== 'coverage' && batch && (
+        <Batch start={sheet} controller={batch} display={display} onClose={() => setSheet(undefined)} />
+      )}
+    </div>
+  )
+}

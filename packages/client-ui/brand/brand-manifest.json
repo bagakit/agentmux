@@ -143,6 +143,15 @@
       "followsAppIcon": false
     },
     {
+      "id": "illustration.concept.automation-timekeeper",
+      "kind": "illustration",
+      "file": "illustrations/concepts/automation-timekeeper.png",
+      "title": "自动化计时装置",
+      "realm": "commons",
+      "origin": "generated",
+      "followsAppIcon": false
+    },
+    {
       "id": "illustration.concept.mesh-relay",
       "kind": "illustration",
       "file": "illustrations/concepts/mesh-relay.jpg",

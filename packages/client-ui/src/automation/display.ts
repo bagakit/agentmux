@@ -1,0 +1,102 @@
+import { automationRuleKey, isAutomationAttention, type Query, type Row } from '@agentmux/automation'
+import type { SemanticIconId } from '../theme/icon-catalog.js'
+
+/** Never infer a decision or deadline from a label, a host name or an old receipt. */
+export function rowKey(row: Row) {
+  return automationRuleKey(row.ref)
+}
+export function kindOf(row: Row) {
+  return row.origin === 'goal' || row.origin === 'heartbeat' ? row.origin : row.ref.kind
+}
+export type Kind = ReturnType<typeof kindOf>
+export const symbols: Record<Kind, SemanticIconId> = {
+  schedule: 'object.schedule',
+  progress: 'object.automation-continuous',
+  goal: 'object.goal',
+  heartbeat: 'object.activity',
+  recording: 'object.activity',
+  event: 'object.broadcast',
+  legacy: 'object.automation',
+}
+
+export function hasTime(row: Row): row is Row & { nextEligibleAt: number } {
+  return (
+    row.state === 'active' &&
+    row.ref.kind !== 'recording' &&
+    row.ref.kind !== 'event' &&
+    row.nextEligibleAt !== undefined
+  )
+}
+export function views(rows: readonly Row[], now: number) {
+  return {
+    all: rows,
+    attention: rows.filter(isAutomationAttention),
+    upcoming: rows
+      .filter(hasTime)
+      .filter((row) => row.nextEligibleAt >= now)
+      .sort((a, b) => a.nextEligibleAt - b.nextEligibleAt),
+    latest: rows.filter((row) => row.last).sort((a, b) => b.last!.at - a.last!.at),
+  } satisfies Record<Query['view'], readonly Row[]>
+}
+
+export function presentation(locale = 'en') {
+  const zh = /^zh\b/i.test(locale)
+  const t = (en: string, cn: string) => (zh ? cn : en)
+  const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, options)
+  const clock = format({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  const calendar = format({ month: 'short', day: 'numeric', weekday: 'short' })
+  const date = format({ month: 'short', day: 'numeric' })
+  const types: Record<Kind, string> = {
+    schedule: t('Schedule', '定时安排'),
+    progress: t('Continuous', '持续推进'),
+    goal: t('Goal', 'Goal 监督'),
+    heartbeat: t('Heartbeat', '心跳'),
+    recording: t('Recording', '仅记录'),
+    event: t('Event', '事件规则'),
+    legacy: t('Original target', '原目标'),
+  }
+  const states = {
+    active: t('Enabled', '已启用'),
+    paused: t('Paused', '已暂停'),
+    stopped: t('Stopped', '已停用'),
+    unknown: t('State unknown', '状态未确认'),
+  }
+  const decisions = new Map([
+    ['delivered', t('Delivered', '已投递')],
+    ['submitted', t('Submitted', '已提交')],
+    ['skipped', t('Skipped', '已跳过')],
+    ['failed', t('Failed', '失败')],
+    ['unknown', t('Unconfirmed', '投递未确认')],
+    ['recorded', t('Recorded', '已记录')],
+    ['blocked', t('Blocked', '受阻')],
+  ])
+  function stamp(at: number, now: number) {
+    return (
+      (new Date(at).toDateString() === new Date(now).toDateString() ? '' : date.format(at) + ' ') + clock.format(at)
+    )
+  }
+  return {
+    t,
+    types,
+    states,
+    clock,
+    calendar,
+    timeZone: clock.resolvedOptions().timeZone,
+    stamp,
+    next(row: Row, now: number) {
+      if (row.state !== 'active') return states[row.state]
+      if (row.ref.kind === 'event' || row.ref.kind === 'recording') return t('On event', '事件触发')
+      return hasTime(row) ? stamp(row.nextEligibleAt, now) : t('Not known', '时间未确认')
+    },
+    decision(row: Row) {
+      return row.last ? (decisions.get(row.last.kind) ?? row.last.kind) : t('No record', '暂无记录')
+    },
+    tabs: {
+      all: t('All', '全部安排'),
+      attention: t('Needs review', '需处理'),
+      upcoming: t('Upcoming', '即将检查'),
+      latest: t('Recent', '最近记录'),
+    },
+  }
+}
+export type Display = ReturnType<typeof presentation>
