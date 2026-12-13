@@ -67,7 +67,8 @@ export const AgentObservationToolkit = memo(function AgentObservationToolkit({ s
   const elapsed = completed && completed.outputTokens * 1000 / completed.durationMs
   const detail = current?.detail ?? (!agent ? 'Select an Agent to observe.' : !nativeSessionId ? 'Original native history is unconfirmed.' :
     !current ? 'Reading recent native history…' : paused ? 'Waiting for the next measured interval.' :
-      current.expired && last ? 'The previous sample has expired.' : 'No paired native timing in this window.')
+      current.expired && last && !turn?.ended ? 'The previous sample has expired.' :
+      turn?.outputTokens && !turn.ended ? 'Waiting for another timed output report.' : 'No paired native timing in this window.')
   const wall: ToolkitStatusMetric = {
     id: 'throughput', label: 'Last completed turn', shortLabel: 'Turn',
     value: elapsed === undefined ? null : format.format(elapsed) + ' tok/s',
@@ -75,7 +76,7 @@ export const AgentObservationToolkit = memo(function AgentObservationToolkit({ s
       completed.at === undefined ? null : new Date(completed.at).toLocaleTimeString()].filter(Boolean).join(' · ') : turn ? 'No completed turn with both output and duration in this window.' : detail
   }
   const measured: ToolkitStatusMetric = {
-    id: 'throughput', label: turn?.ended ? 'Measured intervals' : 'Recent active estimate',
+    id: 'throughput', label: turn?.ended ? 'Measured intervals' : 'Recent output estimate',
     shortLabel: turn?.ended ? 'Avg' : 'TPS',
     value: rate == null ? null : '≈' + format.format(rate) + ' tok/s',
     detail: rate != null && last ? new Date(last.at).toLocaleTimeString() : detail
@@ -97,7 +98,7 @@ export const AgentObservationToolkit = memo(function AgentObservationToolkit({ s
           <dl>{[['Output', turn.outputTokens], ['Avg · tok/s', average], ['Peak · tok/s', last && Math.max(...turn.samples.map(s => s.rate))]].map(([label, value]) =>
             <div key={label}><dt>{label}</dt><dd>{typeof value === 'number' ? (label === 'Output' ? count : format).format(value) : '—'}</dd></div>)}</dl>
           <p className="performance-note">{measured.detail}{turn.measuredMs > 0 && <> · {count.format(turn.measuredTokens)} tokens in {format.format(turn.measuredMs / 1000)}s measured</>}</p>
-          <p className="performance-note">Estimates exclude paired tool waits and include first-token latency.</p>
+          <p className="performance-note">The first output report sets the baseline. Later intervals exclude paired tool waits but include request latency.</p>
         </section>}
         <ToolkitStatusMetricDetails metrics={[wall]} />
         {completed && <p className="performance-note">Turn time includes tools, approvals and network waits.</p>}
