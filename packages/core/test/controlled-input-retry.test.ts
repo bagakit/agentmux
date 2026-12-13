@@ -614,6 +614,51 @@ it.each(['queue', 'native'] as const)('reads an external conversation message af
   expect(h.writes).not.toHaveBeenCalled()
 })
 
+async function restoreRuntime(h: Awaited<ReturnType<typeof fixture>>) {
+  h.inner.connected = true
+  h.inner.kernel.isConnected = () => true
+  const publisher = Reflect.get(h.client, 'publisher') as AgentMuxClientEventPublisher
+  publisher.publish({ type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
+    evidence: { source: 'run-process', observedAt: 1 } })
+  await Reflect.get(h.client, 'inputWaitingRestore')
+  await h.settled()
+}
+
+it('lets a waiting ordinary peer advance before the same active prompt rejoins', async () => {
+  const h = await fixture('queue')
+  h.disconnect()
+  h.inner.kernel.isConnected = () => false
+  const key = (submissionId: string) => ({ kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: h.old.run, submissionId })
+  const first = key('first'), peer = key('peer')
+  for (const { submissionId } of [first, peer]) {
+    await h.client.submitAgentPrompt({ agentSessionId: 'recipient', expectedRun: h.old.run, operationId: submissionId, prompt: submissionId,
+      authorHuman: false, admissionIntent: { kind: 'session-conversation' }, execution: 'immediate' })
+    await h.settled()
+  }
+  const original = (await h.client.inspectAgentInput({ key: first }))!
+  expect(original).toMatchObject({ status: 'waiting', observation: 'owned' })
+  expect(await h.client.inspectAgentInput({ key: peer })).toMatchObject({ status: 'waiting', observation: 'owned' })
+  let wake: AgentInputSubmissionReceipt | undefined
+  const provider = h.client.providers.get('codex')
+  const prepare = vi.fn(provider.prepareNativeInput!).mockImplementationOnce(async () => {
+    // A wake accepted during the failed probe still belongs to the original wait.
+    wake = await h.rpc.call('agent.input.rejoin', { ref: original.ref, scope: 'wake-only' })
+    throw new AgentMuxError('Temporarily missing native listener', 'AGENT_NATIVE_INPUT_UNAVAILABLE')
+  })
+  provider.prepareNativeInput = prepare
+  h.nativeWrites.mockImplementation(async () => ({ outcome: 'admitted', queuedSubmissionId: 'ack-' + h.nativeWrites.mock.calls.length }))
+  await restoreRuntime(h)
+
+  expect(wake).toMatchObject({ status: 'waiting', ref: original.ref })
+  expect(prepare).toHaveBeenCalledTimes(3)
+  expect(h.nativeWrites.mock.calls.map(([, plan]) => nativeInputCorrelationKey(plan.clientCorrelation!))).toEqual([peer, first])
+  expect(h.writes).not.toHaveBeenCalled()
+  expect(await h.client.inspectAgentInput({ key: peer })).toMatchObject({ status: 'admitted',
+    admission: { admission: { native: { queuedSubmissionId: 'ack-1' } } } })
+  expect(await h.client.inspectAgentInput({ key: first })).toMatchObject({ status: 'admitted', ref: original.ref,
+    admission: { admission: { native: { queuedSubmissionId: 'ack-2' } } } })
+})
+
 it('restores background input with bounded priority while preserving user order and original native receipts', async () => {
   const h = await fixture('queue')
   h.disconnect()
@@ -632,13 +677,7 @@ it('restores background input with bounded priority while preserving user order 
   const prepare = vi.fn(provider.prepareNativeInput!)
   provider.prepareNativeInput = prepare
   h.nativeWrites.mockImplementation(async () => ({ outcome: 'admitted', queuedSubmissionId: 'ack-' + h.nativeWrites.mock.calls.length }))
-  h.inner.connected = true
-  h.inner.kernel.isConnected = () => true
-  const publisher = Reflect.get(h.client, 'publisher') as AgentMuxClientEventPublisher
-  publisher.publish({ type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
-    evidence: { source: 'run-process', observedAt: 1 } })
-  await Reflect.get(h.client, 'inputWaitingRestore')
-  await h.settled()
+  await restoreRuntime(h)
 
   // Only eight priorities can precede the oldest peer. Neither class may cross the person.
   const expected = [...priority.slice(0, 8), 'oldest', priority[8]!, 'second', 'person', 'priority-after', 'after']
@@ -699,12 +738,7 @@ it('bounds recipient visits across repeated same-target events and native admiss
       notify()
       return { outcome: 'admitted', queuedSubmissionId: 'queued-' + h.nativeWrites.mock.calls.length }
     })
-    h.inner.connected = true
-    h.inner.kernel.isConnected = () => true
-    publisher.publish({ type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
-      evidence: { source: 'run-process', observedAt: 1 } })
-    await Reflect.get(h.client, 'inputWaitingRestore')
-    await h.settled()
+    await restoreRuntime(h)
     expect(h.nativeWrites).toHaveBeenCalledTimes(keys.length)
     expect(h.writes).not.toHaveBeenCalled()
     expect(ids.size).toBe(0)

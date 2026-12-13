@@ -283,3 +283,197 @@ test('priority rejoins spend turns only on their own recipient', async () => {
   await engine.schedule('r')
   assert.deepEqual(seen, [...Array(8).fill(2), 4, 3, 1, 2, 2])
 })
+
+for (const tracked of [false, true]) {
+  test('ordinary reentries share turns across snapshots and continued arrivals, tracked=' + tracked, async t => {
+    for (const size of [128, 512, 2048]) {
+      const first = job(0), second = job(1), third = job(2)
+      const queue = new Set([first, second, third])
+      const seen = []
+      let visits = 0, probes = 0, arrivals = 0
+      const engine = new RecipientScheduler({
+        *jobs() { for (const entry of queue) { visits++; yield entry } },
+        ...(tracked ? { incremental: { has: (_, j) => { probes++; return queue.has(j) } } } : {}),
+        blocked: () => false, cancelled: () => false,
+        advance: async j => {
+          seen.push(j.sequence)
+          if (j === first || j === second) {
+            if (arrivals < size) {
+              const added = job(3 + arrivals++)
+              queue.add(added)
+              void engine.schedule('r', added)
+              if (j === first) engine.requestRejoin(j)
+              else { j.requested = true; void engine.schedule('r', j) }
+              return
+            }
+          }
+          queue.delete(j)
+        },
+        failed: async (_, error) => { throw error }, report: (_, error) => { throw error }
+      })
+      await engine.schedule('r')
+      assert.deepEqual(seen.slice(0, 8), [0, 1, 2, 0, 1, 3, 4, 0])
+      assert.deepEqual(seen.filter(n => n >= 2), Array.from({ length: size + 1 }, (_, i) => i + 2))
+      assert.equal(queue.size, 0)
+      assert.equal(seen.length, size * 2 + 3)
+      assert.ok(visits <= (tracked ? 3 : 7 * size))
+      assert.ok(probes <= 4 * seen.length)
+      t.diagnostic(JSON.stringify({ tracked, size, visits, probes, advances: seen.length }))
+    }
+  })
+
+  test('a rejoin only yields to ordinary peers before the earliest fence, tracked=' + tracked, async () => {
+    const first = job(0), behind = job(4), before = job(1), fence = { ...job(2), requested: false, blocked: true }
+    const queue = new Set([first, behind]), seen = []
+    const engine = new RecipientScheduler({
+      jobs: () => queue, ...(tracked ? { incremental: { has: (_, j) => queue.has(j) } } : {}),
+      blocked: j => !!j.blocked, cancelled: () => false,
+      advance: async j => {
+        seen.push(j.sequence)
+        if (seen.length === 1) {
+          for (const added of [before, fence]) { queue.add(added); void engine.schedule('r', added) }
+        }
+        if (j === first && seen.length < 3) engine.requestRejoin(first)
+      },
+      failed: async (_, error) => { throw error }, report: (_, error) => { throw error }
+    })
+    await engine.schedule('r')
+    assert.deepEqual(seen, [0, 0, 1, 0])
+    queue.delete(fence)
+    await engine.schedule('r', fence)
+    assert.deepEqual(seen, [0, 0, 1, 0, 4])
+  })
+}
+
+test('a membership refresh preserves equal-sequence registration before a storage fence', async () => {
+  const first = job(0), fence = { ...job(1), blocked: true, requested: false }, behind = job(1), added = job(2)
+  const queue = [first, fence, behind], seen = []
+  const engine = scheduler(queue, async j => {
+    seen.push(j)
+    if (j === first) {
+      queue.reverse()
+      queue.push(added)
+      void engine.schedule('r', added)
+    }
+  })
+  await engine.schedule('r')
+  assert.deepEqual(seen, [first])
+})
+
+for (const phase of ['snapshot', 'selection']) {
+  test('a storage barrier announced synchronously during ' + phase + ' applies before advance', async () => {
+    const first = job(2), fence = { ...job(1), requested: false, blocked: true }
+    const live = new Set([first]), seen = []
+    let checks = 0
+    const engine = new RecipientScheduler({
+      jobs: () => [...live],
+      incremental: { has: (_, j) => {
+        if (j === first && ++checks === (phase === 'snapshot' ? 1 : 2)) {
+          live.add(fence)
+          void engine.schedule('r', fence)
+        }
+        return live.has(j)
+      } },
+      blocked: j => !!j.blocked, cancelled: () => false,
+      advance: async j => { seen.push(j) },
+      failed: async (_, error) => { throw error }, report: (_, error) => { throw error }
+    })
+    await engine.schedule('r')
+    assert.deepEqual(seen, [])
+    live.delete(fence)
+    await engine.schedule('r', fence)
+    assert.deepEqual(seen, [first])
+  })
+}
+
+test('an unknown membership cannot be mistaken for removal of a storage barrier', async () => {
+  const fence = { ...job(1), blocked: true, requested: false }, next = job(2), seen = []
+  let unknown = true, reads = 0
+  const engine = new RecipientScheduler({
+    jobs: () => { reads++; return [fence, next] },
+    incremental: { has: (_, j) => j === fence && unknown ? undefined : true },
+    cancelled: () => false, blocked: j => !!j.blocked, advance: async j => { seen.push(j) },
+    failed: async (_, error) => { throw error }, report: () => {}
+  })
+  await assert.rejects(engine.schedule('r'), /membership/i)
+  assert.deepEqual(seen, [])
+  unknown = false
+  await engine.schedule('r', next)
+  assert.equal(reads, 2)
+  assert.deepEqual(seen, [])
+  fence.blocked = false
+  await engine.schedule('r', fence)
+  assert.deepEqual(seen, [next])
+})
+
+test('an index recovery wake from report owns a fresh drain that survives the failed one', async () => {
+  const entry = job(1), held = Promise.withResolvers(), seen = []
+  let recovery, offline = true, reads = 0
+  const engine = new RecipientScheduler({
+    jobs: () => { reads++; return [entry] },
+    incremental: { has() { if (offline) throw Error('unreadable'); return true } },
+    cancelled: () => false, blocked: () => false,
+    advance: async j => { seen.push(j); await held.promise },
+    failed: async (_, error) => { throw error },
+    report() { offline = false; recovery = engine.schedule('r', entry) }
+  })
+  const failed = engine.schedule('r', entry)
+  let idle = false
+  const waiting = engine.waitForIdle().finally(() => { idle = true }).catch(error => error)
+  await assert.rejects(failed, /unreadable/)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(idle, false)
+  assert.notEqual(recovery, failed)
+  assert.equal(engine.get('r')?.pending, recovery)
+  assert.equal(reads, 1)
+  held.resolve()
+  await recovery
+  assert.match((await waiting).message, /unreadable/)
+  assert.equal(engine.get('r'), undefined)
+  assert.deepEqual(seen, [entry])
+})
+
+for (const tracked of [false, true]) {
+  test('a recovered storage retry keeps its position ahead of untouched peers, tracked=' + tracked, async () => {
+    const first = job(0), peer = job(1), seen = []
+    const engine = new RecipientScheduler({
+      jobs: () => [first, peer], ...(tracked ? { incremental: { has: () => true } } : {}),
+      cancelled: () => false, blocked: j => !!j.blocked,
+      advance: async j => {
+        seen.push(j)
+        if (seen.length === 1) throw new Error('storage offline')
+      },
+      failed: async j => { j.blocked = true }, report: (_, error) => { throw error }
+    })
+    await engine.schedule('r')
+    assert.deepEqual(seen, [first])
+    first.blocked = false
+    first.requested = true
+    await engine.schedule('r', first)
+    assert.deepEqual(seen, [first, first, peer])
+  })
+
+  test('a failed read and reordered recovery snapshot retain equal-sequence barriers, tracked=' + tracked, async () => {
+    const fence = { ...job(1), blocked: true, requested: false }, peer = job(1), seen = []
+    let offline = false, reversed = false
+    const engine = new RecipientScheduler({
+      jobs() {
+        if (offline) throw Error('snapshot offline')
+        return reversed ? [peer, fence] : [fence, peer]
+      },
+      ...(tracked ? { incremental: { has() { if (offline) throw Error('index offline'); return true } } } : {}),
+      cancelled: () => false, blocked: j => !!j.blocked, advance: async j => { seen.push(j) },
+      failed: async (_, error) => { throw error }, report: () => {}
+    })
+    await engine.schedule('r')
+    offline = true
+    await assert.rejects(engine.schedule('r', peer), /offline/)
+    offline = false
+    reversed = true
+    await engine.schedule('r', peer)
+    assert.deepEqual(seen, [])
+    fence.blocked = false
+    await engine.schedule('r', fence)
+    assert.deepEqual(seen, [peer])
+  })
+}
