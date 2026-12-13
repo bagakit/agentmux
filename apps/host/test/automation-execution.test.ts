@@ -1,3 +1,5 @@
+import { AutomationRuntime } from '@agentmux/automation/runtime'
+import { AutomationCatalog } from '../src/automation-catalog.js'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxError, type AutomationHookRule, type ContextSignal } from '@agentmux/core'
@@ -10,9 +12,9 @@ const privateFields = {
   senderId:'private-sender-179', id:'private-message-291', text:'private-body-901',
   channelId:'private-chat-418', accountId:'private-account-783'
 }
-function live(accountId=source.accountId) {
+function live(accountId=source.accountId, runtime?: AutomationRuntime) {
   vi.useFakeTimers({toFake:['Date']})
-  const f = fixture(true,accountId)
+  const f = fixture(true,accountId,undefined,undefined,runtime)
   const dispatch = vi.fn<HookDestination['threads']['dispatch']>(async (_,__,tick,current,_report,_path,_authorize,_original,_agent,verify) => {
     await current()
     await verify!('worker')
@@ -423,7 +425,12 @@ it.each(['pause','edit'])('keeps the activation boundary and the original mentio
   await poll()
   const rows=(await f.history()).events.map(e=>[e.execution?.event,e.execution?.count])
   expect(rows.sort()).toEqual(action==='pause' ? [['group',2]] : [['group',1],['mention',1]])
+  // Both rules address the same shared conversation. The second keeps its
+  // original batch and becomes eligible on the next turn.
+  expect(threads.dispatch).toHaveBeenCalledTimes(1)
+  await poll(1000)
   expect(threads.dispatch).toHaveBeenCalledTimes(rows.length)
+  expect((await f.history()).events.every(event => event.execution?.status === 'accepted')).toBe(true)
 })
 
 it('retires a known withdrawal on a page where another item cannot be classified',async()=>{
@@ -455,4 +462,49 @@ it('freezes the latest count at max wait even when every page arrives during a H
     expect(threads.dispatch).toHaveBeenCalledTimes(Math.floor(i/3))
   }
   expect((await f.history()).events.map(e=>e.execution?.count)).toEqual([3,3])
+})
+
+it('admits another conversation past four event rules contending with a scheduled turn', async () => {
+  const runtime = new AutomationRuntime()
+  const { f, poll, threads, message } = live(source.accountId, runtime)
+  const { thread: _, ...fields } = group
+  for (let i = 0; i < 5; i++) {
+    const subscriptionId = 's' + i
+    await f.grant(subscriptionId, 'channel-' + i)
+    await f.host.automationHooks.call('automation.hook', { target, subscriptionId, enabled: true,
+      rule: { ...fields, debounceMs: 200, destination: { kind: 'thread', threadId: i < 4 ? 'busy' : 'independent' } } }, person)
+  }
+  f.collect.mockImplementation(async channel => ({ events: [message(channel.channelId)], cursor: '1', more: false }))
+  await poll(1)
+  await poll(1)
+  expect(f.collect).toHaveBeenCalledTimes(5)
+  const hold = Promise.withResolvers<void>()
+  const scheduled = runtime.dispatch(['mote-schedule-thread','local','busy'], () => hold.promise, new AbortController().signal)
+  const ready = poll(250)
+  try {
+    await vi.waitFor(() => expect(threads.dispatch).toHaveBeenCalledOnce(), { timeout: 1000 })
+    expect(threads.dispatch.mock.calls[0]![0]).toMatchObject({ destination: { threadId: 'independent' } })
+  } finally { hold.resolve(); await scheduled; await ready }
+  await poll(1000)
+  // Only one of the four duplicate destinations can occupy a slot per turn.
+  expect(threads.dispatch).toHaveBeenCalledTimes(2)
+  expect(threads.dispatch.mock.calls[1]![0]).toMatchObject({ destination: { threadId: 'busy' } })
+})
+
+it('never assigns an old event receipt to a new destination on the same grant', async () => {
+  const { f, edit, page, poll, message, advance } = live()
+  await f.grant()
+  const { thread: _, ...fields } = group
+  const rule = { ...fields, debounceMs: 0, destination: { kind: 'agent' as const, agentId: 'agent-A' } }
+  await edit(rule)
+  advance(1)
+  page([message('for-A')])
+  await poll()
+  await poll(1)
+  const catalog = new AutomationCatalog(() => undefined, f.host.readSharing)
+  const item = () => catalog.list('owner', { scope: { kind: 'authorized' }, view: 'all', kind: 'event' }, Date.now()).rows[0]!
+  expect(item()).toMatchObject({ target: { id: 'agent-A' }, last: { kind: 'submitted' } })
+  await edit({ ...rule, revision: 1, destination: { kind: 'agent', agentId: 'agent-B' } })
+  expect(item().target.id).toBe('agent-B')
+  expect(item().last).toBeUndefined()
 })

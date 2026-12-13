@@ -1,0 +1,336 @@
+import { fixture, person, ref, target } from './helpers/context-heartbeat.js'
+import { afterEach, expect, it, vi } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import type { BatchPlan, BatchPreview, Row } from '@agentmux/automation'
+import { automationHomeRef, observeAgent, type AgentMuxRpcCallContext } from '@agentmux/core'
+import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
+import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
+import { createAutomationPort } from '../src/automation-workspace.js'
+import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service.js'
+import { arrangement, workspaceFixture } from './automation-workspace-fixture.js'
+
+const user: AgentMuxRpcCallContext = { transport: 'unix', principal: { kind: 'user', id: 'local-user:' + (process.getuid?.() ?? 'current') } }
+const all = { scope: { kind: 'authorized' }, view: 'all' } as const
+const cleanup: Array<() => Promise<unknown>> = []
+afterEach(async () => { vi.restoreAllMocks(); for (const dispose of cleanup.splice(0).reverse()) await dispose() })
+
+async function open(records: Parameters<typeof workspaceFixture>[1], directory?: string, read?: Parameters<typeof workspaceFixture>[2]) {
+  const root = directory ?? await mkdtemp(join(tmpdir(), 'automation-workspace-'))
+  if (!directory) cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const f = await workspaceFixture(root, records, read)
+  const service = new AgentMuxRpcService({ coreClients: () => [], automation: f.automation,
+    schedules: f.progress, progress: { call: f.progress.callProgress.bind(f.progress) } })
+  const stop = async () => { await service.dispose(); await f.stop() }
+  cleanup.push(stop)
+  return { ...f, service, stop, root,
+    list: () => service.call('automation.list', all, user),
+    preview: (batchId: string, rows: Row[], action: BatchPreview['action'] = 'pause') =>
+      service.call('automation.batch.preview', { action, batchId, items: rows.map(({ ref, basis }, i) => ({ ref, basis, itemId: 'i' + i })) }, user),
+    inspect: (batchId: string) => service.call('automation.batch.inspect', { batchId }, user),
+    apply: (plan: BatchPlan) => service.call('automation.batch.apply', apply(plan), user)
+  }
+}
+
+function apply({ batchId, planId, items }: BatchPlan) {
+  return { batchId, planId, items: items.filter(i => i.eligibility === 'ready').map(({ itemId }) => ({ itemId, operationId: batchId + '-' + itemId })) }
+}
+
+it('changes the original schedule and progress only once and retains older receipts across Host recreation', async () => {
+  const f = await open([arrangement('first'), arrangement('second', { everyMs: undefined })])
+  const { rows } = await f.list()
+  expect(rows.map(row => row.ref.kind)).toEqual(['schedule', 'progress'])
+  expect(rows.map(row => row.title)).toEqual(['Schedule 1', 'Continuous progress 2'])
+  expect(JSON.stringify(rows)).not.toMatch(/Reminder|private body/u)
+  const plan = await f.preview('pause-both', rows)
+  expect(plan.items.map(item => item.eligibility)).toEqual(['ready', 'ready'])
+  expect(await f.inspect(plan.batchId)).toBeNull()
+  const result = await f.apply(plan)
+  expect(result.items.map(item => item.status)).toEqual(['confirmed', 'confirmed'])
+  const inspect = await f.service.call('schedule.inspect', { scheduleId: 'first' }, user)
+  expect(inspect.schedule).toMatchObject({ revision: 2, status: 'paused', lastMutation: { operationId: 'pause-both-i0', phase: 'settled' } })
+  const paused = (await f.list()).rows
+  expect(paused.map(row => row.state)).toEqual(['paused', 'paused'])
+  const resume = await f.preview('resume-future', paused, 'resume-schedule')
+  expect(resume.items.map(item => item.eligibility)).toEqual(['ready', 'denied'])
+  expect((await f.apply(resume)).items.map(item => item.status)).toEqual(['confirmed'])
+  expect(await f.apply(plan)).toEqual(result)
+  expect(f.probes).toEqual([])
+  await f.stop()
+  cleanup.pop()
+  const reopened = await open([], f.root)
+  expect(await reopened.inspect(plan.batchId)).toEqual(result)
+  expect(await reopened.apply(plan)).toEqual(result)
+  expect((await reopened.list()).rows.map(row => row.state)).toEqual(['active', 'paused'])
+  expect(reopened.probes).toEqual([])
+})
+
+it('rejects altered, expired, unauthorized and foreign plans without accepting work', async () => {
+  const f = await open([arrangement('a'), arrangement('b')])
+  const { rows } = await f.list()
+  const plan = await f.preview('subset', rows)
+  const altered = { ...apply(plan), items: [{ itemId: 'extra', operationId: 'another-action' }] }
+  await expect(f.service.call('automation.batch.apply', altered, user)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  await expect(f.service.call('automation.batch.apply', apply(plan), { ...user, principal: { kind: 'user', id: 'other' } }))
+    .rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(f.preview('foreign', [{ ...rows[0]!, ref: { ...rows[0]!.ref, hostId: 'other-host' } }]))
+    .rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  f.advance(120000)
+  await expect(f.apply(plan)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(await f.inspect(plan.batchId)).toBeNull()
+  expect((await f.list()).rows.map(row => row.state)).toEqual(['active','active'])
+})
+
+it('keeps exactly the accepted subset on concurrent retries and rejects reused operation keys', async () => {
+  const f = await open([arrangement('a'), arrangement('b')])
+  const plan = await f.preview('same-batch', (await f.list()).rows)
+  const subset = { ...plan, items: plan.items.slice(0,1) }
+  const mutate = vi.spyOn(f.progress, 'call')
+  const receipts = await Promise.all([f.apply(subset), f.apply(subset)])
+  expect(receipts.some(r => r.items[0]?.status === 'confirmed')).toBe(true)
+  expect(mutate).toHaveBeenCalledTimes(1)
+  expect((await f.list()).rows.map(row => row.state)).toEqual(['paused','active'])
+  await expect(f.apply(plan)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  const other = apply(await f.preview('collision', (await f.list()).rows))
+  other.items[0]!.operationId = apply(subset).items[0]!.operationId
+  await expect(f.service.call('automation.batch.apply', other, user)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(await f.inspect('collision')).toBeNull()
+  expect(mutate).toHaveBeenCalledTimes(1)
+})
+
+it('rechecks version, target and the next occurrence, never following a same-named replacement', async () => {
+  const f = await open([arrangement('first'), arrangement('second'), arrangement('third')])
+  const paused = await f.preview('changed', (await f.list()).rows)
+  await f.progress.call('schedule.pause', { scheduleId: 'first', operationId: 'from-session', expectedRevision: 1 }, user)
+  f.agents.set('original-second', 'replacement')
+  expect((await f.apply(paused)).items.map(item => item.status)).toEqual(['conflict', 'unknown', 'confirmed'])
+  const resume = await f.preview('expired-occurrence', (await f.list()).rows, 'resume-schedule')
+  f.advance(60000)
+  const result = await f.apply(resume)
+  expect(result.items.map(item => item.reasonCode)).toEqual(['may-deliver','may-deliver'])
+  expect((await f.list()).rows.map(row => row.state)).toEqual(['paused', 'active', 'paused'])
+  expect(f.probes).toEqual([])
+})
+
+it.each(['before', 'after'] as const)('requires a settled owner receipt if storage fails %s commit', async fault => {
+  const f = await open([arrangement('original')])
+  const plan = await f.preview('fault', (await f.list()).rows)
+  const save = f.store.save.bind(f.store)
+  vi.spyOn(f.store, 'save').mockImplementation(async (...args) => {
+    const settling = args[3] !== undefined
+    if (settling && fault === 'before') throw new Error('lost transaction')
+    await save(...args)
+    if (settling) throw new Error('lost acknowledgement')
+  })
+  const status = fault === 'before' ? 'unknown' : 'confirmed'
+  expect((await f.apply(plan)).items[0]?.status).toBe(status)
+  expect((await f.list()).rows[0]?.state).toBe('paused')
+  const stored = (await f.store.load())[0]!
+  expect(stored.lastMutation).toMatchObject({ operationId: 'fault-i0', phase: fault === 'before' ? 'prepared' : 'settled' })
+  expect((await f.inspect(plan.batchId))?.items[0]?.status).toBe(status)
+  expect(f.probes).toEqual([])
+})
+
+it('surfaces Goal, recording and event rules through their original owners without collecting or disclosing private data', async () => {
+  const c = fixture(true, 'private-account')
+  c.host.runner.start({ resource: async () => ({ path: '/private' }), threads: { validateDestination: async () => {} } as never })
+  await c.grant(ref.subscriptionId, 'private-room')
+  await c.set(true)
+  await c.host.automationHooks.call('automation.hook', { ...ref, target, enabled: true,
+    rule: { event: 'group', prompt: 'private event instruction', thread: 'shared', debounceMs: 1000, maxWaitMs: 5000, revision: 0 } }, person)
+  const goal = arrangement('goal', { everyMs: undefined, status: 'paused', taskSource: { kind: 'goal', goalId: 'goal-1', alignmentRevision: 1 },
+    initialDelivery: { operationId: 'create-goal', prompt: 'private goal', state: 'confirmed', startedAt: 1,
+      condition: { expectedRun: { runId: 'run' }, afterSubmissionId: null } } })
+  const f = await open([goal], undefined, c.host.readSharing)
+  const page = await f.list()
+  expect(page.rows.map(row => row.ref.kind)).toEqual(['progress', 'recording', 'event'])
+  expect(page.rows[0]).toMatchObject({ origin: 'goal', goalId: 'goal-1' })
+  const scoped = await f.service.call('automation.list', { ...all, scope: { kind: 'mote', id: automationHomeRef(target.spaceId) } }, user)
+  expect(scoped.rows).toEqual(page.rows.slice(1))
+  const plan = await f.preview('protected', page.rows)
+  expect(plan.items.map(item => item.eligibility)).toEqual(['managed','denied','denied'])
+  expect(JSON.stringify(page)).not.toContain('private')
+  expect(c.collect).not.toHaveBeenCalled()
+  expect(c.send).not.toHaveBeenCalled()
+})
+
+it('pages the original owner with bounded reads and binds the continuation to its query', async () => {
+  const records = Array.from({ length: 1024 }, (_, i) => arrangement('row-' + i,
+    { prompt: '🕙'.repeat(62) + '\nprivate body', nextCheckAt: 60000 + (1023 - i) }))
+  const f = await open(records)
+  const source = f.progress.timingSource()!
+  const saved = source.scheduleCandidates.bind(source)
+  let visits = 0
+  vi.spyOn(source, 'scheduleCandidates').mockImplementation(function *(...args) {
+    for (const candidate of saved(...args)) { visits++; yield candidate }
+  })
+  const start = performance.now()
+  const page = await f.service.call('automation.list', { ...all, limit: 8 }, user)
+  const second = await f.service.call('automation.list', { ...all, limit: 8, cursor: page.nextCursor! }, user)
+  const ms = performance.now() - start
+  expect(visits).toEqual(18)
+  expect(second.rows[0]?.ref).toMatchObject({ scheduleId: 'row-8' })
+  expect(JSON.stringify(page)).not.toContain('🕙')
+  expect(new Set(page.rows.map(row => row.title)).size).toBe(8)
+  await expect(f.service.call('automation.list', { ...all, limit: 8, cursor: page.nextCursor!, query: 'changed' }, user))
+    .rejects.toMatchObject({ code: 'SCHEDULE_LIST_SCOPE_CHANGED' })
+  const upcomingStart = performance.now()
+  const upcoming = await f.service.call('automation.list', { ...all, view: 'upcoming', limit: 8 }, user)
+  expect(upcoming.rows[0]?.ref).toMatchObject({ scheduleId: 'row-1023' })
+  console.log(JSON.stringify({ probe: 'automation-rpc', records: records.length, naturalPageMs: ms, visited: visits - records.length,
+    upcomingMs: performance.now() - upcomingStart, payloadBytes: Buffer.byteLength(JSON.stringify(page)) }))
+})
+
+it.each(['finish', 'abort'] as const)('keeps queued items pending until the active owner can %s', async end => {
+  const f = await open([arrangement('a'), arrangement('b')])
+  const plan = await f.preview('in-flight', (await f.list()).rows)
+  const barrier = Promise.withResolvers<void>(), started = Promise.withResolvers<void>()
+  const save = f.store.save.bind(f.store)
+  vi.spyOn(f.store, 'save').mockImplementationOnce(async (...args) => {
+    started.resolve()
+    await barrier.promise
+    return save(...args)
+  })
+  const controller = new AbortController()
+  const result = f.service.call('automation.batch.apply', apply(plan), { ...user, signal: controller.signal })
+  try {
+    await started.promise
+    expect((await f.inspect(plan.batchId))?.items.map(item => item.status)).toEqual(['pending','pending'])
+    expect((await f.apply(plan)).items.map(item => item.status)).toEqual(['pending','pending'])
+    if (end === 'abort') controller.abort()
+  } finally { barrier.resolve() }
+  if (end === 'abort') await expect(result).rejects.toThrow()
+  else await result
+  const final = await f.inspect(plan.batchId)
+  expect(final?.items.map(item => item.status)).toEqual(['confirmed', end === 'abort' ? 'unsubmitted' : 'confirmed'])
+  expect((await f.list()).rows[1]?.state).toBe(end === 'abort' ? 'active' : 'paused')
+})
+
+it('does not attach the previous submission to a blocked new claim or its durable snapshot', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'automation-claim-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const store = ContinuousProgressLoopStore.forUserData(root)
+  const { everyMs, targetAgentId, futureIntentId, ...record } = arrangement('continuation', { nextCheckAt: 100 })
+  await store.save([record])
+  let now = 100, sent = 0
+  const claimed = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const preparing = Promise.withResolvers<void>(), submit = Promise.withResolvers<void>()
+  const progress = new ContinuousProgressLoopManager(store, async () => {
+    if (sent === 1) { preparing.resolve(); await submit.promise }
+    sent++
+    return 'sent'
+  }, () => now, async (loop, tickId) => {
+    if (sent === 1) { claimed.resolve(); await release.promise }
+    const status = { state: 'done' as const, source: 'native-hook' as const, observedAt: now - 1 }
+    return { session: { ...loop, run: { runId: 'fixture-run' }, semanticStatus: status }, tickId, now,
+      inputByte: 0, inputOccupied: false, observation: observeAgent({ process: 'running', status,
+        timelineCapability: 'complete-events', awaitingRequest: false, terminalCapabilityUnverified: false }, now) }
+  })
+  const automation = createAutomationPort({ store, progress, now: () => now })
+  cleanup.push(() => progress.stop())
+  await progress.start()
+  const last = async () => (await automation.call('automation.list', all, user)).rows[0]?.last
+  await progress.check(now)
+  const first = await last()
+  expect(first).toMatchObject({ at: 100, kind: 'submitted' })
+  now += 60000
+  const next = progress.check(now)
+  try {
+    await claimed.promise
+    const second = await last()
+    expect(second).toMatchObject({ at: now, kind: 'unknown' })
+    expect(second?.occurrenceRef).not.toEqual(first?.occurrenceRef)
+    const saved = await store.load()
+    const restored = await open(saved)
+    expect((await restored.list()).rows[0]?.last).toEqual(second)
+    release.resolve()
+    await preparing.promise
+    expect(await last()).toEqual(second)
+    expect((await store.load())[0]?.pendingCompletion?.operationId).toBe(second?.occurrenceRef)
+  } finally { release.resolve(); submit.resolve(); await next }
+  expect(sent).toBe(2)
+  expect(await last()).toMatchObject({ at: now, kind: 'submitted' })
+})
+
+it('keeps weekdays distinct without using prompts as display titles', async () => {
+  const weekly = (weekday: number) => {
+    const { everyMs, ...loop } = arrangement('weekly-' + weekday, { prompt: 'private first line' })
+    return { ...loop, calendar: { kind: 'weekly' as const, weekday, time: '09:00', timezone: 'UTC',
+      policies: { gap: 'skip', fold: 'earlier', monthEnd: 'clamp', overdue: 'latest' } as const } }
+  }
+  const f = await open([weekly(1),weekly(5)])
+  const page = await f.list()
+  expect(page.rows.map(row => row.ruleLabel)).toEqual(['weekly Mon 09:00 UTC','weekly Fri 09:00 UTC'])
+  expect(JSON.stringify(page)).not.toContain('private first line')
+})
+
+it('continues within a grant without rescanning earlier subscription pages', async () => {
+  const c = fixture(true)
+  await c.grant()
+  await c.set(true)
+  const template = c.host.readSharing('').items[0]!
+  const grant = (n: number) => 'sub-' + String(n).padStart(3,'0')
+  const read = vi.fn((after: string) => {
+    const start = after ? Number(after.slice(4)) + 1 : 0
+    const items = Array.from({ length: 10 }, (_, i) => ({ ...template,
+      subscription: { ...template.subscription, subscriptionId: grant(start + i) } }))
+    return { items, next: grant(start + 9), latestEvent: () => undefined }
+  })
+  const f = await open([], undefined, read)
+  let cursor: string | undefined
+  for (let page = 0; page < 20; page++) {
+    const next = await f.service.call('automation.list', { ...all, limit: 8, ...(cursor && { cursor }) }, user)
+    expect(next.rows[0]?.ref).toMatchObject({ subscriptionId: grant(page * 8) })
+    cursor = next.nextCursor
+  }
+  expect(read).toHaveBeenCalledTimes(20)
+  expect(read.mock.calls.at(-1)?.[0]).toBe(grant(150))
+})
+
+it('uses opaque Home references instead of directory-backed Space paths', async () => {
+  const c = fixture(true)
+  const ownerPath = ['', 'workspace', 'mote', 'owner'].join('/')
+  const spaceId = JSON.stringify(['local', ownerPath])
+  const home = { ...target, spaceId }
+  await c.grant(ref.subscriptionId, 'room', home)
+  await c.set(true,ref.subscriptionId,home)
+  const f = await open([], undefined, c.host.readSharing)
+  const page = await f.list()
+  expect(JSON.stringify(page)).not.toContain(ownerPath)
+  const id = automationHomeRef(spaceId)
+  expect(page.rows[0]).toMatchObject({ target: { kind: 'mote', id, label: 'Mote' }, homeRef: id })
+  const scoped = (id: string) => f.service.call('automation.list', { ...all, scope: { kind: 'mote', id } }, user)
+  expect((await scoped(id)).rows).toEqual(page.rows)
+  expect((await scoped(spaceId)).rows).toEqual([])
+})
+
+it('bounds previews, persists only the selected receipt and keeps duplicate calls read-only', async () => {
+  const f = await open([arrangement('one', { prompt: 'sensitive'.repeat(4000) }), arrangement('two')])
+  const snapshot = () => f.store.readReceipt(db => {
+    const pages = Number(db.prepare('PRAGMA page_count').get()!.page_count)
+    const size = Number(db.prepare('PRAGMA page_size').get()!.page_size)
+    const stored = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='automation_items'").get()
+    const items = stored ? db.prepare('SELECT * FROM automation_items ORDER BY rowid').all() : []
+    return { bytes: pages * size, items }
+  })
+  const before = await snapshot()
+  const { rows } = await f.list()
+  const plans: BatchPlan[] = []
+  const writer = vi.spyOn(f.store, 'writeBatch')
+  for (let n = 0; n < 33; n++) plans.push(await f.preview('preview-' + n,rows))
+  await expect(f.apply(plans[0]!)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(writer).not.toHaveBeenCalled()
+  expect(await snapshot()).toEqual(before)
+  const plan = { ...plans[1]!, items: plans[1]!.items.slice(0,1) }
+  const accepted = await f.apply(plan)
+  const saved = (await snapshot())!
+  expect(saved.items).toHaveLength(1)
+  expect(JSON.stringify(saved.items)).not.toMatch(/sensitive|fixture/u)
+  writer.mockClear()
+  for (let i = 0; i < 20; i++) expect(await f.apply(plan)).toEqual(accepted)
+  expect(writer).not.toHaveBeenCalled()
+  expect(await snapshot()).toEqual(saved)
+  console.log(JSON.stringify({ probe: 'automation-receipt', previews: plans.length, duplicates: 20,
+    originalBytes: before!.bytes, acceptedBytes: saved.bytes, receiptBytes: Buffer.byteLength(JSON.stringify(saved.items)) }))
+})
