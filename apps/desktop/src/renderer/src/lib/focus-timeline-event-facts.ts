@@ -1,4 +1,4 @@
-import type { FocusClipCue } from './focus-work-clips'
+import type { FocusClipCue, FocusClip } from './focus-work-clips'
 import { formatDuration } from '@agentmux/client-ui/conversation-time'
 import type { AgentFocusHistoryIdentity } from './agent-focus'
 import type { FocusTimeSegment } from './focus-time-window'
@@ -12,7 +12,7 @@ export type FocusTimelineEventFacts = {
   event: string
   time: string
   duration?: string
-  excerpt?: string
+  lines?: { source: 'Query' | 'Reply'; text: string; at: string; count: number }[]
   frames?: FocusClipCue['frames']
   project: string
   note: string
@@ -32,8 +32,22 @@ export function focusVisitFacts(segment: FocusTimeSegment, time: FocusTimeFormat
   }
 }
 
+/** Co-occurrence in this interval is the only relationship asserted. */
+export function focusClipDetails(clip: FocusClip, time: FocusTimeFormatters) {
+  const lines: NonNullable<FocusTimelineEventFacts['lines']> = []
+  for (const cue of [clip.query, clip.reply]) {
+    if (!cue || cue.source === 'Keyframe') continue
+    lines.push({ source: cue.source, text: cue.text, at: time.clock(cue.at), count: clip.counts[cue.source] })
+  }
+  return {
+    ...(lines.length && { lines }),
+    ...(clip.shots.length && { frames: clip.shots.map(({ frame, source, at, text }) =>
+      source === 'Keyframe' ? frame : { ...frame, label: `${source} · ${time.clock(at)} · ${clip.counts[source] > 1 ? text : frame.label}` }) })
+  }
+}
+
 export function focusWorkingFacts(segment: Pick<FocusWorkInterval, 'startAt' | 'startKnown' | 'endAt' | 'end'>, time: FocusTimeFormatters, identity: AgentFocusHistoryIdentity | undefined,
-  current: { name: string; project?: string | undefined } | undefined, now: number, cue?: FocusClipCue): FocusTimelineEventFacts {
+  current: { name: string; project?: string | undefined } | undefined, now: number, cue?: FocusClip): FocusTimelineEventFacts {
   const active = segment.end === 'current' && current !== undefined
   const through = active ? now : segment.endAt
   const complete = segment.end === 'state-change' || segment.end === 'run-ended' || active
@@ -42,8 +56,7 @@ export function focusWorkingFacts(segment: Pick<FocusWorkInterval, 'startAt' | '
   return {
     kind: 'work', name: active ? current.name : identity?.name ?? (current ? `${current.name} · Current Context` : 'Recorded Context'),
     event: 'Working observation',
-    ...(cue?.frames ? { frames: cue.frames } : {}),
-    ...(cue ? { excerpt: `${cue.source} · ${time.minuteClock(cue.at)} · ${cue.text}` } : {}),
+    ...(cue && focusClipDetails(cue, time)),
     time: `${segment.startKnown ? 'Started' : 'Observed'} ${stamp(segment.startAt, time)} → ${active ? 'Now' : known(segment.endAt) ? stamp(segment.endAt, time) : 'End not recorded'}`,
     ...(bounded ? { duration: `${segment.startKnown ? '' : 'Observed for at least '}${formatDuration(through! - segment.startAt)}` } : {}),
     project: active && current.project ? `Current project · ${current.project}` : identity?.project ? `Observed Context project · ${identity.project.name}` : 'Project not recorded',

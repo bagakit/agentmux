@@ -18,6 +18,7 @@ export function FocusTimelineEventPreview({ facts, anchor, onClose, onMouseEnter
   onMouseEnter(): void; onMouseLeave(): void
 }) {
   const hasFilm = !!facts.frames?.length
+  const hasLines = !!facts.lines?.length
   const element = useRef<HTMLDivElement>(null), id = useId()
   useLayoutEffect(() => {
     const surface = element.current, header = anchor.closest('.recent-focus')?.querySelector<HTMLElement>('.recent-focus__header')
@@ -32,8 +33,8 @@ export function FocusTimelineEventPreview({ facts, anchor, onClose, onMouseEnter
     const update = async () => {
       const position = await computePosition(reference, surface, { strategy: 'fixed', placement: 'top',
         middleware: [offset(6), shift({ padding: 8 }), size({ padding: 8, apply({ availableWidth, availableHeight }) {
-          if (!disposed) Object.assign(surface.style, { width: `${Math.max(0, Math.min(hasFilm ? 368 : 304, availableWidth))}px`,
-            maxHeight: `${Math.max(0, Math.min(hasFilm ? 550 : 320, window.innerHeight * (hasFilm ? .82 : .6), availableHeight))}px` })
+          if (!disposed) Object.assign(surface.style, { width: `${Math.max(0, Math.min(hasFilm || hasLines ? 380 : 304, availableWidth))}px`,
+            maxHeight: `${Math.max(0, Math.min(hasFilm ? 590 : 360, window.innerHeight * (hasFilm ? .82 : .6), availableHeight))}px` })
         } })] })
       if (!disposed) Object.assign(surface.style, { left: `${position.x}px`, top: `${position.y}px`, visibility: 'visible' })
     }
@@ -46,17 +47,22 @@ export function FocusTimelineEventPreview({ facts, anchor, onClose, onMouseEnter
         if (previous) anchor.setAttribute('aria-describedby', previous); else anchor.removeAttribute('aria-describedby')
       }
     }
-  }, [anchor, id, onClose, hasFilm])
+  }, [anchor, id, onClose, hasFilm, hasLines])
   const Icon = { work: ThemeObjectActivityIcon, focus: ThemeActionRevealIcon, live: ThemeStatusRunningIcon, gap: ThemeStatusUnknownIcon, messages: ThemeConversationIcon }[facts.kind]
   return <WindowOverlayPortal layer="tooltip"><div ref={element} id={id} role="tooltip"
-    className="recent-focus__message-preview recent-focus__event-preview" data-event-kind={facts.kind}
+    className="recent-focus__message-preview recent-focus__event-preview" data-event-kind={facts.kind} data-story={hasLines || undefined}
     onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
     <header><Icon size={14} aria-hidden="true" /><strong>{facts.name}</strong></header>
     <div className="recent-focus__event-kind">{facts.event}{facts.duration ? <strong>{facts.duration}</strong> : null}</div>
     {facts.frames?.length ? <TimelineFilmPreview frames={facts.frames} anchor={anchor} /> : null}
+    {facts.lines?.map(line => <div className="recent-focus__story-line" key={line.source} data-cue-source={line.source}>
+      <div><strong>{line.count > 1 ? line.source === 'Query' ? `First of ${line.count} queries` : `Latest of ${line.count} replies` : line.source}</strong>
+        <time>{line.at}</time>
+      </div>
+      <p className="recent-focus__event-excerpt" dir="auto">{line.text}</p>
+    </div>)}
     <p className="recent-focus__event-time">{facts.time}</p>
     <p className="recent-focus__event-project">{facts.project}</p>
-    {facts.excerpt && <p className="recent-focus__event-excerpt" dir="auto">{facts.excerpt}</p>}
     <footer className="recent-focus__event-note">{facts.note}</footer>
   </div></WindowOverlayPortal>
 }

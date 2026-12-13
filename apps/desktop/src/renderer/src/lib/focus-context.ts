@@ -294,7 +294,7 @@ export function createFocusClipSelector(framesFor?: FocusFrameSource) {
       ? focusClipCues(focusSummaryRecords(timeline), timeline.agentSessionId, framesFor) : EMPTY_CLIP_CUES
     if (previous.length !== next.length || next.some((cue, index) => {
       const old = previous[index]!
-      return cue.at !== old.at || cue.runId !== old.runId || cue.source !== old.source || cue.text !== old.text || cue.image !== old.image ||
+      return cue.recordId !== old.recordId || cue.at !== old.at || cue.runId !== old.runId || cue.source !== old.source || cue.text !== old.text || cue.image !== old.image ||
         cue.frames?.length !== old.frames?.length || cue.frames?.some((frame, i) => frame.key !== old.frames?.[i]?.key)
     })) previous = next
     return previous

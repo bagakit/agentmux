@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
-import { memo, useId, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { observeTimelineFrame, type TimelineFrame } from '../lib/timeline-film'
 import { WindowOverlayPortal } from './WindowOverlayHost'
@@ -8,16 +8,16 @@ import { WindowOverlayPortal } from './WindowOverlayHost'
 const ImageIcon = semanticIconComponent('file.image')
 const positions = new WeakMap<HTMLElement, number>()
 
-const Still = memo(function Still({ frame, large = false }: { frame: TimelineFrame; large?: boolean }) {
+const Still = memo(function Still({ frame, large = false, slot }: { frame: TimelineFrame; large?: boolean; slot?: number }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useLayoutEffect(() => observeTimelineFrame(ref.current!, frame, large), [frame.key, large])
-  return <span className="timeline-film-still">
+  return <span className="timeline-film-still" data-film-slot={slot}>
     <canvas width={1} height={1} ref={ref} role="img" aria-label={frame.label} />
     <span className="timeline-film-placeholder"><ImageIcon size={large ? 20 : 12} />
       {large && <span>Preview unavailable</span>}
     </span>
   </span>
-}, (before, after) => before.large === after.large && before.frame.key === after.frame.key && before.frame.label === after.frame.label)
+}, (before, after) => before.slot === after.slot && before.large === after.large && before.frame.key === after.frame.key && before.frame.label === after.frame.label)
 
 function cursorPosition(anchor: HTMLElement, x: number) {
   const box = anchor.getBoundingClientRect()
@@ -78,7 +78,7 @@ export function TimelineFilmPreview({ frames, anchor }: { frames: readonly Timel
   }, [anchor, frames.length])
   useLayoutEffect(() => {
     const strip = anchor.matches('.timeline-film-strip') ? anchor : anchor.querySelector('.timeline-film-strip')
-    const cell = strip?.querySelectorAll('.timeline-film-reel > .timeline-film-still')[selected]
+    const cell = strip?.querySelector(`[data-film-slot="${selected}"]`)
     cell?.setAttribute('data-current', 'true')
     return () => cell?.removeAttribute('data-current')
   }, [anchor, selected, active?.key])
@@ -99,7 +99,7 @@ export function TimelineFilmPreview({ frames, anchor }: { frames: readonly Timel
   </div>
 }
 
-function FilmPopup({ frames, anchor }: { frames: readonly TimelineFrame[]; anchor: HTMLElement }) {
+function FilmPopup({ frames, anchor, children }: { frames: readonly TimelineFrame[]; anchor: HTMLElement; children?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   const id = useId()
   useLayoutEffect(() => {
@@ -111,7 +111,7 @@ function FilmPopup({ frames, anchor }: { frames: readonly TimelineFrame[]; ancho
     let disposed = false
     const stop = autoUpdate(anchor, node, () => {
       void computePosition(anchor, node, { strategy: 'fixed', placement: 'top',
-        middleware: [offset(10), flip(), shift({ padding: 8 })] }).then(({ x, y }) => {
+        middleware: [offset(10), flip(), shift({ padding: 8, crossAxis: true })] }).then(({ x, y }) => {
         if (!disposed) Object.assign(node.style, { left: x + 'px', top: y + 'px', visibility: 'visible' })
       })
     })
@@ -124,14 +124,18 @@ function FilmPopup({ frames, anchor }: { frames: readonly TimelineFrame[]; ancho
       }
     }
   }, [anchor, id])
-  return <WindowOverlayPortal layer="tooltip"><div ref={ref} id={id} role="tooltip" className="timeline-film-popup">
+  return <WindowOverlayPortal layer="tooltip"><div ref={ref} id={id} role="tooltip" className="timeline-film-popup" data-captioned={!!children || undefined}>
     <TimelineFilmPreview frames={frames} anchor={anchor} />
+    {children}
   </div></WindowOverlayPortal>
 }
 
 /** The existing report/work button remains the only navigation target.
  * Focus embeds the large viewer in its existing inspection surface. */
-export function TimelineFilmStrip({ frames, popup = false }: { frames: readonly TimelineFrame[]; popup?: boolean }) {
+export function TimelineFilmStrip({ frames, popup = false, popupContent, cover }: {
+  frames: readonly TimelineFrame[]; popup?: boolean; popupContent?: ReactNode
+  cover?: { source: string; slots: readonly number[] } | undefined
+}) {
   const ref = useRef<HTMLSpanElement>(null)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   useLayoutEffect(() => {
@@ -176,11 +180,12 @@ export function TimelineFilmStrip({ frames, popup = false }: { frames: readonly 
     return () => anchor.ownerDocument.removeEventListener('keydown', escape)
   }, [anchor, popup])
   if (!frames.length) return null
-  return <span ref={ref} className="timeline-film-strip" data-count={Math.min(3, frames.length)}>
+  const slots = cover?.slots ?? frames.slice(0, 3).map((_, i) => i)
+  return <span ref={ref} className="timeline-film-strip" data-film-source={cover?.source} data-count={slots.length}>
     <span className="timeline-film-reel" aria-hidden="true">
-      {frames.slice(0, 3).map(frame => <Still key={frame.key} frame={frame} />)}
+      {slots.map(i => <Still key={frames[i]!.key} frame={frames[i]!} slot={i} />)}
       {frames.length > 1 && <span className="timeline-film-total">{frames.length}</span>}
     </span>
-    {popup && anchor && <FilmPopup frames={frames} anchor={anchor} />}
+    {popup && anchor && <FilmPopup frames={frames} anchor={anchor}>{popupContent}</FilmPopup>}
   </span>
 }

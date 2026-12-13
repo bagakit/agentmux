@@ -8,17 +8,25 @@ import { capturedClipHints } from './captured-timeline-presentation'
 import type { FocusWorkInterval } from './focus-work-history'
 
 export type FocusClipCue = {
+  recordId?: string
   at: number
   runId: string | undefined
   source: 'Query' | 'Reply' | 'Keyframe'
   text: string
   image: boolean
+  attachmentOnly?: boolean
   frames?: readonly TimelineFrame[]
 }
 
 export const EMPTY_CLIP_CUES: readonly FocusClipCue[] = []
 
 export type FocusFrameSource = (record: AgentConversationRecord) => readonly TimelineFrame[]
+
+/** Use the same bounded text for a clip and for a name derived from its prompt. */
+export function focusClipText(body: string) {
+  if (!body.includes('/.agentmux/pasted/')) return body
+  return splitPastedImageReferences(body.slice(0, 16384)).flatMap(part => part.kind === 'text' ? [part.text] : []).join(' ').trim()
+}
 
 /** The time proves coincidence, not causation. Only eligible records can
  * contribute a lazy resource reference. This projection never reads bytes. */
@@ -48,11 +56,9 @@ export function focusClipCues(records: readonly AgentConversationRecord[], sessi
     // Parse the complete reading envelope before clipping. Its declaration
     // is presentation only and never supplies missing author or Run evidence.
     const body = parseAgentMuxMessagePrefix(record.content)?.body ?? record.content
-    const excerpt = body.includes('/.agentmux/pasted/')
-      ? splitPastedImageReferences(body.slice(0, 16384)).flatMap(part => part.kind === 'text' ? [part.text] : []).join(' ')
-      : body
-    const text = capturedTimelineExcerpt(excerpt)?.replace(/\s+/gu, ' ').trim() || (image ? 'Image attachment' : '')
-    if (text) cues.push({ at, runId: key?.expectedRun.runId ?? hints?.displayRunId, source: query ? 'Query' : 'Reply', text, image, ...(frames?.length ? { frames } : {}) })
+    const text = capturedTimelineExcerpt(focusClipText(body))?.replace(/\s+/gu, ' ').trim()
+    if (text || image) cues.push({ recordId: record.id, at, runId: key?.expectedRun.runId ?? hints?.displayRunId, source: query ? 'Query' : 'Reply',
+      text: text || 'Image attachment', ...(!text && { attachmentOnly: true }), image, ...(frames?.length ? { frames } : {}) })
   }
   return cues.length ? cues.sort((a, b) => a.at - b.at) : EMPTY_CLIP_CUES
 }
@@ -65,12 +71,71 @@ export function addFocusKeyframes(cues: readonly FocusClipCue[], frames: readonl
   return combined.sort((a, b) => a.at - b.at)
 }
 
+type CueSource = FocusClipCue['source']
+type Shot = { frame: TimelineFrame; source: CueSource; at: number; text: string; order: number }
+export type FocusClip = FocusClipCue & {
+  query?: FocusClipCue
+  reply?: FocusClipCue
+  counts: Record<CueSource, number>
+  cover?: { source: CueSource; slots: number[] }
+  shots: readonly Shot[]
+}
+
+// Keep each message addressable even outside a working interval. The caller
+// indexes only the original reader partition, never a different Host's cache.
+export function focusMessageCues(cues: readonly FocusClipCue[]) {
+  const messages = new Map<string, FocusClipCue>()
+  for (const cue of cues) if (cue.recordId && cue.source !== 'Keyframe') messages.set(cue.recordId, cue)
+  return messages
+}
+
+const filmPriority: CueSource[] = ['Query', 'Reply', 'Keyframe']
+const frameLimit = 6
+
+/** One policy for work spans, individual image markers and dense groups.
+ * The cover prioritizes authored media. The reel stays in recording order.
+ * Retain only small excerpts and lazy frame coordinates, never the history. */
+export function focusClipStory(cues: readonly FocusClipCue[]): FocusClip | undefined {
+  if (!cues.length) return undefined
+  let order = 0
+  const counts = { Query: 0, Reply: 0, Keyframe: 0 }
+  const bySource: Record<CueSource, Shot[]> = { Query: [], Reply: [], Keyframe: [] }
+  let query: FocusClipCue | undefined, reply: FocusClipCue | undefined
+  for (const cue of cues) {
+    counts[cue.source]++
+    if (cue.source === 'Query') query ??= cue
+    if (cue.source === 'Reply') reply = cue
+    const group = bySource[cue.source]
+    for (const frame of cue.frames ?? []) {
+      if (group.length >= frameLimit) break
+      if (!group.some(shot => shot.frame.key === frame.key)) group.push({ frame, source: cue.source, at: cue.at, text: cue.text, order: order++ })
+    }
+  }
+  // Reading order and the cover are independent. A screenshot-only reply
+  // should not erase the question that explains this interval.
+  const caption = reply && !reply.attachmentOnly ? reply : query ?? reply ?? cues[0]!
+  const source = filmPriority.find(kind => bySource[kind].length)
+  const story = { ...caption, ...(query && { query }), ...(reply && { reply }), counts }
+  if (!source) return { ...story, shots: [] }
+  // Reserve room for a reply even after a large upload. Auto captures
+  // never displace an original image. Keep equal timestamps stable.
+  const shots = bySource.Query.slice(0, frameLimit - (bySource.Reply.length ? 1 : 0))
+  for (const group of [bySource.Reply, bySource.Keyframe]) for (const shot of group) {
+    if (shots.length === frameLimit) break
+    if (!shots.some(item => item.frame.key === shot.frame.key)) shots.push(shot)
+  }
+  shots.sort((a, b) => a.at - b.at || a.order - b.order)
+  const slots = shots.flatMap((shot, i) => shot.source === source ? [i] : []).slice(0, 3)
+  return { ...story, image: true, frames: shots.map(shot => shot.frame), shots, cover: { source, slots } }
+}
+
 type ClipSpan = Pick<FocusWorkInterval, 'startAt' | 'endAt' | 'end'> & { run: { runId: string } | undefined }
 
 /** Sweep original, half-open work intervals once. An ambiguous overlap has
  * no owner unless the original input identifies a unique Run. */
 export function matchFocusClipCues<T extends ClipSpan>(spans: T[], cues: readonly FocusClipCue[], now: number) {
-  const result = new Map<T, FocusClipCue>()
+  const result = new Map<T, FocusClip>()
+  const groups = new Map<T, FocusClipCue[]>()
   if (!cues.length || !spans.length) return result
   const ordered = spans.filter(span => span.end === 'current' || span.end === 'state-change' || span.end === 'run-ended')
     .sort((a, b) => a.startAt - b.startAt)
@@ -87,17 +152,10 @@ export function matchFocusClipCues<T extends ClipSpan>(spans: T[], cues: readonl
       owner = span
     }
     if (!owner) continue
-    const prior = result.get(owner)
-    const caption = prior && (prior.source === 'Query' || cue.source === 'Keyframe') ? prior : cue
-    if (!prior?.frames && !cue.frames) { result.set(owner, caption); continue }
-    // Keep the first query as caption, but preserve other same-interval
-    // attachments in time order. The strip and viewer share a six-frame cap.
-    const frames = [...prior?.frames ?? []]
-    for (const frame of cue.frames ?? []) {
-      if (frames.length === 6) break
-      if (!frames.some(other => other.key === frame.key)) frames.push(frame)
-    }
-    result.set(owner, { ...caption, image: true, frames })
+    const group = groups.get(owner)
+    if (group) group.push(cue)
+    else groups.set(owner, [cue])
   }
+  for (const [span, group] of groups) result.set(span, focusClipStory(group)!)
   return result
 }

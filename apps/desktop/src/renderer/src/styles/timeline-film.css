@@ -76,6 +76,12 @@
   border-radius: 11px;
   box-shadow: 0 12px 32px #02091044, 0 2px 6px #02091026;
 }
+.timeline-film-popup[data-captioned] {
+  width: min(360px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow: hidden;
+}
+.timeline-film-popup[data-captioned] .timeline-film-screen { height: clamp(52px, 100vh - 272px, min(185px, 24vh)); }
 .timeline-film-preview {
   --film-accent: #7ce4c4;
   position: relative;

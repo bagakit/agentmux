@@ -1,6 +1,18 @@
+import { conversationA2ANotificationId } from '@agentmux/core/conversation'
 import type { ConversationRecord } from '@agentmux/client-ui/conversation-records'
 import type { FocusTimeWindow } from './focus-time-window'
 import { layoutTimelineMarkers, TIMELINE_MARKER_SIZE } from './timeline-marker-layout'
+
+/** Speaker identity belongs to the projected record. Never infer A2A from
+ * a message body, a filename or the current session's name. */
+export function focusMessageVoice(record: ConversationRecord) {
+  const { author, role, input } = record
+  if (record.speaker?.nativeCollaboration || conversationA2ANotificationId(record)) return 'a2a'
+  if (role !== 'message') return undefined
+  if (author?.kind === 'human') return 'user'
+  if (author?.kind === 'agent') return input || author.agentSessionId !== record.agentSessionId ? 'a2a' : 'agent'
+  return undefined
+}
 
 export type FocusMessageMarker = {
   records: readonly ConversationRecord[]
