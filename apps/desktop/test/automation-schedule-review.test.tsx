@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { DateTime } from 'luxon'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
-import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { deferred } from './helpers/deferred'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
@@ -19,6 +21,7 @@ const target = agentScheduleTarget(a)
 const key = 'schedule-create:' + JSON.stringify(target)
 const draft = () => useLauncherState.getState().drafts[key]?.schedule
 const prompt = '[aria-label="Arranged message"]'
+const title = '[aria-label="Arrangement title"]'
 const picker = '[aria-label="Automation destination"]'
 const submit = '.calendar-schedules__form button[type="submit"]'
 const retry = '.calendar-schedules__actions button:last-child'
@@ -31,6 +34,7 @@ const receipt = (schedule: ContinuousProgressLoop) => ({ schedule, executionScop
 type Request = Parameters<typeof api.schedule.create>[0]
 function saved(request: Request) {
   return receipt({ ...request.target!, loopId: 'saved', status: 'active', creationOperationId: request.operationId,
+    ...(request.displayTitle && { displayTitle: request.displayTitle }),
     prompt: request.prompt, nextCheckAt: Date.now() + 300000, revision: 1, futureIntentId: 'original-future',
     intervalMs: 1000, ...(request.calendar ? { calendar: request.calendar } :
       request.afterMs !== undefined ? { afterMs: request.afterMs } : { everyMs: request.everyMs! }) })
@@ -81,6 +85,97 @@ it.each(['session', 'global', 'composer'])('reviews the full %s request and inva
   expect(dom.draft()).toBe('Keep my draft')
 })
 
+it('starts a fresh one-time copy after a confirmed repeat for the same Agent', async () => {
+  const create = vi.spyOn(api.schedule, 'create').mockImplementation(async request => saved(request))
+  const open = (draft: string) => dom.render(<AutomationWindow session={a} draft={draft} opener={null} name={a.label} onClose={vi.fn()} />)
+  await open(message)
+  await change(title, 'First recurring arrangement')
+  await click('[aria-label="Arrangement timing"] input[value="everyMs"]')
+  await change('[aria-label="Repeat interval in minutes"]', '12')
+  await click(submit)
+  await click(submit)
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target, everyMs: 720000, prompt: message }))
+  await dom.render(null)
+  await useLauncherState.persist.rehydrate()
+  const second = 'A separate one-time message'
+  await open(second)
+  expect(input().value).toBe(second)
+  expect(element<HTMLInputElement>(title).value).toBe('')
+  await click(submit)
+  expect(create).toHaveBeenCalledOnce()
+  expect(element('.automation-review').textContent).toContain('After 5 minutes')
+  await click(submit)
+  expect(create.mock.calls[1]![0]).toMatchObject({ target, afterMs: 300000, prompt: second })
+  expect(create.mock.calls[1]![0].everyMs).toBeUndefined()
+  expect(create.mock.calls[1]![0]).not.toHaveProperty('displayTitle')
+  expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('requires review of a deliberate directory title and keeps it separate from the message on retry', async () => {
+  const create = vi.spyOn(api.schedule, 'create').mockRejectedValueOnce(Error('Receipt lost'))
+    .mockImplementation(async request => saved(request))
+  const form = <CreateArrangement fixed={a} draft={message} onSaved={vi.fn()} />
+  await dom.render(form)
+  const field = element<HTMLInputElement>(title)
+  expect(field.value).toBe('')
+  expect(document.getElementById(field.getAttribute('aria-describedby')!)?.textContent).toContain('Automation directory')
+  await change(title, 'Morning notes')
+  await click(submit)
+  expect(element('.automation-review').textContent).toContain('Morning notes')
+  const label = '笔'.repeat(79) + '📎'
+  await change(title, label + 'x')
+  expect(field.getAttribute('aria-invalid')).toBe('true')
+  expect(document.querySelector('.automation-review')).toBeNull()
+  await click(submit)
+  expect(create).not.toHaveBeenCalled()
+  await change(title, '  ' + label + '  ')
+  await click(submit)
+  expect(element('.automation-review').textContent).toContain(label)
+  expect(create).not.toHaveBeenCalled()
+  await click(submit)
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ displayTitle: label, prompt: message }))
+  await dom.render(null)
+  useLauncherState.getState().setScheduleDraft(key, { form: { ...draft()!.form!, displayTitle: 'Later title' } })
+  await useLauncherState.persist.rehydrate()
+  await dom.render(form)
+  expect(element('.calendar-schedules__original').textContent).toContain(label)
+  await click(retry)
+  expect(create.mock.calls[1]).toEqual(create.mock.calls[0])
+  expect(element<HTMLInputElement>(title).value).toBe('Later title')
+  expect(input().value).toBe(message)
+})
+
+it('omits a blank directory title even for a nonempty message', async () => {
+  const create = vi.spyOn(api.schedule, 'create').mockImplementation(async request => saved(request))
+  await dom.render(<CreateArrangement fixed={a} draft={message} onSaved={vi.fn()} />)
+  await change(title, '   ')
+  await click(submit)
+  await click(submit)
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: message }))
+  expect(create.mock.calls[0]![0]).not.toHaveProperty('displayTitle')
+})
+
+it.each([-1, 0, 1])('offers the next local nine o’clock when switching to Calendar at offset %i ms', async offset => {
+  const timezone = 'Asia/Shanghai'
+  useAppStore.setState({ config: { ...composerConfig, automation: { calendarTimezone: timezone } } })
+  const nine = DateTime.now().setZone(timezone).startOf('day').plus({ hours: 9 })
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(nine.toMillis() - 1)
+  const create = vi.spyOn(api.schedule, 'create').mockImplementation(async request => saved(request))
+  await dom.render(<CreateArrangement fixed={a} draft={message} onSaved={vi.fn()} />)
+  clock.mockReturnValue(nine.toMillis() + offset)
+  const calendar = '[aria-label="Arrangement timing"] input[value="calendar"]'
+  const date = '[aria-label="Arrangement date"]'
+  await click(calendar)
+  const expected = (offset < 0 ? nine : nine.plus({ days: 1 })).toISODate()
+  expect(element<HTMLInputElement>(date).value).toBe(expected)
+  await change(date, nine.plus({ days: 3 }).toISODate()!)
+  await click('[aria-label="Arrangement timing"] input[value="afterMs"]')
+  await click(calendar)
+  await click(submit)
+  await click(submit)
+  expect(create.mock.calls[0]![0].calendar).toMatchObject({ kind: 'once', date: nine.plus({ days: 3 }).toISODate(), time: nine.toFormat('HH:mm'), timezone })
+})
+
 it('requires explicit confirmation for a one-time copy and keeps a saved repeat choice', async () => {
   const create = vi.spyOn(api.schedule, 'create').mockRejectedValue(refusal('SCHEDULE_NO_FUTURE_OCCURRENCE'))
   const open = () => dom.render(<CreateArrangement fixed={a} draft={message} onSaved={vi.fn()} />)
@@ -121,7 +216,7 @@ it('unlocks a rejected creation at its original destination and accepts a newly 
   await click(submit)
   expect(accepted).toHaveBeenCalledOnce()
   expect(create.mock.calls[1]![0].operationId).not.toBe(create.mock.calls[0]![0].operationId)
-  expect(draft()?.form?.prompt).toBe('')
+  expect(draft()?.form).toBeUndefined()
 })
 
 it('returns an undispatched creation to the editable draft even after reopening during a failed checkpoint', async () => {
@@ -136,6 +231,7 @@ it('returns an undispatched creation to the editable draft even after reopening 
   const held = draft()?.pending
   expect(held?.action).toBe('create')
   await dom.render(null)
+  await useLauncherState.persist.rehydrate()
   await dom.render(form)
   await click(retry)
   expect(create).not.toHaveBeenCalled()
@@ -207,7 +303,26 @@ it('keeps the exact unknown request despite similar text and a conflicting retry
   expect(draft()?.pending).toBeUndefined()
 })
 
-it('preserves a newer draft with identical text when another view retries after a lost receipt', async () => {
+it('keeps an edit in the Session while the message copy is waiting for input qualification', async () => {
+  const epoch = deferred<string | null>()
+  vi.spyOn(api.sessions, 'readInputEpoch').mockReturnValue(epoch.promise)
+  const create = vi.spyOn(api.schedule, 'create').mockImplementation(async request => saved(request))
+  await dom.render(<>
+    <CreateArrangement fixed={a} draft={message} onSaved={vi.fn()} />
+    <CalendarScheduleControl target={target} unified />
+  </>)
+  await click('.calendar-schedules__heading button')
+  await click(submit)
+  await click(submit)
+  await change('.automation-editor [aria-label="Countdown duration"]', '17')
+  expect(create).not.toHaveBeenCalled()
+  await act(async () => epoch.resolve(null))
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: message, afterMs: 300000 }))
+  expect(draft()?.pending).toBeUndefined()
+  expect(draft()?.form).toMatchObject({ prompt: message, delay: '17' })
+})
+
+it.each([false, true])('preserves a newer draft with identical text when another view retries a lost receipt (reload=%s)', async reload => {
   const create = vi.spyOn(api.schedule, 'create').mockRejectedValueOnce(Error('Lost reply'))
     .mockImplementation(async request => saved(request))
   const form = <CreateArrangement fixed={a} draft={message} onSaved={vi.fn()} />
@@ -216,6 +331,12 @@ it('preserves a newer draft with identical text when another view retries after 
   await click(submit)
   await dom.render(null)
   useLauncherState.getState().setScheduleDraft(key, { form: { ...draft()!.form!, delay: '17' } })
+  if (reload) {
+    const previous = draft()?.pending
+    await useLauncherState.persist.rehydrate()
+    expect(draft()?.pending).not.toBe(previous)
+    expect(draft()?.pending).toEqual(previous)
+  }
   await dom.render(form)
   await click(retry)
   expect(create.mock.calls[1]).toEqual(create.mock.calls[0])
@@ -279,8 +400,8 @@ it.each(['switch', 'back', 'close', 'newer draft'])('settles a late success only
   }
   await act(async () => reply())
   expect(draft()?.pending).toBeUndefined()
-  expect(draft()?.form?.prompt).toBe(mode === 'newer draft' ? message : '')
-  if (mode === 'newer draft') expect(draft()?.form?.delay).toBe('17')
+  if (mode === 'newer draft') expect(draft()?.form).toMatchObject({ prompt: message, delay: '17' })
+  else expect(draft()?.form).toBeUndefined()
   if (mode === 'switch') expect(input().value).toBe('Another draft')
   if (mode !== 'close') expect(element('.automation-result').textContent).toContain(a.control.agentSessionId)
   expect(read).toHaveBeenCalledTimes(mode === 'close' ? 1 : 2)
