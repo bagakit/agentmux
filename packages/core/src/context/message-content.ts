@@ -3,19 +3,49 @@ import { id, invalid, protocol, type ContextSignal } from './human.js'
 
 /** A read-only rendering of one stored version. Binary references never carry a URL. */
 export type ContextMessagePart =
-  | { kind: 'text'; text: string }
+  | { kind: 'text'; text: string; format?: 'markdown' | 'code' }
+  | { kind: 'table'; header: string[]; rows: string[][] }
   | { kind: 'link'; text: string; href: string }
   | { kind: 'image' | 'file' | 'audio' | 'video'; resourceId: string; name?: string }
 
 export const CONTEXT_RESOURCE_LIMIT = 8 * 1024 * 1024
+
+type Table = Extract<ContextMessagePart, { kind: 'table' }>
+
+/** A tabular fallback is also the plain representation for search and copy. */
+export function contextTableText({ header, rows }: Table) {
+  return [header, ...rows].map(row => row.join('\t')).join('\n')
+}
+
+/** Formatting belongs to an opted-in read. Never rewrite the stored message. */
+export function legacyContextParts(parts: ContextMessagePart[]): ContextMessagePart[] {
+  return parts.map(part => {
+    if (part.kind === 'table') return { kind: 'text', text: contextTableText(part) }
+    if (part.kind === 'text' && part.format) return { kind: 'text', text: part.text }
+    return part
+  })
+}
+
+function checkTable(value: unknown) {
+  const {header, rows} = rpcRecord(value, ['kind','header','rows'], protocol)
+  if (!Array.isArray(header) || !header.length || !Array.isArray(rows) || header.length * (rows.length + 1) > 2048) invalid()
+  for (const row of [header, ...rows]) {
+    if (!Array.isArray(row) || row.length !== header.length) invalid()
+    for (const cell of row) if (typeof cell !== 'string') invalid()
+  }
+  const text = contextTableText({kind:'table', header, rows})
+  if (!text.trim() || text.length > 65536) invalid()
+}
 
 export function checkParts(parts: unknown, event: ContextSignal) {
   if (event.deleted || event.retained || event.kind === 'document' || !Array.isArray(parts) ||
       !parts.length || parts.length > 1024 || JSON.stringify(parts).length > 262144) invalid()
   for (const value of parts) {
     const { kind } = rpcRecord(value, undefined, protocol)
-    if (kind === 'text' || kind === 'link') {
-      const part = rpcRecord(value, kind === 'link' ? ['kind','text','href'] : ['kind','text'], protocol)
+    if (kind === 'table') checkTable(value)
+    else if (kind === 'text' || kind === 'link') {
+      const part = rpcRecord(value, kind === 'link' ? ['kind','text','href'] : ['kind','text','format'], protocol)
+      if ('format' in part && part.format !== 'markdown' && part.format !== 'code') invalid()
       if (typeof part.text !== 'string' || !part.text || part.text.length > 65536) invalid()
       if (kind === 'link') {
         const href = id(part.href)
