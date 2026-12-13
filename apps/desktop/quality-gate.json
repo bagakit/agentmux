@@ -1065,7 +1065,10 @@
     "mailbox-receipt-actions": "apps/desktop/test/mailbox-input-projection-consumer.test.tsx",
     "queue-condition-transfer": "apps/desktop/test/prompt-condition-recovery.test.tsx",
     "queue-turn-authority": "apps/desktop/test/prompt-uncertain-turn-continuation.test.tsx",
-    "session-recovery-ownership": "apps/desktop/test/session-recovery-lost-receipt.test.tsx"
+    "session-recovery-ownership": "apps/desktop/test/session-recovery-lost-receipt.test.tsx",
+    "machine-output-lease": "apps/desktop/test/machine-output-observation.test.ts",
+    "agent-observation-settings": "apps/desktop/test/agent-observation-settings.test.tsx",
+    "agent-observation-preferences": "apps/desktop/test/agent-observation-preferences.test.ts"
   },
   "coverage": {
     "performance": [
@@ -1294,7 +1297,8 @@
       "nested-prompts",
       "goals-prompt-expansion",
       "message-tool-ordered-input",
-      "queued-message-body"
+      "queued-message-body",
+      "agent-observation-preferences"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1676,7 +1680,8 @@
       "mailbox-receipt-actions",
       "queue-condition-transfer",
       "queue-turn-authority",
-      "session-recovery-ownership"
+      "session-recovery-ownership",
+      "agent-observation-settings"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1742,8 +1747,9 @@
       "message-projection-cost",
       "automation-directory",
       "automation-bridge",
-      "nested-prompts"
+      "nested-prompts",
+      "machine-output-lease"
     ]
   },
-  "revision": "cfe80e663965aec864035e6538c731b20bfa47f57d8e6c1d328c3f94f4ec6f71"
+  "revision": "b233e7c7c54f8d66aebb665a3f3d0145d090da3aa1223d17067e89a48c1b45a6"
 }

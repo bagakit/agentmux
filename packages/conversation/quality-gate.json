@@ -30,14 +30,16 @@
     "package-consumer": "packages/conversation/test/standalone-package.test.ts",
     "reading-cost": "packages/core/test/conversation-reading-cost.test.ts",
     "input-entity-adoption": "packages/core/test/conversation-input-entity.test.ts",
-    "native-invocation-reuse": "packages/core/test/conversation-stream.test.ts"
+    "native-invocation-reuse": "packages/core/test/conversation-stream.test.ts",
+    "native-turn-summary": "packages/core/test/native-turn-summary.test.ts"
   },
   "coverage": {
     "performance": [
       "native-collaboration-reading",
       "reading-cost",
       "input-entity-adoption",
-      "native-invocation-reuse"
+      "native-invocation-reuse",
+      "native-turn-summary"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -49,5 +51,5 @@
       "notApplicable": "模块只计算当前输入的值，跨操作持有与释放归消费者。"
     }
   },
-  "revision": "f9ee859c6ba7dd6abb2db2fa480215568452b7f863dd44515f13e4071b37a705"
+  "revision": "d97dd5807f8df51ca91d4d4649e05854b37a74b4afbc5859a8767d3aa88eabdd"
 }
