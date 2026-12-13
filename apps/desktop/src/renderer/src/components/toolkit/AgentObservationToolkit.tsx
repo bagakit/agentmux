@@ -1,8 +1,11 @@
-import { memo, useCallback, useContext, useEffect, useState } from 'react'
+import { memo, useContext, useEffect, useState, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { useShallow } from 'zustand/react/shallow'
-import { AGENT_OBSERVATION_TOOL_ID } from '../../../../shared/toolkit-preferences'
+import { OUTPUT_BUCKET_MS } from '@agentmux/core/output-throughput'
+import { agentMuxOutput, fleetOutput, observeFleet, type FleetReading } from '../../lib/fleet-output'
+import { FleetOutput, fleetMetric } from './FleetOutput'
+import { AGENT_OBSERVATION_TOOL_ID, resolveAgentObservationMetric, type AgentObservationPreferences } from '../../../../shared/toolkit-preferences'
 import type { AgentModelUsage } from '@agentmux/core'
 import { observeModelUsage } from '../../lib/model-usage'
 import { sessionPresentationById } from '../../lib/session-presentation'
@@ -18,11 +21,68 @@ const CloseIcon = semanticIconComponent('action.close')
 const count = new Intl.NumberFormat()
 const format = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 3 })
 
-export const AgentObservationToolkit = memo(function AgentObservationToolkit({ showMetrics, ...selection }: ToolkitPopoverSelection & { showMetrics: boolean }) {
+type Props = ToolkitPopoverSelection & { showMetrics: boolean; preferences: AgentObservationPreferences }
+type View = ToolkitPopoverSelection & { showMetrics: boolean; setOpen(value: boolean): void; refresh(): void }
+
+function Observation({ metric, children, showMetrics, setOpen, refresh, ...selection }: View & { metric: ToolkitStatusMetric; children: ReactNode }) {
   const settings = useContext(SettingsNavigation)
+  return <ToolkitPopover {...selection} toolId={AGENT_OBSERVATION_TOOL_ID} name="Agent observation" icon={<AgentIcon size={14} aria-hidden="true" />} metrics={showMetrics ? [metric] : undefined} onVisibleChange={setOpen}>
+    {close => <>
+      <header className="performance-header"><div className="performance-title"><AgentIcon size={15} /><h2>Agent observation</h2></div><button type="button" className="performance-icon-button" data-toolkit-close aria-label="Close Agent observation" onClick={close}><CloseIcon size={14} /></button></header>
+      <div className="performance-body">
+        {children}
+      </div>
+      <div className="performance-actions">
+        <button type="button" onClick={refresh}>Refresh</button>
+        {settings ? <button type="button" onClick={() => { close(); settings.openToolkit(AGENT_OBSERVATION_TOOL_ID) }}>Configure</button> : null}
+      </div>
+    </>}
+  </ToolkitPopover>
+}
+
+export const AgentObservationToolkit = memo(function AgentObservationToolkit({ preferences, ...props }: Props) {
+  const [open, setOpen] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const active = useWorkbenchDocumentVisibility(document) && (props.showMetrics || open)
+  const view = { ...props, setOpen, refresh: () => setRevision(value => value + 1) }
+  const { scope } = preferences
+  const key = JSON.stringify(scope)
+  return scope.kind === 'focus' || scope.kind === 'session'
+    ? <SessionObservation key={key} {...view} active={active} revision={revision} scope={scope} metricName={resolveAgentObservationMetric(preferences)} />
+    : <FleetObservation key={key} {...view} active={active} revision={revision} scope={scope} />
+})
+
+type ReaderProps = View & { active: boolean; revision: number }
+type Scope = AgentObservationPreferences['scope']
+type Individual = Extract<Scope, { kind: 'focus' | 'session' }>
+
+function FleetObservation({ scope, active, revision, ...view }: ReaderProps & { scope: Exclude<Scope, Individual> }) {
+  const [reading, setReading] = useState<FleetReading>()
+  const executorId = scope.kind === 'executor' ? scope.executorId : undefined
+  const machine = scope.kind === 'machine'
+  useEffect(() => {
+    setReading(undefined)
+    if (active) return observeFleet(machine ? undefined :
+      signal => agentMuxOutput(useAppStore.getState().sessions, executorId, signal), setReading)
+  }, [active, machine, executorId, revision])
+  const label = machine ? 'This machine · All executors' : 'AgentMux · ' + (executorId ?? 'All executors')
+  const sample = reading && 'snapshot' in reading ? reading.snapshot : undefined
+  const metric = fleetMetric(label, sample, reading && 'error' in reading ? reading.error : undefined)
+  return <Observation {...view} metric={metric}>
+    <p className="performance-note">{label}</p>
+    <FleetOutput sample={sample} metric={metric} />
+    {machine && <p className="performance-note">Includes supported local agents outside AgentMux.</p>}
+  </Observation>
+}
+
+function SessionObservation({ scope, active, revision, metricName, ...view }: ReaderProps & {
+  scope: Individual; metricName: AgentObservationPreferences['metric']
+}) {
   const agent = useAppStore(useShallow(state => {
     const sessionId = state.agentFocus.execution.sessionId
-    const session = sessionId ? sessionPresentationById(state.sessions).get(sessionId) : undefined
+    const session = scope.kind === 'session'
+      ? state.sessions.find(s => s.kind === 'agent' && s.control.hostId === scope.hostId && s.control.agentSessionId === scope.agentSessionId)
+      : sessionId ? sessionPresentationById(state.sessions).get(sessionId) : undefined
     if (session?.kind !== 'agent') return null
     const source = session.nativeHandle?.kind === 'provider' && session.nativeHandle.providerId === session.providerId && !session.nativeSourceObservation ? session.nativeHandle : undefined
     return {
@@ -32,13 +92,9 @@ export const AgentObservationToolkit = memo(function AgentObservationToolkit({ s
     }
   }))
   const { hostId, agentSessionId, runId, providerId, nativeSessionId, state, turnId } = agent ?? {}
-  const [open, setOpen] = useState(false)
-  const onVisible = useCallback((visible: boolean) => setOpen(visible), [])
   const [offline, setOffline] = useState<string>()
-  const [refresh, setRefresh] = useState(0)
-  const active = useWorkbenchDocumentVisibility(document) && (showMetrics || open)
-  const key = JSON.stringify([hostId, agentSessionId, runId, providerId, nativeSessionId, turnId, state, refresh])
-  const [reading, setReading] = useState<{ key: string; usage?: AgentModelUsage; detail?: string; expired?: boolean }>()
+  const key = JSON.stringify([hostId, agentSessionId, runId, providerId, nativeSessionId, turnId, state, revision])
+  const [reading, setReading] = useState<{ key: string; usage?: AgentModelUsage; receivedAt?: number; detail?: string; expired?: boolean }>()
   useEffect(() => {
     if (!active) { setReading(undefined); return }
     if (!hostId || !agentSessionId || !providerId || !nativeSessionId) return
@@ -49,8 +105,9 @@ export const AgentObservationToolkit = memo(function AgentObservationToolkit({ s
       const sample = usage.turn?.samples.at(-1)
       const age = sample ? usage.observedAt - sample.at : Infinity
       const expired = age < 0 || age >= 60000
-      setReading({ key, usage, expired })
-      if (!expired && !usage.turn?.ended) expiry = setTimeout(() => setReading({ key, usage, expired: true }), 60000 - age)
+      const receivedAt = Date.now()
+      setReading({ key, usage, expired, receivedAt })
+      if (!expired && !usage.turn?.ended) expiry = setTimeout(() => setReading({ key, usage, expired: true, receivedAt }), 60000 - age)
     }, cause => { clearTimeout(expiry); setReading({ key, detail: presentError(cause) }) }, () => setOffline(key))
     return () => { stop(); clearTimeout(expiry) }
   }, [active, key, agentSessionId, hostId, providerId, nativeSessionId])
@@ -65,7 +122,7 @@ export const AgentObservationToolkit = memo(function AgentObservationToolkit({ s
   const average = turn?.measuredMs ? turn.measuredTokens * 1000 / turn.measuredMs : null
   const rate = turn?.ended ? average : !paused && !current?.expired ? last?.rate : undefined
   const elapsed = completed && completed.outputTokens * 1000 / completed.durationMs
-  const detail = current?.detail ?? (!agent ? 'Select an Agent to observe.' : !nativeSessionId ? 'Original native history is unconfirmed.' :
+  const detail = current?.detail ?? (!agent ? scope.kind === 'session' ? 'Pinned session unavailable.' : 'Select an Agent to observe.' : !nativeSessionId ? 'Original native history is unconfirmed.' :
     !current ? 'Reading recent native history…' : paused ? 'Waiting for the next measured interval.' :
       current.expired && last && !turn?.ended ? 'The previous sample has expired.' :
       turn?.outputTokens && !turn.ended ? 'Waiting for another timed output report.' : 'No paired native timing in this window.')
@@ -77,19 +134,35 @@ export const AgentObservationToolkit = memo(function AgentObservationToolkit({ s
   }
   const measured: ToolkitStatusMetric = {
     id: 'throughput', label: turn?.ended ? 'Measured intervals' : 'Recent output estimate',
-    shortLabel: turn?.ended ? 'Avg' : 'TPS',
+    shortLabel: turn?.ended ? 'Avg' : 'Session',
     value: rate == null ? null : '≈' + format.format(rate) + ' tok/s',
     detail: rate != null && last ? new Date(last.at).toLocaleTimeString() : detail
   }
-  const metric = rate != null ? measured : turn && !turn.ended && turn.outputTokens !== undefined
+  const sessionMetric = rate != null ? measured : turn && !turn.ended && turn.outputTokens !== undefined
     ? { ...measured, label: 'Current turn output', shortLabel: 'Out', value: format.format(turn.outputTokens) + ' tok' }
     : completed && !live && (!turnId || completed.id === turnId) && (!usage?.turn || completed.id === usage.turn.id) ? wall : measured
-  return <ToolkitPopover {...selection} toolId={AGENT_OBSERVATION_TOOL_ID} name="Agent observation" icon={<AgentIcon size={14} aria-hidden="true" />} metrics={showMetrics ? [metric] : undefined} onVisibleChange={onVisible}>
-    {close => <>
-      <header className="performance-header"><div className="performance-title"><AgentIcon size={15} /><h2>Agent observation</h2></div><button type="button" className="performance-icon-button" data-toolkit-close aria-label="Close Agent observation" onClick={close}><CloseIcon size={14} /></button></header>
-      <div className="performance-body">
-        {agent ? <p className="performance-note">{agent.label} · {agent.providerLabel} · {agent.hostId}</p> : null}
+  const decode = completed?.decode
+  const decoding: ToolkitStatusMetric = {
+    id: 'throughput', label: 'Decode · first response', shortLabel: 'Decode',
+    value: decode ? '≈' + format.format(decode.measuredTokens * 1000 / decode.measuredMs) + ' tok/s' : null,
+    detail: decode ? count.format(decode.measuredTokens) + ' tokens after first token / ' + format.format(decode.measuredMs / 1000) + 's' :
+      !usage ? detail : 'No matching first-token and response timing.'
+  }
+  const [now, setNow] = useState(0)
+  useEffect(() => {
+    if (!active || metricName !== 'fleet') return
+    const timer = setInterval(() => setNow(Date.now()), OUTPUT_BUCKET_MS)
+    return () => clearInterval(timer)
+  }, [active, metricName])
+  const sample = metricName === 'fleet' && usage && current?.receivedAt !== undefined && providerId && nativeSessionId
+    ? fleetOutput([{ usage, receivedAt: current.receivedAt, source: nativeSessionId, provider: providerId }],
+      Math.max(now, current.receivedAt), false) : undefined
+  const metric = metricName === 'fleet' ? fleetMetric(agent?.label ?? 'Session', sample, !usage ? detail : undefined)
+    : metricName === 'decode' ? decoding : sessionMetric
+  return <Observation {...view} metric={metric}>
+        <p className="performance-note">{agent ? [scope.kind === 'session' ? 'Pinned' : 'Focused', agent.label, agent.providerLabel, agent.hostId].join(' · ') : detail}</p>
         {offline === key && <p className="performance-note">Automatic updates unavailable. Refresh to retry.</p>}
+        {metricName === 'fleet' && <FleetOutput sample={sample} metric={metric} />}
         {turn && <section className="usage-speed" aria-label="Active output estimate">
           <div className="usage-speed__head"><span>{turn.ended ? 'Measured average' : paused ? 'Waiting' : 'Recent speed'}</span>
             <strong>{measured.value ?? '—'}</strong></div>
@@ -100,13 +173,8 @@ export const AgentObservationToolkit = memo(function AgentObservationToolkit({ s
           <p className="performance-note">{measured.detail}{turn.measuredMs > 0 && <> · {count.format(turn.measuredTokens)} tokens in {format.format(turn.measuredMs / 1000)}s measured</>}</p>
           <p className="performance-note">The first output report sets the baseline. Later intervals exclude paired tool waits but include request latency.</p>
         </section>}
-        <ToolkitStatusMetricDetails metrics={[wall]} />
+        <ToolkitStatusMetricDetails metrics={[{ ...decoding, id: 'decode' }, wall]} />
+        {decode && <p className="performance-note">Decode estimates the first response of the last completed turn. Transport and batching can affect it.</p>}
         {completed && <p className="performance-note">Turn time includes tools, approvals and network waits.</p>}
-      </div>
-      <div className="performance-actions">
-        <button type="button" onClick={() => setRefresh(value => value + 1)}>Refresh</button>
-        {settings ? <button type="button" onClick={() => { close(); settings.openToolkit(AGENT_OBSERVATION_TOOL_ID) }}>Configure</button> : null}
-      </div>
-    </>}
-  </ToolkitPopover>
-})
+  </Observation>
+}

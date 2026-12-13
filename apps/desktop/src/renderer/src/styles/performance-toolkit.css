@@ -16,7 +16,7 @@
 .toolkit-status-metric:is([data-metric="download"],[data-metric="upload"]) { --toolkit-metric-width:12ch; }
 .toolkit-status-metric[data-metric="devices"] { --toolkit-metric-width:4ch; justify-content:center; }
 .toolkit-status-metric[data-metric="custom"] { --toolkit-metric-width:19ch; }
-.toolkit-status-metric[data-metric="throughput"] { --toolkit-metric-width:17ch; }
+.toolkit-status-metric[data-metric="throughput"] { --toolkit-metric-width:20ch; }
 .toolkit-status-metric[data-metric="custom"] .toolkit-status-metric__label { max-width:9ch; overflow:hidden; text-overflow:ellipsis; }
 .toolkit-status-metric__label { color:var(--text-3); }
 .toolkit-status-metric__value { color:var(--text-2); overflow:hidden; text-overflow:ellipsis; }

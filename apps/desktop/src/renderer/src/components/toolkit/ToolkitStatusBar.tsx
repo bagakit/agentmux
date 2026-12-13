@@ -2,7 +2,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ToolkitToolConfiguration } from '@agentmux/core/control'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { AGENT_OBSERVATION_TOOL_ID, MOBILE_CONNECTION_TOOL_ID, resolvePerformancePreferences, resolveMobileConnectionPreferences } from '../../../../shared/toolkit-preferences'
+import { AGENT_OBSERVATION_TOOL_ID, MOBILE_CONNECTION_TOOL_ID, resolveAgentObservationPreferences, resolvePerformancePreferences, resolveMobileConnectionPreferences } from '../../../../shared/toolkit-preferences'
 import { useAppStore } from '../../store'
 import { PerformancePanel } from '../performance/PerformancePanel'
 import { ToolkitPopover, type ToolkitPopoverSelection } from '../performance/PerformancePopover'
@@ -61,7 +61,8 @@ export const ToolkitStatusBar = memo(function ToolkitStatusBar() {
   const enabled = useMemo(() => tools.filter(tool => tool.enabled).map(tool => toolkitIdentity(tool, metadata.packages)), [tools, metadata.packages])
   const performance = resolvePerformancePreferences(preferences ? { toolkit: preferences } : {})
   const mobileConnection = resolveMobileConnectionPreferences(preferences ? { toolkit: preferences } : {})
-  const agentObservation = preferences?.agentObservation?.enabled ?? false
+  const observation = resolveAgentObservationPreferences(preferences ? { toolkit: preferences } : {})
+  const agentObservation = observation.enabled
   const performanceMetrics = useMemo(() => performanceStatusMetrics(resolvePerformancePreferences(preferences ? { toolkit: preferences } : {})), [preferences?.performance])
   const [selectedToolId, setSelectedToolId] = useState<string | symbol | null>(null)
   const select = useCallback((next: string | symbol | null, closing?: string | symbol) => setSelectedToolId(current => closing && current !== closing ? current : next), [])
@@ -128,7 +129,7 @@ export const ToolkitStatusBar = memo(function ToolkitStatusBar() {
   return <div ref={host} className="toolkit-statusbar">
     <PerformancePanel {...selection} showMetrics={showPerformanceMetrics && visibleMetrics.includes('performance')} />
     <MobileConnectionToolkit {...selection} showMetrics={showDeviceMetrics && visibleMetrics.includes(MOBILE_CONNECTION_TOOL_ID)} />
-    {agentObservation ? <AgentObservationToolkit {...selection} showMetrics={visibleMetrics.includes(AGENT_OBSERVATION_TOOL_ID)} /> : null}
+    {agentObservation ? <AgentObservationToolkit {...selection} preferences={observation} showMetrics={visibleMetrics.includes(AGENT_OBSERVATION_TOOL_ID)} /> : null}
     {enabled.slice(0,visibleCount).map(tool => <UserTool key={tool.id} definition={tool} selection={selection} showMetrics={Boolean(canShowMetric(tool) && visibleMetrics.includes(tool.id))} />)}
     {visibleCount < enabled.length ? <Overflow tools={overflow} selection={selection} /> : null}
     {measureStrip ? <div ref={measure} className="toolkit-statusbar__measure" aria-hidden="true" inert>
