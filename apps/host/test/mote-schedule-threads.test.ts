@@ -48,12 +48,17 @@ type Owner = ReturnType<typeof createMoteScheduleThreads>
 // Core accepts custody before the asynchronous write. Observe the exact receipt
 // before asking the original owner to record delivery.
 async function delivered(owner: Owner, ...args: Parameters<Owner['dispatch']>) {
-  try { return await owner.dispatch(...args) }
+  const publish = async () => {
+    const result = await owner.dispatch(...args)
+    if ('advance' in result) throw new Error('Expected the requested occurrence to be delivered')
+    return result
+  }
+  try { return await publish() }
   catch (error) {
     const { scheduleId, occurrenceAt, operationId } = args[2]
     if (!owner.inspectOccurrence(scheduleId, occurrenceAt)) throw error
     await vi.waitFor(async () => expect(await owner.reportingInput(scheduleId, occurrenceAt, operationId)).toBeTruthy(), { timeout: 4000 })
-    return owner.dispatch(...args)
+    return publish()
   }
 }
 
@@ -320,7 +325,8 @@ it('serializes one Home, revalidates a queued rule and permits independent targe
     const shared = await first
     expect(separate.conversationId).not.toBe(shared.conversationId)
     expect(verify).toHaveBeenCalledWith(shared.agentSessionId)
-    expect(owner.hasUnpreparedOccurrence(f.shared, 'hook-private', 10)).toBe(true)
+    await expect(owner.dispatch(f.shared, 'Private', { ...occurrence('hook-private', 10), recheck: 'overdue' }, current, false, f.root))
+      .resolves.toEqual({ advance: 'unprepared' })
     const third = await delivered(owner, f.shared, 'Next', occurrence('hook-next', 10), current, false, f.root)
     expect(third).toMatchObject({ conversationId: shared.conversationId, agentSessionId: shared.agentSessionId })
     expect(f.launch).toHaveBeenCalledTimes(2)
@@ -889,8 +895,9 @@ it('joins an existing clock Thread by exact local receipt through the Hook CLI a
     await vi.waitFor(async()=>{
       const page = await context.automationHooks.call('automation.history',{target,from:0,to:Number.MAX_SAFE_INTEGER},person)
       expect(page.events[0]?.execution).toMatchObject({destination,threadId,agentSessionId:first.agentSessionId,status:'accepted'})
-      expect(owner.hasUnpreparedOccurrence(work,'clock-join',page.events[0]!.at)).toBe(true)
-      expect(owner.hasUnpreparedOccurrence(work,'clock-join',10)).toBe(false)
+      const recheck = (at: number) => owner.dispatch(work, 'Clock', { ...occurrence('clock-join', at), recheck: 'overdue' }, current, false, f.root)
+      await expect(recheck(page.events[0]!.at)).resolves.toEqual({ advance: 'unprepared' })
+      await expect(recheck(10)).resolves.toEqual(first)
     },{timeout:5000})
     expect(f.launch).toHaveBeenCalledTimes(2)
     expect(f.inner.kernel.input).toHaveBeenCalledTimes(3)

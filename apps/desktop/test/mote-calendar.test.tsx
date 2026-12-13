@@ -53,9 +53,7 @@ afterEach(async () => { await fixture?.dispose(); fixture = undefined })
 const idleThread = {
   dispatch: async () => { throw new Error('Calendar has no live Thread executor.') },
   reportingInput: async () => null,
-  hasUnpreparedOccurrence: () => false,
   isDispatching: () => false,
-  retainRetiredDispatch: async () => false,
   inspectOccurrence: () => undefined,
   reconcileOccurrence: async () => undefined
 }

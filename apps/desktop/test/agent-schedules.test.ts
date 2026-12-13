@@ -789,7 +789,7 @@ describe('original schedule owner', () => {
   it('manages official automatic care through its original Mote', async () => {
     const h = await owner()
     h.manager.setMoteScheduleThreads({ resource: async () => ({ path: target.workspacePath, executors: () => [] }),
-      dispatch: async () => { throw new Error('Reading or rejecting a managed entry starts no Thread') }, hasUnpreparedOccurrence: () => false, reportingInput: async () => null, readHistory: async () => ({ coverage: 'recorded-inputs', entries: [], nextCursor: null }) })
+      dispatch: async () => { throw new Error('Reading or rejecting a managed entry starts no Thread') }, reportingInput: async () => null, readHistory: async () => ({ coverage: 'recorded-inputs', entries: [], nextCursor: null }) })
     const entry = (await h.manager.call('schedule.catalog', {})).definitions.find(item => item.management === 'mote-heartbeat')!
     expect(entry).toMatchObject({ source: 'official', category: 'agentmux', defaultTiming: { everyMs: 1_800_000 } })
     const direct = await h.manager.call('schedule.subscribe', { target, definition: entry.reference, operationId: 'duplicate-heartbeat' })
