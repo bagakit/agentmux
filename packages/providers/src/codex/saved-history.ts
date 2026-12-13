@@ -1,3 +1,4 @@
+import { usageOrigin, usageScope, type RolloutUsage } from './usage-origin.js'
 import { readMessageCandidates, readNativeInputCandidates } from '../jsonl-history-services.js'
 import { stat } from 'node:fs/promises'
 import { codexTurnOutcome, codexTurnRecordId } from './turn-outcome.js'
@@ -20,11 +21,7 @@ type SavedNativeItem<Text> = NativeHistoryItem<Text> & SavedQuestionFields & {
 type MaterializedItem = NativeHistoryItem<never> & SavedQuestionFields
 // One validated file header shared by reverse, exact and changes reads. Only usage
 // attribution depends on the Session ID and on the subagent's own history boundary.
-type SavedRollout = {
-  nativeSessionId: string
-  paginated: boolean
-  usage: { sessionId: string; firstOrdinal: number | undefined } | undefined
-}
+type SavedRollout = RolloutUsage & { paginated: boolean }
 type SavedRecord = { value: Record<string, unknown>; start: number; end: number }
 type FinalSpeech<Text> = { parts: NativeHistoryPart<Text>[]; end: number; nativeItemId?: string }
 type InputImage = { mimeType: string; byteLength: number; revision: string }
@@ -181,39 +178,8 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     return await reader.atClosedWriterEnd() ? finish() : 'waiting'
   }
 
-  const ordinal = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0
-
-  function usageScope(header: Record<string, unknown>): SavedRollout['usage'] {
-    const sessionId = header.session_id === undefined ? header.id : header.session_id
-    const firstOrdinal = header.subagent_history_start_ordinal
-    if (typeof sessionId !== 'string' || !sessionId.trim() ||
-      (firstOrdinal !== undefined && !ordinal(firstOrdinal))) return
-    return { sessionId, firstOrdinal }
-  }
-
   const unconfirmedUsage = () => ({ metricsDiagnostic: { code: 'NATIVE_HISTORY_METRICS_SOURCE_UNCONFIRMED',
     message: 'The native usage source or history boundary is unconfirmed. The original record remains readable.' } })
-
-  function usageOrigin(record: Record<string, unknown>, payload: Record<string, unknown>, rollout: SavedRollout) {
-    const { nativeSessionId, usage: scope } = rollout
-    if (!scope) return 'unconfirmed'
-    const { sessionId, firstOrdinal } = scope
-    // A child can inherit records already stamped with its own thread/session pair.
-    // Its first ordinal is inclusive. Never substitute a file offset or a page index.
-    if (firstOrdinal !== undefined || record.ordinal !== undefined) {
-      if (!ordinal(record.ordinal)) return 'unconfirmed'
-      if (firstOrdinal !== undefined && record.ordinal < firstOrdinal) return 'inherited'
-    }
-    // SessionMeta.id is a ThreadId. A spawned thread may share SessionMeta.session_id
-    // with its parent, so neither identifier alone can qualify a split-ID counter.
-    const counter = record.type === 'token_usage_record'
-    if ((payload.thread_id !== undefined && payload.thread_id !== nativeSessionId) ||
-      (payload.session_id !== undefined && payload.session_id !== sessionId) ||
-      (counter && sessionId !== nativeSessionId && (payload.thread_id === undefined || payload.session_id === undefined))) {
-      return 'unconfirmed'
-    }
-    return 'own'
-  }
 
   function metrics(record: Record<string, unknown>, payload: Record<string, unknown>, rollout: SavedRollout): object {
     const origin = usageOrigin(record, payload, rollout)
@@ -223,7 +189,8 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       if (payload.type === 'task_started') return payload.turn_id
         ? normalizeSessionHistoryMetrics({ turnId: payload.turn_id, metrics: { scope: 'turn', turnStart: true } }) : {}
       return payload.duration_ms === undefined ? {} : normalizeSessionHistoryMetrics({
-        turnId: payload.turn_id, metrics: { scope: 'turn', durationMs: payload.duration_ms }
+        turnId: payload.turn_id, metrics: { scope: 'turn', durationMs: payload.duration_ms,
+          timeToFirstTokenMs: payload.time_to_first_token_ms }
       })
     }
     // This record reports a cumulative whole-turn snapshot. Keep each native snapshot,

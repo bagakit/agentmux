@@ -196,6 +196,12 @@ export function normalizeSessionHistoryMetrics(item: { metrics?: unknown; metric
         }
         if (Object.keys(usage).length) metrics.usage = usage
       }
+      // Invalid optional first-token timing must not invalidate an otherwise healthy count.
+      if (value.scope === 'turn' && typeof value.timeToFirstTokenMs === 'number' &&
+          Number.isSafeInteger(value.timeToFirstTokenMs) && value.timeToFirstTokenMs > 0 &&
+          metrics.durationMs !== undefined && value.timeToFirstTokenMs < metrics.durationMs) {
+        metrics.timeToFirstTokenMs = value.timeToFirstTokenMs
+      }
       if (value.turnStart === true && value.scope === 'turn') metrics.turnStart = true
       if (value.response !== undefined) {
         const response = optionalObject(value.response)

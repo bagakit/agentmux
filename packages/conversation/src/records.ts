@@ -104,6 +104,8 @@ export type AgentSessionHistoryMetrics = {
   scope: 'turn' | 'response'
   /** Native wall-clock elapsed milliseconds, not inference time or a locally started timer. */
   durationMs?: number
+  /** Delay from the original turn start to its first token, never per subsequent response. */
+  timeToFirstTokenMs?: number
   usage?: AgentSessionHistoryTokenUsage
   /** Explicit native boundary. No start time is inferred from a message. */
   turnStart?: true
