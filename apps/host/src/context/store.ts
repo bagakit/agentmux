@@ -105,9 +105,9 @@ export class ContextStore {
     return this.previews ??= new PersonalImagePreviews(this.db)
   }
   private thumbnails?: ConversationAvatars
-  get avatars() { return this.thumbnails ??= new ConversationAvatars(this.db, this.sources, this.stop.signal, this.quotaBytes) }
+  get avatars() { return this.thumbnails ??= new ConversationAvatars(this.db, this.sources, this.signal, this.quotaBytes) }
   private participants?: PersonalPeople
-  get people() { return this.participants ??= new PersonalPeople(this.db, this.sources, this.stop.signal, this.quotaBytes) }
+  get people() { return this.participants ??= new PersonalPeople(this.db, this.sources, this.signal, this.quotaBytes) }
   private personal?: PersonalSources
   get sources() { return this.personal ??= new PersonalSources(this.db, this.transaction.bind(this)) }
   private journal?: AutomationJournal
@@ -115,10 +115,14 @@ export class ContextStore {
     return this.journal ??= new AutomationJournal(this.db, this.transaction.bind(this), this.position.bind(this), this.runContextPage.bind(this))
   }
   constructor(private readonly path: string, private readonly quotaBytes?: number) {}
-  close() { this.stop.abort(); this.database?.close() }
+  get signal() { return this.stop.signal }
+  close() {
+    this.stop.abort(new AgentMuxError('Reopen the original User Context owner.', 'CONTROL_UNAVAILABLE'))
+    this.database?.close()
+  }
   get exists() { return !!this.database || !!statSync(this.path,{throwIfNoEntry:false}) || !!statSync(identityPath(this.path),{throwIfNoEntry:false}) }
   private get db() {
-    if (this.stop.signal.aborted) throw new AgentMuxError('Reopen the original User Context owner.', 'CONTROL_UNAVAILABLE')
+    this.signal.throwIfAborted()
     if (this.database) return this.database
     const savedIdentity = this.path === ':memory:' ? null : readIdentity(this.path)
     if (this.path !== ':memory:' && savedIdentity !== null && !statSync(this.path,{throwIfNoEntry:false})?.isFile())
@@ -466,7 +470,7 @@ export class ContextStore {
     })
   }
   abandonTopic(request: TopicRequest, position: TopicPosition) {
-    if (position.cursor !== null || this.stop.signal.aborted) return
+    if (position.cursor !== null || this.signal.aborted) return
     this.db.prepare('DELETE FROM personal_topic_pages WHERE source=? AND topic=? AND generation=? AND cursor IS NULL')
       .run(sourceKey(request.source), position.threadId, position.generation)
   }

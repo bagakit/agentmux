@@ -47,8 +47,12 @@ export class PersonalImagePreviews {
   save({source,sequence,resourceId}: Request, generation: number, bytes: Buffer) {
     if (!this.ready) return
     try {
-      this.db.prepare('INSERT OR REPLACE INTO personal_image_previews(source,seq,resource,generation,image) VALUES(?,?,?,?,?)')
-        .run(sourceKey(source), sequence, resourceId, generation, bytes)
+      // Another writer can invalidate the page after the reader's final check.
+      this.db.prepare(`INSERT OR REPLACE INTO personal_image_previews(source,seq,resource,generation,image)
+        SELECT source,?,?,generation,? FROM personal_sources p WHERE source=? AND generation=? AND (
+          EXISTS(SELECT 1 FROM personal_signals WHERE source=p.source AND seq=?) OR
+          EXISTS(SELECT 1 FROM signals WHERE source=p.source AND seq=?))`)
+        .run(sequence, resourceId, bytes, sourceKey(source), generation, sequence, sequence)
     } catch { /* Reusable only. The authorized in-memory preview remains valid. */ }
   }
 }
