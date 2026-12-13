@@ -5,7 +5,9 @@ export type HistoryPage = ReturnType<typeof useInboxPages<Message, number>>
 
 /** A search walks the open chat's existing local cursor. Changing the filter,
  * closing the thread or starting a fresh first page stops the next read. */
-export function useEarlierPages(page: HistoryPage, scope: string, count: number, limit: number, found?: (added: number) => void) {
+export function useEarlierPages(page: HistoryPage, { scope, count, limit, found }: {
+  scope: string; count: number; limit: number; found?(added: number): void
+}) {
   const [scan, update] = useState<{
     scope: string; first: Message | undefined; count: number; after: number; remaining: number
   }>()
@@ -13,7 +15,7 @@ export function useEarlierPages(page: HistoryPage, scope: string, count: number,
   const paused = pending && scan.remaining === 0 && scan.after === page.next
   useEffect(() => {
     if (!scan) return
-    if (!pending) { update(undefined); return }
+    if (!pending || (!scan.remaining && page.next !== scan.after)) { update(undefined); return }
     if (page.busy || page.next === scan.after) return
     if (count > scan.count) found?.(count - scan.count)
     else if (page.next !== null && count === scan.count) {
@@ -23,13 +25,20 @@ export function useEarlierPages(page: HistoryPage, scope: string, count: number,
     }
     update(undefined)
   }, [scan, pending, page, count, found])
+  function start(retry: boolean) {
+    if (page.busy || (!retry && (page.error || page.next === null))) return
+    // A retry repeats only the failed read. Keep the result jump, never
+    // authorize additional pages on the strength of a previous search.
+    if (page.next !== null) {
+      update({ scope, first: page.items[0], count, after: page.next, remaining: retry ? 1 : limit })
+    }
+    if (retry) page.retry()
+    else page.more()
+  }
   return {
     running: !!pending && !paused, paused,
     stop: () => update(undefined),
-    start() {
-      if (page.busy || page.next === null || page.error) return
-      update({ scope, first: page.items[0], count, after: page.next, remaining: limit })
-      page.more()
-    }
+    start: () => start(false),
+    retry: () => start(true)
   }
 }

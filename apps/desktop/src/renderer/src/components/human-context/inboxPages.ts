@@ -52,14 +52,20 @@ export async function readMessages(source: ContextSource, after?: number, before
 // Each instance belongs to a single list. Switching conversations remounts its reader.
 // Retrying a page never appends it twice or discards a successfully loaded prefix.
 export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: number, legacy?: boolean) => Promise<Page<T, Cursor>>) {
-  const [request, start] = useState<CursorOptions & { after?: Cursor }>({})
+  type Request = CursorOptions & { after?: Cursor }
+  const [request, setRequest] = useState<Request>({})
   const [page, show] = useState<Page<T, Cursor>>({ items: [], next: null })
   const [busy, wait] = useState(true)
   const [error, fail] = useState('')
-  useEffect(() => {
-    let current = true
+  // Publish a retry and retire the old error in the same render. Consumers
+  // must never treat the last request's failure as the new request's result.
+  const start = useCallback((next: Request) => {
     wait(true)
     fail('')
+    setRequest(next)
+  }, [])
+  useEffect(() => {
+    let current = true
     void load(request.after, request.beforeAt, request.legacy).then(result => {
       if (current) show(last => request.after === undefined ? result : { ...result, items: last.items.concat(result.items) })
     }, cause => {
@@ -67,7 +73,7 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
     }).finally(() => { if (current) wait(false) })
     return () => { current = false }
   }, [request, load])
-  const refresh = useCallback(() => start({}), [])
+  const refresh = useCallback(() => start({}), [start])
   return { ...page, busy, error, more: () => { if (!busy && page.next !== null) start({
       after: page.next, ...(page.beforeAt !== undefined && { beforeAt: page.beforeAt }), ...(page.legacy && { legacy: true })
     }) },

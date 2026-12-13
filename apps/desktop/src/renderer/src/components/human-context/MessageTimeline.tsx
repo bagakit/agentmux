@@ -3,14 +3,14 @@ import type { HumanSource } from '@agentmux/core'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
-import { SearchInput } from '@agentmux/client-ui/input'
+import { MessageSearchBar, useMessageSearch } from './MessageSearch'
 import { sourceKey } from '../settings/context/ContextConversation'
-import { HumanMessage, editedMessage, messageLabel, missingBody, threadCount } from './HumanMessage'
+import { HumanMessage, editedMessage, missingBody, threadCount } from './HumanMessage'
 import { MatchTerm, PreviewRevocations } from './MessageContent'
 import { type Message, readMessages, useInboxPages } from './inboxPages'
 import { messageTimeline } from './messageThreads'
 import { useEarlierPages, type HistoryPage } from './earlierPages'
-import { createReadingMemory, useReadingPosition, type Anchor } from './readingPosition'
+import { createReadingMemory, useReadingPosition } from './readingPosition'
 import './MessageTimeline.css'
 
 export { createReadingMemory }
@@ -54,10 +54,7 @@ const threadPageLimit = 3
 
 /** Follow the conversation's one local cursor. Closing the keyed thread retires
  * the search. A page already in flight still belongs to the conversation. */
-function EarlierReplies({ page, count }: {
-  page: HistoryPage; count: number
-}) {
-  const scan = useEarlierPages(page, 'thread', count, threadPageLimit)
+function EarlierReplies({ page, scan }: { page: HistoryPage; scan: ReturnType<typeof useEarlierPages> }) {
   if (page.error) return <p className="hi-info" role="alert">{page.error} <Button onClick={page.retry}>Retry</Button></p>
   if (page.busy || scan.running) return <p className="hi-info" role="status">{scan.running ? 'Looking for earlier replies…' : 'Reading saved messages…'}</p>
   if (page.next === null) return null
@@ -86,28 +83,16 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
   const { refresh } = page
   const previous = useRef({ collected, refreshKey })
   useEffect(() => {
-    if (collected && !previous.current.collected || refreshKey !== previous.current.refreshKey) refresh()
+    if ((collected && !previous.current.collected) || refreshKey !== previous.current.refreshKey) refresh()
     previous.current = { collected, refreshKey }
   }, [collected, refreshKey, refresh])
-  const [query, search] = useState(saved?.query ?? '')
-  const [hooks, onlyHooks] = useState(saved?.hooks ?? false)
   const [expanded, expand] = useState(saved?.expanded ?? false)
   const [selected, select] = useState(saved?.selected)
   const back = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const term = query.toLowerCase().trim()
   const { rows, byMessage, byId } = useMemo(() => messageTimeline(page.items), [page.items])
-  const [reveal, show] = useState<Anchor>()
-  const [landing, land] = useState<Anchor>()
-  const resultButton = useRef<HTMLButtonElement>(null)
-  const input = useRef<HTMLInputElement>(null)
-  const chatPosition = useRef<Anchor | undefined>(undefined)
-  const filtering = !!term || hooks
-  const scope = JSON.stringify([term, hooks])
-  const results = useMemo(() => !filtering ? rows : rows.filter(row => (!hooks || row.hooks?.length) &&
-    (!term || [messageLabel(row), row.senderId, row.senderName, row.id].some(text => text?.toLowerCase().includes(term)) ||
-      row.parts?.some(part => part.kind === 'link' && part.href.toLowerCase().includes(term)))), [rows, hooks, term, filtering])
-  const messages = reveal ? rows : results
+  const search = useMessageSearch(rows, saved)
+  const { query, hooks, term, filtering, inResults, messages, landing } = search
   const active = selected && byId.has(selected) ? byMessage.get(selected) : undefined
   // Viewing a Hook hit in context must keep even a metadata-only row visible.
   const unavailable = !filtering ? rows.filter(missingBody) : []
@@ -115,44 +100,28 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
   const folded = allMissing && !expanded && !active
   const parent = (event: Message) => event.parentId ? byId.get(event.parentId) : undefined
 
-  const stream = useReadingPosition(folded ? emptyRows : messages, reveal ? 'context' : scope, saved?.stream, false, landing)
-  const scan = useEarlierPages(page, scope, results.length, 5, added => {
-    // Older hits are prepended. Start at the closest new match, not the oldest page.
-    const closest = results[added - 1]
-    if (closest) land({ id: closest.id, offset: 36 })
-  })
+  const stream = useReadingPosition(folded ? emptyRows : messages, search.scope, saved?.stream, false, landing)
+  // One conversation owns the cursor. A thread and a message filter cannot
+  // independently advance it, even when the same query stays in the toolbar.
+  const scan = useEarlierPages(page, active
+    ? { scope: 'thread:' + selected, count: active.rows.length, limit: threadPageLimit }
+    : search.earlier)
   function filter(value: string, only: boolean) {
-    if (!filtering) chatPosition.current = stream.anchor.current
-    scan.stop()
-    show(undefined)
-    select(undefined)
-    land(!value.trim() && !only ? reveal ? stream.anchor.current : chatPosition.current : undefined)
-    search(value)
-    onlyHooks(only)
-  }
-  function showInChat(id: string, button: HTMLButtonElement) {
-    const top = stream.log.current?.getBoundingClientRect().top ?? 0
-    const offset = (button.closest('article, [role="article"]') ?? button).getBoundingClientRect().top - top
     scan.stop()
     select(undefined)
-    show({ id, offset })
-    land({ id, offset: Math.min(140, (stream.log.current?.clientHeight ?? 0) / 4) })
+    search.change(value, only, stream.anchor.current)
   }
   function backToResults() {
-    land(reveal)
-    show(undefined)
     select(undefined)
+    search.back()
   }
-  useLayoutEffect(() => {
-    if (reveal) resultButton.current?.focus({ preventScroll: true })
-  }, [reveal])
   const thread = useReadingPosition(active?.rows ?? emptyRows, selected, saved?.thread, true)
   const filteredHit = useRef(saved?.filteredHit)
   const reading = useRef(saved)
   useLayoutEffect(() => {
     if (query !== saved?.query || hooks !== saved?.hooks) filteredHit.current = undefined
-    reading.current = { revision: item.revision, query, hooks, expanded, selected,
-      filteredHit: filteredHit.current ?? (hooks || term ? messages.at(-1)?.id : undefined),
+    reading.current = { revision: item.revision, query, hooks, expanded, selected, reveal: search.reveal,
+      filteredHit: filteredHit.current ?? (filtering ? search.results.at(-1)?.id : undefined),
       stream: undefined, thread: undefined }
   })
   const mainAnchor = stream.anchor
@@ -193,7 +162,6 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
     else if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true })
   }, [selected])
 
-  const inResults = filtering && !reveal
   const earlier = page.busy || page.error ? <p className="hi-info" role={page.error ? 'alert' : 'status'}>
     {page.error || 'Reading saved messages…'} <Button onClick={page.retry}>Retry</Button>
   </p> : page.next !== null && <>
@@ -209,47 +177,20 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
 
   return <PreviewRevocations.Provider value={revocations}><div className="hi-timeline" data-thread={!!active}>
     <div className="hi-stream" onKeyDown={e => {
-      if (e.nativeEvent.isComposing || e.defaultPrevented || e.key !== 'Escape' || !filtering && !active) return
+      if (e.nativeEvent.isComposing || e.defaultPrevented || e.key !== 'Escape' || (!filtering && !active)) return
       e.preventDefault()
       e.stopPropagation()
       if (active) select(undefined)
       else {
-        if (reveal) backToResults()
+        if (search.reveal) backToResults()
         else filter('', false)
-        input.current?.focus({ preventScroll: true })
+        search.input.current?.focus({ preventScroll: true })
       }
     }}>
-      <div className="hi-toolbar">
-        <SearchInput ref={input} aria-label="Search loaded messages" clearLabel="Clear message search"
-          value={query} spellCheck={false} placeholder="Search this chat" onValueChange={value => filter(value, hooks)}
-          onKeyDown={e => {
-            if (e.key === 'Enter' && inResults && !scan.running && !active) {
-              e.preventDefault()
-              scan.start()
-            }
-          }} />
+      <MessageSearchBar search={search} page={page} scan={scan} threadOpen={!!active}
+        filter={filter} backToResults={backToResults}>
         {!folded && stream.jump && <ConversationLatestButton label={stream.jump} onClick={stream.latest} />}
-        <button aria-pressed={hooks} title="Hook times show when the batch was recorded for this version." onClick={() => filter(query, !hooks)}>Hook matches</button>
-        <button className="icon-button" aria-label="Refresh messages" title="Refresh messages"
-          disabled={page.busy} onClick={() => { scan.stop(); refresh() }}>
-          <SemanticIcon name="action.refresh" size={15} />
-        </button>
-      </div>
-      {filtering && <div className="hi-search-summary">
-        {reveal ? <button className="hi-link" aria-label="Back to results" ref={resultButton} onClick={backToResults}>
-          <SemanticIcon name="navigation.back" size={13} />Back to results
-        </button> : <>
-          <span role="status">{results.length} {results.length === 1 ? 'match' : 'matches'} · {rows.length} checked</span>
-          {page.error ? <span role="alert">{page.error} <Button onClick={page.retry}>Retry</Button></span> :
-            scan.running ? <button className="hi-link" onClick={scan.stop}>Stop searching</button> :
-            page.next !== null ? <button className="hi-link" aria-label="Search earlier messages"
-              title="Search up to 5 earlier pages on this device. Press Enter in the search field."
-              disabled={page.busy || !!active} onClick={scan.start}>
-              <SemanticIcon name="navigation.up" size={13} />{scan.paused ? 'Keep searching' : 'Search earlier'}
-            </button> : !page.busy && <span>Start of saved history</span>}
-        </>}
-        <button className="hi-link" onClick={() => filter('', false)}>Done</button>
-      </div>}
+      </MessageSearchBar>
       <div className="hi-log" data-folded={folded} ref={stream.log} tabIndex={0} aria-label="Saved messages" role="region"
         onScroll={({ currentTarget }) => { if (stream.scroll(currentTarget)) earlierAtTop(currentTarget) }}
         onWheel={({ currentTarget, deltaY }) => { if (deltaY < 0 && currentTarget.scrollTop <= 0) earlierAtTop(currentTarget) }}>
@@ -270,7 +211,11 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
             return <div key={event.sequence} data-selected={event.id === (selected ?? landing?.id)} data-message-id={event.id}>
               {dateBreak(event, prior)}
               <HumanMessage source={item.source} revision={item.revision} self={self} event={event} parent={parent(event)}
-                showInChat={inResults ? button => showInChat(event.id, button) : undefined}
+                showInChat={inResults ? button => {
+                  scan.stop()
+                  select(undefined)
+                  search.open(event.id, button, stream.log.current)
+                } : undefined}
                 continuation={!term && !hooks && !thread && !!prior && !byMessage.has(prior.id) && continues(event, prior)}
                 topic={thread && {
                   thread, selected: active === thread, open(button) { scan.stop(); trigger.current = button; select(event.id) }
@@ -292,7 +237,7 @@ export function MessageTimeline({ item, collected, onImport, collecting = false,
       <div className="hi-thread-log" tabIndex={0} role="region" aria-label="Thread messages" ref={thread.log}
         onScroll={({ currentTarget }) => thread.scroll(currentTarget)}>
         <div>
-          <EarlierReplies page={page} count={active.rows.length} />
+          <EarlierReplies page={page} scan={scan} />
           {!active.root && <p className="hi-info">Thread root not identified in loaded messages.</p>}
           <div ref={thread.entries}>{active.rows.map((event, index) => <div key={event.sequence} data-reply={event !== active.root}
             data-selected={event.id === selected} data-message-id={event.id}>

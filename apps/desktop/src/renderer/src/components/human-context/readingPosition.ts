@@ -6,6 +6,7 @@ type Reading = {
   revision: string; query: string; hooks: boolean; expanded: boolean
   selected: string | undefined; stream: Anchor | undefined; thread: Anchor | undefined
   filteredHit: string | undefined
+  reveal?: Anchor | undefined
 }
 
 /** One inbox lifetime. Keep navigation hints only. The Host supplies fresh
