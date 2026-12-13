@@ -54,8 +54,9 @@ async function originalMain(state: 'idle' | 'working', thread = false, observeNa
   const topic = { ...moteTopics[0]!, identityDirectoryPath: dirname(f.motePath), directoryPath: dirname(f.motePath), topicPath: dirname(f.motePath) + '/topic.md',
     quickMode: { status: 'saved' as const, version: f.snapshot.documentRevision!, defaults: { conversation: f.snapshot.current! } } }
   const projected = desktopWorkbenchFromSpatial((await f.spatial.read())!.graph)
+  const { nativeHandle } = (await f.client.readAgentSession('primary'))!
   const session = { ...moteAgent('primary', topic.id), providerId: 'codex', executorId: 'codex', workspacePath: f.root,
-    nativeHandle: (await f.client.readAgentSession('primary'))!.nativeHandle, status: { state: state === 'working' ? 'working' as const : 'running' as const,
+    ...(nativeHandle && { nativeHandle }), status: { state: state === 'working' ? 'working' as const : 'running' as const,
       source: 'native-hook' as const, observedAt: Date.now() }, control: { kind: 'agent' as const, hostId: 'local', agentSessionId: 'primary', run: { runId: f.run.runId } } }
   useAppStore.setState({ config: { ...useAppStore.getState().config!, workspaces: [workspace], executors: { codex: {
     label: 'Original Codex', providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: true } } },
@@ -72,8 +73,8 @@ async function originalMain(state: 'idle' | 'working', thread = false, observeNa
   const routes: Array<{ method: string; input: any }> = []
   const controller = Object.assign(Object.create(RuntimeController.prototype), {
     trackHostOperation: (_host: unknown, call: () => unknown) => call(),
-    callOriginalCore: (host: string, method: string, input: any) => {
-      expect(host).toBe('local'); routes.push({ method, input: structuredClone(input) }); return f.mainRpc.call(method as never, input)
+    callOriginalCore: (host: string, ...[method, input]: Parameters<typeof f.mainRpc.call>) => {
+      expect(host).toBe('local'); routes.push({ method, input: structuredClone(input) }); return f.mainRpc.call(method, input)
     } }) as RuntimeController
   vi.spyOn(api.sessions, 'inspectInput').mockImplementation(async (_control, key) => (await f.mainRpc.call('agent.input.inspect', { key })).input ?? null)
   const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (control, text, id, condition, choice, human, note, channel) =>
@@ -97,7 +98,11 @@ async function originalMain(state: 'idle' | 'working', thread = false, observeNa
     const editor = surface().querySelector<HTMLElement>('.tiptap')!
     await act(async () => { editor.focus(); editor.replaceChildren(Object.assign(document.createElement('p'), { textContent: text }));
       editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text })) })
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
+    // On a cold mount the editor's DOM event can precede the rendered Send action.
+    await wait(() => {
+      expect(editor.textContent).toBe(text)
+      if (state === 'idle') expect(surface().querySelector<HTMLButtonElement>('button[aria-label=Send]')?.disabled).toBe(false)
+    })
   }
   const pressSend = () => {
     // A working turn keeps Stop as its button; Cmd+Enter is the product's immediate human Send.
@@ -183,7 +188,13 @@ it.each(['waiting', 'unknown'] as const)('a new mounted manual Send cannot retyp
   const prompt = 'A separate new human question after original ' + outcome
   const operation = await f.send(prompt)
   await wait(async () => expect((await f.client.inspectAgentInput({ key: f.inputKey(operation) }))?.status).toBe('terminal-confirmed'))
-  expect(await read()).toEqual(original)
+  // The observer sequence belongs to this Core, so observing the new input
+  // may advance it. All original data and its observer owner must be identical.
+  const latest = await read(), position = original.input?.observationPosition
+  if (position) {
+    expect(latest.input?.observationPosition?.sequence).toBeGreaterThanOrEqual(position.sequence)
+    expect(latest).toEqual({ ...original, input: { ...original.input, observationPosition: { ...position, sequence: expect.any(Number) } } })
+  } else expect(latest).toEqual(original)
   expect(directedPreparation).toHaveBeenCalledTimes(calls); expect(f.writes).toHaveLength(nativeWrites)
   expect(f.byteWrites.join('')).toContain(prompt)
   expect(f.recover).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
@@ -303,7 +314,9 @@ it.each([1, 1000])('the mounted Main Thread preserves separate operations with t
   expect(archivedReads).toBe(0)
   let completedReads = 0
   const completed = useAppStore.getState().agentSteerQueues.primary?.find(row => row.operationId === newOperation) ?? { ...original, operationId: newOperation, archived: true as const }
-  const watched = { ...completed, get mainThreadSetup() { completedReads++; return undefined }, toJSON: () => completed } as AgentSteerQueueEntry
+  const watched = Object.defineProperty({ ...completed, toJSON: () => completed }, 'mainThreadSetup', {
+    enumerable: true, get() { completedReads++; return undefined }
+  })
   await act(async () => { useAppStore.setState(state => ({ agentSteerQueues: { ...state.agentSteerQueues, primary: [watched] } })) })
   expect(completedReads).toBe(0)
 }, 40_000)
@@ -353,6 +366,8 @@ it.each(['waiting', 'lost reply'])('a complete captured prompt preserves the mou
     return result
   })
   const inspect = vi.spyOn(api.moteDialogue, 'inspectInput').mockImplementation(input => f.mainRpc.call('space.mote.dialogue.input.inspect', input))
+  const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting').mockImplementation((_control, ref, scope) =>
+    f.mainRpc.call('agent.input.rejoin', { ref, ...(scope ? { scope } : {}) }))
   const text = 'Original Thread question before a history echo: ' + outcome
   const operationId = await f.send(text)
   const original = () => useAppStore.getState().agentSteerQueues.primary?.find(row => row.operationId === operationId)
@@ -382,7 +397,10 @@ it.each(['waiting', 'lost reply'])('a complete captured prompt preserves the mou
   expect(original()).toMatchObject({ operationId, text })
   expect(original()?.inputReceipt).toEqual(receipt)
   expect(original()?.archived).not.toBe(true)
+  expect(rejoin).not.toHaveBeenCalled()
   await act(async () => { await useAppStore.getState().sendQueuedAgentSteer('primary', operationId) })
+  if (outcome === 'waiting') expect(rejoin).toHaveBeenCalledExactlyOnceWith(f.session.control, receipt!.ref, 'wake-only')
+  else expect(rejoin).not.toHaveBeenCalled()
   expect(inspect).toHaveBeenCalledExactlyOnceWith({ target: f.target, thread: true, operationId })
   expect(original()?.inputReceipt).toMatchObject({ status: 'waiting', persistence: 'confirmed' })
   expect(f.threadSubmit).toHaveBeenCalledOnce()
