@@ -1,14 +1,21 @@
 {
   "checks": {
-    "protocol": "packages/core/test/automation-inventory.test.ts",
+    "protocol": "packages/automation/test/protocol.test.ts",
     "cli-to-owner": "packages/automation/test/runtime-cli.test.ts",
     "receipt-recovery": "apps/host/test/automation-workspace.test.ts",
-    "runtime": "packages/automation/test/runtime.test.ts"
+    "runtime": "packages/automation/test/runtime.test.ts",
+    "catalog": "packages/automation/test/catalog.test.ts",
+    "resilience": "packages/automation/test/resilience.test.ts",
+    "built-consumer": "packages/automation/test/exports.node-test.mjs",
+    "core-boundary": "packages/core/test/automation-inventory.test.ts",
+    "desktop-bridge": "apps/desktop/test/automation-workspace.test.ts"
   },
   "coverage": {
     "performance": [
-      "protocol",
-      "runtime"
+      "catalog",
+      "runtime",
+      "built-consumer",
+      "core-boundary"
     ],
     "fluency": {
       "notApplicable": "协议和调度没有直接呈现或输入阶段。"
@@ -17,9 +24,32 @@
       "notApplicable": "本包只持有有界内存预览，持久规则和批次回执归原 Host。"
     },
     "memory": [
-      "protocol",
+      "built-consumer",
+      "resilience",
       "runtime"
     ]
   },
-  "revision": "aa1c7d1a255b262055090005965f01f53352047f193b37557646a717d4095625"
+  "revision": "02942acdf0675fe59523a63a512684a2e7c760d6c36d8c0daf5cde9be6114839",
+  "benchmarks": {
+    "catalog": {
+      "config": "packages/automation/test/vitest.config.mts",
+      "scenario": "Read the first natural or chronological page of 100,000 generated rules.",
+      "invariant": "One lookahead for the natural order. One scan and only the earliest three results for time order.",
+      "adversary": "Increase unrelated trailing inventory and put every chronological winner at the very end.",
+      "samples": {
+        "natural": [
+          "count",
+          "visits",
+          "returned",
+          "ms"
+        ],
+        "upcoming": [
+          "count",
+          "visits",
+          "returned",
+          "ms"
+        ]
+      }
+    }
+  }
 }

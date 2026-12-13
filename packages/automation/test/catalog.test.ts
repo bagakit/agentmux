@@ -97,26 +97,34 @@ it('intersects scope, kind, view and case-insensitive title, target or rule text
     () => source, source.slice(4).map(entry => entry.row))
 })
 
-it('reads exactly one lookahead on a full natural page regardless of the remaining source size', () => {
+it('reads exactly one lookahead on a full natural page regardless of the remaining source size', ({ task }) => {
   for (const count of [0, 19, 20, 21, 100_000]) {
     let visits = 0
     function* source() {
       for (let i = 0; i < count; i++) { visits++; yield schedule(i) }
     }
+    const start = performance.now()
     const page = selectAutomationPage({ ...all, limit: 20 }, source())
+    if (count === 100_000) Object.assign(task.meta, {
+      benchmark: { natural: { count, visits, returned: page.rows.length, ms: performance.now() - start } }
+    })
     expect(visits).toBe(Math.min(count, 21))
     expect(page.rows).toHaveLength(Math.min(count, 20))
     expect(page.next).toEqual(count > 20 ? [0, '000019'] : undefined)
   }
 })
 
-it('uses a single pass to find the earliest checks even when all winners are at the end', () => {
+it('uses a single pass to find the earliest checks even when all winners are at the end', ({ task }) => {
   for (const count of [21, 100_000]) {
     let visits = 0
     function* source() {
       for (let i = 0; i < count; i++) { visits++; yield schedule(i, { nextEligibleAt: count - i }) }
     }
+    const start = performance.now()
     const page = selectAutomationPage({ ...all, view: 'upcoming', limit: 3 }, source())
+    if (count === 100_000) Object.assign(task.meta, {
+      benchmark: { upcoming: { count, visits, returned: page.rows.length, ms: performance.now() - start } }
+    })
     expect(visits).toBe(count)
     expect(page.rows.map(row => row.nextEligibleAt)).toEqual([1, 2, 3])
     expect(page.next).toEqual([3, String(count - 3).padStart(6, '0')])
