@@ -25,6 +25,38 @@ it('keeps missing and repeated civil hours distinct from a reported zero', () =>
   expect(folded.peak).toBe(3)
 })
 
+it('ends a day and month at their own next midnight after a clock skips the first hour', () => {
+  const zone = 'America/Asuncion'
+  const first = DateTime.fromMillis(fixtureEpoch(19631, 43200), { zone })
+  const tomorrow = first.plus({ days: 1 }).startOf('day').plus({ minutes: 15 })
+  const nextMonth = first.plus({ months: 1 }).startOf('month').plus({ minutes: 15 })
+  const rows = [response(first, 25), response(tomorrow, 33), response(nextMonth, 44)]
+  const day = usageCalendar(rows, 'day', first.toMillis(), nextMonth.toMillis(), zone)
+  expect(day.cells[0]).toMatchObject({ skipped: true, responses: [] })
+  expect(day.period).toEqual(rows.slice(0, 1))
+  expect(day.next).toBe(tomorrow.toMillis())
+  const month = usageCalendar(rows, 'month', first.toMillis(), nextMonth.toMillis(), zone)
+  expect(month.period).toEqual(rows.slice(0, 2))
+  expect(month.next).toBe(nextMonth.toMillis())
+  const partial = usageCalendar(rows.slice(0, 1), 'month', first.toMillis(), tomorrow.toMillis(), zone)
+  expect(partial.cells[1]?.future).toBe(false)
+})
+
+it('keeps both occurrences of midnight in one day and month regardless of the anchor offset', () => {
+  const zone = 'America/Havana'
+  const first = DateTime.fromMillis(fixtureEpoch(20758, 43200), { zone })
+  const twice = first.set({ hour: 0, minute: 15 }).getPossibleOffsets()
+  expect(twice).toHaveLength(2)
+  const rows = twice.map((time, i) => response(time, i + 1))
+  for (const unit of ['day', 'month'] as const) {
+    for (const time of twice) {
+      const period = usageCalendar(rows, unit, time.toMillis(), first.toMillis(), zone)
+      expect(period.cells[0]?.tokens).toBe(3)
+      expect(period.previous).toBeUndefined()
+    }
+  }
+})
+
 it('indexes the local Monday through Sunday by clock hour and skips gaps between sampled periods', () => {
   const monday = local.startOf('week')
   const previous = monday.minus({ weeks: 4 }), next = monday.plus({ weeks: 5 })
