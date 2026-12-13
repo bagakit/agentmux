@@ -3,7 +3,7 @@ import type { Row } from '@agentmux/automation'
 import { SemanticIcon as Icon } from '../theme/semantic-icon.js'
 import { rowKey, type Display } from './display.js'
 
-const instrument = new URL('../../brand/illustrations/concepts/automation-timekeeper.png', import.meta.url).href
+export const instrument = new URL('../../brand/illustrations/concepts/automation-timekeeper.png', import.meta.url).href
 
 /** Local display time only. The Host remains the only owner of eligibility and delivery. */
 export function useDisplayTime() {

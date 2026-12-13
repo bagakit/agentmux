@@ -31,9 +31,10 @@ function Form({ destination, draft, onSaved, onLateSaved, active }: SaveHandlers
   </section>
 }
 
-export function CreateArrangement({ fixed, draft, onSaved, onLateSaved, active = true }: SaveHandlers & {
+export function CreateArrangement({ fixed, initialAgent, initialHome, draft, onSaved, onLateSaved, active = true }: SaveHandlers & {
   active?: boolean
   fixed?: ContinuousProgressSession; draft?: string
+  initialAgent?: ContinuousProgressSession | undefined; initialHome?: string | undefined
 }) {
   const sessions = useAppStore(state => fixed ? undefined : state.sessions)
   const { homes, directory } = useLocalMoteHomes(!fixed)
@@ -41,7 +42,7 @@ export function CreateArrangement({ fixed, draft, onSaved, onLateSaved, active =
     ...sessions?.filter(session => session.kind === 'agent').map(forAgent) ?? [],
     ...homes.filter(home => !home.archived).map(home => ({ id: home.id, label: 'Mote · '+home.name+' · '+home.path, home }))
   ], [sessions, homes])
-  const [id, select] = useState('')
+  const [id, select] = useState(() => initialAgent ? forAgent(initialAgent).id : initialHome ?? '')
   const choice = fixed ? forAgent(fixed) : choices.find(item => item.id === id)
   return <>
     {!fixed && <label className="automation-window__picker">Deliver to

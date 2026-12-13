@@ -1,4 +1,3 @@
-import { AutomationEntry } from './automation/AutomationEntry'
 import { HostBadge } from './HostBadge'
 import { hostIdentityProjection } from '../lib/region-execution-host'
 import { type CSSProperties, createContext, useContext, useEffect, useRef, useState } from 'react'
@@ -304,7 +303,6 @@ export function SurfaceSwitch({ settingsOpen = false, onCloseSettings }: {
       <nav className="surface-navigation" aria-label="Primary surfaces">
         <div className="surface-navigation__surfaces" role="group" aria-label="Work surfaces">
           {SURFACE_NAVIGATION_PLUGINS.filter((plugin) => plugin.kind === 'surface' && plugin.navigationContext === 'work').map(renderPlugin)}
-          <AutomationEntry />
         </div>
         <div className="surface-navigation__utilities" role="group" aria-label="Survey and Recall">
           {SURFACE_NAVIGATION_PLUGINS.filter((plugin) => plugin.kind === 'surface' && plugin.navigationContext === 'survey').map(renderPlugin)}

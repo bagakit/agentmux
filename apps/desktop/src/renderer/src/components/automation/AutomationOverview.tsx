@@ -100,6 +100,7 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
 }) {
   const { hosts, batch, refresh, more, historyIssue } = useAutomationDirectory()
   const [saved, showSaved] = useState('')
+  const [destination, preselect] = useState<Row>()
   const [editor, open] = useState<Row | 'create'>()
   const { homes: localHomes } = useLocalMoteHomes(hosts.some(h => h.hostId === 'local' && h.page?.rows.some(row => row.homeRef)))
   const homes = useMemo(() => indexHomes(localHomes), [localHomes])
@@ -121,7 +122,7 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
   return <>
     {saved && <div className="automation-result" role="status">{saved} <button className="automation-button" onClick={() => showSaved('')}>Dismiss</button></div>}
     {historyIssue && <p role="status">Batch history unavailable · {historyIssue}</p>}
-    <AutomationWorkbench hosts={views} batch={batch} onCreate={() => { showSaved(''); open('create') }} onManage={open}
+    <AutomationWorkbench hosts={views} batch={batch} onCreate={target => { preselect(target); showSaved(''); open('create') }} onManage={open}
       onClose={onClose} onBack={onBack} onRefresh={refresh} onMore={more} />
     {editor && <Dialog.Root open onOpenChange={value => { if (!value) back() }}>
       <DocumentOverlayPortal component={Dialog.Portal}>
@@ -132,6 +133,9 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
               <Dialog.Close className="automation-button">Back</Dialog.Close></header>
             <div className="automation-window__body">
               {editor === 'create' ? <CreateArrangement
+                initialAgent={destination?.target.kind === 'agent' && destination.ref.hostId === 'local'
+                  ? automationSession(useAppStore.getState().sessions, destination) : undefined}
+                initialHome={destination?.target.kind === 'mote' ? exactHome(homes, destination)?.id : undefined}
                 onSaved={() => { showSaved('Schedule saved.'); open(undefined); refresh() }}
                 onLateSaved={destination => { showSaved('Schedule saved for ' + destination + '.'); refresh() }} />
                 : <Original row={editor} homes={homes} onExit={onClose} onOpenHooks={onOpenHooks} />}

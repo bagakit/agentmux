@@ -1,14 +1,16 @@
-import { useCallback, useMemo, useRef, useState, useLayoutEffect, type KeyboardEvent } from 'react'
+import { Fragment, useCallback, useMemo, useRef, useState, useLayoutEffect, type KeyboardEvent } from 'react'
 import { matchesAutomationQuery, type Query, type Row } from '@agentmux/automation'
 import { Button } from '../components/Button.js'
 import { IconButton } from '../components/IconButton.js'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import { SemanticIcon as Icon } from '../theme/semantic-icon.js'
+import { Targets, targetIndex, targetKey } from './Targets.js'
+import { agenda, localDay } from './agenda.js'
 import { Batch, type BatchStart } from './Batch.js'
 import { RuleButton, RuleDetail } from './Rule.js'
 import { Sheet } from './Sheet.js'
 import { Timeline, useDisplayTime } from './Timeline.js'
-import { kindOf, rowKey, views, presentation } from './display.js'
+import { hasTime, kindOf, rowKey, views, presentation } from './display.js'
 import type { AutomationWorkbenchProps, AutomationHostView } from './index.js'
 
 function incomplete(host: AutomationHostView) {
@@ -44,7 +46,9 @@ export function AutomationWorkbench({
   const [hostId, setHostId] = useState('')
   const [kind, setKind] = useState('')
   const [filters, setFilters] = useState(false)
-  const [compact, setCompact] = useState(false)
+  const [compact, setCompact] = useState(true)
+  const [target, setTarget] = useState('')
+  const [day, setDay] = useState('')
   const [selected, setSelected] = useState<string>()
   const [sheet, setSheet] = useState<BatchStart | 'coverage'>()
   const board = useRef<HTMLDivElement>(null)
@@ -52,23 +56,36 @@ export function AutomationWorkbench({
   const list = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLElement | null>(null)
   const now = useDisplayTime()
-  const filtered = !!(hostId || query || kind)
+  const filtered = !!(hostId || query || kind || target || day)
   const names = useMemo(() => hostNames(hosts), [hosts])
   const scope = useMemo(() => hosts.filter((host) => !hostId || hostId === host.hostId), [hosts, hostId])
   const pages = scope.filter((h) => h.page?.nextCursor)
   const partial = !scope.length || scope.some(incomplete) || !!pages.length
   const unavailable = hosts.filter((h) => h.issue || (!h.page && !h.loading))
   const loading = scope.some((h) => h.loading)
+  const directory = useMemo(() => {
+    const keys = new Map(scope.map((host) => [host.hostId, host.connectionKey]))
+    const all = scope.flatMap((host) => host.page?.rows ?? [])
+    const keyFor = (row: Row) => targetKey(row, keys.get(row.ref.hostId))
+    return { all, keyFor, index: targetIndex(all, keyFor), selectionKey: (row: Row) => rowKey(row) + keyFor(row) }
+  }, [scope])
   const groups = useMemo(() => {
     const search: Query = { scope: { kind: 'authorized' }, view: 'all', query }
-    const rows = scope.flatMap((h) => h.page?.rows ?? [])
+    const { all, keyFor } = directory
     return views(
-      rows.filter((row) => (!kind || kindOf(row) === kind) && (!query || matchesAutomationQuery(search, row))),
-      now
+      all.filter(
+        (row) =>
+          (!target || target === row.target.kind || keyFor(row) === target) &&
+          (!kind || kindOf(row) === kind) &&
+          (!day || (hasTime(row) && localDay(row.nextEligibleAt) === day)) &&
+          (!query || matchesAutomationQuery(search, row)),
+      ),
+      now,
     )
-  }, [scope, kind, query, now])
-  const rows: readonly Row[] = groups[view]
-  const current = selected && rows.find((row) => rowKey(row) === selected)
+  }, [directory, target, day, kind, query, now])
+  const plan = useMemo(() => agenda(groups.all, now, display), [groups, now, display])
+  const rows: readonly Row[] = view === 'all' ? plan.rows : groups[view]
+  const current = selected && rows.find((row) => directory.selectionKey(row) === selected)
   const hostName = (row: Row) => names.get(row.ref.hostId) ?? row.ref.hostId
   const review = groups.attention.length
   const tabNames = Object.keys(tabs) as View[]
@@ -90,10 +107,10 @@ export function AutomationWorkbench({
   const choose = useCallback(
     (row: Row) => {
       opener.current = board.current?.ownerDocument.activeElement as HTMLElement | null
-      setSelected(rowKey(row))
+      setSelected(directory.selectionKey(row))
       onInspect?.(row)
     },
-    [onInspect]
+    [onInspect, directory],
   )
   function back() {
     setSelected(undefined)
@@ -103,11 +120,21 @@ export function AutomationWorkbench({
       else list.current?.querySelector('button')?.focus({ preventScroll: true })
     })
   }
-  function switchView(next: View) {
+  const switchView = useCallback((next: View) => {
     setView(next)
     if (list.current) list.current.scrollTop = 0
-  }
+  }, [])
+  const changeTarget = useCallback(
+    (key: string) => {
+      setTarget(key)
+      setSelected(undefined)
+      switchView('all')
+    },
+    [switchView],
+  )
   function clear() {
+    setTarget('')
+    setDay('')
     setHostId('')
     setQuery('')
     setKind('')
@@ -141,8 +168,10 @@ export function AutomationWorkbench({
     }
     if (target.matches('.aw-rule') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault()
-      const next = e.key === 'ArrowDown' ? target.nextElementSibling : target.previousElementSibling
-      if (next?.matches('.aw-rule')) (next as HTMLButtonElement).focus()
+      const direction = e.key === 'ArrowDown' ? 'nextElementSibling' : 'previousElementSibling'
+      let next = target[direction]
+      while (next && !next.matches('.aw-rule')) next = next[direction]
+      if (next) (next as HTMLButtonElement).focus()
     }
   }
   const empty = loading
@@ -199,7 +228,7 @@ export function AutomationWorkbench({
           className="aw-create"
           aria-label={t('New schedule', '新建安排')}
           title={t('New schedule', '新建安排')}
-          onClick={onCreate}
+          onClick={() => onCreate(directory.index.targets.get(target)?.row)}
         >
           <Icon name="action.create" size={17} />
           <span>{t('New schedule', '新建安排')}</span>
@@ -211,6 +240,15 @@ export function AutomationWorkbench({
         )}
       </header>
       <div className="aw-stage" data-open={!!current}>
+        <Targets
+          index={directory.index}
+          selected={target}
+          onSelect={changeTarget}
+          display={display}
+          now={now}
+          partial={partial}
+          hosts={names}
+        />
         <div className="aw-main">
           {!compact && (
             <Timeline
@@ -284,7 +322,14 @@ export function AutomationWorkbench({
                 placeholder={t('Search schedules or targets', '搜索安排或目标')}
                 aria-label={t('Search schedules or targets', '搜索安排或目标')}
               />
-              <select value={hostId} onChange={(e) => setHostId(e.currentTarget.value)} aria-label={t('Host', '主机')}>
+              <select
+                value={hostId}
+                onChange={(e) => {
+                  setHostId(e.currentTarget.value)
+                  changeTarget('')
+                }}
+                aria-label={t('Host', '主机')}
+              >
                 <option value="">{t('All hosts', '全部主机')}</option>
                 {hosts.map((h) => (
                   <option key={h.hostId} value={h.hostId}>
@@ -301,22 +346,36 @@ export function AutomationWorkbench({
                   </option>
                 ))}
               </select>
+              <label className="aw-date">
+                {t('Next check', '下次检查')}
+                <input type="date" value={day} onChange={(event) => setDay(event.currentTarget.value)} />
+              </label>
               <button type="button" onClick={clear} disabled={!filtered}>
                 {t('Clear', '清除筛选')}
               </button>
             </div>
           )}
           <div className="aw-results" ref={list} aria-busy={loading}>
+            {filtered && !filters && (query || day || kind || hostId) && (
+              <button type="button" className="aw-active-filter" onClick={clear}>
+                {[query, day, kind && types[kind as keyof typeof types], hostId && names.get(hostId)]
+                  .filter(Boolean)
+                  .join(' · ')}
+                <Icon name="action.close" size={14} />
+              </button>
+            )}
             {rows.map((row) => (
-              <RuleButton
-                key={rowKey(row)}
-                row={row}
-                selected={current === row}
-                now={now}
-                display={display}
-                host={hostName(row)}
-                onChoose={choose}
-              />
+              <Fragment key={rowKey(row)}>
+                {view === 'all' && plan.headings.has(row) && <h3 className="aw-day">{plan.headings.get(row)}</h3>}
+                <RuleButton
+                  row={row}
+                  selected={current === row}
+                  now={now}
+                  display={display}
+                  host={hostName(row)}
+                  onChoose={choose}
+                />
+              </Fragment>
             ))}
             {!rows.length && (
               <div className="aw-empty">
@@ -396,7 +455,13 @@ export function AutomationWorkbench({
         </Sheet>
       )}
       {sheet && sheet !== 'coverage' && batch && (
-        <Batch start={sheet} controller={batch} display={display} onClose={() => setSheet(undefined)} />
+        <Batch
+          hostName={hostName}
+          start={sheet}
+          controller={batch}
+          display={display}
+          onClose={() => setSheet(undefined)}
+        />
       )}
     </div>
   )

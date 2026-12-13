@@ -6,6 +6,11 @@
   "exports": {
     "./agent-icons/*": "./src/assets/agent-icons/*",
     "./brand/*": "./brand/*",
+    "./components/ScheduleListItem": {
+      "types": "./src/components/ScheduleListItem.tsx",
+      "browser": "./src/components/ScheduleListItem.tsx",
+      "import": "./dist/components/ScheduleListItem.js"
+    },
     "./components/Button": {
       "types": "./src/components/Button.tsx",
       "browser": "./src/components/Button.tsx",

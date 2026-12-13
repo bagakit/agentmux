@@ -5,6 +5,8 @@ export { AutomationWorkbench } from './Workbench.js'
 
 export interface AutomationHostView {
   hostId: string
+  /** Opaque local generation, replaced when the original connection changes. */
+  connectionKey?: string | undefined
   label: string
   page?: Page | undefined
   loading?: boolean | undefined
@@ -40,7 +42,7 @@ export interface AutomationBatchController {
 export interface AutomationWorkbenchProps {
   /** ref.hostId must be the same stable connection key as hostId. */
   hosts: readonly AutomationHostView[]
-  onCreate(): void
+  onCreate(target?: Row): void
   onBack?: (() => void) | undefined
   onClose?: (() => void) | undefined
   onManage(row: Row): void

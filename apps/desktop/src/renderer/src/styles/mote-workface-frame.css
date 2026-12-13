@@ -335,9 +335,9 @@
 .mote-upcoming__date { display: grid; justify-items: center; gap: 1px; width: 34px; flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .mote-upcoming__date b { color: var(--text); font-size: 19px; line-height: 1.1; font-weight: 500; letter-spacing: -.04em; }
 .mote-upcoming__date span { color: var(--text-3); font-size: var(--fs-micro); }
-.mote-upcoming__copy { flex: 1; min-width: 0; }
-.mote-upcoming__copy strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: 500; font-size: var(--fs-body); line-height: 1.5; }
-.mote-upcoming__copy small { display: block; margin-top: 4px; font-size: var(--fs-meta); color: var(--text-3); }
+.mote-upcoming__item .schedule-item-copy { flex: 1; min-width: 0; }
+.mote-upcoming__item .schedule-item-copy strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: 500; font-size: var(--fs-body); line-height: 1.5; }
+.mote-upcoming__item .schedule-item-copy small { display: block; margin-top: 4px; font-size: var(--fs-meta); color: var(--text-3); }
 .mote-upcoming > .mote-details__hint { margin-block: 6px; font-size: var(--fs-meta); }
 
 .mote-current-work__empty { margin: 6px 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.6; }

@@ -12,14 +12,14 @@ type Stage =
   | { kind: 'receipt'; receipt: AutomationReceipt }
   | { kind: 'unknown'; id: string }
 
-function Item({ row, children, outcome }: { row: Row; children?: ReactNode; outcome?: ReactNode }) {
+function Item({ row, host, children, outcome }: { host: string; row: Row; children?: ReactNode; outcome?: ReactNode }) {
   return (
     <span className="aw-item">
       {children}
       <span>
         <b>{row.title}</b>
         <small>
-          {row.target.label} · {row.ref.hostId}
+          {row.target.label} · {host}
         </small>
         <small>{row.ruleLabel}</small>
       </span>
@@ -30,10 +30,12 @@ function Item({ row, children, outcome }: { row: Row; children?: ReactNode; outc
 
 export function Batch({
   controller,
+  hostName,
   start,
   display,
   onClose,
 }: {
+  hostName(row: Row): string
   controller: AutomationBatchController
   start: BatchStart
   display: Display
@@ -87,11 +89,11 @@ export function Batch({
     action === 'pause'
       ? t(
           'Only future checks pause. In-flight deliveries and running Agents continue.',
-          '只暂停未来触发。已提交的输入不撤回，Agent 继续运行。'
+          '只暂停未来触发。已提交的输入不撤回，Agent 继续运行。',
         )
       : t(
           'Only schedules that can resume without an immediate delivery are eligible.',
-          '只恢复已确认不会立即补发的定时安排。'
+          '只恢复已确认不会立即补发的定时安排。',
         )
   function count(n: number) {
     return (
@@ -131,7 +133,7 @@ export function Batch({
                 const key = rowKey(row)
                 return (
                   <label key={key}>
-                    <Item row={row} outcome={<small>{display.states[row.state]}</small>}>
+                    <Item host={hostName(row)} row={row} outcome={<small>{display.states[row.state]}</small>}>
                       <input
                         type="checkbox"
                         disabled={busy}
@@ -165,7 +167,7 @@ export function Batch({
                     kind: 'preview',
                     plan: await controller.preview(
                       action,
-                      rows.filter((r) => ids.has(rowKey(r)))
+                      rows.filter((r) => ids.has(rowKey(r))),
                     ),
                   }))
                 }
@@ -191,6 +193,7 @@ export function Batch({
             <div className="aw-items">
               {plan.items.map(({ row, ready, reason }) => (
                 <Item
+                  host={hostName(row)}
                   row={row}
                   key={rowKey(row)}
                   outcome={
@@ -252,7 +255,7 @@ export function Batch({
             <p>
               {t(
                 'The result is unknown. Check this request without sending again.',
-                '结果未确认。核对原请求，不会再次执行。'
+                '结果未确认。核对原请求，不会再次执行。',
               )}
             </p>
             <small>{stage.id}</small>
@@ -276,6 +279,7 @@ export function Batch({
               {items.map(({ row, status, reason }) => (
                 <Item
                   key={rowKey(row)}
+                  host={hostName(row)}
                   row={row}
                   outcome={
                     <small data-tone={status === 'confirmed' ? 'good' : status === 'skipped' ? 'neutral' : 'warn'}>
