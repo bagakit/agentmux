@@ -68,3 +68,18 @@ it.skipIf(process.platform === 'win32')('bounds the CLI file during writing and 
   expect(f.downloads()).toHaveLength(1)
   expect(existsSync(f.downloads()[0]!.cwd)).toBe(false)
 })
+
+it('reopens the saved native image without a second CLI download and still checks before accessing the original', async () => {
+  const f = await conversation()
+  const {sources} = await f.owner.call('context.sources', {source,rich:true}, person)
+  expect(sources[0]?.canPreviewImages).toBe(true)
+  const preview = {...f.input, purpose:'preview' as const}
+  f.respond({ bytes })
+  expect(await f.owner.call('context.resource',preview,person)).toMatchObject({purpose:'preview',base64:bytes})
+  const reader = f.open()
+  f.respond({exit:1})
+  expect(await reader.call('context.resource',preview,person)).toMatchObject({purpose:'preview',base64:bytes})
+  expect(f.downloads()).toHaveLength(1)
+  await expect(reader.call('context.resource',f.input,person)).rejects.toThrow()
+  expect(f.downloads()).toHaveLength(2)
+})
