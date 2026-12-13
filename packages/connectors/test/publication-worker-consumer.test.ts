@@ -785,13 +785,19 @@ it.each([
 
 it('publication wire budget streams original diagnostics with their contributions without replaying an unknown effect', async () => {
   const unknownText = 'Original publication effect remains unconfirmed'
-  const f = await fixture(async request => JSON.parse(request.request.body!).text === unknownText
-    ? { state: 'unknown', reason: 'effect-unconfirmed' }
-    : { state: 'confirmed', mapping: { messageId: 'message-' + request.requestKey } }, false, undefined, { retired: false })
+  const originalDispatch = Promise.withResolvers<void>()
+  const f = await fixture(async request => {
+    if (JSON.parse(request.request.body!).text === unknownText) {
+      originalDispatch.resolve()
+      return { state: 'unknown', reason: 'effect-unconfirmed' }
+    }
+    return { state: 'confirmed', mapping: { messageId: 'message-' + request.requestKey } }
+  }, false, undefined, { retired: false })
   const reference = { hostId: 'local', agentSessionId: f.session.agentSessionId }, metadata = await f.store.readMetadata(f.session.agentSessionId)
   expect(metadata).toMatchObject({ agentSessionId: f.session.agentSessionId, run: f.session.run })
   const binding = structuredClone(f.binding)
   await appendFile(f.transcript, row('budget-original-unknown', unknownText))
+  await originalDispatch.promise
   await vi.waitFor(() => expect(f.speech()[0]?.state).toBe('unknown'))
   const unknown = structuredClone(f.speech()[0]!), retained = structuredClone(f.services.publication!.store.retainedCheckpoint(binding)!)
   expect(retained).toBeDefined()
