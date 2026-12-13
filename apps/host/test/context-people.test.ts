@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { parseUserContextResult, type ContextSignal, type UserContextChannel } from '@agentmux/core'
 import { ContextMux } from '../src/context/amux/index.js'
@@ -112,15 +113,20 @@ it('fills older archives on an empty personal check and ignores data arriving af
   const db = new DatabaseSync(path)
   try { db.exec('DROP TABLE personal_people') } finally { db.close() }
   events.length = 0
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
   senderProfiles.mockImplementationOnce(async () => {
-    store.sources.configure({source,enabled:false,retention:'full'})
+    await delayed
     return [{senderId:'same',name:'late',avatarDataUrl}]
   })
   expect((await owner.call('context.history',read,caller)).people).toEqual([{ senderId:'same', observedAt:19 }])
-  await expect(owner.call('context.collect',{source},caller)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await owner.call('context.collect',{source},caller)
   expect(senderProfiles).toHaveBeenCalledTimes(2)
-  expect(JSON.stringify(await owner.call('context.history',read,caller))).not.toContain('late')
+  store.sources.configure({source,enabled:false,retention:'full'})
   store.sources.configure({source,enabled:true,retention:'full'})
+  release()
+  await nextTurn()
+  expect(JSON.stringify(await owner.call('context.history',read,caller))).not.toContain('late')
   vi.spyOn(Date,'now').mockReturnValue(Date.now()+310_000)
   await owner.call('context.collect',{source},caller)
   expect((await owner.call('context.history',read,caller)).people?.[0]?.avatarDataUrl).toEqual(avatarDataUrl)
@@ -163,4 +169,71 @@ it('evicts old thumbnails above the cache budget without dropping people or mess
     expect(page.events).toHaveLength(2)
     expect(page.people?.map(person => person.avatarDataUrl)).toEqual([avatarDataUrl, avatarDataUrl])
   } finally { db.close() }
+})
+
+it('does not wait or queue when contacts hang, and closes the two active batches with the Host', async () => {
+  const events = [message(1)]
+  const { owner, senderProfiles, close } = fixture(events)
+  senderProfiles.mockImplementation(() => new Promise(() => {}))
+  const replies = []
+  for (let i = 1; i <= 4; i++) {
+    events[0] = { ...message(i, 'writer' + i), senderName: 'Local ' + i }
+    replies.push((await owner.call('context.collect', { source }, caller)).page?.written)
+  }
+  expect(replies).toEqual([1, 1, 1, 1])
+  expect(senderProfiles).toHaveBeenCalledTimes(2)
+  const signals = senderProfiles.mock.calls.map(args => args[3])
+  expect(signals.map(signal => signal.aborted)).toEqual([false, false])
+  const page = await owner.call('context.history', read, caller)
+  expect(page.people?.map(person => person.name)).toContain('Local 4')
+  close()
+  expect(signals.map(signal => signal.aborted)).toEqual([true, true])
+  await nextTurn()
+  expect(senderProfiles).toHaveBeenCalledTimes(2)
+})
+
+it('keeps a committed page eligible after the one-shot RPC closes and ordinary collection advances', async () => {
+  const events = [message(1)]
+  const { owner, senderProfiles } = fixture(events)
+  const rpc = new AbortController()
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
+  senderProfiles.mockImplementationOnce(async (_, ids, current, signal) => {
+    await delayed
+    signal.throwIfAborted()
+    await current()
+    return ids.map(senderId => ({ senderId, name: 'Fetched', avatarDataUrl }))
+  })
+  const response = await owner.call('context.collect', { source }, {
+    signal: rpc.signal, assertCurrent: async () => rpc.signal.throwIfAborted()
+  })
+  expect(response.page?.written).toBe(1)
+  rpc.abort()
+  events[0] = message(2)
+  await owner.call('context.collect', { source }, caller)
+  expect(senderProfiles).toHaveBeenCalledTimes(1)
+  release()
+  await nextTurn()
+  expect((await owner.call('context.history', read, caller)).people?.[0]).toMatchObject({ name:'Fetched', avatarDataUrl })
+})
+
+it('never fills a dated, continued backfill or topic from unrelated recent authors', async () => {
+  const events = [{ ...message(10), threadId: 'topic' }]
+  const { owner, channel, senderProfiles } = fixture(events)
+  delete channel.senderProfiles
+  channel.capabilities = ['account', 'history', 'topic-history', 'range']
+  channel.openWindow = (_source, _cursor, range) => range ? 'range' : 'latest'
+  await owner.call('context.collect', { source }, caller)
+  channel.senderProfiles = senderProfiles
+  channel.collect = async (_, cursor) => ({ cursor: cursor + '-next', more: cursor === 'range', events: [] })
+  channel.collectTopic = async () => ({ cursor: 'done', more: false, events: [] })
+  const first = await owner.call('context.collect', { source, range: { from: 100, to: 200 } }, caller)
+  expect(first.more).toBe(true)
+  const last = await owner.call('context.collect', { source }, caller)
+  expect(last.more).toBe(false)
+  const topic = await owner.call('context.collect', { source, topic: { anchor: 1 }, expectedRevision: last.revision }, caller)
+  expect(topic.topicPage?.received).toBe(0)
+  expect(senderProfiles).not.toHaveBeenCalled()
+  await owner.call('context.collect', { source }, caller)
+  expect(senderProfiles).toHaveBeenCalledTimes(1)
 })
