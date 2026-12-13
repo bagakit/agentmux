@@ -474,7 +474,9 @@ ctxmux 只支持本机同一用户的非提权 daemon。每次发信号前重验
 
 跨 Host 用例让原 Host 的 Terminal 已结束、保存索引损坏，同时另一 Host 有同 Run ID 的活跃 Terminal。实际 IPC 须交付另一 Host 的活动事实和原 Host 的独立索引告示。合成工作面时保留原 Terminal 的 Host、结束状态和 Region。首次采用已保存的 Region 时，依据 Core 的原 execution Host。无准确 Host 时保留待确认的 Region，不能依据展示 workspace 采用另一 Host 的事实。
 
-live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明 child 消失、同 Run ID 恢复为 historical/interrupted、崩溃前 Replay marker 保留，并由 replacement daemon 的不同 instance identity 证明没有复用死亡 Owner。slow Consumer 从 byte 0 读取时得到真实 Gap，另一 fast Consumer 仍连续收到超过 4 MiB 和最终 marker。
+压力测试给单个 Run 的内存和磁盘回放各设 4 MiB 上限。实时输出可以领先写盘，此时读者可能同时读到更早的磁盘内容与最新的内存内容。实时读者先独立记录字节数、缺口和结束标记。原进程确认同一 Run 的写盘位置追上输出末尾后，慢读者再通过 Core 从字节 0 回放。须有真实缺口，缺口后字节连续到原末尾，保留量不超过 4 MiB。实时读者收到的总量不能超过原输出，任何短缺都必须有该 Run 的显式缺口。
+
+另一个 Run 的崩溃前标记也须确认写入持久存储。在 Run 与 Attachment 仍活跃时对原 daemon 发出 `SIGKILL`，核对原来的子进程消失、接替进程身份不同、同一 Run 恢复为 historical/interrupted，且回放仍含原标记。
 
 保活与资源停放须显式断言隐藏消费者不新增 fit／resize／绘制／定时器／监听及无关 Session 工作；画面正确不能证明相关成本。内存结果按原进程和 surface owner 分层：至少分别记录 Main、Renderer、GPU／Utility 与 Browser target 进程，以及 Terminal、Monaco、Browser 与 Attachment owner 的数量。不能把 Chromium helper 的 RSS、共享页或 V8 保留容量相加后称为应用泄漏，也不能只看进程退出；只有同一场景的工作集与 owner 数量同时收敛，才把冷停（cold-park）记为有效回收。与其他客户端比较时按同样的分层记录；没有测量证据的数值不写成产品承诺。
 
