@@ -10,32 +10,53 @@ import { hookLabels, hookStatus } from '../../lib/mote-automation'
 import { useContextRead } from '../settings/context/useContextRead'
 import { type Message, preview, timeLabel } from './inboxPages'
 import type { MessageThread } from './messageThreads'
+import { MessageContent } from './MessageContent'
+
+const minute = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 function structured(event: ContextSignal) {
-  return event.kind !== 'text' && !event.deleted && !event.retained && /^(?:\{|\[)/u.test(event.text.trimStart())
+  return event.kind !== 'text' && !event.deleted && !event.retained && /^(?:\{\s*["}]|\[\s*["{\[])/u.test(event.text.trimStart())
+}
+
+export function missingBody(row: Message) {
+  return row.retained === 'metadata' && !row.deleted && row.kind !== 'document'
+}
+
+export function messageLabel(event: Message) {
+  if (missingBody(event)) return 'Text not saved'
+  if (event.parts?.length) return event.parts.map(part => 'text' in part ? part.text : part.name || '[' + part.kind + ']').join('')
+  return structured(event) ? event.kind : preview(event)
+}
+
+export function editedMessage(event: Message) {
+  return !event.deleted && (event.edited || event.updatedAt !== undefined && event.updatedAt > event.at)
 }
 
 function MessageText({ source, event }: { source: ContextSource; event: Message }) {
   const [expanded, expand] = useState(false)
   const { page, error, reload } = useContextRead(expanded, 'context.item', { source, sequence: event.sequence })
-  const item = expanded && page ? page.event : event
-  const shortened = item === event && event.truncated
-  // Native structured bodies remain inert text. Never interpret markup, visit
-  // referenced URLs or infer a connector's fields in the shared reader.
+  const full = expanded ? page : undefined
+  const item = full?.event ?? event
+  const shortened = !full && event.truncated
+  const parts = full ? full.parts : event.parts
+  const references = item.resources?.filter(id => !parts?.some(part => 'resourceId' in part && part.resourceId === id))
+  const original = structured(item)
   return <>
-    {structured(item) ? <div className="hi-structured">
-      <strong>{item.kind}</strong>
-      {!shortened && (event.truncated ? <pre>{item.text}</pre> :
-        <details><summary>Original content</summary><pre>{item.text}</pre></details>)}
-    </div> : <ConversationMessageText dir="auto" data-withheld={!!item.deleted || !!item.retained}>
-      {preview(item)}{shortened && '…'}
-    </ConversationMessageText>}
+    {!original || parts?.length ? <ConversationMessageText dir="auto" data-withheld={!!item.deleted || !!item.retained}>
+      {item.deleted || item.retained || item.kind === 'document' ? preview(item)
+        : shortened ? item.text + '…'
+        : <MessageContent source={source} sequence={event.sequence} text={preview(item)} parts={parts} />}
+    </ConversationMessageText> : null}
+    {original && <div className="hi-structured" data-projected={!!parts?.length}>
+      {!parts?.length && <strong>{item.kind}</strong>}
+      {!shortened && <details open={!!full && !parts?.length}><summary>Original content</summary><pre>{item.text}</pre></details>}
+    </div>}
     {event.truncated && <button className="hi-link" aria-expanded={expanded} onClick={() => expand(!expanded)}>
       {expanded ? 'Collapse message' : 'Show full message'}
     </button>}
     {expanded && !page && <div role={error ? 'alert' : 'status'}>{error || 'Reading full message…'} <Button onClick={reload}>Retry</Button></div>}
-    {!!item.resources?.length && <details><summary>{item.resources.length} attachment references</summary>
-      {item.resources.map((id, index) => <code key={index}>{id}</code>)}</details>}
+    {!!references?.length && <details><summary>{references.length} attachment references</summary>
+      {references.map((id, index) => <code key={index}>{id}</code>)}</details>}
   </>
 }
 
@@ -49,19 +70,21 @@ function HookActivity({ event }: { event: Message }) {
   </>
 }
 
-function senderLabel(sender: string, account: string) {
-  if (sender === account) return 'You'
-  const chars = Array.from(sender)
-  return chars.length <= 16 ? sender : chars.slice(0, 5).join('') + '…' + chars.slice(-5).join('')
+function senderLabel({ senderId, senderName }: Message, self: string | undefined) {
+  if (senderId === self) return 'You'
+  if (senderName?.trim()) return senderName.trim()
+  const chars = Array.from(senderId)
+  return chars.length <= 16 ? senderId : chars.slice(0, 5).join('') + '…' + chars.slice(-5).join('')
 }
 
-function Avatar({ sender, account }: { sender: string; account: string }) {
-  const chars = Array.from(sender.trim())
-  const words = sender.trim().split(/\s+/u, 2)
-  const initials = sender === account ? 'Me' : words.length > 1 ? words.map(word => Array.from(word)[0]).join('')
-    : /[_\d]/u.test(sender) || chars.length > 16 ? chars.slice(-2).join('') : chars.slice(0, 2).join('')
-  const hash = chars.reduce((value, char) => (value * 31 + char.codePointAt(0)!) | 0, 0)
-  return <span className="hi-avatar" aria-hidden="true" data-tone={sender === account ? 'own' : Math.abs(hash) % 5}>
+function Avatar({ event, self }: { event: Message; self: string | undefined }) {
+  const sender = event.senderName?.trim() || event.senderId.trim()
+  const chars = Array.from(sender)
+  const words = sender.split(/\s+/u, 2)
+  const initials = event.senderId === self ? 'Me' : words.length > 1 ? words.map(word => Array.from(word)[0]).join('')
+    : !event.senderName && /[_\d]/u.test(sender) ? chars.slice(-2).join('') : chars.slice(0, 2).join('')
+  const hash = Array.from(event.senderId).reduce((value, char) => (value * 31 + char.codePointAt(0)!) | 0, 0)
+  return <span className="hi-sender-avatar" aria-hidden="true" data-tone={event.senderId === self ? 'own' : Math.abs(hash) % 5}>
     {initials.toUpperCase()}
   </span>
 }
@@ -75,42 +98,51 @@ export function threadCount(thread: MessageThread) {
 type OpenThread = { thread: MessageThread; selected: boolean; open(trigger: HTMLButtonElement): void }
 
 function ThreadLink({ thread, event, account, parent, selected, open }: OpenThread & {
-  event: Message; account: string; parent: Message | undefined
+  event: Message; account: string | undefined; parent: Message | undefined
 }) {
   const title = 'View thread · ' + threadCount(thread) + ' loaded'
   if (event.parentId) return <button className="hi-open-thread hi-quote" aria-expanded={selected} title={title}
     onClick={e => open(e.currentTarget)}>
     <SemanticIcon name="action.reply" size={13} aria-hidden="true" />
-    <span>{parent ? <><bdi>{senderLabel(parent.senderId, account)}</bdi> · {structured(parent) ? parent.kind : preview(parent)}</>
+    <span>{parent ? <><bdi>{senderLabel(parent, account)}</bdi> · {messageLabel(parent).slice(0, 200)}</>
       : 'Reply · Parent not loaded'}</span>
   </button>
 
   const lead = (thread.root ?? thread.rows[0]) === event
-  const authors = lead ? [...new Set(thread.rows.filter(row => row !== event).map(row => row.senderId))].slice(0, 3) : []
+  const authors = new Map<string, Message>()
+  if (lead) for (const row of thread.rows) {
+    if (row !== event) authors.set(row.senderId, row)
+    if (authors.size === 3) break
+  }
   return <button className="hi-open-thread" aria-label={title} title={title} aria-expanded={selected}
     onClick={e => open(e.currentTarget)}>
-    {authors.length > 0 && <AvatarGroup label="Participants" items={authors.map(sender => ({
-      key: sender, label: senderLabel(sender, account), avatar: <Avatar sender={sender} account={account} />
+    {authors.size > 0 && <AvatarGroup label="Participants" items={[...authors].map(([sender, row]) => ({
+      key: sender, label: senderLabel(row, account), avatar: <Avatar event={row} self={account} />
     }))} />}
     {lead && thread.replies !== 0 ? threadCount(thread) : 'View thread'}
     <SemanticIcon name="navigation.forward" size={11} aria-hidden="true" />
   </button>
 }
 
-export function HumanMessage({ event, source, self, parent, topic }: {
-  event: Message; source: ContextSource; self: string; parent?: Message | undefined; topic?: OpenThread | undefined
+export function HumanMessage({ event, source, self, parent, topic, continuation }: {
+  event: Message; source: ContextSource; self: string | undefined; continuation: boolean; parent?: Message | undefined; topic?: OpenThread | undefined
 }) {
   const link = topic && <ThreadLink {...topic} event={event} account={self} parent={parent} />
-  return <ConversationMessageSurface data-compact="true" className="hi-message" role="article">
+  const missing = missingBody(event)
+  return <ConversationMessageSurface data-compact="true" data-message-continuation={continuation}
+    data-missing={missing} data-kind={event.kind} className="hi-message" role="article">
     <ConversationSpeechCard
-      avatar={<Avatar sender={event.senderId} account={self} />}
-      sender={<bdi title={event.senderId}>{senderLabel(event.senderId, self)}</bdi>}
-      time={<time title={new Date(event.at).toLocaleString()}>{timeLabel(event.at)}</time>}
-      badges={event.updatedAt !== undefined && event.updatedAt > event.at && !event.deleted && <small title={new Date(event.updatedAt).toLocaleString()}>Edited</small>}
+      avatar={<Avatar event={event} self={self} />}
+      sender={<bdi title={event.senderId}>{senderLabel(event, self)}</bdi>}
+      time={<time title={new Date(event.at).toLocaleString()}>{continuation ? minute.format(event.at) : timeLabel(event.at)}</time>}
+      badges={<>
+        {editedMessage(event) && <small title={event.updatedAt ? new Date(event.updatedAt).toLocaleString() : undefined}>Edited</small>}
+        {missing && <small className="hi-kind" title="Message text unavailable">{event.kind} · not saved</small>}
+      </>}
       senderIdentity={null} bodyFirst={false} actions={null} metadata={null} details={null}
       renderBody={() => <ConversationMessageBody>
         {event.parentId && link}
-        <MessageText source={source} event={event} />
+        {!missing && <MessageText source={source} event={event} />}
         <HookActivity event={event} />
         {!event.parentId && link}
       </ConversationMessageBody>} />

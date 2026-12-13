@@ -4,9 +4,8 @@ import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import { SearchInput } from '@agentmux/client-ui/input'
-import routeReader from '@agentmux/client-ui/brand/illustrations/concepts/human-route-reader.webp'
-import { HumanMessage, threadCount } from './HumanMessage'
-import { type Message, preview, readMessages, useInboxPages } from './inboxPages'
+import { HumanMessage, editedMessage, messageLabel, missingBody, threadCount } from './HumanMessage'
+import { type Message, readMessages, useInboxPages } from './inboxPages'
 import { messageTimeline } from './messageThreads'
 import './MessageTimeline.css'
 
@@ -16,25 +15,31 @@ function dateBreak(event: Message, previous: Message | undefined) {
   return (!previous || day.format(previous.at) !== day.format(event.at)) && <div className="hi-day">{day.format(event.at)}</div>
 }
 
-function DetailsOverview({ rows, onImport, pending, collecting, expanded, toggle }: {
-  rows: Message[]; onImport(): void; pending: boolean; collecting: boolean; expanded: boolean; toggle(): void
+function continues(row: Message, previous?: Message) {
+  return !!previous && row.senderId === previous.senderId && row.senderName === previous.senderName &&
+    !row.deleted && !previous.deleted && !row.retained && !previous.retained &&
+    row.kind !== 'document' && previous.kind !== 'document' && !editedMessage(row) && row.at - previous.at < 300_000 &&
+    new Date(row.at).toDateString() === new Date(previous.at).toDateString()
+}
+
+function DetailsOverview({ rows, onImport, pending, collecting, folded, toggle }: {
+  rows: Message[]; onImport: (() => void) | undefined; pending: boolean; collecting: boolean
+  folded: boolean; toggle: (() => void) | undefined
 }) {
   const hits = rows.reduce((count, row) => count + (row.hooks?.length ? 1 : 0), 0)
-  return <div className="hi-details" data-expanded={expanded}>
-    {!expanded && <>
-      <img src={routeReader} alt="" draggable={false} />
-      <h3>Message text wasn’t saved</h3>
-      <p>This source saves details like senders and times. {pending
-        ? 'Finish the current check before choosing other dates.' : 'Choose a date range to import available text.'}</p>
-      <Button variant="primary" disabled={collecting} onClick={onImport}>
-        {pending ? 'Review pending import' : 'Choose dates to import'}
-      </Button>
-    </>}
-    <p>Details only · {rows.length} {rows.length === 1 ? 'message' : 'messages'} loaded{hits > 0 && ' · ' + hits + ' with Hook activity'}</p>
-    <button className="hi-link" aria-expanded={expanded} onClick={toggle}>
-      {expanded ? 'Hide details' : 'Show details'}
-      <SemanticIcon name={expanded ? 'navigation.up' : 'navigation.down'} size={13} aria-hidden="true" />
-    </button>
+  return <div className="hi-details">
+    <div>
+      <strong>Message text unavailable</strong>
+      <p>{rows.length} {rows.length === 1 ? 'message' : 'messages'} loaded without text
+        {hits > 0 && ' · ' + hits + ' with Hook activity'}</p>
+    </div>
+    {onImport && <Button variant="primary" disabled={collecting} onClick={onImport}>
+      {pending ? 'Review pending import' : 'Choose dates to import'}
+    </Button>}
+    {toggle && <button className="hi-link" aria-expanded={!folded} onClick={toggle}>
+      {folded ? 'Show details' : 'Hide details'}
+      <SemanticIcon name={folded ? 'navigation.down' : 'navigation.up'} size={13} aria-hidden="true" />
+    </button>}
   </div>
 }
 
@@ -43,7 +48,7 @@ export function MessageTimeline({ item, collected, onImport, collecting = false 
 }) {
   const { adapterId, accountId, channelId } = item.source
   // Only the connector can map a composite account to its native sender.
-  const self = item.selfSenderId ?? accountId
+  const self = item.selfSenderId
   const load = useCallback((after?: number) => readMessages({ adapterId, accountId, channelId }, after),
     [adapterId, accountId, channelId])
   const page = useInboxPages(load)
@@ -64,13 +69,14 @@ export function MessageTimeline({ item, collected, onImport, collecting = false 
   const term = query.toLowerCase().trim()
   const { rows, byMessage, byId } = useMemo(() => messageTimeline(page.items), [page.items])
   const messages = rows.filter(row => (!hooks || row.hooks?.length) &&
-    (!term || [preview(row), row.senderId, row.id].some(text => text.toLowerCase().includes(term))))
+    (!term || [messageLabel(row), row.senderId, row.senderName, row.id].some(text =>
+      text?.toLowerCase().includes(term))))
   const active = selected && byId.has(selected) ? byMessage.get(selected) : undefined
   // A policy change can leave a mix of earlier saved text and later details.
   // Never hide an explicit search, a Hook match, or an open thread behind the summary.
-  const overview = onImport && !term && !hooks && rows.length > 0 &&
-    rows.every(row => row.retained === 'metadata' && !row.deleted && row.kind !== 'document')
-  const folded = !!overview && !expanded && !active
+  const unavailable = !term && !hooks ? rows.filter(missingBody) : []
+  const allMissing = unavailable.length > 0 && unavailable.length === rows.length
+  const folded = allMissing && !expanded && !active
   const parent = (event: Message) => event.parentId ? byId.get(event.parentId) : undefined
 
   function latest() {
@@ -96,8 +102,8 @@ export function MessageTimeline({ item, collected, onImport, collecting = false 
     <div className="hi-stream">
       <div className="hi-toolbar">
         <SearchInput aria-label="Search loaded messages" clearLabel="Clear message search"
-          value={query} spellCheck={false} placeholder="Search loaded previews" onValueChange={search} />
-        <button aria-pressed={hooks} onClick={() => onlyHooks(!hooks)}>Hook matches</button>
+          value={query} spellCheck={false} placeholder={rows.length ? 'Search ' + rows.length + ' loaded messages' : 'Search loaded messages'} onValueChange={search} />
+        <button aria-pressed={hooks} title="Hook times show when the batch was recorded for this version." onClick={() => onlyHooks(!hooks)}>Hook matches</button>
         <button className="icon-button" aria-label="Refresh messages" title="Refresh messages"
           disabled={page.busy} onClick={page.refresh}>
           <SemanticIcon name="action.refresh" size={15} />
@@ -108,23 +114,24 @@ export function MessageTimeline({ item, collected, onImport, collecting = false 
       }}>
         {earlier}
         {!messages.length && !page.error && !page.busy && <p className="hi-info">{hooks ? 'No matching Hook receipts on the loaded versions.'
-          : term ? 'No matches in the loaded message previews.' : 'No saved messages yet.'}</p>}
-        {overview && <DetailsOverview rows={rows} onImport={onImport} pending={item.coverage === 'partial'}
-          collecting={collecting} expanded={!folded}
-          toggle={() => { select(undefined); expand(folded) }} />}
+          : term ? 'No matches in the loaded messages.' : 'No saved messages yet.'}</p>}
+        {unavailable.length > 0 && <DetailsOverview rows={unavailable} onImport={onImport} pending={item.coverage === 'partial'}
+          collecting={collecting} folded={folded}
+          toggle={allMissing ? () => { select(undefined); expand(folded) } : undefined} />}
         {!folded && messages.map((event, index) => {
           const thread = byMessage.get(event.id)
+          const prior = messages[index - 1]
           return <div key={event.sequence} data-selected={event.id === selected}>
-            {dateBreak(event, messages[index - 1])}
-            <HumanMessage source={item.source} self={self} event={event} parent={parent(event)} topic={thread && {
-              thread, selected: active === thread, open(button) { trigger.current = button; select(event.id) }
-            }} />
+            {dateBreak(event, prior)}
+            <HumanMessage source={item.source} self={self} event={event} parent={parent(event)}
+              continuation={!term && !hooks && !thread && !!prior && !byMessage.has(prior.id) && continues(event, prior)}
+              topic={thread && {
+                thread, selected: active === thread, open(button) { trigger.current = button; select(event.id) }
+              }} />
           </div>
         })}
       </div>
       {aboveLatest && <ConversationLatestButton label="Latest" onClick={latest} />}
-      {!overview && <div className="hi-foot">{hooks ? 'Hook times show when the batch was recorded for this version.' :
-        'Local changes · ' + rows.length + ' loaded' + (page.next !== null ? ' · Earlier changes available' : '')}</div>}
     </div>
     {active && <aside className="hi-thread" aria-label="Message thread" key={selected}>
       <header>
@@ -138,7 +145,8 @@ export function MessageTimeline({ item, collected, onImport, collecting = false 
         {!active.root && <p className="hi-info">Thread root not identified in loaded messages.</p>}
         {active.rows.map((event, index) => <div key={event.sequence} data-reply={event !== active.root}>
           {dateBreak(event, active.rows[index - 1])}
-          <HumanMessage source={item.source} self={self} event={event} />
+          <HumanMessage source={item.source} self={self} event={event}
+            continuation={active.rows[index - 1] !== active.root && continues(event, active.rows[index - 1])} />
         </div>)}
       </div>
     </aside>}
