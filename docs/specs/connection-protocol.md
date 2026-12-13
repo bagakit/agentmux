@@ -67,7 +67,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 | `connection.enrollment.*` | 允许 | 允许；enrollment owner 只向原操作者返回私密确认材料 |
 | `connection.room.create`、`connection.bind`、`connection.binding.relink/pause/resume/detach/inspect/ls` | 允许 | 只限自己接入的应用、目标是自己的 Session、且由自己授权的 Binding；`inspect` 不返回成员访问和映射冲突，`ls` 只返回自己授权的 Binding |
 | `connection.delivery.*`、`connection.ingress.inspect/rejoin` | 允许 | 只限执行 Host 与 Session 是自己的 Binding；`delivery.source.recover` 不能带扩大共享范围的 `review` |
-| `connection.api.*` | 允许 | 只能使用执行 Host 与 Session 是自己的 Binding 身份 |
+| `connection.api.*` | 允许 | 只限当前执行 Host 和 Session 可用的绑定身份，或作为当前私有 Main 获得的已确认机器人身份。只能查本人的操作回执 |
 | `connection.diagnose`、`connection.owner.inspect` | 允许 | 允许（安全只读投影，不含正文、私密设置材料或授权写入） |
 
 托管 Agent 的放行规则唯一见 [`assertAgentConnectionAccess`](../../packages/core/src/connection-agent-access.ts) 与 [`AgentMuxRpcService`](../../packages/core/src/public-rpc-service.ts) 的 connection 分支；新增方法时在那里加入同一判断，默认拒绝。
@@ -184,6 +184,9 @@ Host 通过适配器核验原生应用，只能新建连接。原生身份已配
 - **成员授权。** `grant` 指定准确的 Binding 修订、应用、外部会话、成员身份 `{ idType, userId }` 和能力；`input`、`answer`、`permission` 三项相互独立，授权有自己的修订，旧修订不可变；已冻结的输入或动作引用仍绑定它们的原修订。群成员身份或消息署名都不授予能力。后续 Binding 修订只在应用、群、执行 Host / Runtime、Session 与输入目标都不变时延续成员决定（包括撤销）；更换授权对象不会转移授权。
 - **应用规则。** `connection.application.access.*` 按 adapter、原生应用和成员身份命名空间保存应用级规则，不需要先有群绑定，另一个机器人或 Host 不继承。有本群决定时完整使用本群决定，本群未写的能力和撤销都不用应用规则补齐；`member.inherit` 只释放本群当前决定、改为继承应用规则，保留历史决定和回执。有效授权带类型化来源（本群或应用），应用规则不会复制成本群授权。读不到应用访问时，已知的本地访问仍可用，观察缺口保持显式。规则变化只唤醒相关的发布队列，不重启接收器，也不重放被拒绝或未知的输入。
 
+- **恢复继承。** `connection.binding.member.inherit` 用 `expectedGrant: { grantId, revision }` 指明要释放的本群决定。若已展示预览，随请求传 `expectedApplication: { connectionRevision, grant }`。其中 `grant` 是预览的 `{ grantId, revision }`，确认当时没有默认规则则传 `null`。Host 在保存事务中比较，变化时返回 `ROOM_APPLICATION_REVISION_CONFLICT`。保留草稿，重新核对后用新操作提交。省略 `expectedApplication` 表示明确跟随保存时的最新规则。
+- **重新设定本群权限。** 恢复继承后重新建立本群允许项时，`connection.grant` 用 `expectedInheritanceId` 传回该成员 `local.inheritanceId`，避免较早的草稿覆盖最近一次继承决定。已有本群决定仍按当前授权及其修订修改。明确撤权可在应用默认规则不可读时执行。
+
 ## 投递
 
 私聊诊断沿现有 `space.mote.chat.diagnose` 返回准确原入站的可选 `reply`。仅原人或设备读取此有界、无正文的投影，来源为同一 Connector 上该入站最近保存的显式回复及其原 Outbox。未保存过显式回复为 `not-started`，读取失败为 `unavailable`。其他状态的分片数来自原操作，已确认数量来自平台回执。群的发布窗口维持原归属。
@@ -259,7 +262,8 @@ Host 通过适配器核验原生应用，只能新建连接。原生身份已配
 
 方法：`connection.api.identities`、`connection.api.request`、`connection.api.inspect`、`connection.api.image`。合同：[connection-api-contract](../../packages/core/src/connection-api-contract.ts)。行为要求见[绑定身份与原生 OpenAPI](../design/behavior/conversation-channels.md#绑定身份与原生-openapi)。
 
-- `identities` 列出某个 Session 可用的绑定身份（Binding 与 Connection 修订、应用、外部会话）及 adapter 声明的请求、响应格式和文档地址，不返回凭据。
+- `identities` 列出该 Session 可用的身份及 adapter 声明的请求、响应格式和文档地址，不返回凭据。普通绑定身份带 `externalConversationId`，已确认的私有 Main 机器人身份带 `moteSpaceId`。若有来源未能核实，保留已确认项，并按来源返回 `bindingsUnconfirmed` 或 `mainUnconfirmed`。
+- 发起请求时原样携带所选身份的 `bindingId`、`bindingRevision`、`connectionId`、`connectionRevision` 和该身份带有的 `moteSpaceId`。Main 机器人身份取自已确认的机器人配置和当前主角色，无需先收消息。单条 `inputOnly` 只提供对应消息的处理范围。换主后须重新发现身份，即使换回原主也不能复用旧选择器。原调用者仍可用 `inspect` 查原回执。
 - `request` 以选定身份调用平台原生 API：`method`、相对路径、`query`、JSON `body` 或 multipart `files`（文件以 base64 随请求传入，不读取执行 Host 上的路径）。平台 origin 与认证由 adapter 负责。回执只记录方法、路径和覆盖完整请求（含文件字节）的摘要，不保存正文。
 - 回执状态为 `responded`（带 HTTP 状态和响应体，可能已脱敏）或 `unknown`。HTTP 响应不代表平台业务操作成功。同一 `operationId` 只返回原结果，改动目标或正文时报冲突。
 - `image` 用于发现结果声明 `api.messageImageRead` 的身份。输入选择准确 binding/connection 修订、原消息与资源 ID，可带原线程 ID 和字节预算（沿文件上传的 4 MiB 上限）。只读返回回显准确资源和 `read` 字节及 SHA-256 版本，或 `unavailable` 及失败阶段。二进制不进入通用 API 回执或消息引用 journal。CLI 的 `--output` 仅在本机发布新的私有文件。
