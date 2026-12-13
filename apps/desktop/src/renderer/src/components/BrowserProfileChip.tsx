@@ -1,4 +1,4 @@
-import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { useContext, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -125,7 +125,7 @@ export function BrowserProfileChip({ browserId, regionId, profileId, control, no
       {noticeHost ? createPortal(registrationNotice, noticeHost) : null}
       {failure ? <span className="browser-profile-chip__failure" role="status" title={failure.message}>
         Couldn’t switch · <button type="button" disabled={agentHolds} title={agentHolds ? 'Take control to switch Profile' : undefined} onClick={() => void switchTo(failure.target)}>Retry</button>
-        <button type="button" aria-label="Dismiss" onClick={() => setFailure(null)}>×</button>
+        <button type="button" className="icon-button" aria-label="Dismiss" onClick={() => setFailure(null)}><SemanticIcon name="action.close" size={12} /></button>
       </span> : null}
     </>
   )

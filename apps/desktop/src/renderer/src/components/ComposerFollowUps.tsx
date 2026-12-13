@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { followUpAlreadyInDraftLines, followUpDraftLines, followUpLine, type ComposerFollowUpSource } from '../lib/composer-follow-up-reading'
 import { useComposerFollowUps } from '../lib/use-composer-follow-ups'
@@ -19,7 +19,7 @@ export function ComposerFollowUps({ source, draft, surface, onSurface }: {
     status={notice ? <div role="status" className="composer-follow-ups__status">
       {notice.message}
       {notice.retry ? <button type="button" className="composer-follow-ups__retry" onClick={retry}>重新读取</button> : null}
-      <button type="button" aria-label="关闭追问提示" onClick={dismiss}>×</button>
+      <button type="button" className="icon-button" aria-label="关闭追问提示" onClick={dismiss}><SemanticIcon name="action.close" size={12} /></button>
     </div> : null} />
 }
 

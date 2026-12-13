@@ -1,3 +1,4 @@
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { useCallback, type ReactNode } from 'react'
 import type { SessionHistoryReference } from '../../../shared/contracts'
@@ -18,7 +19,7 @@ export function AgentSessionActionSurface({ title, description, returnTrigger, o
         if (returnTrigger?.isConnected && (focused === document.body || focused instanceof HTMLElement && focused.closest('.agent-session-action-surface'))) returnTrigger.focus({ preventScroll: true })
       }}>
         <header className="agent-session-action-surface__heading"><div><Dialog.Title>{title}</Dialog.Title><Dialog.Description>{description}</Dialog.Description></div>
-          <Dialog.Close className="icon-button" aria-label={`Close ${title}`}>×</Dialog.Close></header>
+          <Dialog.Close className="icon-button" aria-label={`Close ${title}`}><SemanticIcon name="action.close" size={14} /></Dialog.Close></header>
         <div className="agent-session-action-surface__body">{children}</div>
       </Dialog.Content>
     </DocumentOverlayPortal>
