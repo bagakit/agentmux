@@ -30,6 +30,7 @@
     "retained-message-fields": "packages/connectors/test/adaptive-intake-consumer.test.ts",
     "retained-fields-reopen": "packages/connectors/test/adaptive-intake-restart.test.ts",
     "feishu-avatar": "packages/connectors/test/feishu-avatar.test.ts",
+    "feishu-card": "packages/connectors/test/feishu-card.test.ts",
     "feishu-content": "packages/connectors/test/feishu-content.test.ts",
     "feishu-history-integrity": "packages/connectors/test/feishu-history-integrity.test.ts",
     "slack-content": "packages/connectors/test/slack-content.test.ts"
@@ -65,5 +66,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "d2f3b83d2484f6ae79a4462e325c3b3f2bb4853f46a3c52b989e1df2c69fbaa0"
+  "revision": "2685c0216dca97a8efd1ae24c0d5f3f375967a2c4683e05b9f6a50d3c9dbc5bd"
 }
