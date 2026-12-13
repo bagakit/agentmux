@@ -69,7 +69,10 @@ it.each([true, false])('only the original creation can fill a missing routing de
   const participation = { kind: 'create' as const, agentSessionId: 'author', hostId: 'original', entryPoint: 'goal.create' }
   const options = { goalOwner: { runtimeId: 'owner', namespace: 'store' }, operationId: 'create', discussionOperationId: 'discussion',
     creationOrigin: { requesterAsSupervisor }, participation }
-  const initialDecision = { id: 'routing:create', question: input.title, decision: 'project', rationale: 'Project selected', actorId: 'author' }
+  const initialDecision = { question: input.title, decision: 'project', rationale: 'Project selected', actorId: 'author' }
+  const { participation: _source, ...user } = options
+  await expect(store.create(input, { ...user, initialDecision })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  await expect(store.create(input, { ...options, initialDecision: { ...initialDecision, actorId: null } })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
   await expect(store.create(input, { ...options, initialDecision: { ...initialDecision, question: '' } })).rejects.toThrow('decision.question')
   expect((await store.snapshot()).demands).toEqual([])
   // A prior writer persisted the creation and stopped before adding the routing record.
@@ -78,6 +81,7 @@ it.each([true, false])('only the original creation can fill a missing routing de
   store.subscribe(published)
   const another = { ...options, participation: { ...participation, agentSessionId: 'other' }, initialDecision: { ...initialDecision, actorId: 'other' } }
   await expect(store.create(input, another)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  await expect(store.create(input, { ...user, initialDecision })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
   await expect(store.create(input, { ...options, participation: { ...participation, hostId: 'other' }, initialDecision })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
   await expect(store.create({ ...input, title: 'Replaced' }, { ...options, initialDecision })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
   expect(published).not.toHaveBeenCalled()
@@ -86,8 +90,10 @@ it.each([true, false])('only the original creation can fill a missing routing de
   expect(saved.replayed).toBeUndefined()
   expect(saved.revision).toBe(prior.revision + 1)
   expect(saved.demand.updatedAt).toBeGreaterThan(prior.demand.updatedAt)
-  expect(saved.demand).toMatchObject({ ...prior.demand, decisions: [initialDecision], updatedAt: saved.demand.updatedAt })
+  expect(saved.demand).toMatchObject({ ...prior.demand, decisions: [{ ...initialDecision, id: 'routing:create' }], updatedAt: saved.demand.updatedAt })
   expect(await store.create(input, retry)).toEqual({ ...saved, replayed: true })
+  const replacedId = { ...initialDecision, id: 'another-decision' }
+  expect(await store.create(input, { ...retry, initialDecision: replacedId })).toEqual({ ...saved, replayed: true })
   await expect(store.create(input, { ...retry, initialDecision: { ...initialDecision, actorId: null } })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
   expect(published).toHaveBeenCalledTimes(1)
   expect(await openDemandStore({ root }).get(saved.demand.id)).toEqual(saved.demand)

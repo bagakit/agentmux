@@ -1,4 +1,5 @@
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
+import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { nonSessionCreation } from './helpers/non-session-creation.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
@@ -83,6 +84,39 @@ it('public Goal creation commits its routing decision in one snapshot and only c
   expect(changes).toHaveBeenCalledTimes(1)
   expect(await openDemandStore({ root: store.root }).snapshot()).toEqual(reopened)
   expect((await fs.readdir(store.root)).sort()).toEqual(['store.json', 'store.lock'])
+  const updated = await rpc.call('goal.update', { goalId: created.goal.id, operationId: 'original-update',
+    expectedUpdatedAt: created.goal.updatedAt, patch: { description: 'Updated' },
+    decision: { input: 'Updated routing', risk: 'low', confirmation: 'user', candidates: [], selectedProjectId: null, wikiVersion: null } }, context)
+  expect(updated.goal.decisions).toMatchObject([decision, { ...decision, id: 'routing:original-update', question: 'Updated routing' }])
+})
+
+it('public Goal retries can fill a missing routing decision only for the original user or Agent source', async () => {
+  const core = await rpcOwnerFixture(['original-author'])
+  const configurationPath = join(core.root, 'configuration.json')
+  await fs.writeFile(configurationPath, '{}')
+  const owner = createHostGoals({ configurationPath, projects: async () => [],
+    runtime: () => ({ client: core.client, ownerIdentity: () => ({ runtimeId: 'original-runtime' }) }) as never,
+    coreCall: async () => { throw Error('Goal creation must not dispatch work.') } })
+  cleanup.push(() => owner.dispose(), core.close)
+  const rpc = new AgentMuxRpcService({ coreClients: core.coreClients, goalControl: owner.execute })
+  const agent = { caller: core.credentials }
+  for (const actorId of [null, core.credentials.agentSessionId]) {
+    const goalId = actorId ? 'agent-goal' : 'user-goal'
+    const input = { operationId: 'create-' + goalId, title: 'Original request', risk: 'low', confirmation: 'user' } as const
+    const discussionOperationId = await goalPmoOperation({ goalId, creationOperationId: input.operationId }, 'create')
+    const prior = await seedStoredDemand(owner.demands, { id: goalId, title: input.title }, {
+      operationId: input.operationId, discussionOperationId, creationOrigin: { requesterAsSupervisor: false },
+      ...(actorId ? { participation: { kind: 'create', agentSessionId: actorId, hostId: 'local', entryPoint: 'goal.create' } } : {}),
+    })
+    const original = actorId ? agent : context
+    await expect(rpc.call('goal.create', input, actorId ? context : agent)).rejects.toThrow('another author')
+    expect((await owner.demands.snapshot()).revision).toBe(prior.revision)
+    const saved = await rpc.call('goal.create', input, original)
+    expect(saved.goal).toMatchObject({ id: goalId, participations: prior.demand.participations,
+      decisions: [{ id: 'routing:' + input.operationId, actorId }] })
+    expect(await rpc.call('goal.create', input, original)).toEqual(saved)
+    expect((await openDemandStore({ root: owner.demands.root }).snapshot()).revision).toBe(prior.revision + 1)
+  }
 })
 
 it('confirms only the retained creation Run and preserves the same original creation source on repeat', async () => {
