@@ -11,7 +11,7 @@ type Kind = 'replace' | 'withdraw' | 'reinstate'
 type SubjectScope = { kind: 'project' | 'mote' | 'topic' | 'session'; id: string; key: string }
 type Address = { index: FileReadResource; scopeRef: string | SubjectScope; spaceId?: string }
 export type MemoryRequest = Address & (
-  | { action: 'inspect'; includeContent?: boolean }
+  | { action: 'inspect'; includeContent?: boolean | 'entry' }
   | { action: 'begin'; kind: Kind; sourceRef: string; path: string; indexRevision: string; previousLine: string | null; previousTicket?: string; keepLines?: string[] }
   | { action: 'finish'; ticket: string; draft: KnowledgeEdit | null; preserve?: { scopeRef: string; text: string }[] }
 )
@@ -133,8 +133,9 @@ export function parseMemoryRequest(value: unknown): MemoryRequest & { scopeRef: 
   if (index.path.split('/').at(-1) !== 'MEMORY.md') fail('Use MEMORY.md in the original Zone.')
   const base = { index, scopeRef: scopeKey(p.scopeRef), ...(p.spaceId === undefined ? {} : { spaceId: rpcString(p.spaceId, 'Space') }) }
   if (action === 'inspect') {
-    if (p.includeContent !== undefined && typeof p.includeContent !== 'boolean') fail('includeContent must be boolean.')
-    return { ...base, action, ...(p.includeContent ? { includeContent: true } : {}) }
+    const mode = p.includeContent
+    if (mode !== undefined && typeof mode !== 'boolean' && mode !== 'entry') return fail('Choose a boolean or "entry" for includeContent.')
+    return { ...base, action, ...(mode ? { includeContent: mode } : {}) }
   }
   if (action === 'begin') {
     const path = pathOf(p.path)
@@ -242,8 +243,18 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
       // A concurrent withdrawal can arrive while the original is being read.
       if ((await observeKnowledgeFile(client, address(q), q.spaceId)).revision !== index.revision)
         return { ...result, status: 'stale', code: 'INDEX_CHANGED' }
-      return { ...result, status: 'current', recall: 'current', entryRevision: doc.revision,
-        ...(q.includeContent ? { content: doc.content } : {}) }
+      const current: MemoryResult = { ...result, status: 'current', recall: 'current', entryRevision: doc.revision }
+      if (q.includeContent === 'entry') {
+        // An opt-in, self-contained line in the verified original. Never guess a
+        // boundary from prose or expand an ambiguous selection to the whole file.
+        const tag = '- `memory:' + q.scopeRef + '`'
+        const hits = doc.content.split(/\r\n?|\n/u).filter(row => row.startsWith(tag))
+        const row = hits[0]
+        if (hits.length !== 1 || !row?.startsWith(tag + ' ') || !row.slice(tag.length).trim())
+          return { ...current, code: 'ENTRY_NOT_ISOLATED' }
+        return { ...current, content: row }
+      }
+      return q.includeContent ? { ...current, content: doc.content } : current
     }
     if (previous.ticket !== q.ticket || previous.revision !== null) return conflict('STALE_TICKET')
     if (!q.draft) {

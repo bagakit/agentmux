@@ -18,7 +18,7 @@ examples:
 
 ~~~text
 Use the loaded MEMORY.md as a map. If the index was omitted or stale, read it at the original home. Check the original and later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits.
-For [inspect], reuse the first MEMORY.md read’s resource. Use includeContent:true if authorized to read the note. Require current. Reuse that checked text.
+For [inspect], reuse the first MEMORY.md read’s resource. For authorized recall, request includeContent:"entry" only for the relevant scope. Require current. Reuse that checked text.
 
 Would the next ordinary case change? Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope, even without a request to remember. One-off exceptions and proposals leave defaults alone. Resolve aliases and pronouns against the original first. If two subjects fit, ask before writing. For authorized lasting changes use amux knowledge memory --help. Begin before drafting. Use finish receipts for the save. Inspect on uncertainty and before later reuse.
 ~~~
@@ -28,7 +28,7 @@ Would the next ordinary case change? Capture confirmed decisions, preferences, c
 ~~~text
 Check permission to read, disclose and save separately. Even after a handover, read the current linked original before applying it. Match aliases by original ID, across speakers and handoffs. Check project, person, dates and exceptions. Names, copies and expired exceptions cannot change defaults.
 
-For managed notes run amux knowledge memory --input - with action inspect. Require current and match entryRevision. Reuse the first MEMORY.md resource. With full read access, reuse the verified text from includeContent:true. For unregistered notes check the original decision. If navigation fails, search only the relevant topic. A superseded draft cannot fill the gap.
+For managed notes run amux knowledge memory --input - with action inspect. Require current and match entryRevision. Reuse the first MEMORY.md resource. When authorized, use includeContent:"entry" for just the relevant rule. If ENTRY_NOT_ISOLATED, locate the original decision by subject and check its exceptions. Use includeContent:true only when the whole note is needed and authorized. For unregistered notes check the original decision. If navigation fails, search only the relevant topic. A superseded draft cannot fill the gap.
 
 Resolve conflicts by authority, scope and effective date. Ignore retrieval order. Keep unresolved claims out of the decision. Ask only for a missing fact that changes the answer.
 ~~~
@@ -56,7 +56,7 @@ What did the user choose, and what did the task require? Treat inferred reasons 
 ~~~text
 With no new value or no permission, leave the files unchanged. Update the relevant existing note when a conclusion changes. Create one only after confirming that no existing entry fits. Name the affected person or project explicitly. Leave ambiguous references unresolved. Keep one current rule with its scope and exceptions. Link dated evidence and mark superseded versions. For a request to forget, remove the recall text within scope, including stale summaries. Keep at most a source-only withdrawal marker. Preserve unrelated user edits.
 
-For a lasting change in a writable Mote, use amux knowledge memory --help. Read the index and original. Reuse the original scopeRef across Agents and renames. For a new rule about a known object use scopeRef:{kind,id,key} from the confirmed identity and a short rule key. Save the explicit subject, rule and limits in the original. Never substitute the current Session for the subject. For a shared file select the exact old row by subject and rule. On first registration list other reviewed rows for this path in keepLines. Hold ambiguous, duplicate or multi-link target rows. At finish use preserve for each still-current managed neighbor with its exact rule text and scopeRef. Recheck on conflict. Never change keys to bypass it.
+For a lasting change in a writable Mote, use amux knowledge memory --help. Read the index and original. Reuse the original scopeRef across Agents and renames. For a new rule about a known object use scopeRef:{kind,id,key} from the confirmed identity and a short rule key. Save the explicit subject, rule and limits in the original. For a self-contained rule in a shared note, put them together on one line as - `memory:SCOPE` rule, replacing SCOPE with the exact scopeRef returned by begin. Keep multi-line decisions intact. Never substitute the current Session for the subject. For a shared file select the exact old row by subject and rule. On first registration list other reviewed rows for this path in keepLines. Hold ambiguous, duplicate or multi-link target rows. At finish use preserve for each still-current managed neighbor with its exact rule text and scopeRef. Recheck on conflict. Never change keys to bypass it.
 - For a new decision, begin before drafting with its source and the exact old navigation line (previousTicket for a managed scope). This suspends reuse and immediately blocks a withdrawn rule. Reinstate only on fresh approval.
 - For a missing draft, reuse the ticket after checking the source and latest originals.
 - Finish with the exact edit, or null if missing. Use the finish receipts for the saved versions. Inspect on uncertainty or before reuse.
