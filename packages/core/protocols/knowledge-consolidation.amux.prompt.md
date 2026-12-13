@@ -48,7 +48,7 @@ Compare only authorized originals. Check the closest entry and later corrections
 ## method
 
 ~~~text
-Keep single-case evidence visibly limited. For a reusable method, give applicable conditions, concrete steps and failure cases. Include a check, a counterexample and the evidence link. Identify any earlier method it would replace.
+What did the user choose, and what did the task require? Treat inferred reasons as hypotheses. Link the evidence. Use the case to show when and how to change a step, when it could backfire, and how to tell if it helped.
 ~~~
 
 ## integrate
