@@ -14366,9 +14366,15 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       agentSessionId: sessionId,
       createOperationId
     }
-    const retainLauncherRequest = Boolean(launcher && !sourceStart && !pmo && (virtualLauncherDraft ||
-      Object.values(useLauncherState.getState().drafts).some(({ focusProject }) =>
-        focusProject?.placement?.tabId === tabId && focusProject.placement.regionId === regionId)))
+    // A retry from the materialized Region has no virtual draft argument.
+    const drafts = useLauncherState.getState().drafts
+    const projectLauncherId = launcher && !sourceStart && !pmo
+      ? virtualLauncherDraft?.launcherId ?? Object.keys(drafts).find(id => {
+        const reference = drafts[id]?.focusProject?.placement
+        return reference?.tabId === tabId && reference.regionId === regionId
+      }) : undefined
+    const placementAtLaunch = projectLauncherId ? drafts[projectLauncherId]?.focusProject?.placement : undefined
+    const retainLauncherRequest = projectLauncherId !== undefined
     if (virtualLauncherDraft || retainLauncherRequest) {
       try {
         // Core's creation consumes the original Launcher Region. Save it before
@@ -14516,6 +14522,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             }
           : reduced.state
       })
+      if (projectLauncherId && placementAtLaunch && !placement && sameWorkbenchProjectionSelection(placementAtLaunch,
+        { displayWorkspaceId: displayWorkspaceId!, groupId: tabGroupId, tabId, regionId })) {
+        const surface = get().tabs[tabId]?.regions[regionId]
+        if (surface?.kind === 'agent' && surface.phase === 'attached' && surface.sessionId === sessionId)
+          useLauncherState.getState().releaseProjectPlacement(projectLauncherId, placementAtLaunch)
+      }
       if (scratchTopicId) void get().refreshScratchTopics(resourceWorkspace.id, true, scratchTopicId)
       // 只有启动成功、region 从 launcher 变成 agent 之后，才清掉这条 launcher 草稿——此刻它已失去归属。
       // 失败路径（下方 catch → reduceSessionLaunchFailed）绝不清：region 会翻回 launcher 且沿用同一个

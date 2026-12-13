@@ -1,4 +1,5 @@
 import type { NoteCreationReceipt } from './note-creation'
+import type { WorkbenchProjectionSelection } from './workbench-projection'
 import { useSyncExternalStore } from 'react'
 import { patchScheduleDraft, type ScheduleDraft } from './schedule-draft'
 import type { MoteIdeaSchedulePreparation } from './mote-idea-request'
@@ -43,7 +44,7 @@ export type LauncherDraft = { topicRequest?: string | undefined; browser: string
   focusProject?: {
     agentWorkspaceId?: string | null
     executorId?: string
-    placement?: import('./workbench-projection').WorkbenchProjectionSelection
+    placement?: WorkbenchProjectionSelection
   }
   /** Browser-owned unsent creation options share this existing utility-draft persistence owner. */
   browserAgent?: { executorId?: string; split?: SplitDirection; hostId?: string }
@@ -54,6 +55,15 @@ export const EMPTY_LAUNCHER_DRAFT: LauncherDraft = { browser: '', note: '' }
 export function hasProjectDraft(draft: LauncherDraft | undefined): boolean {
   return Boolean(draft && (draft.prompt || draft.names?.agentName || draft.names?.tabName ||
     draft.focusProject?.executorId || Object.keys(draft.optionsByProvider ?? {}).length))
+}
+
+// A late reply may only retire the exact placement observed by this launch.
+// A newer placement, task and execution preferences belong to the next request.
+function afterProjectPlacement(draft: LauncherDraft, consumed: WorkbenchProjectionSelection): LauncherDraft {
+  if (draft.focusProject?.placement !== consumed) return draft
+  const { focusProject, ...remaining } = draft
+  const { placement: _, ...preferences } = focusProject
+  return Object.keys(preferences).length ? { ...remaining, focusProject: preferences } : remaining
 }
 
 type LauncherState = {
@@ -92,7 +102,8 @@ type LauncherState = {
   setFocusProject(launcherId: string, value: NonNullable<LauncherDraft['focusProject']>): boolean
   setAgentOption(launcherId: string, providerId: string, optionId: string, choiceId: string | null): boolean
   setTopicRequest(launcherId: string, topicId: string | undefined): void
-  placeProjectDraft(from: string, to: string): 'placed' | 'empty' | 'occupied' | 'unread'
+  releaseProjectPlacement(launcherId: string, consumed: WorkbenchProjectionSelection): void
+  placeProjectDraft(from: string, to: string, consumedPlacement?: WorkbenchProjectionSelection): 'placed' | 'empty' | 'occupied' | 'unread'
   copyUtilityDraft(fromLauncherId: string, toLauncherId: string): boolean
   clearAgentInputsIfUnchanged(launcherId: string, submitted: Pick<LauncherDraft, 'prompt' | 'focusTask' | 'names' | 'optionsByProvider'>): boolean
   setNoteCreation(launcherId: string, receipt: NoteCreationReceipt): boolean
@@ -347,11 +358,21 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
       ...(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT), topicRequest
     } } }))
   },
-  placeProjectDraft(from, to) {
-    const { drafts } = get()
-    const draft = drafts[from], target = drafts[to]
-    if (!draft || !hasProjectDraft(draft)) return 'empty'
+  releaseProjectPlacement(launcherId, consumed) {
+    const { drafts } = get(), original = drafts[launcherId]
+    if (!storageReadConfirmed || !original) return
+    const next = afterProjectPlacement(original, consumed)
+    if (next === original) return
+    try { set({ drafts: { ...drafts, [launcherId]: next } }) }
+    catch { reportStorageIssue('The Agent started, but the saved Launcher placement is unconfirmed.') }
+  },
+  placeProjectDraft(from, to, consumedPlacement) {
+    // Neither side is known to be empty until the original document was read.
     if (!storageReadConfirmed) return 'unread'
+    const { drafts } = get()
+    const draft = drafts[from], original = drafts[to]
+    if (!draft || !hasProjectDraft(draft)) return 'empty'
+    const target = original && consumedPlacement ? afterProjectPlacement(original, consumedPlacement) : original
     if (hasProjectDraft(target) || target?.focusProject || target?.focusTask || target?.sourceExecution !== undefined) return 'occupied'
     // A location-free draft only owns Agent fields. Carry no routing, tool or
     // execution state into the chosen Zone, and preserve its utility drafts.
