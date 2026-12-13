@@ -11,7 +11,7 @@ import type { MoteConversationIdentity } from './mote-conversation-identity'
 import type { SpaceZoneBindings } from '../../../shared/space-addresses'
 
 /** Desktop appearance stays outside the shared UI's speaker identity contract. */
-export type FocusDescribeSpeaker = (speaker: ConversationSpeaker) => ReturnType<DescribeSpeaker> & { mote?: MoteConversationIdentity }
+export type FocusDescribeSpeaker = (speaker: ConversationSpeaker) => ReturnType<DescribeSpeaker> & { mote?: MoteConversationIdentity; executorId?: string }
 
 type SpeakerSnapshot = {
   sessions: readonly SessionSnapshot[]
@@ -37,7 +37,7 @@ export function createConversationSpeakerFactsSelector(speakerIds: readonly stri
       const sender = sessions.get(id)
       const timeline = state.timelines[id]
       facts.push(state.agentNames[id], sender?.kind, sender?.label, sender?.hostId, sender?.workspacePath,
-        sender?.kind === 'agent' ? sender.providerId : undefined,
+        sender?.kind === 'agent' ? sender.providerId : undefined, sender?.kind === 'agent' ? sender.executorId : undefined,
         timeline, timeline?.revision, timeline?.items, timeline?.items.length)
     }
     if (previous && facts.every((fact, i) => fact === previous![i])) return value
@@ -51,7 +51,7 @@ export function createConversationSpeakerFactsSelector(speakerIds: readonly stri
       const workspace = workspaces.find(item => item.hostId === sender.hostId && item.path === sender.workspacePath)
       const projectRoot = workspace ? workspaces.find(item => item.hostId === workspace.hostId &&
         item.path === (workspace.repoPath ?? workspace.path) && item.kind === 'folder') : undefined
-      return [id, state.agentNames[id], sender.label, sender.providerId, sender.hostId, sender.workspacePath,
+      return [id, state.agentNames[id], sender.label, sender.providerId, sender.executorId, sender.hostId, sender.workspacePath,
         firstPromptFromTimeline(state.timelines[id]), workspace?.id, workspace?.repoPath, workspace?.branch,
         workspace?.name, projectRoot?.id, projectRoot?.name]
     })]
@@ -65,7 +65,7 @@ export function createConversationSpeakerMetadataReader(snapshot: SpeakerSnapsho
   let projects: Map<string, WorkspaceProject> | undefined
   const sourceTopics = scratchTopicsForConfig(snapshot.config, snapshot.scratchTopicSnapshots)
   const contexts = new Map<string, { project: ConversationSenderDetails['project']; mote: MoteConversationIdentity | undefined }>()
-  return (sessionId: string, promptTitle?: string): (Omit<ConversationSenderDetails, 'goals'> & { mote?: MoteConversationIdentity }) | undefined => {
+  return (sessionId: string, promptTitle?: string): (Omit<ConversationSenderDetails, 'goals'> & { mote?: MoteConversationIdentity; executorId?: string }) | undefined => {
     const sender = sessions.get(sessionId)
     if (!sender || sender.kind !== 'agent') return undefined
     const resource = JSON.stringify([sender.hostId, sender.workspacePath])
@@ -92,6 +92,7 @@ export function createConversationSpeakerMetadataReader(snapshot: SpeakerSnapsho
         promptTitle, firstPrompt: promptTitle ? undefined : firstPromptFromTimeline(snapshot.timelines?.[sender.id]),
         fallbackLabel: sender.label, providerLabel: sender.providerId }),
       providerId: sender.providerId,
+      ...(sender.executorId ? { executorId: sender.executorId } : {}),
       createdAt: sender.createdAt,
       ...(context.mote ? { mote: context.mote } : {}),
       ...(context.project ? { project: context.project } : {})

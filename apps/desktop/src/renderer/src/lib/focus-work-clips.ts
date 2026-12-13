@@ -28,6 +28,28 @@ export function focusClipText(body: string) {
   return splitPastedImageReferences(body.slice(0, 16384)).flatMap(part => part.kind === 'text' ? [part.text] : []).join(' ').trim()
 }
 
+function hasHiddenParts({ contentParts, input, original }: AgentConversationRecord) {
+  const hidden = (part: typeof contentParts[number]) => part.contentRole !== undefined ||
+    part.contentEligibility === 'private' || part.contentEligibility === 'unconfirmed'
+  return contentParts.some(hidden) || input?.contentParts.some(hidden) ||
+    (original.kind === 'native' && original.item.contentParts.some(hidden))
+}
+
+// A recorded peer can speak in the conversation. It must never supply the
+// working interval's caption, which belongs to the agent on this track.
+export function focusPeerExcerpt(record: AgentConversationRecord) {
+  const { original, input, author } = record
+  if (record.role !== 'message' || author?.kind !== 'agent' || author.agentSessionId === record.agentSessionId ||
+    original.kind === 'deferred' || input?.declaredTrigger || hasHiddenParts(record)) return
+  if (original.kind === 'captured') {
+    const item = original.item
+    if (item.contentEligibility === 'private' || item.contentEligibility === 'unconfirmed' ||
+        item.a2aNotificationId || capturedClipHints(item)?.displaySkipClip) return
+  }
+  if (original.kind === 'native' && original.item.conversation?.adoptedInput?.trigger) return
+  return capturedTimelineExcerpt(focusClipText(parseAgentMuxMessagePrefix(record.content)?.body ?? record.content))?.trim()
+}
+
 /** The time proves coincidence, not causation. Only eligible records can
  * contribute a lazy resource reference. This projection never reads bytes. */
 export function focusClipCues(records: readonly AgentConversationRecord[], sessionId: string, framesFor?: FocusFrameSource): readonly FocusClipCue[] {
@@ -45,9 +67,7 @@ export function focusClipCues(records: readonly AgentConversationRecord[], sessi
     if (captured?.contentEligibility === 'private' || captured?.contentEligibility === 'unconfirmed' ||
         hints?.displaySkipClip || captured?.a2aNotificationId || native?.conversation?.adoptedInput?.trigger ||
         (reply && (captured && captured.status !== 'complete' || native?.messagePhase === 'progress'))) continue
-    const hidden = (part: typeof contentParts[number]) => part.contentRole !== undefined ||
-      part.contentEligibility === 'private' || part.contentEligibility === 'unconfirmed'
-    if (contentParts.some(hidden) || input?.contentParts.some(hidden) || native?.contentParts.some(hidden)) continue
+    if (hasHiddenParts(record)) continue
     const key = captured?.inputRef ?? native?.conversation?.adoptedInput?.key ?? input?.inputRef
     if (key && key.agentSessionId !== sessionId) continue
     const frames = framesFor?.(record)
@@ -74,6 +94,7 @@ export function addFocusKeyframes(cues: readonly FocusClipCue[], frames: readonl
 type CueSource = FocusClipCue['source']
 type Shot = { frame: TimelineFrame; source: CueSource; at: number; text: string; order: number }
 export type FocusClip = FocusClipCue & {
+  dialogue: readonly FocusClipCue[]
   query?: FocusClipCue
   reply?: FocusClipCue
   counts: Record<CueSource, number>
@@ -115,7 +136,10 @@ export function focusClipStory(cues: readonly FocusClipCue[]): FocusClip | undef
   // should not erase the question that explains this interval.
   const caption = reply && !reply.attachmentOnly ? reply : query ?? reply ?? cues[0]!
   const source = filmPriority.find(kind => bySource[kind].length)
-  const story = { ...caption, ...(query && { query }), ...(reply && { reply }), counts }
+  // Retain the opening question and a bounded tail of already qualified excerpts.
+  const spoken = cues.filter(cue => cue.source !== 'Keyframe')
+  const dialogue = spoken.length <= 12 ? spoken : [spoken[0]!, ...spoken.slice(-11)]
+  const story = { ...caption, dialogue, ...(query && { query }), ...(reply && { reply }), counts }
   if (!source) return { ...story, shots: [] }
   // Reserve room for a reply even after a large upload. Auto captures
   // never displace an original image. Keep equal timestamps stable.

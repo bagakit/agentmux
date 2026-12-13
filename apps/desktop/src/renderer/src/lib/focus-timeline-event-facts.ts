@@ -1,3 +1,4 @@
+import type { FocusMessageLine } from './focus-message-context'
 import type { FocusClipCue, FocusClip } from './focus-work-clips'
 import { formatDuration } from '@agentmux/client-ui/conversation-time'
 import type { AgentFocusHistoryIdentity } from './agent-focus'
@@ -13,6 +14,10 @@ export type FocusTimelineEventFacts = {
   time: string
   duration?: string
   lines?: { source: 'Query' | 'Reply'; text: string; at: string; count: number }[]
+  dialogue?: { source: 'Query' | 'Reply'; text: string; at: string }[]
+  nearby?: readonly FocusMessageLine[]
+  recap?: string
+  omitted?: number
   frames?: FocusClipCue['frames']
   project: string
   note: string
@@ -41,6 +46,11 @@ export function focusClipDetails(clip: FocusClip, time: FocusTimeFormatters) {
   }
   return {
     ...(lines.length && { lines }),
+    ...(clip.dialogue.length > lines.length && {
+      recap: clip.text,
+      dialogue: clip.dialogue.flatMap(cue => cue.source === 'Keyframe' ? [] : [{ source: cue.source, text: cue.text, at: time.clock(cue.at) }]),
+      omitted: clip.counts.Query + clip.counts.Reply - clip.dialogue.length
+    }),
     ...(clip.shots.length && { frames: clip.shots.map(({ frame, source, at, text }) =>
       source === 'Keyframe' ? frame : { ...frame, label: `${source} · ${time.clock(at)} · ${clip.counts[source] > 1 ? text : frame.label}` }) })
   }
