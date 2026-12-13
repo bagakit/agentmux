@@ -10,6 +10,9 @@ export const personalSchema = `
     generation INTEGER NOT NULL DEFAULT 1, cursor TEXT, collected INTEGER, more INTEGER NOT NULL DEFAULT 0, issue TEXT,
     range_start INTEGER, range_end INTEGER, replay_cursor TEXT,
     requires_confirmation INTEGER NOT NULL DEFAULT 0, display_name TEXT);
+  CREATE TABLE IF NOT EXISTS personal_topic_pages (
+    source TEXT NOT NULL REFERENCES personal_sources(source), topic TEXT NOT NULL,
+    generation TEXT NOT NULL, cursor TEXT, PRIMARY KEY(source,topic)) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS personal_checks (
     source TEXT PRIMARY KEY REFERENCES personal_sources(source), due INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS by_due_check ON personal_checks(due);
@@ -178,8 +181,8 @@ export class PersonalSources {
     return saved
   }
 
-  access(source: ContextSource, expected?: number) {
-    const row = this.row(source)
+  access(source: ContextSource, expected?: number, expectedRevision?: string) {
+    const row = this.row(source, expectedRevision ? { expectedRevision } : undefined)
     if (!row.enabled || expected !== undefined && row.generation !== expected)
       throw new AgentMuxError('Check personal collection for this exact account and channel. Saved items remain available.', 'CONTROL_PERMISSION_DENIED')
     return { source, generation: row.generation, retention: row.retention }

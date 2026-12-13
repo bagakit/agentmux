@@ -10,9 +10,11 @@ import { moteTargetKey as targetKey } from '../mote-main-observation.js'
 import { hitVersionIndex } from '../automation-rules.js'
 import { AutomationJournal, describeRecordedHooks } from '../automation-hook-journal.js'
 import { ConversationAvatars } from './human/conversation-avatars.js'
-import { sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
+import { sourceConflict, sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
 import { appendSignals, personalSignal, publicSignal, signalSchema, visibility, historyPage } from './human/signals.js'
 
+type TopicRequest = { source: ContextSource; anchor: number; expectedRevision: string }
+type TopicPosition = { id: string; threadId: string; cursor: string | null; generation: string | null }
 type Grant = UserContextParamsMap['context.subscribe']
 type Approval = UserContextParamsMap['context.approve']
 export const contextQuotaIssue = 'Context storage quota reached. New facts remain pending until the configured quota is reviewed.'
@@ -431,10 +433,69 @@ export class ContextStore {
   }
   item({ source, sequence }: UserContextParamsMap['context.item']) {
     this.sources.info(source)
+    return { source, sequence, event: this.currentSignal(source, sequence) }
+  }
+  private currentSignal(source: ContextSource, sequence: number) {
     const { table } = visibility(undefined,true)
     const row = this.db.prepare(`SELECT data FROM ${table} WHERE source=? AND seq=?`).get(sourceKey(source),sequence)
     if (!row) throw new AgentMuxError('Read the current item from context history on this source.', 'INVALID_CONTROL_REQUEST')
-    return { source, sequence, event: personalSignal(JSON.parse(String(row.data))) }
+    return personalSignal(JSON.parse(String(row.data)))
+  }
+  beginTopic(request: TopicRequest) {
+    return this.transaction(db => {
+      const { position } = this.topicPosition(request)
+      // Claim an empty first page before reading. A newer first read can
+      // replace this claim even after a crash. Its completion must never
+      // make an older read look current again by deleting the last cursor.
+      if (position.cursor === null) {
+        position.generation = randomUUID()
+        db.prepare(`INSERT INTO personal_topic_pages(source,topic,generation) VALUES (?,?,?)
+          ON CONFLICT(source,topic) DO UPDATE SET generation=excluded.generation`)
+          .run(sourceKey(request.source), position.threadId, position.generation)
+      }
+      return position
+    })
+  }
+  abandonTopic(request: TopicRequest, position: TopicPosition) {
+    if (position.cursor !== null || this.closed) return
+    this.db.prepare('DELETE FROM personal_topic_pages WHERE source=? AND topic=? AND generation=? AND cursor IS NULL')
+      .run(sourceKey(request.source), position.threadId, position.generation)
+  }
+  // A local sequence identifies an exact current message, never a platform cursor.
+  // Another message in the same topic may resume its page after a restart.
+  topicPosition({ source, anchor, expectedRevision }: TopicRequest, prior?: TopicPosition) {
+    const access = this.sources.access(source, undefined, expectedRevision)
+    if (access.retention !== 'full')
+      throw new AgentMuxError('Enable full messages for this source before importing replies.', 'CONTROL_PERMISSION_DENIED')
+    const { id, threadId, deleted } = this.currentSignal(source, anchor)
+    if (deleted || !threadId)
+      throw new AgentMuxError('Choose a current message with a confirmed topic.', 'INVALID_CONTROL_REQUEST')
+    const row = this.db.prepare('SELECT generation,cursor FROM personal_topic_pages WHERE source=? AND topic=?')
+      .get(sourceKey(source), threadId) as { generation: string; cursor: string | null } | undefined
+    const position = { id, threadId, cursor: row?.cursor ?? null, generation: row?.generation ?? null }
+    if (prior && (prior.id !== id || prior.threadId !== threadId || prior.generation !== position.generation)) sourceConflict()
+    return { access, position }
+  }
+  appendTopic(request: TopicRequest, prior: TopicPosition, page: { cursor: string; more: boolean; events: ContextSignal[] }) {
+    const result = this.transaction(db => {
+      // BEGIN IMMEDIATE serialises this compare-and-swap, including explicit
+      // restarts that may receive the same opaque token from the connector.
+      const { access } = this.topicPosition(request, prior)
+      const key = sourceKey(request.source)
+      let written = 0
+      const admission = this.runContextPage(db, page.events, events => {
+        written = appendSignals(db, key, access, events)
+        if (page.more) db.prepare('UPDATE personal_topic_pages SET generation=?,cursor=? WHERE source=? AND topic=?')
+          .run(randomUUID(), page.cursor, key, prior.threadId)
+        else db.prepare('DELETE FROM personal_topic_pages WHERE source=? AND topic=?').run(key, prior.threadId)
+      }, deleted => { appendSignals(db, key, access, deleted) })
+      if (!admission.advance) return
+      return { ...this.sources.info(request.source),
+        topicPage: { anchor: request.anchor, received: page.events.length, written, more: page.more } }
+    })
+    // Preserve eligible retractions from the same page even when quota denied the rest.
+    if (!result) throw new AgentMuxError(contextQuotaIssue, 'CONTROL_UNAVAILABLE')
+    return result
   }
   events(subscription: ContextSubscription, after = subscription.reviewed, limit = 10) {
     return { subscription, ...historyPage(this.db,sourceKey(subscription.source),after,limit,subscription.scope) }

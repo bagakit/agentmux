@@ -22,6 +22,10 @@ export class HumanContext {
   }
 
   async personal(input: UserContextParamsMap['context.collect'], caller: UserContextCaller): Promise<UserContextResultMap['context.collect']> {
+    if (input.topic) {
+      if (!input.expectedRevision) sourceConflict()
+      return this.collectTopic(input.source, input.topic, input.expectedRevision, caller)
+    }
     const access = this.store.sources.access(input.source)
     const current = async () => {
       await caller.assertCurrent()
@@ -31,6 +35,40 @@ export class HumanContext {
     await current()
     // A joined check or unconfirmed page supplies source status only.
     return receipt ?? this.store.sources.info(input.source)
+  }
+
+  // A topic is user initiated and owns its own page. It never joins the
+  // regular checker, a dated backfill or a shared subscription.
+  private async collectTopic(source: Collection['source'], topic: NonNullable<UserContextParamsMap['context.collect']['topic']>,
+    expectedRevision: string, caller: UserContextCaller) {
+    const channel = this.options.channel(source.adapterId)
+    if (!channel.collectTopic || !channel.capabilities?.includes('topic-history'))
+      throw new AgentMuxError('This connector does not support importing topic replies.', 'CONTROL_UNAVAILABLE')
+    const request = { source, anchor: topic.anchor, expectedRevision }
+    const position = this.store.beginTopic(request)
+    const { id, threadId } = position
+    const cursor = topic.restart ? null : position.cursor
+    const current = async () => {
+      await caller.assertCurrent()
+      this.store.topicPosition(request, position)
+    }
+    try {
+      let response: Awaited<ReturnType<typeof channel.collectTopic>>
+      try {
+        response = await channel.collectTopic({ ...source }, { id, threadId }, cursor, current, caller.signal)
+      } catch (error) {
+        await current()
+        throw new AgentMuxError(contextCollectionIssue(error) ?? 'Topic page unavailable. Retry this topic or restart from its first page.', 'CONTROL_UNAVAILABLE')
+      }
+      await caller.assertCurrent()
+      const page = verifiedPage(response, cursor)
+      if (page.events.some(event => event.threadId !== threadId))
+        throw new AgentMuxError('The connector returned messages outside this topic.', 'CONTROL_PROTOCOL_ERROR')
+      return this.store.appendTopic(request, position, page)
+    } catch (error) {
+      this.store.abandonTopic(request, position)
+      throw error
+    }
   }
 
   async collect(access: Collection, restart: boolean, current: () => Promise<void>, signal?: AbortSignal,
