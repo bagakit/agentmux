@@ -505,6 +505,98 @@ it('keeps an exact Source visit when that identity folds into the ordinary proje
   expect(visits.has('unknown')).toBe(false)
 })
 
+it('ranks the whole folder and shows the same clock when a managed Topic leads it', async () => {
+  const { firstProject, at, before } = await independentContainerScene()
+  const spaceId = directoryIdentity(firstProject.hostId, firstProject.repoPath ?? firstProject.path)
+  const { zoneId } = source(topicBy('a'))
+  await act(async () => useAppStore.setState({
+    spaceZoneBindings: { ...bindings, [zoneId]: { ...bindings[zoneId]!, relations: { [spaceId]: true } } },
+    sessions: before.sessions.map(row => row.id === 'second-project' && row.kind === 'agent'
+      ? { ...row, semanticStatus: { ...row.semanticStatus!, stateEnteredAt: at + 3500 } } : row)
+  }))
+  const stamp = () => laneFor('project').querySelector('time')!
+  expect(containerOrder()).toEqual([firstProject.id, 'second-project', 'Engineering'])
+  expect(stamp().dateTime).toBe(new Date(at + 4000).toISOString())
+  await search('Task project')
+  expect(card('hot-topic')).toBeNull()
+  expect(stamp().dateTime).toBe(new Date(at + 4000).toISOString())
+  await search('')
+  await act(async () => useAppStore.setState(state => ({ agentFocus: { ...state.agentFocus, execution: {
+    sessionId: null, history: [{ sessionId: 'hot-topic', focusedAt: at + 8000, identity: {
+      name: 'Task hot-topic', hostId: 'local', providerId: 'codex', kind: 'agent' as const, workspacePath: topicBy('a').directoryPath } }]
+  } } })))
+  await focusScanAction(host, 'Recent interaction')
+  expect(stamp().getAttribute('aria-label')).toContain('Last interaction')
+  expect(stamp().dateTime).toBe(new Date(at + 8000).toISOString())
+  await act(async () => useAppStore.setState({ sessions: before.sessions.map(row =>
+    row.kind === 'agent' && row.id === 'project' ? { ...row, semanticStatus: { ...row.semanticStatus!, stateEnteredAt: at + 9000 } } : row) }))
+  const topicStamp = () => laneFor('hot-topic').querySelector('time')!.dateTime
+  expect(topicStamp()).toBe(new Date(at + 8000).toISOString())
+  await search('Task hot-topic')
+  expect(card('project')).toBeNull()
+  expect(topicStamp()).toBe(new Date(at + 9000).toISOString())
+  expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+})
+
+it('holds the merged project in one slot while its nested Topic is being read', async () => {
+  const { firstProject, at, before } = await independentContainerScene()
+  const spaceId = directoryIdentity(firstProject.hostId, firstProject.repoPath ?? firstProject.path)
+  const { zoneId } = source(topicBy('a'))
+  await act(async () => useAppStore.setState({ spaceZoneBindings: {
+    ...bindings, [zoneId]: { ...bindings[zoneId]!, relations: { [spaceId]: true } }
+  } }))
+  const topic = card('hot-topic')
+  await act(async () => topic.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
+  await act(async () => useAppStore.setState({ sessions: before.sessions.map(row =>
+    row.kind === 'agent' && (row.id === 'second-project' || row.id === 'cold-topic')
+      ? { ...row, semanticStatus: { ...row.semanticStatus!, stateEnteredAt: at + (row.id === 'cold-topic' ? 7000 : 6000) } } : row) }))
+  expect(containerOrder()).toEqual([firstProject.id, 'Engineering', 'second-project'])
+  await act(async () => topic.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })))
+  expect(containerOrder()).toEqual(['Engineering', 'second-project', firstProject.id])
+  expect(card('hot-topic')).toBe(topic)
+})
+
+it('preserves distinct unresolved lanes when their project cannot be confirmed', async () => {
+  const { scan } = readCollectionLanes()
+  const project = scan.find(lane => !lane.topicId && !lane.collection)!
+  const lanes = ['one', 'two'].map(id => ({ ...project, id, name: id, locationUnconfirmed: true }))
+  await act(async () => root.render(<OriginalFocusRoute lanes={lanes} visible />))
+  expect(renderedRouteKeys()).toEqual(['one', 'two'])
+})
+
+it('releases a clicked project when the pointer leaves without blurring its button', async () => {
+  const { firstProject, at, before } = await independentContainerScene()
+  const button = laneFor('project').querySelector<HTMLButtonElement>('[data-focus-project-scope-control]')!
+  const pointer = (type: string) => button.dispatchEvent(new MouseEvent(type, { bubbles: true }))
+  await act(async () => later.focus())
+  await act(async () => { pointer('pointerover'); pointer('pointerdown'); button.focus(); pointer('pointerup') })
+  await act(async () => useAppStore.setState({ sessions: before.sessions.map(row => row.id === 'project' && row.kind === 'agent'
+    ? { ...row, semanticStatus: { ...row.semanticStatus!, stateEnteredAt: at + 7000 } } : row) }))
+  expect(containerOrder()[0]).toBe('Research')
+  await act(async () => { pointer('pointerout') })
+  expect(containerOrder()[0]).toBe(firstProject.id)
+  expect(document.activeElement).toBe(button)
+})
+
+it('keeps project activity order and header clocks independent of a finite card interaction filter', async () => {
+  const { firstProject, at } = await independentContainerScene()
+  const visit = (sessionId: string, focusedAt: number) => ({ sessionId, focusedAt,
+    identity: { name: sessionId, hostId: 'local', providerId: 'codex', kind: 'agent' as const, workspacePath: firstProject.path } })
+  await act(async () => useAppStore.setState(state => ({ agentFocus: { ...state.agentFocus, execution: {
+    sessionId: null, history: [visit('project', at + 9000), visit('hot-topic', at + 1000)]
+  } } })))
+  const menu = await openFocusFilters(host)
+  const slider = menu.querySelector<HTMLInputElement>('input[type="range"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '0')
+    slider.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(containerOrder()).toEqual(['Research', firstProject.id])
+  expect(laneFor('hot-topic').querySelector('time')!.dateTime).toBe(new Date(at + 4000).toISOString())
+  expect(laneFor('project').querySelector('time')!.dateTime).toBe(new Date(at + 3000).toISOString())
+  expect(card('project').querySelector('time')!.dateTime).toBe(new Date(at + 9000).toISOString())
+})
+
 it('lets an exact visit lift its group without inventing task activity or mixing Hosts', async () => {
   const { firstProject, at } = await independentContainerScene()
   const visit = (sessionId: string, hostId: string, focusedAt: number) => ({ sessionId, focusedAt,
