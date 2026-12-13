@@ -297,6 +297,53 @@ it('renders a failed date page once, retries the same cursor and shows recovered
   expect(log()).not.toContain('Page not confirmed.')
 })
 
+it('shows the first saved messages before the next page resolves, while avoiding a local reread on every page', async () => {
+  sources = [{ ...base, source: first }]
+  const partial = { ...base, source: first, coverage: 'partial' as const, more: true, page: { received: 3, written: 1 } }
+  let firstWrite!: (result: UserContextResultMap['context.collect']) => void
+  let nextWrite!: (result: UserContextResultMap['context.collect']) => void
+  let finish!: (result: UserContextResultMap['context.collect']) => void
+  collect.mockResolvedValueOnce({ ...partial, revision: 'r2', page: { received: 3, written: 0 } })
+    .mockReturnValueOnce(new Promise(resolve => { firstWrite = resolve }))
+    .mockReturnValueOnce(new Promise(resolve => { nextWrite = resolve }))
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await dom.render(<HumanInbox />)
+  await dom.click('.hi-row')
+  await click('Collect now')
+  expect(log()).not.toContain('No saved messages')
+  expect(rail()[0]?.textContent).toContain('Collecting')
+  expect(history).toHaveBeenCalledOnce()
+  history.mockResolvedValueOnce({ source: first, next: null, events: [latest] })
+  await act(async () => firstWrite({ ...partial, revision: 'r3' }))
+  expect(history).toHaveBeenCalledTimes(2)
+  expect(log()).toContain(latest.text)
+  expect(log()).toContain('Collecting')
+  await act(async () => nextWrite({ ...partial, revision: 'r4' }))
+  expect(history).toHaveBeenCalledTimes(2)
+  await act(async () => finish({ ...base, source: first, revision: 'r5', page: { received: 2, written: 2 } }))
+  expect(history).toHaveBeenCalledTimes(3)
+  expect(log()).toContain('11 received · 4 new or updated')
+  expect(rail()[0]?.textContent).not.toContain('Collecting')
+})
+
+it('offers independent dates alongside retry after a regular failure, and distinguishes the date receipt', async () => {
+  sources = [{ ...base, source: first, coverage: 'partial', issue: 'Regular check failed.' }]
+  collect.mockImplementationOnce(async ({ range }) => ({
+    ...base, source: first, revision: 'dated', range: range!, page: { received: 2, written: 1 }
+  }))
+  await dom.render(<HumanInbox />)
+  await dom.click('.hi-row')
+  expect(log()).toContain('Retry page')
+  expect(log()).not.toContain('Restart this window')
+  await dom.click('.hi-collect-actions button')
+  expect(dom.container.querySelector('.hi-import')?.textContent).toContain('regular check')
+  await click('Collect date range')
+  expect(collect.mock.calls).toEqual([[{ source: first, expectedRevision: 'r1', range: expect.any(Object) }]])
+  expect(log()).toContain('2 received · 1 new or updated')
+  expect(log()).toContain('Regular check not retried')
+  expect(configure).not.toHaveBeenCalled()
+})
+
 it('chains only the confirmed next revision and pauses at a page boundary', async () => {
   sources = [{...base,source:first}]
   const partial = {...base,source:first,coverage:'partial' as const,more:true,page:{received:5,written:4}}

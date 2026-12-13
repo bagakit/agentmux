@@ -40,6 +40,9 @@ beforeEach(() => {
     else if (method === 'context.discover') result = { adapterId: source.adapterId, accountId: source.accountId,
       conversations: [{ channelId: source.channelId, name: 'Design review' }], next: null }
     else if (method === 'context.source') result = await submit(input as UserContextParamsMap['context.source'])
+    else if (method === 'context.sources') result = { sources: [], next: null }
+    else if (method === 'context.history') result = { source, events: [], next: null }
+    else if (method === 'context.collect') result = { ...saved, page: { received: 0, written: 0 } }
     else throw Error('Unexpected operation ' + method)
     return result as UserContextResultMap[M]
   })
@@ -83,7 +86,7 @@ it('searches the verified account on demand and hands one private on-demand sour
   expect(submit.mock.calls).toEqual([[{
     source, displayName: 'Design review', enabled: true, continuous: false, createOnly: true, retention: 'full'
   }]])
-  expect(open.mock.calls).toEqual([[saved, true]])
+  expect(open.mock.calls).toEqual([[saved, 'collect']])
   expect(calls.map(([method]) => method).filter(method => method !== 'context.accounts')).toEqual([
     'context.account', 'context.connectors', 'context.discover', 'context.source'
   ])
@@ -104,7 +107,7 @@ it('opens a previously paused source without changing its stored policy or sched
     submit.mockImplementation(request => host.owner.call('context.source', request, person))
     await select()
     await click('Save and collect')
-    expect(open.mock.calls).toEqual([[existing, false]])
+    expect(open.mock.calls).toEqual([[existing, 'read']])
     expect((await host.owner.call('context.sources', { source }, person)).sources).toEqual([existing])
   } finally {
     host.close()
@@ -112,14 +115,41 @@ it('opens a previously paused source without changing its stored policy or sched
   }
 })
 
-it.each([
-  { ...saved, coverage: 'partial' as const, range: { from: 1, to: 2 } },
-  { ...saved, retention: 'metadata' as const }
-])('uses a saved conversation only for reading if the collection scope differs ($coverage)', async item => {
+it('never downgrades an existing full conversation or starts collection under a different policy', async () => {
+  submit.mockResolvedValue({ ...saved, existing: true })
+  await select()
+  await click('Details only')
+  await click('Save and collect')
+  expect(open.mock.calls).toEqual([[saved, 'read']])
+})
+
+it('keeps the pending dates when reopening an existing full conversation', async () => {
+  const item = { ...saved, coverage: 'partial' as const, range: { from: 1, to: 2 } }
   submit.mockResolvedValue({ ...item, existing: true })
   await select()
   await click('Save and collect')
-  expect(open.mock.calls).toEqual([[item, false]])
+  expect(open.mock.calls).toEqual([[item, 'read']])
+})
+
+it('opens review for an existing details-only chat and waits for confirmation before enabling text or importing', async () => {
+  submit.mockResolvedValueOnce({ ...saved, existing: true, retention: 'metadata', revision: 'old' })
+    .mockResolvedValueOnce({ ...saved, revision: 'enabled' })
+  await dom.render(<HumanInbox />)
+  await click('Find a conversation')
+  await dom.click('[data-connector-instance="feishu:file"]')
+  await click('Check account')
+  await click('Browse conversations')
+  await dom.click('[role=option]')
+  await click('Save and collect')
+  expect(dom.container.querySelector('.hi-import')?.textContent).toContain('Enable full messages and import')
+  expect(submit).toHaveBeenCalledOnce()
+  expect(calls.some(([method]) => method === 'context.collect')).toBe(false)
+  await click('Last 30 days')
+  await click('Enable full messages and import')
+  expect(submit).toHaveBeenLastCalledWith({ source, enabled: true, retention: 'full', expectedRevision: 'old' })
+  expect(calls.filter(([method]) => method === 'context.collect')).toEqual([
+    ['context.collect', { source, expectedRevision: 'enabled', range: expect.any(Object) }]
+  ])
 })
 
 it('keeps the exact ID and metadata choice after a failed save, and clears the chat on account change', async () => {
@@ -134,7 +164,7 @@ it('keeps the exact ID and metadata choice after a failed save, and clears the c
   await click('Save and collect')
   expect(submit.mock.calls[0]).toEqual(submit.mock.calls[1])
   expect(submit.mock.calls[0]).toEqual([{ source, enabled: true, continuous: false, createOnly: true, retention: 'metadata' }])
-  expect(open).toHaveBeenCalledWith({ ...saved, retention: 'metadata' }, true)
+  expect(open).toHaveBeenCalledWith({ ...saved, retention: 'metadata' }, 'collect')
   await click('Change account')
   expect(dom.container.textContent).not.toContain('Save and collect')
   await click('Back to messages')
