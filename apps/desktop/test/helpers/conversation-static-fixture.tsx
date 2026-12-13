@@ -38,6 +38,8 @@ export function StaticActivityView(props: ComponentProps<typeof AcceptedActivity
   const captured = { ...timeline, agentSessionId, items: timeline.items.filter(item => item.agentSessionId === agentSessionId) }
   const noop = () => {}
   const window: ReturnType<typeof useSessionConversationWindow> = {
+    settledReads: 0, windowFullDirection: null, refreshOriginal: noop,
+    openProcessGroup: () => { throw new Error('A static presentation fixture cannot open an original process group.') },
     acceptHeld: noop, presentationIntent: 0, page, projection: { ...accepted, historyPage: page ?? undefined, captured }, snapshot: null, capturedSnapshot: captured,
     captured: captured.items, capturedLoading: false, capturedHasMore: false,
     historical: false, hasEarlierNavigation: false, previousSource: false, coverageLoading: false,

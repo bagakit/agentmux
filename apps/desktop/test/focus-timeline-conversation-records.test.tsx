@@ -1,3 +1,6 @@
+import { createFocusTimeFormatters } from '../src/renderer/src/lib/focus-timeline-ruler'
+import { focusClipCues, focusMessageCues } from '../src/renderer/src/lib/focus-work-clips'
+import { focusMessageContext } from '../src/renderer/src/lib/focus-message-context'
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { fixtureIso as _hygiene_fixtureIso } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
@@ -259,6 +262,30 @@ it('zero width keeps exact-time records reachable and unrelated output does not 
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' }); healthy()
 })
 
+it('limits neighbouring excerpts to a single track, ignores private records and keeps peer speech out of the recap', () => {
+  const items = Array.from({ length: 16 }, (_, index) => captured('ask' + index, 'user_message', {
+    authorHuman: true, content: 'Visible ' + index, createdAt: NOW - (16 - index) * 1000
+  }))
+  const peer = captured('peer', 'user_message', { authorAgentSessionId: 'colleague', content: 'Delivered draft' })
+  const records = projectConversationRecords({ agentSessionId: ID, executionHostId: 'local',
+    timeline: { agentSessionId: ID, revision: 1, items: [...items, peer, { ...peer, id: 'private', contentEligibility: 'private' }] } })
+  const byId = focusMessageCues(focusClipCues(records, ID))
+  const record = (id: string) => records.find(item => item.rawId === id)!
+  const group = (...members: typeof records[number][]) => ({ records: members, startAt: NOW, endAt: NOW, anchorFraction: 0, fraction: 0 })
+  const describe = (speaker: NonNullable<typeof records[number]['speaker']>) => ({ name: speaker.id })
+  const time = createFocusTimeFormatters('UTC')
+  const groups = items.map(item => group(record(item.id)))
+  const lines = focusMessageContext(groups, 8, byId, describe, time)
+  expect(lines.map(line => line.text)).toEqual([4, 5, 6, 7, 9, 10, 11, 12].map(n => 'Visible ' + n))
+  const incoming = record('peer')
+  expect(byId.has(incoming.id)).toBe(false)
+  const mixed = group(record('ask4'), incoming, record('private'), { ...incoming, sourceHostId: 'another-host' },
+    { ...incoming, executionHostId: 'another-runtime' }, { ...incoming, agentSessionId: 'another-session' })
+  expect(focusMessageContext([mixed], 0, byId, describe, time).map(line => [line.when, line.text])).toEqual([
+    ['group', 'Visible 4'], ['group', 'Delivered draft']
+  ])
+})
+
 it('newly observed other-Agent input is visible before the slow UI now clock ticks', async () => {
   await render(); await wait(() => expect(rawIds()).toEqual(['u', 'a']))
   const before = Number(host.querySelector<HTMLElement>('.recent-focus__playhead')!.dataset.now)
@@ -277,6 +304,34 @@ it('newly observed other-Agent input is visible before the slow UI now clock tic
   const original = overlay().querySelector<HTMLElement>(`[data-record-raw-id="${rawId}"]`)
   expect(original).not.toBeNull(); expect(original!.dataset.recordKind).toBe('user-message')
   expect(original!.textContent).toContain('Actual retained incoming input after the UI clock tick')
+  const sourceDetails = overlay().querySelector<HTMLDetailsElement>('.recent-focus__source-details')!
+  expect(sourceDetails.open).toBe(false)
+  await act(async () => sourceDetails.querySelector('summary')!.click())
+  expect(sourceDetails.open).toBe(true)
+  expect(sourceDetails.querySelector('.recent-focus__source-info')?.textContent).toContain('discovered sources')
+  await act(async () => sourceDetails.querySelector('summary')!.click())
+  await textButton('Other agents')
+  const rows = () => [...overlay().querySelectorAll<HTMLElement>('.recent-focus__input-list button')].map(row => row.dataset.recordRawId)
+  expect(rows()).toEqual([rawId])
+  const search = overlay().querySelector<HTMLInputElement>('[aria-label="Search loaded records"]')!
+  const filter = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value)
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await filter('unrelated phrase')
+  expect(rows()).toEqual([])
+  await filter('other-agent')
+  expect(rows()).toEqual([rawId])
+  await filter('')
+  await textButton('Other agents')
+  expect(rows()).toEqual(expect.arrayContaining(['u', 'a', rawId]))
+  const openPeer = overlay().querySelector<HTMLButtonElement>('.recent-focus__record-empty [data-link-id]')!
+  expect(openPeer.dataset.linkId).toBe(original!.dataset.conversationRecordId)
+  await act(async () => { openPeer.focus(); openPeer.click() })
+  expect(overlay().querySelector('.recent-focus__transfer')?.textContent).toContain('other-agent')
+  expect(overlay().querySelector('.recent-focus__transfer [data-kind="communication"]')).not.toBeNull()
+  expect(overlay().querySelector('.recent-focus__message-body')?.textContent).toContain('Actual retained incoming input')
+  expect(document.activeElement).toBe(overlay().querySelector('[role="dialog"]'))
   healthy()
   const evidence = { uiNow: before, actualWallNow: Date.now(), recordedAt: observedAt, rawId, canonical: canonical.map(item => ({ rawId: item.rawId, kind: item.kind, speaker: item.speaker, recordedAt: item.recordedAt })), actualReaderHasOriginal: !!original, actualMarkerRawIds: rawIds(), uiClockUnadvanced: Number(host.querySelector<HTMLElement>('.recent-focus__playhead')!.dataset.now) === before, kernelControls: fixture.controls.map(spy => spy.mock.calls.length), clientControls: controls.map(spy => spy.mock.calls.length), nativePagesRead: pages.length }
   if (process.env.AGENTMUX_INCOMING_PREFLIGHT_FACTS) await appendFile(process.env.AGENTMUX_INCOMING_PREFLIGHT_FACTS, JSON.stringify(evidence) + '\n')
@@ -376,7 +431,7 @@ it('input and reply shapes stay distinct while a same-time mixed group is neutra
   const group = markers().find(node => node.dataset.recordCount === '3')!
   expect(group.dataset.recordKind).toBe('mixed'); expect(group.dataset.messageAuthor).toBeUndefined()
   expect(group.querySelector('.recent-focus__message-count')!.textContent).toBe('3'); expect(group.querySelector('[data-semantic-icon="conversation.mixed"]')).not.toBeNull()
-  expect(group.getAttribute('aria-label')).toContain('2 inputs and 1 replies')
+  expect(group.getAttribute('aria-label')).toContain('2 inputs and 1 reply')
   await act(async () => group.click())
   const list = [...overlay().querySelectorAll<HTMLElement>('[data-conversation-record-id]')]
   expect(list.map(node => node.dataset.recordRawId)).toEqual(['group-human', 'group-unknown', 'group-reply'])

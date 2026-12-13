@@ -179,6 +179,11 @@ describe('Recent Focus timeline', () => {
     expect(clip.frames?.map(f => f.key)).toEqual(['snapshot', 'a', 'b', 'c', 'd'])
     const details = focusClipDetails(clip, createFocusTimeFormatters('UTC'))
     expect(details.lines?.map(line => [line.source, line.text, line.count])).toEqual([['Query', 'compare', 2], ['Reply', 'zoomed view', 1]])
+    expect(details.dialogue?.map(line => line.text)).toEqual(['compare', 'zoom', 'zoomed view'])
+    const long = focusClipStory(Array.from({ length: 20 }, (_, i) => cue(String(i), i, i % 2 ? 'Reply' : 'Query')))!
+    const preview = focusClipDetails(long, createFocusTimeFormatters('UTC'))
+    expect(preview.omitted).toBe(8)
+    expect(preview.dialogue?.map(line => line.text)).toEqual(['0', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19'])
     expect(details.frames?.[3]?.label).toContain('zoom')
     expect(details.frames?.[4]?.label).toContain('Reply')
     expect(focusClipStory([cue('plain question', 1, 'Query'), response])?.cover).toEqual({ source: 'Reply', slots: [0] })

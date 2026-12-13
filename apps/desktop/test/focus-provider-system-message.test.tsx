@@ -201,7 +201,7 @@ it.each(['system-only', 'mixed'] as const)('the actual Recent Focus timeline mar
   expect(single.getAttribute('aria-label')).toContain('from fixture-provider')
   expect(single.querySelector('.recent-focus__message-direction')).toBeNull()
   expect(group.dataset.recordKind).toBe(mode === 'mixed' ? 'mixed' : 'system-message')
-  expect(group.getAttribute('aria-label')).toContain(mode === 'mixed' ? '1 inputs, 0 replies and 1 system messages' : '0 inputs, 0 replies and 2 system messages')
+  expect(group.getAttribute('aria-label')).toContain(mode === 'mixed' ? '1 input, 0 replies and 1 system message' : '0 inputs, 0 replies and 2 system messages')
   if (mode === 'system-only') expect(group.querySelector('.recent-focus__message-direction')).toBeNull()
   else expect(group.querySelector('.recent-focus__message-direction')).not.toBeNull()
   await act(async () => group.click())

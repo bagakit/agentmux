@@ -16,6 +16,8 @@ import { deriveFocusProjectLanes } from '../src/renderer/src/lib/focus-project-l
 import type { AgentFocusHistoryEntry } from '../src/renderer/src/lib/agent-focus'
 import { HOUR_MS } from '../src/renderer/src/lib/focus-time-window'
 import { composerDOM } from './helpers/composer-dom-fixture'
+import { waitForConversation } from './helpers/wait-for-conversation'
+import { agentCardConversationFixture } from './helpers/agent-card-conversation-fixture'
 
 const producer = _hygiene_fixtureData(JSON.parse(readFileSync('apps/desktop/scripts/fixtures/focus-timeline-hover-inspection/public-producer.json', 'utf8'))) as {
   schema: string; captured: AgentTimelineSnapshot; nativePage: AgentSessionHistoryPage; sessions: SessionSnapshot[]
@@ -32,22 +34,47 @@ const enter = async (node: HTMLElement) => act(async () => node.dispatchEvent(ne
 const leave = async (node: HTMLElement, relatedTarget: EventTarget | null = null) => act(async () => node.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget })))
 const click = async (node: HTMLElement) => act(async () => node.click())
 const controls = () => [...dom.container.querySelectorAll<HTMLButtonElement>('[data-focus-window-control]')].filter(node => node.tagName === 'BUTTON')
-let page: MockInstance<typeof api.sessions.historyPage>, catalog: MockInstance<typeof api.sessions.historySources>, timeline: MockInstance<typeof api.sessions.timeline>, projector: MockInstance<typeof UserMessages.projectSessionUserMessages>, image: MockInstance<typeof api.ui.readPastedImage>
+let page: MockInstance<(input: { agentSessionId: string }) => Promise<AgentSessionHistoryPage>>, catalog: MockInstance<typeof api.sessions.historySources>, timeline: MockInstance<typeof api.sessions.timeline>, projector: MockInstance<typeof UserMessages.projectSessionUserMessages>, image: MockInstance<typeof api.ui.readPastedImage>
 const onSelect = vi.fn()
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }); vi.setSystemTime(NOW)
   expect(producer.schema).toBe('agentmux.focus-author-public-producer.v1')
   const projected = UserMessages.projectSessionUserMessages({ agentSessionId: ID, timeline: producer.captured, historyPage: producer.nativePage })
   expect(projected.map(item => item.author.kind)).toEqual(['unknown', 'unknown', 'human', 'agent', 'unknown'])
   expect(new Set(projected.map(item => item.id)).size).toBe(5)
-  page = vi.spyOn(api.sessions, 'historyPage').mockResolvedValue(producer.nativePage)
-  catalog = vi.spyOn(api.sessions, 'historySources').mockResolvedValue([])
-  timeline = vi.spyOn(api.sessions, 'timeline').mockResolvedValue(producer.captured)
+  // The execution MRU can select the sender while the actual main Context
+  // remains the recipient. Never answer that Reader with the recipient's page.
+  const source = (id: string) => id === ID ? producer.nativePage.source
+    : { providerId: producer.nativePage.source.providerId, nativeSessionId: 'native-' + id }
+  vi.spyOn(api.sessions, 'observeHistory').mockImplementation(async ({ agentSessionId }) => ({
+    agentSessionId, source: source(agentSessionId), dispose() {}
+  }))
+  catalog = vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
+  const sender: AgentTimelineSnapshot = { agentSessionId: producer.senderId, revision: 1, items: [{
+    id: 'sender-input', agentSessionId: producer.senderId, kind: 'user_message', status: 'complete', source: 'user',
+    createdAt: NOW - HOUR_MS, updatedAt: NOW - HOUR_MS, authorHuman: true, title: 'Sender prompt', content: 'Sender history'
+  }] }
+  timeline = vi.spyOn(api.sessions, 'timeline').mockImplementation(async ({ agentSessionId }) =>
+    agentSessionId === ID ? producer.captured : sender)
   image = vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue(null)
   projector = vi.spyOn(UserMessages, 'projectSessionUserMessages')
   onSelect.mockClear()
   useAppStore.setState({ config: producer.config, sessions: producer.sessions, agentNames: producer.agentNames,
-    timelines: { [ID]: producer.captured }, agentComposerDrafts: { [ID]: 'Keep this draft' }, agentFocus: { execution: { sessionId: ID, history: [] }, pmo: { sessionId: null } } })
+    timelines: { [ID]: producer.captured, [producer.senderId]: sender }, agentComposerDrafts: { [ID]: 'Keep this draft' }, agentFocus: { execution: { sessionId: ID, history: [] }, pmo: { sessionId: null } } })
+  const owner = await agentCardConversationFixture(control => source(control.agentSessionId))
+  // The shared Reader requests pages from the original Provider, bypassing the
+  // legacy sessions.historyPage endpoint. Keep the real public read and observation.
+  const client = owner.clientFor('local')
+  const provider = client.providers.get(producer.nativePage.source.providerId)
+  const read = vi.fn(async ({ agentSessionId }: { agentSessionId: string }): Promise<AgentSessionHistoryPage> =>
+    agentSessionId === ID ? producer.nativePage : { agentSessionId, source: source(agentSessionId), nextCursor: null, items: [] })
+  const cursor = 'focus-hover-record-cut'
+  client.providers.replace({ ...provider, readSessionHistoryPage: async input => {
+    if (!input.agentSessionId) throw new Error('Expected the original Session history')
+    const { source, items, nextCursor } = await read({ agentSessionId: input.agentSessionId })
+    return { source, items, nextCursor, changesCursor: cursor }
+  }, readConversationChanges: async ({ source }) => ({ source, cursor, items: [], more: false }) })
+  page = read
 })
 // Restoring real time happens after composerDOM unmount has cancelled local timers.
 afterEach(() => vi.useRealTimers())
@@ -55,8 +82,18 @@ async function render(entries: AgentFocusHistoryEntry[] = [], currentId: string 
   const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts.map(context => ({ ...context, detail: context.id === ID ? 'Reviewing the timeline interaction' : context.detail }))
   const lanes = deriveFocusProjectLanes(contexts, producer.config).map(lane => ({ ...lane, summary: 'Topic summary from the already-read snapshot' }))
   await dom.render(<><input aria-label="Late active input" defaultValue="Keep input" /><RecentFocusTimeline entries={entries} currentSessionId={currentId} contexts={contexts} lanes={lanes} onSelect={onSelect} /></>)
-  await wait(1)
-  expect(dom.container.querySelectorAll('.recent-focus__message').length).toBeGreaterThan(0)
+  // The native and captured openings may arrive in either order. Keep the
+  // Reader's scheduled follow-up alive while the real IPC responses arrive.
+  await waitForConversation(() => {
+    act(() => { vi.advanceTimersByTime(51) })
+    const rawId = currentId === ID ? producer.captured.items[0]!.id : 'sender-input'
+    const ids = Array.from(dom.container.querySelectorAll<HTMLElement>(`[data-focus-timeline-id="${currentId}"] .recent-focus__message`), node => node.dataset.messageRawId)
+    expect(ids).toContain(rawId)
+    if (currentId === ID) expect(ids).toContain('native-timed')
+    expect(vi.mocked(api.conversation.observeConversation).mock.settledResults.at(-1)?.type).toBe('fulfilled')
+    expect(vi.mocked(api.conversation.readConversationChanges).mock.settledResults.at(-1))
+      .toMatchObject({ type: 'fulfilled', value: { agentSessionId: currentId, more: false } })
+  })
 }
 function selectedBody() {
   const body = preview()!.querySelector<HTMLElement>('.recent-focus__message-body')!
@@ -67,7 +104,9 @@ function selectedBody() {
   expect(document.getSelection()!.toString()).toBe(BODY)
   return { body, range }
 }
-const counts = () => [page.mock.calls.length, catalog.mock.calls.length, timeline.mock.calls.length, projector.mock.calls.length]
+const counts = () => [page.mock.calls.length, catalog.mock.calls.length, timeline.mock.calls.length, projector.mock.calls.length,
+  vi.mocked(api.conversation.readAgentConversation).mock.calls.length, vi.mocked(api.conversation.readConversationChanges).mock.calls.length,
+  vi.mocked(api.conversation.observeConversation).mock.calls.length]
 
 it('replaces only Focus avatar disclosure with the current Context/task/Topic facts and keeps default Executor disclosure', async () => {
   await render()
@@ -133,6 +172,41 @@ it('cancels a fly-by and lets pointer cross to a passive quick summary without s
   expect(counts()).toEqual(before); expect(image).not.toHaveBeenCalled()
 })
 
+it('shows the configured author and both nearby voices without fetching or activating on hover', async () => {
+  const avatar = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAwUBAScY42YAAAAASUVORK5CYII='
+  const at = NOW - 20 * 60_000, repliedAt = NOW - 10 * 60_000
+  const query = { ...producer.captured.items[0]!, id: 'prompt:review', content: 'Review the release notes', createdAt: at, updatedAt: at }
+  const reply = { id: 'review-reply', agentSessionId: ID, kind: 'assistant_message' as const, source: 'native-hook' as const, status: 'complete' as const,
+    title: 'Review', content: 'I reviewed the release notes', authorAgentSessionId: ID, createdAt: repliedAt, updatedAt: repliedAt }
+  const captured = { ...producer.captured, revision: producer.captured.revision + 2, items: [...producer.captured.items, query, reply] }
+  useAppStore.setState({ config: { ...producer.config, profile: { displayName: 'Bao', about: '', shareWithAgents: false, avatar } },
+    timelines: { [ID]: captured } })
+  await render()
+  const target = dom.container.querySelector<HTMLElement>('[data-message-raw-id="prompt:review"]')!
+  expect(target.querySelector('.conversation-avatar--human img')?.getAttribute('src')).toBe(avatar)
+  const before = counts()
+  await enter(target); await wait(181)
+  const quick = tooltip()!
+  expect(quick.querySelector('header strong')?.textContent).toBe('Bao')
+  expect(quick.querySelector('header img')?.getAttribute('src')).toBe(avatar)
+  expect(quick.querySelector('.recent-focus__message-excerpt')?.textContent).toBe(query.content)
+  const earlier = quick.querySelector('[data-nearby-record="earlier"]')!
+  const later = quick.querySelector('[data-nearby-record="later"]')!
+  expect(earlier.querySelector('strong')?.textContent).toBe('Bao')
+  expect(earlier.querySelector('img')?.getAttribute('src')).toBe(avatar)
+  expect(earlier.querySelector('p')?.textContent).toBe(BODY)
+  expect([...quick.querySelectorAll('[data-nearby-record] strong')].map(node => node.textContent))
+    .toEqual(['Bao', 'Known sender', 'Recipient worker'])
+  expect(later.querySelector('strong')?.textContent).toBe('Recipient worker')
+  expect(later.querySelector('[data-executor-id="claude"]')).not.toBeNull()
+  expect(later.querySelector('p')?.textContent).toBe(reply.content)
+  await leave(target, quick); await enter(quick); await wait(250)
+  expect(tooltip()).toBe(quick)
+  expect(counts()).toEqual(before)
+  expect(image).not.toHaveBeenCalled()
+  expect(onSelect).not.toHaveBeenCalled()
+})
+
 it('pins the common body once, preserves DOM and selection while another marker is hovered, and changes only on explicit click', async () => {
   await render(); const human = marker('human'), agent = marker('agent')
   await click(human); const pinned = preview()!, { body } = selectedBody()
@@ -143,33 +217,39 @@ it('pins the common body once, preserves DOM and selection while another marker 
   await enter(agent); await wait(181); await leave(agent); await wait(200)
   expect(preview()).toBe(pinned); expect(pinned.querySelector('.recent-focus__message-body')).toBe(body)
   expect(document.getSelection()!.toString()).toBe(BODY)
-  expect(body.dataset.inputPreviewId).toBe(human.dataset.messageId)
-  await click(agent); expect(preview()!.querySelector<HTMLElement>('.recent-focus__message-body')!.dataset.inputPreviewId).toBe(agent.dataset.messageId)
+  expect(body.dataset.recordPreviewId).toBe(human.dataset.messageId)
+  expect(body.dataset.inputPreviewId).toBe(`captured:${human.dataset.messageRawId}`)
+  await click(agent)
+  const next = preview()!.querySelector<HTMLElement>('.recent-focus__message-body')!
+  expect(next.dataset.recordPreviewId).toBe(agent.dataset.messageId)
+  expect(next.dataset.inputPreviewId).toBe(`captured:${agent.dataset.messageRawId}`)
 })
 
 it('presents all three recorded speakers and uses explicit sender navigation only for an Agent', async () => {
   await render()
   const markers = [...dom.container.querySelectorAll<HTMLButtonElement>('.recent-focus__message')]
-  expect(markers.map(node => node.dataset.messageAuthor)).toEqual(['unknown', 'human', 'agent', 'unknown'])
+  expect(markers.map(node => node.dataset.messageAuthor)).toEqual(['human', 'agent', 'unknown', 'unknown'])
   for (const role of ['human', 'agent', 'unknown']) {
     const target = marker(role)
     await click(target); await wait(1); const node = preview()!
     expect(node.dataset.previewMessageId).toBe(target.dataset.messageId)
-    // conversation-chat-clarity/T001 normalizes unknown only in the common body;
-    // the public producer, Focus marker and preview record keep the recorded role.
+    // Recorded identities stay distinct even when several texts are equal.
     expect(node.dataset.messageAuthor).toBe(role)
-    expect(node.querySelector('.log-turn')!.getAttribute('data-speaker-role')).toBe(role === 'unknown' ? 'human' : role)
-    if (role === 'unknown') expect(node.querySelector('.log-turn__who')!.textContent).toBe('You')
+    expect(node.querySelector('.log-turn')!.getAttribute('data-speaker-role')).toBe(role)
+    if (role === 'unknown') expect(node.querySelector('.log-turn__who')!.textContent).toBe('Author unknown')
     expect(node.querySelectorAll('.recent-focus__sender-link')).toHaveLength(role === 'agent' ? 1 : 0)
     if (role === 'agent') {
       expect(node.querySelector('.recent-focus__sender-run')!.textContent).toContain('Sender Run not recorded')
-      await click(node.querySelector<HTMLElement>('.recent-focus__sender-link')!); expect(onSelect).toHaveBeenCalledExactlyOnceWith(producer.senderId)
+      expect(onSelect.mock.calls.every(([id]) => id === ID)).toBe(true)
+      onSelect.mockClear()
+      await click(node.querySelector<HTMLElement>('.recent-focus__sender-link')!)
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(producer.senderId)
     }
   }
 })
 
 it('shows an image-only raw input as a nonempty quick summary without reading or creating the image', async () => {
-  const raw: AgentSessionHistoryPage = { ...producer.nativePage, items: [...producer.nativePage.items, { id: 'resource-only', kind: 'user-message', startedAt: NOW - 60_000,
+  const raw: AgentSessionHistoryPage = { ...producer.nativePage, items: [...producer.nativePage.items, { id: 'resource-only', kind: 'user-message', startedAt: NOW - 12 * 60_000,
     contentParts: [{ kind: 'resource', resourceType: 'image', reference: _hygiene_fixturePath("recorded/design.png"), label: 'Design preview image' }] }] }
   page.mockResolvedValue(raw); await render()
   const target = dom.container.querySelector<HTMLElement>('[data-message-raw-id="resource-only"]')!
@@ -221,11 +301,14 @@ it('hidden documents and Escape during a pending intent cancel both message and 
 
 it('200 quick passes and 200 viewport updates leave catalog/page/timeline/projector counts unchanged and keep the pinned body', async () => {
   await render(); const target = marker(); await click(target); const { body } = selectedBody()
-  // Enter historical snapshot once. Subsequent window intents only filter the same facts.
+  const before = counts()
+  expect(page.mock.calls.length).toBeGreaterThan(0)
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(ID)
+  onSelect.mockClear()
+  // Window changes only filter the established Reader frame.
   await click(controls().find(node => node.getAttribute('aria-label') === 'Next focus window')!)
   await click(controls().find(node => node.getAttribute('aria-label') === 'Previous focus window')!); await wait(1)
-  expect(page.mock.calls.length).toBe(2)
-  const before = counts()
+  expect(counts()).toEqual(before)
   for (let i = 0; i < 200; i++) {
     await enter(marker('agent')); await leave(marker('agent'))
   }
