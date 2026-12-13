@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { execFile } from 'node:child_process'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { outputThroughput } from '@agentmux/core/output-throughput'
 import { AgentMuxControlServer, type AgentSessionHistoryReadPage } from '@agentmux/core'
 import { parseToolkitResultDocument, type ToolkitConfirmedResult, type ToolkitInlineToolConfiguration } from '@agentmux/core/control'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc'
@@ -81,7 +83,7 @@ it('layout measures the original footer only while a tool needs the width budget
   const observe = vi.spyOn(api.toolkit, 'observe').mockImplementation((_id, read) => {
     read(snapshot()); return { dispose }
   })
-  useAppStore.setState({ config: composerConfig })
+  useAppStore.setState({ config: { ...composerConfig, toolkit: { agentObservation: { enabled: false } } } })
   await dom.render(footer)
   expect(dom.container.querySelector('button[data-toolkit-id="performance"]')).not.toBeNull()
   expect(dom.container.querySelector('button[data-toolkit-id="builtin:mobile-connection"]')).not.toBeNull()
@@ -89,13 +91,13 @@ it('layout measures the original footer only while a tool needs the width budget
   expect(dom.container.querySelector('.toolkit-statusbar__measure')).toBeNull()
   expect(observe).not.toHaveBeenCalled()
 
-  await act(async () => useAppStore.setState({ config: { ...composerConfig, toolkit: { performance } } }))
+  await act(async () => useAppStore.setState({ config: { ...composerConfig, toolkit: { agentObservation: { enabled: false }, performance } } }))
   expect(footerReads).toBeGreaterThan(0)
   expect(metricIn('performance', 'cpu')?.textContent).toBe('CPU34%')
   expect(observe).toHaveBeenCalledOnce()
 
   const measured = footerReads
-  await act(async () => useAppStore.setState({ config: composerConfig }))
+  await act(async () => useAppStore.setState({ config: { ...composerConfig, toolkit: { agentObservation: { enabled: false } } } }))
   expect(footerReads).toBe(measured)
   expect(dom.container.querySelector('.toolkit-statusbar__measure')).toBeNull()
   expect(dispose).toHaveBeenCalledOnce()
@@ -109,7 +111,7 @@ it('builtins present owner readings in original triggers and release the lease a
   const devices = vi.spyOn(api.deviceManagement, 'ls').mockResolvedValue({ hostId: 'local', mobileAccess: { state: 'connected', message: 'Available' },
     devices: [{ deviceId: 'online', name: 'Online', createdAt: 1, online: true }, { deviceId: 'revoked', name: 'Revoked', createdAt: 1, online: true, revokedAt: 2 },
       { deviceId: 'unknown', name: 'Unknown', createdAt: 1 }] })
-  useAppStore.setState({ config: { ...composerConfig, toolkit: { performance, mobileConnection: { showActiveDevices: true } } } })
+  useAppStore.setState({ config: { ...composerConfig, toolkit: { agentObservation: { enabled: false }, performance, mobileConnection: { showActiveDevices: true } } } })
   await dom.render(footer)
   expect(metricIn('performance', 'cpu')?.textContent).toBe('CPU34%')
   expect(metricIn('performance', 'memory')?.textContent).toBe('MEM75%')
@@ -137,7 +139,7 @@ it('resident memory uses one lease and keeps app freshness separate from Run cov
     return { dispose }
   })
   const statusMetrics = { appMemory: true, runMemory: true, memory: true }
-  useAppStore.setState({ config: { ...composerConfig, toolkit: { performance: { ...performance, statusMetrics } } } })
+  useAppStore.setState({ config: { ...composerConfig, toolkit: { agentObservation: { enabled: false }, performance: { ...performance, statusMetrics } } } })
   await dom.render(footer)
   const metric = (id: string) => metricIn('performance', id)!
   expect(metric('appMemory').textContent).toBe('App—')
@@ -206,7 +208,7 @@ it('custom shows the authenticated numeric reading through a passive status bar 
       admission: null, latestConfirmed: execution, consumerCount: 1, sequence: 1 })
     return { dispose: stop }
   })
-  useAppStore.setState({ config: { ...composerConfig, toolkit: { tools: [definition] } } })
+  useAppStore.setState({ config: { ...composerConfig, toolkit: { agentObservation: { enabled: false }, tools: [definition] } } })
   await dom.render(footer)
   expect(metricIn('quota', 'custom')?.textContent).toBe('Quota42 %')
   expect(observe).toHaveBeenCalledOnce()
@@ -229,7 +231,7 @@ it('agent shows only native output and elapsed time joined on the same completed
       completed: { id: 'wanted', outputTokens: 42, durationMs: 2000 } } }
   const read = vi.spyOn(api.sessions, 'readHistory').mockResolvedValue(page)
   useAppStore.setState(state => ({ ...state, sessions: [session], agentFocus: { ...state.agentFocus, execution: { ...state.agentFocus.execution, sessionId: session.id } },
-    config: { ...composerConfig, toolkit: { agentObservation: { enabled: true } } } }))
+    config: { ...composerConfig, toolkit: { agentObservation: { enabled: true, scope: { kind: 'focus' } } } } }))
   await dom.render(footer)
   expect(metricIn('builtin:agent-observation', 'throughput')?.textContent).toBe('Turn21 tok/s')
   expect(read).toHaveBeenCalledOnce()
@@ -237,7 +239,7 @@ it('agent shows only native output and elapsed time joined on the same completed
   expect(read.mock.calls[0]?.[1]).toEqual({ source: 'native', kind: 'model-usage', limit: 80, maxBytes: 131072 })
   read.mockResolvedValue({ ...page, modelUsage: { ...page.modelUsage!, completed: { ...page.modelUsage!.completed!, id: 'new' } }, nativeSource: { providerId: 'codex', nativeSessionId: 'another-source' } })
   await act(async () => useAppStore.setState({ sessions: [{ ...session, semanticStatus: { state: 'done', source: 'native-hook', observedAt: 21, nativeTurnId: 'new' } }] }))
-  expect(metricIn('builtin:agent-observation', 'throughput')?.textContent).toBe('TPS—')
+  expect(metricIn('builtin:agent-observation', 'throughput')?.textContent).toBe('Session—')
 })
 
 const nativeSession = (id: string, source = id) => ({ ...composerSession(id),
@@ -258,7 +260,7 @@ it('agent shows the known output while only the baseline is available', async ()
   vi.spyOn(api.sessions, 'readHistory').mockResolvedValue({ ...page, modelUsage: { ...page.modelUsage!, turn } })
   useAppStore.setState(state => ({ sessions: [session], agentFocus: { ...state.agentFocus,
     execution: { ...state.agentFocus.execution, sessionId: session.id } },
-    config: { ...composerConfig, toolkit: { agentObservation: { enabled: true } } } }))
+    config: { ...composerConfig, toolkit: { agentObservation: { enabled: true, scope: { kind: 'focus' } } } } }))
   await dom.render(footer)
   expect(metricIn('builtin:agent-observation', 'throughput')?.textContent).toBe('Out200 tok')
 })
@@ -272,10 +274,10 @@ it('coalesces live TPS invalidations, pauses during tools and releases the hidde
     const watch = vi.spyOn(api.sessions, 'observeHistory').mockResolvedValue({ source: page.nativeSource!, dispose })
     const read = vi.spyOn(api.sessions, 'readHistory').mockResolvedValue(page)
     useAppStore.setState(state => ({ sessions: [session], agentFocus: { ...state.agentFocus, execution: { ...state.agentFocus.execution, sessionId: session.id } },
-      config: { ...composerConfig, toolkit: { agentObservation: { enabled: true } } } }))
+      config: { ...composerConfig, toolkit: { agentObservation: { enabled: true, scope: { kind: 'focus' } } } } }))
     await dom.render(footer)
     const text = () => metricIn('builtin:agent-observation', 'throughput')?.textContent
-    expect(text()).toBe('TPS≈40 tok/s')
+    expect(text()).toBe('Session≈40 tok/s')
     const notify = () => watch.mock.calls[0]![1]({ agentSessionId: session.id, kind: 'invalidated', source: page.nativeSource! })
     let release!: (page: AgentSessionHistoryReadPage) => void
     read.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
@@ -288,7 +290,7 @@ it('coalesces live TPS invalidations, pauses during tools and releases the hidde
     expect(text()).toBe('Out200 tok')
     await act(async () => vi.advanceTimersByTimeAsync(1000))
     expect(read).toHaveBeenCalledTimes(3)
-    expect(text()).toBe('TPS≈40 tok/s')
+    expect(text()).toBe('Session≈40 tok/s')
     await act(async () => vi.advanceTimersByTimeAsync(60000))
     expect(text()).toBe('Out200 tok')
     await act(async () => useAppStore.setState({ sessions: [] }))
@@ -410,7 +412,7 @@ it('caps concurrent Executor reads, cancels on close and never queues a full his
 it('save-receipt confirms the first Toolkit save with an explicit Mobile device count preference', async () => {
   const tool: ToolkitInlineToolConfiguration = { id: 'saved-tool', revision: 'original-revision', name: 'Saved tool', icon: 'terminal',
     statusBar: 'icon', enabled: false, workspacePath: process.cwd(), script: 'console.log("Ready")', args: [], showStatusMetric: true }
-  const f = await configOwnerFixture({ toolkit: { mobileConnection: { showActiveDevices: false }, tools: [tool] } })
+  const f = await configOwnerFixture({ toolkit: { agentObservation: { enabled: false }, mobileConnection: { showActiveDevices: false }, tools: [tool] } })
   const directory = dirname(f.store.filePath)
   const cliEntry = resolve('packages/core/dist/agentmux.js')
   const openRunPort = vi.fn(async () => { throw new Error('Settings and discovery should not start a Run') })
@@ -460,8 +462,22 @@ it('save-receipt confirms the first Toolkit save with an explicit Mobile device 
     const listed = await call('toolkit', 'ls')
     expect(listed).toMatchObject({ ok: true, result: { tools: expect.arrayContaining([
       expect.objectContaining({ toolId: MOBILE_CONNECTION_TOOL_ID, name: 'Phone connection', readonly: true }),
+      expect.objectContaining({ toolId: AGENT_OBSERVATION_TOOL_ID, kind: 'throughput', readonly: true }),
       expect.objectContaining({ toolId: tool.id, readonly: false, revision: tool.revision, showStatusMetric: true })
     ]) } })
+    const sessions = join(directory, 'sessions')
+    await mkdir(sessions, { recursive: true })
+    await writeFile(join(sessions, 'rollout-observation.jsonl'), [
+      { type: 'session_meta', payload: { id: 'external' } },
+      { type: 'token_usage_record', timestamp: new Date().toISOString(), payload: { response_id: 'unique', usage: { output_tokens: 1080 } } }
+    ].map(row => JSON.stringify(row) + '\n').join(''))
+    vi.stubEnv('CODEX_HOME', directory)
+    vi.stubEnv('CLAUDE_CONFIG_DIR', directory)
+    try {
+      const fleet = await call('toolkit', 'inspect', AGENT_OBSERVATION_TOOL_ID)
+      expect(fleet.result.snapshot).toMatchObject({ kind: 'throughput', observation: { windowMs: 300000, outputTokens: 1080, activeSessions: 1 } })
+      expect(JSON.stringify(fleet)).not.toContain('rollout-observation')
+    } finally { vi.unstubAllEnvs() }
     const first = await call('toolkit', 'inspect', MOBILE_CONNECTION_TOOL_ID)
     expect(first).toMatchObject({ ok: true, result: { snapshot: { definition: { revision: expect.any(String) } } } })
     await act(async () => {
@@ -477,3 +493,86 @@ it('save-receipt confirms the first Toolkit save with an explicit Mobile device 
     await toolkit.dispose()
   }
 }, 30_000)
+
+it('defaults to all local executors without focus reads, releases on hide and reconnects after a lost subscription', async () => {
+  vi.useFakeTimers()
+  try {
+    const read = vi.spyOn(api.sessions, 'readHistory')
+    const dispose = vi.fn()
+    let end: (reason: string) => void
+    const observe = vi.spyOn(api.toolkit, 'observe').mockImplementation((toolId, deliver, onEnd) => {
+      expect(toolId).toBe(AGENT_OBSERVATION_TOOL_ID)
+      end = onEnd!
+      deliver({ schema: 'agentmux.toolkit.v1', kind: 'throughput', toolId: AGENT_OBSERVATION_TOOL_ID,
+        observation: outputThroughput([{ at: 300000, source: 'external', outputTokens: 108000 }], 300000, 1, ['codex'], false) })
+      return { dispose }
+    })
+    const session = composerSession()
+    useAppStore.setState({ config: composerConfig, sessions: [session] })
+    await dom.render(footer)
+    const value = () => metricIn(AGENT_OBSERVATION_TOOL_ID, 'throughput')?.textContent
+    expect(value()).toBe('Fleet360 tok/s')
+    await act(async () => useAppStore.setState({ sessions: [] }))
+    expect(observe).toHaveBeenCalledOnce()
+    expect(read).not.toHaveBeenCalled()
+    await act(async () => end('stream lost'))
+    expect(value()).toBe('Fleet—')
+    await act(async () => vi.advanceTimersByTimeAsync(10000))
+    expect(value()).toBe('Fleet360 tok/s')
+    expect(observe).toHaveBeenCalledTimes(2)
+    width = 110
+    await act(async () => resize())
+    expect(dispose).toHaveBeenCalledOnce()
+  } finally { vi.useRealTimers() }
+})
+
+it('pins Decode to the exact host and session, never substituting turn or focus speed', async () => {
+  const session = { ...composerSession(), nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'source' } } as const
+  const { hostId, agentSessionId } = session.control
+  const read = vi.spyOn(api.sessions, 'readHistory').mockResolvedValue({ source: 'native', hostId, agentSessionId,
+    availability: 'available', budgetBytes: 131072, revision: 'rev', order: 'chronological-page',
+    nativeSource: { providerId: 'codex', nativeSessionId: 'source' }, nextCursor: null, items: [], kind: 'model-usage',
+    modelUsage: { observedAt: 20000, truncated: false, responses: [],
+      completed: { id: 'done', outputTokens: 300, durationMs: 20000, decode: { measuredTokens: 200, measuredMs: 4000 } } } })
+  const config = { ...composerConfig, toolkit: { agentObservation: { metric: 'decode' as const,
+    scope: { kind: 'session' as const, hostId, agentSessionId } } } }
+  useAppStore.setState({ config, sessions: [session] })
+  await dom.render(footer)
+  const value = () => metricIn(AGENT_OBSERVATION_TOOL_ID, 'throughput')?.textContent
+  expect(value()).toBe('Decode≈50 tok/s')
+  await act(async () => useAppStore.setState({ sessions: [{ ...session, control: { ...session.control, hostId: 'other' } }] }))
+  expect(value()).toBe('Decode—')
+  expect(read).toHaveBeenCalledOnce()
+})
+
+it('groups AgentMux output by original Host and excludes only disputed sources from executor attribution', async () => {
+  const recent = Date.now(), base = composerSession()
+  const agent = (hostId: string, id: string, native: string, executorId: string, updatedAt = recent) => ({
+    ...base, id, hostId, executorId, updatedAt, agentSessionUpdatedAt: updatedAt,
+    nativeHandle: { kind: 'provider' as const, providerId: 'codex', sessionId: native },
+    control: { ...base.control, hostId, agentSessionId: id }
+  })
+  const sessions = [agent('local', 'left', 'same', 'work'), agent('local', 'alias', 'same', 'work'),
+    agent('remote', 'right', 'same', 'work'), agent('local', 'a', 'shared', 'work'), agent('local', 'b', 'shared', 'play'),
+    agent('remote', 'other', 'other', 'play')]
+  const read = vi.spyOn(api.sessions, 'readHistory').mockImplementation(async ({ hostId, agentSessionId }) => {
+    const native = sessions.find(s => s.id === agentSessionId)!.nativeHandle.sessionId
+    const observedAt = hostId === 'remote' ? 700000 : 400000
+    return { source: 'native', hostId, agentSessionId, availability: 'available', budgetBytes: 131072,
+      revision: 'rev', order: 'chronological-page', nativeSource: { providerId: 'codex', nativeSessionId: native },
+      nextCursor: null, items: [], kind: 'model-usage', modelUsage: { observedAt, truncated: false, responses: [
+        { at: observedAt - 300001, outputTokens: 90000 }, { at: observedAt - 1000, outputTokens: 3000 }
+      ] } }
+  })
+  useAppStore.setState({ sessions, config: { ...composerConfig, toolkit: { agentObservation: { scope: { kind: 'agentmux' } } } } })
+  await dom.render(footer)
+  const value = () => metricIn(AGENT_OBSERVATION_TOOL_ID, 'throughput')?.textContent
+  expect(value()).toBe('Fleet40 tok/s')
+  expect(read).toHaveBeenCalledTimes(4)
+  read.mockClear()
+  await act(async () => useAppStore.setState({ config: { ...composerConfig, toolkit: {
+    agentObservation: { scope: { kind: 'executor', executorId: 'work' } }
+  } } }))
+  expect(value()).toBe('Fleet≥20 tok/s')
+  expect(read.mock.calls.map(([ref]) => ref.agentSessionId)).toEqual(['left', 'right'])
+})
