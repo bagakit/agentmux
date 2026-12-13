@@ -943,6 +943,7 @@
     "project-template-receipt": "apps/desktop/test/knowledge-template.test.tsx",
     "project-topic-selection": "apps/desktop/test/project-topic.test.tsx",
     "project-knowledge-navigation": "apps/desktop/test/project-knowledge.test.tsx",
+    "inbox-agent-launcher": "apps/desktop/test/inbox-agent-launcher.test.tsx",
     "project-topic-navigation": "apps/desktop/test/project-topic-navigation.test.tsx",
     "project-knowledge-access": "apps/desktop/test/project-knowledge-access.test.tsx",
     "project-managed-links": "apps/desktop/test/project-managed-links.test.tsx",
@@ -1515,6 +1516,7 @@
       "project-template-receipt",
       "project-topic-selection",
       "project-knowledge-navigation",
+      "inbox-agent-launcher",
       "project-topic-navigation",
       "project-knowledge-access",
       "project-managed-links",
@@ -1632,5 +1634,5 @@
       "browser-memory-scope"
     ]
   },
-  "revision": "9f5996d274ca88f671c8a56afdbd8804722945e7806d0d51042b008618712e13"
+  "revision": "1be8ce05b290912778b09e0002ab38a1421ac8e45c7355bd8dbd8da02fd2b732"
 }

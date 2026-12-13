@@ -360,6 +360,7 @@
     "creation-path-restart": "packages/core/test/agent-creation-path.test.ts",
     "original-takeover-endpoints": "packages/core/test/agent-takeover-route-index.test.ts",
     "project-topic-commit": "packages/core/test/project-topic.test.ts",
+    "project-inbox": "packages/core/test/project-inbox.test.ts",
     "project-model": "packages/core/test/project-model.test.ts",
     "project-topic-target": "packages/core/test/project-topic-target.test.ts",
     "project-catalog": "packages/core/test/project-catalog-rpc.test.ts",
@@ -555,6 +556,7 @@
       "creation-path-restart",
       "original-takeover-endpoints",
       "project-topic-commit",
+      "project-inbox",
       "project-model",
       "project-topic-target",
       "project-catalog",
@@ -587,5 +589,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "02c04f7124faacaa36bbec26b5d21806e0aefcb43b17658387ae64be6651bf70"
+  "revision": "2c3d6b498ff4fb8cb01827d02e8cefb458d09bb6da01b0813257f5c2142ed5a8"
 }
