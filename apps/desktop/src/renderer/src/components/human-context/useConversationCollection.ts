@@ -5,7 +5,7 @@ import { sourceKey } from '../settings/context/ContextConversation'
 import type { CollectionChoice } from './ConversationCollection'
 import { readConversation, type Conversation } from './inboxPages'
 
-type Receipt = { item: Conversation; message: string; state: 'collecting' | 'failed' | 'saved' | 'opened'; refreshed?: boolean }
+type Receipt = { item: Conversation; message: string; state: 'collecting' | 'failed' | 'saved' | 'opened'; refreshed?: Conversation }
 
 export function useConversationCollection() {
   const [receipts, report] = useState(new Map<string, Receipt>())
@@ -16,7 +16,7 @@ export function useConversationCollection() {
     report(last => new Map(last).set(key, receipt))
     if (receipt.state === 'collecting') return
     void readConversation(receipt.item.source).then(item => {
-      if (item) report(last => last.get(key) === receipt ? new Map(last).set(key, { ...receipt, item, refreshed: true }) : last)
+      if (item) report(last => last.get(key) === receipt ? new Map(last).set(key, { ...receipt, refreshed: item }) : last)
     }, () => { /* The original receipt remains valid even if the optional preview cannot refresh. */ })
   }
 
@@ -92,7 +92,12 @@ export function useConversationCollection() {
   }
 
   function refresh() {
-    report(last => new Map([...last].filter(([, receipt]) => receipt.state === 'collecting')))
+    // Retire completed receipts only after a successful directory read. A
+    // collection that completed during the read owns a newer receipt.
+    report(last => new Map([...last].filter(([key, receipt]) => {
+      const previous = receipts.get(key)
+      return receipt.state === 'collecting' || receipt.item !== previous?.item || receipt.state !== previous.state
+    })))
   }
 
   return { receipts, remember, collectPage, refresh, pause: (id: string) => imports.current.get(id)?.abort() }

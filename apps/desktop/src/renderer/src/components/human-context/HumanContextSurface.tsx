@@ -11,6 +11,6 @@ export function HumanContextSurface() {
   if (!opened && !active) return null
   if (!opened) setOpened(true)
   return <section data-human-context-view className="human-context-surface" aria-label="Human Context" hidden={!active} inert={!active}>
-    <HumanInbox />
+    <HumanInbox active={active} />
   </section>
 }

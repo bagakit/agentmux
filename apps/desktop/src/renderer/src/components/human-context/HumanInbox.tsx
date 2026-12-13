@@ -1,4 +1,4 @@
-import { useContext, useMemo, useState, useRef, type KeyboardEvent } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, SearchInput } from '@agentmux/client-ui/input'
@@ -12,7 +12,7 @@ import { ConversationCollection, type DateDraft } from './ConversationCollection
 import { FindConversation } from './FindConversation'
 import { useConversationCollection } from './useConversationCollection'
 import { createReadingMemory, MessageTimeline } from './MessageTimeline'
-import { preview, readSources, shortDate, useInboxPages, type Conversation } from './inboxPages'
+import { preview, readConversation, readSources, shortDate, useInboxPages, type Conversation } from './inboxPages'
 import './HumanInbox.css'
 
 function shortId(id: string) {
@@ -58,30 +58,65 @@ function ConversationRow({ row, selected, disambiguate, choose }: {
   </button>
 }
 
-export function HumanInbox() {
+export function HumanInbox({ active = true }: { active?: boolean }) {
   const navigation = useContext(SettingsNavigation)
   const list = useInboxPages(readSources)
   const [filter, search] = useState('')
-  const [selected, choose] = useState<HumanSource>()
+  const [selected, choose] = useState<Conversation>()
+  const key = selected && sourceKey(selected.source)
   const [manage, settings] = useState<string>()
   const [find, discover] = useState(false)
   const { receipts, remember, collectPage, pause, refresh } = useConversationCollection()
+  const [refreshKey, recheck] = useState(0)
+  const [stale, markStale] = useState<Conversation>()
+  const pending = useRef<{ previous: Conversation[]; accept(): void } | undefined>(undefined)
+  function refreshLocal() {
+    pending.current = { previous: list.items, accept: refresh }
+    // A collection receipt may be newer than the row first selected.
+    choose(current)
+    markStale(undefined)
+    list.refresh()
+    recheck(key => key + 1)
+  }
+  const wasActive = useRef(active)
+  useEffect(() => {
+    if (active && !wasActive.current) refreshLocal()
+    wasActive.current = active
+  }, [active])
+  useEffect(() => {
+    const request = pending.current
+    if (!request || request.previous === list.items) return
+    pending.current = undefined
+    request.accept()
+    // Pin only the selected later-page chat. A failed lookup does not
+    // withhold the directory or disturb its own continuation cursor.
+    if (!list.next || !selected || list.items.some(row => sourceKey(row.source) === key)) return
+    let current = true
+    void readConversation(selected.source).then(item => {
+      if (!current) return
+      if (item) choose(item)
+      else markStale(selected)
+    }, () => { if (current) markStale(selected) })
+    return () => { current = false }
+  }, [list.items, list.next, refreshKey, selected, key])
   const [memory] = useState(createReadingMemory)
   const drafts = useRef(new Map<string, DateDraft>())
   const rows = useMemo(() => {
     const loaded = new Map(list.items.map(row => [sourceKey(row.source), row]))
-    for (const [key, { item, refreshed }] of receipts) {
+    if (list.next && key && selected && !loaded.has(key)) loaded.set(key, selected)
+    for (const [key, receipt] of receipts) {
+      const item = receipt.refreshed ?? receipt.item
       const previous = loaded.get(key)
       // A write receipt describes collection, without the list's local preview.
       loaded.set(key, {
         ...item,
-        ...(!refreshed && !item.latest && previous?.latest && previous.retention === item.retention && { latest: previous.latest }),
+        ...(!receipt.refreshed && !item.latest && previous?.latest && previous.retention === item.retention && { latest: previous.latest }),
         ...(!item.avatarDataUrl && previous?.avatarDataUrl && { avatarDataUrl: previous.avatarDataUrl })
       })
     }
     return [...loaded.values()].sort((a, b) =>
       (b.latest?.at ?? -1) - (a.latest?.at ?? -1) || (b.latest?.sequence ?? 0) - (a.latest?.sequence ?? 0))
-  }, [list.items, receipts])
+  }, [list.items, list.next, selected, key, receipts])
   // Disambiguate names across the loaded directory, including filtered-out accounts.
   const titleCounts = useMemo(() => {
     const counts = new Map<string, number>()
@@ -97,9 +132,8 @@ export function HumanInbox() {
   const visible = rows.filter(({ source, displayName, latest }) => (!platform || platform === source.adapterId) && (!needle ||
     [displayName, source.accountId, source.channelId, humanConnectorName(source.adapterId), latest && preview(latest)]
       .some(value => value?.toLowerCase().includes(needle))))
-  const key = selected && sourceKey(selected.source)
   const status = key ? receipts.get(key) : undefined
-  const current: Conversation | undefined = rows.find(item => sourceKey(item.source) === key) ?? selected
+  const current = rows.find(item => sourceKey(item.source) === key) ?? selected
   const collecting = status?.state === 'collecting'
   const isDocument = current?.source.adapterId === larkDocument.id
   const failedPage = current?.enabled && current.issue
@@ -144,10 +178,7 @@ export function HumanInbox() {
       <header className="hi-tools hi-titlebar">
         <h2><SemanticIcon name="object.human-context" size={18} aria-hidden="true" />Human Context</h2>
         <button type="button" aria-label="Refresh conversations" title="Refresh local history" className="icon-button"
-          disabled={list.busy} onClick={() => {
-            refresh()
-            list.refresh()
-          }}>
+          disabled={list.busy} onClick={refreshLocal}>
           <SemanticIcon name="action.refresh" size={15} />
         </button>
       </header>
@@ -225,6 +256,9 @@ export function HumanInbox() {
           </Button>}
         </div>}
       </div>
+      {stale === current && <p className="hi-receipt" role="alert">
+        Could not refresh this conversation’s settings. <Button onClick={refreshLocal}>Retry</Button>
+      </p>}
       {collecting ? <p className="hi-receipt" role="status">Collecting… {status.message}</p> :
         status?.state === 'failed' || current.issue
           ? <p className="hi-receipt" role="alert">{status?.state === 'failed' ? status.message : current.issue}</p>
@@ -242,7 +276,8 @@ export function HumanInbox() {
           })
         }} />}
       <div className="hi-reading-pane" hidden={manage === key}>
-        <MessageTimeline key={key} memory={memory} item={current} collected={status?.state === 'saved' || !!status && !collecting && status.item.revision !== selected?.revision} collecting={collecting}
+        <MessageTimeline key={key} memory={memory} item={current} refreshKey={refreshKey}
+          collected={status?.state === 'saved' || !!status && !collecting && current.revision !== selected?.revision} collecting={collecting}
           onImport={canImport ? () => settings(key) : undefined} />
       </div>
     </section> : <div className="hi-welcome">
