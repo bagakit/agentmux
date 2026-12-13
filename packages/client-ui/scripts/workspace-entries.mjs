@@ -83,6 +83,7 @@ export const workspaceSources = {
     'NoteRichContent',
     'NoteTableTools',
     'ReadingFind',
+    'ScheduleListItem',
     'SpaceAppearanceIcon',
     'StaticMarkupPreview',
     'WorkflowObservation'
