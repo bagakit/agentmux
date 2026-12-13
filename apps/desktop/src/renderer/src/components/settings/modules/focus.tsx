@@ -14,7 +14,7 @@ export const focusSettingsModule = {
     { id: 'default-view', title: 'Default Focus view', keywords: 'start opening list cards map addressing 默认视图' },
     { id: 'recent-activity', title: 'Recent activity window', keywords: 'hours projects timeline 最近活动' },
     { id: 'default-agent-pin-mode', title: 'Default Agent pin placement', keywords: 'newly pinned agents pinned and in list pinned only group' },
-    { id: 'topic-presentation', title: 'Topics in Collections', keywords: 'topic collection card source sections grouping layout' },
+    { id: 'topic-presentation', title: 'Topics in projects', keywords: 'topic project card source sections grouping layout' },
     { id: 'reply-lines', title: 'Reply excerpt lines', keywords: 'density card summary compact context' },
     { id: 'selection-fill', title: 'Selected card background emphasis', keywords: 'selection highlight fill contrast strength' },
     { id: 'selection-border', title: 'Selected card fine-edge emphasis', keywords: 'selection border outline contrast strength' },

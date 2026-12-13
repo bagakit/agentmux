@@ -138,20 +138,20 @@ function collectionAgentScope(state: WorkspaceAgentScopeState, resource: Workspa
   if (!spaceId || !collection && !previous) return null
   const byId = new Map(topics?.map(topic => [topic.id, topic]))
   const collectionTopics = new Map<string, CollectionTopicEvidence>()
-  let issue = collection ? collection.readError ?? null : 'The original Collection directory is unconfirmed. Confirmed members remain available.'
+  let issue = collection ? collection.readError ?? null : 'The original project directory is unconfirmed. Confirmed members remain available.'
   for (const [zoneId, binding] of Object.entries(state.spaceZoneBindings)) {
     if (!binding.topicId || binding.workspaceId !== resource.id || binding.relations?.[spaceId] !== true) continue
     const topicId = binding.topicId, topic = byId.get(topicId)
     const observedKind = scratchTopicKind(topicId, topic ? [topic] : null)
     const kind = observedKind === 'mote' ? observedKind : binding.contentKind ?? observedKind
     if (kind !== 'topic') {
-      if (kind === 'unknown') issue ??= 'Some original Collection Topic identities are unconfirmed. Refresh the original directory.'
+      if (kind === 'unknown') issue ??= 'Some original project Topic identities are unconfirmed. Refresh the original directory.'
       continue
     }
     const old = previous?.collectionTopics?.get(zoneId)
     const missing = !topic || Boolean(topic.readError)
     const retained = missing && old?.topicId === topicId && old.spaceId === binding.spaceId ? old : undefined
-    if (missing) issue ??= topic?.readError ?? 'Some original Collection Topic metadata is unconfirmed. Confirmed members remain available.'
+    if (missing) issue ??= topic?.readError ?? 'Some original project Topic metadata is unconfirmed. Confirmed members remain available.'
     const paths = topicPaths(resource, topicId, topic, binding, topics, retained?.paths)
     collectionTopics.set(zoneId, { topicId, spaceId: binding.spaceId,
       paths, collaborators: [...retained?.collaborators ?? [], ...topic?.collaborators ?? []] })

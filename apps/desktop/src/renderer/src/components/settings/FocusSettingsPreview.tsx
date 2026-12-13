@@ -154,7 +154,7 @@ export function FocusSettingsPreview({ values, active, scene, onScene, previewRe
       </div> : null}
       {scene === 'map' ? <FocusMapPreview value={values.map} contexts={contexts} lastValid={mapPreviewLastValid} /> : null}
       {scene === 'board' ? <div className="focus-settings-preview__board">
-        <div className="focus-settings-preview__caption"><span>Projects and Collections</span><span>Recent · {values.recentActivityHours === 168 ? '1 week' : `${values.recentActivityHours}h`}</span></div>
+        <div className="focus-settings-preview__caption"><span>Projects</span><span>Recent · {values.recentActivityHours === 168 ? '1 week' : `${values.recentActivityHours}h`}</span></div>
         <FocusProjectLanes lanes={lanes} selectedProjectKey="all" onSelect={() => {}} visible={enabled} rowsRef={boardRows}
           renderLane={(lane, heading) => <div data-example-project={lane.collection ? undefined : lane.name} data-example-collection={lane.collection ? lane.id : undefined}>
             <FocusScanLaneContent lane={lane} contexts={boardContexts.filter(context => lane.contextRefs.some(ref => ref.hostId === context.hostId && ref.id === context.id))} heading={heading}

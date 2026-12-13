@@ -76,7 +76,7 @@ export function FocusSettingsPane({ preferences, active = true, onSave }: {
           {previewButton('project-scanning', 'Project scanning', scanning)}
         </section>
         <section className="settings-group" data-settings-preview-group="cards"><header><span>Agent cards</span></header>
-          <Choices id="topic-presentation" legend="Topics in Collections" value={draft.value.topicPresentation} options={[{ value: 'cards', label: 'On Agent cards', hint: 'Keep the Topic beside each task' }, { value: 'sections', label: 'Topic sections', hint: 'Use light headings within each Collection' }]} onChange={value => change('topicPresentation', value, 'board')} />
+          <Choices id="topic-presentation" legend="Topics in projects" value={draft.value.topicPresentation} options={[{ value: 'cards', label: 'On Agent cards', hint: 'Keep the Topic beside each task' }, { value: 'sections', label: 'Topic sections', hint: 'Use light headings within each project' }]} onChange={value => change('topicPresentation', value, 'board')} />
           <Choices id="reply-lines" legend="Reply excerpt" value={draft.value.replyLines} options={FOCUS_REPLY_LINES.map(value => ({ value, label: `${value} ${value === 1 ? 'line' : 'lines'}`, hint: value === 1 ? 'Scan faster' : value === 2 ? 'Balanced' : 'More context' }))} onChange={value => change('replyLines', value, 'board')} />
           <fieldset className="focus-settings-selection"><legend>Selected cards</legend>
             <Emphasis field="selection-fill" label="Background emphasis" value={draft.value.selectionFillPercent} range={FOCUS_SELECTION_FILL_PERCENT} onChange={value => change('selectionFillPercent', value, 'board')} />
