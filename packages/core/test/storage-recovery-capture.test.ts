@@ -25,6 +25,7 @@ const control = vi.hoisted(() => ({ directoryFailure: '', afterTarget: '', avail
   backupRate: undefined as number | undefined,
   backupProgress: undefined as ((info: import('node:sqlite').BackupProgressInfo) => void) | undefined,
   afterBackup: undefined as ((file: string) => void) | undefined,
+  checks: [] as { kind: 'sqlite' | 'digest'; automatic: boolean }[],
   holdCheck: undefined as ((worker: import('node:worker_threads').Worker) => void) | undefined,
   beforeBackup: undefined as undefined | (() => Promise<void>) }))
 // Hold the real worker at startup. Its original entry, candidate and result stay unchanged.
@@ -32,10 +33,12 @@ vi.mock('node:worker_threads', async original => {
   const threads = await original<typeof import('node:worker_threads')>()
   return { ...threads, Worker: class extends threads.Worker {
     constructor(entry: URL, options: import('node:worker_threads').WorkerOptions) {
-      const hold = typeof options.workerData === 'number' || basename(options.workerData) === 'mutex.sqlite' ? undefined : control.holdCheck
+      const { input, automatic } = options.workerData
+      const hold = typeof input === 'number' || basename(input) === 'mutex.sqlite' ? undefined : control.holdCheck
       const pause = "import { parentPort } from 'node:worker_threads'; await new Promise(resolve => parentPort.once('message', resolve))"
       super(entry, hold ? { ...options, execArgv: ['--import', 'data:text/javascript,' + encodeURIComponent(pause)] } : options)
-      if (typeof options.workerData === 'number') this.on('message', message => control.hashed?.(message.bytes))
+      control.checks.push({ kind: typeof input === 'number' ? 'digest' : 'sqlite', automatic })
+      if (typeof input === 'number') this.on('message', message => control.hashed?.(message.bytes))
       if (hold) this.once('online', () => hold(this))
     }
   } }
@@ -150,6 +153,7 @@ function fileSource(id: string, path: string) {
   return { id, capture }
 }
 afterEach(async () => {
+  control.checks.length = 0
   control.rejectClone = false; control.onCut = undefined; control.splitWrite = undefined
   control.beforeWatch = undefined
   control.hashed = undefined; control.afterLink = undefined
@@ -395,6 +399,8 @@ it.each(['sessions', 'messages'])('admits original input while %s backup integri
   const worker = await Promise.race([checking, capture.then(() => null)])
   try {
     expect(worker, 'the Host may not scan the whole database on its input thread').toBeTruthy()
+    expect(control.checks).toContainEqual({ kind: 'sqlite', automatic: false })
+    expect(control.checks.every(check => check.automatic === false)).toBe(true)
     expect(recovery.status().state).toBe('capturing')
     const saved = await save('during-check')
     expect(saved?.intent.key).toMatchObject({ submissionId: 'during-check', expectedRun })
@@ -530,7 +536,13 @@ it.each(['before', 'after'] as const)('admits a second Store write %s taking an 
       expect(rejoin.mock.calls.length).toBeGreaterThanOrEqual(2)
       expect(lockedAtClose).toBe(true)
     }
-    expect(raced.gaps).toContainEqual({ sourceId: 'core.sessions', code: 'RECOVERY_SOURCE_CHANGED' })
+    if (qualified && phase === 'before') {
+      expect(raced.gaps).toContainEqual({ sourceId: 'core.sessions', code: 'RECOVERY_SOURCE_CHANGED' })
+    } else {
+      expect(raced.gaps).toEqual([])
+      expect(recovery.status().issue).toBeNull()
+    }
+    expect(recovery.status().pending).toBe(true)
     const frozen = await snapshot(raced.generationId)
     if (phase === 'after') expect(frozen).toMatchObject({ run: original.run, updatedAt: 2 })
     else if (qualified) expect(frozen).toBeNull()
@@ -630,10 +642,32 @@ it('keeps the original automatic Session snapshot and retries a racing write wit
       worker?.postMessage('continue')
     }
     const raced = await capturing
-    expect(raced.gaps).toContainEqual({ sourceId: 'core.sessions', code: 'RECOVERY_SOURCE_CHANGED' })
+    expect(raced.gaps).toEqual([])
+    expect(recovery.status()).toMatchObject({ pending: true, issue: null })
     await readCut(raced.generationId, 1)
-    const settled = await automatic()
+    expect(control.checks).toContainEqual({ kind: 'digest', automatic: true })
+    expect(control.checks.every(check => check.automatic === true)).toBe(true)
+    control.checks.length = 0
+    const rechecking = new Promise<import('node:worker_threads').Worker>(resolve => { control.holdCheck = resolve })
+    const settling = automatic()
+    const held = await Promise.race([rechecking, settling.then(() => null)])
+    try {
+      expect(held).toBeTruthy()
+      expect(control.checks.splice(0)).toEqual([{ kind: 'sqlite', automatic: true }])
+      // Inspect the previous point on the same owner while the automatic check
+      // is still waiting. Its forced digest has its own scheduling context.
+      expect(await recovery.inspect(raced.generationId)).toMatchObject({ manifestHash: raced.manifestHash, verification: 'members' })
+      expect(recovery.status().state).toBe('capturing')
+      expect(control.checks.splice(0)).toEqual([{ kind: 'digest', automatic: false }])
+    } finally {
+      control.holdCheck = undefined
+      held?.postMessage('continue')
+    }
+    const settled = await settling
+    expect(control.checks).toContainEqual({ kind: 'digest', automatic: true })
+    expect(control.checks.every(check => check.automatic === true)).toBe(true)
     expect(settled.gaps).toEqual([])
+    expect(recovery.status()).toMatchObject({ pending: false, issue: null })
     await readCut(settled.generationId, 2)
     Object.assign(task.meta, { benchmark: { sessionSnapshot: {
       databaseBytes: (await lstat(store.path)).size, qualified: Number(qualified), clones, onlineCopies: online.mock.calls.length,
