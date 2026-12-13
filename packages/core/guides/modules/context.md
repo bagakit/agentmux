@@ -36,6 +36,12 @@ with the exact source returned as next. To check one saved source directly,
 pass `{"source":SOURCE}` without `after`. The result has zero or one source
 and no next page. Match the adapter, account and channel together.
 
+On source and collection receipts, `savedSpan` reports the earliest and latest
+`at` among current records for that source, including metadata and deletion
+markers. Both endpoints are inclusive Unix milliseconds and may be equal.
+A null span means empty. An omitted span means unknown. Gaps may exist
+between the endpoints. Use `revision` to guard a change to a source.
+
 To preview the latest local change for each saved source, include
 `"previews":true` in sources. To read current versions in descending local
 sequence, pass `{"source":SOURCE,"recent":true}` to history. Pass the returned
@@ -156,8 +162,9 @@ Use the confirmed `TEAM:USER` ID and an exact C, G or D conversation ID.
 Refresh the file when the token expires. Keep credentials out of commands,
 chat, prompts and source definitions.
 
-All three adapters check the original user on each call. The first live window
-covers 24 hours. An explicit range revisits old history without moving the
+All three adapters check the original user on each call. With no saved cursor,
+ordinary collection starts with the past seven days. A Hook starts at its own
+watch boundary. An explicit range revisits old history without moving the
 live cursor. Live reads follow creation time. A late edit or delayed record
 outside the overlap requires another range read. Slack is read-only and its
 history omits deleted messages. No adapter proves complete thread history.
