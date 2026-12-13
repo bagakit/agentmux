@@ -9,16 +9,21 @@ import type { AgentLaunchInput, AgentLaunchResult, AppConfig, SessionSnapshot } 
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { api } from '../src/renderer/src/lib/api'
-import { useAppStore } from '../src/renderer/src/store'
+import { checkpointSpatialWorkbench, useAppStore } from '../src/renderer/src/store'
 
 const initial = useAppStore.getState()
 let directory: string, dispose: (() => void) | undefined
 afterEach(async () => {
-  dispose?.(); dispose = undefined
-  vi.restoreAllMocks()
-  useAppStore.setState(initial, true)
-  localStorage.clear()
-  if (directory) await rm(directory, { recursive: true, force: true })
+  try {
+    // A late creation reply can schedule one last spatial commit.
+    if (dispose) await checkpointSpatialWorkbench()
+  } finally {
+    dispose?.(); dispose = undefined
+    vi.restoreAllMocks()
+    useAppStore.setState(initial, true)
+    localStorage.clear()
+    if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 5 })
+  }
 })
 
 async function startingAgent() {
