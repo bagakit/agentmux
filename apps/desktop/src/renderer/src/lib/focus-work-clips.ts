@@ -1,3 +1,4 @@
+import { storedTimelineFrame, type Keyframe } from './timeline-keyframes'
 import { splitPastedImageReferences } from '@agentmux/core/pasted-images'
 import type { TimelineFrame } from './timeline-film'
 import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
@@ -9,7 +10,7 @@ import type { FocusWorkInterval } from './focus-work-history'
 export type FocusClipCue = {
   at: number
   runId: string | undefined
-  source: 'Query' | 'Reply'
+  source: 'Query' | 'Reply' | 'Keyframe'
   text: string
   image: boolean
   frames?: readonly TimelineFrame[]
@@ -56,6 +57,14 @@ export function focusClipCues(records: readonly AgentConversationRecord[], sessi
   return cues.length ? cues.sort((a, b) => a.at - b.at) : EMPTY_CLIP_CUES
 }
 
+export function addFocusKeyframes(cues: readonly FocusClipCue[], frames: readonly Keyframe[]): readonly FocusClipCue[] {
+  if (!frames.length) return cues
+  const combined = cues.slice()
+  for (const frame of frames) combined.push({ at: frame.at, runId: frame.source, source: 'Keyframe',
+    text: 'Terminal snapshot', image: true, frames: [storedTimelineFrame(frame)] })
+  return combined.sort((a, b) => a.at - b.at)
+}
+
 type ClipSpan = Pick<FocusWorkInterval, 'startAt' | 'endAt' | 'end'> & { run: { runId: string } | undefined }
 
 /** Sweep original, half-open work intervals once. An ambiguous overlap has
@@ -79,7 +88,7 @@ export function matchFocusClipCues<T extends ClipSpan>(spans: T[], cues: readonl
     }
     if (!owner) continue
     const prior = result.get(owner)
-    const caption = prior?.source === 'Query' ? prior : cue
+    const caption = prior && (prior.source === 'Query' || cue.source === 'Keyframe') ? prior : cue
     if (!prior?.frames && !cue.frames) { result.set(owner, caption); continue }
     // Keep the first query as caption, but preserve other same-interval
     // attachments in time order. The strip and viewer share a six-frame cap.

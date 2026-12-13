@@ -1,3 +1,5 @@
+import { useKeyframes } from '../lib/timeline-keyframes'
+import { TimelineKeyframeSettings } from './TimelineKeyframeSettings'
 import { TimelineFilmStrip } from './TimelineFilm'
 import { focusFilmFrames } from '../lib/focus-film-resource'
 import { formatDuration } from '@agentmux/client-ui/conversation-time'
@@ -10,7 +12,7 @@ import { createFocusReadingBudget, EMPTY_READING_WINDOW, focusRecordDeleted, typ
 import { TextInput } from '@agentmux/client-ui/input'
 import { TIMELINE_MARKER_HEIGHT, TIMELINE_MARKER_SIZE } from '../lib/timeline-marker-layout'
 import { conversationItemRef, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
-import { focusMarkerLabelSpace, focusMessageMarkers } from '../lib/focus-message-markers'
+import { focusClipInsets, focusMarkerLabelSpace, focusMessageMarkers } from '../lib/focus-message-markers'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -20,7 +22,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { AgentSessionHistoryPage, AgentTimelineItem, AgentTimelineSnapshot } from '@agentmux/core'
 import type { AgentSessionControl, SessionHistoryReference } from '../../../shared/contracts'
 import type { AgentFocusHistoryEntry, AgentFocusHistoryIdentity } from '../lib/agent-focus'
-import { focusClipCues, matchFocusClipCues, EMPTY_CLIP_CUES, type FocusClipCue } from '../lib/focus-work-clips'
+import { addFocusKeyframes, focusClipCues, matchFocusClipCues, EMPTY_CLIP_CUES, type FocusClipCue } from '../lib/focus-work-clips'
 import { createFocusClipSelector, focusTimelineForSession, type FocusContext } from '../lib/focus-context'
 import { useAppStore } from '../store'
 import { useObservedAppStore } from '../lib/use-observed-app-store'
@@ -61,6 +63,7 @@ import { FOCUS_WINDOW_HOURS, HOUR_MS, focusTimeSegments, focusTimeWindow, focusW
 import { timePosition as focusTimePosition } from '../lib/timeline-scale'
 import { TimelineBand, TimelineGrid, TimelineRuler } from './TimelineRuler'
 
+const TRACK_HEIGHT = 38
 const ThemeStatusPresenceRunningIcon = semanticIconComponent('status.presence-running')
 const ThemeConversationMixedIcon = semanticIconComponent('conversation.mixed')
 const ThemeObjectTerminalIcon = semanticIconComponent('object.terminal')
@@ -314,22 +317,26 @@ function createTrackAgentSelector(sessionId: string, now: number) {
 
 /** Keep the actual interval on the time axis. Text fits the visible portion,
  * while elapsed time is computed from the original, unclipped observation. */
-function FocusWorkLabel({ start, through, known, end, time, cue }: {
+function FocusWorkLabel({ start, through, known, end, time, cue, insets }: {
+  insets: ReturnType<typeof focusClipInsets>
   start: number; through: number; known: boolean; end: FocusWorkInterval['end']; time: FocusTimeFormatters; cue?: FocusClipCue | undefined
 }) {
   const complete = end === 'current' || end === 'state-change' || end === 'run-ended'
   const duration = complete ? (known ? '' : '≥ ') + formatDuration(through - start) : end === 'observation-gap' ? 'Gap' : 'End unknown'
   const range = (known ? '' : 'Observed ') + time.minuteClock(start) + (complete ? ' – ' + (end === 'current' ? 'Now' : time.minuteClock(through)) : '')
-  const Icon = cue ? cue.source === 'Query' ? ThemeConversationIncomingIcon : ThemeConversationOutgoingIcon : ThemeObjectActivityIcon
-  return <span className="recent-focus__work-label" aria-hidden="true">
-    {cue?.frames?.length ? <TimelineFilmStrip frames={cue.frames} /> : null}
+  const Icon = !cue ? ThemeObjectActivityIcon : cue.source === 'Query' ? ThemeConversationIncomingIcon
+    : cue.source === 'Reply' ? ThemeConversationOutgoingIcon : ThemeFileImageIcon
+  const caption = cue?.source === 'Keyframe' ? time.minuteClock(cue.at) : cue?.text ?? range
+  return <span className="recent-focus__work-label" aria-hidden="true" style={insets} data-film={!!cue?.frames?.length || undefined}>
     <span className="recent-focus__clip-header">
       <Icon size={11} /><span>{cue?.source ?? (end === 'current' ? 'Working' : 'Work')}</span>
-      {cue && <time>{range}</time>}<b>{duration}</b>
     </span>
     <span className="recent-focus__clip-body">
-      {cue?.image && !cue.frames && <ThemeFileImageIcon size={12} />}<span dir="auto">{cue?.text ?? range}</span>
+      {cue?.image && !cue.frames && <ThemeFileImageIcon size={12} />}<span dir="auto">{caption}</span>
     </span>
+    {cue && <time>{range}</time>}
+    <b>{duration}</b>
+    {cue?.frames?.length ? <TimelineFilmStrip frames={cue.frames} /> : null}
   </span>
 }
 
@@ -459,18 +466,22 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
     ? focusClipCues(trackRecords, canonicalSessionId ?? sessionId, framesFor)
     : context?.access ? selectCues(focusTimelineForSession(timeline, canonicalSessionId)) : compactCues,
   [needsCues, nativeMessages, trackRecords, canonicalSessionId, sessionId, context?.access, selectCues, timeline, timeline?.revision, timeline?.items, timeline?.stream, compactCues, framesFor])
+  const keyframes = useKeyframes(needsCues && !originalSource && observing && trackHost === 'local' && canonicalSessionId
+    ? 'terminal:' + canonicalSessionId : undefined)
+  const clipCues = useMemo(() => addFocusKeyframes(cues, keyframes), [cues, keyframes])
   const entered = work?.enteredAt
   const { matches, currentCue } = useMemo(() => {
     const fallback = entered === undefined ? undefined : { startAt: entered, end: 'current' as const, endAt: null, run: runId ? { runId } : context?.runId ? { runId: context.runId } : undefined }
     const spans = fallback ? [...workHistory.segments, fallback] : [...workHistory.segments]
-    const matches = matchFocusClipCues(spans, cues, now)
+    const matches = matchFocusClipCues(spans, clipCues, now)
     return { matches, currentCue: fallback && matches.get(fallback) }
-  }, [workHistory.segments, entered, runId, context?.runId, cues, now])
+  }, [workHistory.segments, entered, runId, context?.runId, clipCues, now])
   // A replacement reader frame carrying the same visible excerpts keeps a
   // pending hover alive, just like a replacement group of the same markers.
   const clipVersion = useMemo(() => JSON.stringify([...matches.values()]), [matches])
   const gapAt = workHistory.coverage.gaps && !workIntervals.length ? workItems.at(-1)?.createdAt : undefined
   const gapVisible = gapAt !== undefined && gapAt >= window.start && gapAt <= Math.min(now, window.end)
+  const gapPosition = gapVisible ? focusTimePosition(gapAt!, window) : undefined
   const present = !!(segments.length || messages.length || liveNow || work || workIntervals.length || gapVisible)
   useLayoutEffect(() => {
     onPresence(track.key, present)
@@ -490,12 +501,16 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   const workingBand = workIntervals.map(({ left, width }) => `M${left} 10h${width}`).join('')
     + (work ? `M${work.left} 10h${work.width}` : '')
   const latestVisit = segments.at(-1)
+  const visit = !workingBand && !gapVisible && latestVisit?.end !== undefined && latestVisit.width !== undefined && latestVisit.width * scaleWidth / 100 >= 86
+    ? { left: latestVisit.left, width: latestVisit.width, duration: latestVisit.end - latestVisit.focusedAt } : null
   const status = liveNow ? currentStateLabel ?? 'Online'
     : gapVisible ? 'Observation gap'
     : workIntervals.length ? 'Work recorded'
     : latestVisit ? 'Focused ' + time.minuteClock(latestVisit.focusedAt)
     : 'History'
-  const currentFact = `Run alive · ${currentStateLabel}${working && !work && !workIntervals.some(item => item.segment.end === 'current') ? ' · Work start unknown' : ''} · Run start unknown`
+  const liveLabel = working && !work && !workIntervals.some(item => item.segment.end === 'current')
+    ? `${currentStateLabel} · Work start unknown` : currentStateLabel
+  const currentFact = `Run alive · ${liveLabel} · Run start unknown`
   const path = context ? lanePath ?? context.workspace?.branch : [identity?.branch, identity?.topicId].filter(Boolean).join(' / ')
   const project = context ? laneProject ?? context.workspaceName : identity?.project?.name
   const disclosure = {
@@ -528,7 +543,7 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
       {segments.length > 0 && <path data-band="visits" d={segments.map(({ left, width }) =>
         width ? `M${left} 14h${width}` : `M${left} 12v4`).join('')} />}
       {messageGroups.length > 0 && <path data-band="messages" d={messageGroups.map(group => `M${group.anchorFraction * 100} 1v6`).join('')} />}
-      {gapVisible && <path data-band="gap" d={`M${focusTimePosition(gapAt!, window)} 8v5`} />}
+      {gapPosition !== undefined && <path data-band="gap" d={`M${gapPosition} 8v5`} />}
       {liveNow && <path data-band="online" d={`M${position} 4v.01`} />}
     </TimelineBand>
     <span ref={gutter} className="recent-focus__gutter" title={`${name} · ${identity?.workspacePath ? displayPath(identity.workspacePath, identity.hostId) : context?.workspacePath ? displayPath(context.workspacePath, context.hostId) : 'Historical identity not recorded'}${path ? ` · ${path}` : ''}`}>
@@ -549,7 +564,7 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
         aria-label={`Return to ${name}, working since ${dateClock(work.enteredAt)}, Run start unknown${clipDescription(currentCue)}`}
         {...hoverEvent(`work:${track.key}:${work.enteredAt}`, () => focusWorkingFacts({ startAt: work.enteredAt, startKnown: true, endAt: now, end: 'current' }, time, undefined, { name, project }, now, currentCue))}
         onClick={() => onSelect(context.id, context)}>
-        <FocusWorkLabel start={work.enteredAt} through={now} known end="current" time={time} cue={currentCue} />
+        <FocusWorkLabel insets={focusClipInsets(messageGroups, scaleWidth, work.left, work.width)} start={work.enteredAt} through={now} known end="current" time={time} cue={currentCue} />
       </button> : null}
       {workIntervals.map(({ segment, identity: workIdentity, left, width, through }) => {
         const cue = matches.get(segment)
@@ -561,23 +576,22 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
           {...hoverEvent(`work:${track.key}:${segment.run.runId}:${segment.startAt}`, () => focusWorkingFacts(segment, time, workIdentity, context ? { name, ...(segment.end === 'current' ? { project } : {}) } : undefined, now, cue))}
           onClick={event => context ? onSelect(context.id, context) : onInspectWork(segment, track, event.currentTarget)}
           onContextMenu={event => { event.preventDefault(); onInspectWork(segment, track, event.currentTarget) }}>
-          <FocusWorkLabel start={segment.startAt} through={through} known={segment.startKnown} end={segment.end} time={time} cue={cue} />
+          <FocusWorkLabel insets={focusClipInsets(messageGroups, scaleWidth, left, width)} start={segment.startAt} through={through} known={segment.startKnown} end={segment.end} time={time} cue={cue} />
         </button>
       })}
-      {gapVisible ? <span className="recent-focus__work-gap" data-timeline-at={gapAt} tabIndex={0} role="img" style={{ left: `${focusTimePosition(gapAt!, window)}%` }} aria-label={`${name}, working history observation gap; working start and end not recorded`} {...hoverEvent(`gap:${track.key}:${gapAt}`, () => focusGapFacts(name, gapAt, time))}><ThemeStatusUnknownIcon size={6} /></span> : null}
+      {gapPosition !== undefined ? <span className="recent-focus__work-gap" data-timeline-at={gapAt} data-side={gapPosition > 50 || (liveNow && gapPosition > 0 && (position - gapPosition) * scaleWidth / 100 < 18) ? 'left' : undefined} tabIndex={0} role="img" style={{ left: `${gapPosition}%` }} aria-label={`${name}, working history observation gap; working start and end not recorded`} {...hoverEvent(`gap:${track.key}:${gapAt}`, () => focusGapFacts(name, gapAt, time))}><ThemeStatusUnknownIcon size={6} /></span> : null}
       {liveNow && context ? <button type="button" className={`recent-focus__live${working ? ' is-working' : ''}`} data-timeline-at={now} data-run-state="running" data-run-id={context.runId}
         style={{ left: `${position}%` }} aria-label={`Return to ${name}, ${currentFact}, current time ${clock(now)}`}
-        {...hoverEvent(`live:${track.key}`, () => focusLiveFacts(name, currentStateLabel, project, now, time))} onClick={() => onSelect(context.id, context)}><ThemeStatusPresenceRunningIcon size={6} /></button> : null}
+        {...hoverEvent(`live:${track.key}`, () => focusLiveFacts(name, liveLabel, project, now, time))} onClick={() => onSelect(context.id, context)}><ThemeStatusPresenceRunningIcon size={6} /></button> : null}
       {segments.map((item, index) => <button key={`${item.focusedAt}:${index}`} type="button" className={`recent-focus__segment${selected ? ' is-current' : ''}${item.end === undefined ? ' is-open' : ''}`}
         style={{ left: `${item.left}%`, width: item.width === undefined ? undefined : `${item.width}%` }}
         data-timeline-start={Math.max(window.start, item.focusedAt)} data-focused-at={item.focusedAt} data-known-end={item.end} aria-current={selected ? 'true' : undefined}
         aria-label={`${context ? 'Return to' : 'Inspect focus in'} ${context ? name : item.identity?.name ?? name}, focused at ${dateClock(item.focusedAt)}${item.end === undefined ? ', next focus not recorded' : ''}`}
         {...hoverEvent(`focus:${track.key}:${item.focusedAt}`, () => focusVisitFacts(item, time))}
         onClick={event => context ? onSelect(sessionId, context) : onInspect(item, event.currentTarget)}><span>{clock(item.focusedAt)}</span></button>)}
-      {!workingBand && !gapVisible && latestVisit?.end !== undefined && latestVisit.width !== undefined && latestVisit.width * scaleWidth / 100 >= 86
-        ? <span className="recent-focus__visit-label" aria-hidden="true" style={{ left: `${latestVisit.left}%`, width: `${latestVisit.width}%` }}>
-          {formatDuration(latestVisit.end - latestVisit.focusedAt)} focused
-        </span> : null}
+      {visit && <span className="recent-focus__visit-label" aria-hidden="true" style={{ left: `${visit.left}%`, width: `${visit.width}%` }}>
+        <span style={focusClipInsets(messageGroups, scaleWidth, visit.left, visit.width)}>{formatDuration(visit.duration)} focused</span>
+      </span>}
       {messageGroups.map(({ records, startAt, endAt, fraction, anchorFraction }, index) => {
         const message = records[0]!, multiple = records.length > 1
         const inputs = records.filter(record => record.role === 'message' && (record.input || record.author?.kind !== 'agent')).length, replies = records.filter(record => record.role === 'message' && record.author?.kind === 'agent' && !record.input).length
@@ -591,7 +605,7 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
         const anchorOffset = (anchorFraction - fraction) * scaleWidth
         // Share the empty space between markers. Labels never expand the
         // hit area or feed back into grouping and timestamp placement.
-        const label = focusMarkerLabelSpace(messageGroups, index, scaleWidth)
+        const label = needsCues || visit ? null : focusMarkerLabelSpace(messageGroups, index, scaleWidth)
         const action = multiple ? `${records.length} records` : observations ? 'Observation'
           : systems ? 'Notice' : interactions ? 'Interaction' : replies ? 'Reply'
           : message.input ? 'Input' : speaker.role === 'human' ? 'You' : speaker.role === 'external' ? 'External' : 'Message'
@@ -1095,7 +1109,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const [draftHeight, setDraftHeight] = useState<number | null>(null)
   const [maximum, setMaximum] = useState(FOCUS_TIMELINE_HEIGHT_MAX)
   const [headerHeight, setHeaderHeight] = useState(28)
-  const minimum = Math.min(Math.max(FOCUS_TIMELINE_HEIGHT_MIN, headerHeight + 8 + 24 + 26 + 64 + 1), maximum)
+  const minimum = Math.min(Math.max(FOCUS_TIMELINE_HEIGHT_MIN, headerHeight + 8 + 24 + 26 + TRACK_HEIGHT + 1), maximum)
   const height = Math.min(maximum, Math.max(minimum, draftHeight ?? savedHeight))
   useEffect(() => {
     const parent = timelineRef.current?.parentElement
@@ -1326,7 +1340,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     : historical ? null : latest.windowFrozen
     ? 'Automatic updates are paused. The current reading window is kept. Read latest records to open a new window.'
     : latest.observationError ? `Automatic updates unavailable: ${presentError(latest.observationError)} Existing records are kept.` : null
-  return <section ref={timelineRef} style={{ height: mode === 'collapsed' ? 28 : height, '--focus-name-width': `${nameWidth}px` } as CSSProperties} className="recent-focus" aria-label="Recent Focus" data-focus-project-scope={JSON.stringify(projectScope?.projects.map(project => project.id) ?? [])} data-mode={mode} data-ruler-mode={ruler.mode} data-time-zone={time.zone} data-read-source-count={nativeWindow.window.sourceCount} data-mounted-reader-count={nativeWindow.window.readerCount} data-native-record-count={nativeWindow.window.nativeCount} data-captured-record-count={nativeWindow.window.capturedCount} data-work-record-count={nativeWindow.window.workCount} data-read-bytes={nativeWindow.window.bytes} data-reading-trimmed={nativeWindow.window.trimmed || undefined} data-window-start={range.start} data-window-end={range.end}>
+  return <section ref={timelineRef} style={{ height: mode === 'collapsed' ? 28 : height, '--focus-name-width': `${nameWidth}px`, '--focus-track-height': `${TRACK_HEIGHT}px` } as CSSProperties} className="recent-focus" aria-label="Recent Focus" data-focus-project-scope={JSON.stringify(projectScope?.projects.map(project => project.id) ?? [])} data-mode={mode} data-ruler-mode={ruler.mode} data-time-zone={time.zone} data-read-source-count={nativeWindow.window.sourceCount} data-mounted-reader-count={nativeWindow.window.readerCount} data-native-record-count={nativeWindow.window.nativeCount} data-captured-record-count={nativeWindow.window.capturedCount} data-work-record-count={nativeWindow.window.workCount} data-read-bytes={nativeWindow.window.bytes} data-reading-trimmed={nativeWindow.window.trimmed || undefined} data-window-start={range.start} data-window-end={range.end}>
     {nativeWindow.readers}
     {mode !== 'collapsed' ? <div ref={nameResize.containerRef} className="recent-focus__name-column-resize" data-resizing={nameResize.isResizing} style={{ top: headerHeight + 8 }}>
       <div ref={nameHandleRef} className="recent-focus__name-separator" role="separator" tabIndex={0} aria-label="Resize timeline names" aria-orientation="vertical" aria-valuemin={FOCUS_TIMELINE_NAME_WIDTH_MIN} aria-valuemax={nameMaximum} aria-valuenow={nameWidth}
@@ -1363,6 +1377,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
         <IconButton data-focus-window-control type="button" aria-label="Zoom in Focus timeline" title="Zoom in · narrower time window" disabled={zoomIndex === 0} onClick={() => setHours(FOCUS_WINDOW_HOURS[zoomIndex - 1]!)}><ThemeActionZoomInIcon size={12} /></IconButton>
         <button data-focus-window-control type="button" className="icon-button" aria-label="Next focus window" onClick={() => inspectWindow((anchor ?? now) + hours * HOUR_MS)}><ThemeNavigationNextIcon size={12} /></button>
         <button data-focus-window-control type="button" className="recent-focus__now" aria-label="Return to current focus window" aria-pressed={anchor === null} onClick={() => { setNow(Date.now()); inspectWindow(null) }}>Now</button></> : null}
+        {mode !== 'collapsed' && <TimelineKeyframeSettings />}
         {mode !== 'collapsed' ? <FocusTimelineRulerSettings active={documentVisible} preferences={ruler} onChange={saveRuler} dateChoice={dateChoice} onSelectDate={inspectWindow} onCancelDate={() => setDateChoice(null)} /> : null}
         <button type="button" className="icon-button" aria-label={mode === 'expanded' ? 'Compact focus history' : 'Expand focus history'} onClick={() => { saveHeight(mode === 'expanded' ? 151 : Math.min(maximum, 304)); setMode(mode === 'expanded' ? 'compact' : 'expanded') }}><ThemeNavigationUpIcon size={12} /></button>
         <button type="button" className="icon-button" aria-label={mode === 'collapsed' ? 'Show focus history' : 'Collapse focus history'} aria-expanded={mode !== 'collapsed'} onClick={() => { cancelPreviewIntent(); setPreview(null); setMode(mode === 'collapsed' ? 'compact' : 'collapsed') }}><ThemeNavigationDownIcon size={12} /></button>

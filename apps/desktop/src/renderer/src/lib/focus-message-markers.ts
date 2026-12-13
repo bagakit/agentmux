@@ -28,3 +28,28 @@ export function focusMarkerLabelSpace(groups: readonly FocusMessageMarker[], ind
   const available = Math.floor(Math.max(left, right) * width) - TIMELINE_MARKER_SIZE / 2 - 8
   return available >= 72 ? { side: right >= left ? 'right' : 'left', width: available } : null
 }
+
+/** Text and film share the widest free part of the clip. Leave the button
+ * itself at its original times. Screen groups are already sorted, so a short
+ * interval need not visit every visible message on a long-running track. */
+export function focusClipInsets(groups: readonly Pick<FocusMessageMarker, 'fraction'>[], scaleWidth: number, left: number, width: number) {
+  if (!groups.length || !(scaleWidth > 0)) return undefined
+  const half = TIMELINE_MARKER_SIZE / 2 + 2
+  const start = left * scaleWidth / 100, stop = (left + width) * scaleWidth / 100
+  let lo = 0, hi = groups.length
+  while (lo < hi) {
+    const mid = (hi + lo) >>> 1
+    if (groups[mid]!.fraction * scaleWidth + half <= start) lo = mid + 1
+    else hi = mid
+  }
+  let cursor = start, best = start, size = 0
+  for (let i = lo; i < groups.length; i++) {
+    const center = groups[i]!.fraction * scaleWidth
+    if (center - half >= stop) break
+    if (center - half - cursor > size) { best = cursor; size = center - half - cursor }
+    cursor = center + half
+  }
+  if (cursor === start) return undefined
+  if (stop - cursor > size) { best = cursor; size = stop - cursor }
+  return { left: Math.ceil(best - start), right: Math.max(0, Math.ceil(stop - (best + size))) }
+}

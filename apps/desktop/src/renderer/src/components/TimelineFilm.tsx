@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import { memo, useId, useLayoutEffect, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -18,9 +19,9 @@ const Still = memo(function Still({ frame, large = false }: { frame: TimelineFra
   </span>
 }, (before, after) => before.large === after.large && before.frame.key === after.frame.key && before.frame.label === after.frame.label)
 
-function frameAt(anchor: HTMLElement, x: number, count: number) {
+function cursorPosition(anchor: HTMLElement, x: number) {
   const box = anchor.getBoundingClientRect()
-  return Math.max(0, Math.min(count - 1, Math.floor((x - box.left) / Math.max(1, box.width) * count)))
+  return Math.max(0, Math.min(1, (x - box.left) / Math.max(1, box.width)))
 }
 
 /** Only the open preview consumes pointer motion. Stepping within a frame
@@ -28,20 +29,32 @@ function frameAt(anchor: HTMLElement, x: number, count: number) {
 export function TimelineFilmPreview({ frames, anchor }: { frames: readonly TimelineFrame[]; anchor: HTMLElement }) {
   const [index, setIndex] = useState(() => {
     const x = positions.get(anchor)
-    return x === undefined ? 0 : frameAt(anchor, x, frames.length)
+    return x === undefined ? 0 : Math.min(frames.length - 1, Math.floor(cursorPosition(anchor, x) * frames.length))
   })
   const selected = Math.min(index, frames.length - 1)
   const active = frames[selected]
+  const playhead = useRef<HTMLSpanElement>(null)
+  const selection = useRef(selected)
+  selection.current = selected
   useLayoutEffect(() => {
     const view = anchor.ownerDocument.defaultView!
-    let tick = 0, last = selected, x = 0
+    let tick = 0, x = 0
+    const indicate = (ratio: number) => {
+      if (playhead.current) playhead.current.style.transform = 'translateX(' + (ratio * 100) + '%)'
+    }
+    const choose = (value: number) => {
+      if (selection.current !== value) setIndex(selection.current = value)
+    }
+    const entry = positions.get(anchor)
+    indicate(entry === undefined ? (selection.current + .5) / frames.length : cursorPosition(anchor, entry))
     const move = (event: PointerEvent) => {
       x = event.clientX
       if (tick) return
       tick = view.requestAnimationFrame(() => {
         tick = 0
-        const next = frameAt(anchor, x, frames.length)
-        if (next !== last) setIndex(last = next)
+        const ratio = cursorPosition(anchor, x)
+        indicate(ratio)
+        choose(Math.min(frames.length - 1, Math.floor(ratio * frames.length)))
       })
     }
     const key = (event: KeyboardEvent) => {
@@ -49,24 +62,33 @@ export function TimelineFilmPreview({ frames, anchor }: { frames: readonly Timel
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
       event.preventDefault()
       event.stopPropagation()
-      setIndex(last = Math.min(frames.length - 1, Math.max(0, last + (event.key === 'ArrowRight' ? 1 : -1))))
+      view.cancelAnimationFrame(tick)
+      tick = 0
+      choose(Math.min(frames.length - 1, Math.max(0, selection.current + (event.key === 'ArrowRight' ? 1 : -1))))
+      indicate((selection.current + .5) / frames.length)
     }
     const button = anchor.closest('button') ?? anchor
-    const strip = anchor.matches('.timeline-film-strip') ? anchor : anchor.querySelector('.timeline-film-strip')
-    const cell = strip?.querySelectorAll('.timeline-film-reel > .timeline-film-still')[selected]
-    cell?.setAttribute('data-current', 'true')
     button.addEventListener('pointermove', move)
     button.addEventListener('keydown', key)
     return () => {
-      cell?.removeAttribute('data-current')
       view.cancelAnimationFrame(tick)
       button.removeEventListener('pointermove', move)
       button.removeEventListener('keydown', key)
     }
-  }, [anchor, frames.length, selected])
+  }, [anchor, frames.length])
+  useLayoutEffect(() => {
+    const strip = anchor.matches('.timeline-film-strip') ? anchor : anchor.querySelector('.timeline-film-strip')
+    const cell = strip?.querySelectorAll('.timeline-film-reel > .timeline-film-still')[selected]
+    cell?.setAttribute('data-current', 'true')
+    return () => cell?.removeAttribute('data-current')
+  }, [anchor, selected, active?.key])
   if (!active) return null
   return <div className="timeline-film-preview" data-frame-index={selected}>
+    {frames.length > 1 && createPortal(<span ref={playhead} className="timeline-film-head" aria-hidden="true" />, anchor)}
     <div className="timeline-film-screen"><Still key={active.key} frame={active} large /></div>
+    {frames.length > 1 && <div className="timeline-film-meter" aria-hidden="true">
+      <span style={{ width: 100 / frames.length + '%', transform: 'translateX(' + (selected * 100) + '%)' }} />
+    </div>}
     <div className="timeline-film-caption" aria-live="polite">
       <ImageIcon size={12} /><span dir="auto">{active.label}</span>
       <b>{String(selected + 1).padStart(2, '0')} <span>/</span> {String(frames.length).padStart(2, '0')}</b>

@@ -1,3 +1,4 @@
+import { createTimelineKeyframeCapture } from './timeline-keyframe.js'
 import { CaptureSequenceOwner } from './capture-sequence.js'
 import { parseAgentProgressParams, parseMoteDirectParams, parseSpaceLinkParams, parseSpaceLinkResult } from '@agentmux/core'
 import { registerAgentTakeoverIpc } from './agent-takeover-ipc.js'
@@ -2135,6 +2136,7 @@ export async function registerIpc(args: {
     // bytes only — never a destination — so it cannot aim this write anywhere.
     return (await savePastedImage(app.getPath('home'), input)).path
   })
+  handleWithEvent('ui:captureTimelineKeyframe', createTimelineKeyframeCapture(args.window))
   handle('ui:readPastedImage', (path: string) => readPastedImage(app.getPath('home'), path))
   handleWithEvent('ui:revealCrashLog', async (event) => {
     return await requestCrashLogReveal()

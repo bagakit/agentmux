@@ -145,3 +145,75 @@
   opacity: 1;
   box-shadow: inset 0 0 0 1.5px var(--film-accent), 0 0 8px #7ce4c42e;
 }
+
+.timeline-film-head {
+  position: absolute;
+  pointer-events: none;
+  inset: 0;
+  z-index: 2;
+  border-inline-start: 1px solid #fff;
+}
+.timeline-film-head::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto auto -4px;
+  width: 7px;
+  height: 5px;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  background: #fff;
+}
+/* The time ruler already draws its own cursor across the Focus track. */
+.recent-focus__working .timeline-film-head {
+  inset-block-start: auto;
+  height: 5px;
+  border: 0;
+}
+.recent-focus__working .timeline-film-head::before {
+  transform: rotate(180deg);
+  background: var(--text);
+}
+.timeline-film-meter {
+  height: 2px;
+  margin-top: 3px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #93b6c433;
+}
+.timeline-film-meter span {
+  display: block;
+  height: 100%;
+  background: var(--film-accent);
+}
+[data-keyframe-control] { position: relative; }
+[data-keyframe-control="on"]::after {
+  position: absolute;
+  content: '';
+  width: 5px;
+  height: 5px;
+  right: 1px;
+  top: 1px;
+  background: var(--green);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--surface-1);
+}
+.timeline-keyframes__summary {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: center;
+  padding: var(--sp-3);
+  background: var(--surface-1);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+}
+.timeline-keyframes__summary[data-enabled="true"] svg { color: var(--green); }
+.timeline-keyframes__summary strong { font-weight: 550; color: var(--text); }
+.timeline-keyframes__summary span { display: block; margin-top: 3px; color: var(--text-2); font-size: var(--fs-micro); }
+@media (prefers-reduced-motion: no-preference) {
+  .timeline-film-meter span { transition: transform 115ms cubic-bezier(.2,.75,.2,1); }
+  .timeline-film-contact > span { transition: opacity 90ms ease, box-shadow 90ms ease, transform 115ms ease; }
+  .timeline-film-contact > span[data-current] { transform: translateY(-1px); }
+  .timeline-film-popup { animation: film-open 145ms cubic-bezier(.2,.75,.2,1); }
+  .timeline-film-screen canvas[data-state="ready"] { animation: film-still 90ms ease-out; }
+}
+@keyframes film-open { from { opacity: 0; transform: translateY(3px) scale(.986); } }
+@keyframes film-still { from { opacity: .74; } }

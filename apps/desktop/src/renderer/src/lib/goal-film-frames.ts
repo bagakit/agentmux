@@ -1,11 +1,21 @@
+import type { DemandRecord } from './global-demand-board'
+import { storedTimelineFrame, type Keyframe } from './timeline-keyframes'
 import type { DemandDelegation } from '@agentmux/demand/delegations'
 import { workspaceFilePreviewFormat } from '@agentmux/editor-extensions/catalog'
 import { api } from './api'
 import { acceptsTimelineImage, TIMELINE_FRAME_MAX_BYTES, type TimelineFrame } from './timeline-film'
 
+export function goalKeyframeOwner(demand: Pick<DemandRecord, 'address' | 'id'>) {
+  return JSON.stringify(['goal', demand.address?.runtimeId, demand.address?.namespace, demand.id])
+}
+export function goalKeyframeSource(attempt: DemandDelegation) {
+  const report = attempt.report
+  return report && JSON.stringify([attempt.operationId, report.operationId, report.authorAgentSessionId, report.replyMessageId, report.submittedAt])
+}
+
 /** A file evidence receipt already names the Workspace-relative path. Never
  * resolve text references or substitute the currently selected Project. */
-export function goalReportFrames(goalId: string, attempt: DemandDelegation): TimelineFrame[] {
+export function goalReportFrames(goalId: string, attempt: DemandDelegation, keyframes: readonly Keyframe[] = []): TimelineFrame[] {
   const frames: TimelineFrame[] = []
   const report = attempt.report
   if (!report) return frames
@@ -33,6 +43,13 @@ export function goalReportFrames(goalId: string, attempt: DemandDelegation): Tim
       }
     })
     if (frames.length === 6) return frames
+  }
+  if (keyframes.length) {
+    const source = goalKeyframeSource(attempt)
+    for (const frame of keyframes) {
+      if (frame.source === source) frames.push(storedTimelineFrame(frame))
+      if (frames.length === 6) break
+    }
   }
   return frames
 }

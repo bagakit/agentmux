@@ -1,3 +1,5 @@
+import { goalKeyframeOwner, goalKeyframeSource } from '../lib/goal-film-frames'
+import { useReportKeyframe } from '../lib/use-timeline-keyframe'
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { compactReferenceId } from '@agentmux/client-ui/display-name'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -22,11 +24,13 @@ function originalReview(reviews: readonly GoalPlanReview[] | undefined, request:
   return reviews?.find(review => matchesGoalPlanReviewInput(review, request.review))
 }
 
-function DeliveryReport({ delegation }: { delegation: DemandDelegation }) {
+function DeliveryReport({ demand, delegation }: { demand: DemandProjection; delegation: DemandDelegation }) {
+  const region = useRef<HTMLDivElement>(null)
+  useReportKeyframe(region, goalKeyframeOwner(demand), goalKeyframeSource(delegation))
   const report = delegation.report
   if (!report) return <p className="goals-caption">No report recorded for this attempt.</p>
   const criteria = new Map(delegation.capturedCriteria.map(criterion => [criterion.id, criterion.text]))
-  return <div className="goal-delivery__report" data-goal-delivery-report={report.operationId}>
+  return <div ref={region} className="goal-delivery__report" data-goal-delivery-report={report.operationId}>
     <p className="goal-delivery__summary">{report.grounding.summary}</p>
     <ul className="goal-delivery__checks">{report.grounding.checks.map(check => <li key={check.criterionId}>
       <div><strong>{criteria.get(check.criterionId) ?? check.criterionId}</strong><span data-goal-delivery-check={check.outcome}>{check.outcome === 'met' ? 'Reported met' : check.outcome === 'gap' ? 'Reported gap' : 'Unknown'}</span></div>
@@ -112,7 +116,7 @@ export function GoalPlanDelivery({ demand, item, historical, author, context, dr
   }
   const acknowledged = Boolean(recorded)
   return <section className="goal-delivery" aria-label={`Delivery for ${item.node.title}`} data-goal-delivery={delegation.operationId}>
-    <DeliveryReport delegation={delegation} />
+    <DeliveryReport demand={demand} delegation={delegation} />
     {item.review ? <div className="goal-delivery__verdict" data-goal-plan-verdict={item.review.verdict}>
       {item.staleCriteria.length ? <p className="goals-caption">Previous review · criteria changed</p> : null}<strong>{item.review.verdict === 'pass' ? 'Passed' : 'Changes requested'}</strong><span> by {item.review.reviewer.id}</span>
       {item.review.note ? <p>{item.review.note}</p> : null}
@@ -145,7 +149,7 @@ export function GoalPlanDelivery({ demand, item, historical, author, context, dr
     </details>
     {previous.length ? <details className="goal-delivery__history" open={showPrevious} onToggle={event => setShowPrevious(event.currentTarget.open)}>
       <summary>Previous attempts · {previous.length}</summary>{showPrevious ? previous.map(attempt => <article key={attempt.operationId} data-goal-delivery-history={attempt.operationId}>
-      <PreviousAttemptAuthor attempt={attempt} /><DeliveryReport delegation={attempt} />
+      <PreviousAttemptAuthor attempt={attempt} /><DeliveryReport demand={demand} delegation={attempt} />
       {(demand.plan?.reviews ?? []).filter(review => review.delegationOperationId === attempt.operationId).map(review => <div key={review.operationId}>
         <p>{review.verdict === 'pass' ? 'Passed' : 'Changes requested'} by {review.reviewer.id}{review.note ? ` · ${review.note}` : ''}</p>
         {review.check.command ? <p><code>{review.check.command}</code> → {review.check.result}</p> : null}

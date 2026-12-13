@@ -1043,6 +1043,7 @@ const mockApi: AgentMuxDesktopApi = {
     // No main process to confine a read to the pasted directory, so null is the honest answer: the
     // conversation renderer treats it exactly as "not a readable pasted image" and keeps the plain-text
     // reference, the same pre-feature behaviour. Not a throw — null IS the documented fallback signal.
+    captureTimelineKeyframe: async () => null,
     readPastedImage: async () => null,
     // Browser preview has no Desktop crash log or native file-manager owner.
     revealCrashLog: async () => ({ path: '', outcome: 'check-failed', cause: { code: 'CONTROL_UNAVAILABLE', message: 'Crash log diagnostics require the Desktop host.' } }),

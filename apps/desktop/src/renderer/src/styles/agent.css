@@ -99,6 +99,12 @@
 .window-status-bar button:focus-visible { outline-offset: -2px; }
 .window-status-bar__surface-switch { position: relative; padding-left: 40px; flex: 0 0 auto; display: flex; align-items: center; }
 .window-overlay-host { position: fixed; z-index: var(--layer-tooltip); inset: 0; pointer-events: none; isolation: isolate; }
+/* Chromium treats the transparent viewport-size wrappers as occluding
+   pixels. Keep their stacking contexts, but paint only the actual children.
+   Zero specificity preserves each child's own visibility rules. */
+:where(.window-overlay-host[data-overlay-host=""], .window-overlay-host__entry[data-overlay-layer="window-chrome"]) { visibility: hidden; }
+:where(.window-overlay-host[data-overlay-host=""] > :not(.window-overlay-host__entry[data-overlay-layer="window-chrome"]),
+       .window-overlay-host__entry[data-overlay-layer="window-chrome"] > *) { visibility: visible; }
 .window-overlay-host[popover] { display: block; margin: 0; padding: 0; border: 0; width: auto; height: auto; overflow: visible; background: transparent; color: inherit; pointer-events: none; }
 .window-overlay-host[popover]:not(:popover-open) { display: none; }
 /* FocusScope mounts synchronously. A new surface has no host box until the

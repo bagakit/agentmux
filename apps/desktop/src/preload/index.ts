@@ -647,6 +647,7 @@ const api: AgentMuxPreloadApi = {
     retainInputImage: input => ipcRenderer.invoke('ui:retainInputImage', input),
     savePastedImage: (input: { bytes: Uint8Array; extension: string }) =>
       ipcRenderer.invoke('ui:savePastedImage', input),
+    captureTimelineKeyframe: token => ipcRenderer.invoke('ui:captureTimelineKeyframe', token),
     readPastedImage: (path: string) => ipcRenderer.invoke('ui:readPastedImage', path),
     revealCrashLog: () => ipcRenderer.invoke('ui:revealCrashLog'),
     notifyAgentAttention: (input: AgentAttentionNotifyInput) =>

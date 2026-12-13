@@ -2265,6 +2265,7 @@ export type AgentMuxDesktopApi = {
      * oversized file. Returns null when the path is not a readable pasted image so the caller can fall
      * back to the plain text reference rather than render a broken thumbnail.
      */
+    captureTimelineKeyframe(token: string): Promise<Uint8Array | null>
     readPastedImage(path: string): Promise<PastedImage | null>
     /**
      * Request the fixed local crash log in the file manager, or return its absence or check failure.

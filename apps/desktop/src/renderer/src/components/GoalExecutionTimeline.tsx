@@ -1,8 +1,10 @@
+import { useKeyframes, type Keyframe } from '../lib/timeline-keyframes'
+import { TimelineKeyframeSettings } from './TimelineKeyframeSettings'
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
-import { ModalContent, ModalPortal, ModalRoot, Title as ModalTitle } from '@agentmux/client-ui/components/Modal'
+import { getModalOverlayContainer, ModalContent, ModalPortal, ModalRoot, Title as ModalTitle } from '@agentmux/client-ui/components/Modal'
 import { formatDuration } from '@agentmux/client-ui/conversation-time'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { delegationWorkerHostId } from '@agentmux/demand/delegations'
@@ -11,8 +13,9 @@ import type { DemandRecord } from '../lib/global-demand-board'
 import { useGoalAgentName } from '../lib/goal-discussion-recipient'
 import { goalPatrolRequestLabel } from '../lib/goal-presentation'
 import { api } from '../lib/api'
-import { goalReportFrames } from '../lib/goal-film-frames'
+import { goalKeyframeOwner, goalReportFrames } from '../lib/goal-film-frames'
 import type { TimelineFrame } from '../lib/timeline-film'
+import * as Menu from './HoverDropdownMenu'
 import { TimelineFilmStrip } from './TimelineFilm'
 import { moveReadingHost } from '../lib/move-reading-host'
 import { timePosition, type TimeWindow } from '../lib/timeline-scale'
@@ -140,7 +143,7 @@ function goalParticipationEvents(demand: TimelineSource): TimelineEvent[] {
 }
 
 /** Receipt times are events. Only an exact, confirmed activity observation can supply a live span. */
-export function goalExecutionRows(demand: TimelineSource): Row[] {
+export function goalExecutionRows(demand: TimelineSource, keyframes: readonly Keyframe[] = []): Row[] {
   const nodes = new Map((demand.plan?.nodes ?? []).map(node => [node.id, node.title]))
   const live = new Map((demand.responsibility?.executions ?? []).filter(row => row.execution.kind === 'delegation').map(row => [row.execution.operationId, row]))
   const counts = new Map<string, number>()
@@ -162,7 +165,7 @@ export function goalExecutionRows(demand: TimelineSource): Row[] {
       result: 'Original dispatch association verified', reference: attempt.sourceMessageId })
     if (attempt.report) row.events.push({ id: 'report', at: attempt.report.submittedAt, label: 'Report recorded', compact: 'Report', kind: 'report',
       result: 'Worker report saved', actor: attempt.report.authorAgentSessionId + ' · ' + delegationWorkerHostId(attempt),
-      reference: attempt.report.replyMessageId, note: attempt.report.grounding.summary, frames: goalReportFrames(demand.id, attempt) })
+      reference: attempt.report.replyMessageId, note: attempt.report.grounding.summary, frames: goalReportFrames(demand.id, attempt, keyframes) })
     if (attempt.collection) {
       const { operationId, collector, collectedAt } = attempt.collection
       row.events.push({ id: 'collection', at: collectedAt, label: 'Report collected', kind: 'report', result: 'Original report collected',
@@ -276,32 +279,71 @@ function shortPlanState(item: GoalPlanNodeView, full: string) {
 
 type Milestone = { side: 'left' | 'right'; width: number; text: string; latest: boolean }
 
-function TimelineEventButton({ event, open, detailsId, style, caption, onOpen }: {
-  caption?: Milestone | undefined
+function TimelineEventButton({ event, open, detailsId, style, caption, besideGroup, onOpen }: {
+  caption?: Milestone | undefined; besideGroup?: boolean
   event: TimelineEvent; open: boolean; detailsId: string; style?: CSSProperties | undefined; onOpen: (trigger: HTMLButtonElement) => void
 }) {
   const recap = style && event.kind === 'report' && event.note ? timelineExcerpt(event.note) : undefined
   const frames = style && event.frames?.length ? event.frames : undefined
-  const preview = useWorkbenchNameTooltip(event.label, [eventTime.format(event.at), event.actor || unknownActor, event.result,
-    recap, event.approval && approvalDelivery[event.approval.delivery]].filter(Boolean).join(' · '), open || !!frames,
-    { placement: 'top', pointerPassThrough: true })
+  const detail = useMemo(() => <><time dateTime={new Date(event.at).toISOString()}>{eventTime.format(event.at)}</time>
+    <span>{event.actor || unknownActor} · {event.result}{event.approval && ' · ' + approvalDelivery[event.approval.delivery]}</span>
+    {recap && <bdi>{recap}</bdi>}</>, [event, recap])
+  const preview = useWorkbenchNameTooltip(event.label, detail, open || !!frames,
+    { placement: 'top', pointerPassThrough: true, className: 'goal-execution-time__preview' })
   return <><button type="button" className={style ? 'goal-execution-time__point' : 'goal-execution-time__receipt'}
     {...preview.props} data-timeline-at={event.at} data-goal-time-event={event.label} data-goal-time-event-id={event.id}
-    data-goal-time-kind={event.kind ?? 'receipt'}
+    data-goal-time-kind={event.kind ?? 'receipt'} data-beside-group={besideGroup || undefined}
     data-goal-time-participant={event.participant} style={style}
     aria-label={style ? event.label : undefined} aria-description={frames ? [recap, 'Report images', ...frames.map(frame => frame.label)].join(' · ') : recap} aria-expanded={open} aria-controls={open ? detailsId : undefined}
     onKeyDown={e => { if (e.key === 'Escape' && wasWindowOverlayDismissed(e.nativeEvent)) e.stopPropagation() }}
     onClick={e => { preview.cancelHover(); onOpen(e.currentTarget) }}>
-    {caption && <span aria-hidden="true" className={`goal-execution-time__milestone${caption.latest ? ' goal-execution-time__tag' : ''}`}
+    {caption && <span aria-hidden="true" className={`goal-execution-time__milestone${caption.latest ? ' goal-execution-time__tag' : ''}${frames ? ' goal-execution-time__film' : ''}`}
       data-goal-time-side={caption.side} data-goal-time-kind={event.kind ?? 'receipt'}
-      style={{ maxWidth: caption.width }}>{caption.text}</span>}
-    {frames ? <span className="goal-execution-time__recap goal-execution-time__film" aria-hidden="true"
-      style={{ '--goal-frame-count': frames.length } as CSSProperties}>
-      <TimelineFilmStrip frames={frames} popup={!open} />
-      <bdi>{recap || event.label}</bdi>
-    </span> : recap && <span className="goal-execution-time__recap" aria-hidden="true"><bdi>{recap}</bdi></span>}
+      style={{ maxWidth: caption.width, '--goal-frame-count': frames?.length } as CSSProperties}
+      data-short-film={frames && caption.width < Math.min(frames.length, 3) * 42 + 52 || undefined}>
+      {frames && <TimelineFilmStrip frames={frames} popup={!open} />}
+      {recap ? <bdi className="goal-execution-time__recap">{recap}</bdi> : caption.text}
+    </span>}
     {style ? null : <><span className="goal-execution-time__receipt-copy"><span>{event.label}</span>{event.result && event.result !== event.label ? <small>{event.result}</small> : null}</span><time dateTime={new Date(event.at).toISOString()}>{format.format(event.at)}</time></>}
   </button>{preview.content}</>
+}
+
+type EventPoint = { event: TimelineEvent; events: TimelineEvent[]; position: number }
+
+/** One disclosure per collision, in chronological order. The report beside the
+ * count remains a direct shortcut even when it shares a timestamp with a receipt. */
+function TimelineEventGroup({ point, onOpen }: { point: EventPoint; onOpen: (event: TimelineEvent, trigger: HTMLButtonElement) => void }) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const choosing = useRef(false)
+  const [open, setOpen] = useState(false)
+  const { events, position, event } = point
+  const first = events[0]!.at, last = events.at(-1)!.at
+  const label = `${events.length} events · ${eventTime.format(first)}${last === first ? '' : ' – ' + eventTime.format(last)}`
+  return <Menu.Root open={open} onOpenChange={setOpen}>
+    <Menu.Trigger ref={trigger} className="goal-execution-time__point goal-execution-time__group" type="button"
+      style={{ left: `${position}%` }} aria-label={label} data-timeline-at={event.at}
+      data-goal-time-kind={timelineRowOutcome(events)} data-goal-time-group={JSON.stringify(events.map(item => item.id))}>
+      <span>{events.length > 99 ? '99+' : events.length}</span>
+    </Menu.Trigger>
+    {open && trigger.current && <Menu.Portal container={getModalOverlayContainer(trigger.current)}>
+      <Menu.Content className="tab-context-menu goal-execution-time__menu" aria-label={label}
+        side="top" sideOffset={4} collisionPadding={8} onCloseAutoFocus={e => {
+          if (choosing.current) e.preventDefault()
+          choosing.current = false
+        }}>
+        {events.map(item => <Menu.Item className="tab-context-menu__item" key={item.id} textValue={item.label}
+          data-goal-time-event={item.label} data-goal-time-event-id={item.id}
+          onSelect={() => {
+            if (!trigger.current) return
+            choosing.current = true
+            onOpen(item, trigger.current)
+          }}>
+          <time dateTime={new Date(item.at).toISOString()} title={eventTime.format(item.at)}>{seconds.format(item.at)}</time>
+          <span><strong>{item.label}</strong><small dir="auto">{timelineExcerpt(item.note || item.actor || item.result)}</small></span>
+        </Menu.Item>)}
+      </Menu.Content>
+    </Menu.Portal>}
+  </Menu.Root>
 }
 
 function timelineRowOutcome(events: readonly TimelineEvent[]): TimelineEventKind | 'recorded' {
@@ -326,29 +368,59 @@ function formatTimelineSpan(ms: number): string {
   return formatDuration(ms)
 }
 
-/**
- * Give the last receipt first choice, then work backwards on each lane. A
- * label belongs to its event's button. Reserve its full width before trying
- * an earlier label, and never place one on top of a confirmed work interval.
- */
-function milestoneCaptions(points: ReturnType<typeof timelinePoints>['points'], plotWidth: number, activityStart?: number) {
-  const captions = new Map<TimelineEvent, Milestone>()
-  const boundary: number[] = []
-  if (activityStart !== undefined) boundary[0] = activityStart * plotWidth / 100 - 4
-  for (let i = points.length - 1; i >= 0; i--) {
-    const { event, position, lane, prior } = points[i]!
+/** Merge hit areas, never timestamps. A report owns its actual time coordinate
+ * and gets first choice of the free space beside it. No work span is extended. */
+function timelinePoints(events: TimelineEvent[], offset: (at: number) => number, plotWidth: number) {
+  const points: EventPoint[] = []
+  const sorted = [...events].sort((left, right) => left.at - right.at)
+  const film = sorted.find(event => event.frames?.length)
+  const filmX = film && offset(film.at) * plotWidth / 100
+  for (const event of sorted) {
+    const position = offset(event.at)
+    const last = points.at(-1)
     const x = position * plotWidth / 100
-    const left = x - (prior === undefined ? 0 : prior * plotWidth / 100 + 14) - 14
-    const right = (boundary[lane] ?? plotWidth) - x - 14
-    const latest = i === points.length - 1
-    const side = right >= left ? 'right' : 'left'
-    const space = Math.floor(Math.max(left, right))
-    const text = event.compact && (!latest || space < event.label.length * 6 + 10) ? event.compact : event.label
-    const width = Math.min(152, space)
-    const fits = width >= Math.min(text.length * 6 + 6, latest ? 86 : 110)
-    if (fits) captions.set(event, { side, width, text, latest })
-    boundary[lane] = x - 14 - (fits && side === 'left' ? width + 4 : 0)
+    const lastX = last && last.position * plotWidth / 100
+    // Where both neighbouring controls would squeeze the film out, combine
+    // the nearby receipts on its roomier side with the report control.
+    const reserve = filmX !== undefined && lastX !== undefined && (filmX <= plotWidth / 2
+      ? x > filmX && x - filmX < 64
+      : x <= filmX && filmX - lastX < 64)
+    if (last && lastX !== undefined && (x - lastX < 24 || reserve)) {
+      last.events.push(event)
+      if (event.id === 'report') { last.event = event; last.position = position }
+    } else points.push({ event, events: [event], position })
   }
+  return points
+}
+
+function milestoneCaptions(points: EventPoint[], plotWidth: number, activityStart?: number) {
+  const captions = new Map<TimelineEvent, Milestone>()
+  const gaps = points.map(({ position }, i) => {
+    const prior = points[i - 1]
+    return (position - (prior?.position ?? 0)) * plotWidth / 100 - (prior ? 25 : 12)
+  })
+  gaps.push(((activityStart ?? 100) - (points.at(-1)?.position ?? 0)) * plotWidth / 100 - 12)
+  function place(i: number) {
+    const { event, events } = points[i]!
+    const report = event.id === 'report'
+    if (events.length > 1 && !report) return
+    const latest = i === points.length - 1
+    const leaveVerdict = report && !latest && gaps[i]! >= 42 && gaps[i]! + 12 >= gaps[i + 1]!
+    const side = !leaveVerdict && gaps[i + 1]! >= gaps[i]! ? 'right' : 'left'
+    const index = side === 'right' ? i + 1 : i
+    const space = Math.floor(gaps[index]!)
+    const text = event.compact && (!latest || space < event.label.length * 6 + 10) ? event.compact : event.label
+    const width = Math.min(report ? 340 : text.length * 7 + 12, space)
+    if (width < (report ? 16 : Math.min(text.length * 6 + 6, latest ? 86 : 110))) return
+    captions.set(event, { side, width, text, latest })
+    gaps[index] = space - width - 3
+  }
+  const report = points.findIndex(point => point.event.id === 'report')
+  const latest = points.length - 1
+  if (report >= 0 && points[report]!.event.frames?.length) place(report)
+  if (latest >= 0 && latest !== report) place(latest)
+  if (report >= 0 && !captions.has(points[report]!.event)) place(report)
+  for (let i = latest - 1; i >= 0; i--) if (i !== report) place(i)
   return captions
 }
 
@@ -382,21 +454,6 @@ function GoalOverview({ rows, offset }: { rows: readonly Row[]; offset: (at: num
   }
   return <TimelineBand>{Object.entries(marks).map(([kind, path]) =>
     path && <path key={kind} data-band={kind} d={path} />)}</TimelineBand>
-}
-
-/** Place colliding points on separate lanes without changing their time coordinates. */
-function timelinePoints(events: TimelineEvent[], offset: (at: number) => number, plotWidth: number) {
-  const lastPosition: number[] = []
-  const hitWidth = 26 / Math.max(1, plotWidth) * 100
-  const points = [...events].sort((left, right) => left.at - right.at).map(event => {
-    const position = offset(event.at)
-    const free = lastPosition.findIndex(last => position - last >= hitWidth)
-    const lane = free === -1 ? lastPosition.length : free
-    const prior = lastPosition[lane]
-    lastPosition[lane] = position
-    return { event, position, lane, prior }
-  })
-  return { points, lanes: Math.max(1, lastPosition.length) }
 }
 
 function goalTimelineTicks(window: TimeWindow, zoom: number, plotWidth: number, label: Intl.DateTimeFormat): TimelineTick[] {
@@ -562,6 +619,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   function toolbar(zoomable: boolean) {
     return <div className="goal-execution-time__tools" role="group" aria-label="Timeline view">
       {zoomable ? <>
+        <TimelineKeyframeSettings />
         <IconButton type="button" aria-label="Zoom out timeline" title="Zoom out" disabled={zoom === 0} onClick={() => changeZoom(zoom - 1)}><ZoomOut size={14} /></IconButton>
         <Button type="button" aria-label="Fit timeline to window" title="Fit timeline to window" onClick={() => changeZoom(0)}>Fit</Button>
         <IconButton type="button" aria-label="Zoom in timeline" title="Zoom in" disabled={zoom === TIME_ZOOM_LEVELS.length - 1} onClick={() => changeZoom(zoom + 1)}><ZoomIn size={14} /></IconButton>
@@ -580,20 +638,23 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     </div>
   }
 
-  function eventButton(row: Row, event: TimelineEvent, style?: CSSProperties, caption?: Milestone) {
-    return <TimelineEventButton key={event.id} event={event} style={style} caption={caption} detailsId={detailsId}
+  function showEvent(row: Row, event: TimelineEvent, trigger: HTMLButtonElement) {
+    setSourceUnavailable(false)
+    setOpenEvent({ row, event, trigger })
+  }
+  function eventButton(row: Row, event: TimelineEvent, style?: CSSProperties, caption?: Milestone, besideGroup = false) {
+    return <TimelineEventButton key={event.id} event={event} style={style} caption={caption} detailsId={detailsId} besideGroup={besideGroup}
       open={openEvent !== null && timelineRowKey(openEvent.row) === timelineRowKey(row) && openEvent.event.id === event.id}
-      onOpen={trigger => {
-        setSourceUnavailable(false)
-        setOpenEvent({ row, event, trigger })
-      }} />
+      onOpen={trigger => showEvent(row, event, trigger)} />
   }
   function restoreEvent({ row, event, trigger }: OpenEvent) {
     const key = timelineRowKey(row)
     const originalRow = timeline.current?.dataset.goalTimeRowKey === key ? timeline.current
       : timeline.current?.querySelector<HTMLElement>(`[data-goal-time-row-key="${CSS.escape(key)}"]`)
     const point = originalRow?.querySelector<HTMLElement>(`[data-goal-time-event-id="${CSS.escape(event.id)}"]`)
-    const focus = trigger.isConnected ? trigger : point ?? originalRow?.querySelector<HTMLElement>('[data-goal-time-open]') ?? originalRow ?? timeline.current
+    const group = !trigger.isConnected && !point && originalRow ? [...originalRow.querySelectorAll<HTMLButtonElement>('[data-goal-time-group]')]
+      .find(button => (JSON.parse(button.dataset.goalTimeGroup!) as string[]).includes(event.id)) : undefined
+    const focus = trigger.isConnected ? trigger : point ?? group ?? originalRow?.querySelector<HTMLElement>('[data-goal-time-open]') ?? originalRow ?? timeline.current
     const history = focus?.closest<HTMLDetailsElement>('.goal-execution-time__history')
     if (history) history.open = true
     focus?.focus()
@@ -602,7 +663,8 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     if (openEvent) restoreEvent(openEvent)
     setOpenEvent(null)
   }
-  const recorded = useMemo(() => goalExecutionRows(demand), [demand.id, demand.alignment, demand.plan, demand.delegations, demand.dispatches, demand.patrols, demand.responsibility, demand.approvalObservations])
+  const keyframes = useKeyframes(goalKeyframeOwner(demand))
+  const recorded = useMemo(() => goalExecutionRows(demand, keyframes), [keyframes, demand.id, demand.alignment, demand.plan, demand.delegations, demand.dispatches, demand.patrols, demand.responsibility, demand.approvalObservations])
   const wholeGoal = nodes.find(item => item.wholeGoal)
   const rows: Row[] = wholeGoal && !recorded.length ? [{ id: `node:${wholeGoal.node.id}`, title: wholeGoal.node.title,
     target: { nodeId: wholeGoal.node.id, wholeGoal: true }, events: [] }] : [...recorded]
@@ -764,18 +826,17 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     const attempt = row.number && (previous || row.number > 1) ? `Attempt ${row.number}` : undefined
     const duration = activity && formatDuration(activity.to - activity.from)
     const activityDetails = activity && `Observed activity · ${duration} · ${format.format(activity.from)} – ${format.format(activity.to)} · ${activity.request}`
-    const { points, lanes } = timelinePoints(row.events, offset, measuredWidth)
-    const last = points.at(-1)?.event
+    const points = timelinePoints(row.events, offset, measuredWidth)
+    const last = points.at(-1)?.events.at(-1)
     const interval = activity ?? row.planned
     const clipStart = interval ? offset(interval.from) : 0
     const clipWidth = interval ? offset(interval.to) - clipStart : 0
-    // Keep the full 26px event target even when linking and work begin together.
-    const stacked = activity && points.some(point => (clipStart - point.position) * measuredWidth / 100 < 14)
-    const captions = milestoneCaptions(points, measuredWidth, activity && !stacked ? clipStart : undefined)
+    const captions = milestoneCaptions(points, measuredWidth, activity && clipStart)
+    const inset = activity && last ? Math.max(0, 13 - (clipStart - offset(last.at)) * measuredWidth / 100) : 0
     const clipTitle = activityDetails ?? (row.planned && `Planned · ${format.format(row.planned.from)} – ${format.format(row.planned.to)} · ${demand.title}`)
     const clip = interval && <span className={`goal-execution-time__clip goal-execution-time__${activity ? 'live' : 'planned'}`}
       data-goal-observed-activity={activity ? true : undefined} data-goal-planned-period={row.planned ? true : undefined}
-      style={{ left: `${clipStart}%`, width: `${clipWidth}%` }} role="img" aria-label={clipTitle} title={clipTitle}>
+      style={{ left: `${clipStart}%`, width: `${clipWidth}%`, '--clip-inset': `${inset}px` } as CSSProperties} role="img" aria-label={clipTitle} title={clipTitle}>
       <span className="goal-execution-time__clip-heading">
         {activity ? <Activity aria-hidden="true" size={12} /> : <Schedule aria-hidden="true" size={12} />}
         <span className="goal-execution-time__bar-summary">{activity
@@ -788,7 +849,8 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     // current Ticket's executor, even when its original Session is gone.
     const assignee: TimelineAssignee | undefined = row.assignee ?? (item?.node.executor && !row.ticket
       ? { ...item.node.executor, role: item.claimed ? 'Claimed' : 'Assigned' } : undefined)
-    const secondary = row.planned ? `${tickFormat.format(row.planned.from)} – ${tickFormat.format(row.planned.to)}`
+    const scheduleFormat = row.planned && new Date(row.planned.from).toDateString() === new Date(row.planned.to).toDateString() ? clock : format
+    const secondary = row.planned ? `${scheduleFormat.format(row.planned.from)} – ${scheduleFormat.format(row.planned.to)}`
       : row.ticket || !target ? last?.actor : item?.claimable ? 'Open to claim' : undefined
     const marker = <>
       {item && !previous ? <GoalPlanMark item={item} />
@@ -804,10 +866,11 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
           {attempt && <span className="goal-execution-time__attempt" title={attempt}>#{row.number}</span>}
         </small>
         {duration ? <small className="goal-execution-time__activity-focus" aria-hidden="true">{duration} observed</small> : null}
-        {activity && clipWidth * measuredWidth / 100 < 104 ? <small className="goal-execution-time__short-request" aria-hidden="true" dir="auto">{activity.request}</small> : null}
       </span>
     </>
-    const spanWidth = points.length >= 2 ? points.at(-1)!.position - points[0]!.position : 0
+    const ticks = points.flatMap(point => point.events.length > 1 ? point.events.filter(event => event.at !== point.event.at) : [])
+    const first = points[0]?.events[0]
+    const spanWidth = first && last ? offset(last.at) - offset(first.at) : 0
     const title = [`Read ${row.title}`, state, attempt, assignee && [assignee.role, assignee.agentSessionId, assignee.hostId].filter(Boolean).join(' · '), activityDetails].filter(Boolean).join(' · ')
     function selectRow(trigger: HTMLButtonElement) {
       if (target) readTarget({ target, trigger })
@@ -815,21 +878,33 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     return <div className={`goal-execution-time__row${target ? ' goal-execution-time__row--action' : ''}`} key={timelineRowKey(row)}
       data-plan-state={previous || row.ticket ? undefined : item?.state ?? undefined} data-goal-time-row={row.id} data-goal-time-row-key={timelineRowKey(row)} data-selected={active || undefined} data-previous={previous || undefined} tabIndex={-1}>
       {target ? <button className="goal-execution-time__task" type="button" data-goal-time-open aria-pressed={Boolean(active)}
-        aria-label={title} title={activityDetails ?? title} onClick={e => selectRow(e.currentTarget)}>{marker}</button>
+        aria-label={title} title={title} onClick={e => selectRow(e.currentTarget)}>{marker}</button>
         : <div className="goal-execution-time__task">{marker}</div>}
-      {row.events.length || interval ? <div className="goal-execution-time__track" data-clip={interval ? stacked ? 'stacked' : 'inline' : undefined}
-        style={{ '--goal-event-lanes': lanes } as CSSProperties}>
+      {row.events.length || interval ? <div className="goal-execution-time__track" data-clip={interval && 'inline'}>
         {spanWidth > 0.5 ? <span className="goal-execution-time__span" data-goal-time-outcome={timelineRowOutcome(row.events)}
-          style={{ left: `${points[0]!.position}%`, width: `${spanWidth}%` }} aria-hidden="true" /> : null}
+          style={{ left: `${offset(first!.at)}%`, width: `${spanWidth}%` }} aria-hidden="true" /> : null}
+        {ticks.length > 0 && <svg className="goal-execution-time__group-ticks" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">
+          <path vectorEffect="non-scaling-stroke" d={ticks.map(event => `M${offset(event.at)} 0V10`).join('')} />
+        </svg>}
         {target ? <button className="goal-execution-time__track-open" type="button" tabIndex={-1} aria-label={title}
           onClick={e => {
             const rowButton = e.currentTarget.parentElement?.parentElement?.querySelector<HTMLButtonElement>('[data-goal-time-open]')
             if (rowButton) selectRow(rowButton)
           }}>
           {clip}
+          {activity && clipWidth * measuredWidth / 100 < 128 && (100 - clipStart - clipWidth) * measuredWidth / 100 >= 64 && <span className="goal-execution-time__short-request" aria-hidden="true"
+            style={{ left: `${clipStart + clipWidth}%` }} dir="auto">{activity.request}</span>}
         </button> : clip}
-        {points.map(({ event, position, lane }) => eventButton(row, event,
-          { left: `${position}%`, '--goal-event-lane': lane, '--goal-event-x': `${position}cqw` } as CSSProperties, captions.get(event)))}
+        {points.map(point => {
+          const { event, events, position } = point
+          const caption = captions.get(event)
+          const style = { left: `${position}%` }
+          if (events.length === 1) return eventButton(row, event, style, caption)
+          return <span key={`group:${event.id}`}>
+            <TimelineEventGroup point={point} onOpen={(selected, trigger) => showEvent(row, selected, trigger)} />
+            {caption && eventButton(row, event, style, caption, true)}
+          </span>
+        })}
       </div> : <span className="goal-execution-time__track goal-execution-time__track--empty">No attempt recorded</span>}
     </div>
   }

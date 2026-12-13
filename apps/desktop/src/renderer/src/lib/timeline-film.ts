@@ -95,6 +95,13 @@ export class TimelineFilmPool {
     }
   }
 
+  forget(keys: ReadonlySet<string>) {
+    for (const key of keys) {
+      this.evict(key)
+      this.jobs.get(key)?.paints.clear()
+    }
+  }
+
   private evict(key: string) {
     const entry = this.ready.get(key)
     if (!entry) return
@@ -111,6 +118,10 @@ type Viewport = {
   observer: IntersectionObserver
 }
 const viewports = new WeakMap<Document, Viewport>()
+
+export function forgetTimelineFrames(document: Document, keys: ReadonlySet<string>) {
+  viewports.get(document)?.pool.forget(keys)
+}
 
 function viewport(document: Document): Viewport {
   const held = viewports.get(document)
@@ -164,9 +175,13 @@ export function observeTimelineFrame(canvas: HTMLCanvasElement, frame: TimelineF
     inView = visible
     reset()
     if (!visible) return
+    if (large) {
+      if (canvas.isConnected) cancel = pool.request(frame, draw, true)
+      return
+    }
     timer = setTimeout(() => {
       if (canvas.isConnected && !doc.hidden) cancel = pool.request(frame, draw, large)
-    }, large ? 0 : 110)
+    }, 110)
   })
   observer.observe(canvas)
   return () => { observer.unobserve(canvas); callbacks.delete(canvas); reset() }

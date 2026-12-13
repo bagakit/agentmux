@@ -1,3 +1,4 @@
+import { useTerminalKeyframe } from '../lib/use-timeline-keyframe'
 import { applyTerminalCheckpoint, terminalGridMatches } from '@agentmux/terminal-semantics'
 import type { TerminalRegionReadingRecord } from '../../../shared/workbench-user-state'
 import type { TerminalSessionSnapshot } from '../../../shared/contracts'
@@ -404,6 +405,10 @@ function TerminalViewOwner({
    */
   const [revealOverdue, setRevealOverdue] = useState(false)
   const [liveOutputReady, setLiveOutputReady] = useState(false)
+  useTerminalKeyframe(rootRef, terminalRef, visible && !readOnly && !sessionSource && !hydrating && liveOutputReady &&
+    observationAvailable && !interactiveResize && session.control.kind === 'agent' && session.control.hostId === 'local' &&
+    session.processState === 'running' && session.status.state === 'working' ? session.control.agentSessionId : undefined,
+  session.control.run.runId)
   useLayoutEffect(() => {
     if (switchTarget) tabSwitchObservation.observe(switchTarget)
   }, [switchTarget, visible, hydrating, liveOutputReady, readOnly, canControlRun])
