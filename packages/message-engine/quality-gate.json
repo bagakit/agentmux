@@ -1,17 +1,17 @@
 {
   "checks": {
-    "control-recovery": "packages/message-engine/test/control.test.mjs",
-    "isolated-consumer": "packages/message-engine/test/standalone.test.mjs",
+    "control-recovery": "packages/message-engine/test/control.node-test.mjs",
+    "isolated-consumer": "packages/message-engine/test/standalone.node-test.mjs",
     "journal-consumer": "packages/core/test/session-input-recovery.test.ts",
     "sqlite-conformance": "packages/core/test/agent-global-message-queue.test.ts",
-    "adapter-contracts": "packages/message-engine/test/adapters.test.mjs",
+    "adapter-contracts": "packages/message-engine/test/adapters.node-test.mjs",
     "transport-restart": "packages/core/test/controlled-input-retry-restart.test.ts",
-    "scheduler-cost": "packages/message-engine/test/scheduler-cost.test.mjs",
-    "external-scheduler": "packages/message-engine/test/external-adapter.test.mjs",
-    "external-journal": "packages/message-engine/test/external-journal.test.mjs",
+    "scheduler-cost": "packages/message-engine/test/scheduler-cost.node-test.mjs",
+    "external-scheduler": "packages/message-engine/test/external-adapter.node-test.mjs",
+    "external-journal": "packages/message-engine/test/external-journal.node-test.mjs",
     "round-index": "packages/message-engine/test/round-index.node-test.mjs",
-    "external-crash": "packages/message-engine/test/external-crash.test.mjs",
-    "external-disk": "packages/message-engine/test/external-disk.test.mjs",
+    "external-crash": "packages/message-engine/test/external-crash.node-test.mjs",
+    "external-disk": "packages/message-engine/test/external-disk.node-test.mjs",
     "recipient-wake-cost": "packages/core/test/controlled-input-retry.test.ts"
   },
   "coverage": {
@@ -44,5 +44,5 @@
       "scheduler-cost"
     ]
   },
-  "revision": "bd7d01f8bf5f3f1975d844947beab88a218e06e6f04ff2b0e18daca4c6bc04f5"
+  "revision": "fb32587e6eeed532449b07d033984a7471f3aac59da3ddbd78217099b2eb702f"
 }
