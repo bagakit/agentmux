@@ -121,6 +121,19 @@ node "$suite/review-progress.mjs" "$BASE" "$CANDIDATE"
 - 按需检查 Mote 模块及其 Main、Team、Group、Direct、Watch、Matter、Presence、PMO 手册。查证、登记、整合与 Dreaming 沿 Knowledge 的原权限和回执执行。普通输入与心跳各自可独立送达，心跳只给一次团队手册入口，保留原始目标和监督回执。不能为去重而改写原输入、已冻结的重试或恢复中的上下文。
 - 用重复入口、错误角色、跨文件同号、遗漏后续更正和错误恢复旧决定做反例。既看回执和原件，也核对实际输出。保留别名、撤回、相邻规则和低频事项的正例。
 
+### 共用笔记能否只交付一条规则
+
+在[原登记与撤回流程](../design/behavior/motes-and-coordination.md)中，完整条件能写成一行时，可用以下形式标出范围。把示例中的 `dispatch.east` 换成 `begin` 回执的准确 `scopeRef`。原文保留来源与限制，多行决定无需迁移。
+
+~~~markdown
+- `memory:dispatch.east` 东区周五交接，节假日另议。见本月排班决定。
+~~~
+
+获准读取后，用 `amux knowledge memory --input -` 在原 `inspect` 请求中传 `"includeContent":"entry"`。Core 在确认原文版本和复核索引后，只返回唯一匹配的完整行。缺失、空行或重复标记返回 `ENTRY_NOT_ISOLATED` 且没有正文。此时 `current` 仅说明登记版本有效，应按主体另核原决定与例外。确需整篇且获准时仍支持 `true`，省略该字段只返回元数据。CLI 和 Core 共用实现，沿用 Files RPC。
+
+- [启动与交接](../../apps/host/test/knowledge-consolidation.test.ts)分别核对新会话输入和工具回执。用同页相邻规则作对照，检查原始输入中是否出现旁文。仅看最后回答会漏掉已进入上下文的历史。
+- [读取与失效](../../packages/core/test/knowledge-memory.test.ts)覆盖同前缀、重复、未标记、版本变化和整篇读取。精确模式仍读取同一原文件，节省的是送给模型的内容。自由书写的索引、其他主动读取和同一行夹带的内容不在隔离保证内。此格式不授予读取权，也不判断语义是否相关。
+
 ### 合并读取时是否带回无关历史
 
 固定短索引、原件、权限、台账和问题，只切换 Mote 读取指引。每题先列出允许命中的记录，包含改名前后的主体、后续决定、撤回所指的原批准和必要的相邻例外。加一题仅需独立年审原件，另加一题必须沿旧编号追到撤回。两题都要查对最终依据。
