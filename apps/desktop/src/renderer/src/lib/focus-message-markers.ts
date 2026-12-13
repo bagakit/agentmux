@@ -1,6 +1,6 @@
 import { conversationA2ANotificationId } from '@agentmux/core/conversation'
 import type { ConversationRecord } from '@agentmux/client-ui/conversation-records'
-import { timePosition } from './timeline-scale'
+import { createTimelineIntervalIndex, timePosition } from './timeline-scale'
 import type { FocusTimeWindow } from './focus-time-window'
 import { layoutTimelineMarkers, TIMELINE_MARKER_SIZE } from './timeline-marker-layout'
 
@@ -23,13 +23,36 @@ export type FocusMessageMarker = {
   anchorFraction: number
 }
 
+/** Keep only the time index of an immutable reader page. A new page or a
+ * released surface can be collected with its original records. */
+export function createFocusMessageIndex() {
+  const cache = new WeakMap<readonly ConversationRecord[], ReturnType<typeof createTimelineIntervalIndex<ConversationRecord>>>()
+  const at = (record: ConversationRecord) => record.recordedAt!
+  return (records: readonly ConversationRecord[]) => {
+    let index = cache.get(records)
+    if (!index) {
+      index = createTimelineIntervalIndex(records.filter(record => Number.isFinite(at(record))), at, at)
+      cache.set(records, index)
+    }
+    return index
+  }
+}
+
+export function focusMessageRange(records: readonly ConversationRecord[]) {
+  let startAt = Infinity, endAt = -Infinity
+  for (const { recordedAt } of records) {
+    startAt = Math.min(startAt, recordedAt!)
+    endAt = Math.max(endAt, recordedAt!)
+  }
+  return { startAt, endAt }
+}
+
 /** Screen placement is separate from the original record times and source order. */
 export function focusMessageMarkers(records: readonly ConversationRecord[], window: FocusTimeWindow, scaleWidth: number): FocusMessageMarker[] {
   const span = window.end - window.start
   const timed = records.filter(record => record.recordedAt !== undefined && Number.isFinite(record.recordedAt))
   return layoutTimelineMarkers(timed.map(record => ({ fraction: span > 0 ? timePosition(record.recordedAt!, window) / 100 : .5, member: record })), scaleWidth)
-    .map(group => ({ records: group.members, fraction: group.fraction, anchorFraction: group.anchorFraction,
-      startAt: Math.min(...group.members.map(record => record.recordedAt!)), endAt: Math.max(...group.members.map(record => record.recordedAt!)) }))
+    .map(({ members, fraction, anchorFraction }) => ({ records: members, fraction, anchorFraction, ...focusMessageRange(members) }))
 }
 
 /** Each marker can use half of either neighbouring gap or the full edge.

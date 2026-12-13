@@ -8,32 +8,67 @@ export type TimelineMarkerGroup<T> = { fraction: number; anchorFraction: number;
 
 /** Disposable screen geometry. Fractions and member records are never rewritten. */
 export function layoutTimelineMarkers<T>(markers: readonly TimelineMarker<T>[], width: number): TimelineMarkerGroup<T>[] {
-  if (!Number.isFinite(width) || width <= 0 || markers.some(mark => !Number.isFinite(mark.fraction))) {
-    return markers.map(mark => ({ fraction: mark.fraction, anchorFraction: mark.fraction, members: [mark.member] }))
-  }
+  const unplaced = () => markers.map(({ fraction, member }) => ({ fraction, anchorFraction: fraction, members: [member] }))
+  if (!Number.isFinite(width) || width <= 0 || !markers.length) return unplaced()
   const half = Math.min(TIMELINE_MARKER_SIZE / 2, width / 2)
-  const positioned = markers.map((mark, index) => ({ ...mark, index, raw: Math.max(0, Math.min(width, mark.fraction * width)),
-    center: Math.max(half, Math.min(width - half, mark.fraction * width)) }))
-    .sort((a, b) => a.center - b.center || a.index - b.index)
-  const blocks: typeof positioned[] = []
-  for (const mark of positioned) {
-    const block = blocks.at(-1)
-    // Even maximal local movement cannot collide across this empty gap.
-    if (block && mark.center - block.at(-1)!.center < TIMELINE_MARKER_SIZE + 2 * TIMELINE_MARKER_MAX_OFFSET) block.push(mark)
-    else blocks.push([mark])
+  // There is only room for one target. Its anchor is the first leftmost
+  // clamped centre, which can differ from both the first and earliest event.
+  if (width < 2 * TIMELINE_MARKER_SIZE && half <= width - half) {
+    const members: T[] = []
+    let first = Infinity, anchorFraction = 0
+    for (const { fraction, member } of markers) {
+      if (!Number.isFinite(fraction)) return unplaced()
+      const center = Math.max(half, Math.min(width - half, fraction * width))
+      if (center < first) {
+        first = center
+        anchorFraction = fraction
+      }
+      members.push(member)
+    }
+    return [{ fraction: first / width, anchorFraction, members }]
   }
+
+  const positioned: { fraction: number; index: number; raw: number; center: number }[] = []
+  for (const { fraction } of markers) {
+    if (!Number.isFinite(fraction)) return unplaced()
+    const raw = Math.max(0, Math.min(width, fraction * width))
+    const center = Math.max(half, Math.min(width - half, raw))
+    positioned.push({ fraction, index: positioned.length, raw, center })
+  }
+  positioned.sort((a, b) => a.center - b.center || a.index - b.index)
   const output: TimelineMarkerGroup<T>[] = []
-  for (const block of blocks) {
-    if (!block.some((mark, i) => i > 0 && mark.center - block[i - 1]!.center < TIMELINE_MARKER_SIZE)) {
-      for (const mark of block) output.push({ fraction: mark.center / width, anchorFraction: mark.fraction, members: [mark.member] })
+  // Adjacent merges leave contiguous screen ranges. Route only merged
+  // records through an index so we never need to sort their members again.
+  let destinations: T[][] | undefined
+  const append = (from: number, to: number, center: number) => {
+    const first = positioned[from]!
+    let members: T[]
+    if (to === from + 1) members = [markers[first.index]!.member]
+    else {
+      members = []
+      destinations ??= new Array<T[]>(markers.length)
+      for (let i = from; i < to; i++) destinations[positioned[i]!.index] = members
+    }
+    output.push({ fraction: center / width, anchorFraction: first.fraction, members })
+  }
+
+  for (let from = 0, end = 0; from < positioned.length; from = end) {
+    let crowded = false
+    for (end = from + 1; end < positioned.length; end++) {
+      const distance = positioned[end]!.center - positioned[end - 1]!.center
+      // Maximal local movement cannot collide across this empty gap.
+      if (distance >= TIMELINE_MARKER_SIZE + 2 * TIMELINE_MARKER_MAX_OFFSET) break
+      if (distance < TIMELINE_MARKER_SIZE) crowded = true
+    }
+    if (!crowded) {
+      for (let i = from; i < end; i++) append(i, i + 1, positioned[i]!.center)
       continue
     }
-    // Adjacent merges always leave contiguous ranges in screen order. Removing
-    // a start extends its left neighbour without touching pending records.
+    // Removing a start extends its left neighbour without touching pending records.
     const starts: number[] = [], centers: number[] = [], closest: number[] = []
-    const anchor = (index: number) => block[starts[index]!]!
+    const anchor = (index: number) => positioned[starts[index]!]!
     const gap = (index: number) => anchor(index).center - anchor(index - 1).center
-    for (let next = 0; next < block.length; next++) {
+    for (let next = from; next < end; next++) {
       starts.push(next)
       while (centers.length < starts.length) {
         const index = centers.length, mark = anchor(index)
@@ -52,23 +87,24 @@ export function layoutTimelineMarkers<T>(markers: readonly TimelineMarker<T>[], 
           closest[index] = remove
           continue
         }
-        starts.splice(remove, 1)
-        centers.length = remove
+        if (remove === starts.length - 1) starts.pop()
+        else {
+          starts.splice(remove, 1)
+          centers.length = remove
+        }
       }
     }
     // Centre the feasible local arrangement near its actual event anchors.
-    const shifts = starts.map((start, index) => block[start]!.center - centers[index]!).sort((a, b) => a - b)
+    const shifts = starts.map((start, index) => positioned[start]!.center - centers[index]!).sort((a, b) => a - b)
     const middle = Math.floor(shifts.length / 2)
     const preferred = shifts.length % 2 ? shifts[middle]! : (shifts[middle - 1]! + shifts[middle]!) / 2
     const slack = starts.reduce((min, start, index) =>
-      Math.min(min, Math.min(width - half, block[start]!.raw + TIMELINE_MARKER_MAX_OFFSET) - centers[index]!), Infinity)
+      Math.min(min, Math.min(width - half, positioned[start]!.raw + TIMELINE_MARKER_MAX_OFFSET) - centers[index]!), Infinity)
     const shift = Math.max(0, Math.min(slack, preferred))
-    starts.forEach((start, index) => {
-      const end = starts[index + 1] ?? block.length
-      const members = end === start + 1 ? [block[start]!.member]
-        : block.slice(start, end).sort((a, b) => a.index - b.index).map(entry => entry.member)
-      output.push({ fraction: (centers[index]! + shift) / width, anchorFraction: block[start]!.fraction, members })
-    })
+    for (let i = 0; i < starts.length; i++) append(starts[i]!, starts[i + 1] ?? end, centers[i]! + shift)
+  }
+  if (destinations) {
+    for (let i = 0; i < markers.length; i++) destinations[i]?.push(markers[i]!.member)
   }
   return output
 }

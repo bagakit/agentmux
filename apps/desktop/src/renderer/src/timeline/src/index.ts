@@ -1,4 +1,5 @@
 export * from './markers.js'
+export * from './intervals.js'
 
 export type TimeWindow = {
   start: number
@@ -30,8 +31,8 @@ const curves = TIMELINE_SCALES.map(ratio => {
 export function timePosition(instant: number, window: TimeWindow): number {
   const { start, end, anchor = end } = window
   const curve = curves[(window.compression ?? 1) - 1]
-  if (!curve || anchor <= start || instant < start || instant > end) {
-    return (instant - start) / Math.max(1, end - start) * 100
+  if (!curve || !(anchor > start && anchor <= end) || instant < start || instant > end) {
+    return (instant - start) / (end > start ? end - start : 1) * 100
   }
   if (instant >= anchor) return anchor === end ? 100 : 75 + (instant - anchor) / (end - anchor) * 25
   return (anchor === end ? 100 : 75) * Math.expm1(curve.rate * ((instant - start) / (anchor - start))) / curve.span
@@ -40,7 +41,7 @@ export function timePosition(instant: number, window: TimeWindow): number {
 export function timeAtPosition(percent: number, window: TimeWindow): number {
   const { start, end, anchor = end } = window
   const curve = curves[(window.compression ?? 1) - 1]
-  if (!curve || anchor <= start || percent < 0 || percent > 100) return start + percent / 100 * (end - start)
+  if (!curve || !(anchor > start && anchor <= end) || percent < 0 || percent > 100) return start + percent / 100 * (end - start)
   const split = anchor === end ? 100 : 75
   if (percent >= split) return anchor === end ? end : anchor + (percent - split) / 25 * (end - anchor)
   return start + Math.log1p(percent / split * curve.span) / curve.rate * (anchor - start)
@@ -63,7 +64,7 @@ export function timelineRowBounds<T>(...args:
 function linearRow<T>(items: readonly T[], range: TimeWindow, startOf: (item: T) => number, endOf: (item: T) => number) {
   const { start: left, end: right } = range
   const span = right - left
-  if (items.length < 3 || (range.compression ?? 1) !== 1 || !Number.isFinite(span) || span < 1) return
+  if (items.length < 3 || (range.compression ?? 1) !== 1 || !Number.isFinite(span) || span <= 0) return
   let start = Infinity, end = -Infinity
   for (const item of items) {
     const from = startOf(item), to = endOf(item)

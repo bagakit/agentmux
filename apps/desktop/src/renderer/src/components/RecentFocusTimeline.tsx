@@ -12,7 +12,7 @@ import { useFocusTimelineReader } from '../lib/use-focus-timeline-reader'
 import { TextInput } from '@agentmux/client-ui/input'
 import { TIMELINE_MARKER_HEIGHT, TIMELINE_MARKER_SIZE } from '../lib/timeline-marker-layout'
 import { conversationItemRef } from '@agentmux/core/conversation'
-import { focusMessageVoice, focusClipInsets, focusMarkerLabelSpace, focusMessageMarkers } from '../lib/focus-message-markers'
+import { createFocusMessageIndex, focusMessageVoice, focusMessageRange, focusClipInsets, focusMarkerLabelSpace, focusMessageMarkers } from '../lib/focus-message-markers'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -51,13 +51,13 @@ import type { RevealConversationItem } from '../lib/mailbox-message-navigation'
 import { FocusTimelineEventPreview } from './FocusTimelineEventPreview'
 import { focusVisitFacts, focusWorkingFacts, focusClipDetails, focusLiveFacts, focusGapFacts, type FocusTimelineEventFacts } from '../lib/focus-timeline-event-facts'
 import { FocusTimelineRulerSettings, type FocusDateChoice } from './FocusTimelineRulerSettings'
-import { createFocusTimeFormatters, focusDateCandidates, focusRulerLabels, focusRulerTicks, focusUtcOffset, resolvedFocusTimeZone, type FocusTimeFormatters } from '../lib/focus-timeline-ruler'
+import { createFocusTimeFormatters, focusDateCandidates, focusRulerLabels, createFocusRulerCalendar, focusUtcOffset, resolvedFocusTimeZone, type FocusTimeFormatters } from '../lib/focus-timeline-ruler'
 import type { FocusHistoryCatalogue } from '../lib/focus-history-sources'
 import { useSessionTimelineObservation } from '../lib/use-session-timeline-observation'
 import { focusLanesByContext, uniqueFocusLane, type FocusHierarchyFacts, type FocusProjectLane } from '../lib/focus-project-lanes'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { FOCUS_WINDOW_HOURS, HOUR_MS, focusTimeSegments, focusTimeWindow, focusWheelTimeDelta, focusWindowLabel, focusWorkSegment, type FocusTimeSegment, type FocusTimeWindow } from '../lib/focus-time-window'
-import { timelineRowBounds, timePosition as focusTimePosition } from '../lib/timeline-scale'
+import { createTimelineIntervalIndex, timelineRowBounds, timePosition as focusTimePosition } from '../lib/timeline-scale'
 import { FocusTimelineConnections } from './FocusTimelineConnections'
 import { TimelineScaleControl, useTimelineCompression } from './TimelineScaleControl'
 import { TimelineBand, TimelineGrid, TimelineRuler } from './TimelineRuler'
@@ -377,9 +377,10 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
     !recordedMessageTracks?.has(item.id) || recordedMessageTracks.get(item.id) === track.key) ?? EMPTY_FOCUS_MESSAGES,
   [nativeMessages, recordedMessageTracks, track.key])
   // Record facts are checked when observed; the slowly refreshed playhead is not their arrival fence.
-  const messages = useMemo(() => { const observedNow = Date.now(); return trackRecords.filter(item =>
-    item.recordedAt !== undefined && Number.isFinite(item.recordedAt)
-    && item.recordedAt >= window.start && item.recordedAt <= window.end && item.recordedAt <= observedNow) }, [trackRecords, window, now])
+  const messageIndex = useMemo(createFocusMessageIndex, [])
+  const messages = useMemo(() => trackRecords.length
+    ? messageIndex(trackRecords).query({ start: window.start, end: Math.min(window.end, Date.now()) })
+    : EMPTY_FOCUS_MESSAGES, [trackRecords, window, now, messageIndex])
   const messageGroups = useMemo(() => focusMessageMarkers(messages, window, scaleWidth), [messages, window, scaleWidth])
   // Same-fact window replies must not cancel a pending hover. Only the displayed group's facts matter.
   const messageGroupVersion = useMemo(() => JSON.stringify(messageGroups.map(group => [group.startAt, group.endAt,
@@ -426,10 +427,17 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
       return [{ segment, identity: start ? retainedHere?.identities?.get(start.id) : undefined }]
     })
   }, [workHistory, workItems, ownWorkItems, retainedHere?.identities, sessionId, track.key, track.inputReference?.hostId, context?.hostId, identity?.hostId])
-  const workIntervals = workSegments.flatMap(({ segment, identity }) => {
+  // The clock can advance without changing the index. Clip an open end to
+  // the observed clock only after selecting the intersecting source facts.
+  const workIndex = useMemo(() => workSegments.length >= 32 ? createTimelineIntervalIndex(workSegments,
+    item => item.segment.startAt, ({ segment }) => segment.end === 'current' ? Infinity : segment.endAt ?? segment.startAt)
+    : undefined, [workSegments])
+  const visibleWork = workIndex?.query({ start: window.start, end: Math.min(now, window.end) }) ?? workSegments
+  const workIntervals = []
+  for (const { segment, identity } of visibleWork) {
     const clipped = clipFocusWorkInterval(segment, window, now)
-    return clipped ? [{ segment, identity, ...clipped }] : []
-  })
+    if (clipped) workIntervals.push({ segment, identity, ...clipped })
+  }
   const work = working && !workHistory.coverage.recorded && !workHistory.segments.some(segment => segment.end === 'current')
     ? focusWorkSegment(context.workingEnteredAt, window, now) : null
   // The shared reader owns any opened partition, including an empty one.
@@ -509,7 +517,11 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
     const cue = matches.get(interval.segment)
     return { ...interval, cue, insets: labelInsets(interval.left, interval.width, cue) }
   })
-  const rowBounds = timelineRowBounds(workIntervals, window, item => item.segment.startAt, item => item.through)
+  // A zoom can add or remove the first clip. Keep the same local origin
+  // across that cut for short histories inside the bounded overscan.
+  const rowBounds = workIntervals.length < 3 ? undefined
+    : timelineRowBounds(workIndex ? visibleWork : workSegments, window, item => item.segment.startAt,
+      ({ segment }) => segment.end === 'current' ? now : segment.endAt ?? segment.startAt)
   const currentCaption = work ? clipCaption(currentCue, 'current') : undefined
   const workingBand = workIntervals.map(({ left, width }) => `M${left} 10h${width}`).join('')
     + (work ? `M${work.left} 10h${work.width}` : '')
@@ -1054,24 +1066,12 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const multiDay = compression > 1 && time.calendarDate(range.start) !== time.calendarDate(range.end)
   const guideTime = useCallback((at: number) => multiDay ? `${time.shortDate(at)} ${time.clock(at)}` : time.clock(at), [multiDay, time])
   const tracks = useMemo(() => focusTimeSegments(entries, range, now), [entries, range, now])
-  // Cache the first possible timestamp, not a visibility verdict. Now and the
-  // right edge can move independently of this page's records.
-  const firstMessageInRange = useMemo(() => new WeakMap<readonly ConversationRecord[], number>(), [range.start])
+  const inputMessageIndex = useMemo(createFocusMessageIndex, [])
   const visibleInputTracks = useMemo(() => {
-    const recordedThrough = Math.min(Date.now(), range.end)
-    return readInputTracks.filter(source => {
-      if (source.work && source.work.firstAt <= Math.min(now, range.end)) return true
-      let first = firstMessageInRange.get(source.messages)
-      if (first === undefined) {
-        first = Infinity
-        for (const { recordedAt } of source.messages) {
-          if (recordedAt !== undefined && Number.isFinite(recordedAt) && recordedAt >= range.start) first = Math.min(first, recordedAt)
-        }
-        firstMessageInRange.set(source.messages, first)
-      }
-      return first <= recordedThrough
-    })
-  }, [readInputTracks, range, now, firstMessageInRange])
+    const observed = { start: range.start, end: Math.min(Date.now(), range.end) }
+    return readInputTracks.filter(source => (source.work && source.work.firstAt <= Math.min(now, range.end))
+      || inputMessageIndex(source.messages).intersects(observed))
+  }, [readInputTracks, range, now, inputMessageIndex])
   const previewTargets = useRef({ readSources, contexts, selectContext }); previewTargets.current = { readSources, contexts, selectContext }
   const inspectMessage = useCallback<InspectTimelineMessage>((track, message, target, interactive, immediate = false, records, describeNearby) => {
     if (!interactive && previewRef.current?.interactive) return
@@ -1109,7 +1109,8 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   }, [contexts, grouping])
   const projects = groupedProjects.filter(project => !projectScope?.projects.length || projectScope.projects.some(selected => selected.id === project.key))
 
-  const ticks = useMemo(() => focusRulerTicks(range, displayedRuler), [range, displayedRuler])
+  const calendar = useMemo(createFocusRulerCalendar, [])
+  const ticks = useMemo(() => calendar(range, displayedRuler), [calendar, range, displayedRuler])
   // Keep the first labels measurable before the first scale RO. Its actual
   // width selects the same density set below, before any label is revealed.
   const tickLabels = useMemo(() => scaleWidth > 0 ? focusRulerLabels(ticks, range, scaleWidth) : new Set(ticks.map(tick => tick.instant)), [ticks, range, scaleWidth])
@@ -1166,8 +1167,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     return () => { active = false; observer.disconnect() }
   }, [documentVisible, mode, tickLabels, time, range, ticks])
   const position = focusTimePosition(now, range)
-  const previewRecordStart = preview?.records ? Math.min(...preview.records.map(record => record.recordedAt!)) : undefined
-  const previewRecordEnd = preview?.records ? Math.max(...preview.records.map(record => record.recordedAt!)) : undefined
+  const previewRange = useMemo(() => preview?.records && focusMessageRange(preview.records), [preview?.records])
   const previewContext = preview?.message ? preview.origin && originalRecipient(contexts, preview.origin, preview.message) : inputContext
   const localPreview = preview?.origin !== undefined && preview.origin.runtimeId === undefined
   const previewSpeaker = preview?.message ? preview.message.speaker : undefined
@@ -1275,7 +1275,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
       onMouseEnter={cancelPreviewIntent} onMouseLeave={() => { if (preview.eventKey) dismissMessage(preview.eventKey) }} /> : (documentVisible || preview?.interactive) && preview ? <FocusMessagePreview nearby={preview.nearby} headerRef={headerRef} initialBounds={preview.initialBounds} active={documentVisible} autoFocus={previewFocusIntent.current} describeSpeaker={describePreviewSpeaker} timeFormatters={time} message={preview.message} originalSource={!localPreview} recipient={previewContext} recipientName={preview.message ? previewContext?.name : inputName} workspaceRoot={previewContext?.workspacePath} sender={sender} lane={senderLane} hierarchy={hierarchy} interactive={preview.interactive} anchor={preview.anchor} onSelect={onSelect} onReveal={localPreview ? onReveal : previewContext?.access?.reveal} onClose={closePreview} onMouseEnter={cancelPreviewIntent} onMouseLeave={() => { if (preview.message) dismissMessage(preview.message.id) }}
       {...(preview.records ? { reader: {
         scope: preview.origin?.scope, selectionOnly: true, messages: preview.records, loading: false,
-        coverage: `${preview.records.length} records ${previewRecordStart === previewRecordEnd ? `at ${time.detailed(previewRecordStart!)}` : `from ${time.detailed(previewRecordStart!)} through ${time.detailed(previewRecordEnd!)}`}. Original source order; select a record to read it.`, error: null,
+        coverage: `${preview.records.length} records ${previewRange!.startAt === previewRange!.endAt ? `at ${time.detailed(previewRange!.startAt)}` : `from ${time.detailed(previewRange!.startAt)} through ${time.detailed(previewRange!.endAt)}`}. Original source order; select a record to read it.`, error: null,
         onMessage: (message: ConversationRecord) => setPreview(current => current ? { ...current, message } : current)
       } } : readerOpen ? { reader: {
         ...reader, describeSpeaker: access ? describeRecorded : describeLocal,

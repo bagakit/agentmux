@@ -1,20 +1,35 @@
 {
   "name": "@agentmux/timeline",
   "version": "0.1.0",
-  "description": "Reversible timeline scales, collision-aware markers and React rulers",
+  "description": "Reversible time scales, indexed intervals, collision-aware markers and optional React rulers",
   "license": "UNLICENSED",
+  "keywords": ["timeline", "time-scale", "intervals", "react", "ruler"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bagakit/agentmux.git",
+    "directory": "apps/desktop/src/renderer/src/timeline"
+  },
   "type": "module",
-  "files": ["dist", "styles.css"],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "styles.css", "styles.css.d.ts"],
   "sideEffects": ["*.css"],
   "exports": {
     ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
     "./react": { "types": "./dist/react.d.ts", "import": "./dist/react.js" },
-    "./styles.css": "./styles.css"
+    "./styles.css": { "types": "./styles.css.d.ts", "default": "./styles.css" }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.json",
     "prepack": "npm run build",
-    "test": "npm run build && node --test test/consumer.mjs"
+    "test": "npm run build && node --test test/*.mjs",
+    "bench": "npm run build && node scripts/bench.mjs",
+    "verify": "npm test && node scripts/check-package.mjs",
+    "prepublishOnly": "npm run verify"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
   },
   "peerDependencies": {
     "react": "^19.0.0"

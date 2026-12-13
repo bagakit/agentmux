@@ -55,8 +55,17 @@ export function focusDateCandidates(value: string, zone: string): Array<{ instan
     .map(item => ({ instant: item.toMillis(), offset: item.offset }))
 }
 
+/** A mounted ruler owns at most twelve local dates, enough for the longest
+ * compressed preset plus both edges. No records or screen coordinates. */
+export function createFocusRulerCalendar() {
+  const days = new Map<string, FocusRulerTick[]>()
+  return (window: FocusTimeWindow, preferences: FocusRulerPreferences, maxLines = 512) =>
+    focusRulerTicks(window, preferences, maxLines, days)
+}
+
 /** Calendar coordinates use a fixed Gregorian civil origin, independent of the visible window. */
-export function focusRulerTicks(window: FocusTimeWindow, preferences: FocusRulerPreferences, maxLines = 512): FocusRulerTick[] {
+export function focusRulerTicks(window: FocusTimeWindow, preferences: FocusRulerPreferences, maxLines = 512,
+  days?: Map<string, FocusRulerTick[]>): FocusRulerTick[] {
   const zone = resolvedFocusTimeZone(preferences.timeZone)
   if (preferences.mode === 'free') return Array.from({ length: 5 }, (_, index) => {
     const instant = Math.round(timeAtPosition(index * 25, window))
@@ -67,18 +76,28 @@ export function focusRulerTicks(window: FocusTimeWindow, preferences: FocusRuler
   const interval = preferences.mode === 'daily' ? 45 : preferences.intervalMinutes
   const phase = preferences.mode === 'daily' ? 0 : preferences.phaseMinutes
   const stride = preferences.mode === 'daily' ? 1 : Math.max(1, Math.ceil((window.end - window.start) / MINUTE_MS / interval / maxLines))
+  const step = interval * stride
   const endDay = DateTime.utc(last.year, last.month, last.day).toMillis()
   const result: FocusRulerTick[] = []
   for (let day = DateTime.utc(first.year, first.month, first.day); day.toMillis() <= endDay; day = day.plus({ days: 1 })) {
     const civilDay = day.toMillis() / MINUTE_MS
-    const firstMinute = preferences.mode === 'daily' ? 0 : modulo(phase - civilDay, interval)
-    for (let minute = firstMinute; minute < 1440; minute += interval) {
-      if (preferences.mode === 'uniform' && modulo((civilDay + minute - phase) / interval, stride) !== 0) continue
-      const value = `${day.toISODate()}T${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
-      const possible = focusDateCandidates(value, zone)
-      const tier = preferences.mode === 'uniform' || minute % 360 === 0 ? 'major' : minute % 180 === 0 ? 'short' : minute % 90 === 0 ? 'shorter' : 'fine'
-      for (const item of possible) if (item.instant >= window.start && item.instant <= window.end) result.push({ ...item, tier, repeated: possible.length > 1 })
+    const date = day.toISODate()
+    const key = [zone, preferences.mode, step, phase, civilDay].join('|')
+    let ticks = days?.get(key)
+    if (!ticks) {
+      ticks = []
+      for (let minute = modulo(phase - civilDay, step); minute < 1440; minute += step) {
+        const value = `${date}T${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
+        const possible = focusDateCandidates(value, zone)
+        const tier = preferences.mode === 'uniform' || minute % 360 === 0 ? 'major' : minute % 180 === 0 ? 'short' : minute % 90 === 0 ? 'shorter' : 'fine'
+        for (const item of possible) ticks.push({ ...item, tier, repeated: possible.length > 1 })
+      }
+      if (days) {
+        if (days.size >= 12) days.delete(days.keys().next().value!)
+        days.set(key, ticks)
+      }
     }
+    for (const tick of ticks) if (tick.instant >= window.start && tick.instant <= window.end) result.push(tick)
   }
   return result.sort((a, b) => a.instant - b.instant)
 }

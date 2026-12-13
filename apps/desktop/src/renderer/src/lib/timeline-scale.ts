@@ -1,5 +1,5 @@
 import { timelineCompression } from '../timeline/src/index'
-export { TIMELINE_SCALES, timelineCompression, timeAtPosition, timePosition, timelineRowBounds, type TimeWindow } from '../timeline/src/index'
+export { createTimelineIntervalIndex, TIMELINE_SCALES, timelineCompression, timeAtPosition, timePosition, timelineRowBounds, type TimeWindow } from '../timeline/src/index'
 
 export type TimelineSurface = 'focus' | 'goal'
 
