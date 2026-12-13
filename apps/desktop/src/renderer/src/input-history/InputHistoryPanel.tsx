@@ -23,7 +23,7 @@ import { InputHistoryCard } from './InputHistoryCard'
 import './input-history.css'
 
 const CloseIcon = semanticIconComponent('action.close')
-const BlockIcon = semanticIconComponent('action.dismiss')
+const BlockedPhrasesIcon = semanticIconComponent('object.blocked-phrases')
 const pageSize = 36
 const metrics: readonly { id: InputHistoryFilter; title: string }[] = [
   { id: 'all', title: 'All inputs' }, { id: 'draft', title: 'Drafts' }, { id: 'pending', title: 'Pending' },
@@ -144,7 +144,7 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
           placeholder="Search input history…" value={query} onValueChange={value => { setQuery(value); setLimit(pageSize) }} />
         <Button ref={rulesButton} type="button" className="focus-input-history__manage" aria-expanded={manage}
           aria-controls={manage ? rulesId : undefined} onClick={() => setManage(value => !value)}>
-          <BlockIcon size={14} aria-hidden="true" /> Blocked phrases{phrases.length ? <span>{phrases.length}</span> : null}
+          <BlockedPhrasesIcon size={14} aria-hidden="true" /> Blocked phrases{phrases.length ? <span>{phrases.length}</span> : null}
         </Button>
       </div>
       {manage ? <section className="focus-input-history__rules" id={rulesId} aria-label="Blocked phrases">
