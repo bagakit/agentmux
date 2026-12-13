@@ -120,7 +120,8 @@ describe('Goal plan graph', () => {
   it('opens the same original attempt from coordination and the time chart', async () => {
     const first = reported('api')
     const current = { ...first, operationId: 'd-api-current', sourceMessageId: 'source-current', preparedAt: 5, linkedAt: 6,
-      report: { ...first.report!, operationId: 'r-api-current', replyMessageId: 'reply-current', submittedAt: 7 } }
+      report: { ...first.report!, operationId: 'r-api-current', replyMessageId: 'reply-current', submittedAt: 7,
+        grounding: { ...first.report!.grounding, summary: 'Delivered api after retry' } } }
     seed(goal({ plan: plan(nodes, [{ ...pass('api'), verdict: 'changes', note: 'Correct the original work' }]), delegations: [first, current] }))
     await dom.render(<GlobalBoardSurface />)
     const old = dom.container.querySelector<HTMLButtonElement>('[data-goal-coordination-attempt="d-api"]')!
@@ -143,11 +144,14 @@ describe('Goal plan graph', () => {
     expect(currentPoint.closest('button')).toBe(currentPoint)
     const eventReader = () => graph()!.querySelector('.goal-execution-time__detail')!
     const eventAction = () => [...eventReader().querySelectorAll('button')].at(-1)!
-    await act(async () => currentPoint.click())
+    const recap = currentPoint.querySelector<HTMLElement>('.goal-execution-time__recap')!
+    expect(recap.textContent).toBe('Delivered api after retry')
+    expect(graph()!.querySelector('[data-goal-time-row="d-api"] .goal-execution-time__recap')?.textContent).toBe('Delivered api')
+    await act(async () => recap.click())
     expect(currentPoint.getAttribute('aria-expanded')).toBe('true')
     expect(eventReader().textContent).toContain('worker-api · local')
     expect(eventReader().textContent).toContain('reply-current')
-    expect(eventReader().textContent).toContain('Delivered api')
+    expect(eventReader().textContent).toContain('Delivered api after retry')
     expect(document.activeElement).toBe(eventReader().querySelector('h4'))
     await act(async () => eventAction().click())
     expect(currentTitle.getAttribute('aria-pressed')).toBe('true')
@@ -862,7 +866,7 @@ describe('Goal plan graph', () => {
     seed(goal({ status: 'done', plannedStartAt: 100, targetAt: 200, grounding: report }))
     await dom.render(<GlobalBoardSurface />)
     expect(graph()!.querySelector('[data-goal-finish-state="Closed with gaps"]')).not.toBeNull()
-    expect(graph()!.querySelector('[data-goal-planned-period]')?.textContent).toBe('Planned')
+    expect(graph()!.querySelector('[data-goal-planned-period] .goal-execution-time__bar-summary')?.textContent).toBe('Planned · 100ms')
     expect(graph()!.querySelector('[data-goal-observed-activity]')).toBeNull()
     await act(async () => seed(goal({ status: 'done', targetAt: 200, grounding: { ...report, acceptedAt: null } })))
     expect(graph()!.querySelector('[data-goal-finish-state="Unverified"]')).not.toBeNull()
@@ -916,7 +920,8 @@ describe('Goal plan graph', () => {
 
 describe('plan graph projection helpers', () => {
   it('uses an exact current activity observation and renders the measured duration on the original time axis', async () => {
-    const delegation = attempt('api', { preparedAt: 1_000, linkedAt: 2_000 })
+    const delegation = attempt('api', { preparedAt: 1_000, linkedAt: 2_000, requestText: 'Retain\n  the submitted task',
+      text: 'Retain the submitted task with extra owner context' })
     const row = { execution: { kind: 'delegation' as const, operationId: delegation.operationId, hostId: 'local',
       agentSessionId: delegation.workerAgentSessionId, runId: delegation.workerRunId }, binding: 'confirmed' as const, phase: 'executing' as const,
       reason: 'Observed original work', alert: null, nextOwner: { kind: 'worker' as const, agentSessionId: delegation.workerAgentSessionId, action: 'Continue work' },
@@ -933,11 +938,17 @@ describe('plan graph projection helpers', () => {
     expect(timeline.querySelectorAll('[data-goal-observed-activity]')).toHaveLength(1)
     expect(bar.style.left).toBe('30%')
     expect(bar.style.width).toBe('30%')
-    expect(bar.textContent).toBe('3.0s observed')
-    expect(original.querySelector('.goal-execution-time__activity-focus')?.textContent).toBe(bar.textContent)
+    expect(bar.querySelector('.goal-execution-time__bar-summary')?.textContent).toBe('3.0s observed')
+    expect(bar.querySelector('.goal-execution-time__clip-copy')?.textContent).toBe('Retain the submitted task')
+    expect(bar.title).toContain('Retain the submitted task')
+    expect(bar.title).not.toContain('extra owner context')
+    expect(original.querySelector('.goal-execution-time__activity-focus')?.textContent).toBe('3.0s observed')
     expect(original.querySelector('.goal-execution-time__task')?.getAttribute('title')).toBe(bar.title)
     expect(original.querySelector('[data-goal-time-open]')?.getAttribute('aria-label')).toContain('Observed activity · 3.0s')
-    expect(timeline.querySelector('[data-goal-planned-period]')?.textContent).toBe('Planned')
+    const planned = timeline.querySelector('[data-goal-planned-period]')!
+    expect(planned.querySelector('.goal-execution-time__bar-summary')?.textContent).toBe('Planned · 10.0s')
+    expect(planned.querySelector('.goal-execution-time__clip-copy')?.textContent).toBe(goal(demand).title)
+    expect(goalExecutionRows({ ...demand, delegations: [attempt('api', { preparedAt: 1_000, linkedAt: 2_000 })] })[0]?.active?.request).toBe('task')
     expect(timeline.querySelector('[data-goal-time-row="d-ui"] [data-goal-time-event="Report recorded"]')).not.toBeNull()
     expect(timeline.querySelector('[data-goal-time-row="d-docs"] [data-goal-time-event="Original dispatch linked"]')).not.toBeNull()
     expect(goalExecutionRows({ ...demand, delegations: [{ ...reported('api'), preparedAt: 1_000, linkedAt: 2_000 }] })[0]?.active).toBeUndefined()

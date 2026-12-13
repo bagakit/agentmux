@@ -538,12 +538,24 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     const summary = bar + ' .goal-execution-time__bar-summary'
     const focusSummary = observed + ' .goal-execution-time__activity-focus'
     const barEvidence = await evaluate(`(() => { const bar = ${query(bar)}, label = ${query(summary)};
+      const request = ${query(width === 1260 ? bar + ' .goal-execution-time__clip-copy' : observed + ' .goal-execution-time__short-request')};
+      const recap = ${query(point + ' .goal-execution-time__recap')}, track = recap.closest('.goal-execution-time__track');
+      const box = recap.getBoundingClientRect(), bounds = track.getBoundingClientRect();
       return { text: label.textContent, visible: Boolean(label.getClientRects().length), inkFits: label.scrollWidth <= label.clientWidth,
+        request: request.textContent, requestVisible: request.clientWidth > 60 && request.clientHeight > 0,
+        twoLines: label.getBoundingClientRect().bottom <= request.getBoundingClientRect().top,
+        recap: recap.textContent, recapFits: box.width > 60 && box.left >= bounds.left - 1 && box.right <= bounds.right + 1 &&
+          box.bottom <= bounds.bottom + 1 && [...track.querySelectorAll('[data-goal-time-event]')].every(point => point.getBoundingClientRect().bottom <= box.top),
         fraction: bar.getBoundingClientRect().width / bar.parentElement.getBoundingClientRect().width,
         fill: getComputedStyle(bar).backgroundColor, planStyle: getComputedStyle(${query('[data-goal-planned-period]')}).borderTopStyle } })()`)
     assert.equal(barEvidence.text, width === 1260 ? '1m25s observed' : '12.0s observed')
     assert.equal(barEvidence.visible, width === 1260)
     assert.equal(barEvidence.inkFits, true)
+    assert.equal(barEvidence.request, 'Restore tabs, splits and the original selection.')
+    assert.equal(barEvidence.requestVisible, true)
+    if (width === 1260) assert.equal(barEvidence.twoLines, true)
+    assert.match(barEvidence.recap, /^The original identities/u)
+    assert.equal(barEvidence.recapFits, true)
     assert.ok(Math.abs(barEvidence.fraction - duration / 180_000) < 0.001, JSON.stringify(barEvidence))
     assert.equal(barEvidence.planStyle, 'dashed')
     assert.notEqual(barEvidence.fill, 'rgba(0, 0, 0, 0)')

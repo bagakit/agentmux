@@ -1021,6 +1021,7 @@
     "session-status-disclosure": "apps/desktop/test/session-continuity-supervision.test.tsx",
     "message-attachment-recovery": "apps/desktop/test/message-attachment-recovery.test.tsx",
     "focus-timeline-reading": "apps/desktop/test/recent-focus-timeline.test.tsx",
+    "focus-clip-height": "apps/desktop/test/focus-timeline-height.test.tsx",
     "goal-timeline-viewport": "apps/desktop/scripts/verify-goals-surface.mjs",
     "focus-timeline-measurement": "apps/desktop/test/focus-timeline-measurement.test.tsx",
     "reloaded-document": "apps/desktop/scripts/verify-ipc-document-boundary.mjs",
@@ -1603,6 +1604,7 @@
       "session-status-disclosure",
       "message-attachment-recovery",
       "focus-timeline-reading",
+      "focus-clip-height",
       "goal-timeline-viewport",
       "focus-window-restart",
       "focus-work-restart",
@@ -1682,5 +1684,5 @@
       "automation-bridge"
     ]
   },
-  "revision": "b8b7222e37df2c3750ad63d2b1cbedc8e456cdee32c0508d974415b5fae4d8ec"
+  "revision": "38ef646bb3399dfe6c253903ac64b6180d5e978850bd20bbee65e0a11012ab18"
 }

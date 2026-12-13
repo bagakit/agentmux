@@ -4,7 +4,10 @@ import { act, createElement } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
+import { projectConversationRecords } from '@agentmux/core/conversation'
+import { focusClipCues, matchFocusClipCues } from '../src/renderer/src/lib/focus-work-clips'
+import { compactCapturedTimeline } from '../src/renderer/src/lib/captured-timeline-presentation'
+import { createFocusClipSelector, createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
 import type { SessionSnapshot, AgentTimelineItem } from '../src/shared/contracts.js'
 import { api } from '../src/renderer/src/lib/api'
 import { agentCardConversationFixture } from './helpers/agent-card-conversation-fixture'
@@ -61,6 +64,95 @@ describe('Recent Focus timeline', () => {
     expect(bands[0]!.querySelector('b')?.textContent).toBe('5h00m00s')
     expect(bands[0]!.textContent).toContain('Now')
     expect(container.querySelector('[data-focus-timeline-id="two"] .recent-focus__working')).toBeNull()
+  })
+
+  it('shows each original query in its own work clip, including a clipped start on an unopened track', async () => {
+    const ago = (hours: number) => NOW - HOUR_MS * hours
+    const activity = (id: string, hours: number, state: 'working' | 'done', previousObservationId?: string): AgentTimelineItem => ({
+      ...message(id, 'one', ago(hours), 'lifecycle'), source: 'acp', updatedAt: ago(hours),
+      activityState: { run: { runId: 'one' }, state, stateEnteredAt: ago(hours), ...(previousObservationId ? { previousObservationId } : {}) }
+    })
+    const prompt = (id: string, hours: number) => ({ ...message(id, 'one', ago(hours)), authorHuman: true as const })
+    const items = [
+      activity('start', 5, 'working'), prompt('offscreen query', 4), prompt('later prompt', 2.8),
+      activity('end', 2, 'done', 'start'), prompt('outside work', 1.8),
+      activity('next', 1.5, 'working', 'end'), prompt('second query', 1), activity('stop', .5, 'done', 'next')
+    ]
+    useAppStore.setState({ sessions: [agent('one'), agent('two')], timelines: { one: { agentSessionId: 'one', revision: 1, items } } })
+    const onSelect = vi.fn()
+    await render(onSelect)
+    const clips = () => [...container.querySelectorAll<HTMLButtonElement>('[data-focus-timeline-id="one"] .recent-focus__working')]
+    const titles = () => clips().map(clip => clip.querySelector('.recent-focus__clip-body')?.textContent)
+    expect(titles()).toEqual(['Original message offscreen query', 'Original message second query'])
+    expect(clips()[0]!.style.left).toBe('0%')
+    expect(clips()[1]!.getAttribute('aria-label')).toContain('Query during this interval, Original message second query')
+    await act(async () => {
+      const select = container.querySelector<HTMLSelectElement>('[aria-label="Focus window size"]')!
+      select.value = '12'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(titles()).toEqual(['Original message offscreen query', 'Original message second query'])
+    await act(async () => useAppStore.setState({ timelines: { one: { agentSessionId: 'one', revision: 2,
+      items: items.map(item => item.id === 'offscreen query' ? { ...item, contentEligibility: 'private' as const } : item) } } }))
+    expect(titles()).toEqual(['Original message later prompt', 'Original message second query'])
+    await act(async () => clips()[1]!.click())
+    expect(onSelect).toHaveBeenCalledWith('one')
+  })
+
+  it('exposes only attributed message excerpts and image presence without fetching attachment bodies', () => {
+    const query = { ...message('layout'), authorHuman: true as const }
+    const records = projectConversationRecords({ agentSessionId: 'one', timeline: { agentSessionId: 'one', revision: 1, items: [
+      message('unknown author'), query, { ...message('notice', 'one', NOW, 'system_message'), authorHuman: true },
+      { ...query, id: 'private', contentEligibility: 'private' }, { ...query, id: 'unconfirmed', contentEligibility: 'unconfirmed' },
+      { ...message('reply', 'one', NOW, 'assistant_message'), authorAgentSessionId: 'one' }
+    ] } })
+    const first = records.find(record => record.rawId === 'layout')!
+    expect(focusClipCues([...records, { ...first, agentSessionId: 'other' }, { ...first, recordedAt: NaN },
+      { ...first, contentParts: [{ kind: 'text', contentRole: 'reasoning', text: 'hidden' }] }], 'one')).toEqual([
+      expect.objectContaining({ source: 'Query', text: 'Original message layout', image: false }),
+      expect.objectContaining({ source: 'Reply', text: 'Original message reply' })
+    ])
+    const body = 'Read the original layout '.repeat(80)
+    const framed = { ...first, content: `<amux><msg h2a id="Ls1A9IoBX6Ku">\n${body}\n</msg></amux>` }
+    expect(focusClipCues([framed], 'one')[0]?.text).toMatch(/^Read the original layout .*…$/u)
+    const image = { ...first, content: '', contentParts: [{ kind: 'resource' as const, resourceType: 'image' as const, reference: 'attachment-reference' }] }
+    expect(focusClipCues([image], 'one')).toEqual([expect.objectContaining({ source: 'Query', image: true, text: 'Image attachment' })])
+  })
+
+  it('keeps the original Run and image presence through compaction without retaining an upload or replaying automatic inputs', () => {
+    const inputRef = { agentSessionId: 'one', expectedRun: { runId: 'original' }, kind: 'prompt' as const, submissionId: 'submitted' }
+    const upload = { hostId: 'local', agentSessionId: 'one', expectedRun: inputRef.expectedRun, operationId: 'image',
+      name: 'layout.png', mimeType: 'image/png', byteLength: 12, revision: '1'.repeat(64) }
+    const item = { ...message('layout'), inputRef, authorHuman: true as const,
+      inputImages: [{ start: 0, end: 4, bodyRevision: '2'.repeat(64), upload }] }
+    const snapshot = compactCapturedTimeline({ agentSessionId: 'one', revision: 1, items: [
+      item, { ...item, id: 'automatic', declaredTrigger: 'heartbeat' as const },
+      { ...item, id: 'wrong session', inputRef: { ...inputRef, agentSessionId: 'other' } }
+    ] }, _hygiene_fixturePath("repo"))
+    expect(snapshot.items[0]?.inputImages).toBeUndefined()
+    expect(snapshot.items[0]?.inputRef).toBeUndefined()
+    const select = createFocusClipSelector()
+    const cues = select(snapshot)
+    expect(cues).toEqual([expect.objectContaining({ source: 'Query', image: true, runId: 'original' })])
+    expect(select({ ...snapshot, revision: 2, items: [...snapshot.items] })).toBe(cues)
+    expect(matchFocusClipCues([{ startAt: 0, endAt: null, end: 'current', run: { runId: 'replacement' } }], cues, NOW).size).toBe(0)
+  })
+
+  it('resolves adjacent boundaries and Run overlaps, ignores gaps and never borrows a future or unrelated recap', () => {
+    const first = { startAt: 0, endAt: 10, end: 'state-change' as const, run: { runId: 'one' } }
+    const next = { ...first, startAt: 10, endAt: 20 }
+    const other = { ...first, startAt: 12, endAt: 20, run: { runId: 'two' } }
+    const gap = { ...first, startAt: 20, endAt: 30, end: 'observation-gap' as const }
+    const live = { ...first, startAt: 30, endAt: null, end: 'current' as const }
+    const spans = [next, other, first, gap, live]
+    const cue = (at: number, source: 'Query' | 'Reply' = 'Query', runId?: string) => ({ at, runId, source, text: String(at), image: false })
+    const matches = matchFocusClipCues(spans, [cue(1, 'Reply'), cue(5, 'Reply'), cue(10), cue(12), cue(13, 'Query', 'two'),
+      cue(21), cue(31, 'Query', 'two'), cue(32, 'Reply'), cue(33)], 32)
+    expect(matches.get(first)?.text).toBe('5')
+    expect(matches.get(next)?.text).toBe('10')
+    expect(matches.get(other)?.text).toBe('13')
+    expect(matches.has(gap)).toBe(false)
+    expect(matches.get(live)?.text).toBe('32')
   })
 
   it('restores the chosen historical window and follows the new clock only after returning to Now', async () => {
