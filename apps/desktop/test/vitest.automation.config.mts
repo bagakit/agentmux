@@ -6,6 +6,7 @@ export default defineConfig({
   resolve: { ...base.resolve, alias: [
     { find: '@agentmux/automation/runtime', replacement: base.root + '/packages/automation/src/runtime.ts' },
     { find: '@agentmux/automation', replacement: base.root + '/packages/automation/src/index.ts' },
+    { find: '@agentmux/cadence', replacement: base.root + '/packages/cadence/src/index.ts' },
     ...base.resolve.alias
   ] },
   test: { ...base.test, include: [

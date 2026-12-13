@@ -7,7 +7,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { AutomationEntry } from '../src/renderer/src/components/automation/AutomationEntry'
 import { CreateArrangement } from '../src/renderer/src/components/automation/CreateArrangement'
-import { automationSession, mergeAutomationPage } from '../src/renderer/src/components/automation/use-automation-directory'
+import { automationSession, mergeAutomationPage, useAutomationDirectory } from '../src/renderer/src/components/automation/use-automation-directory'
 
 const dom = composerDOM()
 async function change(selector: string, value: string) {
@@ -68,14 +68,15 @@ it('avoids background queries for closed entries and routes a remote rule only t
     expect(dom.container.querySelectorAll('button').length).toBe(count)
     expect([list, progress, schedules].map(spy => spy.mock.calls.length)).toEqual([0, 0, 0])
   }
-  const page = mergeAutomationPage('other', { asOf: 1, coverage: [], rows: [{
+  const rows = mergeAutomationPage('other', { asOf: 1, coverage: [], rows: [{
     ref: { kind: 'schedule', hostId: 'local', scheduleId: 'rule' }, agentSessionId: local.control.agentSessionId,
     target: { kind: 'agent', id: 'original', label: 'same' }, targetHostId: 'local', title: 'check',
     ruleLabel: 'daily', origin: 'manual', state: 'active', basis: 'one', actions: ['inspect']
   }] })
-  expect(automationSession([local, remote], page.rows[0]!)).toBe(remote)
-  expect(automationSession([local], page.rows[0]!)).toBeUndefined()
-  expect(() => mergeAutomationPage('local', page)).toThrow()
+  const entry = [...rows.values()][0]!
+  expect(automationSession([local, remote], entry)).toBe(remote)
+  expect(automationSession([local], entry)).toBeUndefined()
+  expect(() => mergeAutomationPage('local', { asOf: 1, coverage: [], rows: [entry] })).toThrow()
 })
 
 it('never offers a replacement loop when source management was opened for the stopped original', async () => {
@@ -95,4 +96,42 @@ it('never offers a replacement loop when source management was opened for the st
   await dom.render(<ContinuousProgressControl session={session} selectedRule={{ agentId: 'different', loopId: 'old' }} />)
   expect(dom.container.textContent).not.toContain('Original content')
   expect(dom.container.querySelector('button')).toBeNull()
+})
+
+it('keeps the loaded range on refresh, publishes pages together and drops revoked rows', async () => {
+  function Directory() {
+    const { hosts, refresh, more } = useAutomationDirectory()
+    const host = hosts[0]
+    return <><button id="refresh" onClick={refresh} /><button id="more" onClick={() => more('local')} />
+      <output>{host?.page?.rows.map(row => row.title).join(',')}</output><span>{host?.issue}</span></>
+  }
+  function page(id: string, title: string, nextCursor?: string) {
+    return { asOf: 1, coverage: [], nextCursor, rows: [{
+      ref: { kind: 'schedule' as const, hostId: 'local', scheduleId: id },
+      target: { kind: 'agent' as const, id: 'agent-1', label: 'Writer' }, title, ruleLabel: 'daily',
+      origin: 'manual' as const, state: 'active' as const, basis: 'one', actions: ['inspect']
+    }] }
+  }
+  const list = vi.spyOn(api.automation, 'workspace')
+    .mockResolvedValueOnce(page('a', 'A', 'cursor'))
+    .mockResolvedValueOnce(page('b', 'B'))
+    .mockResolvedValueOnce(page('a', 'Changed', 'next'))
+    .mockRejectedValueOnce(new Error('unavailable'))
+    .mockResolvedValueOnce(page('a', 'New A', 'new'))
+    .mockResolvedValueOnce(page('b', 'New B', 'further'))
+    .mockRejectedValueOnce(Object.assign(new Error('revoked'), { code: 'CONTROL_PERMISSION_DENIED' }))
+  const labels = () => dom.container.querySelector('output')?.textContent
+  await dom.render(<Directory />)
+  expect(labels()).toBe('A')
+  await dom.click('#more')
+  expect(labels()).toBe('A,B')
+  await dom.click('#refresh')
+  expect(labels()).toBe('A,B')
+  expect(dom.container.querySelector('span')?.textContent).toContain('unavailable')
+  await dom.click('#refresh')
+  expect(labels()).toBe('New A,New B')
+  expect(list.mock.calls.map(([, , args]) => 'cursor' in args ? args.cursor : undefined))
+    .toEqual([undefined, 'cursor', undefined, 'next', undefined, 'new'])
+  await dom.click('#refresh')
+  expect(labels()).toBe('')
 })
