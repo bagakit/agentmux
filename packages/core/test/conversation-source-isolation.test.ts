@@ -442,6 +442,43 @@ it('refreshSources replays an unchanged cut with more and resumes only the pendi
   } finally { held.resolve(); await watch.dispose() }
 })
 
+it.each(['continue', 'refresh'])('an empty sample overtaken by a wake waits for the next reader (%s)', async mode => {
+  const f = await fixture(); await captured(f, 'first')
+  const base = await frame(f)
+  const watch = await f.rpc.subscribe('agent.conversation.watch', { ...f.ref, view: base.window.view! }, { onInitial() {}, onEvent() {} })
+  const read = f.store.readCapturedHistory.bind(f.store)
+  const held = Promise.withResolvers<void>()
+  const reads = vi.spyOn(f.store, 'readCapturedHistory').mockImplementationOnce(async (...args) => {
+    const empty = await read(...args)
+    await held.promise
+    return empty
+  })
+  try {
+    await appendFile(f.path, jsonl([native('second')]))
+    const first = await f.rpc.call('agent.conversation.changes', { ...f.ref,
+      view: requestRelativeConversationView(base.window.view!), checkpoint: base.window.checkpoint })
+    const result = consumeConversationWindowPage(first, undefined, base)
+    if (result.kind !== 'complete') throw Error('Expected native progress')
+    const { snapshot } = result
+    const request = { ...f.ref, view: requestRelativeConversationView(snapshot.window.view!), checkpoint: snapshot.window.checkpoint }
+    const refresh: ConversationChangesInput = { ...request, refreshSources: true }
+    expect(await f.rpc.call('agent.conversation.changes', refresh)).toMatchObject({ update: 'unchanged', more: true })
+    held.resolve()
+    await reads.mock.results[0]!.value
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(reads).toHaveBeenCalledTimes(1)
+    await captured(f, 'after-wake')
+    let page = await f.rpc.call('agent.conversation.changes', mode === 'refresh' ? refresh : request)
+    if (page.update === 'unchanged' && page.more) page = await f.rpc.call('agent.conversation.changes', request)
+    const resumed = consumeConversationWindowPage(page, undefined, snapshot)
+    if (resumed.kind !== 'complete') throw Error('Expected the late captured change')
+    expect(ids(resumed.snapshot).sort()).toEqual(['after-wake', 'first', 'retained-native', 'second'])
+    expect(resumed.snapshot.window.id).toBe(base.window.id)
+    expect(reads).toHaveBeenCalledTimes(2)
+    untouched(f)
+  } finally { held.resolve(); await watch.dispose() }
+})
+
 it('a same-cut no-op and watch disposal leave another original unary read attached', async () => {
   const f = await fixture(); await captured(f, 'retained-captured')
   const base = await frame(f)
