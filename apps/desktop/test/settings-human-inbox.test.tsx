@@ -4,6 +4,8 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import type { DesktopContextMethod } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
+import { useAppStore } from '../src/renderer/src/store'
+import { HumanContextSurface } from '../src/renderer/src/components/human-context/HumanContextSurface'
 import { HumanInbox } from '../src/renderer/src/components/human-context/HumanInbox'
 import { composerDOM } from './helpers/composer-dom-fixture'
 
@@ -16,6 +18,7 @@ const latest = { id: 'one', sequence: 14, truncated: false, at: 10000, text: 'Re
 const receipt = { receiptId: 91, at: 12000, event: 'group', status: 'unknown', subscriptionId: 'original' } as const
 const rows = [{ ...base, source: second }, { ...base, source: first, latest }]
 const calls: string[] = []
+const directory = vi.fn<(input: UserContextParamsMap['context.sources']) => Promise<UserContextResultMap['context.sources']>>()
 const history = vi.fn<(input: UserContextParamsMap['context.history']) => Promise<UserContextResultMap['context.history']>>()
 const collect = vi.fn<(input: UserContextParamsMap['context.collect']) => Promise<UserContextResultMap['context.collect']>>()
 const configure = vi.fn<(input: UserContextParamsMap['context.source']) => Promise<UserContextResultMap['context.source']>>()
@@ -32,12 +35,13 @@ beforeEach(() => {
   calls.length = 0
   sources = rows
   configure.mockReset()
+  directory.mockReset().mockImplementation(async ({ source }) => ({ sources: source ? [] : sources, next: null }))
   history.mockReset().mockImplementation(async ({ source }) => ({ source, next: null, events: [] }))
   collect.mockReset()
   vi.spyOn(api.userContext, 'call').mockImplementation(async <M extends DesktopContextMethod,>(method: M, input: UserContextParamsMap[M]) => {
     calls.push(method)
     if (method === 'context.sources' && 'previews' in input && input.previews)
-      return { sources: input.source ? [] : sources, next: null } as UserContextResultMap[M]
+      return await directory(input as UserContextParamsMap['context.sources']) as UserContextResultMap[M]
     if (method === 'context.history') return await history(input as UserContextParamsMap['context.history']) as UserContextResultMap[M]
     if (method === 'context.source') return await configure(input as UserContextParamsMap['context.source']) as UserContextResultMap[M]
     if (method === 'context.collect') return await collect(input as UserContextParamsMap['context.collect']) as UserContextResultMap[M]
@@ -390,4 +394,111 @@ it('offers the actual saved days for an old archive without silently replacing t
   await click('Enable full messages and import')
   expect(collect).toHaveBeenCalledWith({ source: first, expectedRevision: 'enabled',
     range: { from: new Date(year, 2, secondSunday).getTime(), to: new Date(year, 2, secondSunday + 1).getTime() } })
+})
+
+it('reopens the same reader with new local previews, messages and date review, without touching the channel', async () => {
+  const change = (mainSurface: 'human-context' | 'survey') => act(async () => useAppStore.setState({ mainSurface }))
+  await change('survey')
+  await dom.render(<HumanContextSurface />)
+  expect(calls).toEqual([])
+  await change('human-context')
+  await act(async () => rail()[0]!.click())
+  await click('Choose dates')
+  await click('Last 30 days')
+  const field = () => dom.container.querySelector<HTMLInputElement>('.hi-import input')!
+  const dates = field().value
+  const mounted = dom.container.querySelector('.hi-log')
+  await change('survey')
+  expect(calls).toEqual(['context.sources', 'context.history'])
+
+  const received = { ...latest, text: 'New local content' }
+  sources = [{ ...base, source: first, revision: 'r2', latest: received }, { ...base, source: second, displayName: 'New chat' }]
+  history.mockResolvedValueOnce({ source: first, next: null, events: [received] })
+  await change('human-context')
+  expect(rail()[0]?.textContent).toContain(received.text)
+  expect(rail()[1]?.textContent).toContain('New chat')
+  expect(log()).toContain('Keep dates for this version')
+  await click('Keep dates for this version')
+  expect(field().value).toEqual(dates)
+  await click('Back to chat')
+  expect(dom.container.querySelector('.hi-log')).toBe(mounted)
+  expect(log()).toContain(received.text)
+  expect([...calls].sort()).toEqual(['context.history', 'context.history', 'context.sources', 'context.sources'])
+})
+
+it('refreshes a selected conversation beyond the first directory page and discards older collection receipts', async () => {
+  const incoming = { ...latest, text: 'Edited from the other app' }
+  const page = { sources: [{ ...base, source: first }], next: first }
+  const old = { ...base, source: second, latest }
+  const updated = { ...old, latest: incoming, revision: 'r3' }
+  directory.mockResolvedValueOnce(page).mockResolvedValueOnce({ sources: [old], next: null })
+  await dom.render(<HumanInbox />)
+  await click('Load more conversations')
+  await act(async () => rail()[0]!.click())
+  collect.mockResolvedValueOnce({ ...old, revision: 'r2', page: { received: 1, written: 1 } })
+  await click('Collect now')
+  expect(log()).toContain('1 new or updated')
+  directory.mockImplementation(async ({ source }) => source ? { sources: [updated], next: null } : page)
+  history.mockResolvedValueOnce({ source: second, events: [incoming], next: null })
+  await dom.click('[aria-label="Refresh conversations"]')
+  expect(directory).toHaveBeenLastCalledWith({ source: second, previews: true, order: 'sent' })
+  expect(rail()).toHaveLength(2)
+  expect(rail()[0]?.getAttribute('aria-current')).toBe('true')
+  expect(rail()[0]?.textContent).toContain(incoming.text)
+  expect(log()).toContain(incoming.text)
+  expect(log()).not.toContain('1 new or updated')
+  expect(history).toHaveBeenCalledTimes(3)
+  expect(collect).toHaveBeenCalledTimes(1)
+})
+
+it('keeps an active collection attached while refreshing and accepts only its completion', async () => {
+  let finish!: (result: UserContextResultMap['context.collect']) => void
+  collect.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[0]!.click())
+  await click('Collect now')
+  await dom.click('[aria-label="Refresh conversations"]')
+  expect(log()).toContain('Collecting…')
+  await act(async () => finish({ ...base, revision: 'r4', source: first, page: { received: 3, written: 2 } }))
+  expect(log()).toContain('3 received · 2 new or updated')
+  expect(collect).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the fresh directory when refreshing a later page fails and ignores its late retry after changing accounts', async () => {
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[1]!.click())
+  collect.mockResolvedValueOnce({ ...base, source: second, revision: 'r2', continuous: true, page: { received: 1, written: 1 } })
+  await click('Collect now')
+  const page = { sources: [{ ...base, source: first, displayName: 'New name' }], next: first }
+  directory.mockResolvedValueOnce(page).mockRejectedValueOnce(Error('Unavailable'))
+  await dom.click('[aria-label="Refresh conversations"]')
+  expect(rail()).toHaveLength(2)
+  expect(rail()[0]?.textContent).toContain('New name')
+  expect(rail()[1]?.getAttribute('aria-current')).toBe('true')
+  expect(log()).toContain('Could not refresh')
+  expect(log()).toContain('Background')
+  let finish!: (page: UserContextResultMap['context.sources']) => void
+  directory.mockResolvedValueOnce({ ...page, sources: [...page.sources] }).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await dom.click('.hi-receipt[role="alert"] button')
+  await act(async () => rail()[0]!.click())
+  await act(async () => finish({ sources: [{ ...base, source: second, displayName: 'Late lookup' }], next: null }))
+  expect(log()).toContain('New name')
+  expect(log()).not.toContain('Late lookup')
+  expect(log()).not.toContain('Could not refresh')
+  expect(collect).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a collection completed during an older directory refresh, including a failed page', async () => {
+  let finishRead!: (page: UserContextResultMap['context.sources']) => void
+  let rejectWrite!: (error: Error) => void
+  collect.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectWrite = reject }))
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[0]!.click())
+  await click('Collect now')
+  directory.mockReturnValueOnce(new Promise(resolve => { finishRead = resolve }))
+  await dom.click('[aria-label="Refresh conversations"]')
+  await act(async () => rejectWrite(new Error('Unconfirmed collection')))
+  await act(async () => finishRead({ sources: [...rows], next: null }))
+  expect(log()).toContain('Unconfirmed collection')
+  expect(collect).toHaveBeenCalledTimes(1)
 })
