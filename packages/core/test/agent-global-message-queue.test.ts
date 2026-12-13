@@ -3,12 +3,14 @@ import { inputKeys } from '../src/agent-input-engine.js'
 import { isDeepStrictEqual } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, readFile, writeFile, utimes } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, readFile, realpath, writeFile, utimes } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
+import { agentInputJournalKey } from '../src/agent-input-wait.js'
+import { messageJournalIo } from './helpers/message-journal-io.js'
 import {
   DurableAgentMuxMessageQueue,
   validateAgentMuxMessageEnvelope,
@@ -64,6 +66,63 @@ describe('Core-owned durable A2A global message queue', () => {
     const final = await reopened.inspectInput({ key: saved!.intent.key })
     expect(final!.control.ref.waitGeneration).toBe(3)
     expect(await reopened.resolveInputOwnerKey(final!.control.deliveryKey!)).toEqual(saved!.intent.key)
+  })
+
+  it('seeks past isolated history on a cold waiting page and retries the same cut after a failed read', async () => {
+    const original = await queue()
+    const save = (submissionId: string, agentSessionId = 'recipient') => {
+      const expectedRun = { runId: 'run-' + agentSessionId }
+      return original.savePromptInput({
+        key: { kind: 'prompt', agentSessionId, expectedRun, submissionId },
+        execution: 'immediate', admissionIntent: { kind: 'manual-actor', expectedRun },
+        environment: { providerId: 'fixture', executorId: 'local' },
+        source: { kind: 'prompt', prompt: submissionId, authorHuman: true, recoveryAuthorization: 'local-human' }
+      })
+    }
+    const seed = (await save('original'))!
+    // Populate the disposable journal in one transaction so the probe measures
+    // actual SQLite reads without thousands of durable fixture commits.
+    const db = new DatabaseSync(original.path)
+    try {
+      db.exec('BEGIN')
+      const record = db.prepare('INSERT INTO records VALUES (?, ?)')
+      const intent = db.prepare('INSERT INTO input_intents VALUES (?, ?, ?, ?)')
+      const waiting = db.prepare('INSERT INTO input_waiting VALUES (?, ?, ?)')
+      for (let i = 1; i <= 8192; i++) {
+        const sequence = seed.sequence + i
+        const key = { ...seed.intent.key, submissionId: 'held-' + i }
+        const id = agentInputJournalKey(key)
+        record.run(sequence, JSON.stringify({ kind: 'input-intent', sequence, intent: { ...seed.intent, key }, at: seed.recordedAt }))
+        intent.run(id, key.agentSessionId, sequence, sequence)
+        waiting.run(id, key.agentSessionId, sequence)
+      }
+      db.exec('COMMIT')
+    } finally { db.close() }
+    const frontier = await original['holdRestoredInputs']('restore', 'a'.repeat(64), 'b'.repeat(64))
+    const first = (await save('first'))!, other = (await save('neighbor', 'other'))!, last = (await save('last'))!
+    const reader = new DurableAgentMuxMessageQueue(original.path)
+    const io = await messageJournalIo()
+    try {
+      io.target(await realpath(original.path))
+      io.reset()
+      io.fault('read')
+      await expect(reader.readRestorablePromptInputs(0, 1)).rejects.toThrow()
+      expect(io.stats().failures).toBeGreaterThan(0)
+      for (const recipient of [undefined, 'recipient']) {
+        io.reset()
+        expect(await reader.readRestorablePromptInputs(frontier, 1, recipient)).toEqual([first])
+        const direct = io.stats()
+        io.reset()
+        expect(await reader.readRestorablePromptInputs(0, 1, recipient)).toEqual([first])
+        const cold = io.stats()
+        expect(cold.writes).toBe(0)
+        expect(direct.readBytes).toBeGreaterThan(0)
+        expect(cold.readBytes).toBeLessThanOrEqual(direct.readBytes + 16_384)
+        expect(await reader.readRestorablePromptInputs(first.sequence, 1, recipient)).toEqual([recipient ? last : other])
+        expect(await reader.readRestorablePromptInputs(last.sequence, 1, recipient)).toEqual([])
+      }
+    } finally { await io.close() }
+    expect(await reader.inspectInput({ key: seed.intent.key })).toEqual(seed)
   })
 
   it('rolls back a stopped control if its SQLite receipt fails, then commits the same stop once after reopen', async () => {

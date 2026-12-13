@@ -678,6 +678,48 @@ it('bounds recipient visits across repeated same-target events and native admiss
   } finally { Reflect.deleteProperty(ids, Symbol.iterator) }
 })
 
+it('visits each parked native listener once per gap as a burst recovers', async () => {
+  const h = await fixture('queue')
+  h.setMode('accept')
+  const provider = h.client.providers.get('codex'), prepare = provider.prepareNativeInput!
+  const unavailable = new AgentMuxError('Missing listener', 'AGENT_NATIVE_INPUT_UNAVAILABLE',
+    JSON.stringify({ nativeInputObservation: 'listener' }))
+  const gap = vi.fn(prepare).mockRejectedValue(unavailable)
+  provider.prepareNativeInput = gap
+  h.nativeWrites.mockImplementation(async () => ({ outcome: 'admitted', queuedSubmissionId: 'queued-' + h.nativeWrites.mock.calls.length }))
+  const keys = Array.from({ length: 8 }, (_, i) => ({ kind: 'prompt' as const, agentSessionId: 'recipient',
+    expectedRun: h.old.run, submissionId: 'listener-' + i }))
+  const submit = async (operationId: string) => {
+    await h.client.submitAgentPrompt({ agentSessionId: 'recipient', operationId, expectedRun: h.old.run,
+      prompt: operationId, authorHuman: true, admissionIntent: { kind: 'session-conversation' }, execution: 'immediate' })
+    await h.settled()
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    for (const key of keys) await submit(key.submissionId)
+    expect(h.nativeWrites).not.toHaveBeenCalled()
+    const ids = Reflect.get(h.client, 'inputWaitingByRecipient').get('recipient')
+    const candidates = ids.nativeCandidates.bind(ids)
+    let visits = 0
+    vi.spyOn(ids, 'nativeCandidates').mockImplementation(function* (run) {
+      for (const wait of candidates(run)) { visits++; yield wait }
+    })
+    // The first recheck still has no listener. The next admission must wake it
+    // again, without visiting its already requested siblings on every ACK.
+    gap.mockImplementationOnce(prepare).mockRejectedValueOnce(unavailable).mockImplementation(prepare)
+    await submit('trigger')
+    expect(h.nativeWrites).toHaveBeenCalledTimes(keys.length + 1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    await h.settled()
+    expect(gap).toHaveBeenCalledTimes(2 * keys.length + 2)
+    expect(h.nativeWrites).toHaveBeenCalledTimes(keys.length + 1)
+    expect(h.writes).not.toHaveBeenCalled()
+    expect(ids.size).toBe(0)
+    for (const key of keys) expect(await h.client.inspectAgentInput({ key })).toMatchObject({ key, status: 'admitted' })
+    expect(visits).toBe(keys.length + 1)
+  } finally { vi.useRealTimers() }
+})
+
 it.each(['parked', 'stopped'] as const)('bounds native checks and lets a real admission wake only an eligible %s wait', async mode => {
   const h = await fixture('queue')
   h.setMode('accept')
