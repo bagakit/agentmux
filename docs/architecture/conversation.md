@@ -447,7 +447,10 @@ Hosted Client 已通过所选连接绑定 semantic Host，读取中的 `hostId: 
 - 上传身份由 Host 保存。Core 在 [附件准备与读取](../../packages/core/src/agent-input-resource.ts) 核验原文件与逻辑输入的归属，沿 [原生续接凭据](../../packages/core/src/agent-session-resume-sources.ts) 识别先前 Run。客户端和连接器只传原引用，图片内容相符不能授予读取权。
 - [消息日志](../../packages/core/src/agent-global-message-queue.ts) 持有逻辑输入、等待代次、派发授权和投递尝试的绑定。物理尝试编号用于互斥，反查时还须匹配原 Session、生产者种类和逻辑编号。[回执投影](../../packages/core/src/input-receipt-projection.ts) 区分未读到认领与已派发但结果未知。Core 负责复查和调度，客户端只提交用户所选动作。
 - 在已构建依赖和 Core 的工作区运行 `pnpm --filter @agentmux/core test:messages`，独立验证消息日志、授权、输入、交接与恢复。构建连接器和客户端依赖后运行 `pnpm --filter @agentmux/core test:messages:integration`，通过信箱、图片和[跨进程用例](../../packages/core/test/message-attachment-process-restart.test.ts) 验证客户端草稿、Host 文件、真实 Runtime 和受控 Provider。不能用纯投影测试替代这条链路。
-- [独立消息引擎](../../packages/message-engine/README.md) 只需要当前控制记录和命令。调用方提供时间、唯一编号与已核验的事实。引擎计算变更，Core 在同一个 SQLite 事务中比较原记录、保存变更与停止回执。回放逐条核验相邻状态。重试只有实际写入后继的调用方能绑定观察者。已认领或结果未知的写入仍由原载体核对。
+- [独立消息引擎](../../packages/message-engine/README.md) 提供纯状态转换与三类可替换适配接口。Core 负责原消息受理、权限、目标与实际持久资源。SDK、RPC、CLI 仍沿原输入接口取得回执。
+- [持久化](../../packages/message-engine/src/journal.ts) 通过一个事务处理等待、停止、恢复、派发和重试。Core 的 [SQLite 适配](../../packages/core/src/agent-global-message-queue.ts) 保留原库、互斥、日志序号、投影及落盘确认。停止和原回执一起提交，重试只有写入后继的一方可绑定观察者。提交确认丢失时按原操作核对。
+- [调度](../../packages/message-engine/src/scheduler.ts) 按收件人合并唤醒并串行推进。后台优先输入不得越过受保护的输入、交接或等待存储恢复的位置。[Core](../../packages/core/src/client.ts) 持有活跃授权、目标观察、计时器和按收件人索引。调度器不跨重启保存进程状态。
+- [传输](../../packages/message-engine/src/transport.ts) 检查派发许可和认领回执所指的原输入、代次、物理尝试。[Core 适配](../../packages/core/src/agent-input-transport.ts) 在原写入租约下读取认领，接入终端、原生协议和启动携带消息。能够确定整条未应用时才允许重试。已认领或结果未知的写入由原载体核对。
 - [回执顺序](../../packages/message-engine/src/receipt.ts) 先核对原身份与代次。同一日志内用控制记录位置区分先后，独立核对字节、原生和启动回执。没有位置的旧回执仍按已知派发、认领和等待事实保护。日志位置无法证明实际送达，也不能用来比较不同日志实例。
 - 在模块目录运行 `npm test`，验证状态转换、乱序、反复恢复、工作区外构建及离线安装。`@agentmux/conversation` 继续单独处理已接受的记录。引擎没有运行时依赖，当前保留私有发布标记。独立分发前需确定许可证并审查版本兼容性。
 
