@@ -67,6 +67,7 @@ async function authenticate(source: ContextSource, directory?: string, signal?: 
 // A history sender can also be an app or a system actor. Keep their messages in
 // history but never infer a human or an @ reference from the rendered body.
 function inbound(row: Record<string, unknown>, event: ContextSignal, self: string) {
+  if (row.msg_type === 'system' || row.update_time === '0') return false
   const sender = record(row.sender)
   return sender.sender_type === 'user' && sender.id_type === 'open_id' && !sender.open_bot_id &&
     isOpenId(event.senderId) && event.senderId !== self && !event.deleted &&

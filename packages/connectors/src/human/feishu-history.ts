@@ -12,26 +12,45 @@ export const invalid = (): never => { throw new AgentMuxError('The Feishu messag
 export const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : invalid()
 
-function project(row: Record<string, unknown>, chat: string): ContextSignal {
-  if (row.chat_id !== chat || typeof row.create_time !== 'string' || !/^\d+$/u.test(row.create_time) ||
-      typeof row.msg_type !== 'string' || row.deleted !== undefined && typeof row.deleted !== 'boolean') return invalid()
-  const sender = record(row.sender)
+function creationTime(row: Record<string, unknown>, chat: string) {
+  if (row.chat_id !== chat || typeof row.create_time !== 'string' || !/^\d+$/u.test(row.create_time)) return invalid()
+  const at = Number(row.create_time)
+  return Number.isSafeInteger(at) ? at : invalid()
+}
+
+function project(row: Record<string, unknown>, at: number): ContextSignal {
+  if (typeof row.msg_type !== 'string' || row.deleted !== undefined && typeof row.deleted !== 'boolean') return invalid()
+  // A native system event can have no individual actor. Keep that distinction
+  // explicit and never substitute the account owner for a missing sender.
+  const sender = row.sender == null && row.msg_type === 'system' ? {} : record(row.sender)
+  const system = row.msg_type === 'system' || sender.sender_type === 'system'
+  const senderId = system && (sender.id === '' || sender.id == null) ? 'system' : feishuIdentity(sender.id)
   const event: ContextSignal = {
-    id: feishuIdentity(row.message_id), at: Number(row.create_time), senderId: feishuIdentity(sender.id), kind: 'other', text: ''
+    id: feishuIdentity(row.message_id), at, senderId, kind: 'other', text: ''
   }
   if (row.parent_id) event.parentId = feishuIdentity(row.parent_id)
   // A root groups replies but is not necessarily the immediate parent.
   const thread = row.thread_id || row.root_id
   if (thread) event.threadId = feishuIdentity(thread)
-  if (row.update_time !== undefined) {
+  if (row.update_time !== undefined && row.update_time !== '0') {
     if (typeof row.update_time !== 'string' || !/^\d+$/u.test(row.update_time)) return invalid()
     event.updatedAt = Number(row.update_time)
   }
   if (row.updated === true && (event.updatedAt ?? event.at) === event.at) event.edited = true
   if (row.deleted) return parseContextSignal({ ...event, deleted: true })
-  if (row.mentions !== undefined) {
+  const name = sender.sender_name
+  if (typeof name === 'string' && name.trim() && name.length <= 256 && !/[\x00-\x1f\x7f]/u.test(name))
+    event.senderName = name.trim()
+  if (row.mentions != null) {
     if (!Array.isArray(row.mentions)) return invalid()
-    if (row.mentions.length) event.mentions = row.mentions.map(value => feishuIdentity(record(value).id))
+    // A broadcast or unresolved mention may have a native key without a
+    // personal ID. Do not invent a recipient or drop other verified mentions.
+    const mentions = row.mentions.flatMap(value => {
+      const { key, id } = record(value)
+      if ((id === '' || id == null) && typeof key === 'string' && key.trim()) return []
+      return [feishuIdentity(id)]
+    })
+    if (mentions.length) event.mentions = mentions
   }
   const content = record(row.body).content
   if (typeof content !== 'string') return invalid()
@@ -50,7 +69,7 @@ function project(row: Record<string, unknown>, chat: string): ContextSignal {
           resources.add(feishuIdentity(value))
         return value
       })
-    } catch { return invalid() }
+    } catch { throw new AgentMuxError('Invalid structured message content.', 'FEISHU_CONTENT_INVALID') }
     if (resources.size) event.resources = [...resources]
   }
   return parseContextSignal(event)
@@ -120,15 +139,24 @@ export function messagePage(source: ContextSource, cursor: string | null) {
   const params = {
     container_id_type: 'chat', container_id: source.channelId, sort_type: 'ByCreateTimeAsc',
     page_size: String(pageSize), start_time: String(window.start), end_time: String(window.end),
-    card_msg_content_type: 'user_card_content', ...(window.page && { page_token: window.page })
+    card_msg_content_type: 'user_card_content', with_sender_name: 'true', ...(window.page && { page_token: window.page })
   }
   return {
     params, window,
     decode(data: Record<string, unknown>) {
       if (!Array.isArray(data.items) || data.items.length > pageSize || typeof data.has_more !== 'boolean') return invalid()
       const next = data.has_more ? feishuIdentity(data.page_token) : undefined
-      const rows = data.items.map(record)
-      const events = rows.map(item => project(item, source.channelId))
+      const rows: Record<string, unknown>[] = []
+      const events: ContextSignal[] = []
+      for (const item of data.items) {
+        const row = record(item)
+        const at = creationTime(row, source.channelId)
+        // Backfill requests round outwards to native seconds. Do not let
+        // content outside the requested millisecond cut block this page.
+        if (window.range && (at < window.range.from || at >= window.range.to)) continue
+        rows.push(row)
+        events.push(project(row, at))
+      }
       return { rows, events, result: window.result(events, next) }
     }
   }
