@@ -22,6 +22,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { calendarDayWindow, calendarHourWindows } from '../src/renderer/src/lib/calendar-windows'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
+import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
 import { deferred } from './helpers/deferred'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { createScheduleRpcFixture } from './helpers/schedule-rpc-fixture'
@@ -1032,6 +1033,32 @@ describe('Mote calendar original schedule consumer', () => {
     await vi.waitFor(() => expect(control('Check original operation')).toBeUndefined())
     expect(vi.mocked(api.schedule.subscribe).mock.calls[1]).toEqual([original])
     expect(await fixture!.store.load()).toHaveLength(2)
+  })
+
+  it('blocks another view during the first subscription checkpoint and releases only the unsent subscription', async () => {
+    await owner([])
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await button('Subscribe')
+    const dialog = () => document.querySelector<HTMLElement>('.schedule-subscription-dialog')!
+    const action = () => dialog()?.querySelector<HTMLButtonElement>('[aria-label="Subscribe to DreamingRSI"]')
+    const retry = () => [...dialog().querySelectorAll<HTMLButtonElement>('button')].find(control => control.textContent === 'Retry original operation')
+    await vi.waitFor(() => expect(action()).toBeTruthy())
+    const held = deferred<void>()
+    vi.spyOn(desktopUserFragments, 'checkpoint').mockReturnValueOnce(held.promise)
+    try {
+      await act(async () => action()!.click())
+      await act(async () => dialog().querySelector<HTMLButtonElement>('[aria-label="Close schedule subscriptions"]')!.click())
+      await button('Subscribe')
+      await vi.waitFor(() => expect(retry()).toBeTruthy())
+      await act(async () => retry()!.click())
+      expect(api.schedule.subscribe).not.toHaveBeenCalled()
+      await act(async () => held.reject(Error('First checkpoint failed')))
+      await vi.waitFor(() => expect(retry()).toBeUndefined())
+      await act(async () => action()!.click())
+      await vi.waitFor(() => expect(dialog().querySelector('[aria-label="View DreamingRSI subscription"]')).toBeTruthy())
+      expect(api.schedule.subscribe).toHaveBeenCalledOnce()
+      expect(await fixture!.store.load()).toHaveLength(1)
+    } finally { held.resolve() }
   })
 
   it('retries the same one-click subscription after losing its confirmed save response', async () => {

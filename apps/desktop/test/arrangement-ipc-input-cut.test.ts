@@ -105,11 +105,13 @@ it.each([false, true])('retries the original one-time save after expiry through 
   })
   expect(create.mock.calls).toEqual([[original], [original]])
   expect(accepted).toHaveBeenCalledTimes(received ? 1 : 0)
-  expect(draft()?.form?.prompt).toBe(received ? '' : message)
   if (received) {
+    expect(draft()?.form).toBeUndefined()
+    expect(dom.container.querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')!.value).toBe('')
     expect(accepted.mock.calls[0]![0]).toMatchObject({ creationOperationId: original.operationId, inputEpoch: f.cut.inputEpoch })
     expect(inspect).not.toHaveBeenCalled()
   } else {
+    expect(draft()?.form?.prompt).toBe(message)
     expect(inspect).toHaveBeenCalledExactlyOnceWith({ operationId: original.operationId })
     expect(dom.container.querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')!.disabled).toBe(false)
   }

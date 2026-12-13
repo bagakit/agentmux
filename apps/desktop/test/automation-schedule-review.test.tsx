@@ -155,20 +155,31 @@ it('omits a blank directory title even for a nonempty message', async () => {
   expect(create.mock.calls[0]![0]).not.toHaveProperty('displayTitle')
 })
 
-it.each([-1, 0, 1])('offers the next local nine o’clock when switching to Calendar at offset %i ms', async offset => {
+it.each(['composer', 'global'].flatMap(entry => [-1, 0, 1].map(offset => ({ entry, offset }))))(
+  'offers the next local nine o’clock when choosing Calendar once in $entry at offset $offset ms', async ({ entry, offset }) => {
   const timezone = 'Asia/Shanghai'
   useAppStore.setState({ config: { ...composerConfig, automation: { calendarTimezone: timezone } } })
   const nine = DateTime.now().setZone(timezone).startOf('day').plus({ hours: 9 })
   const clock = vi.spyOn(Date, 'now').mockReturnValue(nine.toMillis() - 1)
   const create = vi.spyOn(api.schedule, 'create').mockImplementation(async request => saved(request))
-  await dom.render(<CreateArrangement fixed={a} draft={message} onSaved={vi.fn()} />)
-  clock.mockReturnValue(nine.toMillis() + offset)
   const calendar = '[aria-label="Arrangement timing"] input[value="calendar"]'
   const date = '[aria-label="Arrangement date"]'
-  await click(calendar)
+  const repeat = '[aria-label="Arrangement repeat"]'
+  if (entry === 'global') {
+    await dom.render(<CreateArrangement onSaved={vi.fn()} />)
+    await change(picker, JSON.stringify(target))
+    await change(prompt, message)
+    await click(calendar)
+    expect(element<HTMLSelectElement>(repeat).value).toBe('daily')
+  } else await dom.render(<CreateArrangement fixed={a} draft={message} onSaved={vi.fn()} />)
+  clock.mockReturnValue(nine.toMillis() + offset)
+  if (entry === 'global') await change(repeat, 'once')
+  else await click(calendar)
   const expected = (offset < 0 ? nine : nine.plus({ days: 1 })).toISODate()
   expect(element<HTMLInputElement>(date).value).toBe(expected)
   await change(date, nine.plus({ days: 3 }).toISODate()!)
+  await change(repeat, 'daily')
+  await change(repeat, 'once')
   await click('[aria-label="Arrangement timing"] input[value="afterMs"]')
   await click(calendar)
   await click(submit)
@@ -356,6 +367,30 @@ it.each(['afterMs', 'everyMs'])('keeps the original %s request when the Host has
   expect(draft()?.pending?.params).toEqual(create.mock.calls[0]![0])
   expect(input().value).toBe(message)
   expect(dom.container.textContent).toContain('still preparing')
+})
+
+it('unlocks an unsent pause but keeps the original after a lost receipt and a failed retry checkpoint', async () => {
+  const schedule = saved({ target, everyMs: 300000, prompt: message, operationId: 'prior' }).schedule
+  vi.mocked(api.schedule.list).mockResolvedValue({ schedules: [schedule], executionScope: 'connected-host' })
+  const pause = vi.spyOn(api.schedule, 'pause').mockRejectedValueOnce(Error('Lost reply'))
+    .mockImplementation(async request => receipt({ ...schedule, revision: 2, status: 'paused',
+      lastMutation: { action: 'pause', operationId: request.operationId, expectedRevision: request.expectedRevision } }))
+  await dom.render(<CalendarScheduleControl target={target} unified />)
+  const toggle = '.schedule-arrangement__toggle'
+  const retryPause = '.calendar-schedules__notice .calendar-schedules__actions button:last-child'
+  const checkpoint = vi.spyOn(desktopUserFragments, 'checkpoint').mockRejectedValueOnce(Error('Local write failed'))
+  await click(toggle)
+  expect(pause).not.toHaveBeenCalled()
+  expect(element(toggle).disabled).toBe(false)
+  await click(toggle)
+  expect(pause).toHaveBeenCalledOnce()
+  checkpoint.mockRejectedValueOnce(Error('Local retry write failed'))
+  await click(retryPause)
+  expect(pause).toHaveBeenCalledOnce()
+  expect(element(toggle).disabled).toBe(true)
+  await click(retryPause)
+  expect(pause.mock.calls[1]).toEqual(pause.mock.calls[0])
+  expect(element(toggle).textContent).toBe('Resume')
 })
 
 it('rechecks a stale control revision and lets the user explicitly act on the new one', async () => {
