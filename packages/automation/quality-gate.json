@@ -1,0 +1,25 @@
+{
+  "checks": {
+    "protocol": "packages/core/test/automation-inventory.test.ts",
+    "cli-to-owner": "packages/automation/test/runtime-cli.test.ts",
+    "receipt-recovery": "apps/host/test/automation-workspace.test.ts",
+    "runtime": "packages/automation/test/runtime.test.ts"
+  },
+  "coverage": {
+    "performance": [
+      "protocol",
+      "runtime"
+    ],
+    "fluency": {
+      "notApplicable": "协议和调度没有直接呈现或输入阶段。"
+    },
+    "disk": {
+      "notApplicable": "本包只持有有界内存预览，持久规则和批次回执归原 Host。"
+    },
+    "memory": [
+      "protocol",
+      "runtime"
+    ]
+  },
+  "revision": "aa1c7d1a255b262055090005965f01f53352047f193b37557646a717d4095625"
+}

@@ -362,6 +362,7 @@
     "retained-session-pages": "packages/core/test/retired-session-history.test.ts",
     "focus-source-discovery": "apps/desktop/test/focus-history-discovery.test.tsx",
     "hosted-source-observation": "packages/core/test/search-source-observation.test.ts",
+    "automation-inventory": "packages/core/test/automation-inventory.test.ts",
     "automation-hooks": "packages/core/test/automation-hooks.test.ts",
     "human-sources": "packages/core/test/human-sources.test.ts",
     "context-query-window": "apps/host/test/context-query.test.ts",
@@ -472,6 +473,7 @@
       "retained-session-pages",
       "focus-source-discovery",
       "hosted-source-observation",
+      "automation-inventory",
       "automation-hooks",
       "context-query-window",
       "schedule-original-history",
@@ -594,6 +596,7 @@
       "message-position-cost"
     ],
     "memory": [
+      "automation-inventory",
       "local-guide-isolation",
       "session-metadata-cas",
       "foreground-human-input-receipts",
@@ -618,5 +621,5 @@
       "message-field-cost"
     ]
   },
-  "revision": "ce12dc4902b2abf3ae124c9f312822c6d98764047bfaa6006d350da48e67fd42"
+  "revision": "0654584308dfa527cf8843720b36d5738410620733d00921877c502ea266b5cb"
 }

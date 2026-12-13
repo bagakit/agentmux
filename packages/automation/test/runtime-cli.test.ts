@@ -1,0 +1,65 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it } from 'vitest'
+import { arrangement, workspaceFixture } from '../../../apps/host/test/automation-workspace-fixture.js'
+import { AgentMuxControlServer, AgentMuxRpcService, connectAgentMuxRpc } from '../../core/src/index.js'
+import { objectCliEnvironment, runCompiledObjectCli } from '../../core/test/helpers/object-cli-rpc.js'
+import type { AutomationMethod, AutomationParamsMap, AutomationResultMap } from '../src/index.js'
+
+it('carries a compiled CLI selection through Unix to the original Host rule and durable receipt', async ({ onTestFinished }) => {
+  const root = await mkdtemp(join(tmpdir(), 'au-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const { automation, progress, probes, stop } = await workspaceFixture(root, [arrangement('selected'), arrangement('untouched')])
+  onTestFinished(stop)
+  const server = new AgentMuxControlServer({ coreClients: () => [], socketPath: join(root, 'c.sock'), automation, schedules: progress })
+  await server.start()
+  onTestFinished(() => server.stop())
+  const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  onTestFinished(() => client.dispose())
+  const env = objectCliEnvironment(root, { HOME: root })
+  async function cli<M extends AutomationMethod>(method: M, input: AutomationParamsMap[M], code = 0): Promise<AutomationResultMap[M]> {
+    const args = ['--endpoint', 'unix:' + server.path, ...method.split('.'), '--input', '-']
+    const result = await runCompiledObjectCli(args, env, JSON.stringify(input))
+    expect(result.code, result.stderr + result.stdout).toBe(code)
+    const reply = JSON.parse(result.stdout)
+    expect(reply).toMatchObject({ ok: true, operation: method })
+    return reply.result
+  }
+
+  const query = { scope: { kind: 'agent', id: 'agent-selected' }, view: 'all' } as const
+  const page = await cli('automation.list', query)
+  expect(page).toEqual(await client.call('automation.list', query))
+  expect(page.rows).toHaveLength(1)
+  expect(JSON.stringify(page)).not.toContain('private body')
+  const { ref, basis } = page.rows[0]!
+  const batchId = 'pause-one', itemId = 'item-1', operationId = 'operation-1'
+  const selection = { batchId, action: 'pause' as const, items: [{ itemId, ref, basis }] }
+  const plan = await cli('automation.batch.preview', selection)
+  const stale = await client.call('automation.batch.preview', { ...selection, batchId: 'stale-preview' })
+  expect(plan.items).toEqual([{ itemId, eligibility: 'ready', effect: 'pause-future' }])
+  const apply = { batchId, planId: plan.planId, items: [{ itemId, operationId }] }
+  const service = new AgentMuxRpcService({ coreClients: () => [], automation })
+  onTestFinished(() => service.dispose())
+  const actor = 'local-user:' + (process.getuid?.() ?? 'current')
+  await expect(service.call('automation.batch.apply', apply, {
+    transport: 'unix', principal: { kind: 'device', id: actor },
+  })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(service.call('automation.batch.apply', apply, {
+    transport: 'unix', principal: { kind: 'user', id: actor }, assertCurrent() { throw new Error('authority revoked') },
+  })).rejects.toThrow('authority revoked')
+  expect(await cli('automation.batch.inspect', { batchId }, 1)).toBeNull()
+  const inspect = async (scheduleId: string) => (await client.call('schedule.inspect', { scheduleId })).schedule
+  expect(await inspect('selected')).toMatchObject({ revision: 1, status: 'active' })
+  const receipt = await cli('automation.batch.apply', apply)
+  expect(receipt).toEqual({ hostId: 'local', batchId, items: [{ itemId, operationId, status: 'confirmed' }] })
+  expect(await cli('automation.batch.inspect', { batchId })).toEqual(receipt)
+  const conflict = await cli('automation.batch.apply', {
+    batchId: stale.batchId, planId: stale.planId, items: [{ itemId, operationId: 'stale-operation' }],
+  }, 1)
+  expect(conflict.items).toMatchObject([{ itemId, status: 'conflict', operationId: 'stale-operation' }])
+  expect(await cli('automation.batch.inspect', { batchId: stale.batchId }, 1)).toEqual(conflict)
+  expect(await inspect('selected')).toMatchObject({ revision: 2, status: 'paused', lastMutation: { operationId, phase: 'settled' } })
+  expect(await inspect('untouched')).toMatchObject({ revision: 1, status: 'active' })
+  expect(probes).toEqual([])
+}, 45_000)
