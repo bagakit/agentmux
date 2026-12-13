@@ -437,12 +437,8 @@ export class DemandStore {
   }
 
   async snapshot(): Promise<DemandStoreSnapshot> {
-    return projectNameHistory((await this.readConfirmedSnapshot()).snapshot)
-  }
-
-  /** Mutable transactions/readers receive their own copy, never the retained parsed file. */
-  private async readSnapshot(): Promise<DemandStoreSnapshot> {
-    return clone((await this.readConfirmedSnapshot()).snapshot)
+    const read = await this.readConfirmedSnapshot()
+    return projectNameHistory(read.snapshot, read.namesById)
   }
 
   /** File identity is checked on every read; only one stable original file is cached. */
@@ -579,9 +575,9 @@ export class DemandStore {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
       throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Name history requires a non-negative offset and a limit from 1 to 100.')
     }
-    const snapshot = await this.readSnapshot()
+    const { snapshot } = await this.readConfirmedSnapshot()
     const records = snapshot.nameHistory.filter(change => change.target.id === id)
-    return { revision: snapshot.revision, records: records.slice(offset, offset + limit), nextOffset: offset + limit < records.length ? offset + limit : null }
+    return { revision: snapshot.revision, records: clone(records.slice(offset, offset + limit)), nextOffset: offset + limit < records.length ? offset + limit : null }
   }
 
   async create(input: CreateDemandInput, options: DemandCreateOptions = {}): Promise<DemandReceipt> {
@@ -944,7 +940,7 @@ export class DemandStore {
     nonEmptyString(operationId, 'dispatch.operationId')
     return enqueue(this.root, async () => {
       return this.withWriterLock(async () => {
-        const snapshot = await this.readSnapshot(), demand = findDemand(snapshot, id, this.storePath)
+        const demand = findDemand(await this.readConfirmedSnapshot(), id, this.storePath)
         await this.confirmSnapshot()
         return clone(demand.dispatches?.find(dispatch => dispatch.operationId === operationId) ?? null)
       })
@@ -1379,7 +1375,8 @@ export class DemandStore {
     const { operationId, planNodeId } = original
     const signing = planNodeId ? await this.readTicketSigner() : undefined
     return enqueue(this.root, () => this.withWriterLock(async () => {
-      const snapshot = await this.readSnapshot(), demand = findDemand(snapshot, id, this.storePath)
+      // The external signer can retain or mutate proofs from this Goal.
+      const demand = clone(findDemand(await this.readConfirmedSnapshot(), id, this.storePath))
       const entry = this.findDelegation(demand, operationId)
       if (entry.planNodeId !== planNodeId)
         this.rejectDelegation('The prepared attempt no longer matches its original Ticket association')
@@ -1418,7 +1415,7 @@ export class DemandStore {
     nonEmptyString(operationId, 'delegation.operationId')
     return enqueue(this.root, async () => {
       return this.withWriterLock(async () => {
-        const snapshot = await this.readSnapshot(), demand = findDemand(snapshot, id, this.storePath)
+        const demand = findDemand(await this.readConfirmedSnapshot(), id, this.storePath)
         await this.confirmSnapshot()
         return clone(demand.delegations?.find(entry => entry.operationId === operationId) ?? null)
       })
@@ -2038,8 +2035,7 @@ export class DemandStore {
     nonEmptyString(operationId, 'activity.operationId')
     return enqueue(this.root, async () => {
       return this.withWriterLock(async () => {
-        const snapshot = await this.readSnapshot()
-        const demand = findDemand(snapshot, id, this.storePath)
+        const demand = findDemand(await this.readConfirmedSnapshot(), id, this.storePath)
         await this.confirmSnapshot()
         return { demandId: id, operationId, activity: clone(demand.activities.find(activity => activity.operationId === operationId) ?? null), diskDurability: 'confirmed' }
       })
@@ -2059,7 +2055,7 @@ export class DemandStore {
     return enqueue(this.root, async () => this.withWriterLock(async () => {
       const read = await this.readConfirmedSnapshot()
       const groups = selected.map(id => {
-        const demand = read.demandsById.get(id) ?? findDemand(read.snapshot, id, this.storePath)
+        const demand = findDemand(read, id, this.storePath)
         return { demandId: id, activities: clone(demand.activities) }
       })
       await this.confirmSnapshot()
@@ -2116,20 +2112,20 @@ export class DemandStore {
       let confirmedTitle: DemandNameChangeRecord | undefined
       try { return await this.withWriterLock(async () => {
         const prior = await this.readConfirmedSnapshot()
-        let snapshot = clone(prior.snapshot)
         const operationId = titleAttempt?.operationId ?? requestedOperationId ?? mintObjectId()
         if (activityAttempt) {
-          const originalDemand = snapshot.demands.find(demand => demand.activities.some(activity => activity.operationId === operationId))
+          const originalDemand = prior.snapshot.demands.find(demand => demand.activities.some(activity => activity.operationId === operationId))
           const previousActivity = originalDemand?.activities.find(activity => activity.operationId === operationId)
-          if (previousActivity) {
-            if (originalDemand!.id !== activityAttempt.targetId || previousActivity.kind !== activityAttempt.kind || previousActivity.message !== activityAttempt.message || previousActivity.actorId !== activityAttempt.actorId)
+          if (originalDemand && previousActivity) {
+            if (originalDemand.id !== activityAttempt.targetId || previousActivity.kind !== activityAttempt.kind || previousActivity.message !== activityAttempt.message || previousActivity.actorId !== activityAttempt.actorId)
               throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The activity operation ID already belongs to a different Goal, payload or authenticated author.')
             await this.confirmSnapshot()
-            return { schema: DEMAND_RECEIPT_SCHEMA, operation, operationId, revision: snapshot.revision, demand: projectNameHistory(snapshot).demands.find(demand => demand.id === originalDemand!.id)!, replayed: true }
+            return { schema: DEMAND_RECEIPT_SCHEMA, operation, operationId, revision: prior.snapshot.revision,
+              demand: projectDemand(originalDemand, prior.namesById), replayed: true }
           }
         }
-        const original = titleAttempt ? findDemand(snapshot, titleAttempt.targetId, this.storePath) : undefined
-        const previous = titleAttempt ? snapshot.nameHistory.find(change => change.operationId === operationId) : undefined
+        const original = titleAttempt ? findDemand(prior, titleAttempt.targetId, this.storePath) : undefined
+        const previous = titleAttempt ? prior.namesById.get(operationId) : undefined
         if (previous) {
           if (previous.target.id !== titleAttempt!.targetId || previous.requested !== titleAttempt!.requested || previous.context.source !== context!.source ||
               previous.context.actor.kind !== context!.actor.kind || previous.context.actor.id !== context!.actor.id || previous.context.actor.verified !== context!.actor.verified) {
@@ -2143,23 +2139,25 @@ export class DemandStore {
           }
           if (previous.status === 'failed') throw new DemandNameChangeError(new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, previous.reason ?? 'The original title attempt failed.'), clone(previous), 'confirmed')
           confirmedTitle = clone(previous)
-          return { schema: DEMAND_RECEIPT_SCHEMA, operation, operationId, revision: previous.ownerRevision!, demand: clone(original!), nameChange: clone(previous), replayed: true }
+          return { schema: DEMAND_RECEIPT_SCHEMA, operation, operationId, revision: previous.ownerRevision!,
+            demand: projectDemand(original!, prior.namesById), nameChange: clone(previous), replayed: true }
         }
+        let snapshot = clone(prior.snapshot)
         const startedAt = Date.now()
         let failure: DemandStoreError | undefined
         let demand: Demand
         if (titleAttempt) {
-          const candidate = clone(snapshot)
           try {
             if (titleAttempt.expectedRevision !== undefined && titleAttempt.expectedRevision !== snapshot.revision) {
               throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, `Demand revision conflict: expected ${titleAttempt.expectedRevision}, actual ${snapshot.revision}.`)
             }
-            demand = fn(candidate) as Demand
-            snapshot = candidate
+            demand = fn(snapshot) as Demand
           } catch (error) {
             if (!(error instanceof DemandStoreError)) throw error
             failure = error
-            demand = original!
+            // A rejected patch may have partially edited the candidate. Record failure on a clean copy.
+            snapshot = clone(prior.snapshot)
+            demand = findDemand(snapshot, titleAttempt.targetId, this.storePath)
           }
         } else {
           const updated = fn(snapshot)
@@ -2203,13 +2201,16 @@ export class DemandStore {
           this.scheduleActiveIndexRepair()
         }
         confirmedTitle = nameChange ? clone(nameChange) : undefined
-        const published = projectNameHistory(snapshot)
+        const names = nameChange ? new Map(prior.namesById).set(nameChange.id, nameChange) : prior.namesById
         const result: DemandReceipt = { schema: DEMAND_RECEIPT_SCHEMA, operation, operationId, revision: snapshot.revision,
-          demand: { ...clone(demand), activities: projectActivities(demand.activities, new Map(snapshot.nameHistory.map(change => [change.id, change]))) }, ...(nameChange ? { nameChange: clone(nameChange) } : {}) }
-        const changes = new Map([[demand.id, operation === 'remove' ? null : result.demand]])
-        for (const listener of this.listeners) {
-          try { listener(published, [demand.id], changes) } catch {
-            console.warn(`Demand snapshot observer failed after confirmed revision ${snapshot.revision}, operation ${operationId}.`)
+          demand: projectDemand(demand, names), ...(nameChange ? { nameChange: clone(nameChange) } : {}) }
+        if (this.listeners.size) {
+          const published = projectNameHistory(snapshot, names)
+          const changes = new Map([[demand.id, operation === 'remove' ? null : result.demand]])
+          for (const listener of this.listeners) {
+            try { listener(published, [demand.id], changes) } catch {
+              console.warn(`Demand snapshot observer failed after confirmed revision ${snapshot.revision}, operation ${operationId}.`)
+            }
           }
         }
         if (failure) throw new DemandNameChangeError(failure, clone(nameChange!), 'confirmed')
@@ -2359,13 +2360,12 @@ function projectLatestDemand(demand: Demand, read: DemandSnapshotRead): Demand {
     activities: projectActivities(activities.slice(-1), read.namesById), decisions: clone(decisions.slice(-1)) }
 }
 
-function projectNameHistory(snapshot: DemandStoreSnapshot): DemandStoreSnapshot {
-  const names = new Map(snapshot.nameHistory.map(change => [change.id, change]))
-  return { ...clone(snapshot), demands: snapshot.demands.map(demand => projectDemand(demand, names)) }
+function projectNameHistory({ demands, ...metadata }: DemandStoreSnapshot, names: ReadonlyMap<string, DemandNameChangeRecord>): DemandStoreSnapshot {
+  return { ...clone(metadata), demands: demands.map(demand => projectDemand(demand, names)) }
 }
 
-function findDemand(snapshot: DemandStoreSnapshot, id: string, storePath: string): Demand {
-  const demand = snapshot.demands.find((entry) => entry.id === id)
+function findDemand(source: DemandStoreSnapshot | DemandSnapshotRead, id: string, storePath: string): Demand {
+  const demand = 'demandsById' in source ? source.demandsById.get(id) : source.demands.find(entry => entry.id === id)
   if (!demand) throw new DemandStoreError('NOT_FOUND', 'validate', storePath, `Demand ${id} was not found`)
   return demand
 }
