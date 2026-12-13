@@ -195,6 +195,7 @@ it('offers the original default Group for an existing Project with an unopened l
 async function fillHandsonCreation() {
   await app.mount(); await floatingThreads(); await moteClick(button(app.panel(), '新建 Handson Thread'))
   await vi.waitFor(() => expect(modal()).toBeTruthy())
+  expect(modal().querySelector('[aria-label="关闭"] svg')?.getAttribute('data-semantic-icon')).toBe('action.close')
   await fill(modal().querySelector('input')!, title)
   await forceClick(button(modal(), '项目位置'))
   await vi.waitFor(() => expect(document.querySelector('[role="option"]')).toBeTruthy())

@@ -62,6 +62,7 @@ app.whenReady().then(async () => { try {
     assert.equal(notice.adjacentItem,true,'Completion feedback is immediately beside its original Topic item')
     assert.equal(notice.categorySpaceId,category.spaceId); assert.equal(notice.listCategorySpaceId,category.spaceId)
     assert.match(notice.text,/已晋升为 Mote/)
+    assert.equal(await read(`document.querySelector('.topic-promotion-notice [aria-label="关闭晋升提示"] svg')?.getAttribute('data-semantic-icon')`), 'action.close')
     return notice
   }
   const unchanged = (before, after, label) => {

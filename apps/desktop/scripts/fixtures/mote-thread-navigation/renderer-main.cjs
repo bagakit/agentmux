@@ -73,6 +73,7 @@ app.whenReady().then(async () => {
   await read(`window.navigationEditor=${panel}.querySelector('[contenteditable=true]')`)
   await capture('01-main-top-navigation-dark')
   await click('js:' + button('工作中的成员')); await until('document.querySelector(".mote-active-work__popover")')
+  assert.equal(await read(`document.querySelector('[aria-label="关闭工作快跳"] svg')?.getAttribute('data-semantic-icon')`), 'action.close')
   await capture('02-work-quick-jump-open')
   await click('js:document.querySelector("[data-mote-work-jump=original-work-event]")')
   await until(panel + '.querySelector("[data-mote-work-thread=original-work-event]")')

@@ -70,6 +70,7 @@ it('keeps the actual read attribution reason and original creator visible in Rec
  expect(authors).not.toBeNull()
  expect(authors.querySelector('dd code')!.textContent).toBe('agent · original-creator')
  expect(authors.textContent).toContain('Last edited byAuthor unconfirmed')
+ expect(authors.querySelector('[aria-label="Close block authors"] svg')?.getAttribute('data-semantic-icon')).toBe('action.close')
  await act(async()=>authors.querySelector<HTMLButtonElement>('[aria-label="Close block authors"]')!.click())
  await openRecovery()
  expect(notices()).toHaveLength(1);expect(notices()[0]!.textContent).toContain(reason)

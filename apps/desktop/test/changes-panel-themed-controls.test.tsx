@@ -133,6 +133,7 @@ it('drops a cancelled review and requires fresh consent after a rejected discard
   await click()
   expect(dom.container.querySelector('[aria-label="Checking report.md"]')?.closest('[aria-busy="true"]')).toBeTruthy()
   expect(dom.container.querySelector('[aria-label="Checking report.md"]')?.querySelector('[data-icon-animation="spin"]')).toBeTruthy()
+  expect(dom.container.querySelector('[aria-label="Cancel discard"] use')?.getAttribute('href')).toBe(semanticIconHref('action.cancel'))
   await click('.change-row__cancel')
   await act(async () => finish({ ...review(target), revision: 'cancelled' }))
   await click()

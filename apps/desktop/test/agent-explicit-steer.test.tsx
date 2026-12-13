@@ -257,6 +257,7 @@ it('real Cmd/Ctrl+Enter steers the exact new intent through Main/Core despite an
     expect(notice?.textContent).toContain('已写入终端，Agent 接收未确认')
     expect(notice?.dataset.operationId).toBe(operationId)
     expect(notice?.textContent).toContain('查看原消息')
+    expect(notice!.querySelector('[aria-label="关闭投递提示"] svg')?.getAttribute('data-semantic-icon')).toBe('action.close')
     await act(async () => notice!.querySelector<HTMLButtonElement>('[aria-label="关闭投递提示"]')!.click())
     expect(document.querySelector('.composer-feedback[role="status"]')).toBeNull()
   }
