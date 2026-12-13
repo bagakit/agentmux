@@ -2546,7 +2546,7 @@ mote.context.client uses --input with the complete client route, resource Worksp
   { ...empty('system.metrics.watch', 'Watch source-timed metrics; frame count is not source sample count. Slow readers end without an unbounded queue.'), stream: true },
   toolkit('ls', '', 'List built-in and user tools exposed by the Toolkit service.', { positionalData: 0 }),
   toolkit('inspect', '<id> [--execution-id ID] [--failure-evidence]', 'Read tool state and results.', {
-    details: 'Only Performance accepts --execution-id for a retained execution and --failure-evidence for retained failure material. Read amux --help toolkit watch for the evidence fields.'
+    details: 'Use builtin:agent-observation for read-only machine output across local executors over five minutes. Zero sources means unavailable. Only Performance accepts --execution-id for a retained execution and --failure-evidence for retained failure material. Read amux --help toolkit watch for the evidence fields.'
   }),
   toolkit('script', '<id>', 'Read a tool’s script source.'),
   toolkit('watch', '<id> [--evaluate] [--capture-failure] [--failure-evidence]', 'Follow tool results. Performance can start sampling.'),
