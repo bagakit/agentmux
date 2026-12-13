@@ -21,7 +21,7 @@ const changes: Record<string, [string, string, string]> = {
   'read-hidden-view': ['packages/client-ui/src/lib/use-conversation-view.ts', 'if (!active || !reference || !client) return', 'if (!reference || !client) return'],
   'lose-observer-reconnect': ['packages/client-ui/src/lib/use-conversation-view.ts', "current.retryTimer = setTimeout(() => { current.retryTimer = null; void read('resume') }, current.retryDelay)", 'current.retryTimer = setTimeout(() => { current.retryTimer = null }, current.retryDelay)'],
   'promote-unjoined-observation': ['packages/client-ui/src/components/CapturedConversationMessage.tsx', 'const expanded = choice ?? selected', 'const expanded = choice ?? true'],
-  'replace-pinned-version': ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'record.id === pinned.id && record.event?.revision === pinned.event?.revision', 'record.id === pinned.id'],
+  'replace-pinned-version': ['apps/desktop/src/renderer/src/lib/use-focus-timeline-window.tsx', 'record.id === pinned.id && record.event?.revision === pinned.event?.revision', 'record.id === pinned.id'],
   'freeze-preloaded-head': ['packages/client-ui/src/lib/use-conversation-view.ts', 'current.historical = Boolean(complete.window.anchor || complete.window.navigation.newer)', 'current.historical = true'],
   'follow-exact-anchor': ['packages/client-ui/src/lib/use-conversation-view.ts', 'complete.window.anchor || complete.window.navigation.newer', 'complete.window.navigation.newer'],
   'lose-navigation-catch-up': ['packages/client-ui/src/lib/use-conversation-view.ts', 'if (wasHistorical && !current.historical) queueChanges()', '/* Omit the original return catch-up. */'],

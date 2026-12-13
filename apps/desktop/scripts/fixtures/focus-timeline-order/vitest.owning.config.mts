@@ -8,10 +8,10 @@ export default defineConfig({ ...original,
     const root = resolve(import.meta.dirname, '../../../../..'), file = id.split('?')[0]!
     if (!file.startsWith(`${root}/apps/desktop/src/renderer/src/`) || !/\.[cm]?[jt]sx?$/u.test(file)) return
     const originalCode = code, mutation = process.env.AGENTMUX_FOCUS_ORDER_MUTATION
-    if (mutation === 'viewport-read' && file.endsWith('/components/RecentFocusTimeline.tsx')) {
+    if (mutation === 'viewport-read' && file.endsWith('/lib/use-focus-timeline-reader.ts')) {
       const anchor = 'const readingScope = JSON.stringify(['
       if (code.split(anchor).length !== 2) throw new Error('Expected one original conversation reading scope')
-      code = code.replace(anchor, anchor + 'hours, ')
+      code = code.replace(anchor, anchor + 'useAppStore(state => state.focusTimelineWindow.hours), ')
     }
     if (mutation && mutation !== 'viewport-read' && file.endsWith('/lib/focus-history-timeline.ts')) {
       const changes: Record<string, [string, string]> = {

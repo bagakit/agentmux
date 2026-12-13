@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { recordButtons, recordTotal } from './helpers/focus-conversation-list'
 import { act, createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { fixture, NOW, HOUR } from './fixtures/focus-history-public'
@@ -43,36 +44,45 @@ it('retains coverage distinctions and provides the same keyboard/Escape entry wi
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
   await h.wait(() => expect(dialog.textContent).toContain('0 sources read · 2 available'))
   expect(dialog.textContent).toContain('Other sources have not been read')
-  expect(dialog.textContent).toContain('Inputs without a recorded time')
+  expect(dialog.textContent).toContain('Conversation records without a recorded time')
   expect(dialog.textContent).toContain('missing native identities')
+  expect(dialog.textContent).toContain('whole conversation windows')
+  expect(dialog.textContent).toContain('12 MiB reading budget')
   expect(dialog.textContent).toContain('does not cover the entire history')
   expect(h.counts()).toEqual(before)
   await act(async () => dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
   expect(document.querySelector('[role="dialog"]')).toBeNull()
   await h.wait(() => expect(document.activeElement).toBe(button))
   await h.click('Timeline meaning and coverage')
-  const action = [...document.querySelectorAll<HTMLButtonElement>('button')].find(n => n.textContent === 'Open Input records')!
+  const action = [...document.querySelectorAll<HTMLButtonElement>('button')].find(n => n.textContent === 'Open conversation records')!
   expect(action).not.toBeUndefined(); await act(async () => action.click())
-  expect(document.querySelector('[aria-label="Input records Context"]')).not.toBeNull()
+  expect(document.querySelector('[aria-label="Conversation records Context"]')).not.toBeNull()
   expect(h.calls.page.mock.calls).toEqual([]); h.noRuntime()
 })
 
 it('shows only real successful history reads, exposes unknown-time inputs, and separates unavailable from no records', async () => {
-  const h = await fixture(undefined, 2); await h.render(); await h.selectSource(); await h.wait(() => expect(h.inputs()).toHaveLength(4))
+  const h = await fixture(undefined, 2); await h.openConversationRead(); await h.render(); await h.selectSource(); await h.wait(() => expect(recordTotal()).toBe(4))
   await h.click('Timeline meaning and coverage')
   const text = document.querySelector('.recent-focus__legend-dialog')!.textContent!
   expect(text).toContain('1 source read · 2 available'); expect(text).toContain('Other sources have not been read')
-  expect(text).toContain('Inputs without a recorded time remain in Input records')
-  expect(h.inputs().map(n => n.dataset.inputMessageId)).toContain('native:claude:native-archived-0:two')
-  expect(h.markers().map(n => n.dataset.messageId)).not.toContain('native:claude:native-archived-0:two')
+  expect(text).toContain('Conversation records without a recorded time remain in the record reader')
+  const untimed = recordButtons().find(n => n.dataset.recordRawId === 'two')!
+  expect(untimed.dataset.recordSource).toBe('native')
+  expect(h.markers().flatMap(n => JSON.parse(n.dataset.messageIds!))).not.toContain(untimed.dataset.conversationRecordId)
   h.noRuntime()
 })
 
 it('locates the selected lower track among thirteen at 168px only on explicit request, without changing window or ranks', async () => {
   const h = await fixture([], 13)
+  await h.openConversationRead()
   const contexts = Array.from({ length: 13 }, (_, i) => context(h, i, i === 12 ? 'working' : 'done', i === 12 ? NOW - HOUR : null))
   useAppStore.setState({ focusTimelineHeight: 168, agentComposerDrafts: { original: 'Keep the original draft' } })
-  await act(async () => h.root.render(createElement(RecentFocusTimeline, { contexts, entries: contexts.map((c, i) => visit(c.id, NOW - (i + 1) * 1000)), currentSessionId: 'archived-12', onSelect: h.onSelect })))
+  const entries = contexts.map((context, index) => ({
+    ...visit(context.id, NOW - (index + 1) * 1000),
+    identity: { name: context.name, kind: context.kind, providerId: context.providerId, hostId: context.hostId, workspacePath: context.workspacePath }
+  }))
+  await act(async () => h.root.render(createElement(RecentFocusTimeline, { contexts, entries, currentSessionId: 'archived-12',
+    currentContext: contexts[12]!, onSelect: h.onSelect })))
   await h.wait(() => { expect(h.element.querySelectorAll('[data-focus-timeline-id]')).toHaveLength(13); expect(h.element.querySelector('.recent-focus')!.getAttribute('data-native-record-count')).toBe('1') })
   const viewport = h.element.querySelector<HTMLElement>('.recent-focus__viewport')!, track = h.element.querySelector<HTMLElement>('[data-focus-current="true"]')!, ruler = h.element.querySelector('.recent-focus__ruler')!
   expect(track.dataset.focusTimelineId).toBe('archived-12')

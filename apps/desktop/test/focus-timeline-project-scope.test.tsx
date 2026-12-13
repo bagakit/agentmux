@@ -178,7 +178,7 @@ it('groups current Topic tracks like the board without turning a display set or 
   expect(group(past).querySelector('strong')?.textContent).toBe('Earlier group')
   for (const [index, topic] of topics.entries()) {
     const track = current(index)
-    expect(track.querySelector('.recent-focus__identity small')?.textContent).toBe(topic.title)
+    expect(track.querySelector('.recent-focus__identity .recent-focus__path')?.textContent).toBe(topic.title)
     expect(track.querySelector('.recent-focus__gutter')?.getAttribute('title')).toContain(topic.title)
     if (index > 1) expect(group(track).dataset.timelineProject).toBe(key('unknown-project'))
   }

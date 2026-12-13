@@ -6,7 +6,7 @@ const mutants = {
   'ignore-scope': ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'groupedProjects.filter(project => !projectScope?.projects.length', 'groupedProjects.filter(project => true || !projectScope?.projects.length'],
   'ignore-explicit': ['apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx', 'filters.projects.length ? filters.projects : !allTimelineProjects', 'false ? filters.projects : !allTimelineProjects'],
   'checkout-project': ['apps/desktop/src/renderer/src/lib/focus-project-lanes.ts', 'id: focusProjectKey(workspace.hostId, projectId)', 'id: focusProjectKey(workspace.hostId, workspace.id)'],
-  'outside-scope-read': ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', '&& (inputInProjectScope || readingContextId !== null || Boolean(preview?.interactive))', '&& true'],
+  'outside-scope-read': ['apps/desktop/src/renderer/src/lib/use-focus-timeline-reader.ts', '&& (readingKey !== null || !!preview?.interactive || inputInProjectScope)', '&& true'],
   'close-on-project': ['apps/desktop/src/renderer/src/components/FocusMessagePreview.tsx', '.recent-focus__message, [data-focus-project-scope-control]', '.recent-focus__message'],
   'no-message-selection': ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'if (recipient) selectContext(recipient.id, recipient)', 'if (false && recipient) selectContext(recipient.id, recipient)'],
   'unstable-visits': ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'retainedWork?.items, visitVersion, messageGroupVersion', 'retainedWork?.items, segments, messageGroupVersion'],
