@@ -1260,15 +1260,22 @@ export class ContinuousProgressLoopManager {
       if (nextDue === null) throw new AgentMuxError('This one-time civil occurrence is past or falls in a skipped DST gap. Choose a valid future time.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
       const threadSpace = p.managedSource || p.checkIn || context?.moteWork || p.target.hostId !== 'local'
         ? undefined : await this.resolveThreadSpace?.(p.target)
+      if (threadSpace) await this.moteThreads?.resource({ kind: 'workspace', thread: 'reuse', space: threadSpace })
       const binding = threadSpace ? await this.bindAutomationTarget(p.target) : undefined
       if (threadSpace) {
-        await this.moteThreads?.resource({ kind: 'workspace', thread: 'reuse', space: threadSpace })
         await this.authorizeCaller({ ...p.target, ...(binding ? { targetAgentId: binding.agentId } : {}) }, context)
-        context?.signal?.throwIfAborted()
-        await context?.assertCurrent?.()
       }
+      context?.signal?.throwIfAborted()
       await context?.assertCurrent?.()
-      const loop = this.scheduler.createSchedule({ ...p.target, ...(threadSpace ? { threadSpace } : {}), ...(binding ? { targetAgentId: binding.agentId } : {}), ...optionalInputEpoch(p.inputEpoch), prompt: p.prompt, nextDue, operationId: p.operationId, creationRequestDigest: continuousProgressRequestDigest(p), ...(context?.scheduleCreator ? { createdByAgent: context.scheduleCreator } : {}), ...(subscription ? { subscription } : {}), ...(context?.moteWork ? { moteWork: context.moteWork } : {}), ...(p.managedSource && context?.managedScheduleNote ? { managedScheduleNote: context.managedScheduleNote } : {}), ...(p.managedSource ? { managedSource: p.managedSource } : {}), ...(p.calendar ? { calendar: p.calendar, ...(p.checkIn ? { checkIn: p.checkIn } : {}) } : p.afterMs !== undefined ? { afterMs: p.afterMs } : { everyMs: p.everyMs! }) })
+      context?.signal?.throwIfAborted()
+      const loop = this.scheduler.createSchedule({ ...p.target, ...(threadSpace ? { threadSpace } : {}), ...(binding ? { targetAgentId: binding.agentId } : {}),
+        ...optionalInputEpoch(p.inputEpoch), prompt: p.prompt, ...(p.displayTitle !== undefined && { displayTitle: p.displayTitle }),
+        nextDue, operationId: p.operationId, creationRequestDigest: continuousProgressRequestDigest(p),
+        ...(context?.scheduleCreator ? { createdByAgent: context.scheduleCreator } : {}), ...(subscription ? { subscription } : {}),
+        ...(context?.moteWork ? { moteWork: context.moteWork } : {}),
+        ...(p.managedSource && context?.managedScheduleNote ? { managedScheduleNote: context.managedScheduleNote } : {}),
+        ...(p.managedSource ? { managedSource: p.managedSource } : {}),
+        ...(p.calendar ? { calendar: p.calendar, ...(p.checkIn ? { checkIn: p.checkIn } : {}) } : p.afterMs !== undefined ? { afterMs: p.afterMs } : { everyMs: p.everyMs! }) })
       if (loop.moteWork || loop.threadSpace) return { ...scope, schedule: await this.confirmScheduleSnapshot(loop.loopId), diskDurability: 'confirmed' } as ScheduleResultMap[M]
       this.pauseWithReason(loop.loopId, 'preparation')
       return { ...scope, schedule: await this.finishScheduleCreation(loop.loopId, context), diskDurability: 'confirmed' } as ScheduleResultMap[M]
@@ -1545,10 +1552,13 @@ export class ContinuousProgressLoopManager {
     if (nextDue === null || !isAutomationTime(nextDue))
       throw new AgentMuxError('Choose a representable future occurrence.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
     const commit = async () => {
-      await context?.assertCurrent?.()
+      context?.signal?.throwIfAborted()
       await assertMain()
+      await context?.assertCurrent?.()
+      context?.signal?.throwIfAborted()
       return this.scheduler.createSchedule({ hostId: work.mote.expectedResource.hostId, workspacePath: resource.path,
         agentSessionId: '', providerId: '', moteWork: work, prompt, nextDue, operationId: request.operationId,
+        ...('displayTitle' in request && { displayTitle: request.displayTitle }),
         creationRequestDigest: scheduleRequestDigest(request), ...timing,
         ...(context?.scheduleCreator ? { createdByAgent: context.scheduleCreator } : {}),
         ...(subscription ? { subscription } : {}) })
@@ -1804,10 +1814,12 @@ export class ContinuousProgressLoopManager {
           return { loop: this.require(original.loopId), diskDurability: 'confirmed' as const }
         }
         await this.observe({ ...target, loopId: p.operationId, intervalMs: p.intervalMs, prompt: p.prompt, nextCheckAt: this.now(), status: 'paused' }, p.operationId, this.now(), context.signal ?? new AbortController().signal)
-        context.signal?.throwIfAborted(); await context.assertCurrent?.()
-        assertCurrent()
-        return { loop: await this.create({ ...target,...optionalInputEpoch(p.inputEpoch), intervalMs: p.intervalMs, prompt: p.prompt, operationId: p.operationId,
-          creationRequestDigest: continuousProgressRequestDigest(p), ...(p.taskSource ? { taskSource: p.taskSource } : {}) }, assertCurrent), diskDurability: 'confirmed' as const }
+        const loop = await this.create({ ...target, ...optionalInputEpoch(p.inputEpoch), intervalMs: p.intervalMs, prompt: p.prompt,
+          operationId: p.operationId, creationRequestDigest: continuousProgressRequestDigest(p), ...(p.taskSource ? { taskSource: p.taskSource } : {}) }, {
+          prepare: assertCurrentScope,
+          assertCurrent: () => { context.signal?.throwIfAborted(); assertCurrent() }
+        })
+        return { loop, diskDurability: 'confirmed' as const }
       })
       const pAction = input as import('@agentmux/core').AgentProgressParams['agent.progress.action']
       const loop = this.require(pAction.loopId)
@@ -1871,11 +1883,13 @@ export class ContinuousProgressLoopManager {
     return value as import('@agentmux/core').AgentProgressResults[M]
   }
   async create(input: ContinuousProgressTarget & { intervalMs: number; prompt: string; taskSource?: ContinuousProgressTaskSource; operationId?: string;
-    inputEpoch?: string; creationRequestDigest?: string }, assertCurrent?: () => void): Promise<ContinuousProgressLoop> {
+    inputEpoch?: string; creationRequestDigest?: string }, fence?: LoopMutationFence): Promise<ContinuousProgressLoop> {
     await this.start()
     if (input.taskSource !== undefined) validateContinuousProgressTaskSource(input.taskSource)
     const binding = input.hostId === 'local' && input.taskSource?.kind !== 'goal' ? await this.bindAutomationTarget(input) : undefined
-    assertCurrent?.()
+    // Binding may suspend. Revalidate before creation, never roll back a committed loop on late cancellation.
+    await fence?.prepare()
+    fence?.assertCurrent()
     if (binding && this.incomingAutomationTransfers.get(binding.agentId)?.candidates.some(loop => !isAgentSchedule(loop)))
       throw new AgentMuxError('The Agent has an incoming progress transfer. Inspect the original handoff before creating another loop.', 'SCHEDULE_TRANSFER_INPUT_UNCONFIRMED')
     const loop = this.scheduler.create({ ...input, ...(binding ? { targetAgentId: binding.agentId } : {}) })

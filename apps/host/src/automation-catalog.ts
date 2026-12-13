@@ -69,11 +69,11 @@ function timingRow(loop: ContinuousProgressLoop, ordinal: number, now: number): 
     : { kind: 'legacy', id: loop.agentSessionId, label: loop.agentSessionId }
   const origin = goalId ? 'goal' : loop.managedSource ? 'heartbeat' : loop.subscription ? 'subscription' : 'manual'
   const schedule = ref.kind === 'schedule'
-  // An instruction's first line is private too. Only catalog definitions
-  // declare a display title. Saved order differentiates unnamed arrangements.
+  // Only explicit public labels and catalog names can replace a generated name.
+  // The first line of the instruction is private too.
   const category = goalId ? 'Goal supervision' : loop.managedSource ? 'Mote heartbeat' : loop.checkIn ? 'Quiet follow-up'
     : schedule ? 'Schedule' : 'Continuous progress'
-  const title = loop.subscription?.definition.title ? firstLine(loop.subscription.definition.title) : category + ' ' + (ordinal + 1)
+  const title = (schedule && loop.displayTitle) || (loop.subscription?.definition.title ? firstLine(loop.subscription.definition.title) : category + ' ' + (ordinal + 1))
   const { calendar, lastTickAt, lastOutcome, lastTickId } = loop
   // Preparation can fail before the first occurrence. Keep that fact separate
   // from the recorded pause state, without inventing a tick or a timestamp.

@@ -6,7 +6,7 @@ import { parseAutomaticInputSource, sameAutomaticInputSource, type AutomaticInpu
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { AGENTMUX_RPC_MAX_MESSAGE_BYTES } from './public-rpc-frame.js'
-import { parseAgentScheduleCheckIn, parseAgentScheduleTiming, type AgentScheduleTiming } from './agent-schedule.js'
+import { normalizeScheduleDisplayTitle, parseAgentScheduleCheckIn, parseAgentScheduleTiming, type AgentScheduleTiming } from './agent-schedule.js'
 import { optionalInputEpoch, agentPromptInputId, validateAgentPromptCondition } from './agent-prompt-condition.js'
 import { continuousProgressRequestDigest, isAgentSchedule, matchesAutomationTarget, sameContinuousProgressTarget, validateContinuousProgressPause, type AutomationAgentScope, type ContinuousProgressLoop, type ContinuousProgressTarget, type ScheduleCreator } from './continuous-progress-scheduler.js'
 import { supportsScheduleOccurrenceOverrides, type SchedulePromptTarget } from './schedule-calendar.js'
@@ -57,6 +57,8 @@ export type ScheduleSubscribe = ScheduleDestination & {
 }
 export type ScheduleCreate = ScheduleDestination & {
   prompt: string
+  /** Explicitly public in the Automation inventory. Omit to keep the generated label. */
+  displayTitle?: string
   operationId: string
   managedSource?: AutomaticInputSource
 } & AgentScheduleTiming
@@ -70,6 +72,7 @@ function sameScheduleMote(schedule: ContinuousProgressLoop, mote: ScheduleMoteDe
 }
 
 export function scheduleMatchesCreation(schedule: ContinuousProgressLoop, request: ScheduleParamsMap['schedule.create']): boolean {
+  if (schedule.displayTitle !== request.displayTitle) return false
   if (request.mote) return sameScheduleMote(schedule, request.mote) && schedule.creationOperationId === request.operationId &&
     schedule.creationRequestDigest === scheduleRequestDigest(request)
   const { target } = request
@@ -340,7 +343,7 @@ export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, valu
     return p as ScheduleParamsMap[M]
   }
   const p = rpcRecord(value, method === 'schedule.list' ? ['target','scope','mote','self','limit','cursor'] : method === 'schedule.inspect' ? ['scheduleId','operationId'] :
-    method === 'schedule.create' ? ['inputEpoch','target','mote','calendar','afterMs','everyMs','prompt','operationId','checkIn','managedSource'] : method === 'schedule.migrate' ? ['scheduleId','expectedRevision','operationId','mote','space','prompt']
+    method === 'schedule.create' ? ['inputEpoch','target','mote','calendar','afterMs','everyMs','prompt','displayTitle','operationId','checkIn','managedSource'] : method === 'schedule.migrate' ? ['scheduleId','expectedRevision','operationId','mote','space','prompt']
       : method === 'schedule.update' ? ['scheduleId','expectedRevision','operationId','everyMs','prompt','scope','originalAt'] : ['scheduleId','expectedRevision','operationId'], code)
   if (method === 'schedule.list') {
     if ([p.target, p.scope, p.mote, p.self].filter(value => value !== undefined).length > 1)
@@ -365,6 +368,11 @@ export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, valu
     if (p.managedSource !== undefined) parseAutomaticInputSource(p.managedSource)
     string(p.prompt, code, 64 * 1024); string(p.operationId, code)
     parseAgentScheduleTiming({ calendar: p.calendar, afterMs: p.afterMs, everyMs: p.everyMs, checkIn: p.checkIn }, code)
+    if (p.displayTitle !== undefined) {
+      const displayTitle = normalizeScheduleDisplayTitle(p.displayTitle)
+      if (!displayTitle) invalid('Choose a single-line public schedule title of 1–80 characters.', code)
+      return { ...p, displayTitle } as unknown as ScheduleParamsMap[M]
+    }
   } else {
     if (method === 'schedule.migrate') {
       if ((p.mote === undefined) === (p.space === undefined)) invalid('Choose one original Mote or Space target.', code)
@@ -408,7 +416,9 @@ function parseOccurrenceEdit(value: unknown, code: string): ScheduleOccurrenceEd
 }
 export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
   const code = 'CONTROL_PROTOCOL_ERROR'
-  const p = rpcRecord(value, ['inputEpoch','loopId','hostId','agentSessionId','targetAgentId','originalAutomationTarget','providerId','workspacePath','calendar','afterMs','everyMs','occurrenceOverrides','checkIn','checkInState','revision','creationOperationId','creationRequestDigest','createdByAgent','lastMutation','futureIntentId','lastOccurrenceAt','intervalMs','prompt','nextCheckAt','status','pause','pendingCompletion','lastCompletionId','lastTickId','lastOutcome','lastTickAt','lastDecision','taskSource','managedSource','managedScheduleNote','currentDefinition','guidanceAdoptions','lastInputRef','moteWork','lastMotePublication','subscription','threadSpace','threadMigration','threadPromptRevisions'], code)
+  const p = rpcRecord(value, ['inputEpoch','loopId','hostId','agentSessionId','targetAgentId','originalAutomationTarget','providerId','workspacePath','calendar','afterMs','everyMs','occurrenceOverrides','checkIn','checkInState','revision','creationOperationId','creationRequestDigest','createdByAgent','lastMutation','futureIntentId','lastOccurrenceAt','intervalMs','prompt','displayTitle','nextCheckAt','status','pause','pendingCompletion','lastCompletionId','lastTickId','lastOutcome','lastTickAt','lastDecision','taskSource','managedSource','managedScheduleNote','currentDefinition','guidanceAdoptions','lastInputRef','moteWork','lastMotePublication','subscription','threadSpace','threadMigration','threadPromptRevisions'], code)
+  if (p.displayTitle !== undefined && (p.displayTitle !== normalizeScheduleDisplayTitle(p.displayTitle) ||
+      p.subscription !== undefined || !isAgentSchedule(p as ContinuousProgressLoop))) invalid('Invalid public schedule title.', code)
   optionalInputEpoch(p.inputEpoch)
   if (p.targetAgentId !== undefined) string(p.targetAgentId, code)
   const originalAutomationTarget = p.originalAutomationTarget === undefined ? undefined : parseScheduleTarget(p.originalAutomationTarget, code)

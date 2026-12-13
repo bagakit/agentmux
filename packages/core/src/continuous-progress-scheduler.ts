@@ -9,7 +9,7 @@ import type { ContinuousProgressInputReference } from './continuous-progress-inp
 import { mintObjectId } from './object-id.js'
 import { AgentMuxError } from './errors.js'
 import type { AgentPromptCondition } from './agent-prompt-condition.js'
-import { parseAgentScheduleTiming, type AgentScheduleCalendar, type AgentScheduleCheckInPolicy, type AgentScheduleCheckInState, type AgentScheduleTiming } from './agent-schedule.js'
+import { normalizeScheduleDisplayTitle, parseAgentScheduleTiming, type AgentScheduleCalendar, type AgentScheduleCheckInPolicy, type AgentScheduleCheckInState, type AgentScheduleTiming } from './agent-schedule.js'
 
 /** Canonical receipt digest for the complete original progress request. */
 export function continuousProgressRequestDigest(input: unknown): string {
@@ -155,6 +155,7 @@ export type ContinuousProgressLoop = ContinuousProgressTarget & {
   lastOccurrenceAt?: number
   intervalMs: number
   prompt: string
+  displayTitle?: string
   nextCheckAt: number
   status: 'active' | 'paused' | 'stopped'
   /** Absent means the original pause cause/onset is unknown; reads never backfill it. */
@@ -484,7 +485,10 @@ export class ContinuousProgressScheduler {
 
   requestCheck(loopId: string): ContinuousProgressLoop { return this.update(loopId, { nextCheckAt: this.now() }) }
 
-  createSchedule(input: ContinuousProgressTarget & AgentScheduleTiming & { prompt: string; nextDue: number; operationId: string; creationRequestDigest?: string; createdByAgent?: ScheduleCreator; inputEpoch?:string; managedScheduleNote?: string; managedSource?: import('./automatic-input-source.js').AutomaticInputSource; moteWork?: ContinuousProgressLoop['moteWork']; threadSpace?: ContinuousProgressLoop['threadSpace']; subscription?: ContinuousProgressLoop['subscription']; targetAgentId?: string }): ContinuousProgressLoop {
+  createSchedule(input: ContinuousProgressTarget & AgentScheduleTiming & { prompt: string; displayTitle?: string; nextDue: number; operationId: string; creationRequestDigest?: string; createdByAgent?: ScheduleCreator; inputEpoch?:string; managedScheduleNote?: string; managedSource?: import('./automatic-input-source.js').AutomaticInputSource; moteWork?: ContinuousProgressLoop['moteWork']; threadSpace?: ContinuousProgressLoop['threadSpace']; subscription?: ContinuousProgressLoop['subscription']; targetAgentId?: string }): ContinuousProgressLoop {
+    const displayTitle = normalizeScheduleDisplayTitle(input.displayTitle)
+    if (input.displayTitle !== undefined && (!displayTitle || input.subscription))
+      throw new AgentMuxError('Choose a single-line public schedule title of 1–80 characters for a direct schedule.', 'INVALID_CONTROL_REQUEST')
     const internal = input.moteWork?.kind === 'internal'
     if (!input.hostId || (internal ? input.agentSessionId !== '' || input.providerId !== '' : !input.agentSessionId || !input.providerId) ||
         !input.workspacePath || !input.prompt.trim() || (!Number.isSafeInteger(input.nextDue) || input.nextDue < 0))
@@ -493,7 +497,8 @@ export class ContinuousProgressScheduler {
     const loopId = this.id()
     const loop: ContinuousProgressLoop = { ...optionalInputEpoch(input.inputEpoch),loopId, hostId: input.hostId, agentSessionId: input.agentSessionId, providerId: input.providerId, workspacePath: input.workspacePath,
       ...(input.targetAgentId ? { targetAgentId: input.targetAgentId } : {}),
-      ...timing, ...(input.managedScheduleNote ? { managedScheduleNote: input.managedScheduleNote } : {}), ...(input.managedSource ? { managedSource: { ...input.managedSource } } : {}), revision: 1, creationOperationId: input.operationId, ...(input.creationRequestDigest ? { creationRequestDigest: input.creationRequestDigest } : {}),
+      ...timing, ...(displayTitle && { displayTitle }),
+      ...(input.managedScheduleNote ? { managedScheduleNote: input.managedScheduleNote } : {}), ...(input.managedSource ? { managedSource: { ...input.managedSource } } : {}), revision: 1, creationOperationId: input.operationId, ...(input.creationRequestDigest ? { creationRequestDigest: input.creationRequestDigest } : {}),
       ...(input.createdByAgent ? { createdByAgent: { ...input.createdByAgent } } : {}),
       ...(input.subscription ? { subscription: structuredClone(input.subscription) } : {}),
       ...(input.moteWork ? { moteWork: structuredClone(input.moteWork) } : input.threadSpace
