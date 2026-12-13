@@ -1,0 +1,124 @@
+import { expect, it } from 'vitest'
+import { feishuMessageParts } from '../src/human/feishu-content.js'
+import { messagePage } from '../src/human/feishu-history.js'
+import { openHistoryWindow } from '../src/human/history.js'
+
+const source = { adapterId:'feishu', accountId:'ou_reader', channelId:'oc_chat' }
+const at = 365 * 86_400_000
+const page = messagePage(source, openHistoryWindow(source, null, { from: at, to: at + 1 }))
+function read(card: object) {
+  const content = JSON.stringify(card)
+  const { events } = page.decode({has_more:false,items:[{
+    message_id:'om_example', chat_id:source.channelId, sender:{id:'ou_writer'}, create_time:String(at),
+    msg_type:'interactive', body:{content}, mentions:[{key:'@_user_1', id:'ou_peer', name:'Taylor'}]
+  }]})
+  const event = events[0]!
+  const styled = feishuMessageParts(event, 'styled')
+  expect(event.text).toBe(content)
+  return {event,styled}
+}
+const plain = (content: string) => ({tag:'plain_text',property:{content}})
+const text = (text: string) => ({kind:'text',text})
+const url = 'https://example.org/brief'
+
+it('reads compact user cards by row, keeping title, link label, mention and line breaks', () => {
+  const {event,styled} = read({title:'Report', elements:[
+    [{tag:'text',text:'See '},{tag:'a',href:url,text:'brief'},{tag:'text',text:' for '},{tag:'at',user_id:'@_user_1'}],
+    [{tag:'text',text:'Today'}]
+  ]})
+  expect(styled).toEqual([{...text('Report'),style:{role:'title'}},text('\nSee '),
+    {kind:'link',text:'brief',href:url},text(' for @Taylor\nToday')])
+  for (const rich of [true,false]) expect(feishuMessageParts(event,rich)).toEqual([
+    text('Report\nSee '),{kind:'link',text:'brief',href:url},text(' for @Taylor\nToday')])
+})
+
+it('reads one body and one translation, with explicit roles and typography only on styled reads', () => {
+  const {event,styled} = read({
+    header:{tag:'card_header',property:{template:'green',title:plain('Done'),subtitle:plain('Sprint')}},
+    body:{elements:[plain('obsolete')]}, newBody:{elements:[
+      {tag:'note',property:{i18nElements:{zh_cn:[{tag:'plain_text',property:{
+        content:'注意',textStyle:{attributes:['bold','bold','underline','strikethrough','unknown']}}}],en_us:[plain('Note')]}}},
+      {tag:'hr'},
+      {tag:'blockquote',property:{elements:[plain('Review')]}},
+      {tag:'action',actions:[{tag:'button',property:{type:'primary',text:plain('Confirm'),
+        actions:[{type:'callback',action:{url}}, {type:'callback',value:'hidden'}]}}]}
+    ]}
+  })
+  expect(styled?.filter(part => 'style' in part)).toEqual([
+    {...text('Done'),style:{role:'title',tone:'success'}},{...text('Sprint'),style:{role:'subtitle',tone:'success'}},
+    {...text('注意'),style:{role:'note',marks:['bold','underline','strike']}},
+    {...text('───'),style:{role:'divider'}},{...text('Review'),style:{role:'quote'}},
+    {...text('Confirm'),style:{role:'action',tone:'info'}}
+  ])
+  expect(JSON.stringify(styled)).not.toMatch(/obsolete|Note|hidden|example\.org/u)
+  expect(feishuMessageParts(event)?.some(part => 'style' in part)).toBe(false)
+})
+
+it('keeps adjacent markdown runs inline, resolves nested addresses once and distinguishes node ids from users', () => {
+  const {styled} = read({body:{elements:[{tag:'markdown',property:{elements:[
+    plain('A &amp; '),plain('B'),{tag:'br'},{tag:'at',id:'node',property:{content:'@Sam',userID:'ou_peer'}},
+    plain(' / '),{tag:'at_all'},{tag:'link',property:{content:'Brief',url:{url}}},
+    {tag:'link',property:{content:'Other',anchor:{href:url+'/other'}}},
+    {tag:'link',property:{content:'Forbidden',url:'file:///tmp/unsafe'}}
+  ]}}]}})
+  expect(styled).toEqual([text('A & B\n@Sam / @all'),{kind:'link',text:'Brief',href:url},
+    {kind:'link',text:'Other',href:url+'/other'},text('Forbidden')])
+})
+
+it('keeps literal code lines and protects inline code from mention or URL conversion', () => {
+  const literal = '<at id=ou_peer>Sam</at>'
+  const content = '`'+literal+'` '+literal+'\n\n~~~\n'+literal+'\n~~~'
+  const {styled} = read({body:{elements:[
+    {tag:'markdown',content},
+    {tag:'markdown',property:{elements:[{tag:'code_span',property:{content:'&lt;x&gt; '+url}}]}},
+    {tag:'code_block',property:{contents:[
+      {contents:[{content:'foo'},{content:'(1)\r\n'}]},{contents:[]},{contents:[{content:'&lt; '+url}]}]}}
+  ]}})
+  expect(styled).toEqual([
+    {...text('`'+literal+'` @Sam\n\n~~~\n'+literal+'\n~~~'),format:'markdown'},text('\n'),
+    {...text('<x> '+url),style:{marks:['code']}},text('\n'),{...text('foo(1)\n\n&lt; '+url),format:'code'}
+  ])
+})
+
+it('decodes the supported tags inside a parsed markdown run without promoting ordinary text or labels', () => {
+  const literal = 'A&amp;B<br/><a href="'+url+'?x=1&amp;y=2">Q&amp;A</a><font color="red">Urgent</font>'
+  expect(read({elements:[plain(literal),{tag:'markdown',property:{elements:[plain(literal)]}}]}).styled)
+    .toEqual([text(literal+'\nA&B\n'),{kind:'link',href:url+'?x=1&y=2',text:'Q&A'},
+      {...text('Urgent'),style:{tone:'danger'}}])
+})
+
+it('limits attachments to visible card leaves while keeping repeat occurrences, names and unavailable image alt text', () => {
+  const image = {tag:'img',img_key:'img_chart',alt:plain('Chart')}
+  const {event,styled} = read({i18n_elements:{zh_cn:[image,plain('Next'),image,
+    {tag:'img',alt:plain('Offline')},{tag:'video',file_key:'file_clip',file_name:'demo.mp4'},
+    {tag:'button',text:plain('OK'),behaviors:[{type:'callback',value:{image_key:'img_hidden'}}]}],
+    en_us:[{tag:'img',img_key:'img_other'}]}})
+  const part = {kind:'image',resourceId:'img_chart',name:'Chart'}
+  expect(event.resources).toEqual(['img_chart','file_clip'])
+  expect(styled?.slice(0,5)).toEqual([part,text('\nNext\n'),part,text('\nOffline\n'),
+    {kind:'video',resourceId:'file_clip',name:'demo.mp4'}])
+})
+
+it('reads a fallback once, numbers flat list items by level, and unwraps only declared table cells', () => {
+  const {styled} = read({elements:[
+    {tag:'markdown_v1',property:{elements:[{tag:'future',content:'hidden'}]},fallback:{tag:'markdown',
+      property:{elements:[plain('Backup'),plain(' text')]}}},
+    {tag:'list',property:{items:[{type:'ol',elements:[plain('First')]},{level:1,elements:[plain('Child')]},
+      {type:'ol',elements:[plain('Second')]}]}},
+    {tag:'table',property:{columns:[{name:'task',displayName:{zh_cn:'工作项'}},{name:'count',displayName:'Count'}],
+      rows:[{task:{data:plain('Task')},count:{data:0},other:'hidden'},{task:{data:[{label:'QA'}]},count:{data:false}}]}}
+  ]})
+  expect(styled).toEqual([text('Backup text\n1. First\n  • Child\n2. Second\n'),
+    {kind:'table',header:['工作项','Count'],rows:[['Task','0'],['QA','false']]}])
+})
+
+it('uses only explicit navigation targets on buttons and never promotes a callback URL', () => {
+  const button = (type: string, url: string) => ({
+    tag:'button', property:{text:plain('Open'),actions:[{type,action:{url}}]}
+  })
+  const {styled} = read({body:{elements:[
+    button('open_url',url), button('callback',url+'/callback'), button('open_url','https://user@example.org/secret')
+  ]}})
+  expect(styled).toEqual([{kind:'link',href:url,text:'Open',style:{role:'action'}},text('\n'),
+    {...text('Open'),style:{role:'action'}},text('\n'),{...text('Open'),style:{role:'action'}}])
+})
