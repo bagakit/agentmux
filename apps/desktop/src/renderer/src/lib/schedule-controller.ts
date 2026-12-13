@@ -190,6 +190,13 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
           : { action: 'subscribe', params: { ...request.params, inputEpoch } }
       }
       if(!isCurrent())return null
+      // The same target may also be open in Calendar or a Session. Recheck after
+      // the asynchronous input-epoch read before claiming the shared draft.
+      const held = scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)?.pending
+      if (held && !sameRequest(held, request)) {
+        setError('Another request is pending for this target. Check the original before saving.')
+        return null
+      }
       remember(request)
       await checkpointLauncherState()
       const receipt = request.action === 'create' ? await api.schedule.create(request.params)

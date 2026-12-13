@@ -1,0 +1,123 @@
+import { useEffect, useMemo, useState } from 'react'
+import { AutomationWorkbench } from '@agentmux/client-ui/automation'
+import '@agentmux/client-ui/automation/styles.css'
+import * as Dialog from '@agentmux/client-ui/components/Modal'
+import { presentError } from '@agentmux/client-ui/error-presentation'
+import type { Row } from '@agentmux/automation'
+import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
+import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
+import { mintObjectId } from '@agentmux/core/object-id'
+import { api } from '../../lib/api'
+import { useAppStore } from '../../store'
+import { ScheduleArrangementRow } from '../ScheduleArrangementRow'
+import { ContinuousProgressControl } from '../ContinuousProgressControl'
+import { useLocalMoteHomes } from '../settings/context/LocalMotePane'
+import { DocumentOverlayPortal } from '../WindowOverlayHost'
+import { CreateArrangement } from './CreateArrangement'
+import { automationSession, useAutomationDirectory } from './use-automation-directory'
+
+function OriginalSchedule({ row, scheduleId }: { row: Row; scheduleId: string }) {
+  const [record, set] = useState<ContinuousProgressLoop>()
+  const [issue, fail] = useState('')
+  const owner = row.ref.hostId
+  useEffect(() => {
+    let live = true
+    void api.schedule.inspect({ scheduleId }, owner === 'local' ? undefined : owner).then(({ schedule }) => {
+      if (!live) return
+      if (!schedule || schedule.loopId !== scheduleId ||
+        (row.target.kind === 'agent' && row.target.id !== schedule.targetAgentId) ||
+        (row.target.kind === 'mote' && row.target.id !== schedule.moteWork?.mote.spaceId)) fail('The original schedule is unconfirmed. Refresh the original Host.')
+      else set(schedule)
+    }, error => { if (live) fail(presentError(error)) })
+    return () => { live = false }
+  }, [scheduleId, owner, row.target])
+  if (!record) return <p role="status">{issue || 'Checking the original schedule…'}</p>
+  if (owner !== 'local' || record.managedSource || record.taskSource?.kind === 'goal') return <>
+    <p className="continuous-progress-control__prompt">{record.prompt}</p>
+    <p role="note">{record.managedSource ? 'Manage this heartbeat in the original Mote.' :
+      'Use the original Host for edits. Eligible schedules can also be paused or resumed from the selection.'}</p>
+  </>
+  return <ol className="calendar-schedules__list"><ScheduleArrangementRow schedule={record} quickActions
+    now={Date.now()} timezone={Intl.DateTimeFormat().resolvedOptions().timeZone} onReceipt={set} /></ol>
+}
+
+type Home = ReturnType<typeof useLocalMoteHomes>['homes'][number]
+function exactHome(homes: readonly Home[], row: Row) {
+  if (row.ref.hostId !== 'local' || !row.homeRef) return
+  const candidates = homes.filter(home => home.target.spaceId === row.homeRef)
+  return candidates.length === 1 ? candidates[0] : undefined
+}
+
+function Original({ row, homes, onOpenHooks, onExit }: {
+  row: Row; homes: readonly Home[]; onOpenHooks(field: string): void; onExit(): void
+}) {
+  const session = useAppStore(s => automationSession(s.sessions, row))
+  const [issue, fail] = useState('')
+  const { ref } = row
+  const home = exactHome(homes, row)
+  const goalId = row.goalId
+  async function openGoal(id: string) {
+    try {
+      const result = await useAppStore.getState().executeControl({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION,
+        requestId: mintObjectId(), operation: 'focus', target: { kind: 'goal', goalId: id }, inputPolicy: 'preserve' })
+      if (result.operation === 'focus' && result.navigation.state === 'rejected') fail(result.issues.map(i => i.message).join(' '))
+      else onExit()
+    } catch (error) { fail(presentError(error)) }
+  }
+  return <>
+    <p className="automation-origin">{row.target.label} · {ref.hostId}</p>
+    {goalId && ref.hostId === 'local'
+      ? <button className="automation-button" onClick={() => void openGoal(goalId)}>Open original Goal</button>
+      : ref.kind === 'schedule' ? <OriginalSchedule row={row} scheduleId={ref.scheduleId} />
+      : (ref.kind === 'event' || ref.kind === 'recording') && home
+      ? <button className="automation-button" onClick={() => {
+        try { onOpenHooks(JSON.stringify({ target: home.target, subscriptionId: ref.subscriptionId })) }
+        catch (error) { fail(presentError(error)) }
+      }}>Open event settings · {home.name}</button>
+      : ref.kind === 'progress' && session && ref.hostId === 'local' && !goalId
+      ? <ContinuousProgressControl session={session} targetName={session.label} selectedRule={ref} />
+      : <p role="status">The original target is unavailable in this window. Check it on {ref.hostId}. No target was substituted.</p>}
+    {issue && <p role="status">{issue}</p>}
+  </>
+}
+
+export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
+  onClose(): void; onBack: (() => void) | undefined; onOpenHooks(field: string): void
+}) {
+  const { hosts, batch, refresh, more, historyIssue } = useAutomationDirectory()
+  const [saved, showSaved] = useState(false)
+  const [editor, open] = useState<Row | 'create'>()
+  const { homes } = useLocalMoteHomes(hosts.some(h => h.hostId === 'local' && h.page?.rows.some(row => row.homeRef)))
+  const names = useAppStore(s => s.agentNames)
+  const views = useMemo(() => {
+    const sessions = useAppStore.getState().sessions
+    return hosts.map(host => !host.page ? host : ({ ...host, page: { ...host.page,
+      rows: host.page.rows.map(row => {
+        const agent = row.target.kind === 'agent' && automationSession(sessions, row)
+        const label = agent ? names[agent.id] || agent.label : exactHome(homes, row)?.name
+        return label ? { ...row, target: { ...row.target, label } } : row
+      }) } }))
+  }, [hosts, homes, names])
+  function back() { open(undefined); if (editor !== 'create') refresh() }
+  return <>
+    {saved && <div className="automation-result" role="status">Schedule saved. <button className="automation-button" onClick={() => showSaved(false)}>Dismiss</button></div>}
+    {historyIssue && <p role="status">Batch history unavailable · {historyIssue}</p>}
+    <AutomationWorkbench hosts={views} batch={batch} onCreate={() => { showSaved(false); open('create') }} onManage={open}
+      onClose={onClose} onBack={onBack} onRefresh={refresh} onMore={more} />
+    {editor && <Dialog.Root open onOpenChange={value => { if (!value) back() }}>
+      <DocumentOverlayPortal component={Dialog.Portal}>
+        <Dialog.Overlay className="dialog-scrim" />
+        <Dialog.Content className="dialog-surface automation-window" data-mode="session" aria-describedby={undefined}>
+          <div className="automation-window__target">
+            <header><Dialog.Title>{editor === 'create' ? 'New schedule' : editor.title}</Dialog.Title>
+              <Dialog.Close className="automation-button">Back</Dialog.Close></header>
+            <div className="automation-window__body">
+              {editor === 'create' ? <CreateArrangement onSaved={() => { showSaved(true); open(undefined); refresh() }} />
+                : <Original row={editor} homes={homes} onExit={onClose} onOpenHooks={onOpenHooks} />}
+            </div>
+          </div>
+        </Dialog.Content>
+      </DocumentOverlayPortal>
+    </Dialog.Root>}
+  </>
+}

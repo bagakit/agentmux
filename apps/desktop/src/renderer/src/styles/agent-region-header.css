@@ -100,3 +100,11 @@
 .connector-header-menu__group > .connector-header-menu__action:last-child { margin-bottom: var(--sp-1); }
 .connector-header-menu__diagnostics { margin-top: var(--sp-2); color: var(--text-3); font-size: var(--fs-micro); }
 .connector-header-menu__diagnostics summary { cursor: pointer; color: var(--text-3); }
+
+/* Same compact identity band as the name. Keep the terminal's reading area clear. */
+.agent-automation-entry {
+  pointer-events: auto; flex: none; display: inline-flex; justify-content: center; align-items: flex-start;
+  padding: 0 3px; height: 20px; color: var(--text-2); background: transparent; border: 0; cursor: pointer;
+}
+.agent-automation-entry:is(:hover,:focus-visible,[aria-expanded=true]) { color: var(--green-text); }
+.agent-automation-entry span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }

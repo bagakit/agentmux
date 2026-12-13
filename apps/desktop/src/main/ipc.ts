@@ -175,6 +175,7 @@ import type { DesktopLoadedRenderer, DesktopPackageIdentity } from '../shared/cl
 import { projectAppearance } from './project-appearance.js'
 import { readBrowserOperationResult, type BrowserResultReadOptions } from '@agentmux/browser/model'
 import { executeBrowserTaskControl } from './browser-task-control.js'
+import { callAutomationWorkspace } from './automation-workspace-ipc.js'
 import { createBrowserAutomationGate } from './browser-automation-gate.js'
 import { mintAgentSessionId, runProcess } from '@agentmux/core'
 import { readCliCatalog, readCliHelp } from './cli-reference.js'
@@ -3130,6 +3131,8 @@ export async function registerIpc(args: {
   registerMoteChatIpc({ handleWithEvent, runtime: args.runtime })
   registerMoteConnectionIpc({ handleWithEvent, runtime: args.runtime })
   registerMoteDialogueIpc({ handleWithEvent, runtime: args.runtime })
+  handle('automation:workspace', (hostId: unknown, method: unknown, input: unknown) =>
+    ipcResult(() => callAutomationWorkspace(args.runtime.callOriginalCore.bind(args.runtime), hostId, method, input)))
   handle('automation:call', (method: unknown, params: unknown) => ipcResult(async () => {
     if (!isAutomationHookMethod(method))
       throw new AgentMuxError('Choose a supported Automation event action.', 'INVALID_CONTROL_REQUEST')

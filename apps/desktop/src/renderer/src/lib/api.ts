@@ -470,7 +470,10 @@ const mockApi: AgentMuxDesktopApi = {
   notesStorage: { inspect: async () => ({ directory: new URL("preview/notes", new URL('/', new URL(import.meta.url))).pathname, catalogPath: new URL("preview/notes/notebooks.json", new URL('/', new URL(import.meta.url))).pathname, resourceChanges: [], directoryChanges: [], operation: null, coverage: { resourceChanges: 'retained-committed-operations', directoryChanges: 'retained-committed-operations', conversionIssues: 'latest-directory-observation' } }), change: async () => { throw new Error('Change the Notes directory in Desktop Settings. Your preview is retained.') }, onChange: () => () => {} },
   moteChat: { call: async () => { throw new Error('Open Desktop to configure this Mote’s private chat or inspect its original history.') } },
   moteConnections: { call: async () => { throw new Error('Open Desktop to read or continue the original Mote bot setup. Your request and current bot are retained.') } },
-  automation: { call: async () => { throw new Error('请在 Desktop 中管理自动化事件。') } },
+  automation: {
+    call: async () => { throw new Error('请在 Desktop 中管理自动化事件。') },
+    workspace: async () => { throw new Error('Open Automation in Desktop to manage arrangements.') }
+  },
   userContext: {
     configureAccount: async () => { throw new Error('Open Desktop on the original Host to connect an account.') },
     openDefaultFolder: async () => { throw new Error('Open Desktop to view this Host’s default folder.') },
@@ -1886,7 +1889,10 @@ function requireDesktopApi(): AgentMuxDesktopApi {
     ...preload,
     topics: { call: (method, params) => preload.topics.call(method, params).then(unwrapIpcResult) },
     spatial: createRendererSpatialApi(preload.spatial),
-    automation: { call: (method, input) => preload.automation.call(method, input).then(unwrapIpcResult) },
+    automation: {
+      call: (method, input) => preload.automation.call(method, input).then(unwrapIpcResult),
+      workspace: (hostId, method, input) => preload.automation.workspace(hostId, method, input).then(unwrapIpcResult)
+    },
     userContext: {
       configureAccount: input => preload.userContext.configureAccount(input).then(unwrapIpcResult),
       openDefaultFolder: () => preload.userContext.openDefaultFolder().then(unwrapIpcResult),

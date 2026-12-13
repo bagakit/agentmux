@@ -30,7 +30,7 @@ export type LauncherDraft = { topicRequest?: string | undefined; browser: string
   progressUpdate?: import('../../../shared/continuous-progress').ProgressUpdateRequest | undefined;
   progressRequest?: import('../../../shared/continuous-progress').ProgressRequest | undefined;
   unconfirmedProgressRequests?: import('../../../shared/continuous-progress').ProgressRequest[];
-  progressDraft?: { interval: string; prompt: string; expectedLoop?: import('@agentmux/core').ContinuousProgressLoop | undefined } | undefined;
+  progressDraft?: { interval: string; prompt: string; source?: { enabled: boolean; root: string; id: string; readerPath: string }; expectedLoop?: import('@agentmux/core').ContinuousProgressLoop | undefined } | undefined;
   unconfirmedProgressUpdates?: (import('../../../shared/continuous-progress').ProgressUpdateRequest & { notDispatched?: true })[];
   /** Cross-owner custody until this exact queue archive and destination draft both have storage ACKs. */
   queuedInputMoves?: Record<string, QueuedDraftMove> | undefined

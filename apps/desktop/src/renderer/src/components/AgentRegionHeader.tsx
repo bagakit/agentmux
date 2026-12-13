@@ -1,3 +1,4 @@
+import { AutomationEntry } from './automation/AutomationEntry'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
 import { AgentOperationFeedback } from './AgentOperationFeedback'
 import { RegionCurrentDemand } from './RegionCurrentDemand'
@@ -176,6 +177,7 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
     data-agent-session-id={sessionKind === 'agent' ? sessionId : undefined} data-owner-region-id={regionId}
     data-session-kind={sessionKind}
     aria-label={`${sessionKind === 'agent' ? 'Agent' : 'Terminal'} ${name}; ${readOnly ? 'Read-only; ' : ''}${executorLabel}; ${sessionKind === 'agent' ? 'Session' : 'Terminal'} ${sessionId}; Host ${executionHost.label}`}>
+    {!readOnly && connectorSession && <AutomationEntry key={connectorSession.id} session={connectorSession} name={name} />}
     <strong className="agent-region-header__name" title={name}>{name}</strong>
     {sessionKind === 'agent' ? <AgentWorkModeBadge source={connectorSession ?? (executionHost.id === null ? undefined : {
       hostId: executionHost.id, workspacePath: '', resourceUnobserved: true

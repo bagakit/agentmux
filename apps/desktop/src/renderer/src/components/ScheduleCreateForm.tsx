@@ -37,7 +37,7 @@ function draftWhen(form: ScheduleFormDraft) {
 }
 
 export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialMessage, initialMessageContext, onMessageChange, initialDate, records = [],
-  defaultKind = 'daily', calendarEditor, onShowSaved, embedded = false, reviewOriginal = false }: {
+  defaultKind = 'daily', calendarEditor, onShowSaved, embedded = false, reviewDestination, onCreated, reviewOriginal = false }: {
   draftKey: string; target?: ContinuousProgressTarget | undefined; mote?: { target: MotePreferencesTarget | null; title: string } | undefined; onReceipt(record: ContinuousProgressLoop): void
   initialMessage?: string | undefined; initialMessageContext?: string | undefined; onMessageChange?: ((value: string) => void) | undefined
   initialDate?: string; defaultKind?: ScheduleFormDraft['kind']
@@ -45,8 +45,11 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
   calendarEditor?: CalendarEditor
   onShowSaved?: ((record: ContinuousProgressLoop) => void) | undefined
   embedded?: boolean
+  onCreated?: () => void
+  reviewDestination?: string
   reviewOriginal?: boolean
 }) {
+  const [review, setReview] = useState<{ form: ScheduleFormDraft; destination: string }>()
   const timingName = useId()
   const [fallback] = useState<ScheduleFormDraft>(() => {
     const defaults = resolveAutomationPreferences(useAppStore.getState().config?.automation)
@@ -58,6 +61,7 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
   })
   const saved = useLauncherState(state => state.drafts[draftKey]?.schedule?.form)
   const form = saved ?? fallback
+  const [copyOffered, offerCopy] = useState(!!reviewDestination && !!initialMessage && !!saved && saved.prompt !== initialMessage)
   const untouched = useRef<ScheduleFormDraft | undefined>(saved ? undefined : fallback)
   const isUntouched = (value: ScheduleFormDraft) => {
     const baseline = untouched.current
@@ -78,7 +82,10 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
       untouched.current = next
       useLauncherState.getState().setScheduleDraft(draftKey, { form: next })
     }
-    if (request.action === 'create') setSavedArrangement({ key: draftKey, record })
+    if (request.action === 'create') {
+      setSavedArrangement({ key: draftKey, record })
+      onCreated?.()
+    }
   }
   const operation = useScheduleOperation(draftKey, onReceipt, confirmed)
   const original = operation.pending?.action === 'create' ? operation.pending.params : undefined
@@ -124,6 +131,11 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
           policies: { gap: 'skip', fold: form.fold, monthEnd: 'clamp', overdue: 'latest' } }),
           ...(!mote && form.checkIn ? { checkIn: form.checkInPolicy } : {}) }
       setNotice(undefined)
+      if (reviewDestination) {
+        if (!targetMatches) { setNotice('The original destination has changed. Choose it again.'); return }
+        if (!approved) { setReview({ form, destination: reviewDestination }); return }
+        setReview(undefined)
+      }
       setSavedArrangement(undefined)
       if (!mote) update({ target: exact })
       const destination = mote?.target ? { mote: { target: mote.target, thread: form.thread ?? 'reuse' as const } } : { target: exact! }
@@ -133,6 +145,7 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
   }
   const exact = form.target ?? target
   const targetMatches = targetFields.every(key => exact?.[key] === target?.[key])
+  const approved = !!review && review.form === form && review.destination === reviewDestination
   const discussion = targetMatches && calendarEditor?.discussion || exact?.agentSessionId
   const messageField = <label>Message<ComposerTextarea syntax="markdown" aria-label="Arranged message" rows={calendarEditor ? 2 : 3} value={form.prompt} disabled={locked}
     placeholder={mote ? 'What should this Mote do?' : calendarEditor ? 'What should this discussion do?' : undefined} onValueChange={prompt => update({ prompt })} /></label>
@@ -149,6 +162,8 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
       <p className="continuous-progress-control__help">{original.afterMs === undefined ? scheduleRuleLabel(original) : `Countdown · ${original.afterMs / 1000} seconds`}</p>
       <p className="continuous-progress-control__prompt">{original.prompt}</p>
     </div> : null}
+    {copyOffered && initialMessage && !locked &&
+      <p role="note">The original schedule draft was kept. <button type="button" className="automation-button" onClick={() => { update({ prompt: [form.prompt, initialMessage].filter(Boolean).join('\n') }); offerCopy(false) }}>Append current message</button></p>}
     <form className="calendar-schedules__form" hidden={reviewing} onSubmit={event => { event.preventDefault(); create() }}>
       <div className={calendarEditor ? 'schedule-create-popover__body' : 'schedule-create__fields'}>
         {calendarEditor ? messageField : null}
@@ -199,9 +214,13 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
         {notice ? <p className="calendar-schedules__notice" role="status">{notice}</p> : null}
         {!calendarEditor || form.timing === 'afterMs' ? <p className="continuous-progress-control__help automation-runtime-note">The Host must be running.{form.timing === 'afterMs' ? ' Countdown pause does not stop the clock.' : ''}</p> : null}
       </div>
+      {approved && <section className="automation-review" role="status">
+        <strong>{reviewDestination}</strong><p>{draftWhen(form)}{mote ? ' · ' + (form.thread ?? 'reuse') : ''}</p>
+        <p className="continuous-progress-control__prompt">{form.prompt}{form.context && '\n\n' + form.context}</p>
+      </section>}
       <div className={calendarEditor ? 'schedule-create-popover__footer' : 'schedule-create__fields'}>
         {mote ? <span>To · {mote.title}</span> : calendarEditor && exact ? <span title={exact.agentSessionId}>To · {discussion}</span> : null}
-        <button type="submit" className={embedded ? "automation-button automation-button--primary automation-submit" : calendarEditor ? "agent-button primary-button" : "small-button"} disabled={locked || !form.prompt.trim()}>Save arrangement</button>
+        <button type="submit" className={embedded ? "automation-button automation-button--primary automation-submit" : calendarEditor ? "agent-button primary-button" : "small-button"} disabled={locked || !form.prompt.trim()}>{reviewDestination ? approved ? 'Create and enable' : 'Review arrangement' : 'Save arrangement'}</button>
       </div>
     </form>
     {!embedded ? <ScheduleOperationNotice operation={operation} /> : null}

@@ -66,6 +66,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@agentmux/automation':
+        specifier: workspace:*
+        version: link:../../packages/automation
       '@agentmux/browser':
         specifier: workspace:*
         version: link:../../packages/browser
@@ -337,6 +340,9 @@ importers:
 
   apps/host:
     dependencies:
+      '@agentmux/automation':
+        specifier: workspace:*
+        version: link:../../packages/automation
       '@agentmux/cadence':
         specifier: workspace:*
         version: link:../../packages/cadence
@@ -472,6 +478,19 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@24.13.3)(happy-dom@20.14.0)(yaml@2.9.0)
 
+  packages/automation:
+    dependencies:
+      '@agentmux/cadence':
+        specifier: workspace:*
+        version: link:../cadence
+      zod:
+        specifier: ^4.0.0
+        version: 4.4.3
+    devDependencies:
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
+
   packages/browser:
     dependencies:
       '@agentmux/core':
@@ -543,6 +562,9 @@ importers:
 
   packages/client-ui:
     dependencies:
+      '@agentmux/automation':
+        specifier: workspace:*
+        version: link:../automation
       '@agentmux/core':
         specifier: workspace:*
         version: link:../core
@@ -762,6 +784,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@agentmux/automation':
+        specifier: workspace:*
+        version: link:../automation
       '@agentmux/cadence':
         specifier: workspace:*
         version: link:../cadence

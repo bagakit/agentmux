@@ -1,3 +1,4 @@
+import { agentScheduleTarget } from '../lib/schedule-draft'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { usePathDisplay } from '../hooks/usePathDisplay'
@@ -23,6 +24,7 @@ function ProgressWorkspace({ path, hostId }: { path: string; hostId: string }) {
 }
 
 export type ContinuousProgressStatus = CalendarScheduleStatus
+const emptySource = { enabled: false, root: '', id: '', readerPath: '' }
 export type ContinuousProgressSession = Pick<Extract<SessionSnapshot, { kind: 'agent' }>, 'hostId' | 'id' | 'control' | 'providerId' | 'workspacePath' | 'label'> & {
   status: Pick<SessionSnapshot['status'], 'state'>
 }
@@ -46,6 +48,7 @@ function recordedProgressRequest(request: ProgressRequest, result: AgentProgress
 /** Read the original Host only for this visible Session consumer; retained forms stay mounted. */
 type ContinuousProgressControlProps = {
   targetName?: string | undefined
+  selectedRule?: { loopId: string; agentId: string }
   onStatusChange?: (status: ContinuousProgressStatus) => void
   /** Only the detail DOM waits for first use; observation and action state stay mounted. */
   presented?: boolean
@@ -54,9 +57,8 @@ type ContinuousProgressControlProps = {
   /** The original status is also consumed by the visible mailbox entry. */
   observing?: boolean
 } & ({ session: ContinuousProgressSession; original?: never } | { original: OriginalContinuousProgressControl; session?: never })
-export function ContinuousProgressControl({ session, original, targetName, onStatusChange, presented = true, visible = presented, observing = visible }: ContinuousProgressControlProps) {
-  const target = useMemo(() => original?.target ?? { hostId: session!.control.hostId, agentSessionId: session!.control.agentSessionId,
-    providerId: session!.providerId, workspacePath: session!.workspacePath },
+export function ContinuousProgressControl({ session, original, targetName, selectedRule, onStatusChange, presented = true, visible = presented, observing = visible }: ContinuousProgressControlProps) {
+  const target = useMemo(() => original?.target ?? agentScheduleTarget(session!),
   [original?.identity, original?.target.hostId, original?.target.agentSessionId, original?.target.providerId, original?.target.workspacePath,
     session?.control.hostId, session?.control.agentSessionId, session?.providerId, session?.workspacePath])
   const progressApi = original?.port ?? api.continuousProgress
@@ -83,10 +85,8 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
   const [calendarStatus, setCalendarStatus] = useState<ContinuousProgressStatus>('checking')
   const [interval, setInterval] = useState(() => String(initialDefaults.progressIntervalMs / 60_000))
   const [prompt, setPrompt] = useState(initialDefaults.progressPrompt)
-  const [bindSource, setBindSource] = useState(false)
-  const [sourceRoot, setSourceRoot] = useState('')
-  const [sourceId, setSourceId] = useState('')
-  const [readerPath, setReaderPath] = useState('')
+  const source = useLauncherState(state => state.drafts[draftKey]?.progressDraft?.source)
+  const { enabled: bindSource, root: sourceRoot, id: sourceId, readerPath } = source ?? emptySource
   const hadLoop = useRef(false), edited = useRef(false), progressFormElement = useRef<HTMLFormElement>(null)
   const submitButton = useRef<HTMLButtonElement>(null)
   const requestAction = useRef<HTMLButtonElement>(null)
@@ -106,7 +106,7 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
     const held = useLauncherState.getState().drafts[draftKey], retained = held?.progressUpdate, draft = held?.progressDraft
     hadLoop.current = false; edited.current = !!(retained || draft); editBasis.current = draft?.expectedLoop ?? retained?.expectedLoop; editVersion.current++
     setLoops([]); setError(undefined); setObservationError(undefined); setActionNotice(undefined); setBusy(false); setSaveNotice(undefined); setConflict(false)
-    setPrompt(draft?.prompt ?? retained?.prompt ?? form.current.defaults.progressPrompt); setInterval(draft?.interval ?? String((retained?.intervalMs ?? form.current.defaults.progressIntervalMs) / 60_000)); setBindSource(false); setSourceRoot(''); setSourceId(''); setReaderPath('')
+    setPrompt(draft?.prompt ?? retained?.prompt ?? form.current.defaults.progressPrompt); setInterval(draft?.interval ?? String((retained?.intervalMs ?? form.current.defaults.progressIntervalMs) / 60_000))
   }, [target])
   useEffect(() => {
     if (!observing) return
@@ -152,7 +152,8 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
     } catch (failure) { onFailure?.(failure); if (current.current === captured) { updates.current++; setError(presentError(failure)) } }
     finally { if (current.current === captured) setBusy(false) }
   }
-  const scopedLoops = observedTarget === target ? loops : []
+  const scopedLoops = observedTarget !== target ? [] : !selectedRule ? loops : loops.filter(item =>
+    item.loopId === selectedRule.loopId && item.targetAgentId === selectedRule.agentId && item.taskSource?.kind !== 'goal')
   const goalLoops = scopedLoops.filter(loop => loop.taskSource?.kind === 'goal' && loop.status !== 'stopped')
   const independent = scopedLoops.filter(loop => loop.taskSource?.kind !== 'goal')
   const loop = independent.find(loop => loop.status !== 'stopped')
@@ -173,7 +174,6 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
     const defaults = resolveAutomationPreferences(useAppStore.getState().config?.automation)
     form.current.defaults = defaults
     setInterval(String(defaults.progressIntervalMs / 60_000)); setPrompt(defaults.progressPrompt)
-    setBindSource(false); setSourceRoot(''); setSourceId(''); setReaderPath('')
     editBasis.current = undefined
   }, [target, loop?.loopId, observedTarget])
   const status: ContinuousProgressStatus = pendingRequest || previousRequests?.some(request => request.dispatch !== 'prepared') || error || observationError || displayed?.lastOutcome === 'unknown'
@@ -276,7 +276,10 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
       : result.lastOutcome === 'skipped' ? 'Check complete. No continuation prompt was sent.'
       : 'No check outcome was confirmed. Review the current loop status.')
   }
-  function editConfiguration(patch: { interval?: string; prompt?: string }) {
+  function editSource(patch: Partial<typeof emptySource>) {
+    editConfiguration({ source: { ...emptySource, ...source, ...patch } })
+  }
+  function editConfiguration(patch: { interval?: string; prompt?: string; source?: typeof emptySource }) {
     edited.current = true; editVersion.current++
     if (patch.interval !== undefined) setInterval(patch.interval)
     if (patch.prompt !== undefined) setPrompt(patch.prompt)
@@ -390,11 +393,11 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
       </section>
       <details className="continuous-progress-control__group continuous-progress-control__optional" aria-label="Optional task source" onToggle={event => event.stopPropagation()} hidden={!!loop || !!pendingUpdate}>
         <summary>Task source <span>Optional</span></summary>
-        <label><input type="checkbox" checked={bindSource} onChange={event => setBindSource(event.target.checked)} />Bind a read-only Feature Tracker source</label>
+        <label><input type="checkbox" checked={bindSource} onChange={event => editSource({ enabled: event.target.checked })} />Bind a read-only Feature Tracker source</label>
         {bindSource ? <div className="continuous-progress-control__source-fields">
-          <label>Tracker root<TextInput aria-label="Tracker root" value={sourceRoot} onChange={event => setSourceRoot(event.target.value)} /></label>
-          <label>Feature ID<TextInput aria-label="Feature ID" value={sourceId} onChange={event => setSourceId(event.target.value)} /></label>
-          <label>Public Tracker script<TextInput aria-label="Public Tracker script" value={readerPath} onChange={event => setReaderPath(event.target.value)} /></label>
+          <label>Tracker root<TextInput aria-label="Tracker root" value={sourceRoot} onChange={event => editSource({ root: event.target.value })} /></label>
+          <label>Feature ID<TextInput aria-label="Feature ID" value={sourceId} onChange={event => editSource({ id: event.target.value })} /></label>
+          <label>Public Tracker script<TextInput aria-label="Public Tracker script" value={readerPath} onChange={event => editSource({ readerPath: event.target.value })} /></label>
         </div> : <p className="continuous-progress-control__help">Periodic continuation only. This loop is not bound to a business task source.</p>}
       </details>
         {loop ? <p className="continuous-progress-control__help">Applies to future checks. {loop.status === 'paused' ? 'Stays paused.' : 'Stays active.'}</p> : null}
@@ -407,6 +410,8 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
         {conflict ? <Button type="button" onClick={() => void reviewLatest()}>Review latest settings</Button>
           : pendingRequest ? null : <button ref={submitButton} type="submit" className="automation-button automation-button--primary automation-submit" disabled={busy || (!pendingUpdate && (!prompt.trim() || (!loop && bindSource && (!sourceRoot.trim() || !sourceId.trim() || !readerPath.trim()))))}>{busy ? 'Saving…' : pendingUpdate ? 'Retry save' : loop ? 'Save changes' : 'Enable continuous progress'}</button>}
       </form>
+  if (selectedRule && !displayed) return <p role="status">{observationError ?? (observedTarget === target
+    ? 'The original rule is no longer available. Refresh the list to check its current owner.' : 'Checking original rule…')}</p>
   return <div className="continuous-progress-control" data-progress-state={status}>
     {presented ? goalLoops.map(goalLoop => <GoalAutomationCard key={goalLoop.loopId} loop={goalLoop} />) : null}
     {presented && pendingRequest ? <section className="continuous-progress-control__notice" aria-label="Original progress request" role="status">
@@ -422,7 +427,8 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
     </section> : null}
     {presented && previousRequests?.length ? <details><summary>Retained progress requests</summary>{previousRequests.map(request =>
       <div key={request.input.operationId}><p>{request.dispatch === 'prepared' ? 'Not dispatched.' : 'Original result remains unconfirmed.'}</p><code>{request.input.operationId}</code><pre className="continuous-progress-control__prompt">{JSON.stringify(request.input, null, 2)}</pre></div>)}</details> : null}
-    {original ? <>{presented ? progress : null}{presented ? progressForm : null}<p className="continuous-progress-control__help">Calendar schedules are not connected through this original Session route.</p></> : <CalendarScheduleControl target={target} onStatusChange={setCalendarStatus} presented={visible} observing={observing} detailsPresented={presented} unified
+    {selectedRule ? <>{progress}{loop && !pendingRequest && (!pendingUpdate || pendingUpdate.expectedLoop?.loopId === loop.loopId) && progressForm}</>
+      : original ? <>{presented ? progress : null}{presented ? progressForm : null}<p className="continuous-progress-control__help">Calendar schedules are not connected through this original Session route.</p></> : <CalendarScheduleControl target={target} onStatusChange={setCalendarStatus} presented={visible} observing={observing} detailsPresented={presented} unified
       progressConfigured={!!loop}
       progress={presented ? progress : null} progressForm={presented ? progressForm : null} />}
     {presented ? <>

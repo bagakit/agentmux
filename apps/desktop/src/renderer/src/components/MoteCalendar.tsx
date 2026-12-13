@@ -1,3 +1,4 @@
+import { moteScheduleScope } from '../lib/schedule-draft'
 import { scheduleDefinitionPrompt, type ScheduleHistoryEntry } from '@agentmux/core/schedule-rpc'
 import { isMoteHeartbeatSchedule, motePresenceSourceId } from '@agentmux/core/mote-preferences'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -105,7 +106,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     setHiddenSubscriptions(previous => previous.size ? new Set() : previous)
   }, [active])
   const subscribeTrigger = useRef<HTMLButtonElement>(null)
-  const scheduleScopeKey = JSON.stringify([scope.workspace.hostId, scope.workspace.id, scope.workspace.path, scope.topic.id])
+  const scheduleScopeKey = moteScheduleScope(scope)
   const catalogOpen = active && catalogScope === scheduleScopeKey
   const sourcesOpen = active && subscriptionsOpen
   const care = useMoteHeartbeatReading(scope, Boolean(mote.target) && (catalogOpen || sourcesOpen))

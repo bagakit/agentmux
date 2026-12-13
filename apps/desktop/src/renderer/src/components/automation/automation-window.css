@@ -1,0 +1,40 @@
+.dialog-surface.automation-window {
+  position: fixed; inset: clamp(12px, 3vw, 46px); margin: auto;
+  max-width: 1680px; max-height: calc(100dvh - 24px); overflow: hidden;
+  display: flex; flex-direction: column; background: var(--surface-0);
+}
+.automation-window[data-mode="session"] {
+  width: min(480px, calc(100vw - 32px)); inset: 16px 16px 16px auto;
+  height: fit-content; max-height: min(820px, calc(100dvh - 32px));
+}
+.automation-window__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.automation-window__target:not([hidden]) { display: flex; flex-direction: column; min-height: 0; }
+.automation-window__target > header {
+  display: flex; align-items: center; gap: 12px; margin: 0 20px; padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+.automation-window__target > header :is(strong,h2) {
+  flex: 1; margin: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+  font-weight: 550; font-size: var(--fs-body);
+}
+.automation-window__body {
+  padding: 18px 20px 24px; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  font-size: var(--fs-body); line-height: 1.5; overflow-wrap: anywhere;
+}
+.automation-window__picker { display: grid; gap: 8px; color: var(--text-2); margin-bottom: 12px; }
+.automation-window__picker select { width: 100%; min-width: 0; }
+.automation-window__body .calendar-schedules__list { list-style: none; padding: 0; }
+.automation-origin { margin: 0 0 16px; color: var(--text-2); }
+.automation-review {
+  display: grid; gap: 5px; padding: 12px; margin-block: 8px;
+  border-inline-start: 2px solid var(--green); background: var(--green-bg);
+}
+.automation-review p { margin: 0; white-space: pre-wrap; }
+@media (max-width: 600px) {
+  .dialog-surface.automation-window[data-mode="global"] { inset: 0; max-height: 100dvh; border-radius: 0; }
+}
+
+.automation-result {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  padding-block: 6px; background: var(--green-bg); color: var(--green-text); font-size: var(--fs-body);
+}

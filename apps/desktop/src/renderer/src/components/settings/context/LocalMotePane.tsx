@@ -1,3 +1,4 @@
+import { moteScheduleScope } from '../../../lib/schedule-draft'
 import { useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect } from '@agentmux/client-ui/input'
@@ -15,7 +16,7 @@ export function useLocalMoteHomes(active: boolean) {
   const { scopes, directory, bindings, retry } = useMoteHomes(active)
   const homes = useMemo(() => scopes.flatMap(scope => {
     const target = moteConnectionTarget(scope, bindings)
-    return target?.expectedResource.hostId === 'local' ? [{ target, name: scope.topic.title, path: scope.rootPath, id: JSON.stringify(target),
+    return target?.expectedResource.hostId === 'local' ? [{ target, name: scope.topic.title, path: scope.rootPath, scheduleScope: moteScheduleScope(scope), id: JSON.stringify(target),
       archived: !isMoteNewTarget(scope.topic, true), issue: moteArchiveIssue(scope.topic) }] : []
   }), [scopes, bindings])
   return { homes, directory, retry }

@@ -1,7 +1,18 @@
+import type { MoteWorkfaceScope } from './mote-workface'
 import type { MoteScheduleThreadPolicy } from '@agentmux/core/schedule-rpc'
 import type { ContinuousProgressLoop, ContinuousProgressTarget } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleCatalogEntry, ScheduleParamsMap } from '@agentmux/core'
 import type { AgentScheduleCheckInPolicy } from '@agentmux/core/schedule'
+
+/** Keys are shared with the original Calendar and Session consumers across entry points. */
+export function moteScheduleScope({ workspace, topic }: MoteWorkfaceScope) {
+  return JSON.stringify([workspace.hostId, workspace.id, workspace.path, topic.id])
+}
+
+export function agentScheduleTarget(session: { control: Pick<ContinuousProgressTarget, 'hostId' | 'agentSessionId'>; providerId: string; workspacePath: string }): ContinuousProgressTarget {
+  return { hostId: session.control.hostId, agentSessionId: session.control.agentSessionId,
+    providerId: session.providerId, workspacePath: session.workspacePath }
+}
 
 /** An unsent/frozen UI request, never a schedule or delivery fact. */
 export type ScheduleRequest =
