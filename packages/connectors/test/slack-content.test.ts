@@ -69,6 +69,25 @@ it('reads an original file with verified team and user, checking authority at bo
   expect(fetcher.mock.calls[2]![1]).toMatchObject({redirect:'error',headers:{authorization:'Bearer xoxp-demo'}})
 })
 
+it('shows a repeated file only once, preserves captions and keeps distinct IDs with the same name', async () => {
+  const channel = createSlackContextChannel(dir)
+  const cursor = channel.openWindow!(source,null,{from:saved.at-1,to:saved.at+1})
+  ack(auth)
+  ack({ok:true,has_more:false,messages:[{
+    type:'message',ts:saved.id,user:saved.senderId,text:'clip.mp4',
+    files:[{...file,name:'clip.mp4'},{...file,name:'clip.mp4'}]
+  }]})
+  const { events } = await channel.collect(source,cursor,current)
+  expect(events[0]?.resources).toEqual(['F04'])
+  const video = {kind:'video',resourceId:'F04',name:'clip.mp4'}
+  expect(channel.messageParts!(events[0]!)).toEqual([video])
+  const text = 'Caption about clip.mp4'
+  expect(channel.messageParts!({...saved,resources:['F04','F04','F05','F06'],
+    text:text+'\n[F04] clip.mp4\n[F04] clip.mp4\n[F05] clip.mp4\n[F06] memo.ogg'}))
+    .toEqual([{kind:'text',text},video,{...video,resourceId:'F05'},{kind:'audio',resourceId:'F06',name:'memo.ogg'}])
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
 it('rejects deleted, unretained, forged, revoked and cross-account reads', async () => {
   const read = createSlackContextChannel(dir).resource!
   for (const event of [{...saved,resources:['F00']},{...saved,deleted:true as const},

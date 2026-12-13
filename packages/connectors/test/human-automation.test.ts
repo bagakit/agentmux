@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { parseContextSignal, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { createFeishuContextChannel, createSlackContextChannel } from '../src/human/index.js'
@@ -111,12 +112,37 @@ it('preserves authored user references for history and keeps text-only reference
   expect(transport).toHaveBeenCalledTimes(5)
 })
 
+it('retains unresolved and broadcast mentions without inferring a personal Slack trigger', async () => {
+  const rich = (...elements: object[]) => ({ text:'fallback', blocks:[{type:'rich_text',elements:[
+    {type:'rich_text_section',elements}
+  ]}] })
+  const missing = { type:'user' }
+  const user = { type:'user',user_id:'W02' }
+  const rows = [
+    rich(missing), rich({type:'broadcast',range:'here'}), rich({type:'usergroup',usergroup_id:'S04'}),
+    {text:'<!here>'}, {text:'<!channel|channel>'}, {text:'<!everyone>'}, {text:'<!subteam^S04|@team>'},
+    {text:'<@|unresolved>'}, {text:'<@missing>'}, rich(missing, user), {text:'<!here> <@W02>'},
+    {text:'<!date^1234^{date}|tomorrow> <#C03> @here'}, rich({type:'user',user_id:'wrong'})
+  ]
+  const channel = createSlackContextChannel(directory)
+  for (const options of [undefined, live]) {
+    slackPage(rows)
+    if (options) ack({ok:true,channel:{id:slack.channelId,is_channel:true}})
+    const page = await channel.collect(slack,null,current,undefined,options)
+    expect(page.events.map(event=>event.mentions)).toEqual([...Array(9).fill([]),['W02'],['W02'],undefined,[]])
+    expect(page.events.map(event=>event.automationEvent)).toEqual(rows.map((_, i) =>
+      options ? i === 9 ? 'mention' : 'group' : undefined))
+  }
+  expect(transport).toHaveBeenCalledTimes(5)
+})
+
 it('withholds native mentions from both Main summaries and group-rule hits when fallback text omits them', async()=>{
   const target = {spaceId:'space',zoneId:'home',expectedResource:{hostId:'local',workspaceId:'motes',workspacePath:'/homes'}}
   const person = {assertCurrent:current}
   const snapshot = {hostId:'local',sessionId:'main',displayWorkspaceId:'space',groupId:'group',tabId:'tab',regionId:'region'}
+  const path = join(directory,'context.sqlite')
   const host = createHostContext({
-    path:join(directory,'context.sqlite'),configurationPath:join(directory,'configuration.json'),
+    path,configurationPath:join(directory,'configuration.json'),
     channels:[createSlackContextChannel(directory)],agentAudience:async()=>({assertOwnAgent:current}),
     main:{assertCurrent:current,async readCurrentMoteMain(home) {
       return {target:home,identity:{hostId:'local',moteId:'mote'},status:'ready',current:snapshot,
@@ -129,22 +155,38 @@ it('withholds native mentions from both Main summaries and group-rule hits when 
     await host.owner.call('context.subscribe',{...ref,userId:'local',target,source:slack,scope:{read:'summary'}},person)
     await host.automationHooks.call('automation.hook',{...ref,target,enabled:true,
       rule:{event:'group',thread:'reuse',prompt:'Review',debounceMs:0,maxWaitMs:30000,revision:0}},person)
+    // An older shared collector stored the same body but missed its broadcast.
+    const old = { id:String(syncSecond - 2)+'.000000', kind:'text', senderId:'U10', at:now-2000, text:'<!channel>' }
+    const db = new DatabaseSync(path)
+    try {
+      db.prepare('INSERT INTO signals(seq,source,native,data) VALUES (1,?,?,?)')
+        .run(JSON.stringify(slack),old.id,JSON.stringify(old))
+    } finally { db.close() }
     const threads = {dispatch:vi.fn(),isDispatching:()=>false,inspectOccurrence:vi.fn(),reconcileOccurrence:vi.fn(),readHistory:vi.fn()}
     host.runner.start({threads,resource:async()=>({path:'/homes'})})
     vi.mocked(Date.now).mockReturnValue(now)
-    slackPage([{text:'private fallback',blocks:[{type:'rich_text',elements:[
+    slackPage([{text:old.text,user_profile:{display_name:'New label'}}, {text:'ordinary text'},
+      {text:'private fallback',blocks:[{type:'rich_text',elements:[
       {type:'rich_text_section',elements:[{type:'user',user_id:'W02'}]}
-    ]}]},{text:'ordinary text'}])
+    ]}]}, {text:'unresolved',blocks:[{type:'rich_text',elements:[
+      {type:'rich_text_section',elements:[{type:'user',user_id:''}]}
+    ]}]}])
     ack({ok:true,channel:{id:slack.channelId,is_channel:true}})
     await host.runner.poll()
     const caller = {...person,agent:{agentSessionId:'main',hostId:'local'}}
     const events = await host.owner.call('context.events',ref,caller)
     const history = await host.automationHooks.call('automation.history',{target,from:0,to:now+1},person)
-    expect(history.events).toMatchObject([{execution:{event:'group',count:2}}])
+    expect(history.events).toMatchObject([{execution:{event:'group',count:4}}])
     const hits = await host.automationHooks.call('automation.hits',{target,receiptId:history.events[0]!.id},person)
-    expect.soft(events.events.map(item=>item.text)).toEqual(['','ordinary text'])
-    expect(hits.items.map(item=>item.preview)).toEqual([undefined,'ordinary text'])
+    expect.soft(events.events.map(item=>item.text)).toEqual(['','ordinary text','',''])
+    expect(hits.items.map(item=>item.preview)).toEqual([undefined,'ordinary text',undefined,undefined])
     expect(hits.items[0]?.issue).toMatch(/withheld/i)
+    const reader = new DatabaseSync(path)
+    try {
+      const stored = reader.prepare('SELECT seq,data FROM signals WHERE native=?').get(old.id)
+      expect(stored?.seq).toBe(1)
+      expect(JSON.parse(String(stored?.data))).toEqual({ ...old, mentions:[] })
+    } finally { reader.close() }
     expect(transport).toHaveBeenCalledTimes(3)
   } finally {host.close()}
 })
