@@ -200,14 +200,17 @@ type GoalKeys<T> = T extends readonly (infer E)[] ? GoalKeys<E>[] : T extends ob
 type OperationKeys<T> = T extends object ? {
   [K in keyof T as K extends 'requestId' ? 'operationId' : K]: K extends 'request' | 'report' | 'binding' | 'receipt' ? OperationKeys<T[K]> : T[K]
 } : T
+type GoalWriteParams<M extends 'goal.create' | 'goal.update'> = GoalKeys<Omit<BusinessParams<M>, 'decision'>> & {
+  decision?: Omit<import('./control.js').AgentMuxDemandDecision, 'recordedAt' | 'sourceSessionId'>
+}
 type ControlParams<M extends ControlMethod> = M extends 'space.inspect'
   ? import('./space-control.js').AgentMuxSpaceAppearanceSelection | { target: import('./space-control.js').AgentMuxSpaceSelector | { operationId: string }; presentation?: import('./space-control.js').AgentMuxSpacePresentationSelection }
   : M extends 'space.mote.preferences.save' ? import('./mote/preferences.js').MotePreferencesSaveParams
   : M extends 'goal.ls' ? AgentMuxRpcGoalFilters
-  : M extends 'goal.create' ? GoalKeys<Omit<BusinessParams<M>, 'decision'>> & {
+  : M extends 'goal.create' ? GoalWriteParams<M> & {
       risk?: import('./control.js').AgentMuxDemandDecision['risk'];
-      confirmation?: import('./control.js').AgentMuxDemandDecision['confirmation']; wikiVersion?: string;
-      decision?: Omit<import('./control.js').AgentMuxDemandDecision, 'recordedAt' | 'sourceSessionId'> }
+      confirmation?: import('./control.js').AgentMuxDemandDecision['confirmation']; wikiVersion?: string }
+  : M extends 'goal.update' ? GoalWriteParams<M>
   : M extends 'goal.focus' ? { goalId: string; runtimeId?: string; namespace?: string; section?: 'plan'; nodeId?: string; bound?: true; input?: 'preserve' | 'target' }
   : M extends 'goal.activity.append' | 'goal.activity.inspect' | 'goal.decision' | 'goal.close' ? GoalKeys<BusinessParams<M>> & { operationId: string }
   : M extends 'settings.browser-links.forget' ? { input: unknown }
