@@ -6,10 +6,12 @@ import { decodeBase64, encodeBase64 } from './hosted-value.js'
 import type { AgentMuxMessageReadRequest, AgentMuxMessageFieldPage, AgentMuxMessageFieldRead } from './agent-message-query.js'
 import { parseMessageParticipantSelection, messageHasParticipant } from './agent-message-query.js'
 
+export const MESSAGE_FIELD_CURSOR_LIMIT = 131072
+
 export function validateMessageFieldRead(input: AgentMuxMessageReadRequest): void {
   if (input.field === undefined ? input.cursor !== undefined || input.maxBytes !== undefined
     : !['body', 'channelQuote'].includes(input.field) || input.notificationId !== undefined ||
-      input.cursor !== undefined && (typeof input.cursor !== 'string' || !input.cursor || input.cursor.length > 131072) ||
+      input.cursor !== undefined && (typeof input.cursor !== 'string' || !input.cursor || input.cursor.length > MESSAGE_FIELD_CURSOR_LIMIT) ||
       input.maxBytes !== undefined && (!Number.isSafeInteger(input.maxBytes) || input.maxBytes < 4096 || input.maxBytes > 4 * 1024 * 1024)) {
     throw new AgentMuxError('Select one original body or channelQuote field with its own cursor and read budget. Notification metadata belongs to full-message reads.', 'INVALID_CONTROL_REQUEST')
   }
@@ -22,7 +24,7 @@ export function parseMessageFieldPage(value: unknown, input: AgentMuxMessageFiel
   const object = (v: unknown, keys: readonly string[]) => rpcRecord(v, keys, 'CONTROL_PROTOCOL_ERROR')
   const p = object(value, ['field', 'sequence', 'envelope', 'entry', 'budgetBytes', 'nextCursor'])
   if (p.field !== input.field || !Number.isSafeInteger(p.sequence) || Number(p.sequence) < 1 ||
-    p.budgetBytes !== (input.maxBytes ?? 16 * 1024) || p.nextCursor !== null && (typeof p.nextCursor !== 'string' || !p.nextCursor || p.nextCursor.length > 131072)) return fail()
+    p.budgetBytes !== (input.maxBytes ?? 16 * 1024) || p.nextCursor !== null && (typeof p.nextCursor !== 'string' || !p.nextCursor || p.nextCursor.length > MESSAGE_FIELD_CURSOR_LIMIT)) return fail()
   const raw = object(p.envelope, ['schema', 'messageId', 'operationId', 'createdAt', 'sender', 'recipient', 'threadId', 'correlationId', 'replyTo', 'workspaceId', 'senderSessionId', 'senderRunId', 'recipientSessionId', 'recipientRunId', 'recipientInputEpoch','senderRuntimeId','recipientRuntimeId','application'])
   const envelope = validateAgentMuxMessageEnvelope({ ...raw, body: '' })
   const participant = parseMessageParticipantSelection(input)

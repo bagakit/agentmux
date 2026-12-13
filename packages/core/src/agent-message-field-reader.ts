@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { MESSAGE_FIELD_CURSOR_LIMIT } from './agent-message-field.js'
 import { AgentMuxError } from './errors.js'
 import type { AgentMuxMessageEnvelope } from './agent-message-envelope.js'
 import type { AgentMuxMessageFieldRead, AgentMuxMessageFieldPage } from './agent-message-query.js'
@@ -59,13 +60,19 @@ function project(field: Field, input: AgentMuxMessageFieldRead, original: Origin
   const { bytes, identity, sha256 } = field
   const envelope: Header = JSON.parse(field.header)
   const { queueId, incarnation, sequence } = original
-  const source = { queueId, incarnation, identity, messageId: envelope.messageId, operationId: envelope.operationId, sequence, field: input.field, sha256 }
+  const full = { queueId, incarnation, identity, messageId: envelope.messageId, operationId: envelope.operationId, sequence, field: input.field, sha256 }
+  // The envelope digest already binds both selectors. Omit the redundant
+  // plaintext only if it can make a later continuation unreadable. Keep
+  // accepting a pre-existing full cursor near the size boundary.
+  const source = Math.ceil(Buffer.byteLength(JSON.stringify({ ...full, offset: bytes.length })) * 4 / 3) > MESSAGE_FIELD_CURSOR_LIMIT
+    ? { queueId, incarnation, identity, sequence, field: input.field, sha256 } : full
   let offset = 0
   if (input.cursor) {
     try {
       const cursor = JSON.parse(Buffer.from(input.cursor, 'base64url').toString('utf8'))
       const { offset: saved, ...scope } = cursor
-      if (JSON.stringify(scope) !== JSON.stringify(source) || !Number.isSafeInteger(saved) || saved < 1 || saved >= bytes.length) throw Error('changed cursor')
+      const expected = Object.hasOwn(scope, 'messageId') ? full : source
+      if (JSON.stringify(scope) !== JSON.stringify(expected) || !Number.isSafeInteger(saved) || saved < 1 || saved >= bytes.length) throw Error('changed cursor')
       offset = saved
     } catch { throw new AgentMuxError('Keep this original MID, field, Host and continuation together. The retained message is unchanged.', 'INVALID_MESSAGE_FIELD_CURSOR') }
   }
