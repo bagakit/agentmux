@@ -17,6 +17,7 @@ app.whenReady().then(async () => {
   const key = async value => { for (const type of ['rawKeyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: value, code: value, windowsVirtualKeyCode: value === 'ArrowRight' ? 39 : value === 'ArrowLeft' ? 37 : value === 'End' ? 35 : 36 }) }
   const drag = async (x, moves = [x]) => {
    const start = await point('[aria-label="Resize timeline names"]')
+   assert.ok(await evaluate(`document.elementFromPoint(${start.x}, ${start.y})?.closest('[aria-label="Resize timeline names"]') != null`), 'Drag targets the name divider')
    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...start })
    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 })
    for (const target of moves) { await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: target, y: start.y, button: 'left', buttons: 1 }); await evaluate('new Promise(requestAnimationFrame)') }
@@ -24,13 +25,17 @@ app.whenReady().then(async () => {
    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y: start.y, button: 'left', buttons: 0, clickCount: 1 })
    return draft
   }
-  const geometry = () => evaluate(`(()=>{const scene=document.querySelector('.recent-focus'),ruler=scene.querySelector('.recent-focus__ruler'),scale=scene.querySelector('.recent-focus__time-scale'),tracks=[...scene.querySelectorAll('.recent-focus__track')],projects=[...scene.querySelectorAll('.recent-focus__project')].filter(n=>!n.hidden),rect=n=>n.getBoundingClientRect().toJSON();return{scene:rect(scene),header:rect(scene.querySelector('.recent-focus__header')),ruler:rect(ruler),scale:rect(scale),rulerName:rect(ruler.firstElementChild),names:tracks.filter(n=>!n.parentElement.inert).map(n=>rect(n.querySelector('.recent-focus__gutter'))),projectNames:projects.map(n=>rect(n.querySelector('.recent-focus__gutter'))),collapsed:tracks.filter(n=>n.parentElement.inert).map(n=>rect(n.querySelector('.timeline-band'))),labels:[...scale.querySelectorAll('time')].map(n=>({text:n.textContent,...rect(n)})),handle:rect(scene.querySelector('[aria-label="Resize timeline names"]')),state:widthSceneState()}})()`)
+  const geometry = () => evaluate(`(()=>{const scene=document.querySelector('.recent-focus'),ruler=scene.querySelector('.recent-focus__ruler'),scale=scene.querySelector('.recent-focus__time-scale'),tracks=[...scene.querySelectorAll('.recent-focus__track')],projects=[...scene.querySelectorAll('.recent-focus__project')].filter(n=>!n.hidden),rect=n=>n.getBoundingClientRect().toJSON();return{scene:rect(scene),header:rect(scene.querySelector('.recent-focus__header')),title:rect(scene.querySelector('.recent-focus__title')),toolbar:rect(scene.querySelector('.recent-focus__controls')),ruler:rect(ruler),scale:rect(scale),rulerName:rect(ruler.firstElementChild),names:tracks.filter(n=>!n.parentElement.inert).map(n=>rect(n.querySelector('.recent-focus__gutter'))),projectNames:projects.map(n=>rect(n.querySelector('.recent-focus__gutter'))),collapsed:tracks.filter(n=>n.parentElement.inert).map(n=>rect(n.querySelector('.timeline-band'))),labels:[...scale.querySelectorAll('time')].map(n=>({text:n.textContent,...rect(n)})),handle:rect(scene.querySelector('[aria-label="Resize timeline names"]')),state:widthSceneState()}})()`)
   const assertGeometry = g => {
    assert.ok(g.scene.width > 0); assert.ok(g.scale.width > 0); assert.ok(g.names.length > 0); assert.ok(g.projectNames.length >= 2); assert.ok(g.collapsed.length > 0)
    assert.equal(g.rulerName.width, g.state.width)
    for (const name of [...g.names, ...g.projectNames]) assert.equal(name.right, g.rulerName.right)
    for (const lane of g.collapsed) assert.equal(lane.left, g.scale.left)
-   assert.equal(g.header.height, 28); assert.ok(g.scale.width >= 144)
+   if (g.scene.width === 360) {
+    assert.ok(g.title.height > 0 && g.toolbar.height > 0 && g.title.bottom <= g.toolbar.top, 'The narrow title and controls have separate rows')
+    assert.ok(g.toolbar.bottom <= g.header.bottom && g.header.bottom <= g.ruler.top, 'Neither row obscures the ruler')
+   } else assert.equal(g.header.height, 28)
+   assert.ok(g.scale.width >= 144)
    const labels = g.labels.sort((a,b)=>a.left-b.left)
    assert.ok(labels.length > 0); for (let i = 1; i < labels.length; i++) assert.ok(labels[i-1].right <= labels[i].left + 1, 'Visible time labels do not overlap')
   }
@@ -58,9 +63,25 @@ app.whenReady().then(async () => {
    actual.actualVerticalWheel = await evaluate(`(()=>{const viewport=document.querySelector('.recent-focus__viewport');return{scrollTop:viewport.scrollTop,scrollHeight:viewport.scrollHeight,clientHeight:viewport.clientHeight}})()`)
    assert.ok(actual.actualVerticalWheel.scrollTop>0)
   }
-  await click('[aria-label="View input records"]')
-  await evaluate(`(()=>{const select=document.querySelector('[aria-label="Input records Context"]');select.value='width-archive';select.dispatchEvent(new Event('change',{bubbles:true}))})()`)
-  await until('widthSceneState().inputs===91'); await click('[data-input-message-id]'); await until('!!document.querySelector("[data-input-preview-id]")')
+  // The expanded reader is centered. Leave the name divider exposed beside it.
+  win.setContentSize(1600, 500)
+  await until('innerWidth===1600')
+  await click('[aria-label="View conversation records"]')
+  await until('document.querySelectorAll(\'[aria-label="Conversation records Context"] option:not(:disabled)\').length===1')
+  await evaluate(`(()=>{const select=document.querySelector('[aria-label="Conversation records Context"]');select.value=JSON.stringify(['private', 'width-archive']);select.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+  await until('widthSceneState().inputs===91')
+  const record = '.recent-focus__input-list [aria-posinset="1"] [data-input-message-id]'
+  await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+  await until(`(() => {
+    const node = document.querySelector('${record}')
+    if (!node) return false
+    const rect = node.getBoundingClientRect()
+    return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+  })()`)
+  await click(record)
+  await until('!!document.querySelector("[data-input-preview-id]")')
+  // Start the resize cost measurement after the initial watch has reconciled its checkpoint.
+  await until('widthSceneState().counts.changes > 0')
   actual.preview = await evaluate(`(()=>{const node=document.querySelector('[data-input-preview-id]');window.widthOriginalBody=node;const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);let text;while(text=walker.nextNode()){if(text.textContent.includes('Original retained width task'))break}if(!text)throw new Error('No original native text');const range=document.createRange();range.selectNodeContents(text);window.getSelection().removeAllRanges();window.getSelection().addRange(range);const viewport=document.querySelector('.recent-focus__viewport');viewport.scrollTop=12;window.widthScroll=[viewport.scrollTop,viewport.scrollLeft];return{selection:window.getSelection().toString(),state:widthSceneState()}})()`)
   if(scrollAddendum){ assert.ok(actual.preview.selection.length>0); assert.ok((await evaluate('window.widthScroll'))[0]>0, 'Actual selected-body viewport scroll must be nonzero'); actual.beforeWidthOperations = await evaluate(`(()=>{const viewport=document.querySelector('.recent-focus__viewport');return{scrollTop:viewport.scrollTop,scrollHeight:viewport.scrollHeight,clientHeight:viewport.clientHeight}})()`); assert.ok(actual.beforeWidthOperations.scrollHeight>actual.beforeWidthOperations.clientHeight) }
   await drag(244, Array.from({ length: 100 }, (_, i) => i % 2 ? 244 : 228))
@@ -84,6 +105,9 @@ app.whenReady().then(async () => {
   actual.wheel = { before, after, actualTimeWidth: narrow.scale.width }
   win.setContentSize(1200,500);await until('innerWidth===1200&&widthSceneState().width===320');await shot('restored-wide')
   actual.controls = (await evaluate('widthSceneState()')).controls; assert.deepEqual(actual.controls, []); actual.passed = true
- } catch (error) { actual.failure = { name: error.name, message: error.message, stack: error.stack }; if(win&&!win.isDestroyed())await fs.writeFile(path.join(evidence,'failure.png'),(await win.webContents.capturePage()).toPNG()) }
+ } catch (error) { actual.failure = { name: error.name, message: error.message, stack: error.stack }; if(win&&!win.isDestroyed()) {
+    actual.lastState = await win.webContents.executeJavaScript(`({state:window.widthSceneState?.(), fault:window.readFault, reader:document.querySelector('.recent-focus__message-preview')?.innerText.slice(0, 850)})`).catch(() => null)
+    await fs.writeFile(path.join(evidence,'failure.png'),(await win.webContents.capturePage()).toPNG())
+  } }
  finally { await fs.writeFile(path.join(evidence, 'actual.json'), JSON.stringify(actual, null, 2)+'\n');if(win&&!win.isDestroyed())win.destroy();app.exit(actual.passed?0:1) }
 })

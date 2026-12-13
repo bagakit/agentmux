@@ -31,6 +31,16 @@ try {
   const output = path.join(privateRoot, variant), loaded = [], folder = path.join(evidence, variant); await fs.mkdir(folder, { recursive: true })
   const imports = Object.fromEntries(Object.entries({ 'components/RecentFocusTimeline': 'components/RecentFocusTimeline.tsx', store: 'store.ts', 'lib/api': 'lib/api.ts', 'styles/index.css': 'styles/index.css' }).map(([request, file]) => [`../../../src/renderer/src/${request}`, path.join(root, 'apps/desktop/src/renderer/src', file)]))
   const binder = { name: 'actual-name-column-Source', setup(builder) {
+   // The full renderer imports Vite asset URLs. Opening an editor is outside this timeline scene.
+   builder.onResolve({ filter: /\?(url|worker)$/ }, async args => {
+    const resolved = await builder.resolve(args.path.split('?')[0], { resolveDir: args.resolveDir, kind: args.kind })
+    if (resolved.errors.length) return { errors: resolved.errors }
+    return { path: resolved.path, namespace: args.path.endsWith('?url') ? 'asset-url' : 'unused-editor-worker' }
+   })
+   builder.onLoad({ filter: /.*/, namespace: 'asset-url' }, async args => ({ contents: await fs.readFile(args.path), loader: 'file' }))
+   builder.onLoad({ filter: /.*/, namespace: 'unused-editor-worker' }, () => ({
+    contents: 'export default class { constructor() { throw new Error("Unexpected editor worker in timeline scene") } }'
+   }))
    builder.onResolve({ filter: /.*/ }, args => { if (args.importer === path.join(fixture, 'entry.mjs')) { if (imports[args.path]) return { path: imports[args.path] }; if (args.path === 'react' || args.path === 'react-dom/client') return { path: require.resolve(args.path) } } })
    builder.onLoad({ filter: /\.[cm]?[jt]sx?$|\.css$/ }, async args => {
    if(!args.path.startsWith(root + '/apps/desktop/src/') && !args.path.startsWith(fixture + '/'))return
@@ -45,7 +55,7 @@ try {
    loaded.push({path:path.relative(root,args.path),originalSHA256:hash(original),sha256:hash(code),bytes:Buffer.byteLength(code),...(code!==original?{mutation:variant}:{})})
    return {contents:code,loader:path.extname(args.path)==='.css'?'css':path.extname(args.path)==='.tsx'?'tsx':path.extname(args.path)==='.ts'?'ts':'js',resolveDir:path.dirname(args.path)}
   }) } }
-  const built = await build({ absWorkingDir: root, entryPoints: [path.join(fixture, 'entry.mjs')], outdir: output, bundle: true, format: 'esm', platform: 'browser', target: 'esnext', jsx: 'automatic', metafile: true, logLevel: 'error', plugins: [binder], define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' }, loader: { '.woff2': 'file', '.woff': 'file', '.ttf': 'file', '.svg': 'file', '.png': 'file', '.jpg': 'file' } })
+  const built = await build({ absWorkingDir: root, entryPoints: [path.join(fixture, 'entry.mjs')], outdir: output, bundle: true, format: 'esm', platform: 'browser', conditions: ['browser', 'import', 'production'], target: 'esnext', jsx: 'automatic', metafile: true, logLevel: 'error', plugins: [binder], define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' }, loader: { '.woff2': 'file', '.woff': 'file', '.ttf': 'file', '.svg': 'file', '.png': 'file', '.jpg': 'file', '.avif': 'file', '.gif': 'file' } })
   await fs.writeFile(path.join(output,'index.html'),'<!doctype html><html><head><meta charset="UTF-8"><link rel="stylesheet" href="./entry.css"></head><body><div id="root"></div><script type="module" src="./entry.js"></script></body></html>')
   assert.ok(loaded.length > 0)
   for(const file of sourcePaths) { assert.ok(Object.hasOwn(built.metafile.inputs,file));assert.ok(loaded.some(item=>item.path===file&&item.originalSHA256===receipt.inputs[file])) }
