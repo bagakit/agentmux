@@ -381,7 +381,8 @@
     "captured-frame-integrity": "packages/core/test/captured-body.test.ts",
     "message-journal-recovery": "packages/core/scripts/verify-message-journal-recovery.mjs",
     "message-adapters": "packages/message-engine/test/adapters.test.mjs",
-    "message-launch": "packages/core/test/session-continuity-message-input.test.ts"
+    "message-launch": "packages/core/test/session-continuity-message-input.test.ts",
+    "recovery-dispatch-ownership": "packages/core/test/session-continuity-input.test.ts"
   },
   "coverage": {
     "performance": [
@@ -515,7 +516,8 @@
       "managed-input-protocol",
       "launch-context",
       "live-session-diagnostics",
-      "project-template-contract"
+      "project-template-contract",
+      "recovery-dispatch-ownership"
     ],
     "disk": [
       "terminal-readiness",
@@ -591,5 +593,5 @@
       "hosted-replay-backpressure"
     ]
   },
-  "revision": "54fa1002d1730cbdf8d5c6a643077cdfa2aad7df3b70f2d80f16559050be531d"
+  "revision": "6fd2c76cae680a33440c0ae7c2b66045e0cbf48932be35de0f4eed859cfa111c"
 }
