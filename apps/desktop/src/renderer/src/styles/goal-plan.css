@@ -126,6 +126,36 @@
   font-weight: 650;
 }
 .goal-execution-time__recap::after { content: '”'; }
+/* The strip belongs to this report, never to the span between dispatches. */
+.goal-execution-time__film {
+  --recap-width: min(100cqw, 456px);
+  display: grid;
+  grid-template-columns: min(calc(var(--goal-frame-count) * 55px), 48%) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  width: var(--recap-width);
+  height: 36px;
+  padding-inline: 2px 7px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--blue) 8%, var(--goal-time-row-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 25%, transparent);
+}
+.goal-execution-time__film::before,
+.goal-execution-time__film::after { content: none; }
+.goal-execution-time__film bdi {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  font: 500 var(--fs-meta)/15px var(--font-sans);
+  color: var(--text);
+}
+.goal-execution-time__point:is(:hover, :focus-visible, [aria-expanded='true']) .goal-execution-time__film {
+  text-decoration: none;
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
 .goal-execution-time__clip {
   --clip-tint: color-mix(in srgb, var(--green) 82%, var(--blue));
   position: absolute;
@@ -152,10 +182,22 @@
   gap: 4px;
   height: 17px;
   padding-inline: 6px;
-  background: color-mix(in srgb, var(--clip-tint) 22%, transparent);
+  background: linear-gradient(105deg, color-mix(in srgb, var(--clip-tint) 26%, transparent), color-mix(in srgb, var(--clip-tint) 14%, transparent));
+  box-shadow: inset 0 -1px color-mix(in srgb, var(--clip-tint) 13%, transparent);
   font-weight: 620;
 }
 .goal-execution-time__clip-heading svg { flex: none; }
+.goal-execution-time__clip-heading::after {
+  content: '';
+  flex: 0 0 13px;
+  height: 6px;
+  margin-inline-start: auto;
+  background: repeating-linear-gradient(90deg, currentColor 0 2px, transparent 2px 5px);
+  opacity: .4;
+}
+@container goal-clip (width < 168px) {
+  .goal-execution-time__clip-heading::after { display: none; }
+}
 .goal-execution-time__bar-summary,
 .goal-execution-time__clip-copy {
   display: block;

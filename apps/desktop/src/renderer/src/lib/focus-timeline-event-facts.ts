@@ -13,6 +13,7 @@ export type FocusTimelineEventFacts = {
   time: string
   duration?: string
   excerpt?: string
+  frames?: FocusClipCue['frames']
   project: string
   note: string
 }
@@ -41,6 +42,7 @@ export function focusWorkingFacts(segment: Pick<FocusWorkInterval, 'startAt' | '
   return {
     kind: 'work', name: active ? current.name : identity?.name ?? (current ? `${current.name} · Current Context` : 'Recorded Context'),
     event: 'Working observation',
+    ...(cue?.frames ? { frames: cue.frames } : {}),
     ...(cue ? { excerpt: `${cue.source} · ${time.minuteClock(cue.at)} · ${cue.text}` } : {}),
     time: `${segment.startKnown ? 'Started' : 'Observed'} ${stamp(segment.startAt, time)} → ${active ? 'Now' : known(segment.endAt) ? stamp(segment.endAt, time) : 'End not recorded'}`,
     ...(bounded ? { duration: `${segment.startKnown ? '' : 'Observed for at least '}${formatDuration(through! - segment.startAt)}` } : {}),

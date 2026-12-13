@@ -11,6 +11,9 @@ import type { DemandRecord } from '../lib/global-demand-board'
 import { useGoalAgentName } from '../lib/goal-discussion-recipient'
 import { goalPatrolRequestLabel } from '../lib/goal-presentation'
 import { api } from '../lib/api'
+import { goalReportFrames } from '../lib/goal-film-frames'
+import type { TimelineFrame } from '../lib/timeline-film'
+import { TimelineFilmStrip } from './TimelineFilm'
 import { moveReadingHost } from '../lib/move-reading-host'
 import { timePosition, type TimeWindow } from '../lib/timeline-scale'
 import { useWorkbenchDocument } from '../lib/workbench-document'
@@ -28,6 +31,7 @@ type TimelineEvent = {
   id: string; at: number; label: string; compact?: string; result: string; kind?: TimelineEventKind; actor?: string; participant?: 'user' | 'device'
   reference?: string; note?: string; original?: GoalTimelineOriginal; reviewOperationId?: string
   approval?: ApprovalObservation
+  frames?: TimelineFrame[]
 }
 type ApprovalObservation = NonNullable<DemandRecord['approvalObservations']>[number]
 type TimeSpan = { from: number; to: number }
@@ -158,7 +162,7 @@ export function goalExecutionRows(demand: TimelineSource): Row[] {
       result: 'Original dispatch association verified', reference: attempt.sourceMessageId })
     if (attempt.report) row.events.push({ id: 'report', at: attempt.report.submittedAt, label: 'Report recorded', compact: 'Report', kind: 'report',
       result: 'Worker report saved', actor: attempt.report.authorAgentSessionId + ' · ' + delegationWorkerHostId(attempt),
-      reference: attempt.report.replyMessageId, note: attempt.report.grounding.summary })
+      reference: attempt.report.replyMessageId, note: attempt.report.grounding.summary, frames: goalReportFrames(demand.id, attempt) })
     if (attempt.collection) {
       const { operationId, collector, collectedAt } = attempt.collection
       row.events.push({ id: 'collection', at: collectedAt, label: 'Report collected', kind: 'report', result: 'Original report collected',
@@ -277,20 +281,25 @@ function TimelineEventButton({ event, open, detailsId, style, caption, onOpen }:
   event: TimelineEvent; open: boolean; detailsId: string; style?: CSSProperties | undefined; onOpen: (trigger: HTMLButtonElement) => void
 }) {
   const recap = style && event.kind === 'report' && event.note ? timelineExcerpt(event.note) : undefined
+  const frames = style && event.frames?.length ? event.frames : undefined
   const preview = useWorkbenchNameTooltip(event.label, [eventTime.format(event.at), event.actor || unknownActor, event.result,
-    recap, event.approval && approvalDelivery[event.approval.delivery]].filter(Boolean).join(' · '), open,
+    recap, event.approval && approvalDelivery[event.approval.delivery]].filter(Boolean).join(' · '), open || !!frames,
     { placement: 'top', pointerPassThrough: true })
   return <><button type="button" className={style ? 'goal-execution-time__point' : 'goal-execution-time__receipt'}
     {...preview.props} data-timeline-at={event.at} data-goal-time-event={event.label} data-goal-time-event-id={event.id}
     data-goal-time-kind={event.kind ?? 'receipt'}
     data-goal-time-participant={event.participant} style={style}
-    aria-label={style ? event.label : undefined} aria-description={recap} aria-expanded={open} aria-controls={open ? detailsId : undefined}
+    aria-label={style ? event.label : undefined} aria-description={frames ? [recap, 'Report images', ...frames.map(frame => frame.label)].join(' · ') : recap} aria-expanded={open} aria-controls={open ? detailsId : undefined}
     onKeyDown={e => { if (e.key === 'Escape' && wasWindowOverlayDismissed(e.nativeEvent)) e.stopPropagation() }}
     onClick={e => { preview.cancelHover(); onOpen(e.currentTarget) }}>
     {caption && <span aria-hidden="true" className={`goal-execution-time__milestone${caption.latest ? ' goal-execution-time__tag' : ''}`}
       data-goal-time-side={caption.side} data-goal-time-kind={event.kind ?? 'receipt'}
       style={{ maxWidth: caption.width }}>{caption.text}</span>}
-    {recap && <span className="goal-execution-time__recap" aria-hidden="true"><bdi>{recap}</bdi></span>}
+    {frames ? <span className="goal-execution-time__recap goal-execution-time__film" aria-hidden="true"
+      style={{ '--goal-frame-count': frames.length } as CSSProperties}>
+      <TimelineFilmStrip frames={frames} popup={!open} />
+      <bdi>{recap || event.label}</bdi>
+    </span> : recap && <span className="goal-execution-time__recap" aria-hidden="true"><bdi>{recap}</bdi></span>}
     {style ? null : <><span className="goal-execution-time__receipt-copy"><span>{event.label}</span>{event.result && event.result !== event.label ? <small>{event.result}</small> : null}</span><time dateTime={new Date(event.at).toISOString()}>{format.format(event.at)}</time></>}
   </button>{preview.content}</>
 }

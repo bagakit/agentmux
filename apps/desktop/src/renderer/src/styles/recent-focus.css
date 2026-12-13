@@ -304,3 +304,36 @@
 .focus-recovery-toggle:hover, .focus-recovery-toggle:focus-visible { background: var(--surface-2); color: var(--text-2); }
 .focus-recovery-toggle[aria-expanded='true'] > svg:first-child { transform: rotate(90deg); }
 .focus-recovery-toggle__count { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+/* Reserve poster space inside the original interval. No geometry depends on
+   the decoded dimensions or on whether the image reader succeeds. */
+.recent-focus__work-label:has(.timeline-film-strip) {
+  display: grid;
+  grid-template-rows: 16px 16px;
+  grid-template-columns: minmax(0, 1fr) min(46%, 154px);
+}
+.recent-focus__work-label:has(.timeline-film-strip[data-count='1']) { grid-template-columns: minmax(0, 1fr) 52px; }
+.recent-focus__work-label:has(.timeline-film-strip[data-count='2']) { grid-template-columns: minmax(0, 1fr) min(46%, 104px); }
+.recent-focus__work-label .timeline-film-strip { grid-area: 1 / 2 / 3 / 3; border-radius: 0 2px 2px 0; }
+.recent-focus__clip-header, .recent-focus__clip-body { min-width: 0; overflow: hidden; }
+.recent-focus__event-preview .timeline-film-preview { margin: 7px 0; }
+@container focus-work (width < 340px) {
+  .recent-focus__work-label:has(.timeline-film-strip) .recent-focus__clip-header time { display: none; }
+}
+@container focus-work (width < 242px) {
+  .recent-focus__work-label:has(.timeline-film-strip) .recent-focus__clip-header span { display: none; }
+}
+@container focus-work (width < 155px) {
+  .recent-focus__work-label:has(.timeline-film-strip) { grid-template-columns: minmax(0, 1fr) 42px; }
+  .recent-focus__work-label:has(.timeline-film-strip) .recent-focus__clip-header { padding: 0 2px; gap: 1px; }
+  .recent-focus__work-label:has(.timeline-film-strip) .recent-focus__clip-header b { font-size: 9px; }
+}
+@container focus-work (width < 114px) {
+  .recent-focus__work-label:has(.timeline-film-strip) .recent-focus__clip-header svg { display: none; }
+  .recent-focus__work-label:has(.timeline-film-strip) .recent-focus__clip-header b { margin-inline: auto; }
+}
+@container focus-work (width < 92px) {
+  .recent-focus__work-label:has(.timeline-film-strip) { display: block; }
+  .recent-focus__work-label .timeline-film-strip { display: none; }
+  .recent-focus__work-label:has(.timeline-film-strip) .recent-focus__clip-header svg { display: block; }
+}

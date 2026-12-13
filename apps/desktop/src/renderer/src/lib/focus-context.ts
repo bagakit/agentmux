@@ -1,4 +1,4 @@
-import { focusClipCues, EMPTY_CLIP_CUES, type FocusClipCue } from './focus-work-clips'
+import { focusClipCues, EMPTY_CLIP_CUES, type FocusClipCue, type FocusFrameSource } from './focus-work-clips'
 import { agentStatusRefreshAt } from './agent-status-decay'
 import { changedTimelineIds } from './session-timeline-patch'
 import { sessionPresentationReplacementPosition } from './session-presentation'
@@ -284,17 +284,18 @@ function focusSummaryRecords(timeline: AgentTimelineSnapshot) {
 }
 // Only unopened tracks with visible work ask for this compact projection.
 // Track changes are local. Unrelated directory and preview reads pay no clip cost.
-export function createFocusClipSelector() {
+export function createFocusClipSelector(framesFor?: FocusFrameSource) {
   let stamp: FocusTimelineStamp | undefined
   let previous: readonly FocusClipCue[] = EMPTY_CLIP_CUES
   return (timeline: AgentTimelineSnapshot | undefined) => {
     if (sameTimelineStamp(stamp, timeline)) return previous
     stamp = focusTimelineStamp(timeline)
     const next = timeline && timeline.items.some(item => item.kind === 'user_message' || item.kind === 'assistant_message')
-      ? focusClipCues(focusSummaryRecords(timeline), timeline.agentSessionId) : EMPTY_CLIP_CUES
+      ? focusClipCues(focusSummaryRecords(timeline), timeline.agentSessionId, framesFor) : EMPTY_CLIP_CUES
     if (previous.length !== next.length || next.some((cue, index) => {
       const old = previous[index]!
-      return cue.at !== old.at || cue.runId !== old.runId || cue.source !== old.source || cue.text !== old.text || cue.image !== old.image
+      return cue.at !== old.at || cue.runId !== old.runId || cue.source !== old.source || cue.text !== old.text || cue.image !== old.image ||
+        cue.frames?.length !== old.frames?.length || cue.frames?.some((frame, i) => frame.key !== old.frames?.[i]?.key)
     })) previous = next
     return previous
   }

@@ -1,3 +1,5 @@
+import { TimelineFilmStrip } from './TimelineFilm'
+import { focusFilmFrames } from '../lib/focus-film-resource'
 import { formatDuration } from '@agentmux/client-ui/conversation-time'
 import { COLLECTED_REPLY_TITLE } from '@agentmux/client-ui/conversation-sources'
 import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
@@ -320,18 +322,19 @@ function FocusWorkLabel({ start, through, known, end, time, cue }: {
   const range = (known ? '' : 'Observed ') + time.minuteClock(start) + (complete ? ' – ' + (end === 'current' ? 'Now' : time.minuteClock(through)) : '')
   const Icon = cue ? cue.source === 'Query' ? ThemeConversationIncomingIcon : ThemeConversationOutgoingIcon : ThemeObjectActivityIcon
   return <span className="recent-focus__work-label" aria-hidden="true">
+    {cue?.frames?.length ? <TimelineFilmStrip frames={cue.frames} /> : null}
     <span className="recent-focus__clip-header">
       <Icon size={11} /><span>{cue?.source ?? (end === 'current' ? 'Working' : 'Work')}</span>
       {cue && <time>{range}</time>}<b>{duration}</b>
     </span>
     <span className="recent-focus__clip-body">
-      {cue?.image && <ThemeFileImageIcon size={12} />}<span dir="auto">{cue?.text ?? range}</span>
+      {cue?.image && !cue.frames && <ThemeFileImageIcon size={12} />}<span dir="auto">{cue?.text ?? range}</span>
     </span>
   </span>
 }
 
 function clipDescription(cue: FocusClipCue | undefined) {
-  return cue ? `, ${cue.source} during this interval${cue.image ? ' with image' : ''}, ${cue.text}` : ''
+  return cue ? `, ${cue.source} during this interval${cue.frames ? `, ${cue.frames.length} image${cue.frames.length > 1 ? 's, use left or right arrow to preview' : ''}` : cue.image ? ' with image' : ''}, ${cue.text}` : ''
 }
 
 const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMessages, mountedMessages, recordedMessageTracks, retainedWork, observeWork, observing, window, now, scaleWidth, lanePath, laneProject, laneSummary, time, onSelect, onPreview, onDismiss, onInspect, onInspectWork, onPresence, onEvent, onEventChanged, onCurrentPresence }: {
@@ -445,14 +448,17 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   // The shared reader owns any opened partition, including an empty one.
   // Only an unopened current track may use its own accepted compact Timeline.
   const needsCues = !!work || workIntervals.length > 0
-  const selectCues = useMemo(createFocusClipSelector, [sessionId])
+  const framesFor = useMemo(() => trackHost && observing && !originalSource
+    ? (record: ConversationRecord) => focusFilmFrames(record, trackHost, originalSource) : undefined,
+  [trackHost, observing, originalSource])
+  const selectCues = useMemo(() => createFocusClipSelector(framesFor), [sessionId, framesFor])
   const compactCues = useObservedAppStore('timeTrack', observing, scope, state =>
     needsCues && !nativeMessages && context && localIdentity && canonicalSessionId
       ? selectCues(focusTimelineForSession(state.timelines[sessionId], canonicalSessionId)) : EMPTY_CLIP_CUES)
   const cues = useMemo(() => !needsCues ? EMPTY_CLIP_CUES : nativeMessages
-    ? focusClipCues(trackRecords, canonicalSessionId ?? sessionId)
+    ? focusClipCues(trackRecords, canonicalSessionId ?? sessionId, framesFor)
     : context?.access ? selectCues(focusTimelineForSession(timeline, canonicalSessionId)) : compactCues,
-  [needsCues, nativeMessages, trackRecords, canonicalSessionId, sessionId, context?.access, selectCues, timeline, timeline?.revision, timeline?.items, timeline?.stream, compactCues])
+  [needsCues, nativeMessages, trackRecords, canonicalSessionId, sessionId, context?.access, selectCues, timeline, timeline?.revision, timeline?.items, timeline?.stream, compactCues, framesFor])
   const entered = work?.enteredAt
   const { matches, currentCue } = useMemo(() => {
     const fallback = entered === undefined ? undefined : { startAt: entered, end: 'current' as const, endAt: null, run: runId ? { runId } : context?.runId ? { runId: context.runId } : undefined }

@@ -1,3 +1,5 @@
+import { splitPastedImageReferences } from '@agentmux/core/pasted-images'
+import type { TimelineFrame } from './timeline-film'
 import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import type { AgentConversationRecord } from '@agentmux/core/conversation'
 import { capturedTimelineExcerpt } from '@agentmux/core/timeline'
@@ -10,13 +12,16 @@ export type FocusClipCue = {
   source: 'Query' | 'Reply'
   text: string
   image: boolean
+  frames?: readonly TimelineFrame[]
 }
 
 export const EMPTY_CLIP_CUES: readonly FocusClipCue[] = []
 
-/** Use the public conversation attribution. Keep no body, image reference or
- * resource reader in the track. The time proves coincidence, not causation. */
-export function focusClipCues(records: readonly AgentConversationRecord[], sessionId: string): readonly FocusClipCue[] {
+export type FocusFrameSource = (record: AgentConversationRecord) => readonly TimelineFrame[]
+
+/** The time proves coincidence, not causation. Only eligible records can
+ * contribute a lazy resource reference. This projection never reads bytes. */
+export function focusClipCues(records: readonly AgentConversationRecord[], sessionId: string, framesFor?: FocusFrameSource): readonly FocusClipCue[] {
   const cues: FocusClipCue[] = []
   for (const record of records) {
     const { original, author, contentParts, input, recordedAt: at } = record
@@ -36,13 +41,17 @@ export function focusClipCues(records: readonly AgentConversationRecord[], sessi
     if (contentParts.some(hidden) || input?.contentParts.some(hidden) || native?.contentParts.some(hidden)) continue
     const key = captured?.inputRef ?? native?.conversation?.adoptedInput?.key ?? input?.inputRef
     if (key && key.agentSessionId !== sessionId) continue
-    const image = !!(input?.inputImages?.length || hints?.displayHasImage ||
+    const frames = framesFor?.(record)
+    const image = !!(frames?.length || input?.inputImages?.length || hints?.displayHasImage ||
       contentParts.some(part => part.kind === 'resource' && part.resourceType === 'image'))
     // Parse the complete reading envelope before clipping. Its declaration
     // is presentation only and never supplies missing author or Run evidence.
     const body = parseAgentMuxMessagePrefix(record.content)?.body ?? record.content
-    const text = capturedTimelineExcerpt(body)?.replace(/\s+/gu, ' ').trim() || (image ? 'Image attachment' : '')
-    if (text) cues.push({ at, runId: key?.expectedRun.runId ?? hints?.displayRunId, source: query ? 'Query' : 'Reply', text, image })
+    const excerpt = body.includes('/.agentmux/pasted/')
+      ? splitPastedImageReferences(body.slice(0, 16384)).flatMap(part => part.kind === 'text' ? [part.text] : []).join(' ')
+      : body
+    const text = capturedTimelineExcerpt(excerpt)?.replace(/\s+/gu, ' ').trim() || (image ? 'Image attachment' : '')
+    if (text) cues.push({ at, runId: key?.expectedRun.runId ?? hints?.displayRunId, source: query ? 'Query' : 'Reply', text, image, ...(frames?.length ? { frames } : {}) })
   }
   return cues.length ? cues.sort((a, b) => a.at - b.at) : EMPTY_CLIP_CUES
 }
@@ -68,7 +77,18 @@ export function matchFocusClipCues<T extends ClipSpan>(spans: T[], cues: readonl
       if (owner) { owner = undefined; break }
       owner = span
     }
-    if (owner && result.get(owner)?.source !== 'Query') result.set(owner, cue)
+    if (!owner) continue
+    const prior = result.get(owner)
+    const caption = prior?.source === 'Query' ? prior : cue
+    if (!prior?.frames && !cue.frames) { result.set(owner, caption); continue }
+    // Keep the first query as caption, but preserve other same-interval
+    // attachments in time order. The strip and viewer share a six-frame cap.
+    const frames = [...prior?.frames ?? []]
+    for (const frame of cue.frames ?? []) {
+      if (frames.length === 6) break
+      if (!frames.some(other => other.key === frame.key)) frames.push(frame)
+    }
+    result.set(owner, { ...caption, image: true, frames })
   }
   return result
 }
