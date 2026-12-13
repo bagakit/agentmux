@@ -18,19 +18,17 @@ import type { SpaceIconTarget } from '../lib/space-object-appearance'
 import { ProjectActivity } from './ProjectActivity'
 import { useDirectorySessions } from '../lib/workbench-session-subscriptions'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { PROJECT_RAIL_DENSITY_DEFAULT, type ProjectRailDensity, type WorkspaceRecord, type SessionSnapshot } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import {
   projectRailNavigation, projectRailNodes,
   removeProjectWorkspaces,
-  workspaceProjectId,
-  type WorkspaceProject
+  workspaceProjectId
 } from '../lib/workspace-projects'
 import { rowAttention, rowAttentionLabel } from '../lib/row-attention'
 import { agentActivityCounts } from '../lib/project-board'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
-import { openProjectBranches } from '../lib/project-branch-navigation'
 import { originalSpaceWorkspace } from '../lib/original-space-navigation'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { TopicCategoryDialog } from './TopicCategoryDialog'
@@ -48,14 +46,12 @@ import { SpaceFolderImages } from './SpaceFolderIcon'
 import { ProjectRailRow } from './ProjectRailRow'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { SidebarToggleChrome, WindowSidebarLayoutContext } from './TopRowChrome'
-import * as DropdownMenu from './HoverDropdownMenu'
+import { PinnedBranchRows } from './ProjectPinnedBranches'
 import { matchesProjectQuery, matchesSpaceQuery, navigateSpaceTree } from '../lib/space-tree-navigation'
 import { folderLastActivityAt } from '../lib/space-folder-icon-recency'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 
 const TopicIcon = semanticIconComponent('object.topic')
-const ThemeActionPinIcon = semanticIconComponent('action.pin')
-const ThemeActionUnpinIcon = semanticIconComponent('action.unpin')
 const ThemeObjectLinkIcon = semanticIconComponent('object.link')
 const ThemeActionSearchIcon = semanticIconComponent('action.search')
 const ThemeActionClearIcon = semanticIconComponent('action.clear')
@@ -345,8 +341,9 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         </ProjectRailRow>
         {overview?.pinnedTopics.length ? <PinnedProjectTopics entry={overview} depth={depth} onChangeIcon={changeIcon} /> : null}
         {category?.readError ? <div className="surface-inline-error" role="status">{category.readError}</div> : null}
-        {folder && pinnedBranches?.map(branchName =>
-          <PinnedBranch key={branchName} project={folder} branch={branchName} depth={depth + 1} />)}
+        {folder && pinnedBranches?.length
+          ? <PinnedBranchRows surface="sidebar" project={folder} branches={pinnedBranches} depth={depth + 1} />
+          : null}
       </div>
     }}</ProjectPresence>
   }
@@ -474,55 +471,6 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       />
     </aside>
   )
-}
-
-// A pin identifies a branch within one Project. It may have no registered checkout or several.
-function PinnedBranch({ project, branch, depth }: { project: WorkspaceProject; branch: string; depth: number }) {
-  const displayPath = usePathDisplay()
-  const sidebars = useContext(WindowSidebarLayoutContext)
-  const matches = project.workspaces.filter(workspace => workspace.branch === branch)
-  const target = matches.length === 1 ? matches[0] : undefined
-  const detail = target ? displayPath(target.path, target.hostId)
-    : matches.length ? 'Choose a worktree' : 'No registered worktree · Find this branch in Git'
-  const style = { '--rail-depth': depth } as CSSProperties
-
-  function open(workspaceId: string) {
-    const state = useAppStore.getState()
-    return state.selectWorkspace(workspaceId).catch(state.reportError)
-  }
-
-  const row = <button type="button" className="project-rail-row project-rail-row--pinned-child"
-    data-space-nav={`pin:${project.id}:${branch}`} data-space-parent={project.id} data-space-pin-owner={project.id}
-    aria-label={branch} aria-description={detail} title={`${branch}\n${detail}`} style={style}
-    onClick={target ? () => void open(target.id) : undefined}>
-    <span className="project-rail-row__icon" aria-hidden="true"><ThemeActionPinIcon size={11} /></span>
-    <span className="project-rail-row__identity"><strong>{branch}</strong>{!target ? <small>{matches.length ? 'Choose…' : 'Find…'}</small> : null}</span>
-  </button>
-  return <div className="project-rail-entry" style={style}>
-    <div className="project-rail-row-shell" style={style}>
-      {target ? row : <DropdownMenu.Root>
-        {/* The tree owns vertical navigation. Enter and Space still open the chooser. */}
-        <DropdownMenu.Trigger asChild onKeyDown={event => { if (event.key === 'ArrowDown') event.preventDefault() }}>
-          {row}
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal>
-          <DropdownMenu.Content className="tab-context-menu branch-pin-menu" collisionPadding={8} align="start">
-            <DropdownMenu.Label className="tab-context-menu__heading">{branch} · {matches.length ? 'Choose worktree' : 'No registered worktree'}</DropdownMenu.Label>
-            {matches.map(workspace => <DropdownMenu.Item key={workspace.id} className="tab-context-menu__item"
-              onSelect={() => void open(workspace.id)}>{displayPath(workspace.path, workspace.hostId)}</DropdownMenu.Item>)}
-            <DropdownMenu.Item className="tab-context-menu__item" onSelect={() => void openProjectBranches(project.preferredWorkspaceId, sidebars?.revealTools).catch(useAppStore.getState().reportError)}>
-              Open Branches in {project.name}
-            </DropdownMenu.Item>
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>}
-      <IconButton type="button" className="branch-pin-remove" title={`Unpin ${branch}`} aria-label={`Unpin ${branch}`}
-        onClick={event => {
-          event.currentTarget.closest('[data-space-folder]')?.querySelector<HTMLButtonElement>('[data-space-nav]')?.focus({ preventScroll: true })
-          useAppStore.getState().togglePinnedItem(project.id, branch)
-        }}><ThemeActionUnpinIcon size={12} /></IconButton>
-    </div>
-  </div>
 }
 
 function ProjectPresence({ workspaces, hidden, visible, children }: {
