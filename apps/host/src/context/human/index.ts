@@ -65,7 +65,7 @@ export class HumanContext {
       if (page.events.some(event => event.threadId !== threadId))
         throw new AgentMuxError('The connector returned messages outside this topic.', 'CONTROL_PROTOCOL_ERROR')
       const saved = this.store.appendTopic(request, position, page)
-      await this.store.people.refresh(saved, page.events, channel, () => caller.assertCurrent(), caller.signal)
+      if (page.events.length) void this.store.people.refresh(saved, page.events, channel, caller.signal)
       return saved
     } catch (error) {
       this.store.abandonTopic(request, position)
@@ -135,7 +135,9 @@ export class HumanContext {
     }
     await current()
     const saved = this.store.append(access,prior,page)
-    if (explicit && saved) await this.store.people.refresh(saved, page.events, channel, current, signal)
+    // Only an ordinary manual check may supplement an old archive from its
+    // latest messages. An empty backfill (including a continuation) has no authors.
+    if (explicit && saved && (page.events.length || !range)) void this.store.people.refresh(saved, page.events, channel, signal)
     return saved
   }
 }

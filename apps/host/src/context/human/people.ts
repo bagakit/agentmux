@@ -29,7 +29,12 @@ function image(value: unknown): value is string {
 // Personal display data only. No joining on names, aliases, or bot identities.
 // Deliberately separate from the archive version, grants and Hook cursors.
 export class PersonalPeople {
+  private readonly stop = new AbortController()
+  private batches = 0
+
   constructor(private readonly db: DatabaseSync, private readonly sources: PersonalSources, private readonly quota?: number) {}
+
+  close() { this.stop.abort() }
 
   read(source: ContextSource, events: readonly Evidence[]): People {
     const local = authors(events)
@@ -57,9 +62,9 @@ export class PersonalPeople {
     return [...people.values()]
   }
 
-  async refresh(saved: HumanSource, events: ContextSignal[], channel: UserContextChannel,
-    assertCurrent: () => Promise<void>, aborted?: AbortSignal) {
-    if (!saved.enabled || saved.retention !== 'full' || this.quota !== undefined || aborted?.aborted) return
+  async refresh(saved: HumanSource, events: ContextSignal[], channel: UserContextChannel, caller?: AbortSignal) {
+    if (!saved.enabled || saved.retention !== 'full' || this.quota !== undefined || caller?.aborted || this.stop.signal.aborted) return
+    let started = false
     // A bare identifier is already present on the page. Without a directory
     // or a display name there is nothing to persist beyond the message.
     if (!channel.senderProfiles && !events.some(event => event.senderName)) return
@@ -84,7 +89,9 @@ export class PersonalPeople {
         ON CONFLICT(account,sender) DO UPDATE SET name=excluded.name,observed=excluded.observed
         WHERE excluded.name IS NOT NULL AND (name IS NULL OR observed<excluded.observed)`)
         .run(...values.flatMap(row => [account, row.senderId, row.senderName ?? null, row.at]))
-      if (!channel.senderProfiles) return
+      // No backlog. A saturated Host still keeps local names and may try again
+      // on a later explicit check. Profile requests never own the page receipt.
+      if (!channel.senderProfiles || this.batches >= 2) return
       const now = Date.now()
       const ids = this.db.prepare(`SELECT sender FROM personal_people WHERE account=?
         AND sender IN (${Array(authorsOnPage.size).fill('?').join(',')})
@@ -93,20 +100,23 @@ export class PersonalPeople {
       if (!ids.length) return
       this.db.prepare(`UPDATE personal_people SET checked=? WHERE account=? AND sender IN (${ids.map(() => '?').join(',')})`)
         .run(now,account,...ids)
-      const deadline = AbortSignal.timeout(4000)
-      const signal = aborted ? AbortSignal.any([aborted,deadline]) : deadline
-      const current = async () => {
-        await assertCurrent()
+      // The original caller has just authorized and committed this exact page.
+      // A successful one-shot Unix RPC closes its socket. The remaining cache
+      // fill belongs to the Host and must still match the saved source policy.
+      const { generation } = this.sources.access(source, undefined, saved.revision)
+      const signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(4000)])
+      const check = () => {
         signal.throwIfAborted()
-        this.sources.checkpoint(source, { expectedRevision: saved.revision })
+        this.sources.access(source, generation)
       }
-      await current()
+      this.batches++
+      started = true
       const records = await Promise.race([
-        channel.senderProfiles({ ...source }, [...ids], current, signal),
+        channel.senderProfiles({ ...source }, [...ids], async () => check(), signal),
         new Promise<undefined>(resolve => signal.addEventListener('abort', () => resolve(undefined), { once:true }))
       ])
       if (!records || records.length > ids.length) return
-      await current()
+      check()
       const write = this.db.prepare(`UPDATE personal_people SET name=coalesce(?,name),image=coalesce(?,image),observed=?
         WHERE account=? AND sender=? AND checked=?`)
       const allowed = new Set(ids)
@@ -120,5 +130,6 @@ export class PersonalPeople {
       this.db.exec(`UPDATE personal_people SET image=NULL,checked=NULL WHERE (account,sender) IN
         (SELECT account,sender FROM personal_people WHERE image IS NOT NULL ORDER BY checked DESC LIMIT -1 OFFSET 256)`)
     } catch { /* Optional enrichment cannot invalidate a committed page. */ }
+    finally { if (started) this.batches-- }
   }
 }
