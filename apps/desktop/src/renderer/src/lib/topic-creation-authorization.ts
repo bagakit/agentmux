@@ -3,22 +3,27 @@ import type { TopicCategory } from '@agentmux/core/control'
 import type { ProjectOverview } from './project-topic-navigation'
 import type { AppConfig, WorkspaceRecord } from '../../../shared/contracts'
 
-export function defaultTopicProject(categories: readonly TopicCategory[]) {
-  return categories.find(category =>
+const defaults = new WeakMap<readonly TopicCategory[], { project: TopicCategory | undefined; label: string }>()
+
+function defaultProjectInfo(categories: readonly TopicCategory[]) {
+  const cached = defaults.get(categories)
+  if (cached) return cached
+  const project = categories.find(category =>
     category.hostId === 'local' && category.categoryId === INBOX_CATEGORY_ID)
+  const title = project?.title && !project.readError ? inboxProjectTitle(project.categoryId, project.title) : INBOX_TITLE
+  const label = categories.some(other => other.spaceId !== project?.spaceId && other.title === title)
+    ? `${title} (default)` : title
+  const info = { project, label }
+  defaults.set(categories, info)
+  return info
 }
 
-const projectLabels = new WeakMap<readonly TopicCategory[], string>()
+export function defaultTopicProject(categories: readonly TopicCategory[]) {
+  return defaultProjectInfo(categories).project
+}
 
 export function defaultTopicProjectName(state: { topicCategories: readonly TopicCategory[] }): string {
-  const cached = projectLabels.get(state.topicCategories)
-  if (cached !== undefined) return cached
-  const project = defaultTopicProject(state.topicCategories)
-  const title = project?.title && !project.readError ? inboxProjectTitle(project.categoryId, project.title) : INBOX_TITLE
-  const label = state.topicCategories.some(other => other.spaceId !== project?.spaceId && other.title === title)
-    ? `${title} (default)` : title
-  projectLabels.set(state.topicCategories, label)
-  return label
+  return defaultProjectInfo(state.topicCategories).label
 }
 
 export function topicCreationIssue(
