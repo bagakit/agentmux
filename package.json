@@ -31,6 +31,7 @@
     "test:nightly": "node scripts/run-nightly.mjs",
     "benchmark:daemon-cutover": "pnpm --filter @agentmux/core benchmark:daemon-cutover",
     "benchmark:daemon-cutover:smoke": "pnpm --filter @agentmux/core benchmark:daemon-cutover:smoke",
+    "lint:ui": "vitest run apps/desktop/test/surface-selection-contract.test.ts apps/desktop/test/stylesheet-organisation.test.ts",
     "lint:test-source-assertions": "node scripts/lint-test-source-assertions.mjs",
     "verify:docs": "node --test scripts/verify-docs.node-test.mjs && node scripts/verify-docs.mjs",
     "verify:quality-gates": "node --test scripts/provider-release-policy.node-test.mjs && node scripts/verify-quality-gates.mjs",
@@ -49,6 +50,7 @@
     "github-slugger": "2.0.0",
     "marked": "16.4.2",
     "parse5": "8.0.1",
+    "postcss": "8.5.26",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0",
     "yaml": "2.9.0"
