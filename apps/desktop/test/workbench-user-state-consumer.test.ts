@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { access, mkdtemp, rm, unlink } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
@@ -25,32 +25,32 @@ beforeEach(async () => { vi.resetModules(); window.localStorage.clear(); root = 
 afterEach(async () => { dispose?.(); dispose = undefined; vi.restoreAllMocks(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 }) })
 
 async function fixture(initial = 'Original unsent draft', unreadable = false, question?: { attempt: DesktopQuestionReplyAttempt; beforeSnapshot?: boolean },
-  queues?: AgentSteerQueueEntry[], withSpatialGraph = true) {
+  queues?: AgentSteerQueueEntry[], withSpatialGraph = true, directory = root) {
   const { useAppStore: store } = await import('../src/renderer/src/store')
   const { api } = await import('../src/renderer/src/lib/api')
   const { createWorkbenchTab } = await import('../src/renderer/src/lib/workbench-tabs')
   const { desktopSpatialGraph } = await import('../src/renderer/src/lib/desktop-spatial-state')
   const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private storage proof' }], executors: {},
-    workspaces: [{ id: 'original-workspace', name: 'Private proof', hostId: 'local', path: root, kind: 'folder' }],
+    workspaces: [{ id: 'original-workspace', name: 'Private proof', hostId: 'local', path: directory, kind: 'folder' }],
     appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
   const session: SessionSnapshot = { id: 'original-agent', kind: 'agent', providerId: 'codex', executorId: 'original-executor',
-    hostId: 'local', workspacePath: root, label: 'Original Agent', createdAt: 1, updatedAt: 1, processState: 'running', agentSessionUpdatedAt: 1, promptSubmissionPredecessor: null,
+    hostId: 'local', workspacePath: directory, label: 'Original Agent', createdAt: 1, updatedAt: 1, processState: 'running', agentSessionUpdatedAt: 1, promptSubmissionPredecessor: null,
     status: { state: 'working', source: 'native-hook', observedAt: 1 }, latestOutputBytes: 0,
     capabilities: { terminal: true, timeline: 'complete-events', permission: 'respond', providerResume: true, replyCorrelation: 'none' },
     control: { kind: 'agent', hostId: 'local', agentSessionId: 'original-agent', run: { runId: 'original-run' } } }
   const tab = createWorkbenchTab('original-tab', { regionId: 'original-region', kind: 'agent', phase: 'attached', workspaceId: 'original-workspace', sessionId: session.id })
   store.setState({ config, tabs: { [tab.id]: tab }, layouts: { 'original-workspace': createWorkspaceLayout('original-group', [tab.id]) },
     sessions: [session], activeWorkspaceId: 'original-workspace', agentComposerDrafts: {} })
-  const spatial = new AgentMuxSpatialStateStore(join(root, 'spatial-state.json'))
+  const spatial = new AgentMuxSpatialStateStore(join(directory, 'spatial-state.json'))
   if (withSpatialGraph) await spatial.commit({ expectedRevision: 0, graph: desktopSpatialGraph(store.getState(), []) })
-  const user = new WorkbenchUserStateStore(join(root, 'workbench-user-state.json'))
+  const user = new WorkbenchUserStateStore(join(directory, 'workbench-user-state.json'))
   if (question) {
     const key = questionReplyKey(session.id, question.attempt.input)
     await user.write(JSON.stringify({ state: { agentComposerDrafts: { 'original-region': initial }, questionReplies: { [session.id]: { [key]: question.attempt } },
       questionReplyDrafts: { [session.id]: { [key]: [{ questionId: 'original-q', answer: 'Later edited draft stays separate' }] } } }, version: 1 }))
     if (question.beforeSnapshot) session.promptInputNotApplied = { submissionId: question.attempt.input.operationId, run: session.control.run }
   }
-  window.localStorage.setItem('agentmux-workbench-v1', JSON.stringify({ state: { agentComposerDrafts: { 'original-region': initial } }, version: 1 }))
+  if (withSpatialGraph || directory === root) window.localStorage.setItem('agentmux-workbench-v1', JSON.stringify({ state: { agentComposerDrafts: { 'original-region': initial } }, version: 1 }))
   if (unreadable) await user.write(JSON.stringify({ state: { agentComposerDrafts: { 'original-region': initial } }, version: 1 }))
   if (queues) await user.write(JSON.stringify({ state: { agentComposerDrafts: { [session.id]: initial },
     agentSteerQueues: { [session.id]: queues } }, version: 1 }))
@@ -66,7 +66,8 @@ async function fixture(initial = 'Original unsent draft', unreadable = false, qu
   vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], recoveryCandidates: [] })
   vi.spyOn(api.sessions, 'refresh').mockResolvedValue(session)
   vi.spyOn(api.sessions, 'stop').mockResolvedValue(undefined)
-  if (question) { vi.spyOn(api.sessions, 'replyQuestion'); vi.spyOn(api.sessions, 'submitPrompt') }
+  if (question) vi.spyOn(api.sessions, 'replyQuestion')
+  vi.spyOn(api.sessions, 'submitPrompt')
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   vi.spyOn(api.spatial, 'read').mockImplementation(() => spatial.readForLayout())
   vi.spyOn(api.spatial, 'commit').mockImplementation(value => spatial.commit(value))
@@ -385,29 +386,47 @@ it('actual Store moves input and draft in one small native transaction beside a 
     status: 'deferred', awaitingExplicitSend: true }
   const coldId = 'historical-confirmed'
   const cold: AgentSteerQueueEntry = { ...confirmedLocalInput(coldId, 'Cold archive content '.repeat(480_000)), archived: true }
-  const f = await fixture('Existing draft\n', false, undefined, [cold, moved])
+  const directory = process.env.AGENTMUX_TEST_DRAFT_STORE
+  const reopening = process.env.AGENTMUX_TEST_DRAFT_PHASE === 'reopen'
+  if (reopening) {
+    if (!directory) throw new Error('Missing private draft fixture')
+    const writer = Number(readFileSync(join(directory, 'writer.pid'), 'utf8'))
+    expect(writer).toBeGreaterThan(0)
+    expect(writer).not.toBe(process.pid)
+  }
+  const f = reopening ? await fixture('', false, undefined, undefined, false, directory)
+    : await fixture('Existing draft\n', false, undefined, [cold, moved], true, directory)
   const sid = f.session.id
-  expect(f.store.getState().agentSteerQueues[sid]?.map(entry => entry.operationId)).toEqual([moved.operationId])
-  const { prepareRendererUpdate } = await import('../src/renderer/src/store')
-  await prepareRendererUpdate('quit')
-  const writer = vi.mocked(f.api.ui.writeWorkbenchState)
-  writer.mockClear()
-  await f.store.getState().moveQueuedAgentSteerToDraft(sid, moved.operationId, moved.text, run.runId)
-  expect(writer).toHaveBeenCalledOnce()
-  const raw = writer.mock.calls[0]![0]
-  expect(Buffer.byteLength(raw)).toBeLessThan(32_768)
-  const input = JSON.parse(raw)
-  expect(input.state.agentSteerQueues).toBeUndefined()
-  expect(input.state.agentComposerDrafts[sid]).toBe('Existing draft\n\n\n' + moved.text)
-  expect(input.inputQueueDelta.changes).toEqual([{ ownerKey: sid, order: [moved.operationId], remove: [],
-    upsert: [{ operationId: moved.operationId, entry: { ...moved, archived: true, movedToDraft: true } }] }])
+  const expectedDraft = 'Existing draft\n\n\n' + moved.text
+  if (reopening) {
+    const snapshot = f.store.getState()
+    expect(snapshot.agentComposerDrafts[sid]).toBe(expectedDraft)
+    expect(snapshot.sessions.find(value => value.id === sid)?.control).toEqual(f.session.control)
+  } else {
+    expect(f.store.getState().agentSteerQueues[sid]?.map(entry => entry.operationId)).toEqual([moved.operationId])
+    const { prepareRendererUpdate } = await import('../src/renderer/src/store')
+    await prepareRendererUpdate('quit')
+    const writer = vi.mocked(f.api.ui.writeWorkbenchState)
+    writer.mockClear()
+    await f.store.getState().moveQueuedAgentSteerToDraft(sid, moved.operationId, moved.text, run.runId)
+    expect(writer).toHaveBeenCalledOnce()
+    const raw = writer.mock.calls[0]![0]
+    expect(Buffer.byteLength(raw)).toBeLessThan(32_768)
+    const input = JSON.parse(raw)
+    expect(input.state.agentSteerQueues).toBeUndefined()
+    expect(input.state.agentComposerDrafts[sid]).toBe('Existing draft\n\n\n' + moved.text)
+    expect(input.inputQueueDelta.changes).toEqual([{ ownerKey: sid, order: [moved.operationId], remove: [],
+      upsert: [{ operationId: moved.operationId, entry: { ...moved, archived: true, movedToDraft: true } }] }])
+    if (directory) writeFileSync(join(directory, 'writer.pid'), String(process.pid), { flag: 'wx' })
+  }
   const reopened = new WorkbenchUserStateStore(f.user.path)
   const saved = JSON.parse((await reopened.read())!).state
-  expect(saved.agentComposerDrafts[sid]).toBe(input.state.agentComposerDrafts[sid])
+  expect(saved.agentComposerDrafts[sid]).toBe(expectedDraft)
   expect(saved.agentSteerQueues[sid]).toEqual([{ ...moved, archived: true, movedToDraft: true }])
   const archive = await reopened.readInputArchive({ ownerKey: sid, operationId: coldId })
   expect(archive.entries).toHaveLength(1)
   expect(archive.entries[0]?.entry.text === cold.text).toBe(true)
+  expect(f.api.sessions.submitPrompt).not.toHaveBeenCalled()
   expect(f.api.sessions.stop).not.toHaveBeenCalled()
 })
 
@@ -665,11 +684,12 @@ it.each(['Tab', 'split Region'] as const)('keeps the accepted %s close when orig
   const closeOwner = createDesktopWorkbenchCloseOwner({ store: f.user, bridge, runtime: { prepareWorkbenchCloseTerminal: unexpectedLifecycle,
     callOriginalCore: unexpectedLifecycle }, closeBrowser: unexpectedLifecycle,
     authority: () => ({ ownerId: 'close-owner', endpoint: 'original-endpoint', documentGeneration: 'original-window' }) })
-  vi.spyOn(f.api.workbenchClose, 'call').mockImplementation((method, input) => closeOwner.call(method, input, { actor: { kind: 'user', id: 'original-user' } }))
+  vi.spyOn(f.api.workbenchClose, 'call').mockImplementation((method, input) => closeOwner.call(method, input, { actor: { kind: 'user', id: 'original-user' }, originalContext: {} }))
 
-  const held = Promise.withResolvers<void>()
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
   const commit = vi.mocked(f.api.spatial.commit)
-  commit.mockImplementation(async input => { await held.promise; return f.spatial.commit(input) })
+  commit.mockImplementation(async input => { await held; return f.spatial.commit(input) })
   const closing = target === 'Tab' ? f.store.getState().closeTab(workspaceId, groupId, extra.id)
     : f.store.getState().closeRegion(workspaceId, survivor, 'closing-split')
   const removed = target === 'Tab' ? { tabId: extra.id, regionId: 'closing-tab-region' } : { tabId: survivor, regionId: 'closing-split' }
@@ -684,7 +704,7 @@ it.each(['Tab', 'split Region'] as const)('keeps the accepted %s close when orig
     expect(f.store.getState().tabs[survivor]?.regions['original-region']).toMatchObject({ sessionId: f.session.id, phase: 'attached' })
     expect(f.store.getState().sessions.find(session => session.id === f.session.id)?.control).toEqual(f.session.control)
   } finally {
-    held.resolve()
+    release()
     await closing
     bridge.dispose()
   }

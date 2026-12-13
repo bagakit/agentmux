@@ -33,12 +33,12 @@ await verifyRendererSourceMutations({
     { label: 'setup-step-lost', file: projection,
       before: "preflight: 'A required setup check did not complete.'", after: "preflight: 'Something happened.'" },
     { label: 'original-action-disconnected', file: pane,
-      before: 'await recoverSession(sessionId, frontendRecoveryIntent.current.operationId)', after: 'await recoverSession(sessionId)' },
+      before: 'await recoverSession(sessionId, operationId)', after: 'await recoverSession(sessionId)' },
     { label: 'original-diagnostic-lost', file: pane,
       before: 'supplement={<>{frontendDiagnostic}{identityNotice}', after: 'supplement={<>{identityNotice}' },
     { label: 'hidden-pane-keeps-waiting', file: pane,
-      before: 'visible={visible && !parked && !historyOpen}\n                title=', after: 'visible={true}\n                title=' },
+      before: 'visible={visible && !historyOpen}\n                title=', after: 'visible={true}\n                title=' },
     { label: 'hidden-primary-stops-visible-presentation', file: pane,
-      before: 'visible: target.visible !== false && !parked, supplement: null', after: 'visible: visible && !parked, supplement: null' }
+      before: 'visible: target.visible !== false, supplement: null', after: 'visible: visible, supplement: null' }
   ].filter(mutation => !frontendJoinOnly || mutation.label.startsWith('hide-pending-native-join') || mutation.label.startsWith('pending-native-join'))
 })

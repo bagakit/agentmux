@@ -44,7 +44,6 @@ let loseSubmitAck: boolean
 let privateQueueDirectory: string, capability: string
 let immediateCapability: boolean
 let selectedImages: FileUploadOwner
-let originalProfileConfig: AppConfig
 
 function emptyProviders(options: { observation: true }): Promise<ProviderCatalogObservation>
 function emptyProviders(): Promise<ProviderCatalogObservation['catalog']>
@@ -171,7 +170,6 @@ beforeEach(async () => {
   const config: AppConfig = { ...structuredClone(DEFAULT_CONFIG), executors: {
     codex: { providerId: 'codex', label: 'Private', command: _hygiene_fixturePath("private/codex"), args: [], env: {}, injectAgentMuxGuide: false }
   }, workspaces: [{ id: 'private', name: 'Fixture', hostId: 'local', path: durable.workspacePath, kind: 'folder' }] }
-  originalProfileConfig = config
   const owning = await owningBridge({ client, store, config })
   runtime = owning.runtime
   disposeIpc = owning.dispose
@@ -399,7 +397,13 @@ it.each(['transport qualification timed out', 'provider has no preparation trans
   expect(original.error).toContain(detail)
   expect(document.body.textContent).toContain('本次准备未完成')
   expect(document.body.textContent).not.toContain('尚未发送，暂无对话位置')
-  expect(document.querySelector<HTMLButtonElement>('[aria-label="编辑这条待发消息"]')?.disabled).toBe(true)
+  const card = document.querySelector(`.composer-pending__card[data-operation-id="${original.operationId}"]`)!
+  await act(async () => card.querySelector<HTMLButtonElement>('[aria-label="查看原消息"]')!.click())
+  const details = card.querySelector('.composer-pending__details')!
+  expect(details.querySelector('.queued-message-body__text')?.textContent).toBe(body)
+  expect(details.querySelector<HTMLButtonElement>('[aria-label="编辑这条待发消息"]')?.disabled).toBe(true)
+  expect(() => useAppStore.getState().editQueuedAgentSteer(ID, original.operationId, body, 'late edit'))
+    .toThrow(expect.objectContaining({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' }))
   expect(bodies()).toEqual([])
   await settled(); expect(submit).toHaveBeenCalledOnce()
   // A per-call preparation refusal grants no replay, but keeps the actual ordinary input path.
@@ -602,11 +606,12 @@ it.each([false, true])('real Core receipt preserves a later Composer draft (lost
 })
 
 it('concurrent Renderer calls join the same original operation after its first input has begun', async () => {
-  const gate = deferred()
+  const started = deferred(), gate = deferred()
   const body = 'one original operation from two Renderer callers'
-  holdInput = async data => { if (terminalBody(data) === body) await gate.promise }
+  holdInput = async () => { started.resolve(); await gate.promise }
   await draft(body); await enter('metaKey')
-  await vi.waitFor(() => expect(bodies()).toEqual([body]))
+  await started.promise
+  expect(bodies()).toEqual([body])
   const original = structuredClone(activeQueue()[0]!)
   const first = submissions()[0]!
   expect(first[3]).toBe(original.operationId)
@@ -735,7 +740,14 @@ it.each([{ oversized: false, edit: false }, { oversized: true, edit: false }, { 
 
 it('freezes the original public author profile through the real App composer and trusted Main producer', async () => {
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
-  originalProfileConfig.profile = { about: '', shareWithAgents: false, displayName: 'Original App person', avatar: 'data:image/png;base64,' + png }
+  // Main can publish a replacement configuration during startup. Exercise its actual owner.
+  const saveProfile = async (displayName: string) => {
+    const current = await api.config.get()
+    const profile = { about: '', shareWithAgents: false, displayName, avatar: 'data:image/png;base64,' + png }
+    await act(async () => { await api.config.save({ ...current, profile }, current) })
+    expect((await api.config.get()).profile?.displayName).toBe(displayName)
+  }
+  await saveProfile('Original App person')
   await draft('Public profile from the original App'); await enter('metaKey'); await settled()
   await waitForReceipt(String(submissions()[0]![3]))
   const record = (await client.sessionTimeline(ID)).items.find(item => item.content === 'Public profile from the original App')!
@@ -744,7 +756,7 @@ it('freezes the original public author profile through the real App composer and
   expect(record.inputRef).toBeDefined()
   const request = { key: record.inputRef!, purpose: 'author-avatar' as const, index: 0, revision: record.authorProfile!.avatar!.revision, maxBytes: 1024 }
   expect(await client.readAgentInputResource(request)).toMatchObject({ status: 'available', purpose: 'author-avatar', dataBase64: png })
-  originalProfileConfig.profile.displayName = 'Changed current person'
+  await saveProfile('Changed current person')
   expect((await client.sessionTimeline(ID)).items.find(item => item.content === record.content)?.authorProfile?.name).toBe('Original App person')
   expect(writes.join('')).toContain('Public profile from the original App')
 })

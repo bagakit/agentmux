@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '../../..')
@@ -46,7 +47,15 @@ if (mode === '--owner') {
     'reuse-stale-database-receipt': 'unchanged receipt metadata'
   })) suite('mutant-' + mutation, 'apps/desktop/test/vitest.workbench-user-state.config.mts', {
     env: { AGENTMUX_USER_OWNER_MUTATION: mutation }, test: proof, failure: proof })
-  suite('native-consumers', 'apps/desktop/test/vitest.workbench-user-storage.config.mts')
+  // Only the isolated directory survives the writer process. The second Renderer
+  // boot must restore the archived original and the draft without a browser copy.
+  const store = mkdtempSync(resolve(tmpdir(), 'amux-draft-reopen-'))
+  const config = 'apps/desktop/test/vitest.workbench-user-storage.config.mts'
+  try {
+    suite('native-consumers', config, { env: { AGENTMUX_TEST_DRAFT_STORE: store, AGENTMUX_TEST_DRAFT_PHASE: 'write' } })
+    suite('native-draft-reopen', config, { file: 'apps/desktop/test/workbench-user-state-consumer.test.ts',
+      test: 'actual Store moves input and draft', env: { AGENTMUX_TEST_DRAFT_STORE: store, AGENTMUX_TEST_DRAFT_PHASE: 'reopen' } })
+  } finally { rmSync(store, { recursive: true, force: true, maxRetries: 5 }) }
   suite('native-ipc', 'apps/desktop/test/vitest.workbench-user-ipc.config.mts')
   suite('batch-regression', 'apps/desktop/test/vitest.draft-persistence.config.mts')
   suite('public-save-receipts', 'apps/desktop/test/vitest.storage-receipts.config.mts')

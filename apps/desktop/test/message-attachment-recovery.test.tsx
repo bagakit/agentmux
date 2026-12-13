@@ -7,6 +7,8 @@ import { expandComposerInput } from '@agentmux/client-ui/composer-semantic-refer
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { api } from '../src/renderer/src/lib/api'
+import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
+import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { consumeInputReceipt, useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
 
 const dom = composerDOM(), session = composerSession(), sid = session.id
@@ -40,7 +42,7 @@ beforeEach(async () => {
   useAppStore.setState({ config: composerConfig, sessions: [session], agentSteerQueues: { [sid]: [original()] },
     agentComposerDrafts: { [sid]: '先前的草稿' }, agentSteerInFlight: {}, agentSteerInFlightPhase: {}, timelines: {} })
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue()
-  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue()
   vi.spyOn(api.sessions, 'rejoinInputWaiting').mockImplementation(async () => unavailable())
   vi.spyOn(api.sessions, 'inspectInput').mockImplementation(async () => stopped())
@@ -136,7 +138,7 @@ it('recovers a lost stop reply after rehydration on a new Run with the original 
   expect(draft().text).toBe('先前的草稿')
   useAppStore.setState({ agentSteerQueues: {}, agentComposerDrafts: {} })
   const storage = useAppStore.persist.getOptions().storage!
-  vi.spyOn(storage, 'getItem').mockResolvedValue({ state: { agentSteerQueues: { [sid]: [recorded] },
+  vi.spyOn(storage, 'getItem').mockResolvedValue({ state: { ...useAppStore.persist.getOptions().partialize!(useAppStore.getState()), agentSteerQueues: { [sid]: [recorded] },
     agentComposerDrafts: { [sid]: '原草稿' } }, version: 1 })
   await useAppStore.persist.rehydrate()
   const newRun = 'next-run'
@@ -149,6 +151,38 @@ it('recovers a lost stop reply after rehydration on a new Run with the original 
   expect(draft().text).toBe('原草稿\n\n' + text)
   expect(api.sessions.rejoinInputWaiting).not.toHaveBeenCalled()
   expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+})
+
+it('finishes a stopped image move to the same Mote after a lost draft ACK and a Run change', async () => {
+  const launcher = useLauncherState.getState(), owner = 'mote-main-start:attachment'
+  const destination = () => useLauncherState.getState().drafts[owner]!
+  const transfer = (runId: string) => useAppStore.getState().moveQueuedAgentSteerToDraft(sid, operationId, text, runId, owner, ref)
+  const checkpoint = desktopUserFragments.checkpoint.bind(desktopUserFragments)
+  try {
+    launcher.setDraft(owner, 'prompt', 'Mote 原稿')
+    let lost = false
+    vi.spyOn(desktopUserFragments, 'checkpoint').mockImplementation(async name => {
+      await checkpoint(name)
+      if (name === 'launcher' && !lost) { lost = true; throw new Error('Lost draft ACK') }
+    })
+    await expect(transfer(run.runId)).rejects.toThrow('Lost draft ACK')
+    expect(entry().archived).not.toBe(true)
+    expect(destination().queuedInputMoves?.[operationId]).toMatchObject({ sessionId: sid, waitGeneration: ref.waitGeneration })
+    const edited = destination().prompt + '\n后补内容'
+    launcher.setDraft(owner, 'prompt', edited)
+    const next = { runId: 'next-run' }
+    useAppStore.setState({ sessions: [{ ...session, control: { ...session.control, run: next } }] })
+    await transfer(next.runId)
+    expect(entry()).toMatchObject({ archived: true, movedToDraft: true })
+    expect(destination().queuedInputMoves?.[operationId]).toBeUndefined()
+    const moved = expandComposerInput(destination().prompt!)
+    expect(moved.text).toBe('Mote 原稿\n\n' + text + '\n后补内容')
+    expect(moved.inputImages.map(image => image.upload)).toEqual(original().inputImages!.map(image => image.upload))
+    expect(draft().text).toBe('先前的草稿')
+    expect(api.sessions.stopInputWaiting).toHaveBeenCalledExactlyOnceWith(session.control, ref, entry().inputStopIntent!.cancelOperationId)
+    expect(api.sessions.rejoinInputWaiting).not.toHaveBeenCalled()
+    expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+  } finally { useLauncherState.setState(launcher, true) }
 })
 
 it('keeps rejoin visible after a late owned reply, then accepts a real same-position reacquisition', async () => {
@@ -177,4 +211,68 @@ it('keeps rejoin visible after a late owned reply, then accepts a real same-posi
   expect(api.sessions.inspectInput).not.toHaveBeenCalled()
   expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
   expect(entry().inputReceipt?.observation).toBe('owned')
+})
+
+it('a delayed Stop and its observation cannot settle the same key on another Host', async () => {
+  const other = { ...session, hostId: 'another-host', control: { ...session.control, hostId: 'another-host' } }
+  const replacement = { ...original(), directInputControl: other.control }
+  vi.mocked(api.sessions.stopInputWaiting).mockImplementationOnce(async (_control, selected, cancelOperationId) => {
+    useAppStore.setState({ sessions: [other], agentSteerQueues: { [sid]: [replacement] } })
+    return { ref: selected, cancelOperationId, outcome: 'stopped-before-dispatch', at: 2 }
+  })
+  await expect(move()).rejects.toHaveProperty('code')
+  expect(entry()).toEqual(replacement)
+  expect(draft().text).toBe('先前的草稿')
+  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+})
+
+it('a mismatched post-Stop read cannot mark a different queued input stopped', async () => {
+  const otherKey = { ...key, submissionId: 'other-wait' }, otherRef = { ...ref, key: otherKey }
+  const other = { ...original(), operationId: otherKey.submissionId, inputReceipt: {
+    ...unavailable(), key: otherKey, ref: otherRef, control: { ...unavailable().control, ref: otherRef } } }
+  useAppStore.setState({ agentSteerQueues: { [sid]: [original(), other] } })
+  vi.mocked(api.sessions.inspectInput).mockResolvedValueOnce({ ...stopped(), key: otherKey, ref: otherRef,
+    control: { ...stopped().control, ref: otherRef } })
+  await move()
+  expect(useAppStore.getState().agentSteerQueues[sid]![1]).toEqual(other)
+  expect(entry()).toMatchObject({ archived: true, movedToDraft: true })
+  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+})
+
+it.each(['newer wait', 'edited body', 'changed host'] as const)('archive never cancels a %s selected after the original click', async race => {
+  const next = { ...ref, waitGeneration: 2 }
+  const replacement = race === 'newer wait'
+    ? original({ ...unavailable(), ref: next, control: { ...unavailable().control, ref: next, at: 5 } })
+    : race === 'edited body' ? { ...original(), text: 'independently edited' }
+    : { ...original(), directInputControl: { ...session.control, hostId: 'another-host' } }
+  vi.mocked(api.sessions.inspectInput).mockImplementationOnce(async () => {
+    useAppStore.setState({ agentSteerQueues: { [sid]: [replacement] } })
+    return unavailable()
+  })
+  await expect(useAppStore.getState().archiveAgentSteer(sid, operationId, text, true)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(api.sessions.stopInputWaiting).not.toHaveBeenCalled()
+  expect(entry()).toEqual(replacement)
+  expect(draft().text).toBe('先前的草稿')
+})
+
+it('an empty archive inspection cannot hide or stop a wait first observed after the click', async () => {
+  const { inputReceipt: _unobserved, ...pending } = original()
+  useAppStore.setState({ agentSteerQueues: { [sid]: [pending] } })
+  vi.mocked(api.sessions.inspectInput).mockImplementationOnce(async () => {
+    consumeInputReceipt(sid, unavailable(), { hostId: session.hostId })
+    return null
+  })
+  await expect(useAppStore.getState().archiveAgentSteer(sid, operationId, text, true)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(entry().inputReceipt).toEqual(unavailable())
+  expect(entry().archived).not.toBe(true)
+  expect(api.sessions.stopInputWaiting).not.toHaveBeenCalled()
+  expect(api.sessions.rejoinInputWaiting).not.toHaveBeenCalled()
+  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+})
+
+it('rejects stale archive text before any request can stop the original', async () => {
+  await expect(useAppStore.getState().archiveAgentSteer(sid, operationId, 'outdated', true)).rejects.toHaveProperty('code')
+  expect(api.sessions.stopInputWaiting).not.toHaveBeenCalled()
+  expect(api.sessions.inspectInput).not.toHaveBeenCalled()
+  expect(entry()).toEqual(original())
 })

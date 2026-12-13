@@ -171,21 +171,37 @@ it.each([['unknown', '原传输回执仍待核实'], ['stopped', '原等待已�
         admission: null, status, observation: status === 'waiting' ? 'owned' as const : 'closed' as const } } } : entry) }
   })
   const other = { ...f.original, id: 'unrelated', inputOrigin: { hostId: 'other-host', key } }
-  const send = vi.fn(), stop = vi.fn()
-  await dom.render(<SessionMailbox control={f.session.control} system={system} queued={status === 'waiting' ? [other] : [f.original, other]} timeline={timeline}
-    onSendQueued={send} onCancelQueuedPreparation={stop}
-    userMessages={reading.originalRecords.flatMap(record => record.input ? [record.input] : [])}>
+  const send = vi.fn(), stop = vi.fn(), archive = vi.fn(async () => {})
+  const queued = status === 'waiting' ? [other] : [f.original, other]
+  const messages = reading.originalRecords.flatMap(record => record.input ? [record.input] : [])
+  const renderMailbox = (withArchive: boolean) => dom.render(<SessionMailbox control={f.session.control} system={system} queued={queued} timeline={timeline}
+    onSendQueued={send} onCancelQueuedPreparation={stop} onArchiveQueued={withArchive ? archive : undefined} userMessages={messages}>
     {(mailbox, pending) => <>{mailbox}{pending}</>}
   </SessionMailbox>)
+  await renderMailbox(false)
   await open()
   const row = '[data-input-mailbox-key] [data-record-key]'
   await wait(() => expect(dom.container.querySelector('[data-input-mailbox-key] .composer-mailbox__record-status')?.textContent).toContain('原对话已接收'))
   expect(dom.container.querySelector('[data-input-mailbox-key] .composer-mailbox__risk')).toBeNull()
   expect(dom.container.querySelector('.composer__mailbox')?.getAttribute('aria-label')).toContain('Inputs 1 pending')
   await dom.click(row)
-  const local = dom.container.querySelector('[data-operation-id="' + f.original.id + '"]')
+  // With no retained action, the journal already owns the only original body.
+  const localSelector = '[data-operation-id="' + f.original.id + '"]'
+  expect(dom.container.querySelector(localSelector)).toBeNull()
+  expect(dom.container.querySelector('.composer-mailbox__detail')?.textContent).toContain(f.original.text)
+  await renderMailbox(true)
+  const local = dom.container.querySelector(localSelector)
   expect(Boolean(local)).toBe(status !== 'waiting')
-  if (local) expect(local.querySelector('.composer-outbox__send, .composer-pending__send, [aria-label="停止等待"]')).toBeNull()
+  expect(dom.container.querySelector('.composer-mailbox__detail .composer-outbox__send, .composer-mailbox__detail [aria-label="停止等待"]')).toBeNull()
+  expect(archive).not.toHaveBeenCalled()
+  if (local) {
+    expect(local.querySelector('.composer-pending__send, .composer-outbox__send, [aria-label="停止等待"]')).toBeNull()
+    const retain = local.querySelector<HTMLButtonElement>('[aria-label="归档这条待发消息"]')!
+    expect(retain.disabled).toBe(false)
+    await act(async () => retain.click())
+    expect(archive).toHaveBeenCalledExactlyOnceWith(f.original.id, f.original.text, true)
+  }
+  expect(dom.container.querySelector('.composer-mailbox__detail [data-operation-id="unrelated"]')).toBeNull()
   expect(send).not.toHaveBeenCalled()
   expect(stop).not.toHaveBeenCalled()
   await dom.click('.message-delivery-disclosure > summary')

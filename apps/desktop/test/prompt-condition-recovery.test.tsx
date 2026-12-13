@@ -9,6 +9,8 @@ import { composerDOM, composerSession, composerConfig } from './helpers/composer
 import { initializeAgentInputOccupation, useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
 import { agentInputOccupied } from '../src/renderer/src/lib/continuous-progress-input'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
+import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
+import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { api } from '../src/renderer/src/lib/api'
 import { DesktopControlIpcBridge } from '../src/main/control-ipc-bridge'
 import { createRendererControlApi } from '../src/renderer/src/lib/control-api'
@@ -20,7 +22,7 @@ const dom = composerDOM(), sid = 'agent-1', runId = 'run-agent-1'
 const original = (): AgentSteerQueueEntry => ({ operationId: 'old-condition', text: 'Original full body\n第二行正文', runId,
   promptCondition: { expectedRun: { runId }, afterSubmissionId: null }, status: 'deferred',
   errorCode: 'AGENT_PROMPT_CONDITION_CHANGED', error: 'Original exact condition refusal', logId: 'AbCdEfGhJkLm',
-  agentMuxNote: 'Platform note must not become human text', sourceChannel: 'browser',
+  agentMuxNote: 'Platform note must not become human text', sourceChannel: 'message-tool',
   awaitingExplicitSend: true, enqueuedAt: 1 })
 const entry = () => useAppStore.getState().agentSteerQueues[sid]![0]!
 const move = (text = original().text, expectedRun = runId) => useAppStore.getState().moveQueuedAgentSteerToDraft(sid, 'old-condition', text, expectedRun)
@@ -30,7 +32,7 @@ beforeEach(async () => {
   useAppStore.setState({ config: composerConfig, sessions: [composerSession()], agentSteerQueues: { [sid]: [original()] },
     agentComposerDrafts: { [sid]: '  Existing draft\n' }, agentSteerInFlight: {}, agentSteerInFlightPhase: {}, timelines: {} })
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue()
-  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue()
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value() {} })
 })
@@ -48,11 +50,60 @@ it('atomically appends authored text and archives only the selected original, pr
   await move(); expect(useAppStore.getState().agentComposerDrafts[sid]).toBe(merged)
   expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
 })
+it.each(['epoch', 'condition', 'destination', 'other-mote', 'session'] as const)(
+  'a late Mote checkpoint cannot take custody from a different %s', async race => {
+    const before = useLauncherState.getState()
+    const source = original(), key = 'original-mote'
+    const transfer = (destination?: string) => useAppStore.getState().moveQueuedAgentSteerToDraft(sid,
+      source.operationId, source.text, runId, destination)
+    let release!: () => void
+    const hold = new Promise<void>(resolve => { release = resolve })
+    const checkpoint = desktopUserFragments.checkpoint.bind(desktopUserFragments)
+    let blocked = false
+    const spy = vi.spyOn(desktopUserFragments, 'checkpoint').mockImplementation(async name => {
+      if (name === 'launcher' && !blocked) { blocked = true; await hold }
+      return checkpoint(name)
+    })
+    useLauncherState.setState({ drafts: {} })
+    const pending = transfer(key)
+    try {
+      await vi.waitFor(() => expect(blocked).toBe(true))
+      expect(useLauncherState.getState().drafts[key]?.prompt).toBe(source.text)
+      if (race === 'other-mote' || race === 'session') {
+        await expect(transfer(race === 'session' ? undefined : 'other')).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+        expect(useLauncherState.getState().drafts.other).toBeUndefined()
+        release()
+        await pending
+        expect(entry()).toEqual({ ...source, archived: true, movedToDraft: true })
+      } else {
+        const replacement = race === 'epoch' ? { ...source, inputEpoch: 'new' }
+          : race === 'condition' ? { ...source, promptCondition: { expectedRun: { runId }, afterSubmissionId: 'new' } } : source
+        if (race === 'destination') useLauncherState.setState({ drafts: {} })
+        else useAppStore.setState({ agentSteerQueues: { [sid]: [replacement] } })
+        release()
+        await expect(pending).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+        expect(entry()).toEqual(replacement)
+        if (race !== 'destination') {
+          await expect(transfer(key)).rejects.toHaveProperty('code')
+          expect(entry()).toEqual(replacement)
+          expect(useLauncherState.getState().drafts[key]?.prompt).toBe(source.text)
+        }
+      }
+      expect(useAppStore.getState().agentComposerDrafts[sid]).toBe('  Existing draft\n')
+      expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+    } finally {
+      release()
+      await pending.catch(() => {})
+      spy.mockRestore()
+      useLauncherState.setState(before, true)
+    }
+  })
+
 it.each(['text', 'run', 'in-flight', 'confirmed', 'missing-identity', 'archived-elsewhere'] as const)('refuses the %s action-time race without altering either original', async race => {
   if (race === 'archived-elsewhere') useAppStore.setState({ agentSteerQueues: { [sid]: [{ ...original(), archived: true }] } })
   if (race === 'run') useAppStore.setState({ sessions: [{ ...composerSession(), control: { ...composerSession().control, run: { runId: 'new-run' } } }] })
   if (race === 'in-flight') useAppStore.setState({ agentSteerInFlight: { [sid]: 'old-condition' } })
-  if (race === 'confirmed') useAppStore.setState({ timelines: { [sid]: { agentSessionId: sid, revision: 1, items: [{ id: 'prompt:old-condition', agentSessionId: sid, kind: 'user_message', status: 'complete', source: 'user', content: original().text, createdAt: 1, updatedAt: 1 }] } } })
+  if (race === 'confirmed') useAppStore.setState({ timelines: { [sid]: { agentSessionId: sid, revision: 1, items: [{ id: 'prompt:old-condition', agentSessionId: sid, kind: 'user_message', title: 'Prompt', status: 'complete', source: 'user', content: original().text, createdAt: 1, updatedAt: 1 }] } } })
   if (race === 'missing-identity') useAppStore.setState({ agentSteerQueues: { [sid]: [{ ...original(), errorCode: 'AGENT_PROMPT_INPUT_UNCONFIRMED' }] } })
   const before = entry()
   await expect(move(race === 'text' ? 'Changed original text' : original().text)).rejects.toHaveProperty('code')
@@ -125,7 +176,11 @@ it('keeps the known refusal through real Renderer control, RPC and compiled CLI;
   const renderer = createRendererControlApi({ onRequest(listener) { receive = listener; return () => {} }, onCancellation() { return () => {} },
     respond(response: DesktopControlResponse) { bridge.accept(response) }
   } as AgentMuxPreloadApi['control'])
-  const dispose = renderer.onRequest(request => useAppStore.getState().executeControl(request))
+  const dispose = renderer.onRequest(request => {
+    if (request.operation !== 'message.pending.ls' && request.operation !== 'message.pending.send' &&
+        request.operation !== 'message.pending.archive') throw new Error('Unexpected operation ' + request.operation)
+    return useAppStore.getState().executeControl(request)
+  })
   const server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), execute: request => bridge.execute(request) })
   try {
     await server.start()
@@ -178,4 +233,30 @@ it('transfers input occupation from the queue to the first draft without a gap o
     expect(dom.draft()).toBe(original().text)
     expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
   } finally { observe(); stop() }
+})
+
+it.each(['host', 'agent', 'duplicate'] as const)('a queued original cannot acquire a replacement %s before its first Send', async change => {
+  const owner = composerSession()
+  const replacement = { ...owner, ...(change === 'host' ? { hostId: 'elsewhere' } : {}),
+    control: { ...owner.control, ...(change === 'host' ? { hostId: 'elsewhere' } : { agentSessionId: 'another-agent' }) } }
+  const state = useAppStore.getState()
+  useAppStore.setState({ agentSteerQueues: {} })
+  expect(state.enqueueAgentSteer(sid, 'bound draft', undefined, 'original-draft', 'manual', undefined, { originalSession: owner })).toBe(true)
+  const prior = entry()
+  expect(prior.directInputControl).toEqual(owner.control)
+  expect(prior.directInputBinding).toBeUndefined()
+  const refresh = vi.spyOn(api.sessions, 'refresh').mockResolvedValue(replacement)
+  useAppStore.setState({ sessions: change === 'duplicate' ? [replacement, owner] : [replacement] })
+  await state.flushAgentSteerQueue(sid)
+  expect(refresh).not.toHaveBeenCalled()
+  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+  await expect(state.sendQueuedAgentSteer(sid, prior.operationId)).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
+  expect(entry()).toEqual(prior)
+  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentComposerDrafts[sid]).toBe('  Existing draft\n')
+  useAppStore.setState({ sessions: [owner] })
+  refresh.mockResolvedValue(owner)
+  await state.flushAgentSteerQueue(sid)
+  expect(api.sessions.submitPrompt).toHaveBeenCalledOnce()
+  expect(vi.mocked(api.sessions.submitPrompt).mock.calls[0]!.slice(0, 3)).toEqual([owner.control, prior.text, prior.operationId])
 })
