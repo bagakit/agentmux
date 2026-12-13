@@ -78,11 +78,13 @@ export async function capturePerformancePanel({ root, evidence, captureScope = '
     }
     const asset=path.join(desktop,'resources/toolkit/performance.mjs');await bind(asset)
     // Vite 的 CSS @import 由 PostCSS 内部读取，不经过 JS transform。显式绑定真实层叠输入。
-    const styles=path.join(desktop,'src/renderer/src/styles/index.css'),css=(await bind(styles)).toString()
-    const imports=[...css.matchAll(/^\s*@import\s+['"]([^'"]+)['"];\s*$/gm)]
-    assert.ok(imports.length>0,'实际CSS入口引用非空')
-    assert.equal(imports.length,(css.match(/^\s*@import\s/gm)??[]).length,'所有实际CSS imports均绑定，不静默跳过')
-    for(const [,relative]of imports)await bind(relative.startsWith('.')?path.resolve(path.dirname(styles),relative):resolveAlias(relative)??require.resolve(relative))
+    for (const sheet of ['index.css', 'performance-toolkit.css']) {
+      const styles=path.join(desktop,'src/renderer/src/styles',sheet),css=(await bind(styles)).toString()
+      const imports=[...css.matchAll(/^\s*@import\s+['"]([^'"]+)['"];\s*$/gm)]
+      assert.ok(imports.length>0,'实际CSS入口引用非空')
+      assert.equal(imports.length,(css.match(/^\s*@import\s/gm)??[]).length,'所有实际CSS imports均绑定，不静默跳过')
+      for(const [,relative]of imports)await bind(relative.startsWith('.')?path.resolve(path.dirname(styles),relative):resolveAlias(relative)??require.resolve(relative))
+    }
     const vendor=path.join(root,'packages/core/vendor')
     await fs.symlink(vendor,path.join(evidence,'vendor'),'dir')
     const artifactRoot=path.join(vendor,'ctxmux',`${process.platform}-${process.arch}`)
@@ -133,9 +135,9 @@ export async function capturePerformancePanel({ root, evidence, captureScope = '
     }
     const cssRules=[
       ['agent.css',".surface-navigation button.surface-navigation__slot:not(.surface-navigation__slot--launcher):is([aria-current='page'], [aria-expanded='true'])",'background','state'],
-      ['agent.css','.surface-navigation button.surface-navigation__slot:not(.surface-navigation__slot--launcher):focus-visible, .window-status-bar__utilities > .window-status-bar__utility-button:focus-visible','outline','focus'],
-      ['performance-toolkit.css','.performance-trigger[aria-expanded=true]','background','state'],
-      ['performance-toolkit.css','.performance-trigger:focus-visible','outline','focus']]
+      ['agent.css','.surface-navigation button.surface-navigation__slot:not(.surface-navigation__slot--launcher):focus-visible, .window-status-bar__utility-button:focus-visible','outline','focus'],
+      ['performance-toolkit-status.css','.performance-trigger[aria-expanded=true]','background','state'],
+      ['performance-toolkit-status.css','.performance-trigger:focus-visible','outline','focus']]
     const cssPlugin={postcssPlugin:'bind-performance-button-owning-css',OnceExit(sheet){
       sheet.walkRules(rule=>{
         const matched=cssRules.find(([file,selector])=>rule.source?.input.file===path.join(desktop,'src/renderer/src/styles',file)&&rule.selector===selector)

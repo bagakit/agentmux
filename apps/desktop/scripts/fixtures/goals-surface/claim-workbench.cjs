@@ -50,10 +50,60 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
         gridTicks: chart.querySelector('.goal-execution-time__grid path').getAttribute('d').split('M').length - 1
       }
     })()`
+    const selectionOnly = process.env.AGENTMUX_GOAL_TIMELINE_SELECTION_ONLY === '1'
     for (const [width, theme] of [[1260, 'dark'], [620, 'light']]) {
       await size(width)
       await evaluate(`goalsPlan.seed(false, true, false, undefined, 85000, true); goalsVisual.appearance(${JSON.stringify(theme)})`)
       await waitFor(`Boolean(${query('.goal-execution-time__grid path')})`)
+      if (selectionOnly) {
+        const task = '[data-goal-time-row="attempt:drafts"] [data-goal-time-open]'
+        await hitControl(task)
+        await waitFor(`${query(task)}.getAttribute('aria-pressed') === 'true'`)
+        await evaluate(`${query(task)}.scrollIntoView({block:'center'})`)
+        await paint()
+        const selected = await evaluate(`(() => {
+          const button = ${query(task)}, row = button.closest('[data-goal-time-row]')
+          const other = row.parentElement.querySelector('[data-goal-time-row]:not([data-selected]) .goal-execution-time__task-name strong')
+          const label = button.querySelector('.goal-execution-time__task-name strong')
+          return { title: label.textContent, weight: +getComputedStyle(label).fontWeight,
+            normal: +getComputedStyle(other).fontWeight, surface: getComputedStyle(row).backgroundColor,
+            labelSurface: getComputedStyle(button).backgroundColor, shadow: getComputedStyle(button).boxShadow }
+        })()`)
+        assert.equal(selected.surface, selected.labelSurface)
+        assert.equal(selected.shadow, 'none')
+        assert.ok(selected.weight > selected.normal, JSON.stringify(selected))
+        const hover = await evaluate(`(() => {
+          const button = ${query(task)}
+          const previous = button.closest('[data-goal-time-row]').previousElementSibling.querySelector('[data-goal-time-open]')
+          const rect = previous.getBoundingClientRect()
+          button.focus({preventScroll:true})
+          return { x: rect.x + 12, y: rect.y + rect.height / 2 }
+        })()`)
+        await debuggerSession.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hover })
+        const focused = 'button[data-goal-time-open]:focus-visible'
+        for (let i = 0; i < 20; i++) {
+          for (const type of ['keyDown', 'keyUp']) {
+            await debuggerSession.sendCommand('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
+          }
+          if (await evaluate(`Boolean(${query(focused)})`)) break
+        }
+        await paint()
+        const interaction = await evaluate(`(() => {
+          const hover = document.querySelector('button[data-goal-time-open]:hover')
+          const focus = ${query(focused)}
+          const active = ${query(task)}
+          const style = focus && getComputedStyle(focus)
+          return { hover: hover?.ariaLabel, focus: focus?.ariaLabel, outline: style?.outlineStyle,
+            width: parseFloat(style?.outlineWidth), offset: parseFloat(style?.outlineOffset),
+            distinct: !!hover && !!focus && new Set([active, hover, focus]).size === 3,
+            pressed: active.getAttribute('aria-pressed') }
+        })()`)
+        assert.ok(interaction.distinct && interaction.outline !== 'none' && interaction.pressed === 'true', JSON.stringify(interaction))
+        assert.ok(interaction.width > 0 && interaction.width + interaction.offset <= 0, JSON.stringify(interaction))
+        await capture(`${width}-${theme}-timeline-selection`, width)
+        result.observations.push({ scene: 'timeline-selection', width, theme, selected, interaction })
+        continue
+      }
       const sparse = await evaluate(cost)
       const screenshot = async name => {
         await paint()

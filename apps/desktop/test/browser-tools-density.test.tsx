@@ -1,7 +1,5 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { act } from 'react'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -15,6 +13,7 @@ import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { browserProfiles } from '../src/renderer/src/lib/browser-profiles'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
+import { readStyleSheet } from './helpers/styles'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
 const dom = composerDOM()
@@ -100,7 +99,7 @@ it('mounts original resource management with nonempty flat sections and no intro
   expect(content.querySelectorAll('input[type="checkbox"]')).toHaveLength(6)
   expect([...content.querySelectorAll('.browser-profiles__marks li')].map(item => item.getAttribute('title'))).toEqual(['Default · Default', 'Work'])
   expect(content.querySelectorAll('.browser-annotations__list article')).toHaveLength(2)
-  const css = readFileSync(resolve('apps/desktop/src/renderer/src/styles/browser.css'), 'utf8')
+  const css = readStyleSheet('./browser.css')
   // Derive the scanned selectors from mounted sections; empty DOM or missing CSS cannot pass this gate.
   for (const section of sections) {
     const rule = css.match(new RegExp(`\\.${section.className}\\s*\\{([^}]+)\\}`))

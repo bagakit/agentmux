@@ -21,7 +21,8 @@ const toolkitStatusBar = 'apps/desktop/src/renderer/src/components/toolkit/Toolk
 const productPaths = ['apps/desktop/src/renderer/src/App.tsx', 'apps/desktop/src/renderer/src/components/TopRowChrome.tsx',
   'apps/desktop/src/renderer/src/components/WindowUtilityBar.tsx', 'apps/desktop/src/renderer/src/styles/agent.css',
   ...['PerformancePanel', 'PerformancePopover', 'PerformanceOverview', 'PerformanceScript'].map(name => component + name + '.tsx'),
-  'apps/desktop/src/renderer/src/lib/use-performance-observation.ts', 'apps/desktop/src/renderer/src/styles/performance-toolkit.css', 'apps/desktop/src/renderer/src/styles/index.css', toolkitStatusBar]
+  'apps/desktop/src/renderer/src/lib/use-performance-observation.ts', 'apps/desktop/src/renderer/src/styles/performance-toolkit.css',
+  'apps/desktop/src/renderer/src/styles/performance-toolkit-status.css', 'apps/desktop/src/renderer/src/styles/index.css', toolkitStatusBar]
 const config = 'apps/desktop/scripts/fixtures/performance-panel/vitest.config.mts'
 const test = 'apps/desktop/test/performance-panel-interaction.test.tsx'
 const proofPaths = [fileURLToPath(import.meta.url), config, test, 'apps/desktop/scripts/fixtures/performance-panel/data.ts',
@@ -59,10 +60,16 @@ async function callers() {
   await collect(component + 'PerformanceScript.tsx', (node, ast) => ts.isCallExpression(node) && node.expression.getText(ast) === 'api.script')
   if(mode==='--buttons') {
     await collect(productPaths[0], jsx('SurfaceSwitch'));await collect(productPaths[0], jsx('WindowUtilityBar'))
-    const source=await readFile(resolve(root,'apps/desktop/src/renderer/src/styles/index.css'),'utf8')
-    const imports=[...source.matchAll(/^\s*@import\s+['"]([^'"]+)['"];\s*$/gm)].map(match=>match[1]);assert.ok(imports.length>0,'产品stylesheet入口扫描非空')
-    for(const file of ['./agent.css','./performance-toolkit.css'])assert.ok(imports.includes(file),'普通按钮owning stylesheet实际被产品入口消费: '+file)
-    calls.push({path:'apps/desktop/src/renderer/src/styles/index.css',source:imports.filter(file=>file==='./agent.css'||file==='./performance-toolkit.css')})
+    for (const [sheet, required] of [
+      ['index.css', ['./agent.css', './performance-toolkit.css']],
+      ['performance-toolkit.css', ['./performance-toolkit-status.css']]
+    ]) {
+      const path = 'apps/desktop/src/renderer/src/styles/' + sheet
+      const source = await readFile(resolve(root, path), 'utf8')
+      const imports = [...source.matchAll(/^\s*@import\s+['"]([^'"]+)['"];\s*$/gm)].map(match => match[1])
+      for (const file of required) assert.ok(imports.includes(file), '普通按钮样式必须由产品入口消费: ' + file)
+      calls.push({ path, source: imports.filter(file => required.includes(file)) })
+    }
   }
   await writeFile(resolve(evidence, 'callers.json'), JSON.stringify({ passed: true, calls, definitionsImportsTestsFixturesExcluded: true, source: products }, null, 2) + '\n')
   console.log(`callers: ${calls.length} 个非空产品调用点`)

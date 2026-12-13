@@ -148,7 +148,10 @@ module.exports = async function exerciseDenseMap({win, evidence, read, until, se
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
   if (!restoreOnly) {
     await views.checked('cards')
-    await click('.global-focus-main button.focus-context[data-session-id="' + home + '"]')
+    const card = '.global-focus-main button.focus-context[data-session-id="' + home + '"]'
+    await read(`document.querySelector('${card}').scrollIntoView({block: 'center', behavior: 'instant'})`)
+    await settle()
+    await click(card)
     await until('original draft visible', async () => Boolean((await workface(home))?.draft))
     await read('window.unifiedFocusProof.theme("dark")')
     await views.choose('map')
@@ -161,29 +164,68 @@ module.exports = async function exerciseDenseMap({win, evidence, read, until, se
   const original = await focused(), face = await workface(home)
   if (restoreOnly) {
     assert.equal(await read('window.taskLayoutProof.restored'), true)
+    await read('window.unifiedFocusProof.theme("light")')
     await frame('restored', 'Original Map, workface and draft in a second private Electron process')
     const input = 'input[aria-label="Search contexts"]'
     await click(input)
     await win.webContents.debugger.sendCommand('Input.insertText', { text: '发布回归' })
-    await until('multiple named matches', () => read('document.querySelectorAll(".collaboration-map__results [role=option]").length > 1'))
+    await until('multiple named matches', () => read('document.querySelectorAll(".collaboration-map__results [role=option]").length >= 3'))
     await settle()
     const before = await camera(), reads = await read('window.denseMapProof.historyReads')
-    for (let i = 0; i < 2; i++) {
+    const down = async () => {
       for (const type of ['rawKeyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
         { type, key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 })
     }
+    await down()
+    await until('first keyboard result', () => read(`document.querySelector('.collaboration-map__results [aria-selected="true"]')?.getAttribute('aria-posinset') === '1'`))
+    for (const position of [3, 1]) {
+      const option = '.collaboration-map__results [aria-posinset="' + position + '"]'
+      const point = await read(`(() => {
+        const box = document.querySelector('${option}').getBoundingClientRect()
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      })()`)
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+      await until('pointer highlights result ' + position, () => read(`document.querySelector('${option}:hover')?.ariaSelected === 'true'`))
+    }
+    await down()
     await until('the second matching Agent is visibly highlighted', () => read(`(() => {
       const active = document.getElementById(document.querySelector('${input}').getAttribute('aria-activedescendant'))
       return active?.ariaSelected === 'true' && active.getAttribute('aria-posinset') === '2' && active.checkVisibility({ visibilityProperty: true })
     })()`))
-    await frame('search', 'Keyboard highlight leaves the camera, original workface and draft unchanged')
+    await frame('search', 'The keyboard highlight moves past the hovered result without moving the camera or changing the workface')
     result.search = await read(`({
       active: document.querySelector('.collaboration-map__results [aria-selected="true"]')?.textContent,
       warnings: Array.from(document.querySelectorAll('.collaboration-canvas [role="status"] details p'), node => node.textContent)
     })`)
+    const appearance = () => read(`(() => {
+      const field = document.querySelector('${input}')
+      const options = [...document.querySelectorAll('.collaboration-map__results [role=option]')].slice(0,3)
+      return { theme: document.documentElement.dataset.appearance, focused: document.activeElement === field,
+        options: options.map(node => ({ selected: field.getAttribute('aria-activedescendant') === node.id && node.ariaSelected === 'true',
+          hover: node.matches(':hover'), fill: getComputedStyle(node).backgroundColor, shadow: getComputedStyle(node).boxShadow,
+          weight: Number(getComputedStyle(node.querySelector('span')).fontWeight) })) }
+    })()`)
+    result.search.wide = await appearance()
+    assert.ok(result.search.wide.options[0].hover, 'The pointer remains over the first result after keyboard navigation')
+    assert.equal(new Set(result.search.wide.options.map(row => row.fill)).size, 3, 'Hover, keyboard selection and idle have distinct fills')
     assert.deepEqual(result.search.warnings, [], 'Matching Agents retain their original paths after filtering')
     assert.deepEqual(await camera(), before)
     assert.equal(await read('window.denseMapProof.historyReads'), reads)
+    assert.deepEqual(await focused(), original)
+    assert.deepEqual(await workface(home), face)
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 })
+    await read('window.unifiedFocusProof.theme("dark")')
+    win.setContentSize(980, 680)
+    await frame('search-narrow', 'Dark narrow search retains the active result and the original input focus')
+    result.search.narrow = await appearance()
+    assert.deepEqual([result.search.wide.theme, result.search.narrow.theme], ['light', 'dark'])
+    for (const state of [result.search.wide, result.search.narrow]) {
+      const [, current, idle] = state.options
+      assert.ok(state.focused && current.selected, 'The combobox keeps focus and identifies the active result')
+      assert.notEqual(current.fill, idle.fill, 'The active result has its own surface')
+      assert.equal(current.shadow, idle.shadow, 'Selection adds no inset decoration')
+      assert.ok(current.weight > idle.weight, 'The active name remains distinct without color')
+    }
     assert.deepEqual(await focused(), original)
     assert.deepEqual(await workface(home), face)
   } else {

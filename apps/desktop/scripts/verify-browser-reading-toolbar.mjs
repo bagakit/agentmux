@@ -4,11 +4,12 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { readStyleSheet } from '../test/helpers/styles.ts'
 
 const root = resolve(import.meta.dirname, '../../..')
 const evidence = join(root, '.local/browser-reading-toolbar')
 const test = 'apps/desktop/test/browser-toolbar-layout.test.tsx'
-const css = readFileSync(join(root, 'apps/desktop/src/renderer/src/styles/browser.css'), 'utf8')
+const css = readStyleSheet('./browser.css')
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const currentCss = sha(css)
 const json = path => JSON.parse(readFileSync(path, 'utf8'))

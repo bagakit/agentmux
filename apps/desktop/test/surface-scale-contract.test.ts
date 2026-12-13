@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { allStyles, stripCssComments, styleFiles } from './helpers/styles.js'
+import { allStyles, readStyleSheet, stripCssComments, styleFiles } from './helpers/styles.js'
 
 // 守住尺度合同（docs/design/presentation/shared-rules.md《主题与样式 SSOT 规范》）。
 //
@@ -302,7 +302,7 @@ describe('surface scale contract', () => {
   it('keeps the repaired consumers on existing scales and status families', () => {
     const files = styleFiles().filter(file => ['settings-toolkit.css', 'browser.css'].includes(file.name))
     expect(files).toHaveLength(2)
-    const selected = files.flatMap(file => rules(stripCssComments(file.text))).concat(
+    const selected = files.flatMap(file => rules(stripCssComments(readStyleSheet(file.specifier)))).concat(
       rules().filter(({ selector }) => selector === '.focus-navigation-preview__identity .focus-navigation-preview__viewing' || selector === '.focus-location-choice strong')
     )
     expect(selected.length).toBeGreaterThan(10)

@@ -45,6 +45,7 @@ const inputs = [...owners, ...tests, 'apps/desktop/scripts/verify-performance-ep
  'packages/core/src/public-rpc-client.ts', 'packages/core/src/public-rpc-service.ts', 'packages/core/src/toolkit.ts',
  'packages/core/test/helpers/renderer-performance.ts', 'packages/core/test/helpers/toolkit-metrics.ts', 'packages/core/test/helpers/object-cli-rpc.ts',
  'apps/desktop/src/renderer/src/components/performance/PerformanceOverview.tsx', 'apps/desktop/src/renderer/src/styles/performance-toolkit.css',
+ 'apps/desktop/src/renderer/src/styles/performance-toolkit-status.css',
  'apps/desktop/scripts/fixtures/performance-panel/data.ts', 'apps/desktop/resources/toolkit/performance.mjs', 'docs/design/behavior/settings-and-observation.md',
  'vitest.config.ts', 'vitest.dist-freshness.ts', 'vitest.setup.ts', 'packages/core/bin/amux',
  ...['agentmux','control','control-codec','metrics','renderer-performance','toolkit','public-rpc-client','public-rpc-service'].map(file => `packages/core/dist/${file}.js`)]

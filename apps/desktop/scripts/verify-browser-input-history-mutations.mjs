@@ -18,7 +18,7 @@ const config = 'apps/desktop/scripts/fixtures/browser-input-history/vitest.ownin
 const tests = ['apps/desktop/test/browser-address-input.test.tsx', 'apps/desktop/test/browser-address-input-callers.test.tsx']
 const product = [input, pane, 'apps/desktop/src/renderer/src/components/LauncherSecondarySurfaces.tsx',
   'apps/desktop/src/renderer/src/components/GlobalSurveySurface.tsx', css]
-const inputs = [...product, ...tests, config, 'apps/desktop/scripts/fixtures/browser-input-history/tsconfig.owning.json',
+const inputs = [...product, 'apps/desktop/src/renderer/src/styles/browser-tools.css', ...tests, config, 'apps/desktop/scripts/fixtures/browser-input-history/tsconfig.owning.json',
   'apps/desktop/scripts/verify-browser-input-history-mutations.mjs']
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const originals = new Map(await Promise.all(inputs.map(async file => [file, await readFile(join(root, file))])))

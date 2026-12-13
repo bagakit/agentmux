@@ -1,3 +1,4 @@
+import { recentFocusStylePaths } from './focus-timeline-reading-qualification.mjs'
 import { fixturePath as _hygiene_fixturePath } from "./lib/fixture-values.mjs"
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -38,7 +39,7 @@ const sourcePaths = [
   'apps/desktop/src/renderer/src/lib/focus-history-identity.ts', 'apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx',
   'apps/desktop/src/renderer/src/lib/workbench-view-close.ts', 'apps/desktop/src/renderer/src/store.ts',
   'apps/desktop/src/main/runtime-controller.ts', 'apps/desktop/src/main/ipc.ts', 'apps/desktop/src/preload/index.ts',
-  'apps/desktop/src/shared/contracts.ts', 'apps/desktop/src/renderer/src/styles/focus.css', 'apps/desktop/src/renderer/src/styles/recent-focus.css'
+  'apps/desktop/src/shared/contracts.ts', 'apps/desktop/src/renderer/src/styles/focus.css', ...recentFocusStylePaths
 ]
 let client, failure, interruption
 const save = async name => writeFile(join(output, name ?? 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')

@@ -1,3 +1,4 @@
+import { recentFocusStylePaths, recentFocusTimelineStyle } from './focus-timeline-reading-qualification.mjs'
 import { browserSourceBuild } from '../../../packages/browser/scripts/source-build.mjs'
 import { fixturePath as _hygiene_fixturePath } from "./lib/fixture-values.mjs"
 import assert from 'node:assert/strict'
@@ -17,7 +18,7 @@ const evidence = path.resolve(process.argv[argumentIndex + 1])
 const require = createRequire(path.join(desktop, 'package.json')), { build } = browserSourceBuild(createRequire(require.resolve('vite'))('esbuild')), electron = require('electron')
 const scrollAddendum = process.argv.includes('--scroll-addendum')
 const privateRoot = await fs.mkdtemp(_hygiene_fixturePath("tmp/amux-focus-width-")), hash = bytes => createHash('sha256').update(bytes).digest('hex')
-const sourcePaths = ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/styles/recent-focus.css', 'apps/desktop/src/renderer/src/lib/focus-timeline-name-width.ts', 'apps/desktop/src/renderer/src/hooks/useSidebarResize.ts', 'apps/desktop/src/renderer/src/components/FocusMessagePreview.tsx', 'apps/desktop/src/renderer/src/lib/focus-history-timeline.ts', 'apps/desktop/src/renderer/src/components/AgentAvatar.tsx']
+const sourcePaths = ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'apps/desktop/src/renderer/src/store.ts', ...recentFocusStylePaths, 'apps/desktop/src/renderer/src/lib/focus-timeline-name-width.ts', 'apps/desktop/src/renderer/src/hooks/useSidebarResize.ts', 'apps/desktop/src/renderer/src/components/FocusMessagePreview.tsx', 'apps/desktop/src/renderer/src/lib/focus-history-timeline.ts', 'apps/desktop/src/renderer/src/components/AgentAvatar.tsx']
 const validationPaths = ['apps/desktop/scripts/fixtures/focus-timeline-name-width/entry.mjs', 'apps/desktop/scripts/fixtures/focus-timeline-name-width/main.cjs', 'apps/desktop/scripts/capture-focus-timeline-name-width.mjs']
 const validationBinding = async () => Object.fromEntries(await Promise.all(validationPaths.map(async file => [file, hash(await fs.readFile(path.join(validationRoot, file)))])))
 const binding = async () => Object.fromEntries(await Promise.all(sourcePaths.map(async file => [file, hash(await fs.readFile(path.join(root, file)))])))
@@ -34,10 +35,10 @@ try {
    builder.onLoad({ filter: /\.[cm]?[jt]sx?$|\.css$/ }, async args => {
    if(!args.path.startsWith(root + '/apps/desktop/src/') && !args.path.startsWith(fixture + '/'))return
    const original = await fs.readFile(args.path,'utf8'); let code = original
-   if(args.path === path.join(root,'apps/desktop/src/renderer/src/styles/recent-focus.css')) {
+   if(args.path === path.join(root, recentFocusTimelineStyle)) {
     const changes = {
-     'shared-column-removed': ['.recent-focus__ruler, .recent-focus__track { display: grid; grid-template-columns: var(--focus-name-width, 112px) minmax(0, 1fr);', '.recent-focus__ruler, .recent-focus__track { display: grid; grid-template-columns: 112px minmax(0, 1fr);'],
-     'collapsed-left-fixed': [".recent-focus__project-tracks[data-collapsed='true'] .recent-focus__lane { position: absolute; top: 0; left: var(--focus-name-width, 112px);", ".recent-focus__project-tracks[data-collapsed='true'] .recent-focus__lane { position: absolute; top: 0; left: 112px;"]
+     'shared-column-removed': ['.recent-focus__ruler, .recent-focus__track { display: grid; grid-template-columns: var(--focus-name-width, 180px) minmax(0, 1fr);', '.recent-focus__ruler, .recent-focus__track { display: grid; grid-template-columns: 112px minmax(0, 1fr);'],
+     'collapsed-left-fixed': ['left: calc(var(--focus-name-width, 180px) + 8px);', 'left: calc(112px + 8px);']
     }
     if(changes[variant]){const[before,after]=changes[variant];assert.equal(code.split(before).length,2);code=code.replace(before,after)}
    }
@@ -47,7 +48,7 @@ try {
   const built = await build({ absWorkingDir: root, entryPoints: [path.join(fixture, 'entry.mjs')], outdir: output, bundle: true, format: 'esm', platform: 'browser', target: 'esnext', jsx: 'automatic', metafile: true, logLevel: 'error', plugins: [binder], define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' }, loader: { '.woff2': 'file', '.woff': 'file', '.ttf': 'file', '.svg': 'file', '.png': 'file', '.jpg': 'file' } })
   await fs.writeFile(path.join(output,'index.html'),'<!doctype html><html><head><meta charset="UTF-8"><link rel="stylesheet" href="./entry.css"></head><body><div id="root"></div><script type="module" src="./entry.js"></script></body></html>')
   assert.ok(loaded.length > 0)
-  for(const file of sourcePaths.slice(0,8)) { assert.ok(Object.hasOwn(built.metafile.inputs,file));assert.ok(loaded.some(item=>item.path===file&&item.originalSHA256===receipt.inputs[file])) }
+  for(const file of sourcePaths) { assert.ok(Object.hasOwn(built.metafile.inputs,file));assert.ok(loaded.some(item=>item.path===file&&item.originalSHA256===receipt.inputs[file])) }
   const assets = Object.fromEntries(await Promise.all((await fs.readdir(output)).map(async file=>[file,hash(await fs.readFile(path.join(output,file)))])))
   receipt.compiled[variant]={assets,loaded,metafile:built.metafile}; await fs.writeFile(path.join(folder,'compiled.json'),JSON.stringify(receipt.compiled[variant],null,2)+'\n')
   const env={...process.env,AGENTMUX_RUNTIME_DIRECTORY:path.join(privateRoot,'runtime'),AGENTMUX_STATE_DIRECTORY:path.join(privateRoot,'state')};delete env.ELECTRON_RUN_AS_NODE

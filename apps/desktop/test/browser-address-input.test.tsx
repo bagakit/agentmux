@@ -6,7 +6,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { BrowserInputHistorySnapshot, BrowserInputHistoryTarget } from '../src/shared/contracts'
 import { BrowserAddressInput, type BrowserAddressInputHandle } from '../src/renderer/src/components/BrowserAddressInput'
 import { api } from '../src/renderer/src/lib/api'
-import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { readStyleSheet } from './helpers/styles'
 
@@ -290,7 +289,7 @@ it('input right-click stops the Region menu while preserving default native text
 it('the actual nonempty popup rules style its mounted portal with an opaque product token and local keyboard focus', async () => {
   await mount(); await activate()
   const sourceRoot = process.env.AGENTMUX_HISTORY_UI_SOURCE_ROOT ?? process.cwd()
-  const css = await readFile(resolve(sourceRoot, 'apps/desktop/src/renderer/src/styles/browser.css'), 'utf8')
+  const css = readStyleSheet(resolve(sourceRoot, 'apps/desktop/src/renderer/src/styles/browser.css'))
   const style = document.createElement('style'); style.textContent = css; document.head.append(style)
   try {
     const rules = [...style.sheet!.cssRules].filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule && rule.selectorText.startsWith('.browser-address-history'))

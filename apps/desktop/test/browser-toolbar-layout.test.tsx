@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { readStyleSheet } from './helpers/styles'
 import { mountThemeRuntime } from '@agentmux/client-ui/theme'
 import type { AppConfig, BrowserProfileSummary } from '../src/shared/contracts.js'
 
@@ -133,9 +134,14 @@ it('keeps the page, trace and disjoint toolbar hit areas usable in actual Chromi
     expect(imports.length).toBeGreaterThan(0)
     const browserIndex = imports.findIndex(match => match[1] === './browser.css')
     expect(imports.filter(match => match[1] === './browser.css')).toHaveLength(1)
-    const styles = await Promise.all(imports.map((match, index) => readFile(
-      (index === browserIndex && process.env.AGENTMUX_TOOLBAR_LAYOUT_CSS) ||
-      (match[1]!.startsWith('.') ? join(dirname(stylesheet), match[1]!) : createRequire(import.meta.url).resolve(match[1]!)), 'utf8')))
+    const styles = await Promise.all(imports.map((match, index) => {
+      if (index === browserIndex) {
+        const alternate = process.env.AGENTMUX_TOOLBAR_LAYOUT_CSS
+        return readStyleSheet(alternate ? resolve(alternate) : match[1]!)
+      }
+      const file = match[1]!.startsWith('.') ? join(dirname(stylesheet), match[1]!) : createRequire(import.meta.url).resolve(match[1]!)
+      return readFile(file, 'utf8')
+    }))
     await writeFile(join(directory, 'cases.json'), JSON.stringify(cases))
     await writeFile(join(directory, 'page.html'), `<!doctype html><style>${styles.join('\n')}</style><div class="workbench-region" style="height:320px"><div class="session-region-host workbench-session-region-host"></div></div>`)
     await writeFile(join(directory, 'package.json'), JSON.stringify({ type: 'module', main: 'main.mjs' }))

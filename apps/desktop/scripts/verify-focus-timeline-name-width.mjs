@@ -1,3 +1,4 @@
+import { recentFocusStylePaths } from './focus-timeline-reading-qualification.mjs'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -7,7 +8,7 @@ const root = resolve(import.meta.dirname, '../../..')
 const output = resolve(root, process.env.AGENTMUX_FOCUS_NAME_WIDTH_OUTPUT ?? (".tmp/focus-timeline-name-width-qualification-" + (globalThis.crypto.randomUUID()) + ""))
 mkdirSync(output, { recursive: true })
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
-const productPaths = ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/styles/recent-focus.css', 'apps/desktop/src/renderer/src/lib/focus-timeline-name-width.ts', 'apps/desktop/src/renderer/src/hooks/useSidebarResize.ts', 'apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx']
+const productPaths = ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/lib/focus-timeline-name-width.ts', 'apps/desktop/src/renderer/src/hooks/useSidebarResize.ts', 'apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx', ...recentFocusStylePaths]
 const config = 'apps/desktop/scripts/fixtures/focus-timeline-name-width/vitest.owning.config.mts'
 const sourcePaths = [...productPaths, 'apps/desktop/test/focus-timeline-name-width.test.tsx', config, 'apps/desktop/scripts/fixtures/focus-timeline-name-width/tsconfig.owning.json', 'apps/desktop/scripts/verify-focus-timeline-name-width.mjs']
 const binding = () => Object.fromEntries(sourcePaths.map(file => [file, hash(readFileSync(resolve(root, file)))]))
@@ -49,7 +50,7 @@ try {
   run('adjacent-resize-and-reading', [process.execPath, 'node_modules/vitest/vitest.mjs', 'run', '--config', 'apps/desktop/scripts/fixtures/focus-timeline-name-width/vitest.adjacent.config.mts', 'apps/desktop/test/project-rail-resize.test.tsx', 'apps/desktop/test/focus-timeline-navigation.test.tsx', 'apps/desktop/test/recent-focus-timeline.test.tsx', '--maxWorkers=1'])
   run('production-types', [process.execPath, 'node_modules/typescript/bin/tsc', '--noEmit', '-p', 'apps/desktop/tsconfig.json'])
   run('owning-types', [process.execPath, 'node_modules/typescript/bin/tsc', '--noEmit', '-p', 'apps/desktop/scripts/fixtures/focus-timeline-name-width/tsconfig.owning.json'])
-  const callers = { RecentFocusTimeline: [productPaths[5], '<RecentFocusTimeline '], useSidebarResize: [productPaths[0], 'useSidebarResize<HTMLDivElement>({'], setFocusTimelineNameWidth: [productPaths[0], 'state.setFocusTimelineNameWidth'], clampFocusTimelineNameWidth: [productPaths[1], 'clampFocusTimelineNameWidth(persisted.focusTimelineNameWidth)'] }
+  const callers = { RecentFocusTimeline: [productPaths[4], '<RecentFocusTimeline '], useSidebarResize: [productPaths[0], 'useSidebarResize<HTMLDivElement>({'], setFocusTimelineNameWidth: [productPaths[0], 'state.setFocusTimelineNameWidth'], clampFocusTimelineNameWidth: [productPaths[1], 'clampFocusTimelineNameWidth(persisted.focusTimelineNameWidth)'] }
   receipt.callers = Object.fromEntries(Object.entries(callers).map(([symbol, [file, needle]]) => { const source = readFileSync(resolve(root, file), 'utf8'), index = source.indexOf(needle); assert.ok(index >= 0, `${symbol}: non-definition product caller`); return [symbol, { file, line: source.slice(0, index).split('\n').length, needle }] }))
   receipt.after = binding(); assert.deepEqual(receipt.after, receipt.before); receipt.sourcePass = true
   if (!process.argv.includes('--source-only')) {

@@ -139,6 +139,15 @@ if (goalReadingOutline) {
     if (built !== -1) ownedSources.splice(built, 1)
   }
 }
+// The plan entry fixes the cascade order of its graph and timeline surfaces.
+const planStyles = 'src/renderer/src/styles/goal-plan.css'
+if (ownedSources.includes(planStyles)) {
+  const entry = await readFile(join(desktop, planStyles), 'utf8')
+  for (const [, name] of entry.matchAll(/@import\s+['"]\.\/([^'"]+\.css)['"]/g)) {
+    const path = 'src/renderer/src/styles/' + name
+    if (!ownedSources.includes(path)) ownedSources.push(path)
+  }
+}
 const sourceHashes = async () => Object.fromEntries(await Promise.all(ownedSources.map(async file => [file, hash(await readFile(join(desktop, file)))])))
 // Default proof follows the current Goals entry acceptance; the broader detail workflow remains explicit.
 const mode=goalRealWork?'goal-real-work':planOnly?'plan':mainMote?'goal-main-mote':links?'project-links':direct?'direct-goal':density?'density':captureArgs.includes('--maturity')?'maturity':captureArgs.includes('--common-actions')?'common-actions':captureArgs.includes('--full-workflow')?'full-workflow':'entry-controls'

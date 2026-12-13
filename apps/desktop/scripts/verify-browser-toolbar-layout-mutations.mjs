@@ -16,6 +16,7 @@ await verifyRendererSourceMutations({
   name: ("browser-toolbar-layout-mutations-" + (globalThis.crypto.randomUUID()) + "-" + (randomUUID().slice(0, 8)) + ""),
   tests: ['apps/desktop/test/browser-toolbar-layout.test.tsx'],
   sources: [pane, styleDirectory + 'index.css', ...imports.map(match => styleDirectory + match[1]),
+    styleDirectory + 'browser-tools.css',
     'apps/desktop/src/renderer/src/components/BrowserOperationSurface.tsx',
     'apps/desktop/src/renderer/src/components/HoverDropdownMenu.tsx',
     'apps/desktop/src/renderer/src/components/WindowOverlayHost.tsx'],

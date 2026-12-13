@@ -48,6 +48,7 @@ for (const path of ['apps/desktop/src/preload/index.ts', 'packages/core/src/metr
   'apps/desktop/src/renderer/src/components/performance/PerformanceAttribution.tsx',
   'apps/desktop/src/renderer/src/components/performance/PerformanceOverview.tsx',
   'apps/desktop/src/renderer/src/styles/performance-toolkit.css',
+  'apps/desktop/src/renderer/src/styles/performance-toolkit-status.css',
   'apps/desktop/scripts/fixtures/performance-panel/main.cjs',
   'apps/desktop/scripts/fixtures/performance-panel/capture.mjs',
   'apps/desktop/scripts/fixtures/performance-panel/data.ts',

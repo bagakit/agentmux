@@ -1,3 +1,4 @@
+import { recentFocusStylePaths, recentFocusTimelineStyle } from './focus-timeline-reading-qualification.mjs'
 import { browserSourceBuild } from '../../../packages/browser/scripts/source-build.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -23,11 +24,13 @@ const prefix = windowRestart ? 'window-' : projectTimeline ? 'project-timeline-'
 const entryFile = prefix + 'entry.mjs', mainFile = prefix + 'main.cjs'
 const productInputs = projectTimeline ? [
   ...(timelineIdentities ? ['styles/agent-avatar.css', 'lib/focus-timeline-name-width.ts'].map(name => 'apps/desktop/src/renderer/src/' + name) : []),
-  ...['App.tsx', 'store.ts', 'styles/focus.css', 'styles/recent-focus.css', 'components/ProjectRail.tsx', 'components/WorkspaceSidebar.tsx', 'components/GlobalFocusSurface.tsx', 'components/RecentFocusTimeline.tsx', 'components/AgentAvatar.tsx', 'components/FocusMessagePreview.tsx', 'components/FocusTimelineEventPreview.tsx', 'components/FocusFilters.tsx', 'components/WorkspaceWorkbench.tsx', 'components/StableWorkbenchView.tsx', 'lib/workspace-projects.ts', 'lib/focus-project-lanes.ts', 'lib/focus-history-timeline.ts', 'lib/focus-timeline-event-facts.ts', 'lib/focus-context.ts', 'lib/focus-filters.ts', 'lib/desktop-focus-navigation.ts', 'lib/conversation-read-api.ts'].map(name => 'apps/desktop/src/renderer/src/' + name),
+  ...recentFocusStylePaths,
+  ...['App.tsx', 'store.ts', 'styles/focus.css', 'components/ProjectRail.tsx', 'components/WorkspaceSidebar.tsx', 'components/GlobalFocusSurface.tsx', 'components/RecentFocusTimeline.tsx', 'components/AgentAvatar.tsx', 'components/FocusMessagePreview.tsx', 'components/FocusTimelineEventPreview.tsx', 'components/FocusFilters.tsx', 'components/WorkspaceWorkbench.tsx', 'components/StableWorkbenchView.tsx', 'lib/workspace-projects.ts', 'lib/focus-project-lanes.ts', 'lib/focus-history-timeline.ts', 'lib/focus-timeline-event-facts.ts', 'lib/focus-context.ts', 'lib/focus-filters.ts', 'lib/desktop-focus-navigation.ts', 'lib/conversation-read-api.ts'].map(name => 'apps/desktop/src/renderer/src/' + name),
   ...['client.ts', 'agent-session-store.ts', 'conversation.ts', 'conversation-reader.ts', 'public-rpc-service.ts', 'public-rpc-server.ts', 'public-rpc-client.ts'].map(name => 'packages/core/src/' + name),
   'apps/desktop/src/main/conversation-read-ipc.ts', 'apps/desktop/src/preload/conversation-read.ts', 'apps/desktop/src/shared/conversation-read.ts'
 ] : windowRestart ? [
-  ...['App.tsx', 'store.ts', 'styles/recent-focus.css', 'components/RecentFocusTimeline.tsx', 'components/GlobalFocusSurface.tsx',
+  ...recentFocusStylePaths,
+  ...['App.tsx', 'store.ts', 'components/RecentFocusTimeline.tsx', 'components/GlobalFocusSurface.tsx',
     'lib/focus-time-window.ts', 'lib/focus-timeline-ruler.ts', 'lib/agent-focus.ts', 'lib/desktop-spatial-state.ts', 'lib/workbench-persistence.ts'].map(file => 'apps/desktop/src/renderer/src/' + file)
 ] : filterProductInputs
 const captureInputs = windowRestart || projectTimeline ? [
@@ -101,7 +104,7 @@ try {
     builder.onLoad({ filter: /\.css$/ }, async ({ path }) => {
       if (!path.startsWith(root + '/') || path.includes('/node_modules/')) return
       const source = await readFile(path, 'utf8'); inputs.set(path, hash(source))
-      if (identityMutant === 'scroll-padding' && path === join(desktop, 'src/renderer/src/styles/recent-focus.css')) {
+      if (identityMutant === 'scroll-padding' && path === join(root, recentFocusTimelineStyle)) {
         const anchor = 'scroll-padding-block-start: var(--focus-ruler-height);'
         assert.equal(source.split(anchor).length, 2, 'Unique actual viewport scroll safety owner')
         const code = source.replace(anchor, '')
