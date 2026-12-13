@@ -1,3 +1,4 @@
+import { navigationProjectId } from '../lib/inbox-navigation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useState } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
@@ -23,7 +24,7 @@ export function WorkspaceFilesTool(props: WorkspaceFileActions & {
   const { workspace, visible, topicId, isScratch } = props
   const choice = useAppStore(state => state.workbenchSpaceSelection?.workspaceId === workspace.id ? state.workbenchSpaceSelection : null)
   const selectedTopicId = topicId ?? choice?.topicId
-  const project = topicKnowledgeProject(workspace, choice?.spaceId)
+  const project = topicKnowledgeProject(workspace, useAppStore(state => state.workbenchSpaceSelection?.workspaceId === workspace.id ? navigationProjectId(state) : undefined))
   const mote = useMoteWorkfaceScope(workspace.id, topicId, visible)
   const selectedTopic = useAppStore(state => {
     if (!selectedTopicId || !visible || !isScratch || mote) return undefined

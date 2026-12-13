@@ -1,18 +1,18 @@
-import { UNCLASSIFIED_TOPIC_CATEGORY_ID } from '@agentmux/host/topic-categories'
+import { INBOX_CATEGORY_ID, INBOX_TITLE, inboxProjectTitle } from '@agentmux/core/spatial-graph'
 import type { TopicCategory } from '@agentmux/core/control'
 import type { ProjectOverview } from './project-topic-navigation'
 import type { AppConfig, WorkspaceRecord } from '../../../shared/contracts'
 
 export function defaultTopicProject(categories: readonly TopicCategory[]) {
   return categories.find(category =>
-    category.hostId === 'local' && category.categoryId === UNCLASSIFIED_TOPIC_CATEGORY_ID)
+    category.hostId === 'local' && category.categoryId === INBOX_CATEGORY_ID)
 }
 
 export function defaultTopicProjectName(state: { topicCategories: readonly TopicCategory[] }): string {
   const project = defaultTopicProject(state.topicCategories)
-  if (!project?.title || project.readError) return 'default project'
-  return state.topicCategories.some(other => other.spaceId !== project.spaceId && other.title === project.title)
-    ? `${project.title} (default)` : project.title
+  const title = project?.title && !project.readError ? inboxProjectTitle(project.categoryId, project.title) : INBOX_TITLE
+  return state.topicCategories.some(other => other.spaceId !== project?.spaceId && other.title === title)
+    ? `${title} (default)` : title
 }
 
 export function topicCreationIssue(

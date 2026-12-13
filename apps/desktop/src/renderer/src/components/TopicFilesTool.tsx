@@ -1,3 +1,4 @@
+import { navigationProjectId } from '../lib/inbox-navigation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
@@ -33,7 +34,7 @@ export function TopicFilesTool({ workspace, visible, isScratch, topicId, onOpenP
   const viewRequest = useAppStore(state => state.topicDirectoryViewRequest?.workspaceId === workspace.id ? state.topicDirectoryViewRequest : null)
   const selectedTopicId = topicId ?? choice?.topicId
   const topic = selectedTopicId ? topics?.find(item => item.id === selectedTopicId && (isKnowledgeTopicInBindings(item, bindings) || Object.values(bindings).some(binding => binding.topicId === item.id && (binding.contentKind === 'topic' || binding.contentKind === 'mote')))) : undefined
-  const categorySpaceId = topicKnowledgeProject(workspace, choice?.spaceId)
+  const categorySpaceId = topicKnowledgeProject(workspace, useAppStore(state => state.workbenchSpaceSelection?.workspaceId === workspace.id ? navigationProjectId(state) : undefined))
   const [reveal, setReveal] = useState<{ selection: string | null; categorySpaceId: string | undefined; request: FileExplorerRevealRequest }>()
   useEffect(() => setReveal(undefined), [selectedTopicId, workspace.id, categorySpaceId])
   const revealRequest = reveal?.request.workspaceId === workspace.id && reveal.selection === (selectedTopicId ?? null) && reveal.categorySpaceId === categorySpaceId ? reveal.request : undefined

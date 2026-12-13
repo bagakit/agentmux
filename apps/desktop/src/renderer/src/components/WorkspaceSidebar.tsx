@@ -1,3 +1,4 @@
+import { navigationProjectId } from '../lib/inbox-navigation'
 import { type ProjectDisclosure } from './ProjectRailGroups'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { SourceFolderNavigation, useSourceFolderNavigation, sourceFolderMatchesWorkspace } from './SourceFolderNavigation'
@@ -65,6 +66,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const config = useAppStore((state) => state.config)
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId)
   const workbenchSpaceSelection = useAppStore(state => state.workbenchSpaceSelection)
+  const navigationProject = useAppStore(navigationProjectId)
   const sourceInputs = useAppStore(state => state.mountedSpaceInputs)
   const mainSurface = useAppStore((state) => state.mainSurface)
   const selectWorkspace = useAppStore((state) => state.selectWorkspace)
@@ -289,7 +291,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       const path = displayPath(project.repoPath, project.hostId)
       const { preferred, branch, sourceFacts, originalSource } = projectTarget(project)
       const entry = combined.get(project.id)
-      const topicActive = !!scratch && activeWorkspaceId === scratch.id && workbenchSpaceSelection?.spaceId === project.id && !workbenchSpaceSelection.sourceRuntimeId
+      const topicActive = !!scratch && activeWorkspaceId === scratch.id && navigationProject === project.id && !workbenchSpaceSelection?.sourceRuntimeId
       const renderFolder = (overview?: ReactNode, projectIcon?: SpaceIconTarget) =>
         <ProjectRailRow folder={project} projectIcon={projectIcon} path={path} deviceLabel={deviceLabel} pathHint={pathHint} branch={branch} icons={icons}
           workspaceId={preferred ?? project.preferredWorkspaceId} registeredWorkspaceId={project.preferredWorkspaceId}
@@ -354,7 +356,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       {paths}
       {!foldersCollapsed && scratch ? entries.map(entry => entry.matches ? <TopicProjectEntry key={entry.category.spaceId} entry={entry} workspace={scratch}
         parentId={section.key} icons={icons} onChangeIcon={changeIcon} onRename={editTopicProject}
-        active={activeWorkspaceId === scratch.id && workbenchSpaceSelection?.spaceId === entry.category.spaceId && !workbenchSpaceSelection.sourceRuntimeId} /> : null) : null}
+        active={activeWorkspaceId === scratch.id && navigationProject === entry.category.spaceId && !workbenchSpaceSelection?.sourceRuntimeId} /> : null) : null}
       {!foldersCollapsed ? <SourceFolderNavigation navigation={sourceFolders} onChangeIcon={changeIcon}
         hostId={section.hostId} parentId={section.key} context={section.context} configured={section.projects}
         topicProjects={combined}
