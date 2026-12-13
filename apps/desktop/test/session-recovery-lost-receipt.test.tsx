@@ -295,7 +295,7 @@ it.each([1, 2])('recovery receipt: late reattachment cannot roll back a newer at
     return { kind: 'reattachable', session: { ...restored(), agentSessionUpdatedAt: original.agentSessionUpdatedAt + 1,
       terminalFrontend: { ...restored().terminalFrontend, observedAt: 2 } } }
   })
-  await useAppStore.getState().recoverSession(id, operationId)
+  expect(await useAppStore.getState().recoverSession(id, operationId)).toEqual(active)
   expect(api.sessions.recover).toHaveBeenCalledOnce()
   expect(useAppStore.getState().sessions).toEqual([active])
   kept()
