@@ -565,6 +565,52 @@ type InputWaitingContext = ScheduledJob & {
   targetRetry?: ReturnType<typeof setTimeout> | undefined
 }
 
+/** Subscriptions are local to the live recipient. A repeated Session target
+ * only needs to reach observers that became eligible since its last event. */
+class InputWaitingRecipient extends Set<string> {
+  private lastTarget?: string
+  private pending = new Set<string>()
+  private readonly native = new Map<string, Set<InputWaitingContext>>()
+
+  reconsider(context: InputWaitingContext): void {
+    if (this.lastTarget !== undefined && context.observedTarget !== this.lastTarget &&
+        context.sessionWake && !context.storageRetry && !context.controller.signal.aborted) {
+      this.pending.add(agentInputJournalKey(context.ref.key))
+    }
+  }
+
+  sessionCandidates(target: string): Iterable<string> {
+    const ids = this.lastTarget === target ? this.pending : this
+    this.lastTarget = target
+    if (this.pending.size) this.pending = new Set()
+    return ids
+  }
+
+  watchNative(context: InputWaitingContext, run?: string): void {
+    const old = context.nativeWakeRun
+    if (old !== undefined) {
+      const waits = this.native.get(old)!
+      waits.delete(context)
+      if (!waits.size) this.native.delete(old)
+      delete context.nativeWakeRun
+    }
+    if (run !== undefined && !context.controller.signal.aborted) {
+      let waits = this.native.get(run)
+      if (!waits) this.native.set(run, waits = new Set())
+      waits.add(context)
+      context.nativeWakeRun = run
+    }
+  }
+
+  nativeCandidates(run: string): Iterable<InputWaitingContext> { return this.native.get(run) ?? [] }
+
+  release(id: string, context: InputWaitingContext): void {
+    this.watchNative(context)
+    this.pending.delete(id)
+    this.delete(id)
+  }
+}
+
 /** Only the process-local owner can order acquisition and release between
  * two reads of the same durable control. Never persist the live grants. */
 class InputObserverIndex extends Map<string, InputWaitingContext> {
@@ -1435,7 +1481,7 @@ export class AgentMuxClient {
   private readonly messageQueue: DurableAgentMuxMessageQueue
   /** Only the original live caller context; credentials are never journaled. */
   private readonly inputWaitingContexts = new InputObserverIndex()
-  private readonly inputWaitingByRecipient = new Map<string, Set<string>>()
+  private readonly inputWaitingByRecipient = new Map<string, InputWaitingRecipient>()
   private inputWaitingRestore: Promise<void> | undefined
   private inputWaitingRestored = false
   private inputWaitingRestoreAfter = 0
@@ -1443,6 +1489,8 @@ export class AgentMuxClient {
   private inputWaitingRestoreRetry: ReturnType<typeof setTimeout> | undefined
   private readonly inputWaitingRecipients = new RecipientScheduler<InputWaitingContext>({
     jobs: recipient => this.inputWaitingJobs(recipient),
+    incremental: { has: (recipient, job) => job.ref.key.agentSessionId === recipient &&
+      this.inputWaitingContexts.get(agentInputJournalKey(job.ref.key)) === job },
     cancelled: context => this.inputWaitingDisposed || context.controller.signal.aborted,
     blocked: context => context.storageRetry !== undefined,
     advance: async context => {
@@ -1662,13 +1710,11 @@ export class AgentMuxClient {
       if (event.type === 'connection-state' && event.state === 'restored') {
         for (const recipient of this.inputStartupReads.keys()) this.clearInputStartupRead(recipient)
         void this.restoreInputWaiting()
-        for (const [recipient, ids] of this.inputWaitingByRecipient) {
-          let requested = false
+        for (const ids of this.inputWaitingByRecipient.values()) {
           for (const id of ids) {
             const value = this.inputWaitingContexts.get(id)
-            if (value && !value.storageRetry && (value.runtimeWake || value.sessionWake)) { value.requested = true; requested = true }
+            if (value && !value.storageRetry && (value.runtimeWake || value.sessionWake)) this.requestInputWaiting(value)
           }
-          if (requested) void this.scheduleInputWaiting(recipient)
         }
       } else if (event.type === 'agent-session') {
         const session = event.session, ids = this.inputWaitingByRecipient.get(session.agentSessionId)
@@ -1676,14 +1722,13 @@ export class AgentMuxClient {
         const target = this.inputWaitingTarget(session)
         const startupRead = this.inputStartupReads.get(session.agentSessionId)
         if (startupRead && startupRead.target !== target) this.clearInputStartupRead(session.agentSessionId)
-        let requested = false
-        for (const id of ids) {
+        for (const id of ids.sessionCandidates(target)) {
           const value = this.inputWaitingContexts.get(id)
           if (value?.sessionWake && !value.storageRetry && value.observedTarget !== target) {
-            value.observedTarget = target; value.requested = true; requested = true
+            value.observedTarget = target
+            this.requestInputWaiting(value)
           }
         }
-        if (requested) void this.scheduleInputWaiting(session.agentSessionId)
       }
     })
     this.registry = new AgentMuxAgentSessionRegistry(this.store, (session, error) => {
@@ -9589,8 +9634,7 @@ export class AgentMuxClient {
     void observed.result.then(async reason => {
       if (reason === undefined || observed.controller.signal.aborted || context.controller.signal.aborted) return
       if (reason === null) {
-        context.requested = true
-        void this.scheduleInputWaiting(recipient)
+        this.requestInputWaiting(context)
         return
       }
       if (await this.messageQueue.recordInputWaiting(context.ref, reason, {
@@ -9793,7 +9837,7 @@ export class AgentMuxClient {
               backgroundOrder: saved.intent.source.kind !== 'prompt' || saved.intent.source.authorHuman !== false ? 'protected' : saved.intent.source.backgroundPriority ? 'priority' : 'ordinary',
               ...(authorAgentSessionId ? { authorAgentSessionId } : {}), ...(ownedAuthority ? { authority: ownedAuthority } : {}) }
             this.inputWaitingContexts.set(id, context)
-            const ids = this.inputWaitingByRecipient.get(ref.key.agentSessionId) ?? new Set<string>()
+            const ids = this.inputWaitingByRecipient.get(ref.key.agentSessionId) ?? new InputWaitingRecipient()
             ids.add(id); this.inputWaitingByRecipient.set(ref.key.agentSessionId, ids)
             controller.signal.addEventListener('abort', () => {
               const interruptedRecheck = context.storageRetry !== undefined
@@ -9804,12 +9848,14 @@ export class AgentMuxClient {
               if (this.inputWaitingContexts.get(id) !== context) return
               this.inputWaitingContexts.delete(id)
               const ids = this.inputWaitingByRecipient.get(ref.key.agentSessionId)
-              ids?.delete(id)
+              ids?.release(id, context)
               if (!ids?.size) {
                 this.inputWaitingByRecipient.delete(ref.key.agentSessionId)
                 this.clearInputStartupRead(ref.key.agentSessionId)
               }
-              else if (interruptedRecheck && !this.inputWaitingDisposed) void this.scheduleInputWaiting(ref.key.agentSessionId)
+              if (interruptedRecheck || context.requested || this.inputWaitingRecipients.get(ref.key.agentSessionId)) {
+                void this.scheduleInputWaiting(ref.key.agentSessionId, context)
+              }
             }, { once: true })
             if (input.signal?.aborted) controller.abort(input.signal.reason)
             else input.signal?.addEventListener('abort', () => controller.abort(input.signal!.reason), { once: true, signal: controller.signal })
@@ -9817,7 +9863,11 @@ export class AgentMuxClient {
         }
         // The durable journal owns this wait before the reply is read.
         // Closing the RPC reader does not revoke the original input authority.
-        void this.scheduleInputWaiting(ref.key.agentSessionId)
+        const live = this.inputWaitingContexts.get(id)
+        if (live) {
+          this.inputWaitingByRecipient.get(ref.key.agentSessionId)?.reconsider(live)
+          void this.scheduleInputWaiting(ref.key.agentSessionId, live)
+        }
       }
     } finally { retainedAuthority?.release() }
   }
@@ -9829,8 +9879,13 @@ export class AgentMuxClient {
     }
   }
 
-  private scheduleInputWaiting(recipient: string): Promise<void> {
-    return this.inputWaitingRecipients.schedule(recipient)
+  private requestInputWaiting(context: InputWaitingContext): void {
+    context.requested = true
+    void this.scheduleInputWaiting(context.ref.key.agentSessionId, context)
+  }
+
+  private scheduleInputWaiting(recipient: string, changed?: InputWaitingContext): Promise<void> {
+    return this.inputWaitingRecipients.schedule(recipient, changed)
   }
 
   private releaseWaitingObserver(context: InputWaitingContext): void {
@@ -9852,8 +9907,8 @@ export class AgentMuxClient {
       context.storageRetries = retries + 1
       context.storageRetry = setTimeout(() => {
         context.storageRetry = undefined
-        context.requested = true
-        void this.scheduleInputWaiting(recipient)
+        this.inputWaitingByRecipient.get(recipient)?.reconsider(context)
+        this.requestInputWaiting(context)
       }, delay).unref()
       return
     }
@@ -9887,11 +9942,13 @@ export class AgentMuxClient {
       return
     }
     const continuation = this.isRetainedHumanInput(saved.intent) || context.messageContinuation === true || context.scheduledThreadContinuation === true
-    delete context.nativeWakeRun
+    const recipient = this.inputWaitingByRecipient.get(key.agentSessionId)
+    recipient?.watchNative(context)
     let recheckTarget = false
     const waiting = async (reason: import('./agent-input-wait.js').AgentInputWaitReason, transientTarget = false) => {
       context.runtimeWake = reason.wake === 'runtime-restored'
       context.sessionWake = reason.wake === 'session-restored' || reason.wake === 'runtime-restored' && continuation
+      recipient?.reconsider(context)
       if (!context.runtimeWake && !context.sessionWake) context.requested = false
       const recorded = await this.messageQueue.recordInputWaiting(context.ref, reason)
       recheckTarget = recorded && transientTarget && reason.wake === 'session-restored'
@@ -9960,6 +10017,7 @@ export class AgentMuxClient {
         }
         context.observedTarget ??= this.inputWaitingTarget(current)
         context.sessionWake = true
+        recipient?.reconsider(context)
         const frozen = saved.control.retry ? (await this.inspectAgentPromptSubmission(saved.control.retry.previousKey))?.admission?.intent : undefined
         if (saved.control.retry && !frozen) throw new AgentMuxError('The exact previous input recipe is unavailable. Its successor remains waiting.', 'AGENT_INPUT_READ_UNCONFIRMED')
         attempt = agentInputTransport({
@@ -10001,8 +10059,7 @@ export class AgentMuxClient {
             }
             if (terminalStartup) {
               // Startup settled between carrier selection and reading its diagnostic.
-              context.requested = true
-              void this.scheduleInputWaiting(key.agentSessionId)
+              this.requestInputWaiting(context)
               return
             }
           }
@@ -10029,8 +10086,7 @@ export class AgentMuxClient {
           if (!next || context.controller.signal.aborted) { release(); return }
           context.ref = next
           this.inputWaitingRecipients.clearRejoin(context)
-          context.requested = true
-          void this.scheduleInputWaiting(key.agentSessionId)
+          this.requestInputWaiting(context)
           return
         }
         if (admission || controlled?.control.state !== 'enabled') {
@@ -10070,7 +10126,7 @@ export class AgentMuxClient {
           const nativeGap = this.isRetainedHumanInput(saved.intent) && !context.controller.signal.aborted &&
             !authorizationFailed && !attempt?.authorized && !context.continueGate && !targetChanged && !targetReadFailure &&
             this.connected && this.kernel.isConnected() && isUnclaimedNativeInputObservation(error)
-          if (nativeGap) context.nativeWakeRun = attemptRun.runId
+          if (nativeGap) recipient?.watchNative(context, attemptRun.runId)
           const transientTarget = nativeGap || targetReadFailure !== undefined ||
             !targetChanged && error instanceof AgentMuxError && error.code === 'STALE_AGENT_SESSION'
           await waiting(context.controller.signal.aborted
@@ -10103,8 +10159,7 @@ export class AgentMuxClient {
       } else {
         context.targetRetries = retries + 1
         context.targetRetry = setTimeout(() => {
-          context.requested = true
-          void this.scheduleInputWaiting(key.agentSessionId)
+          this.requestInputWaiting(context)
         }, delay).unref()
       }
     }
@@ -10112,15 +10167,10 @@ export class AgentMuxClient {
     // A later admission is a wake signal only. Each parked wait must still
     // requalify its own target, authority, generation and absence of a claim.
     if (receipt?.status === 'admitted' && receipt.admission?.admission?.transport === 'native') {
-      let wake = false
-      for (const id of this.inputWaitingByRecipient.get(key.agentSessionId) ?? []) {
-        const pending = this.inputWaitingContexts.get(id)
-        if (pending?.nativeWakeRun === receipt.admission.run.runId && !pending.storageRetry && !pending.requested) {
-          pending.requested = true
-          wake = true
-        }
+      const waits = this.inputWaitingByRecipient.get(key.agentSessionId)
+      for (const pending of waits?.nativeCandidates(receipt.admission.run.runId) ?? []) {
+        if (!pending.storageRetry && !pending.requested) this.requestInputWaiting(pending)
       }
-      if (wake) void this.scheduleInputWaiting(key.agentSessionId)
     }
     if (receipt) await this.publishInputReceipt(receipt, context.input.authorHuman === true)
   }

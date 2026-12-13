@@ -87,6 +87,7 @@ export async function verifyScheduler<J extends ScheduledJob>(host: SchedulerAda
   const seen: J[] = []
   let reported = 0
   const scheduler = new RecipientScheduler<J>({
+    ...(host.incremental ? { incremental: host.incremental } : {}),
     jobs: id => host.jobs(id), blocked: j => host.blocked(j), cancelled: j => host.cancelled(j),
     advance: async j => { seen.push(j); await host.advance(j) },
     failed: async (j, error) => {
