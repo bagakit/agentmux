@@ -88,6 +88,8 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
   </section>
 }
 
+const TOPIC_PREVIEW_LIMIT = 4
+
 type ProjectHomeSurfaceProps = {
   category: ProjectOverview
   scratchWorkspace: WorkspaceRecord
@@ -187,6 +189,12 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   }
 
   const openTopic = (id: string) => void openScratchTopic(id, SCRATCH_WORKSPACE_ID, { displaySpaceId: category.spaceId }).catch(reportError)
+  const showTotal = chooseTopic && topicsKnown && count > TOPIC_PREVIEW_LIMIT
+  const browseTopics = hasTopics ? <Button type="button" className="project-home__browse"
+    aria-label={showTotal ? `View all ${count} Topics` : undefined} onClick={() => showDirectory('topics')}>
+    {chooseTopic ? null : <TopicIcon size={14} />}
+    {showTotal ? `View all ${count}` : 'Browse Topics'}
+  </Button> : null
   const leadTitle = waitingForTopics ? (topicDiscoveryError ? 'Topics unavailable' : 'Checking Topics…')
     : recovery ? recovery.candidate.label || 'Previous session'
     : lead ? lead.topic.title : 'Start your first Topic'
@@ -256,8 +264,8 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
     </p> : null}
     <div className="project-home__actions" role="group" aria-label="Project actions">
       {!firstTopic && !waitingForTopics ? <Button type="button" disabled={creationDisabled} aria-busy={creating || undefined} title={creationTitle} onClick={() => void createTopic()}><AddIcon size={14} />{creating ? 'Creating…' : 'New Topic'}</Button> : null}
-      {hasTopics ? <Button type="button" className="project-home__browse" onClick={() => showDirectory('topics')}><TopicIcon size={14} />Browse Topics</Button> : null}
-      <Button type="button" aria-label="Open project Knowledge" onClick={() => showDirectory('knowledge')}><KnowledgeIcon size={14} />Knowledge</Button>
+      {!chooseTopic ? browseTopics : null}
+      <Button type="button" className="project-home__knowledge" aria-label="Open project Knowledge" onClick={() => showDirectory('knowledge')}><KnowledgeIcon size={14} />Knowledge</Button>
       {hasGit && workspaceId ? <Button type="button" aria-label="Open branches and worktrees"
         onClick={() => void openProjectBranches(workspaceId, sidebars?.revealTools).catch(reportError)}>
         <GitIcon size={14} />Branches &amp; worktrees
@@ -276,12 +284,12 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
       </section> : null}
       {chooseTopic ? <section className="project-home__card" aria-label="Topics" data-home-state="existing">
         <div className="project-home__card-heading"><span><TopicIcon size={14} />Topics</span>
-          {count > 4 ? <small>4 of {count}</small> : null}
+          {browseTopics}
         </div>
         <div className="project-home__recent-list">
-          {topicList.slice(0, 4).map(topic =>
+          {topicList.slice(0, TOPIC_PREVIEW_LIMIT).map(topic =>
             <TopicLink key={topic.id} title={topic.title} detail={topic.summary} onOpen={() => openTopic(topic.id)} />)}
-          {directories.slice(0, Math.max(0, 4 - topicList.length)).map(topic =>
+          {directories.slice(0, Math.max(0, TOPIC_PREVIEW_LIMIT - topicList.length)).map(topic =>
             <TopicLink key={topic.zoneId} title={topic.title || topic.topicId} detail={topic.archived ? 'Archived' : topic.directoryPath}
               onOpen={() => void openDirectoryTopic(topic, category.spaceId)} />)}
         </div>

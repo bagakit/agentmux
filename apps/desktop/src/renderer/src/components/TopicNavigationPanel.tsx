@@ -43,7 +43,7 @@ export function TopicNavigationPanel({ workspace, topic, selectedTopicId, topics
       <WorkspaceTopicsPanel workspace={workspace} categorySpaceId={categorySpaceId} visible={visible && view === 'topics'} onRevealDirectory={onRevealDirectory} />
     </div>
     {localDrafts.editors}
-    {knowledgeOpened ? <div className="topic-navigation-panel__knowledge" hidden={view !== 'knowledge'}>
+    {knowledgeOpened ? <div className="topic-navigation-panel__knowledge" hidden={view !== 'knowledge'} data-knowledge-visible={active || undefined}>
       {restoringTopic ? <div className="surface-inline-error" role="status">The selected Topic is still restoring. Its workface and Topic directory remain available.</div> : null}
       <TopicKnowledgePanel key={JSON.stringify([selectedTopicId ?? topic?.id, categorySpaceId])} workspace={workspace} topic={topic} topics={topics}
         categorySpaceId={categorySpaceId} active={active && !restoringTopic} restoring={restoringTopic}

@@ -206,6 +206,7 @@
   color: var(--project-home-accent);
   background: var(--project-home-accent-soft);
 }
+.workbench-shell:has(> .surface-tool-dock [data-knowledge-visible]) .project-home__knowledge { display: none; }
 /* The adjacent panel owns the active tab, including manual Knowledge switches. */
 .workbench-shell:has(> .surface-tool-dock [data-topics-visible])
   :is(.project-home__browse, [data-home-state="existing"], [data-directory-feedback]) { display: none; }

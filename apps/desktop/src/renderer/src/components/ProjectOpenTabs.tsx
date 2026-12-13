@@ -24,7 +24,7 @@ function ProjectTab({ spaceId, position }: { spaceId: string; position: Position
   return <button type="button" className="project-home__recent-item" title={title}
     onClick={() => void focusProjectZone(spaceId, position.zoneId, { tabId: tab.id, regionId: position.regionId })}>
     <span className="project-home__recent-icon"><AgentIcon size={13} /></span>
-    <span><strong>{title}</strong><small>{position.shared ? 'Shared Agent tab' : 'Agent tab'}</small></span>
+    <span><strong>{title}</strong><small>{position.shared ? 'Shared across projects' : 'Agent tab'}</small></span>
     <OpenIcon size={13} aria-hidden="true" />
   </button>
 }
