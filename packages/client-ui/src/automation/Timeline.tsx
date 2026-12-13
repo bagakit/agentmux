@@ -57,21 +57,27 @@ export function Timeline({
           <div className="aw-stops">
             {stops.map((row) => {
               const key = rowKey(row)
+              const when = stamp(row.nextEligibleAt, now)
               const reference = repeated.has(row.title) ? ruleReference(row) : undefined
               const label = [reference, row.target.label].filter(Boolean).join(' · ')
+              const description = [row.title, label, row.ref.hostId].join(' · ')
               return (
                 <button
                   key={key}
                   type="button"
                   className="aw-stop"
-                  title={[row.title, label, row.ref.hostId].join(' · ')}
+                  title={description}
+                  aria-label={when + ' · ' + description}
                   onMouseEnter={() => setHover(key)}
                   onMouseLeave={() => setHover(undefined)}
-                  onFocus={() => setFocus(key)}
+                  onFocus={() => {
+                    setHover(undefined)
+                    setFocus(key)
+                  }}
                   onBlur={() => setFocus(undefined)}
                   onClick={() => onChoose(row)}
                 >
-                  <time dateTime={new Date(row.nextEligibleAt).toISOString()}>{stamp(row.nextEligibleAt, now)}</time>
+                  <time dateTime={new Date(row.nextEligibleAt).toISOString()}>{when}</time>
                   <b>{row.title}</b>
                   <small>{label}</small>
                 </button>
