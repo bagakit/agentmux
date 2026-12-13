@@ -2,8 +2,9 @@ import { fixtureEpoch as reshapeFixtureEpoch } from './helpers/fixture-values.js
 import { fixtureIso as _tail_fixtureIso } from '../../../test/fixture-values.mjs'
 import { build } from 'esbuild'
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { appendFile, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -13,6 +14,8 @@ import { AgentProviderRegistry } from '../src/agent-provider.js'
 import { AgentMuxFileAgentSessionStore, loadAgentSessions } from '../src/agent-session-store.js'
 import { AgentMuxError } from '../src/errors.js'
 import { NativeJsonlHistoryReader } from '../src/native-jsonl-history-reader.js'
+import { claudeManagedPlugin } from '../src/providers/claude.js'
+import { withCodexLaunchHooks } from '../src/providers/codex-hook-services.js'
 import type { AgentMuxStoredAgentSession, AgentNativeResumeSource } from '../src/types.js'
 import type { CtxmuxAdapterRun, CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 
@@ -21,6 +24,11 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 
 async function fixture(providerId: 'codex' | 'claude' = 'codex') {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-native-catalog-'))), workspace = join(root, 'workspace')
+  for (const key of Object.keys(process.env)) if (/^(AGENTMUX_|CTXMUX_)/u.test(key)) vi.stubEnv(key, undefined)
+  const runtimeDirectory = join(root, 'runtime'), stateDirectory = join(root, 'state')
+  await mkdir(runtimeDirectory); await mkdir(stateDirectory)
+  vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', runtimeDirectory)
+  vi.stubEnv('AGENTMUX_STATE_DIRECTORY', stateDirectory)
   const provider = new AgentProviderRegistry().get(providerId), home = join(root, 'native-home')
   const env = providerId === 'codex' ? { CODEX_HOME: home } : { CLAUDE_CONFIG_DIR: home }
   const file = providerId === 'codex' ? join(home, 'sessions', ..._tail_fixtureIso(0).slice(0, 10).split('-'), 'rollout-private-native.jsonl')
@@ -36,27 +44,44 @@ async function fixture(providerId: 'codex' | 'claude' = 'codex') {
   await inner.registry.load('local'); inner.connected = true
   const kernel = inner.kernel as CtxmuxRunAdapter, runs: CtxmuxAdapterRun[] = []
   vi.spyOn(kernel, 'isConnected').mockReturnValue(true)
-  vi.spyOn(kernel, 'identity').mockReturnValue({ daemonInstanceId: 'private', protocolVersion: 18, buildIdentity: 'private' } as ReturnType<CtxmuxRunAdapter['identity']>)
+  const runtime = { runtimeId: 'catalog-runtime', instanceId: 'private', protocolVersion: 18, buildIdentity: 'private' }
+  vi.spyOn(kernel, 'identity').mockReturnValue({ daemonInstanceId: runtime.instanceId, protocolVersion: runtime.protocolVersion, buildIdentity: runtime.buildIdentity })
+  vi.spyOn(kernel, 'creationRuntimeIdentity').mockReturnValue(runtime)
   vi.spyOn(kernel, 'list').mockImplementation(async () => runs)
   vi.spyOn(kernel, 'status').mockImplementation(async id => runs.find(run => run.runId === id)!)
-  const start = vi.spyOn(kernel, 'start').mockImplementation(async launch => {
-    const run: CtxmuxAdapterRun = { runId: `private-run-${runs.length}`, lifecycleOperationId: launch.operationKey!, program: launch.program,
+  // The simulated Runtime retains the exact frozen request independently of the Core Store.
+  const retained = new Map<string, { digest: string; run: CtxmuxAdapterRun }>()
+  const digest = (request: Parameters<CtxmuxRunAdapter['startPrepared']>[0]) => createHash('sha256').update(JSON.stringify(request)).digest('hex')
+  vi.spyOn(kernel, 'start').mockRejectedValue(new Error('Native resume requires a prepared Start'))
+  const start = vi.spyOn(kernel, 'startPrepared').mockImplementation(async (launch, operationId, expected) => {
+    expect(expected).toEqual(runtime)
+    expect(launch.env.AGENTMUX_LIFECYCLE_OPERATION_ID).toBe(operationId)
+    const run: CtxmuxAdapterRun = { runId: `private-run-${runs.length}`, lifecycleOperationId: operationId, program: launch.program,
       args: [...launch.args], workspacePath: launch.cwd, pid: process.pid, state: { type: 'running' }, cols: 80, rows: 24,
       latestOutputBytes: 0, firstAvailableByte: 0, acceptedInputBytes: 0, nativeService: null }
+    retained.set(operationId, { digest: digest(launch), run })
     runs.push(run); return run
+  })
+  vi.spyOn(kernel, 'inspectPreparedStart').mockImplementation(async (launch, operationId, runId, expected) => {
+    expect(expected).toEqual(runtime)
+    const dispatch = retained.get(operationId)
+    if (!dispatch) return null
+    expect(digest(launch)).toBe(dispatch.digest)
+    if (runId) expect(dispatch.run.runId).toBe(runId)
+    return dispatch.run
   })
   const stop = vi.spyOn(kernel, 'stop').mockImplementation(async () => { throw new Error('Healthy native resume must not be stopped') })
   const input = vi.spyOn(kernel, 'input').mockImplementation(async () => { throw new Error('A no-prompt native resume must not receive input') })
   inner.hookServer.isRunning = () => true
   const close = vi.fn(async () => {}), bind = vi.fn(async () => {})
-  inner.hookServer.createBinding = () => ({ bindingId: 'b'.repeat(43), endpoint: { url: 'http://127.0.0.1:0', token: 't'.repeat(43) }, bindRun: bind, close })
+  inner.hookServer.createBinding = (_session: string, _provider: string, bindingId: string) => ({ bindingId, endpoint: { url: 'http://127.0.0.1:0', token: 't'.repeat(43) }, bindRun: bind, close })
   vi.spyOn(client as unknown as { probePreparedAgent: typeof client.probeAgent }, 'probePreparedAgent').mockResolvedValue({ providerId, executable: provider.executable, installed: true, capabilities: provider.catalog.capabilities })
   inner.ensureManagedHooks = async () => {}; inner.ensureTerminalHandshakeOrDegrade = async (session: AgentMuxStoredAgentSession) => session
   cleanups.push(async () => { await client.dispose(); expect(stop).not.toHaveBeenCalled(); await rm(root, { recursive: true, force: true }) })
   const catalog = await client.listNativeAgentSessions({ providerId, env }), source = catalog.sessions[0]!.source
   const create: AgentMuxAgentCreateInput = { createOperationId: 'original-native-resume-operation', providerId, executorId: 'private', workspacePath: workspace,
     nativeResumeSource: source, injectAgentMuxGuide: true, agentMuxNote: 'A generated note is not a request.', env, args: ['--private'] }
-  return { root, home, workspace, provider, file, record, client, inner, store, kernel, runs, catalog, source, create, env, start, stop, input, close, bind }
+  return { root, home, workspace, provider, file, record, client, inner, store, kernel, runs, catalog, source, create, env, start, stop, input, close, bind, runtime, retained }
 }
 
 it.each(['codex', 'claude'] as const)('keeps %s catalog identity and notices while bounding original metadata scan IO', async providerId => {
@@ -215,9 +240,10 @@ it.each(['codex', 'claude'] as const)('discovers persisted %s without Run contro
 
 it.each(['codex', 'claude'] as const)('uses exact %s native resume argv with no generated Prompt, preserves native identity and replays one durable creation', async providerId => {
   const f = await fixture(providerId), receipt = await f.client.createAgentWithDelivery(f.create)
-  const args = f.start.mock.calls[0]![0].args
-  expect(args).toEqual(providerId === 'codex' ? ['--private', '--dangerously-bypass-hook-trust', 'resume', 'private-native']
-    : ['--resume', 'private-native', '--private', '--plugin-dir', join(f.workspace, '.claude', 'agentmux', 'native-activity')])
+  const { program, args } = f.kernel.originalInvocation(f.runs[0]!)
+  expect(program).toBe(f.provider.executable)
+  expect(args).toEqual(providerId === 'codex' ? [...withCodexLaunchHooks(['--private']).args, '--dangerously-bypass-hook-trust', 'resume', 'private-native']
+    : ['--resume', 'private-native', '--private', '--plugin-dir', claudeManagedPlugin().directory])
   expect(receipt.session.nativeHandle).toEqual(f.source.nativeHandle); expect(receipt.creation.initialPrompt).toBe('not-requested')
   expect(receipt.creation.intentDigest).toMatch(/^[a-f0-9]{64}$/u)
   expect(await f.client.resolveAgentCreationSessionId(f.create.createOperationId!)).toBe(receipt.session.agentSessionId)
@@ -248,7 +274,9 @@ it.each(['codex', 'claude'] as const)('refuses forged/replaced %s native source 
 it('keeps lost start ACK and prepared nativeHandle, rejects changed intent, and reconciles one original Run', async () => {
   const f = await fixture(), start = f.start.getMockImplementation()!
   f.start.mockImplementationOnce(async (...args) => { await start(...args); throw new AgentMuxError('ACK lost', 'PRIVATE_START_ACK_UNKNOWN') })
-  await expect(f.client.createAgentWithDelivery(f.create)).rejects.toMatchObject({ code: 'AGENT_CREATION_UNCONFIRMED', controlFailure: { disposition: 'unknown' } })
+  await expect(f.client.createAgentWithDelivery(f.create)).rejects.toMatchObject({
+    code: 'AGENT_CREATION_UNCONFIRMED', creationFailure: { disposition: 'unknown', operationId: expect.any(String) }
+  })
   const seed = (await f.store.loadCreationCorrelation(await f.client.resolveAgentCreationSessionId(f.create.createOperationId!)))!.preparedCreation!
   expect(seed.nativeHandle).toEqual(f.source.nativeHandle); expect(seed.run).toBeUndefined(); expect(f.close).not.toHaveBeenCalled()
   await expect(f.client.createAgentWithDelivery({ ...f.create, args: ['--changed'] })).rejects.toMatchObject({ code: 'AGENT_FORK_OPERATION_CONFLICT' })
@@ -270,19 +298,33 @@ it('preserves a real Run and original native source through a second Core proces
   const modulePath = join(f.root, 'recover.mjs'), core = resolve('packages/core/src')
   await build({ stdin: { contents: `import {AgentMuxClient} from ${JSON.stringify(join(core, 'client.ts'))}; import {AgentMuxFileAgentSessionStore} from ${JSON.stringify(join(core, 'agent-session-store.ts'))};
 const client=new AgentMuxClient({store:new AgentMuxFileAgentSessionStore(${JSON.stringify(join(f.root, 'sessions.json'))})});
-client.kernel.isConnected=()=>true;client.connected=true;client.kernel.list=async()=>${JSON.stringify(f.runs)};client.kernel.status=async()=>(${JSON.stringify(f.runs[0])});
-for(const name of ['start','stop','input'])client.kernel[name]=async()=>{throw Error('Forbidden replay '+name)};
-client.hookServer.isRunning=()=>true;client.hookServer.createBinding=()=>({bindingId:'b'.repeat(43),endpoint:{url:'http://127.0.0.1:0',token:'t'.repeat(43)},bindRun:async()=>{},close:async()=>{}});
-await client.registry.load('local');const receipt=await client.createAgentWithDelivery(${JSON.stringify(f.create)});process.kill(${holder.pid},0);console.log(JSON.stringify(receipt));await client.dispose();`,
-    resolveDir: process.cwd(), sourcefile: 'native-resume-recovery.ts' }, bundle: true, platform: 'node', format: 'esm', outfile: modulePath,
-    plugins: [{ name: 'private-source-package-locators', setup(build) { build.onResolve({ filter: /^(?:stream-json\/|fs-native-extensions$|yaml$|ws$|@xmldom\/xmldom$|@ctxmux\/sdk$)/ }, async args => {
-      if (args.pluginData?.resolved) return
-      const resolved = await build.resolve(args.path, { resolveDir: resolve('packages/core'), kind: args.kind, pluginData: { resolved: true } })
-      return { path: resolved.path, external: true }
-    }) } }] })
-  const child = spawn(process.execPath, [modulePath], { cwd: process.cwd(), env: { ...process.env, NODE_PATH: resolve('packages/core/node_modules') }, stdio: ['ignore', 'pipe', 'pipe'] })
+import {createHash} from 'node:crypto'; import {isDeepStrictEqual} from 'node:util';
+const runtime=${JSON.stringify(f.runtime)}, retained=new Map(${JSON.stringify([...f.retained])}), runs=${JSON.stringify(f.runs)};
+client.kernel.isConnected=()=>true;client.connected=true;
+client.kernel.list=async()=>runs;client.kernel.status=async id=>runs.find(run=>run.runId===id);
+client.kernel.identity=()=>({daemonInstanceId:runtime.instanceId,protocolVersion:runtime.protocolVersion,buildIdentity:runtime.buildIdentity});
+client.kernel.creationRuntimeIdentity=()=>runtime;
+let verified=false;
+client.kernel.inspectPreparedStart=async(launch,operationId,runId,expected)=>{
+  const dispatch=retained.get(operationId);
+  if(!dispatch || !isDeepStrictEqual(expected,runtime) || (runId && runId!==dispatch.run.runId) ||
+    createHash('sha256').update(JSON.stringify(launch)).digest('hex')!==dispatch.digest) throw Error('Unexpected prepared Start');
+  verified=true;return dispatch.run;
+};
+for(const name of ['start','startPrepared','stop','input'])client.kernel[name]=async()=>{throw Error('Forbidden replay '+name)};
+client.hookServer.isRunning=()=>true;client.hookServer.createBinding=(_session,_provider,bindingId)=>({bindingId,endpoint:{url:'http://127.0.0.1:0',token:'t'.repeat(43)},bindRun:async()=>{},close:async()=>{}});
+await client.registry.load('local');const receipt=await client.createAgentWithDelivery(${JSON.stringify(f.create)});
+if(!verified)throw Error('Recovery did not inspect the retained launch');
+process.kill(${holder.pid},0);console.log(JSON.stringify(receipt));await client.dispose();`,
+    resolveDir: core, sourcefile: 'native-resume-recovery.ts' },
+    bundle: true, platform: 'node', format: 'esm', packages: 'external', outfile: modulePath })
+  // External packages keep their own Node resolution, including native and CommonJS dependencies.
+  await symlink(resolve('packages/core/node_modules'), join(f.root, 'node_modules'))
+  const entry = join(f.root, 'run-recovery.mjs')
+  await writeFile(entry, "import './recover.mjs'\n")
+  const child = spawn(process.execPath, [entry], { stdio: ['ignore', 'pipe', 'pipe'] })
   let stdout = '', stderr = ''; child.stdout!.on('data', data => { stdout += data }); child.stderr!.on('data', data => { stderr += data })
-  const [code] = await once(child, 'exit'); expect({ code, stderr: stderr.replace(/\(node:\d+\) ExperimentalWarning.*\n|\(Use `node --trace-warnings.*\n/gu, '') }).toEqual({ code: 0, stderr: '' })
+  const [code] = await once(child, 'close'); expect({ code, stderr: stderr.replace(/\(node:\d+\) ExperimentalWarning.*\n|\(Use `node --trace-warnings.*\n/gu, '') }).toEqual({ code: 0, stderr: '' })
   const recovered = JSON.parse(stdout.trim())
   expect(recovered.session.agentSessionId).toBe(partial.session.agentSessionId); expect(recovered.session.run).toEqual(partial.session.run)
   expect(recovered.session.nativeHandle).toEqual(f.source.nativeHandle); expect(f.start).toHaveBeenCalledOnce(); expect(f.input).not.toHaveBeenCalled()
