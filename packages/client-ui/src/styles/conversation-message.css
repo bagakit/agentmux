@@ -1,3 +1,4 @@
+@import './conversation-attachment.css';
 @import './conversation-turn.css';/* Variants style their own slots; an embedded original remains a separate message. */
 /* Explicit compact records share the conversation body, without the ordinary bubble lane. */
 .log-turn[data-compact='true'] { grid-template-columns: 32px minmax(0, 1fr); margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; column-gap: var(--sp-3); }

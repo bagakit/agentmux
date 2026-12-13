@@ -1,0 +1,91 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import type { ConversationImageReference } from '../lib/conversation-image-references.js'
+import { SemanticIcon } from '../theme/icons.js'
+import { useClientUiPlatform } from '../platform.js'
+import { ConversationFileVisual } from './ConversationFileVisual.js'
+import { ConversationImageGallery } from './ConversationImageGallery.js'
+import * as Dialog from './Modal.js'
+
+/** Opaque keys identify the exact attachments in reading order. An explicit
+ * gallery move is the only action allowed to ask the host for another image. */
+export type ConversationAttachmentGallery = {
+  references: readonly ConversationImageReference[]
+  readImage(key: string): Promise<{ dataUrl: string }>
+  onWithdraw(key: string, hide: () => void): () => void
+}
+
+function Photo({ id, name, url, images, onError }: {
+  id: string; name: string; url: string
+  images: ConversationAttachmentGallery | undefined; onError(): void
+}) {
+  const platform = useClientUiPlatform()
+  // Snapshot the sequence on open. Prepending history must not change which
+  // image a position points at or repeat the selected sibling's read.
+  const [gallery, show] = useState<ConversationAttachmentGallery>()
+  const initial = useMemo(() => ({
+    path: id, image: { dataUrl: url }, reader: gallery?.readImage ?? (async () => null)
+  }), [gallery, id, url])
+  return <Dialog.Root open={!!gallery} onOpenChange={open => {
+    if (!open) return show(undefined)
+    show(images?.references.some(ref => ref.path === id) ? images : {
+      references: [{ path: id, label: name, text: name }],
+      readImage: async () => initial.image, onWithdraw: () => () => {}
+    })
+  }}>
+    <Dialog.Trigger asChild>
+      <button type="button" className="md-conversation-image" title={'Enlarge ' + name}>
+        <img src={url} alt={name} className="md-conversation-image__thumb" onError={onError} />
+      </button>
+    </Dialog.Trigger>
+    <Dialog.Portal container={platform.overlayContainer() as HTMLElement}>
+      <Dialog.Overlay className="md-conversation-image__overlay" />
+      <Dialog.Content className="md-conversation-image__lightbox" aria-describedby={undefined}
+        onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation() }}>
+        {gallery && <ConversationImageGallery initial={initial} references={gallery.references}
+          onInitialError={onError} onWithdraw={gallery.onWithdraw} />}
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>
+}
+
+function Media({ file, kind, ...props }: {
+  file: Blob; kind: 'image' | 'audio' | 'video'; id: string; name: string
+  images: ConversationAttachmentGallery | undefined; onError(): void
+}) {
+  const [preview, setPreview] = useState<{ blob: Blob; url: string }>()
+  useEffect(() => {
+    const url = URL.createObjectURL(file)
+    setPreview({ blob: file, url })
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+  if (preview?.blob !== file) return null
+  if (kind === 'image') return <Photo {...props} url={preview.url} />
+  const Player = kind
+  return <Player controls src={preview.url} aria-label={props.name} onError={props.onError} />
+}
+
+/** The host decides which bytes may be viewed or saved. A file name is a
+ * label, never a filesystem path or a capability to acquire a thumbnail. */
+export function ConversationAttachment({ id, name, label, kind, className = '', preview, images,
+  busy, error, onPreview, onSave, onError }: {
+  id: string; name: string; label?: ReactNode; kind: 'file' | 'image' | 'audio' | 'video'
+  className?: string; preview?: Blob | undefined; images?: ConversationAttachmentGallery | undefined
+  busy: boolean; error?: ReactNode
+  onPreview(button: HTMLButtonElement): void; onSave(button: HTMLButtonElement): void; onError(): void
+}) {
+  return <span className={'conversation-attachment ' + className} data-kind={kind}>
+    <span className="conversation-attachment__row">
+      <ConversationFileVisual name={name} />
+      <bdi title={name}>{label ?? name}</bdi>
+      {kind !== 'file' && <button type="button" disabled={busy} aria-expanded={!!preview}
+        onClick={event => onPreview(event.currentTarget)}>{preview ? 'Hide ' : 'View '}{kind}</button>}
+      <button type="button" disabled={busy} aria-label={'Save ' + name} title={'Save ' + name}
+        onClick={event => onSave(event.currentTarget)}>
+        <SemanticIcon name="action.download" size={14} aria-hidden="true" />Save
+      </button>
+    </span>
+    {busy && <small role="status">Loading…</small>}
+    {error && <small role="alert">{error}</small>}
+    {preview && kind !== 'file' && <Media file={preview} id={id} kind={kind} name={name} images={images} onError={onError} />}
+  </span>
+}

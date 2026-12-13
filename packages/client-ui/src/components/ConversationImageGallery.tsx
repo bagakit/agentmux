@@ -8,8 +8,9 @@ import { SemanticIcon } from '../theme/icons.js'
 type Loaded = { path: string; reader: ReadPastedImage; image: PastedImage }
 
 /** One open collection. Only the selected sibling adds a read, through the original reader. */
-export function ConversationImageGallery({ references, initial, onInitialError }: {
+export function ConversationImageGallery({ references, initial, onInitialError, onWithdraw }: {
   references: readonly ConversationImageReference[]; initial: Loaded; onInitialError(): void
+  onWithdraw?(key: string, hide: () => void): () => void
 }) {
   const [index, setIndex] = useState(() => Math.max(0, references.findIndex(reference => reference.path === initial.path)))
   const reference = references[index]!
@@ -33,6 +34,13 @@ export function ConversationImageGallery({ references, initial, onInitialError }
     })
     return () => { alive = false }
   }, [reference.path, initial, attempt])
+  useLayoutEffect(() => {
+    if (!loaded || loaded.path !== reference.path) return
+    return onWithdraw?.(loaded.path, () => {
+      setLoaded(null)
+      setError({ path: loaded.path, message: 'Image unavailable. Try reading it again.' })
+    })
+  }, [onWithdraw, loaded, reference.path])
   useLayoutEffect(() => {
     const direction = focusDirection.current
     if (!direction) return
