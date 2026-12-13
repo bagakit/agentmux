@@ -150,8 +150,8 @@ export const SEMANTIC_ICON_CATALOG = {
   'status.presence-blocked': { label: 'Response needed', glyph: 'circle-help' },
   'status.presence-error': { label: 'Error presence', glyph: 'circle-alert' },
   'status.presence-exited': { label: 'Ended process presence', glyph: 'status-dot' },
-  'status.presence-done': { label: 'Completed presence', glyph: 'status-dot' },
-  'status.presence-disconnected': { label: 'Disconnected presence', glyph: 'circle' },
+  'status.presence-done': { label: 'Completed presence', glyph: 'presence-check' },
+  'status.presence-disconnected': { label: 'Disconnected presence', glyph: 'presence-broken-ring' },
 
   'editor.symbol-constructor': { label: 'Constructor symbol', glyph: 'symbol-constructor' },
   'editor.symbol-null': { label: 'Null symbol', glyph: 'ban' },

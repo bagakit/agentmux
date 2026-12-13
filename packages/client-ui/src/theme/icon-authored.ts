@@ -515,6 +515,31 @@ export const AUTHORED_ICON_DEFINITIONS = {
       motion: { kind: "still", animation: "none", description: "当前消费表达对象/记录或入口，未提供持续活动事实；实际面板/选中/布局变化已表达动作结果，保持图标静止减少重复反馈。", trigger: "沿现有对象身份、分类、导航、记录或工具入口；hover/focus沿宿主短反馈" }
     }
   },
+  "presence-check": {
+    shapes: [
+      ["path", {
+        d: "M2.6 13.9A2.3 2.3 0 0 1 5.9 10.6L9.5 14.2L18.1 5.6A2.3 2.3 0 0 1 21.4 8.9L11.15 19.15A2.33 2.33 0 0 1 7.85 19.15Z",
+        fill: "currentColor", stroke: "none"
+      }]
+    ],
+    design: {
+      rest: "A broad check with rounded tips stays distinct from the solid working dot at badge size.",
+      motion: { kind: "still", animation: "none", description: "Static completion mark.", trigger: "Confirmed completion." }
+    }
+  },
+  "presence-broken-ring": {
+    shapes: [
+      ["path", {
+        d: "M3.3 17.7A10.4 10.4 0 0 1 17.7 3.3L14.6 6.4A6.2 6.2 0 0 0 6.4 14.6Z " +
+          "M20.7 6.3A10.4 10.4 0 0 1 6.3 20.7L9.4 17.6A6.2 6.2 0 0 0 17.6 9.4Z",
+        fill: "currentColor", stroke: "none"
+      }]
+    ],
+    design: {
+      rest: "A clear diagonal break in the ring distinguishes a lost connection from an unknown state.",
+      motion: { kind: "still", animation: "none", description: "Static interrupted ring.", trigger: "Connection loss is confirmed." }
+    }
+  },
   "status-dot": {
     shapes: [["circle",{"cx":"12","cy":"12","r":"10","fill":"currentColor","stroke":"none"}]],
     design: {
