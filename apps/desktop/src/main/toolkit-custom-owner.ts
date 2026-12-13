@@ -1198,7 +1198,6 @@ export class CustomToolkitOwner {
         const outcome = observedScript?.state === 'unknown' ? observedScript.reason : null
         const reason = 'Stop unconfirmed: ' + message(error) + (outcome ? '; ' + outcome : '')
         this.unknown(execution, reason)
-        // Core Stop detaches before submission, including a rejected one.
         // Restore only the same confirmed live Run's observation, once; the
         // original Stop remains rejected and no new execution is admitted.
         if (observedState === 'running' && !this.closed && execution.admission.definition.mode !== 'tui') {

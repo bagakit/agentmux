@@ -1970,18 +1970,14 @@ export class CtxmuxRunAdapter {
 
   /** Returns the Runtime's own receipt for how the Run reached quiescence. */
   async stop(operation: CtxmuxAdapterStopOperation): Promise<{ disposition: 'graceful' | 'forced'; run: CtxmuxAdapterRun }> {
-    let recovery: Awaited<ReturnType<CtxmuxClient['attachRecoverableStop']>> | null = null
     try {
-      recovery = await this.requireClient().attachRecoverableStop(
-        operation as RecoverableStopOperation,
-        0
-      )
-      if (recovery.stop.run.id !== operation.runId) throw new AgentMuxError('The Native Stop receipt belongs to another original Run.', 'CONTROL_PROTOCOL_ERROR')
-      return { disposition: recovery.stop.receipt.disposition, run: this.projectRun(recovery.stop.run) }
+      // The recoverable control receipt already identifies the original Run.
+      // Opening an Attachment here would download its entire retained output.
+      const { run, receipt } = await this.requireClient().stop(operation as RecoverableStopOperation)
+      if (run.id !== operation.runId) throw new AgentMuxError('The Native Stop receipt belongs to another original Run.', 'CONTROL_PROTOCOL_ERROR')
+      return { disposition: receipt.disposition, run: this.projectRun(run) }
     } catch (error) {
       throw translateCtxmuxError(error)
-    } finally {
-      recovery?.attachment.close()
     }
   }
 

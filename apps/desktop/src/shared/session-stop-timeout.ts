@@ -5,7 +5,7 @@
  *
  * 缺陷形态：关闭一条 Session 的整条链路上没有任何一处客户端超时——preload 的
  * `ipcRenderer.invoke` 不带超时，主进程的 handler 不带超时，ctxmux SDK 的
- * `attachRecoverableStop` 阻塞在 `wire.receive()` 上，而后者只在"来了一行"或"socket 报错"时
+ * 停止命令等待原生回执时阻塞在 `wire.receive()` 上，而后者只在"来了一行"或"socket 报错"时
  * 才 resolve。daemon 收下了停止帧却没回执（忙、PTY 没排空、socket 卡住），这个 await 就**永远**
  * 不结束。
  *

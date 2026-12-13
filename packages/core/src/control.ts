@@ -1167,7 +1167,7 @@ export { AGENTMUX_RPC_MAX_MESSAGE_BYTES as AGENTMUX_CONTROL_MAX_MESSAGE_BYTES } 
  * 为什么是一张穷尽表而不是一个谓词：谓词只能表达「符合这个形状的算慢」，而**新加的操作不符合任何形状
  * 时会静默落进快的那档**。此前的写法是 `startsWith('open.') || === 'resume' || === 'stop'`，
  * 于是 `interrupt` 加进联合类型时没有任何东西提醒过要给它定档——它只是不匹配，就拿到了 2 秒。
- * （`interrupt` 拿短预算其实是对的：它只是往 daemon 发一次信号，不像 `stop` 要等 attachRecoverableStop
+ * （`interrupt` 拿短预算其实是对的：它只是往 daemon 发一次信号，`stop` 则要等原生进程
  * 真的收尾。但那应该是有人**判过**的结果，不是漏判的结果。）
  *
  * 写成 `Record<Operation, ...>` 之后，联合里加一个成员而这里不加一行，tsc 直接报缺键：定档从
