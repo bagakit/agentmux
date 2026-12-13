@@ -69,7 +69,7 @@ it('discovers only the requested knowledge procedure and returns its exact order
       expect(document).toContain('Update the relevant existing note when a conclusion changes')
       expect(document).toContain('refresh its short index links')
       expect(document).toContain('reuse the ticket after checking the source')
-      expect(document).toContain('Finish with the exact edit, or null if missing')
+      expect(document).toContain('draft:null')
       expect(document).toContain('Do not mirror project files')
     }
   }

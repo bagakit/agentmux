@@ -61,6 +61,37 @@ function fixture() {
   return { client, submit, finish, inspect, dream, body, data, files, calls, hooks, begin, draft }
 }
 
+it('updates just the priority and recalls the deadline and supplied decision reference', async () => {
+  const f = fixture()
+  const source = 'records/decision-k4.md'
+  const priority = '例行排期优先缩短'
+  const deadline = '到集成检查结束的总工期。'
+  const line = '- `memory:east` ' + priority + deadline
+  const update = '例行排期先省人手，再缩短'
+  f.data.set(path, line + '\n' + other)
+  const { ticket } = await f.submit(f.begin('replace', undefined, source))
+  expect(await f.finish(ticket!, null)).toMatchObject({ status: 'omitted', recall: 'hold' })
+  expect(await f.dream()).toMatchObject({ status: 'candidate', adoption: 'requires-separate-decision' })
+  const keep = [deadline, other]
+  f.calls.length = 0
+  const broad = { ...f.draft('- `memory:east` 排期先省人手，工期排第二。', line), keep }
+  expect(await f.finish(ticket!, broad)).toMatchObject({
+    recall: 'hold', code: 'ENTRY_NOT_CONFIRMED', entry: { status: 'guard-failed', failedKeep: [0] }
+  })
+  expect(f.calls).toEqual(['read ' + index, 'read ' + path])
+  expect(f.body(path)).toBe(line + '\n' + other)
+
+  const revised = '（见 ' + source + '）' + update
+  const exact = { ...f.draft(revised, priority), keep }
+  expect(await f.finish(ticket!, exact)).toMatchObject({ status: 'current', entry: { status: 'verified' } })
+  const expected = line.replace(priority, revised)
+  expect(f.body(path)).toBe(expected + '\n' + other)
+  expect(f.body(index)).not.toContain(source)
+  expect(await f.submit({ ...scope, action: 'inspect', includeContent: 'entry' })).toMatchObject({
+    status: 'current', content: expected, entryRevision: hash(f.body(path))
+  })
+})
+
 it('persists an explicit omission across CLI processes, compares both arms without live writes, then closes the loop', async () => {
   const root = await mkdtemp(join(tmpdir(), 'memory-')), socketPath = join(root, 'ctrl.sock')
   const f = fixture()
