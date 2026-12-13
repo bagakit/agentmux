@@ -7,6 +7,7 @@ import { basename, dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { JSONRPCClient, JSONRPCErrorException } from 'json-rpc-2.0'
 import type { createAppServerNativeSession } from '../app-server/native-session.js'
+import { codexStateFile } from './native-catalog.js'
 import { codexMainNativeRecord } from './native-record-role.js'
 
 type FileObject = { path: string; device: bigint; inode: bigint }
@@ -79,7 +80,7 @@ export function createCodexDurableQueueInput<ControlFailure>({ AgentMuxError, na
     // The writable queue binds the original store. Metadata uses a separate native
     // connection pool: its descriptor need not stay resident or writable. Bind the
     // existing same-root file instead, retaining any contradictory OS observation.
-    const state = await fileObject(join(dirname(queue.path), 'state_5.sqlite'))
+    const state = await fileObject(join(dirname(queue.path), codexStateFile))
     if (files.some(file => file.path === state.path && !sameFile(file, state))) throw unavailable()
     return { queue, state }
   }

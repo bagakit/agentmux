@@ -14,6 +14,7 @@ export function codexTranscriptRoots(env: Readonly<NodeJS.ProcessEnv>): string[]
 }
 
 export const isCodexRollout = (name: string) => /^rollout-.*\.jsonl$/u.test(name)
+export const codexStateFile = 'state_5.sqlite'
 
 export function createCodexNativeCatalog({ AgentMuxError, normalizeNativeSessionId, assertNativeCatalogPath,
   nativeCatalogFiles, nativeCatalogIssue, readNativeCatalogFile }: NativeCatalogServices) {

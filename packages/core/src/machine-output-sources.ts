@@ -17,6 +17,11 @@ export type OutputDiscovery = { files: OutputFile[]; partial: boolean }
 
 const newest = (a: OutputFile, b: OutputFile) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path)
 
+function childPath(root: string, path: string) {
+  const local = relative(root, path)
+  if (isAbsolute(path) && local && !isAbsolute(local) && local !== '..' && !local.startsWith('..' + sep)) return local
+}
+
 /** Share a single physical read budget across Providers, returning unused capacity to busy peers. */
 export function selectOutputFiles(discovered: OutputDiscovery[]) {
   const unique = new Set<string>(), providers = new Map<string, OutputFile[]>()
@@ -38,7 +43,8 @@ export function selectOutputFiles(discovered: OutputDiscovery[]) {
   return { files, partial: discovered.some(result => result.partial) || unique.size > files.length }
 }
 
-export function watchOutputRoot(provider: OutputProvider, root: string, signal: AbortSignal) {
+export function watchOutputRoot(provider: OutputProvider, configuredRoot: string, signal: AbortSignal) {
+  let root = configuredRoot
   const watchers = new Map<string, FSWatcher>(), changes = new Set<string>()
   let initialized = false, incomplete = false, hot: string[] = []
   let known: string[] = [], offset = 0
@@ -56,8 +62,8 @@ export function watchOutputRoot(provider: OutputProvider, root: string, signal: 
     if (watchers.size >= MAX_DIRECTORIES) { incomplete = true; return }
     const watcher = watch(directory, { persistent: false, recursive: nativeRecursive }, (_event, name) => {
       if (!name || changes.size >= MAX_PENDING) { incomplete = true; return }
-      const path = join(directory, name), local = relative(root, path)
-      if (!local || isAbsolute(local) || local === '..' || local.startsWith('..' + sep)) { incomplete = true; return }
+      const path = join(directory, name)
+      if (!childPath(root, path)) { incomplete = true; return }
       changes.add(path)
     })
     watchers.set(directory, watcher)
@@ -126,8 +132,22 @@ export function watchOutputRoot(provider: OutputProvider, root: string, signal: 
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') partial = true
       }
     }
+    if (!known.length) known = Array.from(paths).slice(0, MAX_ENTRIES)
+    // An already open writer may never produce a directory notification. Reconcile
+    // every poll, then verify hints through the same path and file checks as the watch.
+    if (provider.recentPaths) {
+      try {
+        const recent = await provider.recentPaths(configuredRoot, since, MAX_OUTPUT_FILES + 1)
+        if (recent.length > MAX_OUTPUT_FILES) partial = true
+        for (const path of recent) {
+          const local = childPath(configuredRoot, path) ?? childPath(root, path)
+          if (local && provider.accepts(basename(local))) paths.add(join(root, local))
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') partial = true
+      }
+    }
     const candidates = Array.from(paths)
-    if (!known.length) known = candidates.slice(0, MAX_ENTRIES)
     for (let start = 0; start < candidates.length; start += 16) {
       signal.throwIfAborted()
       await Promise.all(candidates.slice(start, start + 16).map(async path => {

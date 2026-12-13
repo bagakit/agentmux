@@ -1,9 +1,26 @@
+import { lstat } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { outputFact, type OutputProvider, type OutputRecord } from '../output-source.js'
-import { codexTranscriptRoots, isCodexRollout } from './native-catalog.js'
+import { codexStateFile, codexTranscriptRoots, isCodexRollout } from './native-catalog.js'
 import { usageOrigin, usageScope } from './usage-origin.js'
 
 export const codexOutput: OutputProvider = {
   id: 'codex', roots: codexTranscriptRoots, accepts: isCodexRollout,
+  async recentPaths(root, since, limit) {
+    if (basename(root) !== 'sessions') return []
+    const path = join(dirname(root), codexStateFile)
+    if (!(await lstat(path)).isFile()) return []
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(path, { readOnly: true })
+    try {
+      // Refuse a full history scan if the native index is unavailable.
+      const rows = db.prepare(`
+        SELECT rollout_path FROM threads INDEXED BY idx_threads_updated_at_ms
+        WHERE updated_at_ms >= ? ORDER BY updated_at_ms DESC LIMIT ?
+      `).all(since, limit)
+      return rows.flatMap(row => typeof row.rollout_path === 'string' ? [row.rollout_path] : [])
+    } finally { db.close() }
+  },
   markers: ['token_count', 'token_usage_record'],
   async open(_path, first) {
     const header = await first(), meta = header?.payload as OutputRecord | undefined
