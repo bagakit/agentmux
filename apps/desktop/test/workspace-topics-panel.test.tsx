@@ -265,7 +265,7 @@ describe('Topic live Agent presence', () => {
         providerResume: true, replyCorrelation: 'none'
       },
       hostId: 'local', workspacePath: shared.directoryPath, label: id,
-      createdAt: 1, updatedAt: 1, processState: 'running', latestOutputBytes: 0,
+      createdAt: 1, updatedAt: 1, agentSessionUpdatedAt: 1, processState: 'running', latestOutputBytes: 0,
       status: { state: 'working', source: 'run-process', observedAt: 1 },
       control: { kind: 'agent', hostId: 'local', agentSessionId: id, run: { runId: `run-${id}` } }
     }))
@@ -464,7 +464,7 @@ describe('Topic Agent 头像用显示名链，不是 session.label', () => {
         providerResume: true, replyCorrelation: 'none'
       },
       hostId: 'local', workspacePath: topicDir, label,
-      createdAt: 1, updatedAt: 1, processState: 'running', latestOutputBytes: 0,
+      createdAt: 1, updatedAt: 1, agentSessionUpdatedAt: 1, processState: 'running', latestOutputBytes: 0,
       status: { state: 'working', source: 'run-process', observedAt: 1 },
       control: { kind: 'agent', hostId: 'local', agentSessionId: id, run: { runId: `run-${id}` } }
     }
