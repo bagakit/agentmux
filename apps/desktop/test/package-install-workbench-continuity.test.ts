@@ -1,7 +1,8 @@
+import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { createRequire } from 'node:module'
 import { PassThrough } from 'node:stream'
-import { appendFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, cp, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
@@ -1064,6 +1065,57 @@ it('[prepared-stage] default installation still copies and qualifies the selecte
   expect(io.copies).toBe(1); expect(io.quits).toBe(1); expect(io.cutovers).toBe(1)
   expect(io.signaturePaths).toHaveLength(1)
   expect(await readdir(dirname(f.app))).toEqual(['AgentMux.app'])
+})
+
+it.runIf(process.platform === 'darwin')('[prepared-stage] shares unchanged Electron Framework extents with the retained App on APFS', async () => {
+  const f = await fixture()
+  const framework = (app: string) => join(app, 'Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework')
+  const mib = 1024 * 1024
+  const original = randomBytes(4 * mib + 317), selected = Buffer.from(original)
+  for (const offset of [0, 2 * mib - 1, 2 * mib, selected.length - 1]) selected[offset] = selected[offset]! ^ 0xff
+  for (const [app, bytes] of [[f.app, original], [f.candidate, selected]] as const) {
+    await mkdir(dirname(framework(app)), { recursive: true })
+    await writeFile(framework(app), bytes, { flag: 'wx' })
+    await chmod(framework(app), app === f.app ? 0o700 : 0o755)
+  }
+
+  const koffi = createRequire(import.meta.url)('koffi') as typeof import('koffi')
+  const system = koffi.load('/usr/lib/libSystem.B.dylib')
+  const fcntl = system.func('int fcntl(int fd, int command, ...)')
+  const unchangedOffsets = async (app: string) => {
+    const file = await open(framework(app), 'r')
+    try {
+      return [mib, 3 * mib].map(offset => {
+        // Darwin F_LOG2PHYS_EXT returns the device address for each unchanged page.
+        const extent = Buffer.alloc(20)
+        extent.writeBigInt64LE(4096n, 4)
+        extent.writeBigInt64LE(BigInt(offset), 12)
+        expect(fcntl(file.fd, 65, 'void *', extent)).toBe(0)
+        const address = extent.readBigInt64LE(12)
+        expect(address).toBeGreaterThan(0n)
+        return address
+      })
+    } finally { await file.close() }
+  }
+  try {
+    const before = await unchangedOffsets(f.app)
+    const candidate = await unchangedOffsets(f.candidate)
+    candidate.forEach((address, index) => expect(address).not.toBe(before[index]))
+    const result = await install(f, 'full')
+    expect(result.ui.status).toBe('committed')
+    expect(io.signaturePaths).toHaveLength(1)
+    expect(io.signaturePaths[0]).toMatch(new RegExp(`^${dirname(f.app)}/\\.AgentMux\\.install-${process.pid}-[a-f0-9-]{36}\\.app$`))
+    const trash = join(f.home, '.Trash'), retained = await readdir(trash)
+    expect(retained).toHaveLength(1)
+    const previous = join(trash, retained[0]!)
+    for (const [app, bytes] of [[previous, original], [f.app, selected], [f.candidate, selected]] as const) {
+      expect((await readFile(framework(app))).equals(bytes), app).toBe(true)
+      expect((await stat(framework(app))).mode & 0o777).toBe(app === previous ? 0o700 : 0o755)
+    }
+    expect(await readdir(dirname(f.app))).toEqual(['AgentMux.app'])
+    expect(await unchangedOffsets(previous)).toEqual(before)
+    expect(await unchangedOffsets(f.app), 'The staged App must share the original unchanged pages').toEqual(before)
+  } finally { system.unload() }
 })
 
 it.each(['copy', 'signature', 'qualification'] as const)('[stage-cleanup] %s failure reclaims only this attempt and preserves the signed source and live App', async failure => {
