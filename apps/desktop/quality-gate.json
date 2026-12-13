@@ -1017,7 +1017,9 @@
     "final-window-flush": "apps/desktop/test/workbench-windows.test.ts",
     "staged-interface-update": "apps/desktop/test/renderer-update.test.ts",
     "window-close-document": "apps/desktop/test/window-close-checkpoint.test.ts",
-    "native-workbench-restart": "apps/desktop/scripts/verify-workbench-restart.mjs"
+    "native-workbench-restart": "apps/desktop/scripts/verify-workbench-restart.mjs",
+    "source-projection-reconciliation": "apps/desktop/test/source-projection-reconciler.test.tsx",
+    "agent-close-receipts": "apps/desktop/test/closed-agent-tabs.test.ts"
   },
   "coverage": {
     "performance": [
@@ -1582,7 +1584,9 @@
       "final-window-flush",
       "staged-interface-update",
       "window-close-document",
-      "native-workbench-restart"
+      "native-workbench-restart",
+      "source-projection-reconciliation",
+      "agent-close-receipts"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。Browser 已核对永久删除后原 Profile 分区与预览的回收和相邻预览的保留。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -1646,5 +1650,5 @@
       "browser-memory-scope"
     ]
   },
-  "revision": "b6d37b17aef25e6a891c12e809817b74e6dc6bec2a35f0085c84e6d83acac3fa"
+  "revision": "41299483931b080f8b8cc07cffdc8ebac0994c492902e42989a71ff8299be1c2"
 }

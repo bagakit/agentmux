@@ -8,6 +8,8 @@ import { useAppStore, restorePersistedUiState } from '../src/renderer/src/store'
 import { initialMountedSpaceView, mountedSpaceInput } from '../src/renderer/src/lib/space-mount-view'
 import { spaceMountKey } from '../src/shared/space-mount'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
+import { installDesktopPresentationOwner } from '../src/renderer/src/lib/desktop-presentation'
+import { workbenchRegionProjectionSlotId } from '../src/renderer/src/lib/workbench-projection'
 import { api } from '../src/renderer/src/lib/api'
 import { originalSourceRegionProjectionId, originalSourceScopeFromGraph, originalSourceTabProjectionId, originalSourceWorkspaceId, reconcileOriginalSourceProjection } from '../src/renderer/src/lib/original-space-navigation'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -73,9 +75,28 @@ it('a confirmed Source snapshot reconciles ordinary qualified workbench state wi
   expect(mountedSpaceInput(current.mountedSpaceInputs, key)?.drafts.keep).toBe('private bytes')
   expect((current.mountedSpaceInputs as Record<string, unknown>).pending).toBe(pending)
   expect(current.sessions).toBe(sessions)
-  expect((await inspectSourceWorkbench()).sourceTabProjections).toEqual([{ tabId: tab!.id, workspaceId: tab!.workspaceId,
+  // happy-dom rejects escaped quotes in nested JSON selectors. The equivalent CSS
+  // hex escape preserves the full Source address, including its nested backslashes.
+  const escape = CSS.escape.bind(CSS)
+  vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'escape').mockImplementation(value =>
+    value === region.regionId ? escape(value).replaceAll('\\"', '\\22 ') : escape(value))
+  cleanup.push(installDesktopPresentationOwner(() => ({ loading: false, overlays: { settings: false, quickSwitcher: false }, floating: null })))
+  const main = document.createElement('main'), primary = document.createElement('div'), surface = document.createElement('section')
+  main.dataset.desktopSurface = 'space'
+  primary.dataset.workbenchPrimaryTabId = tab!.id
+  primary.dataset.workbenchPrimaryReference = workbenchRegionProjectionSlotId('primary', {
+    displayWorkspaceId: tab!.workspaceId, groupId: current.layouts[tab!.workspaceId]!.activeGroupId, tabId: tab!.id, regionId: region.regionId })
+  surface.dataset.workbenchRegionId = region.regionId
+  primary.append(surface); main.append(primary); document.body.append(main)
+  cleanup.push(() => main.remove())
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 400))
+  const confirmed = await inspectSourceWorkbench()
+  expect(confirmed.desktop.presentation).toMatchObject({ state: 'main-visible', tabId: tab!.id, regionId: region.regionId })
+  expect(confirmed.sourceTabProjections).toEqual([{ tabId: tab!.id, workspaceId: tab!.workspaceId,
     source: { ...saved.reference, ownerInstanceId: snapshot.source.ownerInstanceId, workspaceId: saved.workspaceId,
       zoneId: saved.zoneId, tabId, revision: snapshot.revision }, regions: [{ regionId: region.regionId, sourceRegionId: regionId }] }])
+  main.append(primary.cloneNode(true))
+  expect((await inspectSourceWorkbench()).desktop.presentation.state).toBe('pending')
   const unrelated = reconcileOriginalSourceProjection({ ...current, activeWorkspaceId: target.workspaceId, workbenchSpaceSelection: null }, target, snapshot)
   expect(Object.hasOwn(unrelated, 'activeWorkspaceId')).toBe(false)
   const graphBefore = (await f.spatial.read())!.graph

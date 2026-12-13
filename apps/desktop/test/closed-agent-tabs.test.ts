@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
+import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -12,12 +13,16 @@ import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-sta
 import { resolveWorkbenchZone } from '../src/renderer/src/lib/workbench-projection'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { providerCatalogReader, historySourcesReader } from './helpers/startup-observation-api-fixture'
+import { connectWorkbenchCloseApiOwner } from './helpers/workbench-close-api-owner'
+import { sessionStopReceipt } from './helpers/session-stop-receipt'
+import { deferred } from './helpers/deferred'
 import type { RuntimeEvent, RuntimeSnapshot } from '../src/shared/contracts'
 
 const initial = useAppStore.getState()
 const config = { ...composerConfig, executors: {} }
 const closed = composerSession('closed-agent'), healthy = composerSession('healthy-agent')
-const originalTab = createWorkbenchTab('closed-tab', { kind: 'agent', regionId: 'closed-region', phase: 'attached', workspaceId: 'workspace', sessionId: closed.id })
+const originalRegion = { kind: 'agent', regionId: 'closed-region', phase: 'attached', workspaceId: 'workspace', sessionId: closed.id } as const
+const originalTab = createWorkbenchTab('closed-tab', originalRegion)
 const survivor = addWorkbenchRegion(createWorkbenchTab('survivor-tab', { kind: 'agent', regionId: 'healthy-region', phase: 'attached', workspaceId: 'workspace', sessionId: healthy.id }),
   'healthy-region', 'right', { kind: 'file', regionId: 'file-region', workspaceId: 'workspace', path: 'retained.md' })
 let directory: string, owner: AgentMuxSpatialStateStore, dispose: (() => void) | undefined
@@ -39,6 +44,11 @@ beforeEach(async () => {
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
   directory = await mkdtemp(join(tmpdir(), 'agentmux-closed-tabs-'))
+  const user = new WorkbenchUserStateStore(join(directory, 'user.json'))
+  vi.spyOn(api.ui, 'readWorkbenchState').mockImplementation(() => user.read())
+  vi.spyOn(api.ui, 'importWorkbenchState').mockImplementation(value => user.importIfAbsent(value))
+  vi.spyOn(api.ui, 'writeWorkbenchState').mockImplementation(value => user.write(value))
+  vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue()
   owner = new AgentMuxSpatialStateStore(join(directory, 'spatial.json'))
   vi.spyOn(api.spatial, 'read').mockImplementation(() => owner.readForLayout())
   vi.spyOn(api.spatial, 'commit').mockImplementation(input => owner.commit(input))
@@ -46,11 +56,11 @@ beforeEach(async () => {
   vi.spyOn(api.spatial, 'retainLabels').mockImplementation(input => owner.retainDisplayLabels(input))
   const tabs = { [originalTab.id]: originalTab, [survivor.id]: survivor }
   const layouts = { workspace: createWorkspaceLayout('group', Object.keys(tabs)) }
-  snapshot = { sessions: [closed, healthy], recoveryCandidates: [], timelines: Object.fromEntries([closed, healthy].map(session =>
-    [session.id, { agentSessionId: session.id, revision: 1, items: [] }])) }
+  snapshot = { sessions: [closed, healthy], recoveryCandidates: [] }
   vi.spyOn(api.sessions, 'snapshot').mockImplementation(async () => snapshot)
   vi.spyOn(api.sessions, 'recover').mockImplementation(async control => ({ kind: 'reattachable', session: control.kind === 'agent' && control.agentSessionId === closed.id ? closed : healthy }))
-  vi.spyOn(api.sessions, 'stop').mockResolvedValue()
+  vi.spyOn(api.sessions, 'stop').mockImplementation(async (control, operationId) =>
+    control.kind === 'agent' ? sessionStopReceipt(control, operationId!) : undefined)
   await owner.commit({ expectedRevision: 0, graph: desktopSpatialGraph({ ...initial, config, tabs, layouts, sessions: snapshot.sessions }, []) })
   useAppStore.setState({ loading: true, restoredWorkbench: { tabs, layouts }, activeWorkspaceId: 'workspace',
     agentComposerDrafts: { [closed.id]: 'Closed original draft', [healthy.id]: 'Healthy original draft' } })
@@ -88,17 +98,119 @@ async function expectClosed(expectedLayout = survivor.layout) {
   expect(projection?.composition?.groups.map(group => ({ id: group.id, tabs: group.tabOrder }))).toEqual([{ id: 'group', tabs: [survivor.id] }])
 }
 
+async function closeOriginalTab(keepAgentSessions: boolean, expectRemoval = true) {
+  const closeOwner = await connectWorkbenchCloseApiOwner()
+  try {
+    const state = useAppStore.getState()
+    const approved = await state.prepareWorkbenchClose({
+      target: { kind: 'tab-occurrence', displayWorkspaceId: 'workspace', groupId: 'group', tabId: originalTab.id },
+      keepAgentSessions
+    })
+    const applied = await state.closeTab('workspace', 'group', originalTab.id, { keepAgentSessions, approved })
+    const { operation } = await api.workbenchClose.call('space.close.inspect', { operationId: approved.operationId })
+    // A preview can remove the view, but only the native client confirms a durable save.
+    expect(applied).toBe(expectRemoval && !__AGENTMUX_WEB_PREVIEW__)
+    if (expectRemoval) {
+      expect(operation).toMatchObject({
+        outcome: __AGENTMUX_WEB_PREVIEW__ ? 'unknown' : 'applied', diskDurability: 'confirmed',
+        clientProjection: { applied: true, removedRegions: ['closed-region'], retainedRegions: [],
+          save: { diskDurability: __AGENTMUX_WEB_PREVIEW__ ? 'unconfirmed' : 'confirmed' } },
+        spatialContribution: { save: { diskDurability: 'confirmed' } }
+      })
+    }
+    return operation!
+  } finally { await closeOwner.dispose() }
+}
+
 it('commits exact Core retirement before a spatial save can restore the removed Tab', async () => {
   retire()
   await expectClosed()
   expect(api.sessions.stop).not.toHaveBeenCalled()
 })
 
-it('Stop & Close persists the deletion when run-removed arrives before the stop reply', async () => {
-  vi.mocked(api.sessions.stop).mockImplementation(async () => { retire(); await Promise.resolve() })
-  expect(await useAppStore.getState().closeTab('workspace', 'group', originalTab.id)).toBe(true)
+it.each(['new', 'retained', 'joined'] as const)('Stop & Close persists the deletion when run-removed arrives before the %s stop reply', async admission => {
+  vi.mocked(api.sessions.stop).mockImplementation(async (control, operationId) => {
+    retire()
+    await Promise.resolve()
+    return control.kind === 'agent' ? { ...sessionStopReceipt(control, admission === 'new' ? operationId! : 'original-stop'), admission } : undefined
+  })
+  await closeOriginalTab(false)
   await expectClosed()
   expect(api.sessions.stop).toHaveBeenCalledExactlyOnceWith(closed.control, expect.any(String))
+})
+
+it.each(['same-id', 'other-id', 'region', 'missing-ack', 'wrong-run'] as const)('does not certify the early Stop deletion with a %s conflict', async conflict => {
+  const replacement = { ...closed, id: conflict === 'other-id' ? 'new-display-id' : closed.id,
+    control: { ...closed.control, run: { runId: 'replacement-run' } } }
+  vi.mocked(api.sessions.stop).mockImplementation(async (control, operationId) => {
+    retire()
+    if (conflict === 'same-id' || conflict === 'other-id') {
+      useAppStore.setState({ sessions: [healthy, replacement] })
+    } else if (conflict === 'region') {
+      const other = addWorkbenchRegion(survivor, 'healthy-region', 'down', { ...originalRegion, sessionId: healthy.id })
+      useAppStore.setState({ tabs: { [survivor.id]: other } })
+    }
+    if (conflict === 'missing-ack' || control.kind !== 'agent') return
+    return conflict === 'wrong-run' ? { ...sessionStopReceipt(replacement.control, 'original-stop'), admission: 'joined' } : sessionStopReceipt(control, operationId!)
+  })
+  const operation = await closeOriginalTab(false, false)
+  expect(operation.outcome).not.toBe('applied')
+  expect(operation.clientProjection.applied).toBe(false)
+  expect(api.sessions.stop).toHaveBeenCalledExactlyOnceWith(closed.control, expect.any(String))
+  if (conflict === 'same-id' || conflict === 'other-id') expect(useAppStore.getState().sessions).toContainEqual(replacement)
+  if (conflict === 'region') expect(useAppStore.getState().tabs[survivor.id]?.regions['closed-region']).toMatchObject({ sessionId: healthy.id })
+})
+
+it('keeps a successor buffered during reconnect outside the early Stop receipt', async () => {
+  const pending = deferred<RuntimeSnapshot>()
+  vi.mocked(api.sessions.stop).mockImplementation(async (control, operationId) => {
+    retire()
+    vi.mocked(api.sessions.snapshot).mockReturnValueOnce(pending.promise)
+    useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'connection-state', state: 'restored',
+      observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence: { source: 'agentmux', observedAt: Date.now() } } })
+    useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'agent-session', session: {
+      kind: 'agent', hostId: 'local', agentSessionId: closed.control.agentSessionId, providerId: closed.providerId, executorId: closed.executorId,
+      workspacePath: closed.workspacePath, run: { runId: 'successor' }, retiredRuns: [closed.control.run], createdAt: closed.createdAt, updatedAt: Date.now()
+    } } })
+    return control.kind === 'agent' ? sessionStopReceipt(control, operationId!) : undefined
+  })
+  try {
+    const operation = await closeOriginalTab(false, false)
+    expect(operation.clientProjection.applied).toBe(false)
+  } finally {
+    const successor = { ...closed, control: { ...closed.control, run: { runId: 'successor' } }, updatedAt: Date.now() }
+    snapshot = { ...snapshot, sessions: [healthy, successor] }
+    pending.resolve(snapshot)
+  }
+  await vi.waitFor(() => expect(useAppStore.getState().sessions.find(s => s.id === closed.id)?.control.run.runId).toBe('successor'))
+})
+
+it('checks the latest spatial position when another owner reuses the Region during the save', async () => {
+  const entered = deferred<void>(), release = deferred<void>()
+  const before = (await owner.readForLayout())!
+  const execute = useAppStore.getState().executeWorkbenchClose
+  vi.spyOn(useAppStore.getState(), 'executeWorkbenchClose').mockImplementation(request => {
+    const result = execute(request)
+    if (request.operation === 'workbench.close.commit') entered.resolve()
+    return result
+  })
+  vi.mocked(api.spatial.commit).mockImplementationOnce(async input => { await release.promise; return owner.commit(input) })
+  vi.mocked(api.sessions.stop).mockImplementation(async (control, operationId) => {
+    retire()
+    return control.kind === 'agent' ? sessionStopReceipt(control, operationId!) : undefined
+  })
+  const closing = closeOriginalTab(false, false)
+  try {
+    await entered.promise
+    const other = addWorkbenchRegion(survivor, 'healthy-region', 'down', { ...originalRegion, sessionId: healthy.id })
+    const graph = desktopSpatialGraph({ ...useAppStore.getState(), tabs: { [survivor.id]: other } }, [])
+    await owner.commit({ expectedRevision: before.revision, graph, allowEntityRemoval: true })
+  } finally { release.resolve() }
+  const operation = await closing
+  expect(operation.clientProjection.applied).toBe(false)
+  expect(operation.clientProjection.save?.layoutApplied).toBe(false)
+  expect(operation.spatialContribution.save?.layoutApplied).toBe(false)
+  expect((await owner.readForLayout())!.graph.regions.find(region => region.regionId === 'closed-region')?.agentSessionId).toBe(healthy.id)
 })
 
 it('buffered retirement during reconnect commits the same spatial deletion', async () => {
@@ -152,7 +264,7 @@ it('wrong Run, wrong Host, empty inventory and unknown recovery retain the origi
   useAppStore.getState().applyEvent(removed(closed.control.run.runId, 'another-host'))
   vi.mocked(api.sessions.recover).mockResolvedValueOnce({ kind: 'unavailable', agentSessionId: closed.id, previousRun: closed.control.run, reason: 'unknown-session', evidence: { kind: 'unknown-session' } })
   await useAppStore.getState().recoverSession(closed.id)
-  snapshot = { sessions: [], timelines: {}, recoveryCandidates: [] }
+  snapshot = { sessions: [], recoveryCandidates: [] }
   useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence: { source: 'agentmux', observedAt: Date.now() } } })
   await useAppStore.getState().retryWorkbenchSave()
   expect(Object.keys(useAppStore.getState().tabs)).toEqual([originalTab.id, survivor.id])
@@ -161,7 +273,7 @@ it('wrong Run, wrong Host, empty inventory and unknown recovery retain the origi
 })
 
 it('Keep Session & Close remains closed through membership refresh and explicit reopening preserves its Run', async () => {
-  expect(await useAppStore.getState().closeTab('workspace', 'group', originalTab.id, { keepAgentSessions: true })).toBe(true)
+  await closeOriginalTab(true)
   const refreshed = { ...closed, updatedAt: closed.updatedAt + 1 }
   snapshot = { ...snapshot, sessions: [refreshed, healthy] }
   useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence: { source: 'agentmux', observedAt: Date.now() } } })
