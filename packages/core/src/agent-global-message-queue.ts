@@ -1390,7 +1390,10 @@ export class DurableAgentMuxMessageQueue {
       }
     }
     const encoded = origin === 'append' ? encodeAppendedWaitingControl(this.db, record) : undefined
-    this.db.prepare('UPDATE input_intents SET control_sequence=? WHERE input_id=?').run(record.sequence, agentInputJournalKey(ref.key))
+    const inputId = agentInputJournalKey(ref.key)
+    this.db.prepare('UPDATE input_intents SET control_sequence=? WHERE input_id=?').run(record.sequence, inputId)
+    // This writer already maintained the reservation in the same transaction.
+    this.db.prepare('DELETE FROM input_retry_changes WHERE input_id=?').run(inputId)
     this.updateInputWaitingIndex(current.intent, current.sequence, next.state)
     return encoded
   }

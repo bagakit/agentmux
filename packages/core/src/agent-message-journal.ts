@@ -96,24 +96,39 @@ export function initializeRestorationHoldIndex(db: DatabaseSync): void {
   db.exec("CREATE INDEX IF NOT EXISTS restoration_record_order ON records(sequence) WHERE json_extract(json,'$.kind')='restored-input-hold'")
 }
 
-/** Pending slots are distinct from completed delivery aliases. Rebuild once
- * from current controls, including stopped retries that an author can resume. */
+/** Old writers advance input_intents but do not maintain retry reservations.
+ * SQLite records their changes in the original transaction, even across a
+ * process crash. The next writer repairs only those owners before admission. */
 function initializeRetrySlots(db: DatabaseSync): void {
-  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='input_retry_slots'").get()) return
-  // Old journals can have multiple contenders. Index every owner so that
-  // none can mistake its own reservation for exclusive access after recovery.
-  db.exec(`CREATE TABLE input_retry_slots (delivery_id TEXT NOT NULL, input_id TEXT PRIMARY KEY, generation INTEGER NOT NULL);
-    CREATE INDEX input_retry_by_delivery ON input_retry_slots(delivery_id)`)
+  const rebuild = db.prepare(`SELECT name FROM sqlite_master WHERE
+    (type='table' AND name IN ('input_retry_slots','input_retry_changes')) OR
+    (type='trigger' AND name='input_retry_changed')`).all().length !== 3
+  if (rebuild) {
+    // A pre-tracking projection may be stale even if the table exists.
+    // Multiple historical contenders must all remain visible to the gate.
+    db.exec(`CREATE TABLE IF NOT EXISTS input_retry_slots (
+        delivery_id TEXT NOT NULL, input_id TEXT PRIMARY KEY, generation INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS input_retry_by_delivery ON input_retry_slots(delivery_id);
+      CREATE TABLE IF NOT EXISTS input_retry_changes (input_id TEXT PRIMARY KEY) WITHOUT ROWID;
+      CREATE TRIGGER IF NOT EXISTS input_retry_changed AFTER UPDATE OF control_sequence ON input_intents
+        BEGIN INSERT OR IGNORE INTO input_retry_changes VALUES (NEW.input_id); END;
+      DELETE FROM input_retry_slots`)
+  } else {
+    if (!db.prepare('SELECT 1 FROM input_retry_changes LIMIT 1').get()) return
+    db.exec('DELETE FROM input_retry_slots WHERE input_id IN (SELECT input_id FROM input_retry_changes)')
+  }
+  // Drive the incremental query from the changed keys, independent of history.
+  const owners = rebuild ? 'input_intents i' :
+    'input_retry_changes c CROSS JOIN input_intents i ON i.input_id=c.input_id'
   const reserve = db.prepare('INSERT INTO input_retry_slots VALUES (?, ?, ?)')
-  for (const row of db.prepare(`SELECT i.input_id, r.json FROM input_intents i JOIN records r ON r.sequence=i.control_sequence
+  for (const row of db.prepare(`SELECT i.input_id, r.json FROM ${owners} CROSS JOIN records r ON r.sequence=i.control_sequence
     WHERE i.control_sequence<>i.intent_sequence AND json_extract(r.json, '$.control.retry') IS NOT NULL
     AND json_extract(r.json, '$.control.state')<>'dispatch-authorized'`).iterate()) {
     const { ref, retry } = (JSON.parse(String(row.json)) as Extract<AgentMuxMessageJournalRecord, { kind: 'input-control' }>).control
     const key = validateAgentInputDeliveryKey(ref.key, { ...ref.key, attemptId: retry!.attemptId })
-    // An older store may already have conflicting owners. Keep all source
-    // records and reject a conflicting dispatch under the normal gate checks.
     reserve.run(agentInputJournalKey(key), String(row.input_id), ref.waitGeneration)
   }
+  db.exec('DELETE FROM input_retry_changes')
 }
 
 /** Delivery aliases are rebuildable positions over immutable original dispatch gates. */
