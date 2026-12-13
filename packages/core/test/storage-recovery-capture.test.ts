@@ -2455,3 +2455,66 @@ it('reclaims abandoned preparations on the affected SQLite retry while unrelated
     expect((await recovery.inspect(first.generationId)).manifestHash).toBe(first.manifestHash)
   } finally { vi.useRealTimers(); writer.close() }
 })
+
+it('releases only the completed restore preparation after its durable receipt, including a cold cleanup retry', async () => {
+  const path = await root(), store = new AgentMuxFileAgentSessionStore(join(path, 'sessions.sqlite'))
+  const original = normalizeStoredAgentSession({ kind: 'agent', agentSessionId: 'original-session', providerId: 'codex', executorId: 'proof',
+    hostId: 'local', workspacePath: path, run: { runId: 'original-run' }, retiredRuns: [], createdAt: 1, updatedAt: 1, hookBindingId: 'binding', hookToken: 'token' })
+  await store.compareAndSwap(null, original)
+  const recovery = owner(path, [sessionRecoverySource(store)], 1)
+  const { generationId, manifestHash } = await recovery.capture()
+  await rename(store.path, join(path, 'offline.sqlite'))
+  const prepare = async (operationId: string) => {
+    const request = { operationId, generationId, manifestHash }
+    expect((await recovery.restorePreflight(request)).state).toBe('prepared')
+    const directory = join(recovery.directory, 'restore-operations', operationId), prepared = join(directory, 'prepared')
+    const cut = join(prepared, (await readdir(prepared))[0]!), file = join(cut, 'session', 'database.sqlite')
+    expect((await lstat(file)).size).toBeGreaterThan(0)
+    return { request, directory, cut, file }
+  }
+  const first = await prepare('first'), deferred = await prepare('deferred'), pending = await prepare('pending')
+  expect((await recovery.restoreApply('first')).state).toBe('complete')
+  expect(existsSync(first.cut)).toBe(false)
+  expect((await store.readMetadata(original.agentSessionId))?.run).toEqual(original.run)
+  await rename(store.path, join(path, 'first.sqlite'))
+
+  // Failure to remove an already released cut must not invalidate the successful restore.
+  const other = join(dirname(deferred.cut), recoveryDigest('core.sessions') + '-' + mintObjectId())
+  await mkdir(other, { mode: 0o700 })
+  control.backupIo = (op, file) => {
+    if (op === 'lstat' && file === deferred.cut) throw Object.assign(Error('cleanup unavailable'), { code: 'EIO' })
+  }
+  const result = await recovery.restoreApply('deferred')
+  control.backupIo = undefined
+  expect(result.state).toBe('complete')
+  expect(recovery.status().issue).toBe('EIO')
+  expect(existsSync(deferred.file)).toBe(true)
+  await recovery.dispose()
+
+  const cold = owner(path, [sessionRecoverySource(store)], 1)
+  control.availableBytes = 0n
+  control.directoryFailure = deferred.directory
+  await expect(cold.capture()).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
+  expect(existsSync(deferred.file)).toBe(true)
+  control.directoryFailure = ''
+  const synced: string[] = []
+  control.backupIo = (op, file) => { if (op === 'sync') synced.push(file) }
+  await expect(cold.capture()).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
+  control.backupIo = undefined
+  control.availableBytes = undefined
+  expect(synced).toContain(join(deferred.directory, 'operation.json'))
+  expect(synced).not.toContain(join(pending.directory, 'operation.json'))
+  expect(existsSync(deferred.cut)).toBe(false)
+  expect(existsSync(other)).toBe(true)
+  expect(existsSync(pending.file)).toBe(true)
+  await rename(store.path, join(path, 'deferred.sqlite'))
+  expect(await cold.restoreInspect('deferred')).toEqual(result)
+  expect(await cold.restorePreflight(deferred.request)).toEqual(result)
+  expect(await cold.restoreApply('deferred')).toEqual(result)
+  expect(existsSync(store.path)).toBe(false)
+  expect((await cold.restoreApply('pending')).state).toBe('complete')
+  expect((await store.readMetadata(original.agentSessionId))?.run).toEqual(original.run)
+  // The one ordinary slot now belongs to a newer cut. Only completed receipts pin the original.
+  expect((await cold.capture()).generationId).not.toBe(generationId)
+  expect((await cold.inspect(generationId)).manifestHash).toBe(manifestHash)
+})
