@@ -1,12 +1,14 @@
+import { expandSemanticReferences } from '@agentmux/client-ui/composer-semantic-reference'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { SelectionField, type SelectionOption } from '@agentmux/client-ui/components/SelectionField'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { groupLeafId } from '@agentmux/layout'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../store'
-import { defaultFocusLauncherTarget, focusLauncherId, focusLauncherPlacement, focusLauncherTargets, unavailableFocusTopic, type FocusLauncherProject, type FocusLauncherTarget } from '../lib/focus-project-launcher'
-import { hasProjectDraft, useLauncherState } from '../lib/launcher-state'
+import { defaultFocusLauncherTarget, earlierTopicInputId, focusLauncherId, focusLauncherPlacement, focusLauncherTargets, focusProjectHost, unavailableFocusLocation, type FocusLauncherProject, type FocusLauncherTarget } from '../lib/focus-project-launcher'
+import { hasProjectDraft, useLauncherInputReady, useLauncherState } from '../lib/launcher-state'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { sameSpatialValue } from '../lib/spatial-merge'
 import { LauncherNewTopic } from './LauncherNewTopic'
@@ -109,12 +111,13 @@ function ProjectLocation({ owner, choose, choosePane }: {
   const { targets, target } = owner
   const { options, topicPanes } = useMemo(() => locationOptions(targets), [targets])
   const panes = target && topicPanes.get(target.zoneId)
+  const ready = useLauncherInputReady()
   const topicOnly = topicPanes.size === options.length
   const location = panes?.[0] ?? target
   return <>
     {options.length > 1 || !target && options.length === 1 ? <div className="focus-project-launcher__location">
       {target ? <span>{topicOnly ? 'Topic' : 'Location'}</span> : null}
-      <SelectionField label="New tab location" placeholder={topicOnly ? 'Choose a Topic' : 'Choose a location'}
+      <SelectionField label="New tab location" disabled={!ready} placeholder={topicOnly ? 'Choose a Topic' : 'Choose a location'}
         searchPlaceholder={topicOnly ? 'Find a Topic…' : 'Find a location…'} appearance="identity" menuClassName="focus-launch-location-menu"
         value={location ? focusLauncherId(location) : null} options={options}
         onValueChange={id => {
@@ -124,10 +127,10 @@ function ProjectLocation({ owner, choose, choosePane }: {
     </div> : null}
     {panes && panes.length > 1 && target ? <div className="focus-project-launcher__location">
       <span>Pane</span>
-      <SelectionField label="Topic pane" appearance="identity" menuClassName="focus-launch-location-menu"
+      <SelectionField label="Topic pane" disabled={!ready} appearance="identity" menuClassName="focus-launch-location-menu"
         value={focusLauncherId(target)} options={panes.map(pane => ({
           value: focusLauncherId(pane), label: [pane.displayLabel, pane.paneLabel].filter(Boolean).join(' · '),
-          icon: <PaneIcon target={pane} />
+          icon: pane.layout.type === 'leaf' ? <TopicIcon target={pane} /> : <PaneIcon target={pane} />
         }))}
         onValueChange={id => {
           const candidate = panes.find(item => focusLauncherId(item) === id)
@@ -137,10 +140,30 @@ function ProjectLocation({ owner, choose, choosePane }: {
   </>
 }
 
+function EarlierTopicInput({ id }: { id: string }) {
+  const [review, setReview] = useState(false)
+  const draft = useLauncherState(state => state.drafts[id])
+  if (!draft || !(hasProjectDraft(draft) || draft.note || draft.browser)) return null
+  return <div className="focus-project-launcher__earlier">
+    <Button type="button" aria-expanded={review} onClick={() => setReview(!review)}>
+      {review ? 'Hide earlier input' : 'Review earlier input'}
+    </Button>
+    {review ? <>
+      <p>This input was saved at this location without a Topic ID. Check it before copying.</p>
+      <pre>{[draft.names?.tabName, draft.names?.agentName, draft.prompt && expandSemanticReferences(draft.prompt),
+        draft.note, draft.browser, draft.focusProject?.executorId,
+        ...Object.entries(draft.optionsByProvider ?? {}).flatMap(([provider, options]) =>
+          Object.entries(options).map(([name, value]) => provider + ' · ' + name + ' = ' + value))
+      ].filter(Boolean).join('\n\n')}</pre>
+    </> : null}
+  </div>
+}
+
 export function FocusProjectLauncherButton({ project, onOpen }: {
   project: FocusLauncherProject
   onOpen(project: FocusLauncherProject, trigger: HTMLButtonElement): void
 }) {
+  if (!project.spaceIds.length) return null
   const label = `New Agent · ${project.name}`
   return <IconButton type="button" className="focus-project-launcher-button" aria-label={label} title={label}
     onClick={event => onOpen(project, event.currentTarget)}><Add size={14} /></IconButton>
@@ -168,17 +191,14 @@ function sameNavigation(owner: LauncherOpen, current = focusNavigation()) {
     sameSpatialValue(current.choice, original.choice) && current.session === original.session
 }
 
-// Keep the existing draft key. A replacement Topic at the same address
-// cannot claim a request that was opened for the original one.
 function hasTarget(candidates: readonly FocusLauncherTarget[], target: FocusLauncherTarget) {
   const id = focusLauncherId(target)
-  return candidates.some(candidate => candidate.topicId === target.topicId &&
-    candidate.directoryTopic?.topicId === target.directoryTopic?.topicId &&
-    candidate.directoryTopic?.spaceId === target.directoryTopic?.spaceId && focusLauncherId(candidate) === id)
+  return candidates.some(candidate => focusLauncherId(candidate) === id)
 }
 
 export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjectionSelection) => boolean | void) | undefined) {
   const [opened, setOpened] = useState<LauncherOpen>()
+  const [checking, setChecking] = useState<LauncherOpen>()
   const current = useRef<LauncherOpen | undefined>(undefined)
   const update = useCallback((value?: LauncherOpen) => { current.current = value; setOpened(value) }, [])
   const dismiss = useCallback(() => update(), [update])
@@ -200,40 +220,40 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
       update({ ...owner, target: undefined, retained: undefined, issue: 'The original project location changed. Check the confirmed locations again. Your draft is kept.' })
       return
     }
+    const launcher = useLauncherState.getState()
+    const key = focusLauncherId(target)
+    const earlier = earlierTopicInputId(target)
+    const reference = launcher.drafts[key]?.focusProject?.placement ??
+      (earlier ? launcher.drafts[earlier]?.focusProject?.placement : undefined)
+    const surface = reference && focusLauncherPlacement(target, reference)
     if (!owner.target && !owner.retained) {
-      const result = useLauncherState.getState().placeProjectDraft(owner.draftId, focusLauncherId(target))
+      const consumed = surface?.kind === 'agent' && surface.phase === 'attached' &&
+        !useAppStore.getState().pendingAgentLaunches[surface.sessionId] ? reference : undefined
+      const result = launcher.placeProjectDraft(owner.draftId, key, consumed)
       if (result === 'unread') {
         update({ ...owner, issue: 'Read saved drafts before choosing a location. Your project draft is kept.' })
         return
       }
     }
-    const reference = useLauncherState.getState().drafts[focusLauncherId(target)]?.focusProject?.placement
-    if (reference) {
-      const surface = focusLauncherPlacement(target, reference)
-      if (surface?.kind === 'launcher' || surface?.kind === 'agent' && surface.phase === 'launching') {
-        update({ ...owner, target, retained: reference, issue: undefined })
-        return
-      }
+    if (surface?.kind === 'launcher' || surface?.kind === 'agent' && surface.phase === 'launching') {
+      update({ ...owner, target, retained: reference, issue: undefined })
+      return
     }
     update({ ...owner, target, issue: undefined, retained: undefined })
   }
   function open(project: FocusLauncherProject, trigger: HTMLButtonElement) {
+    if (!project.spaceIds.length) return
     const targets = focusLauncherTargets(project)
     const draftId = 'focus-pending:' + JSON.stringify([...project.spaceIds].sort())
     const owner = { project, trigger, targets, draftId, navigation: focusNavigation() }
     update(owner)
-    if (!project.spaceIds.length) {
-      update({ ...owner, issue: 'Project membership is unconfirmed. Check the original project before starting an Agent.' })
-      return
-    }
     // A saved, unassigned draft never follows an unrelated change in navigation.
     const draft = useLauncherState.getState().drafts[draftId]
     const target = !useLauncherState.persist.hasHydrated() || hasProjectDraft(draft) || draft?.topicRequest
       ? undefined : defaultFocusLauncherTarget(project, targets)
     if (target) select(target, owner, targets)
     else {
-      const issue = unavailableFocusTopic(project, targets) ?? (!targets.length
-        ? 'No confirmed location yet. Create a Topic here or check the project locations.' : undefined)
+      const issue = unavailableFocusLocation(project, targets)
       if (issue) update({ ...owner, issue })
     }
   }
@@ -263,14 +283,32 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
   }
   const target = opened?.target
   const pending = useLauncherState(state => !!opened && hasProjectDraft(state.drafts[opened.draftId]))
-  const first = opened?.targets[0]
-  const hostId = opened?.targets.every(item => item.hostId === first?.hostId) ? first?.hostId : undefined
+  const earlier = target && earlierTopicInputId(target)
+  const hostId = useMemo(() => opened && focusProjectHost(opened.project, opened.targets), [opened?.project, opened?.targets])
+  async function recheck(owner: LauncherOpen) {
+    if (!canContinue(owner) || owner === checking) return
+    setChecking(owner)
+    const state = useAppStore.getState()
+    const library = state.config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID && !item.closeout && item.hostId === hostId)
+    try {
+      const refreshTopics = library && (!owner.targets.length || owner.navigation.choice?.topicId)
+      await Promise.all([state.refreshSpatialState(), refreshTopics ? state.refreshScratchTopics(library.id, true) : undefined])
+      if (canContinue(owner)) open(owner.project, owner.trigger)
+    } catch (error) {
+      if (canContinue(owner)) update({ ...owner, issue: error instanceof Error ? error.message : 'Project locations are unconfirmed. Your draft is kept.' })
+    } finally {
+      setChecking(previous => previous === owner ? undefined : previous)
+    }
+  }
+  const checkLocations = opened ? <Button type="button" disabled={checking === opened}
+    onClick={() => void recheck(opened)}>{checking === opened ? 'Checking…' : 'Check project locations'}</Button> : null
   const panel = opened ? <section className="focus-project-launcher" aria-label="New Agent Launcher" data-focus-project-launcher="">
     <header className="focus-project-launcher__heading">
       <strong>New Agent</strong>
-      <span className="focus-project-launcher__project" title={opened.project.name}>{opened.project.name}</span>
+      <span className="focus-project-launcher__project">{target && target.context.label !== opened.project.name ? opened.project.name : null}</span>
       <ProjectLocation owner={opened} choose={candidate => chooseLocation(opened, candidate)}
         choosePane={pane => select(pane, opened)} />
+      {!opened.targets.length && !opened.issue ? checkLocations : null}
       {opened.project.spaceIds.length === 1 ? <LauncherNewTopic key={opened.draftId} spaceId={opened.project.spaceIds[0]!}
         draftId={opened.draftId} current={() => canContinue(opened)} onCreated={topicId => created(opened, topicId)}
         onIssue={issue => update({ ...opened, issue })} /> : null}
@@ -278,7 +316,7 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
     </header>
     {opened.issue ? <div className="focus-project-launcher__notice">
       <p role="status">{opened.issue}</p>
-      <Button type="button" onClick={() => open(opened.project, opened.trigger)}>Check project locations</Button>
+      {checkLocations}
     </div> : null}
     {target && pending ? <div className="focus-project-launcher__notice">
       <span role="status">This location has its own draft. Your project draft is kept separately.</span>
@@ -287,21 +325,23 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
     {opened.retained && !opened.issue ? <div className="focus-project-launcher__notice">
       <Button type="button" aria-label="Open saved launch" onClick={() => {
         const reference = opened.retained
-        if (!canContinue(opened) || !reference) return
-        if (onSelect && onSelect(reference) !== false) dismiss()
+        if (!canContinue(opened) || !reference || !target) return
+        const surface = focusLauncherPlacement(target, reference)
+        if (surface && hasTarget(focusLauncherTargets(opened.project), target) && onSelect && onSelect(reference) !== false) dismiss()
         else update({ ...opened, issue: 'The original Launcher is retained. Its display location could not be reopened.' })
       }}>Open saved launch</Button>
     </div> : null}
     {target ? <div className="focus-project-launcher__body">
+      {earlier ? <EarlierTopicInput key={'earlier:' + focusLauncherId(target)} id={earlier} /> : null}
       <NewTabSurface key={focusLauncherId(target)} tabGroupId={target.groupId} focusProject={{
         target, current: () => canContinue(opened),
         valid: () => hasTarget(focusLauncherTargets(opened.project), target),
         onMaterialized: reference => materialized(reference, opened)
       }} />
-    </div> : opened.project.spaceIds.length ? <div className="focus-project-launcher__body">
+    </div> : <div className="focus-project-launcher__body">
       <NewTabSurface key={opened.draftId} pendingProject={{ draftId: opened.draftId, name: opened.project.name, hostId,
-        choice: opened.targets.every(isTopicTarget) ? 'topic' : 'location' }} />
-    </div> : null}
+        choice: !opened.targets.length ? 'unavailable' : opened.targets.every(isTopicTarget) ? 'topic' : 'location' }} />
+    </div>}
   </section> : null
   return { panel, open, dismiss, back }
 }

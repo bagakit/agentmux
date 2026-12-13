@@ -88,6 +88,8 @@
 .focus-launch-pane__cell { display: block; flex: 1; border-radius: 1px; background: var(--line); }
 .focus-launch-pane__cell[data-destination] { background: var(--success); }
 .focus-project-launcher__body { flex: 1; min-height: 0; overflow: auto; }
+.focus-project-launcher__earlier { padding: var(--sp-2) var(--sp-3); color: var(--text-2); font-size: var(--fs-meta); }
+.focus-project-launcher__earlier pre { max-height: 10em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .focus-project-launcher__notice { padding: var(--sp-3); color: var(--text-2); font-size: var(--fs-meta); }
 
 /* A remembered route: tint affects the surface, never text or state contrast. */

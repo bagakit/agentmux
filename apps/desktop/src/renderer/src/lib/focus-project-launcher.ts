@@ -5,7 +5,7 @@ import { groupIds, type WorkspaceLayout } from '@agentmux/layout'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { confirmsDirectoryTopic } from './directory-topic-location'
 import { boundTopicZone, homeZoneId, workspaceZoneId } from '../../../shared/space-addresses'
-import { useLauncherState } from './launcher-state'
+import { hasProjectDraft, useLauncherState } from './launcher-state'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
 import { confirmedScratchTopicPhysicalPath, scratchTopicsForWorkspace } from './scratch-topic-snapshots'
 import { sessionPresentationById } from './session-presentation'
@@ -32,12 +32,38 @@ export type FocusLauncherTarget = {
   saved?: { head: string; tail: string }
 }
 
-export const focusLauncherId = ({ workspaceId, hostId, path, zoneId, displayWorkspaceId, groupId }: FocusLauncherTarget) =>
-  `focus-project:${JSON.stringify([hostId, workspaceId, path, zoneId, displayWorkspaceId, groupId])}`
+// A Zone can survive a change of resource. Only the original Topic (and,
+// for a directory Topic, its owner) can resume its private input.
+function focusDraftKey({ hostId, workspaceId, path, zoneId, displayWorkspaceId, groupId }: FocusLauncherTarget,
+  ...resource: string[]) {
+  return `focus-project:${JSON.stringify([hostId, workspaceId, path, zoneId, displayWorkspaceId, groupId, ...resource])}`
+}
+
+export function focusLauncherId(target: FocusLauncherTarget) {
+  if (target.topicId) return focusDraftKey(target, 'topic', target.topicId)
+  const directory = target.directoryTopic
+  return directory ? focusDraftKey(target, 'directory', directory.spaceId, directory.topicId) : focusDraftKey(target)
+}
+
+/** Address-only input from an earlier release has no proof of Topic ownership. */
+export function earlierTopicInputId(target: FocusLauncherTarget) {
+  return target.topicId || target.directoryTopic ? focusDraftKey(target) : undefined
+}
 
 // Project Space IDs carry the Host. A shared heading requires every member,
 // while an unconfirmed heading never qualifies a fallback workspace.
 export type FocusLauncherProject = { name: string; spaceIds: readonly string[] }
+
+export function focusProjectHost(project: FocusLauncherProject, targets: readonly FocusLauncherTarget[]) {
+  const first = targets[0]
+  if (first) return targets.every(item => item.hostId === first.hostId) ? first.hostId : undefined
+  // An empty project still has an owner. Never substitute the active device.
+  const graph = currentCoreSpatialGraph()
+  if (!graph) return
+  const hosts = new Map(projectCatalog(graph).projects.map(item => [item.spaceId, item.hostId]))
+  const host = hosts.get(project.spaceIds[0]!)
+  return project.spaceIds.every(id => hosts.get(id) === host) ? host : undefined
+}
 
 /** Original Core topology supplies the candidates. Config only qualifies their exact resource. */
 export function focusLauncherTargets(project: FocusLauncherProject): FocusLauncherTarget[] {
@@ -141,9 +167,12 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
         ...(activeTab ? { activeTab } : {}), ...(displayWorkspaceId !== workspace.id ? { displayLabel: displayName } : {}) }
       const key = focusLauncherId(target), draft = drafts[key]
       if (ordinary || topic || directoryTopic && !zone.projectTopic?.archived) result.set(key, target)
-      else if (draft && (draft.prompt || draft.names || draft.optionsByProvider || draft.sourceExecution || draft.focusProject || draft.browser || draft.note)) {
-        const preview = draft.names?.tabName?.trim() || draft.names?.agentName?.trim() ||
-          draft.prompt?.trim().split(/\r?\n/u, 1)[0] || ''
+      else {
+        const earlier = directoryTopic && drafts[focusDraftKey(target)]
+        if (![draft, earlier].some(item => hasProjectDraft(item) || item?.sourceExecution || item?.focusProject || item?.browser || item?.note)) continue
+        // Never expose an unverified legacy prompt as the current Topic preview.
+        const preview = draft?.names?.tabName?.trim() || draft?.names?.agentName?.trim() ||
+          draft?.prompt?.trim().split(/\r?\n/u, 1)[0] || (earlier ? 'Earlier input' : '')
         result.set(key, { ...target, saved: { head: clampStep(preview, 'head', 24), tail: clampStep(preview, 'tail', 24) } })
       }
     }
@@ -151,38 +180,46 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
   return [...result.values()]
 }
 
-/** Never silently substitute a different Topic or the parent directory. */
-export function unavailableFocusTopic(project: FocusLauncherProject, targets: readonly FocusLauncherTarget[]) {
-  const { config, workbenchSpaceSelection: selection, spaceZoneBindings } = useAppStore.getState()
+// A Zone without a Tab is still an explicit choice. Its original display
+// can supply the active pane, but another Workspace cannot stand in for it.
+function selectedFocusLocation(project: FocusLauncherProject, targets: readonly FocusLauncherTarget[]) {
+  const { config, layouts, workbenchSpaceSelection: selection, spaceZoneBindings } = useAppStore.getState()
   if (!selection?.zoneId) return
-  const issue = 'The selected Topic location is unconfirmed. Check it again or choose another location. Your draft is kept.'
+  const groupId = selection.groupId ?? layouts[selection.workspaceId]?.activeGroupId
+  const selected = targets.filter(target => target.zoneId === selection.zoneId)
+  const exact = selected.filter(target => target.displayWorkspaceId === selection.workspaceId &&
+    target.groupId === groupId && (!selection.topicId || (target.topicId ?? target.directoryTopic?.topicId) === selection.topicId))
+  if (exact.length === 1) return { target: exact[0]! }
+
   const graph = currentCoreSpatialGraph(), binding = spaceZoneBindings[selection.zoneId]
-  if (!selection.topicId && !binding?.resource?.projectTopic && binding?.contentKind !== 'topic' &&
-      !graph?.zones.some(zone => zone.zoneId === selection.zoneId && zone.projectTopic)) return
-  if (targets.some(target => target.zoneId === selection.zoneId && (!selection.topicId || target.topicId === selection.topicId))) return
-  // A shared Home may be displayed in another project while its local binding is unavailable.
-  if (!project.spaceIds.some(id => selection.spaceId === id || binding?.spaceId === id || binding?.relations?.[id] === true) &&
-      !graph?.bindings.some(item => item.zoneId === selection.zoneId && project.spaceIds.includes(item.spaceId))) return
-  const workspace = config?.workspaces.find(item => item.id === binding?.workspaceId)
+  const zone = graph?.zones.find(item => item.zoneId === selection.zoneId)
+  const workspaceId = zone?.workspaceId ?? binding?.workspaceId ?? selection.workspaceId
+  const workspace = config?.workspaces.find(item => item.id === workspaceId)
+  const resourceProject = workspace && workspaceProjectId(workspace)
+  // An unrelated current selection does not block the requested project.
+  // A shared Home can still belong here even if its local binding is unavailable.
+  const relevant = selected.length > 0 || project.spaceIds.some(id =>
+    selection.spaceId === id || binding?.spaceId === id || binding?.relations?.[id] === true || resourceProject === id) ||
+    graph?.bindings.some(item => item.zoneId === selection.zoneId && project.spaceIds.includes(item.spaceId))
+  if (!relevant) return
   if (binding?.resource?.projectTopic && binding.resource.directoryPath && workspace && binding.resource.directoryPath !== workspace.path) {
-    return 'This Topic uses a different directory from its registered Workspace. Open the exact directory as a project or choose another location. Your draft is kept.'
+    return { issue: 'This Topic uses a different directory from its registered Workspace. Open the exact directory as a project or choose another location. Your draft is kept.' }
   }
-  return issue
+  const topic = selection.topicId || binding?.resource?.projectTopic || binding?.contentKind === 'topic' || zone?.projectTopic
+  return { issue: `The selected ${topic ? 'Topic' : 'project'} location is unconfirmed. Check it again or choose another location. Your draft is kept.` }
+}
+
+export function unavailableFocusLocation(project: FocusLauncherProject, targets: readonly FocusLauncherTarget[]) {
+  return selectedFocusLocation(project, targets)?.issue
 }
 
 export function defaultFocusLauncherTarget(project: FocusLauncherProject, targets: readonly FocusLauncherTarget[]) {
   const { config, layouts, tabs, workbenchSpaceSelection: selection } = useAppStore.getState()
-  if (unavailableFocusTopic(project, targets)) return
-  if (selection?.zoneId) {
-    const selected = targets.filter(target => (target.directoryTopic || target.topicId) && target.zoneId === selection.zoneId)
-    if (selected.length) return selected.find(target => target.displayWorkspaceId === selection.workspaceId &&
-      target.groupId === (selection.groupId ?? layouts[target.displayWorkspaceId]?.activeGroupId))
-  }
+  const selected = selectedFocusLocation(project, targets)
+  if (selected) return selected.target
   if (targets.length === 1) return targets[0]
   if (selection?.groupId) {
     const displayed = targets.filter(target => target.displayWorkspaceId === selection.workspaceId && target.groupId === selection.groupId)
-    const exact = displayed.find(target => target.zoneId === selection.zoneId)
-    if (exact) return exact
     const resource = selection.tabId ? tabs[selection.tabId]?.workspaceId : selection.workspaceId
     const ordinary = displayed.filter(target => target.workspaceId === resource && !target.topicId && !target.directoryTopic && !target.saved)
     if (ordinary.length === 1) return ordinary[0]
@@ -202,7 +239,8 @@ export function focusLauncherPlacement(target: FocusLauncherTarget, reference: W
   const layout = state.layouts[reference.displayWorkspaceId]
   if (reference.displayWorkspaceId !== target.displayWorkspaceId || reference.groupId !== target.groupId ||
       tab?.workspaceId !== target.workspaceId || tab.space?.zoneId !== target.zoneId ||
-      (target.topicId !== undefined && tab.topicId !== target.topicId) || !layout ||
+      (target.topicId !== undefined && tab.topicId !== target.topicId) ||
+      (target.directoryTopic && tab.space.spaceId !== target.directoryTopic.spaceId) || !layout ||
       !groupIds(layout.root).includes(reference.groupId) ||
       !layout.groups.some(group => group.id === reference.groupId && group.tabOrder.includes(reference.tabId))) return
   return tab.regions[reference.regionId]

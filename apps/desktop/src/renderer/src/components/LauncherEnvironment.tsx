@@ -12,7 +12,7 @@ const MeshIcon = semanticIconComponent('object.network')
 const ThemeObjectFolderIcon = semanticIconComponent('object.folder')
 
 
-export type PendingProject = { name: string; hostId?: string | undefined; choice: 'topic' | 'location' }
+export type PendingProject = { name: string; hostId?: string | undefined; choice: 'topic' | 'location' | 'unavailable' }
 
 /** The project and its device come from the Space entry; the start page only reads them. */
 export function LauncherEnvironment({ pendingProject, workspace, host, check, displayPath, executionControl, projectDeviceName, inboxName }: {
@@ -28,7 +28,8 @@ export function LauncherEnvironment({ pendingProject, workspace, host, check, di
   const identity = hostIdentityProjection(pendingProject?.hostId ?? workspace?.hostId, host)
   const label = projectDeviceName ?? identity.label
   const connection = useHostConnectionHint(identity.id, label)
-  const target = pendingProject ? `Choose a ${pendingProject.choice === 'topic' ? 'Topic' : 'location'} to use files and launch.`
+  const target = pendingProject?.choice === 'unavailable' ? 'No location confirmed. Draft kept in project.'
+    : pendingProject ? `Choose a ${pendingProject.choice === 'topic' ? 'Topic' : 'location'} to use files and launch.`
     : inboxName ? 'Launch creates a separate Topic for this Agent' : displayPath
   const path = inboxName ? target : workspace?.path && workspace.path !== displayPath ? workspace.path : displayPath
   // The home affordance belongs to the Space device entry, not to this read-only label.
