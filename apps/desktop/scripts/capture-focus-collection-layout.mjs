@@ -26,6 +26,7 @@ const owners=[...['GlobalFocusSurface','FocusProjectLanes','FocusScanLaneContent
  ...['focus-collection-lanes','use-focus-collection-lanes','use-focus-project-order','focus-project-lanes','focus-context','focus-lane-origin','focus-lane-layout','focus-preferences'].map(name=>`apps/desktop/src/renderer/src/lib/${name}.ts`),
  ...['focus','focus-context','focus-context-card','focus-project-lanes','focus-project-menu','settings-focus','settings-workview-layout'].map(name=>`apps/desktop/src/renderer/src/styles/${name}.css`),
  'apps/desktop/src/shared/focus-preferences.ts','apps/desktop/src/shared/config-edit.ts','apps/desktop/src/renderer/src/store.ts',
+ ...(headingMode?['apps/desktop/src/renderer/src/lib/use-object-avatar-save.ts','apps/desktop/src/main/space-object-avatar.ts','apps/desktop/src/main/config-owner.ts','apps/desktop/src/main/space-object-images.ts']:[]),
  ...(selectionMode?['FocusSelectionMenu','FocusGroupDiscussion','AgentTaskAction'].map(name=>`apps/desktop/src/renderer/src/components/${name}.tsx`):[])]
 const ownerHashes=()=>Promise.all(owners.map(async name=>[name,hash(await readFile(join(root,name)))])).then(Object.fromEntries)
 if(process.env[reuseVariable]){
@@ -43,7 +44,7 @@ if(process.env[reuseVariable]){
 const require=createRequire(join(desktop,'package.json')),{build}=browserSourceBuild(createRequire(require.resolve('vite/package.json'))('esbuild'))
 const temporary=await mkdtemp(join(tmpdir(),'amx-focus-collection-')),inputs=new Map(),transformations=[],manifests=new Map(),logs=[]
 const receipt={schema,mode,requiredScenes,capturedPass:false,aestheticReview:'not-performed',userRuntimeTouched:false,
- boundary:'Actual original current-source Global Focus/Store/cards/Collection projection and original Settings/Preview'+(headingMode?', heading object menus, shared Category Dialog, avatar Picker and original Store saved-preset feedback':'')+'. Static private typed transport; adjacent Timeline and unselected PTY/editor paint isolated. Clipboard and the one declared preset configuration save use private in-memory transport; no System clipboard, real resource write, Provider, Native Session receipt, persisted settings or user installation is represented by these images.'}
+ boundary:'Actual original current-source Global Focus/Store/cards/Collection projection and original Settings/Preview'+(headingMode?', heading object menus, shared Category Dialog, avatar Picker, original Desktop avatar and configuration owners with private IPC and Store saved-preset feedback':'')+'. Static private typed transport; adjacent Timeline and unselected PTY/editor paint isolated. Clipboard and the one declared preset configuration save use private in-memory transport; no System clipboard, real resource write, Provider, Native Session receipt, persisted settings or user installation is represented by these images.'}
 try{
  receipt.ownerSources=await ownerHashes()
  const workspaceSources={name:'original-public-workspace-sources',setup(builder){builder.onResolve({filter:/^@agentmux\//},async({path:specifier})=>{
@@ -63,7 +64,7 @@ try{
  const menuDependency=path=>/\/@radix-ui\/react-(?:context-menu|menu|popper)\/dist\/index\.[cm]?js$/.test(path)
  const observe={name:'actual-loaded-collection-owners',setup(builder){
   builder.onLoad({filter:/\.[cm]?[jt]sx?$/},async({path})=>{
-   if(!path.startsWith(root+'/')||path.includes('/node_modules/')&&!menuDependency(path))return
+   if(!menuDependency(path)&&(!path.startsWith(root+'/')||path.includes('/node_modules/')))return
    const source=await readFile(path,'utf8');inputs.set(path,hash(source));const name=path.slice(path.lastIndexOf('/')+1)
    if(['SessionPane.tsx','EditorPane.tsx','GitBranchDiffPane.tsx','FileSurfaceView.tsx','RecentFocusTimeline.tsx'].includes(name)){
     const contents=`export function ${name.slice(0,-4)}(){return null}`
@@ -78,10 +79,31 @@ try{
  }}
  receipt.drivers={}
  for(const name of [relative(root,new URL(import.meta.url).pathname),relative(root,join(fixture,'entry.mjs')),relative(root,join(fixture,'main.cjs')),...(headingMode?['apps/desktop/scripts/capture-focus-group-heading-menu.mjs']:[])]){const bytes=await readFile(join(root,name));receipt.drivers[name]=hash(bytes);await writeFile(join(evidence,'driver-'+name.slice(name.lastIndexOf('/')+1)),bytes)}
+ if(headingMode){
+  // Load the two actual Core exports used by avatar publication without importing a Runtime.
+  const avatarOwner=join(temporary,'avatar-owner.cjs'),preload=join(temporary,'avatar-preload.cjs')
+  const core={name:'private-avatar-core-exports',setup(builder){
+   builder.onResolve({filter:/^@agentmux\/core$/},()=>({path:'avatar-core',namespace:'avatar-core'}))
+   builder.onLoad({filter:/.*/,namespace:'avatar-core'},()=>({resolveDir:join(root,'packages/core/src'),
+    contents:"export { AgentMuxError } from './errors.ts'; export { durableWriteFile } from './durable-write.ts'"}))
+  }}
+  await build({stdin:{resolveDir:desktop,contents:`
+   export { ConfigOwner } from './src/main/config-owner.ts'
+   export { SpaceObjectAvatarOwner } from './src/main/space-object-avatar.ts'
+   export { SpaceObjectImages } from './src/main/space-object-images.ts'
+   export { directoryIdentity } from '@agentmux/core/space-identity'
+  `},outfile:avatarOwner,bundle:true,platform:'node',format:'cjs',target:'node22',external:['electron'],plugins:[core,workspaceSources,observe],logLevel:'error'})
+  await writeFile(preload,`const {contextBridge,ipcRenderer}=require('electron')
+    contextBridge.exposeInMainWorld('focusAvatar',{
+      call:(method,input)=>ipcRenderer.invoke('spaceObjects:avatar',method,input),
+      config:()=>ipcRenderer.invoke('focus:avatar-config')
+    })`)
+  receipt.avatarMain={owner:hash(await readFile(avatarOwner)),preload:hash(await readFile(preload))}
+ }
  const out=join(temporary,'out');await mkdir(out)
  await build({entryPoints:[join(fixture,'entry.mjs')],outfile:join(out,'app.js'),bundle:true,platform:'browser',format:'esm',target:'es2022',jsx:'automatic',plugins:[workspaceSources,observe],logLevel:'silent',
   alias:{react:join(desktop,'node_modules/react'),'react-dom':join(desktop,'node_modules/react-dom'),'react-dom/server':join(desktop,'node_modules/react-dom/server.browser.js')},
-  define:{__AGENTMUX_WEB_PREVIEW__:'true','process.env.NODE_ENV':'"production"'},loader:{'.png':'file','.jpg':'file','.avif':'file','.svg':'file','.woff2':'file','.woff':'file','.ttf':'file'}})
+  define:{__AGENTMUX_WEB_PREVIEW__:'true','process.env.NODE_ENV':'"production"'},loader:{'.png':'file','.jpg':'file','.avif':'file','.webp':'file','.svg':'file','.woff2':'file','.woff':'file','.ttf':'file'}})
  receipt.inputs=Object.fromEntries([...inputs].map(([path,sha])=>[relative(root,path),sha]));receipt.transformations=transformations
  for(const name of owners)assert.equal(receipt.inputs[name],receipt.ownerSources[name],'Actual current Renderer owner '+name)
  receipt.menuDependencies=Object.fromEntries([...inputs].filter(([name])=>menuDependency(name)).map(([name,sha])=>[relative(root,name),sha]))

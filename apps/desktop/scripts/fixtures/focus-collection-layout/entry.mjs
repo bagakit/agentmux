@@ -14,7 +14,7 @@ import { scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 import { scratchTopicsScope } from '../../../src/renderer/src/lib/scratch-topic-snapshots'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
-import { UNCLASSIFIED_TOPIC_CATEGORY_ID } from '@agentmux/host/topic-categories'
+import { INBOX_CATEGORY_ID, INBOX_TITLE } from '@agentmux/core/spatial-graph'
 import { formatSpaceAddress } from '@agentmux/core/sharing'
 import '../../../src/renderer/src/styles/index.css'
 
@@ -27,7 +27,7 @@ const project = { id: 'collection-project', name: 'agentmux', path: fixturePath(
 const topic = (suffix, title) => { const id = 'launcher:collection-' + suffix, directoryPath = scratch.path + '/' + scratchTopicDirectoryName(id); return { id, title, summary: '原 Topic 的完整说明。标题与 Agent 任务名分别保留。', directoryPath, topicPath: directoryPath + '/topic.md', collaborators: [], kind: 'topic' } }
 const topics = [topic('local', '局域网设备查看'), topic('devbox', 'DevBox、Bot 与研究 / 开发农场管理优化：保留原工作环境与跨设备访问边界，让不同开发任务更容易辨认'), topic('study', '学习：Agent 架构与持续改进'), topic('multi-a', '跨领域工作 A'), topic('multi-b', '跨领域工作 B'), topic('unclassified', '尚未整理的研究'), topic('unknown', '原分类关系待确认的任务')]
 const category = (id, title) => { const directoryPath = scratch.path + '/category--' + id; return { categoryId: id, hostId: 'local', title, directoryPath, spaceId: directoryIdentity('local', directoryPath), revision: 'private-static-revision' } }
-const categories = [category('11111111-1111-4111-8111-111111111111', 'MAC'), category('22222222-2222-4222-8222-222222222222', '学习'), category(UNCLASSIFIED_TOPIC_CATEGORY_ID, '未分类')]
+const categories = [category('11111111-1111-4111-8111-111111111111', 'MAC'), category('22222222-2222-4222-8222-222222222222', '学习'), category(INBOX_CATEGORY_ID, INBOX_TITLE)]
 const bindings = Object.fromEntries(topics.map((value, i) => { const spaceId = directoryIdentity('local', value.directoryPath); return [homeZoneId(spaceId), { spaceId, workspaceId: scratch.id, topicId: value.id, contentKind: 'topic', directoryPath: value.directoryPath,
   relations: Object.fromEntries((i < 2 ? [categories[0]] : i === 2 ? [categories[1]] : i < 5 ? categories.slice(0, 2) : i === 5 ? [categories[2]] : []).map(item => [item.spaceId, true])) }] }))
 const now = Date.now(), actor = (id, index, name) => {
@@ -54,16 +54,20 @@ api.spaceObjects.appearance = async target => { headingTransport.appearanceReads
 api.spaceObjects.saveAvatar = async (...args) => { headingTransport.avatarWrites.push(args); throw new Error('Avatar writes are outside this cancel-only Renderer scene') }
 api.files.reveal = async (...args) => { headingTransport.reveals.push(args); throw new Error('No filesystem reveal is authorized in this scene') }
 for (const name of Object.keys(controls)) api.sessions[name] = async () => { controls[name]++; throw new Error('Unexpected lifecycle/input in a layout-only Renderer scene') }
-api.config.save = async (next, requestedBefore) => {
-  const before = useAppStore.getState().config
-  if (JSON.stringify(next.appearance?.spaceObjectIcons ?? {}) !== JSON.stringify(before.appearance?.spaceObjectIcons ?? {})) {
-    const originalIcons = before.appearance?.spaceObjectIcons ?? {}, expected = { ...originalIcons, [categories[0].spaceId]: 'book' }
-    const accepted = headingTransport.iconWrites.length === 0 && requestedBefore === before && JSON.stringify(next.appearance.spaceObjectIcons) === JSON.stringify(expected)
-    headingTransport.iconWrites.push({ accepted, subject: { hostId: categories[0].hostId, categoryId: categories[0].categoryId, spaceId: categories[0].spaceId }, key: categories[0].spaceId,
-      choice: next.appearance.spaceObjectIcons[categories[0].spaceId], before: originalIcons, after: next.appearance.spaceObjectIcons })
-    if (!accepted) throw new Error('Only the declared private Category preset save is authorized in this Renderer scene')
-    return next
+if (window.focusAvatar) {
+  api.objectAvatars.call = async (method, input) => {
+    const { response, write } = await window.focusAvatar.call(method, input)
+    if (write) {
+      headingTransport.iconWrites.push(write)
+      api.config.get = () => window.focusAvatar.config()
+    }
+    return response
   }
+}
+api.config.save = async next => {
+  const before = useAppStore.getState().config
+  if (JSON.stringify(next.appearance?.spaceObjectIcons ?? {}) !== JSON.stringify(before.appearance?.spaceObjectIcons ?? {}))
+    throw new Error('The Category preset must be committed by the Desktop avatar owner')
   useAppStore.setState({ config: next }); return next
 }
 const tab = { ...createWorkbenchTab('original-topic-tab', { kind: 'agent', phase: 'attached', regionId: 'original-topic-region', workspaceId: scratch.id, sessionId: 'task1' }), topicId: topics[0].id, space: { zoneId: homeZoneId(directoryIdentity('local', topics[0].directoryPath)), spaceId: categories[0].spaceId } }
@@ -93,11 +97,15 @@ window.collectionProof = {
   mode(value) { useAppStore.setState(state => ({ config: { ...state.config, focus: { ...state.config.focus, topicPresentation: value } } })) },
   theme(value, themeId = candidate.appearance?.themeId) { const result = updateThemeSelection({ ...candidate.appearance, themeId, appAppearance: value }); if (!result.applied) throw new Error(result.reason) },
   view(value) { setView(value) },
-  metadataError(value) { useAppStore.setState({ topicCategories: categories.map((category, index) => index === 0 && value ? { ...category, readError: 'Private Category metadata read failed; the original binding is kept.' } : category) }) },
+  metadataError(value) { useAppStore.setState({ topicCategories: categories.map((category, index) => index === 0 && value ? { ...category, readError: 'Private Project metadata read failed; the original binding is kept.' } : category) }) },
   rememberHeading(id) { const node = heading(id); if (!node) throw new Error('Missing original heading'); headingInvokers.set(id, node); node.focus(); return true },
   headingReturned(id) { const original = headingInvokers.get(id); return !!original?.isConnected && document.activeElement === original },
   headingFacts(id) { const node = heading(id); if (!node) throw new Error('Missing original heading'); return { text: node.textContent, collapsed: node.closest('.focus-project-lanes__row').getAttribute('data-collapsed'),
-    cards: [...document.querySelectorAll('.global-focus-main button.focus-context[data-session-id]')].map(node => node.dataset.sessionId).sort(), projectFilter: !!document.querySelector('[aria-label="Remove Project filter"]') } },
+    cards: [...document.querySelectorAll('.global-focus-main button.focus-context[data-session-id]')].map(node => node.dataset.sessionId).sort(), projectFilter: !!document.querySelector('[aria-label="Remove Project filter agentmux"]') } },
+  avatarSource() {
+    const state = useAppStore.getState()
+    return { config: state.config, category: state.topicCategories.find(item => item.categoryId === categories[0].categoryId) }
+  },
   headingTargets() { return { category: { title: categories[0].title, link: formatSpaceAddress({ spaceId: categories[0].spaceId }), subject: { hostId: categories[0].hostId, categoryId: categories[0].categoryId, spaceId: categories[0].spaceId }, preset: 'book' },
     secondCategory: { title: categories[1].title, link: formatSpaceAddress({ spaceId: categories[1].spaceId }) }, projectPath: project.path } },
   facts() { const state = useAppStore.getState(); return { controls, selections, mode: state.config.focus.topicPresentation,
