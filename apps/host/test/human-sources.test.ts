@@ -558,6 +558,7 @@ else if (command==='im' && method==='+chat-search') {
       return new Response(Buffer.from(image,'base64'), { headers:{'content-type':'image/png'} })
     const data = pathname.endsWith('/user_info') ? {open_id:id}
       : pathname.endsWith('/chats/oc_private') ? {avatar:'https://s1-imfile.feishucdn.com/static-resource/v1/example'}
+      : pathname.endsWith('/users/batch') ? {items:[{open_id:id,name:'API author'}]}
       : {items:[item],has_more:false}
     return Response.json({code:0,data})
   })
@@ -596,12 +597,22 @@ else if (command==='im' && method==='+chat-search') {
   expect(f.authorize).not.toHaveBeenCalled()
   await owner.call('context.source',{...policy,source:direct,displayName:'OpenAPI copy'},person)
   expect((await owner.call('context.collect',{source:direct,range},person)).page).toEqual({received:1,written:1})
-  // One authenticated page, one separately authenticated avatar observation. Browsing stays local.
-  expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
-    '/open-apis/authen/v1/user_info','/open-apis/im/v1/messages',
-    '/open-apis/authen/v1/user_info','/open-apis/im/v1/chats/oc_private','/static-resource/v1/example'
+  const rich = { recent: true, bodies: true, rich: true } as const
+  await vi.waitFor(async () => {
+    const page = await owner.call('context.history', { ...rich, source:direct }, person)
+    expect(page.people).toMatchObject([{ senderId:id, name:'API author' }])
+  })
+  // On this exact page the profile batch and the conversation avatar authenticate independently.
+  const requests = fetch.mock.calls.map(([url]) => new URL(url))
+  expect(requests.slice(0,2).map(url => url.pathname)).toEqual(['/open-apis/authen/v1/user_info','/open-apis/im/v1/messages'])
+  expect(requests.slice(2).map(url => url.pathname).sort()).toEqual([
+    '/open-apis/authen/v1/user_info','/open-apis/authen/v1/user_info','/open-apis/contact/v3/users/batch',
+    '/open-apis/im/v1/chats/oc_private','/static-resource/v1/example'
   ])
+  expect(requests.find(url => url.pathname.endsWith('/users/batch'))?.searchParams.getAll('user_ids')).toEqual([id])
   const reopened = f.open(true)
+  expect((await cli('history',{...rich,source:direct})).people).toMatchObject([{ senderId:id, name:'API author' }])
+  expect((await cli('history',{...rich,source})).people).toEqual([{ senderId:id, observedAt:at }])
   expect((await reopened.call('context.sources',{source},person)).sources[0]).toMatchObject({source,displayName:'陈',selfSenderId:id})
   const previews = await cli('sources', { previews: true })
   expect(previews.sources).toHaveLength(2)
@@ -609,7 +620,7 @@ else if (command==='im' && method==='+chat-search') {
   expect(previews.sources).not.toContainEqual(expect.objectContaining({source,avatarDataUrl:expect.anything()}))
   for (const saved of [source, direct])
     expect(previews.sources).toContainEqual(expect.objectContaining({ source:saved,selfSenderId:id,latest:expect.objectContaining({ senderId:id }) }))
-  expect(fetch).toHaveBeenCalledTimes(5)
+  expect(fetch).toHaveBeenCalledTimes(7)
   expect((await reopened.call('context.history',{source},person)).events[0]).toMatchObject({text:'Shared original'})
   const sources = [direct,source]
   const first = await cli('query',{sources,limit:1})
@@ -625,9 +636,9 @@ else if (command==='im' && method==='+chat-search') {
   await expect(owner.call('context.background-source',proposed,agent)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   await expect(owner.call('context.background-source',{...proposed,expectedRevision:originalPolicy.revision},person))
     .rejects.toMatchObject({code:'INVALID_CONTROL_REQUEST'})
-  expect(fetch).toHaveBeenCalledTimes(5)
+  expect(fetch).toHaveBeenCalledTimes(7)
   expect(await cli('background-source',proposed)).toEqual({...independent,existing:true})
-  expect(fetch).toHaveBeenCalledTimes(6)
+  expect(fetch).toHaveBeenCalledTimes(8)
   expect((await owner.call('context.sources',{source},person)).sources).toEqual([archive])
   const target = {spaceId:'mote',zoneId:'home',expectedResource:{hostId:'local',workspaceId:'homes',workspacePath:'/home'}}
   f.authorize.mockResolvedValue('mote')
@@ -650,7 +661,7 @@ else if (command==='im' && method==='+chat-search') {
   await expect(owner.call('context.send',op,person)).rejects.toThrow()
   await owner.call('context.sync',{subscriptionId:'share'},person)
   expect((await owner.call('context.read',{subscriptionId:'share',sequence:1},person)).source).toEqual(source)
-  expect(fetch).toHaveBeenCalledTimes(6)
+  expect(fetch).toHaveBeenCalledTimes(8)
 },90000)
 
 it('creates only absent sources through the CLI and returns the original policy, progress and revision on a competing add', async () => {
