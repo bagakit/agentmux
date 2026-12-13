@@ -130,6 +130,7 @@ button.mote-quick-mode__row:focus-visible { outline: 2px solid var(--focus-line)
 .mote-settings__row:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
 .mote-settings__row:is(button, summary):is(:hover, :focus-visible) > svg:last-child { color: var(--text); }
 .mote-settings__priority > summary { list-style: none; }
+.mote-settings__saved-order { display: block; color: var(--text); font-weight: 500; }
 .mote-settings__priority > summary::-webkit-details-marker { display: none; }
 .mote-settings__priority[open] .mote-settings__disclosure-icon { rotate: 90deg; }
 .mote-settings__priority .mote-executor-priority { padding: 0 12px 12px 36px; }

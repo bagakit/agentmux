@@ -14,7 +14,7 @@ import type { MoteWorkfaceScope } from '../lib/mote-workface'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { readMoteQuickDefaults, saveMoteQuickDefaults, adoptMoteHeartbeatGuidance, type SavedMoteQuickMode } from '../lib/mote-quick-mode'
 import { checkpointLauncherState, initializeLauncherState, useLauncherInputReady, useLauncherState } from '../lib/launcher-state'
-import { restoredMoteQuickDraft } from '../lib/mote-quick-draft'
+import { moteQuickEditorValues, restoredMoteQuickDraft } from '../lib/mote-quick-draft'
 import type { MoteQuickPreferencesSaveParams } from '@agentmux/core/mote-preferences'
 import { moteConversationLabel, useMoteDefaultConversation } from '../lib/mote-quick-preferences'
 import { executorsForHost } from '../lib/executors'
@@ -396,9 +396,10 @@ export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, ret
   const continueToConversation = onContinue ?? (space?.topicId === scope.topic.id ? () => space.select('discussion') : undefined)
   const confirmedSettings = saved && !saved.issue
   const savedPresence = saved?.defaults.presence ?? DEFAULT_MOTE_PRESENCE
-  const changed = confirmedSettings && (presence.enabled !== savedPresence.enabled ||
-    minutes !== String(savedPresence.intervalMs / 60000) ||
-    JSON.stringify(moteExecutorPriority(draft)) !== JSON.stringify(moteExecutorPriority(saved.defaults)))
+  const savedOrder = confirmedSettings ? moteExecutorPriority(saved.defaults) : undefined
+  const priorityChanged = !careOnly && savedOrder && JSON.stringify(moteExecutorPriority(draft)) !== JSON.stringify(savedOrder)
+  const changed = confirmedSettings && (priorityChanged || presence.enabled !== savedPresence.enabled ||
+    minutes !== String(savedPresence.intervalMs / 60000))
   const originalMain = confirmedSettings ? saved.defaults.conversation : scope.topic.quickMode?.status === 'saved' ? scope.topic.quickMode.defaults.conversation : undefined
   const mainSession = useAppStore(state => {
     if (!originalMain) return undefined
@@ -418,9 +419,7 @@ export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, ret
   async function save() {
     if (busy || !saved || draftRestoreIssue) return
     const editedValues = form.current, epoch = lifetime.current
-    const { conversation: _main, conversationRollover: _policy, ...values } = editedValues
-    const submitted = { ...values, ...(saved.defaults.conversation ? { conversation: saved.defaults.conversation } : {}),
-      ...(saved.defaults.conversationRollover ? { conversationRollover: saved.defaults.conversationRollover } : {}) }
+    const submitted = moteQuickEditorValues(saved.defaults, editedValues, careOnly)
     const current = () => lifetime.current === epoch && form.current === editedValues
     let operationId: string | undefined, preserveDraft = false
     setBusy(true); setSaveIssue(null)
@@ -560,7 +559,8 @@ export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, ret
         {!originalHeartbeat && !careOnly ? <section aria-label="Conversation settings">
           <h3 className="mote-settings__heading">Conversation</h3>
           <div className="mote-settings__group">
-            <MoteExecutorSettings defaults={draft} choices={priorityChoices} startExpanded={expandPriority || !draft.executorId}
+            <MoteExecutorSettings defaults={draft} activeOrder={priorityChanged ? savedOrder : undefined}
+              choices={priorityChoices} startExpanded={expandPriority || !draft.executorId}
               missingChoiceDescription={executorChoices ? 'Configuration unavailable' : undefined} onChange={update} />
             <div className="mote-settings__row mote-quick-mode__main" data-run-state={originalMain ? originalRunState ?? 'unknown' : undefined}>
               <ThemeObjectConversationIcon size={15} aria-hidden />

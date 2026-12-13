@@ -25,11 +25,12 @@ export function MoteSettingsPortrait({ scope, visible = true }: { scope: MoteWor
   </span>
 }
 
-type PriorityProps = ComponentProps<typeof MoteExecutorPriority> & { startExpanded: boolean }
+type PriorityProps = ComponentProps<typeof MoteExecutorPriority> & { startExpanded: boolean; activeOrder?: readonly string[] | undefined }
 
-export function MoteExecutorSettings({ startExpanded, ...props }: PriorityProps) {
+export function MoteExecutorSettings({ startExpanded, activeOrder, ...props }: PriorityProps) {
   const order = moteExecutorPriority(props.defaults)
-  const names = order.map(id => props.choices.find(option => option.id === id)?.name ?? id)
+  const name = (id: string) => props.choices.find(option => option.id === id)?.name ?? id
+  const names = order.map(name)
   const [initiallyOpen] = useState(startExpanded)
   const revealFirstExecutor = ({ currentTarget }: MouseEvent<HTMLElement>) => {
     const disclosure = currentTarget.closest('details')
@@ -52,7 +53,10 @@ export function MoteExecutorSettings({ startExpanded, ...props }: PriorityProps)
     <summary className="mote-settings__row" onClick={revealFirstExecutor}>
       <Agent size={15} aria-hidden /><span>Executor priority</span>
       <span className="mote-settings__value" title={names.join(' → ')}>
-        {names[0] ?? 'Choose an Executor'}{names.length > 1 ? ' +' + (names.length - 1) : ''}
+        {activeOrder ? <>
+          <span className="mote-settings__saved-order">Saved · {activeOrder.map(name).join(' → ') || 'None'}</span>
+          <span>Draft · {names.join(' → ') || 'None'}</span>
+        </> : <>{names[0] ?? 'Choose an Executor'}{names.length > 1 ? ' +' + (names.length - 1) : ''}</>}
       </span>
       <Disclosure className="mote-settings__disclosure-icon" size={14} aria-hidden />
     </summary>
