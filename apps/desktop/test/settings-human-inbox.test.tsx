@@ -199,11 +199,12 @@ it('keeps an accepted retention update after the date request fails and never re
   await dom.render(<HumanInbox />)
   await act(async () => rail()[0]!.click())
   await click('Import text…')
+  await click('Last 30 days')
   await click('Enable full messages and import')
   expect(log()).toContain('Full messages enabled. Import unconfirmed.')
   await click('Choose dates')
   await click('Collect date range')
-  expect(collect).toHaveBeenLastCalledWith({ source: first, expectedRevision: 'new', range: expect.any(Object) })
+  expect(collect).toHaveBeenLastCalledWith({ source: first, expectedRevision: 'new', range: collect.mock.calls[0]![0].range })
   expect(configure).toHaveBeenCalledTimes(1)
 })
 
@@ -253,7 +254,7 @@ it('renders a failed date page once, retries the same cursor and shows recovered
   await click('Import text…')
   await click('Enable full messages and import')
   expect(dom.container.querySelectorAll('.hi-receipt')).toHaveLength(1)
-  expect(dom.container.querySelector('.hi-receipt[role=alert]')?.textContent).toBe('Page not confirmed.')
+  expect(dom.container.querySelector('.hi-receipt[role=alert]')?.textContent).toBe('Text setting saved. Page not confirmed.')
   expect(log()).not.toMatch(/Source checked|Full messages enabled|Details only/)
   await click('Retry page')
   expect(collect).toHaveBeenLastCalledWith({source:first,expectedRevision:'pending'})
@@ -371,4 +372,22 @@ it('stops only the reviewed pending dates and keeps the original policy', async 
   expect(configure.mock.calls).toEqual([[{ source: first, enabled: true, retention: 'metadata', expectedRevision: 'r1', cancelRange: range }]])
   expect(collect).not.toHaveBeenCalled()
   expect(log()).toContain('Saved messages kept')
+})
+
+it('offers the actual saved days for an old archive without silently replacing the default week', async () => {
+  const year = new Date().getFullYear() - 2
+  const secondSunday = 8 + (7 - new Date(year, 2, 1).getDay()) % 7
+  const at = new Date(year, 2, secondSunday, 21, 30).getTime()
+  sources = [{ ...limited, savedSpan: { earliestAt: at, latestAt: at } }]
+  configure.mockResolvedValueOnce({ ...base, source: first, revision: 'enabled' })
+  collect.mockResolvedValueOnce({ ...base, source: first, revision: 'imported', page: { received: 1, written: 1 } })
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[0]!.click())
+  await click('Import text…')
+  await click('Use saved dates')
+  expect(collect).not.toHaveBeenCalled()
+  expect(configure).not.toHaveBeenCalled()
+  await click('Enable full messages and import')
+  expect(collect).toHaveBeenCalledWith({ source: first, expectedRevision: 'enabled',
+    range: { from: new Date(year, 2, secondSunday).getTime(), to: new Date(year, 2, secondSunday + 1).getTime() } })
 })
