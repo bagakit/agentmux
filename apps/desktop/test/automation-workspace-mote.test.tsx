@@ -193,11 +193,17 @@ it('preserves page two, detail and focus across peer changes but retires a repla
   expect(read.mock.calls.map(([host]) => host)).toEqual(['local', 'other', 'local', 'other', 'other'])
 })
 
+function lastBatchWrite(writes: Parameters<typeof desktopUserFragments.write>[]) {
+  const value = writes.filter(([member]) => member === 'automationBatches').at(-1)?.[1]
+  if (typeof value !== 'string') throw Error('No saved Automation history')
+  return value
+}
+
 it('shows the original denominator and check failure in the batch sheet without repeating a submission', async () => {
   seedMoteWorkface()
   vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
   const save = vi.spyOn(desktopUserFragments, 'write').mockImplementation(() => {})
-  vi.spyOn(desktopUserFragments, 'checkpoint').mockResolvedValue()
+  const checkpoint = vi.spyOn(desktopUserFragments, 'checkpoint').mockResolvedValue()
   const rows = ['Ready', 'Changed'].map((title): Row => ({
     ...rule('schedule', title), ref: { kind: 'schedule', hostId: 'local', scheduleId: title }
   }))
@@ -234,7 +240,8 @@ it('shows the original denominator and check failure in the batch sheet without 
   await click('.aw-items button')
   expect(result()).toContain('1 / 2')
   expect(result()).toContain('Rule changed')
-  expect(save.mock.calls.filter(([key]) => key === 'automationBatches')).toHaveLength(1)
+  expect(checkpoint.mock.calls.filter(([key]) => key === 'automationBatches')).toHaveLength(1)
+  expect(parseBatchJournal(lastBatchWrite(save.mock.calls)).at(-1)?.settled).toBe(true)
   expect(calls.mock.calls.filter(([, method]) => method === 'automation.batch.apply')).toHaveLength(1)
   expect(receipt?.items).toHaveLength(1)
 })
@@ -278,8 +285,7 @@ it.each(['selection', 'preview', 'checkpoint', 'exclusion-save-failure', 'rename
   expect(result).toContain(phase === 'rename' ? '2 / 2' : '1 / 2')
   if (phase !== 'rename') expect(result).toContain('Original Host changed')
   expect(activity('automation.batch.apply')).toEqual(phase === 'rename' ? ['local', 'peer'] : ['local'])
-  const checkpoints = write.mock.calls.filter(([member]) => member === 'automationBatches')
-  expect(checkpoints).toHaveLength(changedDuringSave ? 2 : 1)
+  expect(checkpoint.mock.calls.filter(([key]) => key === 'automationBatches')).toHaveLength(changedDuringSave ? 2 : 1)
   if (phase === 'exclusion-save-failure') {
     expect(result).toContain('Could not save this exclusion')
     await click('.aw-actions button')
@@ -288,7 +294,7 @@ it.each(['selection', 'preview', 'checkpoint', 'exclusion-save-failure', 'rename
     expect(document.querySelector('.aw-sheet')!.textContent).toContain('Could not save this exclusion')
     return
   }
-  const saved = checkpoints.at(-1)![1]
+  const saved = lastBatchWrite(write.mock.calls)
   if (phase !== 'rename') {
     const entries = parseBatchJournal(saved)
     const batch = entries.at(-1)!

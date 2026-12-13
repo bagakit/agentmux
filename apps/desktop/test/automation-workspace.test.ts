@@ -3,13 +3,18 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
 import type { BatchApply, BatchPreview, Row } from '@agentmux/automation'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { arrangement, workspaceFixture } from '../../host/test/automation-workspace-fixture'
 import { callAutomationWorkspace } from '../src/main/automation-workspace-ipc'
-import { createAutomationBatches, parseBatchJournal } from '../src/renderer/src/lib/automation-batches'
+import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
+import { createAutomationBatches, desktopBatchJournal, parseBatchJournal } from '../src/renderer/src/lib/automation-batches'
+import { createWorkbenchUserDocument, WORKBENCH_USER_STATE_KEY } from '../src/renderer/src/lib/workbench-user-storage'
 import type { AgentMuxDesktopApi } from '../src/shared/contracts'
 
 type Call = AgentMuxDesktopApi['automation']['workspace']
+const route = (id: string) => ({ host: { id, kind: 'ssh' as const, hostname: id, label: id }, runtimeId: id })
+const routes = { current: route, origin: (ref: Row['ref']) => ref.hostId === 'local' ? undefined : route(ref.hostId) }
+
 it('retains the exact original batch through Desktop, Unix, Core, Host and a lost response', async ({ onTestFinished }) => {
   const directory = await mkdtemp(join(tmpdir(), 'aw-'))
   onTestFinished(() => rm(directory, { recursive: true, force: true }))
@@ -73,7 +78,7 @@ it('rejects route injection, corrupt journal keys and failed checkpoints before 
   }))
   const { controller } = createAutomationBatches(call as unknown as Call, {
     load: async () => [], save: async () => { throw Error('disk full') }
-  }, () => {})
+  }, () => {}, routes)
   const row: Row = { ref: { hostId: 'local', kind: 'schedule', scheduleId: 'same' }, target: { kind: 'agent', id: 'a', label: 'Agent' },
     title: 'private', ruleLabel: 'daily', state: 'active', origin: 'manual', basis: 'one', actions: ['pause'] }
   const selected = [row, { ...row, ref: { ...row.ref, hostId: 'remote' } }]
@@ -81,6 +86,73 @@ it('rejects route injection, corrupt journal keys and failed checkpoints before 
   expect(plan.items.map(i => i.ready)).toEqual([true, true])
   await expect(controller.apply(plan)).rejects.toMatchObject({ undispatched: true })
   expect(call.mock.calls.map(([host, name]) => [host, name])).toEqual([['local', 'automation.batch.preview'], ['remote', 'automation.batch.preview']])
+})
+
+const localRule: Row = { ref: { kind: 'schedule', hostId: 'local', scheduleId: 'daily' }, basis: 'v1',
+  target: { kind: 'agent', id: 'a', label: 'Agent' }, state: 'active', actions: ['pause'], title: 'Daily', ruleLabel: 'daily', origin: 'manual' }
+function ready({ batchId, items }: BatchPreview) {
+  return { hostId: 'local', batchId, planId: 'plan', expiresAt: Date.now() + 60000,
+    items: items.map(({ itemId }) => ({ itemId, eligibility: 'ready', effect: 'pause-future' })) }
+}
+
+it.each(['before write', 'after replace'])('retires only an unsent batch from the real writer retry after failure %s', async phase => {
+  const directory = await mkdtemp(join(tmpdir(), 'aw-history-'))
+  const native = new WorkbenchUserStateStore(join(directory, 'workbench-user-state.json'))
+  await native.write(JSON.stringify({ state: {}, version: 1, desktopFragments: { automationBatches: '[]' } }))
+  const port = { readWorkbenchState: () => native.read(), importWorkbenchState: (raw: string) => native.importIfAbsent(raw),
+    writeWorkbenchState: vi.fn((raw: string) => native.write(raw)) }
+  const open = () => createWorkbenchUserDocument(port, () => { throw Error('No browser storage') }, () => {})
+  const document = open()
+  onTestFinished(async () => {
+    try { await document.persistent.flush() }
+    finally { await rm(directory, { recursive: true, force: true }) }
+  })
+  const call = vi.fn(async (_id: string, method: string, params: BatchPreview) =>
+    method === 'automation.batch.preview' ? ready(params) : null)
+  const { controller } = createAutomationBatches(call as unknown as Call, desktopBatchJournal(document), () => {})
+  const original = await controller.preview('pause', [localRule])
+  expect((await controller.apply(original)).items[0]?.status).toBe('unknown')
+  port.writeWorkbenchState.mockImplementationOnce(async raw => {
+    if (phase === 'after replace') await native.write(raw)
+    document.persistent.storage.setItem(WORKBENCH_USER_STATE_KEY, { state: { draft: 'Concurrent edit' }, version: 1 })
+    throw Error('Write not acknowledged')
+  })
+  const rejected = await controller.preview('pause', [localRule])
+  await expect(controller.apply(rejected)).rejects.toMatchObject({ undispatched: true })
+  await document.persistent.flush()
+  const cold = open()
+  const reopened = createAutomationBatches(call as unknown as Call, desktopBatchJournal(cold), () => {})
+  expect((await reopened.restore([])).map(item => item.id)).toEqual([original.id])
+  expect(JSON.parse((await native.read())!).state.draft).toBe('Concurrent edit')
+  expect(call.mock.calls.filter(([, method]) => method === 'automation.batch.apply')).toHaveLength(1)
+})
+
+it('bounds settled history across cold starts without evicting pending or unknown keys', async () => {
+  let raw: string | null = null
+  const submitted = new Map<string, BatchApply>()
+  const call = async (_id: string, method: string, input: BatchPreview | BatchApply) => {
+    if ('action' in input) return ready(input)
+    if (method === 'automation.batch.apply') submitted.set(input.batchId, input)
+    const status = submitted.size === 1 ? 'unknown' : submitted.size === 2 ? 'pending' : 'confirmed'
+    return { hostId: 'local', batchId: input.batchId,
+      items: submitted.get(input.batchId)!.items.map((item, i) => ({ ...item, status: i === 0 ? 'confirmed' : status })) }
+  }
+  const open = () => createAutomationBatches(call as Call, {
+    load: async () => parseBatchJournal(raw), save: async entries => { raw = JSON.stringify(entries) }
+  }, () => {})
+  async function add() {
+    const { controller } = open()
+    await controller.apply(await controller.preview('pause', [localRule,
+      { ...localRule, ref: { kind: 'schedule', hostId: 'local', scheduleId: 'other' } }
+    ]))
+  }
+  for (let i = 0; i < 25; i++) await add()
+  const ids = [...submitted.keys()]
+  const saved = () => parseBatchJournal(raw).map(item => item.id)
+  expect(saved()).toEqual([...ids.slice(0, 2), ...ids.slice(-20)])
+  expect((await open().controller.inspect(ids[0]!)).items[1]?.status).toBe('confirmed')
+  await add()
+  expect(saved()).toEqual([ids[1], ...[...submitted.keys()].slice(-20)])
 })
 
 it('keeps excluded rows in the original count without submitting, inspecting or saving diagnostic text for them', async () => {
@@ -91,7 +163,7 @@ it('keeps excluded rows in the original count without submitting, inspecting or 
   const selection = [row('local', 'stale'), row('local', 'same'), row('blocked', 'same'), row('offline', 'same')]
   const denied = Object.assign(new Error('private diagnostic'), { code: 'CONTROL_PERMISSION_DENIED' })
   let raw: string | null = null
-  const save = vi.fn(async (entries: unknown) => { raw = JSON.stringify(entries) })
+  const save = vi.fn(async (entries: unknown, _mode: string) => { raw = JSON.stringify(entries) })
   const journal = { load: async () => parseBatchJournal(raw), save }
   let submitted: BatchApply | undefined
   let checks = 0
@@ -112,7 +184,7 @@ it('keeps excluded rows in the original count without submitting, inspecting or 
     }
     return { hostId: 'local', batchId: input.batchId, items: submitted!.items.map(item => ({ ...item, status: 'confirmed' })) }
   })
-  const open = () => createAutomationBatches(call as unknown as Call, journal, () => {})
+  const open = () => createAutomationBatches(call as unknown as Call, journal, () => {}, routes)
   const original = open()
   const plan = await original.controller.preview('pause', selection)
   expect(plan.items.map(i => i.reason)).toEqual(['Rule changed', undefined, 'Preview permission denied', 'Preview unavailable'])
@@ -135,7 +207,7 @@ it('keeps excluded rows in the original count without submitting, inspecting or 
   }
   expect((await reopened.controller.inspect(plan.id)).items.map(i => i.status)).toEqual(summary)
   expect((await reopened.restore(selection))[0]?.items).toEqual(result.items)
-  expect(save).toHaveBeenCalledOnce()
+  expect(save.mock.calls.map(call => call[1])).toEqual(['checkpoint', 'stage'])
   expect(call.mock.calls.filter(([, name]) => name === 'automation.batch.apply').map(([host]) => host)).toEqual(['local'])
   expect(call.mock.calls.filter(([, name]) => name === 'automation.batch.inspect').map(([host]) => host))
     .toEqual(['local', 'local', 'local', 'local'])
@@ -149,20 +221,30 @@ it('keeps excluded rows in the original count without submitting, inspecting or 
   expect(() => parseBatchJournal(corrupt.replace('"excluded":"conflict"', '"excluded":"conflict","operationId":"other"'))).toThrow()
 })
 
-it('reads earlier submitted-only journals using their original operation without reconstructing a preview', async () => {
+it.each(['local', 'peer'])('checks earlier %s keys only when the original owner is verifiable', async hostId => {
   const batchId = 'old-batch', operation = { itemId: 'old-item', operationId: 'old-operation' }
   const raw = JSON.stringify([{ id: batchId, action: 'pause', groups: [{
-    hostId: 'peer', request: { batchId, planId: 'old-plan', items: [operation] },
-    selected: [{ ...operation, ref: { kind: 'schedule', hostId: 'peer', scheduleId: 'original' }, basis: 'old',
+    hostId, request: { batchId, planId: 'old-plan', items: [operation] },
+    selected: [{ ...operation, ref: { kind: 'schedule', hostId, scheduleId: 'original' }, basis: 'old',
       target: { kind: 'agent', id: 'agent-1' } }]
   }] }])
   const inspect = vi.fn(async () => ({ batchId, hostId: 'local', items: [{ ...operation, status: 'confirmed' }] }))
   const save = vi.fn()
-  const batches = createAutomationBatches(inspect as unknown as Call, { load: async () => parseBatchJournal(raw), save }, () => {})
+  const batches = createAutomationBatches(inspect as unknown as Call, { load: async () => parseBatchJournal(raw), save }, () => {}, {
+    current: () => ({ host: { id: 'peer', kind: 'ssh', hostname: 'new', label: 'Peer' }, runtimeId: 'replacement' }),
+    origin: () => undefined
+  })
   expect((await batches.restore([]))[0]?.items[0]?.status).toBe('unknown')
-  expect((await batches.controller.inspect(batchId)).items[0]?.status).toBe('confirmed')
-  expect(inspect.mock.calls).toEqual([['peer', 'automation.batch.inspect', { batchId }]])
-  expect(save).not.toHaveBeenCalled()
+  const [first, second] = await Promise.all([batches.controller.inspect(batchId), batches.controller.inspect(batchId)])
+  expect(second).toEqual(first)
+  if (hostId === 'local') {
+    expect(first.items[0]?.status).toBe('confirmed')
+    expect(inspect.mock.calls).toEqual([['local', 'automation.batch.inspect', { batchId }]])
+  } else {
+    expect(first.items[0]).toMatchObject({ status: 'unknown', reason: expect.stringContaining('original Runtime') })
+    expect(inspect).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+  }
 })
 
 it('checks stored keys only on the authenticated original Runtime and never labels a replacement as that result', async () => {
