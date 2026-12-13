@@ -43,6 +43,44 @@ async function queue() {
 }
 
 describe('Core-owned durable A2A global message queue', () => {
+  it('rolls back a stopped control if its SQLite receipt fails, then commits the same stop once after reopen', async () => {
+    const original = await queue()
+    const expectedRun = { runId: 'run-recipient' }
+    const key = { kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun, submissionId: 'saved' }
+    const saved = await original.savePromptInput({
+      key, execution: 'immediate', admissionIntent: { kind: 'manual-actor', expectedRun },
+      environment: { providerId: 'fixture', executorId: 'local' },
+      source: { kind: 'prompt', prompt: 'keep this input', authorHuman: true, recoveryAuthorization: 'local-human' }
+    })
+    const ref = saved!.control.ref
+    const before = await original.readJournal()
+    const changeFixture = (sql: string) => {
+      const db = new DatabaseSync(original.path)
+      try { db.exec(sql) } finally { db.close() }
+    }
+    changeFixture(`CREATE TRIGGER fail_receipt BEFORE INSERT ON input_stops
+      WHEN EXISTS (SELECT 1 FROM input_intents WHERE input_id = NEW.input_id AND control_sequence > intent_sequence)
+      BEGIN SELECT RAISE(ABORT, 'stop receipt unavailable'); END`)
+    try {
+      await expect(original.stopInputWaiting(ref, 'stop-once', false)).rejects.toMatchObject({
+        code: 'MESSAGE_QUEUE_UNAVAILABLE', storageFailure: { stage: 'append', transactionOutcome: 'not_committed' },
+        cause: { message: 'stop receipt unavailable' }
+      })
+    } finally { changeFixture('DROP TRIGGER fail_receipt') }
+    const reopened = new DurableAgentMuxMessageQueue(original.path)
+    expect(await reopened.readJournal()).toEqual(before)
+    expect(await reopened.readRestorablePromptInputs()).toMatchObject([{ control: { state: 'enabled', ref } }])
+    const receipt = await reopened.stopInputWaiting(ref, 'stop-once', false)
+    expect(receipt).toMatchObject({ ref, outcome: 'stopped-before-dispatch' })
+    const reader = new DurableAgentMuxMessageQueue(original.path)
+    expect(await reader.stopInputWaiting(ref, 'stop-once', true)).toEqual(receipt)
+    expect(await reader.readRestorablePromptInputs()).toEqual([])
+    expect((await reader.readJournal()).slice(before.length)).toMatchObject([
+      { kind: 'input-control', control: { state: 'stopped-before-dispatch', ref } },
+      { kind: 'input-stop', receipt }
+    ])
+  })
+
   it('saves one first prompt condition in the existing journal across competing instances and restart', async () => {
     const first = await queue()
     const message = await first.append(input({ messageId: 'prompt-intent' }))
