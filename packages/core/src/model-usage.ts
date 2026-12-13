@@ -13,7 +13,7 @@ export type AgentModelUsage = {
     waiting: boolean
     ended: boolean
     outputTokens?: number
-    /** Estimated tok/s across up to three adjacent measured intervals per point. */
+    /** Estimated tok/s between positive output reports, across at most three intervals. */
     samples: { at: number; rate: number }[]
     measuredTokens: number
     measuredMs: number
@@ -36,7 +36,7 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
   let turn: Turn | undefined
   let lastTime: number | undefined
   let activeMs = 0
-  let baseline: Counter | undefined
+  let baseline: number | undefined
   function resetTiming() {
     baseline = undefined
     activeMs = 0
@@ -74,7 +74,6 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
       pending.clear()
       resetTiming()
       lastTime = at
-      if (starts && at !== undefined) baseline = { tokens: 0, ms: 0 }
     }
     if (!turn || turn.ended) continue
     if (item.metricsDiagnostic || item.turnOutcomeDiagnostic || (turnId && turnId !== turn.id)) {
@@ -96,20 +95,22 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
     if (total !== undefined && total !== turn.outputTokens) {
       if (turn.outputTokens !== undefined && total < turn.outputTokens) resetTiming()
       turn.outputTokens = total
-      const ms = activeMs - (baseline?.ms ?? 0)
-      if (baseline && total > baseline.tokens && at !== undefined && ms >= 1000) {
-        const tokens = total - baseline.tokens
+      // A turn may be open long before inference. Only two positive reports
+      // bound a delta, even on a page that includes the original turn start.
+      if (baseline !== undefined && activeMs === 0) resetTiming()
+      if (baseline === undefined) {
+        if (total > 0 && at !== undefined) baseline = total
+        activeMs = 0
+      } else if (at !== undefined && activeMs >= 1000) {
+        const tokens = total - baseline
         turn.measuredTokens += tokens
-        turn.measuredMs += ms
-        recent.push({ tokens, ms })
+        turn.measuredMs += activeMs
+        recent.push({ tokens, ms: activeMs })
         if (recent.length > 3) recent.shift()
         const sum = recent.reduce((a, b) => ({ tokens: a.tokens + b.tokens, ms: a.ms + b.ms }), { tokens: 0, ms: 0 })
         turn.samples.push({ at, rate: sum.tokens * 1000 / sum.ms })
-        baseline = { tokens: total, ms: activeMs }
-      } else if (!baseline || ms === 0 || total === 0) {
-        // New tokens on a stationary clock cannot be assigned to a later interval.
-        if (baseline) resetTiming()
-        if (at !== undefined) baseline = { tokens: total, ms: activeMs }
+        baseline = total
+        activeMs = 0
       }
     }
     if (item.turnOutcome && turnId === turn.id) {
