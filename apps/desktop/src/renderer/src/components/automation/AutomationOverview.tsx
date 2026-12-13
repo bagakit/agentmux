@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { AutomationWorkbench } from '@agentmux/client-ui/automation'
 import '@agentmux/client-ui/automation/styles.css'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
@@ -94,7 +94,7 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
   onClose(): void; onBack: (() => void) | undefined; onOpenHooks(field: string): void
 }) {
   const { hosts, batch, refresh, more, historyIssue } = useAutomationDirectory()
-  const [saved, showSaved] = useState(false)
+  const [saved, showSaved] = useState('')
   const [editor, open] = useState<Row | 'create'>()
   const { homes: localHomes } = useLocalMoteHomes(hosts.some(h => h.hostId === 'local' && h.page?.rows.some(row => row.homeRef)))
   const homes = useMemo(() => indexHomes(localHomes), [localHomes])
@@ -104,15 +104,19 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
     return hosts.map(host => !host.page ? host : ({ ...host, page: { ...host.page,
       rows: host.page.rows.map(row => {
         const agent = row.target.kind === 'agent' && automationSession(sessions, row)
-        const label = agent ? names[agent.id] || agent.label : exactHome(homes, row)?.name
+        // An event's Home owns the subscription, not necessarily its destination.
+        const label = row.target.kind === 'mote' ? exactHome(homes, row)?.name : agent && (names[agent.id] || agent.label)
         return label ? { ...row, target: { ...row.target, label } } : row
       }) } }))
   }, [hosts, homes, names])
+  useLayoutEffect(() => {
+    if (editor && editor !== 'create' && !hosts.some(host => host.hostId === editor.ref.hostId && host.page)) open(undefined)
+  }, [editor, hosts])
   function back() { open(undefined); if (editor !== 'create') refresh() }
   return <>
-    {saved && <div className="automation-result" role="status">Schedule saved. <button className="automation-button" onClick={() => showSaved(false)}>Dismiss</button></div>}
+    {saved && <div className="automation-result" role="status">{saved} <button className="automation-button" onClick={() => showSaved('')}>Dismiss</button></div>}
     {historyIssue && <p role="status">Batch history unavailable · {historyIssue}</p>}
-    <AutomationWorkbench hosts={views} batch={batch} onCreate={() => { showSaved(false); open('create') }} onManage={open}
+    <AutomationWorkbench hosts={views} batch={batch} onCreate={() => { showSaved(''); open('create') }} onManage={open}
       onClose={onClose} onBack={onBack} onRefresh={refresh} onMore={more} />
     {editor && <Dialog.Root open onOpenChange={value => { if (!value) back() }}>
       <DocumentOverlayPortal component={Dialog.Portal}>
@@ -122,7 +126,9 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
             <header><Dialog.Title>{editor === 'create' ? 'New schedule' : editor.title}</Dialog.Title>
               <Dialog.Close className="automation-button">Back</Dialog.Close></header>
             <div className="automation-window__body">
-              {editor === 'create' ? <CreateArrangement onSaved={() => { showSaved(true); open(undefined); refresh() }} />
+              {editor === 'create' ? <CreateArrangement
+                onSaved={() => { showSaved('Schedule saved.'); open(undefined); refresh() }}
+                onLateSaved={destination => { showSaved('Schedule saved for ' + destination + '.'); refresh() }} />
                 : <Original row={editor} homes={homes} onExit={onClose} onOpenHooks={onOpenHooks} />}
             </div>
           </div>

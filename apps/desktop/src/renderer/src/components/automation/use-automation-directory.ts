@@ -1,5 +1,6 @@
 import { agentSessionPresentationIndex } from '../../lib/session-presentation'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { sameHostConnectionConfiguration, type HostConfig } from '@agentmux/host/host-configuration'
 import { AUTOMATION_PAGE_LIMIT, automationRuleKey, type Page, type Row } from '@agentmux/automation'
 import type { AutomationHostView, AutomationReceipt } from '@agentmux/client-ui/automation'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -37,13 +38,12 @@ export function mergeAutomationPage(hostId: string, page: Page, rows = new Map<s
   return rows
 }
 
+type Connection = { host: HostConfig; connected: boolean; runtimeId: string | undefined }
+
 export function useAutomationDirectory() {
   const config = useAppStore(s => s.config?.hosts)
   const transports = useAppStore(s => s.hostTransports)
-  const signature = JSON.stringify(config?.map(host => [host.id, host.label, host.kind === 'local' ||
-    transports?.[host.id]?.state === 'connected', transports?.[host.id]?.runtimeId]))
-  const connections = useMemo(() => config?.map(host => ({ hostId: host.id, label: host.label,
-    connected: host.kind === 'local' || transports?.[host.id]?.state === 'connected' })) ?? [], [signature])
+  const connections = useRef(new Map<string, Connection>())
   const [hosts, setHosts] = useState<AutomationHostView[]>([])
   const [receipts, setReceipts] = useState<AutomationReceipt[]>([])
   const [historyIssue, setHistoryIssue] = useState('')
@@ -83,23 +83,52 @@ export function useAutomationDirectory() {
       patch({ issue: presentError(error), loading: false, ...(denied ? { page: undefined } : {}) })
     }
   }, [])
-  const reload = useCallback((retain: boolean) => {
-    requests.current.clear()
-    if (!retain) depth.current.clear()
-    setHosts(previous => connections.map(({ hostId, label, connected }) => connected
-      ? { hostId, label, loading: true, page: retain ? previous.find(entry => entry.hostId === hostId)?.page : undefined } :
-      { hostId, label, issue: 'Not connected. No connection was started.' }))
-    for (const host of connections) if (host.connected) void fetch(host.hostId)
-  }, [connections, fetch])
-  const refresh = useCallback(() => reload(true), [reload])
-  useEffect(() => {
-    reload(false)
+  const refresh = useCallback(() => {
+    for (const [hostId, connection] of connections.current) if (connection.connected) void fetch(hostId)
+  }, [fetch])
+
+  useLayoutEffect(() => {
     changed.add(refresh)
-    return () => { requests.current.clear(); changed.delete(refresh) }
-  }, [reload, refresh])
+    return () => {
+      changed.delete(refresh)
+      requests.current.clear()
+      depth.current.clear()
+      connections.current.clear()
+    }
+  }, [refresh])
+
+  // Invalidate only the original route that changed. A rename does not
+  // invalidate a page, its outstanding request or its continuation depth.
+  useLayoutEffect(() => {
+    const next = new Map<string, Connection>()
+    const retained = new Set<string>()
+    for (const host of config ?? []) {
+      const transport = transports?.[host.id]
+      const connected = host.kind === 'local' || transport?.state === 'connected'
+      const runtimeId = transport?.runtimeId
+      next.set(host.id, { host, connected, runtimeId })
+      const prior = connections.current.get(host.id)
+      if (prior && prior.connected === connected && prior.runtimeId === runtimeId &&
+        sameHostConnectionConfiguration(prior.host, host)) retained.add(host.id)
+    }
+    for (const id of connections.current.keys()) if (!retained.has(id)) {
+      requests.current.delete(id)
+      depth.current.delete(id)
+    }
+    connections.current = next
+    setHosts(previous => {
+      const byId = new Map(previous.map(host => [host.hostId, host]))
+      const views = [...next].map(([hostId, { host: { label }, connected }]) => {
+        const view = retained.has(hostId) && byId.get(hostId)
+        if (view) return view.label === label ? view : { ...view, label }
+        return connected ? { hostId, label, loading: true } : { hostId, label, issue: 'Not connected. No connection was started.' }
+      })
+      return previous.length === views.length && previous.every((view, i) => view === views[i]) ? previous : views
+    })
+    for (const [id, connection] of next) if (connection.connected && !retained.has(id)) void fetch(id)
+  }, [config, transports, fetch])
   useEffect(() => {
     let active = true
-    if (hosts.some(host => host.loading)) return
     void batches.restore(hosts.flatMap(host => host.page?.rows ?? [])).then(result => {
       if (active) { setReceipts(result); setHistoryIssue('') }
     }, error => { if (active) setHistoryIssue(presentError(error)) })
