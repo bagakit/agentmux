@@ -179,7 +179,7 @@ try {
     receipt.scope = 'fixed-launcher-target'
     for (const file of ['dark-fixed-launcher-target-1440.png', 'light-fixed-launcher-target-420.png'])
       assert.ok(receipt.frames.some(frame => frame.file === file), 'Actual fixed destination frame: ' + file)
-  } else assert.ok(receipt.frames.length >= (topicLauncher ? 16 : savedInputs ? 8 : takeoverRecipients ? 14 : savedInProject ? 11 : combinedPreferences ? 14 : selectionSettings || groupOrganization ? 7 : neutralSurfaces ? process.env.AGENTMUX_FOCUS_APPEARANCE_STYLE_MUTANT === 'selected-frame' ? 1 : 4 : compactDiscussion ? 6 : groupDiscussion ? 8 : containerOrder ? 8 : 10), 'Actual complete App frames cover the selected bounded scenario')
+  } else assert.ok(receipt.frames.length >= (topicLauncher ? 21 : savedInputs ? 8 : takeoverRecipients ? 14 : savedInProject ? 11 : combinedPreferences ? 14 : selectionSettings || groupOrganization ? 7 : neutralSurfaces ? process.env.AGENTMUX_FOCUS_APPEARANCE_STYLE_MUTANT === 'selected-frame' ? 1 : 4 : compactDiscussion ? 6 : groupDiscussion ? 8 : containerOrder ? 8 : 10), 'Actual complete App frames cover the selected bounded scenario')
   receipt.sourceAfter = Object.fromEntries(await Promise.all([...inputs.keys()].map(async path => {
     try { return [relative(root, path), hash(await readFile(path))] }
     catch (error) { if (error.code === 'ENOENT') return [relative(root, path), null]; throw error }

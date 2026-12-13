@@ -40,7 +40,7 @@ const scratch = before.config.workspaces.find(workspace => workspace.id === SCRA
 if (!scratch) throw Error('Original Topic workspace required')
 const topicSnapshot = before.scratchTopicSnapshots[scratch.id]
 const first = topicSnapshot.topics.find(topic => topic.kind === 'topic')
-const originalTopic = { ...first, physicalDirectoryPath: first.directoryPath, ...(topicLauncher ? { title: 'Device inventory' } : {}) }
+const originalTopic = { ...first, physicalDirectoryPath: first.directoryPath, ...(topicLauncher ? { title: '局域网设备', summary: '整理设备清单与连接方式' } : {}) }
 function managedTopic(id, title) {
   const name = scratchTopicDirectoryName(id)
   const identityDirectoryPath = scratch.path + '/' + name
@@ -48,13 +48,19 @@ function managedTopic(id, title) {
   return { ...originalTopic, id, title, summary: '', directoryPath: topicLauncher ? name : physicalDirectoryPath,
     identityDirectoryPath, physicalDirectoryPath, topicPath: physicalDirectoryPath + '/topic.md' }
 }
-const secondTopic = managedTopic('launcher:organization-second', 'Reading complete product evidence while preserving the original shared workspace and its exact source identity')
+const secondTopic = managedTopic('launcher:organization-second', topicLauncher
+  ? '研究设备、测试环境与工具链的共享工作记录及完整上下文整理方案（包含跨项目协作与故障恢复）'
+  : 'Reading complete product evidence while preserving the original shared workspace and its exact source identity')
 const macDiscussion = fixtureMode === '--group-discussion', compactDiscussion = fixtureMode === '--group-compact'
 const categoryPath = scratch.path + (macDiscussion || topicLauncher ? '/category--mac' : '/category--research')
 const category = { categoryId: '11111111-1111-4111-8111-111111111111', hostId: 'local', directoryPath: categoryPath, title: macDiscussion || topicLauncher ? 'MAC' : 'Research', revision: 'original-category', spaceId: directoryIdentity('local', categoryPath) }
 const collectionKey = JSON.stringify(['collection', 'local', category.spaceId])
 const collectionBindings = { ...before.spaceZoneBindings }
 const memberTopics = compactDiscussion ? [originalTopic] : [originalTopic, secondTopic]
+if (topicLauncher) {
+  const titles = ['本机排查', '磁盘清理', '域名与邮箱', '科学阅读', '家庭设备与中转']
+  memberTopics.push(...titles.map((title, i) => managedTopic('launcher:reading-' + i, title)))
+}
 function topicBinding(topic) {
   const spaceId = directoryIdentity(scratch.hostId, topic.identityDirectoryPath ?? topic.directoryPath)
   return { spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', directoryPath: topic.physicalDirectoryPath,
@@ -71,7 +77,7 @@ if (compactDiscussion) {
   })
 }
 const memberSessions = ['topic-working']
-for (let n = 1; n < (macDiscussion ? 9 : 2); n++) {
+for (let n = 1; n < (macDiscussion ? 9 : topicLauncher ? 5 : 2); n++) {
   const topic = memberTopics[n % memberTopics.length], name = n === 1 ? 'organization-second' : 'mac-' + n
   const id = name + '-task'
   memberSessions.push(id)
@@ -334,6 +340,12 @@ window.appearanceProof = {
     await state.refreshSpatialState()
     const host = state.config.hosts.find(item => item.id === scratch.hostId)
     return { writing, zoneId, hostLabel: host.label ?? host.id, memberSessions: state.sessions.filter(session => session.workspacePath === originalTopic.directoryPath).map(session => session.id) }
+  },
+  withdrawTopicPaths() {
+    const { scratchTopicSnapshots } = useAppStore.getState()
+    const snapshot = scratchTopicSnapshots[scratch.id]
+    const topics = snapshot.topics.map(topic => ({ ...topic, physicalDirectoryPath: undefined }))
+    useAppStore.setState({ scratchTopicSnapshots: { ...scratchTopicSnapshots, [scratch.id]: { ...snapshot, topics } } })
   },
   discussionFacts() {
     const state = useAppStore.getState()
