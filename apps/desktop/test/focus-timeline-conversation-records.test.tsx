@@ -193,6 +193,41 @@ it('routes the original native preview through the latest Context and selection 
   healthy()
 })
 
+it('keeps the expanded reader independent of anchor geometry across search, resize and zoom', async () => {
+  await writeFile(fixture.path, jsonl([original[0]!]))
+  await render()
+  await wait(() => expect(rawIds()).toContain('u'))
+  const trigger = host.querySelector<HTMLButtonElement>('[aria-label="View conversation records"]')!
+  const bounds = vi.spyOn(trigger, 'getBoundingClientRect')
+  const preview = () => overlay().querySelector<HTMLElement>('.recent-focus__message-preview')!
+  const escape = () => act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  })
+  trigger.focus()
+  await records()
+  const reader = preview()
+  expect(document.activeElement).toBe(reader)
+  const search = reader.querySelector<HTMLInputElement>('[aria-label="Search loaded records"]')!
+  search.focus()
+  await searchRecords('Repeated')
+  await act(async () => { window.dispatchEvent(new Event('resize')) })
+  await click('[aria-label="Zoom out Focus timeline"]')
+  expect(preview()).toBe(reader)
+  expect(document.activeElement).toBe(search)
+  expect(search.value).toBe('Repeated')
+  expect(bounds).not.toHaveBeenCalled()
+  await escape()
+  expect(preview()).toBeNull()
+  expect(document.activeElement).toBe(trigger)
+  await plotRecord('u')
+  await wait(() => expect(preview().style.visibility).toBe('visible'))
+  expect(preview().hasAttribute('data-expanded-reader')).toBe(false)
+  await records()
+  expect(preview().hasAttribute('data-expanded-reader')).toBe(true)
+  expect(bounds).not.toHaveBeenCalled()
+  healthy()
+})
+
 it.each(['workbench', 'map'] as const)('parks the interactive Timeline Portal and releases document input on %s', async destination => {
   const reader = destination === 'map'
   if (!reader) await writeFile(fixture.path, jsonl([original[0]!]))
