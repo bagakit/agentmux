@@ -15,6 +15,7 @@ import { AgentMuxAgentSessionRegistry } from '../agent-session-registry.js'
 import { AgentHookServer, type AgentLifecycleHookBinding as AgentHookBinding } from '../hook-server.js'
 import type { AgentCapabilitySnapshot, AgentExecutorConfig, AgentExecutorId, AgentProviderId, AgentMuxAgentSession, AgentPromptMessageContent, AgentMuxRun, AgentMuxRunRef, AgentMuxStoredAgentSession, AgentSessionHistoryPageOptions } from '../types.js'
 import type { AgentMuxHostExecutorOwner } from '../executor-owner.js'
+import type { ManagedHookLaunch, ManagedHookRuntime } from '../managed-hook-runtime.js'
 
 /** Explicit original Core resources; no client or recovery-decision callback crosses this port. */
 export type AgentSessionRecoveryPorts = {
@@ -68,7 +69,7 @@ export type AgentSessionRecoveryPorts = {
     closeRunBinding(runId: string, binding?: AgentHookBinding): Promise<void>;
     releaseUnusedBinding(binding: AgentHookBinding, operationId: string, retainPending: boolean): Promise<void>;
     forgetPendingBinding(operationId: string): void;
-    discardUndispatchedHookRuntime(operationId: string): void;
+    discardUndispatchedHookRuntime(runtime: ManagedHookRuntime): Promise<void>;
     ensureManagedHooks(
     provider: AgentProvider,
     workspacePath: string,
@@ -77,7 +78,7 @@ export type AgentSessionRecoveryPorts = {
     endpoint?: { url: string; token: string },
     launchIssue?: { code: string; message: string },
     operationId?: string
-  ): Promise<boolean>;
+  ): Promise<ManagedHookLaunch>;
     prepareOwnedWorkspaceTrust(provider: AgentProvider, workspacePath: string, agentSessionId: string, env: Readonly<Record<string, string>>, lifecycleOperationId: string, toolExecution?: import('../agent-tool-execution.js').AgentToolExecutionBinding): Promise<import('../workspace-trust-preparation.js').AgentWorkspaceTrustPreparation | undefined>;
     requireHookIngressOwner(): Promise<void>;
     settleHookRestore(session: Pick<AgentMuxAgentSession, 'agentSessionId' | 'run'>): void;
@@ -90,7 +91,7 @@ export type AgentSessionRecoveryPorts = {
     binding: AgentHookBinding,
     lifecycleOperationId: string,
     capability: string,
-    launchHooksReady?: boolean
+    hooks?: ManagedHookLaunch
   ): Record<string, string>;
   };
   input: {

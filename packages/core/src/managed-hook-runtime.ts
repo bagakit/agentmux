@@ -7,7 +7,9 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { AgentMuxError } from './errors.js'
 import { resolveCoreBinPath } from './runtime-paths.js'
 
-export type ManagedHookRuntime = { nodePath: string; runnerPath: string }
+type PublishedInterpreter = { nodePath: string; discardUndispatched?: () => Promise<void> }
+export type ManagedHookRuntime = PublishedInterpreter & { runnerPath: string }
+export type ManagedHookLaunch = { ready: boolean; runtime?: ManagedHookRuntime }
 export type ManagedHookRuntimeUse = { runtimeId: string; operationId: string }
 /** Native local publication inputs, never a wire option or a Session routing source. */
 export type ManagedHookRuntimeSource = { executablePath: string; workerPath: string; electron?: boolean }
@@ -22,7 +24,7 @@ const defaultSource: ManagedHookRuntimeSource = { executablePath: process.execPa
   workerPath: resolve(dirname(resolveCoreBinPath('agentmux-hook.js')), '../dist/agentmux-hook.mjs'),
   electron: typeof process.versions.electron === 'string' }
 const validatedInterpreters = new Set<string>()
-const managedPublications = new Map<string, Promise<string>>()
+const managedPublications = new Map<string, Promise<PublishedInterpreter>>()
 const managedInterpreterName = /^managed-[a-f0-9]{64}-[a-f0-9-]{36}$/
 const runtimeReferences = 'references'
 const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
@@ -144,15 +146,16 @@ async function validateInterpreter(directory: string, interpreter: Interpreter, 
   }
 }
 
-async function publishInterpreter(parent: string, interpreter: Interpreter, use?: ManagedHookRuntimeUse): Promise<string> {
+async function publishInterpreter(parent: string, interpreter: Interpreter, use?: ManagedHookRuntimeUse): Promise<PublishedInterpreter> {
   await mkdir(parent, { recursive: true, mode: 0o700 })
   const destination = join(parent, use ? `managed-${interpreter.identity}-${randomUUID()}` : interpreter.identity)
   if (use) {
     const current = await findManagedInterpreter(parent, interpreter, use)
     if (current) return current
+  } else {
+    try { await lstat(destination); await validateInterpreter(destination, interpreter); return { nodePath: join(destination, interpreter.executable) } }
+    catch (error) { if (!isAbsent(error)) throw error }
   }
-  try { await lstat(destination); await validateInterpreter(destination, interpreter); return join(destination, interpreter.executable) }
-  catch (error) { if (!isAbsent(error)) throw error }
   const temporary = await mkdtemp(join(parent, '.prepare-'))
   try {
     for (const root of interpreter.roots) {
@@ -171,23 +174,24 @@ async function publishInterpreter(parent: string, interpreter: Interpreter, use?
     if (interpreter.executable !== 'node') {
       await execFileAsync(join(temporary, interpreter.executable), ['-e', 'require("node:sqlite")'], { env: { ELECTRON_RUN_AS_NODE: '1' } })
     }
+    let discardUndispatched: PublishedInterpreter['discardUndispatched']
     if (use) {
       const current = await findManagedInterpreter(parent, interpreter, use)
       if (current) return current
       await mkdir(join(temporary, runtimeReferences), { mode: 0o700 })
-      await admitInterpreter(temporary, use)
+      discardUndispatched = await admitInterpreter(temporary, use, destination)
       await syncDirectory(temporary)
     }
     const manifest = await open(join(temporary, 'manifest.json'), 'r')
     try { await manifest.sync() } finally { await manifest.close() }
     try { await rename(temporary, destination) }
     catch (error) {
-      if (!['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+      if (use || !['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
       await validateInterpreter(destination, interpreter)
     }
     await syncDirectory(parent)
     if (use) validatedInterpreters.add(destination)
-    return join(destination, interpreter.executable)
+    return { nodePath: join(destination, interpreter.executable), ...(discardUndispatched ? { discardUndispatched } : {}) }
   } finally { await rm(temporary, { recursive: true, force: true }) }
 }
 
@@ -195,17 +199,21 @@ function referenceName(use: ManagedHookRuntimeUse): string {
   return sha(JSON.stringify([use.runtimeId, use.operationId]))
 }
 
-async function admitInterpreter(directory: string, use: ManagedHookRuntimeUse): Promise<void> {
+async function admitInterpreter(directory: string, use: ManagedHookRuntimeUse, destination = directory): Promise<PublishedInterpreter['discardUndispatched']> {
   const references = join(directory, runtimeReferences)
-  const marker = join(references, referenceName(use))
-  try { await mkdir(marker, { mode: 0o700 }) }
+  const marker = referenceName(use)
+  try { await mkdir(join(references, marker), { mode: 0o700 }) }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    await syncDirectory(references)
+    return
   }
   await syncDirectory(references)
+  // Only the admitting lifecycle reservation can roll back this generation's new marker.
+  return () => releaseInterpreterReferences(destination, [marker])
 }
 
-async function findManagedInterpreter(parent: string, interpreter: Interpreter, use: ManagedHookRuntimeUse): Promise<string | null> {
+async function findManagedInterpreter(parent: string, interpreter: Interpreter, use: ManagedHookRuntimeUse): Promise<PublishedInterpreter | null> {
   for (const entry of await readdir(parent, { withFileTypes: true })) {
     if (!entry.isDirectory() || !managedInterpreterName.test(entry.name) || !entry.name.startsWith(`managed-${interpreter.identity}-`)) continue
     const directory = join(parent, entry.name)
@@ -214,18 +222,18 @@ async function findManagedInterpreter(parent: string, interpreter: Interpreter, 
         await validateInterpreter(directory, interpreter)
         validatedInterpreters.add(directory)
       }
-      await admitInterpreter(directory, use)
+      const discardUndispatched = await admitInterpreter(directory, use)
+      return { nodePath: join(directory, interpreter.executable), ...(discardUndispatched ? { discardUndispatched } : {}) }
     } catch (error) {
       // Removing the empty reference directory prevents admissions to this generation.
       if (isAbsent(error)) continue
       throw error
     }
-    return join(directory, interpreter.executable)
   }
   return null
 }
 
-async function publishManagedInterpreter(parent: string, interpreter: Interpreter, use: ManagedHookRuntimeUse): Promise<string> {
+async function publishManagedInterpreter(parent: string, interpreter: Interpreter, use: ManagedHookRuntimeUse): Promise<PublishedInterpreter> {
   const key = join(parent, interpreter.identity)
   while (true) {
     const other = managedPublications.get(key)
@@ -250,21 +258,25 @@ export async function reclaimManagedHookInterpreters(stateDirectory: string, use
     let markers: string[]
     try { markers = await readdir(references) }
     catch (error) { if (!isAbsent(error)) throw error; markers = [] }
-    for (const marker of markers) {
-      if (!retired.has(marker)) continue
-      try { await rmdir(join(references, marker)) }
-      catch (error) { if (!isAbsent(error)) throw error }
-    }
-    try { await rmdir(references) }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOTEMPTY') continue
-      if (!isAbsent(error)) throw error
-    }
-    validatedInterpreters.delete(directory)
-    // A closed generation is never published again at the same path. Restart can finish this removal.
-    await rm(directory, { recursive: true, force: true })
-    await syncDirectory(parent)
+    await releaseInterpreterReferences(directory, markers.filter(marker => retired.has(marker)))
   }
+}
+
+async function releaseInterpreterReferences(directory: string, markers: readonly string[]): Promise<void> {
+  const references = join(directory, runtimeReferences)
+  for (const marker of markers) {
+    try { await rmdir(join(references, marker)) }
+    catch (error) { if (!isAbsent(error)) throw error }
+  }
+  try { await rmdir(references) }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOTEMPTY') return
+    if (!isAbsent(error)) throw error
+  }
+  validatedInterpreters.delete(directory)
+  // A closed generation is never published again at the same path. Restart can finish this removal.
+  await rm(directory, { recursive: true, force: true })
+  await syncDirectory(dirname(directory))
 }
 
 async function publishWorker(parent: string, description: Description): Promise<string> {
@@ -304,10 +316,10 @@ export async function prepareManagedHookRuntime(stateDirectory: string, source =
   if (existing) return existing
   const pending = (async () => {
     const runnerPath = await publishWorker(join(root, 'workers'), value)
-    const nodePath = use
+    const interpreter = use
       ? await publishManagedInterpreter(join(root, 'interpreters'), value.interpreter, use)
       : await publishInterpreter(join(root, 'interpreters'), value.interpreter)
-    return { nodePath, runnerPath }
+    return { ...interpreter, runnerPath }
   })()
   publications.set(key, pending)
   try { return await pending } finally { if (publications.get(key) === pending) publications.delete(key) }

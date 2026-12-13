@@ -1,4 +1,5 @@
 import { readContinuityRequest } from './startup-observation-contract.js'
+import type { ManagedHookRuntime } from '../managed-hook-runtime.js'
 import { assertAgentInputEpoch, optionalInputEpoch } from '../agent-prompt-condition.js'
 import { deletedAgentSessionRecord } from '../agent-session-record.js'
 import type { AgentMuxCreationRuntime } from '../terminal-creation-retirement.js'
@@ -444,7 +445,7 @@ export class AgentSessionRunLifecycle {
     let operationError: unknown = null
     let preserveUnconfirmedRun = false
     let launchAttempted = false
-    let hookLaunchFrozen = false
+    let pendingHookRuntime: ManagedHookRuntime | undefined
     let hookBound = false
     try {
       const retirement = reservation.kind === 'reopen' ? reservation.expectedRetirement : undefined
@@ -588,7 +589,7 @@ export class AgentSessionRunLifecycle {
       // A resumed Run receives its own binding through the Run environment. Prepare its
       // executable carrier and idempotently repair declarations in this exact execution scope;
       // shared files contain no per-Run endpoint or token.
-      const launchHooksReady = !hookBinding.endpoint.url ? false : await this.ports.hooks.ensureManagedHooks(
+      const hooks = !hookBinding.endpoint.url ? { ready: false } : await this.ports.hooks.ensureManagedHooks(
         provider,
         current.workspacePath,
         current.agentSessionId,
@@ -597,6 +598,7 @@ export class AgentSessionRunLifecycle {
         plan.hookLaunchIssue,
         lifecycleOperationId
       )
+      if (reservation.kind !== 'resume' || !reservation.preparedDispatch) pendingHookRuntime = hooks?.runtime
       const workspaceTrust = await this.ports.hooks.prepareOwnedWorkspaceTrust(provider, current.workspacePath, current.agentSessionId, input.env ?? {}, lifecycleOperationId, current.toolExecution)
       if (continuity && workspaceTrust) continuity.workspaceTrust = workspaceTrust
       if (reservation.kind === 'reopen') {
@@ -625,9 +627,8 @@ export class AgentSessionRunLifecycle {
             evidence: { source: 'agentmux', run: { ...current.run }, observedAt: Date.now() } })
           return null
         }) : null
-      hookLaunchFrozen = true
       const launchEnvironment = this.ports.hooks.agentEnvironment(plan.env, current.agentSessionId, current.providerId, current.executorId,
-        hookBinding, lifecycleOperationId, invocationCapability, launchHooksReady)
+        hookBinding, lifecycleOperationId, invocationCapability, hooks)
       const launch = { program: plan.command, args: plan.args, cwd: current.workspacePath, env: launchEnvironment,
         ...(input.cols === undefined ? {} : { cols: input.cols }), ...(input.rows === undefined ? {} : { rows: input.rows }) }
       let dispatch: AgentMuxPreparedResumeDispatch | undefined
@@ -658,9 +659,13 @@ export class AgentSessionRunLifecycle {
           hookBindingId: hookBinding.bindingId, hookToken: hookBinding.endpoint.token,
           capabilityHash: hashAgentCapability(invocationCapability) }
         const admittedReservation = reservation, admittedHandoff = resolutionHandoff, admittedDispatch = dispatch
-        reservation = admittedHandoff
-          ? await this.admitDirectory(prepared.workspacePath, () => this.ports.sessions.registry.handoffResumeResolution(admittedHandoff.reservation, prepared, admittedDispatch, admittedHandoff.runtime))
-          : await this.admitDirectory(prepared.workspacePath, () => this.ports.sessions.registry.prepareResume(admittedReservation, prepared, admittedDispatch))
+        reservation = await this.admitDirectory(prepared.workspacePath, () => {
+          // Once persistence begins, even a lost acknowledgement can leave a frozen Start.
+          pendingHookRuntime = undefined
+          return admittedHandoff
+            ? this.ports.sessions.registry.handoffResumeResolution(admittedHandoff.reservation, prepared, admittedDispatch, admittedHandoff.runtime)
+            : this.ports.sessions.registry.prepareResume(admittedReservation, prepared, admittedDispatch)
+        })
         if (resolutionHandoff) continuity = structuredClone(reservation.preparedSession!.continuity!)
         if (reservation.kind !== 'resume' || !isDeepStrictEqual(reservation.preparedDispatch, dispatch)) throw new AgentMuxError(
           'The complete original resume dispatch was not durably retained. No Start was dispatched.', 'AGENT_RESUME_UNCONFIRMED')
@@ -962,7 +967,7 @@ export class AgentSessionRunLifecycle {
       }
       throw error
     } finally {
-      if (!hookLaunchFrozen) this.ports.hooks.discardUndispatchedHookRuntime(lifecycleOperationId)
+      if (pendingHookRuntime && !launchAttempted) await this.ports.hooks.discardUndispatchedHookRuntime(pendingHookRuntime)
       const cleanupErrors: unknown[] = []
       if (hookBinding && !preserveUnconfirmedRun) {
         try {
