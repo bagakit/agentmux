@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -54,10 +55,24 @@ async function tests(label, pattern, overlay) {
   const required = pattern ? [queuePath, journalPath] : [queuePath, journalPath, 'packages/core/src/storage-snapshot.ts']
   for (const path of required) if (!loaded.some(item => item.path === join(root, path))) throw Error('Actual owner was not consumed: ' + path)
   return { code: result.code, total: parsed.numTotalTests, passed: parsed.numPassedTests, failed: parsed.numFailedTests,
+    ...(!pattern && { cases: fullRunCases(parsed, result.code) }),
     runtimeErrors: parsed.numRuntimeErrorTestSuites ?? 0, failures: failures.map(value => ({ name: value.fullName, messages: value.failureMessages })),
     results, loads }
 }
-function green(result) { if (result.code !== 0 || result.total !== 43 || result.passed !== 43 || result.failed !== 0 || result.runtimeErrors) throw Error('Message source gate was not a nonempty 43/43 pass: ' + JSON.stringify(result)) }
+function fullRunCases(report, code) {
+  assert.ok(code === 0 && report.success && !report.numRuntimeErrorTestSuites && report.numFailedTests === 0 &&
+    report.numTotalTests >= 43 && report.numPassedTests === report.numTotalTests,
+    `Incomplete message recovery run: ${report.numPassedTests}/${report.numTotalTests} passed`)
+  const cases = {}
+  for (const path of sourcePaths.filter(path => path.endsWith('.test.ts'))) {
+    const suite = report.testResults.find(item => item.name === join(root, path))
+    assert.ok(suite?.status === 'passed' && suite.assertionResults.length &&
+      suite.assertionResults.every(test => test.status === 'passed'), 'Missing, failed or skipped tests in ' + path)
+    cases[path] = suite.assertionResults.map(test => test.fullName).sort()
+  }
+  assert.equal(Object.values(cases).flat().length, report.numTotalTests)
+  return cases
+}
 function replace(source, from, to) { if (source.split(from).length !== 2) throw Error('Mutation anchor changed: ' + from); return source.replace(from, to) }
 const mutations = [
   {id:'create-replacement-original-mutex',path:journalPath,pattern:'second-process original writer',edit:s=>replace(s,"if (prefix?.equals(sqliteHeader) || await hasOriginalMessageArchive(path)) {",'if (false) {')},
@@ -108,7 +123,8 @@ const mutations = [
 try {
   const types = await run('types', ['node_modules/typescript/bin/tsc', '--project', 'packages/core/test/tsconfig.message-journal-recovery.json', '--pretty', 'false'])
   if (types.code !== 0) throw Error('Narrow storage RPC type check failed.')
-  const baseline = await tests('baseline'); green(baseline); receipt.tests.push(baseline); console.log('baseline: 43/43 source-bound message recovery tests passed')
+  const baseline = await tests('baseline'); receipt.tests.push(baseline)
+  console.log(`baseline: ${baseline.passed}/${baseline.total} source-bound message recovery tests passed`)
   for (const mutation of mutations) {
     const path = join(root, mutation.path), original = sources.get(mutation.path)
     if (await readFile(path, 'utf8') !== original) throw Error('Candidate changed before mutation: ' + path)
@@ -123,9 +139,10 @@ try {
       receipt.mutations.push({ id: mutation.id, mutantSHA256: digest(modified), ...result }); console.log('mutation ' + mutation.id + ': business assertion rejected')
     } finally { await rm(file, { force: true }) }
   }
-  const restored = await tests('restored'); green(restored); receipt.tests.push(restored)
+  const restored = await tests('restored'); receipt.tests.push(restored)
+  assert.deepEqual(restored.cases, baseline.cases, 'Restored message recovery cases differ from baseline')
   for (const [path, source] of sources) if (await readFile(join(root, path), 'utf8') !== source) throw Error('Source was not restored: ' + path)
-  receipt.verdict = 'pass'; console.log('restored: 43/43; '+mutations.length+'/'+mutations.length+' causal mutations rejected')
+  receipt.verdict = 'pass'; console.log(`restored: ${restored.passed}/${restored.total}, ${receipt.mutations.length}/${mutations.length} causal mutations rejected`)
 } catch (error) { receipt.verdict = 'fail'; receipt.failure = error.stack ?? String(error); process.exitCode = 1; console.error(receipt.failure) }
 finally {
   receipt.endedAt = new Date().toISOString()
