@@ -23,10 +23,15 @@ const EXCALIDRAW_PORTAL_ICONS: [string, SemanticIconId][] = [
   ['.excalidraw .HelpDialog__header .HelpDialog__btn:nth-child(-n+2) svg', 'action.open-external']
 ]
 
+const selectIcon = 'control.select-open'
+const excalidrawIconIds = [...new Set<SemanticIconId>([
+  ...Object.values(EXCALIDRAW_SEMANTIC_ICONS), ...EXCALIDRAW_PORTAL_ICONS.map(([, id]) => id), selectIcon
+])]
+
 export function excalidrawIconCss(theme: Pick<ResolvedTheme, 'value' | 'variant'>): string {
   const controls: [string, SemanticIconId][] = Object.entries(EXCALIDRAW_SEMANTIC_ICONS)
     .map(([control, semantic]) => [`.file-excalidraw-preview .excalidraw ${control} svg`, semantic])
-  const selectArrow = iconSvgDataUrl(iconShapes('control.select-open', theme.value.icons), theme.value.iconStyle, theme.variant.colors.text)
+  const selectArrow = iconSvgDataUrl(iconShapes(selectIcon, theme.value.icons), theme.value.iconStyle, theme.variant.colors.text)
   const selectCss = `.file-excalidraw-preview .excalidraw .dropdown-select,body>.excalidraw .dropdown-select{--dropdown-icon:${selectArrow}}`
   return selectCss + '\n' + [...controls, ...EXCALIDRAW_PORTAL_ICONS].map(([selector, semantic]) => {
     const mask = iconMaskDataUrl(iconShapes(semantic, theme.value.icons), theme.value.iconStyle)
@@ -77,7 +82,7 @@ export function mountExcalidrawIcons(host: Window = window): () => void {
   host.document.head.append(style)
   let previous = ''
   const unsubscribe = observeResolvedTheme(theme => {
-    const signature = JSON.stringify([theme.value.icons, theme.value.iconStyle, theme.variant.colors.text])
+    const signature = JSON.stringify([theme.value.iconStyle, theme.variant.colors.text, excalidrawIconIds.map(id => theme.value.icons[id])])
     if (signature === previous) return
     style.textContent = EXCALIDRAW_UI_THEME_CSS + '\n' + excalidrawIconCss(theme)
     previous = signature

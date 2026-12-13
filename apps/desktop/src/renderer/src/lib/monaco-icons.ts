@@ -50,6 +50,8 @@ export const MONACO_SEMANTIC_ICONS = {
   'symbol-folder': 'editor.symbol-folder', 'symbol-snippet': 'editor.symbol-snippet', 'symbol-unit': 'editor.symbol-unit'
 } as const satisfies Record<string, SemanticIconId>
 
+const monacoIconIds = [...new Set(Object.values(MONACO_SEMANTIC_ICONS))]
+
 export function monacoIconCss(theme: Pick<ResolvedTheme, 'value'>): string {
   return Object.entries(MONACO_SEMANTIC_ICONS).map(([machineId, semantic]) => {
     const mask = iconMaskDataUrl(iconShapes(semantic, theme.value.icons), theme.value.iconStyle)
@@ -64,7 +66,7 @@ export function mountMonacoIcons(host: Window = window): () => void {
   host.document.head.append(style)
   let previous = ''
   const unsubscribe = observeResolvedTheme(theme => {
-    const signature = JSON.stringify([theme.value.icons, theme.value.iconStyle])
+    const signature = JSON.stringify([theme.value.iconStyle, monacoIconIds.map(id => theme.value.icons[id])])
     if (signature === previous) return
     style.textContent = monacoIconCss(theme)
     previous = signature
