@@ -6,6 +6,7 @@ import { DEFAULT_AGENT_CONTINUITY_POLICY, normalizeAgentContinuityOperation, typ
 import { AgentProviderRegistry, type AgentProvider } from '../src/agent-provider.js'
 import type { AgentMuxStoredAgentSession } from '../src/types.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
+import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 const now = Date.now() - 1000
@@ -231,6 +232,107 @@ it('rediscovers an unclaimed boundary after reload and retries a failed superses
   } finally { await h.close() }
 })
 
+it.each(['boundary', 'waiting', 'dispatching'] as const)('checks %s on the original Store before sending a mouse report', async phase => {
+  const h = await rpcOwnerFixture(['recipient'])
+  const gate = Promise.withResolvers<void>()
+  try {
+    const initial = (await h.store.readMetadata('recipient'))!
+    const { agentSessionId, run: expectedRun } = initial
+    const root = { ...fixture().root, newRun: expectedRun, resumedInputBoundary: { initialInputByte: 0 } }
+    const prior = { ...initial, continuity: root, continuityOperations: { root } }
+    await h.store.compareAndSwap(initial, prior)
+    await h.inner.registry.refresh(agentSessionId, expectedRun)
+    const other = new AgentMuxFileAgentSessionStore(h.store.path)
+    const original = h.store.compareAndSwapMetadata.bind(h.store)
+    const save = vi.spyOn(h.store, 'compareAndSwapMetadata').mockImplementationOnce(async (...args) => {
+      await gate.promise
+      return original(...args)
+    })
+    const send = h.rawInput.getMockImplementation()!
+    const atDispatch: AgentMuxContinuityOperation[] = []
+    h.rawInput.mockImplementation(async (...args) => {
+      atDispatch.push((await other.readMetadata(agentSessionId))!.continuity!)
+      return send(...args)
+    })
+    const report = '\x1b[<0;2;3M'
+    const write = (data: string) => h.client.writeAgent({ agentSessionId, expectedRun, source: 'user', data })
+    const first = write(report)
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
+    expect(h.rawInput).not.toHaveBeenCalled()
+    const next: AgentMuxContinuityOperation = { ...root, interruptedWorking: true, recoveryInputs: { reminder: '', continuation: '<amux:continue />' } }
+    const delivery = createContinuityInputDelivery(next, 0)!
+    if (phase === 'dispatching') {
+      delivery.phase = delivery.continuation.status = 'dispatching'
+      delivery.dispatchOwner = 'other-owner'
+    }
+    if (phase !== 'boundary') {
+      next.recoveryDelivery = delivery
+      await other.compareAndSwapMetadata(prior, { ...prior, continuity: next, continuityOperations: { root: next }, updatedAt: prior.updatedAt + 1 })
+    }
+    gate.resolve()
+    expect((await first).acceptedThroughByte).toBe(report.length)
+    const saved = atDispatch[0]!
+    if (phase === 'boundary') expect(saved.resumedInputBoundary?.superseded).toBe(true)
+    if (phase === 'waiting') expect(saved.recoveryDelivery).toMatchObject({
+      key: delivery.key, phase: 'superseded', reason: 'new-user-input-has-priority',
+      continuation: { ...delivery.continuation, status: 'superseded' }
+    })
+    if (phase === 'dispatching') expect(saved.recoveryDelivery).toEqual(delivery)
+    const count = save.mock.calls.length
+    expect(count).toBe(phase === 'waiting' ? 2 : 1)
+    for (let n = 0; n < 7; n++) expect((await write(report)).acceptedThroughByte).toBe(report.length * (n + 2))
+    expect(save).toHaveBeenCalledTimes(count)
+    expect(h.rawInput).toHaveBeenCalledTimes(8)
+    expect((await other.readMetadata(agentSessionId))!.continuityOperations!.root).toEqual(saved)
+  } finally { gate.resolve(); await h.close() }
+})
+
+it.each(['waiting', 'handshake', 'dispatching', 'gap'] as const)('checks a protocol ACK against a concurrently promoted %s plan', async phase => {
+  const h = await rpcOwnerFixture(['recipient'])
+  const gate = Promise.withResolvers<void>()
+  try {
+    const initial = (await h.store.readMetadata('recipient'))!
+    const { agentSessionId, run: expectedRun } = initial
+    const write = (source: 'user' | 'terminal-protocol', data: string) =>
+      h.client.writeAgent({ agentSessionId, expectedRun, source, data })
+    const first = phase === 'gap' ? await write('user', 'a') : phase === 'handshake' ? await write('terminal-protocol', '\x1b[0n') : undefined
+    const root = { ...fixture().root, newRun: expectedRun, resumedInputBoundary: { initialInputByte: first?.acceptedThroughByte ?? 0 } }
+    const prior = { ...initial, continuity: root, continuityOperations: { root } }
+    await h.store.compareAndSwap(initial, prior)
+    await h.inner.registry.refresh(agentSessionId, expectedRun)
+    const other = new AgentMuxFileAgentSessionStore(h.store.path)
+    const original = h.store.compareAndSwapMetadata.bind(h.store)
+    const save = vi.spyOn(h.store, 'compareAndSwapMetadata').mockImplementationOnce(async (...args) => {
+      await gate.promise
+      return original(...args)
+    })
+    const protocol = write('terminal-protocol', '\x1b[0n')
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
+    const next: AgentMuxContinuityOperation = { ...root, interruptedWorking: true, recoveryInputs: { reminder: '', continuation: '<amux:continue />' } }
+    const delivery = createContinuityInputDelivery(next, 0)!
+    if (phase === 'dispatching') {
+      delivery.phase = delivery.continuation.status = 'dispatching'
+      delivery.dispatchOwner = 'other-owner'
+    }
+    next.recoveryDelivery = delivery
+    await other.compareAndSwapMetadata(prior, { ...prior, continuity: next, continuityOperations: { root: next }, updatedAt: prior.updatedAt + 1,
+      ...(phase === 'handshake' ? { terminalHandshake: { operationId: 'original-handshake', run: expectedRun,
+        inputByteRange: first!.appliedByteRange!, acknowledged: true } } : {}) })
+    gate.resolve()
+    const ack = await protocol
+    const read = async () => (await other.readMetadata(agentSessionId))!.continuity!.recoveryDelivery!
+    if (phase === 'waiting' || phase === 'handshake') {
+      expect((await read()).protocolInput).toEqual({ operationId: expect.any(String), ...ack.appliedByteRange })
+      const second = await write('terminal-protocol', '\x1b[0n')
+      expect((await read()).protocolInput).toEqual({ operationId: expect.any(String), ...second.appliedByteRange })
+      expect(save).toHaveBeenCalledTimes(3)
+    } else {
+      expect(await read()).toEqual(delivery)
+      expect(save).toHaveBeenCalledOnce()
+    }
+  } finally { gate.resolve(); await h.close() }
+})
+
 it('a late protocol ACK cannot consume a boundary superseded by a concurrent user key', async () => {
   const h = await rpcOwnerFixture(['recipient']), release = Promise.withResolvers<void>()
   try {
@@ -257,9 +359,29 @@ it('a late protocol ACK cannot consume a boundary superseded by a concurrent use
   } finally { release.resolve(); await h.close() }
 })
 
+it.each(['protocol', 'user'])('disposal joins an issued %s boundary write before releasing the Store', async source => {
+  const h = fixture(), gate = Promise.withResolvers<void>()
+  const order: string[] = []
+  const inputs = new AgentSessionContinuityInputs({ providers: new AgentProviderRegistry(), read: () => h.session,
+    updateOperation: async (_id, id, update) => {
+      await gate.promise
+      update(h.session.continuityOperations![id]!, h.session)
+      order.push('saved')
+    },
+    update: async () => {}, status: h.deps.status, inspect: async () => null, submit: async () => {}, failed: () => {} })
+  const write = source === 'protocol'
+    ? inputs.protocolAccepted('recipient', h.session.run.runId, 'protocol', { startByte: 0, endByte: 4 })
+    : inputs.userInput('recipient', h.session.run.runId)
+  const close = inputs.dispose().then(() => order.push('closed'))
+  await new Promise<void>(resolve => setImmediate(resolve))
+  gate.resolve()
+  await Promise.all([close, write])
+  expect(order).toEqual(['saved', 'closed'])
+})
+
 it('credits only confirmed contiguous protocol ACKs before the later decision; ordinary input supersedes it', async () => {
   const h = fixture(), inputs = new AgentSessionContinuityInputs({ providers: new AgentProviderRegistry(), read: () => h.session,
-    updateOperation: async (_id, operationId, update) => { update(h.session.continuityOperations![operationId]!) },
+    updateOperation: async (_id, operationId, update) => { update(h.session.continuityOperations![operationId]!, h.session) },
     update: async () => {}, status: h.deps.status, inspect: async () => null, submit: async () => {}, failed: () => {} })
   try {
     await inputs.protocolAccepted('recipient', h.session.run.runId, 'foreign-gap', { startByte: 3, endByte: 5 })
@@ -268,7 +390,7 @@ it('credits only confirmed contiguous protocol ACKs before the later decision; o
     h.setBytes(5); await h.read()
     expect(h.session.continuityOperations!.retry!.recoveryDelivery?.protocolInput).toEqual({ operationId: 'ack-protocol', startByte: 0, endByte: 5 })
   } finally { inputs.dispose() }
-  const second = fixture(), other = new AgentSessionContinuityInputs({ providers: new AgentProviderRegistry(), read: () => second.session, updateOperation: async (_id, id, update) => update(second.session.continuityOperations![id]!),
+  const second = fixture(), other = new AgentSessionContinuityInputs({ providers: new AgentProviderRegistry(), read: () => second.session, updateOperation: async (_id, id, update) => update(second.session.continuityOperations![id]!, second.session),
     update: async () => {}, status: second.deps.status, inspect: async () => null, submit: async () => {}, failed: () => {} })
   try { await other.userInput('recipient', second.session.run.runId); await second.read(); expect(second.session.continuityOperations!.retry!.recoveryDelivery).toBeUndefined() }
   finally { other.dispose() }
@@ -299,7 +421,8 @@ it.each(['interrupted', 'completed', 'unknown'] as const)('public Core lifecycle
     const request = { agentSessionId: 'recipient', expectedRun: { runId: 'run-recipient' }, operationId: 'root', trigger: 'manual' as const }
     const result = await h.client.ensureAgentContinuity(request)
     expect(result.kind).toBe('resumed'); expect(started).toHaveLength(1); expect(post).toHaveBeenCalled()
-    await vi.waitFor(() => expect(h.client.agentSession('recipient').continuityOperations!.root!.recoveryDelivery?.phase).toBe(outcome === 'interrupted' ? 'accepted' : undefined))
+    await core.recovery.continuityInputs.tails.get('recipient')?.pending
+    expect(h.client.agentSession('recipient').continuityOperations!.root!.recoveryDelivery?.phase).toBe(outcome === 'interrupted' ? 'accepted' : undefined)
     const persisted = await h.store.readMetadata('recipient'), op = persisted!.continuityOperations!.root!
     expect(op.interruption).toMatchObject({ state: 'unknown', nativeSourceId: 'exact-source', nativeTurnId: 'original-turn' })
     expect(op.resumedInputBoundary).toEqual({ initialInputByte: 0 })

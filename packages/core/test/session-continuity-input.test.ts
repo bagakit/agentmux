@@ -121,7 +121,12 @@ async function fixture(options: { deferManagedInput?: boolean; managedDelivery?:
   const wake = async () => { inner.recovery.continuityInputs.track(inner.registry.get('recipient')); await Promise.resolve() }
   return { ...h, inner, provider, original, operation, wake, managedDispatch, setReady: (value: boolean) => { ready = value },
     delivery: () => operation().recoveryDelivery!, input: inner.kernel.input,
-    settle: async (timeout?: number) => { await expect.poll(() => operation().recoveryDelivery?.phase, { timeout }).toBe('accepted') } }
+    settle: async () => {
+      // Join the dispatch already scheduled by restore/wake. A slow disk can
+      // leave a valid submission between its two durable receipts for >1s.
+      await inner.recovery.continuityInputs.tails.get('recipient')?.pending
+      expect(operation().recoveryDelivery?.phase).toBe('accepted')
+    } }
 }
 
 async function anotherOwner(h: Awaited<ReturnType<typeof fixture>>) {
@@ -162,7 +167,7 @@ describe('retained historical continuity combined input consumer', () => {
   it('keeps the original Claude rendering service window while its supported input completes', async () => {
     const h = await fixture({ providerId: 'claude', renderObservationUnavailable: true })
     try {
-      await h.settle(6000)
+      await expect.poll(() => h.delivery().phase, { timeout: 6000 }).toBe('accepted')
       const original = await h.client.inspectAgentPromptSubmission(h.delivery().key)
       expect(original?.terminalPromptSubmission).toMatchObject({ payload: { acknowledged: true }, submit: { acknowledged: true } })
       expect(h.client.agentSession('recipient').terminalPromptDelivery?.reason).toBe('prompt-render-timeout')
@@ -289,6 +294,35 @@ describe('retained historical continuity combined input consumer', () => {
       expect(h.delivery().reminder.text.length).toBeGreaterThan(0)
       expect(h.inner.kernel.stop).not.toHaveBeenCalled()
     } finally { await h.close() }
+  })
+
+  it('keeps the original dispatch claim when a user key races a second Store owner', async () => {
+    const h = await fixture({ ready: false })
+    const gate = Promise.withResolvers<void>()
+    try {
+      await expect.poll(() => h.inner.recovery.continuityInputs.tails.size).toBe(0)
+      const other = new AgentMuxFileAgentSessionStore(h.store.path)
+      const prior = (await other.readMetadata('recipient'))!
+      const original = h.store.compareAndSwapMetadata.bind(h.store)
+      const save = vi.spyOn(h.store, 'compareAndSwapMetadata').mockImplementationOnce(async (...args) => {
+        await gate.promise
+        return original(...args)
+      })
+      const key = h.client.writeAgent({ agentSessionId: 'recipient', expectedRun: prior.run, source: 'user', data: 'a' })
+      await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
+      const claimed = structuredClone(prior.continuity!)
+      const delivery = claimed.recoveryDelivery!
+      delivery.phase = delivery.reminder.status = delivery.continuation.status = 'dispatching'
+      delivery.dispatchOwner = 'other-owner'
+      await other.compareAndSwapMetadata(prior, { ...prior, updatedAt: prior.updatedAt + 1,
+        continuity: claimed, continuityOperations: { ...prior.continuityOperations, [claimed.operationId]: claimed } })
+      gate.resolve()
+      expect((await key).acceptedThroughByte).toBe(1)
+      expect((await other.readMetadata('recipient'))!.continuity!.recoveryDelivery).toEqual(delivery)
+      expect(save).toHaveBeenCalledOnce()
+      expect(h.rawInput).toHaveBeenCalledOnce()
+      expect(h.input).not.toHaveBeenCalled()
+    } finally { gate.resolve(); await h.close() }
   })
 
   it('keeps a genuinely newer user prompt ahead of the parked automatic packet', async () => {
