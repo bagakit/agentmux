@@ -125,14 +125,17 @@ export async function cloneNativeFile(source: FileHandle, directory: string, nam
           else if (result !== 0) reject(new AgentMuxError('The filesystem did not confirm an FD-bound copy-on-write clone.', 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE'))
           else { created = true; resolve() }
         }))
-        const prepared = validateDarwinClone(destination, dataOnly || !!isolateSourceWrites, isolateSourceWrites ? origin : undefined)
-        isolateSourceWrites?.(prepared.then(() => {}, () => {}))
-        await prepared
+        // Only writes overlapping the clone can invalidate its image. Later
+        // commits belong to the next cut, even while we split private extents.
+        try {
+          if (nativeDataGeneration(source) !== generation) throw new AgentMuxError('The original source changed while its snapshot was acquired.', 'AGENT_SESSION_HISTORY_BUSY')
+        } finally {
+          // Even a rejected clone may have inherited non-removable flags.
+          const prepared = validateDarwinClone(destination, dataOnly || !!isolateSourceWrites, isolateSourceWrites ? origin : undefined)
+          isolateSourceWrites?.(prepared.then(() => {}, () => {}))
+          await prepared
+        }
       } finally { await target.close() }
-      // The native clone's all-or-nothing destination contract alone does not
-      // promise a concurrent-write image. The held object's data generation must
-      // cover the entire clone, including its asynchronous physical completion.
-      if (nativeDataGeneration(source) !== generation) throw new AgentMuxError('The original source changed while its snapshot was acquired.', 'AGENT_SESSION_HISTORY_BUSY')
     } else if (process.platform === 'linux') {
       // /proc/self/fd resolves this held descriptor, not a mutable source locator.
       // FORCE forbids libuv falling back from FICLONE to a copying loop.
