@@ -8,7 +8,7 @@ import { Root as DismissableLayer } from '@radix-ui/react-dismissable-layer'
 import { noteAuthorRows, savedBlockAuthors, type AuthorEntry } from './note-author-rows.js'
 import type { NoteBlockAuthorship } from '../note/note-provenance.js'
 import { useModalOverlayContainer } from './Modal.js'
-import { createSemanticIconElement, semanticIconComponent } from '../theme/icons.js'
+import { SemanticIcon, createSemanticIconElement, semanticIconComponent } from '../theme/icons.js'
 
 type AgentNames = Readonly<Record<string, string>>
 // Standalone previews have no page toolbar. Keep a compact, focusable margin there.
@@ -117,7 +117,7 @@ export function NoteBlockAuthors({ editor, agentNames: names }: { editor: Editor
   const close = (restoreFocus = false) => { if (restoreFocus) opened?.anchor.focus({ preventScroll: true }); open(null) }
   return opened && container ? createPortal(<DismissableLayer asChild onEscapeKeyDown={event => { event.preventDefault(); close(true) }} onPointerDownOutside={() => close()} onFocusOutside={() => close()}>
     <div ref={panel} id={id} role="dialog" aria-label="Block authors" tabIndex={-1} className="note-authorship" style={{ visibility: 'hidden' }}>
-      <header><strong>{opened.entries.length > 1 ? 'Authors' : `${opened.entries[0]!.scope} authors`}</strong><button type="button" aria-label="Close block authors" onClick={() => close(true)}>×</button></header>
+      <header><strong>{opened.entries.length > 1 ? 'Authors' : `${opened.entries[0]!.scope} authors`}</strong><button type="button" aria-label="Close block authors" onClick={() => close(true)}><SemanticIcon name="action.close" size={13} /></button></header>
       {opened.entries.map(record => <section key={record.blockId} data-author-record={record.blockId}>
         {opened.entries.length > 1 ? <h4>{record.scope} authors</h4> : null}
         <p>{record.scope === 'Item' ? 'Recorded for this saved list item, including its structure and checked state.' : record.scope === 'Quote' ? 'Recorded for this saved quotation structure.' : record.scope === 'Reference' ? 'Recorded for this saved reference occurrence.' : 'Recorded for the saved content.'}</p>

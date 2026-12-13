@@ -1,4 +1,4 @@
-import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -360,7 +360,7 @@ export function ChangesPanel({ workspace, active = true }: { workspace: Workspac
           ) : null}
           {selected ? (
             <button type="button" className="icon-button change-row__cancel" aria-label="Cancel discard"
-              title="Cancel" onClick={() => setArmedDiscard(null)}>×</button>
+              title="Cancel" onClick={() => setArmedDiscard(null)}><SemanticIcon name="action.cancel" size={12} /></button>
           ) : canStage ? (
             <IconButton
               type="button"

@@ -1,3 +1,4 @@
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -115,7 +116,7 @@ export function MoteHandsonCreation({ scope, target, onClose, onRecord, returnFo
         <header className="mote-handson-create__header">
           <div><Dialog.Title ref={heading} tabIndex={-1}>{frozen ? '核对 Handson 创建' : '新建 Handson Thread'}</Dialog.Title>
             <Dialog.Description>{frozen ? '检查状态只读取原请求。继续提交会沿用同一次请求。' : `在项目中启动 Agent，在 ${scope.topic.title} 继续同一段对话。`}</Dialog.Description></div>
-          <Dialog.Close asChild><button type="button" className="mote-handson-close icon-button" aria-label="关闭">×</button></Dialog.Close>
+          <Dialog.Close asChild><button type="button" className="mote-handson-close icon-button" aria-label="关闭"><SemanticIcon name="action.close" size={14} /></button></Dialog.Close>
         </header>
         <form onSubmit={event => { event.preventDefault(); void run('submit') }}>
           <div className="mote-handson-create__fields">

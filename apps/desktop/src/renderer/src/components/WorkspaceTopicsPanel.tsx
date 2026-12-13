@@ -6,7 +6,7 @@ import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { originalTopicAddress } from '../../../shared/space-addresses'
-import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Fragment, useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type {
@@ -484,7 +484,7 @@ export function WorkspaceTopicsPanel({
                 <div className="topic-promotion-notice" role="status" data-topic-id={topic.id} data-category-space-id={categorySpaceId}>
                   <span className="topic-promotion-notice__seal" aria-hidden="true"><MoteIcon size={22} /></span>
                   <div><strong>已晋升为 Mote</strong><p>原来的 Agent、对话和资料继续保留。</p></div>
-                  <button type="button" className="icon-button" aria-label="关闭晋升提示" onClick={() => setPromoted(null)}>×</button>
+                  <button type="button" className="icon-button" aria-label="关闭晋升提示" onClick={() => setPromoted(null)}><SemanticIcon name="action.close" size={14} /></button>
                 </div> : null}
               </Fragment>
             )

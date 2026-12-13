@@ -829,7 +829,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
     ? <div className="composer-feedback" role="status" data-operation-id={unconfirmed.id}>
         <span>已写入终端，Agent 接收未确认</span>
         <button type="button" onClick={() => showUserMessages(unconfirmed.id)}>查看原消息</button>
-        <button type="button" aria-label="关闭投递提示" onClick={() => dismissDelivery(deliveryKey)}>×</button>
+        <button type="button" aria-label="关闭投递提示" onClick={() => dismissDelivery(deliveryKey)}><ThemeActionCloseIcon size={12} /></button>
       </div>
     : null)
   const mailbox = <>
