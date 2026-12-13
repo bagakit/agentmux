@@ -31,7 +31,7 @@ export function ConversationCollection({ item, busy, collect, back, draft, onEdi
   const requested = parseRange(dates)
   const document = source.adapterId === larkDocument.id
   const keepText = retention === 'metadata' && !document
-  const pending = coverage === 'partial' || item.more || !!item.issue
+  const pending = item.more || coverage === 'partial' && !!range
   const changed = revision !== original
   function update(next: RangeDraft) {
     edit(next)
@@ -46,7 +46,7 @@ export function ConversationCollection({ item, busy, collect, back, draft, onEdi
     </div>
     {document ? <p>Only the latest edit time and editor are available.</p> : <>
       <SavedSpan span={item.savedSpan} />
-      {enabled && keepText && <p className="hi-notice">Importing saves available message text on this Host for this and future checks. Existing Mote permissions still apply.</p>}
+      {enabled && keepText && <p className="hi-notice">This chat currently saves details only. Importing saves available message text on this Host for this and future checks. Existing Mote permissions still apply.</p>}
     </>}
     {changed ? <p role="alert">This source changed. Review the account and collection settings before continuing.
       <Button onClick={() => { review(revision); update(dates) }}>Keep dates for this version</Button>
@@ -64,7 +64,9 @@ export function ConversationCollection({ item, busy, collect, back, draft, onEdi
             <Button onClick={() => collect({ cancelRange: range })}>Stop this backfill</Button>
           </div>}
         </> : <>
-          <p>Collect all pages for these dates. You can pause after any page. Regular checks keep their place.</p>
+          <p>{item.issue
+            ? 'Import these dates separately. This won’t retry the failed regular check or move its position.'
+            : 'Collect all pages for these dates. You can pause after any page. Regular checks keep their place.'}</p>
           <CollectionRange value={dates} onChange={update}>
             {savedSpan && <Button onClick={() => update(savedDates(savedSpan))}
               title="Fill the local dates from the earliest to the latest saved record, including any gaps.">Use saved dates</Button>}

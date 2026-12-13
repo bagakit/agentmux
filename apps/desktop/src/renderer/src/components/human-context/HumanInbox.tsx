@@ -10,7 +10,7 @@ import { sourceKey } from '../settings/context/ContextConversation'
 import { savedSpanLabel } from '../settings/context/CollectionRange'
 import { ConversationCollection, type DateDraft } from './ConversationCollection'
 import { ConversationAvatar } from './ConversationAvatar'
-import { FindConversation } from './FindConversation'
+import { FindConversation, type OpenConversation } from './FindConversation'
 import { useConversationCollection } from './useConversationCollection'
 import { createReadingMemory, MessageTimeline } from './MessageTimeline'
 import { preview, readConversation, readSources, shortDate, useInboxPages, type Conversation } from './inboxPages'
@@ -31,8 +31,8 @@ function ConversationMark({ row }: { row: Conversation }) {
   </span>
 }
 
-function ConversationRow({ row, selected, disambiguate, account, choose }: {
-  row: Conversation; selected: boolean; disambiguate: boolean; account: string; choose(): void
+function ConversationRow({ row, selected, disambiguate, account, choose, collecting }: {
+  row: Conversation; selected: boolean; disambiguate: boolean; account: string; choose(): void; collecting: boolean
 }) {
   const { latest, source } = row
   const adapter = humanConnectorName(source.adapterId)
@@ -44,8 +44,10 @@ function ConversationRow({ row, selected, disambiguate, account, choose }: {
       <span><bdi>{conversationTitle(row)}</bdi>{latest && <time title={new Date(latest.at).toLocaleString()}>{shortDate(latest.at)}</time>}</span>
       {disambiguate && <small>{adapter} · <bdi>{account}</bdi> · <bdi>{shortId(source.channelId)}</bdi></small>}
       <span dir="auto">
-        {row.issue && <strong className="hi-retry-mark" title={row.issue}>Retry · </strong>}
-        {latest ? preview(latest) : row.collectedAt === null ? 'Not collected yet' : 'No saved records'}
+        {collecting ? 'Collecting…' : <>
+          {row.issue && <strong className="hi-retry-mark" title={row.issue}>Retry · </strong>}
+          {latest ? preview(latest) : row.collectedAt === null ? 'Not collected yet' : 'No saved records'}
+        </>}
       </span>
     </span>
   </button>
@@ -141,9 +143,9 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const collecting = status?.state === 'collecting'
   const isDocument = current?.source.adapterId === larkDocument.id
   const failedPage = current?.enabled && current.issue
-  const canImport = current?.enabled && !isDocument && !failedPage
-  const needsText = canImport && current.retention === 'metadata'
   const pendingDates = current?.range && current.coverage === 'partial'
+  const canImport = current?.enabled && !isDocument && (!failedPage || !current.more && !pendingDates)
+  const needsText = canImport && current.retention === 'metadata'
 
   const returnTo = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
@@ -168,15 +170,17 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     event.preventDefault()
   }
 
-  function openSource(item: HumanSource, collect: boolean) {
+  function openSource(item: HumanSource, action: OpenConversation) {
+    const id = sourceKey(item.source)
     search('')
     filterBy('')
-    settings(undefined)
+    settings(action === 'review-text' ? id : undefined)
     discover(false)
     choose(item)
-    if (collect) void collectPage(item)
-    else if (receipts.get(sourceKey(item.source))?.state !== 'collecting') {
-      remember({ item, state: 'opened', message: 'Opened saved history only. Existing collection settings were kept.' })
+    if (action === 'collect') void collectPage(item)
+    else if (receipts.get(id)?.state !== 'collecting') {
+      const message = action === 'read' ? 'Opened saved history only. Existing collection settings were kept.' : ''
+      remember({ item, state: 'opened', message })
     }
   }
 
@@ -205,6 +209,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
       <div className="hi-rows">
         {visible.map(row => <ConversationRow key={sourceKey(row.source)} row={row} account={accountLabel(row.source.accountId)}
           disambiguate={(titleCounts.get(conversationTitle(row)) ?? 0) > 1} selected={key === sourceKey(row.source)}
+          collecting={receipts.get(sourceKey(row.source))?.state === 'collecting'}
           choose={() => { if (key !== sourceKey(row.source)) { settings(undefined); choose(row) } }} />)}
         {list.error && <p role="alert">{list.error} <Button onClick={list.retry}>Retry</Button></p>}
         {!list.busy && !list.error && !visible.length && <p>{needle || platform ? <>
@@ -254,7 +259,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           </button>
         </div>
         {current.enabled && manage !== key && <div className="hi-collect-actions">
-          {!collecting && !isDocument && (pendingDates || canImport && (needsText || current.coverage !== 'partial')) &&
+          {!collecting && !isDocument && (pendingDates || canImport && (needsText || !current.more)) &&
             <Button disabled={collecting} onClick={() => settings(key)}>
               <SemanticIcon name={needsText ? 'action.download' : 'control.date-open'} size={14} aria-hidden="true" />
               {pendingDates ? 'Review dates' : needsText ? 'Import text…' : 'Choose dates'}
@@ -294,7 +299,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           })
         }} />}
       <div className="hi-reading-pane" hidden={manage === key}>
-        <MessageTimeline key={key} memory={memory} item={current} refreshKey={refreshKey}
+        <MessageTimeline key={key} memory={memory} item={current} refreshKey={refreshKey} progressKey={status?.progressKey}
           collected={status?.state === 'saved' || !!status && !collecting && current.revision !== selected?.revision} collecting={collecting}
           onImport={canImport ? () => settings(key) : undefined} />
       </div>

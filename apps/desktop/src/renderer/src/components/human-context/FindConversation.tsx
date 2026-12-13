@@ -10,10 +10,12 @@ import { validChannelId } from '../settings/context/HumanConnectorCatalog'
 import { ConversationPicker, conversationId, useConversationPicker, type ConversationChoice } from '../settings/context/ConversationPicker'
 import './FindConversation.css'
 
+export type OpenConversation = 'collect' | 'review-text' | 'read'
+
 type FindProps = {
   collecting(source: HumanSource['source']): boolean
   onBack(): void
-  onOpen(item: HumanSource, collect: boolean): void
+  onOpen(item: HumanSource, action: OpenConversation): void
 }
 
 /** The personal directory stores a target, never a grant. Only the reader starts collection. */
@@ -46,8 +48,13 @@ export function FindConversation({ collecting, onBack, onOpen }: FindProps) {
         ...(name && { displayName: name })
       })
       // An existing source can be paused, use a different retention policy or have a dated backfill in flight.
+      if (!mounted.current) return
+      if (existing && item.enabled && item.retention === 'metadata' && retention === 'full') {
+        onOpen(item, 'review-text')
+        return
+      }
       const collect = !existing || (item.enabled && item.retention === retention && !(item.range && item.coverage === 'partial'))
-      if (mounted.current) onOpen(item, collect)
+      onOpen(item, collect ? 'collect' : 'read')
     })
   }
 
@@ -69,7 +76,7 @@ export function FindConversation({ collecting, onBack, onOpen }: FindProps) {
                 onValueChange={value => { retain(value); action.resolve() }} />
               <p>{retention === 'full' ? 'Keep message text for this and future collections.' :
                 'Keep sender, time, ID and type without message text.'}</p>
-              <p>Existing sources keep their settings. If paused, set to a different retention level or backfilling, only saved messages open.</p>
+              <p>Existing sources keep their settings. You’ll review any change to full messages first. Paused chats and unfinished imports won’t start automatically.</p>
               {action.state === 'error' && <p role="alert">{action.error || 'Could not confirm the saved source. Try again.'}</p>}
               <Button variant="primary" onClick={save} disabled={busy || action.saving}>
                 {busy ? 'Collecting…' : action.saving ? 'Saving…' : 'Save and collect'}

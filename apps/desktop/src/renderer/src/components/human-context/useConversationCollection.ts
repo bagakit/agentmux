@@ -5,7 +5,13 @@ import { sourceKey } from '../settings/context/ContextConversation'
 import type { CollectionChoice } from './ConversationCollection'
 import { readConversation, type Conversation } from './inboxPages'
 
-type Receipt = { item: Conversation; message: string; state: 'collecting' | 'failed' | 'saved' | 'opened'; refreshed?: Conversation }
+type Receipt = {
+  item: Conversation
+  message: string
+  state: 'collecting' | 'failed' | 'saved' | 'opened'
+  refreshed?: Conversation
+  progressKey?: number | undefined
+}
 
 export function useConversationCollection() {
   const [receipts, report] = useState(new Map<string, Receipt>())
@@ -35,6 +41,8 @@ export function useConversationCollection() {
     remember({ item, message: '', state: 'collecting' })
     let confirmed = item
     let received = 0, written = 0, pages = 0
+    let progressKey: number | undefined
+    let nextRefresh = 0
     const progress = () => pages ? pages + (pages === 1 ? ' page' : ' pages') + ' · ' + written + ' saved. ' : ''
     const enable = choice.keepText && item.retention === 'metadata'
     const policyNote = enable ? 'Saving message text is on. ' : ''
@@ -74,11 +82,19 @@ export function useConversationCollection() {
           : received + ' received · ' + (written ? written + ' new or updated' : 'No changes')
         const more = updated.more && updated.coverage === 'partial' && updated.revision !== confirmed.revision
         if (!more || job.signal.aborted) {
-          remember({ item: updated, message: (more ? 'Paused · ' : '') + counts, state: 'saved' })
+          const note = choice.range && item.issue && !more ? '. Regular check not retried.' : ''
+          remember({ item: updated, message: (more ? 'Paused · ' : '') + counts + note, state: 'saved' })
           return
         }
         confirmed = updated
-        remember({ item: updated, message: pages + (pages === 1 ? ' page · ' : ' pages · ') + counts, state: 'collecting' })
+        // Show the first confirmed write immediately. The final receipt always
+        // refreshes the reader, even when a burst of pages fits between reads.
+        const now = performance.now()
+        if (written > (progressKey ?? 0) && now >= nextRefresh) {
+          progressKey = written
+          nextRefresh = now + 2000
+        }
+        remember({ item: updated, message: pages + (pages === 1 ? ' page · ' : ' pages · ') + counts, state: 'collecting', progressKey })
       }
       remember({ item: confirmed, message: 'Import paused.', state: 'opened' })
     } catch (error) {
