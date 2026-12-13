@@ -628,3 +628,72 @@ it.each(['success', 'failure'])('keeps a pending selected chat lookup through un
   expect(directory.mock.calls.filter(([input]) => input.source)).toHaveLength(1)
   expect(collect).not.toHaveBeenCalled()
 })
+
+function searchSaved(value: string) {
+  const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Search saved conversations"]')!
+  return act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+it('finds a saved conversation beyond the first fifty and stops at the first matching page', async () => {
+  vi.useFakeTimers()
+  try {
+    const page = Array.from({ length: 50 }, (_, i) => ({ ...base, source: { ...first, channelId: 'ch' + i } }))
+    directory.mockResolvedValueOnce({ sources: page, next: page[49]!.source })
+      .mockResolvedValueOnce({ sources: [{ ...base, displayName: 'Review', source: second }], next: second })
+    await dom.render(<HumanInbox />)
+    await searchSaved('Rev')
+    await act(async () => vi.advanceTimersByTimeAsync(200))
+    await searchSaved('Review')
+    await act(async () => vi.advanceTimersByTimeAsync(200))
+    expect(calls).toEqual(['context.sources'])
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    expect(rail()).toHaveLength(1)
+    expect(rail()[0]!.textContent).toContain('Review')
+    expect(directory.mock.calls[1]?.[0].after).toEqual(page[49]!.source)
+    expect(calls).toEqual(['context.sources','context.sources'])
+    await searchSaved('')
+    expect(rail()).toHaveLength(51)
+  } finally { vi.useRealTimers() }
+})
+
+it('limits a missed search to five additional local pages until the reader continues', async () => {
+  vi.useFakeTimers()
+  try {
+    let n = 0
+    directory.mockImplementation(async () => {
+      const source = { ...first, channelId: 'ch' + ++n }
+      return { sources: [{ ...base, source, displayName: n === 7 ? 'Release' : 'Launch' }], next: source }
+    })
+    await dom.render(<HumanInbox />)
+    await searchSaved('Release')
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    expect(n).toBe(6)
+    expect(rail()).toHaveLength(0)
+    await click('Search more conversations')
+    expect(rail()[0]!.textContent).toContain('Release')
+    expect(n).toBe(7)
+  } finally { vi.useRealTimers() }
+})
+
+it.each(['clear','stop','hide'])('stops after an in-flight local directory page on %s', async action => {
+  vi.useFakeTimers()
+  try {
+    let finish!: (page: UserContextResultMap['context.sources']) => void
+    directory.mockResolvedValueOnce({ sources: [{...base, source: first}], next: first })
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    await dom.render(<HumanInbox />)
+    await searchSaved('missing')
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    if (action === 'clear') await searchSaved('')
+    if (action === 'stop') await click('Stop')
+    if (action === 'hide') await dom.render(<HumanInbox active={false} />)
+    await act(async () => finish({ sources: [{...base, source: second}], next: second }))
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    expect(calls).toEqual(['context.sources','context.sources'])
+    if (action === 'clear') expect(rail()).toHaveLength(2)
+  } finally { vi.useRealTimers() }
+})
