@@ -96,6 +96,8 @@ const mutations = [
       "const cloned = id === 'journal' ? (await snapshotRecoveryFile(target, file), true) : false &&")
   } },
   ...process.platform === 'darwin' ? [
+    { id: 'reuse-rejected-clone-version', path: journalPath, pattern: 'fresh online journal cut', edit: source => replace(source,
+      "if (id === 'journal') before = journalDataVersion(db)", "/* compare with the abandoned clone */") },
     { id: 'forget-concurrent-journal-commit', path: journalPath, pattern: 'recaptures a committed message', edit: source => replace(source,
       "before === undefined || before !== journalDataVersion(db)", "false") },
     { id: 'recopy-whole-journal', path: journalPath, pattern: 'shares untouched physical journal pages', edit: source => replace(source,

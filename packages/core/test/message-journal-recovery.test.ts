@@ -155,6 +155,7 @@ it('takes a fresh online journal cut when a second process commits between the r
   const result = await queue.storageRecoverySource().capture(join(root, 'capture'))
   expect(result.gaps).toEqual([])
   expect({ committed, online }).toEqual({ committed: true, online: true })
+  if (process.platform === 'darwin') expect(result.recapture).toBe(false)
   const saved = new DatabaseSync(result.members.find(member => member.id === 'journal')!.file, { readOnly: true })
   try { expect(saved.prepare('SELECT count(*) AS n FROM messages').get()?.n).toBe(2) } finally { saved.close() }
 })
