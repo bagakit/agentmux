@@ -55,6 +55,19 @@ const outputs = {
 } satisfies HumanSourceResultMap
 const methods = Object.keys(inputs) as (keyof typeof inputs)[]
 
+it('distinguishes an unknown saved span from an empty archive and inclusive event times', () => {
+  const parse = (entry: unknown) => result('context.sources', { sources: [entry], next: null }, { source }).sources[0]
+  expect(parse(status)).not.toHaveProperty('savedSpan')
+  for (const savedSpan of [null, { earliestAt: 0, latestAt: 0 }, { earliestAt: 10, latestAt: 20 }]) {
+    const entry = { ...status, savedSpan }
+    expect(parse(entry)).toEqual(entry)
+    expect(result('context.source', entry, policy)).toEqual(entry)
+  }
+  for (const savedSpan of [undefined, {}, { earliestAt: 0 }, { earliestAt: 2, latestAt: 1 },
+    { earliestAt: -1, latestAt: 0 }, { earliestAt: 1, latestAt: 1.5 }, { earliestAt: 1, latestAt: 2, extra: true }])
+    expect(() => parse({ ...status, savedSpan })).toThrow()
+})
+
 it('checks one exact source independently of pagination, including a missing source', () => {
   const input = params('context.sources', { source })
   expect(input).toEqual({ source })
