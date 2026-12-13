@@ -243,8 +243,10 @@ export function focusCreationTree(groups: GroupedContexts, creation: FocusAgentC
           ? [{ context: child, path, label: local.has(childKey) ? section?.get(childKey)?.name : child.workspaceName }] : []
       })
       const expanded = !collapsed.has(key) || revealAncestors.has(key)
-      rows.set(key, { depth, guides, path: depth ? projected.parents.get(key)?.path : undefined,
-        childCount: descendants.length + references.length, references: expanded ? references : [], expanded })
+      // An empty branch would wake every unrelated root card on a single update.
+      const childCount = descendants.length + references.length
+      if (depth || childCount) rows.set(key, { depth, guides, path: depth ? projected.parents.get(key)?.path : undefined,
+        childCount, references: expanded ? references : [], expanded })
       displayed[bucket].push(context)
       if (expanded && descendants.length) {
         const through = depth < focusCreationIndentLimit && descendants.length > 1 ? [...guides, depth] : guides
