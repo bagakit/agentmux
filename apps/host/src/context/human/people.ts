@@ -1,0 +1,121 @@
+import type { DatabaseSync } from 'node:sqlite'
+import type { ContextSignal, ContextSource, HumanSource, UserContextChannel, UserContextResultMap } from '@agentmux/core'
+import { validProfileAvatar } from './profile.js'
+import { historyPage } from './signals.js'
+import { sourceKey, type PersonalSources } from './sources.js'
+
+type People = NonNullable<UserContextResultMap['context.history']['people']>
+type Evidence = Pick<ContextSignal, 'senderId' | 'senderName' | 'at' | 'kind' | 'deleted' | 'retained'>
+const accountKey = (source: ContextSource) => JSON.stringify([source.adapterId, source.accountId])
+const avatarLimit = 16_384
+const profileBatch = 8
+
+// Only current full messages can identify an author on this personal page.
+// Message labels remain snapshots; a later profile never rewrites an event.
+function authors(events: readonly Evidence[]) {
+  const senders = new Map<string, Evidence>()
+  for (const event of events) {
+    if (event.deleted || event.retained || event.kind === 'document' || event.senderId === 'system') continue
+    const prior = senders.get(event.senderId)
+    if (!prior || event.senderName && (!prior.senderName || event.at > prior.at)) senders.set(event.senderId, event)
+  }
+  return senders
+}
+
+function image(value: unknown): value is string {
+  return typeof value === 'string' && !!value && value.length <= avatarLimit && validProfileAvatar(value)
+}
+
+// Personal display data only. No joining on names, aliases, or bot identities.
+// Deliberately separate from the archive version, grants and Hook cursors.
+export class PersonalPeople {
+  constructor(private readonly db: DatabaseSync, private readonly sources: PersonalSources, private readonly quota?: number) {}
+
+  read(source: ContextSource, events: readonly Evidence[]): People {
+    const local = authors(events)
+    if (!local.size) return []
+    // Old archives and quota-limited Hosts can still show the evidence already
+    // on the page. Never open a connector or write to the database on a read.
+    const people = new Map<string, People[number]>()
+    for (const [senderId, row] of local)
+      people.set(senderId, { senderId, observedAt: row.at, ...(row.senderName && { name: row.senderName }) })
+    try {
+      if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='personal_people'").get()) return [...people.values()]
+      const rows = this.db.prepare(`SELECT sender,name,observed,image FROM personal_people
+        WHERE account=? AND sender IN (${Array(local.size).fill('?').join(',')})`).all(accountKey(source), ...local.keys())
+      let budget = 256 * 1024
+      for (const row of rows) {
+        const senderId = String(row.sender)
+        const observedAt = Number(row.observed)
+        if (!Number.isSafeInteger(observedAt) || observedAt < 0 || !local.has(senderId)) continue
+        const name = typeof row.name === 'string' && row.name.length <= 256 && !/[\p{Cc}]/u.test(row.name) && row.name.trim()
+        const avatarDataUrl = image(row.image) && row.image.length <= budget ? row.image : undefined
+        if (avatarDataUrl) budget -= avatarDataUrl.length
+        people.set(senderId, { senderId, observedAt, ...(name && { name }), ...(avatarDataUrl && { avatarDataUrl }) })
+      }
+    } catch { /* An unavailable directory must not block local history. */ }
+    return [...people.values()]
+  }
+
+  async refresh(saved: HumanSource, events: ContextSignal[], channel: UserContextChannel,
+    assertCurrent: () => Promise<void>, aborted?: AbortSignal) {
+    if (!saved.enabled || saved.retention !== 'full' || this.quota !== undefined || aborted?.aborted) return
+    try {
+      const source = saved.source
+      const key = sourceKey(source)
+      // An empty manual check can also fill profiles for a pre-directory archive.
+      // Never retain a name rejected by version or retention checks at admission.
+      const stored = events.length ? this.db.prepare(`SELECT data FROM personal_signals
+        WHERE source=? AND native IN (${events.map(() => '?').join(',')})`).all(key, ...events.map(row => row.id))
+        .map(row => JSON.parse(String(row.data)) as ContextSignal)
+        : channel.senderProfiles ? historyPage(this.db,key,undefined,20,undefined,{source,recent:true,bodies:true,order:'sent'}).events : []
+      const authorsOnPage = authors(stored)
+      if (!authorsOnPage.size) return
+      const account = accountKey(source)
+      this.db.exec(`CREATE TABLE IF NOT EXISTS personal_people (
+        account TEXT NOT NULL, sender TEXT NOT NULL, name TEXT, observed INTEGER NOT NULL,
+        image TEXT, checked INTEGER, PRIMARY KEY(account,sender)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS by_personal_image ON personal_people(checked) WHERE image IS NOT NULL`)
+      const values = [...authorsOnPage.values()]
+      this.db.prepare(`INSERT INTO personal_people(account,sender,name,observed) VALUES ${values.map(() => '(?,?,?,?)').join(',')}
+        ON CONFLICT(account,sender) DO UPDATE SET name=excluded.name,observed=excluded.observed
+        WHERE excluded.name IS NOT NULL AND (name IS NULL OR observed<excluded.observed)`)
+        .run(...values.flatMap(row => [account, row.senderId, row.senderName ?? null, row.at]))
+      if (!channel.senderProfiles) return
+      const now = Date.now()
+      const ids = this.db.prepare(`SELECT sender FROM personal_people WHERE account=?
+        AND sender IN (${Array(authorsOnPage.size).fill('?').join(',')})
+        AND (checked IS NULL OR checked < ? - CASE WHEN image IS NULL THEN 300000 ELSE 86400000 END)
+        ORDER BY checked LIMIT ?`).all(account,...authorsOnPage.keys(),now,profileBatch).map(row => String(row.sender))
+      if (!ids.length) return
+      this.db.prepare(`UPDATE personal_people SET checked=? WHERE account=? AND sender IN (${ids.map(() => '?').join(',')})`)
+        .run(now,account,...ids)
+      const deadline = AbortSignal.timeout(4000)
+      const signal = aborted ? AbortSignal.any([aborted,deadline]) : deadline
+      const current = async () => {
+        await assertCurrent()
+        signal.throwIfAborted()
+        this.sources.checkpoint(source, { expectedRevision: saved.revision })
+      }
+      await current()
+      const records = await Promise.race([
+        channel.senderProfiles({ ...source }, [...ids], current, signal),
+        new Promise<undefined>(resolve => signal.addEventListener('abort', () => resolve(undefined), { once:true }))
+      ])
+      if (!records || records.length > ids.length) return
+      await current()
+      const write = this.db.prepare(`UPDATE personal_people SET name=coalesce(?,name),image=coalesce(?,image),observed=?
+        WHERE account=? AND sender=? AND checked=?`)
+      const allowed = new Set(ids)
+      for (const { senderId, name, avatarDataUrl } of records) {
+        if (!allowed.delete(senderId)) continue
+        const label = typeof name === 'string' && name.length <= 256 && !/[\p{Cc}]/u.test(name) && name.trim() || null
+        const avatar = image(avatarDataUrl) ? avatarDataUrl : null
+        if (label || avatar) write.run(label,avatar,now,account,senderId,now)
+      }
+      // Cap thumbnail bytes independently of text profiles and source ordering.
+      this.db.exec(`UPDATE personal_people SET image=NULL,checked=NULL WHERE (account,sender) IN
+        (SELECT account,sender FROM personal_people WHERE image IS NOT NULL ORDER BY checked DESC LIMIT -1 OFFSET 256)`)
+    } catch { /* Optional enrichment cannot invalidate a committed page. */ }
+  }
+}

@@ -64,7 +64,9 @@ export class HumanContext {
       const page = verifiedPage(response, cursor)
       if (page.events.some(event => event.threadId !== threadId))
         throw new AgentMuxError('The connector returned messages outside this topic.', 'CONTROL_PROTOCOL_ERROR')
-      return this.store.appendTopic(request, position, page)
+      const saved = this.store.appendTopic(request, position, page)
+      await this.store.people.refresh(saved, page.events, channel, () => caller.assertCurrent(), caller.signal)
+      return saved
     } catch (error) {
       this.store.abandonTopic(request, position)
       throw error
@@ -100,7 +102,7 @@ export class HumanContext {
     }
     const prior = range ? start : cursor ?? start
     const window = range ?? state.range
-    const next = this.fetchPage(channel,access,start,prior,window,current,signal)
+    const next = this.fetchPage(channel,access,start,prior,window,current,signal,personal && !!request)
     this.collecting.set(key,next)
     try { return await next } finally { this.collecting.delete(key) }
   }
@@ -111,7 +113,7 @@ export class HumanContext {
   }
 
   private async fetchPage(channel: UserContextChannel, access: Collection, start: string | null, prior: string | null,
-    range: ContextRange | null, current: () => Promise<void>, signal?: AbortSignal) {
+    range: ContextRange | null, current: () => Promise<void>, signal: AbortSignal | undefined, explicit: boolean) {
     let authorityFailure: { error: unknown } | undefined
     const beforeRead = async () => {
       try { await current() }
@@ -132,7 +134,9 @@ export class HumanContext {
       return
     }
     await current()
-    return this.store.append(access,prior,page)
+    const saved = this.store.append(access,prior,page)
+    if (explicit && saved) await this.store.people.refresh(saved, page.events, channel, current, signal)
+    return saved
   }
 }
 
