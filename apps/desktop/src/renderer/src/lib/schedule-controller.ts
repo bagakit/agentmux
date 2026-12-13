@@ -6,7 +6,7 @@ import { matchesScheduleList, type MoteScheduleScope, type ScheduleOccurrenceEdi
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from './api'
 import { useLauncherState, checkpointLauncherState, initializeLauncherState } from './launcher-state'
-import { scheduleDraftFor, type ScheduleRequest, type ScheduleFormDraft } from './schedule-draft'
+import { scheduleDraftFor, type ScheduleRequest } from './schedule-draft'
 
 export type ScheduleQuery = Exclude<ScheduleParamsMap['schedule.list'], { self: true }>
 const noSchedules: readonly ContinuousProgressLoop[] = []
@@ -171,9 +171,7 @@ function refusedBeforeWrite(action: ScheduleRequest['action'], code: unknown) {
 
 // The launcher draft is shared by Calendar, Session and Automation. Until the
 // first checkpoint resolves, no other view may dispatch this new creation.
-// Keep the submitted form identity across a retry from another view. Capturing
-// the newer draft on retry would clear its prompt on the older operation's receipt.
-const creations = new WeakMap<ScheduleRequest, { preparing: boolean; submitted: ScheduleFormDraft | undefined }>()
+const preparing = new Set<string>()
 
 async function expiredCreationRefused(request: ScheduleRequest, code: unknown) {
   if (request.action !== 'create' || request.params.calendar?.kind !== 'once' || code !== 'SCHEDULE_NO_FUTURE_OCCURRENCE') return false
@@ -198,21 +196,21 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     alive.current = true
     return () => { alive.current = false }
   }, [draftKey])
-  const remember = (request: ScheduleRequest) => useLauncherState.getState().setScheduleDraft(draftKey, { pending: request }, entryKey)
   const isCurrent = () => alive.current && current.current === draftKey
   const setError = (message: string | undefined, rejectedEdit?: ScheduleOccurrenceEdit) => {
     if (isCurrent()) setIssue(message ? { key: draftKey, message, rejectedEdit } : undefined)
   }
   // Receipt settlement belongs to the original draft, even when its view has
   // closed. Release the key and the exact submitted form in one store change.
-  const finish = (request: ScheduleRequest, submitted?: ScheduleFormDraft) => {
+  const finish = (request: ScheduleRequest, created = false) => {
     const state = useLauncherState.getState()
     const draft = state.drafts[draftKey]?.schedule
     if (!sameRequest(scheduleDraftFor(draft, entryKey)?.pending, request)) return false
-    const clear = submitted && draft?.form === submitted && request.action === 'create' &&
-      (submitted.context ? submitted.prompt + '\n\n' + submitted.context : submitted.prompt) === request.params.prompt
+    const submitted = created && draft?.formOperationId === request.params.operationId && draft.form
+    // Only sourced forms must suppress a frozen initial message on reopen.
+    // A completed ordinary form must not seed the next message or repeat rule.
     state.setScheduleDraft(draftKey, { pending: undefined,
-      ...(clear && { form: { ...submitted, prompt: '', open: false } }) }, entryKey)
+      ...(submitted && { form: submitted.context ? { ...submitted, prompt: '', displayTitle: '', open: false } : undefined }) }, entryKey)
     return true
   }
   async function perform(request: ScheduleRequest): Promise<ContinuousProgressLoop | null> {
@@ -222,30 +220,37 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     const original = scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)?.pending
     if (flight.current?.key === draftKey) return null
     if (pending && !sameRequest(original, pending)) return null
-    if (original && creations.get(original)?.preparing) return null
+    if (original && preparing.has(original.params.operationId)) return null
     if (original && !sameRequest(original, request)) { setError('An original arrangement request remains unconfirmed. Inspect that request before submitting another.'); return null }
     const token = { key: draftKey }; flight.current = token; setBusyKey(draftKey); setError(undefined)
-    if(original)request=original
+    if (original) request = original
     try {
-      if(!original&&(request.action==='create'||request.action==='subscribe')&&request.params.target&&request.params.inputEpoch===undefined){
-        let inputEpoch:string|undefined
-        try{inputEpoch=await api.sessions.readInputEpoch(request.params.target.hostId)??undefined}catch{/* Keep this exact original request with missing qualification; never guess or renew it on retry. */}
+      if (!original && (request.action === 'create' || request.action === 'subscribe') && request.params.target && request.params.inputEpoch === undefined) {
+        let inputEpoch: string | undefined
+        try { inputEpoch = await api.sessions.readInputEpoch(request.params.target.hostId) ?? undefined }
+        catch { /* Keep the original missing qualification. Never guess or renew it on retry. */ }
         if (inputEpoch !== undefined) request = request.action === 'create'
           ? { action: 'create', params: { ...request.params, inputEpoch } }
           : { action: 'subscribe', params: { ...request.params, inputEpoch } }
       }
-      if(!isCurrent())return null
+      if (!isCurrent()) return null
       // The same target may also be open in Calendar or a Session. Recheck after
       // the asynchronous input-epoch read before claiming the shared draft.
-      const held = scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)?.pending
+      const state = useLauncherState.getState()
+      const draft = state.drafts[draftKey]?.schedule
+      const held = scheduleDraftFor(draft, entryKey)?.pending
       if (held && !sameRequest(held, request)) {
         setError('Another request is pending for this target. Check the original before saving.')
         return null
       }
-      const firstSave = !original && request.action === 'create' ? { preparing: true, submitted } : undefined
-      if (firstSave) creations.set(request, firstSave)
+      const firstSave = !original && request.action === 'create'
+      const operationId = request.params.operationId
+      if (firstSave) preparing.add(operationId)
       try {
-        if (!remember(request)) throw new Error('The original request could not be saved on this device.')
+        const claim = firstSave && submitted && draft?.form === submitted
+        if (!state.setScheduleDraft(draftKey, { pending: request, ...(claim && { formOperationId: operationId }) }, entryKey)) {
+          throw new Error('The original request could not be saved on this device.')
+        }
         await checkpointLauncherState()
       } catch (failure) {
         if (firstSave && submitted && finish(request)) {
@@ -254,7 +259,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
         }
         throw failure
       } finally {
-        if (firstSave) firstSave.preparing = false
+        if (firstSave) preparing.delete(operationId)
       }
       let receipt
       try {
@@ -283,8 +288,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
         throw new Error('The Host is still preparing this arrangement. Check the original request before retrying.')
       }
       if (request.action === 'create') {
-        const creation = creations.get(request)
-        if (!finish(request, creation ? creation.submitted : submitted)) return receipt.schedule
+        if (!finish(request, true)) return receipt.schedule
         onConfirmed?.(receipt.schedule, request, isCurrent())
         if (isCurrent()) accept(receipt.schedule)
       } else {

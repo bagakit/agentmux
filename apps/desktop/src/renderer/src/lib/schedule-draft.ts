@@ -3,6 +3,7 @@ import type { MoteScheduleThreadPolicy } from '@agentmux/core/schedule-rpc'
 import type { ContinuousProgressLoop, ContinuousProgressTarget } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleCatalogEntry, ScheduleParamsMap } from '@agentmux/core'
 import type { AgentScheduleCheckInPolicy } from '@agentmux/core/schedule'
+import { dequal } from 'dequal'
 
 /** Keys are shared with the original Calendar and Session consumers across entry points. */
 export function moteScheduleScope({ workspace, topic }: MoteWorkfaceScope) {
@@ -24,10 +25,10 @@ export type ScheduleFormDraft = {
   open: boolean
   timing: 'calendar' | 'afterMs' | 'everyMs'
   kind: 'once' | 'daily' | 'weekly' | 'monthly' | 'yearly'
-  timezone: string; time: string; date: string
+  timezone: string; time: string; date: string | undefined
   weekday: string; day: string; month: string; fold: 'earlier' | 'later'
   delay: string; delayUnit: 'seconds' | 'minutes' | 'hours'
-  prompt: string; checkIn: boolean; checkInPolicy: AgentScheduleCheckInPolicy; context?: string
+  prompt: string; displayTitle?: string; checkIn: boolean; checkInPolicy: AgentScheduleCheckInPolicy; context?: string
   target?: ContinuousProgressTarget | undefined
   thread?: MoteScheduleThreadPolicy
 }
@@ -43,7 +44,9 @@ export type ScheduleSubscriptionDraft = {
 export type SubscriptionEntryDraft = { pending?: ScheduleRequest | undefined; subscriptionForm?: ScheduleSubscriptionDraft | undefined }
 
 export type ScheduleDraft = SubscriptionEntryDraft & {
-  form?: ScheduleFormDraft
+  form?: ScheduleFormDraft | undefined
+  /** The exact form claimed at submission. Survives JSON hydration, never sent to the Host. */
+  formOperationId?: string
   subscriptions?: Record<string, SubscriptionEntryDraft>
 }
 export const scheduleOccurrenceDraftKey = (record: Pick<ContinuousProgressLoop, 'hostId' | 'loopId'>) =>
@@ -76,8 +79,22 @@ export function scheduleDraftFor(draft: ScheduleDraft | undefined, entryKey?: st
   return pending || form ? { ...entry, ...(pending ? { pending } : {}), ...(form ? { subscriptionForm: form } : {}) } : entry
 }
 
+/** Opening or closing the form does not edit the arrangement. */
+export function sameScheduleInput(a: ScheduleFormDraft, b: ScheduleFormDraft) {
+  return a === b || dequal({ ...a, open: b.open }, b)
+}
+
 export function patchScheduleDraft(draft: ScheduleDraft | undefined, patch: Partial<ScheduleDraft>, entryKey?: string): ScheduleDraft {
-  if (!entryKey) return { ...draft, ...patch }
+  if (!entryKey) {
+    const next = { ...draft, ...patch }
+    // Once edited, even reverting to the submitted values cannot give an old
+    // receipt ownership again.
+    if (next.formOperationId) {
+      const edited = patch.form && draft?.form && !sameScheduleInput(draft.form, patch.form)
+      if (next.pending?.params.operationId !== next.formOperationId || !next.form || edited) delete next.formOperationId
+    }
+    return next
+  }
   const subscriptions = subscriptionDrafts(draft)
   const entry = { ...subscriptions[entryKey], ...patch }
   if (entry.subscriptionForm || entry.pending) subscriptions[entryKey] = entry
