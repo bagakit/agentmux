@@ -32,6 +32,25 @@ async function preview() { await act(async () => container.querySelector<HTMLInp
 const surface = () => document.documentElement.style.getPropertyValue('--surface-0')
 
 describe('real theme editor with the production Main configuration boundary', () => {
+  it('reports only the current preview state while keeping the edited drawing on switch-off', async () => {
+    await render(); await click('Customize selected theme')
+    const editor = container.querySelector('.theme-editor')!
+    const symbol = () => document.getElementById('agentmux-icon-action.close')!
+    const initial = symbol().innerHTML
+    await click('Choose a drawing')
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Use circle-play"]')!.click())
+    expect(editor.textContent).toContain('Enable “Preview in this window”')
+    expect(symbol().innerHTML).toBe(initial)
+    await preview()
+    expect(symbol().innerHTML).not.toBe(initial)
+    expect(editor.textContent).not.toContain('Enable “Preview in this window”')
+    expect(editor.textContent).toContain('Preview is active in this window')
+    await preview()
+    expect(symbol().innerHTML).toBe(initial)
+    expect(editor.textContent).not.toContain('Preview is active in this window')
+    expect(editor.textContent).toContain('Enable “Preview in this window”')
+    expect(editor.querySelector('.theme-icon-editor__comparison')?.textContent).toContain('circle-play')
+  })
   it('previews the edited brightness, cancels to the latest owner and keeps its draft across inactive panes', async () => {
     await render(); await click('Customize selected theme'); await fill('Surface 0 hexadecimal color', '#314159'); await preview()
     expect(surface()).toBe('#314159')
