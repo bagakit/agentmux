@@ -13,7 +13,7 @@ const sources = {
   slack: { adapterId: 'slack', accountId: 'T01:W02', channelId: 'C03' }
 }
 type Platform = keyof typeof sources
-type Message = { at: number; change?: 'withdrawn' | 'edited' | 'same-ms' }
+type Message = { at: number; change?: 'withdrawn' | 'edited' | 'same-ms'; mentions?: { key: string; id?: string }[] }
 const cleanup: (() => void)[] = []
 afterEach(() => {
   for (const close of cleanup.splice(0)) close()
@@ -22,11 +22,11 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
-function feishuMessage({ at, change }: Message) {
+function feishuMessage({ at, change, mentions }: Message) {
   return {
     chat_id: sources.feishu.channelId, message_id: 'om_' + at, msg_type: 'text',
     sender: { sender_type: 'user', id_type: 'open_id', id: 'ou_peer' },
-    create_time: String(start + at), deleted: change === 'withdrawn',
+    create_time: String(start + at), deleted: change === 'withdrawn', mentions,
     body: { content: JSON.stringify({ text: change ? 'revised' : 'original' }) },
     ...(change && change !== 'withdrawn' && {
       updated: true, update_time: String(start + (change === 'same-ms' ? at : 17_000))
@@ -44,7 +44,7 @@ function slackMessage({ at, change }: Message) {
 
 // The transport serves only the requested native window. Replaying the same
 // fixture on every poll would hide withdrawals outside the live overlap.
-async function live(platform: Platform) {
+async function live(platform: Platform, read?: 'summary' | 'full') {
   vi.useFakeTimers()
   vi.setSystemTime(start)
   const root = mkdtempSync(join(tmpdir(), 'host-live-hook-'))
@@ -106,7 +106,7 @@ async function live(platform: Platform) {
   }
   let host = open()
   cleanup.unshift(() => host.close())
-  await host.owner.call('context.subscribe', { ...ref, target, source, userId: 'local' }, person)
+  await host.owner.call('context.subscribe', { ...ref, target, source, userId: 'local', ...(read && { scope: { read } }) }, person)
   await host.automationHooks.call('automation.hook', { ...ref, target, enabled: true,
     rule: { event: 'group', prompt: 'Review changes', thread: 'reuse', debounceMs: 30_000, maxWaitMs: 120_000, revision: 0 }
   }, person)
@@ -130,9 +130,37 @@ async function live(platform: Platform) {
   }
   return { messages, windows, chat, transport, poll, dispatch, pending, receipt,
     reopen() { host.close(); host = open() },
+    events: () => host.owner.call('context.events', ref, person),
     hits: (receiptId: number) => host.automationHooks.call('automation.hits', { target, receiptId }, person)
   }
 }
+
+it.each(['summary', 'full'] as const)('applies %s access to broadcasts and unresolved mentions in events and group Hooks', async read => {
+  const f = await live('feishu', read)
+  await f.poll(1000)
+  f.messages.push(
+    { at: 5000, mentions: [{ key: '@_all', id: '' }] },
+    { at: 6000, mentions: [{ key: '@_user_1' }] },
+    { at: 7000, mentions: [{ key: '@_user_1', id: 'ou_peer' }] },
+    { at: 8000, mentions: [] },
+    { at: 9000 }
+  )
+  await f.poll(16_000)
+  const receipt = await f.receipt()
+  expect(receipt.execution).toMatchObject({ event: 'group', count: 5 })
+  f.reopen()
+  const { events } = await f.events()
+  const { items } = await f.hits(receipt.id)
+  if (read === 'full') {
+    expect(events.map(event => event.mentions)).toEqual([[], [], ['ou_peer'], undefined, undefined])
+    expect(events.map(event => event.text)).toEqual(Array(5).fill('original'))
+    expect(items.map(hit => hit.preview)).toEqual(Array(5).fill('original'))
+    return
+  }
+  expect(events.map(event => event.text)).toEqual(['', '', '', 'original', 'original'])
+  expect(items.map(hit => hit.preview)).toEqual([undefined, undefined, undefined, 'original', 'original'])
+  for (const hit of items.slice(0, 3)) expect(hit.issue).toMatch(/withheld/i)
+})
 
 it.each([
   ['feishu', 'withdrawn'], ['feishu', 'edited'], ['feishu', 'same-ms'],
