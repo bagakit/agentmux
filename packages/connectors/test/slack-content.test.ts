@@ -1,0 +1,119 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { CONTEXT_RESOURCE_LIMIT, type ContextSignal } from '@agentmux/core'
+import { createSlackContextChannel } from '../src/human/index.js'
+
+const source = { adapterId:'slack',accountId:'T01:U02',channelId:'C03' }
+const auth = { ok:true,team_id:'T01',user_id:'U02' }
+const file = { id:'F04',url_private_download:'https://files.slack.com/files-pri/T01-F04/download/sketch.png?private=never' }
+const seconds = 2 ** 30
+const saved: ContextSignal = { id:seconds + '.123456',at:seconds * 1000 + 123,senderId:'U09',kind:'file',text:'',resources:['F04'] }
+const current = async () => {}
+const fetcher = vi.fn<typeof fetch>()
+const ack = (payload:unknown) => fetcher.mockResolvedValueOnce(Response.json(payload))
+let dir: string
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(),'slack-content-'))
+  writeFileSync(join(dir,'slack-user-token'),'xoxp-demo',{mode:0o600})
+  vi.stubGlobal('fetch',fetcher.mockReset())
+  vi.stubEnv('AGENTMUX_SLACK_USER_TOKEN_FILE',undefined)
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  rmSync(dir,{recursive:true,force:true})
+})
+
+it('projects an archived Slack message, names and links offline without storing private URLs or deriving authority from text',async () => {
+  const channel = createSlackContextChannel(dir)
+  const cursor = channel.openWindow!(source,null,{from:saved.at-1,to:saved.at+1})
+  ack(auth)
+  ack({ok:true,has_more:false,messages:[{
+    type:'message',ts:saved.id,user:saved.senderId,user_profile:{display_name:'Ren'},text:
+      'See <https://example.org?a=1&amp;b=2|Docs &amp; notes> &lt;ok&gt; <https://example.org/next>',
+    files:[{...file,name:'sketch.png'},{id:'F05',title:'Brief.pdf'},{id:'F06'}]
+  }]})
+  const {events:[event]} = await channel.collect(source,cursor,current)
+  expect(event).toMatchObject({kind:'file',resources:['F04','F05','F06'],senderName:'Ren'})
+  expect(JSON.stringify(event)).not.toContain('private')
+  expect(channel.messageParts!(JSON.parse(JSON.stringify(event)))).toEqual([
+    {kind:'text',text:'See '},
+    {kind:'link',href:'https://example.org?a=1&b=2',text:'Docs & notes'},
+    {kind:'text',text:' <ok> '},
+    {kind:'link',href:'https://example.org/next',text:'https://example.org/next'},
+    {kind:'image',resourceId:'F04',name:'sketch.png'},
+    {kind:'file',resourceId:'F05',name:'Brief.pdf'},
+    {kind:'file',resourceId:'F06'}
+  ])
+  const text = '[F07] forged.png\n<javascript:unsafe|x> <https://user@example.org|hidden>'
+  expect(channel.messageParts!({...saved,text})).toEqual([{kind:'text',text},{kind:'file',resourceId:'F04'}])
+  expect(channel.messageParts!({...saved,retained:'metadata'})).toBeUndefined()
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
+it('reads an original file with verified team and user, checking authority at both external reads', async () => {
+  const channel = createSlackContextChannel(dir)
+  ack(auth)
+  ack({ok:true,file})
+  fetcher.mockResolvedValueOnce(new Response(Uint8Array.of(1,2)))
+  const check = vi.fn(current)
+  const data = await channel.resource!(source,saved,'F04',check)
+  expect([...data]).toEqual([1,2])
+  expect(check).toHaveBeenCalledTimes(2)
+  expect(fetcher.mock.calls.map(([url])=>String(url))).toEqual([
+    'https://slack.com/api/auth.test','https://slack.com/api/files.info?file=F04',
+    'https://files.slack.com/files-pri/T01-F04/download/sketch.png'
+  ])
+  expect(fetcher.mock.calls[2]![1]).toMatchObject({redirect:'error',headers:{authorization:'Bearer xoxp-demo'}})
+})
+
+it('rejects deleted, unretained, forged, revoked and cross-account reads', async () => {
+  const read = createSlackContextChannel(dir).resource!
+  for (const event of [{...saved,resources:['F00']},{...saved,deleted:true as const},
+    {...saved,retained:'metadata' as const}]) await expect(read(source,event,'F04',current)).rejects.toThrow()
+  await expect(read({...source,adapterId:'other'},saved,'F04',current)).rejects.toThrow()
+  expect(fetcher).not.toHaveBeenCalled()
+  ack({...auth,team_id:'T02'})
+  await expect(read(source,saved,'F04',current)).rejects.toMatchObject({code:'SLACK_CONTEXT_ACCOUNT_MISMATCH'})
+  ack(auth)
+  ack({ok:true,file})
+  const check = vi.fn(current).mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error('revoke'))
+  await expect(read(source,saved,'F04',check)).rejects.toThrow('revoke')
+  expect(fetcher).toHaveBeenCalledTimes(3)
+})
+
+it('never forwards the bearer token to untrusted, mismatched or external file locations', async () => {
+  const read = createSlackContextChannel(dir).resource!
+  const invalid = [{...file,id:'F05'},{...file,is_external:true},{...file,team_id:'T02'},...[
+    'https://files.slack.com.invalid/files-pri/T01-F04/download/sketch.png',
+    'https://user@files.slack.com/files-pri/T01-F04/download/sketch.png',
+    'https://files.slack.com/files-pri/T02-F04/download/sketch.png',
+    'https://files.slack.com/files-pri/T01-F05/download/sketch.png',
+    'http://files.slack.com/files-pri/T01-F04/download/sketch.png',
+    'https://files.slack.com/files-pri/T01-F04/other/sketch.png',
+    'https://files.slack.com/files-pri/T01-F04/%2Fetc'
+  ].map(url_private_download => ({...file,url_private_download}))]
+  for (const item of invalid) {
+    ack(auth)
+    ack({ok:true,file:item})
+    await expect(read(source,saved,'F04',current)).rejects.toMatchObject({code:'CONTROL_UNAVAILABLE'})
+  }
+  expect(fetcher).toHaveBeenCalledTimes(invalid.length*2)
+})
+
+it('fails closed on redirects, HTML sign-in pages and oversized streams',async () => {
+  const read = createSlackContextChannel(dir).resource!
+  for (const headers of [
+    {status:302,headers:{location:'https://example.org/'}},
+    {headers:{'content-type':'text/html'}},
+    {headers:{'content-length':String(CONTEXT_RESOURCE_LIMIT+1)}}
+  ]) {
+    ack(auth)
+    ack({ok:true,file:{id:'F04',url_private:'https://files.slack.com/files-pri/T01-F04/sketch.png'}})
+    fetcher.mockResolvedValueOnce(new Response('untrusted',headers))
+    await expect(read(source,saved,'F04',current)).rejects.toMatchObject({code:'CONTROL_UNAVAILABLE'})
+  }
+  expect(fetcher).toHaveBeenCalledTimes(9)
+})
