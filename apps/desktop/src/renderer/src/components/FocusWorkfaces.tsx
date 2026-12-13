@@ -1,12 +1,13 @@
-import { memo, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, type ComponentProps, type RefObject } from 'react'
 import { TextInput } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { groupIds } from '@agentmux/layout'
 import type { AgentMuxSpaceCatalog } from '@agentmux/core'
 import type { WorkspaceRecord } from '../../../shared/contracts'
-import type { SpaceZoneBindings } from '../../../shared/space-addresses'
+import type { FocusProjectContent } from '../lib/focus-collection-lanes'
+import { FocusProjectLauncherButton } from './FocusProjectLauncher'
 import { useAppStore } from '../store'
-import { FOCUS_WORKFACE_KINDS, focusWorkfaceDirectory, focusWorkfaceKey, type FocusWorkface, type FocusWorkfaceKind, type FocusWorkfaceProject } from '../lib/focus-workfaces'
+import { FOCUS_WORKFACE_KINDS, focusWorkfaceDirectory, focusWorkfaceKey, type FocusWorkface, type FocusWorkfaceKind } from '../lib/focus-workfaces'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { workbenchTabDisplayName } from '../lib/workbench-tab-presentation'
 import { useWorkbenchTabNameMetadata, useWorkbenchTabRecord, useWorkbenchTabSessions } from '../lib/workbench-session-subscriptions'
@@ -108,13 +109,13 @@ const FocusWorkfaceRow = memo(function FocusWorkfaceRow({ row, query, projectNam
   </li>
 })
 
-export function FocusWorkfaces({ catalog, workspaces, bindings, filter, currentReference, onOpen, scrollTop, directoryIssue, projectAction }: {
-  catalog: AgentMuxSpaceCatalog; workspaces: readonly WorkspaceRecord[]; bindings: SpaceZoneBindings
+export function FocusWorkfaces({ catalog, workspaces, content, filter, currentReference, onOpen, scrollTop, directoryIssue, onLaunch }: {
+  catalog: AgentMuxSpaceCatalog; workspaces: readonly WorkspaceRecord[]; content: FocusProjectContent
   filter: FocusWorkfaceFilter; currentReference: WorkbenchProjectionSelection | null; onOpen: FocusWorkfaceOpen
   scrollTop: RefObject<number>; directoryIssue: string | null
-  projectAction?: ((project: FocusWorkfaceProject) => ReactNode) | undefined
+  onLaunch: ComponentProps<typeof FocusProjectLauncherButton>['onOpen']
 }) {
-  const { projects, unconfirmed } = useMemo(() => focusWorkfaceDirectory(catalog, workspaces, bindings), [catalog, workspaces, bindings])
+  const { projects, unconfirmed } = useMemo(() => focusWorkfaceDirectory(catalog, workspaces, content), [catalog, workspaces, content])
   const placements = useMemo(() => {
     const counts = new Map<string, number>()
     for (const project of projects) for (const row of project.rows) {
@@ -133,9 +134,10 @@ export function FocusWorkfaces({ catalog, workspaces, bindings, filter, currentR
     {directoryIssue ? <p role="status" className="focus-workfaces__notice">{directoryIssue}</p> : null}
     <div className="focus-workfaces__projects">
       {projects.map(project => <section className="focus-workface-project" key={project.key} data-focus-workface-project={project.key}
-        data-empty-project={project.registeredProject && !project.rows.length && !filter.kinds.length && (!query || project.name.toLocaleLowerCase().includes(query)) && projectAction ? true : undefined}>
+        data-empty-project={project.registeredProject && !project.rows.length && !filter.kinds.length && (!query || project.name.toLocaleLowerCase().includes(query)) ? true : undefined}>
         <header className="focus-workface-project__heading">
-          <FolderIcon size={15} /><strong title={project.name}>{project.name}</strong>{projectAction?.(project)}
+          <FolderIcon size={15} /><strong title={project.name}>{project.name}</strong>
+          {project.spaceIds.length ? <FocusProjectLauncherButton project={{ spaceIds: project.spaceIds, name: project.name }} onOpen={onLaunch} /> : null}
         </header>
         <ul className="focus-workface-project__rows">{project.rows.filter(matchesKind).map(row => {
           const key = focusWorkfaceKey(row.occurrence)

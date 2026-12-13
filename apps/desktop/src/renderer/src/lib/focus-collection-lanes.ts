@@ -42,9 +42,11 @@ export function focusScanPreferenceKey(lane: FocusScanLane): string | undefined 
 
 export const focusScanOrderKey = (lane: FocusScanLane) => focusScanPreferenceKey(lane) ?? (lane.collection ? lane.id : focusLaneOrderKey(lane))
 
+export type FocusProjectContent = { bindings: SpaceZoneBindings; categories: readonly TopicCategory[] }
+
 /** Disposable lookup built from the same immutable spatial facts as the catalog. */
 export function createFocusCollectionIndex(catalog: AgentMuxSpaceCatalog,
-  content: { bindings: SpaceZoneBindings; categories: readonly TopicCategory[] }) {
+  content: FocusProjectContent) {
   const zones = new Map(catalog.zones.map(zone => [zone.zoneId, zone]))
   const spaces = new Map(catalog.spaces.map(space => [space.spaceId, space]))
   const categories = new Map<string, ProjectOverview>(content.categories.map(category => [JSON.stringify([category.hostId, category.spaceId]), category]))
@@ -69,32 +71,40 @@ export function createFocusCollectionIndex(catalog: AgentMuxSpaceCatalog,
     if (space && space.kind !== 'container' && space.kind !== 'folder') continue
     const values = categoryBindings.get(binding.zoneId) ?? []; values.push(binding.spaceId); categoryBindings.set(binding.zoneId, values)
   }
-  return { spaces, categories, originalZones, categoryBindings }
+  return { spaces, zones, categories, originalZones, categoryBindings }
 }
 
 /** Join only original Topic home Zones. Display Tabs, Survey and title strings do not grant membership. */
 export function deriveFocusCollectionLanes(lanes: readonly FocusProjectLane[], catalog: AgentMuxSpaceCatalog,
-  content: { bindings: SpaceZoneBindings; categories: readonly TopicCategory[] }): FocusScanLane[] {
+  content: FocusProjectContent): FocusScanLane[] {
   return projectFocusCollectionLanes(lanes, createFocusCollectionIndex(catalog, content))
 }
 
-export function projectFocusCollectionLanes(lanes: readonly FocusProjectLane[], index: ReturnType<typeof createFocusCollectionIndex>): FocusScanLane[] {
+/** A Tab and an Agent card use the same original Home and complete project membership. */
+export function focusTopicMembership(index: ReturnType<typeof createFocusCollectionIndex>, hostId: string,
+  workspaceId: string, topicId: string, locationUnconfirmed = false) {
   const { spaces, categories, originalZones, categoryBindings } = index
+  const source = originalZones.get(JSON.stringify([hostId, workspaceId, topicId])) ?? []
+  const ids = source.length === 1 ? [...new Set(categoryBindings.get(source[0]!) ?? [])].sort() : []
+  const members = ids.flatMap(id => {
+    const category = categories.get(JSON.stringify([hostId, id]))
+    return category && spaces.get(id)?.hostId === hostId ? [category] : []
+  })
+  const confirmed = !locationUnconfirmed && source.length === 1 && ids.length > 0 && members.length === ids.length
+  const key = JSON.stringify(['focus-collection', hostId, confirmed ? ids : 'unknown'])
+  const name = confirmed ? members.length === 1 ? members[0]!.title : `Multiple projects · ${members.map(member => member.title).join(' / ')}` : 'Project not confirmed'
+  return { key, name, hostId, members, confirmed, spaceIds: confirmed ? ids : [] }
+}
+
+export function projectFocusCollectionLanes(lanes: readonly FocusProjectLane[], index: ReturnType<typeof createFocusCollectionIndex>): FocusScanLane[] {
+  const { spaces } = index
   const result: FocusScanLane[] = []
   const collections = new Map<string, { lane: FocusScanLane; topics: FocusProjectLane[]; active: Set<string>; contexts: Set<string>; issues: Set<string> }>()
   for (const lane of lanes) {
     if (lane.objectKind !== 'topic' || !lane.topicId) { result.push(lane); continue }
-    const source = originalZones.get(JSON.stringify([lane.hostId, lane.workspaceId, lane.topicId])) ?? []
-    const ids = source.length === 1 ? [...new Set(categoryBindings.get(source[0]!) ?? [])].sort() : []
-    const members = ids.flatMap(id => {
-      const category = categories.get(JSON.stringify([lane.hostId, id]))
-      return category && spaces.get(id)?.hostId === lane.hostId ? [category] : []
-    })
-    const confirmed = !lane.locationUnconfirmed && source.length === 1 && ids.length > 0 && members.length === ids.length
-    const key = JSON.stringify(['focus-collection', lane.hostId, confirmed ? ids : 'unknown'])
+    const { key, name, members, confirmed } = focusTopicMembership(index, lane.hostId, lane.workspaceId, lane.topicId, lane.locationUnconfirmed)
     let entry = collections.get(key)
     if (!entry) {
-      const name = confirmed ? members.length === 1 ? members[0]!.title : `Multiple projects · ${members.map(member => member.title).join(' / ')}` : 'Project not confirmed'
       const topics: FocusProjectLane[] = []
       const group: FocusScanLane = { id: key, workspaceId: '', projectId: '', projectWorkspaceId: null, name, labels: [name], path: '', hostId: lane.hostId,
         topicId: null, recovery: null, summary: null, activeAgentRefs: [], contextRefs: [], lastActivityAt: null,

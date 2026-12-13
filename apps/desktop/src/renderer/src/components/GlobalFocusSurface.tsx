@@ -37,7 +37,7 @@ import { AttentionRequestPanel } from './AttentionRequestPanel'
 import { SessionObservationRegions } from './SessionObservationRegions'
 import { AgentTopologySummary } from './AgentTopologySummary'
 import { FocusProjectLanes, FocusRetainedProjects } from './FocusProjectLanes'
-import { FocusProjectLauncherButton, useFocusProjectLauncher } from './FocusProjectLauncher'
+import { useFocusProjectLauncher } from './FocusProjectLauncher'
 import { FocusSavedHistory } from './FocusSavedTaskRow'
 import { FocusScanLaneContent } from './FocusScanLaneContent'
 import { FocusWorkfaceControls, FocusWorkfaces, type FocusWorkfaceFilter, type FocusWorkfaceOpen } from './FocusWorkfaces'
@@ -242,7 +242,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const goalLinksSelector = useMemo(createFocusGoalLinksSelector, [])
   const goalLinks = useAppStore(state => goalLinksSelector(state, visible))
   const config = useAppStore((state) => state.config)
-  const workfaceLauncherKeys = useMemo(() => new Set(projectRailNavigation(config?.workspaces ?? []).projects.map(project => project.id)), [config?.workspaces])
   const activeWorkspaceId = useAppStore(state => state.activeWorkspaceId)
   const timelineProject = useMemo(() => {
     if (!config || selectedSourceKey) return null
@@ -1157,9 +1156,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       {sourceFacts.readers}
       {!workfaceScan ? <FocusActiveFiltersBar value={filters} projectNames={projectNameById} onChange={changeFilters} onClearFilters={() => setAllTimelineProjects(false)} /> : null}
       {workfaceScan && visible && onOpenWorkface ? <FocusWorkfaces catalog={navigationCatalog} workspaces={config?.workspaces ?? NO_WORKFACE_WORKSPACES}
-        bindings={originContent.bindings} filter={workfaceFilter} currentReference={currentReference} onOpen={openWorkface}
-        scrollTop={workfaceScrollTop} directoryIssue={directoryIssue} projectAction={project => workfaceLauncherKeys.has(project.key)
-          ? <FocusProjectLauncherButton project={{ spaceIds: [project.key], name: project.name }} onOpen={openProjectLauncher} /> : null} /> : null}
+        content={originContent} filter={workfaceFilter} currentReference={currentReference} onOpen={openWorkface}
+        scrollTop={workfaceScrollTop} directoryIssue={directoryIssue} onLaunch={openProjectLauncher} /> : null}
       {!workfaceScan && agentReveal ? <div className="focus-agent-reveal" role="status" aria-label="Focus Agent reveal">
         <span>{revealedContext ? revealOutsideFilters ? 'Showing ' + revealedContext.context.name + ' outside current filters.' : 'Located ' + revealedContext.context.name + '.'
           : 'Original Context is unconfirmed · ' + agentReveal.hostId + ' · ' + agentReveal.agentSessionId + '. The current filters and work are kept.'}</span>{' '}
