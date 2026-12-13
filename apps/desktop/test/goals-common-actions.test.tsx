@@ -108,6 +108,31 @@ async function external(patch: Partial<typeof f.owner.current>) {
 }
 
 describe('Goals common actions through the mounted product and durable config owner', () => {
+  it('reads the library once per group of nested actions and refreshes both consumers on a new snapshot', async () => {
+    let reads = 0
+    const probe = { id: 'unrelated', label: 'Other', keyword: 'other', get body() { reads++; return 'Unrelated' } }
+    const parents = Array.from({ length: 48 }, (_, i) => ({
+      id: 'parent-' + i, label: 'Plan ' + i, keyword: 'plan-' + i, body: 'Start {{amux:prompt:notes}}'
+    }))
+    const items = parents.slice(0, 24).map(({ id }) => ({ kind: 'prompt' as const, id }))
+    const publish = (body: string) => useAppStore.setState({ config: { ...f.owner.current,
+      composerShortcuts: [probe, { ...prompts[1]!, body }, ...parents], goalsCommonActions: { items, collapsed: false } } })
+    publish('first')
+    await mount()
+    expect(action('prompt:parent-0')!.textContent).toContain('Start first')
+    // An unrelated entry can be read by the store and the index, never once per action.
+    expect(reads).toBeLessThan(12)
+    reads = 0
+    await act(async () => publish('second'))
+    expect(action('prompt:parent-0')!.textContent).toContain('Start second')
+    expect(reads).toBeLessThan(12)
+    await manage()
+    reads = 0
+    await click('Reference a prompt')
+    expect(dom.container.querySelector<HTMLButtonElement>('[data-common-add="prompt:parent-47"]')!.title).toBe('Start second')
+    expect(reads).toBeLessThan(12)
+  })
+
   it('orders, removes and discloses through distinct themeable meanings in the actual directory', async () => {
     await mount(); await manage()
     const up = dom.container.querySelector('[aria-label="Move up 了解我并给我建议"]')!

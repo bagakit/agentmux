@@ -9,7 +9,7 @@ import { expandComposerInput } from '@agentmux/client-ui/composer-semantic-refer
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
-import { resolveGoalsCommonAction } from '../src/renderer/src/lib/goals-common-actions'
+import { createGoalsCommonActionResolver } from '../src/renderer/src/lib/goals-common-actions'
 import { ConfigStore } from '../src/main/config-store'
 import { configOwnerFixture } from './helpers/config-owner-fixture'
 import { composerDOM } from './helpers/composer-dom-fixture'
@@ -74,7 +74,7 @@ it('chooses from the retained editor, persists ID only and expands current saved
   expect(expandComposerInput(commands.commands[0]!.insertText!).text).toBe(expanded)
   expect(commands.shortcuts[0]!.body).toBe(expanded)
   expect(promptReactionDefinitions(prompts)[0]!.body).toBe(expanded)
-  expect(resolveGoalsCommonAction({ kind: 'prompt', id: 'parent' }, saved, null).body).toBe(expanded)
+  expect(createGoalsCommonActionResolver(saved, null)({ kind: 'prompt', id: 'parent' }).body).toBe(expanded)
 })
 
 it('honors the saved prefix, keyword Tab, Escape and IME, and excludes self, ancestors and incompatible scopes', async () => {

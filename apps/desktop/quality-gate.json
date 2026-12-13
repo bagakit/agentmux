@@ -1047,7 +1047,8 @@
     "nested-prompts": "apps/desktop/test/settings-prompts-nesting.test.tsx",
     "mobile-prompt-commands": "apps/desktop/test/mobile-custom-prompts-rpc.test.tsx",
     "focus-message-markers": "apps/desktop/test/focus-timeline-marker-layout.test.tsx",
-    "focus-timeline-hover": "apps/desktop/test/focus-timeline-current-hover.test.tsx"
+    "focus-timeline-hover": "apps/desktop/test/focus-timeline-current-hover.test.tsx",
+    "goals-prompt-expansion": "apps/desktop/test/goals-common-actions.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -1273,7 +1274,8 @@
       "message-projection-cost",
       "automation-directory",
       "automation-bridge",
-      "nested-prompts"
+      "nested-prompts",
+      "goals-prompt-expansion"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -1707,5 +1709,5 @@
       "nested-prompts"
     ]
   },
-  "revision": "00b0bcf27cd70ffe941adbdafd166c320638bd69e57443d59543d280e9eb51ca"
+  "revision": "e53b352706b1deacc11eaa22c623ef7b1bc61414de55b479d8900ffc705642c0"
 }
