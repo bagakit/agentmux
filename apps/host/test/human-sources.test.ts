@@ -513,8 +513,10 @@ it('follows one CLI private search hit through collection and scoped reading, ke
   const account = { adapterId:'feishu-cli',accountId:'feishu:work:cli_demo:ou_person' }
   const at = historySecond * 1000
   const range = { from:at, to:at + 1000 }
-  const item = { chat_id:'oc_private',message_id:'om_copy',create_time:String(at),sender:{id},
+  const item = { chat_id:'oc_private',message_id:'om_copy',thread_id:'omt_design',create_time:String(at),sender:{id},
     msg_type:'text',body:{content:JSON.stringify({text:'Shared original'})} }
+  const reply = { ...item, message_id:'om_replied', parent_id:item.message_id,
+    body:{content:JSON.stringify({text:'Imported reply'})} }
   writeFileSync(join(f.root,'config.json'),'fixture')
   writeFileSync(join(f.root,'lark-cli'),`#!${process.execPath}
 const [command,method,path] = process.argv.slice(2)
@@ -532,13 +534,15 @@ else if (command==='im' && method==='+chat-search') {
     {has_chatted:true,p2p_chat_id:'',open_id:'ou_wrong'}
   ],has_more:true}}))
 } else if (command==='api' && method==='GET') {
+  let topic = false
   if (path.endsWith('/messages')) {
     const input = JSON.parse(require('node:fs').readFileSync(0,'utf8'))
-    if (input.container_id_type !== 'chat' || input.container_id !== 'oc_private') process.exit(1)
+    topic = input.container_id_type === 'thread' && input.container_id === 'omt_design'
+    if (!topic && (input.container_id_type !== 'chat' || input.container_id !== 'oc_private')) process.exit(1)
   }
   const data = path.endsWith('/user_info') ? {open_id:'ou_person'} :
     path.endsWith('/chats') ? {items:[{chat_id:'oc_team',name:'Team'}],has_more:false} :
-    {items:[${JSON.stringify(item)}],has_more:false}
+    {items:[topic ? ${JSON.stringify(reply)} : ${JSON.stringify(item)}],has_more:false}
   console.log(JSON.stringify({ok:true,identity:'user',data}))
 } else process.exit(1)
 `,{mode:0o700})
@@ -562,7 +566,7 @@ else if (command==='im' && method==='+chat-search') {
   const cli = await startCli(f.root,owner)
   const catalog = (await cli('connectors',{})).connectors
   expect(catalog).toContainEqual({identity:'human',adapterId:account.adapterId,
-    capabilities:['account','discover','search-groups','search-direct','history','range','edits','deletions','on-demand']})
+    capabilities:['account','discover','search-groups','search-direct','history','topic-history','range','edits','deletions','on-demand']})
   expect(await cli('accounts',{adapterId:account.adapterId})).toMatchObject({accountIds:[account.accountId]})
   expect(await cli('account',account)).toEqual(account)
   expect(await cli('discover',account)).toMatchObject({conversations:[{channelId:'oc_team',name:'Team'}]})
@@ -631,6 +635,13 @@ else if (command==='im' && method==='+chat-search') {
   await expect(owner.call('context.subscribe',grant,person)).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
   expect(owner.supportsAutomation(source.adapterId)).toBe(false)
   expect(() => owner.automationChannel(source.adapterId)).toThrow()
+  const topic = await cli('collect', { ...proposed, topic: { anchor: 1 } })
+  expect(topic).toMatchObject({ revision: archive!.revision, range, canCollectTopic: true,
+    topicPage: { anchor: 1, received: 1, written: 1, more: false } })
+  expect(topic).not.toHaveProperty('page')
+  const local = await cli('history', { source, recent: true, order: 'sent', topicId: item.thread_id })
+  expect(local.events).toHaveLength(2)
+  expect(local.events).toContainEqual(expect.objectContaining({ id: reply.message_id, text: 'Imported reply' }))
   // Archived access works offline, without invoking either transport again.
   rmSync(join(f.root,'lark-cli'))
   await owner.call('context.subscribe',{...grant,scope:{range,read:'full'}},person)
