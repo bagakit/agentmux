@@ -41,7 +41,7 @@ export type InputHistoryRecord = {
   inputIdentity?: string | undefined
 }
 
-const localId = (input: LocalRetainedInput) => JSON.stringify(['local', input.key, input.entry?.operationId])
+const localId = (input: LocalRetainedInput) => JSON.stringify([input.kind === 'project' ? 'project' : 'local', input.key, input.entry?.operationId])
 export const inputHistoryRecordId = (route: string, original: ConversationItemRef) => JSON.stringify([route, conversationRecordId(original)])
 const scopedIdentity = (hostId: string, groupId: string) => JSON.stringify([hostId, groupId])
 const inputIdentity = (hostId: string, key: AgentPromptInputKey) =>
@@ -77,9 +77,9 @@ function fromLocal(input: LocalRetainedInput): InputHistoryRecord {
     key.submissionId === entry?.operationId ? inputIdentity(target.hostId, key) : undefined
   return {
     id: localId(input), text: input.text, originalText: input.text, images: entry?.inputImages, at: entry?.enqueuedAt,
-    status: localStatus(input), source: entry ? 'Desktop queue' : 'Desktop draft', route: input.target,
+    status: localStatus(input), source: input.kind === 'project' ? 'Project draft' : entry ? 'Desktop queue' : 'Desktop draft', route: input.target,
     moteSource: entry?.moteSource, moteSourceFrom: entry?.moteSource ? 'desktop' : undefined, hasOriginalResources: Boolean(entry?.browserInput),
-    ...(entry ? {} : { draftKey: input.key }), local: input, observation: receipt?.observation, inputIdentity: identity,
+    ...(input.kind === 'draft' ? { draftKey: input.key } : {}), local: input, observation: receipt?.observation, inputIdentity: identity,
   }
 }
 

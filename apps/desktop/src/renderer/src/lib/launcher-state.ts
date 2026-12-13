@@ -1,3 +1,4 @@
+import { editLauncherDraft } from './focus-launch-input'
 import type { NoteCreationReceipt } from './note-creation'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
 import { useSyncExternalStore } from 'react'
@@ -250,8 +251,13 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
     catch { reportStorageIssue('Launcher changes could not be saved. Current input remains available.'); return false }
   },
   setDraft(launcherId, field, value) {
-    try { set(state => ({ persistenceIssue: null, drafts: { ...state.drafts, [launcherId]: { ...(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT), [field]: value,
-      ...(field === 'prompt' && !value.trim() ? { focusTask: undefined } : {}) } } })); return true }
+    try {
+      set(state => ({ persistenceIssue: null, drafts: editLauncherDraft(state.drafts, launcherId, {
+        ...(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT), [field]: value,
+        ...(field === 'prompt' && !value.trim() ? { focusTask: undefined } : {})
+      }) }))
+      return true
+    }
     catch { reportStorageIssue('Launcher changes could not be saved. Current input remains available.'); return false }
   },
   setTaskDraft(launcherId, value, expected) {

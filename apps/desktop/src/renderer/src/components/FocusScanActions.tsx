@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useAppStore } from '../store'
+import { hasFocusPrompts } from '../lib/focus-launch-input'
+import { useLauncherState } from '../lib/launcher-state'
 import { hasComposerDrafts } from '../lib/composer-draft-edits'
 import type { FocusProjectOrder } from '../lib/use-focus-project-order'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
@@ -22,6 +24,7 @@ export function FocusScanActions({ order, onOrderChange, onRefreshCards, onOpenL
   onRefreshCards?: () => void
   onOpenLocation?: ((reference: WorkbenchProjectionSelection) => boolean | void) | undefined
 }) {
+  const hasProjectDraft = useLauncherState(state => hasFocusPrompts(state.drafts))
   const hasDraft = useAppStore(state => hasComposerDrafts(state.agentComposerDrafts))
   const [menuOpen, setMenuOpen] = useState(false)
   const [inputsOpen, setInputsOpen] = useState(false)
@@ -43,7 +46,7 @@ export function FocusScanActions({ order, onOrderChange, onRefreshCards, onOpenL
   }
 
   return <div className="focus-scan-actions">
-    {hasDraft ? <IconButton type="button" aria-label="Drafts" title="Continue an unsent draft" className="focus-scan-actions__draft"
+    {hasDraft || hasProjectDraft ? <IconButton type="button" aria-label="Drafts" title="Review saved drafts" className="focus-scan-actions__draft"
       onClick={event => openInputs(event.currentTarget, 'draft')}><DraftIcon size={14} /></IconButton> : null}
     <Menu.Root open={active && menuOpen} onOpenChange={setMenuOpen}>
       <Menu.Trigger asChild><IconButton ref={menuRef} type="button" aria-label="Focus actions" title={`Focus actions · ${orders[order]}`}><MoreIcon size={15} /></IconButton></Menu.Trigger>

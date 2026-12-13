@@ -5,7 +5,7 @@ import type { AgentSteerQueueEntry } from '../store'
 
 export type LocalInputTarget = { hostId: string; agentSessionId: string }
 export type LocalRetainedInput = {
-  kind: 'draft' | 'queue'
+  kind: 'draft' | 'queue' | 'project'
   key: string
   target?: LocalInputTarget | undefined
   text: string

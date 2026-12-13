@@ -10,6 +10,8 @@ import { DocumentOverlayPortal } from '../components/WindowOverlayHost'
 import { currentCoreSpatialGraph, saveInputHistoryBlockRule, useAppStore } from '../store'
 import { mainRegionReference, workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
 import { sameWorkbenchProjectionSelection, type WorkbenchProjectionSelection } from '../lib/workbench-projection'
+import { focusPrompts } from '../lib/focus-launch-input'
+import { useLauncherState } from '../lib/launcher-state'
 import { localRetainedInputs } from '../lib/local-retained-inputs'
 import { useWorkbenchInputArchive } from '../lib/use-workbench-input-archive'
 import { useWorkbenchDocument } from '../lib/workbench-document'
@@ -74,7 +76,9 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(pageSize)
   const [issue, setIssue] = useState<string | null>(null)
-  const local = useMemo(() => localRetainedInputs(drafts, queues, graph), [drafts, queues, graph])
+  const launches = useLauncherState(state => state.drafts)
+  const local = useMemo(() => [...localRetainedInputs(drafts, queues, graph), ...focusPrompts(launches)],
+    [drafts, queues, graph, launches])
   const records = useMemo(() => inputHistoryFeed(local, archive.entries, history.records), [local, archive.entries, history.records])
   const draftTargets = useMemo(() => draftLocations(useAppStore.getState()), [drafts, graph])
   const motes = useMemo(() => inputHistoryMotes(graph), [graph])

@@ -14,6 +14,7 @@ const ExpandIcon = semanticIconComponent('navigation.disclosure')
 const ContinueIcon = semanticIconComponent('navigation.forward')
 const CopyIcon = semanticIconComponent('action.copy')
 const ConfirmIcon = semanticIconComponent('action.confirm')
+const FolderIcon = semanticIconComponent('object.folder')
 const AgentIcon = semanticIconComponent('object.agent')
 const MoteIcon = semanticIconComponent('object.mote')
 const BlockIcon = semanticIconComponent('action.dismiss')
@@ -52,16 +53,21 @@ export function InputHistoryCard({ record, context, onContinue, onBlock, active,
   return <article className="focus-input-history__card">
     <header className="focus-input-history__card-head">
       <div className="focus-input-history__identity">
-        <span className="focus-input-history__agent-icon"><AgentIcon size={17} aria-hidden="true" /></span>
-        <div>
-          <div className="focus-input-history__agent" title={route}>
-            <span>To Agent</span><strong dir="auto">{record.route ? context.agentName : 'Unknown'}</strong>
-            {context.providerName ? <span>{context.providerName}</span> : null}
+        {record.local?.kind === 'project' ? <>
+          <span className="focus-input-history__agent-icon"><FolderIcon size={17} aria-hidden="true" /></span>
+          <div className="focus-input-history__agent"><strong>Project draft</strong></div>
+        </> : <>
+          <span className="focus-input-history__agent-icon"><AgentIcon size={17} aria-hidden="true" /></span>
+          <div>
+            <div className="focus-input-history__agent" title={route}>
+              <span>To Agent</span><strong dir="auto">{record.route ? context.agentName : 'Unknown'}</strong>
+              {context.providerName ? <span>{context.providerName}</span> : null}
+            </div>
+            <span className="focus-input-history__mote" title={context.moteId}>
+              <MoteIcon size={13} aria-hidden="true" /><span>From Mote</span><span dir="auto">{context.moteId ? context.moteName : 'Unknown'}</span>
+            </span>
           </div>
-          <span className="focus-input-history__mote" title={context.moteId}>
-            <MoteIcon size={13} aria-hidden="true" /><span>From Mote</span><span dir="auto">{context.moteId ? context.moteName : 'Unknown'}</span>
-          </span>
-        </div>
+        </>}
       </div>
       {time && Number.isFinite(time.getTime()) ? <time dateTime={time.toISOString()} title={exactTime.format(time)}>
         <strong>{clock.format(time)}</strong><span>{date.format(time)}</span>
