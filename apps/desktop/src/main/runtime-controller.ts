@@ -3023,6 +3023,14 @@ export class RuntimeController {
     return remoteRelayHostViews(client, () => this.hosts.get('local')?.client === client && !this.hostReconfigurationReservations.has('local'), signal)
   }
 
+  /** Compare the saved route without starting a new connection. */
+  automationOwner(hostId: string, expected: HostConfig) {
+    const client = this.configuredClient(hostId)
+    if (!sameHostConnectionConfiguration(this.hosts.get(hostId)?.config, expected))
+      throw new AgentMuxError('The original Automation connection changed. Refresh the Host.', 'RUNTIME_OWNER_MISMATCH')
+    return runtimeOwner(client)
+  }
+
   async callOriginalCore<M extends AgentMuxRpcMethod>(hostId: string, method: M, params: AgentMuxRpcParams<M>,
     context: AgentMuxRpcCallContext): Promise<AgentMuxRpcResult<M>> {
     const client = this.configuredClient(hostId)

@@ -424,7 +424,7 @@ const api: AgentMuxPreloadApi = {
   moteConnections: { call: (method, params, target) => ipcRenderer.invoke('moteConnections:call', method, params, ...(target === undefined ? [] : [target])) },
   automation: {
     call: (method, input) => ipcRenderer.invoke('automation:call', method, input),
-    workspace: (hostId, method, input) => ipcRenderer.invoke('automation:workspace', hostId, method, input)
+    workspace: (hostId, method, input, original) => ipcRenderer.invoke('automation:workspace', hostId, method, input, original)
   },
   userContext: {
     configureAccount: input => ipcRenderer.invoke('userContext:configureAccount', input),

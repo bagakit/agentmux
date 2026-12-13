@@ -8,17 +8,27 @@ import { api } from '../../lib/api'
 import { desktopUserFragments } from '../../lib/desktop-user-state'
 import { createAutomationBatches, parseBatchJournal } from '../../lib/automation-batches'
 import { useAppStore } from '../../store'
-import type { SessionSnapshot } from '../../../../shared/contracts'
+import type { AutomationConnection, SessionSnapshot } from '../../../../shared/contracts'
 
 const member = 'automationBatches'
 const changed = new Set<() => void>()
+// Presentation may replace a label. Only the original typed reference carries
+// the route of the page from which the user selected it.
+const origins = new WeakMap<Row['ref'], AutomationConnection>()
+function connectedRoute(id: string) {
+  const { config, hostTransports } = useAppStore.getState()
+  const host = config?.hosts.find(item => item.id === id)
+  const transport = hostTransports?.[id]
+  return host?.kind === 'ssh' && transport?.state === 'connected'
+    ? { host, runtimeId: transport.runtimeId ?? host.runtimeId } : undefined
+}
 const batches = createAutomationBatches((...args) => api.automation.workspace(...args), {
   load: async () => parseBatchJournal(await desktopUserFragments.load(member, parseBatchJournal)),
   async save(entries) {
     desktopUserFragments.write(member, JSON.stringify(entries))
     await desktopUserFragments.checkpoint(member)
   }
-}, () => { for (const refresh of changed) refresh() })
+}, () => { for (const refresh of changed) refresh() }, { current: connectedRoute, origin: ref => origins.get(ref) })
 
 export function automationSession(sessions: readonly SessionSnapshot[], row: Row) {
   const hostId = row.targetHostId ?? row.ref.hostId
@@ -28,11 +38,12 @@ export function automationSession(sessions: readonly SessionSnapshot[], row: Row
 }
 
 /** The Host-local reference is translated only at the connection boundary. */
-export function mergeAutomationPage(hostId: string, page: Page, rows = new Map<string, Row>()) {
+export function mergeAutomationPage(hostId: string, page: Page, rows = new Map<string, Row>(), route?: AutomationConnection) {
   for (const row of page.rows) {
     if (row.ref.hostId !== 'local') throw new Error('Unexpected Automation owner. Refresh the original Host.')
     const routed = { ...row, ref: { ...row.ref, hostId },
       targetHostId: row.targetHostId === 'local' ? hostId : row.targetHostId }
+    if (route) origins.set(routed.ref, route)
     rows.set(automationRuleKey(routed.ref), routed)
   }
   return rows
@@ -49,7 +60,12 @@ export function useAutomationDirectory() {
   const [historyIssue, setHistoryIssue] = useState('')
   const requests = useRef(new Map<string, object>())
   const depth = useRef(new Map<string, number>())
+  const verified = useRef(new Map<string, string>())
   const fetch = useCallback(async (hostId: string, previous?: Page) => {
+    const connection = connections.current.get(hostId)
+    if (!connection?.connected) return
+    const route = connection.host.kind === 'ssh'
+      ? { host: connection.host, runtimeId: connection.runtimeId ?? connection.host.runtimeId ?? verified.current.get(hostId) } : undefined
     const token = {}
     requests.current.set(hostId, token)
     const patch = (update: Partial<AutomationHostView>) => {
@@ -67,19 +83,27 @@ export function useAutomationDirectory() {
       const rows = new Map(previous?.rows.map(row => [automationRuleKey(row.ref), row]))
       let page: Page
       do {
-        page = await api.automation.workspace(hostId, 'automation.list', {
-          scope: { kind: 'authorized' }, view: 'all', limit: AUTOMATION_PAGE_LIMIT, cursor
-        })
+        const query = { scope: { kind: 'authorized' }, view: 'all', limit: AUTOMATION_PAGE_LIMIT, cursor } as const
+        const result = route ? await api.automation.workspace(hostId, 'automation.list', query, route)
+          : await api.automation.workspace(hostId, 'automation.list', query)
         if (requests.current.get(hostId) !== token) return
-        mergeAutomationPage(hostId, page, rows)
+        if (route && result.ownerRuntimeId) {
+          route.runtimeId ??= result.ownerRuntimeId
+          verified.current.set(hostId, route.runtimeId)
+        }
+        page = result
+        mergeAutomationPage(hostId, page, rows, route)
         cursor = page.nextCursor
         count++
       } while (cursor && count < limit)
       depth.current.set(hostId, count)
       patch({ page: { ...page, rows: [...rows.values()] }, loading: false })
     } catch (error) {
-      const denied = error instanceof Error && 'code' in error && error.code === 'CONTROL_PERMISSION_DENIED'
-      if (denied && requests.current.get(hostId) === token) depth.current.delete(hostId)
+      const denied = error instanceof Error && 'code' in error && (error.code === 'CONTROL_PERMISSION_DENIED' || error.code === 'RUNTIME_OWNER_MISMATCH')
+      if (denied && requests.current.get(hostId) === token) {
+        depth.current.delete(hostId)
+        verified.current.delete(hostId)
+      }
       patch({ issue: presentError(error), loading: false, ...(denied ? { page: undefined } : {}) })
     }
   }, [])
@@ -93,6 +117,7 @@ export function useAutomationDirectory() {
       changed.delete(refresh)
       requests.current.clear()
       depth.current.clear()
+      verified.current.clear()
       connections.current.clear()
     }
   }, [refresh])
@@ -114,6 +139,7 @@ export function useAutomationDirectory() {
     for (const id of connections.current.keys()) if (!retained.has(id)) {
       requests.current.delete(id)
       depth.current.delete(id)
+      verified.current.delete(id)
     }
     connections.current = next
     setHosts(previous => {

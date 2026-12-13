@@ -1900,7 +1900,7 @@ function requireDesktopApi(): AgentMuxDesktopApi {
     schedule: createRendererScheduleApi(preload.schedule),
     automation: {
       call: (method, input) => preload.automation.call(method, input).then(unwrapIpcResult),
-      workspace: (hostId, method, input) => preload.automation.workspace(hostId, method, input).then(unwrapIpcResult)
+      workspace: (hostId, method, input, original) => preload.automation.workspace(hostId, method, input, original).then(unwrapIpcResult)
     },
     userContext: {
       configureAccount: input => preload.userContext.configureAccount(input).then(unwrapIpcResult),

@@ -3129,8 +3129,9 @@ export async function registerIpc(args: {
   registerMoteChatIpc({ handleWithEvent, runtime: args.runtime })
   registerMoteConnectionIpc({ handleWithEvent, runtime: args.runtime })
   registerMoteDialogueIpc({ handleWithEvent, runtime: args.runtime })
-  handle('automation:workspace', (hostId: unknown, method: unknown, input: unknown) =>
-    ipcResult(() => callAutomationWorkspace(args.runtime.callOriginalCore.bind(args.runtime), hostId, method, input)))
+  handle('automation:workspace', (hostId: unknown, method: unknown, input: unknown, original?: import('../shared/contracts').AutomationConnection) =>
+    ipcResult(() => callAutomationWorkspace(args.runtime.callOriginalCore.bind(args.runtime), hostId, method, input, original,
+      (id, host) => args.runtime.automationOwner(id, host))))
   handle('automation:call', (method: unknown, params: unknown) => ipcResult(async () => {
     if (!isAutomationHookMethod(method))
       throw new AgentMuxError('Choose a supported Automation event action.', 'INVALID_CONTROL_REQUEST')

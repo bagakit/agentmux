@@ -1346,6 +1346,10 @@ export type AgentSessionNameMetadata = {
   state: 'active' | 'retired'
 }
 
+export type AutomationConnection = { host: HostConfig; runtimeId?: string | undefined }
+type DesktopAutomationResult<M extends AutomationMethod> = AutomationResultMap[M] &
+  (M extends 'automation.list' ? { ownerRuntimeId?: string } : unknown)
+
 /** Ephemeral original-client channel observation; never persisted or inferred from Host configuration. */
 export type HostTransportSnapshot = import('@agentmux/core').RemoteTransportObservation & { runtimeId?: string }
 
@@ -2082,7 +2086,7 @@ export type AgentMuxDesktopApi = {
   }
   automation: {
     call<M extends AutomationHookMethod>(method: M, input: AutomationHookParamsMap[M]): Promise<AutomationHookResultMap[M]>
-    workspace<M extends AutomationMethod>(hostId: string, method: M, input: AutomationParamsMap[M]): Promise<AutomationResultMap[M]>
+    workspace<M extends AutomationMethod>(hostId: string, method: M, input: AutomationParamsMap[M], original?: AutomationConnection): Promise<DesktopAutomationResult<M>>
   }
   userContext: {
     configureAccount(input: PersonalAccountInput): Promise<UserContextResultMap['context.account']>
@@ -2693,7 +2697,7 @@ export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'schedule' | 'control'
   topics: { call<M extends import('@agentmux/core').TopicMethod>(method: M, params: import('@agentmux/core').TopicParams<M>): Promise<import('./ipc-result').IpcResult<import('@agentmux/core').TopicResult<M>>> }
   automation: {
     call<M extends AutomationHookMethod>(method: M, input: AutomationHookParamsMap[M]): Promise<IpcResult<AutomationHookResultMap[M]>>
-    workspace<M extends AutomationMethod>(hostId: string, method: M, input: AutomationParamsMap[M]): Promise<IpcResult<AutomationResultMap[M]>>
+    workspace<M extends AutomationMethod>(hostId: string, method: M, input: AutomationParamsMap[M], original?: AutomationConnection): Promise<IpcResult<DesktopAutomationResult<M>>>
   }
   userContext: {
     configureAccount(input: PersonalAccountInput): Promise<import('./ipc-result').IpcResult<UserContextResultMap['context.account']>>

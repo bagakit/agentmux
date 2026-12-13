@@ -1,20 +1,27 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { automationRuleKey, parseAutomationParams, type BatchApply, type BatchPlan, type BatchPreview, type BatchReceipt, type Row } from '@agentmux/automation'
 import type { AutomationBatchAction, AutomationBatchController, AutomationPreview, AutomationReceipt } from '@agentmux/client-ui/automation'
-import type { AgentMuxDesktopApi } from '../../../shared/contracts'
+import { sameHostConnectionConfiguration } from '@agentmux/host/host-configuration'
+import type { AgentMuxDesktopApi, AutomationConnection } from '../../../shared/contracts'
 
 type Call = AgentMuxDesktopApi['automation']['workspace']
 type Selection = BatchPreview['items'][number] & { target: Pick<Row['target'], 'kind' | 'id'> } &
   ({ operationId: string; excluded?: never } | { excluded: Exclusion; operationId?: never })
-type Group = { hostId: string; request?: BatchApply; selected: Selection[] }
+type Routing = {
+  current(hostId: string): AutomationConnection | undefined
+  origin(ref: Row['ref']): AutomationConnection | undefined
+}
+type Group = { hostId: string; runtimeId?: string; request?: BatchApply; selected: Selection[] }
 type Saved = { id: string; action: AutomationBatchAction; groups: Group[] }
 type Journal = { load(): Promise<Saved[]>; save(entries: Saved[]): Promise<void> }
 type Item = AutomationReceipt['items'][number]
+const routeArgs = (route?: AutomationConnection): [] | [AutomationConnection] => route ? [route] : []
 const undispatched = (reason: string) => Object.assign(new Error(reason), { undispatched: true })
 
 // Store only known exclusion codes. An RPC diagnostic can contain private
 // text, and an excluded item must never acquire an operation ID.
 const exclusions = {
+  'host-changed': 'Original Host changed or disconnected. Check the original connection.',
   'preview-denied': 'Preview permission denied',
   'preview-unavailable': 'Preview unavailable',
   'preview-invalid': 'Preview did not match the selection',
@@ -45,7 +52,9 @@ export function parseBatchJournal(raw: string | null): Saved[] {
       new Set(batch.groups.map((g: Group) => g.hostId)).size !== batch.groups.length) ||
       new Set(batches.map(batch => batch.id)).size !== batches.length) throw new Error('Invalid Automation batch history.')
   return batches.map(({ id, action, groups }: Saved) => ({
-    id, action, groups: groups.map(({ hostId, request, selected }) => {
+    id, action, groups: groups.map(({ hostId, runtimeId, request, selected }) => {
+      if (runtimeId !== undefined && (typeof runtimeId !== 'string' || !runtimeId.trim()))
+        throw new Error('Invalid Automation batch Host.')
       const apply = request === undefined ? undefined : parseAutomationParams('automation.batch.apply', request)
       const refs = parseAutomationParams('automation.batch.preview', {
         batchId: id, action, items: selected.map(({ itemId, ref, basis }) => ({ itemId, ref, basis }))
@@ -63,7 +72,7 @@ export function parseBatchJournal(raw: string | null): Saved[] {
         return { ...original, operationId }
       })
       if (apply && (apply.batchId !== id || submitted !== apply.items.length)) throw new Error('Invalid Automation batch request.')
-      return { hostId, ...(apply && { request: apply }), selected: entries }
+      return { hostId, ...(runtimeId && { runtimeId }), ...(apply && { request: apply }), selected: entries }
     })
   }))
 }
@@ -74,7 +83,19 @@ function recovered(row: Selection): Row {
 }
 
 /** One coordinator per window. The Host alone admits mutations and owns their outcomes. */
-export function createAutomationBatches(call: Call, journal: Journal, changed: () => void) {
+export function createAutomationBatches(call: Call, journal: Journal, changed: () => void, routing?: Routing) {
+  // Keep full connection settings in memory only. Receipts survive reconnection
+  // using the authenticated Runtime, not a mutable Host alias.
+  function route(group: Group, selected?: readonly Pick<Row, 'ref'>[]): AutomationConnection | false | undefined {
+    if (!routing || group.hostId === 'local') return undefined
+    const current = routing.current(group.hostId)
+    if (!current || (group.runtimeId && current.runtimeId && group.runtimeId !== current.runtimeId)) return false
+    if (selected?.some(item => {
+      const source = routing.origin(item.ref)
+      return !source || !sameHostConnectionConfiguration(source.host, current.host) || source.runtimeId !== group.runtimeId
+    })) return false
+    return { host: current.host, runtimeId: group.runtimeId ?? current.runtimeId }
+  }
   const plans = new WeakMap<AutomationPreview, Saved>()
   const history = new Map<string, AutomationReceipt>()
   const flights = new Map<string, Promise<AutomationReceipt>>()
@@ -90,14 +111,17 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
 
   function snapshot(batch: Saved, current: ReadonlyMap<string, Row>): AutomationReceipt {
     const prior = new Map(history.get(batch.id)?.items.map(item => [automationRuleKey(item.row.ref), item]))
-    function restoreItem(item: Selection): Item {
-      const id = automationRuleKey(item.ref), candidate = current.get(id)
+    function restoreItem(group: Group, item: Selection): Item {
+      const id = automationRuleKey(item.ref)
+      const observed = current.get(id)
+      const candidate = !routing || group.hostId === 'local' ||
+        (observed && group.runtimeId && routing.origin(observed.ref)?.runtimeId === group.runtimeId) ? observed : undefined
       const row = candidate?.target.kind === item.target.kind && candidate.target.id === item.target.id ? candidate : undefined
       if (item.excluded) return { row: row ?? recovered(item), status: 'skipped', reason: exclusions[item.excluded] }
       const result = prior.get(id)
       return { row: row ?? recovered(item), status: result?.status ?? 'unknown', reason: result?.reason }
     }
-    return { id: batch.id, action: batch.action, items: batch.groups.flatMap(group => group.selected.map(restoreItem)) }
+    return { id: batch.id, action: batch.action, items: batch.groups.flatMap(group => group.selected.map(item => restoreItem(group, item))) }
   }
   async function restore(rows: readonly Row[]) {
     const entries = await load()
@@ -116,16 +140,21 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
     }
     const prepared = await Promise.all([...groups].map(async ([hostId, selected]) => {
       const items = selected.map(row => ({ itemId: mintObjectId(), ref: { ...row.ref, hostId: 'local' }, basis: row.basis }))
+      const runtimeId = routing?.origin(selected[0]!.ref)?.runtimeId
+      const group: Group = { hostId, ...(runtimeId && { runtimeId }), selected: [] }
+      const source = route(group, selected)
       let plan: BatchPlan | undefined
       let issue: Exclusion = 'preview-invalid'
-      try { plan = await call(hostId, 'automation.batch.preview', { batchId: id, action, items }) }
-      catch (error) {
+      try {
+        if (source === false) issue = 'host-changed'
+        else plan = await call(hostId, 'automation.batch.preview', { batchId: id, action, items }, ...routeArgs(source))
+      } catch (error) {
         const code = codeOf(error)
-        issue = code === 'CONTROL_PERMISSION_DENIED' ? 'preview-denied'
+        issue = code === 'RUNTIME_OWNER_MISMATCH' ? 'host-changed' : code === 'CONTROL_PERMISSION_DENIED' ? 'preview-denied'
           : code === 'CONTROL_PROTOCOL_ERROR' ? 'preview-invalid' : 'preview-unavailable'
       }
+      if (plan && route(group, selected) === false) { plan = undefined; issue = 'host-changed' }
       const answers = new Map(plan?.items.map(answer => [answer.itemId, answer]))
-      const group: Group = { hostId, selected: [] }
       const result = selected.map((row, index) => {
         const item = items[index]!, answer = answers.get(item.itemId)
         const original = { ...item, ref: row.ref, target: { kind: row.target.kind, id: row.target.id } }
@@ -152,19 +181,23 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
 
   async function readOrApply(batch: Saved, initial: AutomationReceipt, apply: boolean): Promise<AutomationReceipt> {
     const updates = new Map<string, Omit<Item, 'row'>>()
-    await Promise.all(batch.groups.map(async ({ hostId, request, selected }) => {
+    await Promise.all(batch.groups.map(async group => {
+      const { hostId, request, selected } = group
       if (!request) return
       let receipt: BatchReceipt | null = null
       let issue: string | undefined
+      const source = route(group, apply ? selected : undefined)
       try {
-        receipt = apply ? await call(hostId, 'automation.batch.apply', request)
-          : await call(hostId, 'automation.batch.inspect', { batchId: batch.id })
-        if (!receipt) issue = 'No receipt found. Check the original request again.'
+        if (source === false) issue = exclusions['host-changed']
+        else receipt = apply ? await call(hostId, 'automation.batch.apply', request, ...routeArgs(source))
+          : await call(hostId, 'automation.batch.inspect', { batchId: batch.id }, ...routeArgs(source))
+        if (!receipt) issue ??= 'No receipt found. Check the original request again.'
         else if (receipt.hostId !== 'local' || receipt.batchId !== batch.id) issue = 'Receipt belongs to another Host or batch.'
       } catch (error) {
         const code = codeOf(error)
         const step = apply ? 'Submission' : 'Receipt check'
-        issue = code === 'CONTROL_PERMISSION_DENIED' ? step + ' permission denied. Check access on the original Host.'
+        issue = code === 'RUNTIME_OWNER_MISMATCH' ? exclusions['host-changed']
+          : code === 'CONTROL_PERMISSION_DENIED' ? step + ' permission denied. Check access on the original Host.'
           : code === 'CONTROL_PROTOCOL_ERROR' ? step + ' returned a mismatched receipt.'
           : step + ' unavailable. Check the original request when the Host reconnects.'
       }
@@ -172,7 +205,8 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
         if (item.excluded) continue
         const answer = !issue && receipt?.items.find(a => a.itemId === item.itemId && a.operationId === item.operationId)
         if (!answer) {
-          updates.set(automationRuleKey(item.ref), { status: 'unknown', reason: issue ?? 'No matching operation in this receipt.' })
+          updates.set(automationRuleKey(item.ref), { status: apply && source === false ? 'skipped' : 'unknown',
+            reason: issue ?? 'No matching operation in this receipt.' })
           continue
         }
         const status = answer.status
@@ -202,6 +236,17 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
       const batch = plans.get(plan)
       if (!batch?.groups.some(group => group.request) || plan.expiresAt <= Date.now()) throw undispatched('Preview unavailable or expired. Preview again.')
       plans.delete(plan)
+      const retired = new Set<string>()
+      for (const group of batch.groups) {
+        if (!group.request || route(group, group.selected) !== false) continue
+        delete group.request
+        group.selected = group.selected.map(item => {
+          if (item.excluded) return item
+          retired.add(automationRuleKey(item.ref))
+          const { operationId: _, ...original } = item
+          return { ...original, excluded: 'host-changed' }
+        })
+      }
       const persist = serial.then(async () => {
         const previous = await load()
         // Limit recent settled history. Never drop an unconfirmed key for display capacity.
@@ -219,7 +264,8 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
       serial = persist.catch(() => {})
       return track(batch.id, persist.then(() => {
         const initial: AutomationReceipt = { id: batch.id, action: batch.action, items: plan.items.map(({ row, ready, reason }) =>
-          ({ row, status: ready ? 'unknown' : 'skipped', reason })) }
+          retired.has(automationRuleKey(row.ref)) ? { row, status: 'skipped', reason: exclusions['host-changed'] } :
+            { row, status: ready ? 'unknown' : 'skipped', reason }) }
         history.set(batch.id, initial)
         return readOrApply(batch, initial, true)
       }, () => { throw undispatched('Could not save the original batch keys. No actions were submitted.') }))
