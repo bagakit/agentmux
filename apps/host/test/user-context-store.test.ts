@@ -224,7 +224,7 @@ test('the Host keeps the first window through a failed sync and reopens the same
   now.mockReturnValue(syncSecond * 1000 + 25 * 3_600_000)
   owner = open()
   expect((await sync()).more).toBe(true)
-  expect(queries[1]?.get('start_time')).toBe(String(syncSecond - 86_400))
+  expect(queries[1]?.get('start_time')).toBe(String(syncSecond - 7 * 86_400))
   expect(queries[1]?.get('end_time')).toBe(String(syncSecond))
   const [first] = (await owner.call('context.events',ref,agent)).events
   await owner.call('context.review',{...ref,sequence:first!.sequence},agent)

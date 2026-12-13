@@ -74,7 +74,7 @@ it('verifies only the current user account and never substitutes a Bot or an old
 it('reads one native page with the same user token and retains exact references without attachment requests', async () => {
   const post = { content: [[{ tag: 'img', image_key: 'img_inline' }]] }
   const items = [
-    { ...message(), parent_id: 'om_parent', thread_id: 'omt_thread', mentions: [{ id: 'ou_target' }] },
+    { ...message(), parent_id: 'om_parent', thread_id: 'omt_thread', root_id: 'om_root', mentions: [{ id: 'ou_target' }] },
     message('post', post, 1), message('image', { image_key: 'img_image' }, 2),
     message('file', { file_key: 'file_shared' }, 3), message('audio', { file_key: 'audio_key' }, 4),
     message('media', { file_key: 'video', image_key: 'cover' }, 5), message('interactive', { title: 'Card' }, 6),
@@ -98,6 +98,14 @@ it('reads one native page with the same user token and retains exact references 
   expect(agentModules).not.toHaveBeenCalled()
 })
 
+it('groups Feishu root-only replies without fabricating their direct parent', async () => {
+  const items = [{ ...message(), root_id: 'om_root', thread_id: '' }]
+  transport.mockResolvedValueOnce(ok(identity)).mockResolvedValueOnce(ok({ items, has_more: false }))
+  const { events } = await collect()
+  expect(events[0]?.threadId).toBe('om_root')
+  expect(events[0]?.parentId).toBeUndefined()
+})
+
 it('bounds work to one 50-row page, preserves the window across restart and only advances at exhaustion', async () => {
   const items = Array.from({ length: 50 }, (_, i) => message('text', { text: 'a'.repeat(2048) }, i))
   for (const page of [{ items, has_more: true, page_token: 'next=+&' }, { items: [], has_more: false }, { items: [], has_more: false }])
@@ -107,7 +115,7 @@ it('bounds work to one 50-row page, preserves the window across restart and only
   expect(first.more).toBe(true)
   expect(transport).toHaveBeenCalledTimes(2)
   const query = (n: number) => Object.fromEntries(new URL(String(transport.mock.calls[n]?.[0])).searchParams)
-  expect(query(1)).toMatchObject({ container_id_type: 'chat', container_id: 'oc_original', page_size: '50', sort_type: 'ByCreateTimeAsc', start_time: String(syncSecond - 86_400), end_time: String(syncSecond) })
+  expect(query(1)).toMatchObject({ container_id_type: 'chat', container_id: 'oc_original', page_size: '50', sort_type: 'ByCreateTimeAsc', start_time: String(syncSecond - 7 * 86_400), end_time: String(syncSecond) })
   vi.mocked(Date.now).mockReturnValue(Date.now() + 60000)
   const second = await createFeishuContextChannel().collect(source, first.cursor, current)
   expect(query(3)).toEqual({ ...query(1), page_token: 'next=+&' })
@@ -117,6 +125,16 @@ it('bounds work to one 50-row page, preserves the window across restart and only
   await expect(channel.collect({ ...source, channelId: 'oc_another' }, first.cursor, current)).rejects.toThrow()
   await expect(channel.collect({ ...source, accountId: 'ou_another' }, first.cursor, current)).rejects.toThrow()
   expect(transport).toHaveBeenCalledTimes(6)
+})
+
+it('resumes an existing one-day page without expanding it to the new initial window', async () => {
+  const start = syncSecond - 86_400
+  const cursor = JSON.stringify({ accountId: source.accountId, channelId: source.channelId, start, end: syncSecond, page: 'prior' })
+  vi.mocked(Date.now).mockReturnValue((syncSecond + 600) * 1000)
+  transport.mockResolvedValueOnce(ok(identity)).mockResolvedValueOnce(ok({ items: [], has_more: false }))
+  await collect(cursor)
+  const query = new URL(String(transport.mock.calls[1]?.[0])).searchParams
+  expect(Object.fromEntries(query)).toMatchObject({ start_time: String(start), end_time: String(syncSecond), page_token: 'prior' })
 })
 
 it('rejects a repeating page token and does not consume the next page in the background', async () => {

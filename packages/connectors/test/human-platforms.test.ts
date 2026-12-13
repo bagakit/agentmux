@@ -192,7 +192,7 @@ it('keeps Slack page count and checkpoints bounded and retries the same window a
   }
   expect(Math.max(...lengths) - Math.min(...lengths)).toBeLessThanOrEqual(1)
   expect(transport).toHaveBeenCalledTimes(80)
-  expect(Object.fromEntries(url(1).searchParams)).toMatchObject({ oldest: `${syncSecond - 86_400}.000000`, latest: `${syncSecond - 1}.999999` })
+  expect(Object.fromEntries(url(1).searchParams)).toMatchObject({ oldest: `${syncSecond - 7 * 86_400}.000000`, latest: `${syncSecond - 1}.999999` })
   const adapter = open()
   ack(auth)
   transport.mockResolvedValueOnce(new Response('busy', { status: 429, headers: { 'retry-after': '60' } }))
@@ -264,10 +264,10 @@ it('keeps a Feishu backfill in its original millisecond cut with late signals, r
 it('rejects the whole live Slack page outside its frozen window, including its exclusive end', async () => {
   const channel = createSlackContextChannel(directory)
   const cursor = channel.openWindow!(slack, null)
-  const first = message(`${syncSecond - 86_400}.000000`)
+  const first = message(`${syncSecond - 7 * 86_400}.000000`)
   const last = message(`${syncSecond - 1}.999999`)
   vi.mocked(Date.now).mockReturnValue(Date.now() + 60_000)
-  for (const ts of [`${historySecond}.000001`, `${syncSecond - 86_401}.999999`, `${syncSecond}.000000`]) {
+  for (const ts of [`${historySecond}.000001`, `${syncSecond - 7 * 86_400 - 1}.999999`, `${syncSecond}.000000`]) {
     slackPage([last, message(ts)], 'do-not-advance')
     await expect(channel.collect(slack, cursor, current)).rejects.toMatchObject({ code: 'SLACK_CONTEXT_PAGE_INVALID' })
   }
@@ -287,7 +287,7 @@ it('checks Feishu live history at second precision against the original page, in
     ack({ code: 0, data: { items, has_more: false } })
   }
   vi.mocked(Date.now).mockReturnValue(Date.now() + 60_000)
-  const first = syncSecond * 1000 - 86_400_000, last = syncSecond * 1000 + 999
+  const first = syncSecond * 1000 - 7 * 86_400_000, last = syncSecond * 1000 + 999
   for (const at of [historySecond * 1000, first - 1, last + 1]) {
     page(first, at)
     await expect(channel.collect(feishu, cursor, current)).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_PAGE_INVALID' })

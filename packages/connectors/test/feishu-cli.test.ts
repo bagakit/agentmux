@@ -237,6 +237,17 @@ it('rejects ambiguous or oversized search pages without enumerating the director
   expect(requests().every(c => c.args[2] === info)).toBe(true)
 })
 
+it('starts a seven-day CLI window and keeps a root-only reply separate from a direct parent', async () => {
+  const now = Math.floor(Date.now() / 1000)
+  const cursor = channel.openWindow!(source, null)
+  page([{ ...row, root_id: 'om_root' }])
+  const { events } = await channel.collect(source, cursor, current)
+  expect(requests().find(c => c.args[2] === messages)?.params)
+    .toMatchObject({ start_time: String(now - 7 * 86_400), end_time: String(now) })
+  expect(events[0]?.threadId).toBe('om_root')
+  expect(events[0]?.parentId).toBeUndefined()
+})
+
 it('keeps raw message IDs, updates and references, a frozen cursor and the exact backfill cut', async () => {
   const range = { from: at, to: at + 1 }
   const cursor = channel.openWindow!(source, null, range)
