@@ -840,6 +840,87 @@ it('slow online backup keeps a consistent original incarnation while ordinary sa
   expect((await store.readMetadata(original.agentSessionId))?.updatedAt).toBe(2)
 })
 
+it('confirms an empty generation directory before releasing its last object', async () => {
+  const path = await root(), recovery = owner(path, [])
+  const directory = join(recovery.directory, 'generations'), orphan = recovery.blobPath(recoveryDigest('original'))
+  await mkdir(directory, { recursive: true, mode: 0o700 })
+  await mkdir(dirname(orphan), { mode: 0o700 })
+  await writeFile(orphan, 'original', { mode: 0o600 })
+  control.availableBytes = 0n
+  control.directoryFailure = directory
+  await expect(recovery.capture()).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
+  expect(existsSync(orphan)).toBe(true)
+  control.directoryFailure = ''
+  await expect(recovery.capture()).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
+  expect(existsSync(orphan)).toBe(false)
+})
+
+it('runs cold automatic maintenance once even without new content and keeps uncertain references', async () => {
+  const path = await root(), file = join(path, 'original')
+  await writeFile(file, 'retained')
+  const source = fileSource('owner', file), initial = owner(path, [source])
+  const kept = await initial.capture()
+  await initial.dispose()
+  const abandoned = await abandonedPreparation(initial, source.id)
+  const orphan = initial.blobPath(recoveryDigest('unpublished'))
+  await writeFile(orphan, 'unpublished', { mode: 0o600 })
+  const generations = join(initial.directory, 'generations'), unknown = join(generations, 'other.json')
+  await writeFile(unknown, '{}', { mode: 0o600 })
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    const run = async (recovery: AgentMuxStorageRecovery) => {
+      vi.advanceTimersByTime(30_000)
+      expect(recovery.status().state).toBe('capturing')
+      expect((await recovery.capture({ changedOnly: true })).generationId).toBe(kept.generationId)
+    }
+    const cold = owner(path, [source])
+    cold.start({ automatic: false })
+    await vi.waitFor(() => expect(cold.status().lastGeneration?.generationId).toBe(kept.generationId))
+    expect(existsSync(abandoned)).toBe(true)
+    cold.start()
+    await run(cold)
+    expect(existsSync(abandoned)).toBe(false)
+    expect(existsSync(orphan)).toBe(true)
+    expect(cold.status().issue).toBe('RECOVERY_RETAINED_GENERATION_UNAVAILABLE')
+    await cold.dispose()
+
+    await unlink(unknown)
+    const next = owner(path, [source])
+    const deferred = await abandonedPreparation(next, source.id)
+    next.start()
+    await vi.waitFor(() => expect(next.status().lastGeneration?.generationId).toBe(kept.generationId))
+    control.backupIo = (op, target) => {
+      if (op === 'lstat' && target === deferred) throw Object.assign(Error('busy'), { code: 'EIO' })
+    }
+    await run(next)
+    expect(next.status().issue).toBe('EIO')
+    expect(existsSync(orphan)).toBe(false)
+    expect((await next.inspect(kept.generationId)).manifestHash).toBe(kept.manifestHash)
+
+    // A later notification alone must not rescan old objects or preparations.
+    await writeFile(orphan, 'unpublished', { mode: 0o600 })
+    const scanned: string[] = []
+    control.backupIo = (op, target) => {
+      if (op === 'lstat' && (target === orphan || target === deferred)) scanned.push(target)
+    }
+    next.changed(source.id)
+    await run(next)
+    expect(scanned).toEqual([])
+    expect(next.status().issue).toBe('EIO')
+    expect(existsSync(orphan)).toBe(true)
+    expect(existsSync(deferred)).toBe(true)
+    expect(await readdir(generations)).toEqual([kept.generationId + '.json'])
+
+    // Retry the failed cleanup on a real publication, without a polling timer.
+    await next.capture()
+    expect(scanned).toContain(orphan)
+    expect(scanned).toContain(deferred)
+    expect(existsSync(deferred)).toBe(false)
+    expect(next.status().issue).toBeNull()
+  } finally { vi.useRealTimers() }
+})
+
 it('keeps the previous cut on a notification alone, but publishes changed coverage and explicit requests', async () => {
   const path = await root(), data = join(path, 'journal')
   await mkdir(data)
@@ -2477,6 +2558,27 @@ it('releases only the completed restore preparation after its durable receipt, i
   expect(existsSync(first.cut)).toBe(false)
   expect((await store.readMetadata(original.agentSessionId))?.run).toEqual(original.run)
   await rename(store.path, join(path, 'first.sqlite'))
+
+  // The final receipt is visible after rename, but its directory ACK can still fail.
+  const lost = await prepare('lost-ack'), receipt = join(lost.directory, 'operation.json')
+  const { readFileSync } = await import('node:fs')
+  control.backupIo = (op, file) => {
+    if (op === 'sync' && file === lost.directory && JSON.parse(readFileSync(receipt, 'utf8')).state === 'complete')
+      throw Object.assign(Error('final receipt directory ACK lost'), { code: 'EIO' })
+  }
+  await expect(recovery.restoreApply(lost.request.operationId)).rejects.toMatchObject({ code: 'EIO', phase: 'after-replace', path: receipt })
+  control.backupIo = undefined
+  expect(existsSync(lost.file)).toBe(true)
+  const restored = normalizeStoredAgentSession((await store.load())[0])
+  expect(restored).toMatchObject({ agentSessionId: original.agentSessionId, run: original.run })
+  const updatedAt = restored.updatedAt + 1
+  await store.compareAndSwap(restored, { ...restored, updatedAt })
+  const retry = await recovery.restoreApply(lost.request.operationId)
+  expect(retry).toMatchObject({ ...lost.request, state: 'complete' })
+  expect(retry.items).toContainEqual({ sourceId: 'core.sessions', memberId: 'database', state: 'restored' })
+  expect(existsSync(lost.cut)).toBe(false)
+  expect(await store.readMetadata(original.agentSessionId)).toMatchObject({ run: original.run, updatedAt })
+  await rename(store.path, join(path, 'lost-ack.sqlite'))
 
   // Failure to remove an already released cut must not invalidate the successful restore.
   const other = join(dirname(deferred.cut), recoveryDigest('core.sessions') + '-' + mintObjectId())

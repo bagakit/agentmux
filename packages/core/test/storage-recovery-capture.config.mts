@@ -71,6 +71,10 @@ const changes: Record<string, Edits | Edits[]> = {
   'ignore-source-space-gap': { file: 'storage-recovery.ts', edits: [['if (!retry) {', 'if (true) {']] },
   'sweep-on-unrelated-retry': { file: 'storage-recovery.ts', edits: [['(!selected || selected.has(sourceId))', 'true']] },
   'backup-consumes-reserve': { file: 'storage-recovery.ts', edits: [['    await this.requireCaptureSpace({ selected })\n    const generationId', '    const generationId']] },
+  'skip-cold-recovery-maintenance': { file: 'storage-recovery.ts', edits: [['const firstObservation = automatic && this.startupMaintenance', 'const firstObservation = false']] },
+  'sweep-every-notification': { file: 'storage-recovery.ts', edits: [['const firstObservation = automatic && this.startupMaintenance', 'const firstObservation = automatic']] },
+  'forget-deferred-cleanup': { file: 'storage-recovery.ts', edits: [['firstObservation || (!same && this.restoreCleanupIssue)', 'firstObservation']] },
+  'skip-empty-inventory-sync': { file: 'storage-recovery.ts', edits: [['revision === null ? this.directory : directory', 'generations.length ? directory : this.directory']] },
   'skip-unpublished-object-reclamation': { file: 'storage-recovery.ts', edits: [['try { await this.reclaimUnpublishedObjects(importSource) }', 'try { /* Retain unpublished objects. */ }']] },
   'prune-without-restore-references': { file: 'storage-recovery.ts', edits: [['if (manifests.get(generationId) !== manifestHash) invalid', 'if (false) invalid']] },
   'prune-before-manifest-sync': { file: 'storage-recovery.ts', edits: [['if (!removed) await syncPath(manifestDirectory)', '/* Delete objects before confirming manifest removal. */']] },
@@ -78,6 +82,10 @@ const changes: Record<string, Edits | Edits[]> = {
   'keep-failed-preparation': { file: 'storage-restore.ts', edits: [['await this.reclaimUnusedPreparation(request.operationId).catch(() => {})', '/* Leave the unadmitted cut after failure. */']] },
   'reclaim-preparation-with-receipt': { file: 'storage-restore.ts', edits: [['if (confirmed || await lstat(path).catch(error => { if (absent(error)) return null; throw error })) {', 'if (false) {']] },
   'retain-complete-stage': { file: 'storage-restore.ts', edits: [['await this.reclaimUnusedPreparation(op.operationId, op).catch(this.reportCleanupFailure)', '/* Keep completed preparation. */']] },
+  'drop-stage-before-final-save': { file: 'storage-restore.ts', edits: [[
+    "await this.save(op)\n    return op.state === 'complete' ? this.completed(op) : observation(op)",
+    "if (op.state === 'complete') await this.completed(op)\n    await this.save(op)\n    return observation(op)"
+  ]] },
   'drop-stage-before-receipt-sync': { file: 'storage-restore.ts', edits: [['if (!confirmed) await this.confirmReceipt(path)', '/* Skip final receipt confirmation. */']] },
   'drop-unrelated-stage': { file: 'storage-restore.ts', edits: [['cuts = cuts.filter(name => released.has(name))', '/* Discard all private preparations. */']] },
   'clog-backup-with-abandoned-preparation': { file: 'storage-recovery.ts', edits: [['try { await this.restoreOperations.reclaimUnusedPreparations() }', 'try { /* Leave aborted preparation during pressure. */ }']] },
