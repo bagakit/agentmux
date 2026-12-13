@@ -17,6 +17,8 @@ inherit these rights from a plan. Existing single-target controls keep their own
 
 1. Read `amux automation list --input FILE` with `{"scope":{"kind":"authorized"},"view":"all"}`.
    Check coverage. Page by copying nextCursor to cursor with the same scope and filters.
+   For a Mote scope, use `{"kind":"mote","id":"<homeRef>"}` with the opaque homeRef
+   returned by this Host. A path, Space ID or name cannot select a Home.
    A scheduled check does not promise delivery. Confirm task results at their source.
 2. Use `amux automation batch preview --input FILE` with a new batchId, action
    `pause` or `resume-schedule`, and items with distinct itemId plus each original
