@@ -63,3 +63,24 @@ it('rejects malformed or actionable formatting and only permits readable current
   expect(() => checkParts([table], {...savedPost, deleted:true})).toThrow()
   expect(() => checkParts([table], {...savedPost, retained:'metadata'})).toThrow()
 })
+
+it('requires explicit styled output for connector-selected text and link roles', () => {
+  const parts: ContextMessagePart[] = [{kind:'text', text:'Status', style:{role:'mention', tone:'success'}},
+    {kind:'link', text:'Read', href:'https://example.org/', style:{role:'action', marks:['bold']}}]
+  const page = {...result, events:[{...row, parts}]}
+  const detail = {...item,event,parts}
+  expect(legacyContextParts(parts)).toEqual([
+    {kind:'text',text:'Status'}, {kind:'link',text:'Read',href:'https://example.org/'}
+  ])
+  const styled = { ...request, rich:'styled' } as const
+  expect(parseUserContextParams('context.history',styled)).toEqual(styled)
+  expect(parseUserContextResult('context.history',page,styled)).toEqual(page)
+  expect(parseUserContextResult('context.item',detail,{...item,rich:'styled'})).toEqual(detail)
+  expect(() => parseUserContextResult('context.history',page,{...request,rich:true})).toThrow()
+  expect(() => parseUserContextResult('context.item',detail,item)).toThrow()
+  for (const style of [{}, {tone:'red'}, {role:'submit'}, {marks:['bold','bold']}, {marks:['script']},
+    {css:'color:red'}, {role:'action', callback:'anything'}])
+    expect(() => checkParts([{kind:'text',text:'Review',style}], savedPost, 'styled')).toThrow()
+  expect(() => parseUserContextParams('context.history',{source,rich:'styled',recent:true})).toThrow()
+  expect(() => parseUserContextParams('context.item',{...item,rich:'html'})).toThrow()
+})
