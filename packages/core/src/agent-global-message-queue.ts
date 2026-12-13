@@ -60,7 +60,7 @@ import { parseAgentInputMailboxRead, type AgentInputMailboxRead } from './agent-
 import { parseAgentMuxMessagePrefix, renderAgentMuxMessageReferences } from './agent-message-render.js'
 import { AGENTMUX_A2A_REFERENCE_REMINDER } from './agent-messaging-entries.js'
 import { MAX_A2A_NOTIFICATION_BYTES, validateMessageNotification, type AgentMuxMessageNotification, type AgentMuxMessageNotificationStatus } from './agent-message-notification.js'
-import { messageNotificationJournalSchema, initializeMessageNotificationReferenceIndex } from './agent-message-journal.js'
+import { messageNotificationJournalSchema, initializeMessageNotificationReferenceIndex, initializeLatestMainInputIndex, initializeNotificationEpochIndex } from './agent-message-journal.js'
 import { parseMoteInputObservation, moteInputNeedsObservation, moteInputMember, moteInputNoticeId, moteInputNoticeWire, moteInputNoticeWireMatches, type MoteInputObservation, type MoteInputNoticePhase } from './mote/input.js'
 
 const moteInputJournalSchema = `CREATE TABLE IF NOT EXISTS mote_input_observations
@@ -513,7 +513,9 @@ export class DurableAgentMuxMessageQueue {
         this.db.exec(messageBroadcastJournalSchema)
         this.db.exec(messageRouteJournalSchema)
         this.db.exec(mainInputRouteJournalSchema)
+        initializeLatestMainInputIndex(this.db)
         this.db.exec(messageNotificationJournalSchema)
+        initializeNotificationEpochIndex(this.db)
         this.initializeMoteInputIndex()
         initializeMessageNotificationReferenceIndex(this.db)
       }
@@ -781,8 +783,9 @@ export class DurableAgentMuxMessageQueue {
       for (const id of notice.messageIds) link.run(id, notice.notificationId, record.sequence)
       // A new explicit action may address a MID whose automatic position was retired.
       if (notice.mode === 'steer') {
-        const restore = this.db.prepare(`INSERT OR IGNORE INTO a2a_message_notifications (message_id, recipient_id, run_id, message_sequence)
-          SELECT m.message_id, m.recipient_id, json_extract(r.json,'$.envelope.recipientRunId'), m.message_sequence
+        const restore = this.db.prepare(`INSERT OR IGNORE INTO a2a_message_notifications (message_id, recipient_id, run_id, message_sequence, input_epoch)
+          SELECT m.message_id, m.recipient_id, json_extract(r.json,'$.envelope.recipientRunId'), m.message_sequence,
+            COALESCE(json_extract(r.json,'$.envelope.recipientInputEpoch'),'')
           FROM messages m JOIN records r ON r.sequence=m.message_sequence WHERE m.message_id=?`)
         for (const id of notice.messageIds) restore.run(id)
       }
@@ -871,25 +874,50 @@ export class DurableAgentMuxMessageQueue {
     })
   }
 
-  /** New original references distinguish work at the same idle boundary from outcome observations. */
-  async pendingNotificationPosition(agentSessionId: string, sourceRuns: readonly string[], inputEpoch?:string): Promise<number> {
-    return this.withLock(async () => {this.restoredInputFrontier();return Number(this.db.prepare(`SELECT COALESCE(MAX(message_sequence),0) AS position
-      FROM a2a_message_notifications WHERE recipient_id=? AND run_id IN (SELECT value FROM json_each(?)) AND submitted=0 AND notification_id IS NULL
-      AND message_id NOT IN (SELECT message_id FROM a2a_settled_references)
-      AND message_sequence>(SELECT COALESCE(MAX(frontier),0) FROM restoration_holds)
-      AND (SELECT json_extract(r.json,'$.envelope.recipientInputEpoch') FROM records r WHERE r.sequence=a2a_message_notifications.message_sequence) IS ?
-      AND NOT EXISTS (SELECT 1 FROM a2a_unresolved_notification_references refs WHERE refs.message_id=a2a_message_notifications.message_id)`)
-      .get(agentSessionId, JSON.stringify(sourceRuns),inputEpoch??null)!.position)})
+  /** Seek the latest untouched position per source Run, including a semantic resume chain. */
+  async pendingNotificationPosition(agentSessionId: string, sourceRuns: readonly string[], inputEpoch?: string): Promise<number> {
+    return this.withLock(async () => {
+      const frontier = this.restoredInputFrontier()
+      return Number(this.db.prepare(`SELECT COALESCE(MAX((
+        SELECT message_sequence FROM a2a_message_notifications
+        WHERE recipient_id=? AND run_id=source.value AND input_epoch=? AND message_sequence>?
+          AND submitted=0 AND notification_id IS NULL
+          AND message_id NOT IN (SELECT message_id FROM a2a_settled_references)
+          AND NOT EXISTS (SELECT 1 FROM a2a_unresolved_notification_references refs WHERE refs.message_id=a2a_message_notifications.message_id)
+        ORDER BY message_sequence DESC LIMIT 1
+      )),0) AS position FROM json_each(?) source`).get(agentSessionId, inputEpoch ?? '', frontier, JSON.stringify(sourceRuns))!.position)
+    })
   }
 
-  /** A missing recovery relationship is an observation gap, scoped to untouched references only. */
-  async excludedNotificationPosition(agentSessionId: string, sourceRuns: readonly string[], inputEpoch?:string): Promise<number> {
-    return this.withLock(async () => {this.restoredInputFrontier();return Number(this.db.prepare(`SELECT COALESCE(MAX(message_sequence),0) AS position
-      FROM a2a_message_notifications WHERE recipient_id=? AND (run_id NOT IN (SELECT value FROM json_each(?)) OR (SELECT json_extract(r.json,'$.envelope.recipientInputEpoch') FROM records r WHERE r.sequence=a2a_message_notifications.message_sequence) IS NOT ?) AND submitted=0 AND notification_id IS NULL
-      AND message_id NOT IN (SELECT message_id FROM a2a_settled_references)
-      AND message_sequence>(SELECT COALESCE(MAX(frontier),0) FROM restoration_holds)
-      AND NOT EXISTS (SELECT 1 FROM a2a_unresolved_notification_references refs WHERE refs.message_id=a2a_message_notifications.message_id)`)
-      .get(agentSessionId, JSON.stringify(sourceRuns),inputEpoch??null)!.position)})
+  /** Skip whole (Run, epoch) ranges. A no-gap diagnostic must not visit every eligible MID. */
+  async excludedNotificationPosition(agentSessionId: string, sourceRuns: readonly string[], inputEpoch?: string): Promise<number> {
+    return this.withLock(async () => {
+      const frontier = this.restoredInputFrontier()
+      // Separate seeks avoid SQLite reading a whole Run for a tuple comparison.
+      return Number(this.db.prepare(`WITH RECURSIVE groups(first_sequence) AS (
+        SELECT (SELECT message_sequence FROM a2a_message_notifications
+          WHERE recipient_id=:recipient AND submitted=0 AND notification_id IS NULL ORDER BY run_id, input_epoch LIMIT 1)
+        UNION ALL
+        SELECT COALESCE(
+          (SELECT message_sequence FROM a2a_message_notifications
+            WHERE recipient_id=:recipient AND run_id=prior.run_id AND input_epoch>prior.input_epoch
+              AND submitted=0 AND notification_id IS NULL ORDER BY input_epoch LIMIT 1),
+          (SELECT message_sequence FROM a2a_message_notifications
+            WHERE recipient_id=:recipient AND run_id>prior.run_id
+              AND submitted=0 AND notification_id IS NULL ORDER BY run_id, input_epoch LIMIT 1))
+        FROM groups JOIN a2a_message_notifications prior ON prior.message_sequence=groups.first_sequence
+      )
+      SELECT COALESCE(MAX((
+        SELECT message_sequence FROM a2a_message_notifications
+        WHERE recipient_id=:recipient AND run_id=scope.run_id AND input_epoch=scope.input_epoch AND message_sequence>:frontier
+          AND submitted=0 AND notification_id IS NULL
+          AND message_id NOT IN (SELECT message_id FROM a2a_settled_references)
+          AND NOT EXISTS (SELECT 1 FROM a2a_unresolved_notification_references refs WHERE refs.message_id=a2a_message_notifications.message_id)
+        ORDER BY message_sequence DESC LIMIT 1
+      )),0) AS position FROM groups JOIN a2a_message_notifications scope ON scope.message_sequence=groups.first_sequence
+      WHERE scope.run_id NOT IN (SELECT value FROM json_each(:runs)) OR scope.input_epoch<>:epoch`)
+        .get({ ':recipient': agentSessionId, ':frontier': frontier, ':runs': JSON.stringify(sourceRuns), ':epoch': inputEpoch ?? '' })!.position)
+    })
   }
 
   /** Explicit user notification also resolves IDs without loading opaque original bodies. */
@@ -945,27 +973,27 @@ export class DurableAgentMuxMessageQueue {
             input.messageIds && !isDeepStrictEqual(existing.messageIds, input.messageIds)) throw new AgentMuxError('This notification operation already names another target or reference set.', 'A2A_NOTIFICATION_CONFLICT')
         return existing
       }
+      const frontier = this.restoredInputFrontier()
       const positions = input.messageIds ? input.messageIds.map(id => ({ message_id: id })) : this.db.prepare(`SELECT message_id FROM a2a_message_notifications
         WHERE recipient_id=? AND run_id IN (SELECT value FROM json_each(?)) AND submitted=0 AND notification_id IS NULL
         AND message_id NOT IN (SELECT message_id FROM a2a_settled_references)
-        AND message_sequence>(SELECT COALESCE(MAX(frontier),0) FROM restoration_holds)
-        AND (SELECT json_extract(r.json,'$.envelope.recipientInputEpoch') FROM records r WHERE r.sequence=a2a_message_notifications.message_sequence) IS ?
+        AND input_epoch=? AND message_sequence>?
         AND NOT EXISTS (SELECT 1 FROM a2a_unresolved_notification_references refs WHERE refs.message_id=a2a_message_notifications.message_id)
         ORDER BY message_sequence LIMIT 100`)
-        .all(input.agentSessionId, JSON.stringify(input.sourceRuns ?? [condition.expectedRun.runId]),condition.inputEpoch??null)
+        .all(input.agentSessionId, JSON.stringify(input.sourceRuns ?? [condition.expectedRun.runId]), condition.inputEpoch ?? '', frontier)
       if (!positions.length) {
         // A turn-end decision only carries new references; it never answers with an earlier notice's wire.
         if (input.turnEnd) return null
         const active = this.db.prepare(`SELECT n.notification_id FROM a2a_notifications n JOIN records original ON original.sequence=n.original_sequence
-          WHERE n.recipient_id=? AND n.run_id=? AND n.active=1 AND n.original_sequence>(SELECT COALESCE(MAX(frontier),0) FROM restoration_holds) AND json_extract(original.json, '$.notification.mode')='idle' ORDER BY n.original_sequence LIMIT 1`)
-          .get(input.agentSessionId, condition.expectedRun.runId)
+          WHERE n.recipient_id=? AND n.run_id=? AND n.active=1 AND n.original_sequence>? AND json_extract(original.json, '$.notification.mode')='idle' ORDER BY n.original_sequence LIMIT 1`)
+          .get(input.agentSessionId, condition.expectedRun.runId, frontier)
         return active ? this.notification(String(active.notification_id))! : null
       }
       const references: Parameters<typeof renderAgentMuxMessageReferences>[0][number][] = []
       let wire = ''
       for (const position of positions) {
         const original = this.messageReference(String(position.message_id))
-        if (original && Number(original.message_sequence) <= this.restoredInputFrontier()) this.refuseRestoredInput()
+        if (original && Number(original.message_sequence) <= frontier) this.refuseRestoredInput()
         if (!original || typeof original.sender_id !== 'string') throw new AgentMuxError('An original peer message is required.', 'MESSAGE_NOT_FOUND')
         if(!input.messageIds && (original.input_epoch??undefined)!==condition.inputEpoch)this.refuseRestoredInput()
         const candidate = { senderSessionId: original.sender_id, messageId: String(position.message_id) }
@@ -1828,7 +1856,6 @@ export class DurableAgentMuxMessageQueue {
     }
     if (record.kind === 'mote-main-input-route') {
       const route = parseMoteDialogueInputRoute(record.route)
-      this.db.exec(mainInputRouteJournalSchema)
       this.db.prepare('INSERT INTO mote_main_input_routes VALUES (?, ?, ?)').run(moteDialogueInputScope(route.identity), route.operationId, record.sequence)
       this.db.prepare('INSERT INTO records VALUES (?, ?)').run(record.sequence, JSON.stringify(record))
       return
@@ -1903,8 +1930,8 @@ export class DurableAgentMuxMessageQueue {
       if (record.deliveryMode !== undefined && record.deliveryMode !== 'outbox') {
         if (record.deliveryMode !== 'reference' || envelope.sender.kind !== 'agent-session' || !consumerId || !envelope.recipientRunId ||
             record.execution !== 'default' || record.admissionIntent !== undefined) throw new AgentMuxError('Reference intake must preserve a default peer Inbox message.', 'INVALID_A2A_NOTIFICATION')
-        if (!record.inboxOnly) this.db.prepare('INSERT INTO a2a_message_notifications (message_id, recipient_id, run_id, message_sequence) VALUES (?, ?, ?, ?)')
-          .run(envelope.messageId, consumerId, envelope.recipientRunId, record.sequence)
+        if (!record.inboxOnly) this.db.prepare('INSERT INTO a2a_message_notifications (message_id, recipient_id, run_id, message_sequence, input_epoch) VALUES (?, ?, ?, ?, ?)')
+          .run(envelope.messageId, consumerId, envelope.recipientRunId, record.sequence, envelope.recipientInputEpoch ?? '')
       }
     } else if (record.kind === 'prompt-condition') {
       const current = this.message(record.messageId)
@@ -2256,10 +2283,16 @@ export class DurableAgentMuxMessageQueue {
   }
 
   /** The same ingress journal freezes the role before any original input RPC; it stores no prompt or dispatch state. */
-  async latestMoteMainInputRoute(identity:MoteDialogueIdentity,roleRevision:string):Promise<MoteDialogueInputRoute|null> {
-    return this.withLock(async()=>{
-      const row=this.db.prepare("SELECT r.json FROM mote_main_input_routes i JOIN records r ON r.sequence=i.sequence WHERE i.scope=? AND json_extract(r.json,'$.route.roleRevision')=? ORDER BY r.sequence DESC LIMIT 1").get(moteDialogueInputScope(identity),roleRevision)
-      return row?parseMoteDialogueInputRoute((JSON.parse(String(row.json)) as Extract<JournalRecord,{kind:'mote-main-input-route'}>).route):null
+  async latestMoteMainInputRoute(identity: MoteDialogueIdentity, roleRevision: string): Promise<MoteDialogueInputRoute | null> {
+    return this.withLock(async () => {
+      const scope = moteDialogueInputScope(identity)
+      const row = this.db.prepare(`SELECT json FROM records WHERE sequence=(
+        SELECT sequence FROM mote_latest_main_input WHERE scope=? AND role_revision=?)`).get(scope, roleRevision)
+      if (!row) return null
+      const route = parseMoteDialogueInputRoute((JSON.parse(String(row.json)) as Extract<JournalRecord, {kind:'mote-main-input-route'}>).route)
+      if (moteDialogueInputScope(route.identity) !== scope || route.roleRevision !== roleRevision) throw new AgentMuxError(
+        'The original logical input route is unconfirmed. Its input is retained.', 'CONTROL_PROTOCOL_ERROR')
+      return route
     })
   }
   async readMoteMainInputRoute(identity: MoteDialogueIdentity, operationId: string): Promise<MoteDialogueInputRoute | null> {

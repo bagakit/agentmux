@@ -152,7 +152,7 @@ export const messageRouteJournalSchema = `
 export const messageNotificationJournalSchema = `
   CREATE TABLE IF NOT EXISTS a2a_message_notifications (
     message_id TEXT PRIMARY KEY, recipient_id TEXT NOT NULL, run_id TEXT NOT NULL,
-    message_sequence INTEGER NOT NULL UNIQUE, notification_id TEXT, submitted INTEGER NOT NULL DEFAULT 0
+    message_sequence INTEGER NOT NULL UNIQUE, notification_id TEXT, submitted INTEGER NOT NULL DEFAULT 0, input_epoch TEXT
   );
   CREATE INDEX IF NOT EXISTS a2a_notifications_waiting ON a2a_message_notifications(recipient_id, run_id, message_sequence)
     WHERE submitted=0 AND notification_id IS NULL;
@@ -178,6 +178,56 @@ export const messageNotificationJournalSchema = `
     WHEN NEW.notification_id IS NOT NULL
     BEGIN DELETE FROM a2a_pending_notice_failures WHERE message_sequence=NEW.message_sequence; END;
 `
+
+/**
+ * Keep the original three-column route table writable by earlier binaries. Both
+ * writers insert the position before the record in the same transaction. Only
+ * the newest sequence for each role is needed here, never a second route body.
+ */
+export function initializeLatestMainInputIndex(db: DatabaseSync): void {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mote_latest_main_input'").get()) return
+  db.exec(`CREATE TABLE mote_latest_main_input (
+      scope TEXT NOT NULL, role_revision TEXT NOT NULL, sequence INTEGER NOT NULL,
+      PRIMARY KEY(scope, role_revision)
+    ) WITHOUT ROWID;
+    INSERT INTO mote_latest_main_input
+      SELECT i.scope, json_extract(r.json,'$.route.roleRevision'), i.sequence
+      FROM mote_main_input_routes i JOIN records r ON r.sequence=i.sequence WHERE 1
+      ON CONFLICT(scope,role_revision) DO UPDATE SET sequence=MAX(sequence,excluded.sequence);
+    CREATE TRIGGER IF NOT EXISTS mote_latest_main_record AFTER INSERT ON records
+      WHEN EXISTS (SELECT 1 FROM mote_main_input_routes WHERE sequence=NEW.sequence)
+      BEGIN INSERT INTO mote_latest_main_input
+        SELECT scope, json_extract(NEW.json,'$.route.roleRevision'), NEW.sequence
+        FROM mote_main_input_routes WHERE sequence=NEW.sequence
+        ON CONFLICT(scope,role_revision) DO UPDATE SET sequence=MAX(sequence,excluded.sequence); END;`)
+}
+
+/**
+ * Epoch is an immutable key of an existing reference position, never authority
+ * to deliver. The empty string denotes absence (an explicit epoch is nonempty).
+ * Earlier writers omit the column. Their new records, including imported ones,
+ * populate it in the same transaction. Steer can also relink an older original.
+ */
+export function initializeNotificationEpochIndex(db: DatabaseSync): void {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='a2a_notifications_by_epoch'").get()) return
+  if (!db.prepare("PRAGMA table_info('a2a_message_notifications')").all().some(column => column.name === 'input_epoch')) {
+    db.exec('ALTER TABLE a2a_message_notifications ADD COLUMN input_epoch TEXT')
+  }
+  db.exec(`UPDATE a2a_message_notifications SET input_epoch=(
+      SELECT COALESCE(json_extract(json,'$.envelope.recipientInputEpoch'),'') FROM records WHERE sequence=message_sequence)
+      WHERE submitted=0;
+    CREATE INDEX a2a_notifications_by_epoch ON a2a_message_notifications(recipient_id, run_id, input_epoch, message_sequence)
+      WHERE submitted=0 AND notification_id IS NULL;
+    CREATE TRIGGER IF NOT EXISTS a2a_notification_epoch_record AFTER INSERT ON records
+      WHEN EXISTS (SELECT 1 FROM a2a_message_notifications WHERE message_sequence=NEW.sequence AND input_epoch IS NULL)
+      BEGIN UPDATE a2a_message_notifications SET input_epoch=COALESCE(json_extract(NEW.json,'$.envelope.recipientInputEpoch'),'')
+        WHERE message_sequence=NEW.sequence; END;
+    CREATE TRIGGER IF NOT EXISTS a2a_notification_epoch_relink AFTER INSERT ON a2a_message_notifications
+      WHEN NEW.input_epoch IS NULL AND EXISTS (SELECT 1 FROM records WHERE sequence=NEW.message_sequence)
+      BEGIN UPDATE a2a_message_notifications SET input_epoch=COALESCE(
+        (SELECT json_extract(json,'$.envelope.recipientInputEpoch') FROM records WHERE sequence=NEW.message_sequence),'')
+        WHERE message_sequence=NEW.message_sequence; END;`)
+}
 
 /** Derived unresolved reference links over original notices/results, including pre-existing journals. */
 export function initializeMessageNotificationReferenceIndex(db: DatabaseSync): void {
@@ -726,7 +776,10 @@ async function publishReservedMessageJournal(path: string, mutexIdentity: string
     initializeInputWaitingIndex(db)
     db.exec(messageBroadcastJournalSchema)
     db.exec(messageRouteJournalSchema)
+    db.exec(mainInputRouteJournalSchema)
+    initializeLatestMainInputIndex(db)
     db.exec(messageNotificationJournalSchema)
+    initializeNotificationEpochIndex(db)
     initializeMessageNotificationReferenceIndex(db)
     db.prepare('INSERT INTO metadata VALUES (?, ?)').run(bootstrap.incarnation, sourceHash)
     if (archive) for await (const record of legacyRecords(archive)) importRecord(db, record)
