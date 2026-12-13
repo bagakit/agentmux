@@ -1,72 +1,127 @@
 import { observeVisibleWork } from '@agentmux/client-ui/use-visible-work'
 
 type Preview = { image: Blob } | { error: unknown }
-type Target = { key: string; load: () => Promise<Blob>; receive: (result: Preview) => void }
+type Target = {
+  key: string; revision: string | undefined
+  load: () => Promise<Blob>; receive: (result: Preview) => void
+}
 type Job = { targets: Set<Target>; result?: Preview }
 
-// Shared by the open conversation, its thread, and its search views. The
-// Host owns the durable cache. Release a card's bytes with its last reader.
+// A conversation can unmount before its Host calls settle. Keep those calls
+// charged to the window until settlement, without retaining completed bytes.
+const windows = new WeakMap<Document, ReturnType<typeof createWindowBudget>>()
+function createWindowBudget(owner: Document) {
+  const connection = (owner.defaultView?.navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string }
+  } | undefined)?.connection
+  const constrained = connection?.saveData || connection?.effectiveType?.endsWith('2g')
+  const limit = constrained ? 1 : 3
+  const readers = new Set<() => void>()
+  const pending = new Map<string, Promise<Blob>>()
+  let running = 0
+
+  function request(target: Target) {
+    // Only the Host source revision covers generation as well as identity.
+    // Without that token, deduplication stays within this reader.
+    const token = target.revision && JSON.stringify([target.revision, target.key])
+    const existing = token && pending.get(token)
+    if (existing) return existing
+    if (running >= limit) return
+    running++
+    const task = target.load().finally(() => {
+      if (token) pending.delete(token)
+      running--
+      for (const resume of readers) resume()
+      if (!running && !readers.size) windows.delete(owner)
+    })
+    if (token) pending.set(token, task)
+    return task
+  }
+
+  function attach(resume: () => void) {
+    readers.add(resume)
+    return () => {
+      readers.delete(resume)
+      if (!running && !readers.size) windows.delete(owner)
+    }
+  }
+  return { request, attach, margin: constrained ? '0px' : '160px 0px' }
+}
+
+// The open conversation and its thread share settled thumbnails until
+// their last mounted reader leaves. The Host owns the durable cache.
 export function createImagePreviews() {
   const cards = new Map<Element, Target>()
-  const queue = new Set<Target>()
+  const queue = new Map<Target, Element>()
   const jobs = new Map<string, Job>()
   let observer: IntersectionObserver | undefined
-  let owner: Document | undefined
-  let running = 0
-  let limit = 3
+  let disconnect: (() => void) | undefined
 
-  function drain() {
-    if (!owner || owner.visibilityState === 'hidden') return
-    for (const target of queue) {
-      const existing = jobs.get(target.key)
-      if (!existing && running >= limit) break
-      queue.delete(target)
-      if (existing) {
-        existing.targets.add(target)
-        if (existing.result) target.receive(existing.result)
-        continue
-      }
-      const job: Job = { targets: new Set([target]) }
-      jobs.set(target.key, job)
-      running++
-      const finish = (result: Preview) => {
-        running--
-        if (jobs.get(target.key) === job) {
-          if (!job.targets.size) jobs.delete(target.key)
-          else {
-            job.result = result
-            for (const row of job.targets) row.receive(result)
-          }
+  function connect(node: Element) {
+    const owner = node.ownerDocument
+    const budget = windows.get(owner) ?? createWindowBudget(owner)
+    windows.set(owner, budget)
+    function drain() {
+      if (owner.visibilityState === 'hidden') return
+      for (const [target, pane] of queue) {
+        if (pane.checkVisibility?.({ visibilityProperty: true }) === false) continue
+        const existing = jobs.get(target.key)
+        if (existing) {
+          queue.delete(target)
+          existing.targets.add(target)
+          if (existing.result) target.receive(existing.result)
+          continue
         }
-        drain()
+        const task = budget.request(target)
+        if (!task) break
+        queue.delete(target)
+        const job: Job = { targets: new Set([target]) }
+        jobs.set(target.key, job)
+        const finish = (result: Preview) => {
+          if (jobs.get(target.key) !== job) return
+          job.result = result
+          for (const row of job.targets) row.receive(result)
+        }
+        void task.then(image => finish({ image }), error => finish({ error }))
       }
-      void target.load().then(image => finish({ image }), error => finish({ error }))
+    }
+
+    const detach = budget.attach(drain)
+    const options = { rootMargin: budget.margin, scrollMargin: budget.margin }
+    observer = observeVisibleWork(owner, entries => {
+      for (const entry of entries) {
+        const row = cards.get(entry.target)
+        if (!row) continue
+        if (!entry.isIntersecting) queue.delete(row)
+        else if (!jobs.get(row.key)?.targets.has(row)) {
+          queue.set(row, entry.target.closest('.hi-stream, .hi-thread') ?? entry.target)
+        }
+      }
+      drain()
+    }, options)
+    owner.addEventListener('visibilitychange', drain)
+
+    // The stream stays mounted behind a narrow thread. CSS visibility
+    // changes with the container width or thread state, not intersection.
+    const timeline = node.closest('.hi-timeline')
+    const view = owner.defaultView
+    const thread = timeline && view && new view.MutationObserver(drain)
+    const width = timeline && view && new view.ResizeObserver(drain)
+    if (timeline) {
+      thread?.observe(timeline, { attributes: true, attributeFilter: ['data-thread'] })
+      width?.observe(timeline)
+    }
+    return () => {
+      detach()
+      observer?.disconnect()
+      thread?.disconnect()
+      width?.disconnect()
+      owner.removeEventListener('visibilitychange', drain)
     }
   }
 
   function observe(node: Element, target: Target) {
-    if (!owner) {
-      owner = node.ownerDocument
-      const connection = (owner.defaultView?.navigator as Navigator & {
-        connection?: { saveData?: boolean; effectiveType?: string }
-      } | undefined)?.connection
-      const constrained = connection?.saveData || connection?.effectiveType?.endsWith('2g')
-      limit = constrained ? 1 : 3
-      // scrollMargin also reaches the inner timeline and thread scrollports.
-      // Older engines still load the intersecting rows.
-      const margin = constrained ? '0px' : '160px 0px'
-      const options = { rootMargin: margin, scrollMargin: margin }
-      observer = observeVisibleWork(owner, entries => {
-        for (const entry of entries) {
-          const row = cards.get(entry.target)
-          if (!row) continue
-          if (!entry.isIntersecting) queue.delete(row)
-          else if (!jobs.get(row.key)?.targets.has(row)) queue.add(row)
-        }
-        drain()
-      }, options)
-      owner.addEventListener('visibilitychange', drain)
-    }
+    if (!cards.size) disconnect = connect(node)
     cards.set(node, target)
     observer?.observe(node)
     return () => {
@@ -74,17 +129,17 @@ export function createImagePreviews() {
       cards.delete(node)
       queue.delete(target)
       const job = jobs.get(target.key)
-      if (job?.targets.delete(target) && !job.targets.size && job.result) jobs.delete(target.key)
+      if (job?.targets.delete(target) && !job.targets.size) jobs.delete(target.key)
       if (!cards.size) {
-        observer?.disconnect()
-        owner?.removeEventListener('visibilitychange', drain)
-        owner = undefined
+        disconnect?.()
+        observer = undefined
+        disconnect = undefined
       }
     }
   }
   function withdraw(key: string) {
     jobs.delete(key)
-    for (const row of queue) if (row.key === key) queue.delete(row)
+    for (const row of queue.keys()) if (row.key === key) queue.delete(row)
   }
   return { observe, withdraw, reset: () => jobs.clear() }
 }

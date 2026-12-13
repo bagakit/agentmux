@@ -108,12 +108,13 @@ export function MessageMediaSession({ children }: { children: ReactNode }) {
 
 const Media = createContext<{
   autoImages: boolean
+  previewRevision: string | undefined
   reader: ReturnType<typeof createReader>
   gallery(id: string, input: Attachment, name: string): ConversationAttachmentGallery
 } | null>(null)
 
-export function MessageMediaScope({ source, revision, rows, children, autoImages = false }: {
-  autoImages?: boolean; source: ContextSource; revision: string; rows: readonly Message[]; children: ReactNode
+export function MessageMediaScope({ source, revision, rows, children, previewRevision, autoImages = false }: {
+  autoImages?: boolean; previewRevision?: string; source: ContextSource; revision: string; rows: readonly Message[]; children: ReactNode
 }) {
   const shared = useContext(Readers)
   const key = sourceKey(source)
@@ -153,8 +154,8 @@ export function MessageMediaScope({ source, revision, rows, children, autoImages
       return { references: [{ path: id, text: name, label: name }],
         onWithdraw: reader.onWithdraw, readImage: () => original(input) }
     }
-    return { reader, gallery, autoImages }
-  }, [reader, autoImages, rows, key])
+    return { reader, gallery, autoImages, previewRevision }
+  }, [reader, autoImages, previewRevision, rows, key])
   return <Media.Provider value={scope}>{children}</Media.Provider>
 }
 
@@ -171,6 +172,7 @@ export function MessageResource({ source, sequence, part, children }: {
   const id = identity(input)
   const name = attachmentName(part)
   const reader = scope?.reader
+  const previewRevision = scope?.previewRevision
   const auto = scope?.autoImages && part.kind === 'image' && !manual
   useLayoutEffect(() => reader?.onWithdraw(id, reason => {
     takeOver(true)
@@ -179,9 +181,9 @@ export function MessageResource({ source, sequence, part, children }: {
   }), [reader, id])
   useLayoutEffect(() => {
     const node = target.current
-    if (!node || !reader || !auto) return
+    if (!node || !reader || !auto || file?.thumbnail) return
     return reader.previews.observe(node, {
-      key: id,
+      key: id, revision: previewRevision,
       async load() {
         const data = await reader.read(input, 'preview')
         verifyMedia(data, 'image')
@@ -193,7 +195,7 @@ export function MessageResource({ source, sequence, part, children }: {
       }
     })
     // id includes the original source, message version and resource.
-  }, [reader, id, auto])
+  }, [reader, id, auto, previewRevision])
 
   async function open(button: HTMLButtonElement, action: 'preview' | 'save') {
     fail('')
