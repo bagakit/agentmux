@@ -1384,7 +1384,7 @@ describe('one-shot relative schedule', () => {
     for (const timing of [{}, { afterMs: 0 }, { afterMs: -1 }, { afterMs: 1.5 }, { afterMs: Infinity }, { afterMs: Number.MAX_SAFE_INTEGER + 1 }, { afterMs: 90000, calendar: rules('daily') }, { afterMs: 90000, checkIn: {} }]) {
       expect(() => parseScheduleRpcParams('schedule.create', { target, prompt: 'bad', operationId: 'bad', ...timing })).toThrow()
     }
-    await expect(h.manager.call('schedule.create', { target, afterMs: Number.MAX_SAFE_INTEGER, prompt: 'overflow', operationId: 'overflow' })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+    await expect(h.manager.call('schedule.create', { target, afterMs: Number.MAX_SAFE_INTEGER, prompt: 'overflow', operationId: 'overflow' })).rejects.toMatchObject({ code: 'SCHEDULE_NO_FUTURE_OCCURRENCE' })
     expect(h.manager.list()).toEqual([original.schedule])
     expect(() => parseScheduleRecord({ ...original.schedule, calendar: rules('daily') })).toThrow()
     expect(() => validateScheduleRpcResult('schedule.create', { ...original, schedule: { ...original.schedule, afterMs: 300000 } }, { target, afterMs: 90000, prompt: 'timer', operationId: 'valid' })).toThrow()

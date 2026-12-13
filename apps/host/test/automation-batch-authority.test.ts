@@ -32,7 +32,7 @@ async function open(records: ContinuousProgressLoop[], options: {
   if (records.length) await store.save(records)
   const now = () => 100
   const deliver = vi.fn(async () => { throw new Error('No delivery endpoint') })
-  const future = { saveFutureIntent: vi.fn(async () => {}) }
+  const future = { saveFutureIntent: vi.fn(async (_loop: ContinuousProgressLoop, _active: boolean) => {}) }
   const manager = new ContinuousProgressLoopManager(store, deliver, now, options.observe ?? deliver, future)
   const owner: ReturnType<typeof createAutomationAgentOwner> = options.owner ?? {
     async readScope(target) { return { target, agentId: 'agent-original' } },
@@ -144,7 +144,7 @@ it('keeps preparation unknown when settlement never committed', async () => {
   expect((await f.store.load())[0]?.lastMutation).toMatchObject({ operationId: 'fault-0', phase: 'prepared' })
 })
 
-it('controls the same Agent after confirmed succession without granting the predecessor or following a different Agent', async () => {
+async function succession() {
   const core = await rpcOwnerFixture(['worker', 'successor', 'other'])
   cleanup.push(core.close)
   const { agentId } = await core.client.retainAgentIdentity('worker')
@@ -152,14 +152,22 @@ it('controls the same Agent after confirmed succession without granting the pred
   const owner = createAutomationAgentOwner(() => core.client)
   const target = { hostId: 'local', agentSessionId: 'worker', providerId: 'codex', workspacePath: core.root }
   const previous = { ...target, targetAgentId: agentId }
+  const adopt = async () => {
+    const successor = (await core.store.readMetadata('successor'))!
+    const creationOperationId = 'new-session'
+    await core.store.compareAndSwap(successor, { ...successor, creation: { createOperationId: creationOperationId, initialPrompt: 'not-requested' } })
+    await core.client.adoptAgentIdentitySession({ agentId, previousSessionId: 'worker', successorSessionId: 'successor', creationOperationId })
+  }
+  return { core, owner, target, previous, adopt, agentId, other }
+}
+
+it('controls the same Agent after confirmed succession without granting the predecessor or following a different Agent', async () => {
+  const { core, owner, target, previous, adopt, agentId, other } = await succession()
   const f = await open([arrangement('schedule', previous), { ...progressLoop('loop'), ...previous },
     arrangement('different', { ...previous, targetAgentId: other.agentId }),
     arrangement('moved', { ...previous, workspacePath: join(core.root, 'another-workspace') })], { root: core.root, owner })
   const pause = await f.preview('pause')
-  const successor = (await core.store.readMetadata('successor'))!
-  const creationOperationId = 'new-session'
-  await core.store.compareAndSwap(successor, { ...successor, creation: { createOperationId: creationOperationId, initialPrompt: 'not-requested' } })
-  await core.client.adoptAgentIdentitySession({ agentId, previousSessionId: 'worker', successorSessionId: 'successor', creationOperationId })
+  await adopt()
   expect(await owner.readScope(target)).toBeUndefined()
   expect((await owner.readScope({ ...target, agentSessionId: 'successor' }))?.agentId).toBe(agentId)
   expect((await pause.apply()).items.map(item => item.status)).toEqual(['confirmed', 'confirmed', 'unknown', 'unknown'])
@@ -173,11 +181,76 @@ it('controls the same Agent after confirmed succession without granting the pred
   expect(core.inner.kernel.input).not.toHaveBeenCalled()
 })
 
+it('keeps a batch pause and a simultaneous transfer on the same loop after Session succession', async () => {
+  const { core, owner, previous, adopt, other } = await succession()
+  const f = await open([{ ...progressLoop('loop'), ...previous }], { root: core.root, owner })
+  const batch = await f.preview('pause')
+  await adopt()
+  const checking = Promise.withResolvers<void>(), finishCheck = Promise.withResolvers<void>()
+  const committed = Promise.withResolvers<void>(), acknowledge = Promise.withResolvers<void>()
+  const read = owner.readScope.bind(owner), save = f.store.save.bind(f.store)
+  let reads = 0
+  vi.spyOn(owner, 'readScope').mockImplementation(async (...args) => {
+    const scope = await read(...args)
+    if (++reads === 3) { checking.resolve(); await finishCheck.promise }
+    return scope
+  })
+  vi.spyOn(f.store, 'save').mockImplementation(async (...args) => {
+    await save(...args)
+    // The previous Session can still appear to own the loop until this reply.
+    if (args[2]) { committed.resolve(); await acknowledge.promise }
+  })
+  const move = () => f.manager.takeoverAutomation({
+    sourceSessionId: 'successor', recipientSessionId: 'other', operationId: 'move'
+  }, { assertCurrent: async () => {} })
+  const applying = batch.apply()
+  await checking.promise
+  const transfer = move().catch((error: AgentMuxError) => error)
+  try {
+    await Promise.race([committed.promise, transfer])
+    finishCheck.resolve()
+    expect((await applying).items[0]?.status).toBe('confirmed')
+  } finally { finishCheck.resolve(); acknowledge.resolve() }
+  const result = await transfer
+  expect.soft(await f.store.load()).toEqual(f.manager.list())
+  expect(result).toMatchObject({ code: 'SCHEDULE_TRANSFER_INPUT_UNCONFIRMED' })
+  expect(await move()).toMatchObject({ arrangementIds: ['loop'] })
+  expect(await f.store.load()).toMatchObject([{ status: 'paused', targetAgentId: other.agentId, revision: 3 }])
+  expect((await f.inspect('pause'))?.items[0]?.status).toBe('confirmed')
+  expect(core.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it.each(['confirmed', 'unknown'])('keeps the pause if cancelled during resume and reversal is %s', async reversal => {
+  const f = await open([arrangement('original')])
+  await (await f.preview('pause')).apply()
+  const paused = await f.store.load()
+  const resume = await f.preview('resume', 'resume-schedule')
+  const abort = new AbortController()
+  let activating = false
+  f.future.saveFutureIntent.mockClear().mockImplementationOnce(async (_loop, active) => { activating = active })
+  if (reversal === 'unknown') f.future.saveFutureIntent.mockRejectedValueOnce(new Error('Lost reversal receipt'))
+  const assertCurrent = async () => { if (activating) abort.abort() }
+  await expect(resume.apply({ ...user, signal: abort.signal, assertCurrent })).rejects.toThrow()
+  expect(abort.signal.aborted).toBe(true)
+  expect(await f.store.load()).toEqual(paused)
+  expect(f.future.saveFutureIntent.mock.calls.map(([, active]) => active)).toEqual([true, false])
+  expect((await f.inspect('resume'))?.items[0]?.status).toBe('unknown')
+  const retry = await f.preview('retry', 'resume-schedule')
+  if (reversal === 'unknown') {
+    expect(f.manager.list()).toMatchObject([{ status: 'paused', lastMutation: { operationId: 'resume-0', phase: 'prepared' } }])
+    expect(retry.plan.items[0]).toMatchObject({ eligibility: 'unknown', reasonCode: 'unsettled' })
+  } else {
+    expect(f.manager.list()).toEqual(paused)
+    expect((await retry.apply()).items[0]?.status).toBe('confirmed')
+  }
+  expect(f.deliver).not.toHaveBeenCalled()
+})
+
 it('rejects unrepresentable one-time delays before admitting direct or Mote work', async () => {
   const f = await open([])
   const target = { hostId: 'local', agentSessionId: 'worker', providerId: 'codex', workspacePath: f.root }
   const request = { afterMs: 8_640_000_000_000_000 - 99, prompt: 'No execution', operationId: 'too-late' }
-  await expect(f.service.call('schedule.create', { ...request, target }, user)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  await expect(f.service.call('schedule.create', { ...request, target }, user)).rejects.toMatchObject({ code: 'SCHEDULE_NO_FUTURE_OCCURRENCE' })
   expect(f.future.saveFutureIntent).not.toHaveBeenCalled()
   const { createMoteScheduleThreads } = await import('../src/mote-schedule-threads.js')
   f.manager.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(f.root, 'threads.sqlite'),
@@ -188,5 +261,8 @@ it('rejects unrepresentable one-time delays before admitting direct or Mote work
   expect(await f.store.load()).toEqual([])
   const due = await f.service.call('schedule.create', { ...request, afterMs: request.afterMs - 1, target }, user)
   expect(due.schedule.nextCheckAt).toBe(8_640_000_000_000_000)
+  // An earlier creation may have lost its reply. A changed request is a
+  // conflict, never a pre-write refusal that could unlock that original draft.
+  await expect(f.service.call('schedule.create', { ...request, target }, user)).rejects.toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })
   expect((await f.list()).rows.map(row => row.nextEligibleAt)).toEqual([due.schedule.nextCheckAt])
 })
