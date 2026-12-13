@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 assert.equal(process.argv.length, 2, 'Pin recovery verification has no skipped slices')
 const source = 'apps/desktop/src/renderer/src/lib/use-screenshot-pin.ts'
 const testFile = 'apps/desktop/test/screenshot-pin-recovery.test.tsx'
+const editor = 'apps/desktop/src/renderer/src/components/image-annotation/ImageAnnotationEditor.tsx'
 const hash = value => createHash('sha256').update(value).digest('hex')
 const mutations = [
   { id: 'retain-original', from: 'const id = mintObjectId()\n    operations.current.add(id)', to: 'const id = mintObjectId()\n    void 0', expected: 'retains the original pin after a lost response' },
@@ -16,16 +17,18 @@ const mutations = [
   { id: 'cycle-originals', from: 'operations.current.delete(id)\n    operations.current.add(id)', to: 'void 0', expected: 'a missing earlier pin cannot starve' },
   { id: 'healthy-new-reference', from: 'const id = mintObjectId()', to: 'if (operations.current.size) throw unconfirmed(operations.current.values().next().value!); const id = mintObjectId()', expected: 'an explicit new image pin preserves' },
   { id: 'unknown-remains', from: "record.state === 'completed' || record.state === 'failed'", to: 'true', expected: 'keeps pending evidence unknown' },
-  { id: 'healthy-pin-button', source: 'apps/desktop/src/renderer/src/components/image-annotation/ImageAnnotationEditor.tsx', from: "disabled={busy || !loaded} onClick={() => complete('pin')}", to: "disabled={busy || !loaded || Boolean(onCheckPin)} onClick={() => complete('pin')}", expected: 'the actual System host exposes Check pin' }
+  { id: 'healthy-pin-button', source: editor, from: "disabled={busy || !loaded} onClick={() => complete('pin')}", to: "disabled={busy || !loaded || Boolean(onCheckPin)} onClick={() => complete('pin')}", expected: 'the actual System host exposes Check pin' },
+  { id: 'keep-unsaved-edits', source: editor, from: 'event.stopPropagation(); keepEditing()', to: 'event.stopPropagation(); discard()', expected: 'protects unsaved edits on Escape after Copy is failed' }
 ]
 const inputs = [source, testFile, 'apps/desktop/test/screenshot-pin-recovery.config.mts', 'apps/desktop/scripts/verify-screenshot-pin-recovery.mjs',
-  'apps/desktop/src/renderer/screenshot-editor/SystemScreenshotEditorView.tsx', 'apps/desktop/src/renderer/src/components/image-annotation/ImageAnnotationEditor.tsx',
+  'apps/desktop/src/renderer/screenshot-editor/SystemScreenshotEditorView.tsx', editor,
   'apps/desktop/src/renderer/src/components/browser-screenshot/ScreenshotEditor.tsx', 'apps/desktop/src/renderer/src/components/image-annotation/AnnotationOriginalMenu.tsx']
 const fingerprints = async () => Object.fromEntries(await Promise.all(inputs.map(async file => [file, hash(await readFile(file))])))
 await mkdir(resolve('.local/screenshot-pin-recovery'), { recursive: true })
 const out = await mkdtemp(resolve('.local/screenshot-pin-recovery/run-')), sourceHashes = await fingerprints()
 const receipt = { schema: 'agentmux.screenshot-pin-recovery-proof.v1', passed: false, sourceHashes, runs: [],
   boundary: 'Actual shared recovery hook and production System host/shared editor with controlled PNG compositor and IPC ports. Native pin windows/public owner and actual isolated bridge are verified separately.' }
+let baselineCases
 async function run(label, mutation) {
   const target = mutation?.source ?? source, ownerSource = await readFile(target, 'utf8')
   const loaded = join(out, label + '.loaded.ndjson'), report = join(out, label + '.tests.json')
@@ -47,7 +50,11 @@ async function run(label, mutation) {
   assert.equal(tests.testResults[0].message, '', 'Collection failure cannot prove behavior')
   assert.doesNotMatch(result.log, /Unhandled Errors|Unhandled Rejection|Uncaught Exception/)
   const assertions = tests.testResults[0].assertionResults
-  assert.equal(assertions.length, 11, 'A nonempty complete consumer set is required')
+  const cases = assertions.map(test => test.fullName).sort()
+  assert.equal(cases.length, 13, 'Run every pin recovery case, including both Copy outcomes')
+  assert.equal(new Set(cases).size, cases.length, 'Repeated assertions cannot replace distinct recovery cases')
+  if (label === 'baseline') baselineCases = cases
+  else assert.deepEqual(cases, baselineCases, 'Each verification must exercise the same recovery cases')
   assert.ok(assertions.every(test => ['passed', 'failed'].includes(test.status)), 'Skipped assertions cannot sign recovery')
   const rows = (await readFile(loaded, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
   assert.ok(rows.length > 0 && rows.every(row => row.source === hash(ownerSource) && row.consumed === hash(mutation ? ownerSource.replace(mutation.from, mutation.to) : ownerSource) && row.mutation === (mutation?.id ?? null)), 'The actual output consumer must load this exact owner source')

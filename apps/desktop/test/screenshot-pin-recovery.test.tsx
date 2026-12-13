@@ -104,11 +104,19 @@ it('an authoritative failed creation clears uncertainty without reporting succes
   expect(ports.pin.mock.lastCall![0].operationId).not.toBe(id)
 })
 
+function screenshotApi(overrides: Partial<SystemScreenshotEditorApi> = {}): SystemScreenshotEditorApi {
+  return {
+    load: vi.fn(), onNotice: () => () => {}, finish: vi.fn(), cancel: vi.fn(async () => {}), savePng: vi.fn(),
+    pin: vi.fn(), inspectPin: vi.fn(), recognizeText: vi.fn(), retake: vi.fn(), copyContext: vi.fn(),
+    openOriginal: vi.fn(), saveOriginal: vi.fn(), inspectOriginal: vi.fn(), inspectOriginalOperation: vi.fn(),
+    ...overrides
+  }
+}
+
 function button(name: string) { const found = [...node.querySelectorAll<HTMLButtonElement>('button')].find(value => value.getAttribute('aria-label') === name || value.textContent?.trim() === name); expect(found, name).toBeDefined(); return found! }
 it('the actual System host exposes Check pin while retaining Copy and Cancel, then checks its exact bridge request', async () => {
-  const api: SystemScreenshotEditorApi = { load: vi.fn(), onNotice: () => () => {}, finish: vi.fn(async () => ({ status: 'completed' })), cancel: vi.fn(async () => {}),
-    savePng: vi.fn(), pin: vi.fn(async () => { throw new Error('Pin response lost') }), inspectPin: vi.fn(),
-    copyContext: vi.fn(), openOriginal: vi.fn(), saveOriginal: vi.fn(), inspectOriginal: vi.fn(), inspectOriginalOperation: vi.fn() }
+  const api = screenshotApi({ finish: vi.fn(async () => ({ status: 'completed' as const })),
+    pin: vi.fn(async () => { throw new Error('Pin response lost') }) })
   await act(async () => root.render(<SystemScreenshotEditorView input={{ requestId: 'original-request', image, attachToDraft: false, theme: { status: 'unavailable', message: 'Private fixture appearance' } }} api={api} />))
   await act(async () => node.querySelector('img')!.dispatchEvent(new Event('load')))
   await act(async () => button('Pin image').click())
@@ -141,8 +149,7 @@ it('the actual System host exposes Check pin while retaining Copy and Cancel, th
 })
 
 it('Escape dismisses the actual Original menu before a second Canvas Escape cancels the System request', async () => {
-  const api: SystemScreenshotEditorApi = { load: vi.fn(), onNotice: () => () => {}, finish: vi.fn(), cancel: vi.fn(async () => {}), savePng: vi.fn(), pin: vi.fn(), inspectPin: vi.fn(),
-    copyContext: vi.fn(), openOriginal: vi.fn(), saveOriginal: vi.fn(), inspectOriginal: vi.fn(), inspectOriginalOperation: vi.fn() }
+  const api = screenshotApi()
   await act(async () => root.render(<SystemScreenshotEditorView input={{ requestId: 'original-request', image, attachToDraft: false,
     theme: { status: 'unavailable', message: 'Private fixture appearance' } }} api={api} />))
   await act(async () => node.querySelector('img')!.dispatchEvent(new Event('load')))
@@ -158,10 +165,11 @@ it('Escape dismisses the actual Original menu before a second Canvas Escape canc
   expect(api.cancel).toHaveBeenCalledExactlyOnceWith('original-request')
 })
 
-it.each([['completed', false], ['failed', true]] as const)('the actual System host closes a marked image on Escape only after a %s Copy is confirmed', async (status, failed) => {
-  const api: SystemScreenshotEditorApi = { load: vi.fn(), onNotice: () => () => {}, finish: vi.fn(async () => failed ? { status: 'failed' as const, message: 'Clipboard refused' } : { status: 'completed' as const }),
-    cancel: vi.fn(async () => {}), savePng: vi.fn(), pin: vi.fn(), inspectPin: vi.fn(),
-    copyContext: vi.fn(), openOriginal: vi.fn(), saveOriginal: vi.fn(), inspectOriginal: vi.fn(), inspectOriginalOperation: vi.fn() }
+it.each(['completed', 'failed'] as const)('the actual System host protects unsaved edits on Escape after Copy is %s', async status => {
+  const failed = status === 'failed'
+  const api = screenshotApi({ finish: vi.fn(async () => failed
+    ? { status: 'failed' as const, message: 'Clipboard refused' }
+    : { status: 'completed' as const }) })
   await act(async () => root.render(<SystemScreenshotEditorView input={{ requestId: 'original-request', image, attachToDraft: false,
     theme: { status: 'unavailable', message: 'Private fixture appearance' } }} api={api} />))
   await act(async () => node.querySelector('img')!.dispatchEvent(new Event('load')))
@@ -176,6 +184,11 @@ it.each([['completed', false], ['failed', true]] as const)('the actual System ho
     expect(node.querySelector('.image-annotation-editor__discard'), 'a failed Copy keeps the discard confirmation').not.toBeNull()
     expect(api.cancel).not.toHaveBeenCalled()
     await escape()
+    expect(node.querySelector('.image-annotation-editor__discard'), 'Escape keeps editing').toBeNull()
+    expect(api.cancel).not.toHaveBeenCalled()
+    await escape()
+    expect(node.querySelector('.image-annotation-editor__discard [role="status"]')?.textContent).toContain('1 annotation')
+    await act(async () => button('Discard & close').click())
   } else expect(node.querySelector('.image-annotation-editor__discard'), status + ' Copy closes without asking').toBeNull()
   expect(api.cancel).toHaveBeenCalledExactlyOnceWith('original-request')
 })
@@ -186,8 +199,7 @@ it('an earlier Copy settles the original attachment without overwriting a newly 
   class Decoder { naturalWidth = 1; naturalHeight = 1; onload: (() => void) | null = null; onerror: (() => void) | null = null
     set src(_value: string) { queueMicrotask(() => this.onload?.()) } }
   vi.stubGlobal('Image', Decoder)
-  const api: SystemScreenshotEditorApi = { load: vi.fn(), onNotice: () => () => {}, finish: vi.fn(() => copying.promise), cancel: vi.fn(async () => {}), savePng: vi.fn(), pin: vi.fn(), inspectPin: vi.fn(),
-    copyContext: vi.fn(), openOriginal: vi.fn(() => reading.promise), saveOriginal: vi.fn(), inspectOriginal: vi.fn(), inspectOriginalOperation: vi.fn() }
+  const api = screenshotApi({ finish: vi.fn(() => copying.promise), openOriginal: vi.fn(() => reading.promise) })
   await act(async () => root.render(<SystemScreenshotEditorView input={{ requestId: 'original-request', image, attachToDraft: true,
     theme: { status: 'unavailable', message: 'Private fixture appearance' } }} api={api} />))
   await act(async () => node.querySelector('img')!.dispatchEvent(new Event('load')))
