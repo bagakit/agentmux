@@ -16,7 +16,7 @@ import { FocusProjectLauncherButton } from './FocusProjectLauncher'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import type { FocusLaneOrigin } from '../lib/focus-lane-origin'
 import { FocusSavedTaskRow } from './FocusSavedTaskRow'
-import { focusCollectionTopicCount, focusProjectFrames, focusScanOrderKey, focusScanPreferenceKey, focusScanProjectSpaceIds, focusTopicContextKey, type FocusScanLane, type FocusTopicHeading } from '../lib/focus-collection-lanes'
+import { focusCollectionTopicCount, focusProjectFrames, focusScanOrderKey, focusScanPreferenceKey, focusScanProjectSpaceIds, type FocusScanLane, type FocusTopicHeading } from '../lib/focus-collection-lanes'
 import { projectOverviewIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { TopicCategoryDialog } from './TopicCategoryDialog'
@@ -65,8 +65,7 @@ function FocusCollectionHeadingIcon({ lane, icons, resourceMenus }: { lane: Focu
 }
 
 
-export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, revealRequestId, onSelect, renderLane, rowsRef, rowsOverlay, boardHistory = EMPTY_PROJECT_HISTORY, revealHistory = false, onRead, visible = true, origins, leading, resourceMenus = false, quietLanes, protectedLanes, forceExpanded = false, revealedLaneIds, renderDiscussion, interactionTimes, onLaunch }: {
-  interactionTimes?: ReadonlyMap<string, number> | undefined
+export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, revealRequestId, onSelect, renderLane, rowsRef, rowsOverlay, boardHistory = EMPTY_PROJECT_HISTORY, revealHistory = false, onRead, visible = true, origins, leading, resourceMenus = false, quietLanes, protectedLanes, forceExpanded = false, revealedLaneIds, renderDiscussion, onLaunch }: {
   quietLanes?: ReadonlySet<string>; protectedLanes?: ReadonlySet<string>; forceExpanded?: boolean; revealedLaneIds?: ReadonlySet<string>
   /** Only a real resource consumer opts in; Settings examples remain static. */
   resourceMenus?: boolean
@@ -85,12 +84,6 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
   revealHistory?: boolean
   onRead?(at: number): void
 }) {
-  function interactionAt(lanes: readonly FocusScanLane[]) {
-    let latest = 0
-    for (const lane of lanes) for (const ref of lane.contextRefs)
-      latest = Math.max(latest, interactionTimes?.get(focusTopicContextKey(ref.hostId, ref.id)) ?? 0)
-    return latest
-  }
   const displayPath = usePathDisplay()
   const icons = useAppStore(state => state.spaceObjectIcons)
   const hosts = useAppStore(state => state.config?.hosts)
@@ -223,7 +216,8 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
     const currentProject = frame.lanes.some(lane => lane.id === currentLaneId) ||
       !!frame.topics?.lanes.some(lane => lane.collection?.topics.some(topic => topic.id === currentLaneId))
     const origin = frame.lanes.length === 1 ? origins?.get(first.id) : undefined
-    const activityAt = Math.max(0, ...frame.lanes.map(lane => lane.lastActivityAt ?? 0)) || null
+    const time = nested ? first.orderTime?.topics : first.orderTime
+    const activityAt = time ? time.lastActivityAt : Math.max(0, ...frame.lanes.map(lane => lane.lastActivityAt ?? 0)) || null
     const title = <button type="button" className="focus-project-lanes__axis" data-focus-project-scope-control aria-current={currentProject ? 'location' : undefined} aria-pressed={selectedProjectKey === key} title={[resource ? displayPath(resource.path, resource.hostId) : name, ...(frame.lanes.length === 1 ? [first.summary, origin?.label, ...(origin?.locations ?? []), ...(origin?.addresses ?? [])] : [])].filter(Boolean).join('\n')} onClick={() => onSelect(key)}>
       {resource && resourceMenus ? <ProjectIcon workspaceId={resource.id} name={name} visible={visible} backdrop /> : <CollectionIcon size={15} />}
       <span className="focus-project-lanes__label"><strong>{name}</strong></span>
@@ -273,8 +267,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
           >
           <div className="focus-project-lanes__track">{renderLane(lane,
           <FocusGroupHeader project={frame.project} active={visible} compact={compact} name={frame.project ? name : lane.name}
-            activityAt={activityAt} interactionAt={first.interactionAt === undefined
-              ? interactionTimes && interactionAt(frame.lanes) : first.interactionAt ?? undefined}
+            activityAt={activityAt} interactionAt={time?.interactionAt}
             note={preference.note} collectionCount={lane.collection ? collectionCountLabel(lane) : undefined}
             identity={frame.project ? projectIdentity : lane.collection ? <>
               {resourceMenus && preference.pinned && preferenceKey ? pinHandle(preferenceKey, lane.name, category && !nested ? 'project' : 'group') : null}

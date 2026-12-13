@@ -4,14 +4,15 @@ import type { ReactNode } from 'react'
 import type { AgentMuxSpaceCatalog, TopicCategory } from '@agentmux/core/control'
 import { homeZoneId, type SpaceZoneBindings } from '../../../shared/space-addresses'
 import type { FocusContext } from './focus-context'
-import { focusLaneOrderKey, focusLaneProjectKey, focusProjectKey, type FocusProjectLane } from './focus-project-lanes'
+import { focusLaneProjectKey, focusProjectKey, type FocusProjectLane } from './focus-project-lanes'
 import { focusContextIdentityKey } from './focus-context-identity'
 import { focusCollectionPreferenceKey } from '../../../shared/focus-project-preferences'
 
 export type FocusTopicHeading = { id: string; manualIcon?: SpaceIconChoice; name: string; summary: string | null; kind?: 'worktree'; members?: readonly FocusTopicHeading[]; content?: ReactNode; tagContent?: ReactNode; notice?: ReactNode }
+export type FocusGroupTime = { lastActivityAt: number | null; interactionAt: number | undefined }
 export type FocusScanLane = FocusProjectLane & {
-  /** In interaction order, null means that task activity won the comparison. */
-  interactionAt?: number | null
+  /** The project keeps its full clock when filters leave just one of its sections. */
+  orderTime?: FocusGroupTime & { topics?: FocusGroupTime | undefined }
   /** Original worktree lanes, held by one stable project scan in either organization mode. */
   zones?: readonly FocusProjectLane[]
   zoneHeadings?: ReadonlyMap<string, FocusTopicHeading>
@@ -40,7 +41,7 @@ export function focusScanPreferenceKey(lane: FocusScanLane): string | undefined 
   return ids.length ? focusCollectionPreferenceKey(lane.hostId, ids) : undefined
 }
 
-export const focusScanOrderKey = (lane: FocusScanLane) => focusScanPreferenceKey(lane) ?? (lane.collection ? lane.id : focusLaneOrderKey(lane))
+export const focusScanOrderKey = (lane: FocusScanLane) => focusScanPreferenceKey(lane) ?? lane.id
 
 export type FocusProjectContent = { bindings: SpaceZoneBindings; categories: readonly TopicCategory[] }
 
