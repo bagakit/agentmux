@@ -271,6 +271,19 @@ it('projects one localized card from the verified CLI page without fetching link
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it('displays native mention labels from a CLI page without changing text or looking up users', async () => {
+  const text = '@_user_1, @_user_10, @_all → @_user_4'
+  page([{ ...row, body: { content: JSON.stringify({ text }) }, mentions: [
+    { key: '@_user_1', id: 'ou_one', name: '  甲  ' }, { key: '@_user_10', id: 'ou_ten', name: '@乙' },
+    { key: '@_all', id: '' }
+  ] }])
+  const { events } = await channel.collect(source, null, current)
+  expect(events[0]).toMatchObject({ text, mentions: ['ou_one', 'ou_ten'] })
+  expect(channel.messageParts!(events[0]!)).toEqual([{ kind: 'text', text: '@甲, @乙, @all → @_user_4' }])
+  expect(requests().map(c => c.args[2])).toEqual([info, messages])
+  expect(fetch).not.toHaveBeenCalled()
+})
+
 it('keeps raw message IDs, updates and references, a frozen cursor and the exact backfill cut', async () => {
   const range = { from: at, to: at + 1 }
   const cursor = channel.openWindow!(source, null, range)

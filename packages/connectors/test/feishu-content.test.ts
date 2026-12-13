@@ -62,3 +62,48 @@ it('stops a chunked binary response over budget and refuses platform error paylo
   expect(cancel).toHaveBeenCalledTimes(1)
   await expect(readMessageResource(Response.json({error:'private'}))).rejects.toThrow('8 MiB')
 })
+
+it('renders system templates from local names, preserving unknown fields without executing actions', () => {
+  const template = '{from_user} invited {to_user} to {chat_name}.'
+  const body = { template, from_user: [{ name: 'A' }], to_user: [{ name: 'B' }, { name: 'C' }],
+    action: { url: 'https://example.org/private' } }
+  expect(feishuMessageParts({ ...event, kind: 'other', resources: [], text: JSON.stringify(body) }))
+    .toEqual([{ kind: 'text', text: 'A invited B, C to {chat_name}.' }])
+  const notice = { message_template: '{user} joined', content_values: { user: { i18n_text: { zh_cn: '甲', en_us: 'A' } } } }
+  expect(feishuMessageParts({ ...event, kind: 'other', resources: [], text: JSON.stringify(notice) }))
+    .toEqual([{ kind: 'text', text: '甲 joined' }])
+})
+
+it('projects a localized card, table and Lark markdown with inert nested controls', () => {
+  const card = { body: { elements: [
+    { tag: 'markdown', content: '<at id=ou_mary>Mary</at> [Report](https://example.org/report)' },
+    { tag: 'table', columns: [{ name: 'item', display_name: 'Task' }, { name: 'count', display_name: 'Open' }],
+      rows: [{ count: 0, hidden: 'private', item: 'Review' }] },
+    { tag: 'button', property: { text: { tag: 'plain_text', property: { content: 'Fallback', i18nContent: { zh_cn: '确认' } } },
+      behaviors: [{ type: 'callback', value: 'secret' }] } }
+  ] } }
+  const parts = feishuMessageParts({ ...event, kind: 'card', resources: [], text: JSON.stringify(card) })
+  expect(parts).toEqual([
+    { kind: 'text', text: '@Mary ' }, { kind: 'link', text: 'Report', href: 'https://example.org/report' },
+    { kind: 'text', text: '\nTask\tOpen\nReview\t0\n确认' }
+  ])
+})
+
+it('keeps post code literal and markdown links clickable without promoting action data', () => {
+  const content = [[{ tag: 'md', text: '[Plan](https://example.org/plan)' }],
+    [{ tag: 'code_block', text: '@_user_1 [literal](https://example.org/code)' }]]
+  expect(feishuMessageParts({ ...event, resources: [], text: JSON.stringify({ content }) })).toEqual([
+    { kind: 'link', text: 'Plan', href: 'https://example.org/plan' },
+    { kind: 'text', text: '\n@_user_1 [literal](https://example.org/code)' }
+  ])
+})
+
+it('keeps oversized repeated labels in their original form and never expands undeclared table cells', () => {
+  const placeholder = '@_user_1'
+  const text = (placeholder + ' ').repeat(6000)
+  const label = { key: placeholder, name: 'a'.repeat(256) }
+  expect(feishuMessageParts({ ...event, kind: 'text', text, mentions: ['ou_1'], mentionLabels: [label] })).toBeUndefined()
+  const table = { tag: 'table', columns: [{ name: 'a' }, { name: 'a' }], rows: [{ a: true, b: 'private' }] }
+  expect(feishuMessageParts({ ...event, kind: 'card', resources: [], text: JSON.stringify(table) }))
+    .toEqual([{ kind: 'text', text: 'a\ntrue' }])
+})

@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { parseContextSignal } from '@agentmux/core'
 import { createFeishuContextChannel } from '../src/human/feishu.js'
 import { messagePage } from '../src/human/feishu-history.js'
 import { openHistoryWindow } from '../src/human/history.js'
@@ -71,7 +72,9 @@ it('preserves actorless system events without treating them, uncertain edit time
       { ...base, sender: { sender_type: 'system', id: '' } },
       { ...base, update_time: '0' },
       { ...base, mentions: [{ key: '@_all', id: '' }] },
-      { ...base, mentions: [{ key: '@_all', id: '' }, { id: 'ou_me', id_type: 'open_id' }] },
+      { ...base, msg_type: 'post', mentions: [{ key: '@_all', id: '' },
+        { key: '@_user_1', id: 'ou_me', id_type: 'open_id', name: 'Robin' }],
+        body: { content: JSON.stringify({ content: [[{ tag: 'at', user_id: '@_user_1' }, { tag: 'text', text: ' OK?' }]] }) } },
       { ...base, sender: { ...base.sender, sender_name: '', sender_i18n_names: { ja_jp: 'きみ' } },
         msg_type: 'interactive', body: { content: JSON.stringify({ i18n_elements: {
           ja_jp: [{ tag: 'markdown', content: 'テスト' }]
@@ -91,6 +94,7 @@ it('preserves actorless system events without treating them, uncertain edit time
     expect(events.slice(0, 2).map(event => event.senderId)).toEqual(['system', 'system'])
     expect(events[2]).not.toHaveProperty('updatedAt')
     expect(events[4]?.mentions).toEqual(['ou_me'])
+    expect(channel.messageParts!(events[4]!)).toEqual([{ kind: 'text', text: '@Robin OK?' }])
     expect(transport).toHaveBeenCalledTimes(3)
   } finally {
     vi.restoreAllMocks()
@@ -98,4 +102,32 @@ it('preserves actorless system events without treating them, uncertain edit time
     vi.unstubAllGlobals()
     rmSync(root, { recursive: true })
   }
+})
+
+it('omits ambiguous or unsafe labels without losing the page, known recipients, or original content', () => {
+  const mentions = [
+    { id: 'ou_a', key: '@_user_1', name: 'A' }, { id: 'ou_b', key: '@_user_1', name: 'B' },
+    { id: 'ou_c', key: '@_user_2', name: 'Di\nsplay' }, { id: 'ou_d', key: '@_user_3', name: 'x'.repeat(257) }
+  ]
+  const full = { ...base, mentions, body: { content: '{"text":"@_user_1 @_user_2 @_user_3"}' } }
+  const [item, deleted] = decode(full, { ...base, mentions: [mentions[0]], deleted: true })
+  expect(item).toMatchObject({ text: '@_user_1 @_user_2 @_user_3', mentions: mentions.map(m => m.id) })
+  expect(item).not.toHaveProperty('mentionLabels')
+  expect(deleted).not.toHaveProperty('mentionLabels')
+  const labels = Array.from({ length: 80 }, (_, i) => ({ id: 'ou_' + i, key: '@_user_' + i, name: 'x'.repeat(255) }))
+  expect(decode({ ...base, mentions: labels })[0]?.mentions).toHaveLength(labels.length)
+  expect(() => decode(base, { ...full, mentions: [{ key: '@_user_1', name: 'Alex', id: 1 }] })).toThrow()
+})
+
+it('admits bounded label hints only on original full messages with mention evidence', () => {
+  const [original] = decode(base)
+  const label = { key: '@_user_1', name: 'Alex' }
+  const event = { ...original, mentions: ['ou_1'], mentionLabels: [label] }
+  expect(parseContextSignal(event)).toEqual(event)
+  for (const patch of [
+    { mentions: undefined }, { retained: 'metadata', text: '' }, { deleted: true, text: '' }, { kind: 'document', text: '' },
+    { mentionLabels: [] }, { mentionLabels: [label, label] }, { mentionLabels: [{ ...label, url: 'unexpected' }] },
+    { mentionLabels: [{ ...label, name: 'x'.repeat(257) }] }, { mentionLabels: [{ ...label, key: 'x'.repeat(65) }] },
+    { mentionLabels: Array.from({ length: 80 }, (_, i) => ({ key: 'k' + i, name: 'x'.repeat(255) })) }
+  ]) expect(() => parseContextSignal({ ...event, ...patch })).toThrow()
 })
