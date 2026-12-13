@@ -25,9 +25,10 @@ export const RuleButton = memo(function RuleButton({
   host,
   display,
   now,
+  reference,
   selected,
   onChoose,
-}: Summary & { selected: boolean; onChoose(row: Row): void }) {
+}: Summary & { reference: string | undefined; selected: boolean; onChoose(row: Row): void }) {
   const { t, stamp, next, decision, types } = display
   const issue = display.issue(row)
   const attention = isAutomationAttention(row)
@@ -40,7 +41,7 @@ export const RuleButton = memo(function RuleButton({
       className="aw-rule"
       aria-pressed={selected}
       onClick={() => onChoose(row)}
-      title={[row.title, row.target.label, host, type, row.ruleLabel, issue, decision(row), when]
+      title={[row.title, reference, row.target.label, host, type, row.ruleLabel, issue, decision(row), when]
         .filter(Boolean)
         .join(' · ')}
       when={
@@ -56,9 +57,12 @@ export const RuleButton = memo(function RuleButton({
         </>
       }
       description={
-        <span className="aw-identity">
-          {row.target.label} · {host} · {row.ruleLabel}
-        </span>
+        <>
+          <span className="aw-identity">
+            {row.target.label} · {host} · {row.ruleLabel}
+          </span>
+          {reference && <span className="aw-reference">{reference}</span>}
+        </>
       }
       trailing={
         <span className="aw-outcome">

@@ -5,6 +5,32 @@ import type { SemanticIconId } from '../theme/icon-catalog.js'
 export function rowKey(row: Row) {
   return automationRuleKey(row.ref)
 }
+/** A public title is optional and not unique. Keep the original identifier visible through batch review. */
+export function repeatedTitles(rows: readonly Row[]) {
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const { title } of rows) {
+    if (seen.has(title)) repeated.add(title)
+    seen.add(title)
+  }
+  return repeated
+}
+
+export function ruleReference({ ref }: Row): string {
+  switch (ref.kind) {
+    case 'schedule':
+      return ref.scheduleId
+    case 'progress':
+      return ref.loopId
+    case 'recording':
+      return ref.homeRef + ' / ' + ref.subscriptionId
+    case 'event':
+      return ref.homeRef + ' / ' + ref.subscriptionId + ' / ' + ref.event
+    case 'legacy':
+      return ref.scopeRef + ' / ' + ref.sourceRef
+  }
+}
+
 export function kindOf(row: Row) {
   return row.origin === 'goal' || row.origin === 'heartbeat' ? row.origin : row.ref.kind
 }

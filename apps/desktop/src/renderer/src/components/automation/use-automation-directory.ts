@@ -102,7 +102,9 @@ export function useAutomationDirectory() {
         depth.current.delete(hostId)
         verified.current.delete(hostId)
       }
-      patch({ issue: presentError(error), loading: false, ...(denied ? { page: undefined } : {}) })
+      // A newly authenticated page at this address is not the previously selected receiver.
+      patch({ issue: presentError(error), loading: false,
+        ...(denied ? { page: undefined, connectionKey: String(++generation.current) } : {}) })
     }
   }, [])
   const refresh = useCallback(() => {

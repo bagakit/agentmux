@@ -156,6 +156,7 @@
 .aw-sigil[data-kind=progress] { color:var(--blue) }
 .aw-rule>span { min-width:0; overflow-wrap:anywhere }
 .aw-rule strong { font-size:var(--aw-body); font-weight:560 }
+.aw-reference { display:block; overflow-wrap:anywhere; font-family:var(--font-mono,monospace) }
 .aw-rule strong svg { color:var(--aw-muted); margin-inline-end:6px }
 .aw-rule small { display:block; margin-top:3px; min-width:0 }
 .aw-outcome span { display:flex; gap:5px; align-items:center }

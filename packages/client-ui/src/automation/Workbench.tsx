@@ -10,7 +10,7 @@ import { Batch, type BatchStart } from './Batch.js'
 import { RuleButton, RuleDetail } from './Rule.js'
 import { Sheet } from './Sheet.js'
 import { Timeline, useDisplayTime } from './Timeline.js'
-import { hasTime, kindOf, rowKey, views, presentation } from './display.js'
+import { repeatedTitles, ruleReference, hasTime, kindOf, rowKey, views, presentation } from './display.js'
 import type { AutomationWorkbenchProps, AutomationHostView } from './index.js'
 
 function incomplete(host: AutomationHostView) {
@@ -56,7 +56,7 @@ export function AutomationWorkbench({
   const list = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLElement | null>(null)
   const now = useDisplayTime()
-  const filtered = !!(hostId || query || kind || target || day)
+  const filtered = !!(hostId || query || kind || day)
   const names = useMemo(() => hostNames(hosts), [hosts])
   const scope = useMemo(() => hosts.filter((host) => !hostId || hostId === host.hostId), [hosts, hostId])
   const pages = scope.filter((h) => h.page?.nextCursor)
@@ -67,7 +67,13 @@ export function AutomationWorkbench({
     const keys = new Map(scope.map((host) => [host.hostId, host.connectionKey]))
     const all = scope.flatMap((host) => host.page?.rows ?? [])
     const keyFor = (row: Row) => targetKey(row, keys.get(row.ref.hostId))
-    return { all, keyFor, index: targetIndex(all, keyFor), selectionKey: (row: Row) => rowKey(row) + keyFor(row) }
+    return {
+      all,
+      keyFor,
+      index: targetIndex(all, keyFor),
+      repeated: repeatedTitles(all),
+      selectionKey: (row: Row) => rowKey(row) + keyFor(row),
+    }
   }, [scope])
   const groups = useMemo(() => {
     const search: Query = { scope: { kind: 'authorized' }, view: 'all', query }
@@ -78,9 +84,9 @@ export function AutomationWorkbench({
           (!target || target === row.target.kind || keyFor(row) === target) &&
           (!kind || kindOf(row) === kind) &&
           (!day || (hasTime(row) && localDay(row.nextEligibleAt) === day)) &&
-          (!query || matchesAutomationQuery(search, row)),
+          (!query || matchesAutomationQuery(search, row))
       ),
-      now,
+      now
     )
   }, [directory, target, day, kind, query, now])
   const plan = useMemo(() => agenda(groups.all, now, display), [groups, now, display])
@@ -110,7 +116,7 @@ export function AutomationWorkbench({
       setSelected(directory.selectionKey(row))
       onInspect?.(row)
     },
-    [onInspect, directory],
+    [onInspect, directory]
   )
   function back() {
     setSelected(undefined)
@@ -130,15 +136,13 @@ export function AutomationWorkbench({
       setSelected(undefined)
       switchView('all')
     },
-    [switchView],
+    [switchView]
   )
-  function clear() {
-    setTarget('')
+  function clearFilters() {
     setDay('')
     setHostId('')
     setQuery('')
     setKind('')
-    switchView('all')
   }
   function keyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (
@@ -178,7 +182,7 @@ export function AutomationWorkbench({
     ? t('Reading schedules…', '正在读取安排…')
     : partial
       ? t('No matches in the loaded range.', '已读取范围内没有匹配的安排。')
-      : filtered || view !== 'all'
+      : filtered || target || view !== 'all'
         ? t('No matching schedules.', '没有匹配的安排。')
         : t('No schedules yet.', '还没有安排。')
   return (
@@ -325,8 +329,10 @@ export function AutomationWorkbench({
               <select
                 value={hostId}
                 onChange={(e) => {
-                  setHostId(e.currentTarget.value)
-                  changeTarget('')
+                  const host = e.currentTarget.value
+                  setHostId(host)
+                  const selected = directory.index.targets.get(target)
+                  if (host && selected && selected.row.ref.hostId !== host) changeTarget('')
                 }}
                 aria-label={t('Host', '主机')}
               >
@@ -350,15 +356,20 @@ export function AutomationWorkbench({
                 {t('Next check', '下次检查')}
                 <input type="date" value={day} onChange={(event) => setDay(event.currentTarget.value)} />
               </label>
-              <button type="button" onClick={clear} disabled={!filtered}>
+              <button type="button" onClick={clearFilters} disabled={!filtered}>
                 {t('Clear', '清除筛选')}
               </button>
             </div>
           )}
           <div className="aw-results" ref={list} aria-busy={loading}>
-            {filtered && !filters && (query || day || kind || hostId) && (
-              <button type="button" className="aw-active-filter" onClick={clear}>
-                {[query, day, kind && types[kind as keyof typeof types], hostId && names.get(hostId)]
+            {filtered && !filters && (
+              <button
+                type="button"
+                className="aw-active-filter"
+                aria-label={t('Clear filters', '清除筛选')}
+                onClick={clearFilters}
+              >
+                {[query, day, kind && types[kind as keyof typeof types], hostId && (names.get(hostId) ?? hostId)]
                   .filter(Boolean)
                   .join(' · ')}
                 <Icon name="action.close" size={14} />
@@ -369,6 +380,7 @@ export function AutomationWorkbench({
                 {view === 'all' && plan.headings.has(row) && <h3 className="aw-day">{plan.headings.get(row)}</h3>}
                 <RuleButton
                   row={row}
+                  reference={directory.repeated.has(row.title) ? ruleReference(row) : undefined}
                   selected={current === row}
                   now={now}
                   display={display}
@@ -380,7 +392,16 @@ export function AutomationWorkbench({
             {!rows.length && (
               <div className="aw-empty">
                 <p>{empty}</p>
-                {(filtered || view !== 'all') && <Button onClick={clear}>{t('View all', '查看全部')}</Button>}
+                {(filtered || target || view !== 'all') && (
+                  <Button
+                    onClick={() => {
+                      clearFilters()
+                      changeTarget('')
+                    }}
+                  >
+                    {t('View all', '查看全部')}
+                  </Button>
+                )}
                 {partial && (
                   <Button onClick={() => setSheet('coverage')}>{t('Check host coverage', '查看主机范围')}</Button>
                 )}
