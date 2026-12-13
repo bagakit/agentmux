@@ -63,6 +63,15 @@ an exact current version, start sent order with its local sequence as `anchor`,
 without a topic, range or cursor. Omit `anchor` on continuation. A retired
 version cannot silently jump to a different message.
 
+To import a page of replies from the platform, first confirm the enabled
+source allows full retention and reports `canCollectTopic:true`. Pass its
+`source`, `expectedRevision` and `"topic":{"anchor":SEQUENCE}` to collect,
+using a current message with a recorded thread ID. Do not pass dates or
+`restartWindow`. Check `topicPage` for `received`, `written` and `more`.
+Use the same anchor for the next page. To reopen that topic from its first
+page, include `restart:true` inside `topic`. This does not advance scheduled
+collection or a date import.
+
 For each version, `hooks` shows up to five
 recorded matches by descending receipt ID. `moreHooks:true` means more
 matches exist. Their `at` is the batch creation time. A batch may include later
