@@ -127,6 +127,8 @@ AgentMux 验证 Core、客户端和 ctxmux 的公共行为。不要读取 ctxmux
 
 根 Vitest 配置在测试实际加载工作区包的 `dist` 文件时核验构建身份。包构建记录输入与输出内容的摘要，检查失败会指出需要重建的包。只加载源码的用例可以独立运行。[加载时检查](../../vitest.dist-freshness.ts) · [构建标识](../../scripts/package-build-identity.mjs)
 
+验证桌面持久化时，先核对写入和冷读使用同一份用户数据库。例如，验证 Goal 评审回执丢失后能恢复原请求且不会重发，运行 `pnpm exec vitest run --config apps/desktop/test/vitest.goal-plan-delivery-workflow.config.mts`。[这套配置](../../apps/desktop/test/vitest.goal-plan-delivery-workflow.config.mts)让保存路径走桌面接口。用根配置直接运行[同一用例](../../apps/desktop/test/goal-plan-delivery-workflow.test.tsx)会写入 Web 预览存储，无法据此判断桌面草稿是否丢失。
+
 Security、fuzz 和相关输入、可靠性用例各有分工。按实际运行的用例确认覆盖，不能只看命令名。
 
 - **输入**　公共 recoverable Input、option-like prompt、并发 prompt、Stop 与输入竞争。
