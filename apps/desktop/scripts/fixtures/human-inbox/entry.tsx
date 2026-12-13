@@ -96,6 +96,9 @@ const rows: UserContextResultMap['context.sources']['sources'] = [
   { ...base, source: { ...account, adapterId:'feishu-docx', channelId:'DocRoadmap' }, collectedAt: now, displayName: 'Roadmap',
     retention: 'metadata', latest: { ...events[0]!, text: '', kind: 'document', sequence: 1, at: now - 86400000 } }
 ]
+const savedPage = Array.from({ length: 50 }, (_, i) => ({ ...base, collectedAt: null,
+  source: { ...account, channelId: 'oc_archive_' + i }, displayName: 'Planning ' + (i + 1) }))
+let paged = false
 let collected = false
 let mixed = false
 const other = { ...base, source: { ...account, channelId: 'oc_new' }, displayName: 'New conversation', collectedAt: null }
@@ -110,7 +113,8 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
     const sources = collected ? [{ ...newlySaved, latest: second }, ...rows] : rows
     const list = sources.map(row => row.source.channelId === details.channelId && full ?
       pending ? { ...failed(), latest: withheld } : { ...design, latest: imported ? original : withheld, revision: imported ? 'v3' : 'v2' } : row)
-    data = { sources: 'source' in input ? list.filter(item => item.source.channelId === input.source?.channelId) : list, next: null }
+    if (paged && !('source' in input) && !('after' in input)) data = { sources: savedPage, next: savedPage.at(-1)!.source }
+    else data = { sources: 'source' in input ? list.filter(item => item.source.channelId === input.source?.channelId) : list, next: null }
   }
   else if (method === 'context.history' && 'source' in input && input.source?.channelId === 'C103') {
     if (!('order' in input) || input.order !== 'sent' || !('recent' in input) || !input.recent) throw Error('Expected sent order')
@@ -180,7 +184,7 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
 }
 const proof = { calls, extend() {long=true}, delayNextRead() { holdEarlier = true },
   failRead() { rejectEarlier?.(Error('Could not read earlier messages.')); rejectEarlier = undefined },
-  errors: [] as string[], reset() { topicImported=false; long=false;calls.length = 0; pending = undefined; mixed = false; collected = false; full = false; imported = false; render(++generation) },
+  errors: [] as string[], reset(paginate = false) { paged = paginate; topicImported=false; long=false;calls.length = 0; pending = undefined; mixed = false; collected = false; full = false; imported = false; render(++generation) },
   showMixedHistory() { mixed = true },
   theme(appAppearance: 'light' | 'dark') { updateThemeSelection({ ...config.appearance, appAppearance }) } }
 Object.assign(window, { inboxProof: proof })

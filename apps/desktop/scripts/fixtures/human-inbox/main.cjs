@@ -51,6 +51,13 @@ app.whenReady().then(async () => {
       await capture('sender')
       await press('Escape')
       await until('!document.querySelector(".hi-profile-card")')
+      await click('.hi-log [aria-label="View profile · Maya"]')
+      await click('.hi-profile-card button')
+      await until('document.querySelectorAll(".hi-archive-results [role=article]").length===2')
+      assert.equal(await read('document.querySelectorAll(".hi-profile-card").length'), 0)
+      assert.equal(await read(`document.querySelectorAll('.hi-archive-results [aria-label="View profile · Maya"]').length`), 2)
+      await capture('author')
+      await click('.hi-archive .hi-toolbar .hi-link')
       await click('.hi-log .hi-open-thread')
       await until('document.querySelector("aside.hi-thread")?.textContent.includes("Do we have the final copy?")')
       const back = 'aside.hi-thread button[aria-label="Back to messages"]'
@@ -317,6 +324,19 @@ app.whenReady().then(async () => {
       // Directories for browsing and changing accounts, plus the wide-screen draft round trip. One explicit account lookup.
       assert.equal(calls.filter(method => method === 'context.accounts').length, 3 + 1 + 3 + (width > 720 ? 3 : 0))
       assert.deepEqual(calls.filter(method => /^(context\.collect|context\.source)$/.test(method)), ['context.collect', 'context.source', 'context.collect', 'context.collect', 'context.source', 'context.collect'])
+      await click('button[aria-label^="Space:"]')
+      await until('document.querySelector(".human-context-surface[hidden]")')
+
+      await read('window.inboxProof.reset(true)')
+      await until('!document.querySelector(".human-context-surface")')
+      await click(launcher)
+      await until('document.querySelectorAll(".hi-row").length===50')
+      await type('.hi-rail input', 'Launch')
+      await until('document.querySelectorAll(".hi-row").length===1 && document.querySelector(".hi-row").textContent.includes("Launch planning")')
+      assert.deepEqual(await read('window.inboxProof.calls'), ['context.sources', 'context.sources'])
+      await capture('saved-search')
+      await click('[aria-label="Clear conversation search"]')
+      await until('document.querySelectorAll(".hi-row").length===54')
       await click('button[aria-label^="Space:"]')
       await until('document.querySelector(".human-context-surface[hidden]")')
     }
