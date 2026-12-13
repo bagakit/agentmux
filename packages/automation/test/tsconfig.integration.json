@@ -1,0 +1,21 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node"],
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "paths": {
+      "@agentmux/core": ["../../core/src/index.ts"],
+      "@agentmux/core/*": ["../../core/src/*.ts"],
+      "@agentmux/core/schedule-rpc": ["../../core/src/public-rpc-schedules.ts"],
+      "@agentmux/automation": ["../src/index.ts"],
+      "@agentmux/automation/runtime": ["../src/runtime.ts"],
+      "@agentmux/cadence": ["../../cadence/src/index.ts"]
+    }
+  },
+  "include": [
+    "runtime-cli.test.ts",
+    "../../core/test/automation-inventory.test.ts",
+    "../../../apps/host/test/automation-workspace.test.ts"
+  ]
+}

@@ -38,7 +38,9 @@ function apply({ batchId, planId, items }: BatchPlan) {
 }
 
 it('changes the original schedule and progress only once and retains older receipts across Host recreation', async () => {
-  const f = await open([arrangement('first'), arrangement('second', { everyMs: undefined })])
+  const progress = arrangement('second')
+  delete progress.everyMs
+  const f = await open([arrangement('first'), progress])
   const { rows } = await f.list()
   expect(rows.map(row => row.ref.kind)).toEqual(['schedule', 'progress'])
   expect(rows.map(row => row.title)).toEqual(['Schedule 1', 'Continuous progress 2'])
@@ -139,9 +141,10 @@ it('surfaces Goal, recording and event rules through their original owners witho
   await c.set(true)
   await c.host.automationHooks.call('automation.hook', { ...ref, target, enabled: true,
     rule: { event: 'group', prompt: 'private event instruction', thread: 'shared', debounceMs: 1000, maxWaitMs: 5000, revision: 0 } }, person)
-  const goal = arrangement('goal', { everyMs: undefined, status: 'paused', taskSource: { kind: 'goal', goalId: 'goal-1', alignmentRevision: 1 },
+  const goal = arrangement('goal', { status: 'paused', taskSource: { kind: 'goal', goalId: 'goal-1', alignmentRevision: 1 },
     initialDelivery: { operationId: 'create-goal', prompt: 'private goal', state: 'confirmed', startedAt: 1,
       condition: { expectedRun: { runId: 'run' }, afterSubmissionId: null } } })
+  delete goal.everyMs
   const f = await open([goal], undefined, c.host.readSharing)
   const page = await f.list()
   expect(page.rows.map(row => row.ref.kind)).toEqual(['progress', 'recording', 'event'])

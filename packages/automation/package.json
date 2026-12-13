@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc -p tsconfig.test.json",
     "test": "vitest run --config test/vitest.config.mts",
     "verify": "pnpm --filter @agentmux/cadence build && pnpm run typecheck && pnpm run test && pnpm run build && node --expose-gc --test test/exports.node-test.mjs",
-    "verify:integration": "pnpm -w build:test-dependencies && pnpm -w exec vitest run --maxWorkers=1 packages/core/test/automation-inventory.test.ts packages/client-ui/test/automation-workbench.test.tsx packages/client-ui/test/brand-manifest.test.ts && pnpm -w exec vitest run -c apps/host/test/vitest.automation-workspace.config.mts --maxWorkers=1 && pnpm -w exec vitest run -c apps/desktop/test/vitest.automation.config.mts --maxWorkers=1",
+    "verify:integration": "pnpm -w build:test-dependencies && tsc -p test/tsconfig.integration.json && pnpm -w exec vitest run --maxWorkers=1 packages/core/test/automation-inventory.test.ts packages/client-ui/test/automation-workbench.test.tsx packages/client-ui/test/brand-manifest.test.ts && pnpm -w exec vitest run -c apps/host/test/vitest.automation-workspace.config.mts --maxWorkers=1 && pnpm -w exec vitest run -c apps/desktop/test/vitest.automation.config.mts --maxWorkers=1",
     "prepack": "npm run build"
   },
   "dependencies": {
