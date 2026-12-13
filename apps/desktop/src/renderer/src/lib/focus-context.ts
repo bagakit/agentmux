@@ -1,3 +1,4 @@
+import { focusClipCues, EMPTY_CLIP_CUES, type FocusClipCue } from './focus-work-clips'
 import { agentStatusRefreshAt } from './agent-status-decay'
 import { changedTimelineIds } from './session-timeline-patch'
 import { sessionPresentationReplacementPosition } from './session-presentation'
@@ -268,15 +269,35 @@ function focusConversationFacts(timeline: AgentTimelineSnapshot | undefined, pre
       break
     }
   }
-  const display = timelineSummaryItems(timeline)
-  const records = timeline ? projectConversationSummary({ agentSessionId: timeline.agentSessionId, timeline:
-    display === timeline.items ? timeline : { ...timeline, items: display ?? [] } }) : []
+  const records = timeline ? focusSummaryRecords(timeline) : []
   const { recap, latest } = focusRecordFacts(records, latestId)
   const firstPrompt = firstPromptFromTimeline(timeline)
   const facts: FocusConversationFacts = { items, stream: timeline?.stream, revision: timeline?.revision, sourceHostId: timeline?.sourceHostId, agentSessionId: timeline?.agentSessionId, streamEpoch: timeline?.stream?.epoch,
     recap, latest, ...(firstPrompt === null ? {} : { firstPrompt }) }
   if (timeline) conversationFactsByTimeline.set(timeline, facts)
   return facts
+}
+function focusSummaryRecords(timeline: AgentTimelineSnapshot) {
+  const display = timelineSummaryItems(timeline)
+  return projectConversationSummary({ agentSessionId: timeline.agentSessionId, timeline:
+    display === timeline.items ? timeline : { ...timeline, items: display ?? [] } })
+}
+// Only unopened tracks with visible work ask for this compact projection.
+// Track changes are local. Unrelated directory and preview reads pay no clip cost.
+export function createFocusClipSelector() {
+  let stamp: FocusTimelineStamp | undefined
+  let previous: readonly FocusClipCue[] = EMPTY_CLIP_CUES
+  return (timeline: AgentTimelineSnapshot | undefined) => {
+    if (sameTimelineStamp(stamp, timeline)) return previous
+    stamp = focusTimelineStamp(timeline)
+    const next = timeline && timeline.items.some(item => item.kind === 'user_message' || item.kind === 'assistant_message')
+      ? focusClipCues(focusSummaryRecords(timeline), timeline.agentSessionId) : EMPTY_CLIP_CUES
+    if (previous.length !== next.length || next.some((cue, index) => {
+      const old = previous[index]!
+      return cue.at !== old.at || cue.runId !== old.runId || cue.source !== old.source || cue.text !== old.text || cue.image !== old.image
+    })) previous = next
+    return previous
+  }
 }
 export function focusTimelineReadingFacts(timeline: AgentTimelineSnapshot | undefined): Pick<FocusConversationFacts, 'firstPrompt' | 'recap'> {
   return focusConversationFacts(timeline)

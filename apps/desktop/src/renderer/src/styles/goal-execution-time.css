@@ -105,8 +105,8 @@
   border-radius: 3px;
 }
 .goal-execution-time__key--live::before {
-  background: color-mix(in srgb, var(--green) 28%, var(--surface-2));
-  box-shadow: inset 2px 0 0 var(--green);
+  background: color-mix(in srgb, var(--green) 23%, var(--surface-2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 64%, transparent);
 }
 .goal-execution-time__key--planned::before {
   border: 1px dashed color-mix(in srgb, var(--blue) 78%, var(--line));
@@ -314,7 +314,14 @@ button.goal-execution-time__task {
 [data-previous] .goal-execution-time__task strong { color: var(--text-2); }
 .goal-execution-time__row small, .goal-execution-time__unrecorded { display: block; color: var(--text-3); }
 .goal-execution-time__row .goal-execution-time__activity-focus { display: none; }
-.goal-execution-time__task:focus-visible .goal-execution-time__activity-focus { display: block; color: var(--text-2); }
+.goal-execution-time__task:focus-visible .goal-execution-time__activity-focus,
+.goal-execution-time__activity-focus:has(+ .goal-execution-time__short-request) { display: block; color: var(--green-text); }
+.goal-execution-time__task-copy .goal-execution-time__short-request {
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 @container (width < 620px) {
   .goal-execution-time__rows { --goal-time-gutter: clamp(154px, 39cqw, 218px); }
   .goal-execution-time__row .goal-execution-time__task { padding-inline: 6px; gap: 4px; }
@@ -360,12 +367,30 @@ button.goal-execution-time__task {
 }
 .goal-execution-time__grid path { fill: none; stroke: var(--line); stroke-width: 1; opacity: .48; }
 .goal-execution-time__track {
+  --goal-event-height: calc(26px * var(--goal-event-lanes, 1));
+  --goal-clip-height: 36px;
   position: relative;
   align-self: center;
   margin-inline: var(--goal-time-inset);
-  height: calc(26px * var(--goal-event-lanes, 1));
+  height: var(--goal-event-height);
 }
 .goal-execution-time__track-open { position: absolute; inset: 3px 0 auto; height: 20px; }
+.goal-execution-time__track[data-clip='inline'] {
+  height: max(var(--goal-event-height), var(--goal-clip-height));
+  --goal-event-inset: max(0px, (var(--goal-clip-height) - var(--goal-event-height)) / 2);
+}
+.goal-execution-time__track[data-clip='stacked'] {
+  --goal-clip-inset: var(--goal-event-height);
+  height: calc(var(--goal-event-height) + var(--goal-clip-height) + 4px);
+}
+.goal-execution-time__track[data-clip] .goal-execution-time__track-open {
+  inset-block-start: var(--goal-clip-inset, 0px);
+  height: var(--goal-clip-height);
+}
+.goal-execution-time__track:has(.goal-execution-time__recap) {
+  container-type: inline-size;
+  height: calc(var(--goal-event-height) + 17px);
+}
 .goal-execution-time__track--empty {
   display: flex;
   align-items: center;

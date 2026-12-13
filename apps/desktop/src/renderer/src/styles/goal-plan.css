@@ -3,7 +3,7 @@
 /* Recorded-receipt connector rail: visually distinct from confirmed observed-activity bars. */
 .goal-execution-time__span {
   position: absolute;
-  top: 12px;
+  top: calc(12px + var(--goal-event-inset, 0px));
   height: 2px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--text-3) 44%, var(--line));
@@ -24,7 +24,7 @@
 .goal-execution-time__point {
   position: absolute;
   z-index: 2;
-  inset-block-start: calc(26px * var(--goal-event-lane));
+  inset-block-start: calc(26px * var(--goal-event-lane) + var(--goal-event-inset, 0px));
   display: grid;
   place-items: center;
   width: 26px;
@@ -99,57 +99,80 @@
 .goal-execution-time__milestone[data-goal-time-kind='pass'] { color: var(--green-text); }
 .goal-execution-time__milestone[data-goal-time-kind='changes'] { color: var(--amber-text); }
 .goal-execution-time__milestone[data-goal-time-kind='report'] { color: color-mix(in srgb, var(--blue) 75%, var(--text)); }
-.goal-execution-time__point:is(:hover, :focus-visible, [aria-expanded='true']) .goal-execution-time__milestone {
+.goal-execution-time__point:is(:hover, :focus-visible, [aria-expanded='true']) :is(.goal-execution-time__milestone, .goal-execution-time__recap) {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.goal-execution-time__live {
+/* The report text stays inside its receipt button, clear of every event lane. */
+.goal-execution-time__recap {
+  --recap-width: min(100cqw, 360px);
   position: absolute;
-  inset-block: 0;
-  container: goal-observed-activity / inline-size;
+  top: calc(26px * (var(--goal-event-lanes) - var(--goal-event-lane)));
+  left: min(9px, 13px + 100cqw - var(--goal-event-x) - var(--recap-width));
+  width: max-content;
+  height: 17px;
+  max-width: var(--recap-width);
   overflow: hidden;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--green) 22%, var(--goal-time-row-surface));
-  box-shadow: inset 3px 0 0 var(--green), inset 0 0 0 1px color-mix(in srgb, var(--green) 42%, transparent);
-  color: var(--green-text);
-}
-.goal-execution-time__live::after {
-  position: absolute;
-  inset-block: 2px;
-  inset-inline-end: 1px;
-  border-inline-end: 1px dashed currentColor;
-  opacity: .38;
-  content: '';
-}
-.goal-execution-time__bar-summary {
-  display: none;
-  padding-inline: 9px;
-  overflow: hidden;
-  font-size: var(--fs-meta);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 20px;
+  background: var(--goal-time-row-surface);
+  color: var(--text-2);
+  font: 450 var(--fs-meta)/17px var(--font-sans);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-@container goal-observed-activity (min-width: 104px) {
-  .goal-execution-time__bar-summary { display: block; }
+.goal-execution-time__recap::before {
+  content: '“';
+  color: color-mix(in srgb, var(--blue) 78%, var(--text));
+  font-size: 15px;
+  font-weight: 650;
 }
-.goal-execution-time__planned {
+.goal-execution-time__recap::after { content: '”'; }
+.goal-execution-time__clip {
+  --clip-tint: color-mix(in srgb, var(--green) 82%, var(--blue));
   position: absolute;
-  top: 3px;
-  display: inline-flex;
-  align-items: center;
-  min-width: 2px;
-  height: 20px;
+  inset-block-start: var(--goal-clip-inset, 0px);
+  height: var(--goal-clip-height);
+  container: goal-clip / inline-size;
+  box-sizing: border-box;
   overflow: hidden;
-  padding-inline: var(--sp-2);
-  border: 1px dashed color-mix(in srgb, var(--blue) 78%, var(--line));
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--blue) 7%, transparent);
-  color: var(--text-2);
-  font-size: var(--fs-meta);
-  font-weight: 560;
+  border: 1px solid color-mix(in srgb, var(--clip-tint) 58%, var(--line));
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--clip-tint) 12%, var(--goal-time-row-surface));
+  color: var(--text);
+  font: 480 var(--fs-meta)/17px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.goal-execution-time__track-open .goal-execution-time__clip { inset-block-start: 0; }
+.goal-execution-time__planned {
+  --clip-tint: color-mix(in srgb, var(--blue) 66%, var(--text-3));
+  border-style: dashed;
+}
+.goal-execution-time__clip-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 17px;
+  padding-inline: 6px;
+  background: color-mix(in srgb, var(--clip-tint) 22%, transparent);
+  font-weight: 620;
+}
+.goal-execution-time__clip-heading svg { flex: none; }
+.goal-execution-time__bar-summary,
+.goal-execution-time__clip-copy {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.goal-execution-time__clip-copy { padding-inline: 6px; }
+@container goal-clip (width < 118px) {
+  .goal-execution-time__bar-summary span { display: none; }
+}
+@container goal-clip (width < 74px) {
+  .goal-execution-time__clip-heading { justify-content: center; padding: 0; }
+  .goal-execution-time__bar-summary, .goal-execution-time__clip-copy { display: none; }
+}
+@container goal-clip (width < 14px) {
+  .goal-execution-time__clip-heading svg { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .goal-plan__assignments button,

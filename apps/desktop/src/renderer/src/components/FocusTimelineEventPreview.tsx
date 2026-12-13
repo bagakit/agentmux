@@ -53,6 +53,7 @@ export function FocusTimelineEventPreview({ facts, anchor, onClose, onMouseEnter
     <div className="recent-focus__event-kind">{facts.event}{facts.duration ? <strong>{facts.duration}</strong> : null}</div>
     <p className="recent-focus__event-time">{facts.time}</p>
     <p className="recent-focus__event-project">{facts.project}</p>
+    {facts.excerpt && <p className="recent-focus__event-excerpt" dir="auto">{facts.excerpt}</p>}
     <footer className="recent-focus__event-note">{facts.note}</footer>
   </div></WindowOverlayPortal>
 }

@@ -1,0 +1,74 @@
+import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
+import type { AgentConversationRecord } from '@agentmux/core/conversation'
+import { capturedTimelineExcerpt } from '@agentmux/core/timeline'
+import { capturedClipHints } from './captured-timeline-presentation'
+import type { FocusWorkInterval } from './focus-work-history'
+
+export type FocusClipCue = {
+  at: number
+  runId: string | undefined
+  source: 'Query' | 'Reply'
+  text: string
+  image: boolean
+}
+
+export const EMPTY_CLIP_CUES: readonly FocusClipCue[] = []
+
+/** Use the public conversation attribution. Keep no body, image reference or
+ * resource reader in the track. The time proves coincidence, not causation. */
+export function focusClipCues(records: readonly AgentConversationRecord[], sessionId: string): readonly FocusClipCue[] {
+  const cues: FocusClipCue[] = []
+  for (const record of records) {
+    const { original, author, contentParts, input, recordedAt: at } = record
+    if (record.agentSessionId !== sessionId || at === undefined || !Number.isFinite(at) ||
+        record.role !== 'message' || original.kind === 'deferred' || input?.declaredTrigger) continue
+    const query = record.kind === 'user-message' && author?.kind === 'human'
+    const reply = record.kind === 'assistant-message' && !input && author?.kind === 'agent' && author.agentSessionId === sessionId
+    if (!query && !reply) continue
+    const captured = original.kind === 'captured' ? original.item : undefined
+    const native = original.kind === 'native' ? original.item : undefined
+    const hints = captured && capturedClipHints(captured)
+    if (captured?.contentEligibility === 'private' || captured?.contentEligibility === 'unconfirmed' ||
+        hints?.displaySkipClip || captured?.a2aNotificationId || native?.conversation?.adoptedInput?.trigger ||
+        (reply && (captured && captured.status !== 'complete' || native?.messagePhase === 'progress'))) continue
+    const hidden = (part: typeof contentParts[number]) => part.contentRole !== undefined ||
+      part.contentEligibility === 'private' || part.contentEligibility === 'unconfirmed'
+    if (contentParts.some(hidden) || input?.contentParts.some(hidden) || native?.contentParts.some(hidden)) continue
+    const key = captured?.inputRef ?? native?.conversation?.adoptedInput?.key ?? input?.inputRef
+    if (key && key.agentSessionId !== sessionId) continue
+    const image = !!(input?.inputImages?.length || hints?.displayHasImage ||
+      contentParts.some(part => part.kind === 'resource' && part.resourceType === 'image'))
+    // Parse the complete reading envelope before clipping. Its declaration
+    // is presentation only and never supplies missing author or Run evidence.
+    const body = parseAgentMuxMessagePrefix(record.content)?.body ?? record.content
+    const text = capturedTimelineExcerpt(body)?.replace(/\s+/gu, ' ').trim() || (image ? 'Image attachment' : '')
+    if (text) cues.push({ at, runId: key?.expectedRun.runId ?? hints?.displayRunId, source: query ? 'Query' : 'Reply', text, image })
+  }
+  return cues.length ? cues.sort((a, b) => a.at - b.at) : EMPTY_CLIP_CUES
+}
+
+type ClipSpan = Pick<FocusWorkInterval, 'startAt' | 'endAt' | 'end'> & { run: { runId: string } | undefined }
+
+/** Sweep original, half-open work intervals once. An ambiguous overlap has
+ * no owner unless the original input identifies a unique Run. */
+export function matchFocusClipCues<T extends ClipSpan>(spans: T[], cues: readonly FocusClipCue[], now: number) {
+  const result = new Map<T, FocusClipCue>()
+  if (!cues.length || !spans.length) return result
+  const ordered = spans.filter(span => span.end === 'current' || span.end === 'state-change' || span.end === 'run-ended')
+    .sort((a, b) => a.startAt - b.startAt)
+  const open = new Set<T>()
+  let index = 0
+  for (const cue of cues) {
+    if (cue.at > now) break
+    while (index < ordered.length && ordered[index]!.startAt <= cue.at) open.add(ordered[index++]!)
+    let owner: T | undefined
+    for (const span of open) {
+      if (span.end !== 'current' && (span.endAt === null || span.endAt <= cue.at)) { open.delete(span); continue }
+      if (cue.runId !== undefined && span.run?.runId !== cue.runId) continue
+      if (owner) { owner = undefined; break }
+      owner = span
+    }
+    if (owner && result.get(owner)?.source !== 'Query') result.set(owner, cue)
+  }
+  return result
+}

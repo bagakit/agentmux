@@ -1,3 +1,4 @@
+import type { FocusClipCue } from './focus-work-clips'
 import { formatDuration } from '@agentmux/client-ui/conversation-time'
 import type { AgentFocusHistoryIdentity } from './agent-focus'
 import type { FocusTimeSegment } from './focus-time-window'
@@ -11,6 +12,7 @@ export type FocusTimelineEventFacts = {
   event: string
   time: string
   duration?: string
+  excerpt?: string
   project: string
   note: string
 }
@@ -30,7 +32,7 @@ export function focusVisitFacts(segment: FocusTimeSegment, time: FocusTimeFormat
 }
 
 export function focusWorkingFacts(segment: Pick<FocusWorkInterval, 'startAt' | 'startKnown' | 'endAt' | 'end'>, time: FocusTimeFormatters, identity: AgentFocusHistoryIdentity | undefined,
-  current: { name: string; project?: string | undefined } | undefined, now: number): FocusTimelineEventFacts {
+  current: { name: string; project?: string | undefined } | undefined, now: number, cue?: FocusClipCue): FocusTimelineEventFacts {
   const active = segment.end === 'current' && current !== undefined
   const through = active ? now : segment.endAt
   const complete = segment.end === 'state-change' || segment.end === 'run-ended' || active
@@ -39,6 +41,7 @@ export function focusWorkingFacts(segment: Pick<FocusWorkInterval, 'startAt' | '
   return {
     kind: 'work', name: active ? current.name : identity?.name ?? (current ? `${current.name} · Current Context` : 'Recorded Context'),
     event: 'Working observation',
+    ...(cue ? { excerpt: `${cue.source} · ${time.minuteClock(cue.at)} · ${cue.text}` } : {}),
     time: `${segment.startKnown ? 'Started' : 'Observed'} ${stamp(segment.startAt, time)} → ${active ? 'Now' : known(segment.endAt) ? stamp(segment.endAt, time) : 'End not recorded'}`,
     ...(bounded ? { duration: `${segment.startKnown ? '' : 'Observed for at least '}${formatDuration(through! - segment.startAt)}` } : {}),
     project: active && current.project ? `Current project · ${current.project}` : identity?.project ? `Observed Context project · ${identity.project.name}` : 'Project not recorded',

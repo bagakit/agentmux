@@ -6,7 +6,21 @@ import { stepTitle } from '@agentmux/client-ui/activity-step-summary'
 import type { AgentTimelineItem, AgentTimelineSnapshot, RuntimeEvent } from '../../../shared/contracts'
 
 type CapturedEvent = Extract<RuntimeEvent['event'], { type: 'agent-timeline' }>
-type DisplayItem = AgentTimelineItem & { displayExcerpt?: string; displayPrompt?: string; savedInput?: true }
+type DisplayItem = AgentTimelineItem & {
+  displayExcerpt?: string; displayPrompt?: string; savedInput?: true
+  displayRunId?: string; displayHasImage?: true; displaySkipClip?: true
+}
+
+/** Preserve only presentation hints across compaction, never an upload or input key. */
+export function capturedClipHints(item: DisplayItem) {
+  const runId = item.inputRef?.expectedRun.runId ?? item.displayRunId
+  return {
+    ...(runId ? { displayRunId: runId } : {}),
+    ...(item.inputImages?.length || item.displayHasImage ? { displayHasImage: true as const } : {}),
+    ...(item.displaySkipClip || item.declaredTrigger || (item.inputRef && item.inputRef.agentSessionId !== item.agentSessionId)
+      ? { displaySkipClip: true as const } : {})
+  }
+}
 
 /** Compare and display compact observations without offering them as original bodies. */
 export type CapturedTimelinePresentation = Omit<AgentTimelineSnapshot, 'items'> & { bodyAvailable?: false; items: DisplayItem[] }
@@ -26,6 +40,7 @@ function compactItem(item: AgentTimelineItem, root: string): DisplayItem {
     ...(publicContent ? { publicContent } : {}),
     ...(a2aNotificationId ? { a2aNotificationId } : {}),
     ...(inputOrigin ? { savedInput: true } : {}),
+    ...(kind === 'user_message' ? capturedClipHints(item) : {}),
     ...(displayExcerpt ? { displayExcerpt } : {}),
     ...(displayPrompt ? { displayPrompt } : {}) }
 }
