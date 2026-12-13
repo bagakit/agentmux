@@ -5,22 +5,54 @@ import { api } from '../../lib/api'
 
 export type Conversation = UserContextResultMap['context.sources']['sources'][number]
 export type Message = UserContextResultMap['context.history']['events'][number]
-type Page<T, Cursor> = { items: T[]; next: Cursor | null }
+type CursorOptions = { beforeAt?: number; legacy?: boolean }
+type Page<T, Cursor> = CursorOptions & { items: T[]; next: Cursor | null }
 
-export function readSources(after: ContextSource | undefined): Promise<Page<Conversation, ContextSource>> {
-  return api.userContext.call('context.sources', { previews: true, ...(after && { after }) })
-    .then(({ sources, next }) => ({ items: sources, next }))
+function unsupportedRead(error: unknown) {
+  return !!error && typeof error === 'object' && 'code' in error && error.code === 'INVALID_CONTROL_REQUEST'
 }
 
-export function readMessages(source: ContextSource, after?: number): Promise<Page<Message, number>> {
-  return api.userContext.call('context.history', { source, recent: true, bodies: true, limit: 20, ...(after && { after }) })
-    .then(({ events, next }) => ({ items: events, next }))
+async function conversations(filter: { source: ContextSource; after?: never } | { after?: ContextSource; source?: never }, legacy = false): Promise<Page<Conversation, ContextSource>> {
+  try {
+    const { sources, next } = await api.userContext.call('context.sources', {
+      ...filter, previews: true, ...(!legacy && { order: 'sent' as const })
+    })
+    return { items: sources, next, legacy }
+  } catch (error) {
+    if (legacy || filter.after || !unsupportedRead(error)) throw error
+    return conversations(filter, true)
+  }
+}
+
+export function readSources(after?: ContextSource, _beforeAt?: number, legacy?: boolean) {
+  return conversations(after ? { after } : {}, legacy)
+}
+
+export async function readConversation(source: ContextSource) {
+  const { items } = await conversations({ source })
+  return items[0]
+}
+
+// A rolling upgrade can leave the local Host one protocol behind. Negotiate only
+// the first read. A continuation always uses the order and cursor of that page.
+export async function readMessages(source: ContextSource, after?: number, beforeAt?: number, legacy = false): Promise<Page<Message, number>> {
+  try {
+    const { events, next } = await api.userContext.call('context.history', {
+      source, recent: true, limit: 20, ...(!legacy && { bodies: true as const, order: 'sent' as const }),
+      ...(after !== undefined && { after, ...(!legacy && beforeAt !== undefined && { beforeAt }) })
+    })
+    const last = events.at(-1)
+    return { items: events, next, legacy, ...(!legacy && last && { beforeAt: last.at }) }
+  } catch (error) {
+    if (legacy || after !== undefined || !unsupportedRead(error)) throw error
+    return readMessages(source, undefined, undefined, true)
+  }
 }
 
 // Each instance belongs to a single list. Switching conversations remounts its reader.
 // Retrying a page never appends it twice or discards a successfully loaded prefix.
-export function useInboxPages<T, Cursor>(load: (after?: Cursor) => Promise<Page<T, Cursor>>) {
-  const [request, start] = useState<{ after?: Cursor }>({})
+export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: number, legacy?: boolean) => Promise<Page<T, Cursor>>) {
+  const [request, start] = useState<CursorOptions & { after?: Cursor }>({})
   const [page, show] = useState<Page<T, Cursor>>({ items: [], next: null })
   const [busy, wait] = useState(true)
   const [error, fail] = useState('')
@@ -28,7 +60,7 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor) => Promise<Page<
     let current = true
     wait(true)
     fail('')
-    void load(request.after).then(result => {
+    void load(request.after, request.beforeAt, request.legacy).then(result => {
       if (current) show(last => request.after === undefined ? result : { ...result, items: last.items.concat(result.items) })
     }, cause => {
       if (current) fail(presentError(cause) || 'Could not read this page.')
@@ -36,7 +68,9 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor) => Promise<Page<
     return () => { current = false }
   }, [request, load])
   const refresh = useCallback(() => start({}), [])
-  return { ...page, busy, error, more: () => { if (page.next !== null) start({ after: page.next }) },
+  return { ...page, busy, error, more: () => { if (!busy && page.next !== null) start({
+      after: page.next, ...(page.beforeAt !== undefined && { beforeAt: page.beforeAt }), ...(page.legacy && { legacy: true })
+    }) },
     retry: () => start({ ...request }), refresh }
 }
 

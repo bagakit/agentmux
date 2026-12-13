@@ -2,51 +2,72 @@ import { useState } from 'react'
 import type { ContextRange, HumanSource } from '@agentmux/core'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { CollectionRange, recentDates, SavedSpan } from '../settings/context/CollectionRange'
-import { parseRange, RangeLabel } from '../settings/context/ContextRange'
+import { parseRange, RangeLabel, type RangeDraft } from '../settings/context/ContextRange'
 import { humanConnectorName, larkDocument } from '../settings/context/HumanConnectorCatalog'
 import '../settings/context/context-settings.css'
 
-export type CollectionChoice = { keepText?: boolean; range?: ContextRange }
+export type DateDraft = { revision: string; dates: RangeDraft }
+export type CollectionChoice = { keepText?: boolean; range?: ContextRange; restartWindow?: true; cancelRange?: ContextRange }
 
-/** A date request never displaces an unfinished page. Changing retention requires its own explicit action. */
-export function ConversationCollection({ item, busy, collect, back }: {
+/** Returning from another chat may restore dates, but never approval of a different source revision. */
+export function ConversationCollection({ item, busy, collect, back, draft, onEdit }: {
   item: HumanSource; busy: boolean; collect(choice: CollectionChoice): void; back(): void
+  draft: DateDraft | undefined; onEdit(next: DateDraft): void
 }) {
   const { enabled, source, revision, retention, coverage, range } = item
-  const [original] = useState(revision)
-  const [dates, edit] = useState(() => recentDates(7))
+  const [original, review] = useState(draft?.revision ?? revision)
+  const [dates, edit] = useState(() => draft?.dates ?? recentDates(7))
   const requested = parseRange(dates)
   const document = source.adapterId === larkDocument.id
   const keepText = retention === 'metadata' && !document
-  const pending = coverage === 'partial'
+  const pending = coverage === 'partial' || item.more || !!item.issue
   const changed = revision !== original
+  function update(next: RangeDraft) {
+    edit(next)
+    onEdit({ revision, dates: next })
+  }
+
   return <div className="hi-import context-settings" role="region" aria-label="Collection settings">
-    <h3>{!enabled ? 'Collection paused' : document ? 'Document updates' :
-      keepText ? 'Save message text' : 'Collect by date'}</h3>
-    <p className="hi-source-keys">
-      <span>{humanConnectorName(source.adapterId)} account · <bdi>{source.accountId}</bdi></span>
-      <span>{document ? 'Document' : 'Chat'} · <bdi>{source.channelId}</bdi></span>
-      {item.collectedAt !== null && <span>Last successful check {new Date(item.collectedAt).toLocaleString()}</span>}
-    </p>
+    <div className="hi-import-title">
+      <h3>{!enabled ? 'Collection paused' : document ? 'Document updates' :
+        pending ? 'Unfinished collection' : keepText ? 'Save message text' : 'Collect by date'}</h3>
+      <Button onClick={back}>Back to chat</Button>
+    </div>
     {document ? <p>Only the latest edit time and editor are available.</p> : <>
       <SavedSpan span={item.savedSpan} />
       {enabled && keepText && <p className="hi-notice">Importing saves available message text on this Host for this and future checks. Existing Mote permissions still apply.</p>}
     </>}
-    {changed ? <p role="alert">This source changed. Reopen these settings to review the current version.</p>
-      : !enabled ? <p>Turn collection back on in Manage sources to read new messages.</p>
+    {changed ? <p role="alert">This source changed. Review the account and collection settings before continuing.
+      <Button onClick={() => { review(revision); update(dates) }}>Keep dates for this version</Button>
+    </p> : !enabled ? <p>Turn collection back on in Manage sources to read new messages.</p>
       : !document && <fieldset disabled={busy}>
-        {pending ? <p>{range ? <>Pending dates · <RangeLabel range={range} /></> : 'A regular check is unfinished.'} Finish this check before choosing other dates.</p> :
-        <>
-          <p>Import all pages for these dates. You can pause after any page. Regular checks keep their place.</p>
-          <CollectionRange value={dates} onChange={edit} />
+        {pending ? <>
+          <p>{range ? <>Pending dates · <RangeLabel range={range} /></> : 'A regular check is unfinished.'}</p>
+          <div className="context-actions hi-actions">
+            <Button variant="primary" onClick={() => collect({ keepText })}>
+              {keepText ? 'Enable full messages and continue' : item.issue ? 'Retry this page' : 'Continue collection'}
+            </Button>
+          </div>
+          {range && <div className="hi-stop">
+            <p>Stop this backfill to choose different dates. Saved messages and regular collection progress stay in place.</p>
+            <Button onClick={() => collect({ cancelRange: range })}>Stop this backfill</Button>
+          </div>}
+        </> : <>
+          <p>Collect all pages for these dates. You can pause after any page. Regular checks keep their place.</p>
+          <CollectionRange value={dates} onChange={update} />
+          <div className="context-actions hi-actions">
+            <Button variant="primary" disabled={!requested}
+              onClick={() => requested && collect({ keepText, range: requested })}>
+              {keepText ? 'Enable full messages and import' : 'Collect date range'}
+            </Button>
+          </div>
         </>}
-        {(!pending || keepText) && <div className="context-actions hi-actions">
-          <Button variant="primary" disabled={!pending && !requested}
-            onClick={() => collect({ keepText, ...(!pending && requested && { range: requested }) })}>
-            {keepText ? pending ? 'Enable full messages and continue' : 'Enable full messages and import' : 'Collect date range'}
-          </Button>
-        </div>}
       </fieldset>}
-    <Button onClick={back}>Back to chat</Button>
+    <details className="hi-source-keys">
+      <summary>{humanConnectorName(source.adapterId)} · Account and {document ? 'document' : 'chat'} IDs</summary>
+      <p>Account · <bdi>{source.accountId}</bdi></p>
+      <p>{document ? 'Document' : 'Chat'} · <bdi>{source.channelId}</bdi></p>
+    </details>
+    {item.collectedAt !== null && <p className="hi-checked">Last successful check {new Date(item.collectedAt).toLocaleString()}</p>}
   </div>
 }

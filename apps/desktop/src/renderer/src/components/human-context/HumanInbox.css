@@ -92,7 +92,7 @@
 .hi-identity > span:first-child { min-width: 0; }
 .hi-identity svg { flex: none; }
 .hi-identity:hover, .hi-identity[aria-expanded="true"] { color: var(--text); }
-.hi-collect-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; }
+.hi-collect-actions { display: flex; max-width: 50%; flex-wrap: wrap; gap: 8px; justify-content: end; }
 .hi-reading-pane:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .hi-import.context-settings {
   max-width: none; overflow-y: auto; overflow-wrap: anywhere; padding: clamp(14px, 3vw, 30px) max(18px, calc((100% - 620px) / 2));
@@ -102,14 +102,24 @@
 .hi-import > button, .hi-import > p { margin-top: 12px; }
 .hi-import.context-settings fieldset { margin-top: 16px; }
 .hi-import h3 { font-size: 18px; letter-spacing: -.02em; }
-.hi-import .hi-source-keys { color: var(--hi-muted); font-size: 12px; display: grid; gap: 4px; }
+.hi-import-title, .hi-stop { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.hi-stop { border-top: 1px solid var(--line-soft); margin-top: 20px; padding-top: 16px; }
+.hi-import .hi-source-keys, .hi-import .hi-checked { color: var(--hi-muted); font-size: 12px; }
+.hi-source-keys { border-top: 1px solid var(--line-soft); margin-top: 20px; padding-top: 14px; }
+.hi-source-keys summary { cursor: pointer; }
+.hi-source-keys summary:hover { color: var(--text); }
+.hi-source-keys p { padding-top: 6px; }
+.hi-rows > p button { margin-top: 8px; }
+.hi-retry-mark { color: var(--text); font-weight: 600; }
+.human-inbox button.hi-row:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
+.hi-identity:hover .hi-scope { color: var(--text); }
 .hi-source-keys bdi { color: var(--text); }
 .hi-import .hi-notice { padding: 10px 14px; background: var(--green-bg); border-radius: 9px; }
 .hi-import .hi-actions { display: flex; flex-wrap: wrap; margin-top: 16px; gap: 10px; }
 .human-inbox .hi-back { display: none; }
 @media (max-width: 850px) {
   .hi-room-head { flex-wrap: wrap; }
-  .hi-collect-actions { width: 100%; justify-content: start; }
+  .hi-collect-actions { width: 100%; max-width: none; justify-content: start; }
 }
 @media (max-width: 720px) {
   .human-inbox { grid-template-columns: minmax(0, 1fr); }

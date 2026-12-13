@@ -1,0 +1,96 @@
+import { useEffect, useRef, useState } from 'react'
+import { presentError } from '@agentmux/client-ui/error-presentation'
+import { api } from '../../lib/api'
+import { sourceKey } from '../settings/context/ContextConversation'
+import type { CollectionChoice } from './ConversationCollection'
+import { readConversation, type Conversation } from './inboxPages'
+
+type Receipt = { item: Conversation; message: string; state: 'collecting' | 'failed' | 'saved' | 'opened'; refreshed?: boolean }
+
+export function useConversationCollection() {
+  const [receipts, report] = useState(new Map<string, Receipt>())
+
+  // Keep the page cursor and every other conversation intact while this source changes.
+  function remember(receipt: Receipt) {
+    const key = sourceKey(receipt.item.source)
+    report(last => new Map(last).set(key, receipt))
+    if (receipt.state === 'collecting') return
+    void readConversation(receipt.item.source).then(item => {
+      if (item) report(last => last.get(key) === receipt ? new Map(last).set(key, { ...receipt, item, refreshed: true }) : last)
+    }, () => { /* The original receipt remains valid even if the optional preview cannot refresh. */ })
+  }
+
+  const imports = useRef(new Map<string, AbortController>())
+  useEffect(() => {
+    const active = imports.current
+    return () => { for (const job of active.values()) job.abort() }
+  }, [])
+
+  async function collectPage(item: Conversation, choice: CollectionChoice = {}) {
+    const { source } = item
+    const id = sourceKey(source)
+    if (!item.enabled || imports.current.has(id)) return
+    const job = new AbortController()
+    imports.current.set(id, job)
+    remember({ item, message: '', state: 'collecting' })
+    let confirmed = item
+    let received = 0, written = 0, pages = 0
+    const progress = () => pages ? pages + (pages === 1 ? ' page' : ' pages') + ' · ' + written + ' saved. ' : ''
+    const enable = choice.keepText && item.retention === 'metadata'
+    try {
+      if (choice.cancelRange) {
+        const result = await api.userContext.call('context.source', {
+          source, enabled: true, retention: item.retention, expectedRevision: item.revision, cancelRange: choice.cancelRange
+        })
+        remember({ item: result, message: 'Backfill stopped. Saved messages kept.', state: 'opened' })
+        return
+      }
+      if (enable) {
+        confirmed = await api.userContext.call('context.source', {
+          source, enabled: true, retention: 'full', expectedRevision: item.revision
+        })
+      }
+      // Each response owns the next revision. Never resubmit dates, retry an uncertain write or
+      // start another check beyond the finite window chosen by the user.
+      while (!job.signal.aborted) {
+        const { page, ...updated } = await api.userContext.call('context.collect', {
+          source, expectedRevision: confirmed.revision, ...(!pages && choice.range && { range: choice.range }),
+          ...(!pages && choice.restartWindow && { restartWindow: true })
+        })
+        if (updated.issue) {
+          remember({ item: updated, message: progress() + updated.issue, state: 'failed' })
+          return
+        }
+        if (!page) {
+          remember({ item: updated, state: 'opened', message: progress() + 'No page receipt. Showing the latest saved messages.' })
+          return
+        }
+        pages++
+        received += page.received
+        written += page.written
+        const counts = !received ? 'No records returned'
+          : received + ' received · ' + (written ? written + ' new or updated' : 'No changes')
+        const more = updated.more && updated.coverage === 'partial' && updated.revision !== confirmed.revision
+        if (!more || job.signal.aborted) {
+          remember({ item: updated, message: (more ? 'Paused · ' : '') + counts, state: 'saved' })
+          return
+        }
+        confirmed = updated
+        remember({ item: updated, message: pages + (pages === 1 ? ' page · ' : ' pages · ') + counts, state: 'collecting' })
+      }
+      remember({ item: confirmed, message: 'Import paused.', state: 'opened' })
+    } catch (error) {
+      const reason = presentError(error) || 'Check the original source.'
+      const message = enable && confirmed !== item ? 'Full messages enabled. Import unconfirmed. ' + reason : reason
+      remember({ item: confirmed, message: progress() + message, state: 'failed' })
+    } finally {
+      imports.current.delete(id)
+    }
+  }
+
+  function refresh() {
+    report(last => new Map([...last].filter(([, receipt]) => receipt.state === 'collecting')))
+  }
+
+  return { receipts, remember, collectPage, refresh, pause: (id: string) => imports.current.get(id)?.abort() }
+}
