@@ -3,6 +3,7 @@ import { lstat, opendir, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { AgentMuxError } from '../errors.js'
 import { NativeJsonlHistoryReader } from '../native-jsonl-history-reader.js'
+import { observeRecoveryFileRevision, recoveryFileRevision } from '../storage-snapshot.js'
 import type { AgentNativeSessionCatalog, AgentProviderNativeSessionListContext } from '../types.js'
 
 export function nativeCatalogIssue(error: unknown): AgentNativeSessionCatalog['issues'][number] {
@@ -27,9 +28,70 @@ export async function* nativeCatalogFiles(root: string, context: AgentProviderNa
   }
 }
 
-export async function readNativeCatalogFile<T>(providerId: string, path: string,
+type TranscriptIdentity = { id: string; cwd: string; createdAt: number }
+type IdentityRead = { version: string; value: TranscriptIdentity; revision: string; updatedAt: number }
+export type NativeIdentityObservation = {
+  providerId: string; path: string; prior?: IdentityRead; current?: IdentityRead
+  staged?: { file: string; version: string | undefined }
+}
+// The private symbol follows the Provider's in-process context through both checks.
+// Ordinary catalog, resume and wire calls cannot inject an observation by field name.
+export const nativeIdentityObservation = Symbol('native-recovery-identity')
+
+async function readerVersion(path: string, reader: NativeJsonlHistoryReader) {
+  try {
+    const held = await reader.observedFileVersion()
+    return held && await observeRecoveryFileRevision(path, held)
+  } catch { return undefined }
+}
+
+/** Only the backup's original transcript qualifies. List and Resume have no such observation. */
+export async function readNativeCatalogFile(providerId: string, path: string,
+  context: AgentProviderNativeSessionListContext & { [nativeIdentityObservation]?: NativeIdentityObservation },
+  read: (reader: NativeJsonlHistoryReader) => Promise<TranscriptIdentity | null>) {
+  const scope = context[nativeIdentityObservation]
+  if (!scope || scope.providerId !== providerId || scope.path !== path)
+    return readCatalogMetadata(providerId, path, context, read)
+  const before = scope.current?.version
+  const saved = scope.current ?? scope.prior
+  let metadata: { value: TranscriptIdentity | null; revision: string; updatedAt: number }
+  if (saved && await recoveryFileRevision(path).catch(() => undefined) === saved.version) {
+    context.signal.throwIfAborted()
+    scope.current = saved
+    metadata = saved
+  } else {
+    delete scope.current
+    let version: string | undefined
+    metadata = await readCatalogMetadata(providerId, path, context, async reader => {
+      const initial = await readerVersion(path, reader)
+      const value = await read(reader)
+      if (initial && value && await readerVersion(path, reader) === initial) version = initial
+      return value
+    })
+    if (version && metadata.value) {
+      const { id, cwd, createdAt } = metadata.value
+      scope.current = { ...metadata, value: { id, cwd, createdAt }, version }
+    }
+  }
+  // A live transcript may advance on both sides of the cut, or temporarily
+  // belong to another Session. Use the same Provider parser on the private
+  // snapshot only if neither observation proves which bytes were captured.
+  const staged = scope.staged
+  if (staged && metadata.value && !(staged.version && (staged.version === before || staged.version === scope.current?.version))) {
+    const selected = await readCatalogMetadata(providerId, staged.file, context, read).catch(error => {
+      context.signal.throwIfAborted()
+      if (!(error instanceof AgentMuxError)) throw error
+      throw new AgentMuxError('The captured transcript could not be qualified.', 'RECOVERY_NATIVE_COHORT_CHANGED', error.code)
+    })
+    if (!selected.value || selected.value.id !== metadata.value.id || selected.value.cwd !== metadata.value.cwd)
+      throw new AgentMuxError('The captured transcript belongs to another original source.', 'RECOVERY_NATIVE_COHORT_CHANGED')
+  }
+  return metadata
+}
+
+async function readCatalogMetadata(providerId: string, path: string,
   context: AgentProviderNativeSessionListContext,
-  read: (reader: NativeJsonlHistoryReader) => Promise<T>): Promise<{ value: T; revision: string; updatedAt: number }> {
+  read: (reader: NativeJsonlHistoryReader) => Promise<TranscriptIdentity | null>) {
   const before = await lstat(path)
   if (!before.isFile()) throw new AgentMuxError('Native conversation metadata must be an original regular file.', 'INVALID_AGENT_NATIVE_RESUME_SOURCE')
   const revision = (metadata: typeof before): string => createHash('sha256')

@@ -337,11 +337,18 @@ async function isSqliteFile(path: string): Promise<boolean> {
   finally { await file.close() }
 }
 
-export async function recoveryFileRevision(path: string): Promise<string | undefined> {
+export function recoveryFileRevision(path: string): Promise<string | undefined> {
+  return observeRecoveryFileRevision(path)
+}
+
+/** Match the file that was parsed, even if its name was temporarily rebound. */
+export async function observeRecoveryFileRevision(path: string, held?: { attributes: BigIntStats; generation: number | undefined }): Promise<string | undefined> {
   const attributes = await lstat(path, { bigint: true })
   if (!attributes.isFile()) invalid('The original recovery member is not a regular file.')
   const original = stamp(attributes)
+  if (held && original !== stamp(held.attributes)) return
   if (process.platform !== 'darwin') return original
+  if (held) return held.generation === undefined ? undefined : original + ':' + held.generation
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const generation = dataGeneration(file)
@@ -370,10 +377,16 @@ export function directoryRevision(members: readonly RecoveryCaptureMember[]): st
 }
 
 /** Capture the original file through its owner, reusing confirmed regular-file versions only. */
-export async function captureRecoveryFile(member: RecoveryCaptureIdentity, file: string, format: 'file' | 'sqlite' | 'detect',
+export function captureRecoveryFile(member: RecoveryCaptureIdentity, file: string, format: 'file' | 'sqlite' | 'detect',
   reuse?: RecoveryFileReuse, automatic = false): Promise<RecoveryCaptureMember> {
+  return captureObservedRecoveryFile(member, file, format, reuse, automatic)
+}
+
+export async function captureObservedRecoveryFile(member: RecoveryCaptureIdentity, file: string, format: 'file' | 'sqlite' | 'detect',
+  reuse?: RecoveryFileReuse, automatic = false, observedVersion?: string): Promise<RecoveryCaptureMember> {
   if (reuse && format !== 'sqlite') {
-    const revision = await recoveryFileRevision(member.target)
+    // The metadata reader can supply the first probe. Still check the original after object verification.
+    const revision = observedVersion ?? await recoveryFileRevision(member.target)
     const retained = revision === undefined ? undefined : await reuse(member, revision)
     if (retained && revision !== undefined) {
       if (await recoveryFileRevision(member.target) !== revision)

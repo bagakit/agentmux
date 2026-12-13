@@ -20,12 +20,13 @@ type CatalogReader = {
 export type ResumeContext = CatalogContext & { source: NativeResumeSource }
 export type RecoveryContext = CatalogContext & { workspacePath: string; transcriptPath?: string; source: { providerId: string; nativeSessionId: string } }
 
+type TranscriptIdentity = { id: string; cwd: string; createdAt: number }
 export type NativeCatalogServices = {
   AgentMuxError: NativeProviderError
   normalizeNativeSessionId: (value: unknown) => string | undefined
   assertNativeCatalogPath: (path: string, roots: readonly string[]) => Promise<void>
   nativeCatalogFiles: (root: string, context: CatalogContext, issues: CatalogIssue[], accepts: (name: string) => boolean) => AsyncGenerator<string>
   nativeCatalogIssue: (error: unknown) => CatalogIssue
-  readNativeCatalogFile: <T>(providerId: string, path: string, context: CatalogContext,
-    read: (reader: CatalogReader) => Promise<T>) => Promise<{ value: T; revision: string; updatedAt: number }>
+  readNativeCatalogFile: (providerId: string, path: string, context: CatalogContext,
+    read: (reader: CatalogReader) => Promise<TranscriptIdentity | null>) => Promise<{ value: TranscriptIdentity | null; revision: string; updatedAt: number }>
 }

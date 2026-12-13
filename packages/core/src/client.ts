@@ -5,7 +5,7 @@ import { parseAgentCreationCancellation, type AgentCreationCancellationInput, ty
 import { goalApprovalObservation, parseGoalApprovalAttribution } from './goal-approval.js'
 import { parseCreationResolveInput, type AgentMuxCreationResolveInput } from './agent-creation-resolution.js'
 import { assertPreparedAgentBinding } from './agent-prepared-resume.js'
-import { captureRecoveryFile, directoryRevision, providerSource, recoveryDigest, recoverySourceCapture, type RecoverySource, type RecoveryCaptureMember, type RecoveryGap } from './storage-snapshot.js'
+import { captureObservedRecoveryFile, directoryRevision, providerSource, recoveryDigest, recoverySourceCapture, type RecoverySource, type RecoveryCaptureMember, type RecoveryGap } from './storage-snapshot.js'
 import { coreJournalRecoverySource } from './storage-recovery-sources.js'
 import { parseInputInitialization } from './agent-initialization.js'
 import { invalidateSubagentSource, agentHasActiveSubagents, agentSubagentActivityUnconfirmed, subagentScopeMatches } from './agent-subagent-state.js'
@@ -120,7 +120,7 @@ import { normalizeAgentInteractionResponse } from './agent-interaction.js'
 import { currentNativeMainHook, hasCurrentNativeMainBinding, hasSelectedNativeTarget, nativeActivitySourceConflicted, nativeMemberActivityMatches, nativeTargetSourceUnconfirmed, resolveNativeSessionWitness } from './agent-native-source.js'
 import { parseAgentNativeSessionConfirmation } from './agent-native-session-confirmation.js'
 import { parseAgentNativeResumeSource } from './agent-native-sessions.js'
-import { nativeCatalogIssue } from './providers/native-session-catalog-files.js'
+import { nativeCatalogIssue, nativeIdentityObservation, type NativeIdentityObservation } from './providers/native-session-catalog-files.js'
 import { retainedHookEnvironment } from './providers/shared.js'
 import { prepareManagedHookRuntime, reclaimManagedHookInterpreters, type ManagedHookLaunch, type ManagedHookRuntime, type ManagedHookRuntimeUse } from './managed-hook-runtime.js'
 import { agentForkIdentityReminder, assertAgentForkSource, parseAgentForkSource } from './agent-fork.js';
@@ -4420,6 +4420,8 @@ export class AgentMuxClient {
 
   /** Original durable source contributions, independent of Native connection or any Run control. */
   storageRecoverySources(): RecoverySource[] {
+    // Only an immediately preceding, successfully selected transcript can supply a hint.
+    let priorIdentities = new Map<string, NativeIdentityObservation>()
     const root = this.agentSessionStorePath() ? dirname(this.agentSessionStorePath()!) : this.kernel.stateDirectory
     return [this.nativeCreationAdmission().storageRecoverySource(), coreJournalRecoverySource('core.journals', ['agent-execution', 'execution-helpers', 'terminal-recoveries', 'run-control-operations',
       'delivery-attempts', 'native-source-snapshots', 'agent-timelines'].map(name => join(root, name))),
@@ -4427,6 +4429,7 @@ export class AgentMuxClient {
       { id: providerSource, subscribe: changed => this.publisher.onStatusEvent(event => {
           if (event.type === 'agent-session' || event.type === 'agent-session-record-deleted' || event.type === 'run-removed') changed()
         }), ...recoverySourceCapture(async (directory, reuseFile) => {
+        const identities = new Map<string, NativeIdentityObservation>()
         const members: RecoveryCaptureMember[] = [], gaps: RecoveryGap[] = []
         const cut = this.store instanceof AgentMuxFileAgentSessionStore ? await this.store.readProviderRecoverySources() : undefined
         if (cut) gaps.push(...cut.gaps)
@@ -4438,18 +4441,25 @@ export class AgentMuxClient {
           if (!history || handle?.kind !== 'provider') { gaps.push({ sourceId: providerSource, memberId: id, code: 'RECOVERY_NATIVE_LOCATOR_UNAVAILABLE' }); continue }
           try {
             const provider = this.providers.get(history.providerId), options = await this.sessionExecutorOptions<AgentSessionHistoryPageOptions>(history, {}, id)
-            const context = { agentSessionId: id, source: { providerId: history.providerId, nativeSessionId: handle.sessionId },
+            const prior = priorIdentities.get(id)
+            const identity: NativeIdentityObservation = { providerId: history.providerId, path: handle.transcriptPath ?? '' }
+            if (prior?.current && prior.providerId === identity.providerId && prior.path === identity.path) identity.prior = prior.current
+            const context = { [nativeIdentityObservation]: identity, agentSessionId: id, source: { providerId: history.providerId, nativeSessionId: handle.sessionId },
               workspacePath: history.workspacePath, command: resolveAgentExecutable(options.commandOverride, provider.executable),
               args: options.args ?? [], env: options.env ?? {}, limit: 1, signal: new AbortController().signal,
               ...(handle.transcriptPath ? { transcriptPath: handle.transcriptPath } : {}) }
             const cohort: Awaited<ReturnType<NonNullable<AgentProvider['recoveryFiles']>>> = provider.recoveryFiles ? await provider.recoveryFiles(context) : { files: handle.transcriptPath ?
               [{ id: 'retained-transcript', path: handle.transcriptPath, format: 'file' as const }] : [], gaps: ['RECOVERY_NATIVE_COHORT_UNQUALIFIED'] }
             for (const code of cohort.gaps) gaps.push({ sourceId: providerSource, memberId: id, code })
-            const cohortStart = members.length
+            const cohortStart = members.length, before = identity.current?.version
             for (const native of cohort.files) {
               const memberId = JSON.stringify([id, native.id]), file = join(directory, recoveryDigest(memberId))
               try {
-                members.push(await captureRecoveryFile({ id: memberId, target: native.path, kind: 'file' }, file, native.format, reuseFile))
+                const transcript = native.format === 'file' && native.path === identity.path
+                const member = await captureObservedRecoveryFile({ id: memberId, target: native.path, kind: 'file' }, file, native.format, reuseFile,
+                  false, transcript ? before : undefined)
+                if (transcript && 'file' in member) identity.staged = { file, version: member.revision }
+                members.push(member)
               } catch (error) { gaps.push({ sourceId: providerSource, memberId, code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_NATIVE_SOURCE_UNAVAILABLE' }) }
             }
             try { await cohort.assertCurrent?.() }
@@ -4457,10 +4467,13 @@ export class AgentMuxClient {
               members.length = cohortStart
               throw error
             }
+            if (identity.current && members.length > cohortStart)
+              identities.set(id, { providerId: identity.providerId, path: identity.path, current: identity.current })
             const binding = cut?.bindings.get(id)
             if (binding && members.length > cohortStart) bindings.set(id, binding)
           } catch (error) { gaps.push({ sourceId: providerSource, memberId: id, code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_NATIVE_SOURCE_UNAVAILABLE' }) }
         }
+        priorIdentities = identities
         return { revision: directoryRevision(members), members, gaps, ...(bindings.size && { bindingDigests: Object.fromEntries(bindings) }) }
       }) }]
   }

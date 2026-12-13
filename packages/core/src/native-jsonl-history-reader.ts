@@ -175,6 +175,13 @@ export class NativeJsonlHistoryReader {
   /** The opened descriptor's identity; a preceding path stat cannot identify this reader. */
   get sourceIdentity(): Readonly<{ dev: number; ino: number }> { return { ...this.identity } }
 
+  /** A path can be replaced between lookup and open. Only qualify the bytes this reader actually saw. */
+  async observedFileVersion() {
+    const generation = observedDataGeneration(this.file)
+    const attributes = await this.file.stat({ bigint: true })
+    if (attributes.size === BigInt(this.cut)) return { attributes, generation }
+  }
+
   static async open(
     context: NativeJsonlReaderContext,
     budget?: NativeHistoryReadBudget
