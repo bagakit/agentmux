@@ -7,6 +7,7 @@ import type { ContinuousProgressLoopStore } from './continuous-progress-loop-sto
 export type BatchMutation = {
   check(loop: ContinuousProgressLoop): void
   confirm(loop: ContinuousProgressLoop, db: DatabaseSync): void
+  committed(): Promise<boolean>
 }
 type ReceiptItem = BatchReceipt['items'][number]
 type Outcome = Pick<ReceiptItem, 'status' | 'reasonCode'>

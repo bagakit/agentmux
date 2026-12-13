@@ -30,12 +30,19 @@ export function createAutomationAgentOwner(client: () => AgentMuxClient) {
       if (!binding) throw new AgentMuxError('The original Automation Agent is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
       return await execution(owner, binding)
     },
-    async readScope(target: ContinuousProgressTarget): Promise<AutomationAgentScope | undefined> {
+    async readScope(target: ContinuousProgressTarget, batchAgentId?: string): Promise<AutomationAgentScope | undefined> {
       if (target.hostId !== 'local') return undefined
       const binding = await client().readAgentIdentityForSession(target.agentSessionId)
-      if (binding?.currentSessionId !== target.agentSessionId) return undefined
-      if (!binding.currentTarget) throw new AgentMuxError('The Agent’s current Automation execution is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
-      return sameContinuousProgressTarget(binding.currentTarget, target) ? { agentId: binding.agentId, target: binding.currentTarget } : undefined
+      if (!binding) return undefined
+      // A saved address can identify the original local user's rule across succession.
+      // A caller using the predecessor Session itself never inherits that authority.
+      const successor = binding.currentSessionId !== target.agentSessionId
+      if (successor && batchAgentId !== binding.agentId) return undefined
+      const current = binding.currentTarget
+      if (!current) throw new AgentMuxError('The Agent’s current Automation execution is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
+      if (successor ? current.agentSessionId !== binding.currentSessionId || current.hostId !== target.hostId ||
+        current.workspacePath !== target.workspacePath : !sameContinuousProgressTarget(current, target)) return undefined
+      return { agentId: binding.agentId, target: current }
     }
   }
 }

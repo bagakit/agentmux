@@ -1,7 +1,8 @@
 import type { BatchMutation } from './automation-batches.js'
 import type { TimingSource } from './automation-catalog.js'
-import { conversationKey } from './automation-conversation.js'
+import { agentContentionTarget, conversationContentionTarget } from './automation-contention.js'
 import type { AutomationTarget } from '@agentmux/cadence'
+import { isAutomationTime } from '@agentmux/automation'
 import { AutomationRuntime } from '@agentmux/automation/runtime'
 import { decideAutomationProgress, resolveGoalLoopExecution } from './goal-loop-execution.js'
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
@@ -280,7 +281,7 @@ export class ContinuousProgressLoopManager {
   timingSource(): TimingSource | undefined { return this.running ? this.scheduler : undefined }
   private async assertBatchTarget(loop: ContinuousProgressLoop): Promise<void> {
     if (loop.moteWork?.kind === 'internal' && await this.moteScheduleScope?.(loop.moteWork.mote)) return
-    if (!loop.targetAgentId || (await this.automationAgents?.readScope(loop))?.agentId !== loop.targetAgentId)
+    if (!loop.targetAgentId || (await this.automationAgents?.readScope(loop, loop.targetAgentId))?.agentId !== loop.targetAgentId)
       throw new AgentMuxError('The original Automation Agent is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
   }
   private readonly onWake = () => {
@@ -841,8 +842,12 @@ export class ContinuousProgressLoopManager {
   private scheduleCreationKey(operationId: string): string { return 'create:' + operationId }
   private contentionTarget(loop: ContinuousProgressLoop): AutomationTarget {
     const work = loop.moteWork ?? workspaceScheduleThread(loop)
-    if (!work) return loop.targetAgentId ? ['agent', loop.hostId, loop.targetAgentId] : ['agent-session', loop.hostId, loop.agentSessionId]
-    if (work.kind === 'internal' || work.kind === 'workspace') return ['mote-schedule-thread', loop.hostId, conversationKey(work,loop.loopId,loop.nextCheckAt)]
+    // A Thread attached to an existing Agent uses that Agent's current Session.
+    // Keep its saved Thread identity for dispatch and receipt reconciliation.
+    if (loop.targetAgentId && (!work || loop.threadSpace || loop.threadMigration))
+      return agentContentionTarget(loop.hostId, loop.targetAgentId)
+    if (!work) return ['agent-session', loop.hostId, loop.agentSessionId]
+    if (work.kind === 'internal' || work.kind === 'workspace') return conversationContentionTarget(loop.hostId, work, loop.loopId, loop.nextCheckAt)
     if (work.kind === 'group') return ['mote-group', loop.hostId, work.groupId]
     return ['mote-direct', loop.hostId, ...[work.mote.spaceId, work.peer.spaceId].sort()]
   }
@@ -1248,7 +1253,7 @@ export class ContinuousProgressLoopManager {
       if (!this.futureInputs) throw new AgentMuxError('The connected Host cannot save future-message admission. The Agent and manual input remain available.', 'SCHEDULE_INPUT_OWNER_UNAVAILABLE')
       if (p.checkIn && this.list().some(loop => loop.checkIn && loop.status !== 'stopped' && ['hostId','agentSessionId','providerId','workspacePath'].every(key => loop[key as keyof ContinuousProgressTarget] === p.target[key as keyof ContinuousProgressTarget]))) throw new AgentMuxError('This Agent already has a saved quiet follow-up. Inspect, pause or cancel that original arrangement.', 'SCHEDULE_CHECK_IN_EXISTS')
       const nextDue = p.calendar ? nextCalendarOccurrence(p.calendar, this.now()) : this.now() + (p.afterMs ?? p.everyMs!)
-      if (nextDue !== null && (!Number.isSafeInteger(nextDue) || nextDue < 0 || p.everyMs !== undefined && !Number.isFinite(new Date(nextDue).getTime()))) throw new AgentMuxError('The requested delay exceeds the safe absolute schedule clock. Choose a representable delay; the Agent and manual input remain available.', 'INVALID_CONTROL_REQUEST')
+      if (nextDue !== null && !isAutomationTime(nextDue)) throw new AgentMuxError('The requested delay exceeds the safe absolute schedule clock. Choose a representable delay; the Agent and manual input remain available.', 'INVALID_CONTROL_REQUEST')
       if (nextDue === null) throw new AgentMuxError('This one-time civil occurrence is past or falls in a skipped DST gap. Choose a valid future time.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
       const threadSpace = p.managedSource || p.checkIn || context?.moteWork || p.target.hostId !== 'local'
         ? undefined : await this.resolveThreadSpace?.(p.target)
@@ -1534,7 +1539,7 @@ export class ContinuousProgressLoopManager {
     }
     const now = this.now()
     const nextDue = timing.calendar ? nextCalendarOccurrence(timing.calendar, now) : now + (timing.afterMs ?? timing.everyMs!)
-    if (nextDue === null || !Number.isSafeInteger(nextDue) || !Number.isFinite(new Date(nextDue).getTime()))
+    if (nextDue === null || !isAutomationTime(nextDue))
       throw new AgentMuxError('Choose a representable future occurrence.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
     const commit = async () => {
       await context?.assertCurrent?.()
@@ -1709,9 +1714,10 @@ export class ContinuousProgressLoopManager {
       // If only live Agent lookup fails, an authorized original request can still confirm its creation.
       // The failure must never qualify current controls, including after an earlier successful observation.
       let unavailable: { error: unknown } | undefined
+      const batchAgentId = context.batch && 'expectedLoop' in input ? input.expectedLoop.targetAgentId : undefined
       const readScope = async (expectedAgentId?: string) => {
         try {
-          const current = await this.automationAgents?.readScope(target)
+          const current = await this.automationAgents?.readScope(target, batchAgentId)
           if (expectedAgentId && current?.agentId !== expectedAgentId)
             throw new AgentMuxError('This Session no longer represents the Agent whose progress is being changed.', 'AGENT_IDENTITY_UNCONFIRMED')
           return current
@@ -1723,14 +1729,16 @@ export class ContinuousProgressLoopManager {
         }
       }
       const scope = await readScope()
-      if (context.batch && !scope) throw new AgentMuxError('The original Automation Agent is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
+      if (context.batch && (!scope || scope.agentId !== batchAgentId)) throw new AgentMuxError('The original Automation Agent is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
       const resultScope = scope ? { agentScope: scope } : {}
       const matches = (loop: ContinuousProgressLoop) => !unavailable && !isAgentSchedule(loop) && loop.taskSource?.kind !== 'goal' &&
-        matchesAutomationTarget(loop, target, scope)
+        matchesAutomationTarget(loop, context.batch && scope ? scope.target : target, scope)
       const assertCurrentScope = async () => {
         context.signal?.throwIfAborted()
-        await context.assertCurrent?.()
         if (scope) await readScope(scope.agentId)
+        // Authority can change while Core reads the last identity snapshot.
+        await context.assertCurrent?.()
+        context.signal?.throwIfAborted()
       }
       if (method === 'agent.progress.list') {
         const { operationId } = input as import('@agentmux/core').AgentProgressParams['agent.progress.list']
@@ -1998,8 +2006,14 @@ export class ContinuousProgressLoopManager {
       const pending = this.pendingOccurrenceEdits.get(record.loopId)
       return pending ? [pending] : []
     })
-    if (batch) await this.store.save(records, edits, undefined, db => batch.confirm(records[0]!, db))
-    else if (!edits.length) return this.store.save(records)
+    if (batch) {
+      try { await this.store.save(records, edits, undefined, db => batch.confirm(records[0]!, db)) }
+      catch (error) {
+        // The original transaction may have committed before its reply was lost.
+        // Never demote that settlement or repeat its action just to obtain an ACK.
+        if (!await batch.committed().catch(() => false)) throw error
+      }
+    } else if (!edits.length) return this.store.save(records)
     else await this.store.save(records, edits)
     for (const edit of edits) {
       if (this.pendingOccurrenceEdits.get(edit.scheduleId) === edit) this.pendingOccurrenceEdits.delete(edit.scheduleId)

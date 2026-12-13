@@ -123,7 +123,7 @@ function verifyIdentity(db: DatabaseSync, expected: string | null): string {
 function saveLoop(loop: ContinuousProgressLoop): SavedLoop {
   const mutation = loop.lastMutation
   return { id: loop.loopId, body: JSON.stringify(loop),
-    prepared: mutation?.action !== 'update' && mutation?.phase === 'prepared' && !!mutation.requestDigest }
+    prepared: mutation?.action !== 'update' && mutation?.phase === 'prepared' }
 }
 
 /** The saved receipt qualifies a replay, including when a concurrent writer won the insert. */

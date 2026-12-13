@@ -3,7 +3,8 @@ import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { AutomationHookRule } from '@agentmux/core'
 import { AutomationRuntime } from '@agentmux/automation/runtime'
-import { conversationKey, type MoteAutomationWork } from './automation-conversation.js'
+import type { MoteAutomationWork } from './automation-conversation.js'
+import { conversationContentionTarget } from './automation-contention.js'
 import { AutomaticInputNotDispatchedError } from './automatic-input-not-dispatched.js'
 import { verifiedPage } from './context/human/index.js'
 import { sourceKey } from './context/human/sources.js'
@@ -347,7 +348,7 @@ export class HookRunner {
       const original = this.store.get(subscription)
       const rule = rules.rule(batch)
       const work = destinationFor(original.subscription.target,rule)
-      const target = ['mote-schedule-thread','local',conversationKey(work,scheduleId,occurrenceAt)] as const
+      const target = conversationContentionTarget('local', work, scheduleId, occurrenceAt)
       if (this.automation.busy(target) || threads.isDispatching(work,scheduleId,occurrenceAt)) return rules.defer(batch)
       this.delivering.add(id)
       admitted = true

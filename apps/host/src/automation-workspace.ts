@@ -63,6 +63,7 @@ export function createAutomationPort({ progress, store, readSharing, now = Date.
             await authorize()
             const batch: BatchMutation = {
               check(current) {
+                context.signal?.throwIfAborted()
                 if (current.lastMutation?.operationId === operationId || qualify(current, item, action, now()).eligibility !== 'ready') changed()
                 started = true
               },
@@ -74,6 +75,13 @@ export function createAutomationPort({ progress, store, readSharing, now = Date.
                   current.revision !== expectedRevision + 1 || current.status !== (mutation === 'pause' ? 'paused' : 'active') ||
                   item.ref.kind === 'progress' && receipt.requestDigest !== digest(pause)) changed()
                 commit(db)
+              },
+              async committed() {
+                // Only confirm() above can settle this exact operation, in the same
+                // transaction as its validated target, revision and owner action.
+                const receipt = await batches.inspect(actor, input.batchId)
+                return receipt?.items.some(entry => entry.itemId === item.itemId &&
+                  entry.operationId === operationId && entry.status === 'confirmed') === true
               }
             }
             const checked = { ...context, batch }
@@ -87,6 +95,7 @@ export function createAutomationPort({ progress, store, readSharing, now = Date.
             if (!started && ['SCHEDULE_REVISION_CONFLICT', 'SCHEDULE_OPERATION_CONFLICT', 'CONTROL_REQUEST_CONFLICT'].includes(reasonCode))
               return { status: 'conflict', reasonCode }
             if (!started && reasonCode === 'CONTROL_PERMISSION_DENIED') return { status: 'denied', reasonCode }
+            if (!started && context.signal?.aborted) return { status: 'unsubmitted' }
             return { status: 'unknown', reasonCode }
           }
         })
