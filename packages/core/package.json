@@ -390,6 +390,10 @@
       "types": "./dist/toolkit-performance-failure.d.ts",
       "import": "./dist/toolkit-performance-failure.js"
     },
+    "./output-throughput": {
+      "types": "./dist/output-throughput.d.ts",
+      "import": "./dist/output-throughput.js"
+    },
     "./toolkit": {
       "types": "./dist/toolkit.d.ts",
       "import": "./dist/toolkit.js"
