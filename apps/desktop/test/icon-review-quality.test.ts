@@ -26,6 +26,10 @@ it('the actual workbench finds shared Toolkit mappings and current drawings, com
   expect(image.sources).toContainEqual(expect.objectContaining({
     file: 'packages/client-ui/src/theme/file-type-icons.ts', kind: 'literal'
   }))
+  const play = catalog.roles.find((role: { id: string }) => role.id === 'control.media-play')
+  expect(play.sources).toContainEqual(expect.objectContaining({
+    file: 'packages/editor-extensions/src/ui/MediaPlayer.tsx', kind: 'literal'
+  }))
   // This is the same option registry consumed by the actual ToolkitIcon, not a
   // duplicate hardcoded list of expected semantic IDs.
   for (const option of TOOLKIT_ICON_OPTIONS) {
