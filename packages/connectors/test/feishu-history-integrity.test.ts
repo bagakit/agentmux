@@ -48,6 +48,18 @@ it('keeps structured content and media references, omitting unsafe display names
   expect(decode({ ...base, deleted: true })[0]).not.toHaveProperty('senderName')
 })
 
+it('uses safe native sender names as labels only and omits every name on a tombstone', () => {
+  const sender = { ...base.sender, sender_i18n_names: { zh_cn: 'unsafe\nname', en_us: '  Taylor  ', ja_jp: 'テイラー' } }
+  const fallback = { ...sender, sender_name: '' }
+  const [original, localized, deleted] = decode({ ...base, sender }, { ...base, sender: fallback },
+    { ...base, sender: fallback, deleted: true })
+  expect(original?.senderName).toBe('Alex')
+  expect(localized).toMatchObject({ senderName: 'Taylor', senderId: base.sender.id })
+  expect(deleted).not.toHaveProperty('senderName')
+  expect(decode({ ...base, sender: { ...fallback, sender_i18n_names: { token: 'not a name', en_us: 'x'.repeat(257) } } })[0])
+    .not.toHaveProperty('senderName')
+})
+
 it('preserves actorless system events without treating them, uncertain edit times, or broadcasts as personal mentions', async () => {
   const root = mkdtempSync(join(tmpdir(), 'feishu-history-'))
   try {
@@ -59,7 +71,11 @@ it('preserves actorless system events without treating them, uncertain edit time
       { ...base, sender: { sender_type: 'system', id: '' } },
       { ...base, update_time: '0' },
       { ...base, mentions: [{ key: '@_all', id: '' }] },
-      { ...base, mentions: [{ key: '@_all', id: '' }, { id: 'ou_me', id_type: 'open_id' }] }
+      { ...base, mentions: [{ key: '@_all', id: '' }, { id: 'ou_me', id_type: 'open_id' }] },
+      { ...base, sender: { ...base.sender, sender_name: '', sender_i18n_names: { ja_jp: 'きみ' } },
+        msg_type: 'interactive', body: { content: JSON.stringify({ i18n_elements: {
+          ja_jp: [{ tag: 'markdown', content: 'テスト' }]
+        } }) } }
     ].map((row, index) => ({ ...row, message_id: 'om_' + index }))
     const reply = (data: object) => Response.json({ code: 0, data })
     const transport = vi.fn<typeof fetch>()
@@ -67,8 +83,11 @@ it('preserves actorless system events without treating them, uncertain edit time
       .mockResolvedValueOnce(reply({ items, has_more: false }))
       .mockResolvedValueOnce(reply({ chat_mode: 'group' }))
     vi.stubGlobal('fetch', transport)
-    const { events } = await createFeishuContextChannel(root).collect(source, null, async () => {}, undefined, { automation: true })
-    expect(events.map(event => event.automationEvent)).toEqual([undefined, undefined, undefined, 'group', 'mention'])
+    const channel = createFeishuContextChannel(root)
+    const { events } = await channel.collect(source, null, async () => {}, undefined, { automation: true })
+    expect(events.map(event => event.automationEvent)).toEqual([undefined, undefined, undefined, 'group', 'mention', 'group'])
+    expect(events[5]?.senderName).toBe('きみ')
+    expect(channel.messageParts!(events[5]!)).toEqual([{ kind: 'text', text: 'テスト' }])
     expect(events.slice(0, 2).map(event => event.senderId)).toEqual(['system', 'system'])
     expect(events[2]).not.toHaveProperty('updatedAt')
     expect(events[4]?.mentions).toEqual(['ou_me'])

@@ -248,6 +248,29 @@ it('starts a seven-day CLI window and keeps a root-only reply separate from a di
   expect(events[0]?.parentId).toBeUndefined()
 })
 
+it('projects one localized card from the verified CLI page without fetching links or other identities', async () => {
+  const content = JSON.stringify({
+    header: { title: { tag: 'plain_text', i18n: { en_us: 'Report', zh_cn: '周报' } } },
+    i18n_elements: {
+      en_us: [{ tag: 'markdown', content: 'Other version' }],
+      zh_cn: [{ tag: 'markdown', content: '[进展](https://example.org/report)' }, { tag: 'img', img_key: 'img_chart' }]
+    }
+  })
+  page([{ ...row, msg_type: 'interactive', body: { content },
+    sender: { ...row.sender, sender_i18n_names: { en_us: 'Jane', zh_cn: '小张' } } }])
+  const { events } = await channel.collect(source, null, current)
+  expect(events[0]).toMatchObject({ senderId: row.sender.id, senderName: '小张', text: content, resources: ['img_chart'] })
+  const parts = channel.messageParts!(events[0]!)!
+  expect(parts).toEqual([
+    { kind: 'text', text: '周报\n' },
+    { kind: 'link', href: 'https://example.org/report', text: '进展' },
+    { kind: 'text', text: '\n' },
+    { kind: 'image', resourceId: 'img_chart' }
+  ])
+  expect(requests().map(c => c.args[2])).toEqual([info, messages])
+  expect(fetch).not.toHaveBeenCalled()
+})
+
 it('keeps raw message IDs, updates and references, a frozen cursor and the exact backfill cut', async () => {
   const range = { from: at, to: at + 1 }
   const cursor = channel.openWindow!(source, null, range)

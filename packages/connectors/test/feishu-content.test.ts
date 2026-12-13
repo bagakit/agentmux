@@ -25,6 +25,27 @@ it('renders card markdown and safe labels without authorizing arbitrary resource
   expect(parts.at(-1)).toMatchObject({text:expect.stringContaining('Open')})
 })
 
+it('reads localized card fields once, preferring valid translations and preserving the plain fallback', () => {
+  const card = { schema: '2.0', header: { title: { tag: 'plain_text', content: 'Report', i18n_content: { zh_cn: '周报' } } },
+    body: { elements: [
+      { tag: 'markdown', content: 'Fallback', i18n_content: { zh_cn: '  ', en_us: 'Changes' } },
+      { tag: 'button', text: { tag:'plain_text', i18n_content: { ja_jp: '開く' } }, url: 'https://example.org/report' },
+      { tag: 'plain_text', content: 'End', i18n_content: { zh_cn: false } }
+    ] } }
+  const parts = feishuMessageParts({ ...event, kind: 'card', resources: [], text: JSON.stringify(card) })!
+  expect(parts.filter(p => p.kind === 'text').map(p => p.text).join('').split(/\s+/u).filter(Boolean))
+    .toEqual(['周报', 'Changes', 'End'])
+  expect(parts).toContainEqual({ kind: 'link', text: '開く', href: 'https://example.org/report' })
+})
+
+it('does not promote blank card separators to content or double a native mention prefix', () => {
+  const blank = { header: { title: { tag: 'plain_text', content: '' } }, elements: [{ tag: 'hr' }] }
+  expect(feishuMessageParts({ ...event, kind: 'card', resources: [], text: JSON.stringify(blank) })).toBeUndefined()
+  const body = { content: [[{ tag: 'at', user_id: '@_user_1' }, { tag: 'text', text: ' 请确认' }]] }
+  for (const post of [body, { zh_cn: body.content }])
+    expect(feishuMessageParts({ ...event, resources: [], text: JSON.stringify(post) })).toEqual([{ kind: 'text', text: '@_user_1 请确认' }])
+})
+
 it('recognizes file names, media posters and binary resource types only for an exact saved key', () => {
   const video = { ...event, kind:'video' as const, text:'{"image_key":"img_1","file_key":"file_1","file_name":"movie.mp4"}' }
   expect(feishuResourceType(video,'file_1')).toBe('file')
