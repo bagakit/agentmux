@@ -13,3 +13,34 @@
   background-image: repeating-linear-gradient(115deg,
     transparent 0 6px, color-mix(in srgb, var(--clip-ink) 8%, transparent) 6px 7px);
 }
+
+/* Two lines fit inside a single 30px edit. Keep the area under an
+   overlapping message to one line so the control stays readable. */
+.recent-focus__working > .recent-focus__clip-body[data-plain='short'] {
+  display: block;
+  overflow: hidden;
+  line-height: 11px;
+  max-height: 22px;
+  padding-inline: .5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  text-overflow: clip;
+  text-align: center;
+}
+.recent-focus__working > .recent-focus__clip-body[data-plain='short'][data-caption-below] { max-height: 11px; }
+.recent-focus__shared-caption {
+  position: absolute;
+  bottom: 7px;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 5px;
+  padding-inline: 4px;
+  pointer-events: none;
+  color: var(--text);
+  font: 500 var(--fs-micro)/14px var(--font-sans);
+}
+.recent-focus__shared-caption span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.recent-focus__shared-caption small { flex: none; color: var(--text-2); font: inherit; font-variant-numeric: tabular-nums; }

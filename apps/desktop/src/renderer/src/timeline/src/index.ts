@@ -72,11 +72,13 @@ function linearRow<T>(items: readonly T[], range: TimeWindow, startOf: (item: T)
     start = Math.min(start, from)
     end = Math.max(end, to)
   }
-  // Limit overscan to one viewport even for very long intervals.
+  // Share one viewport of overscan across both edges. A clip crossing
+  // the right edge need not move every other clip's local coordinates.
+  if (start > right || end < left) return
   start = Math.max(start, left - span)
-  end = Math.min(end, right)
+  end = Math.min(end, right + span, start + 2 * span)
   const duration = end - start
-  if (duration <= 0 || end < left) return
+  if (duration <= 0) return
   return {
     start, end,
     style: { left: `${(start - left) / span * 100}%`, width: `${duration / span * 100}%` },

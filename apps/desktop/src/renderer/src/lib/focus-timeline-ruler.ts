@@ -138,13 +138,24 @@ export function createFocusTimeFormatters(timeZone: string, locale?: string): Fo
   const shortDate = new Intl.DateTimeFormat(locale, { timeZone: zone, month: 'short', day: 'numeric' })
   const dateClock = new Intl.DateTimeFormat(locale, { timeZone: zone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
   const detailed = new Intl.DateTimeFormat(locale, { timeZone: zone, year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'shortOffset' })
+  // Adjacent zoom levels repeatedly expose the same boundary clips. Reuse
+  // their accessible dates within this locale and zone only.
+  const dates = new Map<number, string>()
   const result: FocusTimeFormatters = {
     zone,
     clock: (instant: number) => clock.format(instant),
     minuteClock: instant => minuteClock.format(instant),
     calendarDate: instant => calendarDate.format(instant),
     shortDate: (instant: number) => shortDate.format(instant),
-    dateClock: (instant: number) => dateClock.format(instant),
+    dateClock(instant) {
+      let label = dates.get(instant)
+      if (label === undefined) {
+        label = dateClock.format(instant)
+        if (dates.size >= 256) dates.clear()
+        dates.set(instant, label)
+      }
+      return label
+    },
     detailed: (instant: number) => detailed.format(instant),
     dateInput: (instant: number) => DateTime.fromMillis(instant, { zone }).toFormat("yyyy-MM-dd'T'HH:mm")
   }

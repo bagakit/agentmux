@@ -14,7 +14,7 @@ import { TIMELINE_MARKER_HEIGHT, TIMELINE_MARKER_SIZE } from '../lib/timeline-ma
 import { conversationItemRef } from '@agentmux/core/conversation'
 import { createFocusMessageIndex, focusMessageVoice, focusMessageRange, focusClipInsets, focusMarkerLabelSpace, focusMessageMarkers } from '../lib/focus-message-markers'
 import { usePathDisplay } from '../hooks/usePathDisplay'
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createContext, createRef, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { ConversationRecord } from '@agentmux/client-ui/conversation-records'
 import { EMPTY_FOCUS_WORK_ITEMS, clipFocusWorkInterval, createFocusWorkSelector, projectFocusWorkHistory, type FocusWorkFacts, type FocusWorkInterval } from '../lib/focus-work-history'
@@ -196,8 +196,62 @@ function captionFit(width: number, scaleWidth: number, insets: ClipInsets) {
   if (!scaleWidth) return 'normal'
   const reserved = insets && !insets.captionBelow ? insets.left + insets.right : 0
   const space = width * scaleWidth / 100 - reserved
-  // One 10px glyph, two 1.5px insets and the transparent seam.
-  return space < 14 ? 'hidden' : space < 44 ? 'short' : 'normal'
+  // One 10px glyph, two half-pixel insets and the transparent seam.
+  return space < 12 ? 'hidden' : space < 44 ? 'short' : 'normal'
+}
+
+// At a cut, spend the first visible characters on what differs from the
+// adjoining caption. Only skip complete shared words, never split a glyph.
+let captionWords: Intl.Segmenter | undefined
+function distinctExcerpt(text: string, neighbor?: string) {
+  if (!neighbor || neighbor === text || text.length <= 4 || text[0] !== neighbor[0]) return text
+  captionWords ??= new Intl.Segmenter(undefined, { granularity: 'word' })
+  let start = 0
+  for (const word of captionWords.segment(text)) {
+    if (!neighbor.startsWith(word.segment, word.index)) break
+    start = word.index + word.segment.length
+  }
+  const remaining = text.slice(start).trimStart()
+  return start >= 2 && remaining.length >= 2 ? remaining : text
+}
+
+// Share only the printed caption. Separate time boxes, original labels,
+// keyboard stops and hover targets remain on the underlying buttons.
+type CaptionSpan = { first: number; last: number; left: number; width: number; text: string }
+
+function sharedCaptions(
+  intervals: readonly { segment: FocusWorkInterval; left: number; width: number }[],
+  matches: Pick<ReadonlyMap<FocusWorkInterval, FocusClip>, 'get'>, scaleWidth: number
+) {
+  if (!scaleWidth || intervals.length < 2) return
+  const unit = scaleWidth / 100
+  let result: CaptionSpan[] | undefined
+  let first = 0
+  while (first < intervals.length) {
+    const item = intervals[first]!
+    const cue = item.width * unit < 44 && matches.get(item.segment)
+    if (!cue || !cue.text || cue.image || !item.segment.startKnown || item.segment.end !== 'state-change') {
+      first++
+      continue
+    }
+    let last = first, end = item.left + item.width
+    while (last + 1 < intervals.length) {
+      const next = intervals[last + 1]!
+      if (next.width * unit >= 44 || (next.left - end) * unit > 9 || next.left < end - 1e-7 ||
+          !next.segment.startKnown || next.segment.end !== 'state-change' || next.segment.run.runId !== item.segment.run.runId) break
+      const other = matches.get(next.segment)
+      if (!other || other.text !== cue.text || other.source !== cue.source || other.image) break
+      end = next.left + next.width
+      last++
+    }
+    const width = end - item.left
+    if (last > first && width * unit >= 44) {
+      result ??= []
+      result.push({ first, last, left: item.left, width, text: cue.text })
+    }
+    first = last + 1
+  }
+  return result
 }
 
 function FocusWorkLabel({ text, cue, insets, fit }: {
@@ -245,7 +299,44 @@ type InspectTimelineEvent = (trackKey: string, key: string, describe: () => Focu
 type InspectTimelineMessage = (track: FocusTimelineTrack, message: ConversationRecord, target: HTMLElement, interactive: boolean,
   immediate?: boolean, records?: readonly ConversationRecord[], describeNearby?: () => readonly FocusMessageLine[]) => void
 
+// All work strokes in a project share a baseline and all live dots share
+// one instant. Commit them once, after the independent row effects finish.
+// Visits, messages and gaps retain their track-specific hover color.
+function projectActivityBand() {
+  const working = createRef<SVGPathElement>()
+  const online = createRef<SVGPathElement>()
+  const paths = new Map<string, { work: string; now: number | undefined }>()
+  let pending = false
+  const paint = () => {
+    pending = false
+    if (!working.current || !online.current) return
+    const strokes = new Set<string>()
+    let position: number | undefined
+    for (const { work, now } of paths.values()) {
+      if (work) strokes.add(work)
+      position ??= now
+    }
+    const dot = position === undefined ? '' : `M${position} 4v.01`
+    const path = [...strokes].join('')
+    if (working.current.getAttribute('d') !== path) working.current.setAttribute('d', path)
+    if (online.current.getAttribute('d') !== dot) online.current.setAttribute('d', dot)
+  }
+  const schedule = () => {
+    if (!pending) { pending = true; queueMicrotask(paint) }
+  }
+  return {
+    working, online,
+    update(key: string, work: string, now: number | undefined) {
+      if (work || now !== undefined) paths.set(key, { work, now })
+      else if (!paths.delete(key)) return
+      schedule()
+    },
+    remove(key: string) { if (paths.delete(key)) schedule() }
+  }
+}
+
 type FocusTimeTrackProps = {
+  band: ReturnType<typeof projectActivityBand>
   track: FocusTimelineTrack; selected: boolean; now: number; scaleWidth: number
   onEvent: InspectTimelineEvent
   onEventChanged(trackKey: string): void
@@ -319,16 +410,17 @@ function useTrackHover(trackKey: string, onEvent: InspectTimelineEvent, onDismis
 // On a linear pan the parent moves. Stable relative positions let interior
 // clips keep their accessible dates, handlers and film strips untouched.
 const FocusHistoryClip = memo(function FocusHistoryClip({
-  track, name, project, time, now, hoverEvent, segment, workIdentity, start, through, cue, insets, fit, left, width, onSelect, onInspectWork
+  track, name, project, time, now, hoverEvent, segment, workIdentity, start, through, cue, insets, fit, neighbor, left, width, onSelect, onInspectWork
 }: Pick<FocusTimeTrackProps, 'track' | 'time' | 'now' | 'onSelect' | 'onInspectWork'> & {
   name: string; project: string | undefined; hoverEvent: ReturnType<typeof useTrackHover>
   segment: FocusWorkInterval; workIdentity: AgentFocusHistoryIdentity | undefined
-  fit: ReturnType<typeof captionFit>
+  fit: ReturnType<typeof captionFit> | 'shared'; neighbor: string | undefined
   start: number; through: number; cue: FocusClip | undefined; insets: ClipInsets; left: string; width: string
 }) {
   const context = track.current
   const { dateClock } = time
   const caption = clipCaption(cue, segment.end, workIdentity)
+  const excerpt = useMemo(() => caption && neighbor ? distinctExcerpt(caption, neighbor) : caption, [caption, neighbor])
   const description = !cue && caption && caption !== name && caption === workIdentity?.name?.trim() ? `, recorded Context ${caption}` : clipDescription(cue)
   return <button data-timeline-clip={clipFinish(cue, caption)} data-clip-source={cue?.source} type="button"
     className={`recent-focus__working recent-focus__working--history${segment.end === 'current' ? ' is-current' : ''}${!segment.startKnown ? ' has-unknown-start' : ''}${segment.end === 'unknown' || segment.end === 'observation-gap' ? ' has-unknown-end' : ''}`}
@@ -338,7 +430,7 @@ const FocusHistoryClip = memo(function FocusHistoryClip({
     {...hoverEvent(`work:${track.key}:${segment.run.runId}:${segment.startAt}`, () => focusWorkingFacts(segment, time, workIdentity, context ? { name, ...(segment.end === 'current' ? { project } : {}) } : undefined, now, cue))}
     onClick={event => context ? onSelect(context.id, context) : onInspectWork(segment, track, event.currentTarget)}
     onContextMenu={event => { event.preventDefault(); onInspectWork(segment, track, event.currentTarget) }}>
-    <FocusWorkLabel fit={fit} insets={insets} text={caption} cue={cue} />
+    {fit !== 'shared' && <FocusWorkLabel fit={fit} insets={insets} text={excerpt} cue={cue} />}
   </button>
 })
 
@@ -469,7 +561,7 @@ function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source
     group.records.map(record => [record.id, record.role, record.author?.kind, Boolean(record.input)])])), [messageGroups])
   const liveNow = context?.processState === 'running' && position >= 0 && position <= 100
   const visibleWork = workIndex?.query({ start: window.start, end: Math.min(now, window.end) }) ?? workSegments
-  const workIntervals = []
+  const workIntervals: Array<(typeof workSegments)[number] & NonNullable<ReturnType<typeof clipFocusWorkInterval>>> = []
   for (const { segment, identity } of visibleWork) {
     const clipped = clipFocusWorkInterval(segment, window, now)
     if (clipped) workIntervals.push({ segment, identity, ...clipped })
@@ -526,6 +618,12 @@ function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source
   }, [track.key, runId, agent?.processState, semantic?.state, semantic?.stateEnteredAt, agent?.stale, activitySemantic, ownWorkItems, retainedWork?.items, visitVersion, messageGroupVersion, clipVersion, imageVersion, time.zone, onEventChanged])
   const hoverEvent = useTrackHover(track.key, onEvent, onDismiss)
   const project = context ? laneProject ?? context.workspaceName : identity?.project?.name
+  const workingBand = workIntervals.map(({ left, width }) => `M${left} 10h${width}`).join('')
+    + (work ? `M${work.left} 10h${work.width}` : '')
+  const { band } = row
+  const dot = liveNow ? position : undefined
+  useLayoutEffect(() => band.update(track.key, workingBand, dot), [band, track.key, workingBand, dot])
+  useLayoutEffect(() => () => band.remove(track.key), [band, track.key])
   if (!present) return null
   // Each mounted track contributes only its clipped facts to the project header.
   // Message icons can move to avoid collisions. Their summary stays at the original time.
@@ -555,9 +653,9 @@ function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source
   const rowBounds = workIntervals.length < 3 ? undefined
     : timelineRowBounds(workIndex ? visibleWork : workSegments, window, item => item.segment.startAt,
       ({ segment }) => segment.end === 'current' ? now : segment.endAt ?? segment.startAt)
+  const captions = !messageGroups.length && !work ? sharedCaptions(workIntervals, matches, scaleWidth) : undefined
+  let captionIndex = 0
   const currentCaption = work ? clipCaption(currentCue, 'current') : undefined
-  const workingBand = workIntervals.map(({ left, width }) => `M${left} 10h${width}`).join('')
-    + (work ? `M${work.left} 10h${work.width}` : '')
   const latestVisit = segments.at(-1)
   const status = liveNow ? currentStateLabel ?? 'Online'
     : gapVisible ? 'Observation gap'
@@ -568,14 +666,12 @@ function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source
     ? `${currentStateLabel} · Work start unknown` : currentStateLabel
   const currentFact = `Run alive · ${liveLabel} · Run start unknown`
   return <div className="recent-focus__track" data-focus-timeline-id={sessionId} data-focus-timeline-key={context ? focusContextIdentityKey(context.hostId, sessionId) : undefined} data-focus-current={selected || undefined} data-history-only={!context ? 'true' : undefined}>
-    <TimelineBand>
-      {workingBand && <path data-band="working" d={workingBand} />}
+    {(segments.length > 0 || messageGroups.length > 0 || gapPosition !== undefined) && <TimelineBand>
       {segments.length > 0 && <path data-band="visits" d={segments.map(({ left, width }) =>
         width ? `M${left} 14h${width}` : `M${left} 12v4`).join('')} />}
       {messageGroups.length > 0 && <path data-band="messages" d={messageGroups.map(group => `M${group.anchorFraction * 100} 1v6`).join('')} />}
       {gapPosition !== undefined && <path data-band="gap" d={`M${gapPosition} 8v5`} />}
-      {liveNow && <path data-band="online" d={`M${position} 4v.01`} />}
-    </TimelineBand>
+    </TimelineBand>}
     <div className="recent-focus__track-content" ref={layer}>
       <FocusTrackIdentity track={track} selected={selected} status={status} currentStateLabel={currentStateLabel}
         project={project} lanePath={lanePath} laneSummary={laneSummary} time={time} name={name} originalSource={originalSource}
@@ -590,17 +686,33 @@ function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source
           <FocusWorkLabel fit={captionFit(work.width, scaleWidth, currentInsets)} insets={currentInsets} text={currentCaption} cue={currentCue} />
         </button> : null}
         {workIntervals.length > 0 && <div className="recent-focus__work-row" style={rowBounds?.style}>
-          {workIntervals.map(({ segment, identity, left, width, through }) => {
+          {workIntervals.map(({ segment, identity, left, width, through }, index) => {
             const cue = matches.get(segment)
             const insets = messageGroups.length || coverEdges ? labelInsets(left, width, cue) : undefined
-            const fit = captionFit(width, scaleWidth, insets)
+            const shared = captions?.[captionIndex]
+            const fit = shared && index >= shared.first ? 'shared' : captionFit(width, scaleWidth, insets)
+            if (shared?.last === index) captionIndex++
+            let neighbor: string | undefined
+            if (fit === 'short' && cue && !cue.image) {
+              for (const nearby of [workIntervals[index - 1], workIntervals[index + 1]]) {
+                if (!nearby || nearby.segment.run.runId !== segment.run.runId) continue
+                const other = matches.get(nearby.segment)
+                if (other?.source !== cue.source || other.image || other.text === cue.text || other.text[0] !== cue.text[0]) continue
+                neighbor = other.text
+                break
+              }
+            }
             const placement = rowBounds?.place(segment.startAt, through) ?? { left: `${left}%`, width: `${width}%` }
             return <FocusHistoryClip key={`${segment.run.runId}:${segment.startAt}`} {...placement}
               track={track} name={name} project={project} time={time} now={now} hoverEvent={hoverEvent}
               segment={segment} workIdentity={identity} start={Math.max(window.start, segment.startAt)} through={through}
-              cue={cue} insets={insets} fit={fit} onSelect={onSelect} onInspectWork={onInspectWork} />
+              cue={cue} insets={insets} fit={fit} neighbor={neighbor} onSelect={onSelect} onInspectWork={onInspectWork} />
           })}
         </div>}
+        {captions?.map(({ first, last, left, width, text }) =>
+          <span key={first} className="recent-focus__shared-caption" aria-hidden="true" style={{ left: `${left}%`, width: `${width}%` }}>
+            <span dir="auto">{text}</span>{width * scaleWidth / 100 >= 76 && <small>×{last - first + 1}</small>}
+          </span>)}
         {gapPosition !== undefined ? <span className="recent-focus__work-gap" data-timeline-at={gapAt} data-side={gapPosition > 50 || (liveNow && gapPosition > 0 && (position - gapPosition) * scaleWidth / 100 < 18) ? 'left' : undefined} tabIndex={0} role="img" style={{ left: `${gapPosition}%` }} aria-label={`${name}, working history observation gap; working start and end not recorded`} {...hoverEvent(`gap:${track.key}:${gapAt}`, () => focusGapFacts(name, gapAt, time))}><ThemeStatusUnknownIcon size={6} /></span> : null}
         {liveNow && context ? <button type="button" className={`recent-focus__live${working ? ' is-working' : ''}`} data-timeline-at={now} data-run-state="running" data-run-id={context.runId}
           style={{ left: `${position}%` }} aria-label={`Return to ${name}, ${currentFact}, current time ${source.nowLabel}`}
@@ -703,6 +815,7 @@ const FocusTimeProject = memo(function FocusTimeProject({ project, registered, c
   onInspectWork(segment: FocusWorkInterval, track: FocusTimelineTrack, anchor: HTMLElement): void
 }) {
   const [collapsed, setCollapsed] = useState(false)
+  const band = useMemo(projectActivityBand, [])
   const present = useRef(new Set<string>())
   const [, notifyPresence] = useState(0)
   const observePresence = useCallback((key: string, visible: boolean) => {
@@ -716,12 +829,16 @@ const FocusTimeProject = memo(function FocusTimeProject({ project, registered, c
       <span className="recent-focus__gutter">{collapsed ? <ThemeNavigationDisclosureIcon size={11} /> : <ThemeNavigationDownIcon size={11} />}{registered && project.workspaceId ? <ProjectIcon workspaceId={project.workspaceId} name={project.name} /> : <ThemeObjectHistoryIcon size={12} />}<strong>{project.name}</strong><small>{count}</small></span>
       <span className="recent-focus__project-summary" aria-hidden="true" />
     </button>
+    <TimelineBand>
+      <path data-band="working" ref={band.working} />
+      <path data-band="online" ref={band.online} />
+    </TimelineBand>
     <div className="recent-focus__project-tracks" data-collapsed={collapsed} inert={collapsed} aria-hidden={collapsed || undefined}>
       {project.tracks.map(track => {
         const address = JSON.stringify([track.current?.hostId ?? track.inputReference?.hostId ?? track.identity?.hostId, track.sessionId])
         const lane = track.current ? lanesByContext.get(address) : undefined
         const prior = !track.current ? messagesByTrack.get(track.key) : undefined
-        return <FocusTimeTrack key={track.key} track={track} selected={!!track.current && track.sessionId === currentContext?.id && track.current.hostId === currentContext.hostId} onEvent={onEvent} onEventChanged={onEventChanged} onCurrentPresence={onCurrentPresence} recordedMessageTracks={recordedMessageTracks.get(address)} retainedWork={workByReference.get(address)} observeWork={observeWork} observing={observing && !collapsed} nativeMessages={track.current ? messagesByReference.get(address) : prior?.messages} mountedMessages={prior?.runtimeId !== undefined} now={now} scaleWidth={scaleWidth} lanePath={lane?.labels.slice(1).join(' / ')} laneProject={lane?.labels[0]} laneSummary={lane?.summary} time={time} onSelect={onSelect} onPreview={onPreview} onDismiss={onDismiss} onInspect={onInspect} onInspectWork={onInspectWork} onPresence={observePresence} />
+        return <FocusTimeTrack key={track.key} band={band} track={track} selected={!!track.current && track.sessionId === currentContext?.id && track.current.hostId === currentContext.hostId} onEvent={onEvent} onEventChanged={onEventChanged} onCurrentPresence={onCurrentPresence} recordedMessageTracks={recordedMessageTracks.get(address)} retainedWork={workByReference.get(address)} observeWork={observeWork} observing={observing && !collapsed} nativeMessages={track.current ? messagesByReference.get(address) : prior?.messages} mountedMessages={prior?.runtimeId !== undefined} now={now} scaleWidth={scaleWidth} lanePath={lane?.labels.slice(1).join(' / ')} laneProject={lane?.labels[0]} laneSummary={lane?.summary} time={time} onSelect={onSelect} onPreview={onPreview} onDismiss={onDismiss} onInspect={onInspect} onInspectWork={onInspectWork} onPresence={observePresence} />
       })}
     </div>
   </section>

@@ -130,17 +130,17 @@
 .recent-focus__state .recent-focus__path::before { content: '· '; }
 .recent-focus__track[data-history-only='true'] .recent-focus__gutter { color: var(--text-3); }
 /* The miniature is positioned against the project, outside the full-size lane. */
-.recent-focus__track > .timeline-band {
+:is(.recent-focus__project, .recent-focus__track) > .timeline-band {
   top: 5px;
   left: calc(var(--focus-name-width, 180px) + 8px);
   width: calc(100% - var(--focus-name-width, 180px) - 16px);
   color: var(--text-2);
   opacity: .86;
 }
-.recent-focus__track > .timeline-band [data-band='working'] { stroke: var(--green); stroke-width: 3; }
+.recent-focus__project > .timeline-band [data-band='working'] { stroke: var(--green); stroke-width: 3; }
 .recent-focus__track > .timeline-band [data-band='visits'] { stroke-width: 1; }
 .recent-focus__track > .timeline-band [data-band='gap'] { stroke-dasharray: 1 1; }
-.recent-focus__track > .timeline-band [data-band='online'] { stroke: var(--blue); stroke-linecap: round; stroke-width: 4; }
+.recent-focus__project > .timeline-band [data-band='online'] { stroke: var(--blue); stroke-linecap: round; stroke-width: 4; }
 .recent-focus__track:is(:hover, :focus-within) > .timeline-band { color: var(--blue); opacity: 1; }
 .recent-focus__track:not([data-focus-current]):is(:hover, :focus-within),
 .recent-focus__track:not([data-focus-current]):is(:hover, :focus-within) .recent-focus__gutter { background: color-mix(in srgb, var(--blue) 5%, var(--surface-1)); }
@@ -210,15 +210,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Show one line of complete glyphs. An ellipsis can consume the only
-   available character in a narrow interval. */
-.recent-focus__working > .recent-focus__clip-body[data-plain='short'] {
-  padding-inline: 1.5px;
-  white-space: normal;
-  word-break: break-all;
-  max-height: 14px;
-  text-overflow: clip;
-}
 .recent-focus__working > .recent-focus__clip-body[data-plain='hidden'] { display: none; }
 .recent-focus__working > .recent-focus__clip-body[data-plain][data-caption-below] { bottom: 0; }
 .recent-focus__working > .recent-focus__clip-body[data-plain] svg { vertical-align: -1px; margin-right: 3px; }
@@ -286,6 +277,7 @@
   text-align: left;
 }
 .recent-focus__marker-label {
+  background: var(--surface-1);
   position: absolute;
   inset-block-start: 50%;
   transform: translateY(-50%);
