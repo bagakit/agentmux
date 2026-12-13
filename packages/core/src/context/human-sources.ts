@@ -17,6 +17,8 @@ export type HumanSource = {
   enabled: boolean
   continuous?: boolean
   retention: 'full' | 'metadata'
+  /** Inclusive event times of current saved records. Null means empty, absent means unknown. */
+  savedSpan?: { earliestAt: number; latestAt: number } | null
   collectedAt: number | null
   more: boolean
   issue: string | null
@@ -151,13 +153,17 @@ function checkBackgroundSource(source: ContextSource, target: ContextSource) {
 }
 
 export function parseHumanSource(value: unknown): HumanSource {
-  const p = rpcRecord(value, ['source', 'displayName', 'backgroundSource', 'revision', 'enabled', 'retention', 'continuous', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
+  const p = rpcRecord(value, ['source', 'displayName', 'backgroundSource', 'revision', 'enabled', 'retention', 'continuous', 'savedSpan', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
   const source = parseContextSource(p.source)
   if ('displayName' in p && !isConversationName(p.displayName)) invalid()
   if ('backgroundSource' in p) checkBackgroundSource(source, parseContextSource(p.backgroundSource))
   id(p.revision)
   checkPolicy(p, protocol)
   if (typeof p.more !== 'boolean' || p.coverage !== 'unknown' && p.coverage !== 'partial') invalid()
+  if ('savedSpan' in p && p.savedSpan !== null) {
+    const span = rpcRecord(p.savedSpan, ['earliestAt', 'latestAt'], protocol)
+    if (integer(span.earliestAt) > integer(span.latestAt)) invalid()
+  }
   if (p.collectedAt !== null) integer(p.collectedAt)
   if (p.issue !== null) id(p.issue)
   if (p.range !== null) parseContextRange(p.range)
