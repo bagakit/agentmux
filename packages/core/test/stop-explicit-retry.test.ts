@@ -183,8 +183,8 @@ describe('explicit Stop retry continues the original lifecycle', () => {
       nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'unrelated-native' } })
     const unrelated = { ...base, kind: 'resume' as const, agentSessionId: 'unrelated-agent', reservationId: 'unrelated-resume', expectedRun: { runId: 'unrelated-run' } }
     await f.store.reserveLifecycle(unrelated)
-    expect(await f.store.claimStaleLifecycles(claim, { agentSessionId: f.original.agentSessionId, expectedRun: f.original.run })).toEqual([{ ...stop, expiresAt: reshapeFixtureEpoch(0, 0, 3) }])
-    expect(await f.store.claimStaleLifecycles({ ...claim, expiresAt: reshapeFixtureEpoch(0, 0, 4) })).toEqual(expect.arrayContaining([{ ...unrelated, expiresAt: reshapeFixtureEpoch(0, 0, 4) }]))
+    expect(await f.store.claimStaleLifecycles(claim, { agentSessionId: f.original.agentSessionId, expectedRun: f.original.run })).toEqual([{ ...stop, nativeCreationKeys: { keys: [resume.operationId], coverage: 'partial' }, expiresAt: reshapeFixtureEpoch(0, 0, 3) }])
+    expect(await f.store.claimStaleLifecycles({ ...claim, expiresAt: reshapeFixtureEpoch(0, 0, 4) })).toEqual(expect.arrayContaining([{ ...unrelated, nativeCreationKeys: { keys: [unrelated.operationId], coverage: 'partial' }, expiresAt: reshapeFixtureEpoch(0, 0, 4) }]))
   })
   it('a lost applied retirement ACK cannot let a late reader unbind the reopened Agent', async () => {
     const f = await fixture('file')
@@ -227,7 +227,7 @@ describe('explicit Stop retry continues the original lifecycle', () => {
     await expect(f.client.stopAgent(f.original.agentSessionId, f.original.run)).rejects.toMatchObject({ code: 'AGENT_SESSION_BUSY' })
     expect(f.internal.kernel.stop).not.toHaveBeenCalled()
     expect(await f.store.readMetadata(f.original.agentSessionId)).toEqual(f.original)
-    expect(await f.store.claimStaleLifecycles({ ownerId: reservation.ownerId, ownerPid: process.pid, now: reshapeFixtureEpoch(0, 0, 2), expiresAt: reshapeFixtureEpoch(0, 0, 3) })).toEqual([{ ...reservation, expiresAt: reshapeFixtureEpoch(0, 0, 3) }])
+    expect(await f.store.claimStaleLifecycles({ ownerId: reservation.ownerId, ownerPid: process.pid, now: reshapeFixtureEpoch(0, 0, 2), expiresAt: reshapeFixtureEpoch(0, 0, 3) })).toEqual([{ ...reservation, nativeCreationKeys: { keys: [], coverage: 'partial' }, expiresAt: reshapeFixtureEpoch(0, 0, 3) }])
   })
   it.each(['memory', 'file'] as const)('refuses a Store decorator that drops the exact target instead of stopping another Agent in %s', async kind => {
     const f = await fixture(kind)
@@ -246,6 +246,6 @@ describe('explicit Stop retry continues the original lifecycle', () => {
     expect(f.internal.kernel.stop).not.toHaveBeenCalled()
     expect(await f.store.readMetadata(f.original.agentSessionId)).toEqual(f.original)
     expect(await f.store.readMetadata(other.agentSessionId)).toEqual(other)
-    expect(await originalClaim({ ownerId: stop.ownerId, ownerPid: process.pid, now: reshapeFixtureEpoch(0, 0, 2), expiresAt: reshapeFixtureEpoch(0, 0, 3) })).toEqual([{ ...stop, expiresAt: reshapeFixtureEpoch(0, 0, 3) }])
+    expect(await originalClaim({ ownerId: stop.ownerId, ownerPid: process.pid, now: reshapeFixtureEpoch(0, 0, 2), expiresAt: reshapeFixtureEpoch(0, 0, 3) })).toEqual([{ ...stop, nativeCreationKeys: { keys: [], coverage: 'partial' }, expiresAt: reshapeFixtureEpoch(0, 0, 3) }])
   })
 })
