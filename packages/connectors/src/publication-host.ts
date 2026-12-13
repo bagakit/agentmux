@@ -15,7 +15,8 @@ import { parsePreparedPublication } from './publication-wire.js'
 import type { PublicationAdapter } from './publication-adapter.js'
 import { publicationEffectContext, publicationImage, publicationFile, type ResourceUploadReceipt, type ResolvedPublicationPart } from './publication-resource.js'
 import type { PublicationRateLimitAdvice, PublicationRateLimitCursor, PublicationRateLimitPendingCursor } from './publication-rate-limit.js'
-import { isConversationPublicationPart, publicationContent, publicationPartKey } from './publication-content.js'
+import { publicationPartDisposition } from './publication-access.js'
+import { publicationPartKey } from './publication-content.js'
 import { publicationFragmentAddress, PublicationStore, type PublicationAddress, type PublicationReceipt, type PublicationOperation, type QuestionPublicationPayload } from './publication-store.js'
 import { readPublicationA2A, publicationMessageTargets, type PublicationA2A, type PublicationOriginalMessagePort } from './publication-a2a.js'
 import { publicationSpeaker, type PublicationSpeaker, type PublicationSpeakerDetails, type PublicationSpeakerReader } from './publication-speaker.js'
@@ -612,23 +613,25 @@ export class PublicationHost implements ConnectionDeliveryPort {
   private async resolve(reference: ConversationRef, units: readonly ConversationUnit[], signal: AbortSignal, binding: RoomBinding, adapter: PublicationAdapter, resource?: ConversationContentRef): Promise<Map<string, ResolvedPublicationPart>> {
     const result = new Map<string, ResolvedPublicationPart>()
     for (const unit of units) {
-      const captured = binding.sourceFrontier && unit.records.every(isCompleteConversationRecord) && unit.records.some(record => record.original.kind === 'captured' && record.original.item.kind === 'user_message')
-        ? new Set(publicationContent(unit, binding, binding.sourceFrontier, { resolved: new Map(), origin: () => undefined }).pieces.map(piece => publicationPartKey(piece.part))) : new Set<string>()
+      const records = new Map(unit.records.map(record => [record.id, record]))
       for (const slot of unit.event.content) {
-        const record = unit.records.find(record => record.id === slot.recordId)!
-        const readResources = resource?.recordRevision === record.revision && publicationPartKey(resource) === publicationPartKey({ record: record.reference!, selector: slot.selector })
-        const originalPart = isCompleteConversationRecord(record) && record.original.kind === 'native' && slot.selector.kind === 'native-part' ? record.original.item.contentParts[slot.selector.partIndex] : undefined
-        const retained = isCompleteConversationRecord(record) && record.original.kind === 'native' && (record.original.item.questionRequest || record.original.item.questionAnswers?.length) ? undefined
-          : this.store.retainedResource(binding, { record: record.reference!, recordRevision: record.revision, selector: slot.selector }, originalPart?.kind === 'resource')
-        if (retained) { result.set(publicationPartKey({ record: record.reference!, selector: slot.selector }), retained); continue }
-        if (captured.has(publicationPartKey({ record: record.reference!, selector: slot.selector })) && isCompleteConversationRecord(record) && record.original.kind === 'captured' && slot.selector.kind === 'captured-field' && slot.selector.field === 'content' && record.original.item.kind === 'user_message') {
-          const value = await publicationInputImages(record.original.item, reference, readResources ? this.options.conversation.inputResource : undefined, adapter.images, signal)
-          if (value) result.set(publicationPartKey({ record: record.reference!, selector: slot.selector }), value)
+        const record = records.get(slot.recordId)!
+        if (!isCompleteConversationRecord(record) || publicationPartDisposition(binding, unit.event, record, slot.selector) !== 'publish') continue
+        const ref = { record: record.reference!, recordRevision: record.revision, selector: slot.selector }
+        const key = publicationPartKey(ref)
+        const readResources = resource?.recordRevision === record.revision && publicationPartKey(resource) === key
+        const original = record.original
+        if (original.kind === 'captured') {
+          if (original.item.kind !== 'user_message') continue
+          const value = this.store.retainedResource(binding, ref) ??
+            await publicationInputImages(original.item, reference, readResources ? this.options.conversation.inputResource : undefined, adapter.images, signal)
+          if (value) result.set(key, value)
           continue
         }
-        if (!isCompleteConversationRecord(record) || record.original.kind !== 'native' || record.reference!.source.kind !== 'native' || slot.selector.kind !== 'native-part') continue
-        const item = record.original.item, part = item.contentParts[slot.selector.partIndex]!
-        if (!isConversationPublicationPart(record, slot.selector, unit.event.author) || part.contentEligibility !== 'public') continue
+        if (record.reference!.source.kind !== 'native' || slot.selector.kind !== 'native-part') continue
+        const item = original.item, part = item.contentParts[slot.selector.partIndex]!
+        const retained = item.questionRequest || item.questionAnswers?.length ? undefined : this.store.retainedResource(binding, ref, part.kind === 'resource')
+        if (retained) { result.set(key, retained); continue }
         const nativeSource = record.reference!.source, partIndex = slot.selector.partIndex
         const markdown = async (text: string) => item.kind !== 'assistant-message' ? undefined : publicationMarkdown(text, {
           source: { providerId: nativeSource.providerId, nativeSessionId: nativeSource.nativeSessionId },
@@ -639,17 +642,16 @@ export class PublicationHost implements ConnectionDeliveryPort {
           if (response.agentSessionId !== reference.agentSessionId) throw Error('Foreign Markdown resource Session')
           return response
         }, readResources ? adapter.images : undefined, signal, (textSha256, start, end) => this.store.retainedDiagram(binding,
-          { record: record.reference!, recordRevision: record.revision, selector: slot.selector }, text, textSha256, start, end))
+          ref, text, textSha256, start, end))
         if (part.kind === 'text') {
           const value = await markdown(part.text)
-          if (value) result.set(publicationPartKey({ record: record.reference!, selector: slot.selector }), value)
+          if (value) result.set(key, value)
           continue
         }
         if (part.kind !== 'resource') continue
         const deferred = part.resourceType === 'text' && part.content?.kind === 'resource'
         if (binding.scope.publication === 'future-shared-conversation' &&
           ((part.resourceType === 'image' || deferred) && adapter.images || (part.resourceType === 'file' || deferred) && adapter.files)) {
-          const key = publicationPartKey({ record: record.reference!, selector: slot.selector })
           result.set(key, { kind: part.resourceType === 'file' ? 'file-unavailable' : 'image-unavailable' })
           if (!readResources) continue
           const input = { source: { providerId: record.reference!.source.providerId, nativeSessionId: record.reference!.source.nativeSessionId }, recordId: item.id,
@@ -688,7 +690,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
               if (response.agentSessionId !== reference.agentSessionId) throw Error('Foreign resource Session')
               return response
             }, signal)
-          result.set(publicationPartKey({ record: record.reference!, selector: slot.selector }), value.kind === 'text' ? await markdown(value.text) ?? value : value)
+          result.set(key, value.kind === 'text' ? await markdown(value.text) ?? value : value)
         } catch { signal.throwIfAborted() /* Exact unresolved part is durably accounted; other contents keep flowing. */ }
       }
     }

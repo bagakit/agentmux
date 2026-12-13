@@ -1,9 +1,10 @@
 import { AgentMuxError, type AgentPromptInputKey } from '@agentmux/core'
 import { isCompleteConversationRecord } from '@agentmux/core/conversation'
-import { conversationRecordAuthor, conversationRecordRole, conversationRecordId, conversationInputKey, type ConversationSourceRecord, type ConversationCheckpoint, type ConversationContentRef, type ConversationUnit } from '@agentmux/core/conversation'
+import { afterCapturedCut, publicationPartDisposition, type PublicationAudience } from './publication-access.js'
+import { conversationRecordAuthor, conversationRecordId, conversationInputKey, type ConversationCheckpoint, type ConversationContentRef, type ConversationUnit } from '@agentmux/core/conversation'
 import type { FailurePublicationPayload } from './publication-store.js'
 import type { PublicationImage, PublicationFile, PublicationMarkdown, ResolvedPublicationPart } from './publication-resource.js'
-import type { ConnectionDeliveryGap, ConnectionDeliveryRelay, ConnectionOriginRepresentation, RoomBinding } from '@agentmux/core/connections'
+import type { ConnectionDeliveryGap, ConnectionDeliveryRelay, ConnectionOriginRepresentation } from '@agentmux/core/connections'
 
 export type PublicationContentPlan = {
   text: string
@@ -32,32 +33,8 @@ export const publicationPartKey = (part: Pick<ConversationContentRef, 'record' |
   return JSON.stringify([conversationRecordId(part.record), selector])
 }
 
-/** Original message and per-part Provider purpose select sharing; bytes and presentation cannot. */
-export function isConversationPublicationPart(record: ConversationSourceRecord, selector: ConversationContentRef['selector'], author: ConversationUnit['event']['author']): boolean {
-  const { original } = record
-  if (original.kind === 'captured') {
-    const item = original.item
-    return selector.kind === 'captured-field' && selector.field === 'content' &&
-      conversationRecordRole(record) === 'message' &&
-      (item.kind === 'user_message' || item.kind === 'assistant_message') &&
-      !item.a2aNotificationId && !(item.kind === 'user_message' && item.authorAgentSessionId)
-  }
-  const item = original.item
-  if (selector.kind !== 'native-part' ||
-    item.collaboration || item.conversation?.adoptedInput?.purpose === 'a2a-notification' || item.kind === 'user-message' && author.kind === 'agent') return false
-  const part = item.contentParts[selector.partIndex]
-  if (!part || part.contentRole === 'tool' || part.contentRole === 'reasoning') return false
-  // The Provider can give a typed artifact its own public purpose while keeping the raw tool result unconfirmed.
-  if (item.kind === 'activity') return part.kind === 'resource' && part.contentEligibility === 'public' && (!part.content || part.content.kind === 'text' || part.content.kind === 'resource')
-  if (!['user-message', 'assistant-message'].includes(item.kind)) return false
-  // Typed question/answer projections can share their ordinary content without sending the raw tool envelope.
-  if (part.kind === 'tool-call') return item.questionRequest !== undefined
-  if (part.kind === 'tool-result') return !!item.questionAnswers?.length
-  return part.kind === 'text' || part.kind === 'resource' && (!part.content || part.content.kind === 'text' || part.content.kind === 'resource')
-}
-
-/** Platform representation only. Identity, role, author, order and relations are accepted Core facts. */
-export function publicationContent(unit: ConversationUnit, binding: Pick<RoomBinding, 'bindingId' | 'connectionId' | 'externalConversationId' | 'scope' | 'sourceFrontier'>, frontier: ConversationCheckpoint, options: PublicationContentOptions): PublicationContentPlan {
+/** Render only original parts admitted for this exact audience. */
+export function publicationContent(unit: ConversationUnit, binding: PublicationAudience, frontier: ConversationCheckpoint, options: PublicationContentOptions): PublicationContentPlan {
   if (unit.records.some(record => !isCompleteConversationRecord(record))) throw new AgentMuxError('Publication requires complete original records; read the same checkpoint without deferred process details.', 'PUBLICATION_COMPLETE_RECORDS_REQUIRED')
   const records = new Map(unit.records.map(record => [record.id, record])), gaps: ConnectionDeliveryGap[] = [], origins: ConnectionOriginRepresentation[] = [], excluded: ConversationContentRef[] = []
   const event = { id: unit.event.id, revision: unit.event.revision }, sections: string[] = [], pieces: PublicationContentPlan['pieces'] = [], questions = new Set<string>()
@@ -71,8 +48,7 @@ export function publicationContent(unit: ConversationUnit, binding: Pick<RoomBin
   let failure: FailurePublicationPayload | undefined
   if (failed && !options.selected) {
     const outcome = failed.original.item.turnOutcome!
-    const start = binding.sourceFrontier?.frontier.cuts.find(c => c.kind === 'captured')
-    if (failed.original.kind === 'captured' && (!start || start.kind !== 'captured' || failed.order.kind !== 'captured-stream' || failed.order.epoch !== start.epoch || failed.order.firstSequence <= start.sequence)) {
+    if (failed.original.kind === 'captured' && !afterCapturedCut(failed, binding)) {
       gaps.push({ gapId: failed.id, event, record: failed.reference!, anchor: { record: failed.reference!, revision: failed.revision, frontier }, reason: 'start-cut-unconfirmed' })
     } else if (outcome.status === 'failed') {
       const original = outcome.failure
@@ -87,34 +63,12 @@ export function publicationContent(unit: ConversationUnit, binding: Pick<RoomBin
     if (!isCompleteConversationRecord(record)) continue // Complete originals were required before planning or mutation.
     const original = record.original, key = publicationPartKey(part)
     if (options.selected && publicationPartKey(options.selected) !== key) continue
-    if (narrow && (original.kind !== 'native' || !['message', 'interaction'].includes(unit.event.role) || unit.event.author.kind !== 'agent')) { excluded.push(part); continue }
-    if (!isConversationPublicationPart(record, slot.selector, unit.event.author)) { excluded.push(part); continue }
+    const disposition = publicationPartDisposition(binding, unit.event, record, slot.selector)
+    if (disposition === 'exclude') { excluded.push(part); continue }
     const gap = (reason: ConnectionDeliveryGap['reason']) => gaps.push({ gapId: key, event, part,
       anchor: { record: part.record, revision: part.recordRevision, frontier }, reason })
-    if (original.kind === 'captured') {
-      const start = binding.sourceFrontier?.frontier.cuts.find(c => c.kind === 'captured')
-      if (!start || start.kind !== 'captured' || record.order.kind !== 'captured-stream' || record.order.epoch !== start.epoch || record.order.firstSequence <= start.sequence) { gap('start-cut-unconfirmed'); continue }
-      const inputOrigin = original.item.inputOrigin
-      if (inputOrigin && (!start.inputJournal || inputOrigin.queueId !== start.inputJournal.queueId || inputOrigin.incarnation !== start.inputJournal.incarnation || inputOrigin.sequence <= start.inputJournal.sequence)) { gap('start-cut-unconfirmed'); continue }
-    }
-    if (original.kind === 'native') {
-      if (original.item.kind === 'user-message' && original.item.conversation?.adoptedInput && unit.event.author.kind === 'unknown') {
-        gap('public-content-unconfirmed'); continue
-      }
-      const eligibility = slot.selector.kind === 'native-part' ? original.item.contentParts[slot.selector.partIndex]?.contentEligibility : undefined
-      if (eligibility === 'private') { excluded.push(part); continue }
-      if (eligibility !== 'public') { gap('public-content-unconfirmed'); continue }
-    }
-    if (original.kind === 'captured' && slot.selector.kind === 'captured-field' && slot.selector.field === 'content') {
-      const eligibility = original.item.contentEligibility
-      if (eligibility === 'private') { excluded.push(part); continue }
-      if (eligibility === 'unconfirmed') { gap('public-content-unconfirmed'); continue }
-    }
-    // Captured writers retain their own explicit public input contract. Native
-    // parts above carry the original Provider purpose independently of display kind.
-    if (original.kind === 'captured' && (original.item.kind === 'user_message' && original.item.publicContent !== 'confirmed' || original.item.kind === 'system_message' && original.item.source === 'agentmux')) { gap('public-content-unconfirmed'); continue }
-    const external = original.kind === 'captured' ? original.item.authorExternal : undefined
-    if (external && external.connectionId === binding.connectionId && external.externalConversationId === binding.externalConversationId && external.bindingId === binding.bindingId) {
+    if (disposition === 'start-cut-unconfirmed' || disposition === 'public-content-unconfirmed') { gap(disposition); continue }
+    if (disposition === 'origin') {
       const origin = options.origin(record.id)
       if (origin) { origins.push({ event, part, origin }); continue }
       gap('public-content-unconfirmed'); continue

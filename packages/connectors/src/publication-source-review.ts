@@ -1,15 +1,16 @@
 import { isCompleteConversationRecord, conversationRecordId, type ConversationUnit, type ConversationCheckpoint, type ConversationReadRecord } from '@agentmux/core/conversation'
-import type { ConnectionSourceReview, RoomBinding } from '@agentmux/core/connections'
-import { isConversationPublicationPart, publicationContent } from './publication-content.js'
+import type { ConnectionSourceReview } from '@agentmux/core/connections'
+import { publicationPartDisposition, type PublicationAudience } from './publication-access.js'
+import { publicationContent } from './publication-content.js'
 /** Review and delivery borrow the same original typed publication eligibility. */
-export function sourceReviewItems(units: readonly ConversationUnit[], binding: Pick<RoomBinding, 'bindingId' | 'connectionId' | 'externalConversationId' | 'scope' | 'sourceFrontier'>, frontier: ConversationCheckpoint, includeBodies = true): { items: ConnectionSourceReview['items']; excluded: number } {
+export function sourceReviewItems(units: readonly ConversationUnit[], binding: PublicationAudience, frontier: ConversationCheckpoint, includeBodies = true): { items: ConnectionSourceReview['items']; excluded: number } {
   const items: ConnectionSourceReview['items'] = []; let excluded = 0
   for (const unit of [...units].reverse()) {
     let plan: ReturnType<typeof publicationContent> | undefined
     const content = () => plan ??= publicationContent(unit, binding, frontier, { resolved: new Map(), origin: () => undefined })
     for (const record of unit.records) {
       if (!isCompleteConversationRecord(record) || record.original.kind !== 'native' || !record.reference) continue
-      const parts = record.original.item.contentParts.flatMap((part, partIndex) => part.contentEligibility === 'public' && isConversationPublicationPart(record, { kind: 'native-part', partIndex }, unit.event.author) ? [{ part, partIndex }] : [])
+      const parts = record.original.item.contentParts.flatMap((part, partIndex) => publicationPartDisposition(binding, unit.event, record, { kind: 'native-part', partIndex }) === 'publish' ? [{ part, partIndex }] : [])
       const failed = record.original.item.turnOutcome?.status === 'failed' ? content().failure : undefined
       if (!parts.length && !failed) { excluded++; continue }
       const key = conversationRecordId(record.reference)

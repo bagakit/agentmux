@@ -397,6 +397,9 @@ export class PublicationStore {
       database.exec('ALTER TABLE connector_publication_decision ADD COLUMN decision_json TEXT')
     database.exec(`CREATE INDEX IF NOT EXISTS connector_publication_content ON connector_publication_decision(binding_id,binding_revision)
       WHERE json_extract(decision_json,'$.kind')='origin' OR (json_extract(decision_json,'$.kind')='gap' AND json_extract(decision_json,'$.state')='unresolved');
+      CREATE INDEX IF NOT EXISTS connector_publication_versioned_origin ON connector_publication_decision(
+        binding_id,binding_revision,json_extract(decision_json,'$.representation.part.record'),json_extract(decision_json,'$.representation.part.selector'))
+        WHERE source_revision <> 'original' AND json_extract(decision_json,'$.kind')='origin';
       DROP INDEX IF EXISTS connector_publication_content_gap;
       CREATE INDEX IF NOT EXISTS connector_publication_recoverable_gap ON connector_publication_decision(binding_id,binding_revision)
         WHERE ${recoverableGapPredicate};
@@ -431,7 +434,9 @@ export class PublicationStore {
       WHERE state='confirmed' AND json_extract(operation_json,'$.effect')='upsert';
       DROP INDEX IF EXISTS connector_publication_context_message;`) }
     catch { /* This optional observation must not prevent original input or Outbox ownership. Exact lookup reports it. */ }
-    this.decisionWrite = database.prepare('INSERT INTO connector_publication_decision (binding_id,binding_revision,source_key,record_id,source_revision,reason,decision_json) VALUES (?,?,?,?,?,?,?) ON CONFLICT(binding_id,binding_revision,source_key,record_id,source_revision) DO UPDATE SET reason=excluded.reason,decision_json=excluded.decision_json')
+    this.decisionWrite = database.prepare(`INSERT INTO connector_publication_decision (binding_id,binding_revision,source_key,record_id,source_revision,reason,decision_json)
+      VALUES (?,?,?,?,?,?,?) ON CONFLICT(binding_id,binding_revision,source_key,record_id,source_revision)
+      DO UPDATE SET reason=excluded.reason,decision_json=excluded.decision_json WHERE ?`)
   }
   private transaction<T>(action: () => T): T {
     let begun = false
@@ -885,8 +890,8 @@ export class PublicationStore {
     if (boundary.sourceFrontier?.frontier.cuts.some(cut => cut.kind === 'captured')) return
     this.saveDecision(boundary, gap.gapId, digest(gap), { kind: 'gap', gap, state: 'unresolved' })
   }
-  private saveDecision(boundary: Pick<PublicationBoundary, 'bindingId' | 'revision'>, id: string, revision: string, value: unknown): void {
-    this.decisionWrite.run(...scopeKey(boundary), 'unified', id, revision, 'content-accounted', encode(value))
+  private saveDecision(boundary: Pick<PublicationBoundary, 'bindingId' | 'revision'>, id: string, revision: string, value: unknown, conflict: 'update' | 'preserve' = 'update'): void {
+    this.decisionWrite.run(...scopeKey(boundary), 'unified', id, revision, 'content-accounted', encode(value), Number(conflict === 'update'))
   }
   groupReply(boundary: Pick<PublicationBoundary, 'bindingId' | 'revision'>, ingressId: string): GroupReplyIntent | null {
     const row = this.database.prepare("SELECT decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? AND source_revision='current'")
@@ -1003,7 +1008,17 @@ export class PublicationStore {
     const live = `(json_extract(decision_json,'$.kind')='origin' OR (${pending}))`
     const afterRow = after === undefined ? undefined : this.database.prepare('SELECT rowid FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND record_id=? AND source_key=?').get(...scopeKey(boundary), after, 'unified')
     if (after !== undefined && !afterRow) throw new AgentMuxError('Content cursor belongs to another exact Binding.', 'INVALID_PUBLICATION_REQUEST')
-    const rows = this.database.prepare(`SELECT record_id,decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND ${live} AND rowid>? ORDER BY rowid LIMIT ?`).all(...scopeKey(boundary), Number(afterRow?.rowid ?? 0), limit + 1)
+    // Old journals keyed origins per revision. Keep the first observation and all existing cursor addresses.
+    const rows = this.database.prepare(`SELECT record_id,decision_json FROM connector_publication_decision AS current
+      WHERE binding_id=? AND binding_revision=? AND ${live} AND rowid>?
+      AND (json_extract(decision_json,'$.kind')='gap' OR NOT EXISTS (
+        SELECT 1 FROM connector_publication_decision AS prior
+        WHERE prior.binding_id=current.binding_id AND prior.binding_revision=current.binding_revision
+          AND prior.source_revision <> 'original' AND json_extract(prior.decision_json,'$.kind')='origin'
+          AND json_extract(prior.decision_json,'$.representation.part.record')=json_extract(current.decision_json,'$.representation.part.record')
+          AND json_extract(prior.decision_json,'$.representation.part.selector')=json_extract(current.decision_json,'$.representation.part.selector')
+          AND prior.rowid<current.rowid))
+      ORDER BY rowid LIMIT ?`).all(...scopeKey(boundary), Number(afterRow?.rowid ?? 0), limit + 1)
     const entries: typeof rows = []; let bytes = 0
     for (const row of rows.slice(0, limit)) {
       const size = Buffer.byteLength(String(row.decision_json))
@@ -1016,6 +1031,13 @@ export class PublicationStore {
     return parseConnectionDeliveryCoverage({ state: incomplete ? 'incomplete' : 'complete', gaps, origins,
       nextContent: rows.length > entries.length ? String(entries.at(-1)!.record_id) : null })
   }
+  private saveOrigins(boundary: PublicationBoundary, origins: PublicationContentPlan['origins']): void {
+    // Preserve the first proven platform origin across later journal observations of this record.
+    for (const representation of origins) {
+      const key = 'origin-' + digest(publicationPartKey(representation.part))
+      this.saveDecision(boundary, key, 'original', { kind: 'origin', representation }, 'preserve')
+    }
+  }
   private origin(boundary: PublicationBoundary, unit: ConversationUnit, recordId: string) {
     const r = unit.records.find(r => r.id === recordId), item = r?.original.kind === 'captured' ? r.original.item : undefined, author = item?.authorExternal
     if (!author || item?.publicContent !== 'confirmed' || item.kind !== 'user_message' || item.source !== 'user') return
@@ -1025,19 +1047,26 @@ export class PublicationStore {
         .get(connectionApplicationScope(boundary.application), boundary.application.appId, author.externalMessageId)
       if (!row) return
       const ingress = JSON.parse(String(row.record_json))
+      if (r?.reference?.source.kind !== 'captured' || r.reference.source.recordId !== item.id ||
+        item.id !== externalConversationRecordId(author) || ingress.body !== item.content ||
+        ingress.externalConversationId !== boundary.externalConversationId || ingress.externalMessageId !== author.externalMessageId) return
       const target = ingress.group?.target
-      if (target && target.hostId === boundary.executionHostId && target.agentSessionId === boundary.agentSessionId && target.connectionId === boundary.connectionId && target.bindingId === boundary.bindingId && target.bindingRevision === author.bindingRevision &&
-        r?.reference?.source.kind === 'captured' && r.reference.source.recordId === item.id && item.id === externalConversationRecordId(author) && ingress.body === item.content &&
-        same(externalConversationAuthor(author), { kind: 'external', connectionId: target.connectionId, actor: ingress.actor, externalConversationId: ingress.externalConversationId, externalMessageId: ingress.externalMessageId, bindingId: target.bindingId, bindingRevision: target.bindingRevision, ...(target.authoritySource ? { authoritySource: target.authoritySource } : {}) })) {
-        return { connectionId: boundary.connectionId, externalConversationId: boundary.externalConversationId, externalMessageId: author.externalMessageId }
+      const origin = { connectionId: boundary.connectionId, externalConversationId: boundary.externalConversationId, externalMessageId: author.externalMessageId }
+      const sender = externalConversationAuthor(author)
+      // A recorded group message can predate any input. A submitted message instead carries a Run receipt.
+      if (target) {
+        if (target.hostId === boundary.executionHostId && target.agentSessionId === boundary.agentSessionId &&
+          target.connectionId === boundary.connectionId && target.bindingId === boundary.bindingId && target.bindingRevision === author.bindingRevision &&
+          same(sender, { kind: 'external', ...origin, actor: ingress.actor, bindingId: target.bindingId, bindingRevision: target.bindingRevision,
+            ...(target.authoritySource ? { authoritySource: target.authoritySource } : {}) })) return origin
+        return
       }
-      if (item.inputRef?.kind !== 'message') return
-      if (ingress.externalConversationId !== boundary.externalConversationId || ingress.input?.hostId !== boundary.executionHostId || ingress.input?.agentSessionId !== boundary.agentSessionId || item.inputRef.agentSessionId !== ingress.input.agentSessionId || item.inputRef.messageId !== ingress.input.messageId || !same(item.inputRef.expectedRun, ingress.input.expectedRun) || !same(ingress.input.author, author) || ingress.state === 'refused') return
-      // Core's original input writer records this exact Input key, author and
-      // public-content boundary together. Ordinary content edits remove the key
-      // and boundary; retained revisions keep their original facts. Today's
-      // formatter cannot qualify or invalidate the original accepted wire.
-      return { connectionId: boundary.connectionId, externalConversationId: boundary.externalConversationId, externalMessageId: author.externalMessageId }
+      const input = ingress.input
+      if (item.inputRef?.kind !== 'message' || !input || ingress.state === 'refused') return
+      if (input.hostId !== boundary.executionHostId || input.agentSessionId !== boundary.agentSessionId ||
+        item.inputRef.agentSessionId !== input.agentSessionId || item.inputRef.messageId !== input.messageId ||
+        !same(item.inputRef.expectedRun, input.expectedRun) || !same(externalConversationAuthor(input.author), sender)) return
+      return origin
     } catch { return }
   }
   /** Original intake configuration stays intact; only its publication association is resolved. */
@@ -1193,7 +1222,7 @@ export class PublicationStore {
           }
           this.saveDecision(boundary, stored.gapId, gap.part?.recordRevision ?? unit.event.revision, { kind: 'gap', gap: stored, state: 'unresolved', ...(recovering ? { nativeRecoveryId: this.nativeRecovery(boundary)!.id } : {}), ...(inputAlias ? { inputAlias } : {}) })
         }
-        for (const representation of plan.origins) this.saveDecision(boundary, 'origin-' + digest(representation.part), representation.part.recordRevision, { kind: 'origin', representation })
+        this.saveOrigins(boundary, plan.origins)
         if (mappingConflict) continue
         if (plan.quietIngressId && !recovering && originalFinalReply(this, boundary, unit)?.ingressId === plan.quietIngressId) {
           const quiet = this.groupReply(boundary, plan.quietIngressId)
@@ -1502,7 +1531,7 @@ export class PublicationStore {
       const before = this.latestProjection(projectionId)?.operationId
       const question = plan.pieces.map(piece => questions?.get(conversationRecordId(piece.part.record))).find(value => value !== undefined)
       this.queueRepresentation(boundary, projectionId, unit, this.materialize(boundary, projectionId, unit, plan, [], undefined, records), fragmentBytes, event, records, question, fragmentText, speaker, undefined, metadataEnabled, typeof JSON.parse(String(row.decision_json)).nativeRecoveryId === 'string', sourceProofs)
-      for (const representation of plan.origins) this.saveDecision(boundary, 'origin-' + digest(representation.part), representation.part.recordRevision, { kind: 'origin', representation })
+      this.saveOrigins(boundary, plan.origins)
       let recovered = false
       for (const piece of plan.pieces) {
         if (plan.gaps.some(missing => missing.part && publicationPartKey(missing.part) === publicationPartKey(piece.part))) continue
