@@ -12,7 +12,7 @@
   color: var(--text-2);
   pointer-events: none;
 }
-.recent-focus__tracks:has(> .recent-focus__connections .focus-creation-edge) .recent-focus__gutter {
+.recent-focus__connections:has(> .focus-creation-edge) ~ .recent-focus__project .recent-focus__gutter {
   padding-inline-end: 32px;
 }
 .recent-focus__connection-line {

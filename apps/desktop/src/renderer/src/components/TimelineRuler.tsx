@@ -57,56 +57,68 @@ function TimelineGuide({ viewport, start, end, anchor, compression, readTime }: 
     if (!view || !guide || !ruler || end <= start) return
     const window = { start, end, ...(anchor !== undefined && { anchor }), ...(compression !== undefined && { compression }) }
     const host = view.ownerDocument.defaultView!
-    let frame = 0
-    let labels: { node: HTMLElement; box: DOMRect }[] | undefined
-    let width = 0
+    let frame: number | undefined
+    let x: number | undefined, at: string | undefined
+    let labels: { node: HTMLElement; box: DOMRect; dimmed: boolean }[] | undefined
+    let scaleLeft = 0, scaleWidth = 0
+    let last: { fraction: number; height: number; offset: number; width: number; clock: string } | undefined
     const hide = () => {
-      for (const label of labels ?? []) label.node.style.removeProperty('opacity')
+      if (frame !== undefined) host.cancelAnimationFrame(frame)
+      frame = undefined
+      for (const label of labels ?? []) if (label.dimmed) label.node.style.removeProperty('opacity')
       labels = undefined
-      host.cancelAnimationFrame(frame)
-      guide.hidden = true
+      if (!guide.hidden) guide.hidden = true
+    }
+    const paint = () => {
+      frame = undefined
+      const scale = ruler.getBoundingClientRect(), bounds = view.getBoundingClientRect()
+      const left = Math.max(scale.left, ruler.previousElementSibling?.getBoundingClientRect().right ?? bounds.left)
+      const right = Math.min(scale.right, bounds.right)
+      const fraction = at === undefined ? (x! - scale.left) / scale.width : timePosition(Number(at), window) / 100
+      const point = scale.left + fraction * scale.width
+      if (!scale.width || point < left || point > right) return hide()
+      // Finish geometry reads before touching the guide or tick styles.
+      const height = view.clientHeight
+      if (!labels || scaleWidth !== scale.width || scaleLeft !== scale.left) {
+        scaleWidth = scale.width
+        scaleLeft = scale.left
+        labels = Array.from(ruler.querySelectorAll<HTMLElement>('[data-tick-at] time'),
+          node => ({ node, box: node.getBoundingClientRect(), dimmed: node.style.opacity === '0' }))
+      }
+      const instant = at === undefined ? Math.round(timeAtPosition(fraction * 100, window)) : Number(at)
+      const clock = readTime(instant)
+      const width = Math.min(clock.length > 12 ? 148 : 80, right - left)
+      const badgeLeft = Math.max(left, Math.min(right - width, point - width / 2))
+      const offset = badgeLeft - point
+      for (const label of labels) {
+        const overlaps = label.box.right > badgeLeft - 3 && label.box.left < badgeLeft + width + 3
+        if (label.dimmed === overlaps) continue
+        label.dimmed = overlaps
+        label.node.style.opacity = overlaps ? '0' : ''
+      }
+      if (last?.fraction !== fraction) guide.style.left = `${fraction * 100}%`
+      if (last?.height !== height) guide.style.height = `${height}px`
+      if (last?.offset !== offset) guide.style.setProperty('--guide-left', `${offset}px`)
+      if (last?.width !== width) guide.style.setProperty('--guide-width', `${width}px`)
+      if (last?.clock !== clock) guide.dataset.clock = clock
+      last = { fraction, height, offset, width, clock }
+      if (guide.hidden) guide.hidden = false
     }
     const inspect = (event: PointerEvent | FocusEvent) => {
+      // Event targets can change before paint. Keep only the latest coordinate
+      // or original marker time without queueing another frame.
       const target = event.target as HTMLElement
-      const x = 'clientX' in event ? event.clientX : undefined
-      const at = target.closest<HTMLElement>('[data-timeline-at]')?.dataset.timelineAt
+      x = 'clientX' in event ? event.clientX : undefined
+      at = target.closest<HTMLElement>('[data-timeline-at]')?.dataset.timelineAt
         ?? (x === undefined ? target.dataset.timelineStart : undefined)
       if (at === undefined && x === undefined) return hide()
-      host.cancelAnimationFrame(frame)
-      frame = host.requestAnimationFrame(() => {
-        const scale = ruler.getBoundingClientRect(), bounds = view.getBoundingClientRect()
-        const left = Math.max(scale.left, ruler.previousElementSibling?.getBoundingClientRect().right ?? bounds.left)
-        const right = Math.min(scale.right, bounds.right)
-        const fraction = at === undefined ? (x! - scale.left) / scale.width : timePosition(Number(at), window) / 100
-        const point = scale.left + fraction * scale.width
-        if (!scale.width || point < left || point > right) return hide()
-        // Measure the bounded ruler labels once per inspection, never the
-        // tracks. Leave the ruler's own visibility and tick lines untouched.
-        if (!labels || width !== scale.width) {
-          width = scale.width
-          labels = Array.from(ruler.querySelectorAll<HTMLElement>('[data-tick-at] time'),
-            node => ({ node, box: node.getBoundingClientRect() }))
-        }
-        const instant = at === undefined ? Math.round(timeAtPosition(fraction * 100, window)) : Number(at)
-        const clock = readTime(instant)
-        const badgeWidth = Math.min(clock.length > 12 ? 148 : 80, right - left)
-        const badgeLeft = Math.max(left, Math.min(right - badgeWidth, point - badgeWidth / 2))
-        for (const { node, box } of labels) {
-          const overlaps = box.right > badgeLeft - 3 && box.left < badgeLeft + badgeWidth + 3
-          node.style.opacity = overlaps ? '0' : ''
-        }
-        guide.style.left = `${fraction * 100}%`
-        guide.style.height = `${view.clientHeight}px`
-        guide.style.setProperty('--guide-left', `${badgeLeft - point}px`)
-        guide.style.setProperty('--guide-width', `${badgeWidth}px`)
-        guide.dataset.clock = clock
-        guide.hidden = false
-      })
+      if (frame === undefined) frame = host.requestAnimationFrame(paint)
     }
     view.addEventListener('pointermove', inspect)
     view.addEventListener('focusin', inspect)
     view.addEventListener('focusout', hide)
     view.addEventListener('pointerleave', hide)
+    view.addEventListener('pointercancel', hide)
     view.addEventListener('scroll', hide)
     return () => {
       hide()
@@ -114,6 +126,7 @@ function TimelineGuide({ viewport, start, end, anchor, compression, readTime }: 
       view.removeEventListener('focusin', inspect)
       view.removeEventListener('focusout', hide)
       view.removeEventListener('pointerleave', hide)
+      view.removeEventListener('pointercancel', hide)
       view.removeEventListener('scroll', hide)
     }
   }, [viewport, start, end, anchor, compression, readTime])

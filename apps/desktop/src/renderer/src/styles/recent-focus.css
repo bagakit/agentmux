@@ -291,7 +291,9 @@
   .recent-focus__message-avatar, .recent-focus__voice-icon, .recent-focus__message-count { transition: transform .13s ease-out; }
   .recent-focus__message:is(:hover, :focus-visible) :is(.recent-focus__message-avatar, .recent-focus__voice-icon, .recent-focus__message-count) { transform: translateY(-1px); }
 }
-.recent-focus__tracks:has(.recent-focus__track) + .recent-focus__empty { display: none; }
+/* Project presence already accounts for collapsed rows. A descendant
+   :has() on the track container invalidates every row when a clip moves. */
+.recent-focus__project:not([hidden]) ~ .recent-focus__empty { display: none; }
 .recent-focus__empty { margin: 2px var(--sp-2); color: var(--text-3); font-size: var(--fs-micro); }
 .recent-focus__message-preview { position: fixed; visibility: hidden; box-sizing: border-box; width: min(332px, calc(100vw - 16px)); max-height: min(440px, 60vh); overflow: auto; padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); box-shadow: var(--elev-2); font-size: var(--fs-micro); animation: recent-focus-inspect-in .12s ease-out; }
 .recent-focus__message-preview[data-record-list] { height: 100%; }

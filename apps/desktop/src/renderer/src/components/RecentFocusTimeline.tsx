@@ -220,9 +220,13 @@ function clipDescription(cue: FocusClip | undefined) {
   return cue ? `, ${cue.source} during this interval${cue.frames ? `, ${cue.frames.length} image${cue.frames.length > 1 ? 's, use left or right arrow to preview' : ''}` : cue.image ? ' with image' : ''}, ${cue.text}` : ''
 }
 
+type InspectTimelineEvent = (trackKey: string, key: string, describe: () => FocusTimelineEventFacts, target: HTMLElement, immediate?: boolean) => void
+type InspectTimelineMessage = (track: FocusTimelineTrack, message: ConversationRecord, target: HTMLElement, interactive: boolean,
+  immediate?: boolean, records?: readonly ConversationRecord[], describeNearby?: () => readonly FocusMessageLine[]) => void
+
 const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMessages, mountedMessages, recordedMessageTracks, retainedWork, observeWork, observing, window, now, scaleWidth, lanePath, laneProject, laneSummary, time, onSelect, onPreview, onDismiss, onInspect, onInspectWork, onPresence, onEvent, onEventChanged, onCurrentPresence }: {
   track: FocusTimelineTrack; selected: boolean; window: FocusTimeWindow; now: number; scaleWidth: number
-  onEvent(trackKey: string, key: string, facts: FocusTimelineEventFacts, target: HTMLElement, immediate?: boolean): void
+  onEvent: InspectTimelineEvent
   onEventChanged(trackKey: string): void
   onCurrentPresence(present: boolean): void
   nativeMessages?: readonly ConversationRecord[] | undefined
@@ -233,7 +237,7 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   observeWork(reference: SessionHistoryReference, items: readonly AgentTimelineItem[], identity: AgentFocusHistoryIdentity | undefined): void
   lanePath?: string | undefined; laneProject?: string | undefined; laneSummary?: string | null | undefined
   time: FocusTimeFormatters
-  onSelect(id: string, context?: FocusContext): void; onPreview(track: FocusTimelineTrack, message: ConversationRecord, target: HTMLElement, interactive: boolean, immediate?: boolean, records?: readonly ConversationRecord[], nearby?: readonly FocusMessageLine[]): void; onDismiss(messageId: string, exit?: React.MouseEvent<HTMLElement>): void
+  onSelect(id: string, context?: FocusContext): void; onPreview: InspectTimelineMessage; onDismiss(messageId: string, exit?: React.MouseEvent<HTMLElement>): void
   onInspect(segment: FocusTimeSegment, anchor: HTMLElement): void; onInspectWork(segment: FocusWorkInterval, track: FocusTimelineTrack, anchor: HTMLElement): void; onPresence(key: string, present: boolean): void
 }) {
   const displayPath = usePathDisplay()
@@ -436,9 +440,9 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
     </>
   }
   const hoverEvent = (key: string, facts: () => FocusTimelineEventFacts) => ({
-    onMouseEnter: (event: React.MouseEvent<HTMLElement>) => onEvent(track.key, key, facts(), event.currentTarget),
+    onMouseEnter: (event: React.MouseEvent<HTMLElement>) => onEvent(track.key, key, facts, event.currentTarget),
     onMouseLeave: (event: React.MouseEvent<HTMLElement>) => onDismiss(key, event),
-    onFocus: (event: React.FocusEvent<HTMLElement>) => onEvent(track.key, key, facts(), event.currentTarget, true),
+    onFocus: (event: React.FocusEvent<HTMLElement>) => onEvent(track.key, key, facts, event.currentTarget, true),
     onBlur: () => onDismiss(key)
   })
   return <div className="recent-focus__track" data-focus-timeline-id={sessionId} data-focus-timeline-key={context ? focusContextIdentityKey(context.hostId, sessionId) : undefined} data-focus-current={selected || undefined} data-history-only={!context ? 'true' : undefined}>
@@ -518,20 +522,24 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
         const adjacent = shot?.frames?.[0] && coverEdges?.get(shot.frames[0].key)
         const sharedStill = adjacent !== undefined && Math.abs(fraction * scaleWidth - adjacent) <= TIMELINE_MARKER_SIZE
         const nearby = () => focusMessageContext(messageGroups, index, messagesById, describeMessageSpeaker, time)
-        const inspectGroup = (target: HTMLElement, immediate = false) => onEvent(track.key, message.id, {
+        const groupFacts = (): FocusTimelineEventFacts => ({
           kind: 'messages', name, event: multiple ? `${records.length} conversation records` : shot?.source === 'Query' ? 'Your image' : 'Reply image', time: recordedRange,
           ...(messagesById?.size && messageDetails(records, messagesById, time)),
           nearby: nearby(),
           project: identity?.project ? `Observed Context project · ${identity.project.name}` : 'Project not recorded',
           note: multiple ? `${recordCounts}. Click to choose an original record.` : 'Click to open the original message.'
-        }, target, immediate)
+        })
+        const inspect = (target: HTMLElement, immediate = false) => {
+          if (multiple || shot) onEvent(track.key, message.id, groupFacts, target, immediate)
+          else onPreview(track, message, target, false, immediate, undefined, nearby)
+        }
         return <button key={message.id} type="button" className={`recent-focus__message${multiple ? ' recent-focus__message--group' : ''}`} data-image-source={shot?.source} data-voice={groupVoice}
           aria-description={voice === 'a2a' && !multiple ? 'Agent-to-agent message' : shot ? multiple ? 'Includes image messages. Open to choose an original.' : 'Image attached. Open the original message.' : undefined}
           data-message-id={message.id} data-message-ids={JSON.stringify(records.map(record => record.id))} data-message-raw-ids={JSON.stringify(records.map(record => record.rawId))} data-conversation-item-refs={JSON.stringify(records.map(conversationItemRef))} data-record-count={records.length} data-message-raw-id={message.rawId} data-message-source={message.source.kind} data-timeline-at={startAt} data-message-at={startAt} data-message-through={endAt} data-message-author={multiple ? undefined : speaker.role} data-record-kind={recordKind} data-input-message-id={message.input?.id}
           style={{ left: `${fraction * 100}%` }} data-anchor-fraction={anchorFraction} data-display-fraction={fraction} aria-label={multiple ? `${records.length} conversation records in ${name} ${recordedRange}, including ${recordCounts}. Open recorded messages.` : speaker.nativeCollaboration ? `Native collaboration in ${name} at ${clock(message.recordedAt!)}, from ${described.name}` : speaker.role === 'external' ? `External message in ${name} at ${clock(message.recordedAt!)}, from ${described.name}, channel ${speaker.external?.actor.application.domain ?? 'not recorded'}, conversation ${speaker.external?.externalConversationId ?? 'not recorded'}` : message.role === 'interaction' ? `Recorded interaction in ${name} at ${clock(message.recordedAt!)}` : message.role === 'observation' ? `${COLLECTED_REPLY_TITLE} · ${name} at ${clock(message.recordedAt!)}, author ${speaker.role === 'unknown' ? 'not recorded' : speaker.id}` : speaker.role === 'system' ? `System message in ${name} at ${clock(message.recordedAt!)}, from ${speaker.id}` : speaker.role === 'agent' ? `${message.input ? 'Agent input' : 'Agent reply'} in ${name} at ${clock(message.recordedAt!)}, sender ${speaker.id}` : speaker.role === 'human' ? `Your message in ${name} at ${clock(message.recordedAt!)}` : `Prompt in ${name} at ${clock(message.recordedAt!)}, sender not recorded`}
 
-          onMouseEnter={event => { if (multiple || shot) inspectGroup(event.currentTarget); else onPreview(track, message, event.currentTarget, false, false, undefined, nearby()) }} onMouseLeave={event => onDismiss(message.id, event)}
-          onFocus={event => { if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest('.recent-focus__message-preview'))) { if (multiple || shot) inspectGroup(event.currentTarget, true); else onPreview(track, message, event.currentTarget, false, true, undefined, nearby()) } }} onBlur={() => onDismiss(message.id)}
+          onMouseEnter={event => inspect(event.currentTarget)} onMouseLeave={event => onDismiss(message.id, event)}
+          onFocus={event => { if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest('.recent-focus__message-preview'))) inspect(event.currentTarget, true) }} onBlur={() => onDismiss(message.id)}
           onClick={event => onPreview(track, message, event.currentTarget, true, false, multiple ? records : undefined)}>{Math.abs(anchorOffset) > .1 ? <span className="timeline-marker-stem" data-anchor-side={anchorOffset < 0 ? 'left' : 'right'} style={{ left: `calc(50% + ${Math.min(0, anchorOffset)}px)`, width: `${Math.abs(anchorOffset)}px` }} aria-hidden="true" /> : null}{multiple ? <><span className="recent-focus__message-count">{records.length > 99 ? '99+' : records.length}</span>{recordKind !== 'system-message' && recordKind !== 'observation' && recordKind !== 'interaction' ? <span className="recent-focus__message-direction" aria-hidden="true">{recordKind === 'mixed' ? <ThemeConversationMixedIcon size={7} /> : observations ? <ThemeObjectHistoryIcon size={12} /> : replies ? <ThemeConversationOutgoingIcon size={7} /> : <ThemeConversationIncomingIcon size={7} />}</span> : null}</> : <>
             {shot && <span className="recent-focus__image-cut" aria-hidden="true">
               {!sharedStill && shot.frames?.length ? <TimelineFilmStrip frames={shot.frames} /> : <ThemeFileImageIcon size={13} />}
@@ -550,7 +558,7 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
 const FocusTimeProject = memo(function FocusTimeProject({ project, registered, currentContext, onCurrentPresence, onEvent, onEventChanged, messagesByTrack, messagesByReference, recordedMessageTracks, workByReference, observeWork, observing, window, now, scaleWidth, lanesByContext, time, onSelect, onPreview, onDismiss, onInspect, onInspectWork }: {
   project: FocusTimelineProject; registered: boolean; currentContext: Pick<FocusContext, 'id' | 'hostId'> | null
   onCurrentPresence(present: boolean): void
-  onEvent(trackKey: string, key: string, facts: FocusTimelineEventFacts, target: HTMLElement, immediate?: boolean): void
+  onEvent: InspectTimelineEvent
   onEventChanged(trackKey: string): void
   messagesByTrack: ReadonlyMap<string, { messages: readonly ConversationRecord[]; runtimeId: string | null | undefined }>; messagesByReference: ReadonlyMap<string, readonly ConversationRecord[]>
   recordedMessageTracks: ReadonlyMap<string, ReadonlyMap<string, string>>
@@ -560,7 +568,7 @@ const FocusTimeProject = memo(function FocusTimeProject({ project, registered, c
   window: FocusTimeWindow; now: number; scaleWidth: number
   lanesByContext: ReadonlyMap<string, FocusProjectLane>
   time: FocusTimeFormatters
-  onSelect(id: string, context?: FocusContext): void; onPreview(track: FocusTimelineTrack, message: ConversationRecord, target: HTMLElement, interactive: boolean, immediate?: boolean, records?: readonly ConversationRecord[], nearby?: readonly FocusMessageLine[]): void
+  onSelect(id: string, context?: FocusContext): void; onPreview: InspectTimelineMessage
   onDismiss(id: string, exit?: React.MouseEvent<HTMLElement>): void; onInspect(segment: FocusTimeSegment, anchor: HTMLElement): void
   onInspectWork(segment: FocusWorkInterval, track: FocusTimelineTrack, anchor: HTMLElement): void
 }) {
@@ -856,10 +864,12 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     })
   }
   const closePreview = useCallback(() => { cancelPreviewIntent(); setPreview(null); setReaderOpen(false) }, [cancelPreviewIntent])
-  const inspectEvent = useCallback((trackKey: string, key: string, facts: FocusTimelineEventFacts, target: HTMLElement, immediate = false) => {
+  const inspectEvent = useCallback<InspectTimelineEvent>((trackKey, key, describe, target, immediate = false) => {
     if (previewRef.current?.interactive) return
     const open = () => {
-      if (!target.isConnected || target.closest('[inert]') || document.visibilityState === 'hidden') return
+      if (previewRef.current?.interactive || !target.isConnected || target.closest('[inert]') || document.visibilityState === 'hidden') return
+      // Crossed markers never sort a dense group or format a work recap.
+      const facts = describe()
       setPreview(current => current?.interactive ? current : { message: undefined, interactive: false, anchor: target, event: facts, eventKey: key, eventTrack: trackKey })
     }
     if (immediate) { previewTransit.cancel(); open() }
@@ -996,13 +1006,14 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     })
   }, [readInputTracks, range, now, firstMessageInRange])
   const previewTargets = useRef({ readSources, contexts, selectContext }); previewTargets.current = { readSources, contexts, selectContext }
-  const inspectMessage = useCallback((track: FocusTimelineTrack, message: ConversationRecord, target: HTMLElement, interactive: boolean, immediate = false, records?: readonly ConversationRecord[], nearby?: readonly FocusMessageLine[]) => {
+  const inspectMessage = useCallback<InspectTimelineMessage>((track, message, target, interactive, immediate = false, records, describeNearby) => {
     if (!interactive && previewRef.current?.interactive) return
     // Capture the marker's address before a delayed hover or recipient selection
     // can replace it. The preview must not retain a reader or its entire frame.
     const origin = focusPreviewOrigin(previewTargets.current.readSources, track, message)
     const open = () => {
-      if (!target.isConnected || target.closest('[inert]') || document.visibilityState === 'hidden') return
+      if ((!interactive && previewRef.current?.interactive) || !target.isConnected || target.closest('[inert]') || document.visibilityState === 'hidden') return
+      const nearby = describeNearby?.()
       const { contexts, selectContext } = previewTargets.current
       previewFocusIntent.current = interactive
       // Resolve the original presentation of the record's recipient, never its author or a same-ID Host.
@@ -1187,8 +1198,8 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
         <div className="recent-focus__tracks">
           {documentVisible && <FocusTimelineConnections />}
           {projects.map(project => <FocusTimeProject key={project.key} project={project} registered={registeredProjects.has(project.key)} currentContext={currentContext} onCurrentPresence={onCurrentPresence} onEvent={inspectEvent} onEventChanged={eventChanged} messagesByTrack={messagesByTrack} messagesByReference={messagesByReference} recordedMessageTracks={recordedMessageTracks} workByReference={workByReference} observeWork={observeWork} observing={documentVisible} window={range} now={now} scaleWidth={scaleWidth} lanesByContext={lanesByContext} time={time} onSelect={selectContext} onPreview={inspectMessage} onDismiss={dismissMessage} onInspect={inspectObservation} onInspectWork={inspectWorkObservation} />)}
+          <p className="recent-focus__empty">{projectScope?.projects.length ? 'No visible records for this project scope in this window.' : 'No visible records in this window.'} Use meaning and coverage to see what has been read.</p>
         </div>
-        <p className="recent-focus__empty">{projectScope?.projects.length ? 'No visible records for this project scope in this window.' : 'No visible records in this window.'} Use meaning and coverage to see what has been read.</p>
       </div>
     </div> : null}
     {documentVisible && workObservation ? <FocusWorkingObservation {...workObservation} time={time} onClose={() => setWorkObservation(null)} /> : null}
