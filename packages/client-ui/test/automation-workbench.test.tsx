@@ -124,6 +124,8 @@ it('draws only known future checks, mirrors keyboard focus and preserves simulta
     ]),
   ]
   draw()
+  expect(find('.aw-time')).toBeNull()
+  await click(action('Show timeline'))
   const stops = all('.aw-stop')
   expect(stops.map((el) => el.querySelector('b')!.textContent)).toEqual(['Soon', 'Later'])
   act(() => stops[0]!.focus())
@@ -174,7 +176,7 @@ it('filters by name and host, preserving the query on Escape from an open detail
   key(find('.aw-detail button'), 'Escape')
   expect(input.value).toBe('beta')
   await click(action('Clear'))
-  const select = find('select') as HTMLSelectElement
+  const select = find('select[aria-label="Host"]') as HTMLSelectElement
   act(() => {
     select.value = 'host-a'
     select.dispatchEvent(new Event('change', { bubbles: true }))
@@ -316,4 +318,90 @@ it('shows first preparation and clock issues separately from occurrence history'
   await click(first!)
   expect(find('.aw-detail').textContent).toContain('Preparation unconfirmed')
   expect(find('.aw-detail').textContent).toContain('No record')
+})
+
+it('filters actual recipients without confusing Mote ownership, labels, or replacement connections', async () => {
+  const original = rule('Original', 'peer', { target: { kind: 'agent', id: 'one', label: 'Alex' }, homeRef: 'home' })
+  const other = rule('Other', 'peer', { target: { kind: 'agent', id: 'two', label: 'Alex' } })
+  const mote = rule('Mote rule', 'peer', { target: { kind: 'mote', id: 'home', label: 'Studio' }, homeRef: 'home' })
+  const remote = host('peer', [original, other, mote])
+  props.hosts = [{ ...remote, connectionKey: 'a' }]
+  draw()
+  const items = () => all('.aw-directory [data-level=item]')
+  const initial = find('.aw-directory button')
+  initial.focus()
+  key(initial, 'ArrowDown', { isComposing: true })
+  expect(document.activeElement).toBe(initial)
+  key(initial, 'End')
+  expect(document.activeElement).toBe(items()[2])
+  expect(all('.aw-rule')).toHaveLength(3)
+  expect(items()[0]!.textContent).toContain('one')
+  expect(items()[1]!.textContent).toContain('two')
+  await click(items()[0]!)
+  await click(find('.aw-rule'))
+  expect(props.onInspect).toHaveBeenCalledWith(original)
+  await click(items()[2]!)
+  expect(find('.aw-detail')).toBeNull()
+  expect(all('.aw-rule')).toHaveLength(1)
+  expect(find('.aw-rule').textContent).toContain('Mote rule')
+  await click(action('New schedule'))
+  expect(props.onCreate).toHaveBeenCalledWith(mote)
+  props.hosts = [{ ...remote, connectionKey: 'replacement' }]
+  draw()
+  expect(all('.aw-rule')).toHaveLength(0)
+  expect(find('.aw-directory').textContent).toContain('Target unavailable')
+  await click(find('.aw-directory button'))
+  expect(all('.aw-rule')).toHaveLength(3)
+  expect(props.onRefresh).not.toHaveBeenCalled()
+})
+
+it('groups timed rows by next local day and keeps undated and paused rules out of the date filter', async () => {
+  const year = new Date().getFullYear()
+  const noon = new Date(year, 3, 8, 12).valueOf()
+  const later = rule('Later', 'a', { nextEligibleAt: noon + 86400000 })
+  const first = rule('First', 'a', { nextEligibleAt: noon })
+  props.hosts = [host('a', [later, rule('Paused', 'a', { state: 'paused', nextEligibleAt: noon }), first])]
+  draw()
+  const rows = all('.aw-rule')
+  expect(rows.map((row) => row.querySelector('strong')!.textContent)).toEqual(['First', 'Later', 'Paused'])
+  expect(all('.aw-day')).toHaveLength(3)
+  rows[0]!.focus()
+  key(rows[0]!, 'ArrowDown')
+  expect(document.activeElement).toBe(rows[1])
+  await click(action('Search and filter'))
+  const day = find('input[type=date]') as HTMLInputElement
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(day, year + '-04-08')
+    day.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(all('.aw-rule')).toHaveLength(1)
+  expect(find('.aw-rule').textContent).toContain('First')
+  await click(action('Clear'))
+  expect(all('.aw-rule')).toHaveLength(3)
+})
+
+it('uses the loaded selection only for batches and extends a selected target as pages arrive', async () => {
+  const alpha = rule('First')
+  const beta = rule('Second')
+  const one = host('host-a', [alpha, beta])
+  const controller = batch([alpha, beta])
+  props = {
+    ...props,
+    hosts: [{ ...one, page: { ...one.page, nextCursor: 'next' } }],
+    batch: controller,
+    onMore: vi.fn(),
+  }
+  draw()
+  await click(find('.aw-directory [data-level=item]'))
+  expect(find('.aw-directory').textContent).toContain('loaded range')
+  await click(action('Load more · Same display name'))
+  expect(props.onMore).toHaveBeenCalledWith('host-a')
+  props.hosts = [host('host-a', [alpha, beta, rule('Third', 'host-a', { target: alpha.target })])]
+  draw()
+  expect(all('.aw-rule')).toHaveLength(2)
+  await click(action('Batch actions'))
+  const preview = find('.aw-sheet').textContent
+  expect(preview).toContain('First')
+  expect(preview).toContain('Third')
+  expect(preview).not.toContain('Second')
 })

@@ -47,8 +47,12 @@ describe.each([{ width: 1024, slot: 26 }, { width: 480, slot: 22 }])('window foo
     const available = px(bar.height) - px(bar.borderTopWidth)
     const buttons = [...nav.querySelectorAll('button')]
     const utilities = [...footer.querySelectorAll<HTMLButtonElement>('.window-status-bar__right button')]
-    expect(buttons).toHaveLength(8)
-    expect(nav.querySelector('[aria-label="Work surfaces"] button[aria-label^="Automation"]')?.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(buttons).toHaveLength(7)
+    expect(nav.querySelector('button[aria-label^="Automation"]')).toBeNull()
+    const tools = footer.querySelectorAll<HTMLButtonElement>('.window-status-bar__right [aria-label="Window tools"] button')
+    expect(tools[0]?.getAttribute('aria-label')).toMatch(/^Automation/)
+    expect(tools[0]?.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(tools[1]?.getAttribute('aria-label')).toBe('Keyboard shortcuts')
     expect(utilities.some(button => button.matches('.window-status-bar__utility-button'))).toBe(true)
     expect(utilities.some(button => button.matches('.performance-trigger'))).toBe(true)
     expect(utilities.some(button => button.matches('.global-system-notices__trigger'))).toBe(true)
