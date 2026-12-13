@@ -322,7 +322,8 @@ it('shows full local text, matches its tail and retains real sender names in con
   ] })
   await dom.render(<MessageTimeline item={item} collected={false} />)
   expect(messages()[0]).toEqual(text)
-  expect(dom.container.querySelector('bdi[title="reader"]')?.textContent).toBe(senderName)
+  const title = senderName + ' · reader'
+  expect(dom.container.querySelector('bdi[title="' + title + '"]')?.textContent).toBe(senderName)
   expect(dom.container.querySelectorAll('.hi-message[data-message-continuation="true"]')).toHaveLength(1)
   await write('最后一句')
   expect(messages()).toEqual([text])
@@ -330,7 +331,7 @@ it('shows full local text, matches its tail and retains real sender names in con
   expect(messages()).toHaveLength(5)
   expect(dom.container.querySelector('.hi-message[data-message-continuation="true"]')).toBeNull()
   await dom.click('.hi-open-thread')
-  expect(thread()?.querySelector('bdi[title="reader"]')?.textContent).toBe(senderName)
+  expect(thread()?.querySelector('bdi[title="' + title + '"]')?.textContent).toBe(senderName)
   expect(methods).toEqual(['context.history'])
 })
 

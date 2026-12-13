@@ -248,6 +248,36 @@ it('labels a unique chat and its return target, restores focus and falls back to
   expect(document.activeElement).toBe(rail()[0])
 })
 
+it('keeps long conversation and sender names available without reading beyond the selected source', async () => {
+  const displayName = '设计共创 · Product and engineering weekly planning · East'
+  const senderName = 'Chen Jiayi · Product and engineering · Shanghai'
+  sources = [{ ...base, source: first, displayName, latest: { ...latest, senderName } }]
+  history.mockResolvedValueOnce({ source: first, next: null, events: [{ ...latest, senderName }] })
+  await dom.render(<HumanInbox />)
+  expect(rail()[0]?.title).toContain(displayName)
+  expect(rail()[0]?.textContent).toContain(senderName)
+  expect(rail()[0]?.textContent).toContain(latest.text)
+  await dom.click('.hi-row')
+  expect(dom.container.querySelector('.hi-room-title h3')?.getAttribute('title')).toBe(displayName)
+  const sender = dom.container.querySelector<HTMLElement>('.hi-message .log-turn__sender bdi')
+  expect(sender?.title).toContain(senderName)
+  expect(sender?.title).toContain(latest.senderId)
+  expect(calls).toEqual(['context.sources', 'context.history'])
+})
+
+it('uses the verified sender of each source for previews and keeps withheld text and unnamed IDs private', async () => {
+  const mine = { ...latest, senderId: 'verified-writer' }
+  sources = [
+    { ...base, source: first, latest: mine, selfSenderId: mine.senderId },
+    { ...base, source: second, latest: mine, selfSenderId: 'different-writer' },
+    { ...limited, source: { ...first, channelId: 'withheld' }, selfSenderId: limited.latest.senderId }
+  ]
+  await dom.render(<HumanInbox />)
+  const previews = [...rail()].map(row => row.querySelector('.hi-preview')?.textContent)
+  expect(previews).toEqual(['You · ' + latest.text, latest.text, 'Text not saved'])
+  expect(calls).toEqual(['context.sources'])
+})
+
 it('keeps the full source available for ambiguous short names and shows only the conversation on the reading surface', async () => {
   const prefix = 'workspace:engineering:'
   const one = { ...first, accountId: prefix + 'a:participant', channelId: 'oc_long_conversation_1234567890' }
