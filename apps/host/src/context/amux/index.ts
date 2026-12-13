@@ -45,11 +45,11 @@ export class ContextMux implements UserContextPort {
   receiving(id: string, revision?: number) { return this.store.receiving(id,revision) }
   hasSubscriptions(target: MotePreferencesTarget) { return this.store.hasSubscriptions(target) }
 
-  private describeSource<T extends HumanSource>(saved: T, rich = false): T {
+  private describeSource<T extends HumanSource>(saved: T, rich?: HumanSource['canReadRichHistory']): T {
     const backgroundSource = this.adapters.backgroundSource(saved.source)
     const selfSenderId = this.adapters.selfSenderId(saved.source)
     return { ...saved,
-      ...(rich && { canReadRichHistory: true as const }),
+      ...(rich && { canReadRichHistory: rich }),
       ...(rich && this.adapters.canPreviewImages(saved.source.adapterId) && { canPreviewImages: true as const }),
       ...(this.adapters.canCollectTopic(saved.source.adapterId) && {canCollectTopic:true as const}), ...(backgroundSource && { backgroundSource }), ...(selfSenderId && { selfSenderId }) }
   }

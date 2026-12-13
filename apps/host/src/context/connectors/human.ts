@@ -43,7 +43,7 @@ export function humanChannels(path: string, channels: readonly UserContextChanne
       const channel = resolve(adapterId)
       return !!channel?.collectTopic && channel.capabilities?.includes('topic-history')
     },
-    messageParts(adapterId: string, event: ContextSignal, rich = false) {
+    messageParts(adapterId: string, event: ContextSignal, rich: boolean | 'styled' = false) {
       if (event.deleted || event.retained || event.kind === 'document') return
       return resolve(adapterId)?.messageParts?.(event, rich)
     },
