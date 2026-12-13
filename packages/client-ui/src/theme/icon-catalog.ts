@@ -266,6 +266,8 @@ export const SEMANTIC_ICON_CATALOG = {
   'object.link': { label: 'Link', glyph: 'link-2' },
   'action.create-folder': { label: 'Create Folder', glyph: 'folder-plus' },
   'layout.collapse-all': { label: 'Collapse All', glyph: 'chevrons-down-up' },
+  'action.enable-click-through': { label: 'Let clicks pass through', glyph: 'pointer-off' },
+  'action.disable-click-through': { label: 'Interact with pinned image', glyph: 'mouse-pointer-click' },
   'action.drag': { label: 'Drag', glyph: 'grip-vertical' },
   'file.unknown': { label: 'Unknown', glyph: 'file-question' },
   'status.disconnected': { label: 'Disconnected', glyph: 'unplug' },

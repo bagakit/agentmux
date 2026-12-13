@@ -6,6 +6,8 @@ export { AUTHORED_ICON_GLYPH_IDS } from './icon-authored.js'
  * Data only: no library React components, handlers, URLs or active SVG. */
 export const ICON_GLYPHS = {
   ...AUTHORED_ICON_GLYPHS,
+  "pointer-off": [["path",{"d":"M10 4.5V4a2 2 0 0 0-2.41-1.957"}],["path",{"d":"M13.9 8.4a2 2 0 0 0-1.26-1.295"}],["path",{"d":"M21.7 16.2A8 8 0 0 0 22 14v-3a2 2 0 1 0-4 0v-1a2 2 0 0 0-3.63-1.158"}],["path",{"d":"m7 15-1.8-1.8a2 2 0 0 0-2.79 2.86L6 19.7a7.74 7.74 0 0 0 6 2.3h2a8 8 0 0 0 5.657-2.343"}],["path",{"d":"M6 6v8"}],["path",{"d":"m2 2 20 20"}]],
+  "mouse-pointer-click": [["path",{"d":"M14 4.1 12 6"}],["path",{"d":"m5.1 8-2.9-.8"}],["path",{"d":"m6 12-1.9 2"}],["path",{"d":"M7.2 2.2 8 5.1"}],["path",{"d":"M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z"}]],
   "mouse-pointer-2": [["path",{"d":"m4 4 7.07 17 2.51-7.39L21 11.07z"}]],
   "crop": [["path",{"d":"M6 3v12a3 3 0 0 0 3 3h12"}],["path",{"d":"M18 21V9a3 3 0 0 0-3-3H3"}]],
   "arrow-up-down": [["path",{"d":"m21 16-4 4-4-4"}],["path",{"d":"M17 20V4"}],["path",{"d":"m3 8 4-4 4 4"}],["path",{"d":"M7 4v16"}]],
