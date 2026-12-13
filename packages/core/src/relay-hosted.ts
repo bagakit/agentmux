@@ -1,3 +1,4 @@
+import { noteInterruptedOwnerRead, promptOpening, type PromptOpening } from './hosted-prompt-opening.js'
 import { parseAppearanceObservation } from './public-rpc-settings-observation.js'
 import { connectHostedAgentMux, type AgentMuxHostedBootstrap, type AgentMuxHostedInvocation,
   type AgentMuxHostedRpcPort, type AgentMuxHostedOutputRpcPort, type AgentMuxHostedSubscription } from './hosted.js'
@@ -46,7 +47,7 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
   }
 
   private exchange(method: string, params: object, handlers?: Handlers,
-    context: Pick<AgentMuxRpcCallContext, 'signal' | 'runtimeFence'> = {}): Promise<{
+    context: Pick<AgentMuxRpcCallContext, 'signal' | 'runtimeFence'> & PromptOpening = {}): Promise<{
     value: unknown; subscription: AgentMuxHostedSubscription
   }> {
     const { signal, runtimeFence } = context
@@ -56,7 +57,7 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
     const id = randomClientRequestId(), controller = new AbortController()
     const reportOpening = method === 'runtime.events'
     let openingReader: Promise<HostedRelayReader>, reader: HostedRelayReader | undefined
-    let ended = false, admitted = false
+    let ended = false, admitted = false, responseSeen = false
     let subscriptionId: string | undefined, sequence = 0
     const noteInitialProgress = () => {
       if (reader) reader.noteWorkfaceProgress?.()
@@ -67,6 +68,8 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
         if (ended) return
         ended = true; clearTimeout(deadline); signal?.removeEventListener('abort', abort)
         this.pending.delete(abort); controller.abort(); void reader?.dispose().catch(() => {})
+        if (!responseSeen && method === 'runtime.owner.identity' && !runtimeFence)
+          noteInterruptedOwnerRead(params, () => !this.closed && !signal?.aborted)
         if (!admitted) reject(error ?? protocol())
         else handlers?.onEnd?.(error)
       }
@@ -77,6 +80,7 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
         if (ended) return
         try {
           if (!admitted) {
+            responseSeen = true
             const response = parseRpcResponse(frame)
             if (response.id !== id) throw protocol()
             const error = rpcResponseError(response); if (error) throw error
@@ -123,7 +127,7 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
       this.pending.add(abort); signal?.addEventListener('abort', abort, { once: true })
       if (signal?.aborted) { abort(); return }
       openingReader = this.routes.open(
-      { jsonrpc: '2.0', id, method, params: { ...body, ...(runtimeFence ? { runtimeFence } : {}) } }, receive, finish, controller.signal, Boolean(handlers))
+      { jsonrpc: '2.0', id, method, params: { ...body, ...(runtimeFence ? { runtimeFence } : {}) } }, receive, finish, controller.signal, Boolean(handlers), context[promptOpening])
       void openingReader.then(value => { reader = value; if (ended) return value.dispose() })
         .catch(error => finish(error instanceof Error ? error : protocol()))
     })

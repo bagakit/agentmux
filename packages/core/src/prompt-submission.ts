@@ -2,7 +2,8 @@ import { agentInputIdentity, type AgentInputIdentity } from './agent-input-ident
 import { withAgentInputClaimLease, type AgentInputClaimLease } from './agent-input-claim-lease.js'
 import type { AgentInputCarrier, AgentInputHandoff } from './agent-input-handoff.js'
 import type { InputPerformanceHandle, InputPerformanceStage } from './performance-diagnostics.js'
-import { readAgentPromptPreparationWait, type AgentPromptPreparationRetryFence } from './prompt-preparation.js'
+import { isTransportUnavailable } from './agent-input-recheck.js'
+import { isNativeTransportGap, readAgentPromptPreparationWait, type AgentPromptPreparationRetryFence } from './prompt-preparation.js'
 import { createHash } from 'node:crypto'
 import { fileUploadRevision } from './public-rpc-files.js'
 import { prepareInputImages, inputImageMembership, type AgentInputResourceOwner } from './agent-input-resource.js'
@@ -287,6 +288,8 @@ export type AgentPostLaunchInputControl = Pick<AgentPromptInputAuthority, 'asser
 
 /** Private producer restrictions, never a public prompt option or reusable grant. */
 export type AgentPromptInputControl = {
+  /** Local evidence only. Never infer the dispatch phase from a wire error. */
+  onNativeVerificationGap?: () => void
   authority?: AgentPromptInputAuthority
   authorizeDispatch?: (lease: AgentInputClaimLease, carrier: AgentInputCarrier) => Promise<import('./agent-input-wait.js').AgentInputDispatchLink | null>
   assertTerminalStartup?: (session: AgentMuxAgentSession) => void
@@ -1059,17 +1062,19 @@ export class AgentPromptSubmissionCoordinator {
         if (!newClaim || record.admission.transport !== 'native') throw new AgentMuxError('The original native input claim is unconfirmed; no input was replayed.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
         let result: Awaited<ReturnType<typeof prepared.send>> | undefined
         let failure: unknown
-        let dispatchAttempted = false
+        let dispatchAttempted = false, verificationGap = false
         try {
           const current = await refreshSession(session.agentSessionId, session.run)
           if (!isDeepStrictEqual(current.promptCompletionAdmission, record.admission) || !isDeepStrictEqual(current.nativeActor, original.nativeActor) ||
               source && !isDeepStrictEqual(defaultNativeSource(current), source)) throw new AgentMuxError('The original native input claim changed.', 'STALE_AGENT_SESSION')
           const currentCapabilities = await observeInput(diagnostic, 'provider-verify', () => prepared.assertCurrent())
+            .catch(error => { verificationGap = isNativeTransportGap(error); throw error })
           if (imagePacket?.images && !prepared.images && !currentCapabilities?.images) throw new AgentMuxError(
             'The original provider no longer confirms image input.', 'AGENT_PROMPT_IMAGE_UNAVAILABLE')
           await observeInput(diagnostic, 'provider-verify', () => assertNativeIdle())
           await assertRestoredInitialIdle()
           const currentRun = await observeInput(diagnostic, 'current-run', () => this.deps.kernel.status(run.runId))
+            .catch(error => { verificationGap = isTransportUnavailable(error); throw error })
           this.deps.assertAgentRun(claimed, currentRun)
           if (currentRun.state.type !== 'running' || currentRun.pid !== run.pid) throw new AgentMuxError('The original native Run changed before input.', 'STALE_AGENT_SESSION')
           const nativeInputByte = control?.idleOnly?.inputByte ?? expectedInputByte
@@ -1096,6 +1101,7 @@ export class AgentPromptSubmissionCoordinator {
         await observeInput(diagnostic, 'input-receipt', () => this.deps.store.settlePromptAdmission(record, next))
         await refreshSession(session.agentSessionId, session.run)
         if (!dispatchAttempted) {
+          if (verificationGap) control?.onNativeVerificationGap?.()
           const error = new AgentMuxError('The original native input was not sent because its prepared source or admission changed. Its receipt is retained; the Agent and terminal remain available.', 'AGENT_PROMPT_INPUT_NOT_APPLIED', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
           Object.defineProperty(error, 'cause', { value: failure }); throw error
         }

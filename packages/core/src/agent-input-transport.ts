@@ -21,22 +21,27 @@ export function agentInputTransport(options: {
   inspect(key: InputKey): Promise<AgentPromptSubmissionRecord | null>
 }) {
   const { queue, ref, key, signal, retainedGate, assertTarget, inspect } = options
+  let requestedCarrier: Parameters<Gate>[1] | undefined
   const attempt = new TransportAttempt(inputKeys, ref, key, retainedGate)
   return {
+    get requestedCarrier() { return requestedCarrier },
     get authorized() { return attempt.authorized },
     get declined() { return attempt.declined },
     run<T>(submit: (authorize: Gate) => Promise<T>): Promise<T> {
       return attempt.run<Parameters<Gate>, T>({
-        authorize: ([lease, carrier]) => queue.authorizeInputDispatch(ref, signal, {
-          key, assertTarget,
-          claimsAbsent: control => canClaim<InputKey, AgentPromptSubmissionRecord>(inputKeys, control, key, {
-            inspect, claim: record => record.admission,
-            whollyRefused: prior => Boolean(prior.admission && agentPromptNotApplied({
-              run: prior.run, promptCompletionAdmission: prior.admission,
-              ...(prior.terminalPromptSubmission ? { terminalPromptSubmission: prior.terminalPromptSubmission } : {})
-            }))
-          })
-        }, { lease, carrier, ...(retainedGate ? { continueOriginalGate: retainedGate } : {}) }),
+        authorize: ([lease, carrier]) => {
+          requestedCarrier = carrier
+          return queue.authorizeInputDispatch(ref, signal, {
+            key, assertTarget,
+            claimsAbsent: control => canClaim<InputKey, AgentPromptSubmissionRecord>(inputKeys, control, key, {
+              inspect, claim: record => record.admission,
+              whollyRefused: prior => Boolean(prior.admission && agentPromptNotApplied({
+                run: prior.run, promptCompletionAdmission: prior.admission,
+                ...(prior.terminalPromptSubmission ? { terminalPromptSubmission: prior.terminalPromptSubmission } : {})
+              }))
+            })
+          }, { lease, carrier, ...(retainedGate ? { continueOriginalGate: retainedGate } : {}) })
+        },
         submit: authorize => submit((lease, carrier) => authorize([lease, carrier]))
       })
     }

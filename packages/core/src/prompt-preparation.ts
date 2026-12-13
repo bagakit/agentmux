@@ -13,13 +13,16 @@ export function isNativeExecutableObservationGap(error: unknown): error is Agent
     error.detail === observationDetail('executable')
 }
 
+export function isNativeTransportGap(error: unknown): boolean {
+  return error instanceof AgentMuxError && error.code === 'AGENT_NATIVE_INPUT_UNAVAILABLE' &&
+    (error.detail === observationDetail('queue-source') || error.detail === observationDetail('listener'))
+}
+
 /** Only the Input owner can confirm that the failed preparation never reached its claim. */
 export function isUnclaimedNativeInputObservation(error: unknown): boolean {
   return error instanceof AgentMuxError && error.controlFailure?.disposition === 'not_applied' &&
     error.controlFailure.confirmedInputBytes === 0 &&
-    (isNativeExecutableObservationGap(error) ||
-      error.code === 'AGENT_NATIVE_INPUT_UNAVAILABLE' &&
-        (error.detail === observationDetail('queue-source') || error.detail === observationDetail('listener')))
+    (isNativeExecutableObservationGap(error) || isNativeTransportGap(error))
 }
 
 /** Provider-neutral facts for a temporarily unavailable, complete native composer. */

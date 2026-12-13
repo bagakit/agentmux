@@ -25,6 +25,7 @@ import { dequal } from 'dequal'
 import { parseControlEndpointState } from './control-endpoint-state.js'
 import { randomClientRequestId } from './client-request-id.js'
 import { AgentMuxError } from './errors.js'
+import { hostedPromptOpening, interruptedOwnerRead, promptOpening, type PromptOpening } from './hosted-prompt-opening.js'
 import { observeRead } from './observation-read.js'
 import { AgentMuxClientEventPublisher } from './client-event-publisher.js'
 import type { AgentMuxClientEvent, AgentMuxClientEventListener, AgentMuxClientEventListenerOptions, AgentMuxAgentSession, AgentMuxRunRef,
@@ -68,7 +69,8 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
   const publicReaders = new Set<AgentMuxHostedSubscription>()
   const publicOpenings = new Set<AbortController>()
   let publicReaderEpoch = 0
-  let controlOwner: AgentMuxRuntimeOwnerIdentity | undefined, controlConnecting: Promise<void> | undefined, controlEpoch = 0
+  type Discovery = { request: { expectedRuntimeId?: string }; flight: Promise<void> }
+  let controlOwner: AgentMuxRuntimeOwnerIdentity | undefined, controlConnecting: Discovery | undefined, controlEpoch = 0
   let controlDiscovery: AbortController | undefined
   let controlOwnerRejected = false
   let runtimePreparing: Promise<unknown> | undefined
@@ -111,10 +113,12 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     if (!controlOwner) throw new AgentMuxError('Confirm the original semantic owner before another Runtime intent.', 'RUNTIME_UNAVAILABLE')
     return { runtimeId: controlOwner.runtimeId, ownerInstanceId: controlOwner.ownerInstanceId }
   }
-  const discoverControlOwner = async (expectedRuntimeId: string | undefined, signal: AbortSignal): Promise<AgentMuxRuntimeOwnerIdentity> => {
+  const discoverControlOwner = async (request: Discovery['request'], signal: AbortSignal, prompt?: PromptOpening): Promise<AgentMuxRuntimeOwnerIdentity> => {
     const previous = controlOwner
     try {
-      const discovery = await rpc.call('runtime.owner.identity', expectedRuntimeId === undefined ? {} : { expectedRuntimeId }, { signal })
+      // A prompt may bound its own handshake. A shared owner read itself
+      // always ends after one attempt, independent of the initiating consumer.
+      const discovery = await rpc.call('runtime.owner.identity', request, { signal, ...(prompt && { [promptOpening]: async () => false }) })
       return parseHostedRuntimeOwnerIdentity(discovery.owner)
     } catch (error) {
       // A failed control identity read differs from a failed observation lease.
@@ -123,15 +127,24 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       throw error
     }
   }
-  const connectControl = async (refresh = false): Promise<void> => {
+  const observeDiscovery = async ({ request, flight }: Discovery, prompt?: PromptOpening): Promise<void> => {
+    try { await flight }
+    catch (error) {
+      const retry = prompt?.[promptOpening]
+      if (!retry || !interruptedOwnerRead(request) || !await retry(error) || !interruptedOwnerRead(request)) throw error
+      await connectControl(false, prompt)
+    }
+  }
+  const connectControl = async (refresh = false, prompt?: PromptOpening): Promise<void> => {
     if (disposed) throw new AgentMuxError('Hosted consumer is disposed.', 'CONTROL_CANCELLED')
     if (controlOwner && !refresh && !controlOwnerRejected) return
-    if (controlConnecting) return await controlConnecting
+    if (controlConnecting) return observeDiscovery(controlConnecting, prompt)
     const epoch = controlEpoch, previous = controlOwner, controller = new AbortController()
     controlDiscovery = controller
+    const expectedRuntimeId = options.expectedRuntimeId ?? previous?.runtimeId ?? bootstrap?.owner.runtimeId
+    const request = expectedRuntimeId === undefined ? {} : { expectedRuntimeId }
     const flight: Promise<void> = (async () => {
-      const expectedRuntimeId = options.expectedRuntimeId ?? previous?.runtimeId ?? bootstrap?.owner.runtimeId
-      const discovered = await discoverControlOwner(expectedRuntimeId, observationSignal(controller.signal))
+      const discovered = await discoverControlOwner(request, observationSignal(controller.signal), prompt)
       // A concurrent request can reject the old instance while discovery of its
       // replacement is in flight. That refusal invalidates only the old fence.
       const replacesRejected = controlOwnerRejected && previous && matchesControlOwner(previous) &&
@@ -140,9 +153,9 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
         throw new AgentMuxError('The original control discovery was released.', 'CONTROL_CANCELLED')
       // A later accepted owner/native observation wins over this older reply.
       if (controlOwner === previous || replacesRejected) acceptOwner(discovered)
-    })().finally(() => { if (controlConnecting === flight) { controlConnecting = undefined; controlDiscovery = undefined } })
-    controlConnecting = flight
-    await flight
+    })().finally(() => { if (controlConnecting?.flight === flight) { controlConnecting = undefined; controlDiscovery = undefined } })
+    controlConnecting = { request, flight }
+    return observeDiscovery(controlConnecting, prompt)
   }
   const rejectControlOwner = (error: unknown, original: AgentMuxRuntimeOwnerIdentity | undefined): void => {
     // Only the original authority's definite refusal invalidates its fence.
@@ -254,6 +267,25 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
   const invoke = async (method: AgentMuxHostedMethod, args: unknown[]): Promise<unknown> => {
     args = sanitizeInputObservationArguments(method, args)
     if (disposed) throw new AgentMuxError('Hosted consumer is disposed.', 'CONTROL_CANCELLED')
+    let signal: AbortSignal | undefined, traffic: AgentMuxHostedRpcTraffic | undefined
+    let prompt: PromptOpening | undefined, encodedPrompt: AgentMuxHostedInvocation | undefined
+    if (method === 'writeAgent' || method === 'pasteAgent' || method === 'writeTerminal' || method === 'writeTerminalBytes') traffic = 'terminal-input'
+    if (method === 'submitAgentPrompt') {
+      const input = args[0] as Parameters<AgentMuxHostedClient['submitAgentPrompt']>[0]
+      // Only this SDK field carries cancellation. Nested data crosses unchanged.
+      if (isAbortSignal(input.signal)) {
+        const { signal: cancellation, ...value } = input
+        signal = cancellation; args = [value, ...args.slice(1)]
+      }
+      if (input.admissionIntent && input.authorHuman === true) {
+        signal?.throwIfAborted()
+        traffic = 'prompt-input'
+        // Capture the complete intent once, before any asynchronous owner lookup.
+        encodedPrompt = encodeHostedValue({ method, args }) as AgentMuxHostedInvocation
+        const epoch = controlEpoch
+        prompt = hostedPromptOpening(observationSignal(signal), () => epoch === controlEpoch)
+      }
+    }
     const scheduledInputRead = method === 'readScheduledPromptHistory' || method === 'supersededScheduledInputWasUnclaimed'
     const conversationRead = method === 'readAgentConversation' || method === 'readConversationChanges'
     const sourceSignal = scheduledInputRead || conversationRead || method === 'conversationCheckpoint' ? (args[1] as { signal?: AbortSignal } | undefined)?.signal
@@ -272,7 +304,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       // The original service checks every invocation's exact owner fence and
       // prepares Native itself. Live input reuses that fence, rather than adding
       // a second Host round trip before every key. Explicit preparation refreshes.
-      await observeRead(connectControl(method === 'connectRuntime'), sourceSignal)
+      await observeRead(connectControl(method === 'connectRuntime', prompt), prompt ? signal : sourceSignal)
     }
     if (method === 'runtimeProjection' && !bootstrap) {
       // Main needs the original Provider declarations to present these Subjects.
@@ -292,7 +324,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
         indexSessions(bootstrap.sessions)
       }
     }
-    let signal: AbortSignal | undefined, wireArgs = args
+    let wireArgs = args
     if (scheduledInputRead) { signal = sourceSignal; wireArgs = args.slice(0, 1) }
     let hostEnvironmentSelector: AgentMuxHostEnvironmentSelector | undefined
     if (method === 'hostEnvironment') {
@@ -311,18 +343,6 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       const options = args[0] as { signal?: AbortSignal } | undefined
       if (isAbortSignal(options?.signal)) { signal = options.signal; wireArgs = [] }
     }
-    let traffic: AgentMuxHostedRpcTraffic | undefined
-    if (method === 'writeAgent' || method === 'pasteAgent' || method === 'writeTerminal' || method === 'writeTerminalBytes') traffic = 'terminal-input'
-    // Cancellation belongs to the exact SDK field. Ordinary data, including env.signal,
-    // crosses unchanged; the value codec never classifies fields by their names.
-    if (method === 'submitAgentPrompt') {
-      const input = args[0] as Parameters<AgentMuxHostedClient['submitAgentPrompt']>[0]
-      if (input.admissionIntent && input.authorHuman === true) traffic = 'prompt-input'
-      if (isAbortSignal(input.signal)) {
-        const { signal: cancellation, ...value } = input
-        signal = cancellation; wireArgs = [value, ...args.slice(1)]
-      }
-    }
     if (method === 'sessionHistoryPage' || method === 'sessionHistoryResource' || method === 'readAgentSessionHistory' || method === 'readAgentSessionUsage' || method === 'inspectAgentSessionRecord' || method === 'deleteAgentSessionRecord' || method === 'sessionHistoryCheckpoint' || method === 'readSessionHistoryChanges' || method === 'conversationCheckpoint' || conversationRead) {
       const input = args[1] as Parameters<AgentMuxHostedClient['sessionHistoryPage']>[1]
       if (input && isAbortSignal(input.signal)) {
@@ -338,8 +358,8 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     const opening = read && opensConversationView(read)
     if (opening) lifetime.throwIfAborted()
     const pending = rpc.call('runtime.invoke', { consumerId, fence: ownerFence,
-      invocation: encodeHostedValue({ method, args: wireArgs }) as AgentMuxHostedInvocation }, {
-      signal: opening ? observationLifetime.signal : lifetime, ...(traffic && { traffic })
+      invocation: encodedPrompt ?? encodeHostedValue({ method, args: wireArgs }) as AgentMuxHostedInvocation }, {
+      signal: opening ? observationLifetime.signal : lifetime, ...(traffic && { traffic }), ...prompt
     }).catch(error => {
       // A definite owner refusal only prepares discovery for a later independent
       // intent. Never replay this invocation, or let an old refusal revoke a newer

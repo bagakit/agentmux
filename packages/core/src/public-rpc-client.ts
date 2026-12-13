@@ -25,6 +25,7 @@ import { hasConnectionOffer, parseConnectionOfferUrl, parseConnectionLinkUrl, re
 import { type KeyPair } from '@agentmux/relay/e2ee'
 import { openAgentMuxRpcHttpRequest } from './public-rpc-http.js'
 import { createConnection, Socket } from 'node:net'
+import { noteInterruptedOwnerRead, promptOpening, type PromptOpening } from './hosted-prompt-opening.js'
 import { observeRead } from './observation-read.js'
 import { openForwardedUnixRequest, type RpcForwardingSource } from './rpc-forwarding.js'
 export type { RpcForwardingSource } from './rpc-forwarding.js'
@@ -399,8 +400,9 @@ class RpcClient implements AgentMuxRpcClient {
     }
   }
   private async exchange<M extends AgentMuxRpcMethod>(method: M, params: AgentMuxRpcParams<M>,
-    handlers?: AgentMuxRpcSubscriptionOptions<AgentMuxRpcStreamMethod>, signal?: AbortSignal, options: AgentMuxRpcCallOptions = {}, route = this.route, legacySnapshot = false): Promise<{ response: JSONRPCResponse; reader: Reader; subscriptionId?: string }> {
+    handlers?: AgentMuxRpcSubscriptionOptions<AgentMuxRpcStreamMethod>, signal?: AbortSignal, options: AgentMuxRpcCallOptions & PromptOpening = {}, route = this.route, legacySnapshot = false): Promise<{ response: JSONRPCResponse; reader: Reader; subscriptionId?: string }> {
     if (this.closed) throw new AgentMuxError('RPC client is disposed.', 'CONTROL_CANCELLED')
+    const endpoint = route.endpoint
     const body = rpcRecord(params)
     if ((method === 'connection.credential.store' || method === 'connection.credential.identify' || method === 'connection.credential.enroll') && route.endpoint.transport === 'http') throw new AgentMuxError('Credential entry requires the original protected Unix, SSH-to-Unix or end-to-end relay transport.', 'CONTROL_PERMISSION_DENIED')
     if (Object.hasOwn(body, 'acceptSnapshotEncoding')) throw new AgentMuxError('Terminal encoding is a transport option.', 'INVALID_CONTROL_REQUEST')
@@ -564,7 +566,8 @@ class RpcClient implements AgentMuxRpcClient {
           } else if (route.endpoint.transport === 'relay' && !(options.forwarding ?? this.forwarding)) {
             route.relay ??= createAgentMuxRpcRelayClient({ offer: route.endpoint.offer, ...(this.relayKeyPair ? { keyPair: this.relayKeyPair } : {}) })
             armDeadline()
-            opening = route.relay.open(payload, receive, end, controller.signal, Boolean(handlers), options.relayReuseOnly)
+            opening = route.relay.open(payload, receive, end, controller.signal, Boolean(handlers), options.relayReuseOnly,
+              !credentials && !runtimeFence ? options[promptOpening] : undefined)
           } else {
             if (route.endpoint.transport === 'unix') {
               // Forwarded requests use separate authenticated channels. Only
@@ -591,6 +594,18 @@ class RpcClient implements AgentMuxRpcClient {
       end(transportError(error))
       if (refusedEncoding && !signal?.aborted && this.route === route && !this.closed) {
         return this.exchange(method, params, handlers, signal, options, route, true)
+      }
+      // A wire error cannot certify a request unwritten. A shared carrier may
+      // even fail queued and dispatched requests with the same Error instance.
+      if (!responseSeen && !handlers && !credentials && !runtimeFence && !(options.forwarding ?? this.forwarding)) {
+        const current = () => !this.closed && !signal?.aborted && this.route === route && route.endpoint === endpoint
+        const retry = options[promptOpening]
+        if (method === 'runtime.owner.identity') noteInterruptedOwnerRead(params, current)
+        if (retry && method === 'runtime.invoke' && sharedDispatch === 'queued') {
+          if (current() && await retry(error) && current()) return this.exchange(method, params, handlers, signal, options, route)
+          if (signal?.aborted) error = new AgentMuxError('The original request was cancelled before dispatch.', 'CONTROL_CANCELLED',
+            undefined, { disposition: 'not_applied', confirmedInputBytes: null })
+        }
       }
       if (!responseDelivered) retainUnconfirmedReply(error)
       throw error

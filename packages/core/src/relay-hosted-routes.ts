@@ -1,3 +1,4 @@
+import type { RetryOpening } from './hosted-prompt-opening.js'
 import { generateKeyPair } from '@agentmux/relay/e2ee'
 import { parseConnectionOffer, type ConnectionOffer } from '@agentmux/relay/offer'
 import { randomClientRequestId } from './client-request-id.js'
@@ -90,7 +91,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
   keyPair = generateKeyPair(), createWebSocket }: HostedRelayRouteOptions,
   observeOpeningFailures?: (failures: ConnectionFailure<number>[]) => void, savedRelays?: RelayAddress[]): Omit<AgentMuxRpcRelayClient, 'open'> & {
     open(request: JSONRPCRequest, onFrame: (frame: unknown) => Error | void,
-      onEnd: (error?: Error) => void, signal: AbortSignal, stream: boolean): Promise<HostedRelayReader>
+      onEnd: (error?: Error) => void, signal: AbortSignal, stream: boolean, retry?: RetryOpening): Promise<HostedRelayReader>
     pinRuntime(runtimeId: string): void
     refreshDescription(): void
     recheckReader(): Promise<AgentMuxHostedRelayRecheck>
@@ -429,7 +430,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     refreshDescription() {
       if (readSameOriginDescription) reading = readAlternates(readSameOriginDescription).finally(() => { reading = undefined })
     },
-    async open(request, onFrame, onEnd, signal, stream) {
+    async open(request, onFrame, onEnd, signal, stream, retry) {
       signal.throwIfAborted()
       closing.signal.throwIfAborted()
       const route = interrupted && runtimeId !== undefined && (reading !== undefined || alternates.length > 0)
@@ -471,7 +472,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
           if (ownsWorkface && !workfaceReader.confirmed) recentlyDisconnected.set(addressKey(route.address), performance.now() + WORKFACE_PROGRESS_WAIT_MS)
         }
         onEnd(error)
-      }, signal, stream)
+      }, signal, stream, false, retry)
       if (!workfaceReader) return reader
       if (reader.readStreamingOwner) workfaceReader.readOwner = reader.readStreamingOwner
       return { ...reader,

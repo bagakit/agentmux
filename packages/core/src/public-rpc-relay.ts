@@ -1,3 +1,4 @@
+import type { RetryOpening } from './hosted-prompt-opening.js'
 import { createClientChannel, type EncryptedChannel, type Transport, type KeyPair } from '@agentmux/relay/e2ee'
 import { buildRelayWebSocketUrl } from '@agentmux/relay/endpoint'
 import { parseConnectionOffer, type ConnectionOffer } from '@agentmux/relay/offer'
@@ -9,7 +10,7 @@ export type AgentMuxRpcRelayOptions = { offer: ConnectionOffer; keyPair?: KeyPai
 export type AgentMuxRpcRelayReader = { dispose(): Promise<void>; readStreamingOwner?(runtimeId: string, signal: AbortSignal): Promise<unknown> }
 export type AgentMuxRpcRelayClient = {
   open(request: JSONRPCRequest, onFrame: (frame: unknown) => void, onEnd: (error?: Error) => void,
-    signal: AbortSignal, stream: boolean, reuseOnly?: boolean): Promise<AgentMuxRpcRelayReader>
+    signal: AbortSignal, stream: boolean, reuseOnly?: boolean, retry?: RetryOpening): Promise<AgentMuxRpcRelayReader>
   dispose(): void
 }
 type Lease = {
@@ -20,7 +21,14 @@ type Lease = {
 }
 type Carrier = {
   socket: WebSocket; channel?: EncryptedChannel; ready: boolean; closed: boolean; lease?: Lease
+  openingDeadline?: ReturnType<typeof setTimeout>
   sendRequest(): void
+}
+const PROMPT_HANDSHAKE_MS = 5_000
+function clearOpeningDeadline(carrier: Carrier): void {
+  if (carrier.openingDeadline === undefined) return
+  clearTimeout(carrier.openingDeadline)
+  delete carrier.openingDeadline
 }
 const cancelled = () => new AgentMuxError('RPC reader was cancelled.', 'CONTROL_CANCELLED')
 const failure = (error: unknown) => error instanceof Error ? error : new Error(String(error))
@@ -39,6 +47,7 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
     else if (disposed || !busyFinite) for (const resume of waiting) resume()
   }
   const detach = (carrier: Carrier) => {
+    clearOpeningDeadline(carrier)
     const lease = carrier.lease
     if (lease?.sent && !lease.stream) busyFinite--
     delete carrier.lease
@@ -66,6 +75,7 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
       const lease = carrier.lease
       if (carrier.closed || !carrier.ready || !carrier.channel || !lease || lease.sent) return
       if (lease.signal.aborted) { close(carrier, cancelled()); return }
+      clearOpeningDeadline(carrier)
       lease.sent = true
       if (!lease.stream) busyFinite++
       void carrier.channel.send(lease.encoded).catch(error => close(carrier, failure(error)))
@@ -143,7 +153,7 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
     return carrier
   }
   return {
-    async open(request, onFrame, onEnd, signal, stream, reuseOnly) {
+    async open(request, onFrame, onEnd, signal, stream, reuseOnly, retry) {
       if (disposed || signal.aborted) throw cancelled()
       const frame = encodeRpcFrame(request)
       const encoded = request.method === 'file.upload' ? frame.bytes : frame.text
@@ -156,14 +166,37 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
         })
         if (disposed || signal.aborted) { wake(); throw cancelled() }
       }
-      const carrier = !stream && idle ? idle : createCarrier()
+      let carrier = !stream && idle ? idle : createCarrier()
       if (idle === carrier) idle = undefined
       const lease: Lease = { request, encoded, onFrame, onEnd, signal, stream, responseSeen: false, complete: false, sent: false, released: false,
         abort: () => { if (!lease.complete) close(carrier, cancelled()) } }
-      carrier.lease = lease
-      signal.addEventListener('abort', lease.abort, { once: true })
-      carrier.sendRequest()
-      if (signal.aborted) lease.abort()
+      const retryOpening = !stream && !reuseOnly ? retry : undefined
+      const attach = () => {
+        carrier.lease = lease
+        // A socket can stay open forever without completing the handshake.
+        // Bound only this carrier's opening, never the reply to an admitted write.
+        if (retryOpening && !carrier.ready) {
+          const opening = carrier
+          opening.openingDeadline = setTimeout(() => close(opening, new AgentMuxError(
+            'Relay handshake timed out before dispatch.', 'CONTROL_UNAVAILABLE', undefined,
+            { disposition: 'not_applied', confirmedInputBytes: null })), PROMPT_HANDSHAKE_MS)
+        }
+        signal.addEventListener('abort', lease.abort, { once: true })
+        carrier.sendRequest()
+        if (signal.aborted) lease.abort()
+      }
+      // Keep the original lease, encrypted peer, request and outer deadline.
+      // Once channel.send starts even a failed send may have reached the Host.
+      if (retryOpening) lease.onEnd = error => {
+        if (lease.sent || lease.responseSeen || disposed || signal.aborted) return onEnd(error)
+        void retryOpening(error).then(again => {
+          if (lease.released) return
+          if (!again || disposed || signal.aborted) return onEnd(error)
+          carrier = createCarrier()
+          attach()
+        }).catch(cause => onEnd(failure(cause)))
+      }
+      attach()
       return {
         ...(stream && request.method === 'runtime.events' ? { readStreamingOwner: (runtimeId: string, signal: AbortSignal) => {
           const channel = carrier.channel
