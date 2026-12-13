@@ -160,7 +160,10 @@ function ImageContent({ node, href, context }: { node: ImageNode; href: string; 
       if (pasted && context.readPastedImage) return <span data-reading-find-boundary><ConversationImage {...pasted}
         active={context.visible} interactive={false} readImage={context.readPastedImage} /></span>
     }
-    return <span data-reading-find-boundary className="md-image-attachment md-image-attachment--unavailable" title="Image reference"><ImageReferenceIcon size={14} /> {node.alt || href}</span>
+    const label = node.alt || href
+    return <span data-reading-find-boundary className="md-image-attachment md-image-attachment--unavailable" title="Image reference">
+      <ImageReferenceIcon size={14} /> {context.openMessageLink && context.decorateText ? context.decorateText(label) : label}
+    </span>
   }
   const image = context.renderImage?.(href, node.alt, context.inLink)
   if (image !== undefined) return <span data-reading-find-boundary>{image}</span>
@@ -372,7 +375,7 @@ function Block({ node, context, path, topLevel = false }: { node: BlockNode; con
   }
   if (node.kind === 'paragraph') {
     const align = node.align ? { 'data-align': node.align } : {}
-    const explicit = node.children.some(child => child.kind === 'image') && node.children.every(child =>
+    const explicit = !context.openMessageLink && node.children.some(child => child.kind === 'image') && node.children.every(child =>
       child.kind === 'break' || child.kind === 'text' && !child.text.trim() || child.kind === 'image' && objectLinkReference(child.href)?.target.kind === 'capsule')
     const references = context.embedCapsules || explicit ? capsuleBlockReferences(node.children) : []
     const pages = <MarkdownCapsuleReferences references={references} context={context} path={path} />
@@ -554,9 +557,10 @@ function MarkdownDocumentGutter({ children }: { children: ReactNode }) {
   return <div ref={ref} className="md-document-gutter">{children}</div>
 }
 
-/** Stable text only. Opaque image/math/Host output splits a block instead of joining its sides. */
+/** Host output splits a reading block. Captured messages expose literal
+ * image labels and math sources instead, matching their inert display. */
 function markdownReadingBlocks(blocks: BlockNode[] | null, content: string, context: InlineContext,
-  links?: MessageLink[]): string[] {
+  capture?: { links: MessageLink[] }): string[] {
   function textPieces(text: string, value: InlineContext): (string | null)[] {
     if (value.readOnly && !value.readOnlyImages || value.inLink) return [text]
     if (value.renderObjectLink) return splitObjectLinkReferences(text).flatMap(segment => segment.kind === 'object'
@@ -567,13 +571,15 @@ function markdownReadingBlocks(blocks: BlockNode[] | null, content: string, cont
     return nodes.flatMap(node => {
       if (node.kind === 'text') return textPieces(node.text, value)
       if (node.kind === 'code') return textPieces(node.text, { ...value, renderObjectLink: undefined })
-      if (node.kind === 'math' || node.kind === 'image' || node.kind === 'break') return [null]
+      if (node.kind === 'math') return [capture ? node.source : null]
+      if (node.kind === 'image') return [capture ? node.alt || node.href : null]
+      if (node.kind === 'break') return [null]
       if (node.kind === 'footnote-reference') return [String(node.number)]
       if (node.kind === 'link') {
         if (value.inLink) return inline(node.children, value)
         const target = resolveLink(node, value)
-        if (links && target.kind === 'http' && conversationLinkTarget(node.href))
-          links.push({ href: node.href, text: inlineLabel(node.children) || node.href })
+        if (capture && target.kind === 'http' && conversationLinkTarget(node.href))
+          capture.links.push({ href: node.href, text: inlineLabel(node.children) || node.href })
         return target.kind === 'object' ? [null] : inline(node.children, { ...value, inLink: true })
       }
       return inline(node.children, value)
@@ -595,6 +601,7 @@ function markdownReadingBlocks(blocks: BlockNode[] | null, content: string, cont
         ...(node.kind === 'heading' && context.inputMode && node.sourceMarker ? [node.sourceMarker + (node.children.length ? ' ' : '')] : []),
         ...inline(node.children)
       ])
+      if (node.kind === 'math') return capture ? [node.source] : []
       if (node.kind === 'code') return context.hasDiagramRenderer && context.visible && !context.readOnly && markdownDiagramLanguage(node.language) ? [] : [node.text]
       if (node.kind === 'quote' || node.kind === 'container') return project(node.children)
       if (node.kind === 'alert') return [ALERT_PRESENTATION[node.alert].label, ...project(node.children)]
@@ -628,7 +635,7 @@ function messageDocument(part: TextSource) {
   if (known?.source === part.text) return known
   const blocks = parseAgentMarkdown(part.text)
   const links: MessageLink[] = []
-  const text = markdownReadingBlocks(blocks, part.text, messageContext, links).join('\n')
+  const text = markdownReadingBlocks(blocks, part.text, messageContext, { links }).join('\n')
   const value = { source: part.text, blocks, links, text }
   messageDocuments.set(part, value)
   return value
