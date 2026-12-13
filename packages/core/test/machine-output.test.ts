@@ -111,11 +111,12 @@ it.each([0, 48])('bounds bootstrap and append reads beside %i unrelated transcri
     await writeFile(file, jsonl(header(file), response(-300001, 'old', 400)))
     await utimes(file, new Date(now - 400000), new Date(now - 400000))
   }))
-  await writeFile(path, jsonl(header('active'), { type: 'unrelated', content: 'x'.repeat(8 * 1024 * 1024) }, response(-100, 'a', 4)))
+  await writeFile(path, jsonl(header('active'), { type: 'unrelated', content: 'x'.repeat(8 * 1024 * 1024) },
+    response(-300001, 'old', 12345), response(-100, 'a', 4)))
   const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
   const [a, b] = await Promise.all([sample(lease.signal), sample(lease.signal)])
   expect(a).toEqual(b)
-  expect(a).toMatchObject({ outputTokens: 4, partial: true })
+  expect(a).toMatchObject({ outputTokens: 4, partial: false })
   expect(reads).toHaveBeenCalledTimes(1)
   expect(reads.mock.calls[0]![1]!.bytesRead).toBeLessThan(1024 * 1024)
   await sample(lease.signal)
@@ -168,4 +169,39 @@ it('rejects a cancelled in-flight read, then reopens the same input with a fresh
   await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 1, activeSessions: 1, outputTokens: 11 })
   vi.mocked(Date.now).mockReturnValue(now + 300000)
   await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 0, activeSessions: 0, outputTokens: 0 })
+})
+
+it('uses structural evidence across escaped JSON markers, split blocks and malformed siblings', async () => {
+  const path = join(codex, 'rollout-escaped.jsonl')
+  const counter = response(-2000, 'sparse', 7)
+  const reversed = { payload: counter.payload, timestamp: counter.timestamp, padding: 'x'.repeat(180 * 1024), type: counter.type }
+  const escaped = JSON.stringify(reversed).replace('"type":"token_usage_record"', '"type"  :  "token_\\u0075sage_record"')
+  await writeFile(path, jsonl(header('source')) + escaped + '\r\n' +
+    '{"type":"token_usage_record",broken}\n' +
+    jsonl({ type: 'other', text: JSON.stringify(response(-1000, 'copy', 555)) }, response(0, 'ok', 13)))
+  const message = JSON.stringify(assistant(-500, 'claude', 10)).replace('"usage"', '"\\u0075sage"')
+  await writeFile(join(claude, 'local.jsonl'), message + '\n')
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 2, activeSessions: 2, outputTokens: 30, partial: true })
+})
+
+it('reads past the first tail block only as far as a valid preceding counter and flags a clipped window', async () => {
+  const path = join(codex, 'rollout-window.jsonl')
+  const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
+  await writeFile(path, jsonl(header('window'), legacy(-300000, 1000), legacy(-299999, 1002),
+    { type: 'unrelated', text: 'x'.repeat(850 * 1024) }, legacy(-10, 1010)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 1, outputTokens: 10, partial: false })
+  expect(reads.mock.calls[0]![1]!.bytesRead).toBeLessThan(2 * 1024 * 1024)
+  await appendFile(path, jsonl({ type: 'unrelated', text: 'x'.repeat(5 * 1024 * 1024) }, response(0, 'new', 2)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 1, outputTokens: 2, partial: true })
+  expect(reads.mock.calls[1]![1]!.bytesRead).toBeLessThan(5 * 1024 * 1024)
+})
+
+it('keeps only one contribution for a conflicting copy of the same native thread', async () => {
+  const archived = join(root, 'archived_sessions')
+  await mkdir(archived)
+  const copy = join(archived, 'rollout-copy.jsonl')
+  await writeFile(copy, jsonl(header('shared'), response(-1000, 'prior', 25)))
+  await utimes(copy, new Date(now - 1000), new Date(now - 1000))
+  await writeFile(join(codex, 'rollout-current.jsonl'), jsonl(header('shared'), response(0, 'latest', 7)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 1, activeSessions: 1, outputTokens: 7, partial: true })
 })
