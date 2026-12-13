@@ -991,6 +991,7 @@
     "reviewed-toolkit-package": "apps/desktop/test/toolkit-package-ui.test.tsx",
     "focus-placement-update": "apps/desktop/test/focus-space-occurrences.test.tsx",
     "toolkit-status-metrics": "apps/desktop/test/toolkit-status-metrics.test.tsx",
+    "executor-usage-calendar": "apps/desktop/test/executor-usage-calendar.test.ts",
     "browser-profile-usage-cost": "apps/desktop/test/browser-profile-usage-cost.test.tsx",
     "focus-card-previews": "apps/desktop/test/focus-cards-viewport.test.tsx",
     "terminal-live-pressure": "apps/desktop/test/terminal-webgl-visibility.test.tsx",
@@ -1704,6 +1705,7 @@
       "project-icon-discovery",
       "native-mesh-space-workface",
       "toolkit-status-metrics",
+      "executor-usage-calendar",
       "run-tool-usage",
       "browser-memory-scope",
       "message-projection-cost",
@@ -1712,5 +1714,5 @@
       "nested-prompts"
     ]
   },
-  "revision": "d60dfda4d91741ba78baf4e3932fad90cdeba6697026baae687463659890d815"
+  "revision": "efd76da83e61292938cb378adf56642e373eee84f15fc8e718ea156c68565b2f"
 }

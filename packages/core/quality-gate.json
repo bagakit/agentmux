@@ -375,6 +375,8 @@
     "context-api": "packages/core/test/user-context.test.ts",
     "derive-cli-source-scope": "packages/core/test/agent-open-derive.test.ts",
     "model-usage": "packages/core/test/model-usage.test.ts",
+    "native-turn-summary": "packages/core/test/native-turn-summary.test.ts",
+    "codex-usage-source": "packages/core/test/codex-usage-source.test.ts",
     "retained-session-pages": "packages/core/test/retired-session-history.test.ts",
     "focus-source-discovery": "apps/desktop/test/focus-history-discovery.test.tsx",
     "hosted-source-observation": "packages/core/test/search-source-observation.test.ts",
@@ -497,6 +499,8 @@
       "existing-takeover-delivery",
       "user-context-channel-cost",
       "model-usage",
+      "native-turn-summary",
+      "codex-usage-source",
       "retained-session-pages",
       "focus-source-discovery",
       "hosted-source-observation",
@@ -669,5 +673,5 @@
       "nested-prompts"
     ]
   },
-  "revision": "1499cd0d67349a78f23da7247fb6a31d5e8c8cc90ea08a3e9f94bf4e9b7eca98"
+  "revision": "41153d2dc8129acbb77e36ccb7abd807451e04d26382331e58a651eee06e2ecd"
 }
