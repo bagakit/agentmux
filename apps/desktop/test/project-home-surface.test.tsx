@@ -3,12 +3,11 @@ import { act } from 'react'
 import { createWorkbenchViewLayout, createWorkspaceLayout } from '@agentmux/layout'
 import { resolveDesktopSpaceSelection, workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { INBOX_CATEGORY_ID } from '@agentmux/core/spatial-graph'
-import { directoryIdentity } from '../src/shared/space-addresses'
+import { directoryIdentity, originalTopicAddress, workspaceZoneId } from '../src/shared/space-addresses'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WindowSidebarLayoutContext } from '../src/renderer/src/components/TopRowChrome'
 import { AllTopicsHome, ProjectHomeSurface } from '../src/renderer/src/components/ProjectHomeSurface'
 import { api } from '../src/renderer/src/lib/api'
-import { originalTopicAddress } from '../src/shared/space-addresses'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
@@ -668,11 +667,11 @@ it.each(['Session', 'Run'])('isolates pending recovery feedback when the selecte
   expect(dom.container.textContent).toContain('The original workface is kept. Recovery is not confirmed yet.')
 })
 
-it('opens the exact original Inbox Agent tab, without inferring ownership from shared directories', async () => {
-  const inbox = { ...category, title: 'Personal', categoryId: INBOX_CATEGORY_ID }
+it.each([INBOX_CATEGORY_ID, category.categoryId])('opens the original Agent tab in project %s without inferring ownership by path', async categoryId => {
+  const owner = { ...category, title: 'Personal', categoryId }
   const workspaceId = scratch.id, spaceId = directoryIdentity(scratch.hostId, scratch.path)
   const zoneId = 'original', regionId = 'thread', tabId = 'discussion'
-  const binding = { spaceId, workspaceId, workspacePath: scratch.path, relations: { [inbox.spaceId]: true } }
+  const binding = { spaceId, workspaceId, workspacePath: scratch.path, relations: { [owner.spaceId]: true } }
   const tab = { id: tabId, name: 'Research notes', titleRegionId: regionId, workspaceId, space: { spaceId, zoneId },
     layout: createWorkbenchViewLayout(regionId), regions: { [regionId]: {
       regionId, workspaceId, kind: 'agent' as const, phase: 'attached' as const, sessionId: 'original-session'
@@ -680,37 +679,66 @@ it('opens the exact original Inbox Agent tab, without inferring ownership from s
   const execute = vi.spyOn(useAppStore.getState(), 'executeControl')
   execute.mockRejectedValueOnce(new Error('Original workface unavailable'))
   const reportError = vi.fn()
-  useAppStore.setState({ config: { ...composerConfig, workspaces: [project, scratch] }, topicCategories: [inbox],
-    layouts: { [project.id]: createWorkspaceLayout('shared', [tabId]), [workspaceId]: createWorkspaceLayout('original', [tabId]) },
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [project, scratch] }, topicCategories: [owner],
+    layouts: { [project.id]: createWorkspaceLayout('shared', [tabId]), [workspaceId]: createWorkspaceLayout('original', [tabId, 'other']) },
     spaceZoneBindings: { [zoneId]: binding, unrelated: { ...binding, relations: {} } },
     tabs: { [tabId]: tab, other: { ...tab, id: 'other', name: 'Do not include', space: { spaceId, zoneId: 'unrelated' } } },
     sessions: [], reportError, recoveryCandidates: [], scratchTopicSnapshots: { [workspaceId]: {
       scope: scratchTopicsScope(scratch), revision: 1, topics: [], error: null, reading: false } } })
-  await dom.render(<ProjectHomeSurface category={inbox} scratchWorkspace={scratch} />)
-  const buttons = dom.container.querySelectorAll<HTMLButtonElement>('[aria-label="Unfiled work"] button')
+  await dom.render(<ProjectHomeSurface category={owner} scratchWorkspace={scratch} />)
+  const buttons = dom.container.querySelectorAll<HTMLButtonElement>('[aria-label="Open tabs"] button')
   expect(buttons).toHaveLength(1)
   expect(buttons[0]!.textContent).toContain('Research notes')
   await act(async () => { buttons[0]!.click() })
   expect(execute).toHaveBeenCalledWith(expect.objectContaining({
-    operation: 'focus', inputPolicy: 'preserve', target: { kind: 'space', spaceId: inbox.spaceId, zoneId, tabId, regionId,
+    operation: 'focus', inputPolicy: 'preserve', target: { kind: 'space', spaceId: owner.spaceId, zoneId, tabId, regionId,
       displayWorkspaceId: workspaceId, groupId: 'original' }
   }))
   const state = useAppStore.getState()
   const catalog = workbenchSelectionCatalog(state)
   const target = execute.mock.calls.at(-1)![0]
   if (target.operation !== 'focus' || target.target.kind !== 'space') throw new Error('Expected a physical placement')
-  expect(() => resolveDesktopSpaceSelection(state, catalog, { spaceId: inbox.spaceId, zoneId, tabId, regionId })).toThrow()
+  expect(() => resolveDesktopSpaceSelection(state, catalog, { spaceId: owner.spaceId, zoneId, tabId, regionId })).toThrow()
   expect(resolveDesktopSpaceSelection(state, catalog, target.target)).toMatchObject({
-    spaceId: inbox.spaceId, workspaceId, zoneId, tabId, regionId, groupId: 'original'
+    spaceId: owner.spaceId, workspaceId, zoneId, tabId, regionId, groupId: 'original'
   })
   expect(reportError).toHaveBeenCalled()
   expect(useAppStore.getState().tabs[tabId]).toBe(tab)
   await act(async () => useAppStore.setState({ layouts: { [project.id]: state.layouts[project.id]! } }))
-  expect(dom.container.querySelectorAll('[aria-label="Unfiled work"] button')).toHaveLength(1)
+  expect(dom.container.querySelectorAll('[aria-label="Open tabs"] button')).toHaveLength(1)
   await act(async () => useAppStore.setState({ layouts: {} }))
-  expect(dom.container.querySelector('[aria-label="Unfiled work"]')).toBeNull()
+  expect(dom.container.querySelector('[aria-label="Open tabs"]')).toBeNull()
   expect(useAppStore.getState().tabs[tabId]).toBe(tab)
   await act(async () => useAppStore.setState({ layouts: state.layouts }))
   await act(async () => useAppStore.setState({ spaceZoneBindings: { [zoneId]: { ...binding, relations: {} } } }))
-  expect(dom.container.querySelector('[aria-label="Unfiled work"]')).toBeNull()
+  expect(dom.container.querySelector('[aria-label="Open tabs"]')).toBeNull()
+})
+
+it('keeps a directory project’s original tab scoped to its own overview when switching between same-named projects', async () => {
+  const workspaceId = project.id, tabId = 'project-tab', regionId = 'task'
+  const spaceId = directoryIdentity(project.hostId, project.path)
+  const zoneId = workspaceZoneId(spaceId, workspaceId)
+  const folder = { spaceId, hostId: project.hostId, title: project.name, directoryPath: project.path }
+  const siblingPath = fixturePath('projects/other')
+  const sibling = { ...category, title: project.name, directoryPath: siblingPath, spaceId: directoryIdentity(project.hostId, siblingPath) }
+  const tab = { id: tabId, name: 'Implementation notes', titleRegionId: regionId, workspaceId,
+    layout: createWorkbenchViewLayout(regionId), regions: { [regionId]: {
+      regionId, workspaceId, kind: 'agent' as const, phase: 'attached' as const, sessionId: 'existing-session'
+    } } }
+  const execute = vi.spyOn(useAppStore.getState(), 'executeControl').mockRejectedValue(new Error('Not displayed'))
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [project, scratch] }, topicCategories: [sibling],
+    layouts: { [workspaceId]: createWorkspaceLayout('panel', [tabId]) }, tabs: { [tabId]: tab }, spaceZoneBindings: {},
+    sessions: [], reportError: vi.fn(), recoveryCandidates: [], scratchTopicSnapshots: { [scratch.id]: {
+      scope: scratchTopicsScope(scratch), revision: 1, topics: [], error: null, reading: false } } })
+  await dom.render(<ProjectHomeSurface category={folder} scratchWorkspace={scratch} />)
+  const card = '[aria-label="Open tabs"]'
+  expect(dom.container.querySelector(card)?.textContent).toContain(tab.name)
+  await dom.click(card + ' button')
+  expect(execute).toHaveBeenCalledWith(expect.objectContaining({
+    operation: 'focus', inputPolicy: 'preserve', target: { kind: 'space', spaceId, zoneId, tabId, regionId,
+      displayWorkspaceId: workspaceId, groupId: 'panel' }
+  }))
+  await dom.render(<ProjectHomeSurface category={sibling} scratchWorkspace={scratch} />)
+  expect(dom.container.querySelector(card)).toBeNull()
+  expect(useAppStore.getState().tabs[tabId]).toBe(tab)
 })
