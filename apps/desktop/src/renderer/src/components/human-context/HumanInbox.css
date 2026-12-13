@@ -89,8 +89,8 @@
 .hi-identity:hover, .hi-identity[aria-expanded="true"] { color: var(--text); }
 .hi-collect-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; }
 .hi-reading-pane:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.hi-import {
-  overflow-y: auto; overflow-wrap: anywhere; padding: clamp(14px, 3vw, 30px) max(18px, calc((100% - 620px) / 2));
+.hi-import.context-settings {
+  max-width: none; overflow-y: auto; overflow-wrap: anywhere; padding: clamp(14px, 3vw, 30px) max(18px, calc((100% - 620px) / 2));
   width: 100%; box-sizing: border-box; user-select: text;
   overscroll-behavior: contain; border-top: 1px solid var(--line-soft);
 }
