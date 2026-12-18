@@ -2,6 +2,8 @@ import * as fs from 'node:fs'
 import { appendFile, link, mkdir, mkdtemp, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
+import { reportDecodeTiming } from '../src/decode-timing.js'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMachineOutputReader } from '../src/machine-output.js'
@@ -32,6 +34,7 @@ const assistant = (ms: number, id: string, output: number, extra = {}) => ({
 let root: string, codex: string, claude: string, lease: AbortController, sample: ReturnType<typeof createMachineOutputReader>
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'machine-output-'))
+  vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', root)
   vi.stubEnv('CODEX_HOME', root)
   vi.stubEnv('CLAUDE_CONFIG_DIR', root)
   vi.spyOn(Date, 'now').mockReturnValue(now)
@@ -60,7 +63,7 @@ it('counts external responses once across both native trees, including only the 
   await writeFile(join(codex, 'rollout-fork.jsonl'), jsonl(header('child', { session_id: 'parent', subagent_history_start_ordinal: 2 }),
     { ...response(-2000, 'old', 100, inherited), ordinal: 1 }, { ...response(0, 'new', 3, inherited), ordinal: 2 }))
   const result = await sample(lease.signal)
-  expect(result).toEqual({ observedAt: now, windowMs: 300000, outputTokens: 29, activeSessions: 4, sources: 4,
+  expect(result).toEqual({ observedAt: now, windowMs: 300000, outputTokens: 29, reports: 5, activeSessions: 4, sources: 4,
     partial: false, providers: ['claude', 'codex'], samples: Array.from({ length: 30 }, (_, i) => ({
       at: now - (29 - i) * 10000, outputTokens: i === 0 ? 2 : i === 29 ? 27 : 0 })) })
 })
@@ -230,16 +233,20 @@ it('uses structural evidence across escaped JSON markers, split blocks and malfo
   await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 2, activeSessions: 2, outputTokens: 30, partial: true })
 })
 
-it('reads past the first tail block only as far as a valid preceding counter and flags a clipped window', async () => {
+it('stops at a preceding counter and follows a large append without losing earlier responses', async () => {
   const path = join(codex, 'rollout-window.jsonl')
   const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
   await writeFile(path, jsonl(header('window'), legacy(-300000, 1000), legacy(-299999, 1002),
     { type: 'unrelated', text: 'x'.repeat(850 * 1024) }, legacy(-10, 1010)))
   await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 1, outputTokens: 10, partial: false })
   expect(reads.mock.calls[0]![1]!.bytesRead).toBeLessThan(2 * 1024 * 1024)
-  await appendFile(path, jsonl({ type: 'unrelated', text: 'x'.repeat(5 * 1024 * 1024) }, response(0, 'new', 2)))
-  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 1, outputTokens: 2, partial: true })
-  expect(reads.mock.calls[1]![1]!.bytesRead).toBeLessThan(5 * 1024 * 1024)
+  await appendFile(path, jsonl(response(-5, 'before', 7), { type: 'unrelated', text: 'x'.repeat(5 * 1024 * 1024) }, response(0, 'new', 2)))
+  const next = await sample(lease.signal)
+  expect(next).toMatchObject({ sources: 1, outputTokens: 9, partial: false })
+  expect(reads.mock.calls[1]![1]!.bytesRead).toBeLessThan(6 * 1024 * 1024)
+  const cold = new AbortController()
+  try { expect(await sample(cold.signal)).toEqual(next) }
+  finally { cold.abort() }
 })
 
 it('keeps only one contribution for a conflicting copy of the same native thread', async () => {
@@ -306,4 +313,37 @@ it('reconciles a newly written source after a directory watch closes unexpectedl
   await closed
   await writeFile(join(codex, 'rollout-two.jsonl'), jsonl(header('two'), response(-2000, 'b', 9)))
   await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 14, sources: 2, partial: false })
+})
+
+it('pairs late clocks without rescanning and adds Claude creation once to inclusive input', async () => {
+  const thread = 'source', turn = 'turn', id = 'answer'
+  const key = createHash('sha256').update(JSON.stringify([thread, turn, id])).digest('hex')
+  const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
+  const usage = { input_tokens: 90, cached_input_tokens: 70, output_tokens: 21, reasoning_output_tokens: 10 }
+  await writeFile(join(codex, 'rollout-pair.jsonl'), jsonl(header(thread),
+    response(-1, id, 21, { thread_id: thread, session_id: thread, turn_id: turn, usage })))
+  const other = assistant(-2, 'other', 4)
+  Object.assign(other.message.usage, { input_tokens: 5, cache_read_input_tokens: 3, cache_creation_input_tokens: 2 })
+  await writeFile(join(claude, 'local.jsonl'), jsonl(other))
+  const initial = await sample(lease.signal)
+  expect(initial).toMatchObject({ outputTokens: 25, reports: 2, input: { tokens: 100, reports: 2 },
+    cache: { readTokens: 73, inputTokens: 100, reports: 2 } })
+  expect(initial.decode).toBeUndefined()
+  reportDecodeTiming(key, 200)
+  expect(await sample(lease.signal)).toEqual({ ...initial, decode: { intervals: 20, generationMs: 200, reports: 1 } })
+  reportDecodeTiming(key, 300)
+  expect(await sample(lease.signal)).toEqual(initial)
+  expect(reads).toHaveBeenCalledTimes(2)
+})
+
+it('computes independent counter deltas without reusing an earlier cache total after a reset', async () => {
+  const counter = (ms: number, output: number, input: number, cached: number) => {
+    const record = legacy(ms, output)
+    Object.assign(record.payload.info.total_token_usage, { input_tokens: input, cached_input_tokens: cached })
+    return record
+  }
+  await writeFile(join(codex, 'rollout-counters.jsonl'), jsonl(header('source'),
+    counter(-300000, 99, 1000, 700), counter(-20000, 110, 1500, 1000), counter(-100, 115, 1600, 30)))
+  expect(await sample(lease.signal)).toMatchObject({ outputTokens: 16, input: { tokens: 600, reports: 2 },
+    cache: { readTokens: 300, inputTokens: 500, reports: 1 } })
 })
