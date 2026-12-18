@@ -3,8 +3,10 @@ import { act, useRef } from 'react'
 import { expect, it, vi } from 'vitest'
 import type { AgentInputImageReference, AgentSessionUserMessage } from '@agentmux/core'
 import { fileUploadRevision } from '@agentmux/core/files'
+import { projectComposerDocument } from '@agentmux/client-ui/composer-document'
 import { expandComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
 import { AgentComposer } from '@agentmux/client-ui/components/AgentComposer'
+import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { useComposerInputHistory } from '../src/renderer/src/lib/use-composer-input-history'
 import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
 import { api } from '../src/renderer/src/lib/api'
@@ -78,4 +80,30 @@ it('rejects a saved input from another Session without changing the draft or cop
   await expect(fill(foreign)).rejects.toThrow('不属于原 Agent')
   await expect(copyOriginal(foreign)).rejects.toThrow('不属于原 Agent')
   expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('previews a captured image with its original upload and text range, then restores the untouched draft', async () => {
+  const text = `Before ${body} after`
+  const original = { ...image, start: 7, end: 11, bodyRevision: fileUploadRevision(new TextEncoder().encode(text)) }
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  vi.spyOn(api.sessions, 'readHistory').mockImplementation(async (reference, input) => ({
+    ...reference, source: input.source, kind: 'user-message', revision: 'a'.repeat(64),
+    availability: input.source === 'captured' ? 'available' : 'empty', order: 'newest-first', items: [],
+    userMessages: input.source === 'captured' ? [{ ...message, content: text, contentParts: [{ kind: 'text', text }], inputImages: [original] }] : [],
+    budgetBytes: 128 * 1024, scan: { examined: input.source === 'captured' ? 1 : 0, complete: true }, nextCursor: null
+  }))
+  useAppStore.setState({ timelines: {}, agentComposerHistory: {}, agentComposerHistoryNavigation: {} })
+  await dom.render(<AgentSessionComposer sessionId={session.id} />)
+  const editor = (dom.editor() as HTMLElement & { editor: import('@tiptap/core').Editor }).editor
+  await act(async () => { dom.editor().focus(); editor.commands.setTextSelection(3) })
+  await dom.press('ArrowUp')
+  await vi.waitFor(() => {
+    expect(expandComposerInput(projectComposerDocument(editor.state.doc).text)).toEqual({ text, inputImages: [original] })
+  })
+  expect(dom.draft()).toBe('Keep my draft')
+  await dom.press('ArrowDown')
+  expect(dom.editorText()).toBe('Keep my draft')
+  expect(editor.state.selection.from).toBe(3)
+  expect(dom.draft()).toBe('Keep my draft')
+  expect(submit).not.toHaveBeenCalled()
 })

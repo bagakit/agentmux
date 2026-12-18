@@ -235,6 +235,94 @@ it('recalls unfiltered original inputs after a closed search with no matches', a
   expect(dom.editorText()).toBe('Latest input')
 })
 
+it.each(['open', 'closed'])('keeps a matching %s search independent of an unfiltered recall and its return to the draft', async mode => {
+  useAppStore.setState({ timelines: {} })
+  let latest = 'Initial input'
+  const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => page(reference, input.source,
+    input.source === 'captured' ? [input.query ? queryMessage('matched', 'Mercury match') : queryMessage('latest', latest)] : []))
+  await render(0, true)
+  await openInputs()
+  await search('Mercury')
+  expect(panel().textContent).toContain('Mercury match')
+  const heads = vi.mocked(api.conversation.readAgentConversation)
+  heads.mockClear()
+  reads.mockClear()
+  if (mode === 'closed') {
+    const close = new Event('toggle')
+    Object.defineProperty(close, 'newState', { value: 'closed' })
+    await act(async () => panel().dispatchEvent(close))
+    await settle()
+    expect(reads).not.toHaveBeenCalled()
+    expect(heads).not.toHaveBeenCalled()
+  }
+  latest = 'New unfiltered input'
+  await act(async () => { editor().focus(); editor().editor.commands.setTextSelection(1) })
+  await arrow('ArrowUp')
+  await wait(() => expect(dom.editorText()).toBe(latest))
+  expect(reads.mock.calls.map(([, request]) => [request.source, request.query])).toEqual([['captured', ''], ['native', '']])
+  if (mode === 'open') expect(heads).not.toHaveBeenCalled()
+  expect(dom.draft(sid)).toBe(draft)
+  await arrow('ArrowDown')
+  expect(dom.editorText()).toBe(draft)
+  if (mode === 'closed') await openInputs()
+  expect(panel().querySelector<HTMLInputElement>('input[type="search"]')!.value).toBe('Mercury')
+  expect(panel().textContent).toContain('Mercury match')
+  expect(panel().textContent).not.toContain(latest)
+})
+
+it('drops a closed mailbox query and its results when the original Host changes', async () => {
+  useAppStore.setState({ timelines: {} })
+  const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => page(reference, input.source,
+    reference.hostId === 'local' && input.query && input.source === 'captured' ? [queryMessage('old', 'Mercury match')] : []))
+  await render(0, true)
+  await openInputs()
+  await search('Mercury')
+  expect(panel().textContent).toContain('Mercury match')
+  const close = new Event('toggle')
+  Object.defineProperty(close, 'newState', { value: 'closed' })
+  await act(async () => panel().dispatchEvent(close))
+  reads.mockClear()
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === sid && session.kind === 'agent'
+    ? { ...session, hostId: 'other-host', control: { ...session.control, hostId: 'other-host' } } : session) })))
+  await settle()
+  expect(reads).not.toHaveBeenCalled()
+  await openInputs()
+  expect(panel().querySelector<HTMLInputElement>('input[type="search"]')!.value).toBe('')
+  expect(panel().textContent).not.toContain('Mercury match')
+  expect(reads.mock.calls.map(([reference, request]) => [reference.hostId, request.query])).toEqual([['other-host', ''], ['other-host', '']])
+  expect(dom.draft(sid)).toBe(draft)
+})
+
+it('cancels both unfiltered sources on Down without discarding a filtered page or accepting late results', async () => {
+  useAppStore.setState({ timelines: {} })
+  vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => page(reference, input.source,
+    input.query && input.source === 'captured' ? [queryMessage('matched', 'Mercury match')] : []))
+  await render(0, true)
+  await openInputs()
+  await search('Mercury')
+  let release!: () => void
+  const reading = new Promise<void>(resolve => { release = resolve })
+  const signals: AbortSignal[] = []
+  vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input, options) => {
+    if (options?.signal) signals.push(options.signal)
+    await reading
+    return page(reference, input.source, input.source === 'captured' ? [queryMessage('late', 'Late reply')] : [])
+  })
+  await act(async () => editor().focus())
+  await arrow('ArrowUp')
+  await arrow('ArrowUp', { repeat: true })
+  expect(signals).toHaveLength(2)
+  expect(signals.every(signal => !signal.aborted)).toBe(true)
+  await arrow('ArrowDown')
+  expect(signals.every(signal => signal.aborted)).toBe(true)
+  await act(async () => release())
+  await settle()
+  expect(panel().textContent).toContain('Mercury match')
+  expect(panel().textContent).not.toContain('Late reply')
+  expect(dom.editorText()).toBe(draft)
+  expect(dom.draft(sid)).toBe(draft)
+})
+
 it('retries an empty first read, coalesces pending arrows and reads the current result once', async () => {
   useAppStore.setState({ timelines: {} })
   await render(0, true)

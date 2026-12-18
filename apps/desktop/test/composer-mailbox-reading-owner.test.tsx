@@ -121,6 +121,38 @@ it('the shared owner retains search and an opened original while its historical 
   expect(dom.draft(h.session.id)).toBe('Unfinished original draft')
 })
 
+it('shares one live observation while recalling outside a filter and releases it when the mailbox closes', async () => {
+  const h = await fixture()
+  const windowId = h.owner().conversation.snapshot!.window.id
+  const input = panel().querySelector<HTMLInputElement>('input[type="search"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'No matches')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+  await wait(() => expect(h.query.mock.calls.slice(-2).map(([, request]) => request.query)).toEqual(['No matches', 'No matches']))
+  await act(async () => dom.editor().focus())
+  await dom.press('ArrowUp')
+  await wait(() => expect(dom.editorText()).toBe('Original input 144'))
+  await wait(() => {
+    expect(h.activeObservations()).toHaveLength(1)
+    expect(h.owner().conversation.inspect().watch.windowId).toBe(windowId)
+  })
+  expect(h.heads()).toHaveLength(1)
+  expect(input.value).toBe('No matches')
+  await dom.press('ArrowDown')
+  expect(dom.editorText()).toBe('Unfinished original draft')
+  const count = h.query.mock.calls.length
+  const close = new Event('toggle')
+  Object.defineProperty(close, 'newState', { value: 'closed' })
+  await act(async () => panel().dispatchEvent(close))
+  await wait(() => expect(h.activeObservations()).toHaveLength(0))
+  expect(h.query).toHaveBeenCalledTimes(count)
+  await dom.render(<div />)
+  await wait(() => expect(api.conversation.releaseConversationView).toHaveBeenCalled())
+  await Promise.all(vi.mocked(api.conversation.releaseConversationView).mock.results.map(result => result.value))
+})
+
 it('a failed canonical owner remains visible when source queries succeed and Retry recovers the same readable inputs', async () => {
   const h = await fixture()
   await wait(() => expect(h.query).toHaveBeenCalledTimes(2))
