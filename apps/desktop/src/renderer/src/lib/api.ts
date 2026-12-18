@@ -649,7 +649,7 @@ const mockApi: AgentMuxDesktopApi = {
       }
       return { kind: 'git-repository', hostId: workspace.hostId, repoPath, branches: records }
     },
-    openBranch: async (workspaceId, branch) => {
+    openBranch: async (workspaceId, branch, expected) => {
       const snapshot = await mockApi.workspaces.listBranches(workspaceId)
       if (snapshot.kind !== 'git-repository') throw new Error('Workspace is not a Git repository')
       const record = snapshot.branches.find((item) => item.name === branch)
@@ -657,6 +657,12 @@ const mockApi: AgentMuxDesktopApi = {
       let workspace = mockConfig.workspaces.find(
         (item) => item.hostId === snapshot.hostId && item.path === record.worktreePath
       )
+      const source = mockConfig.workspaces.find(item => item.id === workspaceId)
+      if (!source || source.closeout || source.path !== expected.workspacePath || snapshot.hostId !== expected.hostId ||
+          snapshot.repoPath !== expected.repoPath || record.worktreePath !== expected.worktreePath ||
+          workspace?.closeout || (workspace?.id ?? null) !== expected.targetWorkspaceId) {
+        throw new Error('The branch worktree changed. Refresh branches and choose the worktree again.')
+      }
       if (!workspace) {
         workspace = {
           id: mintObjectId(),

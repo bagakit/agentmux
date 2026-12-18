@@ -7,6 +7,7 @@ import type {
   CreateWorktreeForBranchInput,
   FanOutTeardownResult,
   WorkspaceBranchRecord,
+  WorkspaceBranchTarget,
   WorkspaceBranchesSnapshot,
   WorkspaceRecord,
   WorkspaceSelectionResult,
@@ -347,10 +348,19 @@ export class WorktreeService {
   async openBranch(
     workspaceId: string,
     branchName: string,
-    config: AppConfig
+    config: AppConfig,
+    expected: WorkspaceBranchTarget
   ): Promise<WorkspaceSelectionResult> {
+    const source = this.workspace(config, workspaceId)
+    if (source.closeout || source.hostId !== expected?.hostId || source.path !== expected.workspacePath) {
+      throw new Error('The original workspace changed. Refresh branches and choose the worktree again.')
+    }
     const { snapshot, branch } = await this.confirmExistingBranch(workspaceId, branchName, config)
     const existing = findWorkspaceByLocation(config.workspaces, snapshot.hostId, branch.worktreePath)
+    if (snapshot.repoPath !== expected.repoPath || branch.worktreePath !== expected.worktreePath ||
+        existing?.closeout || (existing?.id ?? null) !== expected.targetWorkspaceId) {
+      throw new Error('The branch worktree changed. Refresh branches and choose the worktree again.')
+    }
     if (existing) return { config, workspace: existing }
     return await this.register(config, {
       id: mintObjectId(),

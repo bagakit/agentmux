@@ -881,6 +881,14 @@ export type WorkspaceBranchRecord = {
   isCurrent: boolean
 }
 
+export type WorkspaceBranchTarget = {
+  hostId: string
+  workspacePath: string
+  repoPath: string
+  worktreePath: string
+  targetWorkspaceId: string | null
+}
+
 export type WorkspaceBranchesSnapshot =
   | {
       kind: 'git-repository'
@@ -2006,7 +2014,7 @@ export type AgentMuxDesktopApi = {
     add(input: CreateWorkspaceInput): Promise<WorkspaceRecord>
     addFromFile(location: import('./source-files').FileActionLocation, expected: CreateWorkspaceInput): Promise<WorkspaceRecord>
     listBranches(workspaceId: string): Promise<WorkspaceBranchesSnapshot>
-    openBranch(workspaceId: string, branch: string): Promise<WorkspaceSelectionResult>
+    openBranch(workspaceId: string, branch: string, expected: WorkspaceBranchTarget): Promise<WorkspaceSelectionResult>
     createWorktreeForBranch(input: CreateWorktreeForBranchInput): Promise<WorkspaceSelectionResult>
     createZoneResource(input: import('./space-addresses').SpaceZoneResourceInput): Promise<import('./space-addresses').SpaceZoneResourceResult>
     removeWorktree(input: RemoveWorktreeInput): Promise<RemoveWorktreeOutcome>

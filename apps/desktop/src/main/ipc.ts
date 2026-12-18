@@ -248,6 +248,7 @@ import type {
   BrowserProfileClearSiteApproval, BrowserProfileDeleteApproval, BrowserProfileEdit,
   BrowserViewport,
   CreateWorktreeForBranchInput,
+  WorkspaceBranchTarget,
   CreateWorkspaceInput,
   DesktopControlResponse,
   HostConfig,
@@ -1320,9 +1321,8 @@ export async function registerIpc(args: {
     })).workspace
   })
   handle('workspaces:listBranches', async (workspaceId: string) => await worktrees.list(workspaceId, config))
-  handle('workspaces:openBranch', async (workspaceId: string, branch: string) => {
-    const selection = await worktrees.openBranch(workspaceId, branch, config)
-    return selection
+  handle('workspaces:openBranch', async (workspaceId: string, branch: string, expected: WorkspaceBranchTarget) => {
+    return worktrees.openBranch(workspaceId, branch, config, expected)
   })
   handle('workspaces:createWorktreeForBranch', async (input: CreateWorktreeForBranchInput) => {
     const selection = await worktrees.createForBranch(input, config)

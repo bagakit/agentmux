@@ -65,6 +65,7 @@ export function branchHasWorktree(branch: Pick<WorkspaceBranchRecord, 'worktreeP
  */
 export function branchOpenIntent(
   branch: Pick<WorkspaceBranchRecord, 'worktreePath'>
-): 'open-worktree' | 'create-worktree' {
-  return branchHasWorktree(branch) ? 'open-worktree' : 'create-worktree'
+): { kind: 'open-worktree'; worktreePath: string } | { kind: 'create-worktree' } {
+  const worktreePath = branchWorktreePath(branch)
+  return worktreePath === null ? { kind: 'create-worktree' } : { kind: 'open-worktree', worktreePath }
 }

@@ -265,18 +265,21 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
   }
 
   async function openBranch(branch: WorkspaceBranchRecord): Promise<void> {
-    if (!branch || busyBranch) return
+    if (busyBranch || snapshot?.kind !== 'git-repository') return
     setSelectedBranch(branch.name)
     setActionError(null)
-    // 分流本身是 branchOpenIntent 算的，这里只负责执行——它与分组、尾标签、副标题读的是同一个判定。
-    if (branchOpenIntent(branch) === 'create-worktree') {
+    const intent = branchOpenIntent(branch)
+    if (intent.kind === 'create-worktree') {
       openCreateDialog(branch)
       return
     }
     setBusyBranch(branch.name)
     const navigation = useAppStore.getState()
     try {
-      adoptSelection(await api.workspaces.openBranch(workspace.id, branch.name), navigation)
+      adoptSelection(await api.workspaces.openBranch(workspace.id, branch.name, {
+        hostId: snapshot.hostId, workspacePath: workspace.path, repoPath: snapshot.repoPath,
+        worktreePath: intent.worktreePath, targetWorkspaceId: branch.workspaceId
+      }), navigation)
     } catch (cause) {
       setActionError(message(cause))
     } finally {

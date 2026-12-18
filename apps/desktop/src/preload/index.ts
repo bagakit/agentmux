@@ -312,8 +312,8 @@ const api: AgentMuxPreloadApi = {
     add: input => ipcRenderer.invoke('workspaces:add', input),
     addFromFile: (location, expected) => ipcRenderer.invoke('workspaces:addFromFile', location, expected),
     listBranches: (workspaceId: string) => ipcRenderer.invoke('workspaces:listBranches', workspaceId),
-    openBranch: (workspaceId: string, branch: string) =>
-      ipcRenderer.invoke('workspaces:openBranch', workspaceId, branch),
+    openBranch: (workspaceId, branch, expected) =>
+      ipcRenderer.invoke('workspaces:openBranch', workspaceId, branch, expected),
     createWorktreeForBranch: (input: CreateWorktreeForBranchInput) =>
       ipcRenderer.invoke('workspaces:createWorktreeForBranch', input),
     createZoneResource: (input: import('../shared/space-addresses').SpaceZoneResourceInput) =>
