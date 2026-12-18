@@ -2,7 +2,8 @@ import { contextTableText, type ContextMessagePart, type ContextSignal } from '@
 import { projectFeishuCard } from './feishu-card.js'
 import { cardEntities, projectFeishuMarkdown } from './feishu-markdown.js'
 import { resourceUnavailable } from './message-resource.js'
-import { line, localized, nativeMarks, nonblank, object, type FeishuNode as Node, type FeishuProjection, type FeishuStyle, type MediaKind } from './feishu-projection.js'
+import { hasVisibleContent, line, localized, nativeMarks, nonblank, object, resourceKey, webLink,
+  type FeishuNode as Node, type FeishuProjection, type FeishuStyle, type MediaKind } from './feishu-projection.js'
 
 const validName = (value: unknown): value is string =>
   nonblank(value) && value.length <= 256 && !/[\x00-\x1f\x7f]/u.test(value)
@@ -59,23 +60,15 @@ function postStyle(style: unknown): FeishuStyle | undefined {
   if (marks.size) return { marks: [...marks] }
 }
 
-function postLeaf(value: unknown) {
-  if (!object(value)) return nonblank(value)
-  return nonblank(value.text) || nonblank(value.content) || nonblank(value.href) ||
-    nonblank(value.user_name) || nonblank(value.user_id) || nonblank(value.emoji_type) ||
-    nonblank(value.image_key) || nonblank(value.img_key) || nonblank(value.file_key) ||
-    nonblank(value.media_key) || nonblank(value.audio_key)
-}
-
 function postContent(value: unknown) {
-  if (nonblank(value)) return true
-  return Array.isArray(value) && value.some(row => Array.isArray(row) ? row.some(postLeaf) : postLeaf(row))
+  if (!Array.isArray(value) && !object(value)) return nonblank(value)
+  return hasVisibleContent(out => projectPostContent(value, out))
 }
 
 function postBody(value: unknown) {
-  if (!object(value)) return value
+  if (!object(value) || value.tag === 'table') return value
   if (postContent(value.content_v2)) return value.content_v2
-  if (postContent(value.content) || !nonblank(value.text)) return value.content
+  if (!nonblank(value.text) || postContent(value.content)) return value.content
   return value.text
 }
 
@@ -93,16 +86,7 @@ function attachment(node: Node, kind: MediaKind, out: FeishuProjection) {
   if (kind === 'image' || kind === 'video') out.media(node.image_key ?? node.img_key, 'image')
 }
 
-// Inbound posts contain paragraphs of inline runs. content_v2 and content
-// can describe the same body. Selecting one avoids duplicated text and media.
-function projectPost(body: Node, out: FeishuProjection) {
-  const root = object(body.post) ? body.post : body
-  const post = localized(root, postVariant) ?? root
-  const content = postBody(post)
-  if (object(post) && nonblank(post.title)) {
-    out.text(post.title, { role: 'title' })
-    if (postContent(content)) out.separate()
-  }
+function projectPostContent(content: unknown, out: FeishuProjection) {
   function inline(value: unknown) {
     if (typeof value === 'string') { out.text(value); return }
     if (!object(value)) return
@@ -132,13 +116,27 @@ function projectPost(body: Node, out: FeishuProjection) {
       default: out.text(value.un_escape === true && !out.collecting ? cardEntities(caption) : caption, style)
     }
   }
-  if (object(post) && post.tag === 'table') projectFeishuCard(post, out)
-  else if (!Array.isArray(content)) inline(content)
-  else content.forEach((row, i) => {
-    if (i) out.text('\n')
-    if (Array.isArray(row)) row.forEach(inline)
-    else inline(row)
-  })
+  if (!Array.isArray(content)) return inline(content)
+  for (const [index, row] of content.entries()) {
+    if (out.done) break
+    if (index) out.text('\n')
+    if (!Array.isArray(row)) inline(row)
+    else for (const item of row) {
+      if (out.done) break
+      inline(item)
+    }
+  }
+}
+
+function projectPost(body: Node, out: FeishuProjection) {
+  const root = object(body.post) ? body.post : body
+  const post = localized(root, postVariant) ?? root
+  const content = postBody(post)
+  if (object(post) && nonblank(post.title)) {
+    out.text(post.title, { role: 'title' })
+    if (postContent(content)) out.separate()
+  }
+  projectPostContent(content, out)
   // The selected translation and its wrappers can each carry standalone
   // attachments. A key repeated on the wrapper still names one file.
   const files = new Set<string>()
@@ -165,10 +163,6 @@ function projectBody(kind: ContextSignal['kind'], body: Node, out: FeishuProject
       }
     }
   }
-}
-
-function resourceKey(key: unknown): key is string {
-  return typeof key === 'string' && key.length <= 4096 && /^[\w.-]+$/u.test(key) && key !== '.' && key !== '..'
 }
 
 // Capture, explicit reads and inline previews agree on the same visible
@@ -228,10 +222,8 @@ export function feishuMessageParts(event: ContextSignal, rich: boolean | 'styled
       if (last && (last.kind !== 'text' || !last.text.endsWith('\n'))) text('\n')
     },
     link(href, label, style) {
-      const url = typeof href === 'string' && href.length <= 4096 && /^https?:\/\//i.test(href) &&
-        !/[\p{Cc}]/u.test(href) && URL.parse(href)
-      if (url && !url.username && !url.password)
-        parts.push({ kind: 'link', text: label || String(href), href: String(href), ...hint(style) })
+      if (webLink(href))
+        parts.push({ kind: 'link', text: label || href, href, ...hint(style) })
       else text(label, style)
     },
     markdown(value, style) {

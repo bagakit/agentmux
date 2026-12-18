@@ -6,6 +6,7 @@ export type FeishuStyle = ContextMessageStyle
 export type FeishuProjection = {
   rich: boolean | 'styled'
   collecting?: true
+  readonly done?: boolean
   labels: ReadonlyMap<string, string>
   text(value: string, style?: FeishuStyle): void
   separate(): void
@@ -28,22 +29,52 @@ export function nonblank(value: unknown): value is string {
   return typeof value === 'string' && !!value.trim()
 }
 
+export function resourceKey(key: unknown): key is string {
+  return typeof key === 'string' && key.length <= 4096 && /^[\w.-]+$/u.test(key) && key !== '.' && key !== '..'
+}
+
+export function webLink(href: unknown): href is string {
+  const url = typeof href === 'string' && href.length <= 4096 && /^https?:\/\//i.test(href) &&
+    !/[\p{Cc}]/u.test(href) && URL.parse(href)
+  return !!url && !url.username && !url.password
+}
+
+export function hasVisibleContent(project: (out: FeishuProjection) => void) {
+  let visible = false
+  const text = (value: string) => { visible ||= nonblank(value) }
+  project({
+    rich:false, labels:new Map(), get done() { return visible },
+    text, code:text, markdown:text, separate() {},
+    link(href, label) { visible ||= nonblank(label) || webLink(href) },
+    media(key) {
+      if (!resourceKey(key)) return false
+      visible = true
+      return true
+    },
+    table() { visible = true }
+  })
+  return visible
+}
+
 // Choose one display language. Raw content keeps all versions. Never mistake
 // an ordinary property (e.g. "id" or "url") for a language.
 export function localized<T>(value: unknown, valid: (entry: unknown) => entry is T): T | undefined {
   if (!object(value)) return
-  let english: T | undefined
-  let other: T | undefined
+  const english: string[] = []
+  const other: string[] = []
   for (const key of Object.keys(value)) {
     if (!/^[a-z]{2}[-_][a-z]{2,4}$/iu.test(key)) continue
-    const candidate = value[key]
-    if (!valid(candidate)) continue
     const locale = key.toLowerCase().replace('-', '_')
-    if (locale === 'zh_cn') return candidate
-    if (locale === 'en_us') english ??= candidate
-    else other ??= candidate
+    if (locale === 'zh_cn') {
+      const candidate = value[key]
+      if (valid(candidate)) return candidate
+    } else if (locale === 'en_us') english.push(key)
+    else other.push(key)
   }
-  return english ?? other
+  for (const key of [...english, ...other]) {
+    const candidate = value[key]
+    if (valid(candidate)) return candidate
+  }
 }
 
 export function nativeMarks(value: unknown, inherited?: FeishuStyle['marks']) {
