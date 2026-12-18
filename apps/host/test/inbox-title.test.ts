@@ -121,12 +121,13 @@ it('protects the original directory and alias through explicit Inbox creation', 
   expect(await state.read()).toBeNull()
 })
 
-it('preserves a custom project name and does not recreate missing content on first default Topic save', async () => {
+it.each(['default', 'project'])('preserves a custom Inbox and does not recreate missing content through the %s entry', async entry => {
   const { directory, file, owner, state, read } = await fixture()
   const { category } = await owner.call('topic.category.create', { categoryId: INBOX_CATEGORY_ID, title: 'Personal' })
   expect(category.title).toBe('Personal')
   const original = await state.read()
-  const save = () => owner.call('topic.create', { topicId: mintObjectId(), title: 'Survey' })
+  const save = () => owner.call('topic.create', { topicId: mintObjectId(), title: 'Survey',
+    ...(entry === 'project' ? { spaceId: category.spaceId } : {}) })
   await writeFile(file, old)
   await expect(save()).rejects.toMatchObject({ code: 'SPACE_RESOURCE_CHANGED' })
   expect(await read()).toBe(old)
@@ -136,6 +137,9 @@ it('preserves a custom project name and does not recreate missing content on fir
   await expect(save()).rejects.toMatchObject({ code: 'TOPIC_CATEGORY_UNAVAILABLE' })
   await expect(stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await state.read()).toEqual(original)
+  await rename(directory + '-kept', directory)
+  await writeFile(file, '# Personal\n')
+  await expect(save()).resolves.toMatchObject({ topic: { title: 'Survey' }, diskDurability: 'confirmed' })
 })
 
 it.each(['layout', 'project', 'file'])('rechecks the original project when a concurrent %s edit wins the write', async change => {
