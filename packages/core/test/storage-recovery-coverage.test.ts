@@ -22,6 +22,7 @@ import { grokChunk, grokDone, grokUpdate, grokUser } from './fixtures/grok-updat
 import { runStorageSourceCli } from './helpers/storage-recovery-source-cli.js'
 
 const cleanups: Array<() => Promise<unknown>> = []
+vi.mock('node:child_process', async original => ({ ...await original<typeof import('node:child_process')>() }))
 const fault = vi.hoisted(() => ({ directory: '', supplemental: '', beforeOpen: undefined as ((path: string) => void) | undefined }))
 vi.mock('node:fs/promises', async original => {
   const fs = await original<typeof import('node:fs/promises')>()
@@ -225,7 +226,7 @@ async function physicalStorageFixture(bodies: Buffer[], shared = false) {
     return { members, revision: directoryRevision(members), gaps: [] }
   }) }
   const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original-runtime', [native])
-  const attempts = vi.spyOn(await import('../src/storage-recovery-compression.js'), 'compressRecoveryObject')
+  const attempts = vi.spyOn(await import('node:child_process'), 'spawn')
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
   cleanups.push(async () => { attempts.mockRestore(); vi.useRealTimers() }, () => owner.dispose())
   const automatic = async () => {
@@ -289,8 +290,16 @@ describe.runIf(process.platform === 'darwin')('automatic Provider storage', () =
     expect(after.ino).not.toBe(before.ino)
     expect(after.ino).not.toBe(original.ino)
     expect(after).toMatchObject({ bytes: history.length, mode: 0o600 })
+    expect(fileFlags(path)).not.toContain('compressed')
     expect(await deviceOffsets(path, offsets)).toEqual(extents)
     expect(await objectStorage(target)).toEqual(original)
+    const reads = vi.spyOn(await import('../src/storage-snapshot.js'), 'hashRecoveryFile')
+    try {
+      await fixture.automatic()
+      expect(reads).not.toHaveBeenCalledWith(path)
+      await fixture.owner.inspect(fixture.first.generationId)
+      expect(reads).toHaveBeenCalledWith(path)
+    } finally { reads.mockRestore() }
     await writeFile(target, 'live replacement')
     expect(await readFile(target, 'utf8')).toBe('live replacement')
     await fixture.reopen()
@@ -348,6 +357,23 @@ describe.runIf(process.platform === 'darwin')('automatic Provider storage', () =
     await fixture.reopen()
   })
 
+  it('drains retained objects without new captures and keeps the next idle observation quiet', async () => {
+    const fixture = await physicalStorageFixture([history, Buffer.alloc(history.length, 'second')])
+    const published = await fixture.publish('reuse')
+    const [first, second] = fixture.objects
+    expect((await objectStorage(first!.path)).ino).not.toBe(first!.before.ino)
+    expect(await objectStorage(second!.path)).toEqual(second!.before)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await vi.waitFor(async () => expect((await objectStorage(second!.path)).ino).not.toBe(second!.before.ino))
+    await vi.waitFor(async () => expect(await readdir(join(fixture.owner.directory, 'pending'))).toEqual([]))
+    const after = await Promise.all(fixture.objects.map(object => objectStorage(object.path)))
+    expect((await fixture.owner.list()).map(point => point.generationId)).toEqual([published.generationId, fixture.first.generationId])
+    expect((await fixture.automatic()).generationId).toBe(published.generationId)
+    expect(await Promise.all(fixture.objects.map(object => objectStorage(object.path)))).toEqual(after)
+    expect(fixture.attempts).not.toHaveBeenCalled()
+    await fixture.reopen()
+  })
+
   it('skips objects below one MiB, manual backups and repeated notifications', async () => {
     const limit = 1024 * 1024
     const fixture = await physicalStorageFixture([history.subarray(0, limit - 1), history.subarray(0, limit), randomBytes(limit)])
@@ -356,7 +382,7 @@ describe.runIf(process.platform === 'darwin')('automatic Provider storage', () =
     expect(fixture.attempts).not.toHaveBeenCalled()
     await fixture.unchanged()
     await fixture.publish('reuse')
-    expect(fixture.attempts).toHaveBeenCalledTimes(1)
+    expect(fixture.attempts).not.toHaveBeenCalled()
     const replaced = []
     for (const { path, before } of fixture.objects) {
       const after = await objectStorage(path)
@@ -376,17 +402,15 @@ describe.runIf(process.platform === 'darwin')('automatic Provider storage', () =
     await fixture.reopen()
   })
 
-  it('preserves both points and removes the private stage on replacement failure', async () => {
+  it('preserves both points and retries candidate failure behind the next object', async () => {
     const fixture = await physicalStorageFixture([history, Buffer.alloc(history.length, 'other')])
     const { owner, objects } = fixture
-    const replace = rename
     const tried: string[] = []
     let lockIssue: string | undefined
-    const swap = vi.spyOn(await import('node:fs/promises'), 'rename').mockImplementation(async (from, to) => {
-      if (!objects.some(object => object.path === to)) return replace(from, to)
-      tried.push(String(from))
+    const openCandidate = vi.spyOn(await import('../src/native-file-clone.js'), 'openDarwinFileAt').mockImplementationOnce(async (parent, name) => {
+      tried.push(join(parent.realpath, name))
       await owner.inventory({ requireIdle: true }).catch(error => { lockIssue = error.code })
-      throw Object.assign(Error('fixture failed recovery replacement'), { code: 'EIO' })
+      throw Object.assign(Error('fixture failed candidate verification'), { code: 'EIO' })
     })
     try {
       const next = await fixture.publish('retire')
@@ -396,8 +420,50 @@ describe.runIf(process.platform === 'darwin')('automatic Provider storage', () =
       expect(fixture.attempts).toHaveBeenCalledTimes(1)
       expect((await owner.inspect(next.generationId)).manifestHash).toBe(next.manifestHash)
       await fixture.unchanged()
-      await fixture.reopen()
-    } finally { swap.mockRestore() }
+    } finally { openCandidate.mockRestore() }
+    for (const object of [...objects].reverse()) {
+      await vi.advanceTimersByTimeAsync(30_000)
+      await vi.waitFor(async () => expect((await objectStorage(object.path)).allocated).toBeLessThan(object.before.allocated))
+      await vi.waitFor(async () => expect(await readdir(join(owner.directory, 'pending'))).toEqual([]))
+    }
+    await fixture.reopen()
+  })
+
+  it('reconfirms a lost replacement directory acknowledgement without publishing another generation', async () => {
+    const fixture = await physicalStorageFixture([history])
+    const { owner, objects } = fixture
+    const directory = await import('../src/directory-write.js')
+    const sync = directory.syncDirectoryWriteParent
+    const fault = vi.spyOn(directory, 'syncDirectoryWriteParent').mockImplementation(async parent => {
+      if (parent.realpath === join(owner.directory, 'objects')) throw Object.assign(Error('lost directory ACK'), { code: 'EIO' })
+      await sync(parent)
+    })
+    try { await fixture.publish('retire') } finally { fault.mockRestore() }
+    expect(owner.status().issue).toBe('RECOVERY_COMPACTION_UNCONFIRMED')
+    const replaced = await objectStorage(objects[0]!.path)
+    expect(replaced.allocated).toBeLessThan(objects[0]!.before.allocated)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await vi.waitFor(() => expect(owner.status().issue).toBeNull())
+    expect(await objectStorage(objects[0]!.path)).toEqual(replaced)
+    expect(await owner.list()).toHaveLength(2)
+    expect(fixture.attempts).toHaveBeenCalledTimes(1)
+    await fixture.reopen()
+  })
+
+  it('cancels before committing a candidate on shutdown', async () => {
+    const fixture = await physicalStorageFixture([history])
+    const native = await import('../src/native-file-clone.js')
+    const openFile = native.openDarwinFileAt
+    let closing: Promise<void> | undefined
+    const inspect = vi.spyOn(native, 'openDarwinFileAt').mockImplementationOnce(async (...args) => {
+      closing = fixture.owner.dispose()
+      return openFile(...args)
+    })
+    try { await fixture.publish('retire') } finally { inspect.mockRestore() }
+    expect(closing).toBeDefined()
+    await closing
+    await fixture.unchanged()
+    await fixture.reopen()
   })
 })
 
@@ -721,4 +787,99 @@ it.each([false, true])('narrows a published supplement after one Session returns
   await expect(cold.inspect(childId)).resolves.toMatchObject({ manifestHash: hash, memberCount: 3 })
   await expect(cold.inspect(complete.generationId)).resolves.toMatchObject({ manifestHash: complete.manifestHash })
   expect((await cold.retentionPreview(policy)).removeGenerations).toEqual([])
+})
+
+it.runIf(process.platform === 'darwin').each(['grok', 'claude'] as const)('shares one private %s history through automatic native capture', async provider => {
+  const { jsonl, nativeHistoryFixture } = await import('./fixtures/native-history-session.js')
+  const { root, owner, open: reopen, native, note, store, addSession } = await nativeCoverageFixture()
+  const active = await addSession('active'), stream = join(active.directory, 'updates.jsonl')
+  const histories: { target: string; agentSessionId: string; nativeSessionId: string }[] = []
+  if (provider === 'grok') {
+    for (const agentSessionId of ['saved', 'peer']) {
+      const { directory, nativeSessionId } = await addSession(agentSessionId)
+      const target = join(directory, 'updates.jsonl')
+      const padding = grokUpdate(nativeSessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'x'.repeat(4096) } })
+      await writeFile(target, jsonl([padding]).repeat(256) + await readFile(target, 'utf8'))
+      histories.push({ target, agentSessionId, nativeSessionId })
+    }
+  } else {
+    vi.stubEnv('TMPDIR', root)
+    const single = await nativeHistoryFixture(provider, cwd => jsonl(Array.from({ length: 257 }, (_, index) => ({
+      type: 'user', uuid: `row-${index}`, sessionId: 'native-main', isSidechain: false, cwd,
+      message: { role: 'user', content: index === 256 ? 'original result' : 'x'.repeat(4096) }
+    }))), { relativePath: 'projects/project/native-main.jsonl' })
+    cleanups.push(single.close)
+    vi.stubEnv('CLAUDE_CONFIG_DIR', single.root)
+    await store.compareAndSwap(null, single.session)
+    histories.push({ target: single.path, agentSessionId: single.session.agentSessionId, nativeSessionId: 'native-main' })
+  }
+  const members = async (id: string) => (await owner.readManifest(id)).manifest.sources.find(source => source.id === native.id)!.members
+  const first = await owner.capture()
+  expect(first.gaps).toEqual([])
+  const initial = await members(first.generationId)
+  expect(initial).toHaveLength(provider === 'grok' ? 9 : 4)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
+  cleanups.push(async () => { vi.useRealTimers() })
+  const opened = new Set<string>()
+  fault.beforeOpen = path => { opened.add(path) }
+  const automatic = async (source: string) => {
+    opened.clear()
+    owner.changed(source)
+    vi.advanceTimersByTime(30_000)
+    expect(owner.status().state).toBe('capturing')
+    const point = await owner.capture({ changedOnly: true })
+    expect(point.gaps).toEqual([])
+    expect(owner.status().issue).toBeNull()
+    return point
+  }
+  await writeFile(note, 'unrelated change')
+  expect((await automatic('original-notes')).generationId).not.toBe(first.generationId)
+  expect(initial.filter(item => opened.has(item.target))).toEqual([])
+
+  const offsets = [0n, 512n * 1024n, 1024n * 1024n]
+  const replace = async (path: string) => {
+    await writeFile(path + '.private', await readFile(path), { flag: 'wx', mode: 0o600 })
+    await rename(path + '.private', path)
+  }
+  const objects = await Promise.all(histories.map(async history => {
+    const member = initial.find(item => item.target === history.target)!, path = owner.blobPath(member.sha256)
+    await replace(path)
+    if (provider === 'claude') await replace(history.target)
+    const original = await deviceOffsets(history.target, offsets)
+    expect(await deviceOffsets(path, offsets)).not.toEqual(original)
+    return { ...history, member, path, original, before: await objectStorage(path) }
+  }))
+  await appendFile(stream, jsonl([grokUser(active.nativeSessionId, 'later input', 'prompt-2')]))
+  const next = await automatic(native.id), current = await members(next.generationId)
+  fault.beforeOpen = undefined
+  expect(current.find(item => item.target === stream)?.sha256).toBe(recoveryDigest(await readFile(stream)))
+  let shared = 0
+  for (const { target, path, original, member, before } of objects) {
+    const captured = current.find(item => item.id === member.id)!
+    expect(captured).toMatchObject({ target, sha256: member.sha256, revision: await recoveryFileRevision(target) })
+    expect(opened.has(target)).toBe(true)
+    const staged = '/' + recoveryDigest(member.id)
+    expect([...opened].some(file => file.endsWith(staged))).toBe(provider === 'claude')
+    const after = await objectStorage(path)
+    if (after.ino === before.ino) { expect(after).toEqual(before); continue }
+    shared++
+    expect(after.ino).not.toBe((await objectStorage(target)).ino)
+    expect(fileFlags(path)).not.toContain('compressed')
+    expect(await deviceOffsets(target, offsets)).toEqual(original)
+    expect(await deviceOffsets(path, offsets)).toEqual(original)
+  }
+  expect(shared).toBe(1)
+  await owner.dispose()
+  for (const { target } of objects) await writeFile(target, 'live replacement')
+  const cold = reopen()
+  const client = new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(store.path), controlSocketPath: join(root, 'cold.sock') })
+  cleanups.push(() => client.dispose())
+  for (const point of [first, next]) expect((await cold.inspect(point.generationId)).manifestHash).toBe(point.manifestHash)
+  for (const { target, path, agentSessionId, nativeSessionId } of objects) {
+    await unlink(target)
+    await copyFile(path, target)
+    const page = await client.sessionHistoryPage(agentSessionId)
+    expect(page.source.nativeSessionId).toBe(nativeSessionId)
+    expect(JSON.stringify(page.items)).toContain('original result')
+  }
 })

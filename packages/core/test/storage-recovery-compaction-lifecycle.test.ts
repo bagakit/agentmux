@@ -1,0 +1,88 @@
+import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { AgentMuxStorageRecovery, recoveryDirectorySource, recoveryDigest } from '../src/storage-recovery.js'
+import * as snapshot from '../src/storage-snapshot.js'
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), 'amx-compaction-lifecycle-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const input = join(root, 'input'), target = join(input, 'history')
+  await mkdir(input)
+  await writeFile(target, 'saved', { mode: 0o600 })
+  const { id, capture } = recoveryDirectorySource('provider.native', input)
+  const source = { id, capture }
+  const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original-runtime', [source])
+  onTestFinished(async () => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+    await owner.dispose()
+  })
+  return { owner, source, target, root }
+}
+
+it.each([
+  { change: 'identical bytes', replacements: ['saved'], error: undefined },
+  { change: 'stable same-length corruption', replacements: ['wrong'], error: 'STORAGE_RECOVERY_INVALID' },
+  { change: 'a second inode swap', replacements: ['saved', 'saved'], error: 'STORAGE_RECOVERY_BUSY' }
+])('rechecks the replacement inode once during inspect with $change', async ({ replacements, error }) => {
+  const { owner, root } = await fixture()
+  const point = await owner.capture()
+  expect(point.gaps).toEqual([])
+  const object = owner.blobPath(recoveryDigest('saved')), candidate = join(root, 'candidate')
+  const hash = snapshot.hashRecoveryFile, reads: bigint[] = []
+  vi.spyOn(snapshot, 'hashRecoveryFile').mockImplementation(async path => {
+    const digest = await hash(path)
+    if (path === object) {
+      const replacement = replacements[reads.length]
+      reads.push((await lstat(path, { bigint: true })).ino)
+      if (replacement !== undefined) {
+        await writeFile(candidate, replacement, { mode: 0o600 })
+        await rename(candidate, path)
+      }
+    }
+    return digest
+  })
+  const inspected = owner.inspect(point.generationId)
+  if (error) await expect(inspected).rejects.toMatchObject({ code: error })
+  else await expect(inspected).resolves.toMatchObject(point)
+  expect(reads).toHaveLength(2)
+  expect(reads[1]).not.toBe(reads[0])
+  if (error === 'STORAGE_RECOVERY_BUSY') await expect(owner.inspect(point.generationId)).resolves.toMatchObject(point)
+})
+
+it.each([true, false])('runs a queued full capture only while the owner remains open (dispose = %s)', async dispose => {
+  const { owner, source, target } = await fixture()
+  let markEntered!: () => void, release!: () => void
+  const entered = new Promise<void>(resolve => { markEntered = resolve })
+  const paused = new Promise<void>(resolve => { release = resolve })
+  onTestFinished(() => release())
+  const capture = source.capture
+  const cuts = vi.spyOn(source, 'capture').mockImplementationOnce(async (...args) => {
+    const cut = await capture(...args)
+    markEntered()
+    await paused
+    return cut
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  owner.changed(source.id)
+  vi.advanceTimersByTime(30_000)
+  expect(owner.status().state).toBe('capturing')
+  await entered
+  await writeFile(target, 'later')
+  const queued = owner.capture()
+  const stopping = dispose ? owner.dispose() : undefined
+  release()
+  if (dispose) {
+    await expect(queued).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_BUSY' })
+    await stopping
+  } else await expect(queued).resolves.toMatchObject({ gaps: [], verification: 'members' })
+  expect(cuts.mock.calls.map(([, automatic]) => automatic === true)).toEqual(dispose ? [true] : [true, false])
+  const points = await owner.list()
+  expect(points).toHaveLength(dispose ? 1 : 2)
+  const latest = owner.status().lastGeneration!
+  const { manifest, hash } = await owner.readManifest(latest.generationId, true)
+  expect(hash).toBe(latest.manifestHash)
+  expect(manifest.sources[0]!.members[0]!.sha256).toBe(recoveryDigest(dispose ? 'saved' : 'later'))
+})

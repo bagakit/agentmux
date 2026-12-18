@@ -158,6 +158,12 @@ try {
   }
   if (mode === '--capture') {
     const coverage = 'storage-recovery-coverage.config.mts'
+    variants.push(['reject-replaced-object', 'rechecks the replacement inode once', coverage],
+      ['capture-after-disposal', 'runs a queued full capture only', coverage])
+    if (process.platform === 'darwin') variants.push(
+      ['skip-history-sharing', 'shares a reused original on APFS', coverage],
+      ['trust-cached-history-path', 'without reopening a previously reused Provider path', coverage],
+      ['leave-history-backlog', 'drains retained objects without new captures', coverage])
     variants.push(['latest-point-gaps-only', 'across an offline Session import|source gap through omissions', 'storage-recovery-retention.config.mts'])
     variants.push(['retain-covered-peer', 'narrows a published supplement', coverage],
       ['drop-native-binding-proof', 'original native bindings through Unix.*match\\)', coverage],
@@ -166,7 +172,7 @@ try {
   }
   for (const [mutation, pattern, config] of variants) await tests('mutation-' + mutation, mutation, pattern, config)
   await tests('restored')
-  const paths = ['native-file-clone.ts', 'storage-recovery.ts', 'storage-snapshot.ts', 'storage-backup-scheduler.ts', 'storage-recovery-check-worker.ts', 'storage-recovery-sources.ts', 'agent-session-store.ts', 'agent-creation-authority.ts',
+  const paths = ['native-file-clone.ts', 'storage-recovery.ts', 'storage-recovery-compression.ts', 'storage-snapshot.ts', 'storage-backup-scheduler.ts', 'storage-recovery-check-worker.ts', 'storage-recovery-sources.ts', 'agent-session-store.ts', 'agent-creation-authority.ts',
     'headless-runtime.ts', 'client.ts', 'agent-provider.ts', 'native-creation-admission.ts',
     'native-jsonl-history-reader.ts', 'providers/native-session-catalog-files.ts', 'providers/codex.ts', 'providers/claude-native-sources.ts',
     'providers/execution-environment.ts', 'providers/grok-history.ts']
@@ -176,7 +182,8 @@ try {
     receipt.sourceHashes[path] = sha(await readFile(join(root, path)))
   }
   const verificationPaths = ['packages/core/scripts/helpers/recovery-dependency-proof.mjs','packages/core/scripts/verify-recovery-backup.mjs', 'packages/core/test/storage-recovery-capture.config.mts', 'packages/core/test/storage-restore.config.mts', 'packages/core/test/storage-recovery-capture.test.ts', 'packages/core/test/storage-recovery-idle.test.ts', 'packages/core/test/storage-restore.test.ts', 'packages/core/test/helpers/prompt-receipt-source-loader.mjs', 'packages/core/test/helpers/storage-recovery-source-cli.ts', 'packages/core/test/helpers/storage-recovery-staging-writer.mjs', 'packages/core/test/helpers/prompt-receipt-reader.mjs', 'packages/core/test/helpers/prompt-receipt-process.ts', 'packages/core/test/helpers/storage-spatial-reader.mjs', process.execPath]
-  if (mode === '--capture') verificationPaths.push('packages/core/test/storage-recovery-coverage.config.mts', 'packages/core/test/storage-recovery-coverage.test.ts', 'packages/core/test/storage-recovery-session-witness.test.ts')
+  if (mode === '--capture') verificationPaths.push('packages/core/test/storage-recovery-coverage.config.mts', 'packages/core/test/storage-recovery-coverage.test.ts',
+    'packages/core/test/storage-recovery-compaction-lifecycle.test.ts', 'packages/core/test/storage-recovery-session-witness.test.ts')
   if (mode === '--capture') verificationPaths.push('packages/core/test/storage-recovery-retention.config.mts', 'packages/core/test/storage-recovery-retention.test.ts')
   for (const path of verificationPaths) receipt.verificationHashes[path] = sha(await readFile(isAbsolutePath(path) ? path : join(root, path)))
   receipt.verdict = 'pass'
