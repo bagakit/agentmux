@@ -13,7 +13,7 @@ import { useAppStore } from '../store'
 import { api } from '../lib/api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { formatRelativeAge } from '../lib/relative-age'
-import { filterLauncherResumeRows, launcherCandidateIdentity, launcherCandidateKey, launcherManagedCandidates, launcherNativeResumeRows, launcherResumeRows, launcherResumeShortId, type LauncherResumeRow } from '../lib/launcher-resume'
+import { filterLauncherResumeRows, launcherCandidateIdentity, launcherCandidateKey, launcherDisplayFacts, launcherManagedCandidates, launcherNativeResumeRows, launcherResumeRows, launcherResumeShortId, type LauncherResumeRow } from '../lib/launcher-resume'
 import { launcherNativeRecap, launcherSavedNativeRecap, launcherTimelineRecap, type LauncherRecap } from '@agentmux/client-ui/conversation-recap'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -31,7 +31,6 @@ import { launcherNativeDiscovery, launcherNativeSourceKey } from '../lib/launche
 import { useLauncherNativeCatalogs } from '../hooks/useLauncherNativeCatalogs'
 import { launcherPreviewKey, useLauncherResumePreviews } from '../hooks/useLauncherResumePreviews'
 import { useFocusHistorySources } from '../lib/focus-history-sources'
-import { focusTimelineForSession } from '../lib/focus-context'
 import { recoveryPresentation } from '../lib/session-presentation'
 import { useSessionTimelineObservation } from '../lib/use-session-timeline-observation'
 import { timelineSummaryItems } from '../lib/captured-timeline-presentation'
@@ -165,20 +164,20 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   const presentationId = selectedSession?.id ?? selectedSessionId
   const selectedTimeline = useAppStore(state => open && presentationId ? state.timelines[presentationId] : undefined)
   const selectedName = useAppStore(state => open && presentationId ? state.agentNames[presentationId] : undefined)
-  const observed = presentationId ? focusTimelineForSession(selectedTimeline ?? facts.timelines[presentationId], selectedSessionId) : undefined
-  const recapTimeline = observed?.sourceHostId === undefined ? selectedSession === null ? undefined : observed
-    : observed.sourceHostId === selectedHostId ? observed : undefined
+  const { ownsDisplay, timeline: recapTimeline } = savedSelection && presentationId && !('native' in savedSelection.candidate)
+    ? launcherDisplayFacts(savedSelection.candidate, selectedSession, selectedTimeline ?? facts.timelines[presentationId])
+    : { ownsDisplay: false, timeline: undefined }
   const selected = useMemo(() => {
     if (!savedSelection || !presentationId || !selectedKey || 'native' in savedSelection.candidate) return savedSelection
     const [detail] = launcherResumeRows({ topics,
       candidates: [savedSelection.candidate], config, workspace,
       timelines: recapTimeline ? { [presentationId]: recapTimeline } : {},
-      agentNames: selectedSession === null ? {} : selectedName === undefined ? facts.names : { [presentationId]: selectedName },
+      agentNames: !ownsDisplay ? {} : selectedName === undefined ? facts.names : { [presentationId]: selectedName },
       sessions: selectedSession ? [selectedSession] : facts.sessions,
       nativeRecaps: { [selectedKey]: reads[selectedKey]?.recap ?? previews[launcherPreviewKey(savedSelection)]?.recap }
     })
     return { ...detail!, time: savedSelection.time }
-  }, [savedSelection, presentationId, selectedKey, config, workspace, recapTimeline, selectedName, selectedSession, facts, reads, previews, topics])
+  }, [savedSelection, presentationId, selectedKey, config, workspace, recapTimeline, selectedName, selectedSession, ownsDisplay, facts, reads, previews, topics])
   const selectedRetirement = selected && 'retained' in selected.candidate && selected.candidate.retained?.state === 'retired'
     ? selected.candidate.retained : undefined
   function savedReopen(row: LauncherResumeRow) {

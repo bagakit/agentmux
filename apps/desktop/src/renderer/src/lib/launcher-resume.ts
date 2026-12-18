@@ -17,6 +17,7 @@ export type LauncherNativeCandidate = Pick<AgentSessionRecoveryCandidate,
 export type LauncherManagedCandidate = Omit<AgentSessionRecoveryCandidate, 'run' | 'capabilities'> & {
   run?: AgentSessionRecoveryCandidate['run']
   retained?: SessionHistoryDescriptor
+  sharedSessionId?: true
 }
 export type LauncherResumeCandidate = LauncherManagedCandidate | LauncherNativeCandidate
 export function launcherCandidateKey(candidate: LauncherResumeCandidate): string {
@@ -72,7 +73,13 @@ export function launcherManagedCandidates(candidates: readonly LauncherManagedCa
       ...(source.workPlacement ? { workPlacement: source.workPlacement } : {}),
       ...(history.nativeHandle ? { nativeHandle: history.nativeHandle, nativeSessionId: history.nativeHandle.sessionId } : {}) })
   }
-  return [...saved.values()]
+  const ids = new Set<string>(), shared = new Set<string>()
+  for (const { agentSessionId } of saved.values()) {
+    if (ids.has(agentSessionId)) shared.add(agentSessionId)
+    ids.add(agentSessionId)
+  }
+  return [...saved.values()].map(candidate => shared.has(candidate.agentSessionId)
+    ? { ...candidate, sharedSessionId: true } : candidate)
 }
 
 /** The Provider owns discovery; native identities never masquerade as Core Session IDs. */
@@ -128,6 +135,14 @@ export function launcherNativeResumeRows(input: {
 }
 
 /** Scope follows the registered Project relationship and Host; directory prefixes prove no ownership. */
+export function launcherDisplayFacts(candidate: LauncherManagedCandidate, session: ReturnType<typeof recoveryPresentation>,
+  observed: AgentTimelineSnapshot | undefined) {
+  const ownsDisplay = session !== null && (!candidate.sharedSessionId || Boolean(session && session.id !== candidate.agentSessionId))
+  const timeline = observed?.agentSessionId === candidate.agentSessionId &&
+    (observed.sourceHostId === undefined ? ownsDisplay : observed.sourceHostId === candidate.hostId) ? observed : undefined
+  return { ownsDisplay, timeline }
+}
+
 export function launcherResumeRows(input: {
   candidates: readonly LauncherManagedCandidate[]
   config: AppConfig | null
@@ -144,9 +159,7 @@ export function launcherResumeRows(input: {
     const workspace = input.config?.workspaces.find(item => workspaceOwnsSessionPath(item, candidate, input.topics))
     const session = recoveryPresentation(input.sessions, candidate.hostId, candidate.agentSessionId)
     const presentationId = session?.id ?? candidate.agentSessionId
-    const observed = input.timelines[presentationId]
-    const timeline = observed?.agentSessionId === candidate.agentSessionId &&
-      (observed.sourceHostId === undefined ? session !== null : observed.sourceHostId === candidate.hostId) ? observed : undefined
+    const { ownsDisplay, timeline } = launcherDisplayFacts(candidate, session, input.timelines[presentationId])
     const records = timeline ? projectConversationRecords({ agentSessionId: timeline.agentSessionId, timeline }) : []
     const continuity = session?.status.continuity
     const retired = candidate.retained?.state === 'retired'
@@ -160,7 +173,7 @@ export function launcherResumeRows(input: {
       time: retired ? { label: 'Closed', at: candidate.retained?.retiredAt ?? null }
         : { label: 'Last active', at: projectAgentTimelineTimes(candidate, timeline, candidate.semanticStatus, now).lastActivityAt },
       name: resolveAgentName({
-        userName: session === null ? undefined : input.agentNames[presentationId],
+        userName: ownsDisplay ? input.agentNames[presentationId] : undefined,
         firstPrompt: firstPromptFromTimeline(timeline),
         fallback: candidate.label
       }).name,
