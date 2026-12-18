@@ -6,6 +6,25 @@ import { acceptsMountedSnapshot, mountedSpaceInputs, type MountedSpaceRegion } f
 import { applyOriginalLaunchNames } from './original-launch-names'
 import { warmLauncherId } from './warm-terminal-preview'
 import { originalSpaceResource, originalSourceLauncherTabId, originalSourceLauncherRegionId, originalSourceRegionProjectionId } from './original-space-navigation'
+import { workspaceZoneId } from '../../../shared/space-addresses'
+import { workspaceProjectId } from './workspace-projects'
+import type { WorkspaceRecord } from '../../../shared/contracts'
+import type { LauncherSourceExecution } from './launcher-source'
+
+export async function sourceLauncherDestination(source: LauncherSourceExecution, workspace: WorkspaceRecord,
+  zoneId: string | undefined, topicId: string | undefined) {
+  if (!zoneId || zoneId === workspaceZoneId(workspaceProjectId(workspace), workspace.id)) return source
+  const { hostId, reference, workspaceId } = source.target
+  const snapshot = await api.spaceMounts.call('snapshot', { hostId, reference })
+  const zone = snapshot.scope.zones.find(item => item.zoneId === zoneId)
+  if (!acceptsMountedSnapshot(source.target, snapshot) || !zone || zone.issue ||
+    (zone.kind !== 'directory' && zone.kind !== 'worktree') || zone.hostId !== snapshot.scope.space?.hostId ||
+    zone.workspaceId !== workspaceId || zone.directoryPath !== workspace.path || zone.projectTopic?.topicId !== topicId ||
+    !snapshot.scope.bindings.some(item => item.zoneId === zoneId && item.spaceId === reference.spaceId)) {
+    throw Error('The original project device cannot confirm this Zone and directory. Your draft is kept. Check the original location and retry.')
+  }
+  return { ...source, target: { ...source.target, zoneId } }
+}
 
 // Mounted input edits replace the snapshot. Index only addresses so each Launcher
 // validates its own requests, and an old snapshot can be collected with its index.
@@ -73,7 +92,7 @@ export function projectedLaunchFailure(value: unknown, source: MountedAgentOpenI
 }
 
 /** Same original Space admission owner as mounted work, with a private ordinary-slot origin. */
-export async function sendSourceLauncherRequest(input: MountedAgentOpenInput, continueOriginal = false) {
+export async function sendSourceLauncherRequest(input: MountedAgentOpenInput, continueOriginal = false, assertLocation?: () => void) {
   const store = useAppStore.getState(), key = retainedOperationKey(store.mountedSpaceInputs, input)
   if (input.submitted && !continueOriginal) throw Error('Check this original request before explicitly continuing it. It has not been sent again.')
   const before = mountedAgentOpenInput(store.mountedSpaceInputs, key)
@@ -87,6 +106,7 @@ export async function sendSourceLauncherRequest(input: MountedAgentOpenInput, co
   try {
     await checkpointMountedSpaceInputs()
     if (mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, key)?.request !== input.request) throw Error('The original request changed before dispatch. No substitute was sent.')
+    assertLocation?.()
     dispatched = true
     const receipt = await api.spaceMounts.call('open', { hostId: input.target.hostId, reference: input.target.reference, request: input.request })
     if (receipt.operationId !== input.request.operationId) throw Error('This receipt belongs to another original operation. Keep the original request and check its owner.')

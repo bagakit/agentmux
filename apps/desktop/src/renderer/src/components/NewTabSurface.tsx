@@ -15,7 +15,7 @@ import { useWorkbenchBrowserPresentation, useWorkbenchPresentationActive } from 
 import { mainRegionReference, workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
 import { originalTopicAddress } from '../../../shared/space-addresses'
 import { confirmsDirectoryTopic } from '../lib/directory-topic-location'
-import { workbenchTabDisplayWorkspaceId } from '../lib/workbench-resource-display'
+import { workbenchDisplayGroupMatches, workbenchTabDisplayWorkspaceId } from '../lib/workbench-resource-display'
 import { currentHostCheck } from '../lib/host-check'
 import { formatPathForDisplay } from '../lib/copy-path-display'
 import { defaultExecutorChoice, hostExecutorInventoryMatches, executorsForHost } from '../lib/executors'
@@ -68,7 +68,7 @@ import { useSourceLauncher } from '../hooks/useSourceLauncher'
 import { SourceAvailability } from './SourceAvailability'
 import { SourceLauncherRequest } from './SourceLauncherRequest'
 import { mountedAgentOpenKey, type MountedAgentOpenInput } from '../lib/space-mount-launch'
-import { ordinarySourceLauncherRequests, sendSourceLauncherRequest } from '../lib/source-launcher-request'
+import { ordinarySourceLauncherRequests, sendSourceLauncherRequest, sourceLauncherDestination } from '../lib/source-launcher-request'
 import { newSourceAgentInput } from '../lib/new-source-agent-input'
 import { SourceCoordinatorRequests } from './SourceCoordinatorRequests'
 import { focusLauncherId, type FocusLauncherTarget } from '../lib/focus-project-launcher'
@@ -601,11 +601,24 @@ export function NewTabSurface({
   }
 
   async function launchAtSource(slot: MountedAgentOpenInput['slot'] | undefined) {
-    if (pendingProject || !slot || !sourceExecution || !launcherSourceMatches(sourceExecution, workspace)) {
+    if (pendingProject || !slot || !workspace || !sourceExecution || !launcherSourceMatches(sourceExecution, workspace)) {
       throw Error('The original project or launch destination changed. Your draft is kept.')
     }
-    const source = sourceExecution, selected = sourceLauncher.selected
+    const selected = sourceLauncher.selected
     if (!selected || selected.executorId !== displayedExecutorId) throw Error('Review the selected Agent configuration. Your input is retained.')
+    const state = useAppStore.getState()
+    const tab = slot.kind === 'region' ? state.tabs[slot.tabId] : undefined
+    const zoneId = tab?.source ? undefined : destination?.zoneId ?? tab?.space?.zoneId
+    const directoryTopicId = zoneId ? state.spaceZoneBindings[zoneId]?.resource?.projectTopic?.topicId : undefined
+    const source = await sourceLauncherDestination(sourceExecution, workspace, zoneId, directoryTopicId)
+    const assertLocation = () => {
+      if (slot.kind === 'new-work') return assertLauncherLocation()
+      const current = useAppStore.getState(), live = current.tabs[slot.tabId]
+      if (!live || live.regions[slot.regionId]?.kind !== 'launcher' || live.regions[slot.regionId] !== tab?.regions[slot.regionId] ||
+        zoneId && (live.space?.zoneId !== zoneId || current.spaceZoneBindings[zoneId]?.resource?.projectTopic?.topicId !== directoryTopicId))
+        throw Error('The original Launcher or Zone changed during preparation. Check this location before retrying.')
+    }
+    assertLocation()
     if (source.kind === 'source-coordinator') {
       if (slot.kind !== 'region') throw Error('Choose the original Coordinator work area. Your draft is kept.')
       return await useAppStore.getState().launchAgent(selected.executorId, expandSemanticReferences(prompt), tabGroupId, slot,
@@ -614,13 +627,14 @@ export function NewTabSurface({
     }
     const note = slot.kind === 'region' ? useAppStore.getState().agentComposerNotes[slot.regionId] : undefined
     const sourceInput = await newSourceAgentInput(source.target, source.agentTarget)
+    assertLocation()
     await sendSourceLauncherRequest({ kind: 'agent-open', target: source.target, ...(sourceInput.issue ? { issue: sourceInput.issue } : {}),
-      slot, submitted: false, origin: { kind: 'ordinary-launcher', launcherId: slot.kind === 'region'
+      slot: slot.kind === 'region' ? slot : { ...slot, zoneId: source.target.zoneId }, submitted: false, origin: { kind: 'ordinary-launcher', launcherId: slot.kind === 'region'
         ? warmLauncherId({ tabGroupId, regionId: slot.regionId }) : launcherId, project: source.project, names: { ...names } },
       request: { operationId: crypto.randomUUID(), content: { kind: 'new-agent', executorId: selected.executorId, executorRevision: selected.configRevision, agentTarget: source.agentTarget,
         ...sourceInput.fields, prompt: expandSemanticReferences(prompt), launchOptions: { ...launchOptionSelection },
         ...(note === undefined ? {} : { agentMuxNote: note }) },
-        destination: { spaceId: source.target.reference.spaceId, zoneId: source.target.zoneId, newTab: true }, focus: false } })
+        destination: { spaceId: source.target.reference.spaceId, zoneId: source.target.zoneId, newTab: true }, focus: false } }, false, assertLocation)
   }
 
   function assertLauncherLocation() {
@@ -628,7 +642,7 @@ export function NewTabSurface({
       const state = useAppStore.getState()
       const current = emptyLauncherLocation(state, creationTarget.workspaceId, creationTarget.zoneId)
       if (!emptyLocation || !current || !shallow({ ...current, name: undefined }, { ...emptyLocation, name: undefined }) ||
-        !state.layouts[creationTarget.displayWorkspaceId]?.groups.some(group => group.id === tabGroupId)) {
+        !workbenchDisplayGroupMatches(state.layouts[creationTarget.displayWorkspaceId], tabGroupId)) {
         throw new Error('The original Zone or directory changed. Reopen this location to review the retained draft.')
       }
     }
@@ -658,8 +672,8 @@ export function NewTabSurface({
       return undefined
     }
     const target = { tabId: created.id, regionId: created.layout.activeRegionId }
+    record?.(target)
     if (focusProject) {
-      record?.(target)
       const reference = { displayWorkspaceId: focusProject.target.displayWorkspaceId, groupId: tabGroupId, ...target }
       const { claimed: _previous, ...preferences } = focusArrangement ?? {}
       useLauncherState.getState().setFocusProject(launcherId, { ...preferences, placement: reference,
