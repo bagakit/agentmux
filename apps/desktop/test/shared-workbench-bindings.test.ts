@@ -241,19 +241,23 @@ it('deduplicates only complete addresses and retains contradictory Tab membershi
   expect(actual.tabs[0]!.issue).toContain('contradicts')
   expect(actual.zones.filter(item => item.zoneId === zone).map(item => item.workspaceId)).toEqual(['resource'])
 })
-it('keeps temporary creation available with an explicit discovery notice', async () => {
+it('skips Topic discovery for folders and retains the original binding with a notice when discovery is needed', async () => {
   const discovery = vi.mocked(api.scratch.listTopics).mockClear().mockRejectedValue(new Error('private discovery unavailable'))
   const temporary = await useAppStore.getState().createWorkbenchZone({ workspaceId: 'resource', spaceIds: [] })
+  const directory = await useAppStore.getState().createWorkbenchZone({ workspaceId: 'resource', spaceIds: [folder] })
   expect(discovery).not.toHaveBeenCalled()
   expect(temporary.issues).toEqual([])
-  const result = await useAppStore.getState().createWorkbenchZone({ workspaceId: 'resource', spaceIds: [folder] })
+  expect(directory.issues).toEqual([])
+  const scratch = directoryIdentity('local', _hygiene_fixturePath("topics"))
+  const result = await useAppStore.getState().createWorkbenchZone({ workspaceId: 'resource', spaceIds: [scratch] })
   expect(discovery).toHaveBeenCalledExactlyOnceWith('__scratch__')
-  expect(Object.keys(useAppStore.getState().spaceZoneBindings)).toEqual([temporary.zone.zoneId, result.zone.zoneId])
+  expect(Object.keys(useAppStore.getState().spaceZoneBindings)).toEqual([temporary.zone.zoneId, directory.zone.zoneId, result.zone.zoneId])
   expect(result.issues.map(item => item.code)).toEqual(['SPACE_DISCOVERY_UNCONFIRMED'])
   expect(useAppStore.getState().error).toContain('private discovery unavailable')
   const graph = (await api.spatial.read())!.graph
   expect(graph.bindings.filter(item => item.zoneId === temporary.zone.zoneId)).toEqual([])
-  expect(graph.bindings.filter(item => item.zoneId === result.zone.zoneId)).toEqual([{ zoneId: result.zone.zoneId, spaceId: folder }])
+  expect(graph.bindings.filter(item => item.zoneId === directory.zone.zoneId)).toEqual([{ zoneId: directory.zone.zoneId, spaceId: folder }])
+  expect(graph.bindings.filter(item => item.zoneId === result.zone.zoneId)).toEqual([{ zoneId: result.zone.zoneId, spaceId: scratch }])
 })
 it('rejects a phantom display through the typed transport before any intent, layout or save admission', async () => {
   const sessions = [originalAgent]
