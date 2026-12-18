@@ -4,6 +4,7 @@ import { checkUnsubmittedWorker, workflowDispatch } from './goal-workflow-dispat
 import { prepareGoalDelegationMaterials } from './goal-delegation-materials.js'
 import type { FileReadParams, FileReadResult } from '@agentmux/core/files'
 import { AgentMuxError, sessionSemanticResumeSourceRuns } from '@agentmux/core'
+import { goalExecutionContinuity } from '@agentmux/core/goal-responsibility'
 import { assertGoalDelegationSource, readGoalDelegationWireReport, readGoalDelegationSource, formatGoalDelegationReportMessage, goalDelegationApplication, goalReportApplication, sameGoalDelegationReport } from '@agentmux/core/goal-delegation'
 import type { GoalDelegationAuthority, GoalDelegationMethod, GoalDelegationParamsMap,
   GoalDelegationResult, GoalDelegationResultMap, GoalActivePlanQuery, GoalActivePlanResult, GoalDelegationObservation, GoalDelegationsOwner } from '@agentmux/core/goal-delegation'
@@ -117,20 +118,19 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
       const revision = (input as GoalDelegationParamsMap['goal.plan.revise']).revision
       const saved = goal.plan?.history.find(entry => entry.operationId === revision.operationId)
       const target = revision.recheck
+      const recheck = !saved && (target?.kind === 'execution-ended' || target?.kind === 'takeover') ? target : undefined
+      if (recheck?.kind === 'takeover' && authority.actor.kind === 'agent')
+        throw new AgentMuxError('Only a person can explicitly transfer an unresolved execution.', 'CONTROL_PERMISSION_DENIED')
+      const attempt = recheck && goal.delegations?.find(item => item.planNodeId === recheck.nodeId && item.operationId === recheck.delegationOperationId)
       let ended
-      if (!saved && (target?.kind === 'execution-ended' || target?.kind === 'takeover')) {
-        const attempt = goal.delegations?.find(item => item.planNodeId === target.nodeId && item.operationId === target.delegationOperationId)
-        if (target.kind === 'takeover' && authority.actor.kind === 'agent')
-          throw new AgentMuxError('Only a person can explicitly transfer an unresolved execution.', 'CONTROL_PERMISSION_DENIED')
-        if (attempt?.linkedAt && attempt.workerRunId === target.workerRunId) {
-          const original = await this.observeDelegation(goal.id, attempt, context, authority, goal)
-          if (original.recoverableReport)
-            throw new AgentMuxError('The original executor already replied. Recover that report before arranging another attempt.', 'CONTROL_REQUEST_CONFLICT')
-          const run = original.workerRun
-          if (target.kind === 'execution-ended' && !original.unknown && original.communication?.source.delivery.state === 'delivered' &&
-              run?.runId === attempt.workerRunId && (run.state === 'interrupted' || run.state === 'exited'))
-            ended = { delegationOperationId: attempt.operationId, workerRunId: run.runId, state: run.state }
-        }
+      if (attempt?.linkedAt && attempt.workerRunId === recheck?.workerRunId) {
+        const original = await this.observeDelegation(goal.id, attempt, context, authority, goal)
+        if (original.recoverableReport)
+          throw new AgentMuxError('The original executor already replied. Recover that report before arranging another attempt.', 'CONTROL_REQUEST_CONFLICT')
+        const run = original.workerRun
+        if (recheck.kind === 'execution-ended' && !original.unknown && original.communication?.source.delivery.state === 'delivered' &&
+            run?.runId === attempt.workerRunId && (run.state === 'interrupted' || run.state === 'exited'))
+          ended = { delegationOperationId: attempt.operationId, workerRunId: run.runId, state: run.state }
       }
       const proposals = saved?.proposals ?? await Promise.all((revision.proposals ?? []).map(async proposal => {
         const attempt = goal.delegations?.find(entry => entry.operationId === proposal.delegationOperationId)
@@ -149,6 +149,7 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
           author: { agentSessionId: attempt.workerAgentSessionId, runtimeId } } satisfies GoalPlanProposalReceipt
       }))
       await context.assertCurrent?.()
+      if (ended && attempt) await this.checkWorkerContinuity(attempt)
       await this.demands.revisePlan(input.goalId, revision,
         { ...authority.actor, ...(authority.hostId ? { hostId: authority.hostId } : {}), ...(authority.runtimeId ? { runtimeId: authority.runtimeId } : {}) }, proposals, assertAuthorized, ended)
     }
@@ -470,6 +471,26 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
   private requireCore(): GoalDelegationCorePort {
     if (!this.core) throw new AgentMuxError('The original Core communication owner is unavailable. Frozen input and original Agents are retained.', 'CONTROL_UNAVAILABLE')
     return this.core
+  }
+  private async checkWorkerContinuity(attempt: DemandDelegation): Promise<void> {
+    const hostId = delegationWorkerHostId(attempt)
+    const unconfirmed = new AgentMuxError('The original worker Session continuity is unconfirmed. Inspect the same Session and retry this Ticket.', 'CONTROL_UNAVAILABLE')
+    if (attempt.runtimeIdentity && await this.runtime.goalHostRuntimeId?.(hostId) !== attempt.runtimeIdentity.workerRuntimeId) throw unconfirmed
+    const worker = await this.runtime.agentCreation(hostId, attempt.workerAgentSessionId)
+    if (worker.kind === 'retired-agent' && worker.run.runId === attempt.workerRunId) return
+    if (worker.kind !== 'agent') throw unconfirmed
+    const continuity = goalExecutionContinuity(attempt.workerAgentSessionId, attempt.workerRunId, worker)
+    if (continuity === 'unknown') throw unconfirmed
+    if (continuity === 'resumed') {
+      const current = await this.requireCore().observeRun(hostId, worker.run.runId)
+      if (current.runId !== worker.run.runId) throw unconfirmed
+      if (current.state === 'running') throw new AgentMuxError(
+        'The original worker resumed this Session and is still running. Keep this attempt and check its report.', 'CONTROL_REQUEST_CONFLICT')
+      if (current.state !== 'interrupted' && current.state !== 'exited') throw unconfirmed
+      const latest = await this.runtime.agentCreation(hostId, attempt.workerAgentSessionId)
+      if (latest.kind !== 'agent' || latest.run.runId !== current.runId ||
+          goalExecutionContinuity(attempt.workerAgentSessionId, attempt.workerRunId, latest) !== 'resumed') throw unconfirmed
+    }
   }
   private async deliveryScope(saved: DemandDelegation, reply: DurableAgentMuxMessage, authorRuntimeId?: string): Promise<GoalDeliveryScope | undefined> {
     if (!saved.planNodeId || !saved.predecessors) return undefined

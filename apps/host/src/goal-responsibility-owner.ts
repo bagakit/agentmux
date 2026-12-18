@@ -2,7 +2,7 @@ import { AgentMuxError, currentAgentSemanticStatus, type AgentMuxAgentRuntimeSta
 import { demandExecutionReferences, demandHandoffDestinations, latestDemandProgress, demandResponsibilityScope, sameDemandExecution, type Demand, type DemandStore,
   type DemandProgressInput, type DemandReceipt, type DemandStoreChanges, type DemandStoreSnapshot } from '@agentmux/demand'
 import type { GoalDelegationAuthority, GoalDelegationResult } from '@agentmux/core/goal-delegation'
-import { goalResponsibilityBasis, observeGoalExecution, type GoalExecutionFacts, type GoalResponsibilityObservation,
+import { currentGoalExecutionStatus, goalResponsibilityBasis, observeGoalExecution, type GoalExecutionFacts, type GoalResponsibilityObservation,
   type GoalSupervisorObservation } from '@agentmux/core/goal-responsibility'
 import { goalPlanAttemptState, isClosedGoalPlanAttempt } from '@agentmux/demand/goal-plan'
 import { goalSupervisorHost, isGoalSupervisor } from './goal-supervisor-identity.js'
@@ -233,10 +233,17 @@ export class GoalResponsibilityOwner {
     }))
     await supervisorRead
     const unresolved = new Map<string, number>()
-    const runKey = (fact: GoalExecutionFacts) => 'target' in fact.execution ? JSON.stringify(['runtime', fact.execution.target.execution.runtimeId, fact.execution.target.execution.agentSessionId, fact.execution.runId]) : JSON.stringify([fact.execution.hostId, fact.execution.agentSessionId, fact.execution.runId])
-    for (const fact of facts) if (fact.inputConfirmed && !fact.collected && !fact.report && !isClosedGoalPlanAttempt(fact.ticketState)) unresolved.set(runKey(fact), (unresolved.get(runKey(fact)) ?? 0) + 1)
+    const scoped = facts.map(fact => {
+      const { execution } = fact
+      const runKey = 'target' in execution
+        ? JSON.stringify(['runtime', execution.target.execution.runtimeId, execution.target.execution.agentSessionId, execution.runId])
+        : JSON.stringify([execution.hostId, execution.agentSessionId, currentGoalExecutionStatus(fact)?.run.runId ?? execution.runId])
+      if (fact.inputConfirmed && !fact.collected && !fact.report && !isClosedGoalPlanAttempt(fact.ticketState))
+        unresolved.set(runKey, (unresolved.get(runKey) ?? 0) + 1)
+      return { fact, runKey }
+    })
     const progress = latestDemandProgress(goal), indexed = { progress, handoffs: demandHandoffDestinations(goal, progress) }
-    const executions = facts.map(fact => observeGoalExecution(goal, fact, now, (unresolved.get(runKey(fact)) ?? 0) > 1, indexed))
+    const executions = scoped.map(({ fact, runKey }) => observeGoalExecution(goal, fact, now, (unresolved.get(runKey) ?? 0) > 1, indexed))
     const result = { scope: demandResponsibilityScope(goal), observedAt: now, supervisor, executions }
     // Explicit reads keep every original binding. Only live work drives automatic progress.
     if (!this.disposed) this.remember(goal.id, { ...result, executions: executions.filter(row => row.phase !== 'closed') })
