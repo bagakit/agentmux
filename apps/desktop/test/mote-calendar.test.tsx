@@ -55,6 +55,7 @@ const idleThread = {
   dispatch: async () => { throw new Error('Calendar has no live Thread executor.') },
   reportingInput: async () => null,
   isDispatching: () => false,
+  yieldToInput: () => {},
   inspectOccurrence: () => undefined,
   reconcileOccurrence: async () => undefined
 }
