@@ -12,6 +12,18 @@ Core 持有 Space、Zone、Tab、Group、Region 的稳定身份、拓扑、顺�
 
 Mote 的公开定位关系由同一 [`AgentMuxSpatialStateStore`](../../packages/core/src/spatial-state.ts) 在原图的 `owned:space-object-links` 元数据中持久保存；原空间锁与耐久写入同时保护定位符、完整目标 tuple 和发行 operation，不另建对象库。`space.link.ensure` 是该元数据的唯一发行入口，普通 graph commit 保留原 owned 元数据且拒绝伪造或重映射；`space.link.resolve` 只读原关系。原 `spaceId`、Zone、布局与执行资源键不因发行地址而变动。公共读取、URI 与旧输入保全规则见[对象地址、分享与方向](../design/behavior/public-control.md#对象地址分享与方向)和[对象链接 wire](../specs/amux-protocol.md#对象链接)。
 
+### 项目工作面的模块边界
+
+[项目行为](../design/behavior/project-workspaces.md#从项目回到原工作面)在下列边界传递同一对象。每次重新观察都保留原目标，新的观察只能更新它有权确认的事实。
+
+| 边界 | 模块职责 | 传给下一步的依据 |
+| --- | --- | --- |
+| 资源与归属 | Host 确认原文件和 Git 观察。Core `projectCatalog` 在完整图中核对资源描述、原 Zone 与绑定，生命周期操作核对归属和修订 | 展示项目集合、可管理项目或未知、原资源地址。通用空间保存不承担话题管理 |
+| 读取与保存 | Desktop 的 `desktopBindingsFromSpatial` 与 `desktopSpatialGraph` 负责可逆投影。布局变化只更新展示关系，保全原描述和冲突 | Core 确认的图修订。局部导航所需的展示值不作为新的归属证据 |
+| 选择与创建 | 导航将原 Zone、展示 Workspace 和 Group 交给 Launcher。物化前后分别核对原资源和实际 Region | 同一启动位置、执行选择、草稿版本与请求。上下文工具、快捷键和启动共用这次选择 |
+| 恢复与结算 | ctxmux 提供进程事实，Core 确认原 Session 和后继 Run。Main 按 Host 交付观察。Renderer 按准确对象合并事件及回执 | 候选、运行事实和操作结果各自保留。候选可供显式选择，不能代替启动授权 |
+| 首页与侧栏 | 从原目录及实际区域成员取有关系的对象，复用 Core 活动语义、任务时间和既有订阅索引 | 只有相应项目的变化触发重新派生。可见性只影响展示工作 |
+
 ### Derive 的交接步骤
 
 [Core 的 Derive 目录](../../packages/core/src/agent-derived-actions.ts)按动作与来源数给出目标类型和交接选项。Settings 保存各动作的默认项，Desktop 在明确来源后读取，提交时冻结本次选择。普通任务沿原输入通路投递。[正式接手](../design/behavior/session-recovery.md#接手原会话的工作)按接收者区分两条路径。
