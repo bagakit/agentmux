@@ -30,7 +30,7 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
   if (!token || !actorId || !lifecycleOperationId) throw new ManagedNativeLaunchError('The original native actor launch credential is missing.')
   const options = plan.resume ?? plan.create
   const workspacePath = resolve(options.cwd ?? process.cwd())
-  const timing = codexTimingOptions(plan.serverConfig, process.env)
+  const timing = plan.timing ? codexTimingOptions(plan.serverConfig, process.env) : undefined
   const server = spawn(plan.command, [...plan.serverConfig, 'app-server', '--listen', 'ws://127.0.0.1:0',
     '--ws-auth', 'capability-token', '--ws-token-sha256', createHash('sha256').update(token).digest('hex')],
   { cwd: process.cwd(), env: timing?.env ?? process.env, detached: false, stdio: ['ignore', 'ignore', 'pipe'] })
@@ -263,15 +263,14 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
             throw new ManagedNativeLaunchError('The native account preflight did not confirm its required authentication.')
           }
           if (!live()) return
-          const expected = codexManagedThreadParams(plan, workspacePath)
-          const params = timing ? { ...expected, config: { ...expected.config, ...timing.config } } : expected
+          const expected = codexManagedThreadParams(plan, workspacePath, timing?.config)
           nativeRequested = true
           initializationStep = 'native-session'
           setInitialization({ lifecycleOperationId, phase: 'creating', native: { state: 'unknown' } })
           // This one native request is retained even after an observer times out.
           // There is no thread/start idempotency key; retrying a reader cannot repeat it.
           const prepared = await nativeConnection.request(plan.resume ? 'thread/resume' : 'thread/start',
-            params, { retainPending: true }).catch(error => {
+            expected, { retainPending: true }).catch(error => {
             // A settled resume rejection may follow loading the original thread.
             // Continuing this exact resume rejoins that backend's object; it does
             // not prove not-applied. Creation and uncertain transport stay latched.

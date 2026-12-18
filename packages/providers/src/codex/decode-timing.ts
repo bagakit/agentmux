@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { Transform } from 'node:stream'
 import { codexConfigValue } from './launch-options.js'
 
+export const codexTimingConfig = { 'features.runtime_metrics': true } as const
+
 const target = 'codex_api::responses_websocket_timing'
 const message = 'responses websocket timing'
 const maxLine = 64 * 1024
@@ -26,7 +28,7 @@ export function codexTimingOptions(args: readonly string[], env: NodeJS.ProcessE
   }
   return {
     env: { ...env, LOG_FORMAT: 'json', RUST_LOG: 'error,codex_app_server::legacy_cli=warn,' + target + '=trace' },
-    config: { 'features.runtime_metrics': true }
+    config: codexTimingConfig
   }
 }
 

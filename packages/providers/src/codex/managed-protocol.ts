@@ -1,6 +1,8 @@
+import { codexTimingConfig } from './decode-timing.js'
+
 export type CodexManagedThreadConfiguration = { sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access'; approvalPolicy?: 'on-request' | 'never'; model?: string; cwd?: string }
 export type CodexManagedResume = CodexManagedThreadConfiguration & { threadId: string }
-export type CodexManagedRunPlan = { command: string; serverConfig: string[]; frontendArgs: string[]; steer?: false } &
+export type CodexManagedRunPlan = { command: string; serverConfig: string[]; frontendArgs: string[]; steer?: false; timing?: true } &
   ({ create: CodexManagedThreadConfiguration; historyMode?: 'legacy'; resume?: never } |
     { resume: CodexManagedResume; create?: never; historyMode?: never })
 
@@ -8,19 +10,21 @@ export const codexFrontendJoinParams = (threadId: string) => ({ threadId, exclud
 
 // Discovery and the actual request use the same parameters. A terminal join
 // does not carry the workspace or overrides of the initial resume request.
-export function codexManagedThreadParams(plan: CodexManagedRunPlan, cwd: string) {
+export function codexManagedThreadParams(plan: CodexManagedRunPlan, cwd: string, timing?: typeof codexTimingConfig) {
+  const bypass = plan.frontendArgs.includes('--dangerously-bypass-hook-trust')
   return { ...(plan.resume ?? plan.create), cwd,
-    ...(plan.frontendArgs.includes('--dangerously-bypass-hook-trust') ? { config: { bypass_hook_trust: true } } : {}),
+    ...(bypass || timing ? { config: { ...(bypass ? { bypass_hook_trust: true } : {}), ...timing } } : {}),
     ...(plan.resume ? codexFrontendJoinParams(plan.resume.threadId) :
       { threadSource: 'user', ...(plan.historyMode ? { historyMode: plan.historyMode } : {}) }) }
 }
 
 /** The launch contract is narrower than the whole app-server API. Optional
  * operations (images, queue, settings) still have their own live checks. */
-export type CodexLaunchCapabilities = { create: boolean; resume: boolean; steer: boolean }
+export type CodexLaunchCapabilities = { create: boolean; resume: boolean; steer: boolean; timing?: true }
 
 type Schema = {
   properties?: Record<string, Schema>
+  additionalProperties?: boolean | Schema
   type?: string | string[]
   enum?: unknown[]
   required?: string[]
@@ -77,9 +81,15 @@ export function codexLaunchCapabilities(document: unknown, plan?: CodexManagedRu
   const steer = rpc('turn/steer', 'TurnSteer', ['threadId', 'expectedTurnId', 'input', 'clientUserMessageId']) &&
     input('TurnSteerParams') && permits(defs.TurnSteerParams?.properties?.expectedTurnId, 'string') &&
     permits(defs.TurnSteerResponse?.properties?.turnId, 'string')
+  // A clock is optional. Only the selected operation's open config map can
+  // carry it. Never qualify a missing required field through observation.
+  const selected = plan?.resume ? defs.ThreadResumeParams : defs.ThreadStartParams
+  const config = selected?.properties?.config
+  const timing = !!plan && permits(config, 'object') && config?.additionalProperties === true &&
+    !config.properties && !config.required?.length && !selected?.required?.includes('config')
   const configured = (candidate: CodexManagedRunPlan) => {
     const name = candidate.resume ? 'ThreadResume' : 'ThreadStart'
-    const params = codexManagedThreadParams(candidate, '')
+    const params = codexManagedThreadParams(candidate, '', timing && candidate === plan ? codexTimingConfig : undefined)
     const response = name + 'Response'
     const echoed = ['cwd', 'model', 'approvalPolicy', 'sandbox'].filter(key => Object.hasOwn(params, key))
     return rpc(candidate.resume ? 'thread/resume' : 'thread/start', name, Object.keys(params)) &&
@@ -96,5 +106,5 @@ export function codexLaunchCapabilities(document: unknown, plan?: CodexManagedRu
   }
   const create = configured(plan?.create ? plan : { ...base, create: {}, historyMode: 'legacy' }) &&
     accepts(start?.threadSource, 'user') && accepts(start?.historyMode, 'legacy') && accepts(thread.historyMode, 'legacy')
-  return { create, resume, steer }
+  return { create, resume, steer, ...(timing ? { timing: true } : {}) }
 }
