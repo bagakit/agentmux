@@ -10,7 +10,7 @@ const cases = {
   decision: ['image identical decisions', 'unchanged decisions cannot be rewritten'],
   authority: ['file authorization withdrawal', 'a withdrawn resource cannot authorize a retry'],
   prefix: ['image successive exact part', 'unchanged prefix retains its original operation IDs'],
-  proof: ['file successive exact part', 'a retained media prefix must still qualify'],
+  proof: ['file successive exact part', 'a complete current prefix needs no historical media reads'],
   retained: ['publishes the requalified sequence.*images=1', 'to deeply equal'],
   replay: ['file keeps the second recovered upload across a replacement', 'replacement preserves the original upload retry'],
   frozen: ['image old cancelled payload', 'historical bodies must stay outside the returned SQL rows'],

@@ -73,6 +73,23 @@ function fixture(kind: 'image' | 'file', size = 96 * 1024) {
   return { store, open, bytes, commit, qualify, upload, wal, retained }
 }
 
+function measuredMediaRows(store: PublicationStore, minimumSize: number, run: () => void) {
+  const prepare = store.database.prepare.bind(store.database)
+  let materialized = 0
+  const observed = vi.spyOn(store.database, 'prepare').mockImplementation(sql => {
+    const statement = prepare(sql)
+    const all = statement.all.bind(statement)
+    statement.all = (...args: Parameters<typeof all>) => {
+      const rows = all(...args)
+      materialized += rows.filter(row => typeof row.operation_json === 'string' && row.operation_json.length > minimumSize).length
+      return rows
+    }
+    return statement
+  })
+  try { run() } finally { observed.mockRestore() }
+  return materialized
+}
+
 for (const kind of ['image', 'file'] as const) {
   it(`${kind} successive exact part recovery keeps one operation per distinct original`, () => {
     const { store, bytes, qualify, retained, upload } = fixture(kind, 24 * 1024)
@@ -105,7 +122,8 @@ for (const kind of ['image', 'file'] as const) {
     for (const id of ids) {
       const next = store.next(boundary)!
       expect(next.operationId).toBe(id)
-      expect(qualify(store, next), 'a retained media prefix must still qualify').toBe('qualified')
+      const rows = measuredMediaRows(store, bytes.length, () => expect(qualify(store, next)).toBe('qualified'))
+      expect(rows, 'a complete current prefix needs no historical media reads').toBeLessThanOrEqual(count)
       store.claimResourceUpload(id, allow)
       store.settleResourceUpload(id, 1, upload)
       expect(store.claimNext(boundary, id, allow, adapter)?.operationId).toBe(id)
@@ -204,19 +222,7 @@ for (const kind of ['image', 'file'] as const) {
     const uploaded = store.settleResourceUpload(current.operationId, 1, upload)
     commit(store, bytes, true)
     expect(store.next(boundary)?.operationId).toBe(current.operationId)
-    const prepare = store.database.prepare.bind(store.database)
-    let materialized = 0
-    const observed = vi.spyOn(store.database, 'prepare').mockImplementation(sql => {
-      const statement = prepare(sql)
-      const all = statement.all.bind(statement)
-      statement.all = (...args: Parameters<typeof all>) => {
-        const rows = all(...args)
-        materialized += rows.filter(row => typeof row.operation_json === 'string' && row.operation_json.length > bytes.length).length
-        return rows
-      }
-      return statement
-    })
-    try { expect(qualify(store, uploaded)).toBe('qualified') } finally { observed.mockRestore() }
+    const materialized = measuredMediaRows(store, bytes.length, () => expect(qualify(store, uploaded)).toBe('qualified'))
     expect(materialized, 'historical bodies must stay outside the returned SQL rows').toBe(2)
     expect(originals.every(id => store.inspect(id)?.state === 'cancelled')).toBe(true)
   })
