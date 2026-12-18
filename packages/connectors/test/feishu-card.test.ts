@@ -1,4 +1,7 @@
 import { expect, it } from 'vitest'
+import { feishuReplyCard } from '../src/adapters/feishu/reply-card.js'
+import { createFeishuContextChannel } from '../src/human/feishu.js'
+import { createFeishuCliContextChannel } from '../src/human/feishu-cli.js'
 import { feishuMessageParts, feishuResourceType } from '../src/human/feishu-content.js'
 import { messagePage } from '../src/human/feishu-history.js'
 import { openHistoryWindow } from '../src/human/history.js'
@@ -21,6 +24,28 @@ const plain = (content: string) => ({tag:'plain_text',property:{content}})
 const text = (text: string) => ({kind:'text',text})
 const mention = (value: string) => ({...text(value),style:{role:'mention'}})
 const url = 'https://example.org/brief'
+
+it('keeps the Markdown body columns from a native reply on both styled readers', () => {
+  const {event} = read(feishuReplyCard(`| 项目 | 进度 |\n|---|---|\n| **报告** | [计划](${url}) |`))
+  const table = {kind:'table',header:['项目','进度'],rows:[['**报告**',`[计划](${url})`]]}
+  for (const channel of [createFeishuContextChannel(), createFeishuCliContextChannel()]) {
+    expect(channel.messageParts!(event,'styled')).toEqual([{...table,markdownColumns:[0,1]}])
+    for (const rich of [true,false]) expect(channel.messageParts!(event,rich)).toEqual([table])
+  }
+})
+
+it('indexes only declared Markdown columns after filtering and deduplicating native names', () => {
+  const value = `**Report**\n[Brief](${url}) \\*`
+  const {styled,event} = read({elements:[{tag:'table',property:{
+    columns:[{name:'',data_type:'lark_md'},{name:'plain',display_name:'**Raw**',data_type:'text'},
+      {name:'first',data_type:'lark_md'},{name:'first',data_type:'lark_md'},
+      {name:'unknown',data_type:'markdown'},{name:'last',data_type:'lark_md'}],
+    rows:[{plain:value,first:{data:value},unknown:value,last:value,secret:{image_key:'img_hidden'}}]
+  }}]})
+  expect(styled).toEqual([{kind:'table',header:['**Raw**','first','unknown','last'],
+    rows:[[value,value,value,value]],markdownColumns:[1,3]}])
+  expect(event.resources).toBeUndefined()
+})
 
 it('reads compact user cards by row, keeping title, link label, mention and line breaks', () => {
   const {event,styled} = read({title:'Report', elements:[
