@@ -327,7 +327,7 @@ function GoalPlanNodeButton({ item, expanded, readingId, dependencyNames, depend
     <span className="goal-plan-node__metadata" id={description}>
       {!item.wholeGoal ? <span className="goal-plan-node__state" {...(item.unknown.length ? { 'data-goal-plan-unknown': item.unknown.join(' ') } : {})}>
         {item.state === 'ready' ? 'Ready' : item.state === 'waiting' ? 'Waiting' : goalPlanStateLabel(item)}</span> : null}
-      {dependents !== undefined ? <span className="goal-plan-node__links">
+      {dependents !== undefined ? <span>
         {item.node.dependsOn.length ? `Depends on ${item.node.dependsOn.length}` : 'No dependencies'}
         {dependents ? ` · Needed by ${dependents}` : ''}
       </span> : null}
@@ -442,7 +442,7 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
     if (id) { event.preventDefault(); jump(id) }
   }
   const preview = useRef<((id: string | undefined) => void) | null>(null)
-  useGoalPlanPath(canvas, projection.nodes, edges, open, preview)
+  useGoalPlanPath(listView ? null : canvas, projection.nodes, edges, open, preview)
   useLayoutEffect(() => {
     if (!reveal) return
     setSelection(current => {
@@ -640,6 +640,7 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
                 {column.map((item, row) => {
                   const state = item.wholeGoal ? 'goal' : item.state ?? 'unavailable', expanded = open === item.node.id
                   return <Fragment key={item.node.id}><li className={`goal-plan-node${!open && item.node.id === highlight ? ' goal-plan-node--next' : ''}`}
+                    aria-current={expanded || undefined}
                     onKeyDown={lane ? event => moveAlongGraph(event, column, row) : undefined}
                     onFocus={listView ? () => { lastRead.current = item.node.id } : undefined}
                     data-goal-plan-node={item.node.id} data-goal-plan-origin={item.wholeGoal ? item.node.id : undefined} data-goal-plan-state={state} {...(item.node.dependsOn.length ? { 'data-goal-plan-depends': item.node.dependsOn.join(' ') } : {})}>

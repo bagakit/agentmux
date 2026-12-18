@@ -266,7 +266,7 @@
 .goal-plan__assignments button:hover { background: var(--surface-2); }
 .goal-plan__assignments button[aria-current='true'] { background: color-mix(in srgb, var(--green) 12%, var(--surface-2)); }
 .goal-plan__assignments button:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 1px; }
-.goal-plan-node:has(.goal-plan-node__head[aria-expanded='true']) { box-shadow: inset 0 0 0 2px var(--green); background: color-mix(in srgb, var(--green) 7%, var(--surface-2)); }
+.goal-plan-node[aria-current='true'] { box-shadow: inset 0 0 0 2px var(--green); background: color-mix(in srgb, var(--green) 7%, var(--surface-2)); }
 /* The path uses direction, arrowheads and two inks. Other task titles keep their full contrast. */
 .goal-plan__canvas[data-goal-trace] .goal-plan__edge:not([data-goal-path]) { stroke-opacity: .50; }
 .goal-plan__edge[data-goal-path='upstream'] { stroke: var(--goal-path-before); stroke-width: 1.8; }

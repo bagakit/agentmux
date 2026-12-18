@@ -8,13 +8,16 @@ type DrawnEdge = { from: string; to: string; boundary?: 'start' | 'finish' }
 type Neighbor = { id: string; path: SVGPathElement | undefined }
 
 /** Trace saved dependencies on the mounted graph, without measuring, scrolling or opening a task. */
-export function useGoalPlanPath(canvas: RefObject<HTMLDivElement | null>, nodes: GoalPlanNodeView[],
+export function useGoalPlanPath(canvas: RefObject<HTMLDivElement | null> | null, nodes: GoalPlanNodeView[],
   drawnEdges: readonly DrawnEdge[], selected: string | undefined,
   preview: RefObject<((id: string | undefined) => void) | null>) {
   const pointer = useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
-    const root = canvas.current
-    if (!root) return
+    const root = canvas?.current
+    if (!root) {
+      pointer.current = undefined
+      return
+    }
     const cards = new Map([...root.querySelectorAll<HTMLElement>('[data-goal-plan-node]')].map(card => [card.dataset.goalPlanNode!, card]))
     const paths = root.querySelectorAll<SVGPathElement>('.goal-plan__edge')
     const pathsByTarget = new Map<string, Map<string, SVGPathElement>>()
