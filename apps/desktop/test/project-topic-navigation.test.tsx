@@ -134,6 +134,20 @@ it('classifies a directory publication without rescanning all Mote bindings per 
   expect(reads).toBeLessThan(topics.length * 10)
 })
 
+it('preserves an unconfirmed managed Home instead of borrowing a Workspace from its Zone', () => {
+  const state = useAppStore.getState()
+  const graph = desktopSpatialGraph(state, [original])
+  const key = 'zone:' + home.zoneId
+  const origin = { ...graph.resources[key] as object, workspaceId: 'different-workspace', ownerSpaceId: spaceId }
+  graph.resources[key] = origin
+  const observed = { ...state, spaceZoneBindings: desktopBindingsFromSpatial(graph, state.config) }
+  expect(projectCatalog(graph).topics.some(entry => entry.zoneId === home.zoneId)).toBe(false)
+  expect(desktopProjectCatalog(observed).byZone.has(home.zoneId)).toBe(false)
+  const saved = desktopSpatialGraph(observed, [original], graph)
+  expect(saved.resources[key]).toEqual(origin)
+  expect(projectCatalog(saved).topics.some(entry => entry.zoneId === home.zoneId)).toBe(false)
+})
+
 it('restores the managed owner independently of a shared description and the original content identity', () => {
   const state = useAppStore.getState()
   const graph = desktopSpatialGraph(state, [original])

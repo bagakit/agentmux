@@ -40,7 +40,7 @@ vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: c
 } }))
 vi.mock('../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private-startup-journal.json', BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { dispose() {} async release() {} async flushProfileActivity() {} setPresentationWindowOwner() {} } }))
+vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { dispose() {} async release() {} resourceTargets() { return [] } async flushProfileActivity() {} setPresentationWindowOwner() {} } }))
 vi.mock('../src/main/native-overlay-windows', () => ({ NativeOverlayWindows: class { dispose() {} resourceProcessIds() { return [] } } }))
 vi.mock('../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 import { AgentMuxMemoryAgentSessionStore, AgentProviderRegistry, type AgentMuxClient, type AgentMuxClientEvent } from '@agentmux/core'
@@ -51,7 +51,10 @@ import { registerIpc } from '../src/main/ipc'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { reduceAgentMembershipSnapshot, reduceTerminalMembershipSnapshot } from '../src/renderer/src/lib/session-state'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
-import { DesktopSpatialPersistence } from '../src/renderer/src/lib/desktop-spatial-state'
+import { DesktopSpatialPersistence, desktopBindingsFromSpatial, desktopSpatialGraph, desktopWorkbenchFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
+import { createWorkspaceLayout } from '@agentmux/layout'
+import { addProjectTopic, projectCatalog, projectTopicZoneId } from '@agentmux/core/spatial-graph'
+import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
 import { createRendererSpatialApi } from '../src/renderer/src/lib/api'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import '../src/preload/index'
@@ -252,6 +255,50 @@ it('actual preload and Main keep healthy Runtime membership available when the s
     expect(merged.sessions.find(session => session.id === sharedRun)).toBe(original)
     expect(merged.tabs[tab.id]).toBe(tab)
   } finally { await rm(path, { force: true }); if (dispose) await dispose(); else await controller.dispose() }
+})
+
+it('retains a directory Topic and its original owner when a display is added before a second layout save', async () => {
+  const controller = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
+  const file = join(bridge.directory, 'spatial-state.json')
+  const writer = new AgentMuxSpatialStateStore(file)
+  const dispose = await registerTestBridge(controller, structuredClone(DEFAULT_CONFIG))
+  try {
+    const folders = ['one', 'two'].map(id => ({ id, name: id, path: join(bridge.directory, id), hostId: 'local', kind: 'folder' as const }))
+    const config = { ...DEFAULT_CONFIG, workspaces: folders }
+    const owner = directoryIdentity('local', folders[0]!.path)
+    const display = directoryIdentity('local', folders[1]!.path)
+    const topicId = '23456789ABCD', zoneId = projectTopicZoneId(topicId)
+    const base = { config, tabs: {}, layouts: { one: createWorkspaceLayout('first'), two: createWorkspaceLayout('second') },
+      sessions: [], spaceZoneBindings: {}, spatialRequests: {}, projectGroups: [], scratchTopicSnapshots: {} }
+    const graph = addProjectTopic(desktopSpatialGraph(base, []), {
+      spaceId: owner, sourceZoneId: workspaceZoneId(owner, 'one'), expectedRevision: 1, title: 'Work', topicId
+    })
+    const tab = { ...createWorkbenchTab('original', { workspaceId: 'one', regionId: 'draft', kind: 'launcher' }), space: { spaceId: owner, zoneId } }
+    const seed = desktopSpatialGraph({ ...base, tabs: { original: tab }, layouts: { ...base.layouts, one: createWorkspaceLayout('first', [tab.id]) },
+      spaceZoneBindings: desktopBindingsFromSpatial(graph, config) }, [], graph)
+    delete seed.resources['zone:' + zoneId]
+    await writer.commit({ expectedRevision: 0, graph: seed })
+    const api = createRendererSpatialApi(bridge.api!.spatial)
+    for (const share of [true, false]) {
+      const before = (await api.read())!
+      const bindings = desktopBindingsFromSpatial(before.graph, config)
+      const workbench = desktopWorkbenchFromSpatial(before.graph)
+      const original = bindings[zoneId]!
+      if (share) bindings[zoneId] = { ...original, relations: { ...original.relations, [display]: true } }
+      const layouts = share ? workbench.layouts : { ...workbench.layouts, two: createWorkspaceLayout('rearranged') }
+      const next = desktopSpatialGraph({ ...base, tabs: { original: tab }, layouts, spaceZoneBindings: bindings }, [], before.graph)
+      await api.commit({ expectedRevision: before.revision, graph: next })
+    }
+    const persisted = (await new AgentMuxSpatialStateStore(file).read())!
+    expect(persisted.graph.layouts.two?.activeGroupId).toBe('rearranged')
+    expect(projectCatalog(persisted.graph).topics).toMatchObject([{ topicId, ownerSpaceId: owner, zoneId }])
+    expect(persisted.graph.bindings.filter(binding => binding.zoneId === zoneId).map(binding => binding.spaceId).sort()).toEqual([owner, display].sort())
+    expect(desktopWorkbenchFromSpatial(persisted.graph).tabs.original?.space).toEqual(tab.space)
+  } finally {
+    await dispose()
+    await rm(file, { force: true })
+    await rm(file + '.previous', { force: true })
+  }
 })
 
 it('commits a confirmed workbench revision without a full read and rebases only after the typed IPC conflict', async () => {
