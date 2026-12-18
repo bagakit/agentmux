@@ -2,7 +2,7 @@ import type { AgentMuxSpatialGraph, AgentMuxSpatialState, AgentMuxSpatialCommit,
 import { projectCatalog, retainAdmittedAgentIdentity } from '@agentmux/core/spatial-graph';
 import { retainFolderDirectoryIdentity } from '@agentmux/core/space-folder-resources';
 import { reconcileSpatialGraphs, sameSpatialValue, type SpatialConflict, type SpatialMerge } from './spatial-merge';
-import { homeZoneId, observedSpatialSpaces, observedProjectTopic, spatialSources, type SpaceZoneBindings } from '../../../shared/space-addresses';
+import { directoryTopicDescriptor, homeZoneId, observedSpatialSpaces, observedProjectTopic, spatialSources, type SpaceZoneBindings } from '../../../shared/space-addresses';
 import type { ScratchTopicSnapshot } from '@agentmux/host/mote-model';
 import { spatialCatalog, type SpatialWorkbench } from './space-agent-control';
 import { categoriesFromSpatial, categoryResource } from '@agentmux/host/topic-categories';
@@ -138,6 +138,12 @@ export function desktopSpatialGraph(state: SpatialWorkbench, topics: readonly Sc
   const originalSources = spatialSources(state.config, topics);
   for (const zone of facts.zones) {
     const id = zone.zoneId;
+    const projected = state.spaceZoneBindings[id];
+    if (zone.projectTopic && (previous || projected && directoryTopicDescriptor in projected)) {
+      const descriptor = previous ? previous.resources[zoneKey(id)] : projected?.[directoryTopicDescriptor];
+      if (descriptor !== undefined) resources[zoneKey(id)] = descriptor;
+      continue;
+    }
     const original = originalSources.bindings.filter(binding => binding.zoneId === id);
     const binding = state.spaceZoneBindings[id] ?? (original.length === 1 ? { spaceId: original[0]!.spaceId, workspaceId: zone.workspaceId } : undefined);
     if (!binding)
@@ -285,6 +291,7 @@ export function desktopBindingsFromSpatial(graph: AgentMuxSpatialGraph, config?:
       return space ? [space] : [];
     }).sort((left, right) => left.order - right.order);
     result[zone.zoneId] = { spaceId, workspaceId: zone.workspaceId,
+      ...(zone.projectTopic ? { [directoryTopicDescriptor]: graph.resources[zoneKey(zone.zoneId)] } : {}),
       ...(originalKind === 'topic' || originalKind === 'mote' ? { contentKind: originalKind } : {}),
       ...(topicId ? { topicId } : {}),
       ...(topic || originalKind === 'topic' ? { [observedProjectTopic]: topic ?? null } : {}),
