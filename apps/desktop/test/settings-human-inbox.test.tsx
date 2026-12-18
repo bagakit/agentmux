@@ -186,7 +186,7 @@ it('restores message text only on explicit review of the exact source, dates and
   expect(configure).not.toHaveBeenCalled()
   expect(collect).not.toHaveBeenCalled()
   await click('Import text…')
-  const now = new Date(2026, 11, 12, 11, 24, 30).getTime()
+  const now = new Date().setHours(12, 1, 1, 0)
   vi.spyOn(Date, 'now').mockReturnValue(now)
   await click('Last 7 days')
   await click('Enable full messages and import')
@@ -195,6 +195,32 @@ it('restores message text only on explicit review of the exact source, dates and
   expect(log()).toContain(latest.text)
   expect(log()).toContain('Background')
   expect(calls).not.toContain('context.subscribe')
+})
+
+it('retains unsubmitted dates when paused while text retention is being enabled', async () => {
+  sources = [limited]
+  const now = new Date().setHours(12, 1, 1, 0)
+  vi.spyOn(Date, 'now').mockReturnValue(now)
+  let finish!: (result: UserContextResultMap['context.source']) => void
+  configure.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  collect.mockResolvedValueOnce({ ...base, source: first, revision: 'imported', page: { received: 1, written: 1 } })
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[0]!.click())
+  await click('Import text…')
+  await click('Last 30 days')
+  await click('Enable full messages and import')
+  expect(configure).toHaveBeenCalledOnce()
+  await click('Pause')
+  await act(async () => finish({ ...base, source: first, revision: 'policy' }))
+  expect(collect).not.toHaveBeenCalled()
+  expect(log()).toContain('Text saving on')
+  expect(log()).toContain('Import paused before collection started')
+  await click('Choose dates')
+  await click('Collect date range')
+  expect(collect.mock.calls).toEqual([[{
+    source: first, expectedRevision: 'policy', range: { from: now - 30 * 86_400_000, to: now }
+  }]])
+  expect(configure).toHaveBeenCalledOnce()
 })
 
 it('keeps an accepted retention update after the date request fails and never repeats it on retry', async () => {
