@@ -110,8 +110,8 @@ it('preserves exact native turn snapshots, duration, response phase and public C
   expect(byId.get('progress')?.messagePhase).toBe('progress')
   expect(byId.get('answer')).toMatchObject({ turnId: 'turn-one', messagePhase: 'final', contentParts: [{ kind: 'text', text: originalText }] })
   expect(byId.get('answer')?.metrics).toBeUndefined()
-  expect(byId.get('usage-early')?.metrics).toEqual({ scope: 'turn', response: { id: 'response-usage-early', outputTokens: 2 }, usage: { inputTokens: 10, outputTokens: 20, totalTokens: 39, cachedInputTokens: 4, reasoningOutputTokens: 5 } })
-  expect(byId.get('usage-final')?.metrics).toEqual({ scope: 'turn', response: { id: 'response-usage-final', outputTokens: 2 }, usage: { inputTokens: 110, outputTokens: 220, totalTokens: 339, cachedInputTokens: 4, reasoningOutputTokens: 5 } })
+  expect(byId.get('usage-early')?.metrics).toEqual({ scope: 'turn', response: { id: 'response-usage-early', inputTokens: 1, outputTokens: 2 }, usage: { inputTokens: 10, outputTokens: 20, totalTokens: 39, cachedInputTokens: 4, reasoningOutputTokens: 5 } })
+  expect(byId.get('usage-final')?.metrics).toEqual({ scope: 'turn', response: { id: 'response-usage-final', inputTokens: 1, outputTokens: 2 }, usage: { inputTokens: 110, outputTokens: 220, totalTokens: 339, cachedInputTokens: 4, reasoningOutputTokens: 5 } })
   expect(byId.get('complete')).toMatchObject({ turnId: 'turn-one', turnOutcome: { status: 'completed' }, metrics: { scope: 'turn', durationMs: 12345 } })
   expect(byId.get('other-turn')).toMatchObject({ turnOutcome: { status: 'completed' }, metrics: { scope: 'turn', durationMs: 98765 } })
   expect(byId.get('interrupted')?.turnOutcome).toEqual({ status: 'interrupted' })
@@ -191,7 +191,7 @@ it('retains physical record identities from the actual id-less Codex usage and c
   const page = await f.client.sessionHistoryPage(f.session.agentSessionId)
   expect(page.items.map(item => item.id)).toEqual(expectedIds)
   expect(page.items.map(item => item.turnId)).toEqual(['exact-native-turn', 'exact-native-turn', 'exact-native-turn', undefined])
-  expect(page.items[0]!.metrics).toEqual({ scope: 'turn', response: { id: 'different-response', outputTokens: 2 }, usage: { inputTokens: 42, cachedInputTokens: 9, outputTokens: 17, reasoningOutputTokens: 8, totalTokens: 59 } })
+  expect(page.items[0]!.metrics).toEqual({ scope: 'turn', response: { id: 'different-response', inputTokens: 1, outputTokens: 2 }, usage: { inputTokens: 42, cachedInputTokens: 9, outputTokens: 17, reasoningOutputTokens: 8, totalTokens: 59 } })
   expect(page.items[1]!.metrics).toEqual({ scope: 'turn', durationMs: 1234 })
   expect(page.items[1]!.turnOutcome).toEqual({ status: 'completed' })
   expect(page.items[2]!.metrics).toBeUndefined()
@@ -243,6 +243,29 @@ it('uses the original assistant response once across multiple native blocks, wit
   await f.unchanged()
 })
 
+it('counts Claude cache creation once while preserving raw input and output-only receipts', async () => {
+  const row = (id: string, usage: object) => ({ type: 'assistant', uuid: id, sessionId: nativeSessionId,
+    message: { id, role: 'assistant', usage: { input_tokens: 2, output_tokens: 11, ...usage }, content: [] } })
+  const f = await fixture('claude', [
+    row('complete', { cache_read_input_tokens: 80, cache_creation_input_tokens: 12,
+      cache_creation: { ephemeral_5m_input_tokens: 12 } }),
+    row('zero', { cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }),
+    row('missing', { cache_read_input_tokens: 8 }),
+    row('invalid', { cache_read_input_tokens: -1, cache_creation_input_tokens: 0 }),
+    row('overflow', { cache_read_input_tokens: 1, cache_creation_input_tokens: Number.MAX_SAFE_INTEGER }),
+    { ...row('synthetic', { output_tokens: 999 }), isSynthetic: true }
+  ])
+  const page = await f.client.sessionHistoryPage(f.session.agentSessionId)
+  expect(page.items[0]!.metrics?.usage).toEqual({ inputTokens: 2, cachedInputTokens: 80, outputTokens: 11 })
+  const report = await f.rpc.call('agent.history', { ...f.reference, source: 'native', kind: 'model-usage' })
+  expect(report.modelUsage?.responses).toEqual([
+    { inputTokens: 94, cachedInputTokens: 80, outputTokens: 11 },
+    { inputTokens: 2, cachedInputTokens: 0, outputTokens: 11 },
+    { outputTokens: 11 }, { outputTokens: 11 }, { outputTokens: 11 }
+  ])
+  await f.unchanged()
+})
+
 it('keeps malformed optional metadata out of authority and retains valid fields and real zero', () => {
   const body = { id: 'original-record', turnId: 'exact-turn', kind: 'activity' as const, contentParts: [{ kind: 'text' as const, text: 'Original body' }] }
   const read = (metrics: unknown) => history.normalizeSessionHistoryPage(source, { source, items: [{ ...body, metrics, turnOutcome: { status: 'completed' } }], nextCursor: null }, 1).items[0]!
@@ -287,7 +310,8 @@ it('projects model usage through native history, RPC and CLI without shipping me
   const timed = (ms: number, record: object) => ({ ...record, timestamp: new Date(ms).toISOString() })
   const sample = (name: string, output: number) => {
     const item = usage(name, 'first', 30, output, output + 30)
-    return { ...item, payload: { ...item.payload, model: 'test-model', usage: { output_tokens: 200 } } }
+    return { ...item, payload: { ...item.payload, model: 'test-model',
+      usage: { input_tokens: 15, cached_input_tokens: 2, output_tokens: 200 } } }
   }
   const f = await fixture('codex', [
     timed(1000, event('begin', 'first', 'task_started')),
@@ -310,14 +334,17 @@ it('projects model usage through native history, RPC and CLI without shipping me
   const page = await f.rpc.call('agent.history', input)
   expect(sdk.revision).toBe(page.revision)
   expect(helper.revision).toBe(page.revision)
+  const receipt = { model: 'test-model', inputTokens: 15, cachedInputTokens: 2, outputTokens: 200 }
   expect(page.modelUsage).toMatchObject({ turn: { id: 'first', measuredMs: 5000, measuredTokens: 200, samples: [{ rate: 40 }] },
-    completed: { outputTokens: 400, durationMs: 20000, decode: { measuredTokens: 199, measuredMs: 2500 } }, responses: [{ model: 'test-model', outputTokens: 200 }, { model: 'test-model', outputTokens: 200 }] })
+    completed: { outputTokens: 400, durationMs: 20000, decode: { measuredTokens: 199, measuredMs: 2500 } },
+    responses: [receipt, receipt] })
   expect(page.items).toEqual([])
   const result = await f.cli(['agent', 'history', '--host', 'local', '--session', f.session.agentSessionId, '--source', 'native', '--kind', 'model-usage', '--limit', '80'])
   expect(result.code, result.stderr + result.stdout).toBe(0)
   const cli = JSON.parse(result.stdout).result
   expect(cli.revision).toBe(page.revision)
   for (const entry of [sdk, helper, cli]) {
+    expect(entry.modelUsage.responses).toEqual(page.modelUsage?.responses)
     expect(entry.modelUsage.turn).toEqual(page.modelUsage?.turn)
     expect(entry.modelUsage.completed).toEqual(page.modelUsage?.completed)
   }
