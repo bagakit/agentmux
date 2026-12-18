@@ -117,7 +117,8 @@ export class RemoteCoreUpgradeManager {
       if (this.options.artifact) return await this.options.artifact()
       await mkdir(this.options.stateDirectory, { recursive: true, mode: 0o700 })
       const directory = await mkdtemp(join(this.options.stateDirectory, 'candidate-'))
-      try { return await createPortableCoreArtifact(directory, this.options.packageRoot) }
+      let artifact: PortableCoreArtifact
+      try { artifact = await createPortableCoreArtifact(directory, this.options.packageRoot) }
       catch (error) {
         try { await rm(directory, { recursive: true, force: true }) }
         catch (cleanupError) {
@@ -131,6 +132,13 @@ export class RemoteCoreUpgradeManager {
         }
         throw error
       }
+      const expanded = join(directory, 'core')
+      try { await rm(expanded, { recursive: true, force: true }) }
+      catch (error) {
+        process.emitWarning(`The portable Core archive is ready. Could not remove its expanded copy at ${expanded} (${errorText(error)}).`,
+          { code: 'CORE_ARTIFACT_CLEANUP_FAILED' })
+      }
+      return artifact
     })()
     try { return await pending }
     catch (error) {
