@@ -146,6 +146,7 @@ function resolveTopic(zone: AgentMuxZoneFact, bindings: string[], members: Proje
   const spaceIds = members.map(project => project.spaceId)
   let topic: ProjectTopicFact
   let unclaimed = false
+  let contentSpaceId: string | null = null
   if (projectTopic) {
     // A legacy Zone without a descriptor used its sole binding. Never infer a replacement
     // owner if the original record is inconsistent or other bindings are unresolved.
@@ -169,7 +170,14 @@ function resolveTopic(zone: AgentMuxZoneFact, bindings: string[], members: Proje
     const explicit = Object.hasOwn(origin, 'ownerSpaceId')
     const candidates = members.filter(project => project.hostId === hostId &&
       (explicit ? project.spaceId === origin.ownerSpaceId : !!project.categoryId))
-    unclaimed = !explicit && candidates.length === 0 && hostId !== null
+    if (zone.kind === 'home' && (!original || original.hostId === hostId &&
+        (original.kind === 'topic' && original.topicId === topicId ||
+         (original.kind === 'container' || original.kind === 'folder') && original.topicId === undefined && original.projectId === null &&
+         original.directoryPath === directoryPath && resources['space:' + original.spaceId] === undefined)))
+      contentSpaceId = origin.spaceId
+    unclaimed = hostId !== null && (explicit
+      ? contentSpaceId !== null && origin.ownerSpaceId === contentSpaceId
+      : candidates.length === 0)
     const content = metadata?.get(zoneId)
     const verified = content?.topicId === topicId ? content : undefined
     topic = { ...resource, source: 'managed', topicId, spaceIds,
@@ -177,11 +185,21 @@ function resolveTopic(zone: AgentMuxZoneFact, bindings: string[], members: Proje
       ownerSpaceId: candidates.length === 1 ? candidates[0]!.spaceId : null,
       title: verified?.title ?? null, archived: verified?.archived ?? null }
   }
-  return { zone, topic, unclaimed }
+  return { zone, topic, unclaimed, contentSpaceId }
 }
 
 /** Metadata from the Host is keyed by original Zone and verified against its content ID. */
 export function projectCatalog(graph: ProjectGraph, metadata?: ProjectTopicMetadata): ProjectCatalog {
+  return collectProjects(graph, metadata)
+}
+
+export function projectTopicClaims(graph: ProjectGraph) {
+  const unclaimed = new Map<string, string | null>()
+  const catalog = collectProjects(graph, undefined, unclaimed)
+  return { catalog, unclaimed }
+}
+
+function collectProjects(graph: ProjectGraph, metadata?: ProjectTopicMetadata, unclaimed?: Map<string, string | null>): ProjectCatalog {
   const projects = new Map<string, ProjectFact>()
   const spaces = new Map<string, AgentMuxSpaceFact>()
   for (const space of graph.spaces) {
@@ -207,6 +225,7 @@ export function projectCatalog(graph: ProjectGraph, metadata?: ProjectTopicMetad
     const resolved = resolveTopic(zone, bindings, members, spaces, graph.resources, metadata)
     if (!resolved) continue
     const { topic } = resolved
+    if (resolved.unclaimed) unclaimed?.set(zoneId, resolved.contentSpaceId)
     topics.push(topic)
     for (const project of members) {
       project.topicZoneIds.push(zoneId)

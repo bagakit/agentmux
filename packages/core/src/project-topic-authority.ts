@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from './errors.js'
-import { projectCatalog, projectDescription, type ProjectGraph } from './project-model.js'
+import { projectDescription, projectTopicClaims, type ProjectGraph } from './project-model.js'
 import type { SpatialJson } from './spatial-graph.js'
 
 function descriptor(value: SpatialJson | undefined) {
@@ -36,19 +36,23 @@ function checkOriginalSpaces(previous: ProjectGraph, graph: ProjectGraph, refere
 
 function retainImplicitOwners(previous: ProjectGraph, graph: ProjectGraph, implicit: Set<string>, references: Map<string, string>) {
   if (!implicit.size) return
-  const resolve = (source: ProjectGraph) => projectCatalog({
+  const resolve = (source: ProjectGraph) => projectTopicClaims({
     spaces: source.spaces, resources: source.resources,
     zones: source.zones.filter(zone => implicit.has(zone.zoneId)),
     bindings: source.bindings.filter(binding => implicit.has(binding.zoneId))
-  }).topics
-  const after = new Map(resolve(graph).map(topic => [topic.zoneId, topic]))
-  for (const { zoneId, source, workspaceId, directoryPath, ownerSpaceId } of resolve(previous)) {
+  })
+  const before = resolve(previous), next = resolve(graph)
+  const after = new Map(next.catalog.topics.map(topic => [topic.zoneId, topic]))
+  for (const { zoneId, source, workspaceId, directoryPath, ownerSpaceId } of before.catalog.topics) {
     if (ownerSpaceId) references.set(ownerSpaceId, zoneId)
     const current = after.get(zoneId)
-    if (!current || current.ownerSpaceId === ownerSpaceId) continue
+    if (!current || current.ownerSpaceId === ownerSpaceId && before.unclaimed.has(zoneId) === next.unclaimed.has(zoneId)) continue
     const key = 'zone:' + zoneId
+    if (before.unclaimed.get(zoneId) === null)
+      throw new AgentMuxError(`Sharing Zone ${zoneId} would change its eligibility for a first claim. Read project ls, confirm the original Home and assign it with topic move before sharing. Existing displays are kept.`,
+        'PROJECT_TOPIC_AUTHORITY_CONFLICT')
     graph.resources[key] = source === 'managed'
-      ? { ...descriptor(graph.resources[key]), ownerSpaceId }
+      ? { ...descriptor(graph.resources[key]), ownerSpaceId: before.unclaimed.get(zoneId) ?? ownerSpaceId }
       : { workspaceId, ...(directoryPath && { directoryPath }), ...(ownerSpaceId && { spaceId: ownerSpaceId }) }
   }
 }
