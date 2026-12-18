@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path'
 import { mkdir, lstat } from 'node:fs/promises'
 import { AgentMuxError, durableWriteFile } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
-import { INBOX_CATEGORY_ID, INBOX_TITLE, planProjectTopicOwnership, projectCatalog, projectDescription, projectSpace, registerProjectDescription, type AgentMuxSpatialGraph, type AgentMuxSpatialState, type SpatialJson } from '@agentmux/core/spatial-graph'
+import { INBOX_CATEGORY_ID, INBOX_TITLE, planProjectTopicOwnership, projectCatalog, projectDescription, projectSpace, projectTopicClaims, registerProjectDescription, type AgentMuxSpatialGraph, type AgentMuxSpatialState, type SpatialJson } from '@agentmux/core/spatial-graph'
 import type { TopicCategory, TopicMigrationPreview, TopicMigrationReceipt, TopicUnavailable } from '@agentmux/core/control'
 import type { WorkspaceRecord } from './content-types.js'
 import type { ScratchTopicSnapshot } from './mote-topic-model.js'
@@ -55,11 +55,11 @@ function hasExplicitOwner(graph: AgentMuxSpatialGraph, zoneId: string): boolean 
 /** Legacy discoveries can make an old classification ambiguous, never confirm an owner. */
 function membershipReader(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecord, categories: TopicCategory[]) {
   const spaces = new Map(graph.spaces.map(space => [space.spaceId, space]))
-  const catalog = projectCatalog(graph)
+  const { catalog, unclaimed } = projectTopicClaims(graph)
   const managed = new Map(catalog.topics.filter(topic => topic.source === 'managed').map(topic => [topic.zoneId, topic]))
   const hosts = new Map([...categories, ...catalog.projects.filter(project => project.categoryId)].map(item => [item.spaceId, item.hostId]))
   const bindings = groupByKey(graph.bindings, binding => hosts.has(binding.spaceId) ? binding.zoneId : null)
-  return (topic: ScratchTopicSnapshot) => {
+  return (topic: ScratchTopicSnapshot, intent?: 'move') => {
     const zoneId = topicContentZoneId(workspace, topic), contentId = topicContentSpaceId(workspace, topic)
     assertKnowledgeTopicIdentity(graph.resources['zone:' + zoneId], spaces.get(contentId), contentId, workspace, topic)
     const previousCategorySpaceIds = (bindings.get(zoneId) ?? []).map(binding => binding.spaceId)
@@ -67,6 +67,8 @@ function membershipReader(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecor
     const explicit = hasExplicitOwner(graph, zoneId)
     if (!explicit && !local.length) return { zoneId, previousCategorySpaceIds, ownerSpaceId: null }
     const current = managed.get(zoneId)
+    if (explicit && unclaimed.has(zoneId) && current?.topicId === topic.id && current.hostId === workspace.hostId &&
+        (!local.length || intent === 'move')) return { zoneId, previousCategorySpaceIds, ownerSpaceId: null }
     if (current?.topicId !== topic.id || !current.ownerSpaceId || current.hostId !== workspace.hostId ||
         !explicit && (local.length !== 1 || current.ownerSpaceId !== local[0]))
       error('The original Topic owner is unconfirmed. Inspect its project bindings and retry with one confirmed owner. All bindings and workfaces are kept.', 'PROJECT_TOPIC_OWNER_UNKNOWN')
@@ -368,7 +370,7 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     if (topic.readError) error('Topic content is unavailable. Its original membership is retained.', 'TOPIC_CONTENT_UNAVAILABLE')
     const workspace = this.ports.workspace(), graph = structuredClone(state?.graph ?? emptyGraph())
     const { project, categories } = await this.destination(graph, workspace, topic, requested)
-    const { previousCategorySpaceIds, ownerSpaceId } = membershipReader(graph, workspace, categories)(topic)
+    const { previousCategorySpaceIds, ownerSpaceId } = membershipReader(graph, workspace, categories)(topic, 'move')
     registerKnowledgeTopic(graph, workspace, topic, project, ownerSpaceId)
     const next = await this.ports.state.commit({ expectedRevision, graph })
     return { ...this.inspection(next, [topic], workspace)(topic), previousCategorySpaceIds }
