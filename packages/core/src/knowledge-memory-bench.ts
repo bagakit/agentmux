@@ -88,22 +88,30 @@ export async function runMemoryBench(kind: 'withdraw' | 'replace') {
 export async function reviewKnowledgeMemory(client: Pick<AgentMuxRpcClient, 'call'>, input: MemoryReview) {
   const request = parseMemoryReview(input)
   const { unregistered, ...address } = request
-  const inspect = () => manageKnowledgeMemory(client, { ...address, action: 'inspect' })
-  const observation = await inspect()
+  const inspect = (includeContent: 'entry' | false = false) => manageKnowledgeMemory(client, { ...address, action: 'inspect', includeContent })
+  const { content: row, ...observation } = await inspect(unregistered ? 'entry' : false)
   const base = { observation, adoption: 'requires-separate-decision' as const }
   // Only the reviewing Agent can establish an effective decision. A missing
   // marker alone supplies neither evidence nor permission to change a note.
-  if (observation.status === 'untracked' && unregistered) {
+  if (unregistered && (observation.status === 'untracked' || observation.status === 'current')) {
     const { entry } = unregistered
     const path = address.index.path.slice(0, -'MEMORY.md'.length) + entry.path
     if (!entry.before || entry.path === 'MEMORY.md' || !sameKnowledgeZone(entry.expectedResource, address.index) ||
       entry.expectedResource.path !== path) return { ...base, status: 'inconclusive' as const }
+    // A verified receipt covers the last save, not a later decision that never got a ticket.
+    if (observation.status === 'current') {
+      const tag = '- `memory:' + request.scopeRef + '` '
+      if (!row || observation.path !== entry.path || observation.entryRevision !== entry.expectedRevision ||
+        (row !== entry.before && row !== entry.after) || [entry.before, entry.after].some(line =>
+          !line.startsWith(tag) || !line.slice(tag.length).trim() || /[\r\n]/u.test(line)))
+        return { ...base, status: 'inconclusive' as const }
+    }
     const { entry: preview } = await correctKnowledge(client, { ...unregistered, mode: 'check',
       scopeRef: request.scopeRef, ...(address.spaceId ? { spaceId: address.spaceId } : {}) })
     if (preview.observedRevision !== entry.expectedRevision || !['current', 'different'].includes(preview.status))
       return { ...base, status: 'inconclusive' as const }
     const current = await inspect()
-    if (current.status !== 'untracked' || current.indexRevision !== observation.indexRevision)
+    if (current.status !== observation.status || current.indexRevision !== observation.indexRevision)
       return { ...base, observation: current, status: 'inconclusive' as const }
     if (preview.status === 'current') return { ...base, status: 'unchanged' as const }
     return { ...base, status: 'candidate' as const, proposal: 'review-unregistered-correction' as const,

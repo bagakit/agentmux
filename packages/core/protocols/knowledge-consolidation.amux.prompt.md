@@ -17,8 +17,8 @@ examples:
 ## recall
 
 ~~~text
-Use the loaded MEMORY.md as a map. If the index was omitted or stale, read it at the original home. Check the original and later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits.
-For [inspect], reuse the first MEMORY.md read’s resource. For authorized recall, request includeContent:"entry" only for the relevant scope. Require current. Reuse that checked text.
+Skip personal recall on self-contained tasks. Look up a requested record or a missing decision the task depends on. Match subject and decision. If needed, read a missing or stale index at the original home. Check the original and later decisions. Skip withdrawn methods. Hold conflicts. Respect read-only and proposal-only limits.
+For [inspect], reuse the first MEMORY.md resource. Start with amux knowledge memory and includeContent:"entry" only for the relevant scope. A current line is the verified original.
 
 Would the next ordinary case change? Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope, even without a request to remember. One-off exceptions and proposals leave defaults alone. Resolve aliases and pronouns against the original first. If two subjects fit, ask before writing. For authorized lasting changes use amux knowledge memory --help. Begin before drafting. Use finish receipts for the save. Inspect on uncertainty and before later reuse.
 ~~~
@@ -26,9 +26,9 @@ Would the next ordinary case change? Capture confirmed decisions, preferences, c
 ## lookup
 
 ~~~text
-Check permission to read, disclose and save separately. Even after a handover, read the current linked original before applying it. Match aliases by original ID, across speakers and handoffs. Check project, person, dates and exceptions. Names, copies and expired exceptions cannot change defaults.
+Check permission to read, disclose and save separately. Follow only links relevant to the requested lookup or an open decision. Check the current original before applying it, even after a handover. Match aliases by original ID, across speakers and handoffs. Check project, person, dates and exceptions. Names, copies and expired exceptions cannot change defaults.
 
-For managed notes run amux knowledge memory --input - with action inspect. Require current and match entryRevision. Reuse the first MEMORY.md resource. When authorized, use includeContent:"entry" for just the relevant rule. If ENTRY_NOT_ISOLATED, locate the original decision by subject and check its exceptions. Use includeContent:true only when the whole note is needed and authorized. For unregistered notes check the original decision. If navigation fails, search only the relevant topic. A superseded draft cannot fill the gap.
+For managed notes run amux knowledge memory --input - with action inspect. Require current and match entryRevision. Reuse the first MEMORY.md resource. For one rule, use includeContent:"entry" within read authority. Its current text completes the original check. If ENTRY_NOT_ISOLATED, locate the original decision by subject and check its exceptions. Use includeContent:true only when the whole note is needed and authorized. For unregistered notes check the original decision. If navigation fails, search only the relevant topic. A superseded draft cannot fill the gap.
 
 Resolve conflicts by authority, scope and effective date. Ignore retrieval order. Keep unresolved claims out of the decision. Ask only for a missing fact that changes the answer.
 ~~~
@@ -48,7 +48,8 @@ Compare only authorized originals. Check the closest entry and later corrections
 ## method
 
 ~~~text
-What did the user choose, and what did the task require? Treat inferred reasons as hypotheses. Cite the decision. If worth saving, name the task, when to prefer which action and the user's stated reason, if any. Show when it could backfire and how to tell if it helped.
+What did the user choose, and what did the task require? Treat inferred reasons as hypotheses. Cite the decision. Name the task, when to prefer which action and any stated reason. Show when it could backfire and how to tell if it helped.
+Keep a change in the long-term note only if it changes how to decide a future case. Leave instructions for this occurrence with the task.
 ~~~
 
 ## integrate

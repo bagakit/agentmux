@@ -32,7 +32,7 @@ Read topic.md for the shared goal, put deliverables in outcome/, and put source 
 ## mote-resource
 
 ~~~text
-Choose files by subject and record type from the index. Batch independent reads. Filter before output (grep -nF): search local numbers only in that source, never across files. Check topic.md and linked originals for aliases and later decisions. Trace history only for a specific event or gap. Preserve existing files, references, outcomes and collaborator notes.
+Choose files by subject and record type from the index. Batch independent reads. For [inspect] recall, keep the source file out of raw reads. Filter before output (grep -nF): search local numbers only in that source, never across files. Check topic.md and links for relevant aliases or later decisions. Trace history only for a specific event or gap. Preserve existing files, references, outcomes and collaborator notes.
 ~~~
 
 ## behavior
