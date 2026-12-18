@@ -216,6 +216,36 @@ describe('Topic knowledge content owner uses original files and Core membership'
     } finally { await f.client.dispose() }
   })
 
+  it('claims the original unassigned Home in a folder through the CLI after removing a category display', async () => {
+    const f = await projectFixture(), topicId = mintObjectId()
+    try {
+      const topic = await f.scratch.ensure(f.workspace, topicId, 'Unassigned')
+      const spaceId = topicContentSpaceId(f.workspace, topic), zoneId = topicContentZoneId(f.workspace, topic)
+      const directoryPath = scratchTopicPhysicalPath(f.workspace, topic)
+      const { category } = await f.client.call('topic.category.create', { categoryId: CATEGORY, title: 'Display' })
+      const { graph, revision } = (await f.state.read())!
+      graph.zones.push({ zoneId, workspaceId: f.workspace.id, kind: 'home', hostId: f.workspace.hostId, directoryPath, branch: null })
+      graph.resources['zone:' + zoneId] = { spaceId, workspaceId: f.workspace.id, contentKind: 'topic', topicId }
+      graph.bindings.push({ spaceId: 'local', zoneId })
+      const before = await f.state.commit({ graph, expectedRevision: revision })
+      const binding = { kind: 'zone-space' as const, spaceId: category.spaceId, zoneId }
+      await f.client.call('space.bind', { binding })
+      expect((await f.client.call('topic.inspect', { topicId })).topic).toMatchObject({
+        zoneId, ownerSpaceId: null, projectSpaceIds: ['local', category.spaceId] })
+      await f.client.call('space.unbind', { binding })
+      const detached = (await new AgentMuxSpatialStateStore(f.state.path).read())!
+      expect(detached.graph.bindings).toEqual(before.graph.bindings)
+      const result = await runCompiledObjectCli(['topic', 'move', '--topic', topicId, '--to-space', 'local',
+        '--revision', String(detached.revision)], f.env)
+      expect(result.code, result.stderr).toBe(0)
+      expect(JSON.parse(result.stdout).result.topic).toMatchObject({ topicId, zoneId, directoryPath, ownerSpaceId: 'local',
+        projectSpaceIds: ['local'], categorySpaceIds: [] })
+      const saved = (await new AgentMuxSpatialStateStore(f.state.path).read())!
+      expect(saved.graph.bindings).toEqual(before.graph.bindings)
+      expect(projectCatalog(saved.graph).topics).toMatchObject([{ topicId, zoneId, ownerSpaceId: 'local' }])
+    } finally { await f.client.dispose() }
+  })
+
   it('checks the original Project Topic ID before creating any local category or Topic files through RPC or CLI', async () => {
     const f = await projectFixture(), topicId = mintObjectId(), otherId = mintObjectId()
     try {

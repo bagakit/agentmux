@@ -332,7 +332,7 @@ describe('Topic Category uses original Core identities through local migration',
     expect(restored.graph.resources['tab:original-chat']).toEqual(before.graph.resources['tab:original-chat'])
   })
 
-  it('does not use adding or removing a display as a first claim on an unassigned Home', async () => {
+  it.each(['shown', 'removed'])('keeps a first claim available for an unassigned Home with a display %s', async placement => {
     const f = await fixture(), zoneId = topicContentZoneId(f.workspace, f.topic)
     const directoryPath = join(f.root, 'display')
     const display = { ...f.category, categoryId: mintObjectId(), title: 'Display', directoryPath,
@@ -344,16 +344,29 @@ describe('Topic Category uses original Core identities through local migration',
     const shown = await f.state.bind(binding, false)
     expect(await f.owner.inspect(f.topic)).toMatchObject({ ownerSpaceId: null, projectSpaceIds: [display.spaceId] })
     const key = 'zone:' + zoneId
-    expect(shown.graph.resources[key]).toEqual({ ...before.graph.resources[key] as object, ownerSpaceId: null })
+    expect(before.graph.resources[key]).not.toHaveProperty('ownerSpaceId')
+    expect(shown.graph.resources[key]).toEqual({ ...before.graph.resources[key] as object,
+      ownerSpaceId: topicContentSpaceId(f.workspace, f.topic) })
     expect(await f.owner.migratePreview()).toMatchObject({ topics: [], unavailable: [{ code: 'PROJECT_TOPIC_OWNER_UNKNOWN' }] })
     await expect(f.owner.migrateApply(shown.revision)).rejects.toMatchObject({ code: 'TOPIC_MIGRATION_UNCONFIRMED' })
+    await expect(f.owner.ensureTopic(f.topic, display.categoryId)).rejects.toMatchObject({ code: 'PROJECT_TOPIC_OWNER_UNKNOWN' })
     expect(await restartRead(f.state.path)).toEqual(shown)
-    const removed = await f.state.bind(binding, true)
-    expect(removed.graph).toEqual({ ...before.graph, resources: shown.graph.resources })
-    expect(await f.owner.inspect(f.topic)).toMatchObject({ ownerSpaceId: null, projectSpaceIds: [] })
-    await expect(f.owner.moveTopic(f.topic.id, { spaceId: display.spaceId }, removed.revision))
-      .rejects.toMatchObject({ code: 'PROJECT_TOPIC_OWNER_UNKNOWN' })
-    expect(await restartRead(f.state.path)).toEqual(removed)
+    const current = placement === 'removed' ? await f.state.bind(binding, true) : shown
+    if (placement === 'removed') {
+      expect(current.graph.bindings).toEqual(before.graph.bindings)
+      expect(await f.owner.inspect(f.topic)).toMatchObject({ ownerSpaceId: null, projectSpaceIds: [] })
+      expect(await restartRead(f.state.path)).toEqual(current)
+    }
+    await expect(f.owner.moveTopic(f.topic.id, { spaceId: display.spaceId }, before.revision))
+      .rejects.toMatchObject({ code: 'SPATIAL_STATE_CONFLICT' })
+    expect(await f.state.read()).toEqual(current)
+    const claimed = await f.owner.moveTopic(f.topic.id, { spaceId: display.spaceId }, current.revision)
+    expect(claimed).toMatchObject({ zoneId, ownerSpaceId: display.spaceId, projectSpaceIds: [display.spaceId] })
+    const restored = await restartRead(f.state.path)
+    expect(restored.graph.resources[key]).toMatchObject({ ownerSpaceId: display.spaceId })
+    expect(restored.graph.bindings).toEqual(shown.graph.bindings)
+    expect(restored.graph.regions).toEqual(before.graph.regions)
+    expect(restored.graph.resources['tab:original-chat']).toEqual(before.graph.resources['tab:original-chat'])
   })
 
   it.each(['category', 'folder'])('keeps other Zones in a legacy Space when moving to a %s Project before explicit migration', async kind => {
