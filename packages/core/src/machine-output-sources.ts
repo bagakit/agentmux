@@ -2,13 +2,12 @@ import { watch, type FSWatcher } from 'node:fs'
 import { lstat, opendir, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import type { OutputProvider } from '@agentmux/providers/machine-output'
+import { OUTPUT_WINDOW_MS } from './output-throughput.js'
 
-// Discovery is an initial metadata budget, not a recurring transcript scan.
-// Native subtree watches also catch an old conversation resumed outside today's directory.
+// Per-poll metadata budgets. Only recent files qualify for transcript reads.
 const MAX_ENTRIES = 2048
 const MAX_DIRECTORIES = 128
 const MAX_PENDING = 256
-const RECHECK = 16
 const MAX_OUTPUT_FILES = 64
 const nativeRecursive = process.platform === 'darwin' || process.platform === 'win32'
 
@@ -46,93 +45,113 @@ export function selectOutputFiles(discovered: OutputDiscovery[]) {
 export function watchOutputRoot(provider: OutputProvider, configuredRoot: string, signal: AbortSignal) {
   let root = configuredRoot
   const watchers = new Map<string, FSWatcher>(), changes = new Set<string>()
-  let initialized = false, incomplete = false, hot: string[] = []
-  let known: string[] = [], offset = 0
-  const dispose = () => {
+  let hot: string[] = []
+  let scan: ReturnType<typeof catalogue> | undefined
+  let startedAt = -Infinity, coveredAt = -Infinity, omittedAt = -Infinity
+  let missed = false
+
+  signal.addEventListener('abort', () => {
     for (const watcher of watchers.values()) watcher.close()
     watchers.clear()
     changes.clear()
     hot = []
-    known = []
-  }
-  signal.addEventListener('abort', dispose, { once: true })
+    // A page can end in the middle of a directory. Unwind its for-await lease.
+    void scan?.return([]).catch(() => {})
+  }, { once: true })
 
   function observe(directory: string) {
     if (watchers.has(directory) || nativeRecursive && directory !== root) return
-    if (watchers.size >= MAX_DIRECTORIES) { incomplete = true; return }
+    // Non-recursive platforms use the metadata sweep beyond the watch budget.
+    if (watchers.size >= MAX_DIRECTORIES) return
     const watcher = watch(directory, { persistent: false, recursive: nativeRecursive }, (_event, name) => {
-      if (!name || changes.size >= MAX_PENDING) { incomplete = true; return }
+      if (!name || changes.size >= MAX_PENDING) { missed = true; return }
       const path = join(directory, name)
-      if (!childPath(root, path)) { incomplete = true; return }
+      if (!childPath(root, path)) { missed = true; return }
       changes.add(path)
     })
     watchers.set(directory, watcher)
-    watcher.on('error', () => { incomplete = true; watcher.close() })
+    watcher.on('error', () => { missed = true; watcher.close() })
     watcher.on('close', () => {
       if (watchers.get(directory) !== watcher) return
       watchers.delete(directory)
-      if (!signal.aborted) incomplete = true
+      if (!signal.aborted) missed = true
     })
+  }
+
+  // Keep the native directory cursor between batches, never a list of all
+  // transcripts. A page break must not lose the rest of the current leaf.
+  async function* catalogue(): AsyncGenerator<string[], string[]> {
+    let entries = 0, visited = 0, batch: string[] = []
+    function take() {
+      const page = batch
+      entries = visited = 0
+      batch = []
+      return page
+    }
+    async function* visit(path: string): AsyncGenerator<string[]> {
+      if (visited === MAX_DIRECTORIES || entries === MAX_ENTRIES) yield take()
+      signal.throwIfAborted()
+      visited++
+      const children: string[] = []
+      async function* descend() {
+        // Prefer recent date leaves. Drain very wide trees in bounded groups.
+        children.sort()
+        while (children.length) yield* visit(children.pop()!)
+      }
+      try {
+        try { observe(path) } catch { missed = true }
+        for await (const entry of await opendir(path)) {
+          if (entries === MAX_ENTRIES) yield take()
+          signal.throwIfAborted()
+          entries++
+          if (entry.isDirectory()) {
+            children.push(join(path, entry.name))
+            if (children.length === MAX_PENDING) yield* descend()
+          } else if (entry.isFile() && provider.accepts(entry.name)) batch.push(join(path, entry.name))
+        }
+      } catch (error) {
+        signal.throwIfAborted()
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') missed = true
+      }
+      yield* descend()
+    }
+    yield* visit(root)
+    return batch
   }
 
   return async function recent(since: number): Promise<OutputDiscovery> {
     signal.throwIfAborted()
-    // A lost watch must not strand the original directory. Retry only the
-    // watcher while it is unavailable, then reconcile the missed interval once.
-    if (initialized && !watchers.has(root)) {
-      try {
-        observe(root)
-        if (watchers.has(root)) {
-          initialized = false
-          incomplete = false
-          known = []
-        }
-      } catch { incomplete = true }
-    }
-    let partial = incomplete
-    const paths = new Set(hot), directories: string[] = []
-    const files: OutputFile[] = []
-    let remaining = MAX_ENTRIES, visited = 0
-    // Directory notifications may coalesce an append through an existing open descriptor.
-    // Rotate over a fixed number of cold metadata entries, never their contents.
-    for (let i = 0; i < Math.min(RECHECK, known.length); i++) paths.add(known[offset++ % known.length]!)
-    if (!initialized) {
-      try { root = await realpath(root) }
-      catch (error) { return { files, partial: (error as NodeJS.ErrnoException).code !== 'ENOENT' } }
-      directories.push(root)
-      initialized = true
-    }
+    const paths = new Set(hot), files: OutputFile[] = []
+    let partial = false
     const changed = Array.from(changes)
     changes.clear()
     for (const path of changed) {
       if (provider.accepts(basename(path))) paths.add(path)
       else if (!nativeRecursive && !watchers.has(path)) {
-        try { if ((await lstat(path)).isDirectory()) directories.push(path) }
+        try { if ((await lstat(path)).isDirectory()) missed = true }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') partial = true }
       }
     }
-    while (directories.length) {
+    // Reconcile silent writes each half window, even without a native index.
+    const now = since + OUTPUT_WINDOW_MS
+    if (!scan && (missed || now - startedAt >= OUTPUT_WINDOW_MS / 2)) {
+      try { root = await realpath(configuredRoot) }
+      catch (error) { return { files, partial: (error as NodeJS.ErrnoException).code !== 'ENOENT' } }
       signal.throwIfAborted()
-      if (++visited > MAX_DIRECTORIES || remaining <= 0) { incomplete = partial = true; break }
-      const path = directories.pop()!
-      try {
-        // Failure to follow future changes must not take away readable sources.
-        try { observe(path) } catch { partial = true }
-        const children: string[] = []
-        for await (const entry of await opendir(path)) {
-          signal.throwIfAborted()
-          if (--remaining < 0) { incomplete = partial = true; break }
-          if (entry.isDirectory()) children.push(join(path, entry.name))
-          if (entry.isFile() && provider.accepts(entry.name)) paths.add(join(path, entry.name))
-        }
-        // Prefer the newest date leaves in chronologically partitioned stores.
-        directories.push(...children.sort())
-      } catch (error) {
-        signal.throwIfAborted()
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') partial = true
-      }
+      if (missed) coveredAt = -Infinity
+      missed = false
+      scan = catalogue()
+      startedAt = now
     }
-    if (!known.length) known = Array.from(paths).slice(0, MAX_ENTRIES)
+    if (scan) {
+      const page = await scan.next()
+      if (page.done) {
+        scan = undefined
+        if (!missed) coveredAt = startedAt
+      }
+      for (const path of page.value) paths.add(path)
+    }
+    if (coveredAt <= since) partial = true
     // An already open writer may never produce a directory notification. Reconcile
     // every poll, then verify hints through the same path and file checks as the watch.
     if (provider.recentPaths) {
@@ -157,16 +176,22 @@ export function watchOutputRoot(provider: OutputProvider, configuredRoot: string
           // Never follow a symlinked subtree reported by a recursive directory watch.
           if (await realpath(path) !== path) { partial = true; return }
           files.push({ path, provider, dev, ino, size, mtimeMs })
-        } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') partial = true }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+          partial = true
+          if (changes.size < MAX_PENDING) changes.add(path)
+          else missed = true
+        }
       }))
     }
     signal.throwIfAborted()
     if (files.length > MAX_OUTPUT_FILES) {
-      partial = true
       files.sort(newest)
+      // A quiet next poll cannot certify that omitted activity has expired.
+      omittedAt = Math.max(omittedAt, Math.min(now, files[MAX_OUTPUT_FILES]!.mtimeMs))
       files.length = MAX_OUTPUT_FILES
     }
     hot = files.map(file => file.path)
-    return { files, partial: partial || incomplete }
+    return { files, partial: partial || missed || omittedAt > since }
   }
 }
