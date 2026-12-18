@@ -13,7 +13,7 @@ export type OutputEvent = {
   generationMs?: number
 }
 type InputCounts = { tokens: number; reports: number }
-type OutputBucket = { at: number; outputTokens: number; input?: InputCounts }
+type OutputBucket = { at: number; reports: number; outputTokens: number; input?: InputCounts }
 export type MachineOutputSnapshot = {
   observedAt: number
   windowMs: number
@@ -42,7 +42,7 @@ export function outputThroughput(
 ): MachineOutputSnapshot {
   const start = observedAt - OUTPUT_WINDOW_MS
   const samples: OutputBucket[] = Array.from({ length: OUTPUT_WINDOW_MS / OUTPUT_BUCKET_MS }, (_, i) =>
-    ({ at: start + (i + 1) * OUTPUT_BUCKET_MS, outputTokens: 0 }))
+    ({ at: start + (i + 1) * OUTPUT_BUCKET_MS, reports: 0, outputTokens: 0 }))
   const active = new Set<string>()
   let outputTokens = 0, reports = 0
   const input = { tokens: 0, reports: 0 }
@@ -56,6 +56,7 @@ export function outputThroughput(
     }
     const index = Math.ceil((event.at - start) / OUTPUT_BUCKET_MS) - 1
     const bucket = samples[index]!
+    bucket.reports++
     bucket.outputTokens += event.outputTokens
     reports++
     outputTokens += event.outputTokens
@@ -98,13 +99,12 @@ export function parseMachineOutput(value: unknown): MachineOutputSnapshot {
       typeof partial !== 'boolean' || !Array.isArray(providers) || providers.length > 128 ||
       !providers.every(id => typeof id === 'string' && /^[a-zA-Z0-9._-]{1,128}$/.test(id)) ||
       new Set(providers).size !== providers.length || !Array.isArray(samples) || samples.length !== OUTPUT_WINDOW_MS / OUTPUT_BUCKET_MS) return bad()
-  const readInput = (value: unknown): InputCounts => {
-    if (value === undefined) return { tokens: 0, reports: 0 }
+  const readInput = (value: unknown, limit: number): InputCounts => {
     const input = rpcRecord(value, ['tokens', 'reports'], code)
-    if (!count(input.tokens) || !covered(input.reports, reports)) return bad()
+    if (!count(input.tokens) || !covered(input.reports, limit)) return bad()
     return { tokens: input.tokens, reports: input.reports }
   }
-  const { tokens: inputs, reports: inputReports } = readInput(data.input)
+  const { tokens: inputs, reports: inputReports } = data.input === undefined ? { tokens: 0, reports: 0 } : readInput(data.input, reports)
   if ((activeSessions === 0) !== (outputTokens === 0 && inputs === 0)) return bad()
   if (data.cache !== undefined) {
     const cache = rpcRecord(data.cache, ['readTokens', 'inputTokens', 'reports'], code)
@@ -116,15 +116,18 @@ export function parseMachineOutput(value: unknown): MachineOutputSnapshot {
     if (!covered(decode.reports, reports) || !count(decode.intervals) || decode.intervals < decode.reports ||
         decode.intervals + decode.reports > outputTokens || !duration(decode.generationMs)) return bad()
   }
-  let sum = 0, inputSum = 0, measured = 0
+  let sum = 0, reportSum = 0, inputSum = 0, measured = 0
   for (const [i, point] of samples.entries()) {
-    const row = rpcRecord(point, ['at', 'outputTokens', 'input'], code)
-    if (row.at !== observedAt - OUTPUT_WINDOW_MS + (i + 1) * OUTPUT_BUCKET_MS || !count(row.outputTokens)) return bad()
+    const row = rpcRecord(point, ['at', 'reports', 'outputTokens', 'input'], code)
+    if (row.at !== observedAt - OUTPUT_WINDOW_MS + (i + 1) * OUTPUT_BUCKET_MS ||
+        !count(row.reports) || !count(row.outputTokens) || (!row.reports && row.outputTokens)) return bad()
     sum += row.outputTokens
-    const input = readInput(row.input)
+    reportSum += row.reports
+    if (row.input === undefined) continue
+    const input = readInput(row.input, row.reports)
     inputSum += input.tokens
     measured += input.reports
   }
-  if (sum !== outputTokens || inputSum !== inputs || measured !== inputReports) return bad()
+  if (sum !== outputTokens || reportSum !== reports || inputSum !== inputs || measured !== inputReports) return bad()
   return data as MachineOutputSnapshot
 }
