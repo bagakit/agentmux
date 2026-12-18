@@ -850,3 +850,60 @@ it('keeps a directory project’s original tab scoped to its own overview when s
   expect(dom.container.querySelector(card)).toBeNull()
   expect(useAppStore.getState().tabs[tabId]).toBe(tab)
 })
+
+it.each(['same', 'successor', 'unrelated', 'exited', 'exited-reply'] as const)(
+  'settles the original Project Home recovery after a %s observation', async scenario => {
+    const reply = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.recover>>>()
+    const request = vi.spyOn(api.sessions, 'recover').mockReturnValue(reply.promise)
+    const stop = vi.spyOn(api.sessions, 'stop')
+    const launch = vi.spyOn(api.sessions, 'launchAgent')
+    const recover = vi.spyOn(useAppStore.getState(), 'recoverSession')
+    const replacing = scenario === 'successor' || scenario === 'unrelated'
+    const run = replacing ? { runId: 'successor' } : original.control.run
+    const recovered = { ...original, agentSessionUpdatedAt: replacing ? 2 : original.agentSessionUpdatedAt,
+      control: { ...original.control, run }, nativeSessionId: 'original-native' }
+    await renderRecovery([{ ...candidate, nativeSessionId: recovered.nativeSessionId }],
+      [{ ...original, nativeSessionId: recovered.nativeSessionId }])
+    await resume()
+    expect(request).toHaveBeenCalledExactlyOnceWith(original.control, original.workspacePath, expect.any(String), { trigger: 'manual' })
+    const { tabs, agentFocus } = useAppStore.getState()
+    await act(async () => {
+      if (replacing) {
+        useAppStore.getState().applyEvent({ type: 'core', hostId: original.hostId, event: {
+          type: 'agent-session', session: { kind: 'agent', agentSessionId: original.id, providerId: original.providerId,
+            executorId: original.executorId, hostId: original.hostId, workspacePath: original.workspacePath,
+            run: { runId: scenario }, retiredRuns: [original.control.run], createdAt: original.createdAt, updatedAt: 2 }
+        } })
+        expect(useAppStore.getState().sessions[0]!.control.run.runId).toBe(scenario)
+      }
+      if (scenario === 'exited') {
+        useAppStore.getState().applyEvent({ type: 'core', hostId: original.hostId, event: {
+          type: 'process-state', agentSessionId: original.id, run, state: 'exited', pid: null, exitCode: 7,
+          evidence: { source: 'run-process', observedAt: 3, run }
+        } })
+        expect(useAppStore.getState().sessions[0]!.processState).toBe('exited')
+      }
+      reply.resolve({ kind: replacing ? 'resumed' : 'reattachable', session: scenario === 'exited-reply'
+        ? { ...recovered, processState: 'exited', status: { state: 'exited', source: 'run-process', observedAt: 3, exitCode: 7 } }
+        : recovered })
+    })
+    const result = await recover.mock.results[0]!.value
+    const state = useAppStore.getState()
+    if (scenario === 'exited' || scenario === 'exited-reply') {
+      expect(state.sessions).toMatchObject([{ processState: 'exited', status: { exitCode: 7 }, control: original.control }])
+      expect(result).toBeUndefined()
+    } else if (scenario === 'unrelated') {
+      expect(result).toBeUndefined()
+      expect(state.sessions[0]!.control.run.runId).toBe('unrelated')
+    } else {
+      expect(result).toMatchObject({ control: recovered.control, nativeSessionId: recovered.nativeSessionId, processState: 'running' })
+      expect(state.sessions).toEqual([result])
+      expect(dom.container.textContent).not.toContain('Recovery is not confirmed yet')
+    }
+    expect(state.tabs).toEqual(tabs)
+    expect(state.agentFocus.execution.sessionId).toBe(agentFocus.execution.sessionId)
+    expect(dom.draft()).toBe('Keep my draft')
+    expect(request).toHaveBeenCalledOnce()
+    expect(stop).not.toHaveBeenCalled()
+    expect(launch).not.toHaveBeenCalled()
+  })
