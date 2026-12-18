@@ -9,7 +9,7 @@ import { readProtectedIdentityFile } from './immutable-identity-file.js'
 import { isObjectId, mintObjectId } from './object-id.js'
 import { createRequire } from 'node:module'
 import { StorageRestoreOperations, type RestorePreflight, type RestoreObservation } from './storage-restore.js'
-import { compressRecoveryObject } from './storage-recovery-compression.js'
+import { compactRecoveryObject, type NativeOriginal } from './storage-recovery-compression.js'
 import { planRecoveryCoverage, retainedProviderCoverageGap, validRetainedProviderCoverage, type RetainedProviderCoverageOrigin } from './storage-recovery-coverage.js'
 
 import { absent, automaticCapture, dataGeneration, hashOpenFile, hashRecoveryFile, invalid, issueCode, pendingCapture, providerSource, sessionSource, recoveryDigest,
@@ -23,8 +23,8 @@ export { recoveryDigest, hashRecoveryFile, confirmRecoveryDirectory, snapshotRec
   verifyRecoverySqlite, backupRecoverySqlite, snapshotRecoverySqlite, recoveryFileRevision, captureRecoveryFile,
   recoverySourceCapture, recoveryDirectorySource, restoreMissingRecoveryFile } from './storage-snapshot.js'
 
-type RecoveryObjectCheck = { stamp: string; bytes: number; published?: true; storageChecked?: true }
-type NativeOriginal = { target: string; revision: string }
+type RecoveryObjectCheck = { stamp: string; bytes: number; published?: true; storage?: 'skip' | 'no-gain' }
+type NativeWork = { original: NativeOriginal | undefined; retry?: true }
 const minimumArchiveBytes = 1024 * 1024
 export type RecoveryManifest = {
   schema: 'agentmux.recovery-generation.v1'; generationId: string; namespace: string; createdAt: number
@@ -110,6 +110,10 @@ export class AgentMuxStorageRecovery {
   private disposed = false
   private activeAllSources = false
   private readonly objectChecks = new Map<string, RecoveryObjectCheck>()
+  private readonly nativeWork = new Map<string, NativeWork>()
+  private optimizing: AbortController | undefined
+  private maintaining: Promise<void> | undefined
+  private unconfirmedObject: RecoveryDigest | undefined
   constructor(readonly directory: string, readonly namespace: string, sources: readonly RecoverySource[], private readonly defaultRetention = defaultOrdinaryGenerations,
     readonly inputCuts?: RecoveryInputCuts) {
     if (!isAbsolute(directory) || !namespace || !isOrdinaryGenerationCount(defaultRetention)) invalid('Recovery requires its original namespace and a positive ordinary generation count.')
@@ -127,6 +131,8 @@ export class AgentMuxStorageRecovery {
   }
 
   private stopAutomatic(): void {
+    this.optimizing?.abort()
+    this.nativeWork.clear()
     const issue = this.scheduler?.dispose()
     this.scheduler = undefined
     if (issue) this.failure = issue
@@ -144,6 +150,7 @@ export class AgentMuxStorageRecovery {
   status(): RecoveryStatus {
     const incomplete = this.latest?.gaps.some(gap => gap.code !== pendingCapture || !(this.capturing || this.scheduler?.pendingSource(gap.sourceId)))
     const issue = this.scheduler?.failedSubscriptions.values().next().value ?? this.failure ?? this.maintenanceIssue ?? this.stagingIssue ?? this.restoreCleanupIssue ??
+      (this.unconfirmedObject ? 'RECOVERY_COMPACTION_UNCONFIRMED' : null) ??
       (incomplete ? 'RECOVERY_COVERAGE_INCOMPLETE' : null)
     return { state: this.capturing ? 'capturing' : issue ? 'unavailable' : 'idle',
       lastGeneration: this.latest, pending: this.scheduler?.pending ?? false, issue }
@@ -152,11 +159,14 @@ export class AgentMuxStorageRecovery {
     this.disposed = true
     this.stopAutomatic()
     await this.capturing?.catch(() => {})
+    await this.maintaining
   }
   capture(options?: { changedOnly: true }): Promise<RecoveryGeneration> {
     return this.runCapture(!!options, false)
   }
   private async runCapture(changedOnly: boolean, automatic: boolean): Promise<RecoveryGeneration> {
+    if (this.disposed) throw new AgentMuxError('The recovery owner has closed. Retry at the original owner.', 'STORAGE_RECOVERY_BUSY')
+    if (!changedOnly) this.optimizing?.abort()
     if (this.capturing) { const all = this.activeAllSources, result = await this.capturing; return !changedOnly && !all ? await this.capture() : result }
     const scheduler = this.scheduler
     const selected = scheduler?.begin(changedOnly && !!this.latest, automatic)
@@ -179,9 +189,14 @@ export class AgentMuxStorageRecovery {
       // A first explicit invalidation can enroll the scheduler mid-copy.
       // Its timer may already have joined this capture. Re-arm any dirty work.
       this.scheduler?.finish()
+      this.scheduleNativeWork(costs.get(providerSource)?.hashedBytes ?? 0)
     }
   }
-  private async withOwnerLock<T>(access: 'read' | 'write' | 'retention' | 'signing', action: () => Promise<T>, importSource?: string): Promise<T> {
+  private async withOwnerLock<T>(access: 'read' | 'write' | 'retention' | 'signing' | 'maintenance', action: () => Promise<T>, importSource?: string): Promise<T> {
+    if (access !== 'read' && access !== 'maintenance') {
+      this.optimizing?.abort()
+      if (this.maintaining) await this.maintaining
+    }
     await mkdir(this.directory, { recursive: true, mode: 0o700 })
     const handle = await open(this.directory + '.owner.lock', 'a+', 0o600)
     try {
@@ -370,7 +385,7 @@ export class AgentMuxStorageRecovery {
       return hashed
     } finally { await file.close() }
   }
-  private async verifyObject(member: Pick<RecoveryMember, 'sha256' | 'bytes'>, force = false, cost?: CaptureCost): Promise<RecoveryObjectCheck> {
+  private async verifyObject(member: RecoveryDigest, force = false, cost?: CaptureCost, retry = true): Promise<RecoveryObjectCheck> {
     const path = this.blobPath(member.sha256), before = await lstat(path, { bigint: true }), checked = this.objectChecks.get(member.sha256)
     if (!before.isFile() || (before.mode & 0o077n) !== 0n) invalid('A recovery object is not a protected regular file.')
     if (!Number.isSafeInteger(member.bytes) || before.size !== BigInt(member.bytes)) invalid('A retained recovery member is corrupt or incomplete.')
@@ -379,7 +394,11 @@ export class AgentMuxStorageRecovery {
     const actual = await hashRecoveryFile(path)
     if (cost) cost.hashedBytes += actual.bytes
     const after = await lstat(path, { bigint: true })
-    if (observed !== stamp(after) || actual.sha256 !== member.sha256 || actual.bytes !== member.bytes) invalid('A retained recovery member is corrupt or incomplete.')
+    if (observed !== stamp(after)) {
+      if (retry && before.ino !== after.ino) return this.verifyObject(member, true, cost, false)
+      throw new AgentMuxError('A retained recovery member changed during inspection. Retry the same generation.', 'STORAGE_RECOVERY_BUSY')
+    }
+    if (actual.sha256 !== member.sha256 || actual.bytes !== member.bytes) invalid('A retained recovery member is corrupt or incomplete.')
     if (unchanged) return checked
     const verified = { stamp: observed, bytes: actual.bytes }
     this.objectChecks.set(member.sha256, verified)
@@ -394,7 +413,7 @@ export class AgentMuxStorageRecovery {
     for (const [sourceId, code] of failedSubscriptions) manifest.gaps.push({ sourceId, code })
     const targets = new Set<string>()
     const acknowledged = new Map<string, RecoveryObjectCheck>()
-    const nativeOriginals = automatic && process.platform === 'darwin' && (!selected || selected.has(providerSource))
+    let nativeOriginals = automatic && process.platform === 'darwin' && this.sources.has(providerSource) && (!selected || selected.has(providerSource))
       ? new Map<string, NativeOriginal>() : undefined
     const objectDirectory = join(this.directory, 'objects')
     try {
@@ -474,6 +493,8 @@ export class AgentMuxStorageRecovery {
                 hashed = await this.publishObject(member.file, cost)
                 staged.set(member.file, hashed)
               }
+              if (source.id === providerSource && member.kind === 'file' && member.revision && hashed.bytes >= minimumArchiveBytes)
+                nativeOriginals?.set(hashed.sha256, { target: member.target, revision: member.revision })
               const { file: _file, ...retained } = member
               members.push({ ...retained, ...hashed })
             }
@@ -497,7 +518,10 @@ export class AgentMuxStorageRecovery {
           }
           manifest.sources.push(automatic && retainedSource && sameSource(retainedSource, revision, members) && isDeepStrictEqual(retainedSource.bindingDigests, bindingDigests)
             ? retainedSource : { id: source.id, revision, capturedAt: Date.now(), members, ...(bindingDigests && { bindingDigests }) })
-        } catch (error) { manifest.gaps.push({ sourceId: source.id, code: issueCode(error) }) }
+        } catch (error) {
+          if (source.id === providerSource) nativeOriginals = undefined
+          manifest.gaps.push({ sourceId: source.id, code: issueCode(error) })
+        }
         finally {
           cost.elapsedMs = performance.now() - started
           costs.set(source.id, cost)
@@ -537,12 +561,19 @@ export class AgentMuxStorageRecovery {
       // observation has no publication, but may inherit a crashed writer's files.
       const firstObservation = automatic && this.startupMaintenance
       if (firstObservation || (!same && this.restoreCleanupIssue)) await this.reclaimUnusedStorage(same ? 'check' : 'prune-on-publication')
-      if (same) return verified
+      this.latest = verified
+      if (same) {
+        if (firstObservation && nativeOriginals && !this.maintenanceIssue) {
+          for (const member of manifest.sources.find(source => source.id === providerSource)?.members ?? [])
+            if (member.kind === 'file' && member.bytes >= minimumArchiveBytes) this.queueNativeWork(member.sha256, nativeOriginals)
+        }
+        return verified
+      }
       this.maintenanceIssue = null
-      const retained = await this.prune(generationId).catch(error => { this.maintenanceIssue = issueCode(error) })
+      const retained = await this.prune(generationId, nativeOriginals).catch(error => { this.maintenanceIssue = issueCode(error) })
       const cost = costs.get(providerSource)
       if (retained && nativeOriginals && cost && !this.disposed && !this.manualOnly)
-        await this.compactNativeHistory(retained, generationId, output, nativeOriginals, cost)
+        await this.compactNativeHistory(output, cost)
       return verified
     } finally { await this.releaseCaptureStage(output) }
   }
@@ -713,11 +744,14 @@ export class AgentMuxStorageRecovery {
       if (!removed) await syncPath(manifestDirectory)
       await unlink(this.blobPath(sha256))
       this.objectChecks.delete(sha256)
+      this.nativeWork.delete(sha256)
+      if (this.unconfirmedObject?.sha256 === sha256) this.unconfirmedObject = undefined
       removed = true
     }
     if (removed) await syncPath(join(this.directory, 'objects'))
   }
-  private async planRetention(entries: readonly RetentionEntry[], ordinaryGenerations: number, compactProviderCoverage: boolean, publishedId?: string): Promise<RetentionSelection> {
+  private async planRetention(entries: readonly RetentionEntry[], ordinaryGenerations: number, compactProviderCoverage: boolean,
+    publishedId?: string, nativeCandidates?: Set<string>): Promise<RetentionSelection> {
     // Repeated references share content, not authority. Validate each
     // manifest and each declared size, but probe a digest only once per plan.
     const checked = new Map<string, number>()
@@ -763,9 +797,15 @@ export class AgentMuxStorageRecovery {
       reasons.add('latest-complete'); reasonsByGeneration.set(generationId, reasons)
     }
     const referenced = new Set<string>()
-    for (const { generationId, manifest } of entries) if (retained.has(generationId))
-      for (const source of manifest.sources) for (const member of source.members) referenced.add(member.sha256)
-    for (const manifest of publications) for (const source of manifest.sources) for (const member of source.members) referenced.add(member.sha256)
+    const reference = (manifest: RecoveryManifest) => {
+      for (const source of manifest.sources) for (const member of source.members) {
+        referenced.add(member.sha256)
+        if (nativeCandidates && manifest.generationId !== publishedId && source.id === providerSource &&
+            member.kind === 'file' && member.bytes >= minimumArchiveBytes) nativeCandidates.add(member.sha256)
+      }
+    }
+    for (const { generationId, manifest } of entries) if (retained.has(generationId)) reference(manifest)
+    for (const manifest of publications) reference(manifest)
     const extraRetained = [...entries.filter(value => retained.has(value.generationId) && !ordinary.has(value.generationId)),
       ...publications.filter(manifest => !manifestHashes.has(manifest.generationId))].map(point => ({ ...retentionPoint(point),
       reasons: [...reasonsByGeneration.get(point.generationId)!].sort(),
@@ -799,33 +839,78 @@ export class AgentMuxStorageRecovery {
     if (selection.removed.length && !candidates.length) await syncPath(manifestDirectory)
     return candidates
   }
-  private async prune(generationId: string) {
+  private async prune(generationId: string, originals?: ReadonlyMap<string, NativeOriginal>) {
     const generations = await this.retentionEntries()
     const policy = await this.retentionPolicyAfterPublication(generationId, generations)
-    const selection = await this.planRetention(generations, policy.ordinaryGenerations, policy.configuration !== 'existing', generationId)
+    const candidates = originals && new Set<string>()
+    const selection = await this.planRetention(generations, policy.ordinaryGenerations, policy.configuration !== 'existing', generationId, candidates)
     await this.applyRetentionSelection(selection)
-    return { generations, referenced: selection.referenced }
+    if (candidates && originals && !this.disposed && !this.manualOnly)
+      for (const hash of candidates) this.queueNativeWork(hash, originals)
+    return true
   }
-  private async compactNativeHistory({ generations, referenced }: { generations: readonly RetentionEntry[]; referenced: ReadonlySet<string> },
-    publishedId: string, stage: string, originals: ReadonlyMap<string, NativeOriginal>, cost: CaptureCost) {
-    let probes = 0
-    for (const { manifest } of generations) {
-      if (manifest.generationId === publishedId) continue
-      const native = manifest.sources.find(source => source.id === providerSource)
-      for (const { sha256, bytes, kind } of native?.members ?? []) {
-        if (kind !== 'file' || bytes < minimumArchiveBytes || !referenced.has(sha256)) continue
-        const checked = this.objectChecks.get(sha256)
-        if (!checked || checked.storageChecked) continue
-        if (++probes > 16) return
-        checked.storageChecked = true
-        const start = performance.now()
-        try {
-          if (await compressRecoveryObject(this.blobPath(sha256), stage, { sha256, bytes, stamp: checked.stamp }, originals.get(sha256), cost)) return
-        } catch (error) {
-          process.emitWarning(`Retained history optimization deferred (${issueCode(error)}).`, { code: 'RECOVERY_COMPACTION_DEFERRED' })
-          return
-        } finally { cost.elapsedMs += performance.now() - start }
+  private queueNativeWork(hash: string, originals: ReadonlyMap<string, NativeOriginal>) {
+    const check = this.objectChecks.get(hash), original = originals.get(hash)
+    if (!check || check.storage === 'skip' || (check.storage === 'no-gain' && !original)) return
+    this.nativeWork.set(hash, { original })
+  }
+  private scheduleNativeWork(bytes: number) {
+    if (!this.nativeWork.size && !this.unconfirmedObject) return
+    this.scheduler?.scheduleMaintenance(() => {
+      const cost = { hashedBytes: 0, elapsedMs: 0 }
+      this.maintaining = this.withOwnerLock('maintenance', () => automaticCapture.run(true, async () => {
+        if (this.disposed || this.manualOnly) return
+        const output = join(await this.captureStagingDirectory(), mintObjectId())
+        await mkdir(output, { recursive: true, mode: 0o700 })
+        try { await this.compactNativeHistory(output, cost) }
+        finally { await this.releaseCaptureStage(output) }
+      })).catch(error => {
+        if (issueCode(error) !== 'STORAGE_RECOVERY_BUSY') this.maintenanceIssue = issueCode(error)
+      }).finally(() => {
+        this.maintaining = undefined
+        this.scheduleNativeWork(cost.hashedBytes)
+      })
+    }, bytes)
+  }
+  private async compactNativeHistory(stage: string, cost: CaptureCost) {
+    if (this.disposed || this.manualOnly) return
+    const controller = this.optimizing = new AbortController(), start = performance.now()
+    try {
+      if (this.unconfirmedObject) {
+        const member = this.unconfirmedObject
+        const confirmed = await this.verifyObject(member, true, cost)
+        await syncFile(this.blobPath(member.sha256))
+        if (await this.verifyObject(member, false, cost) === confirmed) {
+          confirmed.published = true
+          this.unconfirmedObject = undefined
+        }
+        return
       }
-    }
+      let probes = 0
+      for (const [sha256, work] of this.nativeWork) {
+        if (controller.signal.aborted || ++probes > 16) return
+        this.nativeWork.delete(sha256)
+        const checked = this.objectChecks.get(sha256)
+        if (!checked) continue
+        const { bytes, stamp } = checked
+        try {
+          const result = await compactRecoveryObject(this.blobPath(sha256), stage, { sha256, bytes, stamp }, work.original, cost, controller.signal)
+          if (result === 'skip' || result === 'no-gain') {
+            checked.storage = result
+            if (result === 'skip') continue
+          } else if (result === 'retry') {
+            if (!work.retry && !controller.signal.aborted) this.nativeWork.set(sha256, { ...work, retry: true })
+          } else this.objectChecks.set(sha256, { bytes, stamp: result.stamp, published: true, storage: 'skip' })
+        } catch (error) {
+          if (issueCode(error) === 'RECOVERY_COMPACTION_UNCONFIRMED') {
+            this.objectChecks.delete(sha256)
+            this.unconfirmedObject = { sha256, bytes }
+          } else if (!work.retry && !this.disposed && !this.manualOnly) this.nativeWork.set(sha256, { ...work, retry: true })
+          if (!controller.signal.aborted) process.emitWarning(`History maintenance failed (${issueCode(error)}).`, { code: 'RECOVERY_COMPACTION_FAILED' })
+        }
+        return
+      }
+    } catch (error) { this.maintenanceIssue = issueCode(error) }
+    finally { this.optimizing = undefined; cost.elapsedMs += performance.now() - start }
   }
 }

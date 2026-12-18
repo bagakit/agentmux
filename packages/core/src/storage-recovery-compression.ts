@@ -1,141 +1,177 @@
 import { spawn } from 'node:child_process'
-import { once } from 'node:events'
-import { constants, type BigIntStats } from 'node:fs'
-import { lstat, mkdtemp, open, rename, rm, type FileHandle } from 'node:fs/promises'
-import { createRequire } from 'node:module'
-import { dirname, isAbsolute, join } from 'node:path'
-import { cloneNativeFile } from './native-file-clone.js'
+import { constants, lstatSync, type BigIntStats } from 'node:fs'
+import { lstat, open, realpath, type FileHandle } from 'node:fs/promises'
+import { basename, dirname } from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { directoryRenameAt, directoryUnlinkAt, openDirectoryWriteParent, syncDirectoryWriteParent, type DirectoryWriteParent } from './directory-write.js'
+import { AgentMuxError } from './errors.js'
+import { canCloneDarwinData, cloneNativeFile, nativeFileAllocation, openDarwinFileAt, statDarwinFileAt } from './native-file-clone.js'
+import { mintObjectId } from './object-id.js'
 import type { CaptureCost } from './storage-backup-scheduler.js'
-import { dataGeneration, hashOpenFile, invalid, issueCode, requireRecoverySpace, stamp, syncPath, type RecoveryDigest } from './storage-snapshot.js'
+import { absent, dataGeneration, hashOpenFile, invalid, issueCode, requireRecoverySpace, revisionWithGeneration, stamp, type RecoveryDigest } from './storage-snapshot.js'
 
-type Original = { target: string; revision: string }
-type Archive = { path: string; handle: FileHandle; info: BigIntStats; expected: RecoveryDigest; cost: CaptureCost }
-type CloneSource = Original & { handle: FileHandle; ino: bigint }
-const ATTR_CMN_RETURNED_ATTRS = 0x80000000, ATTR_CMN_FLAGS = 0x40000, FSOPT_ATTR_CMN_EXTENDED = 0x20
-const ATTR_CMNEXT_CLONEID = 0x100, ATTR_CMNEXT_EXT_FLAGS = 0x200
-const EF_MAY_SHARE_BLOCKS = 1n, EF_SHARES_ALL_BLOCKS = 0x40n, UF_COMPRESSED = 0x20
+export type NativeOriginal = { target: string; revision: string }
+type CloneSource = NativeOriginal & { handle: FileHandle; ino: bigint }
 const readOnly = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
-let fgetattrlist: ((fd: number, attributes: Buffer, result: Buffer, size: number, options: number) => number) | undefined
+const odcSizeDigits = 11
+const octal = (value: number, width = 6) => value.toString(8).padStart(width, '0')
 
-function allocation(file: FileHandle): { kind: 'private' | 'compressed' } | { kind: 'shared'; cloneId: bigint } | undefined {
-  if (!fgetattrlist) {
-    const koffi = createRequire(import.meta.url)('koffi') as typeof import('koffi')
-    fgetattrlist = koffi.load('/usr/lib/libSystem.B.dylib').func('int fgetattrlist(int fd, const void *attrs, void *result, size_t size, unsigned long options)')
-  }
-  const attributes = Buffer.alloc(24), result = Buffer.alloc(44)
-  const common = ATTR_CMN_RETURNED_ATTRS + ATTR_CMN_FLAGS, extended = ATTR_CMNEXT_CLONEID | ATTR_CMNEXT_EXT_FLAGS
-  attributes.writeUInt16LE(5)
-  attributes.writeUInt32LE(common, 4)
-  attributes.writeUInt32LE(extended, 20)
-  if (fgetattrlist(file.fd, attributes, result, result.length, FSOPT_ATTR_CMN_EXTENDED) !== 0 || result.readUInt32LE(4) !== common) return
-  const returned = result.readUInt32LE(20), hasCloneId = returned === extended
-  if (!hasCloneId && returned !== ATTR_CMNEXT_EXT_FLAGS) return
-  if (result.readUInt32LE(0) !== (hasCloneId ? 44 : 36)) return
-  const flags = result.readUInt32LE(24), storage = result.readBigUInt64LE(hasCloneId ? 36 : 28)
-  const sharing = storage & (EF_MAY_SHARE_BLOCKS | EF_SHARES_ALL_BLOCKS)
-  if (sharing === 0n) {
-    if (flags === 0) return { kind: 'private' }
-    if (flags === UF_COMPRESSED) return { kind: 'compressed' }
-  } else if (hasCloneId && flags === 0 && sharing === (EF_MAY_SHARE_BLOCKS | EF_SHARES_ALL_BLOCKS)) {
-    const cloneId = result.readBigUInt64LE(28)
-    if (cloneId) return { kind: 'shared', cloneId }
-  }
+function odcHeader(name: string, bytes: number): Buffer {
+  const fields = [0, 1, 0o100600, 0, 0, 1, 0].map(value => octal(value)).join('')
+  return Buffer.from(`070707${fields}${octal(0, 11)}${octal(name.length + 1)}${octal(bytes, odcSizeDigits)}${name}\0`)
 }
 
-function privateFile(info: BigIntStats): boolean {
+async function* singleFileArchive(file: FileHandle, name: string, bytes: number, stage: string) {
+  yield odcHeader(name, bytes)
+  let remaining = bytes
+  for await (const chunk of file.createReadStream({ start: 0, end: bytes - 1, autoClose: false, highWaterMark: 1024 * 1024 })) {
+    remaining -= chunk.length
+    yield chunk
+    await requireRecoverySpace(stage, BigInt(remaining))
+  }
+  if (remaining) invalid('The retained object changed while being compressed.')
+  yield odcHeader('TRAILER!!!', 0)
+}
+
+async function compress(file: FileHandle, stage: DirectoryWriteParent, name: string, bytes: number, signal: AbortSignal): Promise<void> {
+  await requireRecoverySpace(stage.realpath, BigInt(bytes))
+  signal.throwIfAborted()
+  const current = lstatSync(stage.realpath, { bigint: true })
+  if (String(current.dev) !== stage.identity.dev || String(current.ino) !== stage.identity.ino)
+    invalid('The private compression directory changed before launch.')
+  const timeout = 60_000 + Math.ceil(bytes / (4 * 1024 * 1024)) * 1000
+  const child = spawn('/usr/bin/nice', ['-n', '10', '/usr/bin/ditto', '-x', '--hfsCompression', '--norsrc', '--noacl',
+    '--noextattr', '--noqtn', '-', '.'], { cwd: stage.realpath, stdio: ['pipe', 'ignore', 'ignore'], signal, timeout,
+    killSignal: 'SIGKILL', env: { PATH: '/usr/bin:/bin', TMPDIR: '.' } })
+  let failure: unknown
+  let code: number | null
+  const closed = new Promise<number | null>(resolve => {
+    child.on('error', error => { failure ??= error })
+    child.once('close', resolve)
+  })
+  try {
+    await pipeline(singleFileArchive(file, name, bytes, stage.realpath), child.stdin, { signal })
+  } catch (error) {
+    failure ??= error
+    if (!child.killed) child.kill('SIGKILL')
+  } finally { code = await closed }
+  signal.throwIfAborted()
+  if (failure) throw failure
+  if (code !== 0) invalid('The system could not create a compressed recovery candidate.')
+}
+
+function protectedObject(info: BigIntStats): boolean {
   return info.isFile() && info.nlink === 1n && (info.mode & 0o7777n) === 0o600n && Number(info.uid) === process.getuid?.()
 }
 
+async function privateDirectory(path: string, device: bigint): Promise<DirectoryWriteParent> {
+  const info = await lstat(path, { bigint: true })
+  if (!info.isDirectory() || info.dev !== device || (info.mode & 0o7777n) !== 0o700n || Number(info.uid) !== process.getuid?.())
+    invalid('The recovery directory is not private and on the original volume.')
+  return openDirectoryWriteParent(path, { dev: String(info.dev), ino: String(info.ino), realpath: await realpath(path) })
+}
+
 function sharesAllBlocks(file: FileHandle, source: FileHandle): boolean {
-  const copy = allocation(file), live = allocation(source)
+  const copy = nativeFileAllocation(file), live = nativeFileAllocation(source)
   return copy?.kind === 'shared' && live?.kind === 'shared' && copy.cloneId === live.cloneId
 }
 
-async function publishCandidate(archive: Archive, candidate: string, live?: CloneSource): Promise<boolean> {
-  const { path, handle, info, expected } = archive
-  const file = await open(candidate, readOnly)
+async function cloneOriginal(original: NativeOriginal, info: BigIntStats, stage: DirectoryWriteParent, name: string,
+  signal: AbortSignal, resources: AsyncDisposableStack): Promise<CloneSource | 'retry' | undefined> {
+  const handle = resources.use(await open(original.target, readOnly).catch(error => {
+    if (!absent(error) && issueCode(error) !== 'ELOOP') throw error
+    return undefined
+  }))
+  if (!handle) return 'retry'
+  const before = await handle.stat({ bigint: true })
+  if (!before.isFile() || before.size !== info.size || revisionWithGeneration(stamp(before), dataGeneration(handle)) !== original.revision)
+    return 'retry'
+  if (before.dev !== info.dev) return
+  if (before.ino === info.ino) return 'retry'
+  if (!canCloneDarwinData(handle)) return
+  await requireRecoverySpace(stage.realpath, 0n)
+  const cut = await cloneNativeFile(handle, stage.realpath, name, signal, { dataOnly: true, parent: stage }).catch(error => {
+    if (issueCode(error) !== 'AGENT_SESSION_HISTORY_BUSY') throw error
+  })
+  if (!cut || revisionWithGeneration(stamp(cut.origin), cut.dataGeneration) !== original.revision) return 'retry'
+  return { ...original, handle, ino: before.ino }
+}
+
+export async function compactRecoveryObject(path: string, stage: string, expected: RecoveryDigest & { stamp: string },
+  original: NativeOriginal | undefined, cost: CaptureCost, signal: AbortSignal): Promise<'skip' | 'retry' | 'no-gain' | { stamp: string }> {
+  signal.throwIfAborted()
+  if (process.platform !== 'darwin') return 'skip'
+  let replaced = false
   try {
+    await using resources = new AsyncDisposableStack()
+    const info = await lstat(path, { bigint: true })
+    if (!protectedObject(info) || stamp(info) !== expected.stamp || info.size !== BigInt(expected.bytes)) return 'retry'
+    const archive = resources.use(await open(path, readOnly))
+    if (stamp(await archive.stat({ bigint: true })) !== expected.stamp) return 'retry'
+    const allocation = nativeFileAllocation(archive)
+    if (!allocation) return 'retry'
+    if (allocation.kind !== 'private') return 'skip'
+    const staging = resources.adopt(await privateDirectory(stage, info.dev), parent => parent.handle.close())
+    const name = mintObjectId()
+    resources.defer(() => {
+      if (replaced) return
+      try { directoryUnlinkAt(staging, name) } catch (error) { if (!absent(error)) throw error }
+    })
+    const live = original && await cloneOriginal(original, info, staging, name, signal, resources)
+    if (live === 'retry') return 'retry'
+    if (!live) {
+      if (!expected.bytes || expected.bytes >= 8 ** odcSizeDigits) return 'skip'
+      await compress(archive, staging, name, expected.bytes, signal)
+    }
+    signal.throwIfAborted()
+    const file = resources.use(await openDarwinFileAt(staging, name))
     let copy = await file.stat({ bigint: true })
     if (!copy.isFile() || copy.nlink !== 1n || copy.dev !== info.dev || copy.ino === info.ino ||
         copy.ino === live?.ino || copy.size !== info.size || copy.uid !== info.uid)
       invalid('The recovery candidate is not an independent copy of the expected length.')
     if (live) {
-      if (!sharesAllBlocks(file, live.handle)) return false
+      if (!sharesAllBlocks(file, live.handle)) return 'retry'
       await file.chmod(0o600)
       copy = await file.stat({ bigint: true })
     }
-    if (!privateFile(copy)) invalid('The recovery candidate is not protected.')
-    if (!live && (allocation(file)?.kind !== 'compressed' || copy.blocks >= info.blocks)) return true
+    if (!protectedObject(copy)) invalid('The recovery candidate is not protected.')
+    if (!live) {
+      const storage = nativeFileAllocation(file)
+      if (!storage) return 'retry'
+      if (storage.kind !== 'compressed' || copy.blocks >= info.blocks) return 'no-gain'
+    }
+    const generation = dataGeneration(file)
+    if (!generation) return 'retry'
+    signal.throwIfAborted()
     const digest = await hashOpenFile(file)
-    archive.cost.hashedBytes += digest.bytes
+    cost.hashedBytes += digest.bytes
     if (digest.bytes !== expected.bytes || digest.sha256 !== expected.sha256)
       invalid('The recovery candidate does not match the verified object.')
+    signal.throwIfAborted()
     await file.sync()
-    await requireRecoverySpace(dirname(candidate), 0n)
-    const [current, staged, original] = await Promise.all([
-      lstat(path, { bigint: true }), lstat(candidate, { bigint: true }), live && lstat(live.target, { bigint: true })
-    ])
-    if (!privateFile(current) || !privateFile(staged) || stamp(current) !== stamp(info) || stamp(staged) !== stamp(copy))
-      invalid('A recovery object changed during optimization.')
-    if (allocation(handle)?.kind !== 'private') return true
+    const objects = resources.adopt(await privateDirectory(dirname(path), info.dev), parent => parent.handle.close())
+    await requireRecoverySpace(staging.realpath, 0n)
     if (live) {
-      if (!original || `${stamp(original)}:${dataGeneration(live.handle)}` !== live.revision || !sharesAllBlocks(file, live.handle)) return true
-    } else if (allocation(file)?.kind !== 'compressed' || staged.blocks >= current.blocks) return true
-    await rename(candidate, path)
-    await syncPath(dirname(path))
-    await syncPath(dirname(candidate))
-    return true
-  } finally { await file.close() }
-}
-
-async function shareOriginal(archive: Archive, directory: string, original: Original): Promise<boolean | 'unsupported'> {
-  if (!isAbsolute(original.target)) return false
-  const handle = await open(original.target, readOnly)
-  try {
-    const before = await handle.stat({ bigint: true })
-    if (!before.isFile() || before.size !== archive.info.size) return false
-    if (before.dev !== archive.info.dev) return 'unsupported'
-    const generation = dataGeneration(handle)
-    if (before.ino === archive.info.ino || !generation || `${stamp(before)}:${generation}` !== original.revision) return false
-    const cut = await cloneNativeFile(handle, directory, 'object', undefined, { dataOnly: true }).catch(error => {
-      if (issueCode(error) === 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE') return 'unsupported' as const
-      if (issueCode(error) === 'AGENT_SESSION_HISTORY_BUSY') return false as const
-      throw error
-    })
-    if (cut === 'unsupported' || !cut) return cut
-    if (`${stamp(cut.origin)}:${cut.dataGeneration}` !== original.revision) return false
-    return await publishCandidate(archive, join(directory, 'object'), { ...original, handle, ino: cut.origin.ino })
-  } finally { await handle.close() }
-}
-
-export async function compressRecoveryObject(path: string, stage: string,
-  expected: RecoveryDigest & { stamp: string }, original: Original | undefined, cost: CaptureCost): Promise<boolean> {
-  if (process.platform !== 'darwin' || !isAbsolute(path) || !isAbsolute(stage)) return false
-  const info = await lstat(path, { bigint: true })
-  if (!privateFile(info) || stamp(info) !== expected.stamp || info.size !== BigInt(expected.bytes)) return false
-  const handle = await open(path, readOnly)
-  try {
-    if (stamp(await handle.stat({ bigint: true })) !== expected.stamp || allocation(handle)?.kind !== 'private') return false
-    const parent = await lstat(stage, { bigint: true })
-    if (!parent.isDirectory() || parent.dev !== info.dev || (parent.mode & 0o7777n) !== 0o700n ||
-        Number(parent.uid) !== process.getuid?.()) return false
-    await requireRecoverySpace(stage, original ? 0n : info.size)
-    const directory = await mkdtemp(join(stage, 'compression-'))
-    try {
-      const archive = { path, handle, info, expected, cost }
-      if (original) {
-        const shared = await shareOriginal(archive, directory, original)
-        if (shared !== 'unsupported') return shared
-        await requireRecoverySpace(directory, info.size)
-      }
-      const candidate = join(directory, 'object')
-      const timeout = 60_000 + Math.ceil(expected.bytes / (4 * 1024 * 1024)) * 1000
-      const child = spawn('/usr/bin/nice', ['-n', '10', '/usr/bin/ditto', '--hfsCompression', '--norsrc', '--noacl',
-        '--noextattr', '--noqtn', path, candidate], { cwd: directory, stdio: 'ignore', timeout, killSignal: 'SIGKILL',
-        env: { PATH: '/usr/bin:/bin', TMPDIR: directory } })
-      const [code] = await once(child, 'close')
-      if (code !== 0) invalid('The system could not create a compressed recovery candidate.')
-      return await publishCandidate(archive, candidate)
-    } finally { await rm(directory, { recursive: true, force: true }) }
-  } finally { await handle.close() }
+      const current = await lstat(live.target, { bigint: true }).catch(error => { if (!absent(error)) throw error })
+      if (!current || revisionWithGeneration(stamp(current), dataGeneration(live.handle)) !== live.revision ||
+          !sharesAllBlocks(file, live.handle)) return 'retry'
+    } else if (nativeFileAllocation(file)?.kind !== 'compressed') return 'retry'
+    if (nativeFileAllocation(archive)?.kind !== 'private' || dataGeneration(file) !== generation) return 'retry'
+    signal.throwIfAborted()
+    const current = statDarwinFileAt(objects, basename(path)), staged = statDarwinFileAt(staging, name)
+    if (!protectedObject(current) || !protectedObject(staged) || stamp(current) !== expected.stamp ||
+        stamp(staged) !== stamp(copy) || (!live && staged.blocks >= current.blocks))
+      invalid('A recovery object changed during optimization.')
+    directoryRenameAt(staging, name, basename(path), objects)
+    replaced = true
+    await syncDirectoryWriteParent(objects)
+    await syncDirectoryWriteParent(staging)
+    const published = await lstat(path, { bigint: true })
+    if (!protectedObject(published) || stamp(await file.stat({ bigint: true })) !== stamp(published) || dataGeneration(file) !== generation)
+      invalid('The published recovery object changed during confirmation.')
+    return { stamp: stamp(published) }
+  } catch (cause) {
+    if (!replaced) throw cause
+    throw Object.assign(new AgentMuxError('The replacement is visible but its durable version needs verification.', 'RECOVERY_COMPACTION_UNCONFIRMED'), { cause })
+  }
 }

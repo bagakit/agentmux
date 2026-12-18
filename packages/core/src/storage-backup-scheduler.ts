@@ -34,6 +34,7 @@ export class BackupScheduler {
   private readonly dirtySources = new Set<string>()
   private readonly sourceSchedule = new Map<string, CaptureSchedule>()
   private timer: ReturnType<typeof setTimeout> | undefined
+  private maintenanceTimer: ReturnType<typeof setTimeout> | undefined
   private timerDue = 0
   private ownerRetry: CaptureRetry | undefined
   private running = false
@@ -171,9 +172,20 @@ export class BackupScheduler {
     this.scheduleCapture()
   }
 
+  scheduleMaintenance(work: () => void, bytes: number): void {
+    if (this.maintenanceTimer) return
+    const delay = Math.min(maximumRetryDelay, Math.max(captureDelay, bytes * 1000 / digestBytesPerSecond))
+    this.maintenanceTimer = setTimeout(() => {
+      this.maintenanceTimer = undefined
+      if (!this.running && (!this.timer || this.timerDue > performance.now())) work()
+    }, delay)
+    this.maintenanceTimer.unref()
+  }
+
   dispose(): string | undefined {
     let issue: string | undefined
     if (this.timer) clearTimeout(this.timer)
+    if (this.maintenanceTimer) clearTimeout(this.maintenanceTimer)
     const subscriptions = [...this.subscriptions.values()]
     this.subscriptions.clear()
     for (const subscription of subscriptions) {
