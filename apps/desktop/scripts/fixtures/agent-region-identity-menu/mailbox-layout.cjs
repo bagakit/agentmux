@@ -97,6 +97,18 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
       await waitFor(`${send}.textContent.includes('Send separate notification')`)
       assert.match(await evaluate(`${another}.querySelector('[data-mailbox-notification-action="inspect"]').textContent`), /^(Check|Refresh) receipt$/)
       await frame(width, theme, 'manual-reminder-unknown')
+      await evaluate(`${another}.scrollIntoView({block:'center',container:'nearest'})`)
+      await painted()
+      const visibleOutcome = await evaluate(`(() => {
+        const record = ${another}, viewport = ${content}.getBoundingClientRect()
+        return ['.composer-mailbox__row', '[data-mailbox-notification-action="inspect"]',
+          '[data-mailbox-notification-action="notify"]', '.composer-mailbox__notification-feedback'].every(selector => {
+          const bounds = record.querySelector(selector).getBoundingClientRect()
+          return bounds.height > 0 && bounds.top >= viewport.top && bounds.bottom <= viewport.bottom
+        })
+      })()`)
+      assert.equal(visibleOutcome, true, 'Read the original sender, receipt check, separate action and unconfirmed outcome together')
+      await frame(width, theme, 'manual-reminder-result')
     }
     const earlier = `([...${folder('inbox')}.querySelectorAll('button')].find(n=>n.textContent==='Read earlier messages'))`
     await reveal(earlier); await click(earlier); await waitFor(`${rows('inbox')}.length===27`)
