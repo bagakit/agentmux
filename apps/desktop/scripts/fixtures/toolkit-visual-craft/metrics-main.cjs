@@ -68,12 +68,29 @@ app.whenReady().then(async () => {
     await waitUntil(`document.querySelector('.fleet-output [data-sample-state=preview]')?.textContent.includes('Output 475 tok/s · Input 5,400 tok/s')`)
     win.webContents.sendInputEvent({ type:'mouseMove', x: 1, y: 1 })
     await capture('toolkit-fleet-narrow.png', 420, 680, 'light', 'fleet')
+    assert.equal(await read(`(() => {
+      const values = [...document.querySelectorAll('.fleet-output__rates dd small')].map(el => el.getBoundingClientRect().bottom)
+      return values.length === 3 && Math.max(...values) - Math.min(...values) <= 1
+    })()`), true, 'All three units stay aligned in a narrow window')
     await read("window.metricsScene('dark','footer')")
+    win.webContents.debugger.attach('1.3')
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+    await waitUntil('matchMedia("(prefers-reduced-motion: reduce)").matches')
+    await capture('toolkit-fleet-still.png', 920, 740, 'dark', 'fleet')
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] })
+    win.webContents.debugger.detach()
     await read("document.querySelector('.fleet-output .performance-trend').focus()")
     win.webContents.sendInputEvent({type:'keyDown',keyCode:'Left'})
     win.webContents.sendInputEvent({type:'keyUp',keyCode:'Left'})
     await waitUntil(`document.querySelector('.fleet-output [data-sample-state=selected]')?.textContent.includes('Input')`)
     await capture('toolkit-fleet-selected.png', 920, 740, 'dark', 'fleet')
+    assert.equal(await read(`(() => {
+      const plot = document.querySelector('.fleet-output .performance-trend')
+      const peak = plot.querySelector('.performance-trend__peak').getBoundingClientRect()
+      const { left, width } = plot.getBoundingClientRect()
+      const cursor = plot.querySelector('.performance-trend__cursor circle').getBoundingClientRect()
+      return Math.abs(cursor.width - cursor.height) < 1 && Math.floor((peak.left + peak.width / 2 - left) / width * 30) === 12
+    })()`), true, 'Round cursor and peak at the highest output bucket')
     for (const [sample, expected] of [['untimed', 'No matching engine timing'], ['partial', 'Partial coverage']]) {
       await read(`window.metricsScene('dark', 'footer', '${sample}')`)
       await read("document.querySelector('.performance-actions button').click()")
