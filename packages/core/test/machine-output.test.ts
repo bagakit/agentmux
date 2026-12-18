@@ -498,3 +498,34 @@ it('rebinds a changed native directory without mixing the previous watch or hot 
   await symlink(original, location)
   await expect(read(lease.signal)).resolves.toMatchObject({ sources: 1, outputTokens: 5 })
 })
+
+it('keeps hot reads alive without restarting a failed watch on every poll', async () => {
+  const file = join(codex, 'rollout-hot.jsonl')
+  await writeFile(file, jsonl(header('hot'), response(-1000, 'first', 4)))
+  const watch = vi.mocked(fs.watch).mockClear()
+  const native = watch.getMockImplementation()!
+  watch.mockImplementation(() => { throw Object.assign(new Error('watch unavailable'), { code: 'EMFILE' }) })
+  try {
+    await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 4, partial: true })
+    const attempts = watch.mock.calls.length
+    expect(attempts).toBeGreaterThan(0)
+    await appendFile(file, jsonl(response(0, 'second', 9)))
+    await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 13, partial: true })
+    expect(watch).toHaveBeenCalledTimes(attempts)
+  } finally { watch.mockImplementation(native) }
+  vi.mocked(Date.now).mockReturnValue(now + 160000)
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 13, partial: false })
+})
+
+it('applies the active limit to physical files, not hard links', async () => {
+  const files = Array.from({ length: 64 }, (_, i) => join(codex, 'rollout-' + i + '.jsonl'))
+  await Promise.all(files.map(async (file, i) => {
+    await writeFile(file, jsonl(header('source-' + i), response(-200, 'own', 1)))
+    await utimes(file, new Date(now - i), new Date(now - i))
+  }))
+  await link(files[0]!, join(codex, 'rollout-alias.jsonl'))
+  const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 64, outputTokens: 64, partial: false })
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 64, outputTokens: 64, partial: false })
+  expect(reads).toHaveBeenCalledTimes(64)
+})
