@@ -306,7 +306,7 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
 
     <div className="project-home__work">
       <ProjectOpenTabs spaceId={category.spaceId} positions={positions} />
-      {folder && hasPins ? <ProjectPinnedBranches project={folder} /> : null}
+      {folder && hasPins ? <ProjectPinnedBranches project={folder} visible={visible} snapshot={branchSnapshot} /> : null}
       {recent.length ? <section className="project-home__card" aria-label="Recent work">
         <div className="project-home__card-heading"><span><TopicIcon size={14} />Recent work</span></div>
         <div className="project-home__recent-list">

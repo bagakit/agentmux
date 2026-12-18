@@ -1,8 +1,8 @@
 import type { AgentMuxZoneFact } from '@agentmux/core/control'
 import type { GitDirectoryObservation, GitWorktreeEntry, GitWorktreesResult } from '@agentmux/git/types'
-import { isFolderWorkspace, type WorkspaceRecord } from '../../../shared/contracts'
+import { isFolderWorkspace, type WorkspaceBranchesSnapshot, type WorkspaceRecord } from '../../../shared/contracts'
 import { directoryIdentity } from '../../../shared/space-addresses'
-import { workspaceProjectId } from './workspace-projects'
+import { workspaceProjectId, type WorkspaceProject } from './workspace-projects'
 
 type Ready = Extract<GitWorktreesResult, { kind: 'ready' }>
 
@@ -14,6 +14,33 @@ export function folderInventoryWorkspace(spaceId: string, workspaces: readonly W
 }
 export function worktreeAtPath(entry: GitWorktreeEntry, path: string): boolean {
   return entry.path === path || entry.aliases.includes(path)
+}
+
+export function projectBranchCheckouts(project: WorkspaceProject, inventory: Exclude<GitWorktreesResult, { kind: 'unavailable' }> | null,
+  branches?: WorkspaceBranchesSnapshot | null) {
+  const byPath = new Map<string, string | null>()
+  const observed = inventory ?? branches
+  if (inventory?.kind === 'ready' && inventory.hostId === project.hostId &&
+      (inventory.repoPath === project.repoPath || inventory.worktrees.some(entry => entry.kind === 'main' && worktreeAtPath(entry, project.repoPath)))) {
+    for (const entry of inventory.worktrees) {
+      for (const path of [entry.path, ...entry.aliases]) {
+        byPath.set(path, byPath.has(path) || entry.detached || entry.kind === 'bare' ? null : entry.branch)
+      }
+    }
+  } else if (observed?.kind === 'git-repository' && observed.hostId === project.hostId && observed.repoPath === project.repoPath) {
+    for (const branch of observed.branches) {
+      if (branch.worktreePath) byPath.set(branch.worktreePath, branch.name)
+    }
+  }
+  const checkouts = new Map<string, WorkspaceRecord[]>()
+  for (const workspace of project.workspaces) {
+    const branch = observed ? byPath.get(workspace.path) : workspace.branch
+    if (!branch) continue
+    const list = checkouts.get(branch)
+    if (list) list.push(workspace)
+    else checkouts.set(branch, [workspace])
+  }
+  return checkouts
 }
 export function worktreeZones(entry: GitWorktreeEntry, hostId: string, zones: readonly AgentMuxZoneFact[]) {
   return zones.filter(zone => zone.kind !== 'unknown' && zone.hostId === hostId && zone.directoryPath !== null && worktreeAtPath(entry, zone.directoryPath))

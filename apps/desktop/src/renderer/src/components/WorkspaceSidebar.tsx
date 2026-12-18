@@ -346,7 +346,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         {overview?.pinnedTopics.length ? <PinnedProjectTopics entry={overview} depth={depth} onChangeIcon={changeIcon} /> : null}
         {category?.readError ? <div className="surface-inline-error" role="status">{category.readError}</div> : null}
         {folder && pinnedBranches?.length
-          ? <PinnedBranchRows surface="sidebar" project={folder} branches={pinnedBranches} depth={depth + 1} />
+          ? <PinnedBranchRows surface="sidebar" project={folder} branches={pinnedBranches} depth={depth + 1} visible={visible} />
           : null}
       </div>
     }}</ProjectPresence>
