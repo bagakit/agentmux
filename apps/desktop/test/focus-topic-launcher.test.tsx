@@ -382,7 +382,8 @@ it('opens a shared directory Topic from a display project without changing the r
   saved.graph.bindings.push({ zoneId: libraryZone, spaceId: folderSpace })
   await api.spatial.commit({ expectedRevision: saved.revision, graph: saved.graph })
   await useAppStore.getState().refreshSpatialState()
-  useAppStore.setState({ workbenchSpaceSelection: { spaceId: folderSpace, zoneId: libraryZone, workspaceId: library.id,
+  useAppStore.setState({ spaceZoneBindings: desktopBindingsFromSpatial(currentCoreSpatialGraph()!, useAppStore.getState().config),
+    workbenchSpaceSelection: { spaceId: folderSpace, zoneId: libraryZone, workspaceId: library.id,
     tabId: null, regionId: null, groupId: null, topicId: null } })
   const candidate = focusLauncherTargets(folderProject).find(item => item.zoneId === libraryZone)
   expect(candidate?.directoryTopic).toEqual({ topicId: libraryTopic, spaceId: librarySpace })
