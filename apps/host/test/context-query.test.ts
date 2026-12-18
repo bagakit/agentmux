@@ -27,11 +27,11 @@ const message = (id:string, extra:Partial<ContextSignal> = {}): ContextSignal =>
 const dispose: Array<() => unknown> = []
 afterEach(async () => { for (const close of dispose.splice(0).reverse()) await close() })
 
-async function fixture() {
+async function fixture(channel:Pick<UserContextChannel,'nativeAccount'> = {}) {
   const root = mkdtempSync(join(tmpdir(),'query-')), path = join(root,'archive.sqlite')
   dispose.push(() => rmSync(root,{ recursive:true,force:true }))
   const collect = vi.fn<UserContextChannel['collect']>()
-  const open = () => new ContextMux({ path, channels:[{ adapterId:one.adapterId,account:async () => one.accountId,collect }],
+  const open = () => new ContextMux({ path, channels:[{ adapterId:one.adapterId,account:async () => one.accountId,collect,...channel }],
     profile:async () => undefined, authorize:async () => target.spaceId })
   let owner = open()
   dispose.push(() => owner.close())
@@ -83,23 +83,27 @@ test.each(['live','dated'] as const)('keeps reply links out of metadata-only wit
   }
 })
 
-test('compiled query and around preserve the original reference across the local RPC and leave review untouched', async () => {
-  const f = await fixture()
-  await f.page(one,[message('same'),message('neighbor')])
-  await f.page(two,[message('same',{ at:4 })],true)
-  await f.owner.call('context.subscribe',grant,person)
-  f.collect.mockResolvedValueOnce({ events:[message('shared')],more:false,cursor:'private-sync' })
-  await f.owner.call('context.sync',{ subscriptionId:grant.subscriptionId },person)
-  const server = new AgentMuxControlServer({ socketPath:join(f.root,'cli.sock'),coreClients:() => [],userContext:f.owner })
+async function startCli({ root,owner }:{ root:string; owner:ContextMux }) {
+  const server = new AgentMuxControlServer({ socketPath:join(root,'cli.sock'),coreClients:() => [],userContext:owner })
   await server.start()
   dispose.push(() => server.stop())
-  const cli = async (name:string,input:unknown) => {
+  return async (name:string,input:unknown) => {
     const result = await runCompiledObjectCli(['--endpoint','unix:'+server.path,'context',name,'--input','-'],
-      objectCliEnvironment(f.root),JSON.stringify(input),30000)
+      objectCliEnvironment(root),JSON.stringify(input),30000)
     expect(result.code,result.stdout+result.stderr).toBe(0)
     expect(result.stdout).not.toContain('private-')
     return JSON.parse(result.stdout).result
   }
+}
+
+test('compiled query and around preserve the original reference across the local RPC and leave review untouched', async () => {
+  const sample = await fixture()
+  await sample.page(one,[message('same'),message('neighbor')])
+  await sample.page(two,[message('same',{ at:4 })],true)
+  await sample.owner.call('context.subscribe',grant,person)
+  sample.collect.mockResolvedValueOnce({ events:[message('shared')],more:false,cursor:'private-sync' })
+  await sample.owner.call('context.sync',{ subscriptionId:grant.subscriptionId },person)
+  const cli = await startCli(sample)
   const request = { sources,after:1 }
   const page = parseQueryResult(await cli('query',request),request)
   expect(page.sources).toMatchObject([{ source:one,coverage:'unknown' },{ source:two,coverage:'partial',more:true }])
@@ -108,11 +112,51 @@ test('compiled query and around preserve the original reference across the local
   const ref = page.items[0]!.ref
   const neighbors = parseAroundResult(await cli('around',{ ref }),{ ref })
   expect(neighbors.items.map(item => item.event.id)).toEqual(['same','neighbor','shared'])
-  expect((await f.owner.call('context.item',ref,person)).event).toEqual(message('neighbor'))
-  expect((await f.owner.call('context.events',{ subscriptionId:grant.subscriptionId },agent)).subscription)
+  expect((await sample.owner.call('context.item',ref,person)).event).toEqual(message('neighbor'))
+  expect((await sample.owner.call('context.events',{ subscriptionId:grant.subscriptionId },agent)).subscription)
     .toMatchObject({ reviewed:0,pending:true })
-  expect(f.collect).toHaveBeenCalledTimes(3)
+  expect(sample.collect).toHaveBeenCalledTimes(3)
 },60000)
+
+const nativeAccount = () => ({ namespace:'archive',accountId:'member' })
+
+test('collapses equal replies across CLI pages only after completing the earlier original in place', async () => {
+  const sample = await fixture({ nativeAccount })
+  const complete = message('reply',{ parentId:'parent',threadId:'topic' })
+  const references = [{ source:one,sequence:1 },{ source:two,sequence:2 }]
+  await sample.page(one,[message('reply',{ threadId:'topic' })])
+  await sample.page(two,[complete])
+  const partial = await sample.owner.call('context.query',{ sources },person)
+  expect(partial.items.map(item => item.ref)).toEqual(references)
+  await sample.page(one,[complete])
+  sample.restart()
+  for (const ref of references) {
+    const original = await sample.owner.call('context.item',ref,person)
+    expect(original.event).toStrictEqual(complete)
+  }
+  const cli = await startCli(sample)
+  for (const selected of [sources,[two,one]]) {
+    const request = { sources:selected,limit:1,parentId:'parent' }
+    const first = parseQueryResult(await cli('query',request),request)
+    expect(first).toMatchObject({ items:[{ ref:references[0] }],through:1,more:true })
+    const next = { ...request,after:first.through }
+    expect(parseQueryResult(await cli('query',next),next)).toMatchObject({ items:[],copies:1,through:2,more:false })
+  }
+  const single = await sample.owner.call('context.query',{ sources:[two] },person)
+  expect(single.items.map(item => item.ref)).toEqual([references[1]])
+})
+
+test('keeps different revisions, resource order and unpreviewed text apart even under metadata projection', async () => {
+  const sample = await fixture({ nativeAccount })
+  const prefix = 'x'.repeat(240)
+  await sample.page(one,[message('version',{ updatedAt:11 }),message('files',{ resources:['first','last'] }),
+    message('body',{ text:prefix+'first' })])
+  await sample.page(two,[message('version',{ updatedAt:12 }),message('files',{ resources:['last','first'] }),
+    message('body',{ text:prefix+'last' })])
+  const page = await sample.owner.call('context.query',{ sources,read:'metadata' },person)
+  expect(page.items.map(item => item.ref.sequence)).toEqual([1,2,3,4,5,6])
+  expect(page.copies).toBeUndefined()
+})
 
 test('exact references, original half-open time and arrival sequence survive edits, withdrawal and reopen', async () => {
   const f = await fixture()
@@ -200,7 +244,7 @@ test('shared neighbors stay in the live index and within the requested field sco
   expect(() => parseAroundResult(local,input,'summary')).toThrow()
 })
 
-test('a sparse page inspects a bounded prefix, resumes after a miss and reads no unrelated bodies', () => {
+function observedArchive(observe:(source:string,sequence:number) => void) {
   const root = mkdtempSync(join(tmpdir(),'cost-')), path = join(root,'context.sqlite')
   dispose.push(() => rmSync(root,{ recursive:true,force:true }))
   const store = new ContextStore(path)
@@ -210,20 +254,50 @@ test('a sparse page inspects a bounded prefix, resumes after a miss and reads no
   dispose.push(() => db.close())
   // Count actual payloads fetched by SQLite, including lookahead in a merge. The
   // temporary views keep the product's source and sequence columns indexed.
-  let reads = 0, unrelated = 0
-  db.function('observe',(source,data) => {
-    reads++
-    if (source === sourceKey(other)) unrelated++
+  db.function('observe',(source,sequence,data) => {
+    observe(String(source),Number(sequence))
     return data
   })
   for (const table of ['signals','personal_signals']) db.exec(`CREATE TEMP VIEW ${table} AS
-    SELECT seq,source,native,observe(source,data) AS data FROM main.${table}`)
+    SELECT seq,source,native,observe(source,seq,data) AS data FROM main.${table}`)
   const insert = db.prepare('INSERT INTO main.personal_signals(seq,source,native,data) VALUES(?,?,?,?)')
+  return { db,insert,info:(source:ContextSource) => store.sources.info(source) }
+}
+
+test('copy checks fetch only the selected earlier native candidate as unrelated history grows', () => {
+  const reads:number[] = []
+  const { db,insert,info } = observedArchive((_source,sequence) => reads.push(sequence))
+  const reply = message('reply',{ parentId:'parent',threadId:'topic' })
+  insert.run(1,sourceKey(one),reply.id,JSON.stringify(reply))
+  insert.run(5002,sourceKey(other),reply.id,JSON.stringify(reply))
+  insert.run(5003,sourceKey(two),reply.id,JSON.stringify(message('reply',{ threadId:'topic',parentId:'parent' })))
+  const check = () => {
+    reads.length = 0
+    const page = query(db,{ sources,after:5002,limit:1 },info,nativeAccount)
+    expect(page).toMatchObject({ items:[],through:5003,copies:1,more:false })
+    expect(reads).toEqual([5003,1])
+  }
+  check()
+  db.prepare(`WITH RECURSIVE seq(position) AS (VALUES(2) UNION ALL SELECT position+1 FROM seq WHERE position<=5000)
+    INSERT INTO main.signals(seq,source,native,data) SELECT position,?,position,json_set(?,'$.id',CAST(position AS TEXT)) FROM seq`)
+    .run(sourceKey(one),JSON.stringify(reply))
+  check()
+  db.exec(`UPDATE main.personal_signals SET data='{' WHERE seq=1`)
+  const uncertain = query(db,{ sources,after:5002,limit:1 },info,nativeAccount)
+  expect(uncertain.items.map(item => item.ref)).toEqual([{ source:two,sequence:5003 }])
+  expect(uncertain.copies).toBeUndefined()
+})
+
+test('a sparse page inspects a bounded prefix, resumes after a miss and reads no unrelated bodies', () => {
+  let reads = 0, unrelated = 0
+  const { db,insert,info } = observedArchive(source => {
+    reads++
+    if (source === sourceKey(other)) unrelated++
+  })
   for (let i=1;i<=101;i++) {
     const event = message(String(i),i === 101 ? { mentions:['hit'] } : {})
     insert.run(i,sourceKey(i%2 ? one : two),event.id,JSON.stringify(event))
   }
-  const info = (source:ContextSource) => store.sources.info(source)
   const check = () => {
     reads = unrelated = 0
     const page = query(db,{ sources,mention:'hit' },info)
