@@ -10,6 +10,7 @@ import type { WorkbenchProjectionSelection } from './workbench-projection'
 export type FocusContextAccess = {
   identity: { runtimeId: string | null; agentSessionId: string }
   locations: readonly { source: SpaceMountRecord; tabId: string; regionId: string; reference?: WorkbenchProjectionSelection; originalPosition?: SourceAgentLocation['position'] }[]
+  inputTarget?: import('../../../shared/space-mount').SpaceMountMemberTarget
   session?: SessionSnapshot
   /** Last exact member metadata for reading identity, never live control. */
   retainedSession?: SessionSnapshot

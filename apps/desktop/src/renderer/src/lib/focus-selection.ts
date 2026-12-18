@@ -1,0 +1,89 @@
+import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
+import { formatSessionAddress } from './agent-address'
+import { focusContextIdentityKey } from './focus-context-identity'
+import type { FocusContext } from './focus-context'
+import { originalSourceInputOwnerKey } from './original-space-navigation'
+import { selectedAgentSession } from './session-presentation'
+import { copyTextToClipboard } from './clipboard-copy'
+import { useAppStore } from '../store'
+
+/** Keep the identity witnessed at check time, without retaining a live card or its history. */
+export type SelectedFocusAgent = AgentMuxFocusContextReference & {
+  name: string
+  sid: string | undefined
+  source?: { runtimeId: string | null; agentSessionId: string }
+}
+export function selectFocusAgent(context: FocusContext): SelectedFocusAgent {
+  const source = context.access?.identity
+  return { hostId: context.hostId, contextId: context.id, name: context.name,
+    sid: source?.agentSessionId ?? context.control?.agentSessionId, ...(source ? { source } : {}) }
+}
+
+export function focusSelectionReferences(selection: ReadonlyMap<string, AgentMuxFocusContextReference>) {
+  return [...selection.keys()].sort().map(key => {
+    const { hostId, contextId } = selection.get(key)!
+    return { hostId, contextId }
+  })
+}
+
+export function focusRecipients(selection: ReadonlyMap<string, SelectedFocusAgent>) {
+  const agents = new Map<string, SelectedFocusAgent>()
+  for (const [key, agent] of selection) {
+    const identity = agent.sid ? focusContextIdentityKey(agent.hostId, agent.sid) : key
+    if (!agents.has(identity)) agents.set(identity, agent)
+  }
+  return [...agents.values()]
+}
+
+export async function copyFocusAgents(agents: readonly SelectedFocusAgent[]) {
+  const { reportError } = useAppStore.getState()
+  const links: string[] = []
+  for (const agent of agents) {
+    if (!agent.sid) {
+      reportError(new Error(`Cannot confirm the Agent link for ${agent.name}. Refresh its identity and try again. The clipboard is unchanged.`))
+      return false
+    }
+    // A mounted Source shares the same Runtime-qualified identity as its individual menu.
+    links.push(agent.source ? JSON.stringify(agent.source) : formatSessionAddress(agent.sid))
+  }
+  return copyTextToClipboard(links.join('\n'), reportError)
+}
+
+export type QueryReceipt = 'Queued' | 'Not queued' | 'Check conversation'
+
+/** One ordinary conversation input per original Agent. Never answer a native question or take a draft. */
+export function queueFocusQuery(agents: readonly SelectedFocusAgent[], text: string, sources: readonly FocusContext[],
+  onIssue: (agent: SelectedFocusAgent, error: unknown) => void) {
+  const results = new Map<SelectedFocusAgent, QueryReceipt>()
+  const mounted = new Map<string, FocusContext>()
+  if (agents.some(agent => agent.source)) {
+    for (const context of sources) mounted.set(focusContextIdentityKey(context.hostId, context.id), context)
+  }
+  for (const agent of agents) {
+    const { hostId, contextId, sid, source } = agent
+    const state = useAppStore.getState()
+    const reject = (error: unknown) => onIssue(agent, error)
+    results.set(agent, 'Not queued')
+    if (!sid) continue
+    try {
+      let queued: boolean
+      if (source) {
+        const access = mounted.get(focusContextIdentityKey(hostId, contextId))?.access
+        const member = access?.inputTarget, session = access?.session
+        if (!member || !source.runtimeId || member.target.runtimeId !== source.runtimeId || member.target.agentSessionId !== sid ||
+          session?.kind !== 'agent' || session.control.agentSessionId !== sid || session.control.run.runId !== member.target.expectedRun.runId) continue
+        queued = state.send(originalSourceInputOwnerKey(source.runtimeId, sid), text, reject, 'manual', undefined,
+          { taskDelivery: true, originalSession: session, originalMember: member })
+      } else {
+        const session = selectedAgentSession(state.sessions, { hostId, sessionId: sid, presentationSessionId: contextId })
+        if (!session) continue
+        queued = state.send(session.id, text, reject, 'manual', undefined, { taskDelivery: true })
+      }
+      if (queued) results.set(agent, 'Queued')
+    } catch (error) {
+      results.set(agent, 'Check conversation')
+      reject(error)
+    }
+  }
+  return results
+}

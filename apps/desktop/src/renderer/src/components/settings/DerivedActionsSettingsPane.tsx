@@ -2,7 +2,7 @@ import { semanticIconComponent, type SemanticIconId } from '@agentmux/client-ui/
 import { ComposerTextarea, Switch, TextInput } from '@agentmux/client-ui/input'
 import {
   AGENT_BUILT_IN_DERIVED_ACTIONS, AGENT_DERIVED_ACTION_LIMITS, agentDeriveDefinition, allowsAgentDerivedExecutor, parseAgentDerivedActionFields, resolveAgentDeriveCatalog,
-  type AgentDeriveDefinition,
+  type AgentDeriveDefinition, type AgentTaskPresetId,
   type AgentBuiltInDerivedActionId, type AgentDerivedAction, type AgentDerivedActionsConfig, type AgentDerivedActionSourceCount
 } from '@agentmux/core/agent-derived-actions'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -154,7 +154,31 @@ function newId(label: string, taken: Set<string>) {
   return id
 }
 
-/** One library: official actions you can show or hide, and your own actions you edit. Saving writes both together. */
+function FocusPresetInstruction({ id, atLimit, onCopy }: {
+  id: AgentTaskPresetId; atLimit: boolean; onCopy(instruction: string): void
+}) {
+  const [recipient, setRecipient] = useState<'new-agent' | 'mote'>('new-agent')
+  const agentText = agentTaskPresetPrompt(id, 'new-agent')
+  const moteText = agentTaskPresetPrompt(id, 'mote')
+  const instruction = recipient === 'mote' ? moteText : agentText
+  return <section className="derived-actions__block" aria-label="Preset instruction">
+    <div className="derived-actions__preset-heading">
+      <h4>Instruction</h4>
+      {agentText !== moteText ? <div role="group" aria-label="Preview recipient">
+        <Button type="button" aria-pressed={recipient === 'new-agent'} onClick={() => setRecipient('new-agent')}>Agent</Button>
+        <Button type="button" aria-pressed={recipient === 'mote'} onClick={() => setRecipient('mote')}>Mote</Button>
+      </div> : null}
+    </div>
+    <div className="derived-actions__preset-text" tabIndex={0} key={recipient}>{instruction}</div>
+    <div className="derived-actions__actions">
+      <Button type="button" disabled={atLimit} onClick={() => onCopy(instruction)}>
+        <DerivedIcon size={13} /> Customize a copy</Button>
+      <small>Start with this instruction for multiple Agents. The preset stays unchanged.</small>
+    </div>
+  </section>
+}
+
+/** Fixed Focus presets share the catalog but never enter the editable config by reference. */
 export function DerivedActionsSettingsPane({ config, active, onSave }: {
   config: AppConfig
   active: boolean
@@ -188,6 +212,8 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
   }
   const catalog = resolveAgentDeriveCatalog({ actions: drafts, hidden: [...hidden.value] })
   const officials = catalog.filter(item => item.kind === 'built-in')
+  const presets = catalog.filter(item => item.kind === 'preset')
+  const preset = presets.find(item => `preset:${item.id}` === selected)
   const owned = catalog.filter(item => item.kind === 'custom')
   const official = officials.find(item => item.id === selected)
   const handoffChoices = official?.handoffChoices ?? []
@@ -204,9 +230,9 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
   const deleted = Object.keys(resource.expected).filter(id => !Object.hasOwn(resource.value, id)).length
 
   useEffect(() => {
-    if (official || custom) return
+    if (official || preset || custom) return
     setSelected(AGENT_BUILT_IN_DERIVED_ACTIONS[0].id)
-  }, [official, custom])
+  }, [official, preset, custom])
   useEffect(() => { if (focusName.current) { nameInput.current?.focus(); focusName.current = false } }, [selected])
 
   function open(id: string, fromRow = false) { setSelected(id); openEditor(fromRow) }
@@ -214,11 +240,12 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
     returnToLibrary(() => Array.from(library.current?.querySelectorAll<HTMLButtonElement>('[data-derived-action-id]') ?? [])
       .find(row => row.dataset.derivedActionId === id) ?? null)
   }
-  function add(start?: Pick<Draft, 'label' | 'base' | 'instruction'>) {
+  function add(start?: Pick<Draft, 'label' | 'base' | 'instruction' | 'sourceCount'>) {
     if (atLimit) return
     const label = start?.label ?? ''
     const id = newId(label || 'action', new Set([...Object.keys(resource.value), ...Object.keys(resource.expected)]))
-    resource.setValue(current => ({ ...current, [id]: { id, label, base: start?.base ?? 'new-agent', instruction: start?.instruction ?? '' } }))
+    resource.setValue(current => ({ ...current, [id]: { id, label, base: start?.base ?? 'new-agent', instruction: start?.instruction ?? '',
+      ...(start?.sourceCount ? { sourceCount: start.sourceCount } : {}) } }))
     focusName.current = true
     open(id)
   }
@@ -280,8 +307,8 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
   const titleInPageHeader = useSettingsDetailHeading(active && matrix ? {
     title: 'Support matrix', backLabel: 'Derived actions', onBack: closeMatrix, focusTitle: true,
     description: 'Compare targets and how each action starts. Availability depends on the Provider and destination.'
-  } : active && narrow && view === 'editor' && (official || custom) ? {
-    title: official?.label ?? (savedAction ? nameOf(savedAction) : 'New action'),
+  } : active && narrow && view === 'editor' && (official || preset || custom) ? {
+    title: official?.label ?? preset?.label ?? (savedAction ? nameOf(savedAction) : 'New action'),
     backLabel: 'Derived actions', onBack: () => showLibrary(selected)
   } : null)
   const back = titleInPageHeader ? null : <Button type="button" className="prompt-editor__back" onClick={() => showLibrary(selected)}><BackIcon size={13} /> Back to actions</Button>
@@ -291,7 +318,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
       {!titleInPageHeader ? <Button type="button" onClick={closeMatrix}><BackIcon size={13} /> Back to actions</Button> : null}
       <DerivedActionMatrix catalog={catalog} defaults={handoff.value.defaults} changed={changed} problems={problems} />
     </> : <div className="settings-pane-toolbar prompt-workbench__toolbar">
-      <span className="settings-resource-count">{officials.length + drafts.length} editable actions</span>
+      <span className="settings-resource-count">{catalog.length} actions</span>
       {atLimit && <span role="status">Limit of {AGENT_DERIVED_ACTION_LIMITS.actions} custom actions. Remove one to add another.</span>}
       <Button ref={focusOnReturn} type="button" data-derived-matrix="" onClick={() => setMatrix(true)}><MatrixIcon size={13} /> Support matrix</Button>
       <Button type="button" variant="primary" onClick={() => add()} disabled={atLimit}><AddIcon size={13} /> Add action</Button>
@@ -303,6 +330,8 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
           <p className="derived-actions__section">Official <span>{officials.length}</span></p>
           {officials.map(action => row(action.id, action.label, action.description, OFFICIAL_ICONS[action.id],
             action.hidden ? { hidden: true, status: 'hidden' } : changed.has(`built-in:${action.id}`) ? { status: 'unsaved' } : {}))}
+          <p className="derived-actions__section">Focus presets <span>{presets.length}</span></p>
+          {presets.map(item => row(`preset:${item.id}`, item.label, item.description, semanticIconComponent(agentTaskPresetIcon(item.id))))}
           <p className="derived-actions__section">Yours <span>{drafts.length}</span></p>
           {owned.map(({ action: draft, flow }) => row(draft.id, nameOf(draft), flow === 'fork' ? 'Forks with your instruction' : 'Your instruction with the original work', DerivedIcon,
             problems.has(draft.id) ? { status: 'invalid' } : changed.has(`custom:${draft.id}`) ? { status: 'unsaved' } : {}))}
@@ -337,6 +366,14 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
         </section> : null}
         {official.flow === 'takeover' ? <div className="derived-actions__actions"><Button type="button" disabled={atLimit} onClick={() => add({ label: 'Take over with a note', base: 'new-agent', instruction: 'Continue the original work. Before you start, ' })}>
           <DerivedIcon size={13} /> Start your own from this</Button><small>Keeps the full original context; you add the instruction.</small></div> : null}
+      </section> : preset ? <section key={selected} ref={editor} tabIndex={-1} onFocusCapture={() => rememberFocus('editor')}
+        className="prompt-settings-card prompt-editor derived-actions__editor" aria-label={preset.label} data-derived-editor={selected}>
+        {back ? <div className="prompt-editor__heading">{back}</div> : null}
+        {identity(semanticIconComponent(agentTaskPresetIcon(preset.id)), 'Focus preset', titleInPageHeader ? null : <h3 className="derived-actions__title">{preset.label}</h3>)}
+        <p className="derived-actions__lead">{preset.description}</p>
+        <small>In Focus, open a group menu or right-click selected Agents. Choose one recipient to work with the selected context.</small>
+        <FocusPresetInstruction id={preset.id} atLimit={atLimit} onCopy={instruction =>
+          add({ label: `${preset.label} · Copy`, base: 'new-agent', sourceCount: 'multiple', instruction })} />
       </section> : custom ? <section ref={editor} tabIndex={-1} onFocusCapture={() => rememberFocus('editor')} className="prompt-settings-card prompt-editor derived-actions__editor" aria-label={`Edit ${nameOf(custom)}`}
         aria-describedby={activeProblem ? `${describedBy}-problem` : undefined} data-derived-editor={custom.id}>
         {back ? <div className="prompt-editor__heading">{back}</div> : null}

@@ -1,4 +1,5 @@
-import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
+import { selectFocusAgent, type SelectedFocusAgent } from '../lib/focus-selection'
+import { FocusSelectionTools } from './FocusSelectionTools'
 import type { WorkfaceClickTiming } from '../lib/renderer-event-clock'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
@@ -91,7 +92,6 @@ import { workbenchNavigationTabs } from '../lib/workbench-navigation-catalog'
 import { createFocusListActivity, focusListActivityKey } from '../lib/focus-list-activity'
 import { FocusListActivityContext, FocusListActivitySource } from './FocusCommunicationFeedback'
 
-const ClearSearchIcon = semanticIconComponent('action.close')
 const DisclosureIcon = semanticIconComponent('navigation.disclosure')
 const ThemeObjectTeamIcon = semanticIconComponent('object.team')
 const WorkfacesIcon = semanticIconComponent('object.tab')
@@ -795,12 +795,17 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   }
   // An Agent can belong to several scan groups. A search option or reveal has one presented occurrence.
   const revealScanId = separateReveal ? undefined : revealedLanes?.[0]?.id
-  const [deriveSelection, setDeriveSelection] = useState<ReadonlyMap<string, AgentMuxFocusContextReference>>(() => new Map())
-  const toggleDeriveSelection = useCallback((context: FocusContext) => setDeriveSelection(selection => {
-    const key = focusContextIdentityKey(context.hostId, context.id)
+  const [deriveSelection, setDeriveSelection] = useState<ReadonlyMap<string, SelectedFocusAgent>>(() => new Map())
+  const clearSelection = useCallback(() => setDeriveSelection(new Map()), [])
+  const toggleDeriveSelection = useCallback((context: FocusContext, range?: readonly FocusContext[]) => setDeriveSelection(selection => {
+    const remove = selection.has(focusContextIdentityKey(context.hostId, context.id))
     const next = new Map(selection)
-    if (next.has(key)) next.delete(key)
-    else next.set(key, { hostId: context.hostId, contextId: context.id })
+    for (const row of range ?? [context]) {
+      if (row.kind !== 'agent') continue
+      const key = focusContextIdentityKey(row.hostId, row.id)
+      if (remove) next.delete(key)
+      else if (!next.has(key)) next.set(key, selectFocusAgent(row))
+    }
     return next
   }), [])
   const laneRows = (lane: typeof boardLanes[number], heading: ReactNode, compact = false) => {
@@ -901,8 +906,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           <FocusFilters value={filters} onChange={changeFilters} onInspectChange={setInspectingFilters} visible={taskSearchVisible} onClear={clearLocalFilters}
             onHistory={() => search.startHistory()} historyAvailable={Boolean(trimmedQuery)} search={search.field} options={filterOptions} />
           {!mapMode ? <FocusScanActions active={taskScanVisible} {...orderControls} onRefreshCards={() => setCardOrderRevision(value => value + 1)} onOpenLocation={onSelectLocation} /> : null}
-          {!mapMode && deriveSelection.size ? <button type="button" className="focus-derive-selection-clear" onClick={() => setDeriveSelection(new Map())}
-            aria-label={`Clear Derive selection, ${deriveSelection.size} selected`}>{deriveSelection.size} selected <ClearSearchIcon size={12} aria-hidden="true" /></button> : null}
           </>}
         </div>
       </div>
@@ -913,6 +916,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       cards={boardActive && !list && !!selectedCreationKey}>
     <div ref={focusLayoutRef} className="global-focus-layout" data-addressing-map={mapMode || undefined}>
       <div className="global-board-main global-focus-main" data-agent-reveal={!mapMode && !workfaceScan && agentReveal ? true : undefined}>
+      <FocusSelectionTools active={boardActive && !mapMode} selection={deriveSelection} clear={clearSelection} sources={sourceFacts.contexts}>
       {sourceFacts.readers}
       {!workfaceScan ? <FocusActiveFiltersBar value={filters} projectNames={projectNameById} onChange={changeFilters} onClearFilters={() => setAllTimelineProjects(false)} /> : null}
       {workfaceScan && visible && onOpenWorkface ? <FocusWorkfaces catalog={navigationCatalog} workspaces={config?.workspaces ?? NO_WORKFACE_WORKSPACES}
@@ -954,6 +958,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           <FocusRetainedProjects projects={pastProjects} total={pastProjects.length} onRead={readProjectHistory} />
         </div></FocusSavedHistory>
       </div>}
+      </FocusSelectionTools>
       </div>
     {showWorkspace ? <><div
       className="focus-workspace-resize-handle"

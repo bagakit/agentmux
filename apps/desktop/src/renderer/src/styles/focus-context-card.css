@@ -63,9 +63,44 @@
   .focus-derive-selection__mark { forced-color-adjust: none; border-color: ButtonText; }
   .focus-derive-selection input:checked + .focus-derive-selection__mark { background: Highlight; border-color: Highlight; color: HighlightText; }
 }
-.focus-derive-selection-clear { display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; padding: 3px var(--sp-2);
-  border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text-2); font: inherit; cursor: pointer; }
-.focus-derive-selection-clear:hover, .focus-derive-selection-clear:focus-visible { color: var(--text); border-color: var(--line); }
+.focus-batch {
+  display: flex; align-items: center; align-self: center; flex: none; box-sizing: border-box;
+  gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); margin-block: var(--sp-2); max-width: calc(100% - var(--sp-3));
+  color: var(--text-2); font-size: var(--fs-meta); border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface-2); box-shadow: var(--elev-1);
+}
+.global-focus-surface:has(> .focus-workspace-stage[data-host='focus']) .focus-batch { visibility: hidden; }
+.focus-batch strong { padding-inline: var(--sp-2) var(--sp-4); border-inline-end: 1px solid var(--line); font-weight: 550; color: var(--text); white-space: nowrap; }
+.focus-batch > button {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; gap: var(--sp-2); height: 26px;
+  border: 0; border-radius: var(--radius-sm); padding-inline: var(--sp-2); background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.focus-batch > .focus-batch__query { color: var(--green); }
+.focus-batch > button:is(:hover, :focus-visible) { background: var(--surface-3); }
+.focus-batch > button:focus-visible { outline: 1px solid var(--focus-line); }
+@container focus-main (max-width: 410px) {
+  .focus-batch { gap: var(--sp-1); }
+  .focus-batch > button:not(.focus-batch__query) span { display: none; }
+}
+@container focus-main (max-width: 300px) {
+  .focus-batch { padding-inline: var(--sp-1); gap: 0; }
+  .focus-batch > button span { display: none; }
+}
+@container focus-main (max-width: 206px) {
+  .focus-batch strong { padding-inline: var(--sp-1); }
+  .focus-batch > button { padding-inline: var(--sp-1); min-width: 22px; }
+  .focus-batch strong span { display: none; }
+}
+.focus-query-agents + .agent-task-review__instruction textarea:read-only { background: var(--surface-1); color: var(--text-2); }
+.focus-query-agents { list-style: none; margin: 0; padding: 0; max-height: min(28vh, 220px); overflow: auto; }
+.focus-query-agents li {
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); padding-block: var(--sp-2);
+  border-bottom: 1px solid var(--line-soft); font-size: var(--fs-meta); overflow-wrap: anywhere;
+}
+.focus-query-agents li > span { min-width: 0; }
+.focus-query-agents li > span + span { color: var(--green); text-align: end; max-width: 55%; }
+.focus-query-agents li > span[data-issue] { color: var(--amber); }
+.focus-query-agents small { display: block; color: var(--text-3); font-size: var(--fs-micro); }
 .focus-context__copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 :is(.focus-context__identity, .focus-context__pending-heading) { display: flex; align-items: baseline; min-width: 0; gap: var(--sp-2); }
 :is(.focus-context__identity, .focus-context__pending-heading) strong { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: var(--fs-meta); font-weight: 600; }

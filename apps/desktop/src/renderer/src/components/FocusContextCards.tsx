@@ -111,7 +111,7 @@ const FocusCardGrid = memo(function FocusCardGrid({ lookup, contexts, viewport, 
   lookup: FocusCardLookup['get']
   groupChanges?: { forCard(context: FocusContext): FocusGroupChange | undefined; acknowledge(change: FocusGroupChange): void }
   deriveSelection?: ReadonlyMap<string, AgentMuxFocusContextReference>
-  onToggleDerive?: (context: FocusContext) => void
+  onToggleDerive?: (context: FocusContext, range?: readonly FocusContext[]) => void
   creation?: FocusAgentCreations | undefined
   selectedCreations?: ReturnType<typeof focusSelectedCreations> | undefined
   creationRows?: ReadonlyMap<string, FocusCreationRow> | undefined
@@ -136,6 +136,28 @@ const FocusCardGrid = memo(function FocusCardGrid({ lookup, contexts, viewport, 
   sections?: ReadonlyMap<string, FocusTopicHeading> | undefined
 }) {
   const grid = useRef<HTMLDivElement>(null)
+  const anchor = useRef<string | null>(null)
+  const selectionInputs = useRef({ contexts, deriveSelection, onToggleDerive, pinPlacement })
+  useLayoutEffect(() => {
+    selectionInputs.current = { contexts, deriveSelection, onToggleDerive, pinPlacement }
+    if (!deriveSelection?.size) anchor.current = null
+  }, [contexts, deriveSelection, onToggleDerive, pinPlacement])
+  const toggleRow = useCallback((context: FocusContext, extend: boolean) => {
+    const { contexts, deriveSelection, onToggleDerive, pinPlacement } = selectionInputs.current
+    const key = contextKey(context)
+    if (extend && anchor.current && deriveSelection?.has(anchor.current)) {
+      // Use the order of this grid, including its active sort and collapsed branches.
+      const rows = pinPlacement ? pinPlacement.entries.filter(entry => entry.mode !== 'both').map(entry => entry.context) : contexts
+      const from = rows.findIndex(row => contextKey(row) === anchor.current)
+      const to = rows.findIndex(row => contextKey(row) === key)
+      if (from >= 0 && to >= 0 && from !== to) {
+        onToggleDerive?.(context, rows.slice(Math.min(from, to), Math.max(from, to) + 1))
+        return
+      }
+    }
+    anchor.current = key
+    onToggleDerive?.(context)
+  }, [])
   const cardHeight = list ? 34 : focusCardTrackHeight(replyLines), viewportMargin = cardHeight * 2
   const slots = useRef(new Map<string, CardSlot>())
   const added = useRef(new Set<CardSlot>())
@@ -288,7 +310,7 @@ const FocusCardGrid = memo(function FocusCardGrid({ lookup, contexts, viewport, 
       incomingKind={incoming?.kind} incomingTitle={incoming?.title} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
       branch={branch} hasTree={hasTree} related={!selected && Boolean(creationRelatedKeys?.has(key))}
       onToggleCreation={branch ? onToggleCreation : undefined} onOpenRelated={branch ? onOpenRelated : undefined}
-      checked={deriveSelection?.has(key)} onToggleDerive={onToggleDerive}
+      checked={deriveSelection?.has(key)} onToggleDerive={onToggleDerive ? toggleRow : undefined}
       menuSelection={deriveSelection && deriveSelection.size > 1 && deriveSelection.has(key) ? deriveSelection : undefined}
       change={change} onAcknowledge={groupChanges?.acknowledge} onSelect={onSelect} /></Fragment>
   })}</div>
@@ -319,7 +341,7 @@ type CardProps = Pick<ComponentProps<typeof FocusContextCardBody>,
   onAcknowledge: ((change: FocusGroupChange) => void) | undefined
   onToggleCreation: ((key: string) => void) | undefined
   onOpenRelated: ((context: FocusContext) => void) | undefined
-  onToggleDerive: ((context: FocusContext) => void) | undefined
+  onToggleDerive: ((context: FocusContext, extend: boolean) => void) | undefined
 }
 
 /** Keep placement, placeholder and viewport state local to one card. Passing the
@@ -377,8 +399,15 @@ const FocusCardSlot = memo(function FocusCardSlot({
     data-focus-agent-host={context.control?.hostId ?? context.hostId} data-focus-agent-session={context.control?.agentSessionId ?? context.id}
     data-focus-presentation-session={context.id} data-focus-agent-selected={primary && selected ? 'true' : undefined}
     data-focus-creation-related={related || undefined}>
-    {primary && context.kind === 'agent' && checked !== undefined && onToggleDerive ? <label className="focus-derive-selection">
-      <input type="checkbox" aria-label={`Select ${context.name} for Derive`} checked={checked} onChange={() => onToggleDerive(context)} />
+    {primary && context.kind === 'agent' && checked !== undefined && onToggleDerive ? <label className="focus-derive-selection"
+      title="Shift-click to select a range in this group" onContextMenu={event => {
+        event.preventDefault()
+        event.stopPropagation()
+        const button = reveal(event.currentTarget.parentElement as HTMLDivElement)
+        button?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: event.clientX, clientY: event.clientY }))
+      }}>
+      <input type="checkbox" aria-label={`Select ${context.name}`} checked={checked}
+        onChange={event => onToggleDerive(context, (event.nativeEvent as MouseEvent).shiftKey)} />
       <span className="focus-derive-selection__mark" aria-hidden="true"><SelectedIcon size={11} /></span>
     </label> : null}
     {full ? <FocusContextCardBody {...body} identity={identity} resolveIdentity={showPosition ? undefined : () => lookup(cardKey)} incoming={incoming} onSelect={select} pinControl={pinControl} compact={shortcut} summaryActive={active}

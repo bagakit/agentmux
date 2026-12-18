@@ -650,6 +650,7 @@ function projectSourceCandidate(candidate: Candidate, ordinary: FocusSourceMembe
   }
   const access: FocusContextAccess = { reveal, identity: { runtimeId: candidate.runtimeId ?? null, agentSessionId: candidate.sid },
     locations: candidate.locations, ...(session ? { session } : {}),
+    ...(session && candidate.target ? { inputTarget: candidate.target } : {}),
     ...(current?.session ? { retainedSession: current.session } : {}),
     observation: session ? 'current' : current?.session?.kind === 'agent' && candidate.target &&
       current.session.control.run.runId !== candidate.target.target.expectedRun.runId ? 'changed' : candidate.target ? 'unavailable' : 'unconfirmed',

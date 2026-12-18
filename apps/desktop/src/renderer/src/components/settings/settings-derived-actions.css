@@ -105,3 +105,12 @@
   .derive-matrix__heading { display: block; color: var(--text-3); margin-bottom: var(--sp-1); }
   .derive-matrix__route + .derive-matrix__route { margin-top: var(--sp-1); }
 }
+
+.derived-actions__preset-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; }
+.derived-actions__preset-heading [role='group'] { display: flex; gap: var(--sp-1); }
+.derived-actions__preset-heading button[aria-pressed='true'] { color: var(--green); background: color-mix(in srgb, var(--green) 10%, var(--surface-2)); }
+.derived-actions__preset-text {
+  max-block-size: min(42vh, 26rem); padding: var(--sp-4); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--surface-1); color: var(--text); font-size: var(--fs-body); line-height: 1.65; border-radius: var(--radius); user-select: text;
+}
+.derived-actions__preset-text:focus-visible { outline: 1px solid var(--focus-line); }

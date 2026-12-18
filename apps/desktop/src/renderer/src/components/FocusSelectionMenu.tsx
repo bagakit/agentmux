@@ -1,6 +1,8 @@
 import * as ContextMenu from '@radix-ui/react-context-menu'
-import { useRef, useState, type ReactNode } from 'react'
+import { useContext, useRef, useState, type ReactNode } from 'react'
 import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
+import { focusSelectionReferences } from '../lib/focus-selection'
+import { CopyAgentsIcon, FocusSelectionActions, QueryIcon } from './FocusSelectionTools'
 import { FocusGroupDiscussion } from './FocusGroupDiscussion'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import '../styles/focus-project-menu.css'
@@ -9,6 +11,8 @@ export function FocusSelectionMenu({ selection, open, onOpenChange, onRestoreFoc
   selection: ReadonlyMap<string, AgentMuxFocusContextReference>; open: boolean; onOpenChange(open: boolean): void
   onRestoreFocus?: (() => void) | undefined; children: ReactNode
 }) {
+  const actions = useContext(FocusSelectionActions)
+  const [commands, setCommands] = useState(actions)
   const origin = useRef<HTMLElement>(null)
   const escape = useRef(false)
   const [references, setReferences] = useState<readonly AgentMuxFocusContextReference[]>()
@@ -16,7 +20,8 @@ export function FocusSelectionMenu({ selection, open, onOpenChange, onRestoreFoc
   return <><ContextMenu.Root modal={false} open={open} onOpenChange={next => {
     if (next) {
       escape.current = false
-      setReferences([...selection.keys()].sort().map(key => selection.get(key)!))
+      setCommands(actions)
+      setReferences(focusSelectionReferences(selection))
     }
     onOpenChange(next)
   }}>
@@ -30,7 +35,7 @@ export function FocusSelectionMenu({ selection, open, onOpenChange, onRestoreFoc
       }))
     }}>{children}</ContextMenu.Trigger>
     {open ? <DocumentOverlayPortal component={ContextMenu.Portal}>
-      <ContextMenu.Content role="dialog" aria-label={`Derive from ${references?.length ?? selection.size} selected Agents`}
+      <ContextMenu.Content role="dialog" aria-label={`Actions for ${references?.length ?? selection.size} selected Agents`}
         className="tab-context-menu focus-derive-menu" data-focus-has-derive="" collisionPadding={8}
         onKeyDownCapture={event => { if (event.key === 'Tab') event.stopPropagation() }}
         onEscapeKeyDown={() => { escape.current = true }}
@@ -42,6 +47,15 @@ export function FocusSelectionMenu({ selection, open, onOpenChange, onRestoreFoc
           }
           escape.current = false
         }}>
+        {commands ? <>
+          <ContextMenu.Item className="tab-context-menu__item" data-query-selected="" onSelect={() => commands.compose(origin.current)}>
+            <QueryIcon size={14} /><span>Send query…</span>
+          </ContextMenu.Item>
+          <ContextMenu.Item className="tab-context-menu__item" data-copy-selected="" onSelect={commands.copy}>
+            <CopyAgentsIcon size={14} /><span>Copy Agent links</span>
+          </ContextMenu.Item>
+          <ContextMenu.Separator className="tab-context-menu__separator" />
+        </> : null}
         <div ref={setContainer} />
       </ContextMenu.Content>
     </DocumentOverlayPortal> : null}
