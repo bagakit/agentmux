@@ -480,7 +480,9 @@
     "schedule-cli-discovery": "packages/core/test/schedule-cli-discovery.test.ts",
     "schedule-request-identity": "packages/core/test/continuous-progress-scheduler.test.ts",
     "machine-output": "packages/core/test/machine-output.test.ts",
-    "output-throughput": "packages/core/test/output-throughput.test.ts"
+    "output-throughput": "packages/core/test/output-throughput.test.ts",
+    "usage-lookback": "packages/core/test/native-jsonl-recent-changes.test.ts",
+    "decode-timing": "packages/core/test/decode-timing.test.ts"
   },
   "coverage": {
     "performance": [
@@ -583,7 +585,8 @@
       "nested-prompts",
       "input-handoff-index",
       "machine-output",
-      "output-throughput"
+      "output-throughput",
+      "usage-lookback"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -699,7 +702,8 @@
       "nested-prompts",
       "input-gate-recovery",
       "input-handoff-index",
-      "input-handoff-crash"
+      "input-handoff-crash",
+      "decode-timing"
     ],
     "memory": [
       "automation-inventory",
@@ -725,8 +729,9 @@
       "run-tool-metrics",
       "hosted-replay-backpressure",
       "message-field-cost",
-      "nested-prompts"
+      "nested-prompts",
+      "usage-lookback"
     ]
   },
-  "revision": "3b68ff5f6d2faf6123a00ef3b327518fd3c5296577870fcb874181eb98713191"
+  "revision": "0a1a22c0ba10e9fed1861de2b32d34e66a0cf90a01429af94378cb3a77fde269"
 }
