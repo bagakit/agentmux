@@ -2,8 +2,15 @@ import { warmCandidates } from './helpers/reusable-shell-candidates'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act, Profiler } from 'react'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
+import { readNoteDocument } from '@agentmux/client-ui/note/note-document'
+import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
+import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import type { Editor } from '@tiptap/core'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({ session }: any) => <div data-warm-session={session.id} /> }))
 import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
@@ -17,6 +24,7 @@ import { encodeSemanticReference, expandSemanticReferences } from '@agentmux/cli
 import type { NoteCreationReceipt } from '../src/renderer/src/lib/note-creation'
 import { agentCreationFixture } from './helpers/agent-creation-fixture'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { chooseField } from './helpers/selection-field'
 
 const dom = composerDOM()
 const initialLauncher = useLauncherState.getState()
@@ -49,10 +57,10 @@ beforeEach(() => {
     agentComposerDrafts: { [healthy.id]: 'Healthy unsent message' }, launcherNameDrafts: {}, launcherOptionDrafts: {},
     sessions: [healthy], warmTerminals: { [warmTerminalKey('local', _hygiene_fixturePath("repo"))]: [{ key: warmTerminalKey('local', _hygiene_fixturePath("repo")), ownerLauncherId: groupOwner, session: warm, ready: Promise.resolve(warm) }] },
     detectExecutors: vi.fn().mockResolvedValue(undefined), executorDetections: {}, pendingAgentLaunches: {}, recoveryCandidates: [],
-    providerCatalog: [
+    providerCatalogsByHost: { local: [
       { id: 'codex', launchOptions: [{ id: 'mode', label: 'Mode', choices: [{ id: 'review', label: 'Review mode' }] }] },
       { id: 'alternate', launchOptions: [{ id: 'mode', label: 'Mode', choices: [{ id: 'inspect', label: 'Inspect mode' }] }] }
-    ] as any, error: null, errorNoticeContext: null })
+    ] as any }, error: null, errorNoticeContext: null })
   vi.spyOn(api.sessions, 'stop').mockResolvedValue(undefined)
   vi.spyOn(api.sessions, 'launchTerminal').mockRejectedValue(new Error('A healthy shell must be reused'))
 })
@@ -78,10 +86,7 @@ async function closeOptions() { if (document.querySelector('.launch-refine__pane
 async function mode(value: string) {
   await options()
   const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Mode"]')!
-  await act(async () => trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: false })))
-  const choice = document.querySelector<HTMLElement>(`[role="menuitemradio"][data-value="${value}"]`)!
-  expect(choice).not.toBeNull()
-  await act(async () => choice.click())
+  await chooseField(trigger, value)
 }
 async function name(field: 'Agent' | 'Tab', value: string) {
   await options()
@@ -113,7 +118,8 @@ function preservedWorkfaces() {
 }
 function launchResult(id: string) {
   const session = composerSession(id)
-  return { created: agentCreationFixture(session), projectionFailures: [], session, timeline: { agentSessionId: id, revision: 0, items: [] } }
+  const { continuity: _private, continuityOperations: _operations, ...created } = agentCreationFixture(session)
+  return { created, projectionFailures: [], session, timeline: { agentSessionId: id, revision: 0, items: [] } }
 }
 
 describe('first Launcher input ownership', () => {
@@ -161,7 +167,8 @@ describe('first Launcher input ownership', () => {
     expect(dom.container.querySelector('[data-phase="launching"]')).not.toBeNull()
     expect(launch.mock.calls[0]![0]).toMatchObject({ prompt: expandSemanticReferences(rawPrompt), launchOptions: allOptions.codex,
       agentSessionId: pending.tab.regions[pending.regionId]!.kind === 'agent' ? (pending.tab.regions[pending.regionId] as any).sessionId : undefined })
-    await act(async () => reject(new Error('Controlled first native launch failure')))
+    await act(async () => reject(Object.assign(new Error('Controlled first native launch failure'),
+      { controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })))
     expect(bound().regionId).toBe(pending.regionId); expect(editor()).not.toBe(oldEditor)
     expect(documentDraft(editor().getJSON())).toBe(rawPrompt)
     await options()
@@ -188,7 +195,8 @@ describe('first Launcher input ownership', () => {
     await act(async () => { retry = useAppStore.getState().retryCreatedNote(pending.launcherId) })
     expect(write).toHaveBeenCalledTimes(1)
     expect(write.mock.calls[0]![0]).toBe(receipt.target.workspaceId)
-    expect(JSON.parse(write.mock.calls[0]![1].content).noteId).toBe(receipt.noteId)
+    const note = readNoteDocument(write.mock.calls[0]![1].content)
+    expect(note.status === 'valid' && note.note.noteId).toBe(receipt.noteId)
     const retrying = useLauncherState.getState().drafts[pending.launcherId]!.noteCreation!
     expect(retrying.intentId).toBe(receipt.intentId)
     expect(retrying.target.workspacePath).toBe(receipt.target.workspacePath)
@@ -205,11 +213,31 @@ describe('first Launcher input ownership', () => {
   })
 
   it('consumes only attached request inputs and returns to an empty Group without resurrecting its submitted primary draft', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'amux-empty-group-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+    const owner = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
+    await owner.commit({ expectedRevision: 0, graph: desktopSpatialGraph(useAppStore.getState(), []) })
+    vi.spyOn(api.spatial, 'read').mockImplementation(() => owner.readForLayout())
+    vi.spyOn(api.spatial, 'commit').mockImplementation(input => owner.commit(input))
+    vi.spyOn(api.spatial, 'retainLabels').mockImplementation(input => owner.retainDisplayLabels(input))
+    vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => owner.subscribe(listener))
+    vi.spyOn(api.spatial, 'renameLabel').mockImplementation(input => owner.mutateDisplayLabel(input, {
+      actor: { kind: 'device', id: 'private-device', verified: true }, source: 'desktop-ui', entryPoint: 'spatial:renameLabel',
+      transport: 'electron-ipc', location: { windowId: 'private-window' }
+    }))
+    const warmTerminals = useAppStore.getState().warmTerminals
+    useAppStore.setState({ warmTerminals: {} })
+    await initializeSpatialControlFixture()
+    useAppStore.setState({ warmTerminals })
     let resolve!: (result: ReturnType<typeof launchResult>) => void
     const launch = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(() => new Promise(done => { resolve = done }))
     await dom.render(<GroupOwner />); await enterInputs(); await dom.click('.launcher-launch-button')
+    await act(async () => vi.waitFor(() => expect(launch).toHaveBeenCalledOnce()))
     const pending = bound(), requestId = launch.mock.calls[0]![0].agentSessionId!
-    await act(async () => resolve(launchResult(requestId)))
+    await act(async () => {
+      resolve(launchResult(requestId))
+      await vi.waitFor(() => expect(bound().state.tabs[pending.tabId]?.name).toBe('My tab'))
+    })
     expect(dom.container.querySelector('[data-phase="attached"]')?.getAttribute('data-session')).toBe(requestId)
     expect(bound().state.agentComposerDrafts[pending.regionId]).toBeUndefined()
     expect(bound().state.launcherNameDrafts[pending.regionId]).toBeUndefined()

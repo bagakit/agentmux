@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { chooseField } from './helpers/selection-field'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -45,9 +46,7 @@ it('a planned foreign Agent keeps its identity separate from the project and nev
   expect(detail.textContent).toContain('project-runtime'); expect(detail.textContent).toContain('agent-runtime')
 })
 async function choose(value: string) {
-  await act(async () => dom.container.querySelector('[aria-label="Agent runs on"]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })))
-  const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.dataset.value === value)!
-  expect(option).toBeDefined(); await act(async () => option.click())
+  await chooseField(dom.container.querySelector<HTMLElement>('[aria-label="Agent runs on"]')!, value)
 }
 
 it('the same-runtime Source arrangement keeps the already confirmed project startup directory', async () => {
@@ -178,7 +177,8 @@ it('Reach preparation uses the original A owner and home without registering an 
   expect(dom.container.textContent).toContain('Only the optional Source contract read was denied')
   expect(f.calls.filter(item => item.method === 'executors').map(item => item.input)).toEqual([
     { hostId: 'local', expectedRuntimeId: f.a.identity.runtimeId, agentHostId: 'local' },
-    { hostId: 'local', expectedRuntimeId: f.a.identity.runtimeId, agentHostId: 'local', executorId: 'original-A-executor' } ])
+    { hostId: 'local', expectedRuntimeId: f.a.identity.runtimeId, agentHostId: 'local', executorId: 'original-A-executor' },
+    { hostId: 'local', expectedRuntimeId: f.a.identity.runtimeId, agentHostId: 'local', executorId: 'original-A-executor', checkAvailability: true } ])
   await act(async () => button('Launch').click()); await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
   const input = launch.mock.calls[0]![0]
   expect(input).toMatchObject({ hostId: 'local', workspacePath: '/original/A/home', executorId: 'original-A-executor', executorRevision: 'A-original-revision',

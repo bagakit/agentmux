@@ -94,6 +94,7 @@ it.each([
   window.localStorage.clear()
   const restorePopover = installNativePopover()
   const f = spaceNewTabFixture(composerConfig, composerSession(), 'original-runtime')
+  vi.spyOn(api.sessions, 'timeline').mockResolvedValue({ agentSessionId: f.session.id, revision: 1, items: [] })
   const neighbor = createWorkbenchTab('neighbor-tab', { kind: 'launcher', regionId: 'neighbor-region', workspaceId: f.tab.workspaceId })
   neighbor.space = { spaceId: f.spaceId, zoneId: f.zoneId }
   const first = createWorkspaceLayout('original-group', [neighbor.id, f.tab.id])
@@ -126,6 +127,7 @@ it.each([
     expect(before.layouts[f.tab.workspaceId]).toBe(layout)
     expect(layout.groups[0]!.activeTabId).toBe(neighbor.id)
     expect(before.workbenchSpaceSelection).toMatchObject({ tabId: reference.tabId, groupId: reference.groupId, regionId: reference.regionId })
+    await act(async () => vi.dynamicImportSettled())
     const focus = container.querySelector('.focused-tab-workspace')!
     expect(focus).not.toBeNull()
     expect(focus.getAttribute('data-focus-tab-id')).toBe(f.tab.id)
