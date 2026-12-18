@@ -48,6 +48,7 @@ import { ConfirmationDialog } from './ConfirmationDialog'
 import { SidebarToggleChrome, WindowSidebarLayoutContext } from './TopRowChrome'
 import { PinnedBranchRows } from './ProjectPinnedBranches'
 import { matchesProjectQuery, matchesSpaceQuery, navigateSpaceTree } from '../lib/space-tree-navigation'
+import type { ProjectPathMatch } from '../lib/project-path-hints'
 import { folderLastActivityAt } from '../lib/space-folder-icon-recency'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 
@@ -190,8 +191,8 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const selectedProjectId = workbenchSpaceSelection?.sourceRuntimeId && workbenchSpaceSelection.spaceId
     ? sourceFolders.originals.get(spaceMountKey({ runtimeId: workbenchSpaceSelection.sourceRuntimeId, spaceId: workbenchSpaceSelection.spaceId }))?.id ?? activeProjectId
     : activeProjectId
-  function projectTarget(project: GroupProject) {
-    const preferred = project.workspaces.find(workspace => workspace.id === activeWorkspaceId)?.id ?? project.preferredWorkspaceId
+  function projectTarget(project: GroupProject, matchedWorkspaceId?: string) {
+    const preferred = matchedWorkspaceId ?? project.workspaces.find(workspace => workspace.id === activeWorkspaceId)?.id ?? project.preferredWorkspaceId
     const preferredWorkspace = project.workspaces.find(workspace => workspace.id === preferred)
     const sourceFacts = preferredWorkspace ? (sourceFolders.byWorkspace.get(preferred) ?? [])
       .filter(fact => sourceFolderMatchesWorkspace(fact, preferredWorkspace)) : []
@@ -199,7 +200,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       originalSource: sourceFacts.length === 1 ? sourceFacts[0] : undefined }
   }
 
-  async function openProject(project: GroupProject) {
+  async function openProject(project: GroupProject, matchedWorkspaceId?: string) {
     try {
       if (project.original) {
         const folder = originalGroupFolder(useAppStore.getState().mountedSpaceInputs, project.id, currentCoreSpatialGraph())
@@ -207,7 +208,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         mesh.openRetained(folder)
         return
       }
-      const { preferred, originalSource } = projectTarget(project)
+      const { preferred, originalSource } = projectTarget(project, matchedWorkspaceId)
       const carrier = originalSource?.carrierHostId ?? sourceFolders.carrier?.id
       const keepBoardOpen = mainSurface === 'board'
       if (originalSource && carrier) {
@@ -247,7 +248,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     }
   }
 
-  function projectRow({ project, depth, children }: ProjectRailNode<SpaceProject>, parentKey: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, pathHint: string | undefined) {
+  function projectRow({ project, depth, children }: ProjectRailNode<SpaceProject>, parentKey: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, match: ProjectPathMatch) {
     const collapsed = disclosure?.expanded === false
     return <ProjectPresence key={project.id} workspaces={project.workspaces} hidden={collapsed ? children : undefined} visible={visible}>{(projectSessions, lastActivityAt) => {
       const sessionCount = projectSessions.length
@@ -274,11 +275,11 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       const memberships = projectGroupsFor(projectGroups, project.id)
       const groupNames = memberships.map(group => group.name).join(', ')
       const related = associations.related.get(project.id) ?? []
-      const active = project.id === activeProjectId
-      const path = displayPath(project.repoPath, project.hostId)
+      const active = project.id === activeProjectId && (!match.workspaceId || match.workspaceId === activeWorkspace?.id)
+      const path = match.workspaceId && match.hint ? match.hint : displayPath(project.repoPath, project.hostId)
       const { folder, overview } = project
       const { preferred, branch, sourceFacts, originalSource } = folder
-        ? projectTarget(folder) : { preferred: undefined, branch: null, sourceFacts: [], originalSource: undefined }
+        ? projectTarget(folder, match.workspaceId) : { preferred: undefined, branch: null, sourceFacts: [], originalSource: undefined }
       const category = overview?.category
       const managed = category?.categoryId !== undefined ? category : undefined
       const canEdit = managed && managed.hostId === 'local' && config?.hosts.some(host => host.id === managed.hostId && host.kind === 'local')
@@ -301,7 +302,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       return <div data-space-folder={project.id}
         className={`project-rail-folder-block${showPinnedGroup ? ' project-rail-folder-block--pinned' : ''}`}>
         <ProjectRailRow folder={project} projectIcon={managed && projectOverviewIconTarget(managed)}
-          path={path} deviceLabel={deviceLabel} pathHint={pathHint} branch={branch} icons={icons}
+          path={path} deviceLabel={deviceLabel} pathHint={match.hint} branch={branch} icons={icons}
           workspaceId={preferred} registeredWorkspaceId={folder?.preferredWorkspaceId}
           lastActivityAt={lastActivityAt} visible={visible} disclosure={disclosure}
           depth={depth} active={active || overviewActive || launcherDestination} current={active || (!folder && overviewActive)}
@@ -317,7 +318,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
           data-original-source-space={originalSource?.spaceId}
           {...(active ? { 'data-active-workspace-id': activeWorkspaceId } : {})}
           {...(activity.working > 0 ? { 'data-running': 'true' } : {})}
-          onClick={folder ? () => void openProject(folder) : openOverview}
+          onClick={folder ? () => void openProject(folder, match.workspaceId) : openOverview}
           badge={folder ? null : topics}
           accessory={<>{folder && topics}{related.length > 0 ? <IconButton type="button" className="project-association"
             aria-label={`Related projects for ${project.name}`} title={`Related Git projects\n${related.map(id => {

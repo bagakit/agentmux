@@ -45,13 +45,22 @@ export function projectPathHints(rows: readonly Row[]) {
   return (name: string, path: string) => hints.get(JSON.stringify([name.toLocaleLowerCase(), path]))
 }
 
-export function projectPathHint(query: string, context: string, row: Row, displayed: string,
-  hints: ReturnType<typeof projectPathHints>, members: readonly Row[] = [], display: (path: string) => string = path => path) {
+export type ProjectPathMatch = { hint: string | undefined; workspaceId?: string }
+
+export function projectPathMatch(query: string, context: string, row: Row, displayed: string,
+  hints: ReturnType<typeof projectPathHints>, members: readonly (Row & { id: string })[] = [],
+  display: (path: string) => string = path => path): ProjectPathMatch {
   if (query.trim() && !matchesSpaceQuery(query, context, row.name)) {
-    for (const member of [row, ...members]) {
-      const path = member === row ? displayed : display(member.path)
-      if (matchesSpaceQuery(query, context, row.name, member.path, path)) return path
+    if (matchesSpaceQuery(query, context, row.name, row.path, displayed)) return { hint: displayed }
+    let match: ProjectPathMatch | undefined
+    for (const member of members) {
+      if (member.path === row.path) continue
+      const path = display(member.path)
+      if (!matchesSpaceQuery(query, context, row.name, member.path, path)) continue
+      if (match) return { hint: hints(row.name, displayed) }
+      match = { hint: path, workspaceId: member.id }
     }
+    if (match) return match
   }
-  return hints(row.name, displayed)
+  return { hint: hints(row.name, displayed) }
 }

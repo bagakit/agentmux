@@ -1,5 +1,5 @@
 import type { SpaceProject } from '../lib/space-projects'
-import { projectPathHints, projectPathHint } from '../lib/project-path-hints'
+import { projectPathHints, projectPathMatch, type ProjectPathMatch } from '../lib/project-path-hints'
 import type { OriginalFolderIndexEntry, OriginalFolderSpace } from '../../../shared/space-mount'
 import { useMemo, type ReactNode } from 'react'
 import { filterProjectRail, projectRailTree, type ProjectRailNode } from '@agentmux/client-ui/project-rail-tree'
@@ -130,7 +130,7 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
   deviceLabel?: string
   catalog?: DirectoryCatalog | undefined
   configured?: SpaceProject[]
-  configuredRow?(node: ProjectRailNode<SpaceProject>, parent: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, pathHint: string | undefined): ReactNode
+  configuredRow?(node: ProjectRailNode<SpaceProject>, parent: string, disclosure: ProjectDisclosure | undefined, deviceLabel: string, match: ProjectPathMatch): ReactNode
   visible?: boolean
   meshRoutes?: readonly string[] | undefined
   runtimeId?: string | undefined
@@ -198,16 +198,16 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
         if (!source) {
           const display = (path: string) => displayPath(path, project.hostId)
           const path = display(project.repoPath)
-          const hint = projectPathHint(navigation.query, context, { name: project.name, path: project.repoPath },
+          const match = projectPathMatch(navigation.query, context, { name: project.name, path: project.repoPath },
             path, hints, project.workspaces, display)
           const { entry } = project
-          if (!entry || !catalog) return configuredRow?.(node, parent, disclosure, deviceLabel, hint)
+          if (!entry || !catalog) return configuredRow?.(node, parent, disclosure, deviceLabel, match)
           const { target, resource } = entry
           const choose = !isBound(entry) && navigation.byHost.get(target.hostId)?.has(spaceMountKey(target.reference))
           const folder = { name: choose ? 'Choose workspace…' : resource.name,
             hostId: originalPathHost(target.reference.runtimeId, resource.hostId),
             repoPath: isBound(entry) ? entry.resource.repoPath ?? resource.path : resource.path }
-          return <ProjectRailRow folder={folder} original={entry} path={path} pathHint={hint} deviceLabel={deviceLabel}
+          return <ProjectRailRow folder={folder} original={entry} path={path} pathHint={match.hint} deviceLabel={deviceLabel}
             icons={icons} onChangeIcon={onChangeIcon} branch={isBound(entry) ? entry.resource.branch ?? null : null}
             navigationId={project.id} parentId={parent} depth={depth} active={false} disclosure={disclosure}
             workspaceId={isBound(entry) ? originalSourceWorkspaceId(entry.target) : project.id} aria-busy={catalog.selected === entry || undefined}
@@ -226,7 +226,7 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
           const carrier = fact.carrierHostId ?? navigation.carrier?.id
           return <ProjectRailRow key={fact.zoneId} folder={folder} path={path} deviceLabel={deviceLabel}
             {...(carrier ? { original: { target: targetFor(fact, carrier), resource } } : {})}
-            pathHint={projectPathHint(navigation.query, context, resource, path, hints)} branch={resource.branch ?? null} icons={icons}
+            pathHint={projectPathMatch(navigation.query, context, resource, path, hints).hint} branch={resource.branch ?? null} icons={icons}
             navigationId={JSON.stringify([source.key, fact.zoneId])} parentId={parent} depth={depth}
             active={active} disabled={!carrier}
             disclosure={index === 0 ? disclosure : undefined} workspaceId={originalSourceWorkspaceId(targetFor(fact))}
