@@ -339,40 +339,43 @@ it('uses half-open work intervals and the current endpoint, reverting to the rai
   expect([...reads.keys()].sort()).toEqual([original.id, peer.id].sort())
 })
 
+function routePoints(line: SVGPathElement) {
+  const numbers = line.getAttribute('d')!.match(/-?[\d.]+/g)!.map(Number)
+  return numbers.flatMap((x, i) => i % 2 ? [] : [{ x, y: numbers[i + 1]! }])
+}
+
+const timelineEndpoint = (key: string, id: string) =>
+  <div className="recent-focus__track" data-focus-timeline-key={key} data-focus-timeline-id={id}>
+    <div className="recent-focus__lane"><button className="recent-focus__working" data-working-entered-at={10}
+      data-working-through={95} data-run-id={key} data-work-end="state-change" /></div>
+  </div>
+
 it.each([false, true])('routes across a third lane without reading its clips or moving the arrow in time (up=%s)', async up => {
   const { reads } = timelineGeometry(true)
   const edge = { kind: 'communication' as const, sender: 'Sender', recipient: 'Recipient', sent: 1, received: 0,
     from: up ? 'b' : 'a', to: up ? 'a' : 'b', coverage: 'one event', origin: { at: 50 } }
   const scope = { edges: [edge], cards: true, notice: null, setTracks() {} }
   const range = { start: 0, end: 100 }
-  const endpoint = (key: string, id: string) =>
-    <div className="recent-focus__track" data-focus-timeline-key={key} data-focus-timeline-id={id}>
-      <div className="recent-focus__lane"><button className="recent-focus__working" data-working-entered-at={10}
-        data-working-through={95} data-run-id={key} data-work-end="state-change" /></div>
-    </div>
   const render = async (start: number, end: number, marker?: number) => {
     await dom.render(<FocusRelations.Provider value={scope}>
       <div className="recent-focus__viewport">
         <div className="recent-focus__time-scale" />
         <div className="recent-focus__tracks">
           <FocusTimelineConnections range={range} />
-          {endpoint('a', original.id)}
+          {timelineEndpoint('a', original.id)}
           <div className="recent-focus__track" data-focus-timeline-id="middle">
             <div className="recent-focus__track-content"><div className="recent-focus__lane">
               <button className="recent-focus__working" data-working-entered-at={start} data-working-through={end}>Review</button>
               {marker !== undefined && <button className="recent-focus__message" data-display-fraction={marker} />}
             </div></div>
           </div>
-          {endpoint('b', peer.id)}
+          {timelineEndpoint('b', peer.id)}
         </div>
       </div>
     </FocusRelations.Provider>)
     await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
   }
-  const points = () => {
-    const numbers = relationLine('communication')!.getAttribute('d')!.match(/-?[\d.]+/g)!.map(Number)
-    return numbers.flatMap((x, i) => i % 2 ? [] : [{ x, y: numbers[i + 1]! }])
-  }
+  const points = () => routePoints(relationLine('communication')!)
   const clock = 148 + 500 / 2
   await render(37, 83)
   expect(relationLine('communication')?.dataset.timelineAt).toBe('50')
@@ -405,6 +408,70 @@ it.each([false, true])('routes across a third lane without reading its clips or 
   expect([...dom.container.querySelectorAll<HTMLElement>('[data-link-preview]')].map(c => c.dataset.runId)).toEqual(['a', 'b'])
   expect(geometry).not.toHaveBeenCalled()
   expect([...reads.keys()].sort()).toEqual([original.id, peer.id].sort())
+})
+
+it.each(['left', 'right'])('separates opposite messages in the %s gap and inspects the stroke under the pointer', async side => {
+  const { reads } = timelineGeometry(true)
+  const left = side === 'left'
+  const messages = [50, 53].map((at, index) => ({ key: 'event-' + at, messageId: 'message-' + at, at, from: index ? 'b' : 'a',
+    senderSessionId: index ? peer.id : original.id, recipientSessionId: index ? original.id : peer.id }))
+  const edge = { kind: 'communication' as const, sender: 'A', recipient: 'B', sent: 1, received: 1,
+    from: 'a', to: 'b', coverage: 'original messages', messages }
+  const scope = { edges: [edge], cards: true, notice: null, setTracks() {} }
+  await dom.render(<FocusRelations.Provider value={scope}>
+    <div className="recent-focus__viewport">
+      <div className="recent-focus__time-scale" />
+      <div className="recent-focus__tracks">
+        <FocusTimelineConnections range={{ start: 0, end: 100 }} />
+        {timelineEndpoint('a', original.id)}
+        <div className="recent-focus__track" data-focus-timeline-id="middle">
+          <div className="recent-focus__lane"><button className="recent-focus__working"
+            data-working-entered-at={left ? 40 : 10} data-working-through={left ? 90 : 60} /></div>
+        </div>
+        {timelineEndpoint('b', peer.id)}
+      </div>
+    </div>
+  </FocusRelations.Provider>)
+  const svg = dom.container.querySelector<SVGSVGElement>('.recent-focus__connections')!
+  const links = Array.from(svg.querySelectorAll<SVGPathElement>('[data-timeline-message-id]'))
+  expect(links.map(line => line.dataset.timelineMessageId)).toEqual(['message-50', 'message-53'])
+  const routes = links.map((line, i) => {
+    const points = routePoints(line)
+    const x = 148 + messages[i]!.at * 5
+    expect([points[0]!.x, points.at(-1)!.x]).toEqual([x, x])
+    expect(Math.sign(points.at(-1)!.y - points.at(-2)!.y)).toBe(i ? -1 : 1)
+    const stem = (left ? Math.min : Math.max)(...points.map(p => p.x))
+    if (left) expect(stem).toBeLessThan(148 + 40 * 5)
+    else expect(stem).toBeGreaterThan(148 + 60 * 5)
+    return { stem, seam: i ? points.at(-2)!.y : points[1]!.y }
+  })
+  // Keep time order on the verticals. The outer arc starts closer to
+  // the clip, so the inner run turns before reaching the outer stem.
+  expect(routes[1]!.stem - routes[0]!.stem).toBeGreaterThanOrEqual(10)
+  expect((routes[1]!.seam - routes[0]!.seam) * (left ? 1 : -1)).toBeGreaterThanOrEqual(2)
+  expect([...reads.entries()]).toEqual([[original.id, 2], [peer.id, 2]])
+
+  // Both transparent 10px strokes cover both horizontal runs here.
+  const hoverX = left ? 370 : 430
+  const lane = dom.container.querySelector<HTMLElement>('.recent-focus__lane')!
+  const geometry = vi.spyOn(svg, 'getBoundingClientRect')
+  Object.defineProperty(svg, 'createSVGPoint', { value: () => new DOMPoint() })
+  for (const selector of ['.focus-creation-hit', '.focus-creation-underlay']) {
+    const radius = selector === '.focus-creation-hit' ? 5 : 1.5
+    svg.querySelectorAll(selector).forEach((path, i) => Object.defineProperty(path, 'isPointInStroke', {
+      value: (p: DOMPoint) => Math.abs(p.y - routes[i]!.seam) <= radius
+    }))
+  }
+  for (const [index, { seam }] of routes.entries()) {
+    await act(async () => {
+      lane.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+      const move = new PointerEvent('pointermove', { bubbles: true })
+      Object.defineProperties(move, { offsetX: { value: hoverX - 148 }, offsetY: { value: seam - 26 } })
+      lane.dispatchEvent(move)
+    })
+    expect(links.map(line => line.parentElement!.hasAttribute('data-preview'))).toEqual([index === 0, index === 1])
+  }
+  expect(geometry).not.toHaveBeenCalled()
 })
 
 it('links distinct journal messages in both directions while keeping only the unresolved balance on the rail', async () => {
@@ -527,6 +594,9 @@ it('resolves close messages on zoom and previews only the focused event of a rep
   await show(40, 60)
   const links = () => Array.from(dom.container.querySelectorAll<SVGPathElement>('[data-timeline-message-id]'))
   expect(links().map(line => line.dataset.timelineMessageId)).toEqual(['message-50', 'message-51'])
+  // At 25px apart two inward turns would share the space between the tips.
+  expect(Math.max(...routePoints(links()[0]!).map(p => p.x))).toBeCloseTo(398)
+  expect(Math.min(...routePoints(links()[1]!).map(p => p.x))).toBeCloseTo(423)
   expect(queries.mock.calls.filter(([name]) => name === 'recent-focus__working')).toHaveLength(1)
   await show(30, 70)
   expect(queries.mock.calls.filter(([name]) => name === 'recent-focus__working')).toHaveLength(1)

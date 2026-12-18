@@ -106,7 +106,7 @@ describe('Recent Focus timeline', () => {
     expect(onSelect).toHaveBeenCalledWith('one')
   })
 
-  it.each(['same', 'text', 'source', 'image', 'gap', 'prefix', 'acronym'])('shares a narrow caption only for adjacent identical text clips (%s)', async variant => {
+  it.each(['same', 'text', 'source', 'image', 'gap', 'prefix', 'acronym', 'compact'])('shares a narrow caption only for adjacent identical text clips (%s)', async variant => {
     let measure: (width: number) => void
     vi.stubGlobal('ResizeObserver', class {
       private targets = new Set<Element>()
@@ -127,6 +127,7 @@ describe('Recent Focus timeline', () => {
     // with either a 4.7 px seam or a 14.1 px gap.
     const starts = Array.from({ length: 4 }, (_, i) => 2.75 - i * (variant === 'gap' ? .5 : .375))
     const text = variant === 'prefix' ? '已完成索引检查' : '验证会话恢复'
+    const compact = ['Render SVGZ', '未提交', 'Patch build', 'Patch token']
     const items: AgentTimelineItem[] = starts.flatMap((start, i) => {
       const alternate = i % 2 === 1
       const at = ago(start - .125)
@@ -136,7 +137,10 @@ describe('Recent Focus timeline', () => {
             ...(variant === 'image' && alternate && { displayHasImage: true as const }) }
       return [
         activity('run' + i, start, 'working', i ? 'done' + (i - 1) : undefined),
-        { ...record, updatedAt: at, content: variant === 'acronym' ? (alternate ? 'Check CSS' : 'Fix PNG') : variant === 'prefix' && alternate ? '已完成草稿修复' : variant === 'text' && alternate ? '检查历史' : text },
+        { ...record, updatedAt: at, content: variant === 'compact' ? compact[i]!
+          : variant === 'acronym' ? (alternate ? 'Check CSS' : 'Fix PNG')
+          : variant === 'prefix' && alternate ? '已完成草稿修复'
+          : variant === 'text' && alternate ? '检查历史' : text },
         activity('done' + i, start - .3125, 'done', 'run' + i)
       ]
     })
@@ -150,6 +154,24 @@ describe('Recent Focus timeline', () => {
     expect(clips).toHaveLength(4)
     expect(shared().map(node => node.textContent)).toEqual(variant === 'same' ? [text + '×4'] : [])
     if (variant !== 'same') {
+      if (variant === 'compact') {
+        const titles = () => clips.map(clip => clip.textContent)
+        expect(titles()).toEqual(['SVGZ', '未提交', 'build', 'token'])
+        await act(async () => measure(220))
+        expect(titles()).toEqual(['SVGZ', '未提交', 'build', 'token'])
+        for (const [index, clip] of clips.entries()) {
+          expect(clip.getAttribute('aria-label')).toContain(compact[index]!)
+          await act(async () => clip.focus())
+          expect(document.activeElement).toBe(clip)
+          const reading = document.getElementById(clip.getAttribute('aria-describedby')!)
+          expect(reading?.textContent).toContain(compact[index]!)
+          await act(async () => clip.click())
+          expect(onSelect).toHaveBeenNthCalledWith(index + 1, 'one')
+        }
+        await act(async () => measure(900))
+        expect(titles()).toEqual(compact)
+        expect(document.activeElement).toBe(clips.at(-1))
+      }
       if (variant === 'acronym') {
         await act(async () => measure(180))
         expect(clips.map(clip => clip.textContent)).toEqual(['PNG', 'CSS', 'PNG', 'CSS'])
