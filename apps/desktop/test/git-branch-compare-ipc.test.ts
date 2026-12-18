@@ -1,7 +1,7 @@
 import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
 import { testAppDocumentSources } from "./helpers/app-document-fixture"
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
@@ -18,6 +18,7 @@ const fixture = vi.hoisted(() => ({
   invokes: [] as Array<{ channel: string; values: unknown[] }>,
   sender: { id: 1, isDestroyed: () => false, send: vi.fn(), once: vi.fn(), off: vi.fn(), session: { flushStorageData: vi.fn() } }
 }))
+vi.mock('../src/preload/theme-bootstrap', () => ({ projectInitialTheme: () => () => {} }))
 vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn() },
   app: { getPath: () => fixture.path, getAppPath: () => fixture.path },
   contextBridge: { exposeInMainWorld: (_key: string, value: AgentMuxPreloadApi) => { fixture.api = value } },
@@ -51,7 +52,7 @@ let targetOid: string
 let host: LocalExecutionHost
 beforeEach(async () => {
   fixture.handlers.clear(); fixture.invokes.length = 0
-  root = await mkdtemp(join(tmpdir(), 'agentmux-branch-ipc-'))
+  root = await mkdtemp(join(await realpath(tmpdir()), 'agentmux-branch-ipc-'))
   fixture.path = root
   host = new LocalExecutionHost()
   const git = async (...args: string[]) => {
@@ -71,6 +72,21 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   try { await dispose?.() } finally { dispose = undefined; if (root) await rm(root, { recursive: true, force: true }) }
+})
+
+it('opens the observed checkout through preload and refuses a stale row before selecting a stable replacement', async () => {
+  const listing = await fixture.api.workspaces.listBranches('repo')
+  if (listing.kind !== 'git-repository') throw new Error('Missing private repository')
+  const checkout = listing.branches.find(branch => branch.name === 'base')!
+  const expected = { hostId: listing.hostId, workspacePath: root, repoPath: listing.repoPath,
+    worktreePath: checkout.worktreePath!, targetWorkspaceId: checkout.workspaceId }
+  const open = (target: typeof expected) => fixture.api.workspaces.openBranch('repo', checkout.name, target)
+  await expect(open({ ...expected, worktreePath: join(root, 'earlier') })).rejects.toThrow(/changed/i)
+  await expect(open({ ...expected, hostId: 'another' })).rejects.toThrow(/changed/i)
+  await expect(open({ ...expected, workspacePath: join(root, 'earlier') })).rejects.toThrow(/changed/i)
+  await expect(open({ ...expected, repoPath: join(root, 'earlier') })).rejects.toThrow(/changed/i)
+  await expect(open({ ...expected, targetWorkspaceId: 'earlier' })).rejects.toThrow(/changed/i)
+  await expect(open(expected)).resolves.toMatchObject({ workspace: { id: 'repo', path: root } })
 })
 
 it('uses actual preload to registered Main to actual private Git for both comparison and pinned file reading', async () => {

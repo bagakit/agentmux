@@ -43,6 +43,10 @@ const NONINTERACTIVE_ENV = {
 }
 
 const temporaryRoots: string[] = []
+const usedTarget = {
+  hostId: 'remote', workspacePath: _hygiene_fixturePath('srv/repo'), repoPath: _hygiene_fixturePath('srv/repo'),
+  worktreePath: _hygiene_fixturePath('srv/worktrees/used'), targetWorkspaceId: null
+}
 
 afterEach(async () => {
   await Promise.all(temporaryRoots.splice(0).map(async (path) => await rm(path, { recursive: true, force: true })))
@@ -231,7 +235,7 @@ describe('WorktreeService', () => {
       workspaces: [{ id: 'plain', name: 'plain', hostId: 'remote', path: _hygiene_fixturePath("srv/plain-folder"), kind: 'folder' }]
     }
 
-    await expect(service.openBranch('plain', 'main', branchConfig)).rejects.toThrow(
+    await expect(service.openBranch('plain', 'main', branchConfig, { ...usedTarget, workspacePath: branchConfig.workspaces[0]!.path })).rejects.toThrow(
       'Workspace is not a Git repository'
     )
     await expect(service.createForBranch({
@@ -281,7 +285,11 @@ describe('WorktreeService', () => {
       workspaces: [{ id: 'repo', name: 'repo', hostId: 'remote', path: _hygiene_fixturePath("srv/repo"), kind: 'folder' }]
     }
 
-    const selection = await service.openBranch('repo', 'feature/used', branchConfig)
+    await expect(service.openBranch('repo', 'feature/used', branchConfig, {
+      ...usedTarget, worktreePath: _hygiene_fixturePath('srv/worktrees/earlier')
+    })).rejects.toThrow(/changed/i)
+    expect(save).not.toHaveBeenCalled()
+    const selection = await service.openBranch('repo', 'feature/used', branchConfig, usedTarget)
 
     expect(selection.workspace.id).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/)
     expect(selection.workspace).toMatchObject({
@@ -354,7 +362,7 @@ describe('WorktreeService', () => {
       workspaces: [{ id: 'repo', name: 'repo', hostId: 'remote', path: _hygiene_fixturePath("srv/repo"), kind: 'folder' }]
     }
 
-    await expect(service.openBranch('repo', 'feature/used', branchConfig)).rejects.toThrow('Branch worktree path changed')
+    await expect(service.openBranch('repo', 'feature/used', branchConfig, usedTarget)).rejects.toThrow('Branch worktree path changed')
     expect(save).not.toHaveBeenCalled()
   })
 

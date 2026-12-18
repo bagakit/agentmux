@@ -112,7 +112,10 @@ it('finds actual, repo-relative and display-preference paths without changing th
   await query('~/checkouts/EXTERNAL'); expect(names()).toEqual(['fix/external'])
   expect(rows()[0]!.querySelector('small')?.textContent).toBe('~/checkouts/external')
   await act(async () => rows()[0]!.click())
-  expect(openBranch).toHaveBeenCalledExactlyOnceWith(workspace.id, 'fix/external')
+  expect(openBranch).toHaveBeenCalledExactlyOnceWith(workspace.id, 'fix/external', {
+    hostId: workspace.hostId, repoPath: workspace.path, workspacePath: workspace.path,
+    worktreePath: _hygiene_fixturePath('home/private/checkouts/external'), targetWorkspaceId: 'external-workspace'
+  })
   expect(useAppStore.getState().activeWorkspaceId).toBe('external-workspace')
   expect(createWorktree).not.toHaveBeenCalled()
 })
@@ -127,7 +130,9 @@ it('shows and searches a shorter sibling path while keeping its full tooltip and
   await query('../review-worktree'); expect(names()).toEqual(['feature/review'])
   await query(path); expect(names()).toEqual(['feature/review'])
   await act(async () => rows()[0]!.click())
-  expect(openBranch).toHaveBeenCalledExactlyOnceWith(workspace.id, sibling.name)
+  expect(openBranch).toHaveBeenCalledExactlyOnceWith(workspace.id, sibling.name, {
+    hostId: workspace.hostId, repoPath: repo, workspacePath: repo, worktreePath: path, targetWorkspaceId: sibling.workspaceId
+  })
   expect(sibling.worktreePath).toBe(path)
   expect(createWorktree).not.toHaveBeenCalled()
 })
