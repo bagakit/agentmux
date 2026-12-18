@@ -19,6 +19,76 @@ import { createMoteScheduleThreads } from '../src/mote-schedule-threads.js'
 import { createAutomationAgentOwner } from '../src/automation-owner.js'
 import { createGoalRuntime } from '../src/goal-runtime.js'
 
+async function scheduledAgent() {
+  const executor = { providerId: 'grok', executorId: 'grok' }
+  const fixture = await rpcOwnerFixture(['worker', 'successor'], undefined, () => executor)
+  const target = { providerId: executor.providerId, hostId: 'local', agentSessionId: 'worker', workspacePath: fixture.root }
+  const planner = vi.spyOn(fixture.client.providers.get(executor.providerId), 'planPromptInput')
+    .mockImplementation(body => ({ kind: 'single-phase', data: body + '\r' }))
+  const launch = vi.fn(async () => { throw Error('Unexpected replacement') })
+  const threadsPath = join(fixture.root, 'threads.sqlite')
+  const threads = createMoteScheduleThreads({ path: threadsPath, client: () => fixture.client,
+    resource: async () => ({ path: fixture.root, executors: () => [] }), launch })
+  const store = new ContinuousProgressLoopStore(join(fixture.root, 'loops.json'))
+  const manager = new ContinuousProgressLoopManager(store, async () => { throw Error('Expected a Thread') }, () => 1, undefined,
+    createGoalRuntime({ clients: fixture.coreClients, checkIn: async () => { throw Error('Unexpected check-in') } }))
+  manager.setAutomationAgentOwner(createAutomationAgentOwner(() => fixture.client))
+  manager.setOriginalScheduleSpaceReader(async () => ({ spaceId: 'space', zoneId: 'zone',
+    expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: fixture.root } }))
+  manager.setMoteScheduleThreads(threads)
+  const server = new AgentMuxControlServer({ socketPath: join(fixture.root, 'schedule.sock'), schedules: manager, coreClients: fixture.coreClients })
+  let rpc: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+  const close = async () => {
+    rpc?.dispose()
+    await server.stop()
+    await manager.stop()
+    planner.mockRestore()
+    await fixture.close()
+  }
+  try {
+    await manager.start()
+    await server.start()
+    rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    const cut = async (operationId: string) => {
+      const receipt = await fixture.store.admitRecoveryInputCut({ operationId, sourceSHA256: 'a'.repeat(64) })
+      if (receipt.state !== 'admitted') throw Error('Recovery cut missing')
+      await fixture.inner.registry.refresh('worker', { runId: 'run-worker' })
+      return receipt.inputEpoch
+    }
+    const create = async (operationId: string, inputEpoch?: string) => (await rpc!.call('schedule.create', {
+      target, operationId, afterMs: 60_000, prompt: 'Check the original task', ...(inputEpoch && { inputEpoch })
+    })).schedule
+    return { fixture, target, manager, threadsPath, store, rpc, create, cut, launch, close }
+  } catch (error) {
+    await close()
+    throw error
+  }
+}
+
+it.each(['absent', 'earlier'] as const)('keeps a workspace schedule on its %s input epoch after recovery', async previous => {
+  const owner = await scheduledAgent()
+  try {
+    const { fixture, create, cut, manager, launch } = owner
+    const epoch = previous === 'earlier' ? await cut('first') : undefined
+    const original = await create('original', epoch)
+    expect(original.threadSpace).toBeDefined()
+    const current = await cut('second')
+    const submit = vi.spyOn(fixture.client, 'submitAgentPrompt')
+    const resume = vi.spyOn(fixture.client, 'ensureAgentContinuity')
+    await manager.check(original.nextCheckAt, original.loopId)
+    expect(submit).not.toHaveBeenCalled()
+    expect(resume).not.toHaveBeenCalled()
+    expect(launch).not.toHaveBeenCalled()
+    expect(manager.inspectLoop(original.loopId)).toMatchObject({ lastOutcome: 'unknown', lastDecision: expect.stringMatching(/input.*(epoch|storage)/i) })
+    expect((await owner.store.load())[0]!.inputEpoch).toBe(epoch)
+    await expect(create('stale', epoch)).rejects.toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+    const fresh = await create('fresh', current)
+    await manager.check(fresh.nextCheckAt, fresh.loopId)
+    await vi.waitFor(() => expect(fixture.inner.kernel.input).toHaveBeenCalledOnce())
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ inputEpoch: current }), expect.anything())
+  } finally { await owner.close() }
+})
+
 it('executes unrelated Mote schedules while their neighbor is held', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'amux-target-'))
   const now = 10_000
