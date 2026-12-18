@@ -504,6 +504,34 @@ it('refreshes an unobserved saved Run from a newer exact catalog and ignores an 
   await act(async () => { await useAppStore.getState().recoverSession(original.id, undefined, { candidate: updated }) })
   expect(recover).toHaveBeenLastCalledWith(control, original.workspacePath, expect.any(String), { trigger: 'manual' })
 })
+
+it.each([1, 256])('does not reread %i unrelated saved candidates on steady process events', count => {
+  const active = composerSession('observed'), saved = candidates()[0]!
+  const unrelated = Array.from({ length: count }, (_, index) => ({ ...saved, agentSessionId: `unrelated-${index}` }))
+  let reads = 0
+  const catalog = new Proxy([...unrelated, saved], {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) reads++
+      return Reflect.get(target, key, receiver)
+    }
+  })
+  useAppStore.setState({ sessions: [active], recoveryCandidates: catalog })
+  const observe = (observedAt: number) => useAppStore.getState().applyEvent({ type: 'core', hostId: active.hostId, event: {
+    type: 'process-state', state: 'running', pid: 42, agentSessionId: active.id, run: active.control.run,
+    evidence: { source: 'run-process', observedAt, run: active.control.run }
+  } })
+  observe(2)
+  reads = 0
+  for (let step = 3; step <= 22; step++) observe(step)
+  expect(reads).toBe(0)
+  expect(useAppStore.getState().sessions[0]?.status.observedAt).toBe(22)
+  expect(useAppStore.getState().recoveryCandidates).toBe(catalog)
+  useAppStore.getState().applyEvent({ type: 'core', hostId: saved.hostId, event: {
+    type: 'run-removed', agentSessionId: saved.agentSessionId, run: saved.run,
+    evidence: { source: 'run-process', observedAt: 23, run: saved.run }
+  } })
+  expect(useAppStore.getState().recoveryCandidates).toEqual(unrelated)
+})
 it('settles original Runtime facts while a Provider retry is pending without another membership read', async () => {
   const catalog = new AgentProviderRegistry().catalog()
   let finish!: () => void
