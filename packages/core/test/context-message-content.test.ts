@@ -37,6 +37,34 @@ it('only accepts a bounded binary response to the original local user request', 
 const savedPost = { id:'row', at:7, senderId:'sender', kind:'post' as const, text:'original' }
 const table = { kind:'table' as const, header:['A','B'], rows:[['a\tb',''],['1','2']] }
 
+it('preserves literal captions and exactly the declared Markdown columns across item and history reads', () => {
+  const literal = {kind:'text', format:'literal', text:'https://example.org'}
+  const parts = [literal, {...table, markdownColumns:[1]}]
+  const detail = {...item,event,parts}
+  const page = {...result,events:[{...row,parts}]}
+  expect(parseUserContextResult('context.item',detail,{...item,rich:'styled'})).toEqual(detail)
+  expect(parseUserContextResult('context.history',page,{...request,rich:'styled'})).toEqual(page)
+  expect(() => checkParts(parts,savedPost,true)).toThrow()
+  expect(() => checkParts([literal],savedPost,true)).not.toThrow()
+  expect(() => checkParts([literal],savedPost)).toThrow()
+  for (const markdownColumns of [null,[],[1,1],[1,0],[2],[-1],['0'],[0.5]]) {
+    expect(() => checkParts([{...table,markdownColumns}],savedPost,'styled')).toThrow()
+  }
+})
+
+it('keeps projected captions confined to styled directory previews', () => {
+  const latest = {...savedPost,sequence:7,truncated:false,projected:true,text:'[OK] Project'}
+  const saved = {source,revision:'r',enabled:true,retention:'full',collectedAt:null,issue:null,more:false,range:null,coverage:'unknown'}
+  const directory = {sources:[{...saved,latest}],next:null}
+  const query = {previews:true,rich:'styled'} as const
+  expect(parseUserContextResult('context.sources',directory,query)).toEqual(directory)
+  expect(() => parseUserContextResult('context.sources',directory,{previews:true})).toThrow()
+  for (const patch of [{projected:false},{text:''},{deleted:true},{retained:'metadata'},{kind:'document'}]) {
+    expect(() => parseUserContextResult('context.sources',{...directory,sources:[{...saved,latest:{...latest,...patch}}]},query)).toThrow()
+  }
+  expect(() => parseUserContextResult('context.history',{...result,events:[latest]},request)).toThrow()
+})
+
 it('projects literal data to clients that did not request formatting, preserving the original version', () => {
   const parts: ContextMessagePart[] = [
     {kind:'text',format:'markdown',text:'**Review**'},
