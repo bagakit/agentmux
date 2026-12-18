@@ -18,9 +18,10 @@ export type ProjectOverview = TopicCategory | (
 
 const EMPTY_TOPICS = new Map<string, ScratchTopicSnapshot>()
 type Sources = ReturnType<typeof workbenchNavigationSources>
+type ProjectState = Parameters<typeof workbenchNavigationSources>[0] & Pick<NavigationState, 'scratchTopicSnapshots'>
 const projections = new WeakMap<Sources, ReturnType<typeof projectNavigation>>()
 
-function projectNavigation(state: NavigationState, sources: Sources, snapshots: ReturnType<typeof scratchTopicsForConfig>) {
+function projectNavigation(state: ProjectState, sources: Sources, snapshots: ReturnType<typeof scratchTopicsForConfig>) {
   const resources: ProjectGraph['resources'] = {}
   const bindings = state.spaceZoneBindings
   for (const category of state.topicCategories ?? []) resources['space:' + category.spaceId] = categoryResource(category)
@@ -89,7 +90,7 @@ function projectNavigation(state: NavigationState, sources: Sources, snapshots: 
 }
 
 /** Share the structural navigation publication. Session updates and focus changes do not rebuild the index. */
-export function desktopProjectCatalog(state: NavigationState) {
+export function desktopProjectCatalog(state: ProjectState) {
   const snapshots = scratchTopicsForConfig(state.config, state.scratchTopicSnapshots)
   const sources = workbenchNavigationSources(state, snapshots)
   let catalog = projections.get(sources)

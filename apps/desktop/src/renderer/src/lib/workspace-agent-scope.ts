@@ -1,11 +1,12 @@
 import type { AgentMuxSpaceCatalog, AgentSessionHistoryDescriptor } from '@agentmux/core'
 import type { SessionSnapshot, WorkspaceRecord, ScratchTopicSnapshot } from '../../../shared/contracts'
 import { SCRATCH_WORKSPACE_ID, scratchTopicIdFromWorkspacePath, scratchTopicPhysicalPath, workspaceOwnsSessionPath } from '@agentmux/host/mote-model'
-import { originalTopicAddress, type SpaceZoneBinding } from '../../../shared/space-addresses'
+import { directoryIdentity, originalTopicAddress, type SpaceZoneBinding } from '../../../shared/space-addresses'
+import { desktopProjectCatalog } from './project-topic-navigation'
 import { workspaceProjectId } from './workspace-projects'
 import type { NavigationState } from './desktop-focus-navigation'
 import { workbenchNavigationCatalog } from './workbench-navigation-catalog'
-import { scratchTopicsForConfig, scratchTopicKind } from './scratch-topic-snapshots'
+import { publishedScratchTopicPaths, scratchTopicsForConfig, scratchTopicKind } from './scratch-topic-snapshots'
 import { agentSessionPresentationIndex, sessionPresentationsAtPath } from './session-presentation'
 import { createWorkspaceAgentSessionsSelector, workspaceAgentSessions, type AgentSessionSnapshot } from './surface-tool-dock'
 
@@ -131,20 +132,26 @@ function topicPaths(workspace: WorkspaceRecord, topicId: string, topic: ScratchT
   }
   if (topic && !topic.readError) paths.add(scratchTopicPhysicalPath(workspace, topic))
   for (const path of paths) {
-    const owner = scratchTopicIdFromWorkspacePath(workspace.path, path, topics)
+    const owner = scratchTopicIdFromWorkspacePath(workspace.path, path, publishedScratchTopicPaths(topics))
     if ((owner || topic) && owner !== topicId) paths.delete(path)
   }
   return [...paths]
 }
 function collectionAgentScope(state: WorkspaceAgentScopeState, resource: WorkspaceRecord,
   topics: readonly ScratchTopicSnapshot[] | null, spaceId: string | null, held: ObjectScope | null): ObjectScope | null {
-  const collection = state.topicCategories?.find(category => category.spaceId === spaceId && category.hostId === resource.hostId)
+  if (!spaceId || spaceId === directoryIdentity(resource.hostId, resource.path)) return null
+  const projects = desktopProjectCatalog(state)
+  const collection = projects.overviewById.get(spaceId)
   const key = JSON.stringify(['collection-agent-list', resource.id, resource.hostId, resource.path, spaceId])
   const previous = held?.key === key ? held : null
-  if (!spaceId || !collection && !previous) return null
   const byId = new Map(topics?.map(topic => [topic.id, topic]))
   const collectionTopics = new Map<string, CollectionTopicEvidence>()
   let issue = collection ? collection.readError ?? null : 'The original project directory is unconfirmed. Confirmed members remain available.'
+  for (const member of projects.bySpace.get(spaceId) ?? []) {
+    if (member.source === 'directory') collectionTopics.set(member.zoneId, {
+      topicId: member.topicId, spaceId, paths: [], collaborators: []
+    })
+  }
   for (const [zoneId, binding] of Object.entries(state.spaceZoneBindings)) {
     if (!binding.topicId || binding.workspaceId !== resource.id || binding.relations?.[spaceId] !== true) continue
     const topicId = binding.topicId, topic = byId.get(topicId)
@@ -163,12 +170,22 @@ function collectionAgentScope(state: WorkspaceAgentScopeState, resource: Workspa
       paths, collaborators: [...retained?.collaborators ?? [], ...topic?.collaborators ?? []] })
   }
   const members = [...collectionTopics.values()]
-  return { key, title: collection?.title ?? previous!.title, topicId: null, hostId: resource.hostId, kind: 'collection', spaceId, zoneId: null,
+  return { key, title: collection?.title ?? previous?.title ?? 'Project unavailable', topicId: null, hostId: resource.hostId, kind: 'collection', spaceId, zoneId: null,
     paths: [...new Set(members.flatMap(member => member.paths))], collaborators: members.flatMap(member => member.collaborators), collectionTopics, issue }
 }
 function objectScope(state: WorkspaceAgentScopeState, workspace: WorkspaceRecord, catalog: AgentMuxSpaceCatalog, held: ObjectScope | null): ObjectScope | null {
   const choice = state.workbenchSpaceSelection
   if (choice?.workspaceId !== workspace.id) return null
+  if (choice.zoneId) {
+    const member = desktopProjectCatalog(state).byZone.get(choice.zoneId)
+    if (member?.source === 'directory') {
+      const bound = choice.spaceId !== null && member.spaceIds.includes(choice.spaceId)
+      return { key: JSON.stringify(['directory-topic', member.hostId, member.workspaceId, member.zoneId, member.topicId]),
+        title: member.title || member.topicId, hostId: member.hostId ?? workspace.hostId, topicId: member.topicId,
+        kind: 'topic', spaceId: choice.spaceId, zoneId: member.zoneId, paths: [], collaborators: [],
+        issue: bound ? null : 'This Topic is no longer confirmed in the selected project. Check its original location.' }
+    }
+  }
   const resource = state.config?.workspaces.find(value => value.id === SCRATCH_WORKSPACE_ID)
   if (!resource) return null
   const space = catalog.spaces.find(space => space.spaceId === choice.spaceId)
@@ -176,7 +193,7 @@ function objectScope(state: WorkspaceAgentScopeState, workspace: WorkspaceRecord
   const topicId = choice.topicId ?? (selectedZone?.workspaceId === resource.id ? selectedZone.topicId : undefined)
     ?? (space?.kind === 'mote' ? space.topicId : undefined)
   const topics = scratchTopicsForConfig(state.config, state.scratchTopicSnapshots)
-  if (!topicId) return choice.zoneId ? null : collectionAgentScope(state, resource, topics, choice.spaceId, held)
+  if (!topicId) return choice.zoneId || workspace.id !== resource.id ? null : collectionAgentScope(state, resource, topics, choice.spaceId, held)
   const topic = topics?.find(value => value.id === topicId)
   const originals = Object.entries(state.spaceZoneBindings).filter(([, value]) => value.topicId === topicId && value.workspaceId === resource.id)
   const record = originals.length === 1 ? originals[0] : undefined
