@@ -637,6 +637,20 @@ function searchSaved(value: string) {
   })
 }
 
+it('reads and searches a projected caption verbatim without showing native JSON in the directory', async () => {
+  sources = [
+    {...base,source:first,latest:{...latest,kind:'post',text:'[OK]明天见',projected:true}},
+    {...base,source:second,latest:{...latest,kind:'card',text:'{"text":"明天见"}'}}
+  ]
+  await dom.render(<HumanInbox />)
+  expect([...rail()].map(row => row.querySelector('.hi-preview')?.textContent)).toEqual(
+    expect.arrayContaining(['[OK]明天见','Card']))
+  await searchSaved('明天见')
+  expect(rail()).toHaveLength(1)
+  expect(rail()[0]?.title).toContain(first.accountId)
+  expect(calls).toEqual(['context.sources'])
+})
+
 it('finds a saved conversation beyond the first fifty and stops at the first matching page', async () => {
   vi.useFakeTimers()
   try {

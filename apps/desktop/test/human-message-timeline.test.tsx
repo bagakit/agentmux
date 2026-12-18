@@ -61,6 +61,8 @@ it('orders by send time and uses the exact native root, with full thread context
   const trigger = dom.container.querySelector('.hi-open-thread')
   await dom.click('.hi-open-thread')
   expect(messages('.hi-thread')).toEqual(['计划初稿', '批准…'])
+  expect(trigger?.textContent).not.toContain('计划初稿')
+  expect(trigger?.textContent).toContain('reader')
   expect(thread()?.textContent).not.toContain('不相关')
   expect(thread()?.querySelector('.hi-quote')).toBeNull()
   await dom.click('.hi-thread .hi-message button.hi-link')
@@ -69,6 +71,7 @@ it('orders by send time and uses the exact native root, with full thread context
   await dom.click('[aria-label="Back to messages"]')
   expect(thread()).toBeNull()
   expect(document.activeElement).toBe(trigger)
+  expect(trigger?.textContent).toContain('计划初稿')
   expect(messages()).toEqual(['批准…'])
   expect(methods).toEqual(['context.history', 'context.item'])
 })
@@ -113,6 +116,27 @@ it('uses an independent thread handle without inferring an unseen root or mergin
   expect(thread()?.textContent).toContain('2 messages loaded')
   expect(thread()?.textContent).toContain('Thread root not identified')
   expect(messages('.hi-thread')).toEqual(['message first', 'message last'])
+  expect(methods).toEqual(['context.history'])
+})
+
+it('keeps bracketed notifications readable and puts the projected original in the message actions', async () => {
+  const text = '[deploy] Release check'
+  const original = '{"title":"Report"}'
+  history.mockResolvedValue({source,next:null,events:[
+    row('projected', 3, {kind:'card',text:original,parts:[{kind:'text',text:'Report'}]}),
+    row('plain', 2, {kind:'other',text}),
+    row('template', 1, {kind:'other',text:'{name} joined'})
+  ]})
+  await dom.render(<MessageTimeline item={item} collected={false} />)
+  expect(messages()).toEqual(['{name} joined',text,'Report'])
+  const disclosure = dom.container.querySelector<HTMLDetailsElement>('details.hi-original')
+  expect(disclosure?.open).toBe(false)
+  expect(disclosure?.querySelector('summary')?.getAttribute('aria-label')).toBe('Original content')
+  await dom.click('details.hi-original summary')
+  expect(disclosure?.open).toBe(true)
+  expect(disclosure?.querySelector('pre')?.textContent).toBe(original)
+  await write('release')
+  expect(messages()).toEqual([text])
   expect(methods).toEqual(['context.history'])
 })
 

@@ -820,7 +820,7 @@ it('projects an archived post through the requested connector after reopening wi
   const f = fixture()
   const source = {adapterId:'feishu',accountId:'ou_reader',channelId:'oc_team'}
   const at = historySecond * 1000
-  const content = JSON.stringify({zh_cn:{title:'Update',content:[[
+  const content = JSON.stringify({zh_cn:{title:'[Update]',content:[[
     {tag:'text',text:'Review',style:['bold']},{tag:'text',text:' by Friday'}
   ]]}})
   const row = {chat_id:source.channelId,message_id:'om_update',create_time:String(at),
@@ -851,11 +851,12 @@ it('projects an archived post through the requested connector after reopening wi
   const lookup = await cli('sources',{source,previews:true,rich:'styled'})
   const [saved] = lookup.sources
   expect(saved.canReadRichHistory).toBe('styled')
-  expect(saved.latest).toMatchObject({text:'Update Review by Friday', truncated:false})
+  expect(saved.latest).toMatchObject({text:'[Update] Review by Friday', projected:true, kind:'post', truncated:false})
   const directory = await reopened.call('context.sources',{previews:true,rich:'styled'},person)
   expect(directory.sources[0]?.latest).toEqual(saved.latest)
   const older = await reopened.call('context.sources',{previews:true,rich:true},person)
   expect(older.sources[0]?.latest?.text).toBe(content.slice(0,240))
+  expect(older.sources[0]?.latest).not.toHaveProperty('projected')
   const read = {source,recent:true,bodies:true,order:'sent'} as const
   const {events:[message]} = await cli('history',{...read,rich:saved.canReadRichHistory})
   expect(message.text).toBe(content)
@@ -873,7 +874,7 @@ it('projects an archived post through the requested connector after reopening wi
 it('only projects the latest small message per conversation on styled directory reads', async () => {
   const f = fixture()
   const project = vi.fn<NonNullable<UserContextChannel['messageParts']>>(() => [
-    {kind:'text',text:'Release\n'}, {kind:'link',text:'note',href:'https://example.org'}
+    {kind:'text',format:'markdown',text:'**[Release]** [plan](https://example.org/plan)\n'}, {kind:'link',text:'note',href:'https://example.org'}
   ])
   f.channel.messageParts = project
   const owner = f.open()
@@ -889,7 +890,8 @@ it('only projects the latest small message per conversation on styled directory 
   await owner.call('context.sources',{previews:true,rich:true},person)
   expect(project).not.toHaveBeenCalled()
   const {sources} = await owner.call('context.sources',{previews:true,order:'sent',rich:'styled'},person)
-  expect(sources.map(row => row.latest?.text)).toEqual(['Release note','x'.repeat(240)])
+  expect(sources.map(row => row.latest?.text)).toEqual(['[Release] plan note','x'.repeat(240)])
+  expect(sources.map(row => row.latest?.projected)).toEqual([true,undefined])
   expect(project).toHaveBeenCalledTimes(1)
   expect(project.mock.calls[0]?.[0].id).toBe('current0')
 })
