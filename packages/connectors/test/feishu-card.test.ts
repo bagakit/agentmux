@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { feishuQuestionCard } from '../src/adapters/feishu/question-card.js'
 import { feishuReplyCard } from '../src/adapters/feishu/reply-card.js'
 import { createFeishuContextChannel } from '../src/human/feishu.js'
 import { createFeishuCliContextChannel } from '../src/human/feishu-cli.js'
@@ -24,6 +25,43 @@ const plain = (content: string) => ({tag:'plain_text',property:{content}})
 const text = (text: string) => ({kind:'text',text})
 const mention = (value: string) => ({...text(value),style:{role:'mention'}})
 const url = 'https://example.org/brief'
+
+it('reads the original pending question, options and written answer instructions in order', () => {
+  const prompt = '部署到哪个环境？'
+  const card = feishuQuestionCard({kind:'question',status:'pending',text:prompt,actionRef:'private-action',
+    questions:[{id:'private-field',prompt,acceptsText:true,
+      options:[{id:'private-staging',label:'预发布'},{id:'private-production',label:'生产'}]}]
+  },'private-session',{kind:'agent'})
+  const {event,styled} = read(card)
+  const captions = ['Choose an option','预发布','生产','Or write your answer','Your answer','Submit answers','Open in amux']
+  const visible = ['Agent · Question',prompt,'Choose one option or write an answer. Written text is used when provided.',
+    ...captions].join('\n')
+  for (const parts of [styled,feishuMessageParts(event,true),feishuMessageParts(event,false)]) {
+    expect(parts?.map(part => part.kind === 'text' ? part.text : part.kind).join('')).toBe(visible)
+    expect(JSON.stringify(parts)).not.toMatch(/private-|question_0|submit_original_answer|amux:\/\//u)
+  }
+  expect(styled?.flatMap(part => part.kind === 'text' && part.style?.role === 'action' ? [part.text] : [])).toEqual(captions)
+  expect(event.resources).toBeUndefined()
+})
+
+it('reads only display labels from static controls inside an action group', () => {
+  const hidden = {tag:'img',img_key:'img_private'}
+  const {event,styled} = read({elements:[{tag:'action',property:{actions:[
+    {tag:'multi_select_static',property:{placeholder:plain('Choose'),options:[
+      {text:{tag:'plain_text',property:{i18nContent:{zh_cn:'甲',en_us:'A'}}},value:hidden},
+      {property:{text:plain(url),value:'private-value',url}}, {value:'missing-label'}
+    ],behaviors:[{type:'callback',value:hidden}]}},
+    {tag:'input',property:{label:plain('Details'),placeholder:plain('Add text'),description:plain('Optional'),
+      defaultValue:'private-answer',value:hidden,fields:[hidden]}},
+    {type:'callback',action:{url},value:hidden},hidden
+  ]}},{tag:'img',img_key:'img_visible'}]})
+  const captions = ['Choose','甲',url,'Details','Add text','Optional']
+  const image = {kind:'image',resourceId:'img_visible'}
+  expect(styled).toEqual([...captions.flatMap(value => [{...text(value),style:{role:'action'}},text('\n')]),image])
+  expect(feishuMessageParts(event,true)).toEqual([...captions.flatMap(value => [{...text(value),format:'literal'},text('\n')]),image])
+  expect(event.resources).toEqual(['img_visible'])
+  expect(() => feishuResourceType({...event,resources:['img_visible','img_private']},'img_private')).toThrow()
+})
 
 it('keeps the Markdown body columns from a native reply on both styled readers', () => {
   const {event} = read(feishuReplyCard(`| 项目 | 进度 |\n|---|---|\n| **报告** | [计划](${url}) |`))
