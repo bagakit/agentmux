@@ -23,6 +23,7 @@ type Reading = {
   baseline?: Amount
   retryLookback?: boolean
   uncertainAt: number
+  counterGapAt?: number
 }
 
 function expire(reading: Reading, since: number) {
@@ -48,7 +49,7 @@ function accept(reading: Reading, fact: Fact, now: number) {
   // A first counter, reset or collection gap never turns into a burst of historic output.
   if (!previous || at <= now - OUTPUT_WINDOW_MS) return
   if (outputTokens < previous.outputTokens || at < previous.at || at - previous.at > OUTPUT_WINDOW_MS ||
-      reading.deltas.length >= MAX_REPORTS) { reading.uncertainAt = now; return }
+      reading.deltas.length >= MAX_REPORTS) { reading.counterGapAt = at; return }
   const delta: Amount = { at, outputTokens: outputTokens - previous.outputTokens }
   if (inputTokens !== undefined && previous.inputTokens !== undefined && inputTokens >= previous.inputTokens) {
     delta.inputTokens = inputTokens - previous.inputTokens
@@ -158,7 +159,8 @@ function subscription(signal: AbortSignal, executors: Executors) {
     for (const reading of next.values()) {
       const { file } = reading
       expire(reading, start)
-      if (reading.uncertainAt > start) partial = true
+      if (reading.uncertainAt > start ||
+          (!reading.responses.size && reading.counterGapAt !== undefined && reading.counterGapAt > start)) partial = true
       // New and legacy counters may coexist in one transcript. They report the same output.
       if (!reading.responses.size && !reading.deltas.length) {
         if (reading.baseline && reading.baseline.at > start) partial = true
