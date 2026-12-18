@@ -7,6 +7,10 @@ import { OUTPUT_WINDOW_MS, outputThroughput, type MachineOutputSnapshot, type Ou
 import { SESSION_HISTORY_MAX_PAGE_BYTES } from './session-history.js'
 
 const MAX_REPORTS = 2048
+// Separate the size of one materialized line from the amount of history
+// between two receipts. Share additional lookback across the whole poll.
+const MAX_LOOKBACK = 32 * 1024 * 1024
+const EXTRA_LOOKBACK_PER_POLL = 2 * MAX_LOOKBACK
 
 type Fact = Exclude<ReturnType<OutputSource['project']>, undefined>
 type Amount = Omit<NonNullable<Fact>, 'responseId'>
@@ -17,6 +21,7 @@ type Reading = {
   responses: Map<string, Amount>
   deltas: Amount[]
   baseline?: Amount
+  retryLookback?: boolean
   uncertainAt: number
 }
 
@@ -55,15 +60,18 @@ function accept(reading: Reading, fact: Fact, now: number) {
   reading.deltas.push(delta)
 }
 
-async function readFile(file: OutputFile, old: Reading | undefined, signal: AbortSignal, now: number): Promise<Reading | undefined> {
+async function readFile(file: OutputFile, old: Reading | undefined, signal: AbortSignal, now: number, lookback: { remaining: number }): Promise<Reading | undefined> {
   const { dev, ino, path, size, provider } = file
   const same = old && old.file.dev === dev && old.file.ino === ino
-  if (same && old.file.size === size && old.file.mtimeMs === file.mtimeMs) return old
-  const append = same && old.file.size < size && size - old.file.size <= SESSION_HISTORY_MAX_PAGE_BYTES
+  const scanBytes = Math.min(MAX_LOOKBACK, SESSION_HISTORY_MAX_PAGE_BYTES + lookback.remaining)
+  const retry = same && old.retryLookback && scanBytes === MAX_LOOKBACK
+  if (same && !retry && old.file.size === size && old.file.mtimeMs === file.mtimeMs) return old
+  const append = same && !retry && old.file.size < size
+  const budget = { startedAt: Date.now(), bytesRead: 0, maxBytes: scanBytes + SESSION_HISTORY_MAX_PAGE_BYTES }
   const reader = await NativeJsonlHistoryReader.open({
     source: { providerId: provider.id, nativeSessionId: 'machine-output' },
     transcriptPath: path, command: '', args: [], env: {}, workspacePath: '', limit: 1, signal
-  }, { startedAt: Date.now(), bytesRead: 0, maxBytes: 2 * SESSION_HISTORY_MAX_PAGE_BYTES })
+  }, budget)
   try {
     if (reader.sourceIdentity.dev !== dev || reader.sourceIdentity.ino !== ino) return
     let reading: Reading
@@ -73,25 +81,31 @@ async function readFile(file: OutputFile, old: Reading | undefined, signal: Abor
     } else {
       const source = await provider.open(path, () => reader.readFirst())
       if (!source) return
-      reading = { file, source, cursor: '', responses: new Map(), deltas: [], uncertainAt: old ? now : -Infinity }
+      reading = { file, source, cursor: '', responses: new Map(), deltas: [], uncertainAt: old && !retry ? now : -Infinity }
     }
     const since = now - OUTPUT_WINDOW_MS
     expire(reading, since)
     const facts: Fact[] = []
-    let clipped = !append && reader.sourceSizeBytes > SESSION_HISTORY_MAX_PAGE_BYTES
-    for await (const row of reader.recentChanges(provider.markers)) {
+    let clipped = false
+    for await (const row of reader.recentChanges(provider.markers, scanBytes)) {
       const fact = row && reading.source.project(row)
       if (fact === undefined) continue
       facts.push(fact)
       // Keep one preceding report so a cumulative counter has its original baseline.
-      if (!append && fact && fact.at <= since) { clipped = false; break }
+      if (fact && fact.at <= since) break
       if (facts.length >= MAX_REPORTS * 2) { clipped = true; break }
     }
-    if (clipped) { reading.uncertainAt = now; delete reading.baseline }
+    // A sibling used this poll's spare capacity. Rebuild once with a full
+    // allowance even if no further bytes arrive. Never rescan a hard cap.
+    if (reader.recentChangesClipped && scanBytes < MAX_LOOKBACK) reading.retryLookback = true
+    if (clipped || reader.recentChangesClipped) { reading.uncertainAt = now; delete reading.baseline }
     for (const fact of facts.reverse()) accept(reading, fact, now)
     reading.cursor = await reader.changesCursor()
     return reading
-  } finally { await reader.close() }
+  } finally {
+    lookback.remaining = Math.max(0, lookback.remaining - Math.max(0, budget.bytesRead - SESSION_HISTORY_MAX_PAGE_BYTES))
+    await reader.close()
+  }
 }
 
 type Executors = () => readonly Pick<AgentExecutorConfig, 'providerId' | 'env'>[]
@@ -126,10 +140,11 @@ function subscription(signal: AbortSignal, executors: Executors) {
     const selected = selectOutputFiles(catalogs)
     let partial = selected.partial
     const next = new Map<string, Reading>()
+    const lookback = { remaining: EXTRA_LOOKBACK_PER_POLL }
     for (const file of selected.files) {
       signal.throwIfAborted()
       let reading: Reading | undefined
-      try { reading = await readFile(file, cache.get(file.path), signal, now) }
+      try { reading = await readFile(file, cache.get(file.path), signal, now, lookback) }
       catch { signal.throwIfAborted() }
       if (!reading) { partial = true; continue }
       next.set(file.path, reading)
