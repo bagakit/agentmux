@@ -2,9 +2,6 @@ const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await
 // @vitest-environment happy-dom
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -27,7 +24,8 @@ const fixture = vi.hoisted(() => ({
   state: {
     activateWorkspaceSelection: vi.fn(),
     runFanOut: vi.fn(),
-    config: { workspaces: [], executors: [] },
+    config: { hosts: [{ id: 'local', kind: 'local' }], workspaces: [], executors: [] },
+    spacePathStyles: new Map(),
     sessions: [] as unknown[],
     pinnedItems: {} as Record<string, string[]>,
     togglePinnedItem: vi.fn()
@@ -258,33 +256,6 @@ describe('Branches 面板', () => {
     const markup = render([])
     expect(markup).toContain('No local branches')
     expect(markup).not.toContain('Not a Git repository')
-  })
-
-  /** Availability predicates stay in branchWorktreePath. The inventory may compare exact
-   * native-entry and branch paths; mounted zone-clarity tests guard mismatched action targets.
-   * This guard detects new inline truthiness/null availability predicates, not exact joins.
-   */
-  it('面板里不许再手写第二处 worktreePath 判定', () => {
-    // happy-dom 环境下 Vite 会把 `new URL('…', import.meta.url)` 改写成 http: 资源 URL，node:fs 当场
-    // 抛「The URL must be of scheme file」（见 helpers/styles.ts 的同一坑）。用 fileURLToPath+join 拼路径。
-    const source = readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), '../src/renderer/src/components/BranchesPanel.tsx'),
-      'utf8'
-    )
-    // Exact native-entry path correlation is not a second availability predicate.
-    const fieldReads = source.match(/\bbranch(?:es)?[A-Za-z]*\.worktreePath\s*(?:\?\??|&&|\|\||[!=]==?\s*null)/g) ?? []
-    expect(fieldReads, `面板里又出现了 ${fieldReads.length} 处直接读 worktreePath：${fieldReads.join(', ')}`)
-      .toEqual([])
-    // 自检：上面那个空数组必须是「真的没有」，而不是正则写错。拿一段已知含有该形状的文本喂给它。
-    expect(
-      'const x = branch.worktreePath ?? null'.match(/\bbranch(?:es)?[A-Za-z]*\.worktreePath\s*(?:\?\??|&&|\|\||[!=]==?\s*null)/g),
-      '判据正则连一段确定含有该形状的文本都匹配不到——这道门是恒绿的'
-    ).toHaveLength(1)
-    // 且判定必须真的来自那个唯一判定点，不是本地又写了个同名函数。
-    expect(source, '面板不再从单一判定点取 worktree 路径了').toContain(
-      "from '../lib/workspace-branches-state'"
-    )
-    expect(source).toContain('branchWorktreePath(branch)')
   })
 })
 

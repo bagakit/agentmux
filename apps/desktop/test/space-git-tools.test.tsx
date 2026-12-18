@@ -64,6 +64,48 @@ async function draft(message: string) {
   })
 }
 
+async function openWorktreeList() {
+  const branches = vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'git-repository', hostId: root.hostId, repoPath: root.path,
+    branches: [root, other].map(item => ({ name: item.branch, worktreePath: item.path, workspaceId: item.id, isCurrent: item === root })) })
+  const inventory = vi.spyOn(api.git, 'worktrees').mockResolvedValue({ kind: 'ready', repoPath: root.path, workspacePath: root.path,
+    hostId: root.hostId, checkedAt: _historyFixtureEpoch(0, 0, 1), warnings: [], directories: [],
+    worktrees: [root, other].map(item => ({ kind: item === root ? 'main' : 'linked', path: item.path, branch: item.branch, detached: false, aliases: [] })) })
+  await render()
+  await tool('git')
+  await view('Branches')
+  expect(visible('[data-worktree-path]')).toHaveLength(2)
+  branches.mockClear()
+  inventory.mockClear()
+  function withdraw() {
+    branches.mockResolvedValue({ kind: 'git-repository', hostId: root.hostId, repoPath: root.path, branches: [
+      { name: root.branch, worktreePath: root.path, workspaceId: root.id, isCurrent: true },
+      { name: other.branch, worktreePath: null, workspaceId: null, isCurrent: false }
+    ] })
+    inventory.mockResolvedValue({ kind: 'ready', repoPath: root.path, workspacePath: root.path, hostId: root.hostId,
+      checkedAt: _historyFixtureEpoch(0, 0, 2), warnings: [], directories: [],
+      worktrees: [{ kind: 'main', path: root.path, branch: root.branch, detached: false, aliases: [] }] })
+  }
+  return { branches, inventory, withdraw }
+}
+
+async function branchMenu(name: string) {
+  const row = visible<HTMLButtonElement>('.branch-row__open').find(item => item.querySelector('strong')?.textContent === name)!
+  await act(async () => row.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
+  return [...document.querySelectorAll<HTMLElement>('.branch-context-menu [role="menuitem"]')]
+}
+
+async function chooseBranchAction(label: string) {
+  const items = await branchMenu(other.branch)
+  await act(async () => items.find(item => item.textContent === label)!.click())
+}
+
+async function confirmRemoval(label: string) {
+  const button = document.querySelector<HTMLButtonElement>('.confirmation-dialog [data-confirm-label]')!
+  expect(button.textContent).toBe(label)
+  expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe(other.path)
+  await act(async () => button.click())
+}
+
 describe('Space Zone navigation and Git on the actual Dock', () => {
   it('keeps Zone navigation and Git as different peer tools without nested source-control views', async () => {
     await render()
@@ -286,16 +328,9 @@ describe('Space Zone navigation and Git on the actual Dock', () => {
 
   it('locates the first displayed worktree after pin sorting without opening it', async () => {
     useAppStore.setState({ pinnedItems: { [spaceId]: [other.branch] } })
-    vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'git-repository', hostId: root.hostId, repoPath: root.path,
-      branches: [root, other].map(item => ({ name: item.branch, worktreePath: item.path, workspaceId: item.id, isCurrent: item === root })) })
-    vi.spyOn(api.git, 'worktrees').mockResolvedValue({ kind: 'ready', repoPath: root.path, workspacePath: root.path,
-      hostId: root.hostId, checkedAt: _historyFixtureEpoch(0, 0, 1), warnings: [], directories: [],
-      worktrees: [root, other].map(item => ({ kind: item === root ? 'main' : 'linked', path: item.path, branch: item.branch, detached: false, aliases: [] })) })
     const open = vi.spyOn(api.workspaces, 'openBranch').mockResolvedValue({ workspace: other, config })
     vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
-    await render()
-    await tool('git')
-    await view('Branches')
+    await openWorktreeList()
     const input = visible<HTMLInputElement>('[aria-label="Find branch or worktree path"]')[0]!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '/')
@@ -309,6 +344,90 @@ describe('Space Zone navigation and Git on the actual Dock', () => {
     expect(open).not.toHaveBeenCalled()
     await act(async () => (document.activeElement as HTMLButtonElement).click())
     expect(useAppStore.getState().activeWorkspaceId).toBe(other.id)
+  })
+
+  it.each(['menu', 'toolbar', 'remove'] as const)('refreshes native directories and branch actions together via %s', async source => {
+    const { branches, inventory, withdraw } = await openWorktreeList()
+    withdraw()
+    if (source === 'remove') {
+      const notice = Promise.withResolvers<{ note: string }>()
+      const inspect = vi.spyOn(api.workspaces, 'worktreeRemovalNotice').mockReturnValue(notice.promise)
+      const remove = vi.spyOn(api.workspaces, 'removeWorktree').mockResolvedValue({
+        status: 'removed', removedPath: other.path, config: { ...config, workspaces: [root] }
+      })
+      await chooseBranchAction('Remove Worktree')
+      expect(inspect).toHaveBeenCalledExactlyOnceWith(other.id)
+      expect(document.querySelector('.confirmation-dialog__description')?.textContent).toContain(other.branch)
+      await act(async () => notice.resolve({ note: 'Only on this branch' }))
+      expect(document.querySelector('.confirmation-dialog__description')?.textContent).toContain('Only on this branch')
+      await confirmRemoval('Remove')
+      expect(remove).toHaveBeenCalledExactlyOnceWith({ workspaceId: other.id, discardChanges: false })
+      expect(document.querySelector('.confirmation-dialog')).toBeNull()
+    } else if (source === 'menu') await chooseBranchAction('Refresh Branches')
+    else await dom.click('[title="Refresh branches"]')
+    expect(visible('[data-worktree-path]').map(item => item.dataset.worktreePath)).toEqual([root.path])
+    expect(visible('[data-branch-group="branches"] strong').map(item => item.textContent)).toEqual([other.branch])
+    expect(branches).toHaveBeenCalledExactlyOnceWith(root.id)
+    expect(inventory).toHaveBeenCalledOnce()
+    expect((await branchMenu(other.branch)).map(item => item.textContent)).not.toContain('Remove Worktree')
+  })
+
+  it('keeps the dirty checkout on the discard screen and surfaces removal failure without rescanning', async () => {
+    const { branches, inventory } = await openWorktreeList()
+    const notice = Promise.withResolvers<{ note: string }>()
+    vi.spyOn(api.workspaces, 'worktreeRemovalNotice').mockReturnValue(notice.promise)
+    const remove = vi.spyOn(api.workspaces, 'removeWorktree')
+      .mockResolvedValueOnce({ status: 'retained', retention: 'uncommitted-changes', reason: 'Dirty file' })
+      .mockResolvedValueOnce({ status: 'retained', retention: 'git-failed', reason: 'Private Git failure' })
+    await chooseBranchAction('Remove Worktree')
+    await confirmRemoval('Remove')
+    await act(async () => notice.resolve({ note: 'Earlier checkout notice' }))
+    const description = document.querySelector('.confirmation-dialog__description')!.textContent
+    expect(description).toContain('Dirty file')
+    expect(description).not.toContain('Earlier checkout notice')
+    await confirmRemoval('Discard and Remove')
+    expect(remove.mock.calls).toEqual([[{ workspaceId: other.id, discardChanges: false }], [{ workspaceId: other.id, discardChanges: true }]])
+    expect(document.querySelector('.confirmation-dialog')).toBeNull()
+    expect(visible('[role="alert"]').map(item => item.textContent)).toContain('Private Git failure')
+    expect(branches).not.toHaveBeenCalled()
+    expect(inventory).not.toHaveBeenCalled()
+  })
+
+  it('projects a newly created worktree into the retained root panel without waiting for another visit', async () => {
+    const { branches, inventory, withdraw } = await openWorktreeList()
+    const list = branches.getMockImplementation()!
+    const observe = inventory.getMockImplementation()!
+    withdraw()
+    await dom.click('[title="Refresh branches"]')
+    await dom.click('[data-branch-group="branches"] .branch-row__open')
+    branches.mockImplementation(list)
+    inventory.mockImplementation(observe)
+    const create = vi.spyOn(api.workspaces, 'createWorktreeForBranch').mockResolvedValue({ config, workspace: other })
+    const path = document.querySelector<HTMLInputElement>('.branch-create-dialog input')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(path, other.path)
+      path.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => document.querySelector<HTMLButtonElement>('.branch-create-dialog [type="submit"]')!.click())
+    expect(create).toHaveBeenCalledExactlyOnceWith({ workspaceId: root.id, branch: other.branch, path: other.path })
+    expect(useAppStore.getState().activeWorkspaceId).toBe(other.id)
+    await render(other)
+    expect(visible('[data-worktree-path]').map(item => item.dataset.worktreePath)).toContain(other.path)
+    expect(visible('[data-branch-group="branches"]')).toHaveLength(0)
+  })
+
+  it('ignores an earlier retention note when a different checkout is awaiting confirmation', async () => {
+    await openWorktreeList()
+    const earlier = Promise.withResolvers<{ note: string }>()
+    vi.spyOn(api.workspaces, 'worktreeRemovalNotice').mockReturnValueOnce(earlier.promise).mockResolvedValue({ note: 'Root notice' })
+    await chooseBranchAction('Remove Worktree')
+    await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
+    const items = await branchMenu(root.branch)
+    await act(async () => items.find(item => item.textContent === 'Remove Worktree')!.click())
+    await act(async () => earlier.resolve({ note: 'Wrong notice' }))
+    const description = document.querySelector('.confirmation-dialog__description')!.textContent
+    expect(description).toContain('Root notice')
+    expect(description).not.toContain('Wrong notice')
   })
 
   it('keeps a newly registered folder when an earlier checkout returns its old configuration', async () => {

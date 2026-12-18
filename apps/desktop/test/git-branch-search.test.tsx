@@ -105,6 +105,24 @@ it('matches case-insensitive trimmed names while preserving the two original gro
   expect(input().value).toBe(''); expect(document.activeElement).toBe(input())
 })
 
+it('joins worktrees to their branch actions with bounded reads per row', async () => {
+  async function readCost(size: number) {
+    let reads = 0
+    fixture.snapshot = { kind: 'git-repository', hostId: workspace.hostId, repoPath: workspace.path,
+      branches: Array.from({ length: size }, (_, index) => ({
+        get name() { reads++; return `lane-${index}` },
+        isCurrent: false, workspaceId: `id-${index}`, worktreePath: _hygiene_fixturePath(`worktrees/lane-${index}`)
+      })) }
+    await render()
+    expect(names()).toHaveLength(size)
+    expect(names().at(-1)).toBe(`lane-${size - 1}`)
+    return reads / size
+  }
+  const small = await readCost(12)
+  expect(small).toBeGreaterThan(0)
+  expect(await readCost(96)).toBeLessThanOrEqual(small + 1)
+})
+
 it('finds actual, repo-relative and display-preference paths without changing their original action target', async () => {
   for (const path of [_hygiene_fixturePath("repo/.worktrees/parser-lane"), './.worktrees/parser-lane']) {
     await query(path); expect(names()).toEqual(['feature/parser'])
