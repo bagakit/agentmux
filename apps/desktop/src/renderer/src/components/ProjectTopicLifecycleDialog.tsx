@@ -170,7 +170,6 @@ async function readConfirmedTopic(target: ProjectTopicLifecycleTarget): Promise<
     throw new Error('The original Project Topic owner is unavailable. Its files, workface and identity are retained.')
   if (topic.title !== target.title || topic.archived !== Boolean(target.archived))
     throw new Error('The original Project Topic changed. Refresh its row before trying again.')
-  const bound = new Set(topic.spaceIds)
-  const spaces = catalog.projects.filter(project => project.hostId === topic.hostId && !bound.has(project.spaceId))
+  const spaces = catalog.projects.filter(project => project.hostId === topic.hostId && project.spaceId !== topic.ownerSpaceId)
   return { revision: spatial.revision, title: topic.title, archived: topic.archived, spaces }
 }
