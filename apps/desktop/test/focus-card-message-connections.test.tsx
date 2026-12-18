@@ -186,7 +186,7 @@ it.each(['cards', 'list'] as const)('links the same participant on %s and the ti
 
 // happy-dom supplies no layout. The product still owns the work observations,
 // selected relationship graph, grouped messages and the shared arrow renderer.
-function timelineGeometry() {
+function timelineGeometry(crossing = false) {
   const rect = HTMLElement.prototype.getBoundingClientRect
   const reads = new Map<string, number>()
   let bottom = 160
@@ -196,7 +196,7 @@ function timelineGeometry() {
     if (!this.matches('.recent-focus__track, .recent-focus__working')) return rect.call(this)
     const id = this.closest<HTMLElement>('[data-focus-timeline-id]')!.dataset.focusTimelineId!
     reads.set(id, (reads.get(id) ?? 0) + 1)
-    const top = id === original.id ? 26 : 64
+    const top = id === original.id ? 26 : crossing && id === peer.id ? 102 : 64
     if (this.matches('.recent-focus__track')) return new DOMRect(0, top, 660, 38)
     const left = parseFloat(this.style.left) || 0
     return new DOMRect(148 + left * 5, top + 4, (parseFloat(this.style.width) || 100) * 5, 30)
@@ -306,6 +306,7 @@ it('uses half-open work intervals and the current endpoint, reverting to the rai
     move()
   })
   expect(path().parentElement!.hasAttribute('data-preview')).toBe(true)
+  expect([...dom.container.querySelectorAll<HTMLElement>('[data-link-preview]')].map(c => c.dataset.runId)).toEqual(['new', 'child'])
   point.mockClear()
   await act(async () => {
     const button = lane.querySelector('button')!
@@ -313,6 +314,7 @@ it('uses half-open work intervals and the current endpoint, reverting to the rai
     button.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }))
   })
   expect(path().parentElement!.hasAttribute('data-preview')).toBe(false)
+  expect(dom.container.querySelector('[data-link-preview]')).toBeNull()
   expect(point).not.toHaveBeenCalled()
   expect(geometry).not.toHaveBeenCalled()
   const scan = vi.spyOn(dom.container.querySelector('[data-focus-timeline-key="a"]')!, 'getElementsByClassName')
@@ -333,5 +335,73 @@ it('uses half-open work intervals and the current endpoint, reverting to the rai
   const port = dom.container.querySelector<HTMLElement>('.recent-focus__viewport')!
   await act(async () => { port.scrollTop = 70; port.dispatchEvent(new Event('scroll')) })
   await anchored(false)
+  expect([...reads.keys()].sort()).toEqual([original.id, peer.id].sort())
+})
+
+it.each([false, true])('routes across a third lane without reading its clips or moving the arrow in time (up=%s)', async up => {
+  const { reads } = timelineGeometry(true)
+  const edge = { kind: 'communication' as const, sender: 'Sender', recipient: 'Recipient', sent: 1, received: 0,
+    from: up ? 'b' : 'a', to: up ? 'a' : 'b', coverage: 'one event', origin: { at: 50 } }
+  const scope = { edges: [edge], cards: true, notice: null, setTracks() {} }
+  const range = { start: 0, end: 100 }
+  const endpoint = (key: string, id: string) =>
+    <div className="recent-focus__track" data-focus-timeline-key={key} data-focus-timeline-id={id}>
+      <div className="recent-focus__lane"><button className="recent-focus__working" data-working-entered-at={10}
+        data-working-through={95} data-run-id={key} data-work-end="state-change" /></div>
+    </div>
+  const render = async (start: number, end: number, marker?: number) => {
+    await dom.render(<FocusRelations.Provider value={scope}>
+      <div className="recent-focus__viewport">
+        <div className="recent-focus__time-scale" />
+        <div className="recent-focus__tracks">
+          <FocusTimelineConnections range={range} />
+          {endpoint('a', original.id)}
+          <div className="recent-focus__track" data-focus-timeline-id="middle">
+            <div className="recent-focus__track-content"><div className="recent-focus__lane">
+              <button className="recent-focus__working" data-working-entered-at={start} data-working-through={end}>Review</button>
+              {marker !== undefined && <button className="recent-focus__message" data-display-fraction={marker} />}
+            </div></div>
+          </div>
+          {endpoint('b', peer.id)}
+        </div>
+      </div>
+    </FocusRelations.Provider>)
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+  }
+  const points = () => {
+    const numbers = relationLine('communication')!.getAttribute('d')!.match(/-?[\d.]+/g)!.map(Number)
+    return numbers.flatMap((x, i) => i % 2 ? [] : [{ x, y: numbers[i + 1]! }])
+  }
+  const clock = 148 + 500 / 2
+  await render(37, 83)
+  expect(relationLine('communication')?.dataset.timelineAt).toBe('50')
+  const curve = points()
+  expect([curve[0]!.x, curve.at(-1)!.x]).toEqual([clock, clock])
+  expect(Math.sign(curve.at(-1)!.y - curve.at(-2)!.y)).toBe(up ? -1 : 1)
+  // The gap to the left is nearer. A marker inside it narrows that gap.
+  expect(Math.min(...curve.map(p => p.x))).toBeLessThan(148 + 37 * 5)
+  await render(37, 83, .36)
+  expect(Math.min(...points().map(p => p.x))).toBeLessThan(148 + 36 * 5 - 10)
+  await render(10, 57)
+  expect(Math.max(...points().map(p => p.x))).toBeGreaterThan(148 + 57 * 5)
+  await render(0, 100)
+  expect(Math.max(...points().map(p => p.x))).toBeGreaterThan(648)
+  const seam = Math.max(...points().map(p => p.x))
+  expect(seam).toBeLessThan(656)
+  const svg = dom.container.querySelector<SVGSVGElement>('.recent-focus__connections')!
+  const content = dom.container.querySelector<HTMLElement>('.recent-focus__track-content')!
+  const hit = svg.querySelector<SVGPathElement>('.focus-creation-hit')!
+  Object.defineProperty(svg, 'createSVGPoint', { value: () => new DOMPoint() })
+  Object.defineProperty(hit, 'isPointInStroke', { value: (point: DOMPoint) => point.x === seam && point.y === 84 })
+  const geometry = vi.spyOn(svg, 'getBoundingClientRect')
+  await act(async () => {
+    content.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+    const move = new PointerEvent('pointermove', { bubbles: true })
+    Object.defineProperties(move, { offsetX: { value: seam }, offsetY: { value: 84 } })
+    content.dispatchEvent(move)
+  })
+  expect(svg.hasAttribute('data-preview')).toBe(true)
+  expect([...dom.container.querySelectorAll<HTMLElement>('[data-link-preview]')].map(c => c.dataset.runId)).toEqual(['a', 'b'])
+  expect(geometry).not.toHaveBeenCalled()
   expect([...reads.keys()].sort()).toEqual([original.id, peer.id].sort())
 })
