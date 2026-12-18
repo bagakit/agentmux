@@ -8,6 +8,7 @@ import { ContextMux } from './amux/index.js'
 import { ContextStore } from './store.js'
 import { HookRunner } from '../automation-hook-runner.js'
 import { AutomationHooks } from '../automation-hooks.js'
+import type { ReadSharing } from '../automation-catalog.js'
 
 export function createHostContext(options: {
   main: MoteContextOptions['main']
@@ -35,16 +36,16 @@ export function createHostContext(options: {
   const runner = new HookRunner(store,owner,mote.authorize,privateAgentCheck(options.agentAudience),options.automation)
   const automationHooks = new AutomationHooks(store,mote,adapter => owner.supportsAutomation(adapter),runner,
     adapter => owner.automationChannel(adapter).automationEvents)
+  const readSharing: ReadSharing = after => ({
+    ...store.hookDirectory(after, adapter => owner.supportsAutomation(adapter)),
+    latestRecording: subscription => store.hooks.latestRecording(subscription),
+    latestEvent: (subscription, rule) => store.hooks.latestEvent(subscription, rule)
+  })
   return {
     runner,
     owner,
     automationHooks,
-    readSharing: (after: string) => ({
-      ...store.sharing({ after }, adapter => owner.supportsAutomation(adapter), 'hooks'),
-      latestRecording: (subscription: import('@agentmux/core').ContextSubscription) => store.hooks.latestRecording(subscription),
-      latestEvent: (subscription: import('@agentmux/core').ContextSubscription, rule: import('@agentmux/core').AutomationHookRule) =>
-        store.hooks.latestEvent(subscription, rule)
-    }),
+    readSharing,
     heartbeat: (target: MotePreferencesTarget, loop: ContinuousProgressLoop) => mote.heartbeat(owner, automationHooks, target, loop),
     close() { runner.close(); mote.close(); owner.close() }
   }

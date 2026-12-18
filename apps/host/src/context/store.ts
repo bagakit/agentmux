@@ -18,6 +18,7 @@ import { appendSignals, personalSignal, publicSignal, signalSchema, visibility, 
 type TopicRequest = { source: ContextSource; anchor: number; expectedRevision: string }
 type TopicPosition = { id: string; threadId: string; cursor: string | null; generation: string | null }
 type Grant = UserContextParamsMap['context.subscribe']
+export type HookSubscription = Pick<ContextSubscription, 'subscriptionId' | 'target' | 'source' | 'scope' | 'active' | 'receiving' | 'deliveryRevision'>
 type Approval = UserContextParamsMap['context.approve']
 export const contextQuotaIssue = 'Context storage quota reached. New facts remain pending until the configured quota is reviewed.'
 
@@ -316,22 +317,30 @@ export class ContextStore {
   }
 
   /** Local inventory over grants, including paused grants and unavailable Homes. No account calls. */
-  sharing({source,after = ''}: UserContextParamsMap['context.sharing'], supported:(adapter:string)=>boolean,
-    details: 'full' | 'hooks' = 'full'): UserContextResultMap['context.sharing'] {
+  private sharingPage<Subscription extends HookSubscription>({source,after = ''}: UserContextParamsMap['context.sharing'],
+    supported:(adapter:string)=>boolean, read: (id: string) => Subscription) {
     if (!this.exists) return {items:[],next:null}
     const ids = source
       ? this.db.prepare('SELECT id FROM subscriptions WHERE active=1 AND source=? AND id>? ORDER BY id LIMIT 51').all(sourceKey(source),after)
       : this.db.prepare('SELECT id FROM subscriptions WHERE active=1 AND id>? ORDER BY id LIMIT 51').all(after)
-    const rows = ids.slice(0,50).map(row=>this.get(String(row.id)))
-    const hooks = this.hooks.list(rows.map(row=>row.subscription),supported)
-    const items = rows.map(({subscription},index)=>{
-      const hook = hooks[index]!
-      if (details === 'hooks') return {subscription,hook}
+    const subscriptions = ids.slice(0,50).map(row => read(String(row.id)))
+    const hooks = this.hooks.list(subscriptions,supported)
+    const items = subscriptions.map((subscription,index) => ({subscription,hook:hooks[index]!}))
+    return {items,next:ids.length>50 ? subscriptions.at(-1)!.subscriptionId : null}
+  }
+
+  hookDirectory(after: string, supported:(adapter:string)=>boolean) {
+    return this.sharingPage({after}, supported, id => this.subscriptionRecord(id).subscription)
+  }
+
+  sharing(input: UserContextParamsMap['context.sharing'], supported:(adapter:string)=>boolean): UserContextResultMap['context.sharing'] {
+    const page = this.sharingPage(input, supported, id => this.get(id).subscription)
+    const items = page.items.map(({subscription,hook}) => {
       const personal = this.sources.find(subscription.source)
       const latest = this.hooks.latest(subscription.subscriptionId)
       return {subscription,hook,...(personal && {personal}),...(latest && {latest})}
     })
-    return {items,next:ids.length>50 ? rows.at(-1)!.subscription.subscriptionId : null}
+    return {items,next:page.next}
   }
 
   revoke(id: string) {
@@ -343,17 +352,22 @@ export class ContextStore {
     })
     return this.get(id).subscription
   }
-  get(id: string) {
+  private subscriptionRecord(id: string) {
     const row = this.db.prepare(`SELECT s.grant_json,s.source,s.mote,s.active,s.reviewed,c.collected,c.more,c.issue,c.cursor,d.receiving,d.revision
       FROM subscriptions s JOIN channels c USING(source) LEFT JOIN context_delivery d ON d.subscription=s.id WHERE s.id=?`).get(id)
     if (!row) denied()
     const grant: Grant = JSON.parse(String(row.grant_json))
+    const subscription = { ...grant, active: !!row.active,
+      receiving: !!row.active && row.receiving !== 0, deliveryRevision: Number(row.revision ?? 0) }
+    return { row, subscription }
+  }
+  get(id: string) {
+    const { row, subscription: grant } = this.subscriptionRecord(id)
     const { table,condition,args } = visibility(grant.scope)
     const pending = this.db.prepare(`SELECT 1 FROM ${table} AS available WHERE source=? AND seq>?${condition} LIMIT 1`)
       .get(row.source!,row.reviewed!,...args)
     const archive = !!grant.scope?.range
-    const subscription: ContextSubscription = { ...grant, active: !!row.active,
-      receiving: !!row.active && row.receiving !== 0, deliveryRevision: Number(row.revision ?? 0), reviewed: Number(row.reviewed), pending: !!pending,
+    const subscription: ContextSubscription = { ...grant, reviewed: Number(row.reviewed), pending: !!pending,
       collectedAt: archive ? null : row.collected as number | null, more: !archive && !!row.more, issue: archive ? null : row.issue as string | null }
     return { subscription, cursor: row.cursor as string | null, mote: String(row.mote) }
   }

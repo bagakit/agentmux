@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { sourceKey } from './context/human/sources.js'
 import { matchReceipt, readMatches, type MatchRequest } from './automation-matches.js'
-import { denied, type ContextPageRunner } from './context/store.js'
+import { denied, type ContextPageRunner, type HookSubscription } from './context/store.js'
 import { AgentMuxError, sameAutomationHookContext, type UserContextCaller, type UserContextResultMap } from '@agentmux/core'
 import { AutomationRules, ruleSchema } from './automation-rules.js'
 import type { DatabaseSync } from 'node:sqlite'
@@ -95,7 +95,7 @@ export class AutomationJournal {
 
   /** One indexed lookup for the exact current rule, independent of newer
    * arrivals on other rules or the recording switch on the same grant. */
-  latestEvent(subscription: ContextSubscription, rule: AutomationHookRule) {
+  latestEvent(subscription: HookSubscription, rule: AutomationHookRule) {
     const row = this.db.prepare(`SELECT r.id,r.at,r.scope,s.mote FROM context_ready r
       JOIN subscriptions s ON s.id=r.subscription
       WHERE r.subscription=? AND r.schedule=(SELECT id FROM hook_rules WHERE subscription=? AND event=?)
@@ -113,7 +113,7 @@ export class AutomationJournal {
    * separate schedule ID across all its batches. Seek the head of each ID
    * in context_rule_latest, including retired rules. Test only those heads
    * against the batch journal, even when this grant never recorded a tick. */
-  latestRecording(subscription: ContextSubscription) {
+  latestRecording(subscription: HookSubscription) {
     const head = this.rules
       ? `WITH RECURSIVE heads(id) AS (
           SELECT (SELECT id FROM context_ready WHERE subscription=$sub ORDER BY schedule DESC,id DESC LIMIT 1)
@@ -150,13 +150,13 @@ export class AutomationJournal {
     this.rules?.delivery(sub.subscriptionId,receiving)
   }
 
-  private limits({source,scope,receiving}:ContextSubscription) {
+  private limits({source,scope,receiving}:HookSubscription) {
     const row = this.db.prepare('SELECT retention FROM personal_sources WHERE source=?').get(sourceKey(source))
     return {receiving:receiving !== false,read:scope?.read ?? 'full', archive:!!scope?.range,
       retention:row?.retention === 'metadata' ? 'metadata' as const : 'full' as const}
   }
 
-  list(subscriptions: ContextSubscription[], supported: (adapter:string) => boolean = () => false, agent=false) {
+  list(subscriptions: HookSubscription[], supported: (adapter:string) => boolean = () => false, agent=false) {
     const enabled = this.installed() ? this.db.prepare('SELECT 1 FROM context_hooks WHERE subscription=?') : null
     const rules = this.rules
     return subscriptions.map(subscription => {

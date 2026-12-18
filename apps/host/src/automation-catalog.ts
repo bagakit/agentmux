@@ -1,12 +1,15 @@
 import { automationRuleKey, isAutomationTime, matchesAutomationQuery, type BatchPlan, type BatchPreview, type Page, type Query, type Row, type RuleRef } from '@agentmux/automation'
 import { selectAutomationPage, type Boundary, type Candidate } from '@agentmux/automation/runtime'
 import { AgentMuxError, automationHomeRef, continuousProgressRequestDigest as digest, isAgentSchedule, mintObjectId,
-  type ContinuousProgressLoop, type ContinuousProgressScheduler, type UserContextResultMap, type ContextSubscription, type AutomationHookRule } from '@agentmux/core'
+  type ContinuousProgressLoop, type ContinuousProgressScheduler, type AutomationHook, type AutomationHookRule } from '@agentmux/core'
+import type { HookSubscription } from './context/store.js'
 
 export type TimingSource = Pick<ContinuousProgressScheduler, 'get' | 'lastSavedOrdinal' | 'savedLoopIdAt' | 'scheduleCandidates'>
-export type ReadSharing = (after: string) => UserContextResultMap['context.sharing'] & {
-  latestRecording(subscription: ContextSubscription): Row['last']
-  latestEvent(subscription: ContextSubscription, rule: AutomationHookRule): Row['last']
+export type ReadSharing = (after: string) => {
+  items: { subscription: HookSubscription; hook: AutomationHook }[]
+  next: string | null
+  latestRecording(subscription: HookSubscription): Row['last']
+  latestEvent(subscription: HookSubscription, rule: AutomationHookRule): Row['last']
 }
 type Item = BatchPreview['items'][number]
 type Assessment = Pick<BatchPlan['items'][number], 'eligibility' | 'reasonCode'>
