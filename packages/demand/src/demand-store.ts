@@ -39,6 +39,7 @@ import {
   type DemandNameChangePage,
   type DemandNameChangeRecord,
   type DemandTitleMutationOptions,
+  type RetiredVerificationCreation,
   type UpdateDemandInput,
   isDemandPriority,
   isDemandStatus,
@@ -80,7 +81,10 @@ type TitleAttempt = Pick<DemandTitleMutationOptions, 'context' | 'operationId' |
 }
 type ActivityAttempt = { targetId: string; kind: string; message: string; actorId: string | null }
 type DecisionInput = Omit<DemandDecision, 'id' | 'createdAt'> & { id?: string; createdAt?: number }
-type DiscussionCreation = { kind: 'discussion' | 'verification'; intent: DemandDiscussionIntent }
+type VerificationDestination = Omit<RetiredVerificationCreation, 'operationId'>
+type DiscussionCreation =
+  | { kind: 'discussion' | 'verification'; intent: DemandDiscussionIntent }
+  | { kind: 'verification'; retired: true; intent: VerificationDestination & Partial<Record<Exclude<keyof DemandDiscussionIntent, keyof VerificationDestination>, never>> }
 type DemandSnapshotRead = {
   identity: string | null
   snapshot: DemandStoreSnapshot
@@ -354,6 +358,18 @@ function changeGoalWorkStatus(goal: Demand, next: DemandStatus) {
   if (goalConclusion(goal).closed) revokeGoalCloseoutInput(goal)
 }
 
+function parseRetiredVerificationCreations(value: unknown): RetiredVerificationCreation[] {
+  if (!Array.isArray(value)) throw new Error('Retired verification creations must be an array')
+  const creations = value.map(entry => {
+    const record = object(entry, 'retired verification')
+    exactKeys(record, ['operationId', 'executorId', 'spaceId', 'zoneId'], 'retired verification')
+    return { operationId: nonEmptyString(record.operationId, 'verification operation'), executorId: nonEmptyString(record.executorId, 'verification executor'),
+      spaceId: nonEmptyString(record.spaceId, 'verification space'), zoneId: nonEmptyString(record.zoneId, 'verification zone') }
+  })
+  if (new Set(creations.map(creation => creation.operationId)).size !== creations.length) throw new Error('Duplicate retired verification creation')
+  return creations
+}
+
 function parseSnapshot(value: unknown, storePath: string): DemandStoreSnapshot {
   try {
     const record = object(value, 'snapshot')
@@ -370,8 +386,9 @@ function parseSnapshot(value: unknown, storePath: string): DemandStoreSnapshot {
     if (record.retiredGoals !== undefined && !Array.isArray(record.retiredGoals)) throw new Error('snapshot.retiredGoals must be an array')
     const retiredGoals = (record.retiredGoals ?? [] as unknown[]).map(value => {
       const item = object(value, 'retired Goal')
-      exactKeys(item, ['id', 'creationOperationId'], 'retired Goal', ['creationOperationId'])
+      exactKeys(item, ['id', 'creationOperationId', 'verificationCreations'], 'retired Goal', ['creationOperationId', 'verificationCreations'])
       return { id: nonEmptyString(item.id, 'retired Goal ID'),
+        ...(item.verificationCreations === undefined ? {} : { verificationCreations: parseRetiredVerificationCreations(item.verificationCreations) }),
         ...(item.creationOperationId === undefined ? {} : { creationOperationId: nonEmptyString(item.creationOperationId, 'retired Goal creation operation') }) }
     })
     const allIds = new Set(demands.map(demand => demand.id))
@@ -516,6 +533,10 @@ export class DemandStore {
       for (const creation of goal.verificationCreations ?? [])
         register(creation.operationId, { kind: 'verification', intent: creation.intent })
     }
+    for (const goal of snapshot.retiredGoals ?? []) {
+      for (const { operationId, ...intent } of goal.verificationCreations ?? [])
+        register(operationId, { kind: 'verification', retired: true, intent })
+    }
     return { identity, snapshot, latestDecisions, discussionCreations, demandsById: new Map(snapshot.demands.map(demand => [demand.id, demand])),
       namesById: new Map(snapshot.nameHistory.map(change => [change.id, change])) }
   }
@@ -547,7 +568,8 @@ export class DemandStore {
     const { discussionCreations } = await this.readConfirmedSnapshot()
     for (const id of operationIds) {
       const source = discussionCreations.get(id)
-      if (source !== undefined) sources.set(id, source && { kind: source.kind, intent: { ...source.intent } })
+      if (source && 'retired' in source) sources.set(id, { ...source, intent: { ...source.intent } })
+      else if (source !== undefined) sources.set(id, source && { kind: source.kind, intent: { ...source.intent } })
     }
     return sources
   }
@@ -2049,7 +2071,10 @@ export class DemandStore {
       if (index < 0) throw new DemandStoreError('NOT_FOUND', 'validate', this.storePath, `Demand ${id} was not found`)
       const [removed] = snapshot.demands.splice(index, 1)
       const creationOperationId = removed!.creationOrigin?.operationId
-      snapshot.retiredGoals = [...(snapshot.retiredGoals ?? []), { id, ...(creationOperationId ? { creationOperationId } : {}) }]
+      const verificationCreations = removed!.verificationCreations?.map(({ operationId, intent: { executorId, spaceId, zoneId } }) =>
+        ({ operationId, executorId, spaceId, zoneId }))
+      snapshot.retiredGoals = [...(snapshot.retiredGoals ?? []), { id, ...(creationOperationId ? { creationOperationId } : {}),
+        ...(verificationCreations?.length ? { verificationCreations } : {}) }]
       return removed!
     }) as Promise<{ schema: typeof DEMAND_RECEIPT_SCHEMA; operation: 'remove'; operationId: string; revision: number; demand: Demand }>
   }

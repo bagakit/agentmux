@@ -145,6 +145,8 @@ export type Demand = {
   updatedAt: number
 }
 
+export type RetiredVerificationCreation = { operationId: string } & Pick<import('./discussion.js').DemandDiscussionIntent, 'executorId' | 'spaceId' | 'zoneId'>
+
 export type DemandStoreSnapshot = {
   schema: typeof DEMAND_STORE_SCHEMA
   revision: number
@@ -153,7 +155,7 @@ export type DemandStoreSnapshot = {
   /** Survives deletion of the named object; title and history share this snapshot commit. */
   nameHistory: DemandNameChangeRecord[]
   /** Removed identities are reserved so published pages and Tickets cannot be retargeted. */
-  retiredGoals?: { id: string; creationOperationId?: string }[]
+  retiredGoals?: { id: string; creationOperationId?: string; verificationCreations?: RetiredVerificationCreation[] }[]
 }
 
 export type CreateDemandInput = {
