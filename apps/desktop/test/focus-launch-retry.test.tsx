@@ -255,6 +255,25 @@ it('checkpoints the original Space Launcher request and its editable input befor
   expect(dom.draft(regionId)).toBe(prompt)
 })
 
+it('retains the Space draft when the directory Topic changes owner during the input handshake', async () => {
+  await projectFixture()
+  const state = useAppStore.getState()
+  const tabId = state.openLauncher({ workspaceId: workspace.id, zoneId, tabGroupId: groupId, reveal: true })!
+  const regionId = useAppStore.getState().tabs[tabId]!.layout.activeRegionId
+  state.setAgentComposerDraft(regionId, prompt)
+  const original = state.spaceZoneBindings
+  const handshake = vi.spyOn(api.sessions, 'readInputEpoch').mockImplementationOnce(async () => {
+    useAppStore.setState({ spaceZoneBindings: { ...original, [zoneId]: { ...original[zoneId]!, spaceId: 'different-owner' } } })
+    return null
+  })
+  const launch = vi.spyOn(api.sessions, 'launchAgent').mockRejectedValue(Error('Unexpected dispatch'))
+  await expect(state.launchAgent('codex', prompt, groupId, { tabId, regionId })).rejects.toThrow('original Topic directory')
+  expect(handshake).toHaveBeenCalledOnce()
+  expect(launch).not.toHaveBeenCalled()
+  expect(dom.draft(regionId)).toBe(prompt)
+  expect(useAppStore.getState().tabs[tabId]?.regions[regionId]?.kind).toBe('launcher')
+})
+
 it('does not send a Space request while its original request checkpoint is unconfirmed', async () => {
   await projectFixture()
   const state = useAppStore.getState()

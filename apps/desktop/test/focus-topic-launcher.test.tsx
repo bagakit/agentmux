@@ -171,12 +171,19 @@ it.each(['tasks', 'tabs'])('dispatches from the pinned empty checkout through th
   expect(path).toBe(checkout.path)
 })
 
-it.each(['managed', 'directory'])('the new tab command dispatches in the selected empty %s Topic', async kind => {
+it.each([
+  ['managed', 'shortcut'], ['directory', 'shortcut'], ['managed', 'header'], ['directory', 'header']
+])('the new tab command dispatches in the selected empty %s Topic via %s', async (kind, entry) => {
   const managed = kind === 'managed'
   const choice = managed ? selectedHome : { workspaceId: library.id, spaceId: librarySpace, zoneId: libraryZone,
     topicId: null, tabId: null, regionId: null, groupId: null }
   useAppStore.setState({ activeWorkspaceId: choice.workspaceId, mainSurface: 'workbench', workbenchSpaceSelection: choice })
-  expect(dispatchWorkbenchCommand({ kind: 'new-tab' }, useAppStore.getState())).toBe(true)
+  if (entry === 'shortcut') expect(dispatchWorkbenchCommand({ kind: 'new-tab' }, useAppStore.getState())).toBe(true)
+  else {
+    await dom.render(<WorkspaceWorkbench workspaceId={choice.workspaceId} visible />)
+    await dom.click('[aria-label="New Tab"]')
+    await dom.render(null)
+  }
   const state = useAppStore.getState()
   const created = state.tabs[state.workbenchSpaceSelection!.tabId!]!
   const { launch } = holdLaunch()
@@ -187,6 +194,21 @@ it.each(['managed', 'directory'])('the new tab command dispatches in the selecte
     : { executionWorkspaceId: library.id, workspacePath: library.path })
   expect(useAppStore.getState().tabs[created.id]?.space?.zoneId).toBe(choice.zoneId)
   expect(useAppStore.getState().agentComposerDrafts[regionId]).toBe('Keep active draft')
+})
+
+it('keeps an explicitly chosen empty checkout unavailable while its original Group is missing', async () => {
+  const state = useAppStore.getState()
+  await state.selectWorkspace(checkout.id)
+  state.setMainSurface('agents')
+  const { [checkout.id]: original, ...remaining } = state.layouts
+  useAppStore.setState({ layouts: remaining, refreshSpatialState: vi.fn().mockResolvedValue(undefined) })
+  await dom.render(<FilteredBoard />)
+  await dom.click('.focus-project-launcher-button')
+  expect(dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')?.disabled).toBe(true)
+  await act(async () => useAppStore.setState({ layouts: { ...remaining, [checkout.id]: original! } }))
+  const check = [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Check project locations')!
+  await act(async () => check.click())
+  expect(dom.container.querySelector('.launcher-environment__path')?.textContent).toBe(checkout.path)
 })
 
 it('offers the same original knowledge project and its sibling Topics from Tabs', async () => {
@@ -673,6 +695,9 @@ it('hands the empty Space Topic to a Mote using its original title and physical 
   vi.spyOn(api.scratch, 'ensureMote').mockResolvedValue({ ...target, id: mote.topicId, kind: 'mote' })
   await dom.render(<WorkspaceWorkbench workspaceId={scratch.id} topicId={target.id} visible />)
   await act(async () => { agentEditor().commands.insertContent(request) })
+  const files = vi.spyOn(api.ui, 'chooseFiles').mockResolvedValue([])
+  await dom.click('[aria-label="Reference files for the Agent"]')
+  expect(files.mock.calls[0]?.[0]).toMatchObject({ defaultPath: target.physicalDirectoryPath })
   await dom.click('.launcher-mote__create')
   expect(launch).toHaveBeenCalledWith('codex', expect.stringContaining(target.physicalDirectoryPath), groupId,
     { tabId: mote.id, regionId: 'mote-input' })
