@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
+import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError, type ContextAround, type ContextAroundResult, type ContextQuery, type ContextQueryResult,
   type ContextReadScope, type ContextSignal, type ContextSource, type HumanSource, type UserContextChannel } from '@agentmux/core'
 import { preview, visibility } from './signals.js'
@@ -32,9 +33,15 @@ function earlierCopy(db: DatabaseSync, table: string, sources: ContextSource[], 
   const peers = identities.map((key,i) => key
     ? sources.filter((_,j) => i !== j && identities[j] === key).map(sourceKey) : [])
   if (!peers.some(keys => keys.length)) return
-  const prior = db.prepare(`SELECT 1 FROM ${table} WHERE source=? AND native=? AND seq<? AND data=?`)
+  const prior = db.prepare(`SELECT data FROM ${table} WHERE source=? AND native=? AND seq<?`)
   return (index: number, event: ContextSignal, sequence: number, data: string) =>
-    peers[index]!.some(key => prior.get(key,event.id,sequence,data))
+    peers[index]!.some(key => {
+      const candidate = prior.get(key,event.id,sequence)?.data
+      if (typeof candidate !== 'string') return false
+      if (candidate === data) return true
+      try { return isDeepStrictEqual(JSON.parse(candidate),event) }
+      catch { return false }
+    })
 }
 
 // Bound decoding independently of selectivity. In particular, a sparse filter can yield
@@ -58,11 +65,12 @@ export function query(db: DatabaseSync, input: ContextQuery, info: (source: Cont
     if (items.length === limit || examined === scanLimit) return page(true)
     through = Number(row.seq)
     examined++
-    const event: ContextSignal = JSON.parse(String(row.data))
-    const i = Number(row.idx)
+    const data = String(row.data)
+    const event: ContextSignal = JSON.parse(data)
+    const index = Number(row.idx)
     if (!matches(event,input)) continue
-    if (duplicate?.(i,event,through,String(row.data))) copies++
-    else items.push(project(sources[i]!.source,through,event,read))
+    if (duplicate?.(index,event,through,data)) copies++
+    else items.push(project(sources[index]!.source,through,event,read))
   }
   return page(false)
 }
