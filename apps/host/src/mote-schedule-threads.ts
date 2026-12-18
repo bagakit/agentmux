@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
 import { closeSync, openSync, statSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
-import { agentInputDeliveryKey, AgentMuxError, continuousProgressRequestDigest, projectContinuousProgressInputFacts, type AgentMuxClient, type AgentMuxRunRef } from '@agentmux/core'
+import { agentInputDeliveryKey, AgentMuxError, continuousProgressRequestDigest, projectContinuousProgressInputFacts, type AgentMuxClient, type AgentMuxRunRef, type ContinuousProgressInputReference } from '@agentmux/core'
 import { assertScheduleInputEpoch, conversationKey, currentRecipient, type ConversationOwners, type InternalScheduleThread, type MoteAutomationWork } from './automation-conversation.js'
 export type { InternalScheduleThread, WorkspaceScheduleThread } from './automation-conversation.js'
 import { AutomationQueue } from '@agentmux/cadence'
@@ -25,6 +25,14 @@ type Claim = ({ threadId: string; conversationId?: never; persistent?: true } |
   retainedRunId?: string
   recap: { text: string; truncated: boolean }; accepted?: { runId: string; delivery: 'native-admitted' | 'terminal-confirmed' } }
 type SubmissionStart = { state: 'started'; claim: Claim } | { state: 'lost' }
+type ThreadInput = ContinuousProgressInputReference['inputKey']
+type ThreadOccurrence = MoteWorkOccurrence & {
+  inputEpoch?: string
+  previous?: MoteWorkPublication
+  recheck?: 'pending' | 'overdue'
+  threadInput?: ThreadInput
+  checkpoint?(input: ThreadInput): Promise<void>
+}
 type Client = Pick<AgentMuxClient, 'ensureAgentContinuity' | 'inspectAgentCreation' | 'inspectAgentInput' |
   'submitAgentPrompt' | 'rejoinAgentInputWaiting' | 'listHostExecutors' | 'readAgentInputEpoch' |
   'readAgentIdentity' | 'adoptAgentIdentitySession'> & Partial<Pick<AgentMuxClient,'isObservingAgentInput'>>
@@ -254,15 +262,15 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     return unconfirmed('The original Thread Agent has not confirmed a live creation.')
   }
 
-  const key = (claim: Claim, operationId: string) => ({
+  const key = (claim: Pick<Claim, 'sessionId' | 'run'>, operationId: string) => ({
     kind: 'prompt' as const, agentSessionId: claim.sessionId, expectedRun: claim.run, submissionId: operationId
   })
   type Receipt = Awaited<ReturnType<Client['inspectAgentInput']>>
-  function originalReceipt(receipt: Receipt, claim: Claim, operationId: string) {
+  function originalReceipt(receipt: Receipt, claim: Pick<Claim, 'sessionId' | 'run'>, operationId: string) {
     return receipt?.persistence === 'confirmed' && isDeepStrictEqual(receipt.key, key(claim, operationId)) &&
       isDeepStrictEqual(receipt.control.ref.key, receipt.key)
   }
-  function deliveryOf(receipt: Receipt, claim: Claim, operationId: string) {
+  function deliveryOf(receipt: Receipt, claim: Pick<Claim, 'sessionId' | 'run'>, operationId: string) {
     if (!receipt || !originalReceipt(receipt, claim, operationId)) return undefined
     if (receipt.status === 'not-applied' || receipt.status === 'stopped')
       return { state: 'refused' } as const
@@ -432,7 +440,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       }
       return occurrenceOf(outcome?.state === 'accepted' ? confirm(scheduleId, occurrenceAt, claim, outcome.accepted) : claim)
     },
-    async dispatch(work: InternalScheduleThread, body: string, tick: MoteWorkOccurrence & { inputEpoch?: string; previous?: MoteWorkPublication; recheck?: 'pending' | 'overdue' },
+    async dispatch(work: InternalScheduleThread, body: string, tick: ThreadOccurrence,
       assertCurrent: () => Promise<void>, report: boolean, expectedPath: string, authorizeNewInput?: () => Promise<void>,
       originalSessionId?: string, agentId?: string, verifySession?: (sessionId: string) => Promise<void>,
       beforeSubmit?: (ref: { threadId?: string; agentSessionId: string }) => void | Promise<void>
@@ -457,6 +465,15 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       const address = conversationKey(work, scheduleId, occurrenceAt)
       if (claim && (claim.threadId ?? claim.conversationId) !== address)
         return unconfirmed('This occurrence belongs to another Thread. Check its original target and input receipt.')
+      const pinned = tick.threadInput
+      if (pinned && (!claim || !isDeepStrictEqual(key(claim, operationId), pinned) ||
+          (!claim.accepted && claim.submission?.phase !== 'submitted'))) {
+        const receipt = await client().inspectAgentInput({ key: pinned })
+        const outcome = deliveryOf(receipt, { sessionId: pinned.agentSessionId, run: pinned.expectedRun }, operationId)
+        if (outcome?.state === 'refused') throw new AutomaticInputNotDispatchedError('Core confirmed this Thread occurrence was not delivered.')
+        if (outcome?.state !== 'accepted') return unconfirmed('The original Thread record is unavailable. Checking only the saved input receipt.')
+        return { conversationId: address, messageId: operationId, agentSessionId: pinned.agentSessionId, runId: outcome.accepted.runId }
+      }
       if (!claim) {
         const continuing = previous?.conversationId === address
         const generation = tick.recheck === 'overdue' || continuing ? thread(address) : undefined
@@ -525,6 +542,11 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       await assertCurrent()
       if (!receipt && (originalSessionId || scheduledAgent)) assertScheduleInputEpoch(tick.inputEpoch, claim.inputEpoch)
       let sessionId = claim.sessionId
+      if (!receipt && tick.recheck && claim.submission?.phase === 'authorizing') {
+        const released = releaseStaleSubmission(scheduleId, occurrenceAt, claim)
+        if (!released) return unconfirmed('The original Thread preparation changed. Check the original input.')
+        claim = released
+      }
       if (!receipt && claim.submission) {
         // The scheduler already retries this key with backoff outside the destination queue.
         if (tick.recheck) return unconfirmed('The original Host reserved this submission. Its Core receipt is unavailable. The same input will be checked again.')
@@ -646,6 +668,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
             : 'Another Host process owns the original submission. Keep its operation for reconciliation.')
         } else {
           try {
+            if (tick.checkpoint) await tick.checkpoint(key(claim, operationId))
             await beforeSubmit?.({ ...(claim.threadId ? {threadId:claim.threadId} : {}), agentSessionId: claim.sessionId })
           } catch (error) {
             clearSubmission(scheduleId, occurrenceAt, claim)

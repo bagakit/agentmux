@@ -2566,6 +2566,12 @@ export class ContinuousProgressLoopManager {
         const original = this.require(loopId)
         const result = await threads!.dispatch(work, prompt, {
           ...occurrence, ...optionalInputEpoch(loop.inputEpoch),
+          ...(original.pendingCompletion?.threadInput && { threadInput: original.pendingCompletion.threadInput }),
+          checkpoint: async threadInput => {
+            await assertCurrent()
+            await prepare({ pendingCompletion: { ...this.require(loopId).pendingCompletion!, threadInput } })
+            await assertCurrent()
+          },
           ...(rechecking && { recheck: latest > occurrenceAt ? 'overdue' : 'pending' })
         }, assertCurrent,
           Boolean(loop.subscription), loop.workspacePath, authorizeNewInput, loop.threadMigration || loop.threadSpace ? loop.agentSessionId : undefined,
@@ -2661,7 +2667,7 @@ export class ContinuousProgressLoopManager {
     }
     if (occurrence?.accepted)
       return retainUnknown(`Core accepted the original Mote occurrence ${operationId}; its original operation is retained for inspection.`)
-    if (occurrence?.agentSessionId)
+    if (occurrence?.agentSessionId || loop.pendingCompletion.threadInput)
       return retainUnknown(`The original Mote occurrence ${operationId} has a durable Thread claim, but Core delivery is unconfirmed. Its original operation is retained.`)
     if (threads.isDispatching(work, loop.loopId, occurrenceAt))
       return retainUnknown(`Another Thread owner is still reconciling the original Mote occurrence ${operationId}. Its original operation is retained.`)
