@@ -104,6 +104,8 @@ export function dataGeneration(file: Pick<RecoveryFileReader, 'fd'>): number | u
 }
 export const stamp = (value: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }) =>
   [value.dev, value.ino, value.size, value.mtimeNs, value.ctimeNs].join(':')
+export const revisionWithGeneration = (version: string, generation: number | undefined): string | undefined =>
+  generation ? `${version}:${generation}` : undefined
 export async function syncPath(path: string): Promise<void> {
   const handle = await open(path, 'r')
   try { await handle.sync() } finally { await handle.close() }
@@ -163,7 +165,7 @@ export async function snapshotRecoveryFile(source: string, destination: string):
       return copying
     }
     const original = stamp(before)
-    return cloned?.dataGeneration === undefined ? original : `${original}:${cloned.dataGeneration}`
+    return revisionWithGeneration(original, cloned?.dataGeneration) ?? original
   } catch (error) {
     await rm(destination, { force: true })
     throw error
@@ -348,12 +350,12 @@ export async function observeRecoveryFileRevision(path: string, held?: { attribu
   const original = stamp(attributes)
   if (held && original !== stamp(held.attributes)) return
   if (process.platform !== 'darwin') return original
-  if (held) return held.generation === undefined ? undefined : original + ':' + held.generation
+  if (held) return revisionWithGeneration(original, held.generation)
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const generation = dataGeneration(file)
     if (stamp(await file.stat({ bigint: true })) !== original || stamp(await lstat(path, { bigint: true })) !== original) return undefined
-    return generation === undefined ? undefined : `${original}:${generation}`
+    return revisionWithGeneration(original, generation)
   } finally { await file.close() }
 }
 

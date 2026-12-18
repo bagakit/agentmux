@@ -158,10 +158,11 @@ export function directoryMkdirAt(parent: DirectoryWriteParent, name: string, mod
   if (result !== 0) throw nativeError('mkdirat', result)
 }
 
-export function directoryRenameAt(parent: DirectoryWriteParent, oldName: string, newName: string): void {
+export function directoryRenameAt(parent: DirectoryWriteParent, oldName: string, newName: string, destination = parent): void {
   validName(oldName); validName(newName)
   assertDirectoryLocation(parent)
-  const result = nativeDirectoryCalls().renameat(parent.handle.fd, oldName, parent.handle.fd, newName)
+  if (destination !== parent) assertDirectoryLocation(destination)
+  const result = nativeDirectoryCalls().renameat(parent.handle.fd, oldName, destination.handle.fd, newName)
   if (result !== 0) throw nativeError('renameat', result)
 }
 

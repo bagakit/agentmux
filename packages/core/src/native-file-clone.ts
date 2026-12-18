@@ -1,14 +1,17 @@
-import { constants } from 'node:fs'
-import type { BigIntStats } from 'node:fs'
+import { closeSync, constants, fstatSync, type BigIntStats } from 'node:fs'
 import { copyFile, open, rm, type FileHandle } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { basename, join } from 'node:path'
+import { directoryOpenAt, directoryUnlinkAt, type DirectoryWriteParent } from './directory-write.js'
 import { AgentMuxError } from './errors.js'
 
 type CloneCall = { async(sourceFd: number, directoryFd: number, name: string, flags: number, done: (error: Error | null, result: number) => void): void }
 let darwinClone: CloneCall | undefined
 type AttributeCall = (fd: number, attributes: Buffer, result: Buffer, size: number, options: number) => number
 let darwinAttribute: AttributeCall | undefined
+const ATTR_CMN_RETURNED_ATTRS = 0x80000000, ATTR_CMN_FLAGS = 0x40000, ATTR_CMN_GEN_COUNT = 0x80000
+const FSOPT_ATTR_CMN_EXTENDED = 0x20, ATTR_CMNEXT_CLONEID = 0x100, ATTR_CMNEXT_EXT_FLAGS = 0x200
+const EF_MAY_SHARE_BLOCKS = 1n, EF_SHARES_ALL_BLOCKS = 0x40n, UF_COMPRESSED = 0x20
 type SetFlagsCall = (fd: number, flags: number) => number
 let darwinSetFlags: SetFlagsCall | undefined
 type ListXattrsCall = (fd: number, names: Buffer, size: number, options: number) => number | bigint
@@ -24,25 +27,52 @@ function darwinLibrary() {
   const koffi = createRequire(import.meta.url)('koffi') as typeof import('koffi')
   return koffi.load('/usr/lib/libSystem.B.dylib')
 }
-function readDarwinAttribute(file: { readonly fd: number }, attribute: number, options: number): number | undefined {
+function darwinAttributes(file: { readonly fd: number }, attribute: number, options: number, extended = 0): Buffer | undefined {
   darwinAttribute ??= darwinLibrary().func('int fgetattrlist(int fd, const void *attributes, void *result, size_t size, unsigned long options)') as AttributeCall
-  const attributes = Buffer.alloc(24), result = Buffer.alloc(128)
-  attributes.writeUInt16LE(5, 0); attributes.writeUInt32LE(0x80000000 + attribute, 4) // ATTR_CMN_RETURNED_ATTRS
+  const attributes = Buffer.alloc(24), result = Buffer.alloc(44)
+  const common = ATTR_CMN_RETURNED_ATTRS + attribute
+  attributes.writeUInt16LE(5)
+  attributes.writeUInt32LE(common, 4)
+  attributes.writeUInt32LE(extended, 20)
   const status = darwinAttribute(file.fd, attributes, result, result.length, options)
-  if (status === 0 && result.readUInt32LE(0) === 28 && (result.readUInt32LE(4) & attribute) !== 0) return result.readUInt32LE(24)
+  if (status === 0 && result.readUInt32LE(4) === common) return result
+}
+function readDarwinAttribute(file: { readonly fd: number }, attribute: number, options: number): number | undefined {
+  const result = darwinAttributes(file, attribute, options)
+  if (result?.readUInt32LE(0) === 28) return result.readUInt32LE(24)
+}
+
+export function nativeFileAllocation(file: FileHandle): { kind: 'private' | 'compressed' | 'ineligible' } | { kind: 'shared'; cloneId: bigint } | undefined {
+  if (process.platform !== 'darwin') return
+  const extended = ATTR_CMNEXT_CLONEID | ATTR_CMNEXT_EXT_FLAGS
+  const result = darwinAttributes(file, ATTR_CMN_FLAGS, FSOPT_ATTR_CMN_EXTENDED, extended)
+  if (!result) return
+  const returned = result.readUInt32LE(20), hasCloneId = returned === extended
+  if (!hasCloneId && returned !== ATTR_CMNEXT_EXT_FLAGS) return
+  if (result.readUInt32LE(0) !== (hasCloneId ? 44 : 36)) return
+  const flags = result.readUInt32LE(24), storage = result.readBigUInt64LE(hasCloneId ? 36 : 28)
+  const sharing = storage & (EF_MAY_SHARE_BLOCKS | EF_SHARES_ALL_BLOCKS)
+  if (sharing === 0n) {
+    if (flags === 0) return { kind: 'private' }
+    if (flags === UF_COMPRESSED) return { kind: 'compressed' }
+  } else if (hasCloneId && flags === 0 && sharing === (EF_MAY_SHARE_BLOCKS | EF_SHARES_ALL_BLOCKS)) {
+    const cloneId = result.readBigUInt64LE(28)
+    if (cloneId) return { kind: 'shared', cloneId }
+  }
+  return { kind: 'ineligible' }
 }
 /** Darwin getattrlist(2): a nonzero ATTR_CMN_GEN_COUNT is a monotonic data
  * generation, unchanged iff data is unchanged. Zero (including mmap writers)
  * means unknown. mtime/ctime and matching samples cannot substitute for it. */
 export function nativeDataGeneration(source: { readonly fd: number }): number | undefined {
   if (process.platform !== 'darwin') return undefined
-  const generation = readDarwinAttribute(source, 0x00080000, 0x20) // ATTR_CMN_GEN_COUNT, FSOPT_ATTR_CMN_EXTENDED
+  const generation = readDarwinAttribute(source, ATTR_CMN_GEN_COUNT, FSOPT_ATTR_CMN_EXTENDED)
   if (!generation)
     throw new AgentMuxError('The filesystem cannot confirm the original data generation. Ordinary reading and input remain available.', 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE')
   return generation
 }
 function darwinFileFlags(file: FileHandle): number {
-  const flags = readDarwinAttribute(file, 0x00040000, 0) // ATTR_CMN_FLAGS
+  const flags = readDarwinAttribute(file, ATTR_CMN_FLAGS, 0)
   if (flags === undefined) throw new AgentMuxError('The filesystem cannot confirm the file flags for this snapshot.', 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE')
   return flags
 }
@@ -53,8 +83,25 @@ function onlyProvenanceXattr(file: FileHandle): boolean | undefined {
   if (length === 0) return false
   if (length === names.length && names.equals(provenanceName)) return true
 }
-async function validateDarwinClone(destination: string, dataOnly: boolean, isolate?: BigIntStats): Promise<void> {
-  const file = await open(destination, (isolate ? constants.O_RDWR : constants.O_RDONLY) | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+export function canCloneDarwinData(file: FileHandle, flags = darwinFileFlags(file)): boolean {
+  return flags === 0 && onlyProvenanceXattr(file) !== undefined
+}
+
+const darwinReadOnly = constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW | 0x1000000
+
+export async function openDarwinFileAt(parent: DirectoryWriteParent, name: string): Promise<FileHandle> {
+  const fd = directoryOpenAt(parent, name, darwinReadOnly, 0)
+  try { return await open(`/dev/fd/${fd}`, 'r') } finally { closeSync(fd) }
+}
+
+export function statDarwinFileAt(parent: DirectoryWriteParent, name: string): BigIntStats {
+  const fd = directoryOpenAt(parent, name, darwinReadOnly, 0)
+  try { return fstatSync(fd, { bigint: true }) } finally { closeSync(fd) }
+}
+
+async function validateDarwinClone(destination: string, dataOnly: boolean, isolate?: BigIntStats, parent?: DirectoryWriteParent): Promise<void> {
+  const file = parent ? await openDarwinFileAt(parent, basename(destination))
+    : await open(destination, (isolate ? constants.O_RDWR : constants.O_RDONLY) | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const flags = darwinFileFlags(file)
     if ((flags & unsafeCloneFlags) !== 0) {
@@ -99,7 +146,7 @@ async function separateCloneWrites(copy: FileHandle, origin: BigIntStats) {
  * generic-copy fallback, compiler, subprocess or UI dependency is admitted here.
  * The private destination is not published until its caller commits a manifest. */
 export async function cloneNativeFile(source: FileHandle, directory: string, name: string, signal?: AbortSignal,
-  { dataOnly = false, isolateSourceWrites }: { dataOnly?: boolean; isolateSourceWrites?: (settlement: Promise<void>) => void } = {}): Promise<{ origin: BigIntStats; dataGeneration?: number }> {
+  { dataOnly = false, isolateSourceWrites, parent }: { dataOnly?: boolean; isolateSourceWrites?: (settlement: Promise<void>) => void; parent?: DirectoryWriteParent } = {}): Promise<{ origin: BigIntStats; dataGeneration?: number }> {
   signal?.throwIfAborted()
   if (!name || basename(name) !== name || name === '.' || name === '..' || name.includes('\0'))
     throw new AgentMuxError('Invalid private snapshot basename.', 'INVALID_CONTROL_REQUEST')
@@ -111,14 +158,14 @@ export async function cloneNativeFile(source: FileHandle, directory: string, nam
     if (!origin.isFile() || origin.size > BigInt(Number.MAX_SAFE_INTEGER)) throw new AgentMuxError('The original source is not a readable bounded-offset file.', 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE')
     if (process.platform === 'darwin') {
       const flags = darwinFileFlags(source)
-      if ((flags & unsafeCloneFlags) !== 0 || (dataOnly && (flags !== 0 || onlyProvenanceXattr(source) === undefined)))
+      if ((flags & unsafeCloneFlags) !== 0 || (dataOnly && !canCloneDarwinData(source, flags)))
         throw new AgentMuxError('The original has file metadata that cannot be inherited by a private snapshot.', 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE')
       if (!darwinClone) {
         // Lazy loading keeps ordinary readers usable when optional native evidence
         // is unavailable. Koffi ships maintained Node-API platform prebuilds.
         darwinClone = darwinLibrary().func('int fclonefileat(int srcfd, int dst_dirfd, const char *dst, int flags)') as CloneCall
       }
-      const target = await open(directory, constants.O_RDONLY | constants.O_NONBLOCK)
+      const target = parent?.handle ?? await open(directory, constants.O_RDONLY | constants.O_NONBLOCK)
       try {
         await new Promise<void>((resolve, reject) => darwinClone!.async(source.fd, target.fd, name, 0, (error, result) => {
           if (error) reject(error)
@@ -131,11 +178,11 @@ export async function cloneNativeFile(source: FileHandle, directory: string, nam
           if (nativeDataGeneration(source) !== generation) throw new AgentMuxError('The original source changed while its snapshot was acquired.', 'AGENT_SESSION_HISTORY_BUSY')
         } finally {
           // Even a rejected clone may have inherited non-removable flags.
-          const prepared = validateDarwinClone(destination, dataOnly || !!isolateSourceWrites, isolateSourceWrites ? origin : undefined)
+          const prepared = validateDarwinClone(destination, dataOnly || !!isolateSourceWrites, isolateSourceWrites ? origin : undefined, parent)
           isolateSourceWrites?.(prepared.then(() => {}, () => {}))
           await prepared
         }
-      } finally { await target.close() }
+      } finally { if (!parent) await target.close() }
     } else if (process.platform === 'linux') {
       // /proc/self/fd resolves this held descriptor, not a mutable source locator.
       // FORCE forbids libuv falling back from FICLONE to a copying loop.
@@ -146,7 +193,8 @@ export async function cloneNativeFile(source: FileHandle, directory: string, nam
     return { origin, ...(generation === undefined ? {} : { dataGeneration: generation }) }
   } catch (error) {
     // Native calls settle physically before their FDs or owned candidate are closed.
-    if (created) await rm(destination, { force: true })
+    if (created && parent) directoryUnlinkAt(parent, name)
+    else if (created) await rm(destination, { force: true })
     signal?.throwIfAborted()
     if (error instanceof AgentMuxError || (created && isolateSourceWrites)) throw error
     throw new AgentMuxError('The filesystem could not confirm the original native snapshot. Ordinary reads and input remain available.', 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE')
