@@ -231,6 +231,8 @@ it('preserves an unconfirmed managed Home instead of borrowing a Workspace from 
   const saved = desktopSpatialGraph(observed, [original], graph)
   expect(saved.resources[key]).toEqual(origin)
   expect(projectCatalog(saved).topics.some(entry => entry.zoneId === home.zoneId)).toBe(false)
+  const reread = desktopSpatialGraph({ ...observed, spaceZoneBindings: structuredClone(observed.spaceZoneBindings) }, [original], graph)
+  expect(reread.resources[key]).toEqual(origin)
 })
 
 it('restores the managed owner independently of a shared description and the original content identity', () => {
