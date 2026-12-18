@@ -649,7 +649,7 @@ describe('Topic knowledge content owner uses original files and Core membership'
     expect(result.category).toMatchObject({ title, spaceId: first.category.spaceId, directoryPath: first.category.directoryPath })
     expect(await readFile(join(first.category.directoryPath, 'category.md'), 'utf8')).toBe('# ' + title + '\n\nKeep original context and references.\n')
   })
-  it('keeps every binding on an ambiguous move and retries the same Topic after resolving the reference', async () => {
+  it('keeps every binding on an ambiguous move and retries the same Topic only after restoring its original claim', async () => {
     const f = await fixture(), socketPath = join(f.root, 'control.sock')
     const server = new AgentMuxControlServer({ socketPath, spatialState: f.state, coreClients: () => [], topics: f.owner })
     servers.push(server); await server.start()
@@ -661,15 +661,15 @@ describe('Topic knowledge content owner uses original files and Core membership'
         categoryId: '22222222-2222-4222-8222-222222222222', title: 'Destination'
       })
       const { topicId, zoneId } = topic
-      // Legacy categories did not store an explicit owner.
-      const legacy = (await f.state.read())!
-      delete (legacy.graph.resources['zone:' + zoneId] as Record<string, unknown>).ownerSpaceId
-      await f.state.commit({ expectedRevision: legacy.revision, graph: legacy.graph })
+      const confirmed = (await f.state.read())!, key = 'zone:' + zoneId
+      const legacy = structuredClone(confirmed.graph)
+      delete (legacy.resources[key] as Record<string, unknown>).ownerSpaceId
+      legacy.bindings.push({ spaceId: category.spaceId, zoneId })
+      const before = await f.state.commit({ expectedRevision: confirmed.revision, graph: legacy })
       const binding = { kind: 'zone-space' as const, spaceId: category.spaceId, zoneId }
-      await client.call('space.bind', { operationId: 'add-reference', binding })
-      const before = (await f.state.read())!
       const bytes = await readFile(join(topic.directoryPath, 'topic.md'))
-      expect((await client.call('project.ls', {})).topics).toMatchObject([{ topicId, ownerSpaceId: null }])
+      expect((await client.call('project.ls', {})).topics).toMatchObject([{ topicId, zoneId, ownerSpaceId: null,
+        spaceIds: [topic.ownerSpaceId, category.spaceId] }])
       const move = { topicId, categoryId: target.categoryId, expectedRevision: before.revision }
       const code = 'PROJECT_TOPIC_OWNER_UNKNOWN'
       await expect(client.call('topic.move', move)).rejects.toMatchObject({ code })
@@ -680,12 +680,43 @@ describe('Topic knowledge content owner uses original files and Core membership'
       expect(await f.state.read()).toEqual(before)
       expect(await readFile(join(topic.directoryPath, 'topic.md'))).toEqual(bytes)
       await client.call('space.unbind', { operationId: 'remove-reference', binding })
+      const detached = (await new AgentMuxSpatialStateStore(f.state.path).read())!
+      expect(detached.graph.resources[key]).toEqual({ ...legacy.resources[key] as object, ownerSpaceId: null })
+      expect((await client.call('topic.inspect', { topicId })).topic).toMatchObject({
+        ownerSpaceId: null, categorySpaceIds: topic.categorySpaceIds, spatialRevision: detached.revision })
+      await expect(client.call('topic.move', { ...move, expectedRevision: detached.revision })).rejects.toMatchObject({ code })
+      const repair = structuredClone(detached.graph)
+      repair.resources[key] = confirmed.graph.resources[key]!
+      await expect(client.call('space.commit', { graph: repair, expectedRevision: detached.revision }))
+        .rejects.toMatchObject({ code: 'PROJECT_TOPIC_AUTHORITY_CONFLICT' })
+      expect(await f.state.read()).toEqual(detached)
+      await f.state.commit({ graph: repair, expectedRevision: detached.revision })
       const original = (await client.call('topic.inspect', { topicId })).topic!
       expect(original.categorySpaceIds).toEqual(topic.categorySpaceIds)
+      expect(original.ownerSpaceId).toBe(topic.ownerSpaceId)
+      await expect(client.call('topic.move', move)).rejects.toMatchObject({ code: 'SPATIAL_STATE_CONFLICT' })
       const moved = await client.call('topic.move', { ...move, expectedRevision: original.spatialRevision })
       expect(moved.topic).toMatchObject({ topicId, zoneId, categorySpaceIds: [target.spaceId] })
       expect((await client.call('project.ls', {})).topics).toMatchObject([{ topicId, zoneId, ownerSpaceId: target.spaceId }])
+      expect(await readFile(join(topic.directoryPath, 'topic.md'))).toEqual(bytes)
     } finally { await client.dispose() }
+  })
+  it('keeps a unique legacy owner when a user adds a display and only transfers on the explicit move', async () => {
+    const f = await projectFixture()
+    try {
+      const { topic } = await f.client.call('topic.create', { topicId: mintObjectId(), title: 'Shared' })
+      const { category } = await f.client.call('topic.category.create', { categoryId: CATEGORY, title: 'Display' })
+      const { graph, revision } = (await f.state.read())!
+      delete (graph.resources['zone:' + topic.zoneId] as Record<string, unknown>).ownerSpaceId
+      await f.state.commit({ expectedRevision: revision, graph })
+      const { zoneId, topicId } = topic
+      await f.client.call('space.bind', { binding: { kind: 'zone-space', zoneId, spaceId: category.spaceId } })
+      const shared = (await f.client.call('topic.inspect', { topicId })).topic!
+      expect(shared).toMatchObject({ zoneId, ownerSpaceId: topic.ownerSpaceId, projectSpaceIds: [topic.ownerSpaceId, category.spaceId] })
+      expect((await f.client.call('project.ls', { spaceId: category.spaceId })).projects[0]!.ownedTopicZoneIds).toEqual([])
+      const moved = await f.client.call('topic.move', { topicId, targetSpaceId: category.spaceId, expectedRevision: shared.spatialRevision })
+      expect(moved.topic).toMatchObject({ topicId, zoneId, ownerSpaceId: category.spaceId, projectSpaceIds: [category.spaceId] })
+    } finally { await f.client.dispose() }
   })
   it('creates a Topic in Inbox, discovers only ordinary Topics and moves its original Zone', async () => {
     const f = await fixture()
