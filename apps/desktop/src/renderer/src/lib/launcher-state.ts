@@ -53,6 +53,7 @@ export type LauncherDraft = { topicRequest?: string | undefined; browser: string
     agentWorkspaceId?: string | null
     executorId?: string
     placement?: WorkbenchProjectionSelection
+    claimed?: Partial<Record<'prompt' | 'names' | 'optionsByProvider', true>>
   }
   /** Browser-owned unsent creation options share this existing utility-draft persistence owner. */
   browserAgent?: { executorId?: string; split?: SplitDirection; hostId?: string }
@@ -65,12 +66,26 @@ export function hasProjectDraft(draft: LauncherDraft | undefined): boolean {
     draft.focusProject?.executorId || Object.keys(draft.optionsByProvider ?? {}).length))
 }
 
+type LauncherInput = Pick<LauncherDraft, 'prompt' | 'focusTask' | 'names' | 'optionsByProvider'>
+
+function editingInput(draft: LauncherDraft, field: 'prompt' | 'names' | 'optionsByProvider' | 'browser' | 'note') {
+  const project = draft.focusProject
+  if (field === 'browser' || field === 'note' || !project?.claimed?.[field]) return draft
+  const { [field]: _edited, ...claimed } = project.claimed
+  return { ...draft, focusProject: { ...project, claimed } }
+}
+
 // A late reply may only retire the exact placement observed by this launch.
 // A newer placement, task and execution preferences belong to the next request.
-function afterProjectPlacement(draft: LauncherDraft, consumed: WorkbenchProjectionSelection): LauncherDraft {
+function afterProjectPlacement(draft: LauncherDraft, consumed: WorkbenchProjectionSelection, submitted?: LauncherInput): LauncherDraft {
   if (draft.focusProject?.placement !== consumed) return draft
   const { focusProject, ...remaining } = draft
-  const { placement: _, ...preferences } = focusProject
+  const { placement: _, claimed, ...preferences } = focusProject
+  if (claimed && submitted) {
+    if (claimed.prompt && !remaining.focusTask && remaining.prompt === submitted.prompt) delete remaining.prompt
+    if (claimed.names && dequal(remaining.names, submitted.names)) delete remaining.names
+    if (claimed.optionsByProvider && dequal(remaining.optionsByProvider, submitted.optionsByProvider)) delete remaining.optionsByProvider
+  }
   return Object.keys(preferences).length ? { ...remaining, focusProject: preferences } : remaining
 }
 
@@ -111,10 +126,10 @@ type LauncherState = {
   setFocusProject(launcherId: string, value: NonNullable<LauncherDraft['focusProject']>): boolean
   setAgentOption(launcherId: string, providerId: string, optionId: string, choiceId: string | null): boolean
   setTopicRequest(launcherId: string, topicId: string | undefined): void
-  releaseProjectPlacement(launcherId: string, consumed: WorkbenchProjectionSelection): void
+  releaseProjectPlacement(launcherId: string, consumed: WorkbenchProjectionSelection, submitted?: LauncherInput): void
   placeProjectDraft(from: string, to: string, consumedPlacement?: WorkbenchProjectionSelection): 'placed' | 'empty' | 'occupied' | 'unread'
   copyUtilityDraft(fromLauncherId: string, toLauncherId: string): boolean
-  clearAgentInputsIfUnchanged(launcherId: string, submitted: Pick<LauncherDraft, 'prompt' | 'focusTask' | 'names' | 'optionsByProvider'>): boolean
+  clearAgentInputsIfUnchanged(launcherId: string, submitted: LauncherInput): boolean
   setNoteCreation(launcherId: string, receipt: NoteCreationReceipt): boolean
   selectExecutor(workspaceId: string, executorId: string): boolean
   selectMote(topicId: string): boolean
@@ -296,7 +311,7 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
   setDraft(launcherId, field, value) {
     try {
       set(state => ({ persistenceIssue: null, drafts: editLauncherDraft(state.drafts, launcherId, {
-        ...(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT), [field]: value,
+        ...editingInput(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT, field), [field]: value,
         ...(field === 'prompt' && !value.trim() ? { focusTask: undefined } : {})
       }) }))
       return true
@@ -388,7 +403,7 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
       const draft = state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT
       const names = draft.names ?? EMPTY_LAUNCHER_NAMES
       return names[field] === value ? state : { persistenceIssue: null, drafts: { ...state.drafts,
-        [launcherId]: { ...draft, names: { ...names, [field]: value } } } }
+        [launcherId]: { ...editingInput(draft, 'names'), names: { ...names, [field]: value } } } }
     }); return true }
     catch { reportStorageIssue('Launcher changes could not be saved. Current input remains available.'); return false }
   },
@@ -398,7 +413,7 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
       const current = draft.optionsByProvider ?? EMPTY_LAUNCHER_OPTIONS
       const next = updateLauncherOption(current, providerId, optionId, choiceId)
       return next === current ? state : { persistenceIssue: null, drafts: { ...state.drafts,
-        [launcherId]: { ...draft, optionsByProvider: next } } }
+        [launcherId]: { ...editingInput(draft, 'optionsByProvider'), optionsByProvider: next } } }
     }); return true }
     catch { reportStorageIssue('Launcher changes could not be saved. Current input remains available.'); return false }
   },
@@ -407,10 +422,10 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
       ...(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT), topicRequest
     } } }))
   },
-  releaseProjectPlacement(launcherId, consumed) {
+  releaseProjectPlacement(launcherId, consumed, submitted) {
     const { drafts } = get(), original = drafts[launcherId]
     if (!storageReadConfirmed || !original) return
-    const next = afterProjectPlacement(original, consumed)
+    const next = afterProjectPlacement(original, consumed, submitted)
     if (next === original) return
     try { set({ drafts: { ...drafts, [launcherId]: next } }) }
     catch { reportStorageIssue('The Agent started, but the saved Launcher placement is unconfirmed.') }

@@ -661,7 +661,9 @@ export function NewTabSurface({
     if (focusProject) {
       record?.(target)
       const reference = { displayWorkspaceId: focusProject.target.displayWorkspaceId, groupId: tabGroupId, ...target }
-      useLauncherState.getState().setFocusProject(launcherId, { ...focusArrangement, placement: reference })
+      const { claimed: _previous, ...preferences } = focusArrangement ?? {}
+      useLauncherState.getState().setFocusProject(launcherId, { ...preferences, placement: reference,
+        ...(record ? { claimed: { prompt: true, names: true, optionsByProvider: true } } : {}) })
       if (!sourceMode && selectedExecutor) {
         if (splitExecution) store.setLauncherAgentExecutor(target, selectedExecutor.id)
         else store.setLauncherExecutionWorkspace(target, workspace.id, selectedExecutor.id)

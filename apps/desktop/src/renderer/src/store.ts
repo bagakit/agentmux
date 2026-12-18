@@ -14570,12 +14570,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
     }
     const placementAtLaunch = projectLauncherId ? useLauncherState.getState().drafts[projectLauncherId]?.focusProject?.placement : undefined
-    const retainLauncherRequest = projectLauncherId !== undefined
+    const retainLauncherRequest = !!launcher && !sourceStart && !pmo
     if (virtualLauncherDraft || retainLauncherRequest) {
       try {
         // Core's creation consumes the original Launcher Region. Save it before
         // replacing the live presentation with the pending Agent projection.
-        await checkpointSpatialWorkbench()
+        if (projectLauncherId || virtualLauncherDraft || coreSpatialPersistence?.ready) await checkpointSpatialWorkbench()
         if (virtualLauncherDraft) {
           await checkpointWorkbenchUserDocument()
           await checkpointLauncherState()
@@ -14718,11 +14718,15 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             }
           : reduced.state
       })
-      if (projectLauncherId && placementAtLaunch && !placement && sameWorkbenchProjectionSelection(placementAtLaunch,
-        { displayWorkspaceId: displayWorkspaceId!, groupId: tabGroupId, tabId, regionId })) {
+      if (projectLauncherId && placementAtLaunch && !placement &&
+        placementAtLaunch.tabId === tabId && placementAtLaunch.regionId === regionId) {
         const surface = get().tabs[tabId]?.regions[regionId]
         if (surface?.kind === 'agent' && surface.phase === 'attached' && surface.sessionId === sessionId)
-          useLauncherState.getState().releaseProjectPlacement(projectLauncherId, placementAtLaunch)
+          useLauncherState.getState().releaseProjectPlacement(projectLauncherId, placementAtLaunch, {
+            ...(submittedPrompt !== undefined ? { prompt: submittedPrompt } : {}),
+            ...(submittedNames ? { names: submittedNames } : {}),
+            ...(submittedOptions ? { optionsByProvider: state.launcherOptionDrafts[regionId]! } : {})
+          })
       }
       if (scratchTopicId) void get().refreshScratchTopics(resourceWorkspace.id, true, scratchTopicId)
       // 只有启动成功、region 从 launcher 变成 agent 之后，才清掉这条 launcher 草稿——此刻它已失去归属。
