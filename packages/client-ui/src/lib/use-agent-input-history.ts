@@ -12,13 +12,27 @@ type SourcePage = { source: InputHistorySource; started?: readonly Cut[]; record
 const sources: readonly InputHistorySource[] = ['captured', 'native']
 const empty = (source: InputHistorySource): SourcePage => ({ source, records: [], cursor: null, complete: false, examined: 0, loading: false, error: null })
 
+type HistoryOptions = { scope: string; enabled: boolean; read: InputHistoryRead; readings: readonly InputHistoryReading[] }
+const noReadings: readonly InputHistoryReading[] = []
+const emptyPages: readonly SourcePage[] = sources.map(empty)
+
+export function useAgentInputHistory(options: HistoryOptions & { recalling?: boolean }) {
+  const history = useHistoryWindow(options)
+  const requested = options.recalling === true && history.query !== ''
+  const unfiltered = useHistoryWindow({ ...options, enabled: requested,
+    readings: requested ? options.readings : noReadings, recalling: false, transient: true })
+  const { messages, loading, complete, sourceHostId } = history.query ? unfiltered : history
+  return { ...history, unfiltered: { messages, loading, complete, sourceHostId } }
+}
+
 /** One visible reader's temporary query window. No transcript, delivery or draft state is owned here. */
-export function useAgentInputHistory({ scope, enabled, read, readings }: {
-  scope: string; enabled: boolean; read: InputHistoryRead; readings: readonly InputHistoryReading[]
-}) {
+function useHistoryWindow({ scope, enabled: visible, read, readings, recalling = false, transient = false }:
+  HistoryOptions & { recalling?: boolean; transient?: boolean }) {
   const [draftQuery, setDraftQuery] = useState('')
   const [state, setState] = useState<{ scope: string; read: InputHistoryRead; query: string; pages: readonly SourcePage[]; corrections?: InputChanges | undefined }>(
-    () => ({ scope, read, query: '', pages: sources.map(empty) }))
+    () => ({ scope, read, query: '', pages: emptyPages }))
+  const valid = state.scope === scope && state.read === read
+  const enabled = visible || recalling && (!valid || !state.query)
   const stateRef = useRef(state); stateRef.current = state
   const cuts = useMemo(() => readings.flatMap(frame => frame.captured ? [readingCut(frame.captured)] : []), [readings])
   const current = useRef({ scope, enabled, read, generation: 0, cuts })
@@ -62,7 +76,7 @@ export function useAgentInputHistory({ scope, enabled, read, readings }: {
     controllers.current.clear()
     setState(value => value.scope === scope && value.read === read && value.query === query
       ? { ...value, pages: value.pages.map(page => ({ ...page, loading: false, error: null })) }
-      : { scope, read, query, pages: sources.map(empty), ...(value.scope === scope && value.read === read && value.corrections ? { corrections: value.corrections } : {}) })
+      : { scope, read, query, pages: emptyPages, ...(value.scope === scope && value.read === read && value.corrections ? { corrections: value.corrections } : {}) })
     if (current.current.enabled) for (const source of sources) void load(source, query)
   }, [scope, read, load, draftQuery])
   const refresh = useCallback(() => {
@@ -75,23 +89,24 @@ export function useAgentInputHistory({ scope, enabled, read, readings }: {
   }, [scope, read, load])
   useEffect(() => {
     current.current.generation++
+    const previous = stateRef.current
+    const same = previous.scope === scope && previous.read === read
+    if (!same) setDraftQuery('')
     if (enabled) {
-      const previous = stateRef.current
-      const same = previous.scope === scope && previous.read === read
       const query = same ? previous.query : ''
-      if (!same) { setDraftQuery(''); setState({ scope, read, query, pages: sources.map(empty) }) }
+      if (!same) setState({ scope, read, query, pages: emptyPages })
       for (const source of sources) void load(source, query, undefined, same)
-    } else setState(value => value.scope === scope && value.read === read
-      ? { ...value, pages: value.pages.map(page => ({ ...page, loading: false })) }
-      : { scope, read, query: '', pages: sources.map(empty) })
+    } else if (!same || transient && previous.pages !== emptyPages)
+      setState({ scope, read, query: '', pages: emptyPages })
+    else if (previous.pages.some(page => page.loading))
+      setState(value => ({ ...value, pages: value.pages.map(page => ({ ...page, loading: false })) }))
     return () => {
       current.current.generation++
       for (const controller of controllers.current.values()) controller.abort()
       controllers.current.clear()
     }
-  }, [scope, read, enabled, load])
-  const valid = state.scope === scope && state.read === read
-  const currentPages = valid ? state.pages : sources.map(empty)
+  }, [scope, read, enabled, load, transient])
+  const currentPages = valid && (!transient || enabled) ? state.pages : emptyPages
   // Keep the current frame for an arriving query, but reuse the accepted result
   // while every original contributing input collection is unchanged.
   const contributors = useRef<readonly object[]>([])
@@ -108,13 +123,14 @@ export function useAgentInputHistory({ scope, enabled, read, readings }: {
     ...page, get messages() { return records.map(row => row.message) }
   })), [currentPages])
   const loadMore = (source: InputHistorySource) => {
+    if (!current.current.enabled || current.current.scope !== scope || current.current.read !== read) return
     const page = pages.find(page => page.source === source)
     if (!page || page.loading || (!page.error && !page.cursor)) return
     void load(source, valid ? state.query : '', page.error ? page.retry?.cursor : page.cursor ?? undefined, page.error ? page.retry?.retain : false)
   }
   const sourceHosts = new Set(pages.flatMap(page => page.sourceHostId ? [page.sourceHostId] : []))
   const sourceHostId = sourceHosts.size === 1 ? [...sourceHosts][0] : undefined
-  return { scope, draftQuery, setDraftQuery, query: valid ? state.query : '', search, refresh, messages, pages, loadMore, sourceHostId,
+  return { scope, draftQuery: valid ? draftQuery : '', setDraftQuery, query: valid ? state.query : '', search, refresh, messages, pages, loadMore, sourceHostId,
     loading: pages.some(page => page.loading) || enabled && pages.some(page => !page.complete && page.cursor === null && page.examined === 0 && page.error === null),
     complete: pages.every(page => page.complete && !page.error),
     examined: pages.reduce((total, page) => total + page.examined, 0) }

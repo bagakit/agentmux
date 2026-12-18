@@ -60,7 +60,8 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
     release(): void
   }>()
   const recalling = recall?.scope === scope && !readOnly
-  const enabled = visible && Boolean(reference) && (recalling || mailboxOpen)
+  const readable = visible && Boolean(reference)
+  const enabled = readable && (recalling || mailboxOpen)
   // Reuse the existing scoped live reader. Both consumers share its original watch and page.
   const native = useSessionUserMessages(control, { enabled, ...(originalReading ? { reading: originalReading.conversation } : {}) })
   const selectCaptured = useMemo(createCapturedInputSelector, [])
@@ -77,39 +78,43 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
         sequence: timeline.stream.sequence, items: timeline.items } } : {}) }),
     [sid, captured, timelineInputVersion(timeline)])
   const readings = useMemo(() => [conversation, localReading], [conversation, localReading])
-  const history = useAgentInputHistory({ scope, enabled, read, readings })
-  // Closing a filtered list releases its query. Reset while inactive, without opening another reader.
-  useEffect(() => {
-    if (!enabled && !mailboxOpen && visible && history.query) {
-      history.search('')
-      history.setDraftQuery('')
-    }
-  }, [enabled, mailboxOpen, visible, history.query, history.search, history.setDraftQuery])
+  const history = useAgentInputHistory({ scope, enabled: readable && mailboxOpen, recalling: readable && recalling, read, readings })
+  const recallHistory = history.unfiltered
   // Apply the current accepted entity membership after every original query/page,
   // including search. Raw source seeds never acquire an author of their own.
-  const userMessages = useMemo(() => userInputHistoryMessages(history.messages, native.messages,
-    { hostId: reference?.hostId ?? '', agentSessionId: sid }), [history.messages, native.messages, reference?.hostId, sid])
-  const userHistory = { ...history, messages: userMessages, loading: history.loading || native.loading }
+  const selectUsers = useCallback((messages: readonly AgentSessionUserMessage[]) => messages.length
+    ? userInputHistoryMessages(messages, native.messages, { hostId: reference?.hostId ?? '', agentSessionId: sid })
+    : EMPTY_MESSAGES, [native.messages, reference?.hostId, sid])
+  const userMessages = useMemo(() => selectUsers(history.messages), [history.messages, selectUsers])
+  const recallMessages = useMemo(() => recallHistory.messages === history.messages ? userMessages : selectUsers(recallHistory.messages),
+    [history.messages, recallHistory.messages, userMessages, selectUsers])
+  const userHistory = { ...history, messages: userMessages, loading: history.loading || native.loading,
+    complete: mailboxOpen ? history.complete : recallHistory.complete }
   // Recheck both original source-query records and their canonical membership.
   const refresh = useCallback(() => {
     history.refresh()
     return native.refresh()
   }, [history.refresh, native.refresh])
   const nativeHost = native.conversation?.reading?.timeline.reference?.hostId
-  const sourceHostId = useMemo(() => {
-    const hosts = new Set([history.sourceHostId, nativeHost, ...native.messages.map(input => input.sourceHostId)]
-      .filter((host): host is string => Boolean(host)))
-    return hosts.size === 1 ? [...hosts][0] : undefined
-  }, [history.sourceHostId, nativeHost, native.messages])
-  const groups = useMemo(() => projectSessionInputs({ hostId: reference?.hostId ?? '', agentSessionId: sid,
-    ...(sourceHostId ? { sourceHostId } : {}), messages: userMessages, inputs: native.messages }),
-  [reference?.hostId, sid, sourceHostId, userMessages, native.messages])
+  const sourceHost = useMemo(() => {
+    const hosts = new Set([nativeHost, ...native.messages.map(input => input.sourceHostId)].filter((host): host is string => Boolean(host)))
+    const [original] = hosts
+    return (source?: string) => hosts.size > 1 || original && source && source !== original ? undefined : original ?? source
+  }, [nativeHost, native.messages])
+  const sourceHostId = sourceHost(history.sourceHostId)
+  const recallHost = sourceHost(recallHistory.sourceHostId)
+  const groups = useMemo(() => recallMessages.length ? projectSessionInputs({ hostId: reference?.hostId ?? '', agentSessionId: sid,
+    ...(recallHost ? { sourceHostId: recallHost } : {}), messages: recallMessages, inputs: native.messages }) : [],
+    [reference?.hostId, sid, recallHost, recallMessages, native.messages])
   useEffect(() => () => action.current?.abort(), [scope, visible, mailboxOpen, history.query])
   const local = useWorkfaceField('agentComposerHistory', history => Object.hasOwn(history, sessionId)
     ? history[sessionId] ?? EMPTY : EMPTY, visible)
   const records = useMemo(() => groups.filter(group => group.primary?.contentParts.every(part => part.kind === 'text')).reverse(), [groups])
-  const entries = useMemo(() => [...records.map(record => record.primary!.content), ...local], [local, records])
-  const olderBefore = !reference || mailboxOpen && history.complete ? undefined : records[0]?.id ?? null
+  const entries = useMemo(() => [...records.map(record => {
+    const message = record.primary!
+    return restoreComposerInput(message.content, message.inputImages)
+  }), ...local], [local, records])
+  const olderBefore = !reference || mailboxOpen && recallHistory.complete ? undefined : records[0]?.id ?? null
   const localEntries = useMemo(() => local.map((text, index) => ({ id: `local:${scope}:${index}`, text })).reverse(), [local, scope])
   // Skip the opening render: a retained empty page is not the result of this read.
   const wasEnabled = useRef(false)
@@ -131,13 +136,13 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
     wasEnabled.current = enabled
     if (!recall || watching.current !== recall.release) return
     const current = visible && recalling && recall.editor === insertion.current
-    if (current && (opening || userHistory.loading)) return
+    if (current && (opening || recallHistory.loading || native.loading)) return
     cancelRecall()
     if (current) {
       const end = recall.before === null ? records.length : records.findIndex(record => record.id === recall.before)
-      if (end > 0 || end === 0 && history.complete) recall.apply(entries.slice(0, end))
+      if (end > 0 || end === 0 && recallHistory.complete) recall.apply(entries.slice(0, end))
     }
-  }, [enabled, recall, visible, recalling, insertion, userHistory.loading, history.complete, entries, records, cancelRecall])
+  }, [enabled, recall, visible, recalling, insertion, recallHistory.loading, native.loading, recallHistory.complete, entries, records, cancelRecall])
   function requestRecall(before: string | null, observeDraft: (cancel: () => void) => () => void, apply: (entries: readonly string[]) => void) {
     if (watching.current) return
     const release = observeDraft(cancelRecall)
