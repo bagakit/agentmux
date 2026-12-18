@@ -7,7 +7,7 @@ import { openDemandStore } from '@agentmux/demand'
 import { createHostGoalDiscussions } from '../src/goal-discussions.js'
 import { ScratchTopics } from '../src/mote-resources.js'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '../src/mote-topic-model.js'
-import type { AgentMuxControlRequest } from '@agentmux/core/control'
+import { AGENTMUX_CONTROL_SCHEMA_VERSION, type AgentMuxControlRequest } from '@agentmux/core/control'
 import { AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE } from '@agentmux/core/spatial-state'
 import { goalPmoOperation } from '../src/goal-pmo-origin.js'
 import { rpcControlRequest, assertControlResultTarget } from '../../../packages/core/src/rpc-business-codec.js'
@@ -25,13 +25,18 @@ async function fixture() {
   vi.spyOn(ScratchTopics.prototype, 'read').mockImplementation(async () => ({ kind: 'mote', identityDirectoryPath: path, physicalDirectoryPath: path, quickMode }) as never)
   const graph: any = { spaces: [{ spaceId: 'original-space', kind: 'mote', topicId: PMO_TEAMS_TOPIC_ID, hostId: 'local', directoryPath: path, name: 'Original' }],
     zones: [{ zoneId: 'original-zone', kind: 'home', hostId: 'local', directoryPath: path, workspaceId: SCRATCH_WORKSPACE_ID }], bindings: [{ spaceId: 'original-space', zoneId: 'original-zone' }], tabs: [], regions: [], layouts: {}, resources: {} }
-  const agentCreation = vi.fn(async () => ({ kind: 'agent', agentSessionId: 'original-bot', run: { runId: 'original-run' }, executorId: 'claude', providerId: 'claude', workspacePath: path }))
-  const call = vi.fn(async () => { throw new Error('native-boundary') })
-  const owner = createHostGoalDiscussions({ configurationPath, demands, spatial: { read: async () => ({ graph }) } as never,
+  const agentCreation = vi.fn(async (_hostId: string, agentSessionId: string) => ({ kind: 'agent', agentSessionId, run: { runId: 'original-run' }, executorId: 'claude', providerId: 'claude', workspacePath: path }))
+  const call = vi.fn(async (_method: string, _input: unknown) => { throw new Error('native-boundary') })
+  const ownerFor = (store: typeof demands) => createHostGoalDiscussions({ configurationPath, demands: store, spatial: { read: async () => ({ graph }) } as never,
     runtime: { agentCreation, readInputEpoch: async () => 'original-input-epoch' } as never, call: call as never, confirmParticipation: async () => {} })
-  const request = { schemaVersion: 1, operation: 'demand.discuss', requestId: 'original-discussion', demandId: 'original-goal', mode: 'grill' } as Extract<AgentMuxControlRequest, { operation: 'demand.discuss' }>
+  const restart = () => {
+    const store = openDemandStore({ root: join(root, 'demands') })
+    return { demands: store, owner: ownerFor(store) }
+  }
+  const request = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.discuss', requestId: 'original-discussion',
+    demandId: 'original-goal', mode: 'grill' } as const satisfies Extract<AgentMuxControlRequest, { operation: 'demand.discuss' }>
   const bot = (hostId = 'local') => { graph.tabs.push({ tabId: 'original-tab', zoneId: 'original-zone' }); graph.regions.push({ kind: 'agent', tabId: 'original-tab', regionId: 'original-region', agentSessionId: 'original-bot', runId: 'original-run', execution: { hostId } }) }
-  return { demands, owner, request, operationId, graph, bot, agentCreation, call, quick: (value: unknown) => { quickMode = value } }
+  return { demands, owner: ownerFor(demands), restart, request, operationId, graph, bot, agentCreation, call, quick: (value: unknown) => { quickMode = value } }
 }
 it('keeps old Goal data absent and refuses an unconfirmed source without a native action', async () => {
   const f = await fixture()
@@ -90,34 +95,45 @@ it('retains the chosen Mote and exact first input after an uncertain creation ev
   await expect(f.owner.execute({ ...f.request, mode: 'grounding' }, actor)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
   expect(f.call).toHaveBeenCalledTimes(2)
 })
-it.each(['only verifier', 'explicit conversation', 'other Session', 'unrelated creation'] as const)(
-  'infers a first discussion configuration from original Mote membership (%s)', async scenario => {
-    const f = await fixture()
+const memberships = ['only verifier', 'ordinary bot', 'explicit executor', 'explicit conversation', 'other Session', 'unrelated creation'] as const
+it.each(memberships.flatMap(scenario => ['active', 'deleted', 'restarted'].map(stage => [scenario, stage] as const)))(
+  'infers a first discussion configuration from original Mote membership (%s, %s)', async (scenario, stage) => {
+    const { demands, owner, graph, bot, request, quick, restart, call, agentCreation } = await fixture()
     const target = { kind: 'new-agent' as const, spaceId: 'original-space', zoneId: 'original-zone', executorId: 'claude' }
     const actor = { principal: { kind: 'user' as const, id: 'person' } }
-    const list = vi.spyOn(f.demands, 'list')
-    await expect(f.owner.execute({ ...f.request, mode: 'grounding', verificationTarget: target }, actor)).rejects.toThrow('native-boundary')
-    const saved = (await f.demands.get(f.request.demandId))!.verificationCreations![0]!
+    await expect(owner.execute({ ...request, mode: 'grounding', verificationTarget: target }, actor)).rejects.toThrow('native-boundary')
+    const saved = (await demands.get(request.demandId))!.verificationCreations![0]!
     const operationId = scenario === 'unrelated creation' ? saved.operationId + '-other' : saved.operationId
-    f.bot()
-    const region = f.graph.regions[0]
-    f.graph.tabs[0].regionIds = [region.regionId]
+    bot()
+    const region = graph.regions[0]
+    graph.tabs[0].regionIds = [region.regionId]
     region.creationOperationId = operationId
-    f.graph.resources[AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE] = { schema: 'agentmux.spatial-agent-open.v1', requests: {
-      [operationId]: { requestId: operationId, executorId: 'claude', digest: 'original', execution: { hostId: 'local', workspacePath: f.graph.zones[0].directoryPath },
+    graph.resources[AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE] = { schema: 'agentmux.spatial-agent-open.v1', requests: {
+      [operationId]: { requestId: operationId, executorId: 'claude', digest: 'original', execution: { hostId: 'local', workspacePath: graph.zones[0].directoryPath },
         agentSessionId: scenario === 'other Session' ? 'previous-occupant' : region.agentSessionId,
         address: { tabId: region.tabId, regionId: region.regionId, spaceId: target.spaceId, zoneId: target.zoneId } }
     } }
+    if (scenario === 'ordinary bot') {
+      graph.tabs.push({ tabId: 'ordinary-tab', zoneId: target.zoneId, regionIds: ['ordinary-region'] })
+      graph.regions.push({ kind: 'agent', tabId: 'ordinary-tab', regionId: 'ordinary-region', agentSessionId: 'ordinary-bot',
+        runId: 'original-run', execution: { hostId: 'local' } })
+    }
+    if (scenario === 'explicit executor') quick({ status: 'saved', defaults: { executorId: 'claude' } })
     if (scenario === 'explicit conversation') {
-      f.graph.layouts.scratch = { groups: [{ id: 'group', tabOrder: [region.tabId] }] }
-      f.quick({ status: 'saved', defaults: { conversation: { hostId: 'local', tabId: region.tabId, regionId: region.regionId,
+      graph.layouts.scratch = { groups: [{ id: 'group', tabOrder: [region.tabId] }] }
+      quick({ status: 'saved', defaults: { conversation: { hostId: 'local', tabId: region.tabId, regionId: region.regionId,
         sessionId: region.agentSessionId, displayWorkspaceId: 'scratch', groupId: 'group' } } })
     }
-    await seedStoredDemand(f.demands, { id: 'following', title: 'Another Goal' })
-    await expect(f.owner.execute({ ...f.request, demandId: 'following', requestId: 'following-request', initialExecutorId: 'codex' }, actor)).rejects.toThrow('native-boundary')
-    const next = f.call.mock.calls[1]![1] as any
+    await seedStoredDemand(demands, { id: 'following', title: 'Another Goal' })
+    if (stage !== 'active') await demands.remove(request.demandId)
+    const current = stage === 'restarted' ? restart() : { demands, owner }
+    const list = vi.spyOn(current.demands, 'list')
+    await expect(current.owner.execute({ ...request, demandId: 'following', requestId: 'following-request', initialExecutorId: 'codex' }, actor)).rejects.toThrow('native-boundary')
+    const next = call.mock.calls[1]![1] as any
     expect(next.content.executorId).toBe(scenario === 'only verifier' ? 'codex' : 'claude')
-    expect(await f.owner.contextForSpatialOpen({ ...next, operation: 'agent.open', requestId: next.operationId })).toContain('Another Goal')
+    expect(await current.owner.contextForSpatialOpen({ ...next, operation: 'agent.open', requestId: next.operationId })).toContain('Another Goal')
+    if (scenario === 'only verifier' || scenario === 'explicit executor') expect(agentCreation).not.toHaveBeenCalled()
+    if (scenario === 'ordinary bot') expect(agentCreation.mock.calls).toEqual([['local', 'ordinary-bot']])
     expect(list).not.toHaveBeenCalled()
   })
 it('requires one complete verification destination, an explicit operation and a matching receipt', () => {
@@ -147,9 +163,10 @@ it('the exact frozen platform source refuses another valid placement before nati
   const f = await fixture()
   await expect(f.owner.execute({ ...f.request, executorId: 'claude' }, {})).rejects.toThrow('native-boundary')
   const original = f.call.mock.calls[0]![1] as any
-  const canonical = { ...original, schemaVersion: 1, operation: 'agent.open', requestId: original.operationId } as Extract<AgentMuxControlRequest, { operation: 'agent.open' }>
+  const canonical = { ...original, schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'agent.open', requestId: original.operationId } as Extract<AgentMuxControlRequest, { operation: 'agent.open' }>
   expect(await f.owner.contextForSpatialOpen(canonical)).toContain('Original Goal facts:')
-  await expect(f.owner.contextForSpatialOpen({ ...canonical, destination: { ...canonical.destination, newTab: undefined, tabId: 'another-tab', regionId: 'another-launcher' } })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  const { newTab: _newTab, ...placement } = canonical.destination
+  await expect(f.owner.contextForSpatialOpen({ ...canonical, destination: { ...placement, tabId: 'another-tab', regionId: 'another-launcher' } })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
   await expect(f.owner.contextForSpatialOpen({ ...canonical, focus: true })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
 })
 it('a new planning request never reserves a dedicated discussion or starts a replacement Agent', async () => {
@@ -171,7 +188,7 @@ it('an explicit legacy discussion uses a distinct original source and preserves 
   expect(goal.creationOrigin).toEqual(before.creationOrigin); expect(goal.supervisorSessionId).toBeNull(); expect(goal.participations).toEqual(before.participations)
   const call = f.call.mock.calls[0]![1] as any
   expect(call.operationId).toBe(expected)
-  expect(await f.owner.contextForSpatialOpen({ ...call, schemaVersion: 1, operation: 'agent.open', requestId: expected })).toBe(goal.discussionIntent!.agentMuxNote)
+  expect(await f.owner.contextForSpatialOpen({ ...call, schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'agent.open', requestId: expected })).toBe(goal.discussionIntent!.agentMuxNote)
 })
 
 it('a canonical binding contributed during reservation prevents any replacement creation', async () => {

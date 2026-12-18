@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
@@ -19,6 +19,59 @@ const intent: DemandDiscussionIntent = {
   spaceId: 'original-space', zoneId: 'original-zone', agentMuxNote: 'Original manager context',
   callerAgentSessionId: 'original-caller', prompt: 'Clarify the original Goal.'
 }
+
+it('retains only the original verification destinations across deletion, unrelated writes and reopening', async () => {
+  const { root, store } = await fixture()
+  const body = 'Private verification detail'.repeat(4096)
+  const created = await seedStoredDemand(store, { id: 'original', title: 'Original Goal', description: body },
+    { operationId: 'create-original', creationOrigin: { requesterAsSupervisor: true } })
+  const prepared = await store.prepareDiscussion('original', 'permanent', intent, created.demand.updatedAt)
+  const identities = [
+    { operationId: 'first', executorId: 'first-executor', spaceId: 'space', zoneId: 'home' },
+    { operationId: 'second', executorId: 'second-executor', spaceId: 'second-space', zoneId: 'second-home' }
+  ]
+  let revision = prepared.demand.updatedAt
+  for (const { operationId, ...destination } of identities) {
+    const receipt = await store.prepareVerificationCreation('original', { operationId, authorizedBy: { kind: 'user', id: 'person' },
+      target: { kind: 'mote', spaceId: destination.spaceId, zoneId: destination.zoneId },
+      intent: { ...destination, requestOperationId: 'request-' + operationId, mode: 'grounding', prompt: body, agentMuxNote: body } }, revision)
+    revision = receipt.demand.updatedAt
+  }
+  const lookup = ['permanent', 'first', 'second']
+  expect((await store.discussionCreationSources(lookup)).get('first')?.intent.agentMuxNote).toBe(body)
+  await store.remove('original')
+  const bytes = await readFile(store.storePath, 'utf8')
+  expect(JSON.parse(bytes).retiredGoals).toEqual([{ id: 'original', creationOperationId: 'create-original', verificationCreations: identities }])
+  expect(bytes).not.toContain('Private verification detail')
+  expect(bytes).not.toContain(intent.agentMuxNote)
+  await seedStoredDemand(store, { id: 'other', title: 'Another Goal' })
+  const restarted = openDemandStore({ root })
+  const sources = await restarted.discussionCreationSources(lookup)
+  expect(sources.has('permanent')).toBe(false)
+  for (const { operationId, ...destination } of identities)
+    expect(sources.get(operationId)).toEqual({ kind: 'verification', retired: true, intent: destination })
+  sources.get('first')!.intent.executorId = 'changed'
+  expect((await restarted.discussionCreationSources(['first'])).get('first')!.intent.executorId).toBe('first-executor')
+  await store.prepareDiscussion('other', 'first', intent, (await store.get('other'))!.updatedAt)
+  expect((await restarted.discussionCreationSources(['first'])).get('first')).toBeNull()
+})
+
+it('reads a legacy deletion without inferring a verifier and refuses extra content in a retired identity', async () => {
+  const { root, store } = await fixture()
+  await seedStoredDemand(store, { id: 'legacy', title: 'Old Goal' })
+  await store.remove('legacy')
+  const bytes = await readFile(store.storePath, 'utf8')
+  expect(JSON.parse(bytes).retiredGoals).toEqual([{ id: 'legacy' }])
+  expect((await openDemandStore({ root }).discussionCreationSources(['legacy'])).size).toBe(0)
+  expect(await readFile(store.storePath, 'utf8')).toBe(bytes)
+  const original = { operationId: 'temporary', executorId: 'executor', spaceId: 'space', zoneId: 'home' }
+  for (const malformed of [[{ ...original, prompt: 'private' }], [{ ...original, executorId: '' }], [original, original]]) {
+    const snapshot = JSON.parse(bytes)
+    snapshot.retiredGoals[0].verificationCreations = malformed
+    await writeFile(store.storePath, JSON.stringify(snapshot))
+    await expect(openDemandStore({ root }).discussionCreationSources(['temporary'])).rejects.toMatchObject({ code: 'INVALID_SNAPSHOT' })
+  }
+})
 
 it('admits a new Goal and its original discussion operation in the same first durable publication', async () => {
   const { root, store } = await fixture()
