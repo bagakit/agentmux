@@ -44,26 +44,33 @@ export function selectOutputFiles(discovered: OutputDiscovery[]) {
 
 export function watchOutputRoot(provider: OutputProvider, configuredRoot: string, signal: AbortSignal) {
   let root = configuredRoot
+  let identity: { dev: number; ino: number } | undefined
   const watchers = new Map<string, FSWatcher>(), changes = new Set<string>()
   let hot: string[] = []
   let scan: ReturnType<typeof catalogue> | undefined
   let startedAt = -Infinity, coveredAt = -Infinity, omittedAt = -Infinity
   let missed = false
 
-  signal.addEventListener('abort', () => {
+  function release() {
     for (const watcher of watchers.values()) watcher.close()
     watchers.clear()
     changes.clear()
     hot = []
+    identity = undefined
+    startedAt = coveredAt = omittedAt = -Infinity
+    missed = false
     // A page can end in the middle of a directory. Unwind its for-await lease.
     void scan?.return([]).catch(() => {})
-  }, { once: true })
+    scan = undefined
+  }
+  signal.addEventListener('abort', release, { once: true })
 
   function observe(directory: string) {
     if (watchers.has(directory) || nativeRecursive && directory !== root) return
     // Non-recursive platforms use the metadata sweep beyond the watch budget.
     if (watchers.size >= MAX_DIRECTORIES) return
     const watcher = watch(directory, { persistent: false, recursive: nativeRecursive }, (_event, name) => {
+      if (watchers.get(directory) !== watcher) return
       if (!name || changes.size >= MAX_PENDING) { missed = true; return }
       const path = join(directory, name)
       if (!childPath(root, path)) { missed = true; return }
@@ -121,6 +128,21 @@ export function watchOutputRoot(provider: OutputProvider, configuredRoot: string
 
   return async function recent(since: number): Promise<OutputDiscovery> {
     signal.throwIfAborted()
+    // The configured name may be rebound while a subscription stays alive.
+    // Never carry notifications or candidates across physical roots.
+    try {
+      const target = await realpath(configuredRoot)
+      const { dev, ino } = await lstat(target)
+      if (root !== target || identity?.dev !== dev || identity.ino !== ino) {
+        release()
+        root = target
+        identity = { dev, ino }
+      }
+    } catch (error) {
+      release()
+      return { files: [], partial: (error as NodeJS.ErrnoException).code !== 'ENOENT' }
+    }
+    signal.throwIfAborted()
     const paths = new Set(hot), files: OutputFile[] = []
     let partial = false
     const changed = Array.from(changes)
@@ -135,8 +157,6 @@ export function watchOutputRoot(provider: OutputProvider, configuredRoot: string
     // Reconcile silent writes each half window, even without a native index.
     const now = since + OUTPUT_WINDOW_MS
     if (!scan && (missed || now - startedAt >= OUTPUT_WINDOW_MS / 2)) {
-      try { root = await realpath(configuredRoot) }
-      catch (error) { return { files, partial: (error as NodeJS.ErrnoException).code !== 'ENOENT' } }
       signal.throwIfAborted()
       if (missed) coveredAt = -Infinity
       missed = false
