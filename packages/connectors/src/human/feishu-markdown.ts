@@ -29,6 +29,7 @@ export function cardEntities(value: string) {
  * inline runs. Never reinterpret Markdown punctuation in those literal runs. */
 export function projectFeishuMarkdown(value: string, out: FeishuProjection, style?: FeishuStyle, run = false) {
   if (!value || out.collecting) return
+  if (style?.marks?.includes('code')) return out.text(run ? cardEntities(value) : value, style)
   if (!/[<&]/u.test(value) && (out.rich || run || !value.includes(']('))) {
     if (run) out.text(value, style)
     else if (out.rich) out.markdown(value, style)

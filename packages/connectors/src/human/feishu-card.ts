@@ -91,7 +91,7 @@ export function projectFeishuCard(body: Node, out: FeishuProjection) {
     if (!object(value)) return
     const node = fields(value)
     const { tag } = node
-    const style = out.rich === 'styled' ? styleOf(node, parent) : undefined
+    const style = out.rich && !out.collecting ? styleOf(node, parent) : undefined
     const children = elements(node)
     const next = (child: unknown, nested = style, flow = inline, md = markdown) => visit(child, depth + 1, nested, flow, md)
     const block = (child: unknown, role?: FeishuStyle['role']) => {
@@ -110,7 +110,7 @@ export function projectFeishuCard(body: Node, out: FeishuProjection) {
       case 'code_span': {
         if (out.collecting) return
         const literal = markdown ? cardEntities(label(node)) : label(node)
-        if (out.rich === 'styled') out.text(literal, style)
+        if (out.rich) out.text(literal, style)
         else out.code(literal)
         return
       }

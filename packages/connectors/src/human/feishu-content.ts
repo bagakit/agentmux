@@ -106,7 +106,7 @@ function projectPost(body: Node, out: FeishuProjection) {
   function inline(value: unknown) {
     if (typeof value === 'string') { out.text(value); return }
     if (!object(value)) return
-    const style = out.rich === 'styled' ? postStyle(value.style) : undefined
+    const style = out.rich && !out.collecting && Array.isArray(value.style) ? postStyle(value.style) : undefined
     const caption = typeof value.text === 'string' ? value.text : typeof value.content === 'string' ? value.content : ''
     switch (value.tag) {
       case 'table': return projectFeishuCard(value, out)
@@ -209,17 +209,19 @@ export function feishuMessageParts(event: ContextSignal, rich: boolean | 'styled
   if (!object(body)) return
   const parts: ContextMessagePart[] = []
   const saved = new Set(event.resources)
+  let styled = rich === 'styled'
   function hint(style?: FeishuStyle) {
-    return rich === 'styled' && style && Object.keys(style).length ? { style } : {}
+    return styled && style && Object.keys(style).length ? { style } : {}
   }
   function text(value: string, style?: FeishuStyle) {
     if (!value) return
     const last = parts.at(-1)
     const attrs = hint(style)
-    if (last?.kind === 'text' && !last.format && !last.style && !attrs.style) last.text += value
-    else parts.push({ kind: 'text', text: value, ...attrs })
+    const format = rich && !attrs.style && (style?.role === 'action' || style?.marks?.includes('code')) ? 'literal' : undefined
+    if (last?.kind === 'text' && last.format === format && !last.style && !attrs.style) last.text += value
+    else parts.push({ kind: 'text', text: value, ...(format && { format }), ...attrs })
   }
-  projectBody(event.kind, body, {
+  const projection: FeishuProjection = {
     rich, labels, text,
     separate() {
       const last = parts.at(-1)
@@ -250,11 +252,17 @@ export function feishuMessageParts(event: ContextSignal, rich: boolean | 'styled
       const value = contextTableText(table)
       if (value.trim() && value.length <= 65536) parts.push(table)
     }
-  })
+  }
+  projectBody(event.kind, body, projection)
   const result = boundedParts(parts)
   // Styling can split a long paragraph into more runs than the public page
   // admits. Its readable rich projection must remain available.
-  if (!result && rich === 'styled' && parts.some(part => 'style' in part)) return feishuMessageParts(event, true)
+  if (!result && styled && parts.some(part => 'style' in part)) {
+    styled = false
+    parts.length = 0
+    projectBody(event.kind, body, projection)
+    return boundedParts(parts)
+  }
   return result
 }
 
