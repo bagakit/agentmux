@@ -1,11 +1,17 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { ScratchTopics } from '@agentmux/host/mote-resources'
+import { connectTopicOwner } from './helpers/topic-owner'
 
 vi.hoisted(() => {
   vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true)
 })
 
-import type { AppConfig, BrowserSnapshot, SessionSnapshot, WorkspaceRecord } from '../src/shared/contracts.js'
+import type { AppConfig, SessionSnapshot, WorkspaceRecord } from '../src/shared/contracts.js'
+import { connectWorkbenchCloseApiOwner } from './helpers/workbench-close-api-owner'
 import { api } from '../src/renderer/src/lib/api.js'
 import { revealFileExplorerPath } from '../src/renderer/src/lib/file-explorer-selection.js'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -47,20 +53,6 @@ describe('selected worktree workspace context', () => {
       appearance: { terminalTheme: 'graphite' },
       browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } }
     }
-    const browser: BrowserSnapshot = {
-      id: 'browser-1',
-      navigationId: 'navigation-1',
-      profileId: 'profile:default',
-      url: 'about:blank',
-      title: '',
-      loading: false,
-      canGoBack: false,
-      canGoForward: false,
-      viewport: 'responsive',
-      error: null,
-      driving: false,
-      appLinkPrompt: null
-    }
     useAppStore.setState({
       config,
       sessions: [],
@@ -70,7 +62,7 @@ describe('selected worktree workspace context', () => {
       mainSurface: 'workbench',
       error: null
     })
-    const create = vi.spyOn(api.browser, 'create').mockResolvedValue(browser)
+    const create = vi.spyOn(api.browser, 'create')
 
     await useAppStore.getState().createBrowser('focused-pane', undefined)
 
@@ -81,7 +73,7 @@ describe('selected worktree workspace context', () => {
     expect(browserTab && titleWorkbenchSurface(browserTab)).toMatchObject({
       kind: 'browser',
       workspaceId: workspace.id,
-      browserId: expect.any(String),
+      browserId: create.mock.calls[0]?.[0],
       url: 'about:blank'
     })
     expect(state.layouts[workspace.id]?.groups[0]?.tabOrder).toEqual([existingTab.id, browserTab?.id])
@@ -276,6 +268,9 @@ describe('selected worktree workspace context', () => {
       hostId: 'local',
       workspacePath: workspace.path,
       label: 'Background review',
+      capabilities: { terminal: true, timeline: 'complete-events', permission: 'observe', providerResume: true, replyCorrelation: 'none' },
+      agentSessionUpdatedAt: 2,
+      promptSubmissionPredecessor: null,
       createdAt: 1,
       updatedAt: 2,
       processState: 'running',
@@ -418,7 +413,12 @@ describe('universal new tab transitions', () => {
       url: 'about:blank'
     })
 
-    await opened.closeTab(workspace.id, 'pane', tabId)
+    const owner = await connectWorkbenchCloseApiOwner()
+    const close = vi.spyOn(api.browser, 'close')
+    try {
+      await opened.closeTab(workspace.id, 'pane', tabId)
+      expect(close).toHaveBeenCalledExactlyOnceWith(regionId)
+    } finally { await owner.dispose() }
 
     expect(useAppStore.getState().tabs[tabId]).toBeUndefined()
     expect(useAppStore.getState().layouts[workspace.id]?.groups[0]?.tabOrder).toEqual([])
@@ -426,12 +426,12 @@ describe('universal new tab transitions', () => {
 })
 
 describe('Scratch Topic workbench binding', () => {
-  function prepareScratch() {
+  function prepareScratch(path = _hygiene_fixturePath("scratch")) {
     const workspace: WorkspaceRecord = {
       id: SCRATCH_WORKSPACE_ID,
       name: 'Scratch',
       hostId: 'local',
-      path: _hygiene_fixturePath("scratch"),
+      path,
       kind: 'folder'
     }
     useAppStore.setState({
@@ -456,9 +456,24 @@ describe('Scratch Topic workbench binding', () => {
     return workspace
   }
 
+  async function prepareTopics() {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'workspace-topics-')))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const workspace = prepareScratch(join(root, '.agentmux/scratch'))
+    await mkdir(workspace.path, { recursive: true })
+    const owner = new ScratchTopics()
+    const { files, create } = connectTopicOwner(root, workspace, owner)
+    vi.spyOn(api.scratch, 'ensureMote').mockImplementation((_workspace, topicId) => owner.ensureMote(workspace, topicId))
+    vi.spyOn(api.scratch, 'readTopic').mockImplementation((_workspace, topicId) => owner.read(workspace, topicId))
+    vi.spyOn(api.scratch, 'listTopics').mockImplementation(() => owner.list(workspace))
+    vi.spyOn(api.scratch, 'renameTitle').mockImplementation((_workspace, topicId, title) => owner.renameTitle(workspace, topicId, title))
+    vi.spyOn(api.files, 'read').mockImplementation((_workspace, path) => files.read(workspace, path))
+    vi.spyOn(api.files, 'write').mockImplementation((_workspace, input) => files.write(workspace, input))
+    return { workspace, create }
+  }
+
   it('creates a real Topic and a durable owner View from the empty panel action', async () => {
-    const workspace = prepareScratch()
-    const ensure = vi.spyOn(api.scratch, 'ensureTopic')
+    const { workspace, create } = await prepareTopics()
 
     const topic = await useAppStore.getState().createScratchTopic()
 
@@ -471,7 +486,7 @@ describe('Scratch Topic workbench binding', () => {
     })
     expect(state.layouts[workspace.id]!.activeGroupId).toBe('scratch-pane')
     expect(state.layouts[workspace.id]!.groups[0]!.tabOrder).toEqual([activeTabId])
-    expect(ensure).toHaveBeenCalledExactlyOnceWith(workspace.id, topic.id)
+    expect(create).toHaveBeenCalledExactlyOnceWith('topic.create', { topicId: topic.id, title: 'New Topic' })
     expect(state.workspaceFileRevisions[workspace.id]).toBe(1)
 
     const nextTopic = await useAppStore.getState().createScratchTopic()
@@ -487,13 +502,12 @@ describe('Scratch Topic workbench binding', () => {
     expect(nextState.layouts[workspace.id]!.activeGroupId).toBe('scratch-pane')
     expect(nextState.layouts[workspace.id]!.groups[0]!.tabOrder).toEqual([activeTabId, nextTabId])
     expect(nextState.layouts[workspace.id]!.groups[0]!.activeTabId).toBe(nextTabId)
-    expect(ensure).toHaveBeenCalledTimes(2)
-    expect(ensure).toHaveBeenNthCalledWith(2, workspace.id, nextTopic.id)
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(create).toHaveBeenNthCalledWith(2, 'topic.create', { topicId: nextTopic.id, title: 'New Topic' })
   })
 
-  it('opens a filesystem Topic by focusing its bound View or starting a Terminal in a new View', async () => {
-    const workspace = prepareScratch()
-    const ensure = vi.spyOn(api.scratch, 'ensureTopic')
+  it('focuses the bound View or selects the original empty Topic without starting a Terminal', async () => {
+    const { workspace, create } = await prepareTopics()
     const firstTopic = await useAppStore.getState().createScratchTopic()
     const firstState = useAppStore.getState()
     const firstTabId = firstState.layouts[workspace.id]!.groups[0]!.activeTabId!
@@ -507,12 +521,12 @@ describe('Scratch Topic workbench binding', () => {
     expect(secondState.tabs[secondTabId]?.topicId).toBe(secondTopic.id)
     expect(secondState.layouts[workspace.id]!.groups[0]!.tabOrder).toEqual([firstTabId, secondTabId])
     expect(secondState.layouts[workspace.id]!.groups[0]!.activeTabId).toBe(secondTabId)
-    expect(ensure.mock.calls).toEqual([[workspace.id, firstTopic.id], [workspace.id, secondTopic.id]])
+    expect(create.mock.calls).toEqual([firstTopic, secondTopic].map(topic => ['topic.create', { topicId: topic.id, title: 'New Topic' }]))
 
     await useAppStore.getState().openScratchTopic(firstTopic.id)
 
     let state = useAppStore.getState()
-    let activeTabId = state.layouts[workspace.id]!.groups[0]!.activeTabId!
+    const activeTabId = state.layouts[workspace.id]!.groups[0]!.activeTabId!
     expect(activeTabId).toBe(firstTabId)
     expect(state.tabs[activeTabId]).toBe(firstTab)
     expect(state.tabs[activeTabId]?.topicId).toBe(firstTopic.id)
@@ -530,50 +544,51 @@ describe('Scratch Topic workbench binding', () => {
       tabs: { [terminalTab.id]: terminalTab },
       layouts: { [workspace.id]: createWorkspaceLayout('scratch-pane', [terminalTab.id]) }
     })
-    await useAppStore.getState().openScratchTopic(secondTopic.id)
+    const terminal = vi.spyOn(api.sessions, 'launchTerminal')
+    expect(await useAppStore.getState().openScratchTopic(secondTopic.id)).toBe(true)
 
     state = useAppStore.getState()
-    activeTabId = state.layouts[workspace.id]!.groups[0]!.activeTabId!
-    expect(activeTabId).not.toBe(secondTopic.id)
-    expect(state.tabs[activeTabId]?.topicId).toBe(secondTopic.id)
-    expect(titleWorkbenchSurface(state.tabs[activeTabId]!).kind).toBe('terminal')
-    expect(titleWorkbenchSurface(state.tabs[activeTabId]!)).toMatchObject({
-      workspaceId: workspace.id,
-      phase: 'attached'
+    expect(state.workbenchSpaceSelection).toMatchObject({
+      workspaceId: workspace.id, topicId: secondTopic.id, zoneId: secondState.tabs[secondTabId]?.space?.zoneId,
+      groupId: null, tabId: null, regionId: null
     })
+    expect(terminal).not.toHaveBeenCalled()
     expect(state.tabs[terminalTab.id]).toBe(terminalTab)
     expect(state.tabs[terminalTab.id]?.topicId).toBeUndefined()
     expect(state.layouts[workspace.id]!.activeGroupId).toBe('scratch-pane')
-    expect(state.layouts[workspace.id]!.groups[0]!.tabOrder).toEqual([terminalTab.id, activeTabId])
-    expect(state.layouts[workspace.id]!.groups[0]!.activeTabId).toBe(activeTabId)
+    expect(state.layouts[workspace.id]!.groups[0]!.tabOrder).toEqual([terminalTab.id])
+    expect(state.layouts[workspace.id]!.groups[0]!.activeTabId).toBe(terminalTab.id)
   })
 
   it('renames a Topic title without changing its View binding and invalidates the filesystem snapshot', async () => {
-    const workspace = prepareScratch()
+    const { workspace } = await prepareTopics()
     const topic = await useAppStore.getState().createScratchTopic()
     const activeTabId = useAppStore.getState().layouts[workspace.id]!.groups[0]!.activeTabId!
-    const renameTitle = vi.spyOn(api.scratch, 'renameTitle')
 
     const renamed = await useAppStore.getState().renameScratchTopic(topic.id, 'Shared outcome')
 
     const state = useAppStore.getState()
-    expect(renameTitle).toHaveBeenCalledWith(workspace.id, topic.id, 'Shared outcome')
+    expect(api.scratch.renameTitle).toHaveBeenCalledWith(workspace.id, topic.id, 'Shared outcome')
     expect(renamed).toMatchObject({ id: topic.id, directoryPath: topic.directoryPath, title: 'Shared outcome' })
     expect(state.tabs[activeTabId]?.topicId).toBe(topic.id)
     expect(state.workspaceFileRevisions[workspace.id]).toBe(2)
   })
 
   it('invalidates Topic snapshots when the built-in editor saves a direct topic.md', async () => {
-    const workspace = prepareScratch()
+    const { workspace } = await prepareTopics()
     const topic = await useAppStore.getState().createScratchTopic()
-    await useAppStore.getState().openFile(topic.topicPath, 'scratch-pane')
-    const tabId = `file:${workspace.id}:${topic.topicPath}`
-    const write = vi.spyOn(api.files, 'write')
-    useAppStore.getState().updateDocument(tabId, '# Edited in the file editor\n\nKeep the body.\n')
+    const opened = await useAppStore.getState().openFile(topic.topicPath, 'scratch-pane')
+    expect(opened, useAppStore.getState().error ?? '').toBe(true)
+    const matches = Object.values(useAppStore.getState().tabs).flatMap(tab => Object.values(tab.regions)
+      .filter(region => region.kind === 'file' && region.workspaceId === workspace.id && region.path === topic.topicPath)
+      .map(region => ({ tabId: tab.id, regionId: region.regionId })))
+    expect(matches).toHaveLength(1)
+    const { tabId, regionId } = matches[0]!
+    useAppStore.getState().updateDocument(tabId, '# Edited in the file editor\n\nKeep the body.\n', regionId)
 
-    await useAppStore.getState().saveDocument(tabId)
+    await useAppStore.getState().saveDocument(tabId, regionId)
 
-    expect(write).toHaveBeenCalledWith(workspace.id, expect.objectContaining({
+    expect(api.files.write).toHaveBeenCalledWith(workspace.id, expect.objectContaining({
       path: topic.topicPath,
       content: '# Edited in the file editor\n\nKeep the body.\n'
     }))
@@ -585,10 +600,9 @@ describe('Scratch Topic workbench binding', () => {
   })
 
   it('carries the View’s bound Topic into the launch without changing ordinary launch inputs', async () => {
-    const workspace = prepareScratch()
+    const { workspace } = await prepareTopics()
     // Public Mote creation retains a real bound launcher. Ordinary Topic creation
     // promotes it to an attached Terminal, which is not a legal launch target.
-    const ensureMote = vi.spyOn(api.scratch, 'ensureMote')
     const ensureTopic = vi.spyOn(api.scratch, 'ensureTopic')
     const terminal = vi.spyOn(api.sessions, 'launchTerminal')
     const topic = await useAppStore.getState().createScratchTopic('mote')
@@ -598,10 +612,9 @@ describe('Scratch Topic workbench binding', () => {
     const regionId = launcher.layout.activeRegionId
     expect(tabId).not.toBe(topic.id)
     expect(topic.soul).toBeDefined()
-    expect(ensureMote).toHaveBeenCalledExactlyOnceWith(workspace.id, topic.id)
-    // The existing preview implementation delegates to ensureTopic/readTopic and
-    // adds SOUL; no fabricated ensureMote result or surface kind is installed here.
-    expect(ensureTopic).toHaveBeenCalledExactlyOnceWith(workspace.id, topic.id)
+    expect(api.scratch.ensureMote).toHaveBeenCalledExactlyOnceWith(workspace.id, topic.id, undefined)
+    expect(ensureTopic).not.toHaveBeenCalled()
+    expect(topic.physicalDirectoryPath).toBeTruthy()
     expect(terminal).not.toHaveBeenCalled()
     expect(launcher.topicId).toBe(topic.id)
     expect(titleWorkbenchSurface(launcher)).toEqual({ kind: 'launcher', regionId, workspaceId: workspace.id })
@@ -615,7 +628,7 @@ describe('Scratch Topic workbench binding', () => {
 
     expect(launch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       executorId: 'codex', hostId: workspace.hostId, workspacePath: workspace.path,
-      prompt: 'work together', scratchTopicId: topic.id,
+      prompt: 'work together', scratchTopicId: topic.id, expectedTopicPath: topic.physicalDirectoryPath,
       agentSessionId: expect.any(String), createOperationId: expect.any(String)
     }), undefined)
     const launched = await launch.mock.results[0]!.value
@@ -627,7 +640,7 @@ describe('Scratch Topic workbench binding', () => {
     expect(attached.layouts[workspace.id]!.activeGroupId).toBe('scratch-pane')
     expect(attached.layouts[workspace.id]!.groups[0]!.tabOrder).toEqual([tabId])
     expect(attached.layouts[workspace.id]!.groups[0]!.activeTabId).toBe(tabId)
-    expect(attached.workspaceFileRevisions[workspace.id]).toBe(2)
+    expect(attached.workspaceFileRevisions[workspace.id]).toBe(state.workspaceFileRevisions[workspace.id]! + 1)
   })
 
   it('launches with no Topic from an unbound View instead of minting one from the Tab id', async () => {
