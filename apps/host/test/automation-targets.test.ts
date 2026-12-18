@@ -30,7 +30,8 @@ async function scheduledAgent() {
   const threads = createMoteScheduleThreads({ path: threadsPath, client: () => fixture.client,
     resource: async () => ({ path: fixture.root, executors: () => [] }), launch })
   const store = new ContinuousProgressLoopStore(join(fixture.root, 'loops.json'))
-  const manager = new ContinuousProgressLoopManager(store, async () => { throw Error('Expected a Thread') }, () => 1, undefined,
+  const unexpected = async (): Promise<never> => { throw Error('Expected a Thread') }
+  const manager = new ContinuousProgressLoopManager(store, unexpected, () => 1, unexpected,
     createGoalRuntime({ clients: fixture.coreClients, checkIn: async () => { throw Error('Unexpected check-in') } }))
   manager.setAutomationAgentOwner(createAutomationAgentOwner(() => fixture.client))
   manager.setOriginalScheduleSpaceReader(async () => ({ spaceId: 'space', zoneId: 'zone',
@@ -58,7 +59,7 @@ async function scheduledAgent() {
     const create = async (operationId: string, inputEpoch?: string) => (await rpc!.call('schedule.create', {
       target, operationId, afterMs: 60_000, prompt: 'Check the original task', ...(inputEpoch && { inputEpoch })
     })).schedule
-    return { fixture, target, manager, threadsPath, store, rpc, create, cut, launch, close }
+    return { fixture, target, manager, threadsPath, store, rpc, endpoint: server.path, create, cut, launch, close }
   } catch (error) {
     await close()
     throw error
@@ -86,6 +87,65 @@ it.each(['absent', 'earlier'] as const)('keeps a workspace schedule on its %s in
     await manager.check(fresh.nextCheckAt, fresh.loopId)
     await vi.waitFor(() => expect(fixture.inner.kernel.input).toHaveBeenCalledOnce())
     expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ inputEpoch: current }), expect.anything())
+  } finally { await owner.close() }
+})
+
+it.each(['confirmed', 'unobserved', 'rolled-back'] as const)('recovers the original Thread key after independent journal loss (%s)', async mode => {
+  const owner = await scheduledAgent()
+  try {
+    const { fixture, manager, create, threadsPath, rpc } = owner
+    const { loopId, nextCheckAt } = await create('retained')
+    const key = { kind: 'prompt', agentSessionId: 'worker', expectedRun: { runId: 'run-worker' },
+      submissionId: moteScheduleInputOperationId(loopId, nextCheckAt) } as const
+    const original = fixture.client.submitAgentPrompt.bind(fixture.client)
+    const submit = vi.spyOn(fixture.client, 'submitAgentPrompt').mockImplementationOnce(async (input, context) => {
+      if (mode === 'confirmed') await original(input, context)
+      throw Error('Original receipt unavailable')
+    })
+    await manager.check(nextCheckAt, loopId)
+    expect(submit).toHaveBeenCalledOnce()
+    if (mode === 'confirmed') await vi.waitFor(async () =>
+      expect(await fixture.client.inspectAgentInput({ key })).toMatchObject({ status: 'terminal-confirmed' }))
+    const inspection = await rpc.call('schedule.inspect', { scheduleId: loopId })
+    const held = inspection.schedule!
+    expect(held.lastOutcome).toBe('unknown')
+    expect(held.pendingCompletion?.threadInput).toEqual(key)
+    const invalid = { ...held, pendingCompletion: { ...held.pendingCompletion, threadInput: { ...key, submissionId: 'another' } } }
+    expect(() => validateScheduleRpcResult('schedule.inspect', { ...inspection, schedule: invalid }, { scheduleId: loopId }))
+      .toThrow('The original Thread input must belong to this scheduled occurrence.')
+    if (mode === 'confirmed') {
+      const cli = await runSourceObjectCli(['--endpoint', 'unix:' + owner.endpoint, 'schedule', 'inspect', '--data', '-'],
+        objectCliEnvironment(fixture.root), JSON.stringify({ scheduleId: loopId }))
+      expect(cli.code, cli.stderr).toBe(0)
+      expect(JSON.parse(cli.stdout).result.schedule.pendingCompletion.threadInput).toEqual(key)
+    }
+    await manager.stop()
+    if (mode === 'rolled-back') {
+      const database = new DatabaseSync(threadsPath)
+      try { database.exec("UPDATE inputs SET body=json_remove(body,'$.submission')") }
+      finally { database.close() }
+    } else await rm(threadsPath)
+    const old = (await fixture.store.readMetadata('worker'))!
+    const { promptCompletionAdmission, terminalPromptSubmission, terminalPromptDelivery, ...rest } = old
+    await fixture.store.compareAndSwap(old, { ...rest, retiredRuns: [old.run], run: { runId: 'next' }, updatedAt: old.updatedAt + 1 })
+    await fixture.inner.registry.load('local')
+    const reads = vi.spyOn(fixture.client, 'inspectAgentInput')
+    const reopened = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(fixture.root, 'loops.json')),
+      async () => { throw Error('Expected Thread reconciliation') }, () => 1,
+      async () => { throw Error('Unexpected direct observation') })
+    reopened.setMoteScheduleThreads(createMoteScheduleThreads({ path: threadsPath, client: () => fixture.client,
+      resource: async () => ({ path: fixture.root, executors: () => [] }), launch: owner.launch }))
+    try {
+      await reopened.start()
+      await reopened.check(nextCheckAt + 5000, loopId)
+      expect(submit).toHaveBeenCalledOnce()
+      expect(reads).toHaveBeenCalled()
+      for (const [selector] of reads.mock.calls) expect(selector).toEqual({ key })
+      expect(fixture.inner.kernel.input).toHaveBeenCalledTimes(mode === 'confirmed' ? 1 : 0)
+      expect(reopened.inspectLoop(loopId)).toMatchObject(mode === 'confirmed'
+        ? { lastOutcome: 'sent', lastMotePublication: { messageId: key.submissionId, runId: key.expectedRun.runId } }
+        : { lastOutcome: 'unknown', pendingCompletion: { threadInput: key } })
+    } finally { await reopened.stop() }
   } finally { await owner.close() }
 })
 
