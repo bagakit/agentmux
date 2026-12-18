@@ -1,6 +1,8 @@
 {
   "checks": {
     "publication-window-budget": "packages/connectors/test/publication-worker-consumer.test.ts",
+    "publication-media-storage": "packages/connectors/test/publication-media-storage.test.ts",
+    "publication-media-recovery": "packages/connectors/test/publication-reopened-media.test.ts",
     "publication-resource-access": "packages/connectors/test/native-content-eligibility-consumer.test.ts",
     "binding-read-cost": "packages/connectors/test/connector-related-read-cost.test.ts",
     "independent-audiences": "packages/connectors/test/cross-channel-conversation-consumer.test.ts",
@@ -38,6 +40,7 @@
   "coverage": {
     "performance": [
       "publication-window-budget",
+      "publication-media-storage",
       "publication-resource-access",
       "binding-read-cost",
       "independent-audiences",
@@ -61,9 +64,10 @@
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
     },
-    "disk": {
-      "gap": "缺少物理写入量与稳定占用对照。"
-    },
+    "disk": [
+      "publication-media-storage",
+      "publication-media-recovery"
+    ],
     "memory": {
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
