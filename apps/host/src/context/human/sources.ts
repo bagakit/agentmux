@@ -1,4 +1,5 @@
 import { preview, savedTime } from './signals.js'
+import { markdownCaption } from '@agentmux/client-ui/agent-markdown'
 import { hash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError, parseContextSource, type ContextRange, type ContextSignal, type ContextMessagePart, type ContextSource, type HumanSource, type UserContextParamsMap } from '@agentmux/core'
@@ -87,16 +88,21 @@ function selectPersonal(previews = false, order?: 'sent') {
 
 type SourceEntry = SourceRow & { earliestAt: number | null; latestAt: number | null; latest?: string | null }
 
-type Project = (adapterId: string, event: ContextSignal) => ContextMessagePart[] | undefined
+type Project = (adapterId: string, event: ContextSignal, rich: 'styled') => ContextMessagePart[] | undefined
+
+function captionPart(part: ContextMessagePart) {
+  if (part.kind === 'table') return part.header.join(' ')
+  if (!('text' in part)) return part.name ?? ''
+  return part.kind === 'text' && part.format === 'markdown' ? markdownCaption(part.text) : part.text
+}
 
 // Use the latest version already selected by the directory query. Keep heavy
 // content on the explicit history path (at most 50 small previews per page).
 function directoryPreview(adapterId: string, event: ContextSignal, project?: Project) {
   if (project && !event.deleted && !event.retained && event.kind !== 'document' && event.text.length <= 8192) {
-    const parts = project(adapterId, event)
-    const caption = parts?.map(part => 'text' in part ? part.text :
-      part.kind === 'table' ? part.header.join(' ') : part.name ?? '').join('').replace(/\s+/gu, ' ').trim()
-    if (caption) return preview({ ...event, text:caption }, 'full')
+    const parts = project(adapterId, event, 'styled')
+    const caption = parts?.map(captionPart).join('').replace(/\s+/gu, ' ').trim()
+    if (caption) return { ...preview({ ...event, text:caption }, 'full'), projected:true as const }
   }
   return preview(event, 'full')
 }

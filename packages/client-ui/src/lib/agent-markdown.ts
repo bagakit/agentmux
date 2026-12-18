@@ -281,6 +281,23 @@ export function parseAgentMarkdown(source: string): BlockNode[] {
   return parseMarkdown(source, false).blocks
 }
 
+export function markdownCaption(source: string): string {
+  function caption(block: BlockNode): string {
+    switch (block.kind) {
+      case 'paragraph': case 'heading': return inlineText(block.children)
+      case 'code': case 'math': return block.text
+      case 'alert': case 'container': case 'quote': return block.children.map(caption).join(' ')
+      case 'details': return inlineText(block.summary)
+      case 'list': return block.items.flatMap(item => item.map(caption)).join(' ')
+      case 'table': return block.header.map(inlineText).join(' ')
+      case 'html-table': return block.caption ? inlineText(block.caption) :
+        block.rows[0]?.cells.flatMap(cell => cell.children.map(caption)).join(' ') ?? ''
+      case 'footnotes': case 'rule': return ''
+    }
+  }
+  return parseAgentMarkdown(source).map(caption).join(' ')
+}
+
 /** File outlines retain the original heading nodes during the same grammar projection. */
 export function parseAgentMarkdownDocument(source: string, options?: { previewCards: boolean }): MarkdownDocument {
   return parseMarkdown(source, true, options?.previewCards)
