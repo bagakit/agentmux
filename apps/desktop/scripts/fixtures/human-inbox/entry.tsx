@@ -55,11 +55,12 @@ const details = { adapterId: 'feishu-cli', accountId: 'tenant:project-studio:res
   channelId: 'oc_design_123456789abcdef123456789abcdef' }
 const savedSpan = { earliestAt: now - 1800000, latestAt: now - 600000 }
 // Synthetic local images exercise the normal pixel and Content Security Policy paths.
-function sample(width: number, height: number, color: string, word: string) {
+function sample(width: number, height: number, color: string, word: string, scale = 1) {
   const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
+  canvas.width = width * scale
+  canvas.height = height * scale
   const ctx = canvas.getContext('2d')!
+  ctx.scale(scale, scale)
   const fill = ctx.createLinearGradient(0, 0, width, height)
   fill.addColorStop(0, color)
   fill.addColorStop(1, '#19384b')
@@ -71,13 +72,29 @@ function sample(width: number, height: number, color: string, word: string) {
   ctx.fillText(word, width / 2, height / 2 + 10)
   return canvas.toDataURL()
 }
-const art = sample(760, 310, '#7687f6', 'SPRING  /  26')
+function poster(resourceId: string, name: string, color: string, title: string) {
+  return { resourceId, name, original: sample(760, 310, color, title), preview: sample(760, 310, color, title, 0.3) }
+}
+const posters = [
+  poster('img_dawn', 'Dawn.png', '#d76c44', 'DAWN'),
+  poster('img_poster', 'Spring.png', '#7687f6', 'SPRING  /  26'),
+  poster('img_dusk', 'Dusk.png', '#1c9484', 'DUSK')
+]
+const art = posters[1]!.original
 const design = { ...base, avatarDataUrl: sample(64,64,'#ee9369','✦'), selfSenderId: 'ou_11111111111111111111111111111111', source: details, collectedAt: now, displayName: '设计共创 · Design studio',
   savedSpan: { earliestAt: events[0]!.at - 60000, latestAt: events[0]!.at } }
 const original = { ...events[0]!, senderId: design.selfSenderId, text: '上周讨论的海报已经定稿，今晚可以看成品。', sequence: 4 }
 const withheld = { ...original, retained: 'metadata' as const, text: '' }
 const previous = [1, 2].map(index => ({ ...withheld, id: 'design-' + index,
   ...(index === 1 && { senderId: 'ou_456' }), sequence: withheld.sequence - index, at: withheld.at - 30000 * index }))
+const series = {
+  id: 'design-series', kind: 'post' as const, senderId: 'ou_456', senderName: 'Jane', at: previous[1]!.at,
+  text: 'Here are the three posters for the spring campaign. The opening panel uses a warm orange gradient. ' +
+    'The central panel carries the campaign title and the last panel closes the sequence in green. ' +
+    'Please check the contrast of the lettering across all three before we send them to print.',
+  resources: posters.map(image => image.resourceId)
+}
+const shortened = { ...series, sequence: 2, truncated: true, text: series.text.slice(0, 240) }
 let full = false
 let pending: { from: number; to: number } | undefined
 const recovered = [original, { ...previous[0]!, retained: undefined, senderId: 'ou_456', senderName: 'Jane', kind: 'post',
@@ -105,6 +122,7 @@ let collected = false
 let mixed = false
 type PosterRead = 'preview' | 'original'
 let posterReads: Map<PosterRead, (failure?: string) => void> | undefined
+let galleryReads: { resourceId: string; purpose: PosterRead }[] | undefined
 const other = { ...base, source: { ...account, channelId: 'oc_new' }, displayName: 'New conversation', collectedAt: null }
 const second = { ...events[0]!, text: 'First import', sequence: 11, senderId: 'Leo' }
 const newlySaved = { ...other, revision: 'v2', collectedAt: now, savedSpan: { earliestAt: second.at, latestAt: second.at } }
@@ -131,6 +149,21 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
   else if (method === 'context.history' && native) {
     if (!('rich' in input) || input.rich !== 'styled') throw Error('The source format did not reach history')
     data = { source, next:null, events:native }
+  }
+  else if (galleryReads && 'source' in input && input.source?.channelId === details.channelId) {
+    if (input.source.adapterId !== details.adapterId || input.source.accountId !== details.accountId) throw Error('Wrong poster source')
+    if (method === 'context.history') data = { source: details, next: null, events: [original, shortened] }
+    else if (method === 'context.item' && 'sequence' in input && input.sequence === shortened.sequence && 'rich' in input && input.rich === true) {
+      data = { source: details, sequence: input.sequence, event: series, parts: [
+        { kind: 'text', text: series.text }, ...posters.map(({ resourceId, name }) => ({ kind: 'image', resourceId, name }))
+      ] }
+    } else if (method === 'context.resource' && 'resourceId' in input && input.sequence === shortened.sequence) {
+      const image = posters.find(poster => poster.resourceId === input.resourceId)
+      if (!image) throw Error('Unknown poster')
+      const purpose = input.purpose ?? 'original'
+      galleryReads.push({ resourceId: input.resourceId, purpose })
+      data = { ...input, mimeType: 'image/png', base64: image[purpose].split(',')[1] }
+    } else throw Error('Unexpected gallery request ' + method)
   }
   else if (method === 'context.history' && 'source' in input && input.source?.channelId === 'C103') {
     if (!('order' in input) || input.order !== 'sent' || !('recent' in input) || !input.recent) throw Error('Expected sent order')
@@ -211,13 +244,16 @@ const proof = { calls, extend() {long=true}, delayNextRead() { holdEarlier = tru
   errors: [] as string[], reset(paginate = false, sample?: typeof native) {
     if (posterReads?.size) throw Error('Unfinished poster request')
     posterReads = undefined
+    galleryReads = undefined
     native = sample; paged = paginate; topicImported=false; long=false;calls.length = 0; pending = undefined; mixed = false; collected = false; full = false; imported = false; render(++generation)
   },
-  resetPosters() {
+  get galleryReads() { return galleryReads },
+  resetPosters(gallery = false) {
     proof.reset()
     full = true
     imported = true
-    posterReads = new Map()
+    if (gallery) galleryReads = []
+    else posterReads = new Map()
   },
   finishPoster(purpose: PosterRead, failure?: string) {
     const finish = posterReads?.get(purpose)

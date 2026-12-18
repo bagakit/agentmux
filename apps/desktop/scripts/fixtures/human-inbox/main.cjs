@@ -8,7 +8,10 @@ const [html, privateRoot, evidence] = process.argv.slice(2)
 app.commandLine.appendSwitch('force-device-scale-factor', '1')
 app.setPath('userData', path.join(privateRoot, 'user-data'))
 app.setPath('sessionData', path.join(privateRoot, 'session-data'))
-const supplemental = ['preview-loading', 'preview-saving', 'preview-failed', 'image-saving', 'image-save-failed', 'native-search']
+const supplemental = [
+  'preview-loading', 'preview-saving', 'preview-failed', 'image-saving', 'image-save-failed',
+  'gallery-collapsed', 'gallery-expanded', 'gallery-second', 'gallery-third', 'gallery-first', 'gallery-returned', 'native-search'
+]
 const result = { passed: false, frames: [], supplementalFrames: [], interactions: [], boundary: 'Actual SurfaceSwitch and Human Context and production CSS with controlled typed device/application/original-request DTOs. No user App, device authorization, tenant sign-in, platform HTTP or Runtime claim.' }
 let win
 app.whenReady().then(async () => {
@@ -31,7 +34,7 @@ app.whenReady().then(async () => {
       async function capture(name) {
         for (const theme of ['dark', 'light']) {
           await read('window.inboxProof.theme("' + theme + '")')
-          await read('Promise.all([...document.querySelectorAll(".human-context-surface img")].filter(img => img.getClientRects().length).map(img => img.decode())).then(() => true)')
+          await read('Promise.all([...document.querySelectorAll(".human-context-surface img, .md-conversation-image__full")].filter(img => img.getClientRects().length).map(img => img.decode())).then(() => true)')
           await settle()
           const file = name + '-' + theme + '-' + width + '.png'
           const png = (await win.webContents.capturePage()).toPNG()
@@ -367,11 +370,14 @@ app.whenReady().then(async () => {
       await click('button[aria-label^="Space:"]')
       await until('document.querySelector(".human-context-surface[hidden]")')
 
-      await read('window.inboxProof.resetPosters()')
-      await until('!document.querySelector(".human-context-surface")')
-      await click(launcher)
-      await until('document.querySelectorAll(".hi-row").length===4')
-      await click('js:[...document.querySelectorAll(".hi-row")].find(row => row.textContent.includes("Design studio"))')
+      async function openPosters(gallery) {
+        await read(`window.inboxProof.resetPosters(${gallery})`)
+        await until('!document.querySelector(".human-context-surface")')
+        await click(launcher)
+        await until('document.querySelectorAll(".hi-row").length===4')
+        await click('js:[...document.querySelectorAll(".hi-row")].find(row => row.textContent.includes("Design studio"))')
+      }
+      await openPosters(false)
       const poster = '.hi-log [data-message-id=design-1] .hi-resource[data-kind=image]'
       const save = poster + ' button[aria-label="Save image"]'
       const view = poster + ' button[aria-expanded]'
@@ -409,6 +415,58 @@ app.whenReady().then(async () => {
       assert.deepEqual(await feedback('alert'), ['Could not save. Network offline.'])
       assert.ok(await read(posterVisible))
       await capture('image-save-failed')
+      await click('button[aria-label^="Space:"]')
+      await until('document.querySelector(".human-context-surface[hidden]")')
+
+      await openPosters(true)
+      const series = '.hi-log [data-message-id=design-series]'
+      const expand = series + ' button.hi-link[aria-expanded]'
+      const middle = series + ' button[title="Enlarge Spring.png"]'
+      const thumbs = `[...document.querySelectorAll("${series} .md-conversation-image__thumb")]`
+      const originals = 'window.inboxProof.galleryReads.filter(request => request.purpose === "original").map(request => request.resourceId)'
+      await until(`document.querySelector("${expand}")?.textContent === "Show full message"`)
+      assert.equal(await read(`${thumbs}.length`), 0)
+      assert.deepEqual(await read('window.inboxProof.calls'), ['context.sources', 'context.history'])
+      await capture('gallery-collapsed')
+      await click(expand)
+      await until(`document.querySelectorAll("${series} .hi-resource").length === 3`)
+      await read(`document.querySelectorAll("${series} .hi-resource")[1].scrollIntoView({ block: "center" })`)
+      await until(`${thumbs}.length === 3 && ${thumbs}.every(image => image.naturalWidth === 228)`)
+      await read(`document.querySelector('${middle}').scrollIntoView({ block: "center" })`)
+      const names = ['Dawn.png', 'Spring.png', 'Dusk.png']
+      assert.deepEqual(await read(`${thumbs}.map(image => image.alt)`), names)
+      assert.deepEqual(await read('window.inboxProof.calls.slice(2)'), ['context.item', 'context.resource', 'context.resource', 'context.resource'])
+      assert.deepEqual(await read(originals), [])
+      await capture('gallery-expanded')
+      const previousImage = 'button[aria-label="Previous image"]'
+      const nextImage = 'button[aria-label="Next image"]'
+      async function checkImage(position) {
+        await until(`document.querySelector(".md-conversation-image__full")?.naturalWidth === 760 &&
+          document.querySelector(".md-conversation-image__full").alt === "${names[position - 1]}"`)
+        assert.equal(await read('document.querySelector(".md-conversation-image__position")?.textContent'), `${position} / 3`)
+        assert.equal(await read(`document.querySelector('${previousImage}').disabled`), position === 1)
+        assert.equal(await read(`document.querySelector('${nextImage}').disabled`), position === 3)
+      }
+      await click(middle)
+      await checkImage(2)
+      assert.deepEqual(await read(originals), ['img_poster'])
+      await capture('gallery-second')
+      await click(nextImage)
+      await checkImage(3)
+      assert.deepEqual(await read(originals), ['img_poster', 'img_dusk'])
+      await capture('gallery-third')
+      await click(previousImage)
+      await checkImage(2)
+      await click(previousImage)
+      await checkImage(1)
+      assert.equal(await read(`${originals}.at(-1)`), 'img_dawn')
+      await capture('gallery-first')
+      await press('Escape')
+      await until(`!document.querySelector(".md-conversation-image__lightbox") && document.activeElement.matches('${middle}')`)
+      assert.equal(await read(`document.querySelector("${expand}").getAttribute("aria-expanded")`), 'true')
+      assert.deepEqual(await read(`${thumbs}.map(image => image.alt)`), names)
+      result.interactions.push({ kind: 'expanded-gallery', width, reads: await read('window.inboxProof.galleryReads') })
+      await capture('gallery-returned')
       await click('button[aria-label^="Space:"]')
       await until('document.querySelector(".human-context-surface[hidden]")')
 
