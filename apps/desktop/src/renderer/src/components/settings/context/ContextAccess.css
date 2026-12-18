@@ -74,6 +74,7 @@
 }
 .grant-effect { font-size: var(--fs-meta); color: var(--text-2); font-weight: 500; }
 .grant-operation strong { min-width: 0; flex: 1 1 auto; font-weight: 550; color: var(--text); }
+.grant-operation .grant-explanation { min-width: 0; max-height: 22vh; overflow: auto; overflow-wrap: anywhere; }
 .grant-operation button { max-width: 100%; white-space: normal; }
 .grant-single > fieldset > div:first-child .context-line + .context-line { margin-top: var(--sp-4); }
 @container context (max-width: 24rem) {

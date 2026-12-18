@@ -469,7 +469,8 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
           <summary>{batch.length - existing} new · {existing} already saved</summary>
           <ConfirmedSources receipts={batch} />
         </details>
-        <Button variant={selected.size ? 'secondary' : 'primary'} onClick={() => onNavigate({ section: 'context-access', humanSources: batch.map(grantSelection) })}>
+        <p>Saved for you. No new access granted.</p>
+        <Button onClick={() => onNavigate({ section: 'context-access', humanSources: batch.map(grantSelection) })}>
           <SemanticIcon name="toolkit.key" size={14} aria-hidden="true" />Review access for {batch.length} sources
         </Button>
       </div>}

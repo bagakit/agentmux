@@ -28,7 +28,7 @@ export const contextSourcesSettingsModule = {
   id: 'context-sources', branch: 'Human Context', group: 'human-context', archetype: 'console',
   title: 'Sources', description: 'Manage sources on this Host and choose what to collect.',
   icon: semanticIconComponent('object.human-context'),
-  keywords: 'human sources context channels sync collection history backfill retention 个人上下文 回填 留存 个人数据源 同步 采集 渠道',
+  keywords: 'human sources context channels sync collection history backfill retention 个人上下文 回填 留存 个人数据源 来源 同步 采集 渠道',
   savedSummary: () => 'Personal sources, retention and saved history',
   Pane: HumanSourcesPane
 } as const satisfies SettingsModule
@@ -37,7 +37,7 @@ export const contextSharingSettingsModule = {
   id: 'context-sharing', branch: 'Human Context', group: 'human-context', archetype: 'console',
   title: 'Sharing Overview', description: 'Review each conversation’s recipients and triggers, pause delivery or revoke a grant.',
   icon: semanticIconComponent('object.human-context'),
-  keywords: 'human context sharing overview sources subscriptions pause receive hooks retention revoke 个人上下文 共享总览 共享给谁 共享 总览 来源 订阅 暂停 唤醒 留存 撤销',
+  keywords: 'human context share sharing overview sources subscriptions pause receive hooks retention revoke 个人上下文 共享总览 共享给谁 共享 总览 来源 订阅 暂停 唤醒 留存 撤销',
   savedSummary: () => 'Recipients, wake rules and grants',
   Pane: ContextSharingPane
 } as const satisfies SettingsModule

@@ -7,6 +7,7 @@ import { useSettingsSave } from '../SettingsSaveBar'
 import { humanConnectorName } from './HumanConnectorCatalog'
 import type { Home } from './LocalMotePane'
 import { MessageBody } from './ContextConversation'
+import { useDeliveryPage } from './useDeliveryPage'
 import { useContextRead } from './useContextRead'
 
 type Approval = UserContextParamsMap['context.approve']
@@ -175,7 +176,7 @@ function Draft({ destination, home, remember, source }: DraftProps & { source: C
 export function MessageApproval({ destination, home, page, after, focused, remember }: DraftProps & { page: Grants; after: string | null; focused: boolean }) {
   const [origin, select] = useState('')
   const [cursor, move] = useState(focused ? null : after)
-  const other = useContextRead(focused || cursor !== after, 'context.ls', { target: home.target, ...(cursor && { after: cursor }) })
+  const other = useDeliveryPage(focused || cursor !== after, 'context.ls', { target: home.target, ...(cursor && { after: cursor }) })
   const grants = !focused && cursor === after ? page : other.page
   const options = grants?.subscriptions.filter(item =>
     item.active && item.subscriptionId !== destination.subscriptionId && (!item.scope || item.scope.read === 'full'))

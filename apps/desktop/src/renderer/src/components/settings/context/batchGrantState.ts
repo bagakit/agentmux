@@ -1,6 +1,7 @@
 import type { ContextSubscription, HumanSource, UserContextParamsMap } from '@agentmux/core'
 import { sourceKey } from '../../../lib/context-source'
-import { defaultPolicy, type subscribe } from './grantPolicy'
+import { defaultPolicy } from './grantPolicy'
+import type { subscribe } from './grantRequest'
 import { forSelected } from './selected-sources'
 
 export type SavedSelection = Pick<HumanSource, 'source' | 'retention' | 'displayName'>

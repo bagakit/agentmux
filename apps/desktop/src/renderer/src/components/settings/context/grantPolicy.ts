@@ -1,6 +1,4 @@
-import { presentError } from '@agentmux/client-ui/error-presentation'
-import type { ContextReadScope, ContextSubscription, HumanSource, UserContextParamsMap } from '@agentmux/core'
-import { api } from '../../../lib/api'
+import type { ContextReadScope, ContextSubscription, HumanSource } from '@agentmux/core'
 
 export const levels = { metadata: 'Metadata only', summary: 'Text previews', full: 'Full messages' }
 
@@ -14,15 +12,6 @@ export function contextRetentionNotice(current: HumanSource['retention'] | undef
 
 export function defaultPolicy() {
   return { read: 'metadata' as ContextReadScope['read'], history: false, draft: { from: '', to: '' }, receiving: false }
-}
-
-export async function subscribe(input: UserContextParamsMap['context.subscribe']): Promise<
-  { item: ContextSubscription; error?: never } | { error: string; item?: never }
-> {
-  try {
-    const item = await api.userContext.call('context.subscribe', input)
-    return item.active ? { item } : { error: 'This grant was revoked. Check the current access list.' }
-  } catch (cause) { return { error: presentError(cause) } }
 }
 
 export type GrantLookup = { item: ContextSubscription | null } | { error: string }

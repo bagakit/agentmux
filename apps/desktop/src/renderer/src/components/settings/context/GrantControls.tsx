@@ -44,7 +44,7 @@ export function GrantPolicy({ form, edit, available, archiveOnly, automation, do
       <h3><SemanticIcon name="object.notifications" size={15} aria-hidden="true" />{receivingLabel}</h3>
       <Switch aria-label={receivingLabel} checked={receiving} onChange={() => edit({ receiving: !receiving })} />
     </div>
-    {receiving && <p>{receivingHint}</p>}
+    <p>{receiving ? receivingHint : history ? 'Resume to let this Mote read the selected dates.' : 'Reading, sync and hooks stay paused until you turn receiving on.'}</p>
   </div>
 }
 
@@ -69,7 +69,7 @@ export function ReadingScope({ item, label }: { item: ContextSubscription; label
   const range = item.scope?.range
   const prefix = label && <>{label} · </>
   const document = item.source.adapterId === larkDocument.id
-  return <p>{prefix}<span>{document ? 'Editor and time only' : levels[item.scope?.read ?? 'full']}</span> · {range
+  return <p>{item.receiving === false && 'When resumed · '}{prefix}<span>{document ? 'Editor and time only' : levels[item.scope?.read ?? 'full']}</span> · {range
     ? <>History only · <RangeLabel range={range} /></>
     : document ? 'Saved and new observations' : 'Shared history and new messages'}</p>
 }

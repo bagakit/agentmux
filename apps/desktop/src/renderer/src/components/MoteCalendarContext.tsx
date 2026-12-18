@@ -7,27 +7,26 @@ import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { SettingsNavigation } from './SettingsNavigation'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { ContextDeliverySwitch } from './settings/context/ContextDeliverySwitch'
-import { RangeLabel } from './settings/context/ContextRange'
-import { useContextRead } from './settings/context/useContextRead'
+import { ReadingScope } from './settings/context/GrantControls'
+import { useDeliveryPage, type DeliveryChange } from './settings/context/useDeliveryPage'
 import '../styles/mote-calendar-context.css'
 
 const ContextIcon = semanticIconComponent('object.human-context')
 const Close = semanticIconComponent('action.close')
-const levels = { metadata:'Metadata only', summary:'Text previews', full:'Full messages' }
 
-function Subscription({ initial, archived }: { initial: ContextSubscription; archived: boolean }) {
-  const [item, update] = useState(initial)
-  const { source, scope, reviewed, pending, issue, more } = item
+function Subscription({ item, archived, change }: {
+  item: ContextSubscription; archived: boolean; change: DeliveryChange | undefined
+}) {
+  const { source, reviewed, pending, issue, more } = item
   return <li>
     <div className="mote-context__row">
       <div>
         <h3>{source.channelId}</h3>
         <p>{source.adapterId} · {source.accountId}</p>
       </div>
-      <ContextDeliverySwitch subscription={item} disabled={archived && item.receiving === false} onChange={update} />
+      <ContextDeliverySwitch subscription={item} disabled={archived && item.receiving === false} change={change} />
     </div>
-    <p>{levels[scope?.read ?? 'full']} · {scope?.range
-      ? <>History only · <RangeLabel range={scope.range} /></> : 'Shared history and new messages'}</p>
+    <ReadingScope item={item} />
     <p>{reviewed ? 'Reviewed through #' + reviewed : 'No messages reviewed yet'}{pending && ' · Unread messages'}{more && ' · More to sync'}</p>
     {issue && <p role="alert">{issue}</p>}
   </li>
@@ -36,14 +35,14 @@ function Subscription({ initial, archived }: { initial: ContextSubscription; arc
 function Subscriptions({ target, archived, close }: { target: MotePreferencesTarget; archived: boolean; close(): void }) {
   const settings = useContext(SettingsNavigation)
   const [after, move] = useState<string | null>(null)
-  const { page, error, reload } = useContextRead(true,'context.ls',{ target,...(after && { after }) })
+  const { page, error, reload, change } = useDeliveryPage(true, 'context.ls', { target, ...(after && { after }) })
   return <>
     <div className="mote-context__body">
       {archived && <p role="status">Restore this archived Mote to resume receiving messages.</p>}
       {error ? <p role="alert">Subscriptions unavailable. {error}</p> :
         !page ? <p role="status">Checking subscriptions…</p> :
         !page.subscriptions.length ? <p role="status">{after ? 'No more conversations.' : 'No conversations shared with this Mote.'}</p> :
-        <ul>{page.subscriptions.map(item => <Subscription key={item.subscriptionId} initial={item} archived={archived} />)}</ul>}
+        <ul>{page.subscriptions.map(item => <Subscription key={item.subscriptionId} item={item} change={change(item)} archived={archived} />)}</ul>}
     </div>
     <footer>
       <Button onClick={reload}>Refresh</Button>
