@@ -983,6 +983,10 @@
     "project-topic-membership": "apps/desktop/test/project-rail-hierarchy.test.tsx",
     "topic-activity-cost": "apps/desktop/test/space-navigation-redesign.test.tsx",
     "project-home-recovery": "apps/desktop/test/project-home-surface.test.tsx",
+    "project-tab-placement": "apps/desktop/test/project-open-tabs.test.tsx",
+    "project-agent-scope": "apps/desktop/test/topic-agent-scope.test.ts",
+    "project-checkout-actions": "apps/desktop/test/space-git-tools.test.tsx",
+    "session-candidate-publication": "apps/desktop/test/startup-snapshot-notice-resolution.test.tsx",
     "project-topic-management": "apps/desktop/test/project-topic-lifecycle.test.tsx",
     "project-work-context": "apps/desktop/test/work-context.test.tsx",
     "project-actions": "apps/desktop/test/topic-object-menu.test.tsx",
@@ -1089,6 +1093,11 @@
       "browser-native-registration",
       "browser-preview-coverage",
       "project-rail-tree",
+      "project-home-recovery",
+      "project-agent-scope",
+      "project-topic-navigation",
+      "project-checkout-actions",
+      "session-candidate-publication",
       "survey-page-location",
       "native-permission-card",
       "visible-conversation-latest",
@@ -1633,6 +1642,10 @@
       "project-topic-membership",
       "topic-activity-cost",
       "project-home-recovery",
+      "project-tab-placement",
+      "project-agent-scope",
+      "project-checkout-actions",
+      "session-candidate-publication",
       "project-topic-management",
       "project-work-context",
       "project-actions",
@@ -1772,5 +1785,5 @@
       "machine-output-lease"
     ]
   },
-  "revision": "c188cfbd52a8b7b3bfc6ea6e21ff5e309f0ff50ea68c1637677c0b46ae4628e8"
+  "revision": "00d543e07ded216824131f90f4b76c2503cd3a728afbc7594f4e75f6bd203360"
 }

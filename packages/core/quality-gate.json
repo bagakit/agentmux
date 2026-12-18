@@ -443,6 +443,7 @@
     "project-topic-commit": "packages/core/test/project-topic.test.ts",
     "project-inbox": "packages/core/test/project-inbox.test.ts",
     "project-model": "packages/core/test/project-model.test.ts",
+    "project-topic-authority": "packages/core/test/project-topic-authority.test.ts",
     "project-topic-target": "packages/core/test/project-topic-target.test.ts",
     "project-catalog": "packages/core/test/project-catalog-rpc.test.ts",
     "project-markdown-sections": "packages/core/test/project-section.test.ts",
@@ -693,6 +694,7 @@
       "project-topic-commit",
       "project-inbox",
       "project-model",
+      "project-topic-authority",
       "project-topic-target",
       "project-catalog",
       "project-link-commit",
@@ -737,5 +739,5 @@
       "usage-lookback"
     ]
   },
-  "revision": "3457ed756d77c87acf49c71e38f4b31920a94a5be541c848a637518545570b6a"
+  "revision": "c9a1e075fa032ec84d7083813180a085382b4a20ae1e35341dc39d797faea552"
 }
