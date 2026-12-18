@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextHistoryFormat, ContextSignal, ContextSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { api } from '../../lib/api'
-import { structured } from './MessageContent'
 
 export type Conversation = UserContextResultMap['context.sources']['sources'][number]
 type History = UserContextResultMap['context.history']
@@ -99,11 +98,16 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
     retry: () => start({ ...request }), refresh }
 }
 
+export function structured(event: ContextSignal & { projected?: true }) {
+  return !event.projected && event.kind !== 'text' && !event.deleted && !event.retained &&
+    /^(?:\{\s*["}]|\[\s*["{\[])/u.test(event.text.trimStart())
+}
+
 export function preview(event: ContextSignal & { projected?: true }) {
   if (event.deleted) return 'Deleted message'
   if (event.kind === 'document') return 'Document edited'
   if (event.retained === 'metadata') return 'Text not saved'
-  if (!event.projected && event.kind !== 'text' && structured(event)) {
+  if (event.kind !== 'text' && structured(event)) {
     const labels = { post: 'Rich text', card: 'Card', video: 'Video', image: 'Photo', file: 'File', audio: 'Audio', other: 'Message' }
     return labels[event.kind]
   }

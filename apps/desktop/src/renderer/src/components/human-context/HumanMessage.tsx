@@ -11,9 +11,9 @@ import { ConversationMessageBody, ConversationMessageSurface, ConversationMessag
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { hookLabels, hookStatus } from '../../lib/mote-automation'
 import { useContextRead } from '../settings/context/useContextRead'
-import { type Message, preview, timeLabel } from './inboxPages'
+import { type Message, preview, structured, timeLabel } from './inboxPages'
 import type { MessageThread } from './messageThreads'
-import { MatchText, MessageContent, projectedText, structured } from './MessageContent'
+import { MatchText, MessageContent, projectedText } from './MessageContent'
 import { ExpandedMessageGallery } from './MessageAttachments'
 
 const minute = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
