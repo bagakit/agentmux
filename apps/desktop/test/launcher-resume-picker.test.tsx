@@ -14,6 +14,7 @@ import { recoveryCandidateSession, useAppStore } from '../src/renderer/src/store
 import { createWorkbenchTab, sessionTabId } from '../src/renderer/src/lib/workbench-tabs.js'
 import { hydratePersistedTab, projectPersistedWorkbench } from '../src/renderer/src/lib/workbench-persistence.js'
 import * as resumeFacts from '../src/renderer/src/lib/launcher-resume.js'
+import { historySourcesReader } from './helpers/startup-observation-api-fixture'
 
 const config: AppConfig = {
   version: 9,
@@ -92,7 +93,7 @@ async function search(query: string) {
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
-  vi.spyOn(api.sessions, 'historySources').mockImplementation(async options => options ? { sources: [], warnings: [] } : [])
+  vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
   vi.spyOn(api.sessions, 'historyPage').mockImplementation(async identity => page(identity.agentSessionId))
 })
 afterEach(async () => {

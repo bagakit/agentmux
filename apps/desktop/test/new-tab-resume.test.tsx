@@ -3,6 +3,7 @@ const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await
 import { act } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
+import { historySourcesReader } from './helpers/startup-observation-api-fixture'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => {
@@ -60,6 +61,7 @@ beforeEach(() => {
   document.body.append(container)
   root = createRoot(container)
   resumed = []
+  vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
   vi.spyOn(api.sessions, 'historyPage').mockImplementation(async identity => ({
     agentSessionId: identity.agentSessionId, source: { providerId: 'codex', nativeSessionId: identity.agentSessionId }, items: [], nextCursor: null
   }))

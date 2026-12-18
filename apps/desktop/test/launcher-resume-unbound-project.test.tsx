@@ -4,6 +4,7 @@ import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createClientUiRoot } from './helpers/client-ui-render'
+import { historySourcesReader } from './helpers/startup-observation-api-fixture'
 import type { AgentSessionRecoveryCandidate, AppConfig, NativeAgentSessionsInput, NativeAgentSessionsResult } from '../src/shared/contracts'
 import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
 import { LauncherResumePicker } from '../src/renderer/src/components/LauncherResumePicker'
@@ -45,6 +46,7 @@ beforeEach(() => {
   useAppStore.setState({ config, activeWorkspaceId: null, sessions: [], recoveryCandidates: [managed], timelines: {}, agentNames: {},
     tabs: {}, layouts: {}, runtimeConnected: true, startupComplete: true, loading: false, warmTerminals: {} })
   vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async input => catalogue(input))
+  vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
   vi.spyOn(api.sessions, 'nativeHistoryPage').mockImplementation(async input => ({ ...input,
     nativeSource: input.source, source: { providerId: 'codex', nativeSessionId: input.source.nativeHandle.sessionId },
     items: [{ id: 'original-record', kind: 'assistant-message', contentParts: [{ kind: 'text', text: 'Original saved reply' }] }], nextCursor: null }))
