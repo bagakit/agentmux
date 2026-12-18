@@ -21,6 +21,10 @@ import { desktopSpatialGraph, desktopWorkbenchFromSpatial } from '../src/rendere
 import { useWorkbenchTabNameMetadata, useWorkbenchTabSessions } from '../src/renderer/src/lib/workbench-session-subscriptions'
 import { workbenchTabDisplayName } from '../src/renderer/src/lib/workbench-tab-presentation'
 import { GlobalSystemNotices } from '../src/renderer/src/components/GlobalSystemNotices'
+import { ProjectHomeSurface } from '../src/renderer/src/components/ProjectHomeSurface'
+import { qualityTopics, topicCategory, topicWorkspace } from './fixtures/topics-navigation-quality'
+import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
+import { originalTopicAddress } from '../src/shared/space-addresses'
 import { regionSurfaceLabel } from '../src/renderer/src/lib/region-display-name'
 import { hydratePersistedTab } from '../src/renderer/src/lib/workbench-persistence'
 import { providerCatalogReader, historySourcesReader } from './helpers/startup-observation-api-fixture'
@@ -373,6 +377,80 @@ async function fixture(bufferedEvent = false, overflow?: 'complete' | 'partial',
   } }) }
 }
 const candidates = () => complete().sessions.map(session => ({ ...session, agentSessionId: session.id, run: session.control.run }))
+
+it('publishes saved and unplaced Sessions from startup and resumes only the clicked unplaced Session from Home', async () => {
+  const assertRecovery = observeOriginalStartupRecovery('pending')
+  const startup = await fixture()
+  const topic = qualityTopics[0]!
+  const original = { ...composerSession('unplaced'), workspacePath: topic.physicalDirectoryPath!, nativeSessionId: 'original-native' }
+  const candidate = { ...original.control, workspacePath: original.workspacePath, label: 'Unplaced work',
+    providerId: original.providerId, executorId: original.executorId, capabilities: original.capabilities,
+    nativeSessionId: original.nativeSessionId, createdAt: original.createdAt, updatedAt: original.updatedAt }
+  const zoneId = originalTopicAddress(topicWorkspace, topic, {})!.zoneId
+  await act(async () => useAppStore.setState({
+    config: { ...composerConfig, workspaces: [...composerConfig.workspaces, topicWorkspace] },
+    topicCategories: [topicCategory],
+    scratchTopicSnapshots: { [topicWorkspace.id]: { scope: scratchTopicsScope(topicWorkspace), revision: 1, topics: [topic], error: null, reading: false } },
+    spaceZoneBindings: { ...useAppStore.getState().spaceZoneBindings, [zoneId]: {
+      spaceId: topicCategory.spaceId, workspaceId: topicWorkspace.id, topicId: topic.id, contentKind: 'topic', relations: { [topicCategory.spaceId]: true }
+    } }
+  }))
+  await startup.settle({ ...empty(), observedHostIds: ['local'], recoveryCandidates: [...candidates(), candidate] })
+  assertRecovery()
+  startup.retained()
+  const before = useAppStore.getState()
+  expect(before.sessions.map(session => session.id)).toEqual(ids)
+  expect(before.recoveryCandidates.map(item => item.agentSessionId)).toEqual([...ids, original.id])
+  await act(async () => root.render(<ProjectHomeSurface category={topicCategory} scratchWorkspace={topicWorkspace} />))
+  expect(element.textContent).toContain(topic.title)
+  const resume = element.querySelector<HTMLButtonElement>('[aria-label="Resume Unplaced work"]')
+  expect(resume).not.toBeNull()
+  const restored = { ...original, control: { ...original.control, run: { runId: 'restored' } } }
+  vi.mocked(api.sessions.recover).mockResolvedValueOnce({ kind: 'resumed', session: restored })
+  await act(async () => resume!.click())
+  expect(api.sessions.recover).toHaveBeenCalledTimes(ids.length + 1)
+  expect(api.sessions.recover).toHaveBeenLastCalledWith(original.control, original.workspacePath, expect.any(String), { trigger: 'manual' })
+  const after = useAppStore.getState()
+  expect(after.sessions.find(session => session.id === original.id)).toMatchObject(restored)
+  expect(after.recoveryCandidates.map(item => item.agentSessionId)).toEqual(ids)
+  expect(after.agentComposerDrafts).toEqual(before.agentComposerDrafts)
+  expect(Object.values(after.tabs)).toHaveLength(ids.length + 1)
+  expect(element.querySelector('[aria-label="Resume Unplaced work"]')).toBeNull()
+})
+
+it('refreshes only confirmed Host candidates and removes the exact original on retirement or observed membership', async () => {
+  const shared = composerSession('shared')
+  const local = { ...shared, agentSessionId: shared.id, run: shared.control.run }
+  const remote = { ...local, hostId: 'foreign-host' }
+  const startup = await fixture(false, undefined, { foreignHost: true, initialSnapshot: {
+    ...complete(), observedHostIds: ['foreign-host', 'local'], recoveryCandidates: [remote, local]
+  } })
+  const catalog = () => useAppStore.getState().recoveryCandidates
+  expect(catalog()).toHaveLength(2)
+  await startup.settle({ ...complete(), observedHostIds: [], recoveryCandidates: [] })
+  expect(catalog()).toHaveLength(2)
+  const next = { ...local, updatedAt: local.updatedAt + 1, run: { runId: 'changed' } }
+  startup.snapshot.mockResolvedValue({ ...complete(), observedHostIds: ['local'], recoveryCandidates: [next] })
+  await act(async () => { startup.restore(); await vi.waitFor(() => expect(catalog()).toContainEqual(next)) })
+  expect(catalog()).toContainEqual(remote)
+  const removed = (run: typeof shared.control.run): RuntimeEvent => ({ type: 'core', hostId: 'local', event: {
+    type: 'run-removed', agentSessionId: shared.id, run, evidence: { source: 'run-process', run, observedAt: 3 }
+  } })
+  await act(async () => useAppStore.getState().applyEvent(removed(local.run)))
+  expect(catalog()).toContainEqual(next)
+  await act(async () => useAppStore.getState().applyEvent(removed(next.run)))
+  expect(catalog()).toEqual([remote])
+  const remoteSession = { ...shared, hostId: remote.hostId, control: { ...shared.control, hostId: remote.hostId } }
+  startup.snapshot.mockResolvedValue({ ...empty(), observedHostIds: [remote.hostId], sessions: [remoteSession] })
+  await act(async () => {
+    useAppStore.getState().applyEvent({ type: 'core', hostId: remote.hostId, event: {
+      type: 'connection-state', state: 'restored', evidence: { source: 'run-process', observedAt: 4 }
+    } })
+    await vi.waitFor(() => expect(catalog()).toEqual([]))
+  })
+  expect(useAppStore.getState().sessions).toContainEqual(remoteSession)
+  startup.retained()
+})
 
 it('startup observation shrinks an initially empty cut to the remaining exact original reference', async () => {
   const f = await fixture()
