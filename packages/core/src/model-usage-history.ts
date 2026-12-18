@@ -29,9 +29,14 @@ export async function earlierUsageResponses(context: AgentProviderSessionHistory
     try {
       const source = await provider.open(context.transcriptPath, () => reader.readFirst(), context.source.nativeSessionId)
       if (!source) return earlier
+      let gap = false
       for await (const record of reader.recentBefore(provider.markers, MAX_USAGE_SCAN_BYTES)) {
         const fact = record && source.project(record)
+        if (fact === null) { gap = true; continue }
         if (!fact?.responseId || seen.has(fact.responseId)) continue
+        // A receipt outside the window certifies complete coverage to Fleet.
+        // Never supply that witness across a damaged or unqualified record.
+        if (gap && fact.at <= since) break
         const { responseId, timingKey, ...receipt } = fact
         const generationMs = timingKey && receipt.outputTokens > 1 ? context.decodeTiming?.(timingKey) : undefined
         earlier.push({ ...receipt, ...(generationMs !== undefined && { generationMs }) })
