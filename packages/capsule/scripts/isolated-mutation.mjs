@@ -69,9 +69,10 @@ export async function runIsolatedCapsuleMutations(sourcePath, testFile, mutation
     }
     const compiled = build()
     assert.equal(compiled.status, 0, compiled.stdout + compiled.stderr)
-    const baseline = test(mutations.map(({ test }) => test).join('|'))
+    const cases = new Set(mutations.map(({ test }) => test))
+    const baseline = test([...cases].join('|'))
     assert.equal(baseline.status, 0, baseline.stdout + baseline.stderr)
-    assert.match(baseline.stdout, new RegExp(`^# pass ${mutations.length}$`, 'mu'))
+    assert.match(baseline.stdout, new RegExp(`^# pass ${cases.size}$`, 'mu'))
     assert.match(baseline.stdout, /^# fail 0$/mu)
     for (const mutation of mutations) {
       await writeFile(source, original.replace(mutation.needle, mutation.replacement))
@@ -90,6 +91,7 @@ export async function runIsolatedCapsuleMutations(sourcePath, testFile, mutation
       )
       assert.match(mutant.stdout, /^# fail 1$/mu)
       assert.match(mutant.stdout, /^# cancelled 0$/mu)
+      if (mutation.assertion) assert.ok(mutant.stdout.includes(mutation.assertion), mutant.stdout)
       process.stdout.write(`Killed isolated production mutation: ${mutation.name}.\n`)
       await writeFile(source, original)
     }

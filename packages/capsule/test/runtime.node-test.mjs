@@ -211,6 +211,38 @@ test('independent fixed entry serves without Core and client disposal never stop
   )
 })
 
+test('managed update remains independent and replayable after serving process replacement', async context => {
+  const runtime = await fixture(context)
+  const first = await runtime.start(),
+    client = await runtime.connect()
+  const asset = Buffer.alloc(128 * 1024 + 1, 37)
+  await writeFile(join(runtime.sourcePath, 'asset.bin'), asset)
+  const page = await runtime.page(client)
+  await writeFile(join(runtime.sourcePath, 'index.html'), '<h1>Updated serving process</h1>')
+  const update = {
+    capsuleId: page.record.capsuleId,
+    operationId: 'update-page',
+    expectedRevision: page.record.revision,
+    changes: { sourcePath: runtime.sourcePath },
+  }
+  const updated = await client.call('capsule.update', update)
+  assert.notEqual(updated.record.contentRoot, page.record.contentRoot)
+  const previousFile = join(page.record.contentRoot, 'asset.bin')
+  const nextFile = join(updated.record.contentRoot, 'asset.bin')
+  assert.notEqual((await stat(previousFile)).ino, (await stat(nextFile)).ino)
+  await writeFile(previousFile, 'edit to the earlier version')
+  await rm(runtime.sourcePath, { recursive: true })
+  first.child.kill('SIGKILL')
+  await once(first.child, 'exit')
+  await runtime.start()
+  const next = await runtime.connect(undefined, first.identity.runtimeId)
+  const restored = await next.call('capsule.inspect', { capsuleId: page.record.capsuleId })
+  assert.deepEqual(await next.call('capsule.update', update), updated)
+  assert.equal(restored.record.contentRoot, updated.record.contentRoot)
+  assert.match(await (await fetch(page.endpoint.url)).text(), /Updated serving process/u)
+  assert.deepEqual(Buffer.from(await (await fetch(new URL('asset.bin', page.endpoint.url))).arrayBuffer()), asset)
+})
+
 test('process death keeps domain page origin and operations with a fresh owner instance', async (t) => {
   const f = await fixture(t)
   const first = await f.start(),
