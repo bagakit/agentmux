@@ -1,7 +1,9 @@
 import { DatabaseSync } from 'node:sqlite'
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import type { ContextSignal } from '@agentmux/core'
 import { appendSignals, historyPage, signalSchema } from '../src/context/human/signals.js'
 import { parseHumanSourceParams, parseHumanSourceResult } from '../../../packages/core/src/context/human-sources.js'
+import { fixture, person, ref, source as chat, target } from './helpers/context-heartbeat.js'
 
 const source = { adapterId:'synthetic',accountId:'me',channelId:'chat' }
 const read = { source, recent:true, order:'sent', bodies:true } as const
@@ -18,6 +20,99 @@ function archive() {
 function row(id:string,at:number,threadId?:string) {
   return { id, at, text:'fixture',kind:'text' as const,senderId:'writer',...(threadId && {threadId}) }
 }
+
+it.each(['personal','shared'])('retains only version facts on first and later %s withdrawals under metadata', async writer => {
+  const sample = fixture()
+  const original = { ...row('reply',10,'root'),parentId:'parent' }
+  const withdrawn = { ...original,text:'',deleted:true as const,updatedAt:20,updatedAtUs:20001 }
+  const first = { ...withdrawn,id:'first',edited:true as const }
+  const request = { source:chat }
+  await sample.host.owner.call('context.source',{ ...request,enabled:true,retention:'metadata' },person)
+  await sample.grant()
+  async function collect(cursor:string, events:ContextSignal[]) {
+    sample.collect.mockResolvedValueOnce({cursor,events,more:false})
+    if (writer === 'shared') await sample.sync()
+    else await sample.host.owner.call('context.collect',request,person)
+  }
+  await collect('initial',[original,first])
+  await collect('withdrawn',[{...withdrawn,at:11}])
+  sample.reopen()
+  await collect('stale',[original,{...original,id:'first'},first])
+  const expected = { id:'reply',kind:'text',senderId:'writer',at:10,text:'',deleted:true,updatedAt:20,updatedAtUs:20001 }
+  const history = await sample.host.owner.call('context.history',request,person)
+  expect(history.events).toEqual([
+    { ...expected,id:'first',sequence:2,truncated:false },
+    { ...expected,sequence:3,truncated:false }
+  ])
+  const topic = await sample.host.owner.call('context.history',{ ...read,source:chat,topicId:'root' },person)
+  expect(topic.events).toEqual([])
+  const db = new DatabaseSync(sample.path,{readOnly:true})
+  try {
+    const table = writer === 'shared' ? 'signals' : 'personal_signals'
+    expect(db.prepare(`SELECT data FROM ${table} ORDER BY seq`).all().map(record => JSON.parse(String(record.data))))
+      .toEqual([{...expected,id:'first',edited:true},expected])
+    expect(db.prepare('SELECT seq,data FROM past_signals').all().map(record => [record.seq,JSON.parse(String(record.data))]))
+      .toEqual([[1,{id:'reply',kind:'text',senderId:'writer',at:10,text:'',retained:'metadata'}]])
+  } finally { db.close() }
+})
+
+it('keeps full reply evidence when retention changes and archives the original on withdrawal', async () => {
+  const sample = fixture()
+  const original = { ...row('reply',10,'root'),parentId:'parent' }
+  const withdrawn = { ...original,text:'',deleted:true as const }
+  const first = { ...withdrawn,id:'first' }
+  const request = { source:chat,enabled:true }
+  await sample.host.owner.call('context.source',{...request,retention:'full'},person)
+  sample.collect.mockResolvedValueOnce({ cursor:'full',events:[original,first],more:false })
+  await sample.host.owner.call('context.collect',{source:chat},person)
+  await sample.host.owner.call('context.source',{...request,retention:'metadata'},person)
+  await sample.grant()
+  sample.collect.mockResolvedValueOnce({ cursor:'confirmed',events:[original],more:false })
+  await sample.sync()
+  expect((await sample.host.owner.call('context.read',{...ref,sequence:3},person)).event).toEqual(original)
+  sample.collect.mockResolvedValueOnce({ cursor:'retracted',events:[withdrawn],more:false })
+  await sample.sync()
+  sample.reopen()
+  expect((await sample.host.owner.call('context.item',{source:chat,sequence:2},person)).event).toEqual(first)
+  expect((await sample.host.owner.call('context.read',{...ref,sequence:4},person)).event)
+    .toEqual({id:'reply',kind:'text',senderId:'writer',at:10,text:'',deleted:true})
+  const db = new DatabaseSync(sample.path,{readOnly:true})
+  try {
+    expect(JSON.parse(String(db.prepare('SELECT data FROM past_signals WHERE seq=3').get()!.data))).toEqual(original)
+  } finally { db.close() }
+})
+
+it.each([undefined,1])('applies disabled source retention to Hook pages with quota %s', async quota => {
+  vi.useFakeTimers()
+  onTestFinished(() => { vi.useRealTimers() })
+  const sample = fixture(true,chat.accountId,quota)
+  const threads = {dispatch:vi.fn(),isDispatching:()=>false,inspectOccurrence:vi.fn(),reconcileOccurrence:vi.fn(),readHistory:vi.fn()}
+  sample.host.runner.start({threads,resource:async()=>({path:target.expectedResource.workspacePath})})
+  await sample.host.owner.call('context.source',{source:chat,enabled:false,retention:'metadata'},person)
+  await sample.grant()
+  await sample.host.automationHooks.call('automation.hook',{target,...ref,enabled:true,
+    rule:{event:'mention',thread:'shared',prompt:'Read',debounceMs:0,maxWaitMs:30000,revision:0}},person)
+  const at = Date.now()
+  const reply = { ...row('reply',at,'root'),parentId:'parent' }
+  sample.collect.mockResolvedValueOnce({cursor:'mixed',more:false,events:[
+    { ...reply,id:'removed',text:'',deleted:true },{ ...reply,automationEvent:'mention' }
+  ]})
+  await sample.host.runner.poll()
+  sample.reopen()
+  const { events } = await sample.host.owner.call('context.events',ref,person)
+  const base = {kind:'text',senderId:'writer',at,text:'',truncated:false}
+  expect(events).toEqual([
+    {...base,id:'removed',deleted:true,sequence:1},
+    ...(!quota ? [{...base,id:reply.id,retained:'metadata',sequence:2}] : [])
+  ])
+  const db = new DatabaseSync(sample.path,{readOnly:true})
+  try {
+    expect(db.prepare('SELECT cursor,issue FROM hook_watches').get()).toEqual(quota
+      ? {cursor:null,issue:expect.stringMatching(/quota/i)} : {cursor:'mixed',issue:null})
+    expect(db.prepare('SELECT seq FROM hook_hits').all()).toEqual(quota ? [] : [{seq:2}])
+  } finally { db.close() }
+  expect(threads.dispatch).not.toHaveBeenCalled()
+})
 
 it('reads a sparse topic across both archives in sent order, independent of unrelated rows and ties', () => {
   const db = archive()
