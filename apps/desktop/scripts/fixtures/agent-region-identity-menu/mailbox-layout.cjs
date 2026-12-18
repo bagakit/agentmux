@@ -20,7 +20,12 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
   }
   async function reveal(target) {
     await evaluate(`${target}.scrollIntoView({block:'nearest',container:'nearest'})`); await painted()
-    assert.equal(await evaluate(`(() => {const n=${target},r=n.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return n===hit||n.contains(hit)})()`), true, 'The original mailbox action is visible and hit')
+    const hit = await evaluate(`(() => {
+      const button = ${target}, bounds = button.getBoundingClientRect()
+      const pointed = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+      return button === pointed || button.contains(pointed) || {bounds:bounds.toJSON(), action:button.className, hit:pointed?.className}
+    })()`)
+    assert.equal(hit, true, 'The original mailbox action is visible and hit ' + JSON.stringify(hit))
   }
   async function choose(name) {
     if (['inbox', 'outbox'].includes(name) && !await evaluate(`${tab(name)} !== null`)) await click(tab('agents'))
@@ -103,6 +108,7 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     const details = `${folder('inbox')}.querySelector('[aria-label="Message details"]')`
     await reveal(details); await click(details); await waitFor(`${folder('inbox')}.querySelector('.conversation-input-details__body').textContent.includes(${JSON.stringify(original.incoming)})`)
     if (width === 380 && theme === 'dark') await frame(width, theme, 'a2a-info')
+    await reveal(details); await click(details); await waitFor(`${details}.getAttribute('aria-expanded')==='false'`)
     const copy = `${folder('inbox')}.querySelector('[aria-label="Copy message"]')`
     await reveal(copy); await click(copy); await waitFor(`identityMenu.facts().clipboard.at(-1)===${JSON.stringify(original.body)}`)
     result.stage.phase = 'reading-return'
@@ -213,7 +219,8 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
       await waitFor(visible(filter))
       await click(filter); await win.webContents.insertText('layout-')
       const firstRecord = `${folder('collaboration')}.querySelector('[data-source-message]')`
-      await waitFor(visible(firstRecord)); await click(firstRecord)
+      await waitFor(`${filter}.value==='layout-'`)
+      await waitFor(visible(firstRecord)); await reveal(firstRecord); await click(firstRecord)
       const dispatch = `${folder('collaboration')}.querySelector('[data-dispatch-source]')`
       await waitFor(visible(dispatch))
       const dispatchId = await evaluate(`${dispatch}.dataset.dispatchSource`)
@@ -268,8 +275,10 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
       await click(back); await waitFor(`${journal}.length===2`)
       await reveal(`${journal}[1]`); await click(`${journal}[1]`)
       await waitFor(`${inputDetail}?.querySelector('.log-turn__body')?.textContent.includes('原文唯一尾段-dark-380-202-完整保留')`)
-      const declaration = `${inputDetail}.querySelector('button[aria-label="查看 AMUX 协议"]')`
-      await reveal(declaration); await click(declaration)
+      const declaration = `${inputDetail}.querySelector('button[aria-label="Message details"]')`
+      await reveal(declaration); await click(declaration); await painted()
+      assert.equal(await evaluate(`${inputDetail}.querySelector('.conversation-a2a-protocol-details pre')?.textContent`),
+        await evaluate('identityMenu.mailboxLayoutFacts().inputCopies[1]'), 'The message inspector shows the original protocol and body')
       assert.equal(await evaluate(`${inputDetail}.querySelector('.log-turn__declared-context pre')?.textContent`), '<amux>原平台上下文-dark-380</amux>', 'Wire boundary retains its wrapper in the original context disclosure')
       await click(`${inputDetail}.querySelector('.conversation-detail-popover__head button')`)
       await reveal(journalCopy); await click(journalCopy); await waitFor('identityMenu.facts().clipboard.at(-1)===identityMenu.mailboxLayoutFacts().inputCopies[1]')
@@ -290,6 +299,15 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
       const short = await evaluate(`(() => {const p=${panel},body=${content},close=p.querySelector('[aria-label="Close mailbox"]'),row=${top};return {panel:p.getBoundingClientRect().toJSON(),content:body.getBoundingClientRect().toJSON(),close:close.getBoundingClientRect().toJSON(),row:row.getBoundingClientRect().toJSON()}})()`)
       assert.ok(short.content.height > 80 && short.close.top >= 0 && short.panel.bottom <= 550, 'The short mailbox keeps Close and a usable reading viewport')
       await evaluate(`${content}.scrollTop=0`); await frame(width, theme, 'short')
+      const notificationRows = await evaluate(`(() => {
+        const rows = [...${rows('inbox')}].filter(row => row.parentElement.querySelector('[data-mailbox-notification-action]'))
+        return rows.map(row => {
+          const footer = row.parentElement.querySelector('.composer-mailbox__record-footer')
+          return { bodyBottom: row.getBoundingClientRect().bottom, actionsTop: footer.getBoundingClientRect().top }
+        })
+      })()`)
+      assert.ok(notificationRows.length > 0 && notificationRows.every(item => item.actionsTop >= item.bodyBottom),
+        'Notification controls stay below the sender and preview in a short mailbox')
     }
     // Explicit Fill hands focus back to the editor; Escape belongs to the mailbox only inside it.
     await evaluate(`${panel}.querySelector('[aria-label="Close mailbox"]').focus()`)
@@ -306,6 +324,9 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     await waitFor(visible(minutes)); await reveal(minutes); await click(minutes); win.webContents.selectAll(); await key('Backspace', 'Backspace', 8); await win.webContents.insertText('23')
     await waitFor(`${minutes}.value==='23'`); await evaluate(`window.mailboxLayoutProgress=${minutes}`)
     await key('Escape', 'Escape', 27); await waitFor(visible(create)); await click(create)
+    await waitFor(visible(continueWork)); await reveal(continueWork); await click(continueWork)
+    await waitFor(visible(minutes))
+    assert.equal(await evaluate(`${continueWork}.querySelector('input').checked`), true, 'Continue work is selected again')
     assert.equal(await evaluate(`window.mailboxLayoutProgress===${minutes} && ${minutes}.value==='23'`), true, 'The independent editor retains the original draft on Back')
     assert.equal(await evaluate('identityMenu.progressReadsOnVisible()'), 1, 'Navigation does not duplicate progress refreshes')
     if (width === 380 && theme === 'dark') await frame(width, theme, 'progress')

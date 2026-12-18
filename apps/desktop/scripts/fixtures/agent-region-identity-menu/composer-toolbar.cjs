@@ -166,15 +166,17 @@ module.exports.delivery = async function ({ win, evaluate, waitFor, painted, cli
     const facts = await evaluate(`(() => {
       const bounds = node => { const { width, height, left, right, top } = node.getBoundingClientRect(); return { width, height, left, right, top } }
       const first = ${mailbox}, primary = ${primaryButton}, mark = first.querySelector('.composer-mailbox__mark')
-      const actions = [...${composer}.querySelectorAll('.composer-send')]
+      const actions = [...${composer}.querySelectorAll('.composer-send, .composer-delivery-action')]
       return { mailbox: bounds(first), send: bounds(primary), mark: bounds(mark),
         unread: first.querySelector('.composer-mailbox__unread')?.textContent ?? '',
         attention: Boolean(first.querySelector('.composer-mailbox__attention')), disabled: primary.disabled,
         glyph: primary.querySelector('[data-semantic-icon]')?.dataset.semanticIcon,
         label: primary.getAttribute('aria-label'), actions: actions.map(button => ({...bounds(button), label:button.getAttribute('aria-label')})) }
     })()`)
-    assert.deepEqual(facts.actions.map(action => action.label), [...independentActions, expected.label], `${state} offers the expected independent controls`)
+    const labels = [...independentActions, expected.label]
+    if (!state.endsWith('empty')) labels.splice(independentActions.includes(interrupt.label) ? 1 : 0, 0, 'Schedule a copy of this message')
     assert.equal(facts.glyph, expected.glyph, `${state} uses the correct primary glyph`)
+    assert.deepEqual(facts.actions.map(action => action.label), labels, `${state} offers the expected independent controls`)
     assert.equal(facts.label, expected.label, `${state} names the correct action`)
     assert.equal(facts.disabled, expected.disabled, `${state} has the correct enabled state`)
     const row = [facts.mailbox, ...facts.actions]

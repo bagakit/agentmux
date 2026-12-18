@@ -34,7 +34,7 @@ const composerToolbarOwning=process.argv.includes('--composer-toolbar-owning')
 const composerDeliveryOwning=process.argv.includes('--composer-delivery-owning')
 const mailboxLayoutOwning=process.argv.includes('--mailbox-layout-owning')
 const mailboxRadiusOwning=process.argv.includes('--mailbox-radius-owning')
-const previewSourceAliases=(composerStream||progressLayoutOwning||agentMenuOwning||readingOwning||mailboxLayoutOwning||mailboxRadiusOwning||composerToolbarOwning)
+const previewSourceAliases=(composerStream||progressLayoutOwning||agentMenuOwning||readingOwning||mailboxLayoutOwning||mailboxRadiusOwning||composerToolbarOwning||composerDeliveryOwning)
   ? await menuRendererSources(repository) : []
 assert.ok(!mailboxLayoutOwning||visualOnly,'Mailbox layout uses only the private visual fixture')
 assert.ok(!mailboxRadiusOwning||visualOnly,'Mailbox corners use only the private visual fixture')
@@ -183,9 +183,9 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
         return altered
       }
       if(composerMutation==='send-only'&&id===join(desktop,'src/renderer/src/lib/composer-submit-mode.ts')){
-        const anchor="const primaryAction = session.status.state === 'working' ? 'stop' : 'send'"
+        const anchor="const workingTurn = session.status.state === 'working'"
         assert.equal(source.split(anchor).length,2,'The actual Composer primary action is unique')
-        const altered=source.replace(anchor,"const primaryAction = 'send'")
+        const altered=source.replace(anchor,"const workingTurn = false")
         sourceMutations.push({path:id.slice(repository.length+1),original:hash(source),mutated:hash(altered),productionWritten:false})
         return altered
       }
