@@ -301,15 +301,59 @@ describe('Topic Category uses original Core identities through local migration',
     f.categories.push(f.category, second)
     await f.owner.ensureCategory(f.category)
     await f.owner.ensureCategory(second)
-    await f.state.bind({ kind: 'zone-space', zoneId, spaceId: f.category.spaceId }, false)
-    const before = await f.state.bind({ kind: 'zone-space', zoneId, spaceId: second.spaceId }, false)
+    const first = await f.owner.moveTopic(f.topic.id, { spaceId: second.spaceId }, (await f.state.read())!.revision)
+    expect(first).toMatchObject({ zoneId, ownerSpaceId: second.spaceId, projectSpaceIds: [second.spaceId] })
+    const confirmed = (await f.state.read())!, key = 'zone:' + zoneId
+    const graph = structuredClone(confirmed.graph)
+    delete (graph.resources[key] as Record<string, unknown>).ownerSpaceId
+    graph.bindings.unshift({ zoneId, spaceId: f.category.spaceId })
+    const before = await f.state.commit({ graph, expectedRevision: confirmed.revision })
+    expect(await f.owner.inspect(f.topic)).toMatchObject({ ownerSpaceId: null, projectSpaceIds: [f.category.spaceId, second.spaceId] })
     expect(await f.owner.migratePreview()).toMatchObject({ topics: [], unavailable: [{ code: 'PROJECT_TOPIC_OWNER_UNKNOWN' }] })
     await expect(f.owner.migrateApply(before.revision)).rejects.toMatchObject({ code: 'TOPIC_MIGRATION_UNCONFIRMED' })
     expect(await f.state.read()).toEqual(before)
-    const fixed = await f.state.bind({ kind: 'zone-space', zoneId, spaceId: f.category.spaceId }, true)
+    const detached = await f.state.bind({ kind: 'zone-space', zoneId, spaceId: f.category.spaceId }, true)
+    expect(await f.owner.inspect(f.topic)).toMatchObject({ ownerSpaceId: null, projectSpaceIds: [second.spaceId] })
+    expect(await f.owner.migratePreview()).toMatchObject({ topics: [], unavailable: [{ code: 'PROJECT_TOPIC_OWNER_UNKNOWN' }] })
+    await expect(f.owner.migrateApply(detached.revision)).rejects.toMatchObject({ code: 'TOPIC_MIGRATION_UNCONFIRMED' })
+    expect(await restartRead(f.state.path)).toEqual(detached)
+    const repair = structuredClone(detached.graph)
+    repair.resources[key] = confirmed.graph.resources[key]!
+    await expect(f.state.commit({ graph: repair, expectedRevision: before.revision })).rejects.toMatchObject({ code: 'SPATIAL_STATE_CONFLICT' })
+    expect(await f.state.read()).toEqual(detached)
+    const fixed = await f.state.commit({ graph: repair, expectedRevision: detached.revision })
     expect((await f.owner.migratePreview()).topics).toMatchObject([{ topicId: f.topic.id, categorySpaceId: second.spaceId }])
-    await f.owner.migrateApply(fixed.revision)
+    await expect(f.owner.migrateApply(before.revision)).rejects.toMatchObject({ code: 'SPATIAL_STATE_CONFLICT' })
+    const receipt = await f.owner.migrateApply(fixed.revision)
+    expect(JSON.parse(await readFile(receipt.backupPath!, 'utf8'))).toEqual(fixed)
     expect(await f.owner.inspect(f.topic)).toMatchObject({ ownerSpaceId: second.spaceId, projectSpaceIds: [second.spaceId] })
+    const restored = await restartRead(f.state.path)
+    expect(restored.graph.regions).toEqual(before.graph.regions)
+    expect(restored.graph.resources['tab:original-chat']).toEqual(before.graph.resources['tab:original-chat'])
+  })
+
+  it('does not use adding or removing a display as a first claim on an unassigned Home', async () => {
+    const f = await fixture(), zoneId = topicContentZoneId(f.workspace, f.topic)
+    const directoryPath = join(f.root, 'display')
+    const display = { ...f.category, categoryId: mintObjectId(), title: 'Display', directoryPath,
+      spaceId: directoryIdentity('local', directoryPath) }
+    f.categories.push(display)
+    await f.owner.ensureCategory(display)
+    const before = (await f.state.read())!
+    const binding = { kind: 'zone-space' as const, zoneId, spaceId: display.spaceId }
+    const shown = await f.state.bind(binding, false)
+    expect(await f.owner.inspect(f.topic)).toMatchObject({ ownerSpaceId: null, projectSpaceIds: [display.spaceId] })
+    const key = 'zone:' + zoneId
+    expect(shown.graph.resources[key]).toEqual({ ...before.graph.resources[key] as object, ownerSpaceId: null })
+    expect(await f.owner.migratePreview()).toMatchObject({ topics: [], unavailable: [{ code: 'PROJECT_TOPIC_OWNER_UNKNOWN' }] })
+    await expect(f.owner.migrateApply(shown.revision)).rejects.toMatchObject({ code: 'TOPIC_MIGRATION_UNCONFIRMED' })
+    expect(await restartRead(f.state.path)).toEqual(shown)
+    const removed = await f.state.bind(binding, true)
+    expect(removed.graph).toEqual({ ...before.graph, resources: shown.graph.resources })
+    expect(await f.owner.inspect(f.topic)).toMatchObject({ ownerSpaceId: null, projectSpaceIds: [] })
+    await expect(f.owner.moveTopic(f.topic.id, { spaceId: display.spaceId }, removed.revision))
+      .rejects.toMatchObject({ code: 'PROJECT_TOPIC_OWNER_UNKNOWN' })
+    expect(await restartRead(f.state.path)).toEqual(removed)
   })
 
   it.each(['category', 'folder'])('keeps other Zones in a legacy Space when moving to a %s Project before explicit migration', async kind => {
