@@ -33,42 +33,55 @@ export const codexNativeSourceId = (sessionId: string, source: { dev: bigint; in
 type CodexTurnRecord = { timestamp?: unknown; type?: unknown; ordinal?: unknown; payload?: {
   type?: unknown; model?: unknown; turn_id?: unknown; thread_id?: unknown; completed_at_ms?: unknown
   event_id?: unknown; kind?: unknown; agent_thread_id?: unknown
-  item?: { type?: unknown; id?: unknown; kind?: unknown; agent_thread_id?: unknown }
+  item?: { type?: unknown; id?: unknown; kind?: unknown; agent_thread_id?: unknown
+    sender_thread_id?: unknown; receiver_thread_ids?: unknown; agents_states?: unknown; tool?: unknown; status?: unknown }
 } }
 
 function isSubagentActivity(record: CodexTurnRecord): boolean {
   return record?.type === 'event_msg' && record.payload?.type === 'item_completed' && record.payload.item?.type === 'SubAgentActivity'
 }
 
-export function codexSubagentActivity(value: unknown, nativeSessionId: string): {
-  nativeSessionId: string; nativeAgentId: string; observedAt: number; kind: unknown
-} | undefined {
-  const record = value as CodexTurnRecord, event = record?.payload, item = event?.item
-  if (!isSubagentActivity(record) || event?.thread_id !== nativeSessionId ||
-    typeof event.turn_id !== 'string' || !event.turn_id || typeof item?.id !== 'string' || !item.id) return
-  const nativeAgentId = item.agent_thread_id, observedAt = event.completed_at_ms
-  if (typeof nativeAgentId !== 'string' || !nativeAgentId.trim() || nativeAgentId === nativeSessionId ||
-    typeof observedAt !== 'number' || !Number.isSafeInteger(observedAt) || observedAt <= 0) return
-  return { nativeSessionId, nativeAgentId, observedAt, kind: item.kind }
+function childId(id: unknown, parent: string): id is string {
+  return typeof id === 'string' && !!id.trim() && id !== parent
 }
 
-/** Legacy rollouts keep newer child activity in this record shape, without a completion receipt. */
-export function codexLegacySubagentActivityId(value: unknown, nativeSessionId: string): string | undefined {
+// AgentStatus::Completed carries an optional final message. The tool's own status
+// only reports whether the call succeeded, including a wait that timed out.
+function completedState(state: unknown): boolean {
+  if (!state || typeof state !== 'object' || !Object.hasOwn(state, 'completed') || Object.keys(state).length !== 1) return false
+  const result = (state as { completed: unknown }).completed
+  return typeof result === 'string' || result === null
+}
+
+/** A newer interaction fences an older result even when it has no completion of its own. */
+export function visitCodexChildActivity(value: unknown, parent: string,
+  visit: (nativeAgentId: string, completedAt?: number) => void): void {
   const record = value as CodexTurnRecord, event = record?.payload
-  if (record?.type !== 'event_msg' || event?.type !== 'sub_agent_activity' ||
-      event.thread_id !== undefined && event.thread_id !== nativeSessionId ||
-      typeof event.kind !== 'string' || !['started', 'interacted', 'interrupted'].includes(event.kind) ||
-      typeof event.event_id !== 'string' || !event.event_id.trim()) return
-  const id = event.agent_thread_id
-  return typeof id === 'string' && id.trim() && id !== nativeSessionId ? id : undefined
-}
-
-/** Codex emits this kind only for a confirmed successful child turn. */
-export function codexSubagentCompletion(value: unknown, parent: string) {
-  const activity = codexSubagentActivity(value, parent)
-  if (activity?.kind !== 'completed') return
-  const { nativeSessionId, nativeAgentId, observedAt } = activity
-  return { nativeSessionId, nativeAgentId, observedAt }
+  if (record?.type !== 'event_msg' || !event) return
+  if (event.type === 'sub_agent_activity') {
+    if ((event.thread_id === undefined || event.thread_id === parent) && childId(event.agent_thread_id, parent) &&
+      typeof event.event_id === 'string' && event.event_id.trim() && typeof event.kind === 'string' &&
+      ['started', 'interacted', 'interrupted'].includes(event.kind)) visit(event.agent_thread_id)
+    return
+  }
+  const item = event.item, at = event.completed_at_ms
+  if (event.type !== 'item_completed' || event.thread_id !== parent ||
+    typeof event.turn_id !== 'string' || !event.turn_id.trim() || typeof item?.id !== 'string' || !item.id.trim() ||
+    typeof at !== 'number' || !Number.isSafeInteger(at) || at <= 0) return
+  if (item.type === 'SubAgentActivity') {
+    if (childId(item.agent_thread_id, parent)) visit(item.agent_thread_id, item.kind === 'completed' ? at : undefined)
+    return
+  }
+  const ids = item.receiver_thread_ids, states = item.agents_states
+  if (item.type !== 'CollabAgentToolCall' || item.sender_thread_id !== parent || item.status !== 'completed' ||
+    !Array.isArray(ids) || !ids.length || !states || typeof states !== 'object' || Array.isArray(states)) return
+  const outcome = item.tool === 'wait' || item.tool === 'close_agent'
+  if (!outcome && item.tool !== 'send_input' && item.tool !== 'spawn_agent' && item.tool !== 'resume_agent') return
+  if (item.tool !== 'wait' && ids.length !== 1) return
+  for (const id of ids) {
+    if (!childId(id, parent) || !Object.hasOwn(states, id)) continue
+    visit(id, outcome && completedState((states as Record<string, unknown>)[id]) ? at : undefined)
+  }
 }
 
 /** Undefined ignores an unrelated/older record; null means a malformed native turn fact. */

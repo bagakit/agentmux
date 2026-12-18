@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
-import { codexLegacySubagentActivityId, codexNativeSourceId, codexSubagentActivity, codexSubagentCompletion, codexTurnRecordEvidence, readCodexTurnSnapshot, type CodexEvidenceContext, type CodexPromptEvidence } from './turn-evidence.js'
+import { codexNativeSourceId, codexTurnRecordEvidence, readCodexTurnSnapshot, visitCodexChildActivity, type CodexEvidenceContext, type CodexPromptEvidence } from './turn-evidence.js'
 import type { NativeJsonlHistoryReader } from '../jsonl-history-services.js'
 import type { NativeProviderError } from '../provider-error.js'
 
@@ -27,7 +27,7 @@ type StatusContext = CodexEvidenceContext & {
   onSubagentRecoveryUnavailable?(message: string): void
   onUnavailable(code: string, message: string): void
 }
-type SubagentCompletion = NonNullable<ReturnType<typeof codexSubagentCompletion>> & { startReceiptId?: string }
+type SubagentCompletion = { nativeSessionId: string; nativeAgentId: string; observedAt: number; startReceiptId?: string }
 type RetainedStatusHistory = Pick<NativeJsonlHistoryReader<never, unknown>, 'readPrevious' | 'verifyUnchanged' | 'close'> & {
   readonly sourceIdentity: Readonly<{ dev: number; ino: number }>
 }
@@ -69,25 +69,20 @@ export function createCodexSessionStatus({ AgentMuxError, observeNativeJsonlHist
       await history.verifyUnchanged()
       const remaining = new Map(unsettled.map(child => [child.nativeAgentId, child]))
       const completions: SubagentCompletion[] = []
+      // Reverse reading consumes the newest activity once, including interactions
+      // that did not send another SubagentStart. Never renew a replay's native time.
+      const newest = (nativeAgentId: string, observedAt?: number) => {
+        const child = remaining.get(nativeAgentId)
+        if (!child) return
+        remaining.delete(nativeAgentId)
+        if (observedAt !== undefined && observedAt >= child.observedAt) {
+          completions.push({ nativeSessionId: historyContext.nativeSessionId, nativeAgentId, observedAt, startReceiptId: child.hookReceiptId })
+        }
+      }
       while (remaining.size) {
         const entry = await history.readPrevious()
         if (!entry) break
-        if (entry.end > retainedBoundary) continue
-        const activity = codexSubagentActivity(entry.value, historyContext.nativeSessionId)
-        if (!activity) {
-          const legacyActivity = codexLegacySubagentActivityId(entry.value, historyContext.nativeSessionId)
-          if (legacyActivity) remaining.delete(legacyActivity)
-          continue
-        }
-        const child = remaining.get(activity.nativeAgentId)
-        if (!child) continue
-        // The newest original activity fences older successes, including later interactions
-        // that did not send another SubagentStart. A replay cannot renew its native time.
-        remaining.delete(activity.nativeAgentId)
-        if (activity.kind === 'completed' && activity.observedAt >= child.observedAt) {
-          completions.push({ nativeSessionId: activity.nativeSessionId, nativeAgentId: activity.nativeAgentId,
-            observedAt: activity.observedAt, startReceiptId: child.hookReceiptId })
-        }
+        if (entry.end <= retainedBoundary) visitCodexChildActivity(entry.value, historyContext.nativeSessionId, newest)
       }
       await history.verifyUnchanged()
       return completions
@@ -139,21 +134,33 @@ export function createCodexSessionStatus({ AgentMuxError, observeNativeJsonlHist
       // Keep the predecessor's ordering/terminal fence even when its display is suppressed.
       const { nativePromptPredecessor: _predecessor, ...sourceContext } = context
       const recoveringIds = context.unsettledSubagents && new Set(context.unsettledSubagents.map(child => child.nativeAgentId))
-      const initialChildren = new Map<string, NonNullable<ReturnType<typeof codexSubagentCompletion>>>()
-      const snapshot = await readCodexTurnSnapshot(sourceContext, context.onSubagentCompletion && (value => {
-        const completion = codexSubagentCompletion(value, handle.sessionId)
-        if (completion && !recoveringIds?.has(completion.nativeAgentId) &&
-          completion.observedAt > (initialChildren.get(completion.nativeAgentId)?.observedAt ?? 0)) {
-          initialChildren.set(completion.nativeAgentId, completion)
+      // A forward read can contain a wait followed by a new interaction. Publish
+      // only the latest receipt per child in this read, independently of the main turn.
+      const children = new Map<string, number>()
+      const collect = (nativeAgentId: string, observedAt?: number) => {
+        if (observedAt === undefined) children.delete(nativeAgentId)
+        else children.set(nativeAgentId, observedAt)
+      }
+      const flushChildren = () => {
+        for (const [nativeAgentId, observedAt] of children) {
+          context.onSubagentCompletion?.({ nativeSessionId: handle.sessionId, nativeAgentId, observedAt })
         }
+        children.clear()
+      }
+      const snapshot = await readCodexTurnSnapshot(sourceContext, context.onSubagentCompletion && (value => {
+        visitCodexChildActivity(value, handle.sessionId, collect)
       }))
       if (!snapshot) throw new AgentMuxError('The current native turn status is unknown. No completion was inferred.', 'AGENT_NATIVE_STATUS_UNCONFIRMED')
       if (snapshot.sourceId !== sourceId) throw new AgentMuxError('Native status source changed during the read.', 'AGENT_NATIVE_STATUS_SOURCE_CHANGED')
       const initial = snapshot.state === 'no-recent-turn' ? null : snapshot
       latest = initial
-      if (initial) {
-        emit(initial, true)
-        for (const completion of initialChildren.values()) context.onSubagentCompletion?.(completion)
+      if (initial) emit(initial, true)
+      // Known starts are settled by verified reverse recovery, never by the bounded tail.
+      for (const id of recoveringIds ?? []) children.delete(id)
+      flushChildren()
+      const live = (nativeAgentId: string, observedAt?: number) => {
+        recoveringIds?.delete(nativeAgentId)
+        collect(nativeAgentId, observedAt)
       }
       offset = Number(stat.size)
       // Do not join an incomplete pre-watch suffix to an unrelated subsequent line.
@@ -193,8 +200,7 @@ export function createCodexSessionStatus({ AgentMuxError, observeNativeJsonlHist
                 from = end + 1
                 if (!line.length) continue
                 const value = JSON.parse(decoder.decode(line))
-                const completion = codexSubagentCompletion(value, handle.sessionId)
-                if (completion) context.onSubagentCompletion?.(completion)
+                if (context.onSubagentCompletion) visitCodexChildActivity(value, handle.sessionId, live)
                 const evidence = codexTurnRecordEvidence(value, sourceId, handle.sessionId, recordOffset, latest)
                 if (evidence === null) throw new AgentMuxError('The appended native turn status is unknown. No completion was inferred.', 'AGENT_NATIVE_STATUS_UNCONFIRMED')
                 if (evidence) {
@@ -202,6 +208,7 @@ export function createCodexSessionStatus({ AgentMuxError, observeNativeJsonlHist
                   emit(latest)
                 }
               }
+              flushChildren()
               carry = data.subarray(from); offset = size
               if (carry.length > READ_BYTES) {
                 carry = Buffer.alloc(0)
@@ -229,7 +236,9 @@ export function createCodexSessionStatus({ AgentMuxError, observeNativeJsonlHist
         void recoverSubagents({ nativeSessionId: handle.sessionId, transcriptPath: handle.transcriptPath,
           workspacePath: context.workspacePath, signal: recovery.signal }, stat, retainedBoundary, unsettledSubagents)
           .then(completions => {
-            if (!disposed) for (const completion of completions) onSubagentCompletion(completion)
+            if (!disposed) for (const completion of completions) {
+              if (recoveringIds?.has(completion.nativeAgentId)) onSubagentCompletion(completion)
+            }
           }).catch(error => {
             if (!disposed && !context.signal.aborted) onSubagentRecoveryUnavailable?.(
               error instanceof Error ? error.message : 'The retained native child outcomes could not be read.')
