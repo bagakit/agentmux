@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { ContextSignal, ContextSource, UserContextChannel } from '@agentmux/core'
+import { messagePage } from '../../../packages/connectors/src/human/feishu-history.js'
+import { openHistoryWindow } from '../../../packages/connectors/src/human/history.js'
 import { parseAround, parseAroundResult, parseQuery, parseQueryResult } from '../../../packages/core/src/context/query.js'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
@@ -41,6 +43,45 @@ async function fixture() {
   }
   return { root,path,collect,page,get owner() { return owner },restart() { owner.close(); owner = open() } }
 }
+
+test.each(['live','dated'] as const)('keeps reply links out of metadata-only withdrawals under a full %s grant', async mode => {
+  const sample = await fixture()
+  const range = { from:1000,to:2000 }
+  const scope = { read:'full' as const,...(mode === 'dated' && { range }) }
+  const request = { subscriptionId:grant.subscriptionId }
+  await sample.owner.call('context.source',{ source:one,enabled:true,retention:'metadata' },person)
+  await sample.owner.call('context.subscribe',{ ...grant,scope },person)
+  const decoder = messagePage(one,openHistoryWindow(one,null,range))
+  const row = { message_id:'om_reply',chat_id:one.channelId,create_time:String(range.from),sender:{ id:'ou_writer' },
+    msg_type:'text',parent_id:'om_parent',root_id:'om_root',body:{ content:JSON.stringify({ text:'reply' }) } }
+  async function collect(deleted:boolean) {
+    const { events } = decoder.decode({ items:[{ ...row,deleted,...(deleted && { update_time:'2001' }) }],has_more:false })
+    expect(events).toMatchObject([{ parentId:row.parent_id,threadId:row.root_id }])
+    if (mode === 'dated') return sample.page(one,events)
+    sample.collect.mockResolvedValueOnce({ events,more:false,cursor:deleted ? 'withdrawn' : 'original' })
+    return sample.owner.call('context.sync',request,person)
+  }
+  await collect(false)
+  const first = await sample.owner.call('context.events',request,agent)
+  expect(first.events).toMatchObject([{ id:row.message_id,retained:'metadata',text:'' }])
+  expect(first.events[0]).not.toHaveProperty('parentId')
+  expect(first.events[0]).not.toHaveProperty('threadId')
+  await collect(true)
+  sample.restart()
+  const page = await sample.owner.call('context.events',request,agent)
+  expect(page.events).toHaveLength(1)
+  const { sequence } = page.events[0]!
+  const detail = await sample.owner.call('context.read',{ ...request,sequence },agent)
+  const database = new DatabaseSync(sample.path,{ readOnly:true })
+  dispose.push(() => database.close())
+  const table = mode === 'dated' ? 'personal_signals' : 'signals'
+  const stored = database.prepare(`SELECT data FROM ${table} WHERE source=? AND seq=?`).get(sourceKey(one),sequence)
+  for (const record of [JSON.parse(String(stored!.data)),page.events[0],detail.event]) {
+    expect(record).toMatchObject({ id:row.message_id,at:range.from,senderId:row.sender.id,updatedAt:2001,deleted:true,text:'' })
+    expect.soft(record).not.toHaveProperty('parentId')
+    expect.soft(record).not.toHaveProperty('threadId')
+  }
+})
 
 test('compiled query and around preserve the original reference across the local RPC and leave review untouched', async () => {
   const f = await fixture()
