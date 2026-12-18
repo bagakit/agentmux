@@ -15,8 +15,8 @@
 .message-delivery-failure button:hover:not(:disabled):not([aria-disabled="true"]), .message-delivery-failure .delivery-log button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--surface-3); border-color: var(--line); color: var(--text); }
 .message-delivery-failure button:is(:disabled, [aria-disabled="true"]) { cursor: wait; opacity: .65; }
 .message-delivery-failure button:focus-visible, .message-delivery-failure summary:focus-visible, .message-delivery-failure pre:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -1px; }
-.message-delivery-failure__actions [role='status'] { color: var(--text-3); font-size: var(--fs-micro, 11px); overflow-wrap: anywhere; }
-.message-delivery-failure__actions [data-copy-state='failed'] { flex-basis: 100%; color: var(--amber); }
+.message-delivery-failure__actions > [role='status'] { color: var(--text-3); font-size: var(--fs-micro, 11px); overflow-wrap: anywhere; }
+.message-delivery-failure__actions > [role='status'][data-copy-state='failed'] { flex-basis: 100%; color: var(--amber); }
 .message-delivery-failure .message-delivery-failure__dismiss { flex: none; margin: -2px -2px 0 0; border: 0; background: none; min-height: 24px; min-width: 24px; padding: 3px; color: var(--text-2); }
 .message-delivery-failure .message-delivery-failure__copy { border-color: transparent; background: transparent; color: var(--text-2); }
 .message-delivery-failure__details { margin-top: 10px; color: var(--text-3); font-size: var(--fs-meta, 11px); }
@@ -61,8 +61,8 @@
 .message-delivery-failure[data-compact='true'] .message-delivery-failure__actions { min-width: 0; margin: 0; gap: 4px 2px; }
 .message-delivery-failure[data-compact='true'] .message-delivery-failure__actions button { white-space: nowrap; min-height: 26px; padding: 3px 8px; }
 .message-delivery-failure[data-compact='true'] .message-delivery-failure__copy { padding-inline: 4px; }
-.message-delivery-failure__actions [data-copy-state='copied'] { color: var(--green-text, var(--success)); }
-.message-delivery-failure__actions [data-copy-state='idle'] { position: absolute; }
+.message-delivery-failure__actions > [role='status'][data-copy-state='copied'] { color: var(--green-text, var(--success)); }
+.message-delivery-failure__actions > [role='status'][data-copy-state='idle'] { position: absolute; }
 .message-delivery-failure[data-compact='true'] .message-delivery-failure__details { margin: 0; align-self: center; }
 .message-delivery-failure[data-compact='true'] .message-delivery-failure__details > summary { width: fit-content; margin-inline: 0; }
 .message-delivery-failure[data-compact='true'] .message-delivery-failure__details[open] { grid-column: 1 / -1; }
