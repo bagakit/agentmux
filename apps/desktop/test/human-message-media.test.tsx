@@ -150,6 +150,74 @@ async function previewRows(rows: Message[], revision = 'full') {
     </MessageMediaScope>)}</MessageMediaSession>)
 }
 
+it.each([false, true])('navigates the same originals in body order with truncation %s', async truncated => {
+  const observer = viewport()
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:middle')
+  const resources = ['first', 'middle', 'last']
+  const parts = resources.map(resourceId => ({ kind: 'image' as const, resourceId, name: resourceId }))
+  const event = { id: 'post', senderId: 'author', at: 1, kind: 'post' as const, text: 'Post', resources }
+  const row = { ...event, sequence: 4, truncated }
+  const request = (resourceId: string) => ({ source, sequence: 4, resourceId })
+  const calls = vi.mocked(api.userContext.call)
+  await previewRows([truncated ? row : { ...row, parts }])
+  if (truncated) {
+    expect(observer.observed.size).toBe(0)
+    calls.mockResolvedValueOnce({ source, sequence: 4, event, parts })
+    await dom.click('.hi-message button.hi-link')
+    expect(calls.mock.calls).toEqual([['context.item', { source, sequence: 4 }]])
+  }
+  expect(observer.observed.size).toBe(3)
+  expect(read).not.toHaveBeenCalled()
+  const original = (resourceId: string) => ({ ...data(4), resourceId })
+  read.mockResolvedValueOnce({ ...original('middle'), purpose: 'preview' })
+    .mockResolvedValueOnce(original('middle')).mockResolvedValueOnce(original('last'))
+  await observer.enter(true, [[...observer.observed.keys()][1]!])
+  await dom.click('[title="Enlarge middle"]')
+  const image = () => document.querySelector('.md-conversation-image__full')?.getAttribute('alt')
+  expect(image()).toBe('middle')
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="Previous image"]')?.disabled).toBe(false)
+  const next = document.querySelector<HTMLButtonElement>('[aria-label="Next image"]')
+  expect(next?.disabled).toBe(false)
+  await act(async () => next!.click())
+  expect(image()).toBe('last')
+  expect(calls.mock.calls.filter(([method]) => method === 'context.resource')).toEqual([
+    ['context.resource', { ...request('middle'), purpose: 'preview' }],
+    ['context.resource', request('middle')], ['context.resource', request('last')]
+  ])
+})
+
+it('reports visible preview and save progress independently and keeps each failure until its own retry', async () => {
+  const observer = viewport()
+  const thumbnail = Promise.withResolvers<UserContextResultMap['context.resource']>()
+  const saving = Promise.withResolvers<UserContextResultMap['context.resource']>()
+  read.mockReturnValueOnce(thumbnail.promise).mockReturnValueOnce(saving.promise)
+  const messages = (role: string) => [...dom.container.querySelectorAll(`.hi-resource [role=${role}]`)].map(node => node.textContent)
+  const save = '[aria-label="Save photo.png"]'
+  await previewRows([photo(1)])
+  expect(messages('status')).toEqual([])
+  await observer.enter()
+  expect.soft(messages('status')).toEqual([expect.stringMatching(/preview/i)])
+  await dom.click(save)
+  expect.soft(messages('status')).toEqual([expect.stringMatching(/preview/i), expect.stringMatching(/sav/i)])
+  expect.soft(dom.container.querySelector<HTMLButtonElement>('.hi-resource [aria-expanded]')?.disabled).toBe(false)
+  await dom.click(save)
+  expect(read).toHaveBeenCalledTimes(2)
+  await act(async () => saving.reject(Error('Offline')))
+  expect.soft(messages('status')).toEqual([expect.stringMatching(/preview/i)])
+  await act(async () => thumbnail.reject(Error('Unsupported format')))
+  expect(messages('status')).toEqual([])
+  expect(messages('alert')).toEqual([expect.stringMatching(/preview.*Unsupported format/i), expect.stringMatching(/sav.*Offline/i)])
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:photo')
+  read.mockResolvedValueOnce(data(1)).mockResolvedValueOnce(data(1))
+  await dom.click(save)
+  expect(download).toHaveBeenCalledOnce()
+  expect(messages('alert')).toEqual([expect.stringContaining('Unsupported format')])
+  await dom.click('.hi-resource [aria-expanded]')
+  expect(dom.container.querySelector('img')?.src).toBe('blob:photo')
+  expect(messages('alert')).toEqual([])
+})
+
 it('automatically shares the exact visible thumbnail across views and reads the original only when enlarged', async () => {
   const observer = viewport()
   const url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:small')
