@@ -92,7 +92,7 @@ it('routes equal labels and source ids on different hosts to their own original 
   expect(find('.aw-detail')).not.toBeNull()
   key(find('.aw-detail button'), 'Escape')
   expect(find('.aw-detail')).toBeNull()
-  await click(action('New schedule'))
+  await click(action('Schedule message'))
   expect(props.onCreate).toHaveBeenCalledOnce()
 })
 
@@ -204,7 +204,7 @@ it('keeps the loaded scope explicit and never turns failed coverage into a confi
   props.hosts = [{ hostId: 'disconnected', label: 'Station', issue: 'Link unavailable' }]
   draw()
   expect(find('.aw-empty').textContent).toContain('loaded range')
-  expect(find('.aw-empty').textContent).not.toContain('No schedules yet')
+  expect(find('.aw-empty').textContent).not.toContain('No rules yet')
   await click(find('.aw-coverage'))
   expect(find('.aw-sheet').textContent).toContain('Link unavailable')
   await click(action('Close'))
@@ -370,7 +370,7 @@ it('shows first preparation and clock issues separately from occurrence history'
   const [first, second] = all('.aw-rule')
   expect(first!.textContent).toContain('Preparation unconfirmed')
   expect(first!.textContent).not.toContain('Last ·')
-  expect(second!.textContent).toContain('Check schedule time')
+  expect(second!.textContent).toContain('Check timing')
   await click(first!)
   expect(find('.aw-detail').textContent).toContain('Preparation unconfirmed')
   expect(find('.aw-detail').textContent).toContain('No record')
@@ -400,7 +400,7 @@ it('filters actual recipients without confusing Mote ownership, labels, or repla
   expect(find('.aw-detail')).toBeNull()
   expect(all('.aw-rule')).toHaveLength(1)
   expect(find('.aw-rule').textContent).toContain('Mote rule')
-  await click(action('New schedule'))
+  await click(action('Schedule message'))
   expect(props.onCreate).toHaveBeenCalledWith(mote)
   props.hosts = [{ ...remote, connectionKey: 'replacement' }]
   draw()

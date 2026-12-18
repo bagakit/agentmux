@@ -67,7 +67,8 @@ it('keeps same-name destinations distinct in both layouts and still searches the
   expect(names.some(label => label?.includes('Reviewer · able-1'))).toBe(true)
   expect(names.some(label => label?.includes('Reviewer · able-2'))).toBe(true)
   await dom.click('.aw-filter-button')
-  const search = dom.container.querySelector<HTMLInputElement>('[aria-label="Search schedules or targets"]')!
+  const search = dom.container.querySelector<HTMLInputElement>('input[type="search"]')!
+  expect(search.getAttribute('aria-label')).toBe('Search rules or targets')
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'DURABLE-2')
     search.dispatchEvent(new Event('input', { bubbles: true }))
