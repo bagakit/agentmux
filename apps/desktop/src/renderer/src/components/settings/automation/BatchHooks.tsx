@@ -1,8 +1,8 @@
-import { useContext, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, Textarea } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import type { AutomationHook, AutomationHookRule } from '@agentmux/core'
+import type { AutomationHook, AutomationHookResultMap, AutomationHookRule } from '@agentmux/core'
 import { api } from '../../../lib/api'
 import { hookEvents, hookLabels, hookTiming } from '../../../lib/mote-automation'
 import { levels } from '../context/grantPolicy'
@@ -47,15 +47,16 @@ function buildRule(event: Event, destination: Destination, prompt: string): Auto
   return { ...common, thread: 'reuse', ...(destination === 'hits' && { access: 'hits' as const }) }
 }
 
+type HookPage = AutomationHookResultMap['automation.hooks']
 type Props = {
   home: Home
-  sources: Source[]
   onSaved?(): void
   onInspect(subscriptionId: string, receiving: boolean): void
 }
 
-export function BatchHooks(props: Props) {
-  const { home, sources } = props
+export function BatchHooks(props: Props & ({ sources: Source[] } | { page: HookPage })) {
+  const { home } = props
+  const sources = 'page' in props ? props.page.hooks : props.sources
   const { drafts } = useContext(HookSetupSession)!
   const [editing, setEditing] = useState<string>()
   if (home.archived || !sources.length) return null
@@ -63,15 +64,23 @@ export function BatchHooks(props: Props) {
   if (editing !== key) return <Button variant="primary" onClick={() => setEditing(key)}>
     {drafts.has(key) ? 'Continue hook setup' : 'Set up multiple hooks'}
   </Button>
-  return <BatchEditor key={key} {...props} draftKey={key} close={() => setEditing(undefined)} />
+  return <BatchEditor key={key} {...props} sources={sources} draftKey={key} close={() => setEditing(undefined)} />
 }
 
-function BatchEditor({ home, sources, onSaved, onInspect, draftKey, close }: Props & {
+function BatchEditor({ home, sources, page, onSaved, onInspect, draftKey, close }: Props & {
+  sources: Source[]; page?: HookPage
   draftKey: string; close(): void
 }) {
   const { drafts, pending } = useContext(HookSetupSession)!
   const mounted = useRef(false)
-  const [checks, update] = useState(new Map<string, Check>())
+  // A refreshed Hooks page already contains every reviewed row. A check started
+  // against an earlier page cannot supersede it, even if its reply arrives later.
+  const [review, setReview] = useState(() => ({ page, checks: new Map<string, Check>() }))
+  const checks = useMemo(() => {
+    if (!page || page === review.page) return review.checks
+    return new Map<string, Check>(page.hooks.map(hook => [hook.subscriptionId, { hook }]))
+  }, [page, review])
+  function update(checks: Map<string, Check>) { setReview({ page, checks }) }
   const [busy, setBusy] = useState(false)
   const [revision, refresh] = useState(0)
   const [notice, report] = useState('')
@@ -126,7 +135,9 @@ function BatchEditor({ home, sources, onSaved, onInspect, draftKey, close }: Pro
     const reason = unavailable(result, event)
     const checked = !reason && !excluded.has(row.subscriptionId)
     const scope = result && 'hook' in result ? result.hook.context : undefined
-    const outcome = result && 'hook' in result && result.outcome
+    // The result of the last submission survives the subsequent inventory read.
+    const attempt = review.checks.get(row.subscriptionId)
+    const outcome = attempt && 'hook' in attempt && attempt.outcome
     const limit = scope && event && !fixedReading ? messageTextLimit(scope, event) : undefined
     const label = reason ?? fixedReading ?? limit?.label ?? (scope?.read === 'full' ? 'Full matched text' : 'Plain text previews only')
     return { row, scope, reason, checked, outcome, label, limit }

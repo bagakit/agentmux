@@ -75,7 +75,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
       </div>
     </div>
     <p>Rules run on new messages or document edits by others. Your messages, message edits and older history are excluded.</p>
-    {active && page && page.hooks.length > 1 && !issue && <BatchHooks key={after} home={home} sources={page.hooks}
+    {active && page && page.hooks.length > 1 && !issue && <BatchHooks key={after} home={home} page={page}
       onSaved={() => refresh(after)} onInspect={(subscriptionId, receiving) => onNavigate(
         receiving ? 'automation-hooks' : 'context-subscriptions', JSON.stringify({ target: home.target, subscriptionId }))} />}
     {page && (reading || issue) && <p role="status">Last confirmed at {observed}. {reading ? 'Refreshing…' : 'Current rule status is unknown.'}</p>}
