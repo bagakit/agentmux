@@ -44,6 +44,22 @@ async function mount(branches: string[]) {
   return { select, revealTools }
 }
 
+it('keeps independent project actions available while Git is unknown and waits for a confirmed empty project', async () => {
+  await mount([])
+  const read = vi.mocked(api.workspaces.listBranches)
+  expect(read).toHaveBeenCalled()
+  expect(dom.container.textContent).not.toContain('Start your first Topic')
+  expect(dom.container.textContent).toContain('New Topic')
+  expect(dom.container.querySelector('[aria-label="Open project Knowledge"]')).not.toBeNull()
+  const response = Promise.withResolvers<Awaited<ReturnType<typeof api.workspaces.listBranches>>>()
+  read.mockReturnValueOnce(response.promise)
+  await dom.click('[aria-label="Retry Git discovery"]')
+  expect(dom.container.textContent).not.toContain('Start your first Topic')
+  await act(async () => response.resolve({ kind: 'not-a-git-repository', hostId: repo.hostId, workspacePath: repo.path }))
+  expect(dom.container.textContent).toContain('Start your first Topic')
+  expect(dom.container.querySelector('[aria-label="Retry Git discovery"]')).toBeNull()
+})
+
 async function choices(branch: string, key: string) {
   const trigger = dom.container.querySelector<HTMLButtonElement>(button(branch))
   expect(trigger?.getAttribute('aria-haspopup')).toBe('menu')

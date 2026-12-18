@@ -91,12 +91,31 @@ it('continues a working directory Topic via its exact Region without borrowing a
     regionId: 'work-region', sessionId: session.id }), space: { spaceId, zoneId } }
   useAppStore.setState({ sessions: [session], tabs: {}, layouts: { [folder.id]: createWorkspaceLayout('index-group') } })
   const category = desktopProjectCatalog(useAppStore.getState()).overviewById.get(spaceId)!
+  const list = createWorkspaceAgentListSelector(() => ({ hostId: folder.hostId }))
+  const selected = { spaceId, zoneId, workspaceId: folder.id, groupId: null, regionId: null, tabId: null, topicId: null }
+  expect(list({ ...useAppStore.getState(), workbenchSpaceSelection: selected }, folder).sessions).toHaveLength(0)
   await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={topicWorkspace} />)
   expect(dom.container.querySelector('[data-home-state="active"]')).toBeNull()
   await act(async () => useAppStore.setState({ tabs: { [tab.id]: tab },
     layouts: { [folder.id]: createWorkspaceLayout('index-group', [tab.id]) } }))
+  expect(list({ ...useAppStore.getState(), workbenchSpaceSelection: selected }, folder).sessions).toEqual([session])
   await dom.click('[data-home-state="active"] button')
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId, zoneId, workspaceId: folder.id })
+})
+
+it('keeps an ordinary Folder overview scoped to its bound Topics without a category description', () => {
+  const state = useAppStore.getState()
+  const related = { ...composerSession('related'), workspacePath: original.physicalDirectoryPath! }
+  const outside = { ...composerSession('outside'), workspacePath: topicWorkspace.path }
+  const selected = { spaceId, zoneId: null, workspaceId: topicWorkspace.id, groupId: null, regionId: null, tabId: null, topicId: null }
+  const list = createWorkspaceAgentListSelector()
+  const scoped = { ...state, sessions: [related, outside], workbenchSpaceSelection: selected }
+  expect(list(scoped, topicWorkspace).sessions).toEqual([related])
+  const binding = state.spaceZoneBindings[home.zoneId]!
+  const unlinked = { ...scoped, spaceZoneBindings: { ...state.spaceZoneBindings,
+    [home.zoneId]: { ...binding, relations: { ...binding.relations, [spaceId]: false } } } }
+  expect(list(unlinked, topicWorkspace).sessions).toEqual([])
+  expect(list({ ...unlinked, workbenchSpaceSelection: null }, topicWorkspace).sessions).toContain(outside)
 })
 
 it('restores the managed owner independently of a shared description and the original content identity', () => {
@@ -178,7 +197,7 @@ it('keeps every original display and no inferred owner across category reorderin
   const list = createWorkspaceAgentListSelector()
   expect(list(after, topicWorkspace)).toMatchObject({ title: original.title, issue: null })
   const directory = { ...after.workbenchSpaceSelection!, workspaceId: folder.id, zoneId, topicId: null }
-  expect(list({ ...after, workbenchSpaceSelection: directory }, folder).title).toBe(folder.name)
+  expect(list({ ...after, workbenchSpaceSelection: directory }, folder).title).toBe(original.title)
   expect(saved.resources['zone:' + home.zoneId]).not.toHaveProperty('ownerSpaceId')
   expect(saved.bindings.filter(item => item.zoneId === home.zoneId).map(item => item.spaceId).sort()).toEqual([spaceId, topicCategory.spaceId].sort())
 })
