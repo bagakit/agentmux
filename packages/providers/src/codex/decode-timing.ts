@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { Transform } from 'node:stream'
+import { parse } from 'smol-toml'
 import { codexConfigValue } from './launch-options.js'
 
 export const codexTimingConfig = { 'features.runtime_metrics': true } as const
@@ -17,17 +18,28 @@ export function codexTimingKey(threadId: unknown, turnId: unknown, responseId: u
   return createHash('sha256').update(JSON.stringify(identity)).digest('hex')
 }
 
-/** Only the private backend owns this log target. A caller's logging and
- * feature overrides take precedence over optional timing observation. */
+/** Respect an explicit opt-out without treating unrelated features as one. */
+function allowsTiming(config: string) {
+  const key = config.split('=', 1)[0]?.replace(/[\s'"]/gu, '')
+  if (key !== 'features' && key !== 'features.runtime_metrics') return true
+  try {
+    const { features } = parse(config)
+    if (!features || typeof features !== 'object' || Array.isArray(features) || features instanceof Date) return false
+    return features.runtime_metrics === true || features.runtime_metrics === undefined
+  } catch { return false }
+}
+
+/** Add defaults only for the private backend. Leave caller-owned filters intact. */
 export function codexTimingOptions(args: readonly string[], env: NodeJS.ProcessEnv) {
-  if (env.RUST_LOG !== undefined || env.LOG_FORMAT !== undefined) return
+  if (env.LOG_FORMAT !== undefined && env.LOG_FORMAT !== 'json') return
+  if (env.RUST_LOG !== undefined && env.LOG_FORMAT === undefined) return
   for (const [index, arg] of args.entries()) {
     if (arg === '--disable=runtime_metrics' || arg === '--disable' && args[index + 1] === 'runtime_metrics') return
-    const key = codexConfigValue(arg, args[index + 1])?.split('=', 1)[0]?.replace(/[\s'"]/gu, '')
-    if (key === 'features' || key === 'features.runtime_metrics') return
+    const config = codexConfigValue(arg, args[index + 1])
+    if (config !== undefined && !allowsTiming(config)) return
   }
   return {
-    env: { ...env, LOG_FORMAT: 'json', RUST_LOG: 'error,codex_app_server::legacy_cli=warn,' + target + '=trace' },
+    env: { ...env, LOG_FORMAT: 'json', RUST_LOG: env.RUST_LOG ?? 'error,codex_app_server::legacy_cli=warn,' + target + '=trace' },
     config: codexTimingConfig
   }
 }
@@ -40,7 +52,7 @@ function consume(line: Buffer, report: Report): boolean {
     const log = JSON.parse(line.toString('utf8'))
     if (log?.target !== target) return false
     const fields = log.fields
-    if (log.level !== 'TRACE' || fields?.message !== message || fields.warmup !== false || typeof fields.payload !== 'string') return true
+    if (fields?.warmup !== false || typeof fields.payload !== 'string') return true
     const event = JSON.parse(fields.payload)
     if (event?.type !== 'responsesapi.websocket_timing') return true
     const metrics = event.timing_metrics
