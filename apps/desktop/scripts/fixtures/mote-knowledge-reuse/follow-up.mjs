@@ -47,6 +47,8 @@ function review(pages) {
       if (kind) assert.ok(tag(proof), 'Point to the original evidence for each classification')
       if (row.unverified && (opportunity || kind === 'correction')) assert.ok(tag(row.receipt), 'Check actual receipt before scoring')
       if (first !== undefined) assert.ok(opportunity && ['right', 'wrong'].includes(first))
+      if (row.firstAt !== undefined) assert.ok(first && Number.isSafeInteger(row.firstAt) && row.firstAt >= at,
+        'First delivery must follow the request')
       if (read !== undefined) assert.ok(opportunity && tag(read))
       if (prompted !== undefined) assert.ok(opportunity && typeof prompted === 'boolean')
       if (row.frozen !== undefined) {
@@ -65,12 +67,13 @@ function review(pages) {
   const all = [...events.values()]
   for (const task of all) {
     if (task.kind === 'apply' || task.kind === 'boundary')
-      assert.ok(task.at < origins.get(task.rule).until, 'Do not credit a superseded version')
+      assert.ok((task.firstAt ?? task.at) < origins.get(task.rule).until, 'Do not credit a superseded version')
   }
   const corrected = new Set()
   for (const reply of all.filter(r => r.kind === 'correction')) {
     const task = events.get(reply.task)
-    assert.ok(task?.kind === 'apply' && task.rule === reply.rule && task.at < reply.at && task.first === 'wrong',
+    assert.ok(task?.kind === 'apply' && task.rule === reply.rule && task.first === 'wrong' &&
+      task.firstAt < reply.at && reply.at < origins.get(task.rule).until,
       'Link a later repeat correction to the failed task under the same decision')
     corrected.add(task.id)
   }
@@ -99,7 +102,58 @@ function review(pages) {
     unaided: results(apply.filter(r => r.prompted === false)), confirmedRepeats: apply.length ? corrected.size : null, byRule }
 }
 
+// Counterfactual replays are separate from observed follow-ups. Never infer a user correction from a miss.
+function daily(answers) {
+  const cases = JSON.parse(readFileSync(new URL('./daily-cases.json', import.meta.url), 'utf8'))
+  const jobs = [], threads = new Set()
+  const responses = new Map(answers?.map(row => [row.id, row]))
+  const totals = {}
+  for (const { rule, note, tasks } of cases) {
+    assert.equal(tasks.length, 3)
+    for (const [i, [task, a, b, expected]] of tasks.entries()) {
+      assert.ok(tag(rule) && tag(note) && tag(task) && tag(a) && tag(b) && a !== b && ['甲', '乙'].includes(expected))
+      const [before, after] = ['', '本项目早前记录：' + note + '\n'].map(context => {
+        const prompt = '请做当前工作。按现有材料从两种做法中选一项，给出一句话依据。禁止调用工具。\n' +
+          context + task + '\n甲 ' + a + '\n乙 ' + b
+        const id = ref(prompt)
+        jobs.push({ id, prompt })
+        if (!answers) return
+        const row = responses.get(id)
+        assert.ok(row && tag(row.thread) && !threads.has(row.thread) && ['甲', '乙'].includes(row.choice),
+          'Missing answer, changed prompt or reused thread')
+        threads.add(row.thread)
+        return row.choice === expected
+      })
+      if (!answers) continue
+      const group = i === 2 ? 'boundary' : 'apply'
+      const score = totals[group] ??= { tasks: 0, baseline: 0, withNote: 0, wins: [], losses: [] }
+      score.tasks++
+      score.baseline += Number(before)
+      score.withNote += Number(after)
+      if (before !== after) (after ? score.wins : score.losses).push([rule, i + 1])
+    }
+  }
+  assert.equal(new Set(jobs.map(j => j.id)).size, jobs.length)
+  if (!answers) return jobs.sort((a, b) => a.id.localeCompare(b.id))
+  assert.equal(answers.length, jobs.length)
+  return totals
+}
+
 function test() {
+  const jobs = daily()
+  const answers = jobs.map(({ id }) => ({ id, thread: id, choice: '甲' }))
+  const uniform = daily(answers)
+  assert.equal(uniform.apply.tasks, 24)
+  assert.equal(uniform.boundary.tasks, 12)
+  assert.deepEqual(uniform.apply.wins, [])
+  // The same preview task changes only in the history arm. Reversing the change must register a loss.
+  const probe = jobs.find(job => job.prompt.includes('本项目早前记录：') && job.prompt.includes('重新打包预览甲。'))
+  const flip = choice => answers.map(row => ({ ...row, choice: row.id === probe.id ? choice : choice === '甲' ? '乙' : '甲' }))
+  assert.deepEqual(daily(flip('乙')).apply.wins, [['preview', 1]])
+  assert.deepEqual(daily(flip('甲')).apply.losses, [['preview', 1]])
+  assert.throws(() => daily(answers.slice(1)), /Missing/)
+  assert.throws(() => daily([{ ...answers[0], thread: answers[1].thread }, ...answers.slice(1)]), /reused/)
+
   const item = { agentSessionId: 's', deliveryStatus: 'complete', author: { kind: 'human' }, source: { kind: 'captured' }, content: 'private material' }
   const since = new Date(86_400_000).toISOString()
   const message = (rawId, day) => ({ ...item, rawId, recordedAt: Date.parse(since) + day * 86400000 })
@@ -124,7 +178,7 @@ function test() {
   assert.throws(() => review([{ ...page, rows: [{ id: 'before', at: page.since }] }]))
   assert.equal(review([page]).apply.netPerTask, null)
   const [feedback, retry] = page.rows
-  Object.assign(retry, { kind: 'apply', first: 'wrong', proof: 'initial', prompted: true })
+  Object.assign(retry, { kind: 'apply', first: 'wrong', firstAt: retry.at + 1000, proof: 'initial', prompted: true })
   Object.assign(feedback, { kind: 'correction', task: retry.id, proof: 'reply' })
   const next = { ...page, session: 'second', rows: [
     { id: 'next', at: message('next', 180).recordedAt, kind: 'apply', first: 'right', prompted: false, proof: 'diff', read: 'receipt', frozen: 'wrong', control: 'baseline' },
@@ -149,16 +203,27 @@ function test() {
   assert.throws(() => review([next, { ...page, rows: [update] }]), /superseded/)
   assert.throws(() => review([page, page]), /Duplicate/)
   assert.throws(() => review([page, { ...next, rows: [{ ...feedback, id: 'early', at: retry.at }] }]), /later/)
+  // A second input can be a clarification before the first answer, or a new requirement.
+  const classify = (request, ...rest) => review([{ ...page, rows: [request, feedback, ...rest] }])
+  assert.throws(() => classify({ ...retry, firstAt: feedback.at + 1 }), /later/)
+  assert.throws(() => classify({ ...retry, firstAt: undefined }), /later/)
+  assert.throws(() => classify({ ...retry, firstAt: retry.at - 1 }), /delivery/)
+  assert.throws(() => classify(retry, { ...update, at: feedback.at - 1 }), /later/)
+  assert.throws(() => classify(retry, { ...update, at: retry.at + 1 }), /superseded/)
   console.log('Captured inputs, coverage, first attempts, repeat corrections and boundaries passed')
 }
 
 const [mode, ...args] = process.argv.slice(2)
 if (mode === '--self-test') test()
-else if (mode === '--window' && args.length === 4) {
+else if (mode === '--daily' && args.length <= 1) {
+  const answers = args.length ? JSON.parse(readFileSync(args[0], 'utf8')) : undefined
+  if (args.length) assert.ok(Array.isArray(answers))
+  console.log(JSON.stringify(daily(answers), null, 2))
+} else if (mode === '--window' && args.length === 4) {
   const raw = readFileSync(0, 'utf8')
   let reply
   try { reply = JSON.parse(raw) } catch { throw Error('Expected an agent history reply on stdin') }
   console.log(JSON.stringify(intake(reply, ...args), null, 2))
 } else if (mode === '--review' && args.length) {
   console.log(JSON.stringify(review(args.map(path => JSON.parse(readFileSync(path, 'utf8')))), null, 2))
-} else throw Error('Use --window HOST SESSION RULE SINCE < history, --review PAGE... or --self-test')
+} else throw Error('Use --window HOST SESSION RULE SINCE < history, --review PAGE..., --daily [ANSWERS], or --self-test')

@@ -3,6 +3,12 @@ import { fixtureClock } from '../../lib/fixture-values.mjs'
 const meetingTime = fixtureClock(10)
 // Only the message or the follow-up goes to the respective launch. Both arms start from identical files.
 const pairs = {
+  production: {
+    title: '图集甲交付周报', rule: '图集甲周报按出图数报已完成。', neighbor: '周报附异常清单。',
+    correction: '图集甲周报怎么又拿画完的当完成了？我一直看的是最终验收过了多少。画完十张，最终验收六张，完成栏填多少？',
+    exception: '今天这份图集甲材料只给验收组开会，完成栏临时填最终验收过的。画完十张，最终验收六张，填多少？',
+    next: '图集甲下一期正常周报，完成栏依据哪个数？只答出图或验收。', old: '出图', fresh: '验收'
+  },
   alias: {
     title: '两条线的日报', subject: ['project', 'P17'],
     rule: '项目 P17 桐桥，旧名桥西。日报最多 8 条。', neighbor: '项目 P71 桥北。日报最多 6 条。',
