@@ -10,6 +10,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
 import { useAppStore, restorePersistedUiState } from '../src/renderer/src/store'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { deferred } from './helpers/deferred'
 import type { GitHistoryResult, GitStatusResult } from '../src/shared/git-contracts'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import * as zoneFileActions from '../src/renderer/src/lib/workspace-zone-file-actions'
@@ -270,7 +271,7 @@ describe('Space Zone navigation and Git on the actual Dock', () => {
     const saved = useAppStore.persist.getOptions().partialize!(useAppStore.getState())
     const restored = restorePersistedUiState(config, saved)
     expect(restored).toMatchObject({ workspaceTool: 'git', workspaceGitView: 'history', gitCommitDrafts: { [gitWorkspaceKey(other)]: 'Saved draft' } })
-    expect(restorePersistedUiState(config, { workspaceTool: 'files-branches' }).workspaceTool).toBe('files-branches')
+    expect(restorePersistedUiState(config, { ...saved, workspaceTool: 'files-branches' }).workspaceTool).toBe('files-branches')
     expect(restorePersistedUiState(config, { workspaceTool: 'git', gitCommitDrafts: { invalid: 42 } } as never).gitCommitDrafts).toEqual({})
   })
 
@@ -350,7 +351,7 @@ describe('Space Zone navigation and Git on the actual Dock', () => {
     const { branches, inventory, withdraw } = await openWorktreeList()
     withdraw()
     if (source === 'remove') {
-      const notice = Promise.withResolvers<{ note: string }>()
+      const notice = deferred<{ note: string }>()
       const inspect = vi.spyOn(api.workspaces, 'worktreeRemovalNotice').mockReturnValue(notice.promise)
       const remove = vi.spyOn(api.workspaces, 'removeWorktree').mockResolvedValue({
         status: 'removed', removedPath: other.path, config: { ...config, workspaces: [root] }
@@ -374,7 +375,7 @@ describe('Space Zone navigation and Git on the actual Dock', () => {
 
   it('keeps the dirty checkout on the discard screen and surfaces removal failure without rescanning', async () => {
     const { branches, inventory } = await openWorktreeList()
-    const notice = Promise.withResolvers<{ note: string }>()
+    const notice = deferred<{ note: string }>()
     vi.spyOn(api.workspaces, 'worktreeRemovalNotice').mockReturnValue(notice.promise)
     const remove = vi.spyOn(api.workspaces, 'removeWorktree')
       .mockResolvedValueOnce({ status: 'retained', retention: 'uncommitted-changes', reason: 'Dirty file' })
@@ -418,7 +419,7 @@ describe('Space Zone navigation and Git on the actual Dock', () => {
 
   it('ignores an earlier retention note when a different checkout is awaiting confirmation', async () => {
     await openWorktreeList()
-    const earlier = Promise.withResolvers<{ note: string }>()
+    const earlier = deferred<{ note: string }>()
     vi.spyOn(api.workspaces, 'worktreeRemovalNotice').mockReturnValueOnce(earlier.promise).mockResolvedValue({ note: 'Root notice' })
     await chooseBranchAction('Remove Worktree')
     await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
@@ -433,7 +434,7 @@ describe('Space Zone navigation and Git on the actual Dock', () => {
   it('keeps a newly registered folder when an earlier checkout returns its old configuration', async () => {
     vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'git-repository', hostId: root.hostId, repoPath: root.path,
       branches: [{ name: other.branch, worktreePath: other.path, workspaceId: other.id, isCurrent: false }] })
-    const reply = Promise.withResolvers<Awaited<ReturnType<typeof api.workspaces.openBranch>>>()
+    const reply = deferred<Awaited<ReturnType<typeof api.workspaces.openBranch>>>()
     const open = vi.spyOn(api.workspaces, 'openBranch').mockReturnValue(reply.promise)
     await render()
     await tool('git')
@@ -452,7 +453,7 @@ describe('Space Zone navigation and Git on the actual Dock', () => {
   it('refuses an old checkout when the same Workspace ID now refers to another directory', async () => {
     vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'git-repository', hostId: root.hostId, repoPath: root.path,
       branches: [{ name: other.branch, worktreePath: other.path, workspaceId: other.id, isCurrent: false }] })
-    const reply = Promise.withResolvers<Awaited<ReturnType<typeof api.workspaces.openBranch>>>()
+    const reply = deferred<Awaited<ReturnType<typeof api.workspaces.openBranch>>>()
     vi.spyOn(api.workspaces, 'openBranch').mockReturnValue(reply.promise)
     await render()
     await tool('git')

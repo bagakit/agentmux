@@ -7,14 +7,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { createWorkspaceLayout } from '@agentmux/layout'
-import { LocalExecutionHost } from '@agentmux/core'
-import { parseGitParams, parseGitResult } from '../../../packages/core/src/public-rpc-git'
+import { AgentMuxControlServer, AgentMuxRpcService, connectAgentMuxRpc, LocalExecutionHost, parseGitParams, parseGitResult } from '@agentmux/core'
 import { parseAgentMuxCliInvocation } from '../../../packages/core/src/agentmux-cli-commands'
 import { agentMuxCommandHelp } from '../../../packages/core/src/agentmux-cli-help'
 import { agentMuxModuleSkill } from '../../../packages/core/src/agentmux-cli-module-skills'
-import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service'
-import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
-import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
 import { WorktreeService, parseGitWorktreePorcelain } from '../src/main/worktree-service'
 import { GitPublicControl } from '../src/main/git-public-control'
 import { GitService } from '../src/main/git-service'
@@ -263,7 +259,7 @@ it('shares one Space read across exact Zone rows, refreshes native branch/detach
   expect(row(laneZone).textContent).toContain('changed-lane')
   await host.run('git', ['-C', lane, 'checkout', '--detach'], runOptions); await refresh()
   expect(row(laneZone).textContent).toContain('Detached HEAD')
-  read.mockResolvedValueOnce({ kind: 'unavailable', hostId: 'local', workspacePath: rootAlias, checkedAt: Date.now(), reason: 'Controlled unavailable observation' })
+  read.mockResolvedValueOnce({ kind: 'unavailable', hostId: 'local', workspacePath: rootAlias, checkedAt: Date.now(), reason: 'Controlled unavailable observation', directories: [] })
   await refresh()
   expect(row(laneZone).textContent).toContain('Detached HEAD')
   expect(row(laneZone).textContent).toContain('Last observed')

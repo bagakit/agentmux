@@ -62,7 +62,6 @@ function branchHost(options: { createExitCode?: number } = {}): ExecutionHost {
     id: 'remote',
     kind: 'ssh',
     label: 'Remote',
-    exposeLoopbackPort: vi.fn(async (port: number) => port),
     dispose: vi.fn(async () => {}),
     run: vi.fn(async (_command: string, args: readonly string[]) => {
       if (args.includes('rev-parse')) return gitResult(args, (_hygiene_fixturePath("srv/repo") + "\n"))
@@ -1490,7 +1489,6 @@ describe('WorktreeService', () => {
     // 只让那一次便利写入炸，其余全部走真 git——这样失败的确实是被测的那一步。
     const executionHost: ExecutionHost = {
       id: 'local', kind: 'local', label: 'This Mac',
-      exposeLoopbackPort: vi.fn(async (port: number) => port),
       dispose: vi.fn(async () => {}),
       run: vi.fn(async (command: string, args: readonly string[], options?: Parameters<ExecutionHost['run']>[2]) => {
         if (command === 'sh') throw new Error('read-only .git')
@@ -1774,7 +1772,6 @@ describe('删 worktree 之前，先说清这条分支会留下什么', () => {
     // 每一条 git 都炸。原则 11 第 2 类：我们自己这段流程降级了，不能因此收走用户删除的能力。
     const executionHost: ExecutionHost = {
       id: 'local', kind: 'local', label: 'This Mac',
-      exposeLoopbackPort: vi.fn(async (port: number) => port),
       dispose: vi.fn(async () => {}),
       run: vi.fn(async () => { throw new Error('git is gone') })
     }

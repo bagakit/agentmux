@@ -12,6 +12,7 @@ import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapsh
 import { projectWorkspaces, workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
+import { deferred } from './helpers/deferred'
 
 const dom = composerDOM()
 const scratch = { id: SCRATCH_WORKSPACE_ID, name: 'Topics', hostId: 'local', path: fixturePath('topics'), kind: 'folder' as const }
@@ -121,7 +122,7 @@ it('keeps duplicate observed checkouts explicitly selectable', async () => {
 })
 
 it('avoids reads for hidden pins and drops an old inventory after a same-ID path change', async () => {
-  const old = Promise.withResolvers<Awaited<ReturnType<typeof api.git.worktrees>>>()
+  const old = deferred<Awaited<ReturnType<typeof api.git.worktrees>>>()
   const read = vi.spyOn(api.git, 'worktrees').mockReturnValueOnce(old.promise).mockRejectedValue(new Error('Offline'))
   const renderRail = (visible: boolean, path: string) => dom.render(<PinnedBranchRows surface="sidebar" visible={visible}
     project={projectWorkspaces([{ ...repo, path }])[0]!} branches={['main', 'feature']} depth={1} />)

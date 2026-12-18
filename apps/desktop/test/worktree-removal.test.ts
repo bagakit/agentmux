@@ -284,7 +284,7 @@ describe('批量收尾的分档告知', () => {
 
   it('三档同时出现时各说自己那句话，不共用一条横幅', () => {
     const notices = retainedLaneNotices([
-      { status: 'removed', workspaceId: 'ws-gone', removedPath: _hygiene_fixturePath("tmp/gone") },
+      { status: 'removed', workspaceId: 'ws-gone' },
       laneOf('git-failed', 'ws-b'),
       laneOf('uncommitted-changes', 'ws-a'),
       laneOf('record-not-withdrawn', 'ws-c')
@@ -426,7 +426,7 @@ describe('批量收尾的分档告知', () => {
 
   it('没有保留的 lane 就不发横幅', () => {
     expect(
-      retainedLaneNotices([{ status: 'removed', workspaceId: 'ws-1', removedPath: _hygiene_fixturePath("tmp/x") }])
+      retainedLaneNotices([{ status: 'removed', workspaceId: 'ws-1' }])
     ).toEqual([])
   })
 
@@ -465,7 +465,7 @@ describe('批量收尾的分档告知', () => {
 
   it('没有保留时折成 null，而不是空串', () => {
     // 空串在 `reportError` 那边会变成一条什么都没写的错误弹出来——比不报更糟。
-    expect(retainedLaneReport([{ status: 'removed', workspaceId: 'ws-1', removedPath: _hygiene_fixturePath("tmp/x") }])).toBe(
+    expect(retainedLaneReport([{ status: 'removed', workspaceId: 'ws-1' }])).toBe(
       null
     )
   })
