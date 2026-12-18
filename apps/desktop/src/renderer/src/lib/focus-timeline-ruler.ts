@@ -19,13 +19,17 @@ export const DEFAULT_FOCUS_RULER: FocusRulerPreferences = {
   mode: 'daily', timeZone: 'system', intervalMinutes: 120, phaseMinutes: 23 * 60
 }
 const MINUTE_MS = 60_000
+const RULER_LINE_BUDGET = 512
 const modulo = (value: number, divisor: number) => ((value % divisor) + divisor) % divisor
 
 export function validFocusTimeZone(zone: string): boolean {
   return zone === 'system' || IANAZone.isValidZone(zone)
 }
 export function resolvedFocusTimeZone(zone: string): string {
-  return zone === 'system' ? Intl.DateTimeFormat().resolvedOptions().timeZone : zone
+  if (zone !== 'system') return zone
+  // Re-read the OS zone even during zoom, without constructing a formatter in Electron.
+  const { Temporal } = globalThis as typeof globalThis & { Temporal?: { Now: { timeZoneId(): string } } }
+  return Temporal?.Now.timeZoneId() ?? Intl.DateTimeFormat().resolvedOptions().timeZone
 }
 export function restoreFocusRuler(candidate: unknown): FocusRulerPreferences {
   const value = candidate && typeof candidate === 'object' ? candidate as Partial<FocusRulerPreferences> : {}
@@ -59,12 +63,12 @@ export function focusDateCandidates(value: string, zone: string): Array<{ instan
  * compressed preset plus both edges. No records or screen coordinates. */
 export function createFocusRulerCalendar() {
   const days = new Map<string, FocusRulerTick[]>()
-  return (window: FocusTimeWindow, preferences: FocusRulerPreferences, maxLines = 512) =>
+  return (window: FocusTimeWindow, preferences: FocusRulerPreferences, maxLines = RULER_LINE_BUDGET) =>
     focusRulerTicks(window, preferences, maxLines, days)
 }
 
 /** Calendar coordinates use a fixed Gregorian civil origin, independent of the visible window. */
-export function focusRulerTicks(window: FocusTimeWindow, preferences: FocusRulerPreferences, maxLines = 512,
+export function focusRulerTicks(window: FocusTimeWindow, preferences: FocusRulerPreferences, maxLines = RULER_LINE_BUDGET,
   days?: Map<string, FocusRulerTick[]>): FocusRulerTick[] {
   const zone = resolvedFocusTimeZone(preferences.timeZone)
   if (preferences.mode === 'free') return Array.from({ length: 5 }, (_, index) => {
@@ -77,14 +81,16 @@ export function focusRulerTicks(window: FocusTimeWindow, preferences: FocusRuler
   const phase = preferences.mode === 'daily' ? 0 : preferences.phaseMinutes
   const stride = preferences.mode === 'daily' ? 1 : Math.max(1, Math.ceil((window.end - window.start) / MINUTE_MS / interval / maxLines))
   const step = interval * stride
-  const endDay = DateTime.utc(last.year, last.month, last.day).toMillis()
+  // Only the civil labels advance in UTC. Resolve each local time separately
+  // below so a DST gap or fold still yields zero or two real instants.
+  const firstDay = DateTime.utc(first.year, first.month, first.day).toMillis() / MINUTE_MS
+  const endDay = DateTime.utc(last.year, last.month, last.day).toMillis() / MINUTE_MS
   const result: FocusRulerTick[] = []
-  for (let day = DateTime.utc(first.year, first.month, first.day); day.toMillis() <= endDay; day = day.plus({ days: 1 })) {
-    const civilDay = day.toMillis() / MINUTE_MS
-    const date = day.toISODate()
+  for (let civilDay = firstDay; civilDay <= endDay; civilDay += 1440) {
     const key = [zone, preferences.mode, step, phase, civilDay].join('|')
     let ticks = days?.get(key)
     if (!ticks) {
+      const date = DateTime.fromMillis(civilDay * MINUTE_MS, { zone: 'utc' }).toISODate()
       ticks = []
       for (let minute = modulo(phase - civilDay, step); minute < 1440; minute += step) {
         const value = `${date}T${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
@@ -125,6 +131,21 @@ export type FocusTimeFormatters = {
   detailed(instant: number): string
   dateInput(instant: number): string
 }
+// Adjacent zoom levels share clip boundaries and tick titles. Keep each
+// formatter's labels local to its locale and zone and bounded during pan.
+function cachedLabels(formatter: Intl.DateTimeFormat, limit: number) {
+  const labels = new Map<number, string>()
+  return (instant: number) => {
+    let label = labels.get(instant)
+    if (label === undefined) {
+      label = formatter.format(instant)
+      if (labels.size >= limit) labels.clear()
+      labels.set(instant, label)
+    }
+    return label
+  }
+}
+
 const formatterSets = new Map<string, FocusTimeFormatters>()
 /** Reuse Intl options across ruler changes; this cache contains no Session or message facts. */
 export function createFocusTimeFormatters(timeZone: string, locale?: string): FocusTimeFormatters {
@@ -138,25 +159,15 @@ export function createFocusTimeFormatters(timeZone: string, locale?: string): Fo
   const shortDate = new Intl.DateTimeFormat(locale, { timeZone: zone, month: 'short', day: 'numeric' })
   const dateClock = new Intl.DateTimeFormat(locale, { timeZone: zone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
   const detailed = new Intl.DateTimeFormat(locale, { timeZone: zone, year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'shortOffset' })
-  // Adjacent zoom levels repeatedly expose the same boundary clips. Reuse
-  // their accessible dates within this locale and zone only.
-  const dates = new Map<number, string>()
   const result: FocusTimeFormatters = {
     zone,
     clock: (instant: number) => clock.format(instant),
     minuteClock: instant => minuteClock.format(instant),
     calendarDate: instant => calendarDate.format(instant),
     shortDate: (instant: number) => shortDate.format(instant),
-    dateClock(instant) {
-      let label = dates.get(instant)
-      if (label === undefined) {
-        label = dateClock.format(instant)
-        if (dates.size >= 256) dates.clear()
-        dates.set(instant, label)
-      }
-      return label
-    },
-    detailed: (instant: number) => detailed.format(instant),
+    dateClock: cachedLabels(dateClock, 256),
+    // A minute ruler can exceed 256 ticks. Leave room for marker titles too.
+    detailed: cachedLabels(detailed, 2 * RULER_LINE_BUDGET),
     dateInput: (instant: number) => DateTime.fromMillis(instant, { zone }).toFormat("yyyy-MM-dd'T'HH:mm")
   }
   formatterSets.set(key, result)

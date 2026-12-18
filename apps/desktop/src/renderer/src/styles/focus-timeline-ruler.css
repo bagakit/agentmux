@@ -27,11 +27,10 @@
 .recent-focus__grid path[data-tier='major'] { opacity: .65; }
 .recent-focus__grid path[data-tier='short'] { opacity: .45; }
 .recent-focus__grid path[data-tier='fine'] { opacity: .15; }
-.recent-focus__tick { position: absolute; inset-block: 0; width: 1px; }
-.recent-focus__tick::after { position: absolute; bottom: 0; height: 5px; border-left: 1px solid var(--line); content: ''; }
-.recent-focus__tick[data-tier='shorter']::after { height: 8px; }
-.recent-focus__tick[data-tier='short']::after { height: 11px; }
-.recent-focus__tick[data-tier='major']::after { height: 15px; border-color: var(--text-3); }
+.recent-focus__tick { position: absolute; inset-block: 0; width: 1px; border-bottom: 5px solid var(--line); }
+.recent-focus__tick[data-tier='shorter'] { border-bottom-width: 8px; }
+.recent-focus__tick[data-tier='short'] { border-bottom-width: 11px; }
+.recent-focus__tick[data-tier='major'] { border-bottom-width: 15px; border-color: var(--text-3); }
 .recent-focus[data-ruler-mode] .recent-focus__tick time { z-index: 1; padding: 0 2px; white-space: nowrap; visibility: hidden; background: var(--surface-1); transform: translateX(var(--focus-label-offset, -50%)); }
 .recent-focus__tick time small { margin-left: 3px; color: var(--text-3); font-size: inherit; }
 .recent-focus__date-error { margin: 0; padding: var(--sp-1) var(--sp-2); color: var(--red); font-size: var(--fs-micro); }

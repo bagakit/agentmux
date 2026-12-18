@@ -153,11 +153,14 @@ function sameIdentity(left: FocusTimelineIdentity | undefined, right: FocusTimel
   return shallow(leftFacts, rightFacts) && shallow(leftProject, rightProject) && shallow(leftSource, rightSource)
 }
 function sameTrack(left: FocusTimelineTrack, right: FocusTimelineTrack): boolean {
-  const { identity: leftIdentity, segments: leftSegments, ...leftFacts } = left
-  const { identity: rightIdentity, segments: rightSegments, ...rightFacts } = right
-  // Current Context and inputReference retain original identity; only the
-  // derived identity values and slices can be rebuilt from unchanged facts.
-  return shallow(leftFacts, rightFacts) && shallow(leftSegments, rightSegments) && sameIdentity(leftIdentity, rightIdentity)
+  if (left.key !== right.key || left.sessionId !== right.sessionId || left.current !== right.current
+    || left.inputReference !== right.inputReference || left.inputProjectObserved !== right.inputProjectObserved) return false
+  // A current-only identity is derived from this exact Context and its lane.
+  // A recorded visit owns its own identity, even on a currently live row.
+  if (left.current && !left.segments.length && !right.segments.length) {
+    return shallow(left.identity?.project, right.identity?.project)
+  }
+  return shallow(left.segments, right.segments) && sameIdentity(left.identity, right.identity)
 }
 
 /** Historical segments use their own observation. Current ownership only describes current facts.

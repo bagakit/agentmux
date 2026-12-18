@@ -94,6 +94,22 @@ function rowBounds<T>(items: readonly T[], range: TimeWindow, startOf: (item: T)
     return {
       start, end,
       style: { left: `${origin}%`, width: `${width}%` },
+      // Each pair is a gap and a clip. Bound cumulative CSS track rounding
+      // to half a CSS pixel at 1/64 px precision. Never reorder overlapping cuts.
+      gridColumns<U>(visible: readonly U[], from: (item: U) => number, to: (item: U) => number) {
+        if (visible.length < 3 || visible.length > 16) return
+        let previous = 0
+        const columns: string[] = []
+        for (const item of visible) {
+          const a = Math.max(left, from(item)), b = Math.min(right, to(item))
+          if (!(a >= start && b <= end && a <= b)) return
+          const x = local(a), next = local(b)
+          if (x < previous) return
+          columns.push(`${x - previous}%`, `${next - x}%`)
+          previous = next
+        }
+        return columns.join(' ')
+      },
       place(from: number, to: number) {
         const x = local(Math.max(left, from))
         return { left: `${x}%`, width: `${Math.max(0, local(Math.min(right, to)) - x)}%` }
