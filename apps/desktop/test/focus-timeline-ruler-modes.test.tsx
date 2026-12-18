@@ -283,6 +283,39 @@ it('rejects actual selected-zone gaps without moving the window and resolves bot
   expect(h.range()).toEqual(before); expect(h.element.querySelector('input[aria-invalid="true"]')).not.toBeNull()
 })
 
+it('keeps the minute ruler titles warm across an entire seven-hour window', () => {
+  const marks = focusRulerTicks({ start: 0, end: 420 * 60_000 }, prefs('UTC', { mode: 'uniform', intervalMinutes: 1 }))
+  expect(marks).toHaveLength(421)
+  const time = createFocusTimeFormatters('UTC', 'en-CA')
+  const labels = () => marks.map(mark => time.detailed(mark.instant))
+  // Intl exposes a getter returning a bound function. Count formatter
+  // lookups without replacing the native function or changing its receiver.
+  const prototype: { readonly format: unknown } = Intl.DateTimeFormat.prototype
+  const read = vi.spyOn(prototype, 'format', 'get')
+  const initial = labels()
+  expect(new Set(initial).size).toBe(marks.length)
+  expect(read).toHaveBeenCalled()
+  read.mockClear()
+  expect(labels()).toEqual(initial)
+  expect(read).not.toHaveBeenCalled()
+})
+
+it('reuses the date at a fixed zoom anchor and still formats a changed anchor', async () => {
+  const h = await mountedTimeline()
+  const field = h.element.querySelector<HTMLInputElement>('[aria-label="Focus history date and time"]')!
+  const original = field.value, range = h.range()
+  const format = vi.spyOn(createFocusTimeFormatters('UTC'), 'dateInput')
+  await h.click('Zoom out Focus timeline')
+  expect(h.range()).not.toEqual(range)
+  await h.click('Zoom in Focus timeline')
+  expect(h.range()).toEqual(range)
+  expect(field.value).toBe(original)
+  expect(format).not.toHaveBeenCalled()
+  await h.changeDate(_hygiene_fixtureIso(23792400000, "local-minute"))
+  expect(field.value).not.toBe(original)
+  expect(format).toHaveBeenCalledWith(Date.parse(_hygiene_fixtureIso(23792400000, "minute")))
+})
+
 it('keeps one resolved System time zone across the ruler and date input after an operating-system zone change', async () => {
   const priorZone = process.env.TZ
   try {

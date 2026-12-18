@@ -149,3 +149,24 @@ test('compressed rows decline unsupported joins and unsafe boxes', () => {
     assert.equal(timelineRowBounds([clip, clip, clip], view), undefined)
   }
 })
+
+test('a short grid preserves every visible edge including clipped, adjacent, zero and crossing intervals', () => {
+  for (const compression of [2, 3, 4, 5]) {
+    const view = { start: 100 - 300 * compression, end: 200, anchor: 100, compression }
+    const cuts = [[view.start - 10, -430], [-430, -430], [-210, 140], [165, 240]]
+    const start = cut => cut[0], end = cut => cut[1]
+    const row = timelineRowBounds(cuts, view, start, end)
+    const widths = row.gridColumns(cuts, start, end).split(' ').map(parseFloat)
+    assert.equal(widths.length, cuts.length * 2)
+    let edge = parseFloat(row.style.left)
+    cuts.flat().forEach((at, i) => {
+      edge += widths[i] * parseFloat(row.style.width) / 100
+      assert.ok(widths[i] >= 0)
+      assert.ok(Math.abs(edge - timePosition(Math.max(view.start, Math.min(view.end, at)), view)) < 1e-8)
+    })
+    for (const invalid of [cuts.slice(0, 2), cuts.slice().reverse(), [[0, 15], [10, 20], [22, 24]],
+      [[0, 1], [10, NaN], [12, 14]], Array.from({ length: 17 }, (_, i) => [i, i + 1])]) {
+      assert.equal(row.gridColumns(invalid, start, end), undefined)
+    }
+  }
+})

@@ -228,16 +228,21 @@ describe('Recent Focus timeline', () => {
     const row = container.querySelector<HTMLElement>('[data-focus-timeline-id="one"] .recent-focus__work-row')!
     const clips = [...row.querySelectorAll<HTMLButtonElement>('.recent-focus__working')]
     expect(clips).toHaveLength(4)
-    const relative = () => clips.map(c => [c.style.left, c.style.width])
+    const relative = () => [row.style.gridTemplateColumns, ...clips.map(c => [c.style.left, c.style.width, c.style.gridColumn])]
     const verify = (compression = 1) => {
       const [start, end] = range() as [number, number]
       const scale = { start, end, compression, anchor: end - (end - start) / (3 * compression + 1) }
       const x = parseFloat(row.style.left) || 0, width = parseFloat(row.style.width) || 100
+      expect(row.style.display === 'grid').toBe(compression > 1)
+      const columns = row.style.gridTemplateColumns.split(' ').map(parseFloat)
       for (const clip of clips) {
         expect(row.contains(clip)).toBe(true)
-        const left = x + parseFloat(clip.style.left) * width / 100
+        const column = parseInt(clip.style.gridColumn, 10) - 1
+        const origin = row.style.gridTemplateColumns ? columns.slice(0, column).reduce((sum, size) => sum + size, 0) : 0
+        const span = row.style.gridTemplateColumns ? columns[column]! : 100
+        const left = x + (origin + parseFloat(clip.style.left) * span / 100) * width / 100
         expect(left).toBeCloseTo(timePosition(Number(clip.dataset.workingEnteredAt), scale))
-        expect(left + parseFloat(clip.style.width) * width / 100).toBeCloseTo(timePosition(Number(clip.dataset.workingThrough), scale))
+        expect(left + parseFloat(clip.style.width) * span * width / 10_000).toBeCloseTo(timePosition(Number(clip.dataset.workingThrough), scale))
       }
     }
     verify()
@@ -257,6 +262,12 @@ describe('Recent Focus timeline', () => {
     })
     verify(3)
     expect(clips[0]!.textContent).toBe('Activity')
+    const styles = clips.map(clip => clip.style.cssText)
+    const columns = row.style.gridTemplateColumns
+    await click('Zoom in Focus timeline')
+    expect(row.style.gridTemplateColumns).not.toBe(columns)
+    expect(clips.map(clip => clip.style.cssText)).toEqual(styles)
+    verify(3)
     const offset = row.style.left, curved = relative()
     const move = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: -10 })
     await act(async () => { clips[0]!.dispatchEvent(move) })
@@ -264,6 +275,14 @@ describe('Recent Focus timeline', () => {
     expect(row.style.left).not.toBe(offset)
     expect(relative()).toEqual(curved)
     verify(3)
+    await act(async () => {
+      const picker = container.querySelector<HTMLSelectElement>('[aria-label="Timeline scale"]')!
+      picker.value = '1'
+      picker.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(row.style.gridTemplateColumns).toBe('')
+    expect(clips.every(clip => !clip.style.gridColumn)).toBe(true)
+    verify()
   })
 
   it('shows each original query in its own work clip, including a clipped start on an unopened track', async () => {
