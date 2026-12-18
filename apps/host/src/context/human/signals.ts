@@ -27,7 +27,8 @@ export const signalSchema = `
 
 function metadata(event: ContextSignal): ContextSignal {
   const { id, kind, at, senderId, updatedAt, updatedAtUs } = event
-  return { id, kind, at, senderId, text: '', retained: 'metadata', ...(event.edited && {edited:true}),
+  const status = event.deleted ? { deleted: true as const } : { retained: 'metadata' as const }
+  return { id, kind, at, senderId, text: '', ...status, ...(event.edited && {edited:true}),
     ...(updatedAt === undefined ? {} : { updatedAt }), ...(updatedAtUs === undefined ? {} : { updatedAtUs }) }
 }
 
@@ -73,7 +74,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
   let completed = 0
   let update: StatementSync | undefined
   for (const item of events) {
-    let event = limited && !item.deleted ? metadata(item) : personal ? item : withoutLabels(item)
+    let event = limited ? metadata(item) : personal ? item : withoutLabels(item)
     const prior = current.get(key,event.id,key,event.id)
     if (prior) {
       const saved: ContextSignal = JSON.parse(String(prior.data))
