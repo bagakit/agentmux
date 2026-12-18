@@ -4,12 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { isObjectId, mintObjectId } from '@agentmux/core/object-id'
-import { desktopBindingsFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
+import { connectTopicOwner } from './helpers/topic-owner'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { ScratchTopics } from '@agentmux/host/mote-resources'
-import { OrdinaryWorkspaceFiles } from '@agentmux/host/ordinary-files'
-import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
-import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { checkpointAgentOperations, useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -36,21 +33,7 @@ async function fixture() {
 }
 async function topicOwnerFixture() {
   const { root, workspace, owner } = await fixture()
-  const spatialState = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
-  const content = new TopicKnowledgeOwner(owner, new OrdinaryWorkspaceFiles(), () => workspace)
-  const spatial = new TopicSpatialOwner({ state: spatialState, workspace: () => workspace,
-    topics: () => content.listTopicSnapshots(), categories: () => content.listCategories(),
-    ensureDefaultCategory: () => content.ensureDefaultCategoryContent() })
-  content.setSpatialPort(spatial)
-  const create = vi.spyOn(api.topics, 'call').mockImplementation((method, params) => content.call(method, params))
-  // This factory test supplies the Host transport and confirms its durable graph;
-  // Renderer graph subscriptions have their own original consumer tests.
-  useAppStore.setState({ refreshSpatialState: async () => {
-    const saved = await spatialState.read()
-    expect(saved).not.toBeNull()
-    useAppStore.setState({ spaceZoneBindings: desktopBindingsFromSpatial(saved!.graph) })
-  } })
-  return { root, workspace, owner, content, create }
+  return { root, workspace, owner, ...connectTopicOwner(root, workspace, owner) }
 }
 it('creates a durable Topic from a different Project before its independent Tab projection exists', async () => {
   const { workspace, create } = await topicOwnerFixture()
