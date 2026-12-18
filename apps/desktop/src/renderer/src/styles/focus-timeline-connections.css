@@ -40,3 +40,31 @@
   outline-offset: -1px;
   background-color: color-mix(in srgb, var(--focus-link-color) 17%, var(--surface-1));
 }
+.recent-focus__message[data-link-preview] {
+  outline: 1.5px solid var(--focus-link-color);
+  outline-offset: 1px;
+}
+
+/* Only one inspected, time-resolved route owns a moving stroke. pathLength
+   normalizes the travel for short handoffs and long cross-project routes. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .recent-focus__connections :is(.focus-creation-edge, .focus-creation-underlay) {
+    transition: opacity 110ms ease-out;
+  }
+  .recent-focus__connection-source { transition: r 110ms ease-out; }
+  .recent-focus__connections [data-clip-link][data-preview] .focus-creation-pulse {
+    stroke-width: 2.5px;
+    stroke-dasharray: 12 101;
+    animation: focus-timeline-flow 1.2s linear infinite;
+  }
+}
+@keyframes focus-timeline-flow {
+  0% { stroke-dashoffset: 12; opacity: 0; }
+  12% { stroke-dashoffset: -4; opacity: 1; }
+  72% { stroke-dashoffset: -84; opacity: 1; }
+  84%, 100% { stroke-dashoffset: -100; opacity: 0; }
+}
+@media (forced-colors: active) {
+  .recent-focus__connections .focus-creation-pulse { display: none; animation: none; }
+  .recent-focus__tracks [data-link-preview] { outline-color: Highlight; }
+}

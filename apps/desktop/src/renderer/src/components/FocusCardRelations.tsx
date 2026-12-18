@@ -6,6 +6,7 @@ import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { useCollaborationReading } from '../lib/use-collaboration-reading'
 import { FocusCardConnections } from './FocusCardConnections'
 import type { FocusCardConnection, FocusMessageConnection } from './FocusConnectionDrawing'
+import type { TimelineMessage } from '../lib/focus-timeline-messages'
 import type { focusSelectedCreations } from '../lib/focus-agent-creations'
 import { useAppStore } from '../store'
 
@@ -81,7 +82,7 @@ export function FocusRelationScope({ creations, contexts, selected, cards, runti
     const ownCard = focusContextIdentityKey(selected.hostId, selected.id)
     const ownRuntime = confirmedRuntimes.get(subject.hostId)
     const isOwn = (id: string, runtimeId: string | undefined) => id === subject.agentSessionId && (runtimeId === undefined || runtimeId === ownRuntime)
-    type Counts = { outgoing: number; incoming: number; origin?: { at: number } }
+    type Counts = { outgoing: number; incoming: number; messages: TimelineMessage[] }
     const peers = new Map<FocusContext, Counts>()
     for (const relation of relations) {
       if (relation.kind !== 'communication') continue
@@ -94,18 +95,17 @@ export function FocusRelationScope({ creations, contexts, selected, cards, runti
         const peer = runtimeId === undefined ? originalCards.hosts.get(collaborationSubjectKey({ hostId: subject.hostId, agentSessionId: id }))
           : originalCards.runtimes.get(JSON.stringify([runtimeId, id]))
         if (!peer) continue
-        const counts: Counts = peers.get(peer) ?? { incoming: 0, outgoing: 0 }
-        // One Journal message can have many delivery or notification events.
-        // Only its original event dates it. Never anchor a summary at one of
-        // several messages or borrow the time of the last acknowledgement.
-        if (counts.outgoing || counts.incoming) delete counts.origin
-        else {
-          const originals = evidence.events.filter(event => event.kind === 'message')
-          const event = originals.length === 1 ? originals[0] : undefined
-          const ref = event?.messages.length === 1 ? event.messages[0] : undefined
-          if (event?.at != null && Number.isFinite(event.at) && ref?.messageId === evidence.message.messageId &&
-              ref.senderSessionId === senderSessionId && ref.recipientSessionId === recipientSessionId &&
-              ref.senderRuntimeId === senderRuntimeId && ref.recipientRuntimeId === recipientRuntimeId) counts.origin = { at: event.at }
+        const counts: Counts = peers.get(peer) ?? { incoming: 0, outgoing: 0, messages: [] }
+        // Delivery, notification and replay never date a link. Keep the
+        // original identity even when several messages share a card pair.
+        const originals = evidence.events.filter(event => event.kind === 'message')
+        const event = originals.length === 1 ? originals[0] : undefined
+        const ref = event?.messages.length === 1 ? event.messages[0] : undefined
+        if (event?.at != null && Number.isFinite(event.at) && ref?.messageId === evidence.message.messageId &&
+            ref.senderSessionId === senderSessionId && ref.recipientSessionId === recipientSessionId &&
+            ref.senderRuntimeId === senderRuntimeId && ref.recipientRuntimeId === recipientRuntimeId) {
+          counts.messages.push({ key: evidence.id, messageId: ref.messageId, at: event.at, senderSessionId, recipientSessionId,
+            from: outgoing ? ownCard : focusContextIdentityKey(peer.hostId, peer.id) })
         }
         counts[outgoing ? 'outgoing' : 'incoming']++
         peers.set(peer, counts)
@@ -117,9 +117,9 @@ export function FocusRelationScope({ creations, contexts, selected, cards, runti
     const result: FocusMessageConnection[] = []
     for (const [card, counts] of peers) {
       const peerCard = focusContextIdentityKey(card.hostId, card.id)
-      const origin = counts.origin
-      if (counts.outgoing) result.push({ kind: 'communication', from: ownCard, to: peerCard, sender: selected.name, recipient: card.name, sent: counts.outgoing, received: counts.incoming, coverage, ...(origin && { origin }) })
-      else result.push({ kind: 'communication', from: peerCard, to: ownCard, sender: card.name, recipient: selected.name, sent: counts.incoming, received: 0, coverage, ...(origin && { origin }) })
+      const messages = counts.messages.sort((a, b) => a.at - b.at)
+      if (counts.outgoing) result.push({ kind: 'communication', from: ownCard, to: peerCard, sender: selected.name, recipient: card.name, sent: counts.outgoing, received: counts.incoming, coverage, messages })
+      else result.push({ kind: 'communication', from: peerCard, to: ownCard, sender: card.name, recipient: selected.name, sent: counts.incoming, received: 0, coverage, messages })
     }
     return result
   }, [subject, selected, source?.history, source?.issues.events, source?.observationIssue, relations, originalCards, confirmedRuntimes])

@@ -60,27 +60,58 @@
 .recent-focus__project-heading .project-rail-row__icon img { width: 14px; height: 14px; }
 .recent-focus__project-heading:hover, .recent-focus__project-heading:focus-visible { background: var(--surface-2); outline: 1px solid var(--line); outline-offset: -1px; }
 .recent-focus__project-summary { min-width: 0; margin: 0 8px; border-bottom: 1px solid var(--line); }
-.recent-focus__track .recent-focus__gutter > span { flex: 1; }
-.recent-focus__track .recent-focus__state {
+/* The avatar, its tree joint and the branch symbol share the track axis.
+   Only the label moves for a second line. Both lines hit the same button. */
+.recent-focus__track .recent-focus__gutter {
+  --focus-creation-step: clamp(7px, calc(var(--focus-name-width, 180px) / 20), 10px);
+  --focus-creation-ink: color-mix(in srgb, var(--text-3) 60%, transparent);
+  --focus-creation-root: clamp(11px, calc(var(--focus-name-width, 180px) / 12), 15px);
+  --focus-creation-axis: calc(var(--focus-creation-root) + (var(--focus-creation-depth) - 1) * var(--focus-creation-step));
+  --focus-path-width: 14px;
+  padding-inline: calc(var(--focus-creation-root) - 9px) 5px;
+  gap: 2px;
+}
+.recent-focus__track .recent-focus__identity {
+  position: relative;
+  container: focus-identity / inline-size;
+  flex: 1;
+  height: 100%;
+  padding-inline-start: 0;
+}
+.recent-focus__track .recent-focus__identity .agent-avatar--inline { height: 100%; gap: 5px; overflow: visible; }
+.recent-focus__identity[data-detail] .agent-avatar__label { margin-block-end: 13px; }
+.recent-focus__identity > .recent-focus__state {
+  position: absolute;
+  inset: 50% 2px auto 21px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 0;
+  gap: 5px;
+  padding-inline-start: 0;
+  pointer-events: none;
   color: var(--text-2);
-  font-size: var(--fs-micro);
-  font-weight: 450;
-  line-height: 14px;
+  font: 450 var(--fs-micro)/14px var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
-.recent-focus__state[data-working] > :first-child { color: var(--green-text); font-weight: 550; }
-.recent-focus__record-total { display: inline-flex; flex: none; align-items: center; gap: 3px; color: var(--text-2); }
-.recent-focus__state .recent-focus__path { flex: 1 4 0%; color: var(--text-3); }
+.recent-focus__state [data-signal] { color: var(--text); font-weight: 550; }
+.recent-focus__state .recent-focus__path { flex: 1 3 0%; }
+/* Keep the leaf visible while bdi preserves the original path's reading order. */
+.recent-focus__state .recent-focus__path[data-tail] { direction: rtl; text-align: left; }
+.recent-focus__record-total { display: inline-flex; flex: none; align-items: center; gap: 3px; }
+@container focus-identity (width < 160px) { .recent-focus__state [data-signal] + .recent-focus__path { display: none; } }
+.recent-focus__track[data-history-only='true'] .recent-focus__gutter { color: var(--text-2); }
+.recent-focus__history-mark {
+  position: absolute;
+  inset: calc(50% + 1px) auto auto 9px;
+  display: flex;
+  border-radius: 50%;
+  background: var(--surface-1);
+  pointer-events: none;
+}
 .recent-focus__track .recent-focus__gutter[data-focus-creation-depth] {
-  --focus-creation-step: 10px;
-  --focus-creation-ink: color-mix(in srgb, var(--text-3) 55%, transparent);
-  --focus-creation-axis: calc(9px + (var(--focus-creation-depth) - 1) * var(--focus-creation-step));
-  --focus-path-width: 13px;
-  padding-inline-start: calc(var(--focus-creation-axis) + 22px);
+  padding-inline-start: calc(var(--focus-creation-axis) + var(--focus-creation-step) + 7px);
+}
+.recent-focus__gutter > .focus-creation-guide {
+  inset-inline-start: calc(var(--focus-creation-root) + var(--focus-creation-column) * var(--focus-creation-step));
 }
 .recent-focus__gutter[data-focus-creation-depth]::before {
   content: "";
@@ -88,21 +119,25 @@
   inset-inline-start: var(--focus-creation-axis);
   inset-block-start: 0;
   height: 50%;
-  width: 7px;
+  width: calc(var(--focus-creation-step) - 5px);
   border-inline-start: 1px solid var(--focus-creation-ink);
   border-block-end: 1px solid var(--focus-creation-ink);
   border-end-start-radius: 4px;
   pointer-events: none;
 }
+.recent-focus__gutter[data-focus-creation-parent]::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(var(--focus-creation-axis) + var(--focus-creation-step));
+  inset-block: calc(50% + 9px) 0;
+  border-inline-start: 1px solid var(--focus-creation-ink);
+  pointer-events: none;
+}
 .recent-focus__track .recent-focus__gutter > .focus-creation-path {
   inset-block-start: calc(50% - 9px);
-  inset-inline-start: calc(var(--focus-creation-axis) + 7px);
+  inset-inline-start: calc(var(--focus-creation-axis) + var(--focus-creation-step) - 7px);
   color: var(--text-2);
 }
-.recent-focus__track .recent-focus__identity { container: focus-identity / inline-size; }
-@container focus-identity (width < 157px) { .recent-focus__state .recent-focus__path { display: none; } }
-.recent-focus__state .recent-focus__path::before { content: '· '; }
-.recent-focus__track[data-history-only='true'] .recent-focus__gutter { color: var(--text-3); }
 /* The miniature is positioned against the project, outside the full-size lane. */
 :is(.recent-focus__project, .recent-focus__track) > .timeline-band {
   top: 5px;
@@ -283,7 +318,7 @@
 .recent-focus__playhead { position: absolute; top: 0; bottom: 0; width: 1px; z-index: 2; background: var(--blue); pointer-events: none; }
 .recent-focus__playhead--ruler { top: calc(var(--focus-ruler-height) - 8px); }
 .recent-focus__playhead--ruler::before { position: absolute; top: 0; left: -3px; width: 7px; height: 5px; background: var(--blue); clip-path: polygon(0 0, 100% 0, 50% 100%); content: ''; }
-.recent-focus__message { position: absolute; top: 0; z-index: 3; display: grid; place-items: center; box-sizing: border-box; width: var(--timeline-marker-size); height: var(--timeline-marker-height); padding: 0 0 3px; transform: translateX(-50%); border: 0; border-radius: 6px; background: transparent; color: var(--text-2); cursor: pointer; }
+.recent-focus__message { position: absolute; top: 0; z-index: 3; display: grid; place-items: center; box-sizing: border-box; width: var(--timeline-marker-size); height: var(--timeline-marker-height); padding: 0 0 3px; transform: translateX(-50%); border: 0; border-radius: var(--timeline-marker-radius); background: transparent; color: var(--text-2); cursor: pointer; }
 .recent-focus__message-avatar {
   position: absolute;
   left: 2px;

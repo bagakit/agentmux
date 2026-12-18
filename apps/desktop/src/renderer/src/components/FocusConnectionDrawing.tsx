@@ -5,6 +5,7 @@ import { collaborationPathTitle, COLLABORATION_LABELS } from '../lib/collaborati
 import { focusRelationStroke, focusRelationStyle } from '../lib/focus-relation-style'
 import { FocusDirectionHead } from './FocusRelationMark'
 import { FOCUS_RELATION_ARROW_LENGTH, FOCUS_RELATION_ARROW_HEIGHT, type FocusCardLink } from '../lib/focus-card-link-path'
+import type { FocusMessageConnection } from '../lib/focus-timeline-messages'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 
 const FOCUS_CREATION_RING_RADIUS = 7.5
@@ -12,7 +13,7 @@ const FOCUS_MESSAGE_RING_RADIUS = 3.5
 export const ringRadius = (message: boolean) => message ? FOCUS_MESSAGE_RING_RADIUS : FOCUS_CREATION_RING_RADIUS
 
 type RingCenter = { x: number; y: number }
-export type FocusMessageConnection = { kind: 'communication'; from: string; to: string; sender: string; recipient: string; sent: number; received: number; coverage: string; origin?: { at: number } }
+export type { FocusMessageConnection }
 export type FocusCardConnection = FocusCreationEdge | FocusMessageConnection
 export type Connection = FocusCardConnection & Pick<FocusCardLink, 'path' | 'length' | 'terminals' | 'bounds'> & {
   outgoing: RingCenter; incoming: RingCenter; timelineAt?: number; clips?: { from: HTMLElement; to: HTMLElement; height: number }
@@ -23,12 +24,17 @@ export function hasReturnArrow(edge: FocusCardConnection) {
   return edge.kind === 'communication' && edge.received > 0
 }
 
+function messageKey(edge: FocusCardConnection) {
+  return edge.kind === 'communication' ? edge.origin?.message?.key : undefined
+}
+
 export function sameEndpoints(first: FocusCardConnection, second: FocusCardConnection) {
-  return first.kind === second.kind && first.from === second.from && first.to === second.to
+  return first.kind === second.kind && first.from === second.from && first.to === second.to && messageKey(first) === messageKey(second)
 }
 
 export function relationKey(edge: FocusCardConnection) {
-  return JSON.stringify([edge.kind, edge.from, edge.to])
+  const key = messageKey(edge)
+  return JSON.stringify(key ? [edge.kind, edge.from, edge.to, key] : [edge.kind, edge.from, edge.to])
 }
 
 function messageDirection(sender: string, recipient: string, count: number) {
@@ -38,6 +44,7 @@ function messageDirection(sender: string, recipient: string, count: number) {
 function messageDirections(edge: FocusMessageConnection) {
   const lines = [messageDirection(edge.sender, edge.recipient, edge.sent)]
   if (edge.received) lines.push(messageDirection(edge.recipient, edge.sender, edge.received))
+  if (edge.remainder) lines.push('Additional messages without separate timeline arrows')
   return lines
 }
 
@@ -240,7 +247,8 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
         onBlur={() => setKeyboard(null)}>
         <path className="focus-creation-hit" d={path} />
         <path data-relation-line={edge.kind} {...(timeline
-          ? { 'data-timeline-relation': edge.kind, 'data-timeline-from': from, 'data-timeline-to': to, 'data-timeline-at': edge.timelineAt }
+          ? { 'data-timeline-relation': edge.kind, 'data-timeline-from': from, 'data-timeline-to': to, 'data-timeline-at': edge.timelineAt,
+            'data-timeline-message-id': message ? edge.origin?.message?.messageId : undefined }
           : message ? { 'data-focus-message-from': from, 'data-focus-message-to': to }
             : { 'data-focus-creation-from': from, 'data-focus-creation-to': to })}
           className={timeline ? 'recent-focus__connection-line' : 'focus-creation-line'} d={path} strokeDasharray={strokeDasharray} markerEnd={`url(#${arrow})`}
@@ -248,7 +256,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
         {!timeline && edge.kind === 'path' ? <CreationDistance path={path} hops={edge.via.hops} /> : null}
         {edge.terminals ? <path className="focus-message-terminal" d={edge.terminals} aria-hidden="true" /> : null}
         {edge.timelineAt !== undefined && <circle className="recent-focus__connection-source" cx={edge.outgoing.x} cy={edge.outgoing.y} r={2.4} aria-hidden="true" />}
-        {active === edge && !message ? <path className="focus-creation-pulse" d={path} pathLength="100" /> : null}
+        {active === edge && (!message || edge.timelineAt !== undefined) ? <path className="focus-creation-pulse" d={path} pathLength="100" /> : null}
       </g>
     })}
     {[...rings].map(([key, { card, direction, center, emphasized, kind }]) => {

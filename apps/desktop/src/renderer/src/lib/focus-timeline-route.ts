@@ -30,19 +30,21 @@ function crossing(x: number, left: number, right: number, prefer: number, occupi
 // Only the stem moves. Both tips remain at the event time. Approach the
 // receiving clip at an angle so the arrow points into it, not along its edge.
 export function timelineClipRoute(x: number, from: number, to: number, left: number, right: number,
-  message: boolean, occupied: TimelineObstacle[]) {
+  message: boolean, occupied: TimelineObstacle[], targetSeam?: number) {
   const outgoing = { x, y: from }, incoming = { x, y: to }
   const dy = Math.sign(to - from), height = Math.abs(to - from)
   const stem = crossing(x, left, right, message ? 1 : -1, occupied)
   const side = Math.sign(stem - x)
   const join = x + side * shoulder, inset = dy * Math.min(3.5, height / 3)
-  const head = { x: join, y: to - inset }
+  // A receipt can sit above the captions of its neighbours. Finish the
+  // horizontal run in the seam, then turn toward that receipt alone.
+  const head = { x: join, y: targetSeam ?? to - inset }
   const segments: RelationSegment[] = []
-  if (height < 2 * (radius + Math.abs(inset))) {
+  if (Math.abs(head.y - from) < 2 * radius + Math.abs(inset)) {
     segments.push({ end: head, controls: [{ x: x + side * 17, y: from }, { x: x + side * 17, y: head.y - dy * 2 }] })
   } else {
     const corner = stem - side * radius
-    const first = from + inset, last = to - inset
+    const first = from + inset, last = head.y
     const step = dy * radius
     segments.push({ end: { x: join, y: first } })
     if (corner !== join) segments.push({ end: { x: corner, y: first } })
