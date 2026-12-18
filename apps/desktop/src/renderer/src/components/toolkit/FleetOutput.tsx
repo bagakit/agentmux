@@ -14,7 +14,8 @@ export function fleetMetric(scope: string, sample?: MachineOutputSnapshot, error
   return {
     id: 'throughput', label: 'Fleet · ' + scope, shortLabel: 'Fleet',
     value: sample?.sources ? rate(sample.outputTokens, sample.windowMs, sample.partial) : null,
-    detail: error ?? (!sample ? 'Reading output…' : !sample.sources ? 'No attributable output reports in this window.' :
+    detail: error ?? (!sample ? 'Reading output…' : !sample.sources ?
+      (sample.partial ? 'Partial coverage. ' : '') + 'No attributable output reports in this window.' :
       [windowLabel, sample.activeSessions + ' active', sample.partial && 'Partial coverage'].filter(Boolean).join(' · '))
   }
 }
