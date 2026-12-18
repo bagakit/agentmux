@@ -2,17 +2,26 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'reac
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SearchInput } from '@agentmux/client-ui/input'
+import { readingQuery } from '@agentmux/client-ui/reading-find'
 import { messageLinks } from './MessageContent'
 import { messageLabel } from './HumanMessage'
 import type { HistoryPage, useEarlierPages } from './earlierPages'
 import type { Message } from './inboxPages'
 import type { Anchor } from './readingPosition'
 
+function messageMatcher(term: string, hooks: boolean) {
+  const expression = term && readingQuery(term)
+  return (row: Message) => {
+    if (hooks && !row.hooks?.length) return false
+    if (!expression) return true
+    return [row.senderId, row.senderName, row.person?.name, row.id].some(text => text && text.search(expression) >= 0) ||
+      messageLabel(row).search(expression) >= 0 ||
+      !!row.parts?.length && messageLinks(row).some(link => link.href.search(expression) >= 0)
+  }
+}
+
 export function matchesMessage(row: Message, term: string, hooks: boolean) {
-  if (hooks && !row.hooks?.length) return false
-  if (!term) return true
-  return [messageLabel(row), row.senderId, row.senderName, row.person?.name, row.id].some(text => text?.toLowerCase().includes(term)) ||
-    !!row.parts?.length && messageLinks(row).some(link => link.href.toLowerCase().includes(term))
+  return messageMatcher(term, hooks)(row)
 }
 
 // Results and the surrounding chat are projections of the same rows. The
@@ -24,11 +33,11 @@ export function useMessageSearch(rows: Message[], saved?: { query: string; hooks
   const [landing, land] = useState<Anchor>()
   const input = useRef<HTMLInputElement>(null)
   const chatPosition = useRef<Anchor | undefined>(undefined)
-  const term = query.toLowerCase().trim()
+  const term = query.trim()
   const filtering = !!term || hooks
   const scope = reveal ? 'context' : JSON.stringify([term, hooks])
-  const results = useMemo(() => filtering ? rows.filter(row => matchesMessage(row, term, hooks)) : rows,
-    [rows, filtering, hooks, term])
+  const matches = useMemo(() => messageMatcher(term, hooks), [term, hooks])
+  const results = useMemo(() => filtering ? rows.filter(matches) : rows, [rows, filtering, matches])
 
   function change(value: string, only: boolean, position?: Anchor) {
     if (!filtering) chatPosition.current = position
@@ -56,7 +65,7 @@ export function useMessageSearch(rows: Message[], saved?: { query: string; hooks
     found(appended: Message[]) {
       // An older Host may page by change time. Choose from this read, not
       // by position in the timeline, which always displays by sent time.
-      const closest = appended.find(row => matchesMessage(row, term, hooks))
+      const closest = appended.find(matches)
       if (closest) land({ id: closest.id, offset: 36 })
     }
   }
