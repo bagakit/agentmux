@@ -7,7 +7,9 @@ import { demandExecutionKey, demandHandoffDestinations, demandProgressBusinessCu
   type DemandProgress, type DemandResponsibilityBasis } from '@agentmux/demand/responsibility'
 import type { Demand } from '@agentmux/demand/types'
 import type { AgentMuxAgentRuntimeStatus } from "./client-contract.js";
-import { currentAgentSemanticStatus } from './agent-status-freshness.js'
+import type { AgentMuxAgentSession } from './types.js'
+import { sessionSemanticResumeSourceRuns } from './agent-session-resume-sources.js'
+import { currentAgentSemanticStatus, nativeActivitySourceConflicted } from './agent-status-freshness.js'
 import type { AgentObservation } from './agent-status-freshness.js'
 import { parseAgentObservation } from './agent-observation-codec.js'
 import { AgentMuxError } from './errors.js'
@@ -33,6 +35,7 @@ export type GoalResponsibilityRow = {
   alert: 'stalled' | 'error' | 'ended' | 'manager-review' | 'unknown' | null
   basis: DemandResponsibilityBasis
   observation?: AgentObservation
+  resumedRunId?: string
   stateSince?: number
   nextCheckAt?: number
   progress?: DemandProgress
@@ -53,6 +56,21 @@ export type GoalExecutionFacts = {
   ticketState?: GoalPlanAttemptState
   unknown?: string
 }
+export function goalExecutionContinuity(agentSessionId: string, runId: string, session: AgentMuxAgentSession): 'original' | 'resumed' | 'unknown' {
+  if (session.agentSessionId !== agentSessionId) return 'unknown'
+  const recovery = session.continuity
+  if (recovery?.previousRun.runId === session.run.runId && (recovery.kind === 'starting' || recovery.kind === 'pending')) return 'unknown'
+  if (session.run.runId === runId) return 'original'
+  return !nativeActivitySourceConflicted(session) && sessionSemanticResumeSourceRuns(session).includes(runId) ? 'resumed' : 'unknown'
+}
+export function currentGoalExecutionStatus({ execution, originalRun, status }: GoalExecutionFacts): AgentMuxAgentRuntimeStatus | undefined {
+  if (!status || 'target' in execution || status.session.agentSessionId !== execution.agentSessionId ||
+      status.session.run.runId !== status.run.runId) return
+  const sameRun = status.run.runId === execution.runId
+  if (originalRun?.runId !== execution.runId || originalRun.state === 'running') return sameRun ? status : undefined
+  if (!sameRun && (status.session.hostId !== execution.hostId || status.run.agentSessionId !== execution.agentSessionId)) return
+  if (goalExecutionContinuity(execution.agentSessionId, execution.runId, status.session) !== 'unknown') return status
+}
 export function goalResponsibilityBasis(status: AgentMuxAgentRuntimeStatus | undefined): DemandResponsibilityBasis {
   const state = status?.session.semanticStatus
   return { stateEnteredAt: status?.session.currentActivity ? null : state?.stateEnteredAt ?? null, activityRevision: state?.currentActivityRevision ?? null,
@@ -62,15 +80,19 @@ export function goalResponsibilityBasis(status: AgentMuxAgentRuntimeStatus | und
 export function observeGoalExecution(goal: Demand, facts: GoalExecutionFacts, now: number, ambiguous = false,
   indexed?: { progress: ReadonlyMap<string, DemandProgress>; handoffs: ReadonlyMap<string, DemandExecutionReference | null> }): GoalResponsibilityRow {
   const execution = facts.execution
-  const exact = !('target' in execution) && facts.status?.session.agentSessionId === execution.agentSessionId && facts.status.session.run.runId === execution.runId && facts.status.run.runId === execution.runId
-  const status = exact ? facts.status : undefined, basis = goalResponsibilityBasis(status)
+  const original = facts.originalRun?.runId === execution.runId ? facts.originalRun : undefined
+  const ended = original?.state === 'exited' || original?.state === 'interrupted'
+  const status = currentGoalExecutionStatus(facts)
+  const resumedRunId = status && status.run.runId !== execution.runId ? status.run.runId : undefined
+  const basis = goalResponsibilityBasis(status)
   const progress = indexed?.progress ?? latestDemandProgress(goal)
   const update = progress.get(demandExecutionKey(execution))
   const current = update && demandProgressBusinessCurrent(goal, update) ? update : undefined
   const row: GoalResponsibilityRow = { execution, binding: facts.inputConfirmed ? ambiguous ? 'ambiguous' : 'confirmed' : 'unconfirmed',
     phase: 'unknown', reason: facts.unknown ?? 'The original execution observation is unknown.', alert: 'unknown', basis,
     nextOwner: { kind: 'manager', agentSessionId: typeof goal.supervisorSessionId === 'string' ? goal.supervisorSessionId : null, ...(goal.supervisorSessionId && typeof goal.supervisorSessionId !== 'string' ? { agentReference: goal.supervisorSessionId } : {}), action: 'Inspect the original execution and its input.' },
-    ...(status ? { observation: status.observation } : {}), ...(basis.stateEnteredAt ? { stateSince: basis.stateEnteredAt } : {}),
+    ...(status ? { observation: status.observation } : {}), ...(resumedRunId ? { resumedRunId } : {}),
+    ...(basis.stateEnteredAt ? { stateSince: basis.stateEnteredAt } : {}),
     ...(update ? { progress: update } : {}) }
   const set = (phase: GoalResponsibilityPhase, reason: string, alert: GoalResponsibilityRow['alert'],
     kind: GoalResponsibilityRow['nextOwner']['kind'] = 'manager', action = 'Inspect the original work and record its next responsibility.') => {
@@ -108,10 +130,12 @@ export function observeGoalExecution(goal: Demand, facts: GoalExecutionFacts, no
     else { result.nextOwner.agentSessionId = destination.agentSessionId; delete result.nextOwner.agentReference }
     return result
   }
-  const ended = facts.originalRun?.runId === execution.runId && facts.originalRun.state !== 'running'
-  if (ended) return set('ended', `The original Run ${facts.originalRun!.state} without a collected result or accepted handoff.`, 'ended', 'manager', 'Recover the original Session or record the blocker and next responsibility.')
+  if (ended && !status && (facts.status || facts.unknown))
+    return set('unknown', facts.unknown ?? 'The original Run ended but its Session continuity is unconfirmed. Check the original Session before reassigning work.', 'unknown')
+  if (ended && (!resumedRunId || status?.run.state === 'exited' || status?.run.state === 'interrupted'))
+    return set('ended', `The original Run ${original.state} without a collected result or accepted handoff.`, 'ended', 'manager', 'Recover the original Session or record the blocker and next responsibility.')
   if (ambiguous) return set('unknown', 'Several unresolved original executions share this Session and Run. Current task attribution requires management inspection.', 'unknown')
-  if (!status || facts.originalRun?.runId !== execution.runId || facts.originalRun.state !== 'running')
+  if (!status || !original || status.run.state !== 'running')
     return set('unknown', facts.unknown ?? 'Current semantic facts are not confirmed on this original Run. Keep the original work and native input.', 'unknown')
   if (current?.phase === 'blocked') return set('blocked', current.summary, 'manager-review', 'manager', current.nextAction)
   if (current && !current.managerVerified && current.phase !== 'executing')
@@ -124,7 +148,7 @@ export function observeGoalExecution(goal: Demand, facts: GoalExecutionFacts, no
   if (observation.readiness === 'pending') return set('unknown', 'Input readiness is not confirmed. Inspect the original request or handshake; native input remains available.', 'unknown')
   if (current?.managerVerified && current.phase === 'waiting-external' && current.waiting && current.evidence.length && JSON.stringify(current.basis) === JSON.stringify(basis))
     return set('waiting-external', `${current.summary} Resume when: ${current.waiting.resumeWhen}`, null, 'external', current.nextAction)
-  if (observation.semantic === 'active') return set('executing', 'Core confirms activity on this original execution Run.', null, 'worker', 'Continue the original task and report progress, blockers and delivery.')
+  if (observation.semantic === 'active') return set('executing', row.resumedRunId ? 'Core confirms activity on the semantic continuation of the original execution.' : 'Core confirms activity on this original execution Run.', null, 'worker', 'Continue the original task and report progress, blockers and delivery.')
   if (observation.semantic === 'idle') {
     if (!basis.stateEnteredAt || basis.stateEnteredAt > now) return set('unknown', 'Core confirms idle but its start time and the original task outcome are unconfirmed.', 'unknown')
     const due = basis.stateEnteredAt + GOAL_IDLE_GRACE_MS
@@ -159,7 +183,7 @@ export function parseGoalResponsibility(value: unknown, references: readonly Dem
   if (!Array.isArray(p.executions)) throw new AgentMuxError('Goal responsibility requires original execution observations.', 'CONTROL_PROTOCOL_ERROR')
   const seen = new Set<string>()
   const executions = p.executions.map(value => {
-    const r = record(value, ['execution', 'binding', 'phase', 'reason', 'nextOwner', 'alert', 'basis', 'observation', 'stateSince', 'nextCheckAt', 'progress'])
+    const r = record(value, ['execution', 'binding', 'phase', 'reason', 'nextOwner', 'alert', 'basis', 'observation', 'resumedRunId', 'stateSince', 'nextCheckAt', 'progress'])
     const execution = parseDemandExecutionReference(r.execution), key = JSON.stringify(execution)
     if (!references.some(ref => sameDemandExecution(ref, execution)) || seen.has(key)) throw new AgentMuxError('Responsibility belongs to another or duplicate original execution.', 'CONTROL_PROTOCOL_ERROR')
     seen.add(key)
@@ -168,13 +192,17 @@ export function parseGoalResponsibility(value: unknown, references: readonly Dem
       r.alert !== null && !['stalled', 'error', 'ended', 'manager-review', 'unknown'].includes(String(r.alert))) throw new AgentMuxError('Invalid original responsibility phase.', 'CONTROL_PROTOCOL_ERROR')
     const next = record(r.nextOwner, ['kind', 'agentSessionId', 'agentReference', 'action'])
     if (!['worker', 'manager', 'human', 'external'].includes(String(next.kind))) throw new AgentMuxError('Invalid next responsibility.', 'CONTROL_PROTOCOL_ERROR')
-    const observation = r.observation === undefined ? undefined : parseAgentObservation(r.observation, execution)
+    const resumedRunId = r.resumedRunId === undefined ? undefined : text(r.resumedRunId)
+    const observation = r.observation === undefined ? undefined : parseAgentObservation(r.observation, resumedRunId ? { runId: resumedRunId } : execution)
+    if (resumedRunId && (resumedRunId === execution.runId || 'target' in execution || !observation ||
+        r.phase === 'ended' && observation.process === 'running'))
+      throw new AgentMuxError('Invalid semantic continuation Run or conflicting execution state.', 'CONTROL_PROTOCOL_ERROR')
     const progress = r.progress === undefined ? undefined : parseDemandProgress(r.progress)
     if (progress && !sameDemandExecution(progress.execution, execution)) throw new AgentMuxError('Progress belongs to another execution.', 'CONTROL_PROTOCOL_ERROR')
     return { execution, binding: r.binding as GoalResponsibilityRow['binding'], phase: r.phase as GoalResponsibilityPhase,
       reason: text(r.reason), alert: r.alert as GoalResponsibilityRow['alert'], basis: parseDemandResponsibilityBasis(r.basis),
       nextOwner: { kind: next.kind as GoalResponsibilityRow['nextOwner']['kind'], agentSessionId: next.agentSessionId === null ? null : text(next.agentSessionId), ...qualified(next), action: text(next.action) },
-      ...(observation ? { observation } : {}), ...(r.stateSince === undefined ? {} : { stateSince: time(r.stateSince) }),
+      ...(observation ? { observation } : {}), ...(resumedRunId ? { resumedRunId } : {}), ...(r.stateSince === undefined ? {} : { stateSince: time(r.stateSince) }),
       ...(r.nextCheckAt === undefined ? {} : { nextCheckAt: time(r.nextCheckAt) }), ...(progress ? { progress } : {}) }
   })
   if (executions.length !== references.length) throw new AgentMuxError('Original execution observations are incomplete.', 'CONTROL_PROTOCOL_ERROR')
