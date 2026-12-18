@@ -1,12 +1,27 @@
-import { line, localized, nativeMarks, nonblank, object, type FeishuNode as Node, type FeishuProjection, type FeishuStyle } from './feishu-projection.js'
+import { hasVisibleContent, line, localized, nativeMarks, nonblank, object,
+  type FeishuNode as Node, type FeishuProjection, type FeishuStyle } from './feishu-projection.js'
 import { cardEntities, cardTone, projectFeishuMarkdown } from './feishu-markdown.js'
 
 const array = (value: unknown): value is unknown[] => Array.isArray(value) && value.length > 0
 const fields = (node: Node): Node => object(node.property) ? { ...node.property, ...node } : node
 const formField = (tag: unknown) => tag === 'select_static' || tag === 'multi_select_static' || tag === 'input'
-const content = (node: Node) => localized(node.i18n_content ?? node.i18nContent, nonblank)
-  ?? localized(node.i18n, nonblank) ?? node.content
-const elements = (node: Node) => localized(node.i18n_elements ?? node.i18nElements, array) ?? node.elements
+const markdownTags = new Set<unknown>(['markdown_v1','markdown','lark_md','md'])
+const readable = (value: unknown): value is string => nonblank(value) && nonblank(cardEntities(value))
+const readableMarkdown = (value: unknown): value is string => nonblank(value) &&
+  (value.includes('<') ? hasVisibleContent(out => projectFeishuMarkdown(value, out)) : readable(value))
+function content(node: Node) {
+  const valid = markdownTags.has(node.tag) ? readableMarkdown : readable
+  return localized(node.i18n_content ?? node.i18nContent, valid) ?? localized(node.i18n, valid) ?? node.content
+}
+const elements = (node: Node, visible: (value: unknown[]) => boolean) =>
+  localized(node.i18n_elements ?? node.i18nElements, (value): value is unknown[] => array(value) && visible(value)) ?? node.elements
+
+function bodyElements(node: Node, visible: (value: unknown) => boolean) {
+  const alternatives = node.i18n_elements ?? node.i18nElements ?? node.elements
+  if (node.newBody != null && (node.body == null && !alternatives || visible(node.newBody))) return node.newBody
+  if (node.body != null && (!alternatives || visible(node.body))) return node.body
+  return elements(node, visible) ?? node.newBody ?? node.body
+}
 
 function label(value: unknown, depth = 0): string {
   if (typeof value === 'string') return value
@@ -15,7 +30,8 @@ function label(value: unknown, depth = 0): string {
   if (!object(value)) return ''
   const node = fields(value)
   const current = content(node)
-  return label((current === '' ? undefined : current) ?? node.text ?? elements(node) ?? localized(node, nonblank), depth + 1)
+  return label((current === '' ? undefined : current) ?? node.text ??
+    elements(node, candidate => readable(label(candidate, depth + 1))) ?? localized(node, readable), depth + 1)
 }
 
 function cell(value: unknown, depth = 0): string {
@@ -78,14 +94,27 @@ function codeText(node: Node) {
 /** Only the selected language and the visible branches of a card own parts.
  * A callback, form value or attached metadata cannot become a message link
  * or media reference. Collection uses this same traversal for native keys. */
-export function projectFeishuCard(body: Node, out: FeishuProjection) {
-  function visit(value: unknown, depth: number, parent?: FeishuStyle, inline = false, markdown = false) {
-    if (depth > 24) return
-    if (typeof value === 'string') { out.text(value, parent); return }
+export function projectFeishuCard(body: Node, target: FeishuProjection) {
+  const visibility = new WeakMap<object, boolean>()
+  function visible(value: unknown, depth: number, markdown = false): value is Node | string | unknown[] {
+    if (!object(value) && !array(value)) return readable(value)
+    const known = visibility.get(value)
+    if (known !== undefined) return known
+    const result = hasVisibleContent(out => visit(value, depth, out, undefined, false, markdown))
+    visibility.set(value, result)
+    return result
+  }
+  function visit(value: unknown, depth: number, out: FeishuProjection, parent?: FeishuStyle, inline = false, markdown = false) {
+    if (depth > 24 || out.done) return
+    if (typeof value === 'string') {
+      if (out === target || readable(value)) out.text(value, parent)
+      return
+    }
     if (Array.isArray(value)) {
       for (const item of value) {
+        if (out.done) break
         if (!inline && !(object(item) && item.tag === 'br')) out.separate()
-        visit(item, depth + 1, parent, inline || Array.isArray(item), markdown)
+        visit(item, depth + 1, out, parent, inline || Array.isArray(item), markdown)
       }
       return
     }
@@ -93,8 +122,8 @@ export function projectFeishuCard(body: Node, out: FeishuProjection) {
     const node = fields(value)
     const { tag } = node
     const style = out.rich && !out.collecting ? styleOf(node, parent) : undefined
-    const children = elements(node)
-    const next = (child: unknown, nested = style, flow = inline, md = markdown) => visit(child, depth + 1, nested, flow, md)
+    const next = (child: unknown, nested = style, flow = inline, md = markdown) => visit(child, depth + 1, out, nested, flow, md)
+    const usable = (child: unknown) => visible(child, depth + 1, markdown)
     const block = (child: unknown, role?: FeishuStyle['role']) => {
       if (child == null) return
       out.separate()
@@ -154,7 +183,7 @@ export function projectFeishuCard(body: Node, out: FeishuProjection) {
           counts.length = level + 1
           const count = item.type === 'ol' ? (counts[level] ?? 0) + 1 : 0
           counts[level] = count
-          if (!out.collecting) {
+          if (out === target && !out.collecting) {
             out.separate()
             out.text('  '.repeat(level) + (count ? count + '. ' : '• '), style)
           }
@@ -162,28 +191,33 @@ export function projectFeishuCard(body: Node, out: FeishuProjection) {
         }
         return
       }
-      case 'markdown_v1': case 'markdown': case 'lark_md': case 'md': {
-        if (tag === 'markdown_v1' && object(node.fallback) && nonblank(label(node.fallback)) && !hasNamedPeople(children))
-          next(node.fallback)
-        else if (array(children)) next(children, style, true, true)
-        else if (!out.collecting) projectFeishuMarkdown(label(node), out, style)
+      case 'text': case 'plain_text': {
+        if (out.collecting) return
+        const value = label(node)
+        if (markdown) projectFeishuMarkdown(value, out, style, true)
+        else if (out === target || readable(value)) out.text(value, style)
         return
       }
-      case 'text': case 'plain_text':
-        if (out.collecting) return
-        if (markdown) projectFeishuMarkdown(label(node), out, style, true)
-        else out.text(label(node), style)
-        return
       case 'action':
         if (array(node.actions)) next(node.actions.filter(child => object(child) && (child.tag === 'button' || formField(child.tag))))
         return
+    }
+
+    if (markdownTags.has(tag)) {
+      const children = elements(node, candidate => visible(candidate, depth + 1, true))
+      if (tag === 'markdown_v1' && object(node.fallback) && !hasNamedPeople(children) &&
+          readable(label(node.fallback)) && usable(node.fallback)) next(node.fallback)
+      else if (array(children) && (!readableMarkdown(content(node) ?? node.text) || visible(children, depth + 1, true)))
+        next(children, style, true, true)
+      else if (!out.collecting) projectFeishuMarkdown(label(node), out, style)
+      return
     }
 
     if (formField(tag)) {
       if (out.collecting) return
       const caption = (field: unknown) => {
         const value = label(field)
-        if (!nonblank(value)) return
+        if (!readable(value)) return
         out.separate()
         out.text(value, { ...style, role:'action' })
       }
@@ -212,7 +246,8 @@ export function projectFeishuCard(body: Node, out: FeishuProjection) {
       if (node.title || node.subtitle || node.header) block(text)
       else next(text)
     }
-    const main = bodyBranch(node.newBody) ?? bodyBranch(node.body) ?? children ?? node.newBody ?? node.body
+    if (out.done) return
+    const main = bodyElements(node, usable)
     if (main !== undefined) {
       if (inline) next(main)
       else block(main)
@@ -225,15 +260,7 @@ export function projectFeishuCard(body: Node, out: FeishuProjection) {
     if (tag === 'img_combination' && array(images))
       next(images.filter(item => object(item) && (item.tag === 'img' || item.tag === 'image')))
   }
-  visit(localized(body, (value): value is Node | string | unknown[] => object(value) || array(value) || nonblank(value)) ?? body, 0)
-}
-
-// An empty newer body can accompany the complete older representation.
-function bodyBranch(value: unknown) {
-  if (object(value)) {
-    const node = fields(value)
-    if (array(elements(node)) || node.content || node.text || (node.tag && node.tag !== 'body')) return value
-  } else if (array(value) || nonblank(value)) return value
+  visit(localized(body, value => visible(value, 0)) ?? body, 0, target)
 }
 
 const inlineTags = new Set(['text','plain_text','at','at_all','br','code_span','emoji','link','local_datetime',
