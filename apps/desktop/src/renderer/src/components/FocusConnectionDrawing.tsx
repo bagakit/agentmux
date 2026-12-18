@@ -15,7 +15,7 @@ type RingCenter = { x: number; y: number }
 export type FocusMessageConnection = { kind: 'communication'; from: string; to: string; sender: string; recipient: string; sent: number; received: number; coverage: string; origin?: { at: number } }
 export type FocusCardConnection = FocusCreationEdge | FocusMessageConnection
 export type Connection = FocusCardConnection & Pick<FocusCardLink, 'path' | 'length' | 'terminals' | 'bounds'> & {
-  outgoing: RingCenter; incoming: RingCenter; timelineAt?: number
+  outgoing: RingCenter; incoming: RingCenter; timelineAt?: number; clips?: { from: HTMLElement; to: HTMLElement; height: number }
 }
 type ConnectionPreview = { edge: Connection; x: number; y: number; placement: 'right-start' | 'top' }
 
@@ -66,13 +66,16 @@ function CreationDistance({ path, hops }: { path: string; hops: number }) {
   return <text ref={label} aria-hidden="true" className="focus-creation-hops">{hops} 跳</text>
 }
 
-function CardConnectionHint({ edge, x, y, placement }: ConnectionPreview) {
+function CardConnectionHint({ edge, x, y, placement, eventTime }: ConnectionPreview & { eventTime?: string | undefined }) {
+  // A stem can be several minutes away from the event under the pointer.
+  // Leave the two captions visible and let the hint flip below both lanes.
+  if (edge.clips) placement = 'top'
   const anchor = useRef<SVGRectElement>(null)
-  const pad = FOCUS_RELATION_ARROW_LENGTH + 2
+  const pad = edge.clips?.height ?? FOCUS_RELATION_ARROW_LENGTH + 2
   const left = Math.min(edge.outgoing.x, edge.incoming.x) - pad, right = Math.max(edge.outgoing.x, edge.incoming.x) + pad
   const top = Math.min(edge.outgoing.y, edge.incoming.y) - pad, bottom = Math.max(edge.outgoing.y, edge.incoming.y) + pad
   // The tooltip can flip to the opposite side of this rect while leaving both arrowheads readable.
-  const outside = edge.kind === 'communication'
+  const outside = edge.kind === 'communication' || !!edge.clips
   const anchorX = outside && placement === 'right-start' ? left : x
   const anchorY = outside && placement === 'top' ? top : y
   const anchorWidth = outside && placement === 'right-start' ? right - left : 1
@@ -80,7 +83,7 @@ function CardConnectionHint({ edge, x, y, placement }: ConnectionPreview) {
   const detail = edge.kind === 'communication' ? [...messageDirections(edge), edge.coverage].join('\n')
     : edge.kind === 'path' ? focusPathDetail(edge.via) : connectionLabel(edge)
   const title = edge.kind === 'path' ? collaborationPathTitle(edge.via.hops) : COLLABORATION_LABELS[edge.kind]
-  const tooltip = useWorkbenchNameTooltip(title, detail, false, { placement, pointerPassThrough: true })
+  const tooltip = useWorkbenchNameTooltip(eventTime ? title + ' · ' + eventTime : title, detail, false, { placement, pointerPassThrough: true })
   const show = useRef(tooltip.showFor)
   show.current = tooltip.showFor
   useLayoutEffect(() => { if (anchor.current) show.current(anchor.current) }, [anchorX, anchorY, anchorWidth, anchorHeight])
@@ -89,10 +92,11 @@ function CardConnectionHint({ edge, x, y, placement }: ConnectionPreview) {
 
 /** The owner supplies geometry. Cards and tracks share direction, color, hit
  * testing, keyboard inspection and the same original, scoped evidence. */
-export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigins }: {
+export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigins, formatEventTime }: {
   svg: RefObject<SVGSVGElement | null>
   paths: readonly Connection[]
   timeline?: boolean
+  formatEventTime?: ((at: number) => string) | undefined
   laneOrigins?: RefObject<ReadonlyMap<Element, RingCenter>>
 }) {
   const markerId = useId()
@@ -127,9 +131,8 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
         return
       }
       let x: number, y: number
-      if (timeline && target.classList.contains('recent-focus__lane')) {
-        const lane = laneOrigins?.current.get(target)
-        if (!lane) return leave()
+      const lane = timeline && laneOrigins?.current.get(target)
+      if (lane) {
         x = event.offsetX + lane.x
         y = event.offsetY + lane.y
       } else {
@@ -180,6 +183,21 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
 
   const preview = pointer ?? keyboard
   const active = preview && paths.find(edge => sameEndpoints(edge, preview.edge))
+  useLayoutEffect(() => {
+    if (!active?.clips) return
+    const { from, to } = active.clips
+    const color = focusRelationStyle(active.kind).color
+    for (const clip of [from, to]) {
+      clip.dataset.linkPreview = active.kind
+      clip.style.setProperty('--focus-link-color', color)
+    }
+    return () => {
+      for (const clip of [from, to]) {
+        delete clip.dataset.linkPreview
+        clip.style.removeProperty('--focus-link-color')
+      }
+    }
+  }, [active])
   const rings = new Map<string, { card: string; direction: 'incoming' | 'outgoing'; center: RingCenter
     emphasized: boolean; kind: FocusCardConnection['kind'] | undefined }>()
   if (!timeline) for (const edge of paths) for (const [direction, card, center] of [
@@ -205,7 +223,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
         </marker>
       })}
     </defs>
-    {paths.map(edge => <path key={relationKey(edge)} className="focus-creation-underlay" d={edge.path} aria-hidden="true" />)}
+    {paths.map(edge => <path key={relationKey(edge)} className="focus-creation-underlay" data-preview={timeline && active === edge || undefined} d={edge.path} aria-hidden="true" />)}
     {paths.map(edge => {
       const { from, to, path } = edge
       const message = edge.kind === 'communication'
@@ -241,6 +259,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
         cx={center.x} cy={center.y} r={ringRadius(message)} aria-hidden="true" />
     })}
     {active && preview ? <CardConnectionHint key={relationKey(active)} edge={active}
+      eventTime={active.timelineAt !== undefined ? formatEventTime?.(active.timelineAt) : undefined}
       x={preview.x} y={preview.y} placement={preview.placement} /> : null}
   </svg>
 }

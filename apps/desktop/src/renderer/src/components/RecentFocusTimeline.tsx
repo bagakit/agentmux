@@ -1035,6 +1035,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const displayedRuler = useMemo(() => ({ ...ruler, timeZone: displayedTimeZone }), [ruler, displayedTimeZone])
   const time = useMemo(() => createFocusTimeFormatters(displayedTimeZone), [displayedTimeZone])
   const { clock, dateClock } = time
+  const formatEventTime = useCallback((at: number) => time.shortDate(at) + ' ' + time.clock(at), [time])
   useEffect(() => { setDateDraft(null); setDateError(null); setDateChoice(null) }, [time.zone])
   const [now, setNow] = useState(Date.now)
   const clockObserved = useRef(false)
@@ -1483,7 +1484,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
           </TimelineRuler>
         </div>
         <div className="recent-focus__tracks">
-          {documentVisible && <FocusTimelineConnections range={range} />}
+          {documentVisible && <FocusTimelineConnections range={range} formatEventTime={formatEventTime} />}
           <TrackWindow.Provider value={projection}>
             {projects.map(project => <FocusTimeProject key={project.key} creation={creation} project={project} registered={registeredProjects.has(project.key)} currentContext={currentContext} onCurrentPresence={onCurrentPresence} onEvent={inspectEvent} onEventChanged={eventChanged} messagesByTrack={messagesByTrack} messagesByReference={messagesByReference} recordedMessageTracks={recordedMessageTracks} workByReference={workByReference} observeWork={observeWork} observing={documentVisible} now={now} scaleWidth={scaleWidth} lanesByContext={lanesByContext} time={time} onSelect={selectContext} onPreview={inspectMessage} onDismiss={dismissMessage} onInspect={inspectObservation} onInspectWork={inspectWorkObservation} />)}
           </TrackWindow.Provider>

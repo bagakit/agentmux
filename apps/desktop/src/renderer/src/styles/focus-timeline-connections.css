@@ -29,3 +29,14 @@
 }
 .recent-focus__connections[data-preview] .focus-creation-edge:not([data-preview]) { opacity: .38; }
 .focus-creation-edge[data-preview] .recent-focus__connection-line { stroke-width: 2px; }
+
+/* Keep the contrast stroke behind a muted route from cutting through the
+   foreground. Use the same focus colors on both original clip surfaces. */
+.recent-focus__connections .focus-creation-underlay { stroke-width: 3px; opacity: .78; }
+.recent-focus__connections[data-preview] .focus-creation-underlay:not([data-preview]) { opacity: .16; }
+.recent-focus__connections [data-preview] .recent-focus__connection-source { r: 3px; }
+.recent-focus__working[data-link-preview] {
+  outline: 1px solid var(--focus-link-color);
+  outline-offset: -1px;
+  background-color: color-mix(in srgb, var(--focus-link-color) 17%, var(--surface-1));
+}
