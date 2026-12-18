@@ -62,11 +62,17 @@ export function ComposerCompletionEditor({ renderEditor, completionFooter, compl
   // The host leaves history before the editor restores its selection. Never query the outgoing preview.
   const [selectionScope, setSelectionScope] = useState(completionScope)
   const caret = browsing || selection?.preview || selectionScope !== completionScope ? null : selection
+  const materialDraft = useRef<string | undefined>(undefined)
   const [dismissed, setDismissed] = useState<string | null>(null)
   const shell = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const insertion = useRef<ComposerInsertionHandle | null>(null)
   const range = completionAtCaret(caret, config)
+  useLayoutEffect(() => {
+    if (selectionScope !== completionScope && materialDraft.current === editorProps.value && !browsing && !renderEditor)
+      setSelectionScope(completionScope)
+    materialDraft.current = range?.kind === 'material' ? editorProps.value : undefined
+  }, [completionScope, selectionScope, editorProps.value, range?.kind, browsing, renderEditor])
   const sources = { command: commands, skill: skills, reference: references, material: 'items' in materials ? noSuggestions : materials, keyword: promptKeywords }
   const source = range ? sources[range.kind] : noSuggestions
   const queryKey = range ? `${range.kind}:${range.from}:${range.to}:${range.expected}` : ''

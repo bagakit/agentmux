@@ -4,6 +4,7 @@ import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { OriginalContinuousProgressControl } from '../../../../shared/continuous-progress'
 import { useAppStore } from '../../store'
+import { agentScheduleTarget } from '../../lib/schedule-draft'
 import type { ContinuousProgressSession } from '../ContinuousProgressControl'
 
 const AutomationIcon = semanticIconComponent('object.automation')
@@ -17,17 +18,18 @@ export type OriginalAutomationSource = {
   onRefresh?: (() => void) | undefined
 }
 
-export function renderScheduleCopy(session: ContinuousProgressSession, readMessage: () => string | undefined) {
-  return <AutomationEntry key={session.id} session={session} readMessage={readMessage} />
+export function renderScheduleCopy(session: ContinuousProgressSession, readMessage: () => string | undefined, disabled = false) {
+  return <AutomationEntry key={JSON.stringify(agentScheduleTarget(session))} session={session} readMessage={readMessage} disabled={disabled} />
 }
 
 /** A launcher owns only the opener. No hidden Session, Timer or Host query per header. */
-type EntryProps =
+type EntryProps = { disabled?: boolean } & (
   | { session: ContinuousProgressSession; name?: string; readMessage?: () => string | undefined; source?: never }
   | { source: OriginalAutomationSource; name: string; session?: never; readMessage?: never }
   | { session?: never; source?: never; name?: never; readMessage?: never }
+)
 
-export function AutomationEntry({ session, source, name, readMessage }: EntryProps) {
+export function AutomationEntry({ session, source, name, readMessage, disabled }: EntryProps) {
   const [view, setView] = useState<'opening' | OpenWindow>()
   const trigger = useRef<HTMLButtonElement>(null)
   const opening = view === 'opening'
@@ -60,8 +62,8 @@ export function AutomationEntry({ session, source, name, readMessage }: EntryPro
   return <>
     {!session && !source ? <RovingToolbarItem asChild>
       <IconButton {...props} className="window-status-bar__utility-button">{icon}</IconButton>
-    </RovingToolbarItem> : <button type="button" {...props} className={entry}
-      title={readMessage ? 'Schedule a copy of this message. Choose a time and keep your draft.' : title}>
+    </RovingToolbarItem> : <button type="button" {...props} className={entry} disabled={disabled}
+      title={disabled ? 'Finish or cancel the selected reference or image before scheduling.' : readMessage ? 'Schedule a copy of this message. Choose a time and keep your draft.' : title}>
       {icon}
     </button>}
     {AutomationWindow && <AutomationWindow session={session} source={source} name={name} draft={dialog.draft}

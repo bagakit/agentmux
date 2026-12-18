@@ -26,7 +26,8 @@ import type { AgentCatalogEntry } from '@agentmux/core'
 import { postureChoice } from '@agentmux/core/agent-posture'
 import { sameMoteDefaultConversation } from '@agentmux/core/mote-preferences'
 import type { SpaceMountMemberTarget } from '../../../shared/space-mount'
-import { SCRATCH_WORKSPACE_ID, workspaceOwnsSessionPath, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
+import { SCRATCH_WORKSPACE_ID, isScratchTopicId, scratchTopicDirectoryName, scratchTopicIdFromWorkspacePath, scratchWorkspaceFilePath,
+  workspaceOwnsSessionPath, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
 import { sessionResourceContext } from '../lib/session-resource-context'
 import { api } from '../lib/api'
 import { useComposerAttachments, type ComposerImageRetention } from '../lib/use-composer-attachments'
@@ -101,14 +102,17 @@ function createComposerResourceReader(session: Parameters<typeof sessionResource
   function read(config: AppConfig | null, topics: ReturnType<typeof scratchTopicsForConfig>) {
     if (mountedSource) {
       const workspace = config?.workspaces.find(item => item.id === resourceWorkspaceId)
-      return { runtimeWorkspace: undefined, resource: workspace ? { workspace, address: { hostId: workspace.hostId, path: workspace.path } }
+      return { runtimeWorkspace: undefined, resourceDirectory: undefined, resource: workspace ? { workspace, address: { hostId: workspace.hostId, path: workspace.path } }
         : { issue: 'The original project file Workspace is unconfirmed. Your draft and message queue are kept; open the original project to reference its files.' } }
     }
     const paths = publishedScratchTopicPaths(topics)
     const resource = sessionResourceContext(config, session, paths, resourceWorkspaceId)
     const runtimeWorkspace = session?.kind !== 'agent' ? undefined : session.toolExecution
       ? config?.workspaces.find(item => workspaceOwnsSessionPath(item, session, paths)) : resource.workspace
-    return { runtimeWorkspace, resource }
+    const workspace = resource.workspace
+    const topicId = session?.kind === 'agent' && !session.toolExecution && workspace?.id === SCRATCH_WORKSPACE_ID &&
+      workspace.path !== session.workspacePath && scratchTopicIdFromWorkspacePath(workspace.path, session.workspacePath, paths)
+    return { runtimeWorkspace, resource, resourceDirectory: topicId && isScratchTopicId(topicId) ? scratchTopicDirectoryName(topicId) : undefined }
   }
   let workspaces: AppConfig['workspaces'] | undefined
   let directory: readonly ScratchTopicSnapshot[] | null | undefined
@@ -300,7 +304,7 @@ export function AgentSessionComposer({
   aboveInput?: ReactNode
   renderDraftAction?: (session: Pick<AgentSession, 'id' | 'hostId' | 'label' | 'control' | 'providerId' | 'workspacePath'> & {
     status: Pick<AgentSession['status'], 'state'>
-  }, readText: () => string | undefined) => ReactNode
+  }, readText: () => string | undefined, disabled: boolean) => ReactNode
   reading?: ConversationReadingProps | undefined
   onRevealMessage?: RevealMailboxMessage | undefined
   onOpenTerminal?(): void
@@ -428,6 +432,16 @@ export function AgentSessionComposer({
   const inputHistory = useComposerInputHistory({ sessionId: ownerKey, draftOwner,
     control: source ? undefined : session?.kind === 'agent' ? session.control : undefined, visible, readOnly: readOnly || disabled,
     insertion: insertionRef, ...(timeline ? { timeline } : {}), ...(source?.inputReading ? { originalReading: source.inputReading } : {}) })
+  const { localEntries } = inputHistory
+  const readLocalBodies = useMemo(() => {
+    let bodies: typeof localEntries | undefined
+    return () => bodies ??= localEntries.map(original => ({ id: original.id, text: expandSemanticReferences(original.text), original }))
+  }, [localEntries])
+  const mailboxHistory = {
+    ...inputHistory,
+    get localEntries() { return readLocalBodies() },
+    fillLocal: (entry: { text: string; original?: { text: string } }) => inputHistory.fillLocal(entry.original ?? entry)
+  }
   const firstPromptSelector = useMemo(() => createFirstPromptSelector(sessionId), [sessionId])
   const firstPrompt = useObservedAppStore('composer', visible, consumerScope, state => readTimeline ? firstPromptSelector(state) : null)
   const displayName = session?.kind === 'agent' ? agentDisplayName({
@@ -439,7 +453,7 @@ export function AgentSessionComposer({
     [session?.kind, session?.hostId, session?.workspacePath, Boolean(source), resourceWorkspaceId,
       toolExecution?.bindingId, toolExecution?.workspacePath, toolExecution?.resourceHostId,
       session?.kind === 'agent' ? session.workPlacement?.resourceHostId : undefined])
-  const { runtimeWorkspace, resource } = useObservedAppStore('composer', visible, consumerScope, readResources)
+  const { runtimeWorkspace, resource, resourceDirectory } = useObservedAppStore('composer', visible, consumerScope, readResources)
   const workspace = resource.workspace
   // Mounted foreign sources use their original metadata, independently of the local catalogue.
   const observedProviderCatalogEntry = useObservedAppStore('composer', visible, consumerScope, (state) =>
@@ -470,8 +484,10 @@ export function AgentSessionComposer({
   const submitMode = source && !session
     ? { canType: true, canSubmit: false, workingTurn: false, placeholder: 'Write a draft. Sending is unavailable.' }
     : composerSubmitMode(session, disabled || readOnly)
-  const completion = useComposerCandidates({ scope: JSON.stringify([draftOwner, sessionId, session?.hostId, workspace?.id, session?.kind === 'agent' ? session.providerId : null, source?.inputReading?.conversation.identity]),
-    active: visible && submitMode.canType, config, resourceWorkspace: workspace, runtimeWorkspace, resourceIssue: resource.issue,
+  const draftScope = [draftOwner, sessionId, session?.hostId, session?.workspacePath,
+    ...(session?.kind === 'agent' ? [session.control.hostId, session.control.agentSessionId, session.providerId] : [])]
+  const completion = useComposerCandidates({ scope: JSON.stringify([...draftScope, source?.inputReading?.conversation.identity]),
+    active: visible && submitMode.canType, config, resourceWorkspace: workspace, runtimeWorkspace, resourceDirectory, resourceIssue: resource.issue,
     sessionId: !source && session?.kind === 'agent' ? session.control.agentSessionId : undefined,
     sessionHostId: source?.target.hostId ?? (session?.kind === 'agent' ? session.control.hostId : undefined),
     providerId: !source && session?.kind === 'agent' ? session.providerId : undefined, ...(source ? { originalSkills: source.inputReading?.skills ?? originalSkillsUnavailable } : {}), commands: composerOptions?.commands, insertion: insertionRef })
@@ -526,9 +542,9 @@ export function AgentSessionComposer({
     return true
   }
 
-  function rememberSubmitted(value: string) {
+  function rememberSubmitted(value: string, history: string) {
     lastSubmitBySession.record(ownerKey, value)
-    useAppStore.getState().recordAgentComposerHistory(ownerKey, value, draftOwner)
+    useAppStore.getState().recordAgentComposerHistory(ownerKey, history, draftOwner)
   }
 
   function submit(): void {
@@ -541,7 +557,7 @@ export function AgentSessionComposer({
       ...(original.record?.focusTask ? { focusTask: original.record.focusTask } : {}) })) return
     feedback.dismiss()
     clearDraft(original)
-    rememberSubmitted(value)
+    rememberSubmitted(value, inputImages.length ? original.text : value)
   }
 
   function queue(): void {
@@ -558,7 +574,7 @@ export function AgentSessionComposer({
     feedback.dismiss()
     clearDraft(original)
     void useAppStore.getState().flushAgentSteerQueue(ownerKey)
-    rememberSubmitted(value)
+    rememberSubmitted(value, inputImages.length ? original.text : value)
   }
 
   // Enter history only at the editing boundary. Once browsing, every plain arrow navigates,
@@ -593,7 +609,7 @@ export function AgentSessionComposer({
             current.agentComposerHistory[ownerKey] !== local || readDraft().text !== draft) return
         current.recallAgentComposerHistory(ownerKey, direction, draft, entries, moteDraftKey)
       })
-      return browsing || !inputHistory.history.complete ? draft : null
+      return browsing || !inputHistory.history.unfiltered.complete ? draft : null
     }
     return state.recallAgentComposerHistory(ownerKey, direction, draft, undefined, moteDraftKey)
   }
@@ -603,16 +619,26 @@ export function AgentSessionComposer({
 
   const [fileReferencesOpen, setFileReferencesOpen] = useState(false)
   const onRemoteFiles = useMemo(() => setFileReferencesOpen.bind(null, true), [setFileReferencesOpen])
-  const attachmentScope = JSON.stringify([draftOwner, sessionId, session?.hostId, session?.workspacePath, resource.address, workspace?.id, ...(source ? [source.target] : [])])
+  const attachmentScope = JSON.stringify([...draftScope, resource.address, workspace?.id, resourceDirectory, ...(source ? [source.target] : [])])
   useEffect(() => { setFileReferencesOpen(false) }, [attachmentScope, visible])
   const attachments = useComposerAttachments({ scope: attachmentScope, sessionControl: !source && session?.kind === 'agent' ? session.control : undefined, hostId: source ? undefined : session?.hostId,
     ...(source ? { retainImage: source.retainImage ?? originalImageRetentionUnavailable } : {}),
     workspacePath: source ? undefined : session?.workspacePath,
+    logicalDirectory: resourceDirectory,
     ...(source || session?.kind === 'agent' && session.toolExecution ? {
       fileResource: workspace ? { hostId: workspace.hostId, workspacePath: workspace.path } : null
     } : {}),
     disabled: !submitMode.canType, insertion: insertionRef, feedback,
     document: dialogDocument, shortcutActive: visible && !readOnly, ...(workspace ? { onRemoteFiles } : {}) })
+  function referenceActiveFile(path: string) {
+    if (workspace && resourceDirectory && !path.startsWith(resourceDirectory + '/') && !path.startsWith('/')) {
+      const state = useAppStore.getState()
+      const absolute = scratchWorkspaceFilePath(workspace, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots), path)
+      if (!absolute) { feedback.report(new Error('The original file location is unconfirmed. Reopen the file and try again.')); return }
+      path = absolute
+    }
+    void attachments.referencePaths([path])
+  }
 
   const selectNotices = useMemo(createComposerNoticeSelector, [readSession, source?.target])
   const serviceNotices = useObservedAppStore('composer', visible, consumerScope, state =>
@@ -642,7 +668,7 @@ export function AgentSessionComposer({
     const { text: value, inputImages } = expandComposerInput(input.prompt)
     if (!send(value, { operationId: input.operationId, onAdmitted, inputImages,
       ...(input.focusTask ? { focusTask: input.focusTask } : {}) })) return false
-    rememberSubmitted(value)
+    rememberSubmitted(value, inputImages.length ? input.prompt : value)
     return true
   } : undefined
   const sourceProps = moteComposer && composerReference ? { ownerKey: moteComposer.draftKey, connection: moteComposer.connection,
@@ -738,7 +764,7 @@ export function AgentSessionComposer({
   return (
     <SessionMailbox pendingLayout={deliveryLayout} pendingDeliveryObscured={pendingDeliveryObscured}
         inlinePendingId={inlineRollover?.sessionId === ownerKey && inlineRollover.hostId === control?.hostId ? inlineRollover.operationId : undefined}
-        key={sessionId} inputHistory={inputHistory} historyResourceReader={inputHistory.resourceReader} userMessages={inputHistory.messages} onHistoryVisible={inputHistory.setMailboxOpen} mailboxOrigin={mailboxOrigin} reading={reading} onRevealMessage={onRevealMessage} visible={visible} system={inbox} timeline={timeline}
+        key={sessionId} inputHistory={mailboxHistory} historyResourceReader={inputHistory.resourceReader} userMessages={inputHistory.messages} onHistoryVisible={inputHistory.setMailboxOpen} mailboxOrigin={mailboxOrigin} reading={reading} onRevealMessage={onRevealMessage} visible={visible} system={inbox} timeline={timeline}
         unverifiedDelivery={delivery && delivery.run.runId === runId ? delivery : undefined}
         noticePresentation={feedback.failure ? { id: 'tool', revision: feedback.failure.error, content: <ComposerFeedback compact failure={feedback.failure} onDismiss={feedback.dismiss} /> } : undefined}
         originalMail={source?.originalMail}
@@ -781,7 +807,7 @@ export function AgentSessionComposer({
     {(mailbox, pending, composerRef) => (
     <>
     {moteComposer ? aboveInput : null}
-    {fileReferencesOpen && workspace && visible ? <ComposerFileReferences key={attachmentScope} workspace={workspace}
+    {fileReferencesOpen && workspace && visible ? <ComposerFileReferences key={attachmentScope} workspace={workspace} initialDirectory={resourceDirectory}
       onClose={() => setFileReferencesOpen(false)} onSelect={path => { void attachments.referencePaths([path]) }} /> : null}
     <SessionComposerSurface source={sourceProps} inputOwner={inputOwner} surfaceRef={composerRef} key={sessionId}
       onSelectionChange={inputHistory.onSelectionChange}
@@ -822,26 +848,28 @@ export function AgentSessionComposer({
         const target = reference.kind === 'file' ? workspace : runtimeWorkspace
         if (!target) { feedback.report(new Error(resource.issue ?? 'The original file Workspace is unconfirmed. Your draft and Agent are kept.')); return }
         const path = reference.reference.startsWith('@') ? reference.reference.slice(1) : reference.reference
+        const filePath = reference.kind === 'file' && resourceDirectory && !path.startsWith('/') ? `${resourceDirectory}/${path}` : path
         const store = useAppStore.getState()
         void store.selectWorkspace(target.id).catch(reportError)
-        void store.openFile(path, undefined, undefined, target.id).catch(reportError)
+        void store.openFile(filePath, undefined, undefined, target.id).catch(reportError)
       } } : {})}
       completionScope={completion.scope} completionConfig={completion.completionConfig}
       collapseLongPastes={config?.messageToolCollapseLongPastes !== false}
       commands={completion.commands} skills={completion.skills} references={completion.references} materials={completion.materials}
       promptKeywords={completion.promptKeywords} onCompletionQuery={completion.onCompletionQuery}
       completionFeedback={completion.completionFeedback}
-      draftAction={!source && !readOnly && session?.kind === 'agent' && !moteDraftKey && renderDraftAction?.(session, () => {
-        const { text, inputImages } = expandComposerInput(readDraft().text)
-        if (inputImages?.length || attachments.preparingImage) {
-          feedback.report(new Error('This action supports text only. Your message and images are kept.'))
-          return
-        }
-        return text
-      })}
+      draftAction={!source && !readOnly && session?.kind === 'agent' && !moteDraftKey && renderDraftAction &&
+        (({ value, disabled, explain }) => renderDraftAction(session, () => {
+          const { text, inputImages } = expandComposerInput(value)
+          if (inputImages.length) {
+            explain('Scheduled messages support text only. Your draft is unchanged. Remove images to schedule a copy.')
+            return
+          }
+          return text
+        }, disabled))}
       tools={(referenceTools) => <AgentComposerTools key={completion.scope} completionConfig={completion.completionConfig} active={visible} disabled={!submitMode.canType} materialPicker={{ context: completion.materialContext, onPick: completion.insertCandidate }} commands={completion.commands}
         referenceTools={<>{referenceTools}{submitMode.canType && workspace ? <ActiveFileReference visible={visible}
-          workspaceId={workspace.id} onReference={path => { void attachments.referencePaths([path]) }} /> : null}</>}
+          workspaceId={workspace.id} onReference={referenceActiveFile} /> : null}</>}
         viewMode={viewMode} onViewModeChange={(mode) => source ? setViewMode(sessionId, mode, { focus: false }) : setViewMode(sessionId, mode)}
         skillDirectory={completion.skillDirectory} loadSkills={completion.loadSkills} onChooseSkill={skill => completion.insertCandidate(skillComposerSuggestion(skill))}
         onCommand={(_command, candidate) => completion.insertCandidate(candidate)}

@@ -27,7 +27,7 @@ export type AgentComposerProps = Omit<ComposerCompletionProps, 'onChoiceBlockedC
   contextUsage?: ReactNode
   mailbox?: ReactNode
   /** A host action for the current draft, next to Send and outside its keyboard path. */
-  draftAction?: ReactNode
+  draftAction?: ReactNode | ((input: { value: string; disabled: boolean; explain(message: string): void }) => ReactNode)
   aboveInput?: ReactNode | ((draft: string) => ReactNode)
   identity?: ReactNode
   onActivateSemanticReference?: (reference: ComposerSemanticReference) => void
@@ -110,8 +110,13 @@ export function AgentComposer({
   const value = typeof historyNavigation === 'object' ? historyNavigation.preview : draft
   const hasContent = Boolean(value.trim()) || hasPendingContent
   const [choosing, setChoosing] = useState(false)
-  const canSubmit = !disabled && !choosing && !preparingImage && !!onSubmit && hasContent
-  const deliveryAction = hasContent ? draftAction : null
+  const [hint, setHint] = useState<{ value: string; scope: typeof completionScope; message: string }>()
+  const blocked = disabled || choosing || preparingImage
+  const canSubmit = !blocked && !!onSubmit && hasContent
+  const deliveryAction = !hasContent ? null : typeof draftAction === 'function'
+    ? draftAction({ value, disabled: blocked, explain: message => setHint({ value, scope: completionScope, message }) })
+    : blocked ? null : draftAction
+  if (hint && (!deliveryAction || hint.value !== value || hint.scope !== completionScope || blocked)) setHint(undefined)
   const sendLabel = submitLabel ?? 'Send'
   const draftTools = useMemo(() => {
     const references = onAttach ? <ComposerReferenceTool disabled={disabled} onSelect={onAttach}
@@ -187,7 +192,7 @@ export function AgentComposer({
           // Cmd/Ctrl+Enter follows immediate submission when available; Shift+Enter and IME stay editing.
           if (shortcut !== 'message-tool.send' && shortcut !== 'message-tool.send-immediately') return
           // A held Enter must never submit the draft restored after the first keypress.
-          if (event.repeat || choosing || preparingImage) {
+          if (event.repeat || blocked) {
             event.preventDefault()
             return
           }
@@ -236,6 +241,10 @@ export function AgentComposer({
           ) : interruptButton ?? sendButton}
         </div>
       </div>
+      {hint && <div className="composer-feedback" role="status">
+        <span>{hint.message}</span>
+        <button type="button" aria-label="Dismiss draft message" onClick={() => setHint(undefined)}><SemanticIcon name="action.close" size={12} /></button>
+      </div>}
       {feedback}
     </div>
     </>
