@@ -1,14 +1,15 @@
 import type { AgentExecutorConfig } from './types.js'
 import { outputProviders, type OutputSource } from '@agentmux/providers/machine-output'
+import { decodeTimings } from './decode-timing.js'
 import { NativeJsonlHistoryReader } from './native-jsonl-history-reader.js'
 import { selectOutputFiles, watchOutputRoot, type OutputFile } from './machine-output-sources.js'
-import { OUTPUT_WINDOW_MS, outputThroughput, type MachineOutputSnapshot } from './output-throughput.js'
+import { OUTPUT_WINDOW_MS, outputThroughput, type MachineOutputSnapshot, type OutputEvent } from './output-throughput.js'
 import { SESSION_HISTORY_MAX_PAGE_BYTES } from './session-history.js'
 
 const MAX_REPORTS = 2048
 
-type Amount = { at: number; outputTokens: number }
 type Fact = Exclude<ReturnType<OutputSource['project']>, undefined>
+type Amount = Omit<NonNullable<Fact>, 'responseId'>
 type Reading = {
   file: OutputFile
   source: OutputSource
@@ -26,23 +27,32 @@ function expire(reading: Reading, since: number) {
 
 function accept(reading: Reading, fact: Fact, now: number) {
   if (!fact || fact.at > Date.now()) { reading.uncertainAt = now; delete reading.baseline; return }
-  const { responseId, at, outputTokens } = fact
+  const { responseId, ...amount } = fact
+  const { at, outputTokens, inputTokens, cachedInputTokens } = amount
   if (responseId !== undefined) {
     if (at <= now - OUTPUT_WINDOW_MS) return
     const previous = reading.responses.get(responseId)
     // One report per response. Keep the latest receipt, including its bucket,
     // so a replay and an incrementally observed file project the same window.
     if (!previous && reading.responses.size >= MAX_REPORTS) { reading.uncertainAt = now; return }
-    reading.responses.set(responseId, { at, outputTokens })
+    reading.responses.set(responseId, amount)
     return
   }
   const previous = reading.baseline
-  reading.baseline = { at, outputTokens }
+  reading.baseline = amount
   // A first counter, reset or collection gap never turns into a burst of historic output.
   if (!previous || at <= now - OUTPUT_WINDOW_MS) return
   if (outputTokens < previous.outputTokens || at < previous.at || at - previous.at > OUTPUT_WINDOW_MS ||
       reading.deltas.length >= MAX_REPORTS) { reading.uncertainAt = now; return }
-  reading.deltas.push({ at, outputTokens: outputTokens - previous.outputTokens })
+  const delta: Amount = { at, outputTokens: outputTokens - previous.outputTokens }
+  if (inputTokens !== undefined && previous.inputTokens !== undefined && inputTokens >= previous.inputTokens) {
+    delta.inputTokens = inputTokens - previous.inputTokens
+    if (cachedInputTokens !== undefined && previous.cachedInputTokens !== undefined &&
+        cachedInputTokens >= previous.cachedInputTokens && cachedInputTokens - previous.cachedInputTokens <= delta.inputTokens) {
+      delta.cachedInputTokens = cachedInputTokens - previous.cachedInputTokens
+    }
+  }
+  reading.deltas.push(delta)
 }
 
 async function readFile(file: OutputFile, old: Reading | undefined, signal: AbortSignal, now: number): Promise<Reading | undefined> {
@@ -128,7 +138,8 @@ function subscription(signal: AbortSignal, executors: Executors) {
     cache = next
     const observedAt = Date.now(), start = observedAt - OUTPUT_WINDOW_MS
     const owned = new Set<string>(), providers = new Set<string>()
-    const events: (Amount & { source: string })[] = []
+    const events: OutputEvent[] = []
+    using timings = decodeTimings()
     for (const reading of next.values()) {
       const { file } = reading
       expire(reading, start)
@@ -143,7 +154,10 @@ function subscription(signal: AbortSignal, executors: Executors) {
       owned.add(source)
       providers.add(file.provider.id)
       const amounts = reading.responses.size ? reading.responses.values() : reading.deltas
-      for (const amount of amounts) events.push({ source, ...amount })
+      for (const { timingKey, ...amount } of amounts) {
+        const generationMs = timingKey && amount.outputTokens > 1 ? timings.get(timingKey) : undefined
+        events.push({ source, ...amount, ...(generationMs !== undefined && { generationMs }) })
+      }
     }
     return outputThroughput(events, observedAt, owned.size, [...providers], partial)
   }
