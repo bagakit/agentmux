@@ -1,11 +1,11 @@
 import { fixtureEpoch as _liveTailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AgentInputSubmissionReceipt, AgentTimelineItem } from '@agentmux/core'
+import type { AgentInputSubmissionReceipt, AgentInputWaitStopReceipt, AgentTimelineItem } from '@agentmux/core'
 import { MobileConversationHeaderFixture as MobileConversationSurface } from './conversation-header-fixture'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
-import { acceptedPrompt, button, click, deferred, editor, evidence, fixture, mount, mounted, paste } from './conversation-fixture'
+import { acceptedPrompt, button, click, deferred, editor, evidence, fixture, mount, mounted, paste, plainEnter } from './conversation-fixture'
 
 const draftKey = JSON.stringify(['draft', 'session-original'])
 const body = 'A distinct explicit input for the original terminal'
@@ -271,6 +271,16 @@ async function openWaitingMessage() {
   return { source, view, panel, saved: saved! }
 }
 
+function stopped(receipt: AgentInputSubmissionReceipt): AgentInputSubmissionReceipt {
+  return { ...receipt, status: 'stopped', observation: 'closed',
+    control: { state: 'stopped-before-dispatch', ref: receipt.ref, at: _liveTailFixtureEpoch(0, 0, 2) } }
+}
+
+function nextWait(receipt: AgentInputSubmissionReceipt) {
+  const ref = { ...receipt.ref, waitGeneration: receipt.ref.waitGeneration + 1 }
+  return { ...receipt, ref, control: { ...receipt.control, ref } }
+}
+
 it('resumes the exact stopped wait on the first explicit tap after the stop acknowledgement outlives its follow-up read', async () => {
   const { source, view, panel, saved } = await openWaitingMessage()
   source.stopInput.mockImplementation(async input => ({ ...input, outcome: 'stopped-before-dispatch', at: _liveTailFixtureEpoch(0, 0, 2) }))
@@ -281,10 +291,8 @@ it('resumes the exact stopped wait on the first explicit tap after the stop ackn
   expect(attempt().manualInput?.stopReceipt?.ref).toEqual(saved.ref)
   expect(source.rejoinInput).not.toHaveBeenCalled()
 
-  source.inspectInput.mockResolvedValue({ ...saved, status: 'stopped', observation: 'closed',
-    control: { state: 'stopped-before-dispatch', ref: saved.ref, at: _liveTailFixtureEpoch(0, 0, 2) } })
-  const next = { ...saved.ref, waitGeneration: saved.ref.waitGeneration + 1 }
-  source.rejoinInput.mockResolvedValue({ ...saved, ref: next, control: { ...saved.control, ref: next } })
+  source.inspectInput.mockResolvedValue(stopped(saved))
+  source.rejoinInput.mockResolvedValue(nextWait(saved))
   const reads = source.inspectInput.mock.calls.length
   await click(button(panel, '恢复原投递'))
   expect(source.inspectInput.mock.calls.slice(reads)).toEqual([[{ key: saved.key }]])
@@ -295,10 +303,25 @@ it('resumes the exact stopped wait on the first explicit tap after the stop ackn
   expect(source.stopInput).toHaveBeenCalledOnce()
 })
 
+it.each(['Enter', 'Send'])('keeps the stopped wait closed when %s submits the same draft after a missing stop read', async action => {
+  const { source, view, panel, saved } = await openWaitingMessage()
+  source.stopInput.mockImplementation(async input => ({ ...input, outcome: 'stopped-before-dispatch', at: _liveTailFixtureEpoch(0, 0, 2) }))
+  source.inspectInput.mockResolvedValueOnce(null).mockResolvedValue(stopped(saved))
+  source.rejoinInput.mockResolvedValue(nextWait(saved))
+  await click(button(panel, '停止等待'))
+  expect(panel.dataset.kind).toBe('stopped')
+  if (action === 'Enter') await plainEnter(view.element)
+  else await click(button(view.element, 'Send'))
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  expect(source.submit).toHaveBeenCalledOnce()
+  expect(editor(view.element).textContent).toBe(body)
+  await click(button(panel, '恢复原投递'))
+  expect(source.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref: saved.ref })
+})
+
 it.each(['停止等待', '继续确认'])('does not retarget the rendered %s action when a successor arrives before React commits it', async action => {
   const { source, view, panel, saved } = await openWaitingMessage()
-  const ref = { ...saved.ref, waitGeneration: saved.ref.waitGeneration + 1 }
-  const successor = { ...saved, ref, control: { ...saved.control, ref } }
+  const successor = nextWait(saved), { ref } = successor
   const previous = button(panel, action)
   source.inspectInput.mockResolvedValue(successor)
   source.rejoinInput.mockResolvedValue(successor)
@@ -314,6 +337,54 @@ it.each(['停止等待', '继续确认'])('does not retarget the rendered %s act
   else expect(source.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref, scope: 'wake-only' })
   expect(source.submit).toHaveBeenCalledOnce()
   expect(editor(view.element).textContent).toBe(body)
+})
+
+it.each(['停止等待', '继续确认', '恢复原投递'])('ignores a held %s gesture across a committed generation change and accepts a fresh tap', async action => {
+  const { source, view, panel, saved } = await openWaitingMessage()
+  const resume = action === '恢复原投递', next = nextWait(saved)
+  if (resume) await act(async () => source.emit({ type: 'agent-input', receipt: stopped(saved) }))
+  const successor = resume ? stopped(next) : next
+  source.inspectInput.mockResolvedValue(successor)
+  source.rejoinInput.mockResolvedValue(resume ? nextWait(next) : next)
+  source.stopInput.mockImplementation(async input => ({ ...input, outcome: 'stopped-before-dispatch', at: _liveTailFixtureEpoch(0, 0, 3) }))
+  const pointer = (target: Element, type: string) => act(async () => {
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', pointerId: 1, isPrimary: true, detail: 1 }))
+  })
+  const previous = button(panel, action)
+  await pointer(previous, 'pointerdown')
+  await act(async () => source.emit({ type: 'agent-input', receipt: successor }))
+  await pointer(previous, 'pointerup')
+  await pointer(previous, 'click')
+  expect(source.stopInput).not.toHaveBeenCalled()
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  const current = button(view.element, action)
+  for (const event of ['pointerdown', 'pointerup', 'click']) await pointer(current, event)
+  if (action === '停止等待') expect(source.stopInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ref: next.ref }))
+  else expect(source.rejoinInput).toHaveBeenCalledExactlyOnceWith(resume ? { ref: next.ref } : { ref: next.ref, scope: 'wake-only' })
+  expect(source.submit).toHaveBeenCalledOnce()
+})
+
+it('binds a late stop ACK to the retained original after a different message takes the draft slot', async () => {
+  const { source, view, panel, saved } = await openWaitingMessage()
+  const operationId = attempt().operationId, reply = deferred<AgentInputWaitStopReceipt>()
+  source.stopInput.mockReturnValueOnce(reply.promise)
+  await click(button(panel, '停止等待'))
+  expect(source.stopInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ref: saved.ref }))
+  const stop = source.stopInput.mock.calls[0]![0]
+  await paste(view.element, ' New message')
+  const later = editor(view.element).textContent
+  await click(button(view.element, 'Send'))
+  expect(source.submit).toHaveBeenCalledTimes(2)
+  expect(attempt().operationId).not.toBe(operationId)
+  const retained = () => getDeviceWorkface().snapshot().record.conversation.attempts.find(([, item]) => item.operationId === operationId)?.[1]
+  expect(retained()?.manualInput?.stopIntent).toEqual(stop)
+  const ack = { ...stop, outcome: 'stopped-before-dispatch' as const, at: _liveTailFixtureEpoch(0, 0, 2) }
+  await act(async () => reply.resolve(ack))
+  expect(retained()?.manualInput?.stopReceipt).toEqual(ack)
+  expect(view.element.querySelector('[data-retained="true"] .mobile-delivery-details')?.getAttribute('data-kind')).toBe('stopped')
+  expect(attempt().manualInput?.stopReceipt).toBeUndefined()
+  expect(editor(view.element).textContent).toBe(later)
+  expect(source.rejoinInput).not.toHaveBeenCalled()
 })
 
 it('keeps an old exact request on its original condition rather than upgrading its retry to manual', async () => {
