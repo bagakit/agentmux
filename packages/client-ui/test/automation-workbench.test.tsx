@@ -53,6 +53,12 @@ function key(el: HTMLElement, code: string, options: KeyboardEventInit = {}) {
     el.dispatchEvent(new KeyboardEvent('keydown', { key: code, bubbles: true, cancelable: true, ...options }))
   })
 }
+function filterRules(field: HTMLInputElement, value: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -200,6 +206,36 @@ it('distinguishes simultaneous checks with the same title and routes each to its
   expect(props.onInspect).toHaveBeenCalledExactlyOnceWith(rows[1])
 })
 
+it.each([
+  ['en', 'Reading rules…', 'No rules yet.', 'Search rules or targets', 'No matching rules.', 'Event', 'Schedule'],
+  ['zh-CN', '正在读取规则…', '还没有规则。', '搜索规则或目标', '没有匹配的规则。', '事件规则', '定时安排'],
+])('distinguishes mixed rules from schedules in %s', async (locale, loading, empty, search, none, event, schedule) => {
+  props.locale = locale
+  props.hosts = [{ hostId: 'host-a', label: 'Station', loading: true }]
+  draw()
+  expect(find('.aw-empty p').textContent).toBe(loading)
+  props.hosts = [host('host-a', [])]
+  draw()
+  expect(find('.aw-empty p').textContent).toBe(empty)
+  const mention = rule('Mentions', 'host-a', {
+    ref: { kind: 'event', hostId: 'host-a', homeRef: 'home', subscriptionId: 'source', event: 'mention' },
+    ruleLabel: 'When mentioned',
+  })
+  props.hosts = [host('host-a', [rule('Morning'), mention])]
+  draw()
+  expect(all('.aw-eta small').map(item => item.textContent)).toEqual([schedule, event])
+  await click(find('.aw-filter-button'))
+  const field = find('input[type=search]') as HTMLInputElement
+  expect(field.getAttribute('aria-label')).toBe(search)
+  expect(field.placeholder).toBe(search)
+  filterRules(field, 'Mentions')
+  await click(find('.aw-rule'))
+  expect(props.onInspect).toHaveBeenCalledExactlyOnceWith(mention)
+  key(find('.aw-detail button'), 'Escape')
+  filterRules(field, 'unrelated')
+  expect(find('.aw-empty p').textContent).toBe(none)
+})
+
 it('keeps the loaded scope explicit and never turns failed coverage into a confirmed empty inventory', async () => {
   props.hosts = [{ hostId: 'disconnected', label: 'Station', issue: 'Link unavailable' }]
   draw()
@@ -222,10 +258,7 @@ it('filters by name and host, preserving the query on Escape from an open detail
   draw()
   await click(action('Search and filter'))
   const input = find('input[type=search]') as HTMLInputElement
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'beta')
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  filterRules(input, 'beta')
   expect(all('.aw-rule')).toHaveLength(1)
   await click(find('.aw-rule'))
   expect(props.onInspect).toHaveBeenCalledWith(b)
@@ -361,7 +394,10 @@ it('bounds projection by loaded rows and reads no source while switching views',
 
 it('shows first preparation and clock issues separately from occurrence history', async () => {
   const held = rule('Waiting', 'host-a', { state: 'paused', issue: 'preparation-unconfirmed' })
-  const invalid = rule('Clock', 'host-a', { issue: 'invalid-time' })
+  const invalid = rule('Clock', 'host-a', {
+    ref: { kind: 'progress', hostId: 'host-a', agentId: 'agent', loopId: 'loop' },
+    issue: 'invalid-time',
+  })
   const manual = rule('Manual', 'host-a', { state: 'paused' })
   props.hosts = [host('host-a', [held, invalid, manual])]
   draw()
@@ -501,10 +537,7 @@ it('clears a search without silently expanding the selected recipient or the bat
   await click(find('.aw-directory [data-level=item]'))
   await click(action('Search and filter'))
   const search = find('input[type=search]') as HTMLInputElement
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'alpha')
-    search.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  filterRules(search, 'alpha')
   await click(action('Search and filter'))
   await click(action('Clear filters'))
   expect(all('.aw-rule')).toHaveLength(1)
