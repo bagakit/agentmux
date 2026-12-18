@@ -183,6 +183,7 @@ it('transfers to a category Project and reopens the same directory from its Topi
     graph.resources['space:' + category.spaceId] = categoryResource(category)
   }
   graph.bindings.push({ spaceId: otherSpace.spaceId, zoneId })
+  graph.bindings.push({ spaceId: topicCategory.spaceId, zoneId })
   await spatialStore.commit({ expectedRevision: current.revision, graph })
   seedTopicNavigation()
   const config = { ...topicConfig, workspaces: [topicWorkspace, workspace] }
@@ -191,7 +192,7 @@ it('transfers to a category Project and reopens the same directory from its Topi
     workbenchSpaceSelection: { spaceId, zoneId, workspaceId: workspace.id, groupId: 'group', tabId: null, regionId: null, topicId: null } })
   await act(async () => root.render(<ProjectTopicLifecycleDialog target={{ spaceId, zoneId, topicId, title: 'Research' }} action="transfer" onClose={close} />))
   const destination = () => document.querySelector<HTMLSelectElement>('[aria-label="Destination Project"]')!
-  await vi.waitFor(() => expect(Array.from(destination().options, option => option.value)).toEqual(['', topicCategory.spaceId]))
+  await vi.waitFor(() => expect(Array.from(destination().options, option => option.value)).toEqual(['', otherSpace.spaceId, topicCategory.spaceId]))
   await act(async () => {
     destination().value = topicCategory.spaceId
     destination().dispatchEvent(new Event('change', { bubbles: true }))

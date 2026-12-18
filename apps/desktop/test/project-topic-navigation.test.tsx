@@ -1,8 +1,12 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
-import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
+import { addProjectTopic, projectCatalog, projectTopicZoneId } from '@agentmux/core/spatial-graph'
+import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { SpaceTopicsTree } from '../src/renderer/src/components/SpaceTopicsTree'
 import { WorkspaceTopicsPanel } from '../src/renderer/src/components/WorkspaceTopicsPanel'
@@ -11,7 +15,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { desktopSelection, resolveWorkbenchOccurrenceSelection, workbenchObjectLayout, workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { createWorkspaceAgentListSelector } from '../src/renderer/src/lib/workspace-agent-scope'
 import { focusWorkfaceDirectory } from '../src/renderer/src/lib/focus-workfaces'
-import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
+import { desktopBindingsFromSpatial, desktopSpatialGraph, DesktopSpatialPersistence } from '../src/renderer/src/lib/desktop-spatial-state'
 import { desktopProjectCatalog, openDirectoryTopic } from '../src/renderer/src/lib/project-topic-navigation'
 import { useAppStore } from '../src/renderer/src/store'
 import { directoryIdentity, originalTopicAddress, spatialSources, topicSpatialAddress, workspaceZoneId } from '../src/shared/space-addresses'
@@ -39,6 +43,43 @@ beforeEach(() => {
     scratchTopicSnapshots: { [topicWorkspace.id]: { ...state.scratchTopicSnapshots[topicWorkspace.id]!, topics: [original] } } })
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([original])
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
+})
+
+it.each(['workspaceId', 'directoryPath', 'confirmed', 'absent', 'invalid'])('keeps the original directory Topic descriptor through a layout save and cold read (%s)', async field => {
+  const state = useAppStore.getState()
+  const graph = desktopSpatialGraph(state, [original])
+  const key = 'zone:' + zoneId
+  const descriptor = graph.resources[key] as Record<string, string>
+  if (field === 'workspaceId') descriptor.workspaceId = 'other-workspace'
+  if (field === 'directoryPath') descriptor.directoryPath = fixturePath('another-directory')
+  if (field === 'absent') delete graph.resources[key]
+  if (field === 'invalid') graph.resources[key] = null
+  const directory = await mkdtemp(join(tmpdir(), 'project-layout-'))
+  const path = join(directory, 'spatial.json')
+  const storage = new AgentMuxSpatialStateStore(path)
+  const warnings = vi.fn()
+  const client = new DesktopSpatialPersistence({ read: () => storage.readForLayout(), commit: payload => storage.commit(payload),
+    onChange: listener => storage.subscribe(listener) }, warnings)
+  onTestFinished(async () => {
+    client.dispose()
+    await rm(directory, { recursive: true, force: true })
+  })
+  await storage.commit({ expectedRevision: 0, graph })
+  const before = (await client.read())!
+  await client.bootstrap(before.graph)
+  const owner = projectCatalog(before.graph).topics.find(item => item.zoneId === zoneId)!.ownerSpaceId
+  expect(owner).toBe(field === 'confirmed' || field === 'absent' ? spaceId : null)
+  const observed = { ...state, spaceZoneBindings: desktopBindingsFromSpatial(before.graph, state.config),
+    layouts: { ...state.layouts, [folder.id]: createWorkspaceLayout('rearranged') } }
+  const desktop = desktopProjectCatalog(observed).byZone.get(zoneId)?.ownerSpaceId
+  client.stage(client.capture(observed))
+  await client.flush()
+  const saved = (await new AgentMuxSpatialStateStore(path).read())!
+  expect(saved.graph.layouts[folder.id]!.activeGroupId).toBe('rearranged')
+  expect(warnings).not.toHaveBeenCalled()
+  expect(saved.graph.resources[key]).toEqual(before.graph.resources[key])
+  expect(projectCatalog(saved.graph).topics.find(item => item.zoneId === zoneId)?.ownerSpaceId).toBe(owner)
+  expect(desktop).toBe(owner)
 })
 
 it('restores the managed owner independently of a shared description and the original content identity', () => {
