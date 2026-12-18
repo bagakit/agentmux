@@ -1,7 +1,7 @@
 import { demandAgentReferenceKey, demandAgentReferenceLabel, mergeDemandAgentReferences } from '@agentmux/demand/relations'
 import { SearchInput } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { agentSessionPresentationIndex } from '../lib/session-presentation'
@@ -90,6 +90,13 @@ export function GlobalBoardSurface() {
   const assigneeIds = assigneeEntries.filter((_value, index) => index % 2 === 0)
   const assigneeName = (id: string) => { const index = assigneeIds.indexOf(id); return index < 0 ? `${id} · Unavailable` : assigneeEntries[index * 2 + 1]! }
   const [historyLimit, setHistoryLimit] = useState(() => resolveGoalsPreferences(config?.goals).showFinished ? historyPageSize : 0)
+  const [matchLimit, setMatchLimit] = useState(historyPageSize)
+  const collectionRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    setMatchLimit(historyPageSize)
+    // A shorter result can clamp the old scroll position to its bottom and immediately load another page.
+    if (collectionRef.current) collectionRef.current.scrollTop = 0
+  }, [query, stageFilter, statusFilter, projectFilter, routingFilter, assigneeFilter])
   const [moteErrors, setMoteErrors] = useState<Record<string, { message: string; mode: 'open' | Exclude<GoalDiscussionTaskMode, 'grounding'> }>>({})
   const [motePending, setMotePending] = useState<Record<string, 'open' | GoalDiscussionTaskMode>>({})
   const selectedMotePending = selectedDemandId ? motePending[selectedDemandId] : undefined
@@ -131,16 +138,21 @@ export function GlobalBoardSurface() {
   const visibleDemands = useMemo(() => groups.flatMap(group => group.goals), [groups])
   const history = useMemo(() => (stageFilter ? allGroups.find(group => group.stage === stageFilter)?.goals ?? [] : scopedDemands)
     .filter(goal => freshness.get(goal.id)?.stage === 'history'), [allGroups, freshness, scopedDemands, stageFilter])
-  const firstHistoryPage = stageFilter === 'finished' || statusFilter === 'done' || statusFilter === 'cancelled' || query.trim() ? historyPageSize : 0
-  const shownHistory = useMemo(() => history.slice(0, Math.max(historyLimit, firstHistoryPage)), [history, historyLimit, firstHistoryPage])
-  function loadHistory() { setHistoryLimit(limit => Math.min(history.length, Math.max(limit, firstHistoryPage) + historyPageSize)) }
+  // Automatic history matches have their own page so they never expand the unfiltered view.
+  const showMatches = stageFilter === 'finished' || statusFilter === 'done' || statusFilter === 'cancelled' || Boolean(query.trim())
+  const pageLimit = showMatches ? matchLimit : historyLimit
+  const shownHistory = useMemo(() => history.slice(0, pageLimit), [history, pageLimit])
+  function loadHistory() {
+    const setLimit = showMatches ? setMatchLimit : setHistoryLimit
+    setLimit(limit => Math.min(history.length, limit + historyPageSize))
+  }
   function loadHistoryFromButton() {
     const first = history[shownHistory.length]
     loadHistory()
     if (first) requestAnimationFrame(() => surfaceRef.current?.querySelector<HTMLElement>(`[data-demand-id="${CSS.escape(first.id)}"]`)?.focus())
   }
   const columns = useMemo(() => goalBoardColumns(visibleDemands, statusFilter), [visibleDemands, statusFilter])
-  const summaryGroups = defaultGroups.filter(group => group.stage !== 'finished')
+  const summaryGroups = groups.filter(group => group.stage !== 'finished')
   // A Goal that was already shown and moved group because its facts changed gets one short cue.
   const shownStages = useRef(new Map<string, GoalStage>())
   const [changedStages, setChangedStages] = useState<Set<string>>(() => new Set())
@@ -332,7 +344,7 @@ export function GlobalBoardSurface() {
         }}
         onShowGoals={() => { setView('list'); queueMicrotask(() => surfaceRef.current?.querySelector<HTMLButtonElement>('[data-surface-mode="list"]')?.focus()) }}
         onClearConditions={() => { setTicketQuery(''); setTicketProject('all'); searchRef.current?.focus() }} /> : <>
-        <div className={`goals-collection goals-collection--${view}`} data-goals-density={compactGoals ? 'compact' : 'regular'} role="region" aria-label="Global goals" onScroll={event => {
+        <div ref={collectionRef} className={`goals-collection goals-collection--${view}`} data-goals-density={compactGoals ? 'compact' : 'regular'} role="region" aria-label="Global goals" onScroll={event => {
           const scroller = event.currentTarget
           if (scroller.scrollTop > 0 && shownHistory.length < history.length && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 100) loadHistory()
         }}>
