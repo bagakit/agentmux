@@ -1,4 +1,5 @@
 import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
+import { deriveObjectId } from '@agentmux/core/object-id'
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { appendFileSync } from 'node:fs'
@@ -55,6 +56,39 @@ async function fixture() {
   return { io, goals, spatial, primary, rpc, socketPath: server.path }
 }
 
+async function closeDiscussionView(spatial: AgentMuxSpatialStateStore, tabId: string, regionId: string) {
+  const { graph, revision } = (await spatial.read())!
+  await spatial.commit({ expectedRevision: revision, allowEntityRemoval: true, graph: {
+    ...graph, tabs: graph.tabs.filter(item => item.tabId !== tabId), regions: graph.regions.filter(item => item.regionId !== regionId),
+    tabLayouts: { 'primary-tab': graph.tabLayouts['primary-tab']! },
+    layouts: { [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('group', ['primary-tab']) }
+  } })
+}
+
+it.each(['discussion', 'new-agent'] as const)('reads the original %s creation check after its view closes and refuses another Goal', async route => {
+  const { rpc, io, goals, spatial } = await fixture()
+  const goalId = 'original-check', otherId = 'different-check'
+  for (const id of [goalId, otherId]) await seedStoredDemand(goals.demands, { id, title: 'Check the result' })
+  const check = { goalId, mode: 'grounding' as const, operationId: 'original-inspection',
+    ...(route === 'new-agent' ? { verificationTarget: { kind: 'new-agent' as const, spaceId: 'space', zoneId: 'zone', executorId: 'claude' } } : {}) }
+  const result = await rpc.call('goal.discuss', check)
+  if (result.receipt.route !== 'discussion' || !result.receipt.agentSessionId) throw Error('Expected a confirmed creation')
+  const { tabId, regionId, agentSessionId } = result.receipt
+  const created = await io.core.inspectAgentCreation(agentSessionId)
+  if (created.kind !== 'agent' || !created.creation?.createdRun) throw Error('Expected an original creation Run')
+  const before = await goals.demands.snapshot(), writes = [...io.writes], starts = io.start.mock.calls.length
+  const proof = { hostId: 'local', agentSessionId, operationId: created.creation.createOperationId, expectedRun: created.creation.createdRun,
+    evidence: 'creation-input' as const }
+  await expect(rpc.call('goal.participation.confirm', { ...proof, goalId: otherId })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(await goals.demands.snapshot()).toEqual(before)
+  await closeDiscussionView(spatial, tabId, regionId)
+  expect((await rpc.call('goal.discuss', check)).receipt).toEqual(result.receipt)
+  expect(await goals.demands.snapshot()).toEqual(before)
+  expect(io.start).toHaveBeenCalledTimes(starts)
+  expect(io.writes).toEqual(writes)
+  expect(io.stop).not.toHaveBeenCalled()
+})
+
 it('keeps one manager role on the first Goal discussion and delivers only the requested context on reuse', async () => {
   const f = await fixture(), goalId = 'original-discussion'
   await seedStoredDemand(f.goals.demands, { id: goalId, title: 'Original Goal', description: 'Retain the initial evidence.' })
@@ -69,7 +103,7 @@ it('keeps one manager role on the first Goal discussion and delivers only the re
   const first = (await f.io.core.sessionTimeline(sessionId)).items
   const context = first.find(item => item.kind === 'system_message')!.content
   expect(context).toContain(initial.agentMuxNote)
-  expect(context.split('Goal role: manager')).toHaveLength(2)
+  expect(context?.split('Goal role: manager')).toHaveLength(2)
   expect(first.find(item => item.kind === 'user_message')?.content).toBe('Clarify this existing Goal.')
 
   const next = { ...request, operationId: 'clarify-again' }
@@ -205,6 +239,48 @@ async function supervisor(f: Awaited<ReturnType<typeof fixture>>) {
     credentials: { agentSessionId: f.primary.agentSessionId, capability: capability! } })
   cleanup.push(() => rpc.dispose()); return rpc
 }
+
+it.each(['current', 'legacy'] as const)('keeps an authenticated Agent verification on its original message, author Run and recipient (%s)', async version => {
+  const original = await fixture(), caller = await supervisor(original), { goals, io, rpc, primary } = original
+  const goalId = 'agent-verification'
+  await seedStoredDemand(goals.demands, { id: goalId, title: 'Check the result' })
+  const opened = await rpc.call('goal.discuss', { goalId, mode: 'open', operationId: 'open-verification' })
+  if (opened.receipt.route !== 'discussion' || !opened.receipt.agentSessionId) throw Error('Expected an original discussion')
+  const { agentSessionId, tabId, regionId } = opened.receipt
+  const recipient = io.core.agentSession(agentSessionId)
+  const target = { kind: 'agent' as const, hostId: 'local', agentSessionId, tabId, regionId }
+  const request = { goalId, mode: 'grounding' as const, operationId: 'agent-check' }
+  await expect(caller.call('goal.discuss', { ...request, verificationTarget: target })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect((await goals.demands.get(goalId))!.discussionInputs).toBeUndefined()
+  if (version === 'legacy') {
+    const operationId = request.operationId, text = 'Original verification request'
+    await goals.demands.prepareDiscussionInput(goalId, { operationId, hostId: target.hostId, agentSessionId, mode: request.mode,
+      runId: recipient.run.runId, afterSubmissionId: null, callerAgentSessionId: primary.agentSessionId, prompt: 'Inspect', agentMuxNote: text })
+    await expect(caller.call('goal.discuss', request)).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
+    expect(await io.core.readMessage({ operationId })).toBeNull()
+    await caller.call('agent.send', { operationId, messageId: deriveObjectId('goal-discussion-message', operationId),
+      correlationId: deriveObjectId('goal-discussion-grounding', goalId), target: { kind: 'agent-session', agentSessionId },
+      expectedRun: recipient.run, text, execution: 'immediate', sourceChannel: 'api' })
+  }
+  const originalInput = await caller.call('goal.discuss', request).catch(error => {
+    expect(error).toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
+  })
+  const message = await io.core.readMessage({ operationId: request.operationId })
+  expect(message?.envelope).toMatchObject({ senderSessionId: primary.agentSessionId, senderRunId: primary.run.runId,
+    recipientSessionId: agentSessionId, recipientRunId: recipient.run.runId })
+  const key = { kind: 'message' as const, agentSessionId, expectedRun: recipient.run, messageId: message!.envelope.messageId }
+  await vi.waitFor(async () => expect((await io.core.inspectAgentPromptSubmission(key))?.admission?.acknowledged).toBe(true))
+  const writes = [...io.writes]
+  await closeDiscussionView(original.spatial, tabId, regionId)
+  await expect(rpc.call('goal.discuss', request)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  const confirmed = await caller.call('goal.discuss', request)
+  expect(confirmed.receipt).toMatchObject({ agentSessionId })
+  if (originalInput) expect(confirmed.receipt).toEqual(originalInput.receipt)
+  expect(confirmed.goal.participations).toMatchObject([{ agentSessionId, operationId: request.operationId }])
+  expect((await io.core.readMessage({ operationId: request.operationId }))?.sequence).toBe(message?.sequence)
+  expect(await io.core.inspectAgentPromptSubmission({ kind: 'prompt', agentSessionId, expectedRun: recipient.run, submissionId: request.operationId })).toBeNull()
+  expect(io.writes).toEqual(writes)
+})
 
 it('a planning request refuses missing management and self-request before any Goal or Core input changes', async () => {
   const f = await fixture(), goalId = 'planning-without-manager'

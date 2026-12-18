@@ -200,6 +200,23 @@ it('rejects another Agent caller and keeps the original Goal unchanged', async (
   await expect(f.owner.confirm(f.input, { caller: { agentSessionId: 'another-session', capability: 'another-capability' } })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   expect((await f.demands.get(f.input.goalId))!.participations).toEqual([])
 })
+it('rejects an acknowledged input borrowed by another Goal without consulting an execution endpoint', async () => {
+  const original = await fixture(), { goalId, hostId, agentSessionId, expectedRun } = original.input
+  const operationId = 'original-prompt', prompt = 'Inspect the original Goal', agentMuxNote = 'Original platform context'
+  await seedStoredDemand(original.demands, { id: 'other-goal', title: 'Other Goal' })
+  await original.demands.prepareDiscussionInput(goalId, { operationId, mode: 'grill', hostId, agentSessionId,
+    runId: expectedRun.runId, afterSubmissionId: null, prompt, agentMuxNote })
+  original.setReceipt({ agentSessionId, run: expectedRun, admission: { submissionId: operationId, acknowledged: true,
+    inputKey: { kind: 'prompt', agentSessionId, expectedRun, submissionId: operationId },
+    intent: { run: expectedRun, message: { userContent: prompt, systemContext: agentMuxNote, authorHuman: true } } } })
+  const proof = { goalId, hostId, agentSessionId, expectedRun, operationId, evidence: 'prompt-input' as const }
+  const before = await original.demands.snapshot()
+  await expect(original.owner.confirm({ ...proof, goalId: 'other-goal' }, context)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(await original.demands.snapshot()).toEqual(before)
+  const accepted = await original.owner.confirm(proof, context)
+  expect(accepted.goal.participations).toMatchObject([{ hostId, agentSessionId, operationId }])
+  expect(await original.owner.confirm(proof, context)).toEqual(accepted)
+})
 it('checks the original Goal version at the actual Store commit after asynchronous provenance work', async () => {
   const f = await fixture()
   f.beforeSource(async () => { await f.demands.update(f.input.goalId, { title: 'Later user edit' }) })
