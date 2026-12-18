@@ -48,7 +48,7 @@ export const AgentObservationToolkit = memo(function AgentObservationToolkit({ p
   const { scope } = preferences
   const key = JSON.stringify(scope)
   return scope.kind === 'focus' || scope.kind === 'session'
-    ? <SessionObservation key={key} {...view} active={active} revision={revision} scope={scope} metricName={resolveAgentObservationMetric(preferences)} />
+    ? <SessionObservation key={key} {...view} active={active} revision={revision} scope={scope} open={open} metricName={resolveAgentObservationMetric(preferences)} />
     : <FleetObservation key={key} {...view} active={active} revision={revision} scope={scope} />
 })
 
@@ -77,8 +77,8 @@ function FleetObservation({ scope, active, revision, ...view }: ReaderProps & { 
   </Observation>
 }
 
-function SessionObservation({ scope, active, revision, metricName, ...view }: ReaderProps & {
-  scope: Individual; metricName: AgentObservationPreferences['metric']
+function SessionObservation({ scope, active, revision, open, metricName, ...view }: ReaderProps & {
+  scope: Individual; open: boolean; metricName: AgentObservationPreferences['metric']
 }) {
   const agent = useAppStore(useShallow(state => {
     const sessionId = state.agentFocus.execution.sessionId
@@ -150,26 +150,27 @@ function SessionObservation({ scope, active, revision, metricName, ...view }: Re
     : completed && !live && (!turnId || completed.id === turnId) && (!usage?.turn || completed.id === usage.turn.id) ? wall : measured
   const decode = completed?.decode
   const decoding: ToolkitStatusMetric = {
-    id: 'throughput', label: 'Decode · first response', shortLabel: 'Decode',
+    id: 'throughput', label: 'Decode estimate · first response', shortLabel: 'Decode',
     value: decode ? '≈' + format.format(decode.measuredTokens * 1000 / decode.measuredMs) + ' tok/s' : null,
     detail: decode ? count.format(decode.measuredTokens) + ' tokens after first token / ' + format.format(decode.measuredMs / 1000) + 's' :
       !usage ? detail : 'No matching first-token and response timing.'
   }
+  const showFleet = (metricName === 'fleet' || open) && active && !!usage && offline !== key
   const [now, setNow] = useState(0)
   useEffect(() => {
-    if (!active || metricName !== 'fleet' || offline === key) return
+    if (!showFleet) return
+    setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), OUTPUT_BUCKET_MS)
     return () => clearInterval(timer)
-  }, [active, metricName, offline, key])
-  const sample = metricName === 'fleet' && offline !== key && usage && current?.receivedAt !== undefined && providerId && nativeSessionId
+  }, [showFleet])
+  const sample = showFleet && usage && current?.receivedAt !== undefined && providerId && nativeSessionId
     ? fleetOutput([{ usage, receivedAt: current.receivedAt, source: nativeSessionId, provider: providerId }],
       Math.max(now, current.receivedAt), false) : undefined
-  const metric = metricName === 'fleet' ? fleetMetric(agent?.label ?? 'Session', sample, offline === key ? 'Automatic updates unavailable. Retrying…' : !usage ? detail : undefined)
-    : metricName === 'decode' ? decoding : sessionMetric
+  const fleet = fleetMetric(agent?.label ?? 'Session', sample, offline === key ? 'Automatic updates unavailable. Retrying…' : !usage ? detail : undefined)
+  const metric = metricName === 'fleet' ? fleet : metricName === 'decode' ? decoding : sessionMetric
   return <Observation {...view} metric={metric}>
         <p className="performance-note">{agent ? [scope.kind === 'session' ? 'Pinned' : 'Focused', agent.label, agent.providerLabel, agent.hostId].join(' · ') : detail}</p>
-        {offline === key && metricName !== 'fleet' && <p className="performance-note">Automatic updates unavailable. Retrying…</p>}
-        {metricName === 'fleet' && <FleetOutput sample={sample} metric={metric} />}
+        {metricName === 'fleet' && <FleetOutput sample={sample} metric={fleet} />}
         {turn && <section className="usage-speed" aria-label="Active output estimate">
           <div className="usage-speed__head"><span>{turn.ended ? 'Measured average' : paused ? 'Waiting' : 'Recent speed'}</span>
             <strong>{measured.value ?? '—'}</strong></div>
@@ -183,5 +184,6 @@ function SessionObservation({ scope, active, revision, metricName, ...view }: Re
         <ToolkitStatusMetricDetails metrics={[{ ...decoding, id: 'decode' }, wall]} />
         {decode && <p className="performance-note">Decode estimates the first response of the last completed turn. Transport and batching can affect it.</p>}
         {completed && <p className="performance-note">Turn time includes tools, approvals and network waits.</p>}
+        {agent && metricName !== 'fleet' && <FleetOutput sample={sample} metric={fleet} />}
   </Observation>
 }

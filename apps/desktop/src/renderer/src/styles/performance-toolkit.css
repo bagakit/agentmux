@@ -374,6 +374,11 @@ div.performance-run-summary { display:flex; cursor:default; }
 .usage-speed dl > div + div { border-left: 1px solid var(--line); padding-left: var(--sp-4); }
 .usage-speed dt { color: var(--text-2); font-size: var(--fs-meta); }
 .usage-speed dd { margin: 2px 0 0; font-size: var(--fs-title); font-weight: 550; }
+.usage-speed .usage-rates { grid-template-columns: 1fr; gap: var(--sp-3); }
+.usage-speed .usage-rates > div { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-1) var(--sp-2); align-items: baseline; padding: 0; border: 0; }
+.usage-rates dt { color: var(--text); font-size: var(--fs-body); }
+.usage-rates dd { margin: 0; }
+.usage-rates dd:last-child { grid-column: 1 / -1; color: var(--text-2); font-size: var(--fs-meta); font-weight: 400; }
 /* Stretching a normalized path changes the dash length of its non-scaling stroke. */
 .usage-speed .performance-trend__line { stroke-dasharray: none; animation: none; }
 .usage-speed .performance-trend { height: 68px; }

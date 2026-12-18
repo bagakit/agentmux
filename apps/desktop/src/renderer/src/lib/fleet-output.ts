@@ -1,5 +1,5 @@
 import type { AgentModelUsage } from '@agentmux/core'
-import { AGENT_OBSERVATION_TOOL_ID, OUTPUT_BUCKET_MS, OUTPUT_WINDOW_MS, outputThroughput, type MachineOutputSnapshot } from '@agentmux/core/output-throughput'
+import { AGENT_OBSERVATION_TOOL_ID, OUTPUT_BUCKET_MS, OUTPUT_WINDOW_MS, outputThroughput, type MachineOutputSnapshot, type OutputEvent } from '@agentmux/core/output-throughput'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { api } from './api'
@@ -10,7 +10,7 @@ type Report = { source: string; provider: string; usage: AgentModelUsage; receiv
 /** Project ages onto one clock. Host wall clocks may disagree. Never turn
  * an unattributable completed-turn total into a response in this window. */
 export function fleetOutput(reports: Report[], now: number, partial: boolean) {
-  const events: { at: number; outputTokens: number; source: string }[] = []
+  const events: OutputEvent[] = []
   const providers: string[] = []
   for (const { source, provider, usage, receivedAt } of reports) {
     let known = false, coversStart = false
@@ -18,7 +18,7 @@ export function fleetOutput(reports: Report[], now: number, partial: boolean) {
       if (response.at === undefined || response.at > usage.observedAt) { partial = true; continue }
       const at = receivedAt - (usage.observedAt - response.at)
       if (at <= now - OUTPUT_WINDOW_MS) coversStart = true
-      events.push({ source, at, outputTokens: response.outputTokens })
+      events.push({ ...response, source, at })
       known = true
     }
     if (known) providers.push(provider)

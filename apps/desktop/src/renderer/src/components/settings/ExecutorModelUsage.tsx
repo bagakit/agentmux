@@ -52,7 +52,7 @@ function UsageSnapshot({ hostId, executorId, providerId }: Scope) {
         snapshot.sampled > 0 && snapshot.covered + ' of ' + snapshot.sampled + ' sampled ' +
           (snapshot.sampled === 1 ? 'source' : 'sources') + ' reported counts',
         snapshot.total > snapshot.sampled && 'Latest ' + snapshot.sampled + ' of ' + snapshot.total + ' sources',
-        snapshot.sampled > 0 && 'Up to ' + usageWindow + ' recent records each',
+        snapshot.sampled > 0 && 'Up to ' + usageWindow + ' recent responses each',
         snapshot.shared > 0 && snapshot.shared + ' shared ' + (snapshot.shared === 1 ? 'source' : 'sources') + ' excluded',
         snapshot.unknown > 0 && snapshot.unknown + (snapshot.unknown === 1 ? ' session' : ' sessions') + ' without a confirmed source'
       ].filter(Boolean).join(' · ')}</small>
