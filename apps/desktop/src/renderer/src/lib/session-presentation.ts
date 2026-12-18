@@ -2,7 +2,7 @@ import { agentPresentationState, agentStatusLabel } from '@agentmux/client-ui/ag
 import { observeAgent } from '@agentmux/core/agent-status'
 import { agentObservationInput, observeAgentSession } from './agent-observation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
-import type { AppConfig, SessionSnapshot } from '../../../shared/contracts'
+import type { AgentSessionRecoveryCandidate, AppConfig, SessionSnapshot } from '../../../shared/contracts'
 import type { AgentCatalogEntry, AgentStatus } from '@agentmux/core'
 import { isNeedsYouState } from '@agentmux/client-ui/attention-vocabulary'
 import { focusLaneForSession } from './agent-focus'
@@ -227,6 +227,75 @@ export function createSessionWorkfaceSelector(sessionId: string, visible: boolea
 
 function isTakeoverPresentation(session: SessionSnapshot): boolean {
   return session.kind === 'agent' && Boolean(session.creation?.takeover)
+}
+
+type Candidates = AgentSessionRecoveryCandidate[]
+type CandidateIndex = {
+  sessions: Map<string, AgentSessionRecoveryCandidate>
+  directories: Map<string, Set<AgentSessionRecoveryCandidate>>
+}
+const candidateIndexes = new WeakMap<Candidates, CandidateIndex>()
+const candidateKey = (hostId: string, value: string) => JSON.stringify([hostId, value])
+
+function addCandidate(index: CandidateIndex, candidate: AgentSessionRecoveryCandidate) {
+  const { hostId, agentSessionId, workspacePath } = candidate
+  index.sessions.set(candidateKey(hostId, agentSessionId), candidate)
+  const path = candidateKey(hostId, workspacePath)
+  let rows = index.directories.get(path)
+  if (!rows) index.directories.set(path, rows = new Set())
+  rows.add(candidate)
+}
+
+function indexOfCandidates(candidates: Candidates): CandidateIndex {
+  const cached = candidateIndexes.get(candidates)
+  if (cached) return cached
+  const index: CandidateIndex = { sessions: new Map(), directories: new Map() }
+  for (const candidate of candidates) addCandidate(index, candidate)
+  candidateIndexes.set(candidates, index)
+  return index
+}
+
+export function recoveryCandidateFor(candidates: Candidates, hostId: string, agentSessionId: string) {
+  return indexOfCandidates(candidates).sessions.get(candidateKey(hostId, agentSessionId))
+}
+
+export function replaceRecoveryCandidate(candidates: Candidates, previous: AgentSessionRecoveryCandidate, next?: AgentSessionRecoveryCandidate) {
+  const position = candidates.indexOf(previous)
+  if (position < 0) return candidates
+  const result = candidates.slice()
+  if (next) result[position] = next
+  else result.splice(position, 1)
+  const index = candidateIndexes.get(candidates)
+  if (!index) return result
+  candidateIndexes.delete(candidates)
+  const key = candidateKey(previous.hostId, previous.workspacePath)
+  const rows = index.directories.get(key)!
+  rows.delete(previous)
+  if (!rows.size) index.directories.delete(key)
+  index.sessions.delete(candidateKey(previous.hostId, previous.agentSessionId))
+  if (next) addCandidate(index, next)
+  candidateIndexes.set(result, index)
+  return result
+}
+
+export function createRecoveryCandidateSelector(hostId: string, paths: readonly string[], ids: readonly string[]) {
+  const directories = paths.map(path => candidateKey(hostId, path))
+  const subjects = ids.map(id => candidateKey(hostId, id))
+  let previous: Candidates | undefined
+  let selected: Candidates = []
+  return ({ recoveryCandidates }: { recoveryCandidates: Candidates }) => {
+    if (previous === recoveryCandidates || !directories.length && !subjects.length) return selected
+    previous = recoveryCandidates
+    const index = indexOfCandidates(recoveryCandidates)
+    const own = new Set<AgentSessionRecoveryCandidate>()
+    for (const key of directories) for (const row of index.directories.get(key) ?? []) own.add(row)
+    for (const key of subjects) {
+      const row = index.sessions.get(key)
+      if (row) own.add(row)
+    }
+    selected = [...own]
+    return selected
+  }
 }
 
 export function sessionTakeoverPresentations(sessions: readonly SessionSnapshot[]): readonly AgentSessionSnapshot[] {

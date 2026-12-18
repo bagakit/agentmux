@@ -3,6 +3,7 @@ import type {
   AgentLaunchResult,
   AppConfig,
   AgentSessionControl,
+  AgentSessionRecoveryCandidate,
   AgentTimelineSnapshot,
   RuntimeEvent,
   RuntimeEndpointWarning,
@@ -35,12 +36,11 @@ import {
   type WorkbenchTab
 } from './workbench-tabs'
 import { isSessionSurface } from './workbench-surface-kinds'
-import { agentSessionPresentationIndex, replaceSessionPresentationAt, retainAgentPresentationPositions, uniqueSessionPresentation } from './session-presentation'
+import { agentSessionPresentationIndex, recoveryCandidateFor, replaceRecoveryCandidate, replaceSessionPresentationAt, retainAgentPresentationPositions, uniqueSessionPresentation } from './session-presentation'
 import { shallow } from 'zustand/shallow'
 import { applyCapturedTimelineAppendPreview, applyCapturedTimelinePresentation, compactCapturedTimeline,
   type CapturedTimelinePresentation } from './captured-timeline-presentation'
 import { patchSessionTimelines, preserveTimelineInputs } from './session-timeline-patch'
-import { advanceRecoveryCandidate, observeRecoveryCandidate } from './session-recovery-candidates'
 
 export type SessionViewMode = 'terminal' | 'activity'
 
@@ -765,6 +765,73 @@ function reuseMembershipMetadata(session: SessionSnapshot, next: SessionSnapshot
   return configValuesEqual(candidate, next) ? candidate : next
 }
 
+type Candidates = AgentSessionRecoveryCandidate[]
+
+export function membershipRecoveryCandidates(previous: Candidates, snapshot: RuntimeSnapshot, sessions: SessionSnapshot[],
+  accepts: (hostId: string) => boolean, complete: (hostId: string) => boolean): Candidates {
+  if (!previous.length && !snapshot.recoveryCandidates.length) return previous
+  const address = (hostId: string, agentSessionId: string) => JSON.stringify([hostId, agentSessionId])
+  const incoming = new Map<string, AgentSessionRecoveryCandidate>()
+  const observed = agentSessionPresentationIndex(sessions)
+  for (const candidate of snapshot.recoveryCandidates) {
+    const { hostId, agentSessionId } = candidate
+    if (!accepts(hostId)) continue
+    const live: readonly Extract<SessionSnapshot, { kind: 'agent' }>[] = observed.forAgent(hostId, agentSessionId)
+    if (live.some(session => !session.runUnobserved && session.processState === 'running' &&
+      (session.control.run.runId === candidate.run.runId || session.agentSessionUpdatedAt >= candidate.updatedAt))) continue
+    const key = address(hostId, agentSessionId)
+    const prior = incoming.get(key)
+    if (!prior || prior.updatedAt < candidate.updatedAt) incoming.set(key, candidate)
+  }
+  const represented = new Set<string>()
+  for (const session of snapshot.sessions) {
+    if (session.kind === 'agent' && accepts(session.hostId)) represented.add(address(session.control.hostId, session.control.agentSessionId))
+  }
+  const next: Candidates = []
+  for (const candidate of previous) {
+    const key = address(candidate.hostId, candidate.agentSessionId)
+    const replacement = incoming.get(key)
+    incoming.delete(key)
+    if (represented.has(key)) continue
+    if (replacement) next.push(replacement.updatedAt < candidate.updatedAt || configValuesEqual(candidate, replacement) ? candidate : replacement)
+    else if (!complete(candidate.hostId)) next.push(candidate)
+  }
+  for (const [key, candidate] of incoming) if (!represented.has(key)) next.push(candidate)
+  return previous.length === next.length && next.every((candidate, index) => previous[index] === candidate) ? previous : next
+}
+
+export function settleRecoveryCandidate(candidates: Candidates, control: SessionControl,
+  observed?: Extract<SessionSnapshot, { kind: 'agent' }>, original?: Candidates): Candidates {
+  if (control.kind !== 'agent' || !candidates.length) return candidates
+  const candidate = recoveryCandidateFor(candidates, control.hostId, control.agentSessionId)
+  if (!candidate) return candidates
+  const superseded = observed && original && candidate.workspacePath === observed.workspacePath &&
+    candidate.updatedAt <= observed.agentSessionUpdatedAt &&
+    recoveryCandidateFor(original, control.hostId, control.agentSessionId) === candidate
+  if (candidate.run.runId !== control.run.runId && candidate.run.runId !== observed?.control.run.runId && !superseded) return candidates
+  return replaceRecoveryCandidate(candidates, candidate)
+}
+
+function advanceRecoveryCandidate(candidates: Candidates, previous: SessionControl, session: Extract<SessionSnapshot, { kind: 'agent' }>): Candidates {
+  const { hostId, agentSessionId, run } = session.control
+  const candidate = recoveryCandidateFor(candidates, hostId, agentSessionId)
+  if (!candidate || candidate.run.runId !== previous.run.runId || candidate.updatedAt > session.agentSessionUpdatedAt) return candidates
+  return replaceRecoveryCandidate(candidates, candidate, {
+    hostId, agentSessionId, run, workspacePath: session.workspacePath, providerId: session.providerId,
+    executorId: session.executorId, capabilities: session.capabilities, label: session.label,
+    createdAt: session.createdAt, updatedAt: session.agentSessionUpdatedAt, ...pickNativeSourceFacts(session),
+    ...(session.inputEpoch !== undefined ? { inputEpoch: session.inputEpoch } : {}),
+    ...(session.nativeSessionId ? { nativeSessionId: session.nativeSessionId } : {}),
+    ...(session.toolExecution ? { toolExecution: session.toolExecution } : {}),
+    ...(session.workPlacement ? { workPlacement: session.workPlacement } : {}),
+    ...(session.semanticStatus ? { semanticStatus: session.semanticStatus } : {}),
+    ...(session.retainedTaskIdle ? { retainedTaskIdle: true } : {}),
+    ...(session.terminalCapability ? { terminalCapability: session.terminalCapability } : {}),
+    ...(session.continuity ? { continuity: session.continuity } : {}),
+    ...(session.continuityOperations ? { continuityOperations: session.continuityOperations } : {})
+  })
+}
+
 /** Merge positive membership facts; exact removal/retirement receipts own deletion. */
 export function reduceAgentMembershipSnapshot(
   state: SessionProjectionState,
@@ -929,8 +996,10 @@ export function projectRuntimeEvent(
   const pendingAgentSessionId = eventAgentSessionId(core)
   const target = runtimeEventTarget(state.sessions, event, pendingAgentSessionId)
   const existingEventSession = target?.session
-  if (state.recoveryCandidates?.length && (core.type === 'run-removed' || core.type === 'process-state')) {
-    const candidates = observeRecoveryCandidate(state.recoveryCandidates, event)
+  if (state.recoveryCandidates?.length && (core.type === 'run-removed' || core.type === 'process-state' && core.state === 'running') && core.agentSessionId) {
+    const candidates = settleRecoveryCandidate(state.recoveryCandidates, {
+      kind: 'agent', hostId: event.hostId, agentSessionId: core.agentSessionId, run: core.run
+    })
     if (candidates !== state.recoveryCandidates) {
       state = { ...state, recoveryCandidates: candidates }
       if (!existingEventSession && core.type === 'run-removed') return { state }

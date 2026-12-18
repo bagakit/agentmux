@@ -234,7 +234,6 @@ import type { GitCommitSnapshot, GitHistoryResult, GitCommitDetailsResult } from
 import { activeSteerCount, appendSteer, filterSteers, findSteer, indexSteers, projectSteer, steerPositions, swapSteers } from './lib/agent-steer-index'
 import { confirmedResumeInputDelivery, confirmedSteerDelivery, needsCapturedDelivery, reconcileDeliveredSteers, usesCapturedSteerDelivery } from './lib/steer-queue-delivery'
 import { membershipHistoryBatches, savedAgentExecutionKey, SessionTimelineDemand, type MembershipHistoryRequests } from './lib/session-membership-history'
-import { membershipRecoveryCandidates, settleRecoveryCandidate } from './lib/session-recovery-candidates'
 import { projectNativeSourceFacts } from '../../shared/agent-native-source'
 import { compactCapturedTimeline } from './lib/captured-timeline-presentation'
 import { archivedInputMatchesSession, readArchivedInputForSession, readWorkbenchInputArchive } from './lib/workbench-input-archive'
@@ -486,6 +485,8 @@ import {
   runtimeDiagnosticNotice,
   runtimeEventSession,
   removeSessionProjection,
+  membershipRecoveryCandidates,
+  settleRecoveryCandidate,
   reduceAgentMembershipSnapshot,
   runtimeSnapshotHostUnavailable,
   projectRuntimeEndpointSessions,
