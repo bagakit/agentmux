@@ -26,9 +26,10 @@ function address(source: ContextSource) {
   return [humanConnectorName(source.adapterId), source.accountId, source.channelId].join(' · ')
 }
 
-function Receipt({ request, result }: { request: Approval; result: ContextActionReceipt | undefined }) {
+function Receipt({ request, result, error }: { request: Approval; result: ContextActionReceipt | undefined; error?: string }) {
   return <div className="context-receipt">
-    <h3 role="status">{result ? statuses[result.status] : 'Confirmation pending · check the original receipt'}</h3>
+    {error ? <p role="alert">{error}</p> :
+      <h3 role="status">{result ? statuses[result.status] : 'Confirmation pending · check the original receipt'}</h3>}
     <p>To <code>{address(request.source)}</code></p>
     {request.origin && <p>From subscription <code>{request.origin.subscriptionId}</code> · #{request.origin.sequence}</p>}
     <p className="context-exact-message" dir="auto">{request.text}</p>
@@ -127,10 +128,14 @@ function Draft({ destination, home, remember, source }: DraftProps & { source: C
         setRequest(input)
         remember({ subscriptionId, operationId: input.operationId })
       }
-      if (input.origin && result?.status !== 'disclosed') {
-        setResult(await api.userContext.call('context.disclose', { ...input, origin: input.origin }))
-      } else {
-        setResult(await api.userContext.call('context.approve', input))
+      try {
+        setResult(input.origin && result?.status !== 'disclosed'
+          ? await api.userContext.call('context.disclose', { ...input, origin: input.origin })
+          : await api.userContext.call('context.approve', input))
+      } catch (cause) {
+        if (input.origin && cause instanceof Error && 'code' in cause && cause.code === 'CONTROL_PERMISSION_DENIED')
+          throw new Error('Permission denied. Check both grants. If the original conversation is paused, resume it in Subscriptions and retry this request.', { cause })
+        throw cause
       }
     })
   }
@@ -147,7 +152,7 @@ function Draft({ destination, home, remember, source }: DraftProps & { source: C
         : <Button onClick={() => setBrowse(true)}>Browse messages</Button>}
     </div>}
     {(!source || original) && <>
-      {request ? <Receipt request={request} result={action.error ? undefined : result} /> : <>
+      {request ? <Receipt request={request} result={result} error={action.error} /> : <>
         <p>To <code>{address(destination.source)}</code></p>
         <label>Exact message
           <Textarea aria-label="Exact message" value={text} rows={3} maxLength={4096} onChange={event => setText(event.target.value)} />
@@ -156,11 +161,10 @@ function Draft({ destination, home, remember, source }: DraftProps & { source: C
       {(!result || result.status === 'disclosed') && <div className="context-line">
         <p>{disclose ? 'Allow this exact text to be shared with the destination. Approve sending separately.'
           : <>Allow <strong>{home.name}</strong> to send this exact message once as you. Approval alone does not send it.</>}</p>
-        <Button variant="primary" disabled={!text.trim() || text.includes('\0')} onClick={authorize}>
+        <Button variant="primary" disabled={source?.receiving === false || !text.trim() || text.includes('\0')} onClick={authorize}>
           {disclose ? 'Allow disclosure' : 'Approve this message'}
         </Button>
       </div>}
-      {action.error && <p role="alert">{action.error}</p>}
       {request && <div><Button onClick={() => void action.run(async () => {
         setResult(await api.userContext.call('context.inspect', { subscriptionId, operationId: request.operationId }))
       })}>Check receipt</Button></div>}
@@ -184,10 +188,13 @@ export function MessageApproval({ destination, home, page, after, focused, remem
     <label>Message source
       <NativeSelect aria-label="Message source" value={origin} onChange={e => select(e.target.value)}>
         <option value="">New message · no shared content</option>
-        {options?.map(item => <option key={item.subscriptionId} value={item.subscriptionId}>{address(item.source)}</option>)}
+        {options?.map(item => <option key={item.subscriptionId} value={item.subscriptionId} disabled={item.receiving === false}>
+          {address(item.source)}{item.receiving === false && ' · Paused'}
+        </option>)}
       </NativeSelect>
     </label>
-    <p>Only other conversations with full reading access can supply an original.</p>
+    <p>Only other conversations with full reading access can supply an original.
+      {options?.some(item => item.receiving === false) && ' Resume paused conversations in Subscriptions.'}</p>
     {other.error && <p role="alert">{other.error} <Button onClick={other.reload}>Try again</Button></p>}
     <div className="context-actions">
       {cursor && <Button onClick={() => go(null)}>First sources</Button>}
