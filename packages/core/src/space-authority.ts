@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { AgentMuxError } from './errors.js';
+import { retainProjectTopicAuthority } from './project-topic-authority.js';
 import { rpcRecord } from './rpc-data.js';
 import { parseAgentMuxSpatialGraph, type AgentMuxSpatialGraph, type AgentMuxSpatialState } from './spatial-graph.js';
 import { closeWorkbenchRegion, removeTab } from './spatial-layout.js';
@@ -160,7 +161,9 @@ export function applySpaceEdits(state: AgentMuxSpatialState, input: SpaceApply):
             if (!ids.has(String(item[key as keyof typeof item])))
                 invalid('Edited entities must remain members of the exact Space.', 'SPACE_PARENT_MISMATCH');
     }
-    return parseAgentMuxSpatialGraph(graph);
+    const candidate = parseAgentMuxSpatialGraph(graph);
+    retainProjectTopicAuthority(state.graph, candidate);
+    return candidate;
 }
 export function spaceScopeDelta(before: SpaceScope, after: SpaceScope): SpaceDelta {
     const delta: SpaceDelta = {}, remove: NonNullable<SpaceEdits['remove']> = {};

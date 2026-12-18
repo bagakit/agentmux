@@ -630,7 +630,7 @@ Review result.operation.state and each item before applying. An unknown result r
       return { ...(f.values.has('--kind') ? { target: { kind: id(f, '--kind'), id: id(f, '--id') } } : {}),
         ...(f.values.has('--after') ? { afterId: id(f, '--after') } : {}), ...numbers(f, { '--limit': 'limit' }) }
     }),
-  command('space.commit', '--revision N [--removed-project-groups FILE] [--allow-entity-removal] < graph.json', 'Commit a spatial graph from JSON stdin using an exact revision; stale writes are refused.',
+  command('space.commit', '--revision N [--removed-project-groups FILE] [--allow-entity-removal] < graph.json', 'Commit a spatial graph from JSON stdin at its exact revision. Preserve Topic identities and lifecycle fields. Check project ls before a Topic change.',
     {'--revision':'value','--removed-project-groups':'data','--allow-entity-removal':'boolean'}, async f => {
       const expectedRevision = Number(value(f,'--revision',true))
       if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) invalid('Revision must be a nonnegative integer.')

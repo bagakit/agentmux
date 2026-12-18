@@ -1,6 +1,7 @@
 import { TAKEOVER_CANCELLATION_RESOURCE, takeoverCancellationRecord, type TakeoverCancellationAdmission } from './agent-takeover-cancellation-record.js';
 import { SPACE_LINK_RESOURCE, spaceLinkDocument, type SpaceLinkTarget, type SpaceLinkAddress } from './space-link.js';
 import { originalFolderWorkspace, registerFolderWorkspace } from './project-registration.js';
+import { retainProjectTopicAuthority } from './project-topic-authority.js';
 import { folderResourceIdentity, type FolderSpaceResource, type FolderDirectoryResource } from './space-folder.js';
 import { folderDirectoryFacts, folderDirectoryResourceKey, folderWorkspaceBindings, retainFolderDirectoryIdentity } from './space-folder-resources.js';
 import { mintObjectId } from './object-id.js';
@@ -1027,6 +1028,12 @@ export class AgentMuxSpatialStateStore {
     return structuredClone(target)
   }
   async commit(input: AgentMuxSpatialCommit): Promise<AgentMuxSpatialState> {
+    return this.commitGraph(input, 'owner');
+  }
+  async commitSpaceEdit(input: AgentMuxSpatialCommit): Promise<AgentMuxSpatialState> {
+    return this.commitGraph(input, 'space');
+  }
+  private async commitGraph(input: AgentMuxSpatialCommit, writer: 'space' | 'owner'): Promise<AgentMuxSpatialState> {
     if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)
       invalid('An exact nonnegative expected revision is required.');
     if (input.removedProjectGroupIds !== undefined && (!Array.isArray(input.removedProjectGroupIds) ||
@@ -1050,6 +1057,7 @@ export class AgentMuxSpatialStateStore {
         if (key.startsWith('owned:') || key === TAKEOVER_CANCELLATION_RESOURCE) graph.resources[key] = value;
       }
       if (current) retainFolderDirectoryIdentity(graph,current.graph);
+      if (current && writer === 'space') retainProjectTopicAuthority(current.graph, graph);
       if (current) retainAdmittedAgentIdentity(graph, current.graph);
       const groupIds = new Set(graph.projectGroups?.map(group => group.groupId));
       const removedGroupIds = new Set(input.removedProjectGroupIds ?? []);
