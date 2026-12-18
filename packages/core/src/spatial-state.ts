@@ -1140,6 +1140,6 @@ export class AgentMuxSpatialStateStore {
       if (next)
         graph.layouts[binding.displayWorkspaceId] = next;
     }
-    return this.commit({ expectedRevision: state.revision, graph });
+    return this.commitSpaceEdit({ expectedRevision: state.revision, graph });
   }
 }

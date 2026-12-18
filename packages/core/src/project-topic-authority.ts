@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from './errors.js'
-import { projectDescription, type ProjectGraph } from './project-model.js'
+import { projectCatalog, projectDescription, type ProjectGraph } from './project-model.js'
 import type { SpatialJson } from './spatial-graph.js'
 
 function descriptor(value: SpatialJson | undefined) {
@@ -35,9 +35,29 @@ function checkOriginalSpaces(previous: ProjectGraph, graph: ProjectGraph, refere
   for (const [spaceId, zoneId] of references) if (spaces.has(spaceId)) conflict(zoneId)
 }
 
+function retainImplicitOwners(previous: ProjectGraph, graph: ProjectGraph, implicit: Set<string>, references: Map<string, string>) {
+  if (!implicit.size) return
+  const resolve = (source: ProjectGraph) => projectCatalog({
+    spaces: source.spaces, resources: source.resources,
+    zones: source.zones.filter(zone => implicit.has(zone.zoneId)),
+    bindings: source.bindings.filter(binding => implicit.has(binding.zoneId))
+  }).topics
+  const after = new Map(resolve(graph).map(topic => [topic.zoneId, topic]))
+  for (const { zoneId, source, workspaceId, directoryPath, ownerSpaceId } of resolve(previous)) {
+    if (ownerSpaceId) references.set(ownerSpaceId, zoneId)
+    const current = after.get(zoneId)
+    if (!current || current.ownerSpaceId === ownerSpaceId) continue
+    const key = 'zone:' + zoneId
+    graph.resources[key] = source === 'managed'
+      ? { ...descriptor(graph.resources[key]), ownerSpaceId }
+      : { workspaceId, ...(directoryPath && { directoryPath }), ...(ownerSpaceId && { spaceId: ownerSpaceId }) }
+  }
+}
+
 export function retainProjectTopicAuthority(previous: ProjectGraph, graph: ProjectGraph): void {
   const zones = new Map(graph.zones.map(zone => [zone.zoneId, zone]))
   const references = new Map<string, string>()
+  const implicit = new Set<string>()
   for (const original of previous.zones) {
     const { zoneId } = original
     const zone = zones.get(zoneId)
@@ -52,6 +72,8 @@ export function retainProjectTopicAuthority(previous: ProjectGraph, graph: Proje
         zone.workspaceId !== original.workspaceId || zone.hostId !== original.hostId ||
         zone.directoryPath !== original.directoryPath || zone.kind !== original.kind) conflict(zoneId)
     const before = descriptor(prior), after = descriptor(proposed)
+    if (original.projectTopic ? prior === undefined : before?.contentKind === 'topic' && !Object.hasOwn(before, 'ownerSpaceId'))
+      implicit.add(zoneId)
     if (typeof before?.spaceId === 'string') references.set(before.spaceId, zoneId)
     if (typeof before?.ownerSpaceId === 'string') references.set(before.ownerSpaceId, zoneId)
     if (proposed === undefined) {
@@ -64,5 +86,6 @@ export function retainProjectTopicAuthority(previous: ProjectGraph, graph: Proje
   }
   for (const zone of zones.values())
     if (zone.projectTopic || hasTopicIdentity(graph.resources['zone:' + zone.zoneId])) conflict(zone.zoneId)
+  retainImplicitOwners(previous, graph, implicit, references)
   checkOriginalSpaces(previous, graph, references)
 }
