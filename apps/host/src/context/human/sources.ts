@@ -91,9 +91,10 @@ type SourceEntry = SourceRow & { earliestAt: number | null; latestAt: number | n
 type Project = (adapterId: string, event: ContextSignal, rich: 'styled') => ContextMessagePart[] | undefined
 
 function captionPart(part: ContextMessagePart) {
-  if (part.kind === 'table') return part.header.join(' ')
-  if (!('text' in part)) return part.name ?? ''
-  return part.kind === 'text' && part.format === 'markdown' ? markdownCaption(part.text) : part.text
+  if (part.kind === 'table') return ` ${part.header.join(' ')} `
+  if (!('text' in part)) return ` ${part.name ?? ''} `
+  if (part.kind === 'text' && part.format === 'markdown') return ` ${markdownCaption(part.text)} `
+  return part.text
 }
 
 // Use the latest version already selected by the directory query. Keep heavy
