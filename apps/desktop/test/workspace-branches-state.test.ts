@@ -92,13 +92,13 @@ describe('分支的 worktree 判定', () => {
     { worktreePath: null, intent: 'create-worktree' as const },
     { worktreePath: '', intent: 'create-worktree' as const }
   ])('branchOpenIntent($worktreePath) = $intent', ({ worktreePath, intent }) => {
-    expect(branchOpenIntent({ worktreePath }), '点分支的分流判反了').toBe(intent)
+    expect(branchOpenIntent({ worktreePath })).toEqual(intent === 'open-worktree' ? { kind: intent, worktreePath } : { kind: intent })
   })
 
   it('分流与「有没有 worktree」永远同进同退——它们不许是两个可以各自漂移的判断', () => {
     for (const worktreePath of [_hygiene_fixturePath("wt/a"), _hygiene_fixturePath("wt/b"), '', null]) {
       expect(
-        branchOpenIntent({ worktreePath }) === 'open-worktree',
+        branchOpenIntent({ worktreePath }).kind === 'open-worktree',
         `两个判定对 ${JSON.stringify(worktreePath)} 得出了相反的结论`
       ).toBe(branchHasWorktree({ worktreePath }))
     }
