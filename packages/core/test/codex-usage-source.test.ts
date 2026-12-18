@@ -2,9 +2,10 @@ import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
+import { outputProviders } from '@agentmux/providers/machine-output'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { AgentMuxClient } from '../src/client.js'
-import { readCodexSavedSessionHistoryRecord } from '../src/providers/codex-history-reader.js'
+import { readCodexSavedSessionHistoryPage, readCodexSavedSessionHistoryRecord } from '../src/providers/codex-history-reader.js'
 import { fixtureEpoch } from './helpers/fixture-values.js'
 
 const source = { providerId: 'codex', nativeSessionId: 'child-thread' }
@@ -38,6 +39,9 @@ async function fixture(header: object, rows: object[]) {
   cleanup.push(async () => { await client.dispose() })
   return {
     page: (limit = 80) => client.sessionHistoryPage(reference.agentSessionId, { limit }),
+    timed: (decodeTiming: (key: string) => number | undefined) => readCodexSavedSessionHistoryPage({
+      source, transcriptPath, workspacePath: root, command: 'unused', args: [], env: {},
+      signal: new AbortController().signal, limit: 80, decodeTiming }),
     usage: () => client.readAgentSessionHistory({ ...reference, kind: 'model-usage', source: 'native', limit: 80 }),
     record: (recordId: string, turnId: string) => readCodexSavedSessionHistoryRecord({
       source, transcriptPath, workspacePath: root, command: 'unused', args: [], env: {},
@@ -49,6 +53,45 @@ async function fixture(header: object, rows: object[]) {
     }
   }
 }
+
+it('uses inclusive response counts without adding cache or reasoning to Codex totals', async () => {
+  const usage = { input_tokens: 50, cached_input_tokens: 40, cache_write_input_tokens: 4, output_tokens: 17, reasoning_output_tokens: 5 }
+  const f = await fixture(boundary, [
+    counter(10, { usage, turn_token_usage: { input_tokens: 120, cached_input_tokens: 90, output_tokens: 42 } }),
+    counter(11, { response_id: 'malformed-cache', usage: { ...usage, cached_input_tokens: 51 } }),
+    counter(12, { response_id: 'missing-cache', usage: { input_tokens: 2, output_tokens: 3 } })
+  ])
+  expect((await f.page()).items[0]!.metrics?.usage).toEqual({ inputTokens: 120, cachedInputTokens: 90, outputTokens: 42 })
+  expect((await f.usage()).modelUsage?.responses).toEqual([
+    { model: 'reported-model', inputTokens: 50, cachedInputTokens: 40, outputTokens: 17 },
+    { model: 'reported-model', inputTokens: 50, outputTokens: 17 },
+    { model: 'reported-model', inputTokens: 2, outputTokens: 3 }
+  ])
+})
+
+it('pairs only owned Codex responses across machine and history without exposing the timing key', async () => {
+  const native = outputProviders.find(p => p.id === source.providerId)!
+  const machine = await native.open('rollout.jsonl', async () => ({
+    type: 'session_meta', payload: { id: source.nativeSessionId, ...boundary }
+  }))
+  const receipt = { ...counter(10), timestamp: new Date(fixtureEpoch(0, 0, 1)).toISOString() }
+  const paired = machine!.project(receipt)
+  expect(paired?.model).toBe('reported-model')
+  expect(paired?.timingKey).toBeTruthy()
+  const f = await fixture(boundary, [
+    counter(9), receipt, counter(11, { turn_id: 'other' }),
+    counter(12, { response_id: 'short', usage: { output_tokens: 1 } }),
+    counter(13, { thread_id: 'sibling' })
+  ])
+  const lookups: string[] = []
+  const page = await f.timed(key => {
+    lookups.push(key)
+    return key === paired!.timingKey ? 6.5 : undefined
+  })
+  expect(lookups).toHaveLength(2)
+  expect(page.items.map(item => item.metrics?.response?.generationMs)).toEqual([undefined, 6.5, undefined, undefined, undefined])
+  expect(JSON.stringify(page)).not.toContain(paired!.timingKey!)
+})
 
 it('uses the first header for child counters across exact, tail, changes and public model usage reads', async () => {
   const copy = { type: 'session_meta', payload: { id: 'copied', session_id: 'foreign', subagent_history_start_ordinal: 0 } }
