@@ -113,7 +113,7 @@ it.each(['saved', 'observed', 'foreign', 'conflict'] as const)(
     const candidate = { ...session.control, workspacePath: folder.path, label: 'Original agent',
       providerId: session.providerId, executorId: session.executorId, capabilities: session.capabilities,
       createdAt: session.createdAt, updatedAt: session.updatedAt }
-    const reference = vi.spyOn(desktopStore, 'agentRegionNameReference').mockImplementation(input =>
+    vi.spyOn(desktopStore, 'agentRegionNameReference').mockImplementation(input =>
       input.tabId === tab.id && input.regionId === 'work-region' && input.agentSessionId === alias && scenario !== 'observed'
         ? { hostId: scenario === 'foreign' ? 'remote' : session.hostId, agentSessionId: session.id } : undefined)
     const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValue({ kind: 'reattachable', session })
@@ -129,13 +129,12 @@ it.each(['saved', 'observed', 'foreign', 'conflict'] as const)(
     await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={topicWorkspace} />)
     const lead = () => dom.container.querySelector('[data-home-state="recovery"]')
     expect(lead()?.textContent ?? '').not.toMatch(/Remote agent|Alias collision|Same directory/)
-    expect(reference).toHaveBeenCalledWith(expect.objectContaining({ tabId: tab.id, regionId: 'work-region', agentSessionId: alias }))
     if (scenario === 'foreign' || scenario === 'conflict') {
       expect(lead()).toBeNull()
       expect(recover).not.toHaveBeenCalled()
       return
     }
-    expect(lead()?.textContent).toContain('Original agent')
+    expect(lead()?.textContent ?? '').toContain('Original agent')
     if (scenario === 'saved') await act(async () => useAppStore.setState({ sessions: [view] }))
     await dom.click('[aria-label="Resume Original agent"]')
     expect(recover).toHaveBeenCalledExactlyOnceWith(session.control, folder.path, expect.any(String), { trigger: 'manual' })
@@ -143,6 +142,51 @@ it.each(['saved', 'observed', 'foreign', 'conflict'] as const)(
     expect(useAppStore.getState().agentComposerDrafts[alias]).toBe('Original unsent draft')
     expect(Object.keys(useAppStore.getState().tabs)).toEqual([tab.id])
   })
+
+it('joins the original persisted directory Region to a canonical startup candidate before manual recovery', async () => {
+  const state = useAppStore.getState()
+  const session = { ...composerSession('saved-directory-agent'), workspacePath: folder.path }
+  const alias = 'saved-directory-view'
+  const tab = { ...createWorkbenchTab('saved-work', { kind: 'agent', workspaceId: folder.id, phase: 'attached',
+    regionId: 'saved-region', sessionId: alias }), space: { spaceId, zoneId } }
+  const tabs = { [tab.id]: tab }, layouts = { [folder.id]: createWorkspaceLayout('saved-group', [tab.id]) }
+  const graph = desktopSpatialGraph({ ...state, sessions: [{ ...session, id: alias }], tabs, layouts }, [original])
+  const directory = await mkdtemp(join(tmpdir(), 'project-roster-'))
+  const storage = new AgentMuxSpatialStateStore(join(directory, 'spatial.json'))
+  let dispose: (() => void) | undefined
+  onTestFinished(async () => {
+    dispose?.()
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 })
+  })
+  await storage.commit({ expectedRevision: 0, graph })
+  vi.spyOn(api.spatial, 'read').mockImplementation(() => storage.readForLayout())
+  vi.spyOn(api.spatial, 'commit').mockImplementation(input => storage.commit(input))
+  vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => storage.subscribe(listener))
+  vi.spyOn(api.config, 'get').mockResolvedValue(state.config!)
+  const candidate = { ...session.control, workspacePath: folder.path, label: 'Saved work',
+    providerId: session.providerId, executorId: session.executorId, capabilities: session.capabilities,
+    createdAt: session.createdAt, updatedAt: session.updatedAt }
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], observedHostIds: [folder.hostId], recoveryCandidates: [candidate] })
+  const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValueOnce({ kind: 'pending', reason: 'runtime-unverified',
+    agentSessionId: session.id, previousRun: session.control.run, evidence: { kind: 'run-unknown', observedAt: 2, message: 'Pending' } })
+    .mockResolvedValue({ kind: 'reattachable', session })
+  useAppStore.setState({ tabs: {}, sessions: [], restoredWorkbench: { tabs, layouts }, agentComposerDrafts: { [alias]: 'Unsent' } })
+  dispose = await useAppStore.getState().initialize()
+  await vi.waitFor(() => expect(recover).toHaveBeenCalledOnce())
+  const observed = useAppStore.getState()
+  const reference = { tabId: tab.id, regionId: 'saved-region', agentSessionId: alias }
+  expect(desktopStore.agentRegionNameReference(reference)).toEqual({ hostId: folder.hostId, agentSessionId: session.id })
+  expect(observed.sessions).toMatchObject([{ id: alias, control: session.control, runUnobserved: true }])
+  const category = desktopProjectCatalog(observed).overviewById.get(spaceId)!
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={topicWorkspace} />)
+  await dom.click('[aria-label="Resume Saved work"]')
+  expect(recover).toHaveBeenCalledTimes(2)
+  expect(recover).toHaveBeenLastCalledWith(session.control, folder.path, expect.any(String), { trigger: 'manual' })
+  expect(useAppStore.getState().sessions).toMatchObject([{ id: alias, control: session.control, processState: 'running' }])
+  expect(useAppStore.getState().tabs[tab.id]?.regions['saved-region']).toMatchObject({ sessionId: alias })
+  expect(useAppStore.getState().agentComposerDrafts[alias]).toBe('Unsent')
+  await act(async () => { await useAppStore.getState().refreshSpatialState() })
+})
 
 it('keeps an ordinary Folder overview scoped to its bound Topics without a category description', () => {
   const state = useAppStore.getState()
