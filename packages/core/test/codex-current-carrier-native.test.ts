@@ -374,7 +374,7 @@ esac
   expect(await readFile(join(root, 'versions'), 'utf8')).toBe('probe\n')
   for (const prepared of concurrent) {
     expect(prepared).toMatchObject({ nativeActor: { lifecycleOperationId: 'original', initializationControl: true }, promptDelivery: 'post-launch' })
-    expect(JSON.parse(prepared.plan.args.at(-1)!)).toEqual({ command, serverConfig: [], frontendArgs: [], create: { sandbox: 'read-only' }, historyMode: 'legacy' })
+    expect(JSON.parse(prepared.plan.args.at(-1)!)).toEqual({ command, timing: true, serverConfig: [], frontendArgs: [], create: { sandbox: 'read-only' }, historyMode: 'legacy' })
   }
   expect((await prepare('create')).nativeActor).toBeUndefined()
   expect((await prepare('resume')).nativeActor).toBeDefined()

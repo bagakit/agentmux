@@ -11,6 +11,7 @@ if (args.includes('generate-json-schema') && args.includes('app-server')) {
   const ref = name => ({ $ref: '#/definitions/' + name })
   const object = properties => ({ properties })
   const input = { threadId: string, clientUserMessageId: string, input: { type: 'array', items: ref('UserInput') } }
+  const config = { type: ['object', 'null'], additionalProperties: true }
   const configuration = { cwd: string, model: string, approvalPolicy: {}, sandbox: {} }
   const response = object({ ...configuration, thread: ref('Thread') })
   const requests = []
@@ -30,8 +31,8 @@ if (args.includes('generate-json-schema') && args.includes('app-server')) {
   rpc('initialize', 'Initialize', { clientInfo: {}, capabilities: ref('InitializeCapabilities') }, object({}))
   rpc('account/read', 'GetAccount', { refreshToken: boolean }, object({ account: {}, requiresOpenaiAuth: boolean }))
   rpc('thread/read', 'ThreadRead', { threadId: string, includeTurns: boolean }, object({ thread: ref('Thread') }))
-  rpc('thread/start', 'ThreadStart', { ...configuration, config: {}, threadSource: string, historyMode: { anyOf: [ref('ThreadHistoryMode')] } }, response)
-  rpc('thread/resume', 'ThreadResume', { ...configuration, config: {}, threadId: string, excludeTurns: boolean }, response)
+  rpc('thread/start', 'ThreadStart', { ...configuration, config, threadSource: string, historyMode: { anyOf: [ref('ThreadHistoryMode')] } }, response)
+  rpc('thread/resume', 'ThreadResume', { ...configuration, config, threadId: string, excludeTurns: boolean }, response)
   rpc('turn/start', 'TurnStart', input, object({ turn: ref('Turn') }))
   rpc('turn/steer', 'TurnSteer', { ...input, expectedTurnId: string }, object({ turnId: string }))
   writeFileSync(join(args[args.indexOf('--out') + 1], 'codex_app_server_protocol.v2.schemas.json'), JSON.stringify({ definitions }))

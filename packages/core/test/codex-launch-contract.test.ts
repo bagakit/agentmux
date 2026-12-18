@@ -82,6 +82,23 @@ darwin('qualifies the minimal terminal join separately from a configured resume'
   expect((await launch('resume')).nativeActor).toBeUndefined()
 })
 
+darwin.each(['create', 'resume'] as const)('only requests timing for a declared open config map on %s', async kind => {
+  const { schema, declare, launch } = await launcher()
+  const other = kind === 'resume' ? 'create' : 'resume'
+  const params = schema.definitions[kind === 'resume' ? 'ThreadResumeParams' : 'ThreadStartParams']
+  for (const config of [undefined, { type: 'string' }, { type: 'object', additionalProperties: false }]) {
+    if (config) params.properties.config = config
+    else delete params.properties.config
+    await declare(schema)
+    const original = await launch(kind)
+    expect(original.nativeActor).toBeDefined()
+    expect(JSON.parse(original.plan.args.at(-1)!)).not.toHaveProperty('timing')
+    const independent = await launch(other)
+    expect(independent.nativeActor).toBeDefined()
+    expect(JSON.parse(independent.plan.args.at(-1)!)).toHaveProperty('timing', true)
+  }
+})
+
 darwin('checks selected settings and treats targeted steer separately from ordinary input', async () => {
   const { schema, declare, launch } = await launcher()
   const defs = schema.definitions

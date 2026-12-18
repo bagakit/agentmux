@@ -139,7 +139,7 @@ if(args.includes('app-server')&&${Boolean(options.launcher)}&&!args.includes('--
 }else{appendFileSync(${JSON.stringify(events)},JSON.stringify({pid:process.pid,args})+String.fromCharCode(10));process.exitCode=1;}
 `, { mode: 0o700 })
   const token = randomBytes(32).toString('hex'), lifecycleOperationId = 'original-lifecycle', actorId = 'original-actor'
-  const plan: CodexManagedRunPlan = { command: executable, serverConfig: [], frontendArgs: ['--no-alt-screen'], ...(options.steer === false ? { steer: false } : {}),
+  const plan: CodexManagedRunPlan = { command: executable, timing: true, serverConfig: [], frontendArgs: ['--no-alt-screen'], ...(options.steer === false ? { steer: false } : {}),
     ...(options.resume ? { resume: { threadId: sid, sandbox: 'read-only', approvalPolicy: 'never', model: 'private-model', cwd: directory } as const }
       : { create: { sandbox: 'read-only', approvalPolicy: 'never', model: 'private-model', cwd: directory } as const }) }
   const child = spawn(process.execPath, [options.worker ?? worker, JSON.stringify(plan)], { cwd: directory, detached: true,
