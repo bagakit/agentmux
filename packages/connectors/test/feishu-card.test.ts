@@ -214,9 +214,10 @@ it('retains literal button and code captions after a styled card exceeds the par
 })
 
 it('preserves the displayed body and native image keys when newer alternatives or fallbacks are blank', () => {
-  for (const fallback of [{}, {tag:'img',img_key:'img_fallback'}, {tag:'fallback_text',property:{content:'&#x20;&nbsp;'}},
+  for (const fallback of [{}, {tag:'fallback_text',property:{content:''}},
+    {tag:'img',img_key:'img_fallback'}, {tag:'fallback_text',property:{content:'&#x20;&nbsp;'}},
     {tag:'markdown',content:'&#160;<br>'}, {tag:'markdown',elements:[plain(' ')]}]) {
-    const {event,styled} = read({newBody:{elements:[plain(' '),{tag:'br'}]},body:{elements:[
+    const {event,styled} = read({newBody:{elements:[]},body:{elements:[
       {tag:'markdown_v1',property:{elements:[plain('A'),{tag:'img',img_key:'img_a'}]},fallback}
     ]}})
     expect(event.resources).toEqual(['img_a'])
@@ -262,6 +263,17 @@ it('keeps image-only, form-only and table-only translations ahead of other langu
   expect(result.event.resources).toBeUndefined()
   expect(result.styled).toEqual([{...text('Choice'),style:{role:'action'}},text('\n'),
     {kind:'table',header:['Status'],rows:[['Done']]}])
+})
+
+it.each([
+  {tag:'button',text:plain('&#32;'),value:{image_key:'img_private'}},
+  {tag:'img',alt:plain('&nbsp;')},
+  {tag:'file',text:plain('&#xA0;')}
+])('does not let a blank $tag label mask a visible translation', blank => {
+  const report = [plain('Report'),{tag:'img',img_key:'img_report'}]
+  const {event,styled} = read({i18n_elements:{zh_cn:[blank],en_us:report}})
+  expect(event.resources).toEqual(['img_report'])
+  expect(styled).toEqual([text('Report\n'),{kind:'image',resourceId:'img_report'}])
 })
 
 it('skips blank character references without decoding a visible reference twice', () => {
