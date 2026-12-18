@@ -113,6 +113,8 @@ export function agentTurnEndBoundary(session: Parameters<typeof agentTurnEndEvid
     ? agentTurnEndEvidence(session) : undefined
 }
 
+export const nativeCreationOwners = Symbol('native-creation-owners')
+
 export function agentLifecycleOperationIdentity(kind: 'create' | 'resume' | 'stop' | 'reopen' | 'restart', agentSessionId: string, requestedOperationId: string): string {
   return base64urlnopad.encode(sha256(new TextEncoder().encode(JSON.stringify(['agentmux-agent-lifecycle-v1', kind, agentSessionId, requestedOperationId]))))
 }

@@ -7,6 +7,7 @@ import type {
 export type CtxmuxAdapterRun = {
   runId: string
   lifecycleOperationId: string | null
+  managedHookNode?: string
   program: string | null
   args: readonly string[]
   workspacePath: string | null

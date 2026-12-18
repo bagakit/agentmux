@@ -666,9 +666,12 @@ export class AgentSessionRunLifecycle {
             ? this.ports.sessions.registry.handoffResumeResolution(admittedHandoff.reservation, prepared, admittedDispatch, admittedHandoff.runtime)
             : this.ports.sessions.registry.prepareResume(admittedReservation, prepared, admittedDispatch)
         })
-        if (resolutionHandoff) continuity = structuredClone(reservation.preparedSession!.continuity!)
         if (reservation.kind !== 'resume' || !isDeepStrictEqual(reservation.preparedDispatch, dispatch)) throw new AgentMuxError(
           'The complete original resume dispatch was not durably retained. No Start was dispatched.', 'AGENT_RESUME_UNCONFIRMED')
+        if (admittedHandoff) {
+          continuity = structuredClone(reservation.preparedSession!.continuity!)
+          this.ports.hooks.retireFencedRuntime(admittedHandoff.runtime.runtimeId, admittedHandoff.reservation.operationId)
+        }
         this.ports.hooks.retainBinding(lifecycleOperationId, hookBinding)
       }
       if (continuity?.messageInput?.plan) {

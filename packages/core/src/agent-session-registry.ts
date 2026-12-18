@@ -7,7 +7,7 @@ import { mintObjectId } from './object-id.js'
 import { AgentMuxError } from './errors.js'
 import { observeRead } from './observation-read.js'
 import { isDeepStrictEqual } from 'node:util'
-import { assertMetadataIdentity, cloneSession } from './agent-session-identity.js'
+import { assertMetadataIdentity, cloneSession, nativeCreationOwners } from './agent-session-identity.js'
 import { resolveAgentSessionId } from './agent-session-id.js'
 import type { AgentCapabilityBinding } from './agent-capability.js'
 import { loadAgentSessionMetadata, agentSessionMetadata, AgentMuxSessionDurabilityError, normalizeStoredAgentSession, reopenedPriorRuns, stopRetiredRuns, stoppablePreparedResume, type AgentMuxAgentSessionStore, type AgentMuxMetadataTimelineResult, type AgentMuxLifecycleReservation, type AgentMuxPreparedCreation, type AgentMuxPreparedResumeDispatch, type AgentMuxRecoverableStopOperation, type AgentMuxRetiredAgentSession } from './agent-session-store.js';
@@ -196,6 +196,17 @@ export class AgentMuxAgentSessionRegistry {
 
   currentRunIds(hostId: string): string[] {
     return [...this.sessions.values()].flatMap(session => session.hostId === hostId ? [session.run.runId] : [])
+  }
+
+  *[nativeCreationOwners](hostId: string) {
+    for (const rows of [this.sessions, this.retiredAgentSessions]) {
+      for (const session of rows.values()) {
+        if (session.hostId !== hostId) continue
+        for (const operationId of session.nativeCreationKeys?.keys ?? []) {
+          yield { agentSessionId: session.agentSessionId, operationId }
+        }
+      }
+    }
   }
 
   /** Existing metadata turns only; Native lifecycle waits do not enter this queue. */

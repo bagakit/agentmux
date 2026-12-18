@@ -69,6 +69,7 @@ export type AgentSessionRecoveryPorts = {
     closeRunBinding(runId: string, binding?: AgentHookBinding): Promise<void>;
     releaseUnusedBinding(binding: AgentHookBinding, operationId: string, retainPending: boolean): Promise<void>;
     forgetPendingBinding(operationId: string): void;
+    retireFencedRuntime(runtimeId: string, operationId: string): void;
     discardUndispatchedHookRuntime(runtime: ManagedHookRuntime): Promise<void>;
     ensureManagedHooks(
     provider: AgentProvider,

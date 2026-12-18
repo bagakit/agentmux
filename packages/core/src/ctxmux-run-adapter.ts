@@ -808,6 +808,7 @@ export class CtxmuxRunAdapter {
     return {
       runId: run.id,
       lifecycleOperationId: run.spec?.env.AGENTMUX_LIFECYCLE_OPERATION_ID ?? null,
+      ...(run.state.type === 'exited' && run.spec?.env.AGENTMUX_HOOK_NODE ? { managedHookNode: run.spec.env.AGENTMUX_HOOK_NODE } : {}),
       program: run.spec?.program ?? null,
       args: run.spec?.args ?? [],
       workspacePath: run.spec?.cwd ?? null,
