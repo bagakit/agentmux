@@ -370,7 +370,7 @@ import { gitBridge, ghBridge, type GitBridge } from './lib/git-bridge'
 import type { BrowserAnnotation } from './lib/browser-annotations'
 import { EMPTY_LAUNCHER_NAMES, type LauncherNameField, type LauncherNames } from './lib/launcher-name-draft'
 import { resolveLauncherWorkspaceId } from './lib/launcher-workspace'
-import { workbenchTabDisplayWorkspaceId } from './lib/workbench-resource-display'
+import { workbenchDisplayReferenceMatches, workbenchTabDisplayWorkspaceId } from './lib/workbench-resource-display'
 import type { OpenDestination, OpenHttpLinkOrigin } from './lib/open-destination'
 import { resolveSessionPlacement } from './lib/session-placement'
 import { regionFocusClaimsCaret, type RegionFocusCause } from './lib/region-focus'
@@ -14467,7 +14467,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       throw new Error('The original Topic directory is unconfirmed. Its Launcher and complete draft are retained; refresh the Topic before launching Agent.')
     }
     const directoryZone = targetTab.space?.zoneId
-    const directoryTopic = directoryZone && state.spaceZoneBindings[directoryZone]?.resource?.projectTopic
+    const originalBinding = directoryZone ? state.spaceZoneBindings[directoryZone] : undefined
+    const directoryTopic = originalBinding?.resource?.projectTopic
     const savedOrigin = launcherSurface?.kind === 'launcher' ? launcherSurface.focusOrigin : undefined
     const focusOrigin = parseFocusLaunchOrigin(savedOrigin)
     const assertLaunchTopicStillConfirmed = () => {
@@ -14482,9 +14483,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       } else if (directoryZone && directoryTopic) {
         const current = get()
         const resource = current.config?.workspaces.find(item => item.id === resourceWorkspace.id)
+        const binding = current.spaceZoneBindings[directoryZone]
+        const owner = originalBinding?.spaceId
+        const observed = binding?.[observedProjectTopic]
         if (!resource || resource.closeout || resource.hostId !== resourceWorkspace.hostId || resource.path !== resourceWorkspace.path ||
             current.tabs[tabId]?.space?.zoneId !== directoryZone ||
-            !confirmsDirectoryTopic(current.spaceZoneBindings[directoryZone], resource, directoryTopic.topicId)) {
+            !owner || binding?.spaceId !== owner || spaceZoneMembership(binding, owner) !== true ||
+            observed !== undefined && (observed?.source !== 'directory' || observed.ownerSpaceId !== owner || observed.topicId !== directoryTopic.topicId) ||
+            !confirmsDirectoryTopic(binding, resource, directoryTopic.topicId)) {
           throw new Error('The original Topic directory is unconfirmed. Restore its registered Workspace and retry from this Launcher. Your draft is kept.')
         }
       }
@@ -14630,7 +14636,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (virtualLauncherDraft || retainLauncherRequest) {
         // Keep the exact request through restart until the Core reply arrives.
         await checkpointWorkbenchUserDocument()
-        if (!ownsSessionLaunch(findWorkbenchRegion(get().tabs, regionId)?.surface, 'agent', sessionId)) {
+        const saved = get()
+        if (!ownsSessionLaunch(saved.tabs[tabId]?.regions[regionId], 'agent', sessionId) ||
+          saved.pendingAgentLaunches[sessionId]?.request !== launchRequest ||
+          !workbenchDisplayReferenceMatches(saved.layouts[displayWorkspaceId!], { groupId: tabGroupId, tabId }) ||
+          !workbenchViewCloseAllowsView(saved.closingWorkbenchViews, tabId)) {
           throw new Error('The original project Launcher changed before dispatch. Its draft and saved request are retained.')
         }
       }
