@@ -1,5 +1,5 @@
 import * as fs from 'node:fs'
-import { appendFile, link, mkdir, mkdtemp, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, link, mkdir, mkdtemp, rename, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
@@ -346,4 +346,21 @@ it('computes independent counter deltas without reusing an earlier cache total a
     counter(-300000, 99, 1000, 700), counter(-20000, 110, 1500, 1000), counter(-100, 115, 1600, 30)))
   expect(await sample(lease.signal)).toMatchObject({ outputTokens: 16, input: { tokens: 600, reports: 2 },
     cache: { readTokens: 300, inputTokens: 500, reports: 1 } })
+})
+
+it('revisits a source clipped by shared capacity but never loops on a hard cap', async () => {
+  const open = vi.spyOn(NativeJsonlHistoryReader, 'open')
+  for (const [i, size] of [33, 31, 24].entries()) {
+    const path = join(codex, 'rollout-burst-' + i + '.jsonl')
+    await writeFile(path, jsonl(header('source-' + i), response(-2000, 'earlier', 10)))
+    await truncate(path, size * 1024 * 1024)
+    await appendFile(path, '\n' + jsonl(response(-500, 'latest', 1)))
+    await utimes(path, new Date(now - i), new Date(now - i))
+  }
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 13, partial: true })
+  expect(open).toHaveBeenCalledTimes(3)
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 23, partial: true })
+  expect(open).toHaveBeenCalledTimes(4)
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 23, partial: true })
+  expect(open).toHaveBeenCalledTimes(4)
 })

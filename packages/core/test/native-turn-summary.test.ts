@@ -395,6 +395,7 @@ it('pins the Claude lookup behind a busy page to the retained main session inste
     message: { id, role: 'assistant', usage: { output_tokens: tokens }, content: [] }
   })
   const f = await fixture('claude', [
+    { ...assistant('outside', 10), timestamp: new Date(at - 310000).toISOString() },
     { ...assistant('foreign', 1200), sessionId: 'original' },
     assistant('earlier', 12),
     { ...assistant('branch', 900), isSidechain: true },
