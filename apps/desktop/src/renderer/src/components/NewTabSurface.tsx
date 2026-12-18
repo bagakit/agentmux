@@ -564,7 +564,7 @@ export function NewTabSurface({
     (splitExecution ? agentTarget?.agentExecutor : explicitSavedExecutor))
   const [choosing, setChoosing] = useState(false)
   const canLaunchDraft = launcherCanLaunch({
-    hasWorkspace: locationConfirmed && (sourceMode ? Boolean(sourceExecution && (focusProject || sourceExecution.kind !== 'source-coordinator') &&
+    hasWorkspace: locationConfirmed && (sourceMode ? Boolean(sourceExecution && (sourceExecution.kind !== 'source-coordinator' || launcherRef || destination || ordinaryEmptyGroup) &&
       launcherSourceMatches(sourceExecution, workspace) && sourceLauncher.ready && !sourceSelectionIssue) : Boolean(workspace && effectiveWorkspacePath &&
         agentWorkspace && (!splitExecution || splitWorkspaceSupported))),
     busy: !launchInputReady || choosing || busyKind !== null || executionPreparing || attachments.preparingImage,

@@ -76,7 +76,7 @@ export function LauncherAgentDevice({ hosts, workspace, agentWorkspace, explicit
   const placement = launcherWorkPlacement(workspace, selectedAgent, workspace.hostId)
   const target = sourceExecution?.kind === 'source-coordinator' ? sourceExecution.coordinator : sourceExecution?.agentTarget
   const agentLabel = sourceExecution?.kind === 'source-coordinator' ? workHostLabel(hosts, sourceExecution.coordinator.hostId) : target ? target.hostId === 'local' && target.runtimeId === sourceExecution?.target.reference.runtimeId
-    ? projectDeviceName ? 'Same as project' : workHostLabel(hosts, workspace.hostId) : workHostLabel(hosts, target.hostId) : workHostLabel(hosts, placement.agentHostId)
+    ? projectDeviceName ? 'Same as project' : workHostLabel(hosts, workspace.hostId) : target.hostId : workHostLabel(hosts, placement.agentHostId)
   const arrangementWorkspaces = [workspace, ...workspaces.filter(item => item.id !== workspace.id)]
   return <Dialog.Root modal={false} open={open && active} onOpenChange={setOpen}>
     <span className="launcher-work-arrangement"><Dialog.Trigger asChild><button ref={setAnchor} type="button" className="launcher-work-arrangement__trigger" disabled={disabled || !active}
