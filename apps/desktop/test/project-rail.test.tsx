@@ -1,70 +1,30 @@
 // @vitest-environment happy-dom
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
-const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fixturePath as _hygiene_fixturePath } from '../scripts/lib/fixture-values.mjs'
+import { flushSync } from 'react-dom'
+import { afterEach, describe, expect, it } from 'vitest'
+import { createClientUiRoot } from './helpers/client-ui-render'
 import { allStyles } from './helpers/styles.js'
 import type { AppConfig, SessionSnapshot, ScratchTopicSnapshot } from '../src/shared/contracts.js'
 import { projectWorkspaces, removeProjectWorkspaces, projectGroupKey, workspaceProjectId } from '../src/renderer/src/lib/workspace-projects.js'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
-import type { SpaceIconOverrides } from '../src/renderer/src/lib/space-object-appearance.js'
+import { directoryIdentity } from '../src/shared/space-addresses'
+import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
+import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
+import { WorkspaceTopicsPanel } from '../src/renderer/src/components/WorkspaceTopicsPanel'
+import { useAppStore } from '../src/renderer/src/store'
 
-vi.hoisted(() => {
-  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true)
-})
-
-const fixture = vi.hoisted(() => ({
+const initial = useAppStore.getState()
+const fixture = {
   topics: [] as ScratchTopicSnapshot[],
   state: {
-    layouts: {},
-    tabs: {},
-    scratchTopicSnapshots: {} as Record<string, ScratchTopicsSnapshot>,
-    scratchTopicOrder: [],
-    topicCategories: [],
-    projectGroups: [],
-    spaceZoneBindings: {},
-    workspaceFileRevisions: {},
-    openScratchTopic: vi.fn(async () => {}),
-    reportError: vi.fn(),
     config: null as AppConfig | null,
     sessions: [] as SessionSnapshot[],
-    // 真 store 里 timelines 恒为一个对象（初值 `{}`，且不进 partialize，故重启后仍是 `{}`）。
-    // 这份手搓的 state 曾经漏了它，于是渲染出一个生产里不存在的世界：ProjectActivity 一读
-    // `timelines[session.id]` 就抛 TypeError，六条断言全红。漏一个字段的假 store 不是「测试挂了」，
-    // 是**判据在替被测代码回答问题**——它逼着组件去处理一个真实状态机里到不了的形状。
-    timelines: {} as Record<string, { items: unknown[] }>,
-    // 同一个缺陷的下一个 slice：ProjectActivity 的 roster 行读 `agentNames[row.sessionId]` 取手改名。
-    // 真 store 的初值也是 `{}`（store.ts:1695）。漏了它，`undefined['agent-a']` 抛在生产文件的行上，
-    // 栈读起来像组件回归——而组件没坏，是这份替身少了一个键。
-    agentNames: {} as Record<string, string>,
-    providerCatalog: [] as unknown[],
     activeWorkspaceId: 'project-a' as string | null,
-    mainSurface: 'workbench' as const,
-    projectRailOpen: true,
     collapsedProjectGroups: {} as Record<string, true>,
-    pinnedItems: {} as Record<string, string[]>,
-    spaceObjectIcons: {} as SpaceIconOverrides,
-    toolsOpen: false,
-    selectWorkspace: vi.fn(async () => {}),
-    setMainSurface: vi.fn(),
-    setConfig: vi.fn(),
-    toggleProjectRail: vi.fn(),
-    toggleProjectGroup: vi.fn(),
-    setWorkspaceTool: vi.fn(),
-    toggleTools: vi.fn()
+    pinnedItems: {} as Record<string, string[]>
   }
-}))
-
-vi.mock('../src/renderer/src/store.js', async importOriginal => {
-  const actual = await importOriginal<typeof import('../src/renderer/src/store.js')>()
-  const current = () => ({ ...actual.useAppStore.getInitialState(), ...fixture.state })
-  return { ...actual, useAppStore: Object.assign((select: (state: ReturnType<typeof current>) => unknown) => select(current()),
-    { getState: current, getInitialState: current }) }
-})
-
-import { scratchTopicsScope, type ScratchTopicsSnapshot } from '../src/renderer/src/lib/scratch-topic-snapshots.js'
-import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar.js'
+}
 
 const config: AppConfig = {
   version: 9,
@@ -127,12 +87,20 @@ function session(
   }
 }
 
-function renderRail(): string {
+function renderRail(inspect?: (surface: HTMLElement) => void): string {
   const scratch = fixture.state.config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID)
-  fixture.state.scratchTopicSnapshots = scratch ? {
+  useAppStore.setState({ ...initial, ...fixture.state, scratchTopicSnapshots: scratch ? {
     [scratch.id]: { scope: scratchTopicsScope(scratch), topics: fixture.topics, revision: 0, error: null, reading: false }
-  } : {}
-  return renderToStaticMarkup(createElement(WorkspaceSidebar))
+  } : {} }, true)
+  const surface = document.createElement('div')
+  const root = createClientUiRoot(surface)
+  try {
+    flushSync(() => root.render(<WorkspaceSidebar />))
+    inspect?.(surface)
+    return surface.innerHTML
+  } finally {
+    root.unmount()
+  }
 }
 
 /** 取出某一行的完整标记。按 aria-label 定位，因为那是这一行对辅助技术自称的名字。 */
@@ -150,12 +118,12 @@ function badgeOf(row: string): string | null {
 }
 
 afterEach(() => {
+  useAppStore.setState(initial, true)
   fixture.state.config = structuredClone(config)
   fixture.state.sessions = []
   fixture.state.activeWorkspaceId = 'project-a'
   fixture.state.collapsedProjectGroups = {}
   fixture.state.pinnedItems = {}
-  fixture.state.spaceObjectIcons = {}
   fixture.topics = []
 })
 
@@ -573,8 +541,8 @@ describe('Project Rail 的分组与嵌套', () => {
   it('keeps real path groups and nonempty members without connector-only modifiers', () => {
     useWorkspaces([['one', _hygiene_fixturePath("proj/kit/one")], ['two', _hygiene_fixturePath("proj/kit/two")]])
     const markup = renderRail()
-    expect(exactRow(markup, 'one')).toContain('--rail-depth:2')
-    expect(exactRow(markup, 'two')).toContain('--rail-depth:2')
+    expect(depthOf(exactRow(markup, 'one'))).toBe(2)
+    expect(depthOf(exactRow(markup, 'two'))).toBe(2)
     expect(markup).toContain('project-rail-group__header')
     expect(markup).not.toContain('project-rail-group--expanded')
     expect(chrome.length).toBeGreaterThan(1000)
@@ -641,10 +609,11 @@ describe('Pinned Topics / Branches as child nodes in the rail', () => {
     const markup = renderRail()
     const child = pinnedChildFor(markup, 'feat-x')
     expect(child).toContain('class="project-rail-row__icon" aria-hidden="true"')
-    const at = markup.indexOf(child)
-    expect(at).toBeGreaterThan(0)
-    const prefix = markup.slice(0, at)
-    expect(prefix).toMatch(/<div class="project-rail-row-shell" style="--rail-depth:2">$/)
+    const surface = document.createElement('aside')
+    surface.innerHTML = markup
+    const shell = surface.querySelector<HTMLElement>('.project-rail-row-shell > [aria-label="feat-x"]')?.parentElement
+    expect(shell?.style.getPropertyValue('--rail-depth')).toBe('2')
+    expect(shell?.firstElementChild?.getAttribute('aria-label')).toBe('feat-x')
     expect(child).toContain('#agentmux-icon-action.pin')
     expect(child).toContain('data-space-parent=')
   })
@@ -655,13 +624,29 @@ describe('Pinned Topics / Branches as child nodes in the rail', () => {
       directoryPath: _hygiene_fixturePath("scratch/topic--view--launcher-abc"),
       topicPath: _hygiene_fixturePath("scratch/topic--view--launcher-abc/topic.md"), collaborators: [] }]
     fixture.state.pinnedItems = { [SCRATCH_WORKSPACE_ID]: ['view:launcher-abc'] }
-    const markup = renderRail()
-    const surface = document.createElement('aside')
-    surface.innerHTML = markup
-    expect(surface.querySelector('.space-topics-section')?.textContent).toContain('Project not confirmed for 1 Topic')
-    expect(surface.querySelector('[aria-label="All Topics overview"]')).not.toBeNull()
-    expect(surface.querySelector('[aria-label="Open Pinned Topic"]')).toBeNull()
-    expect(fixture.state.pinnedItems[SCRATCH_WORKSPACE_ID]).toEqual(['view:launcher-abc'])
+    const scratch = fixture.state.config.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID)!
+    renderRail(surface => {
+      expect(surface.querySelector('.space-topics-section')?.textContent).toContain('Project not confirmed for 1 Topic')
+      const overview = surface.querySelector<HTMLButtonElement>('[aria-label="All Topics overview"]')!
+      expect(overview.querySelector('small')?.textContent).toBe('1')
+      expect(surface.querySelector('[aria-label="Open Pinned Topic"], [data-space-pin-owner="__scratch__"]')).toBeNull()
+      flushSync(() => overview.click())
+      expect(overview.getAttribute('aria-current')).toBe('page')
+      expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({
+        spaceId: directoryIdentity(scratch.hostId, scratch.path), workspaceId: scratch.id, zoneId: null, topicId: null
+      })
+    })
+    const directory = document.createElement('div')
+    const root = createClientUiRoot(directory)
+    try {
+      flushSync(() => root.render(<WorkspaceTopicsPanel workspace={scratch} visible onRevealDirectory={() => {}} />))
+      const entry = directory.querySelector('[data-topic-id="view:launcher-abc"]')
+      expect(entry?.textContent).toContain('Pinned Topic')
+      expect(entry?.querySelector('.workspace-topic-entry__pin')).not.toBeNull()
+      expect(useAppStore.getState().pinnedItems[SCRATCH_WORKSPACE_ID]).toEqual(['view:launcher-abc'])
+    } finally {
+      root.unmount()
+    }
   })
 
   it('does not invent a Topic from a stale pin when its filesystem snapshot is absent', () => {
@@ -669,7 +654,10 @@ describe('Pinned Topics / Branches as child nodes in the rail', () => {
     fixture.topics = []
     fixture.state.pinnedItems = { [SCRATCH_WORKSPACE_ID]: ['view:missing'] }
     const markup = renderRail()
-    expect(rowFor(markup, 'All Topics overview')).toContain('All Topics')
+    const overview = rowFor(markup, 'All Topics overview')
+    expect(overview).toContain('All Topics')
+    expect(overview).not.toContain('<small')
+    expect(markup).not.toContain('Project not confirmed for')
     expect(markup).not.toContain('aria-label="Open view:missing"')
     expect(markup).not.toContain('space-topic-row')
   })
