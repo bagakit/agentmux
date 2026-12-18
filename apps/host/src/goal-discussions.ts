@@ -4,10 +4,10 @@ import { optionalInputEpoch } from '@agentmux/core/prompt-condition'
 import { confirmSpatialGoalDiscussionLauncher } from './goal-discussion-launcher.js'
 import { contributeGoalDiscussionBinding, readGoalDiscussionBinding, resolveGoalDiscussionBinding, type GoalDiscussionBinding } from './goal-discussion-bindings.js'
 import { AgentMuxError, agentPromptCondition, spatialCatalog, type AgentMuxRpcCallContext, type AgentMuxRpcMethod, type AgentMuxRpcParams, type AgentMuxRpcResult, type AgentMuxSpatialStateStore } from '@agentmux/core'
-import { spatialAgentOpenRecord } from '@agentmux/core/spatial-state'
+import { spatialAgentOpenDigest, spatialAgentOpenRecord } from '@agentmux/core/spatial-state'
 import { deriveObjectId } from '@agentmux/core/object-id'
 import type { AgentMuxControlRequest, AgentMuxControlResult } from '@agentmux/core/control'
-import type { Demand, DemandStore, DemandDiscussionIntent, GoalVerificationTarget, GoalVerificationCreation } from '@agentmux/demand'
+import type { Demand, DemandStore, DemandDiscussionInput, DemandDiscussionIntent, GoalVerificationTarget, GoalVerificationCreation } from '@agentmux/demand'
 import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
 import { currentGoalCloseoutInput, currentGoalGrounding, discussionInputBinding, goalClosureBasis, isDemandStoreError, nextGoalCloseoutWorkRound, type GoalCloseoutGrant } from '@agentmux/demand'
 import { goalPmoOperation } from './goal-pmo-origin.js'
@@ -20,6 +20,7 @@ import { projectHostGoal } from './goal-projection.js'
 import type { GoalDelegationAuthority } from '@agentmux/core/goal-delegation'
 import type { DemandPatrol } from '@agentmux/demand'
 import type { GoalRuntimePort } from './goal-runtime.js'
+import { deliverGroundingInput, groundingAuthor } from './goal-grounding-input.js'
 
 type Request = Extract<AgentMuxControlRequest, { operation: 'demand.discuss' }>
 type TaskMode = 'grill' | 'grounding'
@@ -28,6 +29,11 @@ type Refusal = 'target-unavailable' | 'executor-conflict'
 const verificationOpenId = (request: Request) => 'goal_verify_' + deriveObjectId('goal-verification', JSON.stringify([request.demandId, request.requestId]))
 const agentBinding = (tabId: string, regionId: string, hostId: string, agentSessionId: string): GoalDiscussionBinding =>
   ({ schema: 'agentmux.goal-discussion-binding.v1', tabId, regionId, recipient: { kind: 'agent', hostId, agentSessionId } })
+const discussionOpen = (original: DemandDiscussionIntent) => ({
+  content: { kind: 'new-agent' as const, executorId: original.executorId, ...optionalInputEpoch(original.inputEpoch),
+    ...(original.inputRuntimeId === undefined ? {} : { inputRuntimeId: original.inputRuntimeId }), ...(original.prompt === undefined ? {} : { prompt: original.prompt }) },
+  destination: { spaceId: original.spaceId, zoneId: original.zoneId, newTab: true as const }, focus: false as const
+})
 /** Only preflight can reject an unsent request. Errors after reservation must keep the exact operation. */
 function refusal(error: unknown): Refusal {
   if (error instanceof AgentMuxError) {
@@ -164,6 +170,21 @@ export function createHostGoalDiscussions(options: {
     }
   }
   const taskContext = async (goal: Demand, mode: TaskMode) => [discussionTask(goal, mode), await projectContext(goal)].join('\n\n')
+  const sendMessage = async (goalId: string, input: DemandDiscussionInput, context: AgentMuxRpcCallContext) => {
+    await options.call('agent.send', { target: { kind: 'agent-session', agentSessionId: input.agentSessionId }, expectedRun: { runId: input.runId },
+      operationId: input.operationId, messageId: deriveObjectId('goal-discussion-message', input.operationId),
+      correlationId: deriveObjectId('goal-discussion-' + input.mode, goalId), text: input.agentMuxNote,
+      ...(input.inputEpoch === undefined ? {} : { recipientInputEpoch: input.inputEpoch }), execution: 'immediate', sourceChannel: 'api' }, context, input.hostId)
+  }
+  const grounding = async (goalId: string, input: DemandDiscussionInput, context: AgentMuxRpcCallContext, authority?: GoalDelegationAuthority) => {
+    const { hostId, agentSessionId, runId, operationId } = input
+    const address = await deliverGroundingInput(options, goalId, input, context, authority, () => sendMessage(goalId, input, context))
+    await options.confirmParticipation({ goalId, hostId, agentSessionId, expectedRun: { runId },
+      evidence: context.caller ? 'message-input' : 'prompt-input', operationId }, context)
+    return { operation: 'demand.discuss' as const, demand: projectHostGoal(await saved(goalId)), receipt: {
+      demandId: goalId, requestId: operationId, mode: 'grounding' as const, route: 'discussion' as const, hostId, agentSessionId,
+      tabId: address.tabId, regionId: address.regionId } }
+  }
   /** The first check is the creation input itself. A separate prompt would race a cold Agent's first turn. */
   const prepareVerifier = async (goal: Demand, request: Request, target: GoalVerificationCreation['target'], context: AgentMuxRpcCallContext): Promise<GoalVerificationCreation | Refusal> => {
     const selected = await discussionMote(undefined, target).catch(refusal)
@@ -225,9 +246,11 @@ export function createHostGoalDiscussions(options: {
       if (target && (context.caller || !actor || actor.kind !== 'user' && actor.kind !== 'device' || !actor.id.trim()))
         throw new AgentMuxError('An authenticated person or device must choose the verifier.', 'CONTROL_PERMISSION_DENIED')
       if (target && (request.mode !== 'grounding' || request.executorId !== undefined || goal.discussionIntent?.requestOperationId === request.requestId) ||
+          retainedInput && (retainedInput.mode !== request.mode || retainedInput.callerAgentSessionId !== context.caller?.agentSessionId) ||
           (retainedInput || retainedCreation) && !isDeepStrictEqual(retainedVerifier?.target, target) ||
           retainedVerifier && (actor?.kind !== retainedVerifier.authorizedBy.kind || actor.id !== retainedVerifier.authorizedBy.id))
         throw new AgentMuxError('Keep the original verification request, author and selected recipient.', 'CONTROL_REQUEST_CONFLICT')
+      if (retainedInput?.mode === 'grounding') return grounding(goal.id, retainedInput, context, authority)
       const reject = (reason: Refusal) => ({ operation: request.operation, demand: projectHostGoal(goal), receipt: {
         demandId: goal.id, requestId: request.requestId, mode: 'grounding', route: 'rejected', reason, hostId: null, agentSessionId: null } } as const)
       let closeoutScope: Omit<GoalCloseoutGrant, 'runtimeId'> | undefined
@@ -306,6 +329,16 @@ export function createHostGoalDiscussions(options: {
         return reject(original)
       }
       goal = await saved(goal.id)
+      const checkingCreation = request.mode === 'grounding' && original?.requestOperationId === request.requestId && original.prompt !== undefined
+      const openId = creation?.operationId ?? goal.discussionOperationId
+      const priorOpen = checkingCreation && openId && spatialAgentOpenRecord(state.graph, openId)
+      if (priorOpen && original) {
+        const digest = spatialAgentOpenDigest({ schemaVersion: request.schemaVersion, operation: 'agent.open', requestId: priorOpen.requestId,
+          ...discussionOpen(original), ...(context.caller ? { caller: context.caller } : {}) })
+        if (priorOpen.digest !== digest || original.callerAgentSessionId !== context.caller?.agentSessionId)
+          throw new AgentMuxError('The saved creation belongs to another original verification request.', 'CONTROL_REQUEST_CONFLICT')
+        binding = agentBinding(priorOpen.address.tabId, priorOpen.address.regionId, priorOpen.execution.hostId, priorOpen.agentSessionId)
+      }
       if (!binding && !creation) {
         // Another caller/profile can contribute a retained binding while the
         // Demand source is reserved. The earlier absence is not a creation lease.
@@ -321,8 +354,7 @@ export function createHostGoalDiscussions(options: {
       }
       if (!binding) {
         const operationId = creation?.operationId ?? goal.discussionOperationId!
-        const opened = await options.call('agent.open', { content: { kind: 'new-agent', executorId: original!.executorId, ...optionalInputEpoch(original!.inputEpoch), ...(original!.inputRuntimeId === undefined ? {} : { inputRuntimeId: original!.inputRuntimeId }), ...(original!.prompt === undefined ? {} : { prompt: original!.prompt }) },
-          destination: { spaceId: original!.spaceId, zoneId: original!.zoneId, newTab: true }, focus: false, operationId }, context)
+        const opened = await options.call('agent.open', { ...discussionOpen(original!), operationId }, context)
         if (!opened.to || !opened.agent || opened.outcome !== 'opened') return unavailable('The original dedicated discussion creation is unconfirmed. Inspect its same operation without choosing another recipient.')
         state = await options.spatial.read()
         const record = state && spatialAgentOpenRecord(state.graph, operationId)
@@ -337,7 +369,7 @@ export function createHostGoalDiscussions(options: {
       }
       // A confirmed prior input can still be read after its view was moved or closed.
       const freshCheck = request.mode === 'grounding' && !retainedInput && !creation && original?.requestOperationId !== request.requestId
-      if (!retainedVerifier) {
+      if (!checkingCreation && !retainedVerifier) {
         try { resolveGoalDiscussionBinding(state.graph, binding) }
         catch (error) {
           if (freshCheck) return reject(refusal(error))
@@ -368,27 +400,37 @@ export function createHostGoalDiscussions(options: {
         if (frozen && (frozen.mode !== request.mode || frozen.hostId !== recipient.hostId || frozen.agentSessionId !== recipient.agentSessionId ||
             frozen.callerAgentSessionId !== context.caller?.agentSessionId || !isDeepStrictEqual(frozen.verification?.target, target) ||
             frozen.verification && !isDeepStrictEqual(frozen.verification.authorizedBy, actor))) throw new AgentMuxError('The original discussion request belongs to another frozen input or recipient.', 'CONTROL_REQUEST_CONFLICT')
+        if (frozen?.mode === 'grounding') return grounding(goal.id, frozen, context, authority)
         if (!frozen) {
-          const verification = target?.kind === 'agent' && { target, authorizedBy: { kind: actor!.kind, id: actor!.id },
-            runtimeId: await options.runtime.goalHostRuntimeId(recipient.hostId) }
+          let check: Pick<DemandDiscussionInput, 'grounding' | 'verification'> = {}
+          if (request.mode === 'grounding') {
+            const authorizedBy = groundingAuthor(context, authority), runtimeId = await options.runtime.goalHostRuntimeId(recipient.hostId)
+            check = target?.kind === 'agent' && authorizedBy.kind !== 'agent'
+              ? { verification: { target, authorizedBy, runtimeId }, grounding: { state: 'prepared' } }
+              : { grounding: { state: 'prepared', discussion: { authorizedBy, runtimeId, tabId: binding.tabId, regionId: binding.regionId } } }
+          }
           const observed = await options.runtime.observeGoalAgent(recipient.hostId, recipient.agentSessionId)
           const condition = agentPromptCondition(observed.session)
           const closeout = closeoutScope && { ...closeoutScope, runtimeId: await options.runtime.goalHostRuntimeId(recipient.hostId) }
+          const note = request.mode === 'closeout'
+            ? [renderAmuxProtocol('goal-task', 'closeout', { goalId: goal.id, operationId: request.requestId }), await projectContext(goal)].join('\n\n')
+            : await taskContext(goal, request.mode)
+          const inputEpoch = await options.runtime.readInputEpoch(recipient.hostId)
+          await current(context)
           const prepared = await options.demands.prepareDiscussionInput(goal.id, { operationId: request.requestId, mode: request.mode,
             hostId: recipient.hostId, agentSessionId: recipient.agentSessionId, runId: condition.expectedRun.runId,
-            ...optionalInputEpoch(await options.runtime.readInputEpoch(recipient.hostId)), afterSubmissionId: condition.afterSubmissionId,
-            prompt: discussionPrompt(request.mode), agentMuxNote: request.mode === 'closeout'
-              ? [renderAmuxProtocol('goal-task', 'closeout', { goalId: goal.id, operationId: request.requestId }), await projectContext(goal)].join('\n\n')
-              : await taskContext(goal, request.mode), ...(closeout ? { closeout } : {}), ...(verification ? { verification } : {}),
+            ...optionalInputEpoch(inputEpoch), afterSubmissionId: condition.afterSubmissionId,
+            prompt: discussionPrompt(request.mode), agentMuxNote: note, ...(closeout ? { closeout } : {}), ...check,
             ...(context.caller ? { callerAgentSessionId: context.caller.agentSessionId } : {}) })
           frozen = prepared.demand.discussionInputs!.find(item => item.operationId === request.requestId)!
+          if (frozen.mode === 'grounding') return grounding(goal.id, frozen, context, authority)
         }
 
         const messageId = deriveObjectId('goal-discussion-message', request.requestId)
         const inputId = context.caller ? messageId : request.requestId
         const session = await options.runtime.agentCreation(recipient.hostId, recipient.agentSessionId)
         if (session.kind !== 'agent') return unavailable('The original discussion Session was explicitly retired. Keep its history and recover that exact Session before sending.')
-        const expectedRuntimeId = frozen.closeout?.runtimeId ?? frozen.verification?.runtimeId
+        const expectedRuntimeId = frozen.closeout?.runtimeId
         const inspectInput = (runId: string) => options.runtime.inspectGoalAttention({ hostId: recipient.hostId, supervisorAgentSessionId: recipient.agentSessionId,
           supervisorRunId: runId, operationId: inputId, ...(context.caller ? { producer: 'message' as const } : {}),
           ...(expectedRuntimeId ? { expectedRuntimeId } : {}) })
@@ -421,20 +463,11 @@ export function createHostGoalDiscussions(options: {
         }
         const key = { kind: 'prompt' as const, agentSessionId: recipient.agentSessionId, expectedRun: { runId: frozen.runId }, submissionId: request.requestId }
         if (!prior) {
-          if (frozen.verification) {
-            const latest = await options.spatial.read()
-            if (!latest) return unavailable('The selected verification target is unconfirmed.')
-            resolveGoalDiscussionBinding(latest.graph, binding)
-            await current(context)
-          }
           if (frozen.closeout && (currentGoalCloseoutInput(await saved(goal.id))?.operationId !== frozen.operationId ||
               await options.runtime.goalHostRuntimeId(recipient.hostId) !== frozen.closeout.runtimeId))
             throw new AgentMuxError('The current Goal or exact closeout recipient changed. The original handoff is retained.', 'CONTROL_REQUEST_CONFLICT')
-          if (context.caller) {
-            await options.call('agent.send', { target: { kind: 'agent-session', agentSessionId: recipient.agentSessionId }, expectedRun: key.expectedRun,
-              operationId: request.requestId, messageId, correlationId: deriveObjectId('goal-discussion-' + request.mode, goal.id),
-              text: frozen.agentMuxNote, ...(frozen.inputEpoch === undefined ? {} : { recipientInputEpoch: frozen.inputEpoch }), execution: 'immediate', sourceChannel: 'api' }, context, recipient.hostId)
-          } else {
+          if (context.caller) await sendMessage(goal.id, frozen, context)
+          else {
           await options.runtime.submitPrompt({ kind: 'agent', hostId: recipient.hostId, agentSessionId: recipient.agentSessionId, run: key.expectedRun,
             ...(expectedRuntimeId ? { expectedRuntimeId } : {}) },
             frozen.prompt, request.requestId, { expectedRun: key.expectedRun, afterSubmissionId: frozen.afterSubmissionId, ...optionalInputEpoch(frozen.inputEpoch) }, undefined, undefined, true,
