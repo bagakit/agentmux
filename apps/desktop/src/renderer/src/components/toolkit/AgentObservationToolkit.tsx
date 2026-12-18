@@ -24,11 +24,13 @@ const format = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 3 })
 type Props = ToolkitPopoverSelection & { showMetrics: boolean; preferences: AgentObservationPreferences }
 type View = ToolkitPopoverSelection & { showMetrics: boolean; setOpen(value: boolean): void; refresh(): void }
 
-function Observation({ metric, children, showMetrics, setOpen, refresh, ...selection }: View & { metric: ToolkitStatusMetric; children: ReactNode }) {
+function Observation({ metric, scopeLabel, children, showMetrics, setOpen, refresh, ...selection }: View & { metric: ToolkitStatusMetric; scopeLabel?: string; children: ReactNode }) {
   const settings = useContext(SettingsNavigation)
   return <ToolkitPopover {...selection} toolId={AGENT_OBSERVATION_TOOL_ID} name="Agent observation" icon={<AgentIcon size={14} aria-hidden="true" />} metrics={showMetrics ? [metric] : undefined} onVisibleChange={setOpen}>
     {close => <>
-      <header className="performance-header"><div className="performance-title"><AgentIcon size={15} /><h2>Agent observation</h2></div><button type="button" className="performance-icon-button" data-toolkit-close aria-label="Close Agent observation" onClick={close}><CloseIcon size={14} /></button></header>
+      <header className="performance-header"><div className="performance-title"><AgentIcon size={15} /><h2>Agent observation</h2></div>
+        {scopeLabel && <span className="fleet-output__scope">{scopeLabel}</span>}
+        <button type="button" className="performance-icon-button" data-toolkit-close aria-label="Close Agent observation" onClick={close}><CloseIcon size={14} /></button></header>
       <div className="performance-body">
         {children}
       </div>
@@ -70,8 +72,7 @@ function FleetObservation({ scope, active, revision, ...view }: ReaderProps & { 
   const label = machine ? 'This machine · All executors' : 'AgentMux · ' + (executorId ?? 'All executors')
   const sample = reading && 'snapshot' in reading ? reading.snapshot : undefined
   const metric = fleetMetric(label, sample, reading && 'error' in reading ? reading.error : undefined)
-  return <Observation {...view} metric={metric}>
-    <p className="performance-note">{label}</p>
+  return <Observation {...view} metric={metric} scopeLabel={label}>
     <FleetOutput sample={sample} metric={metric} />
     {machine && <p className="performance-note">Includes supported local agents outside AgentMux.</p>}
   </Observation>
