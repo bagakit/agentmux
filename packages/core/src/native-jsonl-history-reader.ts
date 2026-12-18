@@ -115,6 +115,7 @@ export class NativeJsonlHistoryReader {
   private discardedTailSize: number | undefined
   private lastRecordEnd: number | undefined
   private forwardPosition = 0
+  private clippedChanges = false
   private lastForwardStart: number | undefined
   private readonly birth: number
   private cache: Buffer = Buffer.alloc(0)
@@ -680,23 +681,34 @@ export class NativeJsonlHistoryReader {
     return null
   }
 
-  private clippedChanges = false
-  /** True when the scan ran out of bytes before reaching the prior cursor.
-   * A consumer that found its own boundary and stopped early has not exhausted the budget. */
+  /** True when either recent scan exhausted its budget before the requested
+   * boundary. Stopping after finding enough evidence does not imply clipping. */
   get recentChangesClipped(): boolean { return this.clippedChanges }
 
-  /** Recent complete lines, newest first. The scan budget is independent of
-   * the per-record allocation limit. Leave a split EOF for the next append. */
-  async *recentChanges(markers: readonly string[], maxBytes = SESSION_HISTORY_MAX_PAGE_BYTES): AsyncGenerator<Record<string, unknown> | null> {
+  /** Complete appends, newest first. Leave a split EOF for the next append. */
+  recentChanges(markers: readonly string[], maxBytes = SESSION_HISTORY_MAX_PAGE_BYTES) {
+    return this.scanRecent(markers, maxBytes, 'changes')
+  }
+
+  /** Inspect the prefix preceding the current reverse page without moving
+   * either cursor. A continuation stays at its original physical cut. */
+  recentBefore(markers: readonly string[], maxBytes = SESSION_HISTORY_MAX_PAGE_BYTES) {
+    return this.scanRecent(markers, maxBytes, 'before')
+  }
+
+  /** The scan budget is independent of the per-record allocation limit. */
+  private async *scanRecent(markers: readonly string[], maxBytes: number, scope: 'changes' | 'before'): AsyncGenerator<Record<string, unknown> | null> {
     if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) return failure('INVALID_TRANSCRIPT', 'Invalid recent history scan budget.')
     this.clippedChanges = false
-    const after = this.forwardPosition, floor = Math.max(after, this.cut - maxBytes)
+    const after = scope === 'changes' ? this.forwardPosition : 0
+    let end = scope === 'changes' ? this.cut : this.position
+    const floor = Math.max(after, end - maxBytes)
     const hints = ['\\u00', ...markers].map(hint => Buffer.from(hint))
     const matches = (bytes: Buffer) => hints.some(hint => bytes.includes(hint))
     const overlap = Math.max(...hints.map(hint => hint.length)) - 1
     const pieces: Buffer[] = []
     let prefix: Buffer | undefined, length = 0, candidate = false
-    let end = this.cut, committed = false, chunk = 128 * 1024
+    let committed = false, chunk = 128 * 1024
     while (end > floor) {
       const start = Math.max(floor, end - chunk)
       const bytes = await this.read(start, end - start)
@@ -706,7 +718,7 @@ export class NativeJsonlHistoryReader {
       if (!committed) {
         stop = bytes.lastIndexOf(10)
         if (stop < 0) continue
-        this.forwardPosition = start + stop + 1
+        if (scope === 'changes') this.forwardPosition = start + stop + 1
         committed = true
       }
       while (stop >= 0) {
