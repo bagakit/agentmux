@@ -92,7 +92,7 @@ it.each(['absent', 'earlier'] as const)('keeps a workspace schedule on its %s in
   } finally { await owner.close() }
 })
 
-it.each(['confirmed', 'unobserved', 'rolled-back'] as const)('recovers the original Thread key after independent journal loss (%s)', async mode => {
+it.each(['confirmed', 'unobserved', 'rolled-back', 'missing-key'] as const)('recovers the original Thread key after independent journal loss (%s)', async mode => {
   const owner = await scheduledAgent()
   try {
     const { fixture, manager, create, threadsPath, rpc } = owner
@@ -122,6 +122,11 @@ it.each(['confirmed', 'unobserved', 'rolled-back'] as const)('recovers the origi
       expect(JSON.parse(cli.stdout).result.schedule.pendingCompletion.threadInput).toEqual(key)
     }
     await manager.stop()
+    if (mode === 'missing-key') {
+      const database = new DatabaseSync(join(fixture.root, 'loops.json'))
+      try { database.prepare("UPDATE arrangements SET body=json_remove(body,'$.pendingCompletion.threadInput') WHERE id=?").run(loopId) }
+      finally { database.close() }
+    }
     if (mode === 'rolled-back') {
       const database = new DatabaseSync(threadsPath)
       try { database.exec("UPDATE inputs SET body=json_remove(body,'$.submission')") }
@@ -140,6 +145,12 @@ it.each(['confirmed', 'unobserved', 'rolled-back'] as const)('recovers the origi
       await reopened.start()
       await reopened.check(nextCheckAt + 5000, loopId)
       expect(submit).toHaveBeenCalledOnce()
+      if (mode === 'missing-key') {
+        expect(reads).not.toHaveBeenCalled()
+        expect(reopened.inspectLoop(loopId)).toMatchObject({ lastOutcome: 'unknown', nextCheckAt })
+        expect(fixture.inner.kernel.input).not.toHaveBeenCalled()
+        return
+      }
       expect(reads).toHaveBeenCalled()
       for (const [selector] of reads.mock.calls) expect(selector).toEqual({ key })
       expect(fixture.inner.kernel.input).toHaveBeenCalledTimes(mode === 'confirmed' ? 1 : 0)
@@ -150,7 +161,8 @@ it.each(['confirmed', 'unobserved', 'rolled-back'] as const)('recovers the origi
   } finally { await owner.close() }
 })
 
-it.each(['worker', 'successor'])('yields only to manual input on the actual scheduled recipient (%s)', async agentSessionId => {
+it.each(['worker', 'successor'].flatMap(agentSessionId =>
+  ['continuity', 'inspection'].map(stage => ({ agentSessionId, stage }))))('yields only to manual input on the actual scheduled recipient ($agentSessionId during $stage)', async ({ agentSessionId, stage }) => {
   const owner = await scheduledAgent()
   try {
     const { fixture, manager, create } = owner
@@ -162,14 +174,20 @@ it.each(['worker', 'successor'])('yields only to manual input on the actual sche
     await fixture.inner.registry.load('local')
     const pause = createGoalAutomationPause({ ownerInstanceId: () => 'original', client: fixture.client, progress: manager, cancel: vi.fn() })
     const submit = vi.spyOn(fixture.client, 'submitAgentPrompt')
-    const inspection = vi.spyOn(fixture.client, 'inspectAgentInput').mockImplementationOnce(async () => {
+    const interrupt = vi.fn(async () => {
       const result = await pause.pause({ agentSessionId, expectedRun: { runId: 'run-' + agentSessionId },
         operationId: 'manual', ownerInstanceId: 'original' }, { principal: { kind: 'user', id: 'person' } })
-      expect(result.receipt?.status).toBe('confirmed')
-      return null
+      return result.receipt?.status
     })
+    if (stage === 'continuity') {
+      const resume = fixture.client.ensureAgentContinuity.bind(fixture.client)
+      vi.spyOn(fixture.client, 'ensureAgentContinuity').mockImplementationOnce(async (...args) => {
+        await interrupt()
+        return resume(...args)
+      })
+    } else vi.spyOn(fixture.client, 'inspectAgentInput').mockImplementationOnce(async () => { await interrupt(); return null })
     await manager.check(nextCheckAt, loopId)
-    expect(inspection).toHaveBeenCalled()
+    expect(interrupt).toHaveResolvedWith('confirmed')
     if (agentSessionId === 'successor') {
       expect(submit).not.toHaveBeenCalled()
       expect(manager.inspectLoop(loopId)).toMatchObject({ status: 'active', nextCheckAt })
@@ -179,6 +197,39 @@ it.each(['worker', 'successor'])('yields only to manual input on the actual sche
       operationId: moteScheduleInputOperationId(loopId, nextCheckAt) }), expect.anything())
     await vi.waitFor(() => expect(fixture.inner.kernel.input).toHaveBeenCalledOnce())
   } finally { await owner.close() }
+})
+
+it('resumes the same unsubmitted occurrence after a pause during the Thread checkpoint', async () => {
+  const owner = await scheduledAgent()
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const { manager, store, create, rpc, fixture } = owner
+  const submit = vi.spyOn(fixture.client, 'submitAgentPrompt')
+  try {
+    const { loopId, nextCheckAt, revision } = await create('pause-checkpoint')
+    const save = store.save.bind(store)
+    const held = vi.spyOn(store, 'save').mockImplementation(async (...args) => {
+      await save(...args)
+      if (args[0][0]?.pendingCompletion?.threadInput) {
+        held.mockRestore()
+        entered.resolve()
+        await release.promise
+      }
+    })
+    const checking = manager.check(nextCheckAt, loopId)
+    await Promise.race([entered.promise, checking.then(() => { throw Error('Missing input checkpoint') })])
+    const paused = await rpc.call('schedule.pause', { scheduleId: loopId, expectedRevision: revision!, operationId: 'pause' })
+    release.resolve()
+    await checking
+    expect(submit).not.toHaveBeenCalled()
+    const disk = (await store.load())[0]!
+    expect(disk.status).toBe('paused')
+    expect(disk.pendingCompletion?.threadInput).toBeNull()
+    await rpc.call('schedule.resume', { scheduleId: loopId, expectedRevision: paused.schedule.revision!, operationId: 'resume' })
+    await manager.check(nextCheckAt + 5000, loopId)
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      operationId: moteScheduleInputOperationId(loopId, nextCheckAt)
+    }), expect.anything())
+  } finally { release.resolve(); await owner.close() }
 })
 
 it('executes unrelated Mote schedules while their neighbor is held', async () => {
