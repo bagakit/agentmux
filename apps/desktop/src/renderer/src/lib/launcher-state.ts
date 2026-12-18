@@ -129,7 +129,7 @@ type LauncherState = {
   releaseProjectPlacement(launcherId: string, consumed: WorkbenchProjectionSelection, submitted?: LauncherInput): void
   placeProjectDraft(from: string, to: string, consumedPlacement?: WorkbenchProjectionSelection): 'placed' | 'empty' | 'occupied' | 'unread'
   copyUtilityDraft(fromLauncherId: string, toLauncherId: string): boolean
-  clearAgentInputsIfUnchanged(launcherId: string, submitted: LauncherInput): boolean
+  clearAgentInputsIfUnchanged(launcherId: string, submitted: LauncherInput, owner?: { tabId: string; regionId: string }): boolean
   setNoteCreation(launcherId: string, receipt: NoteCreationReceipt): boolean
   selectExecutor(workspaceId: string, executorId: string): boolean
   selectMote(topicId: string): boolean
@@ -459,14 +459,17 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
     }); return true }
     catch { reportStorageIssue('Launcher changes could not be saved. Current input remains available.'); return false }
   },
-  clearAgentInputsIfUnchanged(launcherId, submitted) {
+  clearAgentInputsIfUnchanged(launcherId, submitted, owner) {
     try { set(state => {
       const original = state.drafts[launcherId]
       if (!original) return state
+      const placement = original.focusProject?.placement
+      if (owner && (placement?.tabId !== owner.tabId || placement.regionId !== owner.regionId)) return state
+      const claimed = original.focusProject?.claimed
       const draft = { ...original }
-      if ((original.prompt ?? '') === submitted.prompt && JSON.stringify(original.focusTask) === JSON.stringify(submitted.focusTask)) { delete draft.prompt; delete draft.focusTask }
-      if ((original.names ?? EMPTY_LAUNCHER_NAMES) === submitted.names) delete draft.names
-      if ((original.optionsByProvider ?? EMPTY_LAUNCHER_OPTIONS) === submitted.optionsByProvider) delete draft.optionsByProvider
+      if ((!owner || claimed?.prompt) && (original.prompt ?? '') === submitted.prompt && dequal(original.focusTask, submitted.focusTask)) { delete draft.prompt; delete draft.focusTask }
+      if ((!owner || claimed?.names) && (original.names ?? EMPTY_LAUNCHER_NAMES) === submitted.names) delete draft.names
+      if ((!owner || claimed?.optionsByProvider) && (original.optionsByProvider ?? EMPTY_LAUNCHER_OPTIONS) === submitted.optionsByProvider) delete draft.optionsByProvider
       return { drafts: { ...state.drafts, [launcherId]: draft } }
     }); return true }
     catch { reportStorageIssue('Launcher changes could not be saved. Current input remains available.'); return false }

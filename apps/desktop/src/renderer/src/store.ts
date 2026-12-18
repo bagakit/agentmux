@@ -14644,7 +14644,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           throw new Error('The original project Launcher changed before dispatch. Its draft and saved request are retained.')
         }
       }
-      if (virtualLauncherDraft) useLauncherState.getState().clearAgentInputsIfUnchanged(virtualLauncherDraft.launcherId, virtualLauncherDraft)
+      if (virtualLauncherDraft) useLauncherState.getState().clearAgentInputsIfUnchanged(virtualLauncherDraft.launcherId, virtualLauncherDraft, { tabId, regionId })
       if (reachInput) {
         get().retainSourceCoordinatorInput(sourceCoordinatorInputKey(reachInput.request), () => ({ ...reachInput, submitted: true }))
         await checkpointMountedSpaceInputs()
