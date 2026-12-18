@@ -39,6 +39,8 @@ try {
   } }
   const mutationId = process.argv.find(value => value.startsWith('--mutation='))?.slice('--mutation='.length)
   const variants = {
+    'ignore-stop-receipt': { file: 'apps/mobile/src/conversation/use-mobile-prompt-controller.ts', before: 'const selectedStatus = originalWaitStatus(original)', after: 'const selectedStatus = selected?.status' },
+    'overlap-copy-action': { file: 'packages/client-ui/src/styles/message-delivery-failure.css', before: "> [role='status'][data-copy-state='idle']", after: "[data-copy-state='idle']" },
     'goal-scope-hidden': { file: 'apps/mobile/src/goals/MobileGoalAlignment.tsx', before: 'const verifyFirst = checkScope &&', after: 'const verifyFirst = false &&' },
     'goal-discussion-replaced': { file: 'apps/mobile/src/goals/MobileGoalAlignment.tsx', before: 'mode: intent.mode, operationId: intent.operationId', after: 'mode: intent.mode, operationId: randomClientRequestId()' },
     'goal-acceptance-assumed': { file: 'apps/mobile/src/navigation/MobileGoalWork.tsx', before: '{report?.status}', after: '等待人验收' },

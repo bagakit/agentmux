@@ -490,13 +490,24 @@ const client = {
     return receipt && receipt.key.agentSessionId === key?.agentSessionId && receipt.key.expectedRun.runId === key.expectedRun.runId ? receipt : null
   },
   ...(pendingDeliveryFixture ? {
-    stopAgentInputWaiting: async (params: Parameters<AgentMuxHostedClient['stopAgentInputWaiting']>[0]): Promise<never> => {
+    stopAgentInputWaiting: async (params: Parameters<AgentMuxHostedClient['stopAgentInputWaiting']>[0]) => {
       record('sdk.stopAgentInputWaiting', params)
-      throw Error('A disclosure never stops the original input')
+      const { ref } = params
+      const current = ref.key.kind === 'prompt' && pendingDeliveries.get(ref.key.submissionId)
+      if (!current || current.receipt.status !== 'waiting' || current.receipt.ref.waitGeneration !== ref.waitGeneration) throw Error('Expected the original wait')
+      const at = current.receipt.control.at + 1
+      current.receipt = { ...current.receipt, status: 'stopped', observation: 'closed', control: { state: 'stopped-before-dispatch', ref, at } }
+      return { ...params, outcome: 'stopped-before-dispatch' as const, at }
     },
-    rejoinAgentInputWaiting: async (params: Parameters<AgentMuxHostedClient['rejoinAgentInputWaiting']>[0]): Promise<never> => {
+    rejoinAgentInputWaiting: async (params: Parameters<AgentMuxHostedClient['rejoinAgentInputWaiting']>[0]) => {
       record('sdk.rejoinAgentInputWaiting', params)
-      throw Error('A disclosure never rejoins the original input')
+      const { ref } = params
+      const current = ref.key.kind === 'prompt' && pendingDeliveries.get(ref.key.submissionId)
+      if (!current || current.receipt.status !== 'stopped' || current.receipt.ref.waitGeneration !== ref.waitGeneration || params.scope) throw Error('Expected explicit restart of the stopped wait')
+      const next = { ...ref, waitGeneration: ref.waitGeneration + 1 }
+      current.receipt = { ...current.receipt, ref: next, status: 'waiting', observation: 'owned',
+        control: { state: 'enabled', ref: next, at: current.receipt.control.at + 1 } }
+      return current.receipt
     },
     signalAgent: async (...args: Parameters<AgentMuxHostedClient['signalAgent']>): Promise<never> => {
       record('sdk.signalAgent', args)
@@ -1130,6 +1141,7 @@ function Scene() {
       heldPendingDelivery = undefined
     },
     omitNextPendingObservation: () => { omitPendingObservation = true },
+    pendingDeliverySaved: async () => (await getDeviceWorkface().preparePageReload())(),
     confirmPendingDelivery: (operationId: string) => {
       const current = pendingDeliveries.get(operationId)
       if (!pendingDeliveryFixture || current?.receipt.status !== 'unknown') throw Error('The original controlled input must already be dispatch-authorized')

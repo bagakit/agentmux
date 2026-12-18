@@ -95,6 +95,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   async function inspect(selector, expected, name, { keyboard = false, scrollDetails = false, checkOriginal = false, history = false } = {}) {
     const trigger = `${selector} > summary`
     await until(`document.querySelector(${JSON.stringify(selector)})?.dataset.kind===${JSON.stringify(expected.kind)}`)
+    assert.equal(await read('mobileProductScene.pendingDeliverySaved()'), true, `A settled device record before opening ${name}`)
     const closed = await state(selector)
     assert.equal(closed.open, false)
     assert.equal(closed.content, undefined)
@@ -264,7 +265,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await button('关闭通信记录', '.mobile-message-tools')
   await edit(laterDraft)
   await until(`mobileProductScene.facts().record.conversation.drafts.some(([,draft])=>draft===${JSON.stringify(laterDraft)})`)
-  const expectedWaiting = { operation: waiting, kind: 'saved-waiting', body: waitingBody, status: '已保存 · 等待连接', detail: '原 Runtime 连接恢复后继续确认这条消息' }
+  const expectedWaiting = { operation: waiting, kind: 'saved-waiting', body: waitingBody, status: '已保存 · 等待连接', detail: '与原终端重新连接后会自动继续' }
   for (const [width, height] of [[390, 844], [320, 480]]) {
     for (const appearance of ['dark', 'light']) {
       await resize(width, height)
@@ -281,7 +282,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await edit(laterDraft)
   await until(`mobileProductScene.facts().record.conversation.drafts.some(([,draft])=>draft===${JSON.stringify(laterDraft)})`)
   const expectedUnknown = { operation: unknown, kind: 'unknown', body: unknownBody, status: '发送结果待核实',
-    detail: '原消息和操作会保留', nextStep: '先查看原对话与投递记录，避免重复发送' }
+    detail: '原消息和操作会保留', nextStep: '核对时不会重发消息' }
   await resize(320, 480)
   await read('mobileProductScene.setAppearance("dark")')
   await until('document.documentElement.style.colorScheme==="dark"')
@@ -290,7 +291,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await read('mobileProductScene.setAppearance("light")')
   await until('document.documentElement.style.colorScheme==="light"')
   await tap('.mobile-message-tools__trigger', 'Open original input history')
-  await inspect(history(unknown), expectedUnknown, 'pending-unknown-history-390x844-light', { history: true })
+  await inspect(history(unknown), { ...expectedUnknown, nextStep: '先回到原对话核对这条消息，避免重复发送' }, 'pending-unknown-history-390x844-light', { history: true })
   await button('关闭通信记录', '.mobile-message-tools')
   await inspect(current(unknown), expectedUnknown, 'pending-unknown-390x844-light', { checkOriginal: true })
 
@@ -309,9 +310,81 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await until(`document.querySelector(${JSON.stringify(history(rejected))})?.dataset.kind==='submitting'`)
   assert.equal((await state(history(rejected))).body, rejectedBody)
   await read('mobileProductScene.releasePendingDelivery()')
+  await until(`mobileProductScene.facts().record.conversation.attempts.some(([,attempt])=>attempt.operationId===${JSON.stringify(rejected)}&&attempt.phase==='rejected')`)
   await inspect(history(rejected), { operation: rejected, kind: 'not-applied', body: rejectedBody, status: '尚未送出',
     detail: '这次输入尚未送达，原消息已保留' }, 'inflight-history-rejected-390x844-light')
   const calls = await read('mobileProductScene.facts().calls')
   assert.deepEqual(calls.filter(call => call.method === 'sdk.submitAgentPrompt').map(call => call.params.operationId), [waiting, unknown, rejected])
   assert.deepEqual(calls.filter(call => /rejoin|stop|interrupt|signal|restart|launch|recover/iu.test(call.method)), [])
+  await button('关闭通信记录', '.mobile-message-tools')
+  const original = current(waiting)
+  await tap('.mobile-retained-prompts > summary', 'Open retained messages')
+  await tap(`${original} > summary`, 'Open the saved wait')
+  await read('mobileProductScene.omitNextPendingObservation()')
+  await button('停止等待', original)
+  await until(`document.querySelector(${JSON.stringify(original)})?.dataset.kind==="stopped"`)
+  const stopped = await state(original)
+  const stop = stopped.calls.slice(calls.length).filter(call => call.method === 'sdk.stopAgentInputWaiting')
+  assert.equal(stop.length, 1)
+  const { ref } = stop[0].params
+  assert.equal(ref.key.submissionId, waiting)
+  assert.equal(ref.waitGeneration, 1)
+  async function checkOwner() {
+    const visible = await read(`(()=>{
+      const row=document.querySelector(${JSON.stringify(original)}), summary=row.querySelector('summary').getBoundingClientRect()
+      const list=row.closest('.mobile-retained-prompts').getBoundingClientRect()
+      return summary.top>=list.top && summary.bottom<=list.bottom && summary.top>=0 && summary.bottom<=innerHeight
+    })()`)
+    assert.ok(visible, 'The original message and status stay visible above the retained actions')
+  }
+  for (const [width, height, appearance] of [[390, 844, 'light'], [320, 480, 'light'], [320, 480, 'dark']]) {
+    await resize(width, height)
+    await read(`mobileProductScene.setAppearance(${JSON.stringify(appearance)})`)
+    await until(`document.documentElement.style.colorScheme===${JSON.stringify(appearance)}`)
+    const actions = `${original} .message-delivery-failure__actions`
+    await read(`document.querySelector(${JSON.stringify(original)}).scrollIntoView({block:'nearest'})`)
+    await capture(`stopped-${width}-${appearance}`)
+    await checkOwner()
+    const targets = await read(`[...document.querySelector(${JSON.stringify(actions)}).querySelectorAll('button')].map(node=>{
+      const rect=node.getBoundingClientRect(), hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)
+      return {label:node.textContent.trim(),width:rect.width,height:rect.height,reachable:node.contains(hit)}
+    })`)
+    result.operations.push({ action: 'retained-input-targets', width, height, appearance, targets })
+    for (const label of ['恢复原投递', '复制正文']) {
+      const target = targets.find(item => item.label === label)
+      assert.ok(target?.reachable && target.width >= 44 && target.height >= 44, `${label} is a distinct touch target at ${width}`)
+    }
+    if (width === 320) {
+      const content = `${original} .mobile-delivery-details__content`
+      const scroll = await touchScroll(content)
+      assert.ok(scroll.after > scroll.before)
+      await checkOwner()
+      await read('window.copiedDiagnostic = null')
+      await tap(`${content} button[aria-label="复制诊断摘要"]`, 'Copy the stopped input diagnostic', { scroll: false })
+      await until('window.copiedDiagnostic')
+      const summary = await read('window.copiedDiagnostic')
+      assert.ok(summary.includes(waiting) && !summary.includes(rejectedBody))
+      assertIdentity(stopped, await state(original))
+      await capture(`stopped-copy-${width}-${appearance}`)
+      await read(`document.querySelector(${JSON.stringify(content)}).scrollTop=0`)
+    }
+  }
+  await button('恢复原投递', original)
+  await until(`!document.querySelector(${JSON.stringify(original)})?.closest('.mobile-send-status').textContent.includes('取消未发起的重试')`)
+  const resumed = await state(original)
+  assert.deepEqual(resumed.calls.slice(stopped.calls.length).filter(call => effectCalls.test(call.method))
+    .map(({ method, params }) => ({ method, params })), [{ method: 'sdk.rejoinAgentInputWaiting', params: { ref } }])
+  await until(`document.querySelector(${JSON.stringify(original)})?.dataset.kind==="saved-waiting"`)
+  const restored = await state(original)
+  assert.equal(restored.editor.text, rejectedBody)
+  assert.ok(restored.editor.original)
+  assert.deepEqual(restored.target, stopped.target)
+  assert.deepEqual(restored.calls.filter(call => call.method === 'sdk.submitAgentPrompt').map(call => call.params.operationId), [waiting, unknown, rejected])
+  await capture('resumed-320-dark')
+  await checkOwner()
+  await read('mobileProductScene.setAppearance("light")')
+  await until('document.documentElement.style.colorScheme==="light"')
+  await capture('resumed-320-light')
+  await checkOwner()
+  result.operations.push({ action: 'resume-after-missing-stop-read', ref, calls: restored.calls.slice(calls.length), target: restored.target, draft: restored.editor.text })
 }
