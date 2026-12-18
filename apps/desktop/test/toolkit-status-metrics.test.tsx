@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { FleetOutput, fleetMetric } from '../src/renderer/src/components/toolkit/FleetOutput'
 import { outputThroughput } from '@agentmux/core/output-throughput'
 import { AgentMuxControlServer, type AgentSessionHistoryReadPage } from '@agentmux/core'
 import { parseToolkitResultDocument, type ToolkitConfirmedResult, type ToolkitInlineToolConfiguration } from '@agentmux/core/control'
@@ -469,13 +470,14 @@ it('save-receipt confirms the first Toolkit save with an explicit Mobile device 
     await mkdir(sessions, { recursive: true })
     await writeFile(join(sessions, 'rollout-observation.jsonl'), [
       { type: 'session_meta', payload: { id: 'external' } },
-      { type: 'token_usage_record', timestamp: new Date().toISOString(), payload: { response_id: 'unique', usage: { output_tokens: 1080 } } }
+      { type: 'token_usage_record', timestamp: new Date().toISOString(), payload: { response_id: 'unique', usage: { output_tokens: 1080, input_tokens: 2600, cached_input_tokens: 2200 } } }
     ].map(row => JSON.stringify(row) + '\n').join(''))
     vi.stubEnv('CODEX_HOME', directory)
     vi.stubEnv('CLAUDE_CONFIG_DIR', directory)
     try {
       const fleet = await call('toolkit', 'inspect', AGENT_OBSERVATION_TOOL_ID)
-      expect(fleet.result.snapshot).toMatchObject({ kind: 'throughput', observation: { windowMs: 300000, outputTokens: 1080, activeSessions: 1 } })
+      expect(fleet.result.snapshot).toMatchObject({ kind: 'throughput', observation: { windowMs: 300000, outputTokens: 1080, activeSessions: 1,
+        input: { tokens: 2600 }, cache: { inputTokens: 2600, readTokens: 2200 } } })
       expect(JSON.stringify(fleet)).not.toContain('rollout-observation')
     } finally { vi.unstubAllEnvs() }
     const first = await call('toolkit', 'inspect', MOBILE_CONNECTION_TOOL_ID)
@@ -602,4 +604,19 @@ it('keeps a disconnected single-session Fleet unknown and resumes on the origina
     expect(value()).toBe('Fleet1.33 tok/s')
     expect(watch).toHaveBeenCalledTimes(3)
   } finally { vi.useRealTimers() }
+})
+
+it('keeps input, paired cache hit rate and server decode separate in the same observation', async () => {
+  const events = [
+    { at: 1, source: 'first', outputTokens: 101, inputTokens: 1200, cachedInputTokens: 900, generationMs: 2000 },
+    { at: 2, source: 'second', outputTokens: 199, inputTokens: 1800 }
+  ]
+  const sample = outputThroughput(events, 300000, 2, ['codex'], false)
+  await dom.render(<FleetOutput sample={sample} metric={fleetMetric('AgentMux', sample)} />)
+  const rates = () => Array.from(document.querySelectorAll('.usage-rates dd:first-of-type'), el => el.textContent)
+  expect(rates()).toEqual(['10 tok/s', '75%', '50 tok/s'])
+  expect(document.querySelector('.usage-rates')?.textContent).toContain('1 / 2 reports')
+  const missing = outputThroughput(events.slice(1), 300000, 1, ['codex'], false)
+  await dom.render(<FleetOutput sample={missing} metric={fleetMetric('AgentMux', missing)} />)
+  expect(rates()).toEqual(['6 tok/s', '—', '—'])
 })

@@ -51,6 +51,8 @@ api.toolkit.observe = (toolId, read) => {
   if (toolId === AGENT_OBSERVATION_TOOL_ID) {
     const events = Array.from({ length: 30 }, (_, index) => ({
       source: String(index % 16), at: now - (29 - index) * OUTPUT_BUCKET_MS,
+      inputTokens: 54000 + index * 1000, cachedInputTokens: 48000 + index * 800,
+      ...(index % 3 && { generationMs: 38500 }),
       outputTokens: 3500 + Math.round(1250 * Math.cos(index * 0.53) + 420 * Math.sin(index * 1.7))
     }))
     read({ schema: 'agentmux.toolkit.v1', kind: 'throughput', toolId,
