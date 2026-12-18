@@ -21,8 +21,8 @@ node apps/desktop/scripts/verify-composer-workface-restart.mjs \
 
 | 阶段 | 核对的事实 |
 | --- | --- |
-| 首次启动 | 通过公开 Agent 入口创建，记录原 Tab、Region、Session、Run 与 PTY PID。在真实编辑器写入草稿，等 Main 确认保存。 |
-| 正常退出后重开 | 两次 App PID 分开记录。在原 Tab 和 Region 看到同一编辑器与原稿，核对原 Session、原 Run 和同一个仍健康的 PTY 进程。只读到存盘草稿或另建同名窗口都不够。 |
+| 首次启动 | 通过公开 Agent 入口创建，记录原 Tab、Region、Session、Run 与 PTY PID。在消息编辑器和标题区的持续推进编辑器分别写入不同草稿，等 Main 确认保存。全程不启用安排。 |
+| 正常退出后重开 | 两次 App PID 分开记录。在原 Tab 和 Region 看到同一编辑器与原稿，核对原 Session、原 Run 和同一个仍健康的 PTY 进程。重新打开持续推进表单，确认仍显示原稿。只读到存盘草稿或另建同名窗口都不够。 |
 | 继续操作 | 核对消息动作区，用按钮和 Escape 各关闭一次原邮箱，再确认草稿仍在。 |
 
 ## 清理与范围

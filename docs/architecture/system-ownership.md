@@ -88,11 +88,22 @@ Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](
 
 每个 Host 装配一个 [AutomationRuntime](../../packages/automation/src/runtime.ts)，为时间与事件来源安排唤醒，按实际争用的接收关系共用 Cadence 队列。来源各自维护到期索引、游标、授权、认领和回执，Core 仍决定一次输入的资格。关闭界面不停止后台调度。只读客户端可独立导入[协议](../../packages/automation/src/index.ts)，不会启动任务。
 
+### 从输入到投递
+
+| 边界 | 在哪里确定 | 下一步可以使用什么 |
+| --- | --- | --- |
+| 当前可编辑内容 | [Composer](../../packages/client-ui/src/components/AgentComposer.tsx) 处理已选引用和附件准备。[历史读取](../../packages/client-ui/src/lib/use-agent-input-history.ts)按需从同一来源取得筛选页与回溯页 | 发送与定时副本各自取得一次完整内容。查找和回溯不产生提交 |
+| 创建或更新 | [Desktop 草稿存储](../../apps/desktop/src/renderer/src/lib/launcher-state.ts)按目标保管编辑内容和提交归属 | 表单只提交一次明确操作，返回后按[原归属](../design/behavior/persistence.md#已接纳的意图与原存储身份)结算。组件的挂载周期不能证明草稿未变 |
+| 选定本次接收者 | [安排服务](../../apps/host/src/continuous-progress-loop-manager.ts)和[事件服务](../../apps/host/src/automation-hook-runner.ts)把各自的发生项交给[原 Thread](../../apps/host/src/mote-schedule-threads.ts) | 原业务关系决定当前接收者。实际 Session 和 Run 决定与人工输入的争用。让行只结束本次准备，原业务服务决定后续检查 |
+| 提交与核对 | Host 先保留发生项的准确输入键，Core 核对输入条件并记录回执 | 交接后按原键查回执。目录、客户端和后来出现的执行者都不能补发。原键和投递 Run 的区别见[日程协议](../../packages/core/guides/modules/schedule.md) |
+
+### 目录与工作面
+
 [公共方法](../../packages/core/guides/modules/automation.md)包括 `automation.list` 和 `automation.batch.preview/apply/inspect`。CLI、SDK 和 Desktop 经 Core 核对原连接主体，调用 [Host 业务端口](../../apps/host/src/automation-workspace.ts)。一个请求只在一个 Host 上处理。按持久 Agent 列举时间规则时从对应索引读取。事件仍逐页读取订阅并筛选规则。日历记录和事件执行各自查最近回执，先按查询范围筛选，再沿订阅和原规则的索引跳过无关历史。预览保留原规则、动作和版本，不能授予权限。提交逐项核对原授权和当前持久 Agent，沿用源业务写入。原批次查询只读已持久化的进度。同一 Agent 的事件与持续推进使用同一争用队列，历史仍按原会话及规则寻址。创建、单项管理和历史继续走原日程、持续推进、事件和 Goal 协议。
 
 [Desktop](../../apps/desktop/src/renderer/src/components/automation/AutomationOverview.tsx) 负责连接选择、原目标绑定和返回位置。会话标题和全局工具通过 [AutomationEntry](../../apps/desktop/src/renderer/src/components/automation/AutomationEntry.tsx) 按需打开管理窗。挂载成员由原会话通道提供控制能力。会话宿主给输入框传入可选的草稿操作，只有用户点击才读取文本副本。邮箱、编辑器和草稿存储均无需观察自动化状态。
 
-[Host 目录](../../apps/host/src/automation-workspace.ts)只对本页缺少会话标识的 Agent 事件，按持久 Agent 去重读取原绑定。已有的会话标识不改写，读不到仍返回原规则。[Desktop 身份投影](../../apps/desktop/src/renderer/src/components/automation/automation-agents.tsx)按原 Host 和会话标识匹配已加载的名称、首条输入标题或历史元数据。只有本地展示消费这些名称，目录不传入消息正文。名称和头像不参与投递、路由、授权和草稿键的计算。
+[Host 目录](../../apps/host/src/automation-workspace.ts)只查订阅和规则所需的元数据，消息未读计算留给完整的 Context 查询。本页缺少会话标识的 Agent 事件按持久 Agent 去重读取原绑定，读不到仍返回原规则。[Desktop 身份投影](../../apps/desktop/src/renderer/src/components/automation/automation-agents.tsx)按原 Host 和会话标识匹配已加载的名称、首条输入标题或历史元数据。已知变更范围时只更新相关身份，工作区沿用 Focus 索引。名称和头像不参与投递、路由、授权和草稿键的计算。
 
 [共享展示组件](../../packages/client-ui/src/automation/index.ts)消费已授权的摘要、回调和批次控制器。全局目录与 Mote 的近期日程共用[日程行](../../packages/client-ui/src/components/ScheduleListItem.tsx)。调用方提供各自有权读取的标题、时间与操作。列表沿用目录分页，不按行请求正文，也不为各目标挂载日历。远端请求由 Main 核对原连接和 Runtime 身份，沿该 Runtime 的原实例调用。从列表查看单条远端日程时，和批次预览、提交、核对一样，均沿用原连接及 Runtime 身份。客户端不解释原触发策略。详见[全局和会话入口](../design/behavior/conversation-input.md#全局-automation-与会话安排)。
 
