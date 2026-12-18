@@ -818,6 +818,42 @@ it('names only selected hooks without text and lets users verify access before e
   expect(grants).not.toHaveBeenCalled()
 })
 
+it.each([false, true])('refreshes the open batch with the Hooks page without another read per source (late recheck: %s)', async late => {
+  const rows: AutomationHook[] = [0, 1, 2].map(index => ({
+    ...source, subscriptionId: 'grant-' + index, source: { ...source.source, channelId: 'room-' + index },
+    context: live, rules: []
+  }))
+  const { call } = batchHookFixture(rows)
+  await open()
+  await click('Set up multiple hooks')
+  await field('Batch event', 'group')
+  await field('Batch prompt', 'Only confirmed changes')
+  await action('Include room-2 · user-a')
+  const batch = () => pane().querySelector('.hook-batch')!
+  expect(batch().textContent).toContain('Enable 2 hooks')
+
+  const original = rows[0]!
+  let finish!: () => void
+  if (late) {
+    call.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ hooks: [original], next: null }) }))
+    await click('Recheck')
+    expect(batch().textContent).toContain('Checking…')
+  }
+  rows[0] = { ...original, context: { ...live, receiving: false } }
+  const reads = call.mock.calls.length
+  await click('Refresh')
+  expect(pane().querySelector('.hook-source')?.textContent).toContain('Receiving off')
+  if (late) await act(async () => finish())
+  expect(batch().textContent).toContain('Receiving off')
+  expect(batch().textContent).toContain('Enable 1 hook')
+  expect(batch().querySelector<HTMLTextAreaElement>('[aria-label="Batch prompt"]')?.value).toBe('Only confirmed changes')
+  expect(call.mock.calls.slice(reads)).toEqual([['automation.hooks', { target: call.mock.calls[0]![1].target }]])
+  await click('Enable 1 hook')
+  expect(call.mock.calls.filter(([method]) => method === 'automation.hook')).toMatchObject([
+    ['automation.hook', { subscriptionId: 'grant-1', expectedContext: live, rule: { prompt: 'Only confirmed changes' } }]
+  ])
+})
+
 it('reviews five sources with bounded reads, honors exclusions and rechecks access before creating each new rule', async () => {
   const grants = vi.spyOn(api.userContext, 'call')
   const rows: AutomationHook[] = Array.from({ length: 5 }, (_, index) => ({
