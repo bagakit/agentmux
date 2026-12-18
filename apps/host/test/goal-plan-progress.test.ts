@@ -53,6 +53,19 @@ describe('Goal plan monitoring', () => {
       first: { id: 'worker', kind: 'dispatch' }, nodes: [{ next: { kind: 'assign' } }, { next: { kind: 'assign' } }, { next: { kind: 'dispatch' } }] })
   })
 
+  it('keeps new work actionable until an independent report from this work round covers it', () => {
+    const current = { ...source, workRound: 1 }
+    const original = goal({ workRound: 1, plan: plan([node('follow-up')]), grounding: {
+      alignmentRevision: 1, submissionId: 'original-report', summary: 'Verified', acceptedAt: null,
+      checks: [{ criterionId: 'api', outcome: 'met', evidence: ['api.log'], note: 'Observed' }]
+    } })
+    const first = (record: GoalProgressRecord) => JSON.parse(decideGoalProgressSource(current, record).continuation!.split('\n\n')[1]!).first
+    expect(first(original)).toEqual({ id: 'follow-up', kind: 'assign' })
+    expect(first({ ...original, groundingWorkRound: 0 })).toEqual({ id: 'follow-up', kind: 'assign' })
+    expect(first({ ...original, groundingWorkRound: 1, grounding: { ...original.grounding!, submissionId: 'new-report' } }))
+      .toEqual({ id: 'follow-up', kind: 'review-scope' })
+  })
+
   it('distinguishes an interrupted Run from a stale scope, another Run and unconfirmed input', () => {
     const g = goal({ plan: plan([node('a')]), delegations: [attempt('a')] })
     const execution = demandExecutionReferences(g)[0]!
