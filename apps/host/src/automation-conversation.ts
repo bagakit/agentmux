@@ -9,6 +9,12 @@ export type MoteAutomationWork = { kind: 'internal'; mote: MotePreferencesTarget
 export type WorkspaceScheduleThread = { kind: 'workspace'; thread: 'reuse'; space: MotePreferencesTarget }
 export type InternalScheduleThread = MoteAutomationWork | WorkspaceScheduleThread
 
+export function assertScheduleInputEpoch(original: string | undefined, current: string | undefined) {
+  if (original !== current) throw new AgentMuxError(
+    'This arrangement belongs to a different input storage epoch. Its original requests are retained. Review them before creating a new arrangement.',
+    'AGENT_PROMPT_INPUT_UNCONFIRMED')
+}
+
 const stable = (label: string, input: unknown) => label + '-' + continuousProgressRequestDigest(input)
 
 // The spelling of persisted Thread addresses predates event rules. Do not rekey them.

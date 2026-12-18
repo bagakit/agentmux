@@ -1,6 +1,6 @@
 import type { BatchMutation } from './automation-batches.js'
 import type { TimingSource } from './automation-catalog.js'
-import { agentContentionTarget, conversationContentionTarget } from './automation-conversation.js'
+import { agentContentionTarget, assertScheduleInputEpoch, conversationContentionTarget } from './automation-conversation.js'
 import type { AutomationTarget } from '@agentmux/cadence'
 import { isAutomationTime } from '@agentmux/automation'
 import { AutomationRuntime } from '@agentmux/automation/runtime'
@@ -1263,6 +1263,7 @@ export class ContinuousProgressLoopManager {
       if (threadSpace) await this.moteThreads?.resource({ kind: 'workspace', thread: 'reuse', space: threadSpace })
       const binding = threadSpace ? await this.bindAutomationTarget(p.target) : undefined
       if (threadSpace) {
+        if (binding) assertScheduleInputEpoch(p.inputEpoch, binding.inputEpoch)
         await this.authorizeCaller({ ...p.target, ...(binding ? { targetAgentId: binding.agentId } : {}) }, context)
       }
       context?.signal?.throwIfAborted()
@@ -2181,11 +2182,9 @@ export class ContinuousProgressLoopManager {
       return null
     }
     if (loop.targetAgentId && !executionChanged) return loop
-    const { inputEpoch, ...prior } = loop
-    const updated = { ...prior, ...current.target, targetAgentId: current.agentId, revision: (prior.revision ?? 0) + 1,
-      ...optionalInputEpoch(executionChanged ? current.inputEpoch : inputEpoch),
-      ...(executionChanged && !prior.originalAutomationTarget ? { originalAutomationTarget: { hostId: prior.hostId,
-        agentSessionId: prior.agentSessionId, providerId: prior.providerId, workspacePath: prior.workspacePath } } : {}) }
+    const updated = { ...loop, ...current.target, targetAgentId: current.agentId, revision: (loop.revision ?? 0) + 1,
+      ...(executionChanged && !loop.originalAutomationTarget ? { originalAutomationTarget: { hostId: loop.hostId,
+        agentSessionId: loop.agentSessionId, providerId: loop.providerId, workspacePath: loop.workspacePath } } : {}) }
     this.scheduler.replace(loopId, updated)
     await this.saveBeforeDispatch(loopId, checkAt)
     return updated
@@ -2565,8 +2564,10 @@ export class ContinuousProgressLoopManager {
       let publication: Omit<MoteWorkPublication, 'operationId' | 'occurrenceAt'>
       if (internal) {
         const original = this.require(loopId)
-        const result = await threads!.dispatch(work, prompt,
-          rechecking ? { ...occurrence, recheck: latest > occurrenceAt ? 'overdue' : 'pending' } : occurrence, assertCurrent,
+        const result = await threads!.dispatch(work, prompt, {
+          ...occurrence, ...optionalInputEpoch(loop.inputEpoch),
+          ...(rechecking && { recheck: latest > occurrenceAt ? 'overdue' : 'pending' })
+        }, assertCurrent,
           Boolean(loop.subscription), loop.workspacePath, authorizeNewInput, loop.threadMigration || loop.threadSpace ? loop.agentSessionId : undefined,
           targetAgentId, undefined, () => { delivery.inputStarted = true })
         if ('advance' in result) {

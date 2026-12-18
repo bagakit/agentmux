@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { closeSync, openSync, statSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { agentInputDeliveryKey, AgentMuxError, continuousProgressRequestDigest, projectContinuousProgressInputFacts, type AgentMuxClient, type AgentMuxRunRef } from '@agentmux/core'
-import { conversationKey, currentRecipient, type ConversationOwners, type InternalScheduleThread, type MoteAutomationWork } from './automation-conversation.js'
+import { assertScheduleInputEpoch, conversationKey, currentRecipient, type ConversationOwners, type InternalScheduleThread, type MoteAutomationWork } from './automation-conversation.js'
 export type { InternalScheduleThread, WorkspaceScheduleThread } from './automation-conversation.js'
 import { AutomationQueue } from '@agentmux/cadence'
 import { moteTargetKey } from './mote-main-observation.js'
@@ -183,7 +183,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       unconfirmed('No configured schedule Executor is currently available. Keep this Thread and review the saved priorities.')
   }
 
-  async function prepareThread(work: InternalScheduleThread, id: string, { scheduleId, occurrenceAt }: MoteWorkOccurrence, executors: () => readonly string[], assertCurrent: (sessionId?: string) => Promise<void>, initial?: { sessionId: string; path: string; agentId?: string }, moteId?: string) {
+  async function prepareThread(work: InternalScheduleThread, id: string, { scheduleId, occurrenceAt }: MoteWorkOccurrence, executors: () => readonly string[], assertCurrent: (sessionId?: string) => Promise<void>, initial?: { sessionId: string; path: string; agentId?: string; inputEpoch: string | undefined }, moteId?: string) {
     const linked = work.kind === 'internal' && work.destination?.kind === 'thread'
     const shared = linked || work.thread === 'shared'
     const preparation = { ...(moteId ? { moteId } : {}), preparedOccurrenceAt: occurrenceAt,
@@ -210,6 +210,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     if (original?.sessionId) {
       const source = await client().inspectAgentCreation(original.sessionId)
       if (source.kind === 'agent') {
+        if (initial) assertScheduleInputEpoch(initial.inputEpoch, source.inputEpoch)
         await assertCurrent(source.agentSessionId)
         if (original.preparedOccurrenceAt !== occurrenceAt || original.preparedScheduleId !== preparation.preparedScheduleId ||
             original.home !== preparation.home || original.joinable !== preparation.joinable) {
@@ -228,12 +229,14 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     if (!original || original.sessionId) {
       const executor = await choose(executors, original?.executor)
       const inputEpoch = await client().readAgentInputEpoch()
+      if (initial) assertScheduleInputEpoch(initial.inputEpoch, inputEpoch)
       await assertCurrent()
       original = { generation: original ? original.generation + 1 : 0, executor, ...preparation,
         preparation: { owner: ownerId, pid: process.pid }, ...(inputEpoch === undefined ? {} : { inputEpoch }) }
       saveThread(id, original)
     }
     await assertCurrent()
+    if (initial) assertScheduleInputEpoch(initial.inputEpoch, original.inputEpoch)
     const creationOperationId = stable('thread-open', [id, original.generation])
     const sessionId = await launch(work, creationOperationId, original.executor, assertCurrent, original.inputEpoch)
     const source = await client().inspectAgentCreation(sessionId)
@@ -429,7 +432,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       }
       return occurrenceOf(outcome?.state === 'accepted' ? confirm(scheduleId, occurrenceAt, claim, outcome.accepted) : claim)
     },
-    async dispatch(work: InternalScheduleThread, body: string, tick: MoteWorkOccurrence & { previous?: MoteWorkPublication; recheck?: 'pending' | 'overdue' },
+    async dispatch(work: InternalScheduleThread, body: string, tick: MoteWorkOccurrence & { inputEpoch?: string; previous?: MoteWorkPublication; recheck?: 'pending' | 'overdue' },
       assertCurrent: () => Promise<void>, report: boolean, expectedPath: string, authorizeNewInput?: () => Promise<void>,
       originalSessionId?: string, agentId?: string, verifySession?: (sessionId: string) => Promise<void>,
       beforeSubmit?: (ref: { threadId?: string; agentSessionId: string }) => void | Promise<void>
@@ -475,7 +478,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         const session = await (async () => {
           if (work.kind !== 'internal' || !explicit || explicit.kind === 'thread')
             return prepareThread(work, address, tick, original.executors, assertDispatchAllowed,
-              targetSessionId ? { sessionId: targetSessionId, path: expectedPath, ...(agentId ? { agentId } : {}) } : undefined,original.moteId)
+              targetSessionId ? { sessionId: targetSessionId, path: expectedPath, inputEpoch: tick.inputEpoch, ...(agentId ? { agentId } : {}) } : undefined,original.moteId)
           recipient = await currentRecipient(owners,work.mote,original.moteId,explicit)
           const id = recipient.sessionId
           await assertDispatchAllowed(id)
@@ -488,6 +491,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
           return restored.session
         })()
         if (session.workspacePath !== original.path) return unconfirmed('The Thread execution directory differs from its original execution resource.')
+        if (targetSessionId) assertScheduleInputEpoch(tick.inputEpoch, session.inputEpoch)
         if (agentId && (await client().readAgentIdentity(agentId))?.currentSessionId !== session.agentSessionId)
           return unconfirmed('The Agent changed its current Session before this occurrence was claimed.')
         await assertDispatchAllowed(session.agentSessionId)
@@ -519,6 +523,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       const core = client()
       let receipt = await core.inspectAgentInput({ key: key(claim,operationId) })
       await assertCurrent()
+      if (!receipt && (originalSessionId || scheduledAgent)) assertScheduleInputEpoch(tick.inputEpoch, claim.inputEpoch)
       let sessionId = claim.sessionId
       if (!receipt && claim.submission) {
         // The scheduler already retries this key with backoff outside the destination queue.
