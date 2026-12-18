@@ -3,8 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { parseGoalContinuationLoop, type ContinuousProgressLoop } from '@agentmux/core'
-import { observeGoalExecution, type GoalResponsibilityObservation } from '@agentmux/core/goal-responsibility'
+import { observeAgent, parseGoalContinuationLoop, type ContinuousProgressLoop } from '@agentmux/core'
+import { GOAL_IDLE_GRACE_MS, observeGoalExecution, type GoalResponsibilityObservation } from '@agentmux/core/goal-responsibility'
 import { demandExecutionReferences, demandResponsibilityScope } from '@agentmux/demand/responsibility'
 import type { DemandDelegationIntent } from '@agentmux/demand/delegations'
 import type { GoalPlanNodeInput } from '@agentmux/demand/goal-plan'
@@ -16,7 +16,7 @@ import { createGoalRuntime } from '../../host/src/goal-runtime.js'
 import { injectedContextCore } from './helpers/injected-context-core.js'
 
 const cleanup: Array<() => Promise<unknown>> = []
-afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
+afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 const supervisor = { kind: 'agent' as const, id: 'supervisor' }
 const criteria = [{ id: 'accepted', text: 'The original criterion' }]
 const node = (id: string, patch: Partial<GoalPlanNodeInput> = {}): GoalPlanNodeInput => ({ id, title: id, outcome: `Read the original body of ${id}`, check: `check ${id}`,
@@ -25,9 +25,13 @@ const task = (nodeId: string): DemandDelegationIntent => ({ operationId: `delega
   hostId: 'local', workerHostId: 'worker-host', ownerAgentSessionId: 'supervisor', ownerRunId: 'original-run', workerAgentSessionId: 'worker', workerRunId: 'worker-run',
   text: `Original task body ${nodeId}`, alignmentRevision: 1, criterionIds: ['accepted'], planNodeId: nodeId })
 
+async function startWithManualTicks(manager: ContinuousProgressLoopManager) {
+  vi.spyOn(manager.automation, 'wake').mockImplementation(() => {})
+  cleanup.push(() => manager.stop())
+  await manager.start()
+}
+
 async function fixture(route = 'local') {
-  // The test owns due times. Do not race a wall-clock tick while publishing the real plan.
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const root = await mkdtemp(join(tmpdir(), 'amux-plan-continuation-'))
   cleanup.push(() => rm(root, { recursive: true, force: true, maxRetries: 3 }))
   let observation: GoalResponsibilityObservation | undefined
@@ -53,7 +57,7 @@ async function fixture(route = 'local') {
     async (saved, tickId, at, signal) => { const action = beforeObserve; beforeObserve = undefined; await action?.(); return runtime.observeContinuousProgress(saved, tickId, at, signal) },
     undefined, { read, responsibility: () => observation, inspectInitial: async () => 'confirmed',
       subscribe: listener => goals.subscribe((snapshot, _ids, changes) => listener(changes, snapshot.revision, snapshot.demands)) })
-  cleanup.push(() => manager.stop()); await manager.start()
+  await startWithManualTicks(manager)
   const revise = async (nodes: GoalPlanNodeInput[]) => { const original = await goals.get('goal'); return tickets.revise('goal', { operationId: `plan-${(original!.plan?.revision ?? 0) + 1}`, expectedRevision: original!.plan?.revision ?? 0, alignmentRevision: 1, nodes }, supervisor) }
   const report = async (id: string, verdict?: 'pass' | 'changes', outcome: 'met' | 'unknown' = 'met') => {
     const original = task(id)
@@ -184,7 +188,7 @@ it.each([false, true])('one evidence check survives restart and receipt recovery
   const second = new ContinuousProgressLoopManager(f.loops, (...args) => deliverContinuousProgress(f.runtime, ...args), () => now,
     (loop, tick, at, signal) => f.runtime.observeContinuousProgress(loop, tick, at, signal), undefined,
     { read: f.read, inspectInitial: async () => 'confirmed' })
-  cleanup.push(() => second.stop()); await second.start()
+  await startWithManualTicks(second)
   await second.check(); now += 120_000; await second.check()
   expect(second.list()[0], 'same deliveries stay parked after restart').toMatchObject({
     lastGoalResultCheck: check.basis, status: 'paused', pause: { reason: 'goal-wait' } })
@@ -216,7 +220,7 @@ it('unknown delivery reconciles the frozen original manager input after the plan
   const second = new ContinuousProgressLoopManager(f.loops, (...args) => deliverContinuousProgress(f.runtime, ...args), () => now,
     (loop, tickId, at, signal) => f.runtime.observeContinuousProgress(loop, tickId, at, signal), undefined, { read: id => f.goals.get(id), inspectInitial: async () => 'confirmed' })
   // The same original Runtime owner remains; only the Host scheduler is restarted.
-  cleanup.push(() => second.stop()); await second.start(); await second.goalAction('goal', 'original-loop', 'resume', 1, 'explicit-resume')
+  await startWithManualTicks(second); await second.goalAction('goal', 'original-loop', 'resume', 1, 'explicit-resume')
   const writes = f.native.writes.length; now += 60_000; await second.check()
   expect(f.submitted).toHaveBeenCalledOnce()
   expect(inspect).toHaveBeenCalledExactlyOnceWith({ hostId: 'local', supervisorAgentSessionId: 'supervisor', supervisorRunId: 'original-run', operationId: pending.operationId })
@@ -233,8 +237,13 @@ it('a Goal without a plan keeps its exact original prompt and Supervisor guidanc
 it('a plan whose live nodes passed review pauses without another Core input or human acceptance', async () => {
   const f = await fixture(); await f.revise([node('done'), node('cancelled', { cancelled: true })]); await f.delegate('done'); await f.report('done', 'pass')
   await f.manager.check()
+  expect(f.manager.list()[0]).toMatchObject({ status: 'paused', lastDecision: expect.stringContaining('Check their coverage against the full Goal') })
+  expect(f.submitted).not.toHaveBeenCalled()
+  await f.goals.proposeGrounding('goal', { alignmentRevision: 1, summary: 'Independent inspection of the whole Goal',
+    checks: [{ criterionId: 'accepted', outcome: 'met', evidence: ['whole-goal.log'], note: 'Verified independently' }] })
+  f.advance(); await f.manager.check()
   expect(f.manager.list()[0]).toMatchObject({ status: 'paused', lastDecision: expect.stringContaining('Waiting for a person to accept') })
-  expect(f.submitted).not.toHaveBeenCalled(); expect((await f.goals.get('goal'))!.grounding?.acceptedAt).toBeUndefined()
+  expect(f.submitted).not.toHaveBeenCalled(); expect((await f.goals.get('goal'))!.grounding?.acceptedAt).toBeNull()
 })
 
 it('the actual Supervisor loop stays active while an independent delegation remains open', async () => {
@@ -268,7 +277,7 @@ it('a cold old loop checks the current plan Supervisor before creating a new tic
   expect((await f.loops.load())[0]).toMatchObject({ loopId: f.loop.loopId, status: 'active' })
   const second = new ContinuousProgressLoopManager(f.loops, (...args) => deliverContinuousProgress(f.runtime, ...args), () => Date.now() + 120_000,
     (loop, tick, now, signal) => f.runtime.observeContinuousProgress(loop, tick, now, signal), undefined, { read: id => f.goals.get(id), inspectInitial: async () => 'confirmed' })
-  cleanup.push(() => second.stop()); await second.start(); await second.check()
+  await startWithManualTicks(second); await second.check()
   expect(second.list()[0], 'role removal pauses the original loop').toMatchObject({ loopId: 'original-loop', status: 'paused', lastDecision: expect.stringContaining('current Supervisor') })
   expect(second.list()[0]!.pendingCompletion).toBeUndefined(); expect(f.submitted).not.toHaveBeenCalled()
 })
@@ -333,6 +342,63 @@ it('a changed Supervisor cannot replay a frozen unknown tick when Core has no cl
   expect(f.submitted).toHaveBeenCalledOnce(); expect(f.native.writes).toEqual([])
   expect(f.manager.list()[0]).toMatchObject({ loopId: before.loopId, status: 'paused', lastOutcome: 'unknown', pendingCompletion: pending })
 })
+
+it.each([['done', 'stalled'], ['waiting', 'needs-input'], ['error', 'blocked']] as const)(
+  'wakes a verified external wait once when the original worker becomes %s', async (state, phase) => {
+    const work = await fixture()
+    await work.revise([node('external')])
+    await work.delegate('external')
+    const before = (await work.goals.get('goal'))!, execution = demandExecutionReferences(before)[0]!
+    const now = Date.now(), stateEnteredAt = now - GOAL_IDLE_GRACE_MS
+    const basis = { stateEnteredAt, activityRevision: 7, inputSubmissionId: null }
+    const { demand } = await work.goals.recordProgress('goal', {
+      operationId: 'wait-for-device', expectedScope: demandResponsibilityScope(before), execution,
+      phase: 'waiting-external', summary: 'Waiting for a device', nextAction: 'Check availability',
+      evidence: ['device.log'], waiting: { reference: 'device', resumeWhen: 'Available' }
+    }, { author: supervisor, reportingRunId: 'original-run', basis })
+    const runtime = await work.runtime.observeGoalAgent('local', 'supervisor')
+    const originalRun = { runId: 'worker-run', state: 'running' as const }
+    const observe = (activity: typeof state | 'done', revision: number): GoalResponsibilityObservation => {
+      const semanticStatus = { state: activity, source: 'native-hook' as const, observedAt: now, stateEnteredAt, currentActivityRevision: revision }
+      const status = { ...runtime,
+        session: { ...runtime.session, hostId: 'worker-host', agentSessionId: 'worker', run: { runId: originalRun.runId }, semanticStatus },
+        run: { ...runtime.run, ...originalRun, agentSessionId: 'worker' },
+        observation: observeAgent({ process: 'running', status: semanticStatus, timelineCapability: 'complete-events', awaitingRequest: false,
+          terminalCapabilityUnverified: false }, now) }
+      return { scope: demandResponsibilityScope(demand), observedAt: now,
+        supervisor: { agentSessionId: 'supervisor', state: 'available', reason: 'Original manager' },
+        executions: [observeGoalExecution(demand, { execution, inputConfirmed: true, originalRun, status }, now)] }
+    }
+    const waiting = observe('done', 7)
+    expect(waiting.executions[0]?.phase).toBe('waiting-external')
+    work.observeExecution(waiting)
+    await work.manager.check()
+    expect(work.manager.list()[0]).toMatchObject({ status: 'paused', pause: { reason: 'goal-wait' } })
+    expect(work.submitted).not.toHaveBeenCalled()
+    const changed = observe(state, 8)
+    expect(changed.executions[0]).toMatchObject({ phase, nextOwner: { kind: 'manager' } })
+    work.observeExecution(changed)
+    await vi.waitFor(() => expect(work.manager.list()[0]?.status).toBe('active'))
+    work.advance()
+    await work.manager.check()
+    expect(work.submitted).toHaveBeenCalledOnce()
+    const request = handoff(work.submitted.mock.calls[0]![1])
+    expect(request.first).toEqual({ id: work.ticketId('external'), kind: 'recover' })
+    expect(request.nodes[0].next).toMatchObject({ phase, delegationOperationId: execution.operationId, workerRunId: execution.runId, basis: { activityRevision: 8 } })
+    work.advance()
+    await work.manager.check()
+    expect(work.manager.list()[0]).toMatchObject({ status: 'paused', pause: { reason: 'goal-wait' } })
+    work.observeExecution(changed)
+    work.advance()
+    await work.manager.check()
+    expect(work.submitted).toHaveBeenCalledOnce()
+    await work.manager.pause(work.loop.loopId)
+    const reads = work.read.mock.calls.length
+    work.observeExecution(observe(state, 9))
+    expect(work.read).toHaveBeenCalledTimes(reads)
+    expect(work.manager.list()[0]?.pause?.reason).toBe('manual')
+    expect(work.native.stop).not.toHaveBeenCalled()
+  })
 
 it('one confirmed worker failure reaches the original Supervisor once and leaves independent work available', async () => {
   const f = await fixture()
