@@ -1,8 +1,11 @@
 import { DatabaseSync } from 'node:sqlite'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import type { ContextSignal } from '@agentmux/core'
+import type { ContextSignal, UserContextChannel } from '@agentmux/core'
 import { appendSignals, historyPage, signalSchema } from '../src/context/human/signals.js'
 import { parseHumanSourceParams, parseHumanSourceResult } from '../../../packages/core/src/context/human-sources.js'
+import { feishuMessageParts, feishuResourceType } from '../../../packages/connectors/src/human/feishu-content.js'
+import { messagePage } from '../../../packages/connectors/src/human/feishu-history.js'
+import { openHistoryWindow } from '../../../packages/connectors/src/human/history.js'
 import { fixture, person, ref, source as chat, target } from './helpers/context-heartbeat.js'
 
 const source = { adapterId:'synthetic',accountId:'me',channelId:'chat' }
@@ -112,6 +115,64 @@ it.each([undefined,1])('applies disabled source retention to Hook pages with quo
     expect(db.prepare('SELECT seq FROM hook_hits').all()).toEqual(quota ? [] : [{seq:2}])
   } finally { db.close() }
   expect(threads.dispatch).not.toHaveBeenCalled()
+})
+
+it('restores only visible native attachments on a personal reread and keeps the original references after reopen', async () => {
+  const collect = vi.fn<UserContextChannel['collect']>()
+  const resource = vi.fn<NonNullable<UserContextChannel['resource']>>(async (_source,event,resourceId,current) => {
+    await current()
+    return Buffer.from(feishuResourceType(event,resourceId))
+  })
+  const sample = fixture(false,chat.accountId,undefined,[{
+    adapterId:chat.adapterId,account:async()=>chat.accountId,collect,resource,messageParts:feishuMessageParts,
+    capabilities:['history','range'],openWindow:openHistoryWindow
+  }])
+  const range = {from:1000,to:2000}
+  const image = {tag:'img',image_key:'img_keep'}
+  const post = {zh_cn:{content:[[image,image]],file_attachments:[{key:'file_old',name:'Report.pdf'}]},
+    en_us:{content:[[{tag:'img',image_key:'img_other'}]]}}
+  const card = {elements:[image,{tag:'button',text:{tag:'plain_text',content:'Read'},
+    value:{tag:'img',img_key:'img_callback'}},{tag:'img',img_key:'img_second'}]}
+  const decoder = messagePage(chat,openHistoryWindow(chat,null,range))
+  const native = {chat_id:chat.channelId,sender:{id:'ou_writer'},create_time:String(range.from)}
+  const {events} = decoder.decode({has_more:false,items:[
+    {...native,message_id:'om_post',msg_type:'post',body:{content:JSON.stringify(post)}},
+    {...native,message_id:'om_card',msg_type:'interactive',body:{content:JSON.stringify(card)}}
+  ]})
+  expect(events.map(event => event.resources)).toEqual([['img_keep','file_old'],['img_keep','img_second']])
+  await sample.host.owner.call('context.source',{source:chat,enabled:true,retention:'full'},person)
+  await sample.grant()
+  async function backfill(cursor:string, items:ContextSignal[]) {
+    collect.mockResolvedValueOnce({cursor,events:items,more:false})
+    return (await sample.host.owner.call('context.collect',{source:chat,range},person)).page
+  }
+  expect(await backfill('partial',events.map(event => ({...event,resources:['img_keep']})))).toEqual({received:2,written:2})
+  const download = (sequence:number,resourceId:string) =>
+    sample.host.owner.call('context.resource',{source:chat,sequence,resourceId},person)
+  const denied = {code:'CONTROL_PERMISSION_DENIED'}
+  await expect(download(1,'file_old')).rejects.toMatchObject(denied)
+  expect(await backfill('complete',events)).toEqual({received:2,written:2})
+  sample.reopen()
+  expect(await backfill('replay',events)).toEqual({received:2,written:0})
+  const history = await sample.host.owner.call('context.history',{...read,source:chat,rich:'styled'},person)
+  expect(history.events.map(event => event.sequence)).toEqual([2,1])
+  for (const [index,event] of events.entries()) {
+    const sequence = index+1
+    const item = await sample.host.owner.call('context.item',{source:chat,sequence,rich:'styled'},person)
+    expect(item.event).toEqual(event)
+    expect(history.events.find(record => record.sequence === sequence)?.parts).toEqual(item.parts)
+    expect(item.parts?.flatMap(part => 'resourceId' in part ? [part.resourceId] : []))
+      .toEqual(index === 0 ? ['img_keep','img_keep','file_old'] : ['img_keep','img_second'])
+  }
+  expect((await sample.host.owner.call('context.events',ref,person)).events).toEqual([])
+  await expect(sample.host.owner.call('context.read',{...ref,sequence:1},person)).rejects.toMatchObject(denied)
+  await expect(download(1,'img_other')).rejects.toMatchObject(denied)
+  await expect(download(2,'img_callback')).rejects.toMatchObject(denied)
+  await expect(download(2,'file_old')).rejects.toMatchObject(denied)
+  expect(resource).not.toHaveBeenCalled()
+  expect(await download(1,'file_old')).toMatchObject({base64:Buffer.from('file').toString('base64')})
+  expect(await download(2,'img_second')).toMatchObject({base64:Buffer.from('image').toString('base64')})
+  expect(resource).toHaveBeenCalledTimes(2)
 })
 
 it('reads a sparse topic across both archives in sent order, independent of unrelated rows and ties', () => {
