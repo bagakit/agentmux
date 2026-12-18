@@ -11,7 +11,7 @@ import { useScratchTopics } from '../hooks/useScratchTopics'
 import { useTopicSessions, useTopicSessionPaths } from '../lib/topic-session-subscriptions'
 import { scratchMoteTopics, scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { activeTopicIdFromLayout } from '../lib/scratch-topic-layout'
-import { originalTopicAddress } from '../../../shared/space-addresses'
+import { directoryIdentity, originalTopicAddress } from '../../../shared/space-addresses'
 import { orderTopics, partitionPinned } from '../lib/topic-order'
 import { rowAttention, rowAttentionLabel } from '../lib/row-attention'
 import { useAppStore } from '../store'
@@ -37,6 +37,13 @@ const ThemeActionEditNoteIcon = semanticIconComponent('action.edit-note')
 const ThemeActionRestoreIcon = semanticIconComponent('action.restore')
 const ThemeObjectTopicIcon = semanticIconComponent('object.topic')
 
+export function currentTopicOverviewId(state: ReturnType<typeof useAppStore.getState>) {
+  const selection = state.workbenchSpaceSelection
+  return state.mainSurface === 'workbench' && state.activeWorkspaceId === SCRATCH_WORKSPACE_ID &&
+    selection?.workspaceId === SCRATCH_WORKSPACE_ID && !selection.sourceRuntimeId &&
+    selection.zoneId === null && selection.topicId === null && selection.tabId === null &&
+    selection.groupId === null && selection.regionId === null ? selection.spaceId : null
+}
 
 /** Filesystem objects and existing Session facts; no separate Space or heat registry. */
 export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, visible = true }: {
@@ -62,6 +69,7 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
   const reportError = useAppStore((state) => state.reportError)
   const setWorkspaceTool = useAppStore((state) => state.setWorkspaceTool)
   const selection = useAppStore(state => state.workbenchSpaceSelection)
+  const overviewId = useAppStore(currentTopicOverviewId)
   const bindings = useAppStore(state => state.spaceZoneBindings)
   const current = selection?.workspaceId === workspace.id ? selection.topicId : layout ? activeTopicIdFromLayout(layout, tabs) : undefined
   const filtering = Boolean(query.trim())
@@ -149,7 +157,6 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
       <div className="mote-directory" data-mote-directory-view={directoryView} style={{ '--mote-directory-avatar-size': `${avatarSize}px` } as CSSProperties}>
       {expanded ? ids.map((id) => {
         const topic = byId.get(id)!
-        const isMote = true
         const name = topic.title
         const target = topicSpaceIconTarget(workspace, { ...topic, title: name }, bindings)
         const selected = activeWorkspaceId === workspace.id && current === id
@@ -158,8 +165,8 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
         const isPinned = pinned?.includes(id) === true
         const archived = topic.moteArchive?.state === 'archived'
         const togglePin = () => togglePinned(SCRATCH_WORKSPACE_ID, id), editMote = () => void openMote(id, 'persona')
-        return <SpaceObjectContextMenu key={id} target={target} onChangeIcon={onChangeIcon} {...(isMote ? {
-          moteActions: { pinned: isPinned, onTogglePin: togglePin, onEdit: editMote,
+        return <SpaceObjectContextMenu key={id} target={target} onChangeIcon={onChangeIcon}
+          moteActions={{ pinned: isPinned, onTogglePin: togglePin, onEdit: editMote,
             onRename: () => { renameId.current = topic.id; setRenameTarget(topic) },
             onNewDiscussion: () => { void openMote(id, 'discussion').then(opened => { if (!opened) return; const state = useAppStore.getState(); const layout = state.layouts[workspace.id]
               if (layout) state.openLauncher({ workspaceId: workspace.id, tabGroupId: layout.activeGroupId, topicId: id, reveal: true }) }) },
@@ -169,7 +176,7 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
               useAppStore.getState().setExplorerCollapsed(workspace.id, false)
               sidebars?.revealTools?.()
             }) }
-          }, moteArchive: {
+          }} moteArchive={{
           archived, name, confirm: true,
           disabled: archive.pending === id || id === PMO_TEAMS_TOPIC_ID || !topic.moteArchive || topic.moteArchive.state === 'unknown',
           ...(id === PMO_TEAMS_TOPIC_ID ? { reason: 'Primary Mote cannot be archived' } : {}),
@@ -179,17 +186,17 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
             if (resource?.hostId !== workspace.hostId || resource.path !== workspace.path || state.activeWorkspaceId !== activeWorkspaceId) return null
             return tree.current?.querySelector<HTMLButtonElement>('[aria-label="Show archived Motes in Space"]') ?? null
           }
-        } } : {})}>
-        <div className={`space-tree-entry${isMote ? ' space-mote-entry' : ''}${isMote && topic.readError ? ' space-mote-entry--issue' : ''}`} data-space-entry data-mote-archive-state={isMote ? topic.moteArchive?.state : undefined}>
+        }}>
+        <div className={`space-tree-entry space-mote-entry${topic.readError ? ' space-mote-entry--issue' : ''}`} data-space-entry data-mote-archive-state={topic.moteArchive?.state}>
           <div className="project-rail-entry">
             <button type="button" data-space-nav={`topic:${id}`} data-space-parent={key}
               data-space-icon-target={target?.key} style={{ '--rail-depth': 1 } as CSSProperties}
-              className={`project-rail-row ${isMote ? 'space-mote-row' : 'space-topic-row'}${selected ? ' project-rail-row--active' : ''}`}
-              aria-label={[`Open ${isMote && id !== PMO_TEAMS_TOPIC_ID ? `Mote · ${name}` : name}`, archived ? 'Archived' : '', attentionLabel].filter(Boolean).join(' · ')}
+              className={`project-rail-row space-mote-row${selected ? ' project-rail-row--active' : ''}`}
+              aria-label={[`Open ${id !== PMO_TEAMS_TOPIC_ID ? `Mote · ${name}` : name}`, archived ? 'Archived' : '', attentionLabel].filter(Boolean).join(' · ')}
               aria-current={selected ? 'page' : undefined}
               title={[name, topic.readError ?? topic.summary, displayPath(scratchTopicPhysicalPath(workspace, topic), workspace.hostId)].filter(Boolean).join('\n')}
-              onClick={() => isMote ? void openMote(id) : void openTopic(id, workspace.id).catch(reportError)}>
-              <SpaceObjectIcon kind={isMote ? 'mote' : 'topic'} name={name} manualIcon={target ? icons[target.key] ?? null : null} imageTarget={target?.imageTarget} avatarObjectKey={target?.key} avatarWorkspaceId={target?.avatarTarget?.workspaceId} avatarTopicId={target?.avatarTarget?.topicId} visible={visible} />
+              onClick={() => void openMote(id)}>
+              <SpaceObjectIcon kind="mote" name={name} manualIcon={target ? icons[target.key] ?? null : null} imageTarget={target?.imageTarget} avatarObjectKey={target?.key} avatarWorkspaceId={target?.avatarTarget?.workspaceId} avatarTopicId={target?.avatarTarget?.topicId} visible={visible} />
               <span className="project-rail-row__identity"><strong>{name}</strong>{archived ? <small>Archived</small> : null}</span>
               {selected ? <ThemeStatusSelectedIcon className="mote-directory-current" size={11} aria-hidden="true" /> : null}
             </button>
@@ -203,8 +210,8 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
             <button type="button" className={`icon-button space-row-action space-pin${isPinned ? ' space-pin--pinned' : ''}`}
               aria-label={`${isPinned ? 'Unpin' : 'Pin'} ${name}`} aria-pressed={isPinned} title={`${isPinned ? 'Unpin' : 'Pin'} ${name}`}
               onClick={togglePin}><ThemeActionPinIcon size={11} /></button>
-            {isMote ? <IconButton type="button" className="space-row-action space-mote-edit" aria-label={`Edit ${name} SOUL.md`}
-              title="Edit SOUL.md · New sessions use saved changes" onClick={editMote}><ThemeActionEditNoteIcon size={12} /></IconButton> : null}
+            <IconButton type="button" className="space-row-action space-mote-edit" aria-label={`Edit ${name} SOUL.md`}
+              title="Edit SOUL.md · New sessions use saved changes" onClick={editMote}><ThemeActionEditNoteIcon size={12} /></IconButton>
             {archived ? <IconButton type="button" className="space-row-action" aria-label={`Restore Mote ${name}`} title="Restore Mote"
               disabled={archive.pending === id} onClick={() => void archive.change(topic, false)}><ThemeActionRestoreIcon size={12} /></IconButton> : null}
             {bucket.some((session) => session.kind === 'agent') ? <ProjectActivity compact avatarMarker={directoryView === 'collaborators'} visible={visible} sessions={bucket} /> : null}
@@ -253,6 +260,7 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
           <ThemeActionRefreshIcon size={13} animation={reading ? 'spin' : 'none'} />
         </IconButton> : null}
         expanded={expanded} filtering={filtering} onToggle={() => toggleGroup(key)}
+        selected={overviewId === directoryIdentity(workspace.hostId, workspace.path)}
         onOpen={openOverview} navigationId={key} collapsible={false} /></div>
       {results.map(result => <div key={result.id} className="project-rail-entry" data-space-entry>
         <button type="button" className={`project-rail-row space-topic-row${result.selected ? ' project-rail-row--active' : ''}`}

@@ -108,6 +108,7 @@ function GroupHeader<T extends Project>({
         <span className="project-rail-group__identity">
           <span className="space-disclosure__type project-rail-row__icon"><ThemeObjectFoldersIcon size={13} aria-label="Automatic path group" /></span>
           <span className="project-rail-group__label">{group.label}</span>
+          {collapsed ? <small className="project-rail-group__count">{topLevel}</small> : null}
         </span>
       </ProjectPathButton>
       {collapsed && groupSessions.some((session) => session.kind === 'agent') ? (

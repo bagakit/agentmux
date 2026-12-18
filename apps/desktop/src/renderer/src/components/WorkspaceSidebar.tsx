@@ -37,7 +37,7 @@ import { type ProjectRailNode } from '@agentmux/client-ui/project-rail-tree'
 import { type SpaceProject, useSpaceProjects } from '../lib/space-projects'
 import { projectOverviewIconTarget } from '../lib/space-object-appearance'
 import { PinnedProjectTopics } from './PinnedProjectTopics'
-import { SpaceTopicsTree } from './SpaceTopicsTree'
+import { currentTopicOverviewId, SpaceTopicsTree } from './SpaceTopicsTree'
 import { SpaceCreateMenu } from './SpaceCreateMenu'
 import { DeviceSectionHeader } from './DeviceSectionHeader'
 import { SpaceDeviceSection, DeviceDirectoryHeader, useSpaceMesh } from './MeshSpaceNavigation'
@@ -67,6 +67,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId)
   const workbenchSpaceSelection = useAppStore(state => state.workbenchSpaceSelection)
   const navigationProject = useAppStore(navigationProjectId)
+  const overviewId = useAppStore(currentTopicOverviewId)
   const sourceInputs = useAppStore(state => state.mountedSpaceInputs)
   const mainSurface = useAppStore((state) => state.mainSurface)
   const selectWorkspace = useAppStore((state) => state.selectWorkspace)
@@ -281,7 +282,9 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       const category = overview?.category
       const managed = category?.categoryId !== undefined ? category : undefined
       const canEdit = managed && managed.hostId === 'local' && config?.hosts.some(host => host.id === managed.hostId && host.kind === 'local')
-      const overviewActive = !!scratch && activeWorkspaceId === scratch.id && navigationProject === project.id && !workbenchSpaceSelection?.sourceRuntimeId && !workbenchSpaceSelection?.topicId
+      const overviewActive = !!overview && overviewId === project.id
+      const launcherDestination = !!scratch && activeWorkspaceId === scratch.id && navigationProject === project.id &&
+        navigationProject !== workbenchSpaceSelection?.spaceId
       const openOverview = () => {
         if (scratch && overview) void openTopicDirectory(scratch, 'topics', project.id, sidebars?.revealTools).catch(reportError)
       }
@@ -292,7 +295,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       const topicCount = <><TopicIcon size={13} aria-hidden="true" />{count === 0 ? null : count ?? '—'}</>
       const topics = !overview ? null : folder
         ? <button type="button" className="project-topic-overview" data-project-entry-space={project.id}
-            data-empty={count === 0 || undefined} title={count === 0 ? 'Open Topics and Knowledge in ' + project.name : label}
+            data-empty={count === 0 || undefined} title={count === 0 ? 'Open Topics and Knowledge in ' + project.name : `Open ${label}`}
             aria-label={label} aria-current={overviewActive ? 'page' : undefined} onClick={openOverview}>{topicCount}</button>
         : count === 0 ? null : <span className="project-topic-overview" aria-hidden="true">{topicCount}</span>
       return <div data-space-folder={project.id}
@@ -301,7 +304,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
           path={path} deviceLabel={deviceLabel} pathHint={pathHint} branch={branch} icons={icons}
           workspaceId={preferred} registeredWorkspaceId={folder?.preferredWorkspaceId}
           lastActivityAt={lastActivityAt} visible={visible} disclosure={disclosure}
-          depth={depth} active={active || overviewActive} current={active || (!folder && overviewActive)}
+          depth={depth} active={active || overviewActive || launcherDestination} current={active || (!folder && overviewActive)}
           navigationId={project.id} parentId={parentKey}
           projectId={project.id} onChangeIcon={!managed || canEdit ? changeIcon : undefined}
           {...(canEdit ? { onRename: () => editTopicProject(managed) } : {})}
