@@ -211,6 +211,7 @@ describe('actual Space cross-device group interaction', () => {
   })
   it('opens a pinned branch only at a unique Project checkout and keeps the pin recoverable otherwise', async () => {
     await mount()
+    const inventory = vi.spyOn(api.git, 'worktrees').mockRejectedValue(new Error('Git inventory unavailable'))
     const local = ids[0]!
     const root = _hygiene_fixturePath('local/shared')
     const review = { id: 'review-tree', name: 'Review', hostId: 'local', repoPath: root, path: _hygiene_fixturePath('local/review'),
@@ -232,6 +233,7 @@ describe('actual Space cross-device group interaction', () => {
       config: { ...original, workspaces: [...original.workspaces, foreign] }, activeWorkspaceId: 'remote-project',
       pinnedItems: { [local]: ['review', 'next'] }, workspaceTool: 'files-branches', toolsOpen: false
     }))
+    expect(inventory).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'local-project', expectedResource: { hostId: 'local', workspacePath: root } })
     expect(pin().getAttribute('aria-description')).toContain('No registered worktree')
     pin().focus()
     await act(async () => { pin().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
@@ -246,13 +248,18 @@ describe('actual Space cross-device group interaction', () => {
       workspaceGitView: 'branches', workspaceTool: 'git', toolsOpen: true }))
     await act(async () => useAppStore.setState({ config: { ...original, workspaces: [...original.workspaces, foreign, review, other] } }))
     expect(pin().getAttribute('aria-description')).toContain('Choose a worktree')
+    expect(pin().getAttribute('aria-haspopup')).toBe('menu')
     const choices = await openChoices()
     expect(select).toHaveBeenCalledTimes(1)
     expect(choices.map(item => item.textContent)).toEqual([review.path, other.path, 'Open Branches in Shared project'])
     await click(choices[1]!)
     expect(useAppStore.getState().activeWorkspaceId).toBe(other.id)
     await act(async () => useAppStore.setState({ config: { ...original, workspaces: [...original.workspaces, foreign, review] } }))
-    expect(pin().getAttribute('aria-description')).toBe(review.path)
+    const detail = pin().getAttribute('aria-description')
+    expect(detail).toContain(review.path)
+    expect(detail).toContain('Last registered directory')
+    expect(pin().hasAttribute('aria-haspopup')).toBe(false)
+    expect(pin().disabled).toBe(false)
     await click(pin())
     expect(useAppStore.getState().activeWorkspaceId).toBe(review.id)
     expect(select.mock.calls.map(([id]) => id)).toEqual(['local-project', other.id, review.id])
