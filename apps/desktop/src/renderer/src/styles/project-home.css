@@ -190,6 +190,9 @@
   cursor: pointer;
 }
 .project-home__recent-item:is(:hover, :focus-visible) { background: var(--surface-3); }
+.project-home__tab-choices { position: relative; }
+.project-home__tab-choices .survey-topic-trigger::after { content: ''; position: absolute; inset: 0; }
+.project-home__tab-choices:focus-within { background: var(--surface-3); }
 .project-home__recent-item > span:nth-child(2) { display: grid; min-width: 0; flex: 1; gap: 2px; }
 .project-home__recent-item strong, .project-home__recent-item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-home__recent-item small { color: var(--text-3); font-size: var(--fs-micro); }

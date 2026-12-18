@@ -11,6 +11,7 @@ import { useAppStore } from '../store'
 import { workbenchSelectionCatalog, type NavigationState } from './desktop-focus-navigation'
 import { scratchTopicsForConfig } from './scratch-topic-snapshots'
 import { workbenchNavigationSources } from './workbench-navigation-catalog'
+import { sameWorkbenchProjectionSelection, type WorkbenchProjectionSelection } from './workbench-projection'
 
 export type ProjectOverview = TopicCategory | (
   Pick<TopicCategory, 'spaceId' | 'title' | 'hostId' | 'directoryPath' | 'readError'> & { categoryId?: never }
@@ -106,24 +107,24 @@ export function useDesktopProjectCatalog() {
   return useAppStore(desktopProjectCatalog)
 }
 
-export async function focusProjectZone(spaceId: string, zoneId: string, position?: { tabId: string; regionId: string }): Promise<void> {
+export async function focusProjectZone(spaceId: string, zoneId: string, position?: WorkbenchProjectionSelection): Promise<void> {
   try {
     const state = useAppStore.getState()
-    let display: { displayWorkspaceId: string; groupId: string } | undefined
+    let display: WorkbenchProjectionSelection | undefined
     if (position) {
-      const placements = workbenchSelectionCatalog(state).locations.filter(location =>
-        location.spaceId === spaceId && location.zoneId === zoneId &&
-        location.tabId === position.tabId && location.regionId === position.regionId)
-      // A shared Tab can have many displays. Prefer its own Workspace and active group.
-      const original = state.tabs[position.tabId]?.workspaceId
-      const home = placements.filter(item => item.displayWorkspaceId === original)
-      const choices = home.length ? home : placements
-      const match = choices.find(item => state.layouts[item.displayWorkspaceId]?.activeGroupId === item.groupId) ?? choices[0]
-      if (!match) throw new Error('The original tab is no longer displayed. Refresh the project to check its position.')
-      display = { displayWorkspaceId: match.displayWorkspaceId, groupId: match.groupId }
+      const { tabId, regionId, displayWorkspaceId, groupId } = position
+      const project = desktopProjectCatalog(state).projectsById.get(spaceId)
+      const tab = state.tabs[tabId]
+      if (!project?.directoryZoneIds.includes(zoneId) || project.topicZoneIds.includes(zoneId) ||
+          !tab || tab.source || tab.topicId || tab.regions[regionId]?.kind !== 'agent' ||
+          !workbenchSelectionCatalog(state).locations.some(location =>
+            location.spaceId === spaceId && location.zoneId === zoneId && sameWorkbenchProjectionSelection(position, location))) {
+        throw new Error('The original Agent tab location is unconfirmed. Your workface is kept. Choose a current location from Open tabs.')
+      }
+      display = { tabId, regionId, displayWorkspaceId, groupId }
     }
     const result = await state.executeControl({ schemaVersion: 5, requestId: mintObjectId(),
-      operation: 'focus', target: { kind: 'space', spaceId, zoneId, ...position, ...display }, inputPolicy: 'preserve' })
+      operation: 'focus', target: { kind: 'space', spaceId, zoneId, ...display }, inputPolicy: 'preserve' })
     if (result.operation !== 'focus' || result.navigation.state === 'rejected' || result.navigation.state === 'unconfirmed') {
       const detail = result.operation === 'focus' ? result.issues.map(issue => `${issue.message} ${issue.recovery}`).join('\n') : ''
       throw new Error(detail || 'Zone navigation is unconfirmed. The original workface is kept. Inspect this Space and retry the exact Zone.')
