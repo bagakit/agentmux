@@ -9,6 +9,8 @@ import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { PMO_TEAMS_TOPIC_ID, scratchTopicDirectoryName, SCRATCH_WORKSPACE_ID, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { FocusWorkfaces } from '../src/renderer/src/components/FocusWorkfaces'
+import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
+import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
 import { FocusProjectLanes } from '../src/renderer/src/components/FocusProjectLanes'
 import { FocusProjectLauncherButton, useFocusProjectLauncher } from '../src/renderer/src/components/FocusProjectLauncher'
 import { api } from '../src/renderer/src/lib/api'
@@ -631,6 +633,52 @@ it('uses the selected Topic and physical directory in a creation handoff to the 
     { tabId: mote.id, regionId: 'mote-input' })
   expect(launch.mock.calls[0]![1]).toContain(target.title)
   expect(useLauncherState.getState().drafts[key]?.prompt).toBe(request)
+})
+
+it('hands the empty Space Topic to a Mote using its original title and physical directory', async () => {
+  const mote = { ...createWorkbenchTab('mote', { kind: 'launcher', regionId: 'mote-input', workspaceId: scratch.id }), topicId: PMO_TEAMS_TOPIC_ID }
+  const launch = vi.fn().mockResolvedValue(undefined)
+  useAppStore.setState({ mainSurface: 'workbench', workbenchSpaceSelection: selectedHome, tabs: { [active.id]: active, [mote.id]: mote },
+    layouts: { ...useAppStore.getState().layouts, [scratch.id]: createWorkspaceLayout(groupId, [active.id, mote.id]) },
+    openScratchTopic: vi.fn().mockResolvedValue(undefined), launchAgent: launch })
+  vi.spyOn(api.scratch, 'ensureMote').mockResolvedValue({ ...target, id: mote.topicId, kind: 'mote' })
+  await dom.render(<WorkspaceWorkbench workspaceId={scratch.id} topicId={target.id} visible />)
+  await act(async () => { agentEditor().commands.insertContent(request) })
+  await dom.click('.launcher-mote__create')
+  expect(launch).toHaveBeenCalledWith('codex', expect.stringContaining(target.physicalDirectoryPath), groupId,
+    { tabId: mote.id, regionId: 'mote-input' })
+  expect(launch.mock.calls[0]![1]).toContain(target.title)
+  expect(dom.editorText()).toBe(request)
+  expect(dom.container.querySelector('.launcher-environment__path')?.textContent).toBe(target.physicalDirectoryPath)
+})
+
+it('applies a startup arrangement to the empty directory Topic without claiming a hidden Launcher', async () => {
+  const pane = 'library-pane'
+  const neighbor = createWorkbenchTab('hidden', { kind: 'launcher', regionId: 'other-input', workspaceId: library.id })
+  const choice = { workspaceId: library.id, spaceId: librarySpace, zoneId: libraryZone,
+    topicId: null, tabId: null, regionId: null, groupId: null }
+  useAppStore.setState(state => ({ mainSurface: 'workbench', activeWorkspaceId: library.id, workbenchSpaceSelection: choice,
+    tabs: { ...state.tabs, [neighbor.id]: neighbor }, layouts: { ...state.layouts, [library.id]: createWorkspaceLayout(pane, [neighbor.id]) },
+    agentComposerDrafts: { 'other-input': 'Hidden draft' } }))
+  const key = `zone:${JSON.stringify([libraryZone, library.id, pane])}`
+  useLauncherState.getState().setDraft(key, 'prompt', request)
+  useLauncherState.getState().setAgentName(key, 'agentName', 'Original')
+  useLauncherState.getState().setAgentOption(key, 'codex', 'model', 'first')
+  await dom.render(<NewTabSurface tabGroupId={pane} creationTarget={{ workspaceId: library.id, displayWorkspaceId: library.id, zoneId: libraryZone }} />)
+  await dom.click('[aria-label="Agent location"]')
+  const action = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.launcher-work-arrangement__dialog button')]
+    .find(item => item.textContent?.trim() === label)!
+  await act(async () => action('Choose a custom startup directory').click())
+  await act(async () => action('Apply').click())
+  const state = useAppStore.getState(), selected = state.workbenchSpaceSelection!
+  expect(selected.zoneId).toBe(libraryZone)
+  expect(selected.tabId).not.toBe(neighbor.id)
+  expect(state.tabs[neighbor.id]).toBe(neighbor)
+  expect(state.agentComposerDrafts['other-input']).toBe('Hidden draft')
+  expect(state.agentComposerDrafts[selected.regionId!]).toBe(request)
+  expect(state.launcherNameDrafts[selected.regionId!]?.agentName).toBe('Original')
+  expect(state.launcherOptionDrafts[selected.regionId!]?.codex?.model).toBe('first')
+  expect(useLauncherState.getState().drafts[key]?.prompt).toBeUndefined()
 })
 
 it('a replacement Topic at the same address cannot assume an open handoff', async () => {

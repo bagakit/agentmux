@@ -193,7 +193,17 @@ it.each(['terminal', 'browser', 'note'] as const)('the empty Topic %s action mat
   expect(created[0]).toMatchObject({ topicId: topic.id, space: { zoneId: address.zoneId } })
   expect(action.mock.calls).toHaveLength(1)
   expect(action.mock.calls[0]!.slice(0, 2)).toEqual([groupId, { tabId: created[0]!.id, regionId: created[0]!.layout.activeRegionId }])
+  if (kind === 'terminal') expect(action.mock.calls[0]![2]).toBe(topic.physicalDirectoryPath)
   expect(useAppStore.getState().tabs[neighbor.id]).toBe(neighbor)
+})
+it('opens a new Tab from the empty Topic header and keeps its original execution directory', async () => {
+  await mount()
+  await closeTarget()
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="New Tab"]')!.click())
+  const state = useAppStore.getState(), selected = state.workbenchSpaceSelection!
+  expect(selected).toMatchObject({ zoneId: address.zoneId, topicId: topic.id, groupId })
+  expect(state.tabs[selected.tabId!]?.topicId).toBe(topic.id)
+  expect(state.tabs[neighbor.id]).toBe(neighbor)
 })
 it('missing original Zone facts remain unknown and keep one notice within the content surface below Tabs', async () => {
   await mount(); await closeTarget()
