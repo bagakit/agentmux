@@ -7,6 +7,8 @@ import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { homeZoneId } from '../src/space-identity.js'
 import { readSpaceSnapshot } from '../src/space-authority-stream.js'
+import { planProjectTopicOwnership } from '../src/project-topic.js'
+import { retainProjectTopicAuthority } from '../src/project-topic-authority.js'
 import { addProjectTopic, projectCatalog, projectTopicZoneId, registerProjectDescription, type AgentMuxSpatialGraph } from '../src/spatial-graph.js'
 import { createWorkspaceLayout } from '../src/spatial-layout.js'
 import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
@@ -165,4 +167,111 @@ it('reports the original Zone and recovery through both compiled CLI commands wi
     expect(error.message).toContain('project ls')
   }
   expect(await cold()).toEqual(before)
+})
+
+function legacyHome() {
+  const { graph, homeId, zoneId } = projects()
+  const key = 'zone:' + homeId
+  const topicId = mintObjectId()
+  const home = { spaceId: 'content', topicId, workspaceId: 'library', contentKind: 'topic', retained: ['original'] }
+  graph.resources[key] = home
+  graph.bindings = graph.bindings.filter(binding => binding.zoneId !== homeId || binding.spaceId === 'original')
+  return { graph, key, home, homeId, topicId, zoneId }
+}
+
+it.each(['bind', 'apply', 'commit'] as const)('preserves an implicit Home owner across %s, unbind, reopen and explicit transfer', async method => {
+  const { graph, key, home, homeId, topicId } = legacyHome()
+  const { store, rpc, reference, before, cold } = await open(graph)
+  const binding = { spaceId: 'display', zoneId: homeId }
+  const current = async () => (await rpc.call('project.ls', { spaceId: 'display' })).topics.find(topic => topic.zoneId === homeId)
+  if (method === 'bind') {
+    await rpc.call('space.bind', { binding: { kind: 'zone-space', ...binding } })
+  } else if (method === 'apply') {
+    const bindings = graph.bindings.filter(item => item.spaceId === 'display')
+    await rpc.call('space.apply', { reference, expectedRevision: before.revision, changes: { bindings: [...bindings, binding] } })
+  } else {
+    await rpc.call('space.commit', { expectedRevision: before.revision, graph: { ...graph, bindings: [...graph.bindings, binding] } })
+  }
+  expect(await current()).toMatchObject({ topicId, ownerSpaceId: 'original', spaceIds: ['original', 'display'] })
+  const shared = await cold()
+  expect(shared.graph.resources[key]).toEqual({ ...home, ownerSpaceId: 'original' })
+  const original = { kind: 'zone-space' as const, zoneId: homeId, spaceId: 'original' }
+  await rpc.call('space.unbind', { binding: original })
+  expect(await current()).toMatchObject({ ownerSpaceId: null, spaceIds: ['display'] })
+  const detached = await cold()
+  expect(detached.graph.resources[key]).toEqual(shared.graph.resources[key])
+  await rpc.call('space.bind', { binding: original })
+  const resumed = await cold()
+  const moved = planProjectTopicOwnership(resumed.graph, { source: 'managed', topicId, zoneId: homeId,
+    ownerSpaceId: 'original', targetSpaceId: 'display' })
+  await store.commit({ expectedRevision: resumed.revision, graph: moved.graph })
+  expect(await current()).toMatchObject({ ownerSpaceId: 'display', spaceIds: ['display'] })
+  const saved = await cold()
+  expect(saved.graph.resources[key]).toEqual({ ...home, ownerSpaceId: 'display' })
+  expect(saved.graph.regions).toEqual(graph.regions)
+})
+
+it('does not resolve an ambiguous Home or unclaimed Home by replacing display bindings', async () => {
+  const { graph, homeId, key, home } = legacyHome()
+  const otherId = homeZoneId('unclaimed')
+  graph.zones.push({ ...graph.zones.find(zone => zone.zoneId === homeId)!, zoneId: otherId })
+  graph.resources['zone:' + otherId] = { ...home, spaceId: 'unclaimed', topicId: mintObjectId() }
+  graph.bindings.push({ spaceId: 'third', zoneId: homeId })
+  const { rpc, cold, before } = await open(graph)
+  const reordered = { ...graph, bindings: [...graph.bindings].reverse() }
+  const { state } = await rpc.call('space.commit', { expectedRevision: before.revision, graph: reordered })
+  expect(state.graph.resources[key]).toEqual(home)
+  const bindings = reordered.bindings.filter(binding => binding.zoneId !== homeId)
+  bindings.push({ spaceId: 'display', zoneId: homeId }, { spaceId: 'display', zoneId: otherId })
+  await rpc.call('space.commit', { expectedRevision: state.revision, graph: { ...graph, bindings } })
+  const catalog = projectCatalog((await cold()).graph)
+  for (const zoneId of [homeId, otherId])
+    expect(catalog.topics.find(topic => topic.zoneId === zoneId)).toMatchObject({ ownerSpaceId: null, spaceIds: ['display'] })
+  expect(catalog.projects.find(project => project.spaceId === 'display')!.ownedTopicZoneIds).toEqual([])
+})
+
+it('keeps a legacy directory owner when the last display is exchanged through the compiled CLI', async () => {
+  const { graph, zoneId, topicId } = projects()
+  delete graph.resources['zone:' + zoneId]
+  graph.bindings = graph.bindings.filter(item => item.zoneId !== zoneId || item.spaceId === 'original')
+  const { cli, rpc, cold, before } = await open(graph)
+  const bindings = graph.bindings.map(item => item.zoneId === zoneId ? { spaceId: 'display', zoneId } : item)
+  const result = await cli(['commit', '--revision', String(before.revision)], { ...graph, bindings })
+  expect(result.code, result.stderr).toBe(0)
+  const saved = await cold()
+  expect(projectCatalog(saved.graph).topics.find(topic => topic.zoneId === zoneId)).toMatchObject({ ownerSpaceId: null, spaceIds: ['display'] })
+  await expect(rpc.call('space.project-topic.rename', { topicId, spaceId: 'display', title: 'Other', expectedRevision: saved.revision }))
+    .rejects.toMatchObject({ code: 'PROJECT_TOPIC_OWNER_UNKNOWN' })
+  expect(await cold()).toEqual(saved)
+})
+
+it('keeps a binding change linear across old Homes without visiting drafts, Sessions or unrelated documents', () => {
+  const { graph, home, homeId } = legacyHome()
+  const template = graph.zones.find(zone => zone.zoneId === homeId)!
+  const ids = Array.from({ length: 512 }, (_, index) => 'legacy-' + index)
+  for (const spaceId of ids) {
+    const zoneId = homeZoneId(spaceId)
+    graph.zones.push({ ...template, zoneId })
+    graph.resources['zone:' + zoneId] = { ...home, spaceId, topicId: spaceId }
+    graph.bindings.push({ zoneId, spaceId: 'original' })
+  }
+  const next = structuredClone(graph)
+  for (const spaceId of ids) next.bindings.push({ zoneId: homeZoneId(spaceId), spaceId: 'display' })
+  let reads = 0
+  for (const observed of [graph, next]) {
+    for (const binding of observed.bindings) {
+      const { zoneId } = binding
+      Object.defineProperty(binding, 'zoneId', { get() { reads++; return zoneId } })
+    }
+    for (const key of ['tabs', 'regions', 'layouts', 'tabLayouts'])
+      Object.defineProperty(observed, key, { get() { throw new Error('Unrelated workface read') } })
+    Object.defineProperty(observed.resources, 'unrelated', { enumerable: true, get() { throw new Error('Unrelated document read') } })
+  }
+  retainProjectTopicAuthority(graph, next)
+  expect(reads).toBeLessThanOrEqual(4 * (graph.bindings.length + next.bindings.length))
+  for (const spaceId of ids) {
+    const key = 'zone:' + homeZoneId(spaceId)
+    expect(next.resources[key]).toMatchObject({ ownerSpaceId: 'original', retained: ['original'] })
+    expect(graph.resources[key]).not.toHaveProperty('ownerSpaceId')
+  }
 })
