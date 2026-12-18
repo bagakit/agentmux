@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, Profiler } from 'react'
+import { appendFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
 import type { GoalResponsibilityRow } from '@agentmux/core/goal-responsibility'
+import { demandAgentReferenceKey } from '@agentmux/demand/relations'
+import { workspaceProjectId } from '@agentmux/host/workspace-projects'
 import { GlobalBoardSurface } from '../src/renderer/src/components/GlobalBoardSurface'
 import type { DemandRecord } from '../src/renderer/src/lib/global-demand-board'
 import { goalNextStepFact } from '../src/renderer/src/lib/goal-presentation'
@@ -27,11 +30,11 @@ const stage = (value: string) => '[data-goal-flow-stage="' + value + '"]'
 const row = (id: string) => dom.container.querySelector<HTMLElement>('[data-demand-id="' + id + '"]')!
 const visible = () => [...dom.container.querySelectorAll<HTMLElement>('.goals-board-column [data-demand-id]')].map(item => item.dataset.demandId).sort()
 const button = (selector: string) => dom.container.querySelector<HTMLButtonElement>(selector)!
-async function mount() {
-  useAppStore.setState({ config: { ...composerConfig, goals: { defaultView: 'board', showFinished: false } },
-    mainSurface: 'board', demands: Object.fromEntries(records.map(item => [item.id, item])), selectedDemandId: null,
+async function mount(goals = records, onCommit?: () => void, showFinished = false) {
+  useAppStore.setState({ config: { ...composerConfig, goals: { defaultView: 'board', showFinished } },
+    mainSurface: 'board', demands: Object.fromEntries(goals.map(item => [item.id, item])), selectedDemandId: null,
     sessions: [composerSession('lead'), composerSession('history-only')], agentNames: { lead: 'Release lead', 'history-only': 'Former participant' } })
-  await dom.render(<GlobalBoardSurface />)
+  await dom.render(onCommit ? <Profiler id="goal-history" onRender={onCommit}><GlobalBoardSurface /></Profiler> : <GlobalBoardSurface />)
 }
 async function search(value: string) {
   const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Search goals"]')!
@@ -151,6 +154,104 @@ it('keeps paged history in its reading scope across filters and a visit to the l
   expect(collection.scrollTop, 'A shorter result must not inherit the last page scroll position').toBe(0)
   await act(async () => collection.dispatchEvent(new Event('scroll')))
   expect(history(), 'Clearing a search restores the exact manually expanded page').toEqual(beforeSearch)
+})
+
+const projectId = workspaceProjectId(composerConfig.workspaces[0]!)
+const moreHistory = '.goals-history > button'
+const historyIds = () => [...dom.container.querySelectorAll<HTMLElement>('.goals-history [data-demand-id]')].map(item => item.dataset.demandId)
+async function pagedBoard(count = 82, showFinished = false) {
+  const archive = Array.from({ length: count }, (_, index) => goal(`archive-${index}`, `Release notes ${index}`, {
+    status: 'cancelled', cancelledAt: 2, projectId, projectName: 'Project', assigneeSessionIds: ['lead']
+  }))
+  const commits: number[] = []
+  await mount([...archive, goal('outside', 'Other project', { status: 'cancelled', cancelledAt: 2 })],
+    () => { commits.push(historyIds().length) }, showFinished)
+  const collection = dom.container.querySelector<HTMLElement>('.goals-collection')!
+  Object.defineProperties(collection, { scrollHeight: { value: 1000 }, clientHeight: { value: 500 } })
+  async function scroll() {
+    collection.scrollTop = 450
+    await act(async () => collection.dispatchEvent(new Event('scroll')))
+  }
+  async function change(step: string, action: () => Promise<unknown>, expected: number) {
+    commits.length = 0
+    await action()
+    if (process.env.GOALS_WORKFLOW_COMMITS) appendFileSync(process.env.GOALS_WORKFLOW_COMMITS, JSON.stringify({ count, step, commits }) + '\n')
+    expect([...new Set(commits)], step).toEqual([expected])
+    expect(historyIds()).toHaveLength(expected)
+  }
+  return { change, scroll }
+}
+
+it.each([
+  ['project', projectId, 'Project'],
+  ['routing', 'assigned', 'Assigned'],
+  ['assignee', demandAgentReferenceKey('lead'), 'Release lead']
+] as const)('keeps %s-only paging separate from hidden and manually expanded history', async (field, value, chip) => {
+  const { change, scroll } = await pagedBoard()
+  const select = () => chooseField(button(`[aria-label="Filter ${field}"]`), value)
+  await dom.click('[aria-label="Goal filters"]')
+  expect(historyIds()).toEqual([])
+  await select()
+  expect(dom.container.querySelector('.goals-history header')?.textContent).toContain('0 of 82')
+  await dom.click(moreHistory)
+  expect(historyIds()).toHaveLength(20)
+  await change(`${field} paging must leave ordinary history hidden`, () => dom.click(`[aria-label="Clear ${chip} filter"]`), 0)
+  await dom.click(moreHistory)
+  await scroll()
+  const manual = historyIds()
+  expect(manual).toHaveLength(40)
+  await select()
+  expect(historyIds()).toHaveLength(0)
+  await dom.click(moreHistory)
+  await scroll()
+  await scroll()
+  expect(historyIds()).toHaveLength(60)
+  await change(`${field} restores only the original manual pages`, () => dom.click('[data-goal-clear-all]'), 40)
+  expect(historyIds()).toEqual(manual)
+})
+
+it.each([82, 820])('commits only the new search page after scrolling among %i history matches', async count => {
+  const { change, scroll } = await pagedBoard(count)
+  await change('First search opens one page', () => search('Release'), 20)
+  await change('Scroll adds one page', scroll, 40)
+  await change('Another scroll adds one page', scroll, 60)
+  const expanded = historyIds()
+  await dom.click(`[data-demand-id="${expanded.at(-1)}"]`)
+  expect(useAppStore.getState().selectedDemandId).toBe(expanded.at(-1))
+  await dom.click('[aria-label="Back to goals"]')
+  expect(historyIds()).toEqual(expanded)
+  await change('New search never commits the old page width', () => search('notes'), 20)
+  await change('Search leaves ordinary history hidden', () => search(''), 0)
+})
+
+it('resets mixed search pages on each condition and restores the original preference and manual pages', async () => {
+  const { change, scroll } = await pagedBoard(82, true)
+  expect(historyIds()).toHaveLength(20)
+  await scroll()
+  const manual = historyIds()
+  expect(manual).toHaveLength(40)
+  await dom.click('[aria-label="Goal filters"]')
+  await chooseField(button('[aria-label="Filter project"]'), projectId)
+  expect(historyIds()).toHaveLength(20)
+  await scroll()
+  await change('Searching a project starts at one page', () => search('Release'), 20)
+  for (const [field, value, chip] of [
+    ['routing', 'assigned', 'Assigned'], ['assignee', demandAgentReferenceKey('lead'), 'Release lead'], ['work status', 'cancelled', 'Cancelled']
+  ] as const) {
+    await scroll()
+    await chooseField(button(`[aria-label="Filter ${field}"]`), value)
+    expect(historyIds()).toHaveLength(20)
+    await scroll()
+    await change(`Removing ${field} must reset the search page`, () => dom.click(`[aria-label="Clear ${chip} filter"]`), 20)
+  }
+  await scroll()
+  await change('Selecting a stage resets the search page', () => dom.click(stage('finished')), 20)
+  await scroll()
+  await change('Removing the project resets the search page', () => dom.click('[aria-label="Clear Project filter"]'), 20)
+  await scroll()
+  await scroll()
+  await change('Clear all restores the unfiltered page count', () => dom.click('[data-goal-clear-all]'), 40)
+  expect(historyIds()).toEqual(manual)
 })
 
 it('keeps the compact Finished stage distinct from the Done work status', async () => {
