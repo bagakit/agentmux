@@ -656,3 +656,21 @@ it('separates rolling average, latest and peak output and inspects both series a
   expect(rates()).toEqual([])
   expect(document.querySelector('.fleet-output')?.textContent).toContain('Partial coverage')
 })
+
+it('shows latest output relative to the observed peak only when the ratio is meaningful', async () => {
+  const show = async (peak: number, latest: number, partial = false) => {
+    const sample = outputThroughput([
+      { at: 1, source: 'first', outputTokens: peak },
+      { at: 300000, source: 'second', outputTokens: latest }
+    ], 300000, 2, ['codex'], partial)
+    await dom.render(<FleetOutput sample={sample} metric={fleetMetric('AgentMux', sample)} />)
+    return document.querySelector('.fleet-output [role="img"]')?.getAttribute('aria-label')
+  }
+  expect(await show(400, 100)).toBe('25% of 5 min peak')
+  expect(await show(100, 400)).toBe('100% of 5 min peak')
+  expect(await show(400, 0)).toBe('0% of 5 min peak')
+  expect(await show(400, 1)).toBe('<1% of 5 min peak')
+  expect(await show(400, 399)).toBe('>99% of 5 min peak')
+  expect(await show(400, 100, true)).toBeUndefined()
+  expect(await show(0, 0)).toBeUndefined()
+})
