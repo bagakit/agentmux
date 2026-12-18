@@ -126,8 +126,12 @@ export const demandExecutionKey = (reference: DemandExecutionReference) => 'targ
   ? JSON.stringify(['space-member', reference.kind, reference.operationId, demandAgentReferenceKey(reference.target), reference.runId])
   : JSON.stringify([reference.kind, reference.operationId, reference.hostId, reference.agentSessionId, reference.runId])
 
+type GoalResponsibilityFacts = Pick<Demand,
+  'id' | 'status' | 'workRound' | 'alignment' | 'grounding' | 'groundingWorkRound' | 'acceptedGroundingSource' |
+  'supervisorSessionId' | 'dispatches' | 'delegations' | 'progressUpdates' | 'plan' | 'patrols'>
+
 /** A planned Goal's work phase follows its verified Tickets and independent responsibilities. */
-export function currentGoalWorkStatus(goal: Pick<Demand, 'id' | 'workRound' | 'plan' | 'patrols' | 'grounding' | 'acceptedGroundingSource' | 'status' | 'alignment' | 'supervisorSessionId' | 'dispatches' | 'delegations' | 'progressUpdates'>,
+export function currentGoalWorkStatus(goal: GoalResponsibilityFacts,
   plan: Pick<GoalPlanState, 'done' | 'total'> | undefined): Demand['status'] {
   if (!plan || !plan.total && !goalPlanNeedsResult(goal, plan) || goal.status !== 'in_progress' && goal.status !== 'in_review') return goal.status
   return plan.done !== plan.total || hasUnresolvedIndependentGoalWork(goal) ? 'in_progress' : 'in_review'
@@ -182,7 +186,7 @@ export function demandHandoffDestinations(goal: Pick<Demand, 'dispatches' | 'del
   return destinations
 }
 /** Unrelated activity and record timestamps do not invalidate a scoped business inspection. */
-export function demandResponsibilityScope(goal: Pick<Demand, 'id' | 'status' | 'supervisorSessionId' | 'alignment' | 'grounding' | 'acceptedGroundingSource' | 'dispatches' | 'delegations' | 'progressUpdates' | 'plan' | 'patrols' | 'workRound'>): string {
+export function demandResponsibilityScope(goal: GoalResponsibilityFacts): string {
   const grounding = currentGoalGrounding(goal)
   return JSON.stringify({ id: goal.id, status: goal.status, supervisor: goal.supervisorSessionId,
     ...(goal.workRound ? { workRound: goal.workRound } : {}),

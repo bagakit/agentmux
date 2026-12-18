@@ -59,7 +59,7 @@ export async function readContinuousProgressTaskSource(source: ContinuousProgres
 }
 
 export type GoalProgressRecord = Pick<Demand, 'id' | 'title' | 'description' | 'status' | 'sessionIds' | 'assigneeSessionIds' | 'supervisorSessionId' |
-  'alignment' | 'workRound' | 'plan' | 'delegations' | 'dispatches' | 'progressUpdates' | 'patrols' | 'decisionRequests' | 'grounding' | 'acceptedGroundingSource' | 'closures' | 'cancelledAt' | 'discussionInputs'> & Partial<Pick<Demand, 'projectId' | 'participations'>>
+  'alignment' | 'workRound' | 'plan' | 'delegations' | 'dispatches' | 'progressUpdates' | 'patrols' | 'decisionRequests' | 'grounding' | 'groundingWorkRound' | 'acceptedGroundingSource' | 'closures' | 'cancelledAt' | 'discussionInputs'> & Partial<Pick<Demand, 'projectId' | 'participations'>>
 export type GoalProgressReader = (goalId: string) => Promise<GoalProgressRecord | null>
 export type GoalProgressDecision = { action: 'continue' | 'pause' | 'stop'; reason: string; continuation?: string; goalResultCheck?: string; goalRecoveryCheck?: string; pauseReason?: 'goal-wait' }
 
