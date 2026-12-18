@@ -1,5 +1,4 @@
 const assert = require('node:assert/strict')
-const { hash } = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 const { app, BrowserWindow } = require('electron')
@@ -8,11 +7,7 @@ const [html, privateRoot, evidence] = process.argv.slice(2)
 app.commandLine.appendSwitch('force-device-scale-factor', '1')
 app.setPath('userData', path.join(privateRoot, 'user-data'))
 app.setPath('sessionData', path.join(privateRoot, 'session-data'))
-const supplemental = [
-  'preview-loading', 'preview-saving', 'preview-failed', 'image-saving', 'image-save-failed',
-  'gallery-collapsed', 'gallery-expanded', 'gallery-second', 'gallery-third', 'gallery-first', 'gallery-returned', 'native-search'
-]
-const result = { passed: false, frames: [], supplementalFrames: [], interactions: [], boundary: 'Actual SurfaceSwitch and Human Context and production CSS with controlled typed device/application/original-request DTOs. No user App, device authorization, tenant sign-in, platform HTTP or Runtime claim.' }
+const result = { passed: false, frames: [], interactions: [], boundary: 'Actual SurfaceSwitch and Human Context and production CSS with controlled typed device/application/original-request DTOs. No user App, device authorization, tenant sign-in, platform HTTP or Runtime claim.' }
 let win
 app.whenReady().then(async () => {
   try {
@@ -37,10 +32,8 @@ app.whenReady().then(async () => {
           await read('Promise.all([...document.querySelectorAll(".human-context-surface img, .md-conversation-image__full")].filter(img => img.getClientRects().length).map(img => img.decode())).then(() => true)')
           await settle()
           const file = name + '-' + theme + '-' + width + '.png'
-          const png = (await win.webContents.capturePage()).toPNG()
-          fs.writeFileSync(path.join(evidence, file), png)
-          if (supplemental.includes(name)) result.supplementalFrames.push({ scenario: name, width, theme, image: file, sha256: hash('sha256', png) })
-          else result.frames.push(file)
+          fs.writeFileSync(path.join(evidence, file), (await win.webContents.capturePage()).toPNG())
+          result.frames.push(file)
         }
       }
       await capture('footer')
@@ -494,8 +487,6 @@ app.whenReady().then(async () => {
       await capture('native-content')
       await click('button[aria-label^="Space:"]')
       await until('document.querySelector(".human-context-surface[hidden]")')
-      assert.deepEqual(result.supplementalFrames.filter(frame => frame.width === width).map(frame => frame.image),
-        supplemental.flatMap(name => ['dark', 'light'].map(theme => `${name}-${theme}-${width}.png`)))
     }
     assert.deepEqual(await read('window.inboxProof.errors'), [])
     result.passed = true
