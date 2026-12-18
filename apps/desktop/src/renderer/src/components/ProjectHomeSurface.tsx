@@ -4,7 +4,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { ProjectOpenTabs, useProjectOpenTabs } from './ProjectOpenTabs'
 import { ProjectPinnedBranches } from './ProjectPinnedBranches'
-import { projectHomeMembership, projectHomeRecovery, projectHomeWork, type HomeTopic } from '../lib/project-home-work'
+import { createHomeRegionSelector, projectHomeMembership, projectHomeRecovery, projectHomeWork, type HomeTopic } from '../lib/project-home-work'
 import { retainedTaskTime } from '../lib/session-name-metadata'
 import { agentRegionsByZone } from '../lib/workspace-agent-scope'
 import { workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
@@ -21,7 +21,7 @@ import { openProjectBranches } from '../lib/project-branch-navigation'
 import { openTopicDirectory } from '../lib/topic-directory-navigation'
 import { useWorkspaceBranches } from '../hooks/useWorkspaceBranches'
 import { usePathDisplay } from '../hooks/usePathDisplay'
-import { useAppStore, type AppState } from '../store'
+import { agentRegionNameReference, currentCoreSpatialGraph, useAppStore, type AppState } from '../store'
 import { newTopicTitle, useProjectTopicCreation } from '../hooks/useProjectTopicCreation'
 import { WindowSidebarLayoutContext } from './TopRowChrome'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
@@ -124,8 +124,11 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const creationDisabled = creating || !topicsKnown || Boolean(creationIssue)
   const topicPaths = useTopicSessionPaths(scratchWorkspace, topics ?? NO_TOPICS)
   const regions = useAppStore(state => members?.length ? agentRegionsByZone(workbenchSelectionCatalog(state)) : null)
-  const membership = useMemo(() => projectHomeMembership(category.hostId, topicList, topicPaths, members ?? [], regions),
-    [category.hostId, topicList, topicPaths, members, regions])
+  const selectRegions = useMemo(() => createHomeRegionSelector(category.hostId, members ?? [], regions, agentRegionNameReference),
+    [category.hostId, members, regions])
+  const identities = useAppStore(useShallow(state => visible ? selectRegions(state.sessions, currentCoreSpatialGraph()) : null))
+  const membership = useMemo(() => projectHomeMembership(category.hostId, topicList, topicPaths, members ?? [], regions, identities),
+    [category.hostId, topicList, topicPaths, members, regions, identities])
   const sessions = useTopicSessions(category.hostId, membership.paths, membership.ids, visible)
   const selectTimes = useMemo(() => {
     let previous: AppState['sessionNameMetadata'] | undefined

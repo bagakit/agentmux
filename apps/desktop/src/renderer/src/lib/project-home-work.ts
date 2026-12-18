@@ -2,16 +2,48 @@ import { agentTaskStateTime } from '@agentmux/core/agent-time'
 import type { ProjectTopicFact } from '@agentmux/core/spatial-graph'
 import type { AgentSessionRecoveryCandidate, ScratchTopicSnapshot, SessionSnapshot } from '../../../shared/contracts'
 import { observeAgentSession } from './agent-observation'
+import { sessionPresentationReplacementOwner, uniqueSessionPresentation } from './session-presentation'
 import type { agentRegionsByZone } from './workspace-agent-scope'
 
 export type HomeTopic = { title: string; summary: string | null; target: ScratchTopicSnapshot | ProjectTopicFact }
+
+type Regions = ReturnType<typeof agentRegionsByZone>
+type Region = NonNullable<ReturnType<Regions['get']>>[number]
+
+export function createHomeRegionSelector(hostId: string, members: readonly ProjectTopicFact[], regions: Regions | null,
+  resolve: (region: Region) => { hostId: string; agentSessionId: string | null } | undefined) {
+  const references = members.flatMap(member => member.hostId === hostId && !member.archived ? regions?.get(member.zoneId) ?? [] : [])
+  const ids = new Set(references.map(region => region.agentSessionId))
+  let previous: readonly SessionSnapshot[] | undefined
+  let binding: object | null = null
+  let selected = new Map<Region, string>()
+  return (sessions: readonly SessionSnapshot[], graph: object | null) => {
+    if (!references.length || previous === sessions && binding === graph) return selected
+    const owner = previous && sessionPresentationReplacementOwner(previous, sessions)
+    previous = sessions
+    if (binding === graph && owner !== undefined && !ids.has(owner)) return selected
+    binding = graph
+    selected = new Map()
+    for (const region of references) {
+      const original = resolve(region)
+      const view = uniqueSessionPresentation(sessions, region.agentSessionId)
+      if (view === null || view && (view.kind !== 'agent' || view.hostId !== hostId || view.control.hostId !== hostId)) continue
+      const control = view?.kind === 'agent' ? view.control : undefined
+      if (original && (original.hostId !== hostId || control && original.agentSessionId !== control.agentSessionId)) continue
+      const id = original?.agentSessionId ?? control?.agentSessionId ?? (region.executionHostId === hostId ? region.agentSessionId : undefined)
+      if (id) selected.set(region, id)
+    }
+    return selected
+  }
+}
 
 export function projectHomeMembership(
   hostId: string,
   topics: readonly ScratchTopicSnapshot[],
   paths: ReadonlyMap<string, readonly string[]>,
   members: readonly ProjectTopicFact[],
-  regions: ReturnType<typeof agentRegionsByZone> | null
+  regions: Regions | null,
+  identities: ReadonlyMap<Region, string> | null
 ) {
   const managed = new Map(topics.map(topic => [topic.id, { title: topic.title, summary: topic.summary, target: topic }]))
   const byPath = new Map<string, HomeTopic>()
@@ -26,14 +58,14 @@ export function projectHomeMembership(
     if (!topic || member.archived) continue
     for (const region of regions?.get(member.zoneId) ?? []) {
       if (region.executionHostId && region.executionHostId !== hostId) continue
-      const id = region.agentSessionId
+      const id = identities?.get(region)
+      if (!id) continue
       const existing = bySession.get(id)
       bySession.set(id, existing === undefined || existing === topic ? topic : null)
     }
   }
-  function locate(id: string, path: string, presentationId = id) {
+  function locate(id: string, path: string) {
     if (bySession.has(id)) return bySession.get(id)
-    if (bySession.has(presentationId)) return bySession.get(presentationId)
     return byPath.get(path)
   }
   return { hostId, paths: [...byPath.keys()], ids: [...bySession.keys()], locate }
@@ -62,7 +94,7 @@ export function projectHomeWork(
   const work = new Map<HomeTopic, Work>()
   for (const [index, session] of sessions.entries()) {
     if (session.kind !== 'agent' || session.hostId !== membership.hostId || session.control.hostId !== membership.hostId) continue
-    const topic = membership.locate(session.control.agentSessionId, session.workspacePath, session.id)
+    const topic = membership.locate(session.control.agentSessionId, session.workspacePath)
     if (!topic) continue
     const active = !session.runUnobserved && observeAgentSession(session, now).semantic === 'active'
     const latest = Math.max(agentTaskStateTime(session.semanticStatus ?? session.status, now) ?? 0, retained[index] ?? 0)
