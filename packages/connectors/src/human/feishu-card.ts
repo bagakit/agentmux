@@ -34,6 +34,11 @@ function label(value: unknown, depth = 0): string {
     elements(node, candidate => readable(label(candidate, depth + 1))) ?? localized(node, readable), depth + 1)
 }
 
+function displayLabel(field: unknown) {
+  const value = label(field)
+  return readable(value) ? value : ''
+}
+
 function cell(value: unknown, depth = 0): string {
   if (depth > 12) return ''
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
@@ -146,7 +151,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       }
       case 'a': case 'link': case 'button': {
         if (out.collecting) return
-        const caption = label(node.text) || label(node) || label(node.hoverTips)
+        const caption = displayLabel(node.text) || displayLabel(node) || displayLabel(node.hoverTips)
         out.link(destination(node), markdown ? cardEntities(caption) : caption, style)
         return
       }
@@ -165,12 +170,12 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       }
       case 'local_datetime': out.text(label(node.fallbackText), style); return
       case 'img': case 'image': {
-        const alt = label(node.alt)
+        const alt = out.collecting ? '' : displayLabel(node.alt)
         if (!out.media(node.img_key ?? node.image_key, 'image', line(alt))) out.text(alt, style)
         return
       }
       case 'file': case 'video': case 'audio': case 'media': {
-        const name = line(node.file_name ?? node.name) || label(node)
+        const name = out.collecting ? '' : displayLabel(line(node.file_name ?? node.name)) || displayLabel(node)
         if (!out.media(node.file_key ?? node.media_key ?? node.audio_key, tag === 'media' ? 'video' : tag, line(name)))
           out.text(name, style)
         return
@@ -206,7 +211,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     if (markdownTags.has(tag)) {
       const children = elements(node, candidate => visible(candidate, depth + 1, true))
       if (tag === 'markdown_v1' && object(node.fallback) && !hasNamedPeople(children) &&
-          readable(label(node.fallback)) && usable(node.fallback)) next(node.fallback)
+          displayLabel(node.fallback) && usable(node.fallback)) next(node.fallback)
       else if (array(children) && (!readableMarkdown(content(node) ?? node.text) || visible(children, depth + 1, true)))
         next(children, style, true, true)
       else if (!out.collecting) projectFeishuMarkdown(label(node), out, style)
@@ -215,17 +220,18 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
 
     if (formField(tag)) {
       if (out.collecting) return
-      const caption = (field: unknown) => {
-        const value = label(field)
-        if (!readable(value)) return
+      const caption = (value: string) => {
+        if (!value) return
         out.separate()
         out.text(value, { ...style, role:'action' })
       }
-      caption(node.label)
-      caption(node.placeholder ?? node.text ?? content(node))
-      if (tag !== 'input' && array(node.options))
-        for (const option of node.options) if (object(option)) caption(fields(option).text)
-      caption(node.description)
+      caption(displayLabel(node.label))
+      caption(displayLabel(node.placeholder) || displayLabel(node.text ?? content(node)))
+      if (tag !== 'input' && array(node.options)) for (const option of node.options) {
+        if (out.done) break
+        if (object(option)) caption(displayLabel(fields(option).text))
+      }
+      caption(displayLabel(node.description))
       return
     }
 
