@@ -163,7 +163,7 @@ export type ContinuousProgressLoop = ContinuousProgressTarget & {
   pendingCompletion?: {
     id: string
     operationId: string
-    threadInput?: ContinuousProgressInputReference['inputKey']
+    threadInput?: ContinuousProgressInputReference['inputKey'] | null
     condition?: AgentPromptCondition
     inputByte?: number
     goalResultCheck?: string

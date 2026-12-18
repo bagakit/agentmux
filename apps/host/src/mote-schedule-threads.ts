@@ -30,8 +30,8 @@ type ThreadOccurrence = MoteWorkOccurrence & {
   inputEpoch?: string
   previous?: MoteWorkPublication
   recheck?: 'pending' | 'overdue'
-  threadInput?: ThreadInput
-  checkpoint?(input: ThreadInput): Promise<void>
+  threadInput?: ThreadInput | null
+  checkpoint?(input: ThreadInput, action: 'reserve' | 'release'): Promise<void>
 }
 type DispatchArguments = [
   work: InternalScheduleThread, body: string, tick: ThreadOccurrence,
@@ -152,9 +152,9 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
   function clearSubmission(scheduleId: string, at: number, original: Claim) {
     if (!original.submission || original.submission.owner !== ownerId || original.submission.phase !== 'authorizing') return
     const { submission: _, ...next } = original
-    write(db => db.prepare(`UPDATE inputs SET body=?
+    return write(db => db.prepare(`UPDATE inputs SET body=?
       WHERE schedule=? AND occurrence=? AND accepted=0 AND body=?`)
-      .run(JSON.stringify(next), scheduleId, at, JSON.stringify(original)))
+      .run(JSON.stringify(next), scheduleId, at, JSON.stringify(original)).changes === 1)
   }
 
   function releaseStaleSubmission(scheduleId: string, at: number, original: Claim) {
@@ -197,7 +197,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       unconfirmed('No configured schedule Executor is currently available. Keep this Thread and review the saved priorities.')
   }
 
-  async function prepareThread(work: InternalScheduleThread, id: string, { scheduleId, occurrenceAt }: MoteWorkOccurrence, executors: () => readonly string[], assertCurrent: (sessionId?: string) => Promise<void>, initial?: { sessionId: string; path: string; agentId?: string; inputEpoch: string | undefined }, moteId?: string) {
+  async function prepareThread(work: InternalScheduleThread, id: string, { scheduleId, occurrenceAt }: MoteWorkOccurrence, executors: () => readonly string[], assertCurrent: (sessionId?: string, run?: AgentMuxRunRef) => Promise<void>, initial?: { sessionId: string; path: string; agentId?: string; inputEpoch: string | undefined }, moteId?: string) {
     const linked = work.kind === 'internal' && work.destination?.kind === 'thread'
     const shared = linked || work.thread === 'shared'
     const preparation = { ...(moteId ? { moteId } : {}), preparedOccurrenceAt: occurrenceAt,
@@ -214,7 +214,8 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
           (source.kind === 'agent' && source.workspacePath !== initial.path))
         return unconfirmed('The original migrated Session is unconfirmed. Keep its exact identity before accepting a successor.')
       if (source.kind === 'agent') {
-        await assertCurrent()
+        assertScheduleInputEpoch(initial.inputEpoch, source.inputEpoch)
+        await assertCurrent(source.agentSessionId, source.run)
         original = { generation: original?.generation ?? 0, executor: source.executorId, sessionId: source.agentSessionId, ...preparation }
         saveThread(id, original)
       } else if (initial.agentId && !original) {
@@ -225,7 +226,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       const source = await client().inspectAgentCreation(original.sessionId)
       if (source.kind === 'agent') {
         if (initial) assertScheduleInputEpoch(initial.inputEpoch, source.inputEpoch)
-        await assertCurrent(source.agentSessionId)
+        await assertCurrent(source.agentSessionId, source.run)
         if (original.preparedOccurrenceAt !== occurrenceAt || original.preparedScheduleId !== preparation.preparedScheduleId ||
             original.home !== preparation.home || original.joinable !== preparation.joinable) {
           original = { ...original, ...preparation }
@@ -454,7 +455,8 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       const scheduledAgent = work.kind === 'workspace' ? agentId : undefined
       const explicit = work.kind === 'internal' ? work.destination : undefined
       if (explicit && !verifySession) return unconfirmed('A private conversation requires its original audience check.')
-      const assertDispatchAllowed = async (sessionId?: string) => {
+      const assertDispatchAllowed = async (sessionId?: string, run?: AgentMuxRunRef) => {
+        if (sessionId && run) preparation.bind(sessionId, run)
         if (sessionId !== undefined) await verifySession?.(sessionId)
         if (recipient) {
           if (sessionId !== recipient.sessionId) return unconfirmed('The occurrence belongs to the previous recipient.')
@@ -480,6 +482,8 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         return { conversationId: address, messageId: operationId, agentSessionId: pinned.agentSessionId, runId: outcome.accepted.runId }
       }
       if (!claim) {
+        if (tick.recheck && tick.checkpoint && pinned === undefined)
+          return unconfirmed('Original submission evidence is missing. Restore the original Thread journal to check this occurrence.')
         const continuing = previous?.conversationId === address
         const generation = tick.recheck === 'overdue' || continuing ? thread(address) : undefined
         if (continuing && !generation)
@@ -507,6 +511,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
           const source = await client().inspectAgentCreation(id)
           if (source.kind !== 'agent' || source.agentSessionId !== id || source.workspacePath !== original.path)
             return unconfirmed('The original conversation has no confirmed current Session in this Home.')
+          preparation.bind(id, source.run)
           const restored = await rejoinSession(address,source,()=>assertDispatchAllowed(id))
           if (restored.kind !== 'resumed' && restored.kind !== 'reattachable')
             return unconfirmed('The original conversation cannot be resumed yet.')
@@ -588,6 +593,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
           const source = await client().inspectAgentCreation(sessionId)
           if (source.kind !== 'agent' || source.agentSessionId !== sessionId || source.workspacePath !== expectedPath ||
               source.inputEpoch !== claim.inputEpoch) return unconfirmed('The scheduled successor or its input scope is unconfirmed.')
+          preparation.bind(sessionId, source.run)
           const restored = await rejoinSession(address, source, assertInputAllowed)
           if (restored.kind !== 'resumed' && restored.kind !== 'reattachable' || restored.session.agentSessionId !== sessionId ||
               restored.session.workspacePath !== expectedPath || restored.session.inputEpoch !== claim.inputEpoch)
@@ -614,6 +620,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
           const source = await client().inspectAgentCreation(next)
           if (source.kind!=='agent' || source.agentSessionId!==next || source.workspacePath!==expectedPath)
             return unconfirmed('The current private recipient is unconfirmed.')
+          preparation.bind(next, source.run)
           const restored = await rejoinSession(address,source,()=>assertDispatchAllowed(next))
           if (restored.kind!=='resumed' && restored.kind!=='reattachable')
             return unconfirmed('The new recipient cannot be resumed yet.')
@@ -678,12 +685,13 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
             : 'Another Host process owns the original submission. Keep its operation for reconciliation.')
         } else {
           try {
-            if (tick.checkpoint) await tick.checkpoint(key(claim, operationId))
+            if (tick.checkpoint) await tick.checkpoint(key(claim, operationId), 'reserve')
             preparation.signal.throwIfAborted()
             preparation.release()
             await beforeSubmit?.({ ...(claim.threadId ? {threadId:claim.threadId} : {}), agentSessionId: claim.sessionId })
           } catch (error) {
-            clearSubmission(scheduleId, occurrenceAt, claim)
+            if (clearSubmission(scheduleId, occurrenceAt, claim) && tick.checkpoint)
+              await tick.checkpoint(key(claim, operationId), 'release')
             throw error
           }
           const submissionStart: SubmissionStart = markSubmissionStarted(scheduleId, occurrenceAt, claim)

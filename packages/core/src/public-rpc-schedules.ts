@@ -565,14 +565,18 @@ export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
     const claim = rpcRecord(p.pendingCompletion, ['id','operationId','threadInput','condition','inputByte','prompt','agentMuxNote','futureIntent','restoredFrom'], code)
     string(claim.id, code); string(claim.operationId, code)
     if (claim.threadInput !== undefined) {
-      let key
-      try { key = validateAgentPromptInputKey(claim.threadInput) }
-      catch { return invalid('Invalid original Thread input.', code) }
-      if ((!threadSpace && work?.kind !== 'internal') || key.kind !== 'prompt' || key.attemptId !== undefined ||
-          key.submissionId !== moteScheduleInputOperationId(p.loopId, p.nextCheckAt) ||
+      if ((!threadSpace && work?.kind !== 'internal') ||
           claim.operationId !== `scheduled/${p.loopId}/${p.nextCheckAt}` || claim.id !== claim.operationId ||
           claim.condition !== undefined || claim.futureIntent !== undefined)
-        invalid('The original Thread input must belong to this scheduled occurrence.', code)
+        invalid('The Thread preparation must belong to this scheduled occurrence.', code)
+      if (claim.threadInput !== null) {
+        let key
+        try { key = validateAgentPromptInputKey(claim.threadInput) }
+        catch { return invalid('Invalid original Thread input.', code) }
+        if (key.kind !== 'prompt' || key.attemptId !== undefined ||
+            key.submissionId !== moteScheduleInputOperationId(p.loopId, p.nextCheckAt))
+          invalid('The original Thread input must belong to this scheduled occurrence.', code)
+      }
     }
     if (claim.condition !== undefined) validateAgentPromptCondition(claim.condition)
     if (claim.inputByte !== undefined) integer(claim.inputByte, code)

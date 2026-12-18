@@ -2549,7 +2549,7 @@ export class ContinuousProgressLoopManager {
         throw error
       }
     }
-    if (!rechecking) await prepare({ pendingCompletion: { id: operationId, operationId, prompt }, lastTickId: operationId, lastTickAt: checkAt })
+    if (!rechecking) await prepare({ pendingCompletion: { id: operationId, operationId, prompt, ...(internal && { threadInput: null }) }, lastTickId: operationId, lastTickAt: checkAt })
     try {
       await assertCurrent()
       let targetAgentId = loop.targetAgentId
@@ -2567,8 +2567,14 @@ export class ContinuousProgressLoopManager {
         const original = this.require(loopId)
         const result = await threads!.dispatch(work, prompt, {
           ...occurrence, ...optionalInputEpoch(loop.inputEpoch),
-          ...(original.pendingCompletion?.threadInput && { threadInput: original.pendingCompletion.threadInput }),
-          checkpoint: async threadInput => {
+          ...(original.pendingCompletion?.threadInput !== undefined && { threadInput: original.pendingCompletion.threadInput }),
+          checkpoint: async (threadInput, action) => {
+            if (action === 'release') {
+              const pending = this.require(loopId).pendingCompletion
+              if (pending?.operationId === operationId && isDeepStrictEqual(pending.threadInput, threadInput))
+                await prepare({ pendingCompletion: { ...pending, threadInput: null } })
+              return
+            }
             await assertCurrent()
             await prepare({ pendingCompletion: { ...this.require(loopId).pendingCompletion!, threadInput } })
             await assertCurrent()
@@ -2615,8 +2621,7 @@ export class ContinuousProgressLoopManager {
       }
       const afterSource = this.require(loopId)
       if (error instanceof ManualInputYield && afterSource.pendingCompletion?.operationId === operationId) {
-        const { threadInput, ...pendingCompletion } = afterSource.pendingCompletion
-        this.patch(loopId, { pendingCompletion, lastOutcome: 'skipped', lastDecision })
+        this.patch(loopId, { lastOutcome: 'skipped', lastDecision })
         this.deferCheck(loopId, checkAt)
       } else if (!delivery.inputStarted && afterSource.status !== 'active' &&
           afterSource.pendingCompletion?.operationId === operationId) {
