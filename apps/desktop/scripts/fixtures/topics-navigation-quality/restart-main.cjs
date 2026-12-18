@@ -102,7 +102,7 @@ app.whenReady().then(async()=>{try{
         const {left, right, top, bottom, width} = element.getBoundingClientRect()
         return {left, right, top, bottom, width}
       }
-      const visible = element => element.getBoundingClientRect().height > 0
+      const visible = element => element.checkVisibility({visibilityProperty: true}) && element.getBoundingClientRect().height > 0
       const editors = [...document.querySelectorAll('.workbench-region')].filter(visible).flatMap(region => {
         const name = region.querySelector('.file-path-label__name')
         const more = region.querySelector('.editor-header__more')
@@ -110,7 +110,11 @@ app.whenReady().then(async()=>{try{
         return name && more && close ? [{name: rect(name), more: rect(more), close: rect(close), region: rect(region)}] : []
       })
       const toolbar = [...document.querySelectorAll('.recent-focus__controls > *, .window-status-bar button')].filter(visible)
-        .map(button => ({label: button.getAttribute('aria-label') || button.className, ...rect(button)}))
+        .map(button => {
+          const box = rect(button)
+          const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2)
+          return {label: button.getAttribute('aria-label') || button.className, ...box, hit: Boolean(hit && button.contains(hit))}
+        })
       return {editors, toolbar}
     })()`)
     assert.equal(result.narrowControls.editors.length, 2)
@@ -121,6 +125,7 @@ app.whenReady().then(async()=>{try{
     }
     for (const button of result.narrowControls.toolbar) {
       assert.ok(button.left >= 0 && button.right <= geometry.viewport, button.label)
+      assert.ok(button.hit, button.label)
     }
     await fs.writeFile(path.join(evidence,'topics-restart-focus-narrow.png'),(await win.webContents.capturePage()).toPNG())
     win.setContentSize(1320,820)
