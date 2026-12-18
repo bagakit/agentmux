@@ -295,6 +295,15 @@ Claude 原工具连接的项目恢复使用[专项验证](../../packages/core/sc
 
 ### 工作面与文件
 
+验证[项目原工作面](../design/behavior/project-workspaces.md#从项目回到原工作面)时，跨过实际模块边界观察结果。
+
+| 起点 | 必要对照与终点 |
+| --- | --- |
+| 持久图与共享话题 | 原描述正确、工作区冲突、目录冲突。只改布局后冷读原描述及归属。对照通用保存、共享展示与显式转移，核对其他绑定 |
+| 置顶工作树或空话题 | 从实际入口切到 Focus 或使用新标签快捷键，核对物化后分区、派发目录、工具上下文和草稿。目标失联、重试和新输入不串用 |
+| 启动、重连与首页 | 从成员快照进入，覆盖无视图候选、展示别名、同名跨 Host、同 Run 退出、准确后继和无关换代。核对操作次数、工作面、原身份与重启读回 |
+| 活动与导航 | 比较 Core、Focus 与首页的未知、过期和新鲜活动。同目录不同话题互不借用。固定参与者增加无关事件，记录派生与重绘。对照搜索显示顺序、键盘实际目标、迟到配置与窄窗当前页 |
+
 | 不变量 | 实际核对 |
 | --- | --- |
 | Workbench presentation persistence | [workbench-persistence.ts](../../apps/desktop/src/renderer/src/lib/workbench-persistence.ts) 保存 Tab Group、Region 树、焦点与持久内容描述（Agent、Terminal、File、GitDiff、Launcher、Browser），不保存活 WebContents 或复制 Run／PTY／状态。 |
