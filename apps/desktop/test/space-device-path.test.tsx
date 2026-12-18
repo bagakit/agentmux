@@ -59,6 +59,25 @@ it.each([false, true])('opens the only worktree matching the displayed path with
   }
 })
 
+it('keeps the opened checkout selected after clearing a path search', async () => {
+  const project = folder('local', 'Library', root + '/code')
+  const checkout = { ...folder('local', 'Review', root + '/trees/review'), kind: 'worktree' as const, repoPath: project.path }
+  vi.spyOn(api.workspaces, 'checkLocalFolder').mockResolvedValue({ status: 'current' })
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [project, checkout] },
+    localHome: root, activeWorkspaceId: project.id, collapsedProjectGroups: {} })
+  await dom.render(<WorkspaceSidebar />)
+  const before = useAppStore.getState()
+  await search('~/trees/review')
+  expect(useAppStore.getState().activeWorkspaceId).toBe(project.id)
+  await act(async () => row('local', project.name).click())
+  expect(useAppStore.getState().activeWorkspaceId).toBe(checkout.id)
+  await dom.click('[aria-label="Clear Space search"]')
+  expect(row('local', project.name).dataset.workspaceId).toBe(checkout.id)
+  expect(row('local', project.name).getAttribute('aria-current')).toBe('page')
+  expect(useAppStore.getState().sessions).toBe(before.sessions)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+})
+
 it.each([false, true])('keeps same-path devices independent when remote absolute is %s', async absolute => {
   const read = vi.spyOn(api.spaceMounts, 'call').mockResolvedValue({ runtimeId: 'studio', home: root, copyPathsAsAbsolute: absolute } as never)
   const original = { ...config, copyPathsAsAbsolute: !absolute }

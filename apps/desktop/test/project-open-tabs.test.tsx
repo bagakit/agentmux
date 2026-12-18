@@ -7,7 +7,6 @@ import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import { ProjectHomeSurface } from '../src/renderer/src/components/ProjectHomeSurface'
 import { ProjectOpenTabs, useProjectOpenTabs } from '../src/renderer/src/components/ProjectOpenTabs'
 import { api } from '../src/renderer/src/lib/api'
-import { resolveDesktopSpaceSelection, workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { desktopProjectCatalog, focusProjectZone } from '../src/renderer/src/lib/project-topic-navigation'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -31,14 +30,15 @@ const card = '[aria-label="Open tabs"]'
 const displays = { [left.id]: createWorkspaceLayout('first', [tab.id]), [right.id]: createWorkspaceLayout('second', [tab.id]) }
 const original = { displayWorkspaceId: scratch.id, groupId: 'home', tabId: tab.id, regionId: 'thread' }
 
-function seed(layouts: typeof displays) {
+function seed(layouts: typeof displays, applyFocus = false) {
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
   vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'not-a-git-repository', hostId: left.hostId, workspacePath: left.path })
-  const execute = vi.spyOn(useAppStore.getState(), 'executeControl').mockRejectedValue(new Error('Controlled focus rejection'))
+  const execute = vi.spyOn(useAppStore.getState(), 'executeControl')
+  if (!applyFocus) execute.mockRejectedValue(new Error('Controlled focus rejection'))
   const reportError = vi.fn()
   useAppStore.setState({ config: { ...composerConfig, workspaces: [scratch, left, right] }, topicCategories: [],
     layouts, tabs: { [tab.id]: tab }, spaceZoneBindings: { [zoneId]: binding }, reportError,
-    sessions: [], recoveryCandidates: [], scratchTopicSnapshots: { [scratch.id]: {
+    sessions: [{ ...composerSession('thread'), workspacePath: scratch.path }], recoveryCandidates: [], scratchTopicSnapshots: { [scratch.id]: {
       scope: scratchTopicsScope(scratch), revision: 1, topics: [], error: null, reading: false } } })
   return { execute, reportError }
 }
@@ -52,7 +52,7 @@ it.each([false, true])('chooses the exact second display with two original group
   const other = createWorkbenchTab('other', { kind: 'launcher', regionId: 'new', workspaceId: scratch.id })
   const split = moveTabToNewGroup(createWorkspaceLayout('first', [other.id, tab.id]), tab.id, 'first', 'first', 'right', 'second')
   const layouts = sameWorkspace ? { [scratch.id]: { ...addTabOccurrence(split, 'first', tab.id)!, activeGroupId: 'first' } } : displays
-  const { execute } = seed(layouts)
+  const { execute } = seed(layouts, true)
   useAppStore.setState({ tabs: { [tab.id]: tab, [other.id]: other } })
   const before = useAppStore.getState()
   await renderHome()
@@ -69,10 +69,28 @@ it.each([false, true])('chooses the exact second display with two original group
   await act(async () => second.click())
   expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operation: 'focus', inputPolicy: 'preserve',
     target: { kind: 'space', spaceId: owner.spaceId, zoneId, ...target } }))
-  expect(resolveDesktopSpaceSelection(before, workbenchSelectionCatalog(before), { spaceId: owner.spaceId, zoneId, ...target }))
-    .toMatchObject({ workspaceId: target.displayWorkspaceId, groupId: target.groupId, tabId: tab.id, regionId: target.regionId })
+  await act(async () => { await execute.mock.results[0]!.value })
+  const after = useAppStore.getState()
+  expect(after.workbenchSpaceSelection).toMatchObject({ spaceId: owner.spaceId, zoneId,
+    workspaceId: target.displayWorkspaceId, groupId: target.groupId, tabId: tab.id, regionId: target.regionId })
+  expect(after.activeWorkspaceId).toBe(target.displayWorkspaceId)
+  expect(after.layouts[target.displayWorkspaceId]?.activeGroupId).toBe(target.groupId)
+  expect(after.agentComposerDrafts).toBe(before.agentComposerDrafts)
+  expect(after.sessions).toBe(before.sessions)
+})
+
+it('cancels a display choice without redirecting the original workface', async () => {
+  const { execute } = seed(displays)
+  const before = useAppStore.getState()
+  await renderHome()
+  const trigger = dom.container.querySelector<HTMLButtonElement>(card + ' button')!
+  await dom.press('Enter', {}, trigger)
+  await vi.waitFor(() => expect(document.querySelectorAll('[data-survey-panel-reference]')).toHaveLength(2))
+  await dom.press('Escape', {}, document.querySelector<HTMLElement>('[role="menu"]')!)
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull())
+  expect(execute).not.toHaveBeenCalled()
+  expect(useAppStore.getState().workbenchSpaceSelection).toBe(before.workbenchSpaceSelection)
   expect(useAppStore.getState().layouts).toBe(before.layouts)
-  expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
 })
 
 it('prefers the sole original display and never substitutes another display for a vanished choice', async () => {
@@ -99,7 +117,7 @@ it('counts actual project bindings independently of display containers and unrel
   await dom.render(<Profiler id="open-tabs" onRender={renders}><OpenTabs /></Profiler>)
   expect(dom.container.querySelector(card)?.textContent).toContain('Agent tab')
   renders.mockClear()
-  await act(async () => useAppStore.setState({ sessions: [composerSession('unrelated')] }))
+  await act(async () => useAppStore.setState(state => ({ sessions: [...state.sessions, composerSession('unrelated')] })))
   expect(renders).not.toHaveBeenCalled()
   await act(async () => useAppStore.setState({ spaceZoneBindings: {
     [zoneId]: { ...binding, relations: { ...binding.relations, [identity(right)]: true } }
