@@ -10,6 +10,8 @@ import { nameMetadataForTab } from './workbench-session-subscriptions'
 import { workbenchTabDisplayName } from './workbench-tab-presentation'
 import { isSessionSurface } from './workbench-surface-kinds'
 import { workspaceProjectId } from './workspace-projects'
+import { workspaceZoneId } from '../../../shared/space-addresses'
+import { workbenchObjectLayout } from './desktop-focus-navigation'
 
 export { focusLauncherId, earlierTopicInputId }
 
@@ -112,7 +114,7 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
   return [...result.values()]
 }
 
-function isSelectedLocation(target: FocusLaunchLocation, { layouts, workbenchSpaceSelection: selection }: ReturnType<typeof useAppStore.getState>) {
+function isSelectedLocation(target: FocusLaunchLocation, { layouts, workbenchSpaceSelection: selection }: Pick<ReturnType<typeof useAppStore.getState>, 'layouts' | 'workbenchSpaceSelection'>) {
   return selection?.zoneId === target.zoneId && selection.workspaceId === target.displayWorkspaceId &&
     (selection.groupId ?? layouts[selection.workspaceId]?.activeGroupId) === target.groupId &&
     (!selection.topicId || (target.topicId ?? target.directoryTopic?.topicId) === selection.topicId)
@@ -122,10 +124,19 @@ function isSelectedLocation(target: FocusLaunchLocation, { layouts, workbenchSpa
 // can supply the active pane, but another Workspace cannot stand in for it.
 function selectedFocusLocation(project: FocusLauncherProject, targets: readonly FocusLauncherTarget[]) {
   const state = useAppStore.getState()
-  const { config, workbenchSpaceSelection: selection, spaceZoneBindings } = state
+  const { config, spaceZoneBindings } = state
+  let selection = state.workbenchSpaceSelection
+  const checkout = !selection && config?.workspaces.find(item => item.id === state.activeWorkspaceId && item.kind === 'worktree' && !item.closeout)
+  const spaceId = checkout && workspaceProjectId(checkout)
+  if (checkout && spaceId && project.spaceIds.length === 1 && spaceId === project.spaceIds[0]) {
+    const original = workbenchObjectLayout(state, checkout.id)
+    if (!original.confirmed) return { issue: 'The selected worktree location is unconfirmed. Check it again or choose another location. Your draft is kept.' }
+    selection = original.choice ?? { spaceId, zoneId: workspaceZoneId(spaceId, checkout.id), workspaceId: checkout.id,
+      topicId: null, tabId: null, groupId: null, regionId: null }
+  }
   if (!selection?.zoneId) return
   const selected = targets.filter(target => target.zoneId === selection.zoneId)
-  const exact = selected.filter(target => isSelectedLocation(target, state))
+  const exact = selected.filter(target => isSelectedLocation(target, { layouts: state.layouts, workbenchSpaceSelection: selection }))
   if (exact.length === 1) return { target: exact[0]! }
 
   const graph = currentCoreSpatialGraph(), binding = spaceZoneBindings[selection.zoneId]

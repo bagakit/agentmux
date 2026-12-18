@@ -24,7 +24,7 @@ import { nextAttentionSessionId } from './agent-attention'
 import { activeTopicIdFromLayout, layoutForActiveTopic } from './scratch-topic-layout'
 import { SHORTCUT_BINDINGS } from './shortcut-registry'
 import { logicalRegionId, layoutForLogicalRegionFocus, type RegionFocusCause } from './region-focus'
-import { workbenchObjectLayout, type NavigationState } from './desktop-focus-navigation'
+import { workbenchObjectLayout, workbenchSelectionCatalog, type NavigationState } from './desktop-focus-navigation'
 import { isOriginalSourceWorkspaceProjection } from './original-space-navigation'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
 
@@ -203,7 +203,7 @@ export type WorkbenchShortcutStore = Partial<Pick<NavigationState, 'config' | 's
   // 留在这个类型里而不是让 handler 直接摸真实 store，是因为本层是纯函数缝——接线测试喂进来的是 spyStore，
   // 只有类型带着它，转发才被 store.calls 观察得到；handler 里裸调 useAppStore.getState() 会绕过注入的
   // store，整个转发退化成不可观测的假绿（本仓已复发多次的形状）。
-  openLauncher(target: { workspaceId: string; tabGroupId?: string; topicId?: string; reveal: boolean }): string | undefined
+  openLauncher(target: { workspaceId: string; displayWorkspaceId?: string; zoneId?: string; tabGroupId?: string; topicId?: string; reveal: boolean }): string | undefined
   openOriginalSpaceLauncher?(workspaceId: string, tabGroupId: string): { tabId: string; regionId: string } | null
   // 保留在类型里但键盘层不再直接调它：真正的关格在组件消费 requestCloseRegion 后才发生。留着是因为接线
   // 测试要能断言「键盘路没有裸调 closeRegion」——删掉它 vitest 只转译不查类型，回退到裸调时运行期照样
@@ -225,10 +225,10 @@ export type WorkbenchShortcutStore = Partial<Pick<NavigationState, 'config' | 's
 }
 
 function visibleShortcutLayout(store: WorkbenchShortcutStore, workspaceId: string, storedLayout: WorkspaceLayout) {
-  if (store.config !== undefined) return workbenchObjectLayout({ ...store, config: store.config,
-    workbenchSpaceSelection: store.workbenchSpaceSelection ?? null, tabs: { ...store.tabs }, layouts: { ...store.layouts },
-    spaceZoneBindings: store.spaceZoneBindings ?? {}, scratchTopicSnapshots: store.scratchTopicSnapshots ?? {} }, workspaceId).layout
-  return layoutForActiveTopic(storedLayout, store.tabs, activeTopicIdFromLayout(storedLayout, store.tabs), false)
+  if (store.config === undefined) return { layout: layoutForActiveTopic(storedLayout, store.tabs, activeTopicIdFromLayout(storedLayout, store.tabs), false), choice: null }
+  const facts = { ...store, config: store.config, workbenchSpaceSelection: store.workbenchSpaceSelection ?? null,
+    spaceZoneBindings: store.spaceZoneBindings ?? {}, scratchTopicSnapshots: store.scratchTopicSnapshots ?? {} }
+  return { ...workbenchObjectLayout(facts, workspaceId), facts }
 }
 
 /**
@@ -254,7 +254,8 @@ export function dispatchWorkbenchCommand(
   const storedLayout = workspaceId ? store.layouts[workspaceId] : undefined
   if (!workspaceId || !storedLayout) return false
   // 投影出与 Workbench 渲染相同的 Topic 过滤后 layout，让序号与活动组/Tab 恰好对上用户所见。
-  const projected = visibleShortcutLayout(store, workspaceId, storedLayout)
+  const visible = visibleShortcutLayout(store, workspaceId, storedLayout)
+  const projected = visible.layout
   if (!projected) return false
   const layout = layoutForLogicalRegionFocus(projected, store.tabs, store.retainedSpatialFocus)
   const group = layout.groups.find((candidate) => candidate.id === layout.activeGroupId)
@@ -293,8 +294,13 @@ export function dispatchWorkbenchCommand(
       if (!store.openOriginalSpaceLauncher) return false
       return store.openOriginalSpaceLauncher(workspaceId, group.id) !== null
     }
-    const topicId = activeTopicIdFromLayout(layout, store.tabs)
-    store.openLauncher({ workspaceId, tabGroupId: group.id, ...(topicId ? { topicId } : {}), reveal: true })
+    const choice = visible.choice
+    const zone = choice?.zoneId && visible.facts
+      ? workbenchSelectionCatalog(visible.facts).zones.find(item => item.zoneId === choice.zoneId) : undefined
+    const topicId = choice?.zoneId ? zone?.kind === 'home' ? choice.topicId : null : activeTopicIdFromLayout(layout, store.tabs)
+    store.openLauncher({ workspaceId: zone?.workspaceId ?? workspaceId, tabGroupId: group.id,
+      ...(choice?.zoneId ? { displayWorkspaceId: workspaceId, zoneId: choice.zoneId } : {}),
+      ...(topicId ? { topicId } : {}), reveal: true })
     return true
   }
 
@@ -367,7 +373,7 @@ export function focusedSessionId(store: WorkbenchShortcutStore): string | null {
   const workspaceId = store.activeWorkspaceId
   const storedLayout = workspaceId ? store.layouts[workspaceId] : undefined
   if (!workspaceId || !storedLayout) return null
-  const projected = visibleShortcutLayout(store, workspaceId, storedLayout)
+  const projected = visibleShortcutLayout(store, workspaceId, storedLayout).layout
   if (!projected) return null
   const layout = layoutForLogicalRegionFocus(projected, store.tabs, store.retainedSpatialFocus)
   const group = layout.groups.find((candidate) => candidate.id === layout.activeGroupId)
