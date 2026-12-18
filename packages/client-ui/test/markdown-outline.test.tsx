@@ -2,25 +2,12 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-const grammar = vi.hoisted(() => ({ calls: 0 }))
-vi.mock('unified', async importOriginal => {
-  const original = await importOriginal<typeof import('unified')>()
-  return { ...original, unified: (...args: Parameters<typeof original.unified>) => {
-    const processor = original.unified(...args)
-    const parse = processor.parse
-    processor.parse = function (...values: Parameters<typeof parse>) {
-      grammar.calls++
-      return parse.apply(this, values)
-    }
-    return processor
-  } }
-})
-import { AgentMarkdown } from '../src/components/AgentMarkdown.js'
+import { AgentMarkdown, ConversationFormattedText } from '../src/components/AgentMarkdown.js'
+import { markdownReadingGrammar } from '../src/lib/markdown-source.js'
 import * as markdown from '../src/lib/agent-markdown.js'
 
 let root: Root, container: HTMLDivElement
 beforeEach(() => {
-  grammar.calls = 0
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div')
   document.body.append(container)
@@ -75,11 +62,12 @@ describe('file Markdown outline', () => {
   })
 
   it('reuses one document parse and projects labels only while open', async () => {
+    const grammar = vi.spyOn(markdownReadingGrammar, 'parse')
     const parse = vi.spyOn(markdown, 'parseAgentMarkdownDocument')
     const labels = vi.spyOn(markdown, 'markdownHeadingText')
     await render(<AgentMarkdown documentMode outline content={'# One\n\n## Two'} />)
     expect(parse).toHaveBeenCalledTimes(1)
-    expect(grammar.calls).toBe(1)
+    expect(grammar).toHaveBeenCalledTimes(1)
     expect(labels).not.toHaveBeenCalled()
     expect(container.querySelector('[aria-label="Document outline"]')).toBeNull()
     await click(element('.md-outline__trigger'))
@@ -93,7 +81,7 @@ describe('file Markdown outline', () => {
     await click(element('.md-outline__trigger'))
     expect(parse).toHaveBeenCalledTimes(1)
     expect(labels).toHaveBeenCalledTimes(4)
-    expect(grammar.calls).toBe(1)
+    expect(grammar).toHaveBeenCalledTimes(1)
   })
 
   it('retains original nodes, duplicate anchors, nested heading order and inline labels', async () => {
@@ -149,11 +137,13 @@ describe('file Markdown outline', () => {
   it('does not collect document outlines for conversations, inert previews or heading-free files', async () => {
     const parse = vi.spyOn(markdown, 'parseAgentMarkdownDocument')
     await render(<><AgentMarkdown outline content="# Conversation" />
+      <ConversationFormattedText part={{text:'# Stored message',format:'markdown'}} openLink={vi.fn()} />
       <AgentMarkdown outline documentMode readOnly content="# Inert" />
       <AgentMarkdown documentMode outline content="No headings here." /></>)
-    expect(parse).toHaveBeenCalledExactlyOnceWith('No headings here.')
+    expect(parse.mock.calls.map(([source]) => source)).toEqual(['No headings here.'])
     expect(container.querySelector('.md-outline__trigger')).toBeNull()
     expect(container.textContent).toContain('Conversation')
+    expect(container.textContent).toContain('Stored message')
     expect(container.textContent).toContain('Inert')
     expect(container.textContent).toContain('No headings here.')
   })
