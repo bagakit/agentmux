@@ -7,6 +7,7 @@ import { directoryIdentity, originalTopicAddress, workspaceZoneId } from '../src
 import { afterEach, expect, it, vi } from 'vitest'
 import { WindowSidebarLayoutContext } from '../src/renderer/src/components/TopRowChrome'
 import { AllTopicsHome, ProjectHomeSurface } from '../src/renderer/src/components/ProjectHomeSurface'
+import * as homeWork from '../src/renderer/src/lib/project-home-work'
 import { api } from '../src/renderer/src/lib/api'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { useAppStore } from '../src/renderer/src/store'
@@ -626,6 +627,49 @@ it.each([true, false])('scopes Agent events to visible project members (visible=
   expect(commits > 0).toBe(visible)
   if (!visible) await dom.render(view(true))
   expect(dom.container.querySelector('[data-home-state="active"]')).not.toBeNull()
+})
+
+it.each([1, 256])('keeps the project recovery stable through removals with %i unrelated candidates', async count => {
+  let reads = 0, commits = 0
+  const others = Array.from({ length: count }, (_, index) => ({ ...candidate, agentSessionId: `unrelated-${index}`,
+    get hostId() { reads++; return 'remote' } }))
+  const foreign = { ...candidate, hostId: 'remote' }
+  const warmup = { ...foreign, agentSessionId: 'warmup' }
+  const elsewhere = { ...candidate, agentSessionId: 'outside-topic', workspacePath: project.path }
+  const second = { ...candidate, agentSessionId: 'second', label: 'Next choice', updatedAt: 2 }
+  await renderRecovery([...others, warmup, foreign, elsewhere, candidate, second])
+  const work = vi.spyOn(homeWork, 'projectHomeWork')
+  const view = (visible: boolean) => <Profiler id="home" onRender={() => { commits++ }}>
+    <ProjectHomeSurface category={category} scratchWorkspace={scratch} visible={visible} />
+  </Profiler>
+  const remove = (target: AgentSessionRecoveryCandidate) => act(async () => useAppStore.getState().applyEvent({
+    type: 'core', hostId: target.hostId, event: { type: 'run-removed', agentSessionId: target.agentSessionId, run: target.run,
+      evidence: { source: 'run-process', run: target.run, observedAt: 3 } }
+  }))
+  await dom.render(view(true))
+  await remove(warmup)
+  expect(dom.container.querySelector('[aria-label="Resume Next choice"]')).not.toBeNull()
+  reads = commits = 0
+  work.mockClear()
+  await remove(foreign)
+  await remove(elsewhere)
+  expect(useAppStore.getState().recoveryCandidates).toHaveLength(count + 2)
+  expect(commits).toBe(0)
+  expect(work).not.toHaveBeenCalled()
+  expect(reads).toBe(0)
+  await remove(second)
+  expect(dom.container.querySelector('[aria-label="Resume Design session"]')).not.toBeNull()
+  expect(work).toHaveBeenCalled()
+  await dom.render(view(false))
+  commits = 0
+  work.mockClear()
+  await remove(candidate)
+  await act(async () => useAppStore.setState({ recoveryCandidates: [...others, { ...second, label: 'Updated choice' }] }))
+  expect(commits).toBe(0)
+  expect(work).not.toHaveBeenCalled()
+  await dom.render(view(true))
+  expect(dom.container.querySelector('[aria-label="Resume Updated choice"]')).not.toBeNull()
+  expect(dom.container.querySelector('[aria-label="Resume Design session"]')).toBeNull()
 })
 
 it('recovers only the selected Host and directory when other candidates share its Session ID', async () => {
