@@ -510,3 +510,38 @@ it('withholds unregistered candidates on uncertain scope, version, evidence, or 
   expect((await check()).status).toBe('inconclusive')
   expect(f.calls.filter(c => c.startsWith('save'))).toEqual([])
 })
+
+it('checks a later unregistered correction against only its saved row before independent adoption', async () => {
+  const f = fixture()
+  const saved = '- `memory:east` 东区周五 D2', revised = '- `memory:east` 东区周四 D3'
+  const first = await f.submit(f.begin('replace', undefined, 'D2'))
+  expect((await f.finish(first.ticket!, f.draft(saved))).status).toBe('current')
+  const check = (entry = f.draft(revised, saved)) =>
+    reviewKnowledgeMemory(f.client, { ...scope, unregistered: { sourceRef: 'D3', entry } })
+  const before = [...f.data]
+  f.calls.length = 0
+  expect((await f.dream()).status).toBe('unchanged')
+  const proposed = await check()
+  expect(proposed).toMatchObject({ status: 'candidate', adoption: 'requires-separate-decision',
+    observation: { status: 'current', ticket: first.ticket }, entryRevision: hash(f.body(path)) })
+  expect(proposed.observation).not.toHaveProperty('content')
+  expect((await check({ ...f.draft('北区周二', other), keep: [] })).status).toBe('inconclusive')
+  expect((await check(f.draft(revised + '\n新规则', saved))).status).toBe('inconclusive')
+  expect((await check({ ...f.draft(revised, saved), expectedRevision: hash(start) })).status).toBe('inconclusive')
+  expect((await check(f.draft(revised.replace('east', 'north'), saved))).status).toBe('inconclusive')
+  let reads = 0
+  f.hooks.after = call => {
+    if (call === 'read ' + path && ++reads === 2) f.data.set(index, f.body(index) + 'new decision')
+  }
+  const priorIndex = f.body(index)
+  expect((await check()).status).toBe('inconclusive')
+  f.data.set(index, priorIndex)
+  expect([...f.data]).toEqual(before)
+  expect(f.calls.every(c => c.startsWith('read '))).toBe(true)
+  const next = await f.submit(f.begin('replace', first.ticket, 'D3'))
+  expect((await check()).status).toBe('inconclusive')
+  expect((await f.finish(next.ticket!, f.draft(revised, saved))).status).toBe('current')
+  expect((await check()).status).toBe('unchanged')
+  expect((await f.submit({ ...scope, action: 'inspect', includeContent: 'entry' })).content).toBe(revised)
+  expect(f.body(path)).toBe(revised + '\n' + other)
+})
