@@ -3,7 +3,7 @@ import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { AutomationHookRule } from '@agentmux/core'
 import { AutomationRuntime } from '@agentmux/automation/runtime'
-import { conversationContentionTarget, type MoteAutomationWork } from './automation-conversation.js'
+import { conversationContentionTarget, ManualInputYield, type MoteAutomationWork } from './automation-conversation.js'
 import { AutomaticInputNotDispatchedError } from './automatic-input-not-dispatched.js'
 import { verifiedPage } from './context/human/index.js'
 import { sourceKey } from './context/human/sources.js'
@@ -404,7 +404,7 @@ export class HookRunner {
         // Only a negative due value still authorizes preparation of this input.
         const retryAt = error instanceof Error && 'retryAt' in error && typeof error.retryAt === 'number'
           ? error.retryAt : undefined
-        rules.settlePreparation(id,revoked,checkingVersions ? versionIssue : undefined,retryAt)
+        rules.settlePreparation(id,revoked,error instanceof ManualInputYield ? error.message : checkingVersions ? versionIssue : undefined,retryAt)
       } else rules.retry(batch)
     } finally { if (admitted) this.delivering.delete(id) }
   }

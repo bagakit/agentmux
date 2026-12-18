@@ -53,7 +53,7 @@ export function createGoalAutomationPause(options: {
         assertTargetSync()
         const target = { hostId: 'local', agentSessionId: input.agentSessionId }
         options.cancel({ kind: 'agent', ...target, run: input.expectedRun })
-        const heartbeats = options.progress.cancelTarget(target)
+        const heartbeats = options.progress.cancelTarget(target, input.expectedRun)
         if (heartbeats.length) {
           const results = await options.progress.deferManaged(heartbeats, 'Your input moved this heartbeat to one interval later; it stays on.',
             { prepare: assertTarget, assertCurrent: assertTargetSync })

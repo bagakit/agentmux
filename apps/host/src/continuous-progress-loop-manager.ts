@@ -1,6 +1,6 @@
 import type { BatchMutation } from './automation-batches.js'
 import type { TimingSource } from './automation-catalog.js'
-import { agentContentionTarget, assertScheduleInputEpoch, conversationContentionTarget } from './automation-conversation.js'
+import { agentContentionTarget, assertScheduleInputEpoch, conversationContentionTarget, ManualInputYield } from './automation-conversation.js'
 import type { AutomationTarget } from '@agentmux/cadence'
 import { isAutomationTime } from '@agentmux/automation'
 import { AutomationRuntime } from '@agentmux/automation/runtime'
@@ -131,7 +131,7 @@ const officialSchedulePlugins = createDefaultAgentMuxPluginRegistry()
 const SCHEDULE_CATALOG_REFRESH_MS = 60_000
 type ScheduleThreads = Pick<ReturnType<typeof createMoteScheduleThreads>,
   'resource' | 'dispatch' | 'reportingInput' | 'readHistory' |
-  'inspectOccurrence' | 'reconcileOccurrence' | 'isDispatching'>
+  'inspectOccurrence' | 'reconcileOccurrence' | 'isDispatching' | 'yieldToInput'>
 type AutomationIdentity = import('@agentmux/core/agent-takeover').TakeoverAutomationIdentity
 type AutomationTransfer = import('@agentmux/core/agent-takeover').TakeoverAutomationReceipt
 type PreparedAutomationTransfer = { receipt: AutomationTransfer; candidates: ContinuousProgressLoop[] }
@@ -856,10 +856,11 @@ export class ContinuousProgressLoopManager {
   }
 
   /** Manual input can yield a competing check before its original input owner takes it. */
-  cancelTarget(target: Pick<ContinuousProgressTarget, 'hostId' | 'agentSessionId'>): string[] {
+  cancelTarget(target: Pick<ContinuousProgressTarget, 'hostId' | 'agentSessionId'>, run?: { runId: string }): string[] {
     const heartbeats: string[] = []
+    if (target.hostId === 'local' && run) this.moteThreads?.yieldToInput(target.agentSessionId, run)
     for (const loop of this.list(target)) {
-      if (loop.status !== 'active') continue
+      if (loop.status !== 'active' || loop.threadSpace || loop.moteWork?.kind === 'internal') continue
       const delivery = this.activeDeliveries.get(loop.loopId)
       if (!delivery || delivery.inputStarted) continue
       delivery.controller.abort()
@@ -2613,7 +2614,11 @@ export class ContinuousProgressLoopManager {
         sourceHandled = true
       }
       const afterSource = this.require(loopId)
-      if (!delivery.inputStarted && afterSource.status !== 'active' &&
+      if (error instanceof ManualInputYield && afterSource.pendingCompletion?.operationId === operationId) {
+        const { threadInput, ...pendingCompletion } = afterSource.pendingCompletion
+        this.patch(loopId, { pendingCompletion, lastOutcome: 'skipped', lastDecision })
+        this.deferCheck(loopId, checkAt)
+      } else if (!delivery.inputStarted && afterSource.status !== 'active' &&
           afterSource.pendingCompletion?.operationId === operationId) {
         const settled = await this.reconcileCancelledMoteOccurrence(afterSource, work, occurrenceAt, operationId)
         if (settled) this.deferredChecks.delete(loopId)

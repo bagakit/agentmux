@@ -9,6 +9,44 @@ export type MoteAutomationWork = { kind: 'internal'; mote: MotePreferencesTarget
 export type WorkspaceScheduleThread = { kind: 'workspace'; thread: 'reuse'; space: MotePreferencesTarget }
 export type InternalScheduleThread = MoteAutomationWork | WorkspaceScheduleThread
 
+export class ManualInputYield extends Error {
+  constructor() { super('Manual input took priority on this Run. The original occurrence remains due.') }
+}
+
+export function createThreadPreparations() {
+  const preparing = new Map<string, Set<AbortController>>()
+  const address = (session: string, run: { runId: string }) => JSON.stringify([session, run.runId])
+  return {
+    yieldToInput(session: string, run: { runId: string }) {
+      for (const controller of preparing.get(address(session, run)) ?? []) controller.abort(new ManualInputYield())
+    },
+    begin() {
+      const controller = new AbortController()
+      let current: string | undefined
+      function release() {
+        if (!current) return
+        const group = preparing.get(current)!
+        group.delete(controller)
+        if (!group.size) preparing.delete(current)
+        current = undefined
+      }
+      return {
+        bind(session: string, run: { runId: string }) {
+          const next = address(session, run)
+          if (next === current) return
+          release()
+          current = next
+          const group = preparing.get(next) ?? new Set<AbortController>()
+          group.add(controller)
+          preparing.set(next, group)
+        },
+        signal: controller.signal,
+        release
+      }
+    }
+  }
+}
+
 export function assertScheduleInputEpoch(original: string | undefined, current: string | undefined) {
   if (original !== current) throw new AgentMuxError(
     'This arrangement belongs to a different input storage epoch. Its original requests are retained. Review them before creating a new arrangement.',

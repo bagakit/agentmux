@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { closeSync, openSync, statSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { agentInputDeliveryKey, AgentMuxError, continuousProgressRequestDigest, projectContinuousProgressInputFacts, type AgentMuxClient, type AgentMuxRunRef, type ContinuousProgressInputReference } from '@agentmux/core'
-import { assertScheduleInputEpoch, conversationKey, currentRecipient, type ConversationOwners, type InternalScheduleThread, type MoteAutomationWork } from './automation-conversation.js'
+import { assertScheduleInputEpoch, conversationKey, createThreadPreparations, currentRecipient, type ConversationOwners, type InternalScheduleThread, type MoteAutomationWork } from './automation-conversation.js'
 export type { InternalScheduleThread, WorkspaceScheduleThread } from './automation-conversation.js'
 import { AutomationQueue } from '@agentmux/cadence'
 import { moteTargetKey } from './mote-main-observation.js'
@@ -33,6 +33,12 @@ type ThreadOccurrence = MoteWorkOccurrence & {
   threadInput?: ThreadInput
   checkpoint?(input: ThreadInput): Promise<void>
 }
+type DispatchArguments = [
+  work: InternalScheduleThread, body: string, tick: ThreadOccurrence,
+  assertCurrent: () => Promise<void>, report: boolean, expectedPath: string, authorizeNewInput?: () => Promise<void>,
+  originalSessionId?: string, agentId?: string, verifySession?: (sessionId: string) => Promise<void>,
+  beforeSubmit?: (ref: { threadId?: string; agentSessionId: string }) => void | Promise<void>
+]
 type Client = Pick<AgentMuxClient, 'ensureAgentContinuity' | 'inspectAgentCreation' | 'inspectAgentInput' |
   'submitAgentPrompt' | 'rejoinAgentInputWaiting' | 'listHostExecutors' | 'readAgentInputEpoch' |
   'readAgentIdentity' | 'adoptAgentIdentitySession'> & Partial<Pick<AgentMuxClient,'isObservingAgentInput'>>
@@ -324,6 +330,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     : undefined
 
   const queue = new AutomationQueue()
+  const preparations = createThreadPreparations()
   const pending = new Map<string, Promise<unknown>>()
   async function serialize<T>(id:string, run:()=>Promise<T>) {
     const dispatching = queue.enqueue([id],run)
@@ -440,11 +447,9 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       }
       return occurrenceOf(outcome?.state === 'accepted' ? confirm(scheduleId, occurrenceAt, claim, outcome.accepted) : claim)
     },
-    async dispatch(work: InternalScheduleThread, body: string, tick: ThreadOccurrence,
-      assertCurrent: () => Promise<void>, report: boolean, expectedPath: string, authorizeNewInput?: () => Promise<void>,
-      originalSessionId?: string, agentId?: string, verifySession?: (sessionId: string) => Promise<void>,
-      beforeSubmit?: (ref: { threadId?: string; agentSessionId: string }) => void | Promise<void>
+    async dispatch(preparation: ReturnType<typeof preparations.begin>, ...args: DispatchArguments
     ): Promise<Omit<MoteWorkPublication, 'operationId' | 'occurrenceAt'> | { advance: 'unprepared' | 'retired' }> {
+      const [work, body, tick, assertCurrent, report, expectedPath, authorizeNewInput, originalSessionId, agentId, verifySession, beforeSubmit] = args
       let recipient: Awaited<ReturnType<typeof currentRecipient>> | undefined
       const scheduledAgent = work.kind === 'workspace' ? agentId : undefined
       const explicit = work.kind === 'internal' ? work.destination : undefined
@@ -509,6 +514,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         })()
         if (session.workspacePath !== original.path) return unconfirmed('The Thread execution directory differs from its original execution resource.')
         if (targetSessionId) assertScheduleInputEpoch(tick.inputEpoch, session.inputEpoch)
+        preparation.bind(session.agentSessionId, session.run)
         if (agentId && (await client().readAgentIdentity(agentId))?.currentSessionId !== session.agentSessionId)
           return unconfirmed('The Agent changed its current Session before this occurrence was claimed.')
         await assertDispatchAllowed(session.agentSessionId)
@@ -537,6 +543,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       }
       const reference = { conversationId: address, messageId: operationId, agentSessionId: claim.sessionId }
       if (claim.accepted) return { ...reference, runId: claim.accepted.runId }
+      if (!claim.submission) preparation.bind(claim.sessionId, claim.run)
       const core = client()
       let receipt = await core.inspectAgentInput({ key: key(claim,operationId) })
       await assertCurrent()
@@ -586,6 +593,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
               restored.session.workspacePath !== expectedPath || restored.session.inputEpoch !== claim.inputEpoch)
             return unconfirmed('The scheduled successor cannot be resumed in the original input scope yet.')
           claim = { ...claim, sessionId, run: restored.session.run }
+          preparation.bind(sessionId, claim.run)
           reference.agentSessionId = sessionId
           if (await client().inspectAgentInput({ key: key(claim, operationId) }))
             return unconfirmed('Check the existing successor input before changing the original scheduled Session.')
@@ -615,6 +623,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
           replacePending(scheduleId, occurrenceAt, claim, changed)
           sessionId = next
           claim = changed
+          preparation.bind(sessionId, claim.run)
           reference.agentSessionId = next
           receipt = await client().inspectAgentInput({key:key(claim,operationId)})
         }
@@ -651,6 +660,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
           previous.agentSessionId !== claim.sessionId ? { session: previous.agentSessionId, operation: previous.messageId } : undefined)
         const predecessor = prior && renderAmuxProtocol('schedule-input', 'mote-thread-predecessor', prior)
         await assertInputAllowed()
+        preparation.signal.throwIfAborted()
         if (prepared) {
           if (prepared.preparedAgentId !== scheduledAgent) return unconfirmed('The scheduled Agent binding changed.')
           const { preparedAgentId: _, ...bound } = claim
@@ -669,6 +679,8 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         } else {
           try {
             if (tick.checkpoint) await tick.checkpoint(key(claim, operationId))
+            preparation.signal.throwIfAborted()
+            preparation.release()
             await beforeSubmit?.({ ...(claim.threadId ? {threadId:claim.threadId} : {}), agentSessionId: claim.sessionId })
           } catch (error) {
             clearSubmission(scheduleId, occurrenceAt, claim)
@@ -763,8 +775,13 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     }
   }
 
+  async function dispatchThread(...args: DispatchArguments) {
+    const preparation = preparations.begin()
+    try { return await owner.dispatch(preparation, ...args) }
+    finally { preparation.release() }
+  }
   return {
-    ...owner,
+    ...owner, yieldToInput: preparations.yieldToInput,
     isDispatching(work: InternalScheduleThread, scheduleId: string, occurrenceAt: number) {
       return pending.has(conversationKey(work, scheduleId, occurrenceAt))
     },
@@ -781,15 +798,15 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       return receipt?.persistence==='confirmed' && (receipt.status==='waiting' && receipt.observation==='owned' ||
         receipt.status==='unknown' && client().isObservingAgentInput?.(receipt.ref)===true)
     },
-    withPreparation(work:MoteAutomationWork,scheduleId:string,at:number,run:(dispatch:typeof owner.dispatch)=>Promise<void>) {
-      return serialize(conversationKey(work,scheduleId,at),()=>run(owner.dispatch))
+    withPreparation(work:MoteAutomationWork,scheduleId:string,at:number,run:(dispatch:typeof dispatchThread)=>Promise<void>) {
+      return serialize(conversationKey(work,scheduleId,at),()=>run(dispatchThread))
     },
-    async dispatch(...args: Parameters<typeof owner.dispatch>) {
+    async dispatch(...args: DispatchArguments) {
       const [work, , tick] = args
       // Schedule and Hook checks have separate lifetimes. Serialize from lookup through
       // receipt at their common destination, rechecking every caller after queueing.
       const id = conversationKey(work, tick.scheduleId, tick.occurrenceAt)
-      return serialize(id, () => owner.dispatch(...args))
+      return serialize(id, () => dispatchThread(...args))
     }
   }
 }
