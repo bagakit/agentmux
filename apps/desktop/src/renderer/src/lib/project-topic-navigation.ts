@@ -3,7 +3,7 @@ import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { projectCatalog, type ProjectGraph, type ProjectTopicFact } from '@agentmux/core/spatial-graph'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
-import { categoryResource, isTopicVisibleInBinding } from '@agentmux/host/topic-categories'
+import { categoryResource, topicVisibility } from '@agentmux/host/topic-categories'
 import type { ScratchTopicSnapshot } from '../../../shared/contracts'
 import { directoryTopicDescriptor, originalTopicAddress } from '../../../shared/space-addresses'
 import { matchesSpaceQuery } from './space-tree-navigation'
@@ -37,6 +37,7 @@ function projectNavigation(state: ProjectState, sources: Sources, snapshots: Ret
   }
   // A readable Topic can be present in All Topics before any Project owns it.
   const managed = new Map<string, ScratchTopicSnapshot>()
+  const isVisible = topicVisibility(bindings)
   const managedBySpace = new Map<string, Map<string, ScratchTopicSnapshot>>()
   const metadata = new Map<string, { topicId: string; title: string }>()
   const scratch = state.config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID)
@@ -44,7 +45,7 @@ function projectNavigation(state: ProjectState, sources: Sources, snapshots: Ret
     const address = originalTopicAddress(scratch, topic, bindings)
     if (address) metadata.set(address.zoneId, { topicId: topic.id, title: topic.title })
     const binding = address ? bindings[address.zoneId] : undefined
-    if (!isTopicVisibleInBinding(topic, binding, bindings)) continue
+    if (!isVisible(topic, binding)) continue
     managed.set(topic.id, topic)
     for (const [spaceId, bound] of Object.entries(binding?.relations ?? {})) {
       if (bound !== true) continue
