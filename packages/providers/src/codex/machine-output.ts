@@ -3,6 +3,7 @@ import { basename, dirname, join } from 'node:path'
 import { outputFact, type OutputProvider, type OutputRecord } from '../output-source.js'
 import { codexStateFile, codexTranscriptRoots, isCodexRollout } from './native-catalog.js'
 import { usageOrigin, usageScope } from './usage-origin.js'
+import { codexResponseUsage } from './usage.js'
 
 export const codexOutput: OutputProvider = {
   id: 'codex', roots: codexTranscriptRoots, accepts: isCodexRollout,
@@ -35,11 +36,11 @@ export const codexOutput: OutputProvider = {
       const origin = usageOrigin(record, payload, rollout)
       if (origin === 'inherited') return
       if (origin !== 'own') return null
-      if (response) return outputFact(record, (payload.usage as OutputRecord | undefined)?.output_tokens, payload.response_id ?? null)
+      if (response) return outputFact(record, codexResponseUsage(payload.usage as OutputRecord | undefined), payload.response_id ?? null)
       // Legacy reports mirror the last response. Only the session counter can establish a delta.
       const info = payload.info as OutputRecord | undefined
       if (!info) return
-      return outputFact(record, (info.total_token_usage as OutputRecord | undefined)?.output_tokens)
+      return outputFact(record, codexResponseUsage(info.total_token_usage as OutputRecord | undefined))
     } }
   }
 }

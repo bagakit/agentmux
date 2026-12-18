@@ -1,6 +1,7 @@
 import { basename, dirname } from 'node:path'
 import { outputFact, type OutputProvider, type OutputRecord } from '../output-source.js'
 import { claudeTranscriptRoot } from './native-catalog.js'
+import { claudeResponseUsage } from './usage.js'
 
 export const claudeOutput: OutputProvider = {
   id: 'claude', roots: env => [claudeTranscriptRoot(env)], accepts: name => name.endsWith('.jsonl'),
@@ -17,7 +18,7 @@ export const claudeOutput: OutputProvider = {
       if (!message?.usage) return
       if (record.sessionId !== session || (child && record.agentId !== agent) ||
           (record.isSidechain !== undefined && record.isSidechain !== child)) return null
-      return outputFact(record, (message.usage as OutputRecord).output_tokens, message.id ?? null)
+      return outputFact(record, claudeResponseUsage(message.usage as OutputRecord), message.id ?? null)
     } }
   }
 }

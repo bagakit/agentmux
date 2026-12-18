@@ -1,8 +1,10 @@
 export type OutputRecord = Record<string, unknown>
+export type ResponseCounts = { outputTokens: number; inputTokens?: number; cachedInputTokens?: number }
+type OutputFact = ResponseCounts & { at: number; responseId?: string }
 /** undefined is unrelated or inherited, null is a usage claim without sufficient evidence. */
 export type OutputSource = {
   id: string
-  project(record: OutputRecord): { at: number; outputTokens: number; responseId?: string } | null | undefined
+  project(record: OutputRecord): OutputFact | null | undefined
 }
 export type OutputProvider = {
   id: string
@@ -15,10 +17,23 @@ export type OutputProvider = {
   open(path: string, first: () => Promise<OutputRecord | null>): Promise<OutputSource | undefined>
 }
 
-export function outputFact(row: OutputRecord, output: unknown, responseId?: unknown) {
+export const isTokenCount = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0
+
+/** Only cache reads paired with a known, inclusive input count can establish a hit rate. */
+export function responseCounts(output: unknown, input: unknown, cached: unknown): ResponseCounts | undefined {
+  if (!isTokenCount(output)) return
+  const counts: ResponseCounts = { outputTokens: output }
+  if (isTokenCount(input)) {
+    counts.inputTokens = input
+    if (isTokenCount(cached) && cached <= input) counts.cachedInputTokens = cached
+  }
+  return counts
+}
+
+export function outputFact(row: OutputRecord, counts: ResponseCounts | undefined, responseId?: unknown): OutputFact | null {
   const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN
-  if (!Number.isSafeInteger(at) || at < 0 || typeof output !== 'number' || !Number.isSafeInteger(output) || output < 0) return null
-  if (responseId === undefined) return { at, outputTokens: output }
+  if (!Number.isSafeInteger(at) || at < 0 || !counts) return null
+  if (responseId === undefined) return { at, ...counts }
   return typeof responseId === 'string' && responseId.trim() && responseId.length <= 512
-    ? { at, outputTokens: output, responseId } : null
+    ? { at, ...counts, responseId } : null
 }

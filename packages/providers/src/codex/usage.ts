@@ -1,4 +1,11 @@
+import { responseCounts, type OutputRecord } from '../output-source.js'
+
 export const CODEX_USAGE_CAPABILITY = { kind: 'native-transcript', transcriptFormat: 'codex-rollout' } as const
+
+/** Both response and session counters already include cached input and reasoning output. */
+export function codexResponseUsage(usage: OutputRecord | undefined) {
+  return responseCounts(usage?.output_tokens, usage?.input_tokens, usage?.cached_input_tokens)
+}
 
 /** A rollout supplies last-response and native-session totals independently, never whole-turn usage. */
 export function projectCodexUsage(record: unknown, observedAt: number) {

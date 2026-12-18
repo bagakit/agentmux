@@ -1,4 +1,14 @@
+import { isTokenCount, responseCounts, type OutputRecord } from '../output-source.js'
+
 export const CLAUDE_USAGE_CAPABILITY = { kind: 'native-transcript', transcriptFormat: 'claude-jsonl' } as const
+
+/** Fresh, read and created tokens are disjoint. The creation breakdown repeats the created tokens. */
+export function claudeResponseUsage(usage: OutputRecord | undefined) {
+  if (!usage) return
+  const { input_tokens: fresh, cache_read_input_tokens: read, cache_creation_input_tokens: created } = usage
+  const input = isTokenCount(fresh) && isTokenCount(read) && isTokenCount(created) ? fresh + read + created : undefined
+  return responseCounts(usage.output_tokens, input, read)
+}
 
 /** Claude's assistant message owns response accounting; cache fields are not added twice. */
 export function projectClaudeUsage(record: unknown, observedAt: number) {
