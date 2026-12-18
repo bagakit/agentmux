@@ -136,7 +136,7 @@ describe('Codex launch-carried Hook declarations', () => {
       const launch = kind === 'create' ? provider.buildLaunch(context) : provider.buildResumeLaunch(context)
       const prepared = await prepareCodexManagedLaunch(launch, 'hook-managed-' + kind, { kind, workspacePath: root, invocationArgs: launch.args, prompt: context.prompt })
       expect(prepared.nativeActor?.launch).toEqual({ command, args: launch.args })
-      const config = JSON.parse(prepared.plan.args[1]!)
+      const config = JSON.parse(prepared.plan.args.at(-1)!)
       expect(Object.keys(declarations(config.serverConfig))).toEqual(CODEX_HOOK_EVENTS)
       expect(config.frontendArgs).toEqual(['--dangerously-bypass-hook-trust'])
       expect(config[kind].sandbox).toBe('danger-full-access')

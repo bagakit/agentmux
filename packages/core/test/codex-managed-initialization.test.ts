@@ -434,7 +434,7 @@ it.runIf(process.platform === 'darwin')('freezes an exact post-launch plan witho
   })
   expect(prepared.promptDelivery).toBe('post-launch'); expect(prepared.nativeActor?.initializationControl).toBe(true)
   expect(prepared.nativeActor?.launch).toEqual({ command: original.command, args: original.args })
-  const plan = JSON.parse(prepared.plan.args[1]!)
+  const plan = JSON.parse(prepared.plan.args.at(-1)!)
   expect(plan.create).toEqual({ model: 'private-model', cwd: '.', sandbox: 'read-only', approvalPolicy: 'never' })
   expect(JSON.stringify(plan)).not.toContain('ORIGINAL_INITIAL_PROMPT'); expect(plan.args).toBeUndefined()
   const unsupported = { ...original, args: ['--profile', 'original-profile', '--', 'ORIGINAL_INITIAL_PROMPT'] }

@@ -91,7 +91,7 @@ darwin('checks selected settings and treats targeted steer separately from ordin
   await declare(schema)
   const prepared = await launch('create')
   expect(prepared.nativeActor).toBeDefined()
-  expect(JSON.parse(prepared.plan.args[1]!)).toMatchObject({ steer: false })
+  expect(JSON.parse(prepared.plan.args.at(-1)!)).toMatchObject({ steer: false })
   expect((await launch('create', ['--model', 'selected'])).nativeActor).toBeUndefined()
   expect((await launch('resume', ['--model', 'selected'])).nativeActor).toBeDefined()
   defs.ThreadStartParams.properties.threadSource = { type: 'integer' }

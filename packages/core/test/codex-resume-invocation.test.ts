@@ -98,7 +98,7 @@ it.runIf(process.platform === 'darwin')('managed resume parses only its fixed fo
         commandOverride: command, args: ['--model', 'resume', '--sandbox', 'read-only'], env: {}, prompt })
       const prepared = await prepareCodexManagedLaunch(plan, 'original-resume', { kind: 'resume', prompt, workspacePath: root, invocationArgs: plan.args })
       expect(prepared.nativeActor, 'Normal native resume must retain its managed actor').toBeDefined()
-      expect(JSON.parse(prepared.plan.args[1]!).resume).toEqual({ threadId: sid, model: 'resume', sandbox: 'read-only' })
+      expect(JSON.parse(prepared.plan.args.at(-1)!).resume).toEqual({ threadId: sid, model: 'resume', sandbox: 'read-only' })
       expect(prepared.nativeActor?.launch.args).toEqual(plan.args)
       const wrapper = { ...plan, args: ['as-ops', '--mode=best-effort', '--', ...plan.args] }
       expect(await prepareCodexManagedLaunch(wrapper, 'original-resume', { kind: 'resume', prompt, workspacePath: root, invocationArgs: wrapper.args })).toEqual({ plan: wrapper })

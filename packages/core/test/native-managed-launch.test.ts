@@ -70,7 +70,8 @@ it.runIf(process.platform === 'darwin')('qualifies create, preserving the origin
   expect(prepared.nativeActor?.frontendControl).toBe(true)
   expect(prepared.plan.env).toMatchObject({ ORIGINAL_FIXTURE: 'kept', ELECTRON_RUN_AS_NODE: '1', [CODEX_NATIVE_TOKEN_ENV]: prepared.nativeActor!.token })
   expect(prepared.plan.command).toBe(process.execPath)
-  const helper = JSON.parse(prepared.plan.args[1]!)
+  expect(prepared.plan.args.slice(0, -1)).toEqual(['--disable-warning=ExperimentalWarning', expect.stringMatching(/codex-managed-run\.js$/u)])
+  const helper = JSON.parse(prepared.plan.args.at(-1)!)
   expect(helper).toEqual({ command: original.command, serverConfig: [], frontendArgs: ['--no-alt-screen', '--dangerously-bypass-hook-trust'], historyMode: 'legacy', create: { model: 'original-model' } })
   expect(JSON.stringify(prepared.plan.args)).not.toContain(prepared.nativeActor!.token)
   expect(original.env).toEqual({ ORIGINAL_FIXTURE: 'kept' })
@@ -104,7 +105,7 @@ it.runIf(process.platform === 'darwin').each([false, true])('prepares normal Cor
     const prepared = await prepareFixtureLaunch(original, 'original-resume-lifecycle', { kind: 'resume', ...(withPrompt ? { prompt } : {}) })
     expect(prepared.nativeActor?.launch).toEqual({ command: original.command, args })
     expect(prepared.nativeActor?.lifecycleOperationId).toBe('original-resume-lifecycle')
-    expect(JSON.parse(prepared.plan.args[1]!)).toEqual({ command: original.command, serverConfig: ['--enable', 'original-feature'], frontendArgs: ['--dangerously-bypass-hook-trust', '--no-alt-screen'],
+    expect(JSON.parse(prepared.plan.args.at(-1)!)).toEqual({ command: original.command, serverConfig: ['--enable', 'original-feature'], frontendArgs: ['--dangerously-bypass-hook-trust', '--no-alt-screen'],
       resume: { threadId: sid, model: 'original-model', cwd: f.root, ...(sandbox ? { sandbox } : {}), ...(approval ? { approvalPolicy: approval } : {}) } })
     expect(prepared.plan.env).toMatchObject({ ...original.env, [CODEX_NATIVE_TOKEN_ENV]: prepared.nativeActor!.token })
     expect(original.args).toEqual(args)
@@ -119,7 +120,7 @@ it.runIf(process.platform === 'darwin')('retains an exact prompt even when its t
     const a = await prepareFixtureLaunch(original, 'first-resume', { kind: 'resume', prompt })
     const b = await prepareFixtureLaunch(original, 'second-resume', { kind: 'resume', prompt })
     expect(a.nativeActor?.launch.args).toEqual(args)
-    expect(JSON.parse(a.plan.args[1]!).resume).toMatchObject({ sandbox: 'read-only', approvalPolicy: 'on-request' })
+    expect(JSON.parse(a.plan.args.at(-1)!).resume).toMatchObject({ sandbox: 'read-only', approvalPolicy: 'on-request' })
     expect(b.nativeActor?.actorId).not.toBe(a.nativeActor!.actorId)
     expect(b.nativeActor?.token).not.toBe(a.nativeActor!.token)
   }
@@ -139,13 +140,13 @@ it.runIf(process.platform === 'darwin')('qualifies the configured bypass for cre
   const create = { command: f.path, args: [flag, '--dangerously-bypass-hook-trust', '--', 'Original initial prompt'], env: {} }
   const first = await prepareFixtureLaunch(create, 'original-create', { kind: 'create', prompt: 'Original initial prompt' })
   expect(first.nativeActor?.launch).toEqual({ command: create.command, args: create.args })
-  expect(JSON.parse(first.plan.args[1]!)).toEqual({ command: create.command, serverConfig: [], frontendArgs: ['--dangerously-bypass-hook-trust'], historyMode: 'legacy', create: { sandbox: 'danger-full-access', approvalPolicy: 'never' } })
+  expect(JSON.parse(first.plan.args.at(-1)!)).toEqual({ command: create.command, serverConfig: [], frontendArgs: ['--dangerously-bypass-hook-trust'], historyMode: 'legacy', create: { sandbox: 'danger-full-access', approvalPolicy: 'never' } })
   for (const prompt of ['Original continuation', flag]) {
     const args = [flag, '--dangerously-bypass-hook-trust', '--model', 'original-model', '-C', '.', 'resume', sid, '--', prompt]
     const next = await prepareFixtureLaunch({ ...create, args }, 'original-resume', { kind: 'resume', prompt })
     const actualArgs = args
     expect(next.nativeActor?.launch).toEqual({ command: create.command, args: actualArgs })
-    expect(JSON.parse(next.plan.args[1]!)).toEqual({ command: create.command, serverConfig: [], frontendArgs: ['--dangerously-bypass-hook-trust'],
+    expect(JSON.parse(next.plan.args.at(-1)!)).toEqual({ command: create.command, serverConfig: [], frontendArgs: ['--dangerously-bypass-hook-trust'],
       resume: { threadId: sid, sandbox: 'danger-full-access', approvalPolicy: 'never', model: 'original-model', cwd: '.' } })
   }
 })
@@ -170,7 +171,7 @@ it.runIf(process.platform === 'darwin')('does not strip a misplaced resume promp
   })
   const relative = { ...plan, args: ['-C', 'original-relative-workspace', 'resume', sid] }
   const prepared = await prepareFixtureLaunch(relative, 'relative-resume-lifecycle', { kind: 'resume' })
-  expect(JSON.parse(prepared.plan.args[1]!).resume.cwd).toBe('original-relative-workspace')
+  expect(JSON.parse(prepared.plan.args.at(-1)!).resume.cwd).toBe('original-relative-workspace')
 })
 
 it.runIf(process.platform === 'darwin' || process.platform === 'linux')('reads an actual ephemeral loopback listener including native lsof descriptor boundaries in the exact original process group', async () => {
@@ -288,7 +289,7 @@ it.runIf(process.platform === 'darwin').each([
     'resume', f.plan.resume!.threadId, '--', prompt], env: {} }
   const prepared = await prepareFixtureLaunch(original, 'original-lifecycle', { kind: 'resume', prompt })
   expect(prepared.nativeActor).toBeDefined()
-  f.plan = JSON.parse(prepared.plan.args[1]!)
+  f.plan = JSON.parse(prepared.plan.args.at(-1)!)
   await writeFile(f.gate, 'ready')
   const running = await runNativeLifecycle(f)
   await expect.poll(() => readFile(f.marker, 'utf8').then(() => true, () => false), { timeout: 10_000 }).toBe(true)

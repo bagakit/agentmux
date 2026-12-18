@@ -125,7 +125,7 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
         return prepared
       }
       expect(prepared.nativeActor, JSON.stringify(prepared.managedLaunchRelease)).toBeDefined()
-      return { ...prepared, plan: { ...prepared.plan, args: [entry, ...prepared.plan.args.slice(1)] } }
+      return { ...prepared, plan: { ...prepared.plan, args: [...prepared.plan.args.slice(0, -2), entry, prepared.plan.args.at(-1)!] } }
     } }]
   const activation = await activateRuntime({ executable: fileURLToPath(new URL('../vendor/ctxmux/darwin-arm64/bin/ctxmuxd', import.meta.url)),
     socketPath: join(root, 'runtime', 'ctxmux.sock'), stateDir: join(root, 'state', 'ctxmux'),
@@ -374,7 +374,7 @@ esac
   expect(await readFile(join(root, 'versions'), 'utf8')).toBe('probe\n')
   for (const prepared of concurrent) {
     expect(prepared).toMatchObject({ nativeActor: { lifecycleOperationId: 'original', initializationControl: true }, promptDelivery: 'post-launch' })
-    expect(JSON.parse(prepared.plan.args[1]!)).toEqual({ command, serverConfig: [], frontendArgs: [], create: { sandbox: 'read-only' }, historyMode: 'legacy' })
+    expect(JSON.parse(prepared.plan.args.at(-1)!)).toEqual({ command, serverConfig: [], frontendArgs: [], create: { sandbox: 'read-only' }, historyMode: 'legacy' })
   }
   expect((await prepare('create')).nativeActor).toBeUndefined()
   expect((await prepare('resume')).nativeActor).toBeDefined()

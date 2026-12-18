@@ -79,7 +79,7 @@ async function fixture(native: boolean) {
     prepareManagedLaunch: async (...args: Parameters<NonNullable<typeof provider.prepareManagedLaunch>>) => {
       const prepared = await provider.prepareManagedLaunch!(...args)
       expect(prepared.nativeActor).toBeDefined()
-      return { ...prepared, plan: { ...prepared.plan, args: [entry, ...prepared.plan.args.slice(1)] } }
+      return { ...prepared, plan: { ...prepared.plan, args: [...prepared.plan.args.slice(0, -2), entry, prepared.plan.args.at(-1)!] } }
     } }] : undefined
   const activation = await activateRuntime({ executable: fileURLToPath(new URL('../vendor/ctxmux/darwin-arm64/bin/ctxmuxd', import.meta.url)),
     socketPath: join(root, 'runtime', 'ctxmux.sock'), stateDir: join(root, 'state', 'ctxmux'),
