@@ -101,6 +101,47 @@ afterEach(async () => {
 })
 
 describe('Launcher saved Session picker', () => {
+  it('keeps the selected Host, preview and Run when two saved Sessions have the same ID', async () => {
+    const local = candidate('shared')
+    const remote = { ...candidate('shared', workspace.path, 'remote'), run: { runId: 'remote-original' } }
+    vi.mocked(api.sessions.historyPage).mockImplementation(async source => page(source.agentSessionId, `${source.hostId} reply`))
+    const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValue({ kind: 'resumed', session: running(remote) })
+    await open([local, remote])
+    await click(button(/All projects/))
+    expect(options()).toHaveLength(2)
+    expect(dialog().querySelector('.launcher-resume__detail')?.textContent).toContain('local reply')
+    const selected = options().find(row => row.textContent?.includes('Build Host'))!
+    await click(selected)
+    expect(options().filter(row => row.getAttribute('aria-selected') === 'true')).toEqual([selected])
+    expect(dialog().querySelector('.launcher-resume__detail')?.textContent).toContain('remote reply')
+    expect(dialog().querySelector('.launcher-resume__detail')?.textContent).not.toContain('local reply')
+    await click(button('Resume Session'))
+    expect(recover).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', hostId: remote.hostId, agentSessionId: remote.agentSessionId,
+      run: remote.run }, remote.workspacePath, expect.any(String), { trigger: 'manual' })
+    expect(useAppStore.getState().activeWorkspaceId).toBe('remote-project')
+    expect(useAppStore.getState().agentComposerDrafts['launcher-region']).toBe('UNSENT DRAFT')
+  })
+
+  it('joins a stored candidate to the existing alias and keeps its original Region and draft', async () => {
+    const source = candidate('canonical')
+    const alias = 'original-alias'
+    const live = { ...running(source), id: alias }
+    const tab = createWorkbenchTab('original', { kind: 'agent', phase: 'attached', workspaceId: workspace.id,
+      regionId: 'original-region', sessionId: alias })
+    const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValue({ kind: 'reattachable', session: { ...live, id: source.agentSessionId } })
+    await open([source], { sessions: [live], tabs: { original: tab }, layouts: { project: createWorkspaceLayout('original-group', [tab.id]) },
+      agentComposerDrafts: { [alias]: 'Unsent original' }, timelines: { [alias]: timeline(source.agentSessionId, 'Initial question', 'Alias recap') } })
+    expect(options()).toHaveLength(1)
+    expect(dialog().textContent).toContain('Alias recap')
+    await click(button('Resume Session'))
+    expect(recover).toHaveBeenCalledExactlyOnceWith(live.control, source.workspacePath, expect.any(String), { trigger: 'manual' })
+    const after = useAppStore.getState()
+    expect(after.sessions.map(session => session.id)).toEqual([alias])
+    expect(after.tabs).toEqual({ original: tab })
+    expect(after.agentComposerDrafts).toEqual({ [alias]: 'Unsent original' })
+    expect(after.agentFocus.execution.sessionId).toBe(alias)
+  })
+
   it('shows and ranks confirmed activity independently of background updates', async () => {
     const older = candidate('older', workspace.path, 'local', _reshape_fixtureEpoch(0, 0, 9000))
     older.semanticStatus = { state: 'done', source: 'native-hook',
