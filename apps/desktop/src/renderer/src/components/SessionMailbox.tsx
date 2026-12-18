@@ -364,7 +364,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   const explicitUserReveal = useRef<{ scope: string; operationId: string } | null>(null)
   const back = useRef<HTMLButtonElement>(null)
   const positions = useRef<Partial<Record<Folder, { viewport: MailboxViewportPosition; key: string }>>>({})
-  const directionReading = useRef<Partial<Record<MailboxDirection, { viewport: MailboxViewportPosition; selection: MailboxSelection | null }>>>({})
+  const directionReading = useRef<Partial<Record<MailboxDirection | 'collaboration', { viewport: MailboxViewportPosition; selection: MailboxSelection | null }>>>({})
   const viewportAfter = useRef<MailboxViewportPosition | null>(null)
   const lastDetail = useRef<MailboxSelection | null>(null)
   const focusAfter = useRef<'back' | 'row' | 'collaboration-back' | 'collaboration-entry' | null>(null)
@@ -406,12 +406,12 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   }
   function chooseFolder(next: Folder) {
     if (next === folder) return
-    if (isMailboxDirection(folder)) {
+    if (isMailboxDirection(folder) || folder === 'collaboration') {
       const selected = selection?.scope === scope && selection.folder === folder ? selection : null
       const viewport = selected ? { top: body.current?.scrollTop ?? 0 } : captureListPosition()
       directionReading.current[folder] = { viewport, selection: selected }
     }
-    const saved = isMailboxDirection(next) ? directionReading.current[next] : undefined
+    const saved = isMailboxDirection(next) || next === 'collaboration' ? directionReading.current[next] : undefined
     if (isMailboxDirection(next)) agentFolder.current = next
     focusAfter.current = null
     viewportAfter.current = saved?.viewport ?? { top: 0 }
@@ -888,7 +888,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
       })}
       </div>
       <div id={`${id}-collaboration`} role="region" aria-label="Collaboration" hidden={!collaborationVisible}>
-        {readingMounted && collaborationVisible ? collaborationAvailable
+        {readingMounted && (collaborationVisible || directionReading.current.collaboration) ? collaborationAvailable
           ? <MailboxCollaboration key={scope} {...(originalMail ? { originalMail } : { control: effectiveControl! })} active={collaborationVisible && open && visible} reading={messageReading} onCopy={onCopyQueued} />
           : <MailboxEmpty title="The original Agent and Host are not yet known" /> : null}
       </div>
