@@ -96,7 +96,9 @@ export function useConversationCollection() {
         }
         remember({ item: updated, message: pages + (pages === 1 ? ' page · ' : ' pages · ') + counts, state: 'collecting', progressKey })
       }
-      remember({ item: confirmed, message: 'Import paused.', state: 'opened' })
+      // Paused during the policy write. No first page owns the dates yet.
+      remember({ item: confirmed, message: policyNote + 'Import paused before collection started.', state: 'opened' })
+      if (choice.range) return confirmed.revision
     } catch (error) {
       const reason = presentError(error) || 'Check the original source.'
       const message = enable && confirmed !== item ? 'Full messages enabled. Import unconfirmed. ' + reason : reason
