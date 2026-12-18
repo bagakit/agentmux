@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { ScratchTopicSnapshot, SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
-import { scratchTopicDirectoryName, scratchTopicIdFromWorkspacePath, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
+import { indexScratchTopicPaths, scratchTopicDirectoryName, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
 import { useAppStore } from '../store'
 import { agentSessionPresentationIndex, sessionPresentationById, sessionPresentationReplacementPosition, sessionPresentationsAtPath } from './session-presentation'
 import { useRetainedSessionPresentation } from './workbench-session-subscriptions'
@@ -23,8 +23,9 @@ export function topicSessionPaths(workspace: Pick<WorkspaceRecord, 'path'>, topi
     }
   }
   const resolved = new Map<string, string[]>()
+  const resolve = indexScratchTopicPaths(topics)
   for (const path of candidates) {
-    const id = scratchTopicIdFromWorkspacePath(workspace.path, path, topics)
+    const id = resolve(workspace.path, path)
     if (!id) continue
     const paths = resolved.get(id) ?? []
     paths.push(path); resolved.set(id, paths)
@@ -35,8 +36,10 @@ export function topicSessionPaths(workspace: Pick<WorkspaceRecord, 'path'>, topi
 function createTopicSessionSelector(hostId: string, paths: readonly string[], regionSessionIds: readonly string[]) {
   let previous: readonly SessionSnapshot[] | undefined
   let selected: SessionSnapshot[] = []
-  const relevant = (session: SessionSnapshot) => session.hostId === hostId && paths.includes(session.workspacePath) ||
-    regionSessionIds.includes(session.id) || session.kind === 'agent' && regionSessionIds.includes(session.control.agentSessionId)
+  const directories = new Set(paths)
+  const references = new Set(regionSessionIds)
+  const relevant = (session: SessionSnapshot) => session.hostId === hostId && directories.has(session.workspacePath) ||
+    references.has(session.id) || session.kind === 'agent' && references.has(session.control.agentSessionId)
   return ({ sessions }: { sessions: readonly SessionSnapshot[] }) => {
     if (sessions === previous || !paths.length && !regionSessionIds.length) return selected
     // A move can leave one directory and enter another. Only an exact single

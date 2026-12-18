@@ -63,8 +63,9 @@ function sourcesAtPaths(sources: WorkspaceAgentSources, hostId: string) {
 }
 
 /** One structural Region index shared across consumers; Runtime publications do not rebuild it. */
-const referenceIndexes = new WeakMap<AgentMuxSpaceCatalog, Map<string, Reference[]>>()
-function references(catalog: AgentMuxSpaceCatalog, zones: ReadonlySet<string>): Reference[] {
+type ZoneAgent = Reference & { executionHostId?: string }
+const referenceIndexes = new WeakMap<AgentMuxSpaceCatalog, Map<string, ZoneAgent[]>>()
+export function agentRegionsByZone(catalog: AgentMuxSpaceCatalog): ReadonlyMap<string, readonly ZoneAgent[]> {
   let index = referenceIndexes.get(catalog)
   if (!index) {
     index = new Map()
@@ -73,11 +74,16 @@ function references(catalog: AgentMuxSpaceCatalog, zones: ReadonlySet<string>): 
       const zoneId = tabZones.get(region.tabId)
       if (region.kind !== 'agent' || !region.agentSessionId || !zoneId) continue
       const bucket = index.get(zoneId) ?? []
-      bucket.push({ tabId: region.tabId, regionId: region.regionId, agentSessionId: region.agentSessionId })
+      bucket.push({ tabId: region.tabId, regionId: region.regionId, agentSessionId: region.agentSessionId,
+        ...(region.execution ? { executionHostId: region.execution.hostId } : {}) })
       index.set(zoneId, bucket)
     }
     referenceIndexes.set(catalog, index)
   }
+  return index
+}
+function references(catalog: AgentMuxSpaceCatalog, zones: ReadonlySet<string>): Reference[] {
+  const index = agentRegionsByZone(catalog)
   return [...zones].flatMap(zone => index.get(zone) ?? [])
 }
 function append(target: Map<string, AgentSessionSnapshot>, session: SessionSnapshot, hostId?: string, sid?: string, providerId?: string) {
