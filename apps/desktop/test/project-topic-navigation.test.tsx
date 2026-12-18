@@ -21,7 +21,9 @@ import { useAppStore } from '../src/renderer/src/store'
 import { directoryIdentity, originalTopicAddress, spatialSources, topicSpatialAddress, workspaceZoneId } from '../src/shared/space-addresses'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import { qualityTopics, seedTopicNavigation, topicCategory, topicConfig, topicWorkspace } from './fixtures/topics-navigation-quality'
-import { composerDOM } from './helpers/composer-dom-fixture'
+import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { ProjectHomeSurface } from '../src/renderer/src/components/ProjectHomeSurface'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 
 const dom = composerDOM()
 const folder = { ...topicWorkspace, id: 'index', name: 'Indexing', path: fixturePath('project/index') }
@@ -80,6 +82,21 @@ it.each(['workspaceId', 'directoryPath', 'confirmed', 'absent', 'invalid'])('kee
   expect(saved.graph.resources[key]).toEqual(before.graph.resources[key])
   expect(projectCatalog(saved.graph).topics.find(item => item.zoneId === zoneId)?.ownerSpaceId).toBe(owner)
   expect(desktop).toBe(owner)
+})
+
+it('continues a working directory Topic via its exact Region without borrowing activity by path', async () => {
+  const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now() }
+  const session = { ...composerSession('directory-agent'), workspacePath: folder.path, status, semanticStatus: status }
+  const tab = { ...createWorkbenchTab('work', { kind: 'agent', workspaceId: folder.id, phase: 'attached',
+    regionId: 'work-region', sessionId: session.id }), space: { spaceId, zoneId } }
+  useAppStore.setState({ sessions: [session], tabs: {}, layouts: { [folder.id]: createWorkspaceLayout('index-group') } })
+  const category = desktopProjectCatalog(useAppStore.getState()).overviewById.get(spaceId)!
+  await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={topicWorkspace} />)
+  expect(dom.container.querySelector('[data-home-state="active"]')).toBeNull()
+  await act(async () => useAppStore.setState({ tabs: { [tab.id]: tab },
+    layouts: { [folder.id]: createWorkspaceLayout('index-group', [tab.id]) } }))
+  await dom.click('[data-home-state="active"] button')
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId, zoneId, workspaceId: folder.id })
 })
 
 it('restores the managed owner independently of a shared description and the original content identity', () => {

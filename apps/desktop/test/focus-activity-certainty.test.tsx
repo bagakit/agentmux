@@ -18,6 +18,8 @@ vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () =
 vi.mock('../src/renderer/src/components/RecentFocusTimeline', () => ({ RecentFocusTimeline: () => null }))
 vi.mock('../src/renderer/src/lib/use-focus-hierarchy', () => ({ useFocusHierarchy: () => ({ facts: { topics: {}, worktrees: [] }, errors: [] }) }))
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
+import { ProjectHomeSurface } from '../src/renderer/src/components/ProjectHomeSurface'
+import { qualityTopics, seedTopicNavigation, topicCategory, topicWorkspace } from './fixtures/topics-navigation-quality'
 
 const NOW = _hygiene_fixtureTime(32774400000)
 const initial = useAppStore.getState()
@@ -65,6 +67,24 @@ function neutral() {
     ?? [...node.querySelectorAll<HTMLElement>('.focus-context-group[data-bucket="idle"]')].find(group => group.querySelector('.focus-context'))
   expect(found).not.toBeUndefined(); expect(found).not.toBeNull(); return found!
 }
+it.each(['bare', 'expired', 'fresh'])('uses the same %s activity observation in Focus and Project home', async scenario => {
+  const id = `project-${scenario}`
+  const workspacePath = qualityTopics[0]!.physicalDirectoryPath!
+  const client = await activityCertaintyClient(id, 'codex', { workspacePath,
+    ...(scenario === 'bare' ? {} : { semanticStatus: { state: 'working', source: 'native-hook', observedAt: NOW - (scenario === 'expired' ? 25 * 60_000 : 0) } }) })
+  opened.push(client)
+  const status = await client.client.statusAgent(id)
+  await mount([status])
+  expect(status.observation.semantic).toBe(scenario === 'fresh' ? 'active' : 'unknown')
+  expect(row(id).dataset.activity).toBe(status.observation.semantic)
+  await act(async () => root.render(null))
+  seedTopicNavigation()
+  useAppStore.setState({ sessions: [present(status)] })
+  await act(async () => root.render(createElement(ProjectHomeSurface, { category: topicCategory, scratchWorkspace: topicWorkspace })))
+  expect(Boolean(node.querySelector('[data-home-state="active"]'))).toBe(status.observation.semantic === 'active')
+  expect(node.textContent).toContain(qualityTopics[0]!.title)
+})
+
 it('public bare running explains unconfirmed activity with an exact Unknown count and a usable original Agent entry', async () => {
   const h = await open('bare-ui'), status = await h.client.statusAgent('bare-ui')
   await mount([status])

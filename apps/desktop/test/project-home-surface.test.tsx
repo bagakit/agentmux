@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, Profiler } from 'react'
 import { createWorkbenchViewLayout, createWorkspaceLayout } from '@agentmux/layout'
 import { resolveDesktopSpaceSelection, workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { INBOX_CATEGORY_ID } from '@agentmux/core/spatial-graph'
@@ -16,6 +16,10 @@ import { sessionRecoveryReplyUnconfirmed } from '../src/shared/session-recovery-
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 
 const dom = composerDOM()
+function workingSession(id: string, workspacePath: string, stateEnteredAt = 1) {
+  const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now(), stateEnteredAt }
+  return { ...composerSession(id), workspacePath, status, semanticStatus: status }
+}
 const scratch = { id: '__scratch__', name: 'Topics', hostId: 'local', path: fixturePath('topics'), kind: 'folder' as const }
 const project = { id: 'project', name: 'Product', hostId: 'local', path: fixturePath('projects/product'), kind: 'folder' as const }
 const category = {
@@ -117,7 +121,7 @@ it('renders a Project home and routes actions through existing Topic and Workspa
     config: { ...composerConfig, workspaces: [scratch, project] },
     topicCategories: [category],
     spaceObjectIcons: {},
-    sessions: [{ id: 'active-topic', kind: 'agent', hostId: category.hostId, workspacePath: topic.physicalDirectoryPath, updatedAt: 1, processState: 'running', status: { state: 'working' } } as never],
+    sessions: [workingSession('active-topic', topic.physicalDirectoryPath)],
     scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: null, reading: false } },
     spaceZoneBindings: { [zoneId]: { spaceId: category.spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', relations: { [category.spaceId]: true } } },
     createScratchTopic: create,
@@ -316,8 +320,7 @@ it('keeps the existing Open action focused while the real directory refresh is p
     config: { ...composerConfig, workspaces: [scratch] },
     topicCategories: [category],
     spaceObjectIcons: {},
-    sessions: [{ id: 'active-topic', kind: 'agent', hostId: 'local', workspacePath: topic.physicalDirectoryPath,
-      updatedAt: 1, processState: 'running', status: { state: 'working' } } as never],
+    sessions: [workingSession('active-topic', topic.physicalDirectoryPath)],
     scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), revision: 1, topics: [topic], error: null, reading: false } },
     spaceZoneBindings: { [zoneId]: { spaceId: category.spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'topic', relations: { [category.spaceId]: true } } },
     workbenchSpaceSelection: { spaceId: category.spaceId, zoneId: null, workspaceId: scratch.id, topicId: null, tabId: null, groupId: null, regionId: null }
@@ -512,8 +515,8 @@ it('keeps choices equal until a local Agent works there and deduplicates the cur
     identityDirectoryPath: fixturePath('topics/topic--view--notes'), physicalDirectoryPath: fixturePath('topics/topic--view--notes'),
     topicPath: 'topic--view--notes/topic.md' }
   const topics = [topic, other]
-  const older = { ...composerSession('older'), workspacePath: topic.physicalDirectoryPath }
-  const newer = { ...composerSession('newer'), workspacePath: other.physicalDirectoryPath, updatedAt: older.updatedAt + 1 }
+  const older = { ...workingSession('older', topic.physicalDirectoryPath), updatedAt: 100 }
+  const newer = workingSession('newer', other.physicalDirectoryPath, 2)
   const open = vi.fn(async () => true)
   useAppStore.setState({
     config: { ...composerConfig, workspaces: [scratch] }, topicCategories: [category], spaceObjectIcons: {},
@@ -588,6 +591,42 @@ async function renderRecovery(recoveryCandidates: AgentSessionRecoveryCandidate[
   await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={scratch} />)
   return reportError
 }
+
+it('does not turn an ambiguous directory into a unique recovery by restricting the project first', async () => {
+  await renderRecovery([candidate])
+  expect(dom.container.querySelector('[aria-label="Resume Design session"]')).not.toBeNull()
+  const previous = useAppStore.getState().scratchTopicSnapshots[scratch.id]!
+  const second = { ...topic, id: 'view:other', title: 'Elsewhere', identityDirectoryPath: fixturePath('topics/topic--view--other'),
+    physicalDirectoryPath: fixturePath('topics/topic--view--other'), directoryPath: 'topic--view--other', topicPath: 'topic--view--other/topic.md',
+    confirmedDirectoryPaths: [topic.physicalDirectoryPath] }
+  await act(async () => useAppStore.setState({ scratchTopicSnapshots: {
+    [scratch.id]: { ...previous, topics: [topic, second], revision: previous.revision + 1 }
+  } }))
+  expect(dom.container.querySelector('[aria-label="Resume Design session"]')).toBeNull()
+  expect(dom.container.querySelector('[aria-label="Open Design direction"]')).not.toBeNull()
+})
+
+it.each([true, false])('scopes Agent events to visible project members (visible=%s)', async visible => {
+  const others = Array.from({ length: 200 }, (_, index) => composerSession(`outside-${index}`))
+  await renderRecovery([], [original, ...others])
+  let commits = 0
+  const view = (active: boolean) => <Profiler id="home" onRender={() => { commits++ }}>
+    <ProjectHomeSurface category={category} scratchWorkspace={scratch} visible={active} />
+  </Profiler>
+  await dom.render(view(visible))
+  const publish = async (agentSessionId: string) => act(async () => useAppStore.getState().applyEvent({
+    type: 'core', hostId: 'local', event: { type: 'agent-status', agentSessionId, state: 'working',
+      evidence: { source: 'native-hook', observedAt: Date.now() } }
+  }))
+  await publish('outside-100')
+  commits = 0
+  for (let index = 0; index < 20; index++) await publish(`outside-${index}`)
+  expect(commits).toBe(0)
+  await publish(original.id)
+  expect(commits > 0).toBe(visible)
+  if (!visible) await dom.render(view(true))
+  expect(dom.container.querySelector('[data-home-state="active"]')).not.toBeNull()
+})
 
 it('recovers only the selected Host and directory when other candidates share its Session ID', async () => {
   const selected = { ...candidate, updatedAt: candidate.updatedAt + 1 }
