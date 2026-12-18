@@ -233,6 +233,7 @@ describe('Topic and Mote Agent membership uses original object facts', () => {
     const f = fixture(), cost = { passes: 0, filters: 0 }
     const source = new Proxy([...f.state.sessions, ...Array.from({ length: 500 }, (_, index) => agent(`outside-${index}`, fixturePath(`scope/other-${index}`)))], {
       get(target, key, receiver) { if (key === 'filter') cost.filters++
+        if (key === 'entries') return function* () { cost.passes++; yield* target.entries() }
         if (key === Symbol.iterator) return function* () { cost.passes++; yield* target }
         return Reflect.get(target, key, receiver) }
     })
