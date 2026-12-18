@@ -14,8 +14,7 @@ function conflict(zoneId: string): never {
 
 const identityFields = ['spaceId', 'workspaceId', 'directoryPath', 'contentKind', 'topicId', 'ownerSpaceId'] as const
 
-function hasTopicIdentity(value: SpatialJson | undefined) {
-  const resource = descriptor(value)
+function hasTopicIdentity(resource: ReturnType<typeof descriptor>) {
   return resource && (resource.contentKind === 'topic' || Object.hasOwn(resource, 'ownerSpaceId'))
 }
 
@@ -64,14 +63,17 @@ export function retainProjectTopicAuthority(previous: ProjectGraph, graph: Proje
     zones.delete(zoneId)
     const key = 'zone:' + zoneId
     const prior = previous.resources[key], proposed = graph.resources[key]
-    if (!original.projectTopic && !zone?.projectTopic && !hasTopicIdentity(prior) && !hasTopicIdentity(proposed)) {
-      if (original.kind === 'home' && prior !== undefined && proposed === undefined) graph.resources[key] = prior
+    const before = descriptor(prior), after = descriptor(proposed)
+    if (!original.projectTopic && !zone?.projectTopic && !hasTopicIdentity(before) && !hasTopicIdentity(after)) {
+      if (original.kind === 'home' && prior !== undefined) {
+        if (proposed === undefined) graph.resources[key] = prior
+        else if (!before && !isDeepStrictEqual(prior, proposed)) conflict(zoneId)
+      }
       continue
     }
     if (!zone || !isDeepStrictEqual(zone.projectTopic, original.projectTopic) ||
         zone.workspaceId !== original.workspaceId || zone.hostId !== original.hostId ||
         zone.directoryPath !== original.directoryPath || zone.kind !== original.kind) conflict(zoneId)
-    const before = descriptor(prior), after = descriptor(proposed)
     if (original.projectTopic ? prior === undefined : before?.contentKind === 'topic' && !Object.hasOwn(before, 'ownerSpaceId'))
       implicit.add(zoneId)
     if (typeof before?.spaceId === 'string') references.set(before.spaceId, zoneId)
@@ -82,10 +84,13 @@ export function retainProjectTopicAuthority(previous: ProjectGraph, graph: Proje
     }
     if (!before || !after) {
       if (!isDeepStrictEqual(prior, proposed)) conflict(zoneId)
-    } else if (identityFields.some(field => !isDeepStrictEqual(before[field], after[field]))) conflict(zoneId)
+    } else {
+      if (identityFields.some(field => !isDeepStrictEqual(before[field], after[field]))) conflict(zoneId)
+      if (Object.keys(before).some(field => !Object.hasOwn(after, field))) graph.resources[key] = { ...before, ...after }
+    }
   }
   for (const zone of zones.values())
-    if (zone.projectTopic || hasTopicIdentity(graph.resources['zone:' + zone.zoneId])) conflict(zone.zoneId)
+    if (zone.projectTopic || hasTopicIdentity(descriptor(graph.resources['zone:' + zone.zoneId]))) conflict(zone.zoneId)
   retainImplicitOwners(previous, graph, implicit, references)
   checkOriginalSpaces(previous, graph, references)
 }
