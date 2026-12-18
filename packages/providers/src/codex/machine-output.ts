@@ -4,6 +4,7 @@ import { outputFact, type OutputProvider, type OutputRecord } from '../output-so
 import { codexStateFile, codexTranscriptRoots, isCodexRollout } from './native-catalog.js'
 import { usageOrigin, usageScope } from './usage-origin.js'
 import { codexResponseUsage } from './usage.js'
+import { codexTimingKey } from './decode-timing.js'
 
 export const codexOutput: OutputProvider = {
   id: 'codex', roots: codexTranscriptRoots, accepts: isCodexRollout,
@@ -36,7 +37,11 @@ export const codexOutput: OutputProvider = {
       const origin = usageOrigin(record, payload, rollout)
       if (origin === 'inherited') return
       if (origin !== 'own') return null
-      if (response) return outputFact(record, codexResponseUsage(payload.usage as OutputRecord | undefined), payload.response_id ?? null)
+      if (response) {
+        const counts = codexResponseUsage(payload.usage as OutputRecord | undefined)
+        return outputFact(record, counts, { id: payload.response_id, model: payload.model,
+          timingKey: counts && counts.outputTokens > 1 ? codexTimingKey(payload.thread_id, payload.turn_id, payload.response_id) : undefined })
+      }
       // Legacy reports mirror the last response. Only the session counter can establish a delta.
       const info = payload.info as OutputRecord | undefined
       if (!info) return

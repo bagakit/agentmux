@@ -1,6 +1,6 @@
 export type OutputRecord = Record<string, unknown>
 export type ResponseCounts = { outputTokens: number; inputTokens?: number; cachedInputTokens?: number }
-type OutputFact = ResponseCounts & { at: number; responseId?: string }
+type OutputFact = ResponseCounts & { at: number; responseId?: string; model?: string; timingKey?: string }
 /** undefined is unrelated or inherited, null is a usage claim without sufficient evidence. */
 export type OutputSource = {
   id: string
@@ -30,10 +30,15 @@ export function responseCounts(output: unknown, input: unknown, cached: unknown)
   return counts
 }
 
-export function outputFact(row: OutputRecord, counts: ResponseCounts | undefined, responseId?: unknown): OutputFact | null {
+const label = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= 512 && !!value.trim() && !/[\u0000-\u001f\u007f]/u.test(value)
+
+export function outputFact(row: OutputRecord, counts: ResponseCounts | undefined,
+  response?: { id: unknown; model: unknown; timingKey?: string | undefined }): OutputFact | null {
   const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN
   if (!Number.isSafeInteger(at) || at < 0 || !counts) return null
-  if (responseId === undefined) return { at, ...counts }
-  return typeof responseId === 'string' && responseId.trim() && responseId.length <= 512
-    ? { at, ...counts, responseId } : null
+  if (!response) return { at, ...counts }
+  const { id, model, timingKey } = response
+  if (!label(id)) return null
+  return { at, ...counts, responseId: id, ...(label(model) && { model }), ...(timingKey && { timingKey }) }
 }

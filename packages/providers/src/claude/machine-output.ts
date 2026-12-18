@@ -17,7 +17,7 @@ export const claudeOutput: OutputProvider = {
       if (!message?.usage) return
       if (record.sessionId !== session || (child && record.agentId !== agent) ||
           (record.isSidechain !== undefined && record.isSidechain !== child)) return null
-      return outputFact(record, claudeResponseUsage(message.usage as OutputRecord), message.id ?? null)
+      return outputFact(record, claudeResponseUsage(message.usage as OutputRecord), { id: message.id, model: message.model })
     } }
   }
 }

@@ -1,5 +1,6 @@
 import { usageOrigin, usageScope, type RolloutUsage } from './usage-origin.js'
 import { codexResponseUsage } from './usage.js'
+import { codexTimingKey } from './decode-timing.js'
 import { readMessageCandidates, readNativeInputCandidates } from '../jsonl-history-services.js'
 import { stat } from 'node:fs/promises'
 import { codexTurnOutcome, codexTurnRecordId } from './turn-outcome.js'
@@ -7,7 +8,7 @@ import type { AgentSessionHistoryQuestionAnswer, AgentSessionHistoryQuestionRequ
 import type { NativeHistoryArrayProjection, NativeHistoryItem, NativeHistoryPart, NativeHistoryReaderContext, NativeHistoryTarget,
   NativeHistoryText, NativeJsonlHistoryReader, NativeJsonlHistoryServices } from '../jsonl-history-services.js'
 
-type HistoryContext = NativeHistoryTarget & { workspacePath: string; limit: number }
+type HistoryContext = NativeHistoryTarget & { workspacePath: string; limit: number; decodeTiming?(key: string): number | undefined }
 type Diagnosis = { code: string; message: string }
 type SavedQuestionFields = {
   questionRequest?: AgentSessionHistoryQuestionRequest
@@ -22,7 +23,7 @@ type SavedNativeItem<Text> = NativeHistoryItem<Text> & SavedQuestionFields & {
 type MaterializedItem = NativeHistoryItem<never> & SavedQuestionFields
 // One validated file header shared by reverse, exact and changes reads. Only usage
 // attribution depends on the Session ID and on the subagent's own history boundary.
-type SavedRollout = RolloutUsage & { paginated: boolean }
+type SavedRollout = RolloutUsage & { paginated: boolean; decodeTiming: HistoryContext['decodeTiming'] }
 type SavedRecord = { value: Record<string, unknown>; start: number; end: number }
 type FinalSpeech<Text> = { parts: NativeHistoryPart<Text>[]; end: number; nativeItemId?: string }
 type InputImage = { mimeType: string; byteLength: number; revision: string }
@@ -198,9 +199,12 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     // never sum them or replace them with token_count.info.last_token_usage (one response).
     const usage = object(payload.turn_token_usage)
     const response = codexResponseUsage(object(payload.usage))
+    const key = rollout.decodeTiming && response && response.outputTokens > 1
+      ? codexTimingKey(payload.thread_id, payload.turn_id, payload.response_id) : undefined
+    const generationMs = key ? rollout.decodeTiming?.(key) : undefined
     return normalizeSessionHistoryMetrics({ turnId: payload.turn_id, metrics: { scope: 'turn',
       ...(payload.response_id && response
-        ? { response: { id: payload.response_id, model: payload.model, ...response } } : {}),
+        ? { response: { id: payload.response_id, model: payload.model, ...response, generationMs } } : {}),
       usage: {
         inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, totalTokens: usage.total_tokens,
         cachedInputTokens: usage.cached_input_tokens, reasoningOutputTokens: usage.reasoning_output_tokens
@@ -709,7 +713,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       // Reuse the identity read; tail pages need no additional scan or format cache.
       return { reader, rollout: {
         nativeSessionId: context.source.nativeSessionId, paginated: payload.history_mode === 'paginated',
-        usage: usageScope(payload)
+        usage: usageScope(payload), decodeTiming: context.decodeTiming
       } }
     } catch (error) { await reader.close(); throw error }
   }
