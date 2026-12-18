@@ -57,7 +57,12 @@ function MessageText({ source, event, revision }: { source: ContextSource; event
     {copy && <ContentCopyButton className="hi-copy-text" label="Copy message" title="Copy message" text={copy} identity={item} />}
     {original && <div className="hi-structured" data-projected={!!parts?.length}>
       {!parts?.length && <strong>{item.kind}</strong>}
-      {!shortened && <details open={!!full && !parts?.length}><summary>Original content</summary><pre>{item.text}</pre></details>}
+      {!shortened && <details className={parts?.length ? 'hi-original' : undefined} open={!!full && !parts?.length}>
+        {parts?.length
+          ? <summary aria-label="Original content" title="Original content"><SemanticIcon name="file.code" size={14} aria-hidden="true" /></summary>
+          : <summary>Original content</summary>}
+        <pre>{item.text}</pre>
+      </details>}
     </div>}
     {event.truncated && <button className="hi-link" aria-expanded={expanded} onClick={() => expand(!expanded)}>
       {expanded ? 'Collapse message' : 'Show full message'}
@@ -134,7 +139,7 @@ function ThreadLink({ thread, event, account, parent, selected, open }: OpenThre
 }) {
   const title = 'View thread · ' + threadCount(thread) + ' loaded'
   if (event.parentId) return <ConversationQuote className="hi-open-thread hi-quote" selected={selected} title={title} onOpen={open}>
-    {parent ? <><bdi>{senderLabel(parent, account)}</bdi> · {messageLabel(parent).slice(0, 200)}</>
+    {parent ? <><bdi>{senderLabel(parent, account)}</bdi>{(!selected || parent !== thread.root) && ' · ' + messageLabel(parent).slice(0, 200)}</>
       : 'Reply · Parent not loaded'}
   </ConversationQuote>
 
