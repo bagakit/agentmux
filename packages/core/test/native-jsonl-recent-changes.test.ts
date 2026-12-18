@@ -18,14 +18,15 @@ async function fixture(data: string) {
   await writeFile(path, data)
   return {
     append: (text: string) => appendFile(path, text),
-    async open(cursor?: string) {
+    async open(after?: string, cursor?: string) {
       const budget = { bytesRead: 0, startedAt: Date.now() }
       const reader = await NativeJsonlHistoryReader.open({
+        ...(cursor && { cursor }),
         source: { providerId: 'native', nativeSessionId: 'original' }, transcriptPath: path,
         command: 'unused', args: [], env: {}, workspacePath: root, limit: 1, signal: new AbortController().signal
       }, budget)
       readers.push(reader)
-      if (cursor) await reader.seekChanges(cursor)
+      if (after) await reader.seekChanges(after)
       return { reader, budget }
     }
   }
@@ -92,4 +93,43 @@ it('never advances across unfinished data, even if the tail has no boundary insi
   const next = await source.open(resume)
   expect((await scan(next.reader)).map(record => record?.usage)).toEqual([9, 7])
   expect(next.reader.recentChangesClipped).toBe(false)
+})
+
+it('reads only predecessors of the pinned page and leaves both continuations intact across an append', async () => {
+  const prefix = row(1) + row(2)
+  const source = await fixture(prefix + row(3))
+  const first = await source.open()
+  expect((await first.reader.readPrevious())?.value).toEqual({ usage: 3 })
+  const cursor = await first.reader.nextCursor()
+  const after = await first.reader.historyChangesCursor()
+  await source.append(row(4))
+
+  const { reader, budget } = await source.open(after, cursor!)
+  const before = budget.bytesRead
+  const rows = []
+  for await (const item of reader.recentBefore(['usage'])) rows.push(item)
+  expect(rows).toEqual([{ usage: 2 }, { usage: 1 }])
+  expect(budget.bytesRead - before).toBe(Buffer.byteLength(prefix))
+  expect(reader.recentChangesClipped).toBe(false)
+  expect(await reader.changesCursor()).toBe(after)
+  expect(await reader.nextCursor()).toBe(cursor)
+  expect((await reader.readPrevious())?.value).toEqual({ usage: 2 })
+  expect(await scan((await source.open(after)).reader)).toEqual([{ usage: 4 }])
+})
+
+it('charges the requested lookback against the page frontier and stops at the first needed receipt', async () => {
+  const source = await fixture(row(1) + JSON.stringify({ text: 'x'.repeat(6 * MiB) }) + '\n' + row(2) + row(3))
+  const { reader, budget } = await source.open()
+  expect((await reader.readPrevious())?.value).toEqual({ usage: 3 })
+  const before = budget.bytesRead
+  const rows = []
+  for await (const item of reader.recentBefore(['usage'], 1024)) rows.push(item)
+  expect(rows).toEqual([{ usage: 2 }])
+  expect(reader.recentChangesClipped).toBe(true)
+  expect(budget.bytesRead - before).toBe(1024)
+  const prefix = reader.recentBefore(['usage'], 32 * MiB)
+  expect((await prefix.next()).value).toEqual({ usage: 2 })
+  await prefix.return(undefined)
+  expect(reader.recentChangesClipped).toBe(false)
+  expect(budget.bytesRead - before).toBeLessThan(MiB)
 })
