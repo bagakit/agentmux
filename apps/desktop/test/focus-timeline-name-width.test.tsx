@@ -1,3 +1,4 @@
+import { recordTotal, scanRecords, scrollRecords } from './helpers/focus-conversation-list'
 import { focusContextIdentityKey } from '../src/renderer/src/lib/focus-context-identity'
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
@@ -180,16 +181,17 @@ it('200 draft/keyboard width updates preserve actual native/captured records, bo
     expect(earlier?.disabled).toBe(false)
     await act(async () => earlier!.click())
   }
-  const records = () => [...document.querySelectorAll<HTMLButtonElement>('.recent-focus__input-list [data-input-message-id]')]
-  await waitForConversation(() => expect(records()).toHaveLength(131))
+  await waitForConversation(() => expect(recordTotal()).toBe(131))
   await settled()
   expect(page.mock.calls.map(([ref]) => [ref.hostId, ref.agentSessionId, ref.limit, Boolean(ref.cursor)])).toEqual([
     [hostId, session.agentSessionId, 100, false], [hostId, session.agentSessionId, 100, true]
   ])
-  const inputs = records().filter(node => node.dataset.recordSource === 'native')
-  expect(new Set(inputs.map(node => node.dataset.recordRawId))).toEqual(new Set(Array.from({ length: 130 }, (_, i) => `record-${i}`)))
-  expect(records().find(node => node.dataset.recordSource === 'captured')?.textContent).toContain('Original captured width task')
-  await act(async () => inputs.find(node => node.dataset.recordRawId === 'record-129')!.click())
+  const scan = () => scanRecords(node => ({ source: node.dataset.recordSource, id: node.dataset.recordRawId, text: node.textContent }))
+  const records = await scan()
+  expect(new Set(records.filter(item => item.source === 'native').map(item => item.id))).toEqual(new Set(Array.from({ length: 130 }, (_, i) => `record-${i}`)))
+  expect(records.find(item => item.source === 'captured')?.text).toContain('Original captured width task')
+  const target = await scrollRecords(records.findIndex(item => item.id === 'record-129'))
+  await act(async () => target.click())
   await settled()
   const body = document.querySelector('[data-input-preview-id]')!; expect(body.textContent).toContain('Original native width task')
   const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT); let text: Node | null
@@ -218,6 +220,8 @@ it('200 draft/keyboard width updates preserve actual native/captured records, bo
   expect(counts()).toEqual(before); expect(oldPage).not.toHaveBeenCalled()
   for (const control of native.controls) expect(control).not.toHaveBeenCalled()
   expect(selection.getRangeAt(0)).toBe(range)
-  expect(records()).toHaveLength(131); expect(document.querySelector('[data-input-preview-id]')).toBe(body); expect(selection.toString()).toBe(selected)
+  expect(recordTotal()).toBe(131)
+  expect(await scan()).toEqual(records)
+  expect(document.querySelector('[data-input-preview-id]')).toBe(body); expect(selection.toString()).toBe(selected)
   expect([viewport.scrollTop, viewport.scrollLeft]).toEqual([48, 12]); expect(useAppStore.getState().agentComposerDrafts).toBe(original.agentComposerDrafts); expect(useAppStore.getState().agentFocus).toBe(original.agentFocus); expect(connect.mock.calls).toEqual([])
 })

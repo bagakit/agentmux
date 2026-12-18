@@ -80,7 +80,8 @@ beforeEach(() => {
     agentFocus: { execution: { sessionId: null, history: [observed] }, pmo: { sessionId: null } } })
 })
 const row = (id = 'agent-1') => dom.container.querySelector<HTMLElement>(`[data-focus-timeline-id="${id}"]`)!
-const label = (id = 'agent-1') => row(id).querySelector('.recent-focus__gutter > span')!.textContent
+const label = (id = 'agent-1') => row(id).querySelector('.recent-focus__identity .agent-avatar__label')!.textContent
+const source = () => row().querySelector('.recent-focus__identity .recent-focus__path')
 const click = async (node: HTMLElement) => act(async () => node.click())
 const rename = async (id: string, name: string | null) => act(async () => {
   const applied = await useAppStore.getState().renameAgent(id, name)
@@ -89,6 +90,22 @@ const rename = async (id: string, name: string | null) => act(async () => {
 
 const slice = process.env.AGENTMUX_FOCUS_IDENTITY_SLICE
 if (!slice || slice === 'current-name') describe('current-name', () => {
+  it('keeps the original visit time in the keyboard disclosure without repeating it under the name', async () => {
+    const visit: AgentFocusHistoryEntry = { sessionId: 'previous-reader', focusedAt: observed.focusedAt,
+      identity: { name: 'Observed worker', kind: 'agent', providerId: 'codex', hostId: 'local', workspacePath: observed.identity!.workspacePath } }
+    await dom.render(<RecentFocusTimeline entries={[visit]} currentSessionId={null} contexts={[]} onSelect={vi.fn()} />)
+    const track = row(visit.sessionId), trigger = track.querySelector<HTMLButtonElement>('.recent-focus__identity .agent-avatar')!
+    expect(trigger.getAttribute('aria-label')).toContain('Retained focus observation')
+    expect(track.querySelector('.recent-focus__state')).toBeNull()
+    await act(async () => trigger.focus())
+    await waitForConversation(() => expect(trigger.getAttribute('aria-describedby')).toBeTruthy())
+    const panel = document.getElementById(trigger.getAttribute('aria-describedby')!)!
+    expect(panel.textContent).toContain('Focused ')
+    expect(panel.textContent).toContain('Observed worker')
+    await click(trigger)
+    expect(document.querySelector('.recent-focus__observation')?.textContent).toContain('Observed worker')
+  })
+
   it('uses the current SID naming chain for rename and clear while keeping the retained observation intact', async () => {
     const timeline = { agentSessionId: 'agent-1', revision: 1, items: [{ id: 'original', agentSessionId: 'agent-1',
       kind: 'user_message' as const, source: 'user' as const, status: 'complete' as const,
@@ -97,11 +114,13 @@ if (!slice || slice === 'current-name') describe('current-name', () => {
     await installNames()
     const entries = useAppStore.getState().agentFocus.execution.history
     await dom.render(<RecentFocusTimeline entries={entries} currentSessionId={null} contexts={[]} onSelect={vi.fn()} />)
-    expect(label()).toBe('Implement the current timelineObserved as Observed worker')
+    expect(label()).toBe('Implement the current timeline')
+    expect(source()?.textContent).toBe('Observed worker')
     const before = row(), segment = before.querySelector<HTMLButtonElement>('.recent-focus__segment')!
     const originalLabel = segment.getAttribute('aria-label')
     await rename('agent-1', 'Later name')
-    expect(row()).toBe(before); expect(label()).toBe('Later nameObserved as Observed worker')
+    expect(row()).toBe(before); expect(label()).toBe('Later name')
+    expect(source()?.textContent).toBe('Observed worker')
     expect(segment.getAttribute('aria-label')).toBe(originalLabel)
     expect(originalLabel).toContain('Inspect focus in Observed worker')
     expect(useAppStore.getState().agentFocus.execution.history).toBe(entries)
@@ -113,17 +132,21 @@ if (!slice || slice === 'current-name') describe('current-name', () => {
     expect(observation.textContent).not.toContain('Later name')
     await click([...observation.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Close')!)
     await rename('agent-1', null)
-    expect(label()).toBe('Implement the current timelineObserved as Observed worker')
+    expect(label()).toBe('Implement the current timeline')
+    expect(source()?.textContent).toBe('Observed worker')
     // A saved alias remains on its owner. Only a matching Host can project it onto a retained visit.
     await act(async () => useAppStore.setState({ sessions: [] }))
     await rename('agent-1', 'Archived alias')
     expect(useAppStore.getState().agentNames['agent-1']).toBe('Archived alias')
-    expect(label()).toBe('Observed workerobserved-branch')
+    expect(label()).toBe('Observed worker')
+    expect(source()?.textContent).toBe('observed-branch')
     await act(async () => useAppStore.setState({ sessions: [composerSession()] }))
-    expect(label()).toBe('Archived aliasObserved as Observed worker')
+    expect(label()).toBe('Archived alias')
+    expect(source()?.textContent).toBe('Observed worker')
     await rename('agent-1', null)
     await act(async () => useAppStore.setState({ sessions: [] }))
-    expect(label()).toBe('Observed workerobserved-branch')
+    expect(label()).toBe('Observed worker')
+    expect(source()?.textContent).toBe('observed-branch')
   })
 
   it('updates current return names without touching another SID, pinned body, selection or read costs', async () => {
@@ -149,7 +172,9 @@ if (!slice || slice === 'current-name') describe('current-name', () => {
     const reads = readCounts()
     const projects = projector.mock.calls.length
     await rename('agent-1', 'Current alias')
-    expect(current.querySelector('.recent-focus__gutter > span')!.textContent).toBe('Current alias')
+    expect(current.querySelector('.recent-focus__identity .agent-avatar__label')!.textContent).toBe('Current alias')
+    expect(current.querySelector('.recent-focus__record-total')?.getAttribute('aria-label')).toBe('1 loaded record')
+    expect(current.querySelector('[data-signal="attention"]')?.textContent).toBe('Activity unknown')
     expect(current.querySelector('.recent-focus__live')!.getAttribute('aria-label')).toContain('Return to Current alias')
     expect(other).toBe(row('same-name')); expect(label('same-name')).toBe(otherLabel)
     expect(document.querySelector('.recent-focus__message-body')).toBe(body)
@@ -160,7 +185,7 @@ if (!slice || slice === 'current-name') describe('current-name', () => {
     expect(projector.mock.calls.length).toBe(projects)
     expect(readCounts()).toEqual(reads)
     await rename('agent-1', null)
-    expect(current.querySelector('.recent-focus__gutter > span')!.textContent).toBe('Keep this pinned reading')
+    expect(current.querySelector('.recent-focus__identity .agent-avatar__label')!.textContent).toBe('Keep this pinned reading')
   })
 })
 

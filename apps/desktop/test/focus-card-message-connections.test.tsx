@@ -193,11 +193,12 @@ function timelineGeometry(crossing = false) {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (this.matches('.recent-focus__time-scale')) return new DOMRect(148, 0, 500, 24)
     if (this.matches('.recent-focus__viewport')) return new DOMRect(0, 0, 660, bottom)
-    if (!this.matches('.recent-focus__track, .recent-focus__working')) return rect.call(this)
+    if (!this.matches('.recent-focus__track, .recent-focus__working, [data-direct-message-id]')) return rect.call(this)
     const id = this.closest<HTMLElement>('[data-focus-timeline-id]')!.dataset.focusTimelineId!
     reads.set(id, (reads.get(id) ?? 0) + 1)
     const top = id === original.id ? 26 : crossing && id === peer.id ? 102 : 64
     if (this.matches('.recent-focus__track')) return new DOMRect(0, top, 660, 38)
+    if (this.dataset.directMessageId) return new DOMRect(148 + Number(this.dataset.displayFraction) * 500 - 10, top, 20, 24)
     const left = parseFloat(this.style.left) || 0
     return new DOMRect(148 + left * 5, top + 4, (parseFloat(this.style.width) || 100) * 5, 30)
   })
@@ -404,4 +405,146 @@ it.each([false, true])('routes across a third lane without reading its clips or 
   expect([...dom.container.querySelectorAll<HTMLElement>('[data-link-preview]')].map(c => c.dataset.runId)).toEqual(['a', 'b'])
   expect(geometry).not.toHaveBeenCalled()
   expect([...reads.keys()].sort()).toEqual([original.id, peer.id].sort())
+})
+
+it('links distinct journal messages in both directions while keeping only the unresolved balance on the rail', async () => {
+  timelineGeometry()
+  const at = Date.now()
+  const working = (session: typeof original) => {
+    const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: at, stateEnteredAt: at - 150 * 60_000 }
+    return { ...session, status, semanticStatus: status }
+  }
+  useAppStore.setState({ focusTaskLayout: 'cards', focusTimelineWindow: { hours: 4, anchor: at },
+    sessions: [working(original), working(peer), other] })
+  const again = message('second-outgoing', original.id, peer.id)
+  const near = message('dense-incoming', peer.id, original.id)
+  const nearer = message('dense-incoming-two', peer.id, original.id)
+  const missing = message('no-original', peer.id, original.id)
+  const events = [
+    { ...event(1, outgoing), at: at - 120 * 60_000 },
+    { ...event(2, outgoing, 'delivery'), at: at - 110 * 60_000 },
+    { ...event(3, incoming), at: at - 95 * 60_000 },
+    { ...event(4, again), at: at - 70 * 60_000 },
+    { ...event(5, near), at: at - 40 * 60_000 },
+    { ...event(6, nearer), at: at - 40 * 60_000 + 2000 },
+    { ...event(7, missing, 'delivery'), at: at - 20 * 60_000 }
+  ]
+  const read = vi.spyOn(api.sessions, 'messageEvents').mockResolvedValue(readPage(events, 7))
+  const body = vi.spyOn(api.sessions, 'readMessage')
+  await renderFocus()
+  const links = () => Array.from(dom.container.querySelectorAll<SVGPathElement>('[data-timeline-relation="communication"]'))
+  await vi.waitFor(() => expect(links()).toHaveLength(4))
+  const from = JSON.stringify(['local', original.id]), to = JSON.stringify(['local', peer.id])
+  expect(links().map(line => [line.dataset.timelineMessageId, line.dataset.timelineAt, line.dataset.timelineFrom, line.dataset.timelineTo])).toEqual([
+    [outgoing.messageId, String(events[0]!.at), from, to],
+    [incoming.messageId, String(events[2]!.at), to, from],
+    [again.messageId, String(events[3]!.at), from, to],
+    [undefined, undefined, to, from]
+  ])
+  for (const line of links()) expect(line.hasAttribute('marker-start')).toBe(false)
+  const remainder = links().at(-1)!.parentElement!
+  expect(remainder.getAttribute('aria-label')).toContain('3 observed messages')
+  expect(remainder.getAttribute('aria-label')).toContain('Additional messages')
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(body).not.toHaveBeenCalled()
+})
+
+it('uses a unique original recipient marker without work, rejecting a namesake, grouped or retimed receipt', async () => {
+  timelineGeometry()
+  const evidence = { at: 50, from: 'a', key: 'journal-event', messageId: 'direct', senderSessionId: original.id, recipientSessionId: peer.id }
+  const edge = { kind: 'communication' as const, sender: 'A', recipient: 'B', sent: 1, received: 0,
+    from: 'a', to: 'b', coverage: 'one event', messages: [evidence] }
+  const scope = { edges: [edge], cards: true, notice: null, setTracks() {} }
+  const range = { start: 0, end: 100 }
+  const render = async (variant = 'exact') => {
+    const when = variant === 'retimed' ? 51 : 50
+    const marker = <button className={variant === 'group' ? 'recent-focus__message recent-focus__message--group' : 'recent-focus__message'}
+      data-message-at={when} data-message-through={when} data-display-fraction={variant === 'corner' ? .48025 : when / 100}
+      data-direct-message-id={variant === 'other' ? 'other' : 'direct'} data-direct-sender={variant === 'sender' ? 'elsewhere' : original.id}
+      data-direct-recipient={variant === 'recipient' ? 'elsewhere' : peer.id} data-direct-run="recipient-run" />
+    await dom.render(<FocusRelations.Provider value={scope}>
+      <div className="recent-focus__viewport">
+        <div className="recent-focus__time-scale" />
+        <div className="recent-focus__tracks">
+          <FocusTimelineConnections range={range} />
+          <div className="recent-focus__track" data-focus-timeline-key="a" data-focus-timeline-id={original.id}>
+            <button className="recent-focus__working" data-working-entered-at={0} data-working-through={100} data-run-id="origin" data-work-end="current" />
+          </div>
+          <div className="recent-focus__track" data-focus-timeline-key="b" data-focus-timeline-id={peer.id}>
+            {marker}{variant === 'duplicate' && marker}
+          </div>
+        </div>
+      </div>
+    </FocusRelations.Provider>)
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+  }
+  const link = () => relationLine('communication')!
+  await render()
+  expect(link().dataset.timelineMessageId).toBe('direct')
+  const tip = link().getAttribute('d')!.split(' ').slice(-2).map(Number)
+  const marker = dom.container.querySelector<HTMLElement>('[data-direct-message-id]')!.getBoundingClientRect()
+  expect(tip[0]).toBe(marker.left + marker.width / 2)
+  expect(tip[1]).toBeGreaterThanOrEqual(marker.top)
+  expect(tip[1]).toBeLessThan(marker.bottom)
+  await render('corner')
+  const cornerTip = link().getAttribute('d')!.split(' ').slice(-2).map(Number)
+  expect(cornerTip[0]).toBe(tip[0])
+  expect(cornerTip[1]).toBeGreaterThan(marker.top + 4.8)
+  expect(cornerTip[1]).toBeLessThan(marker.top + 7)
+  for (const variant of ['other', 'sender', 'recipient', 'retimed', 'duplicate', 'group']) {
+    await render(variant)
+    expect(link().dataset.timelineAt, variant).toBeUndefined()
+    await render()
+    expect(link().dataset.timelineMessageId).toBe('direct')
+  }
+})
+
+it('resolves close messages on zoom and previews only the focused event of a repeated pair', async () => {
+  timelineGeometry()
+  const messages = [50, 51].map(at => ({ key: 'event-' + at, messageId: 'message-' + at, at, from: 'a',
+    senderSessionId: original.id, recipientSessionId: peer.id }))
+  const edge = { kind: 'communication' as const, sender: 'A', recipient: 'B', sent: 2, received: 0,
+    from: 'a', to: 'b', coverage: 'original messages', messages }
+  const scope = { edges: [edge], cards: true, notice: null, setTracks() {} }
+  const show = async (start: number, end: number) => {
+    await dom.render(<FocusRelations.Provider value={scope}>
+      <div className="recent-focus__viewport">
+        <div className="recent-focus__time-scale" />
+        <div className="recent-focus__tracks">
+          <FocusTimelineConnections range={{ start, end }} />
+          {[original, peer].map((session, i) =>
+            <div key={session.id} className="recent-focus__track" data-focus-timeline-key={i ? 'b' : 'a'} data-focus-timeline-id={session.id}>
+              <button className="recent-focus__working" data-working-entered-at={0} data-working-through={100} data-run-id={session.id} data-work-end="current" />
+            </div>)}
+        </div>
+      </div>
+    </FocusRelations.Provider>)
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+  }
+  await show(0, 100)
+  expect(relationLine('communication')!.dataset.timelineAt).toBeUndefined()
+  const queries = vi.spyOn(dom.container.querySelector('[data-focus-timeline-key="a"]')!, 'getElementsByClassName')
+  await show(40, 60)
+  const links = () => Array.from(dom.container.querySelectorAll<SVGPathElement>('[data-timeline-message-id]'))
+  expect(links().map(line => line.dataset.timelineMessageId)).toEqual(['message-50', 'message-51'])
+  expect(queries.mock.calls.filter(([name]) => name === 'recent-focus__working')).toHaveLength(1)
+  await show(30, 70)
+  expect(queries.mock.calls.filter(([name]) => name === 'recent-focus__working')).toHaveLength(1)
+  // Supply only the SVG geometry missing in happy-dom. The real keyboard
+  // handler, keyed preview and endpoint highlights all remain connected.
+  const second = links()[1]!
+  Object.defineProperties(second, {
+    getTotalLength: { value: () => 30 },
+    getPointAtLength: { value: (offset: number) => new DOMPoint(425, 49 + offset) }
+  })
+  const group = second.parentElement!
+  await act(async () => { group.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
+  expect(links().map(line => line.parentElement!.hasAttribute('data-preview'))).toEqual([false, true])
+  expect(group.querySelector('.focus-creation-pulse')?.getAttribute('d')).toBe(second.getAttribute('d'))
+  expect(dom.container.querySelectorAll('[data-link-preview]')).toHaveLength(2)
+  await act(async () => { group.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+  expect(dom.container.querySelectorAll('[data-link-preview]')).toHaveLength(0)
+  await show(0, 100)
+  expect(links()).toHaveLength(0)
+  expect(relationLine('communication')!.parentElement!.getAttribute('aria-label')).toContain('2 observed messages')
 })
