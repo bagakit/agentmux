@@ -153,14 +153,17 @@ try {
   const progressPrompt = `${management} form[aria-label="Continuous progress setup"] textarea`
   const progressDraft = 'Unsubmitted continuation draft'
   async function openProgress(probe) {
-    const visible = selector => probe.cdp.evaluate(`Boolean(document.querySelector(${q(selector)})?.getClientRects().length)`)
-    await waitFor('original Agent header', () => visible(automation))
-    await click(probe.cdp, automation)
-    const create = `${management} .calendar-schedules__heading button`
-    await waitFor('original schedule controls', () => visible(create))
-    await click(probe.cdp, create)
-    await click(probe.cdp, `${management} label:has(input[type="radio"][value="progress"])`)
-    await waitFor('original progress form', () => visible(progressPrompt))
+    const ready = selector => probe.cdp.evaluate(`(() => {
+      const element = document.querySelector(${q(selector)})
+      if (!element?.getClientRects().length || element.disabled) return false
+      const bounds = element.getBoundingClientRect()
+      return element.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2))
+    })()`)
+    for (const selector of [automation, `${management} .calendar-schedules__heading button`, `${management} label:has(input[type="radio"][value="progress"])`]) {
+      await waitFor(selector, () => ready(selector))
+      await click(probe.cdp, selector)
+    }
+    await waitFor('original progress form', () => ready(progressPrompt))
   }
   async function closeProgress(probe) {
     await click(probe.cdp, `${management} [aria-label="Close Automation"]`)
