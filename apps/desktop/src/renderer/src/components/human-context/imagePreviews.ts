@@ -1,11 +1,11 @@
 import { observeVisibleWork } from '@agentmux/client-ui/use-visible-work'
 
-type Preview = { image: Blob } | { error: unknown }
+type Preview = { loading: true } | { image: Blob } | { error: unknown }
 type Target = {
   key: string; revision: string | undefined
   load: () => Promise<Blob>; receive: (result: Preview) => void
 }
-type Job = { targets: Set<Target>; result?: Preview }
+type Job = { targets: Set<Target>; result: Preview }
 
 // A conversation can unmount before its Host calls settle. Keep those calls
 // charged to the window until settlement, without retaining completed bytes.
@@ -69,14 +69,15 @@ export function createImagePreviews() {
         if (existing) {
           queue.delete(target)
           existing.targets.add(target)
-          if (existing.result) target.receive(existing.result)
+          target.receive(existing.result)
           continue
         }
         const task = budget.request(target)
         if (!task) break
         queue.delete(target)
-        const job: Job = { targets: new Set([target]) }
+        const job: Job = { targets: new Set([target]), result: { loading: true } }
         jobs.set(target.key, job)
+        target.receive(job.result)
         const finish = (result: Preview) => {
           if (jobs.get(target.key) !== job) return
           job.result = result

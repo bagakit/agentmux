@@ -67,26 +67,29 @@ function Media({ file, kind, ...props }: {
 /** The host decides which bytes may be viewed or saved. A file name is a
  * label, never a filesystem path or a capability to acquire a thumbnail. */
 export function ConversationAttachment({ id, name, label, kind, className = '', preview, images,
-  previewRef, thumbnail = false, busy, error, onPreview, onSave, onError }: {
+  previewRef, thumbnail = false, busy, error, saving = false, saveError, onPreview, onSave, onError }: {
   id: string; name: string; label?: ReactNode; kind: 'file' | 'image' | 'audio' | 'video'
   className?: string; preview?: Blob | undefined; images?: ConversationAttachmentGallery | undefined
   previewRef?: Ref<HTMLSpanElement> | undefined; thumbnail?: boolean
-  busy: boolean; error?: ReactNode
+  busy: false | 'thumbnail' | 'original'; error?: ReactNode
+  saving?: boolean; saveError?: ReactNode
   onPreview(button: HTMLButtonElement): void; onSave(button: HTMLButtonElement): void; onError(): void
 }) {
   return <span ref={previewRef} className={'conversation-attachment ' + className} data-kind={kind} data-thumbnail={thumbnail || undefined}>
     <span className="conversation-attachment__row">
       <ConversationFileVisual name={name} />
       <bdi title={name}>{label ?? name}</bdi>
-      {kind !== 'file' && <button type="button" disabled={busy} aria-expanded={!!preview}
+      {kind !== 'file' && <button type="button" disabled={busy === 'original'} aria-expanded={!!preview}
         onClick={event => onPreview(event.currentTarget)}>{preview ? 'Hide ' : 'View '}{kind}</button>}
-      <button type="button" disabled={busy} aria-label={'Save ' + name} title={'Save ' + name}
+      <button type="button" disabled={saving} aria-label={'Save ' + name} title={'Save ' + name}
         onClick={event => onSave(event.currentTarget)}>
         <SemanticIcon name="action.download" size={14} aria-hidden="true" />Save
       </button>
     </span>
-    {busy && <small role="status">Loading…</small>}
-    {error && <small role="alert">{error}</small>}
+    {busy && <small role="status">{busy === 'thumbnail' ? 'Loading preview…' : 'Loading original…'}</small>}
+    {error && <small role="alert">Preview unavailable. {error}</small>}
+    {saving && <small role="status">Saving…</small>}
+    {saveError && <small role="alert">Could not save. {saveError}</small>}
     {preview && kind !== 'file' && <Media file={preview} id={id} kind={kind} name={name} images={images} thumbnail={thumbnail} onError={onError} />}
   </span>
 }

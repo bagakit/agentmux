@@ -181,11 +181,10 @@ export function MessageResource({ source, sequence, part, children }: {
   source: ContextSource; sequence: number; part: Part; children: ReactNode
 }) {
   const scope = useContext(Media)
-  const [file, preview] = useState<{ bytes: Blob; thumbnail: boolean }>()
+  const [view, preview] = useState<{ bytes?: Blob; thumbnail?: boolean; loading?: 'thumbnail' | 'original'; error?: string }>({})
+  const [save, setSave] = useState<{ busy?: boolean; error?: string }>({})
   const [manual, takeOver] = useState(false)
   const target = useRef<HTMLSpanElement>(null)
-  const [busy, wait] = useState(false)
-  const [error, fail] = useState('')
   const input = { source, sequence, resourceId: part.resourceId }
   const id = identity(input)
   const name = attachmentName(part)
@@ -194,13 +193,12 @@ export function MessageResource({ source, sequence, part, children }: {
   const auto = scope?.autoImages && part.kind === 'image' && !manual
   useLayoutEffect(() => reader?.onWithdraw(id, reason => {
     takeOver(true)
-    preview(undefined)
-    fail(reason)
+    preview(current => current.loading || current.bytes ? { error: reason } : {})
   }), [reader, id])
   useLayoutEffect(() => {
     const node = target.current
-    if (!node || !reader || !auto || file?.thumbnail) return
-    return reader.previews.observe(node, {
+    if (!node || !reader || !auto || view.thumbnail) return
+    const stop = reader.previews.observe(node, {
       key: id, revision: previewRevision,
       async load() {
         const data = await reader.read(input, 'preview')
@@ -208,16 +206,21 @@ export function MessageResource({ source, sequence, part, children }: {
         return blob(data, data.mimeType)
       },
       receive(result) {
-        if ('image' in result) preview({ bytes: result.image, thumbnail: true })
-        else fail(presentError(result.error) || 'Preview unavailable. Try opening the original.')
+        if ('loading' in result) preview({ loading: 'thumbnail' })
+        else if ('image' in result) preview({ bytes: result.image, thumbnail: true })
+        else preview({ error: presentError(result.error) || 'Try opening the original.' })
       }
     })
+    return () => {
+      stop()
+      preview(current => current.loading === 'thumbnail' ? {} : current)
+    }
     // id includes the original source, message version and resource.
   }, [reader, id, auto, previewRevision])
 
   async function open(button: HTMLButtonElement, action: 'preview' | 'save') {
-    fail('')
-    wait(true)
+    if (action === 'save') setSave({ busy: true })
+    else preview({ loading: 'original' })
     try {
       if (!reader) throw Error('Reopen the conversation to read this attachment.')
       const data = await reader.read(input)
@@ -225,22 +228,26 @@ export function MessageResource({ source, sequence, part, children }: {
       // belongs to this request, not the button's lifetime.
       if (action === 'save') {
         download(data, name === part.kind ? name + '.' + (media.get(data.mimeType) ?? 'bin') : name)
+        setSave({})
       } else if (button.isConnected) {
         verifyMedia(data, part.kind)
         preview({ bytes: blob(data, data.mimeType), thumbnail: false })
       }
     } catch (cause) {
-      if (button.isConnected) fail(presentError(cause) || 'Could not read the attachment.')
-    } finally { wait(false) }
+      if (!button.isConnected) return
+      const error = presentError(cause) || 'Could not read the attachment.'
+      if (action === 'save') setSave({ error })
+      else preview({ error })
+    }
   }
   return <ConversationAttachment className="hi-resource" id={id} name={name} label={children} kind={part.kind}
-    busy={busy} preview={file?.bytes} error={error} images={part.kind === 'image' ? scope?.gallery(id, input, name) : undefined}
-    previewRef={target} thumbnail={file?.thumbnail ?? false}
+    busy={view.loading ?? false} preview={view.bytes} error={view.error} saving={!!save.busy} saveError={save.error}
+    images={part.kind === 'image' ? scope?.gallery(id, input, name) : undefined} previewRef={target} thumbnail={!!view.thumbnail}
     onPreview={button => {
       takeOver(true)
-      if (file) preview(undefined)
+      if (view.bytes) preview({})
       else void open(button, 'preview')
     }}
     onSave={button => void open(button, 'save')}
-    onError={() => { takeOver(true); preview(undefined); fail('Could not display this attachment.') }} />
+    onError={() => { takeOver(true); preview({ error: 'Could not display this attachment.' }) }} />
 }
