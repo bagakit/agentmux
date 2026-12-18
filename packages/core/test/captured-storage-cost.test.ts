@@ -7,8 +7,10 @@ import { expect, it } from 'vitest'
 import { retainedFileBytes } from '../../../test/helpers/retained-file-bytes.mjs'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { readCapturedProcessHistory } from '../src/captured-history.js'
+import { conversationRevision } from '../src/conversation-stream.js'
 import { AgentMuxStorageRecovery, type RecoveryManifest } from '../src/storage-recovery.js'
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
+import type { AgentTimelineItem } from '../src/types.js'
 import { capturedStorageRecords, capturedStorageSession, mixedToolOutput } from './helpers/captured-history-fixture.js'
 import { messageJournalIo } from './helpers/message-journal-io.js'
 
@@ -60,6 +62,91 @@ function storage(path: string) {
     return { used: Number(pages.used), versions: Number(versions.total), stored: Number(versions.stored), texts: Number(versions.texts) }
   } finally { db.close() }
 }
+
+function orderStorage(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    const nodes = db.prepare(`WITH RECURSIVE reachable(node_id) AS (
+      SELECT root_id FROM captured_order_roots
+      UNION SELECT left_id FROM captured_order_tree_nodes JOIN reachable USING(node_id)
+      UNION SELECT right_id FROM captured_order_tree_nodes JOIN reachable USING(node_id)
+    ) SELECT count(*) AS total, count(reachable.node_id) AS reached,
+      sum(abs(coalesce(l.height,0)-coalesce(r.height,0))>1 OR
+        n.height<>1+max(coalesce(l.height,0),coalesce(r.height,0))) AS invalid
+      FROM captured_order_tree_nodes n LEFT JOIN reachable USING(node_id)
+      LEFT JOIN captured_order_tree_nodes l ON l.node_id=n.left_id
+      LEFT JOIN captured_order_tree_nodes r ON r.node_id=n.right_id`).get()!
+    expect(nodes.reached, 'nodes reachable from historical roots').toBe(nodes.total)
+    expect(nodes.invalid, 'stored AVL heights and balance').toBe(0)
+    const tree = db.prepare(`SELECT sum(pgsize) AS bytes FROM dbstat
+      WHERE name IN ('captured_order_tree_nodes','captured_order_tree_session')`).get()!
+    return { nodes: Number(nodes.total), treeBytes: Number(tree.bytes) }
+  } finally { db.close() }
+}
+
+it('bounds sequential order growth and reopens every root after reverse journal inserts', async ({ task, onTestFinished }) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-order-cost-')))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'sessions.sqlite'), store = new AgentMuxFileAgentSessionStore(path)
+  const session = capturedStorageSession(root), id = session.agentSessionId
+  await store.compareAndSwap(null, session)
+  const sequential = 128, mixed = 8
+  const fixtures = capturedStorageRecords(sequential + mixed)
+  const tools = fixtures.filter(item => item.kind === 'tool_call').map(item => ({
+    ...item, id: `${item.id}/${createHash('sha512').update(item.id).digest('hex')}`
+  }))
+  const inputs = fixtures.filter(item => item.kind === 'user_message').slice(sequential).reverse()
+  const append = (item: AgentTimelineItem) => store.applyTimelineMutation({ type: 'append', agentSessionId: id, item })
+  const items = tools.slice(0, sequential)
+  const probe = await messageJournalIo()
+  onTestFinished(() => probe.close())
+  const initial = storage(path)
+  const initialBytes = await retainedFileBytes(root)
+  probe.target(path)
+  probe.reset()
+  for (const item of items) expect((await append(item)).changed).toBe(true)
+  const written = probe.stats()
+  const growth = orderStorage(path), usedPageBytes = storage(path).used - initial.used
+  const retainedBytes = await retainedFileBytes(root)
+  probe.reset()
+  const replay = await append(items.at(-1)!)
+  const replayed = probe.stats()
+  expect(replay.changed).toBe(false)
+  expect(replayed).toMatchObject({ failures: 0, writeBytes: 0, syncs: 0 })
+  expect(await retainedFileBytes(root)).toBe(retainedBytes)
+  expect(retainedBytes - initialBytes).toBeLessThanOrEqual(usedPageBytes)
+  expect(orderStorage(path)).toEqual(growth)
+  for (const [index, input] of inputs.entries()) {
+    items.push({ ...input, inputOrigin: { queueId: 'original', incarnation: 'journal', sequence: mixed - index },
+      inputRef: { kind: 'prompt', agentSessionId: id, expectedRun: session.run, submissionId: input.id },
+      inputSubmission: { status: 'waiting', observation: 'owned' } }, tools[sequential + index]!)
+  }
+  for (const item of items.slice(sequential)) expect((await append(item)).changed).toBe(true)
+  expect(orderStorage(path).nodes).toBeGreaterThan(growth.nodes)
+  const reader = new AgentMuxFileAgentSessionStore(path)
+  const expected = items.map((item, index) => ({
+    item, sequence: index + 1, firstSequence: index + 1, revision: conversationRevision(item)
+  }))
+  probe.reset()
+  for (let through = 1; through <= items.length; through++) {
+    const page = await reader.readCapturedHistory(id, { epoch: replay.stream.epoch, throughSequence: through,
+      order: { through, before: [] }, limit: items.length })
+    expect(page.stream.sequence).toBe(through)
+    expect(page.more).toBe(false)
+    expect(page.records).toEqual(expected.slice(0, through).sort((left, right) => right.item.createdAt - left.item.createdAt))
+  }
+  const read = probe.stats()
+  expect(written.failures + read.failures).toBe(0)
+  expect(written.writeBytes).toBeGreaterThan(0)
+  expect(read.readBytes).toBeGreaterThan(0)
+  Object.assign(task.meta, { orderCost: { ...growth, usedPageBytes, initialBytes, retainedBytes, appendReadBytes: written.readBytes,
+    writeBytes: written.writeBytes, syncs: written.syncs, replayWriteBytes: replayed.writeBytes, historyReadBytes: read.readBytes } })
+  expect(growth.nodes, 'path copies for sequential appends').toBeLessThanOrEqual(sequential * 5.5)
+  expect(growth.treeBytes).toBeLessThanOrEqual(200 * 1024)
+  expect(written.writeBytes).toBeLessThan(25 * 1024 * 1024)
+  expect(written.readBytes).toBeLessThan(32 * 1024 * 1024)
+  expect(read.readBytes).toBeLessThan(48 * 1024 * 1024)
+})
 
 it('measures committed tool results and reads the complete original page through a fresh FileStore', async ({ task }) => {
   const benchmark: Record<string, Record<string, number>> = {}
