@@ -153,8 +153,9 @@ it('keeps the page and declared media stable as unrelated payloads grow beyond t
       {tag:'img', img_key:'img_kept'}] }
     const [item] = decode({...base,msg_type:'interactive',body:{content:JSON.stringify(body)}})
     expect(item?.resources).toEqual(['img_kept'])
-    expect(createFeishuContextChannel().messageParts!(item!)).toEqual([
-      { kind:'text', text:'Keep\n' }, { kind:'image', resourceId:'img_kept' }
+    expect(createFeishuContextChannel().messageParts!(item!, true)).toEqual([
+      { kind:'text', format:'literal', text:'Keep' }, { kind:'text', text:'\n' },
+      { kind:'image', resourceId:'img_kept' }
     ])
   }
 })
