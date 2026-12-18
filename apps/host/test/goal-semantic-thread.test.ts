@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { crossHostOwner, type CrossHostCleanup } from './helpers/goal-cross-host-fixture.js'
 import { sessionSemanticResumeSourceRuns, type AgentMuxAgentSession } from '@agentmux/core'
+import type { DemandDelegationIntent } from '@agentmux/demand/delegations'
 import { nativeInputCorrelationKey } from '../../../packages/core/src/native-input-correlation.js'
 import { messagePacketDigest } from '../../../packages/core/src/agent-message-federation.js'
 import { GoalDelegationOwner } from '../src/goal-delegation-owner.js'
@@ -68,6 +69,153 @@ async function goal(h: Owner, worker = 'same-session', workerHostId = 'worker-ho
   const report = { operationId: 'report', replyMessageId: 'reply', authorAgentSessionId: worker, grounding: { alignmentRevision: intent.alignmentRevision, summary: 'Evidence delivered', checks: [{ criterionId: 'criterion', outcome: 'met', evidence: ['checks/result.log'], note: '' }] } }
   return { goalId, intent, report }
 }
+
+async function delegatedTicket(name: string) {
+  const host = await semanticOwner(name, ['same-session', 'worker'])
+  const { goalId, intent, report } = await goal(host, 'worker', 'local')
+  const supervisor = { credentials: host.original.credentials }
+  await host.call(null, ['goal', 'confirm', '--goal', goalId, '--revision', '1'])
+  const published = await host.rpc.call('goal.plan.revise', { goalId, revision: {
+    operationId: 'publish', expectedRevision: 0, alignmentRevision: 1,
+    nodes: [{ id: 'original', title: 'Original task', outcome: 'Deliver original evidence', dependsOn: [],
+      criterionIds: ['criterion'], check: 'cat checks/result.log', executor: { hostId: 'local', agentSessionId: 'worker' } }]
+  } }, supervisor)
+  const nodeId = published.plan!.nodes[0]!.id
+  const bind = async (work: DemandDelegationIntent) => {
+    await host.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: work.workerAgentSessionId },
+      operationId: work.operationId, messageId: work.sourceMessageId, threadId: work.threadId, text: work.text,
+      execution: 'immediate', expectedRun: { runId: work.workerRunId } }, supervisor)
+    await vi.waitFor(async () => {
+      const original = await host.rpc.call('message.read', { hostId: 'local', messageId: work.sourceMessageId }, supervisor)
+      expect(original.message?.delivery.state).toBe('delivered')
+    }, { timeout: 5000 })
+    await host.rpc.call('goal.delegation.bind', { goalId, intent: work }, supervisor)
+  }
+  await bind({ ...intent, planNodeId: nodeId })
+  const recheck = (kind: 'execution-ended' | 'takeover') => ({ goalId, revision: {
+    operationId: kind, expectedRevision: 1, alignmentRevision: 1, explanation: { reason: 'Check original execution', evidence: ['checks/run.log'] },
+    recheck: { nodeId, kind, delegationOperationId: intent.operationId, workerRunId: intent.workerRunId }
+  } })
+  return { host, goalId, intent, report, supervisor, recheck, bind }
+}
+
+async function workerActivity(host: Owner) {
+  const previous = (await host.original.store.readMetadata('worker'))!, observedAt = Date.now()
+  await host.original.store.compareAndSwapMetadata(previous, { ...previous, updatedAt: observedAt, semanticStatus: {
+    state: 'working', source: 'native-hook', observedAt, stateEnteredAt: observedAt, currentActivityRevision: 7 } })
+}
+
+it('does not attribute the same resumed activity to two open executions and releases ambiguity after the original report', async () => {
+  const { host, goalId, intent, report, supervisor, bind } = await delegatedTicket('resume-shared')
+  const resumed = await resume(host, 'worker')
+  await bind({ ...intent, operationId: 'second', sourceMessageId: 'second-source', threadId: 'second-thread',
+    text: 'Check the second artifact', workerRunId: resumed.run.runId })
+  await workerActivity(host)
+  const observe = async () => (await host.rpc.call('goal.delegations', { goalId }, supervisor)).responsibility!.executions
+  const rows = await observe()
+  expect(rows).toMatchObject([
+    { execution: { runId: intent.workerRunId }, resumedRunId: resumed.run.runId, binding: 'ambiguous', phase: 'unknown' },
+    { execution: { runId: resumed.run.runId }, binding: 'ambiguous', phase: 'unknown' }
+  ])
+  expect(rows[1]).not.toHaveProperty('resumedRunId')
+  await host.call('worker', ['goal', 'report', '--input', '-'], { goalId, operationId: intent.operationId, report })
+  expect(await observe()).toMatchObject([
+    { execution: { runId: intent.workerRunId }, phase: 'report-review' },
+    { execution: { runId: resumed.run.runId }, phase: 'executing', binding: 'confirmed' }
+  ])
+  expect(host.native.input).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the original Ticket while a semantically resumed worker reports and the Supervisor tries to reopen it', async () => {
+  const { host, goalId, intent, report, supervisor, recheck } = await delegatedTicket('resume-race')
+  const resumed = await resume(host, 'worker')
+  await workerActivity(host)
+  const observed = await host.call('same-session', ['goal', 'delegations', '--goal', goalId])
+  expect(observed.observations[0].workerRun).toEqual({ runId: intent.workerRunId, state: 'exited' })
+  expect(observed.responsibility.executions[0]).toMatchObject({ execution: { runId: intent.workerRunId }, phase: 'executing',
+    resumedRunId: resumed.run.runId, observation: { process: 'running', semantic: 'active' }, nextOwner: { kind: 'worker' } })
+  const reply = host.client().replyToMessage.bind(host.client())
+  const competing = vi.spyOn(host.client(), 'replyToMessage').mockImplementationOnce(async (...args) => {
+    await expect(host.rpc.call('goal.plan.revise', recheck('execution-ended'), supervisor)).rejects.toThrow(/resumed/)
+    const receipt = await reply(...args)
+    await expect(host.rpc.call('goal.plan.revise', recheck('takeover'))).rejects.toThrow(/already replied/)
+    return receipt
+  })
+  const sent = await host.call('worker', ['goal', 'report', '--input', '-'], { goalId, operationId: intent.operationId, report })
+  expect(competing).toHaveBeenCalledOnce()
+  expect(sent.delegations).toHaveLength(1)
+  expect(sent.planState.nodes[0]).toMatchObject({ attempts: 1, attempt: { delegationOperationId: intent.operationId, reported: true } })
+  const reported = await host.rpc.call('goal.delegations', { goalId }, supervisor)
+  expect(reported.responsibility!.executions[0]).toMatchObject({ phase: 'report-review', nextOwner: { kind: 'manager' } })
+  await expect(host.rpc.call('goal.plan.revise', recheck('takeover'))).rejects.toThrow(/delivery changed/)
+  const collected = await host.rpc.call('goal.collect', { goalId, operationId: intent.operationId,
+    collection: { operationId: 'collect', replyMessageId: report.replyMessageId } }, supervisor)
+  expect(collected.plan!.revision).toBe(1)
+  expect(collected.delegations[0]).toMatchObject({ workerRunId: intent.workerRunId, report, collection: { replyMessageId: report.replyMessageId } })
+  expect(host.native.input).toHaveBeenCalledOnce()
+  expect(host.native.stop).not.toHaveBeenCalled()
+})
+
+it('retains an unproven successor for inspection and permits only explicit human takeover', async () => {
+  const { host, goalId, intent, supervisor, recheck } = await delegatedTicket('resume-unknown')
+  await resume(host, 'worker')
+  const previous = (await host.original.store.readMetadata('worker'))!
+  const { continuity: _receipt, continuityOperations: _operations, ...unproven } = previous
+  await host.original.store.compareAndSwapMetadata(previous, unproven)
+  const read = await host.rpc.call('goal.delegations', { goalId }, supervisor)
+  expect(read.responsibility!.executions[0]).toMatchObject({ phase: 'unknown', alert: 'unknown', execution: { runId: intent.workerRunId } })
+  await expect(host.rpc.call('goal.plan.revise', recheck('execution-ended'), supervisor)).rejects.toThrow(/unconfirmed/)
+  await expect(host.rpc.call('goal.plan.revise', recheck('takeover'), supervisor)).rejects.toThrow(/person/)
+  const transferred = await host.rpc.call('goal.plan.revise', recheck('takeover'))
+  expect(transferred.plan!.history.at(-1)!.recheck).toEqual({ target: recheck('takeover').revision.recheck,
+    affected: [{ nodeId: transferred.plan!.nodes[0]!.id, delegationOperationId: intent.operationId }] })
+  expect(transferred.planState!.nodes[0]).toMatchObject({ attempts: 1, attempt: null })
+  expect(transferred.delegations[0]!.workerRunId).toBe(intent.workerRunId)
+  expect(host.native.stop).not.toHaveBeenCalled()
+})
+
+it('does not reopen when another semantic resume wins during the successor Run check', async () => {
+  const { host, goalId, intent, supervisor, recheck } = await delegatedTicket('resume-during-check')
+  const previous = await resume(host, 'worker')
+  const { kernel } = host.client() as unknown as typeof host.original.inner
+  kernel.status = async (runId: string) => runId === intent.workerRunId || runId === previous.run.runId
+    ? { ...host.original.run(runId), state: { type: 'exited', code: 0, signal: null } } : host.original.run(runId)
+  const read = host.client().runtimeSubject.bind(host.client())
+  let successor: AgentMuxAgentSession | undefined
+  const during = vi.spyOn(host.client(), 'runtimeSubject').mockImplementation(async (target, knownRun) => {
+    const receipt = await read(target, knownRun)
+    if (target.kind === 'terminal-run' && target.runId === previous.run.runId) {
+      during.mockRestore()
+      successor = await resume(host, 'worker')
+      await workerActivity(host)
+    }
+    return receipt
+  })
+  await expect(host.rpc.call('goal.plan.revise', recheck('execution-ended'), supervisor)).rejects.toThrow(/unconfirmed/)
+  const retained = await host.rpc.call('goal.delegations', { goalId }, supervisor)
+  expect(successor).toBeDefined()
+  expect(retained.responsibility!.executions[0]).toMatchObject({ execution: { runId: intent.workerRunId },
+    resumedRunId: successor!.run.runId, phase: 'executing' })
+  expect(retained.plan!.revision).toBe(1)
+  expect(host.native.input).toHaveBeenCalledOnce()
+})
+
+it.each([false, true])('reopens a genuinely ended original Run once and retains the exact historical receipt (resumed=%s)', async continued => {
+  const { host, goalId, intent, supervisor, recheck } = await delegatedTicket('ended-run')
+  const currentRunId = continued ? (await resume(host, 'worker')).run.runId : intent.workerRunId
+  const { kernel } = host.client() as unknown as typeof host.original.inner
+  kernel.status = async (runId: string) => runId === intent.workerRunId || runId === currentRunId
+    ? { ...host.original.run(runId), state: { type: 'exited', code: 0, signal: null } } : host.original.run(runId)
+  const observed = await host.rpc.call('goal.delegations', { goalId }, supervisor)
+  expect(observed.responsibility!.executions[0]).toMatchObject({ phase: 'ended', alert: 'ended' })
+  expect(observed.responsibility!.executions[0]!.resumedRunId).toBe(continued ? currentRunId : undefined)
+  const request = recheck('execution-ended')
+  const revised = await host.rpc.call('goal.plan.revise', request, supervisor)
+  expect(revised.plan!.history.at(-1)!.recheck).toMatchObject({ target: request.revision.recheck, ended: 'exited' })
+  expect(revised.planState!.nodes[0]).toMatchObject({ attempts: 1, attempt: null })
+  expect(revised.delegations[0]!.workerRunId).toBe(intent.workerRunId)
+  expect((await host.rpc.call('goal.plan.revise', request, supervisor)).plan!.history).toEqual(revised.plan!.history)
+})
 
 async function idleNotifications(h: Owner) {
   const client = h.client(), original = (await h.original.store.readMetadata('same-session'))!

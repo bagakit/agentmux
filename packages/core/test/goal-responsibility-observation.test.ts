@@ -62,6 +62,58 @@ it('keeps unknown and historical activity as original facts without inventing cu
   expect(parse(result(observed)).responsibility!.executions[0]).toMatchObject({ phase: 'unknown', observation: observed })
 })
 
+function resumedWorker() {
+  const run = { runId: 'resumed-worker-run' }, observed = observation(true)
+  observed.subagentSessions!.run = run
+  const nativeHandle = { kind: 'provider', providerId: 'codex', sessionId: 'original-native-session' }
+  return { session: { kind: 'agent', hostId: 'local', agentSessionId: 'worker', run, providerId: 'codex',
+    nativeHandle, nativeBinding: { run, source: 'semantic-resume-target', observedAt: now },
+    continuity: { agentSessionId: 'worker', operationId: 'resume', kind: 'resumed', previousRun: { runId },
+      newRun: run, nativeTarget: { ...nativeHandle } } },
+    run: { ...run, state: 'running', agentSessionId: 'worker' }, observation: observed } as AgentMuxAgentRuntimeStatus
+}
+const interrupted = { execution: references[0]!, inputConfirmed: true, originalRun: { runId, state: 'interrupted' as const } }
+
+it('keeps the original binding and validates resumed child activity against the actual successor Run', () => {
+  const status = resumedWorker()
+  const row = observeGoalExecution(goal, { ...interrupted, status }, now)
+  expect(row).toMatchObject({ execution: references[0], phase: 'executing', resumedRunId: status.run.runId, observation: status.observation })
+  const response = result(status.observation)
+  response.responsibility.executions = [row]
+  expect(parse(response).responsibility!.executions[0]).toEqual(row)
+  for (const resumedRunId of [runId, 'unrelated-run', '']) {
+    response.responsibility.executions = [{ ...row, resumedRunId }]
+    expect(() => parse(response)).toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+  }
+  const { observation: _observation, ...missing } = row
+  response.responsibility.executions = [missing]
+  expect(() => parse(response)).toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+  response.responsibility.executions = [{ ...row, phase: 'ended', alert: 'ended' }]
+  expect(() => parse(response)).toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+  expect(observeGoalExecution(goal, { ...interrupted, status }, now, true)).toMatchObject({ binding: 'ambiguous', phase: 'unknown' })
+})
+
+it('keeps unknown recovery distinct from a confirmed interruption without suppressing original reports', () => {
+  expect(observeGoalExecution(goal, interrupted, now)).toMatchObject({ phase: 'ended', alert: 'ended' })
+  expect(observeGoalExecution(goal, { ...interrupted, unknown: 'Session observation failed' }, now)).toMatchObject({ phase: 'unknown' })
+  for (const change of [
+    (status: AgentMuxAgentRuntimeStatus) => { delete status.session.nativeBinding },
+    (status: AgentMuxAgentRuntimeStatus) => { status.session.agentSessionId = 'namesake' },
+    (status: AgentMuxAgentRuntimeStatus) => { status.session.hostId = 'another-host' },
+    (status: AgentMuxAgentRuntimeStatus) => { status.run.runId = 'unrelated-run' },
+    (status: AgentMuxAgentRuntimeStatus) => { status.session.continuity!.nativeTarget!.sessionId = 'another-native' },
+    (status: AgentMuxAgentRuntimeStatus) => { status.session.continuityOperations = {
+      conflict: { ...status.session.continuity!, operationId: 'conflict', previousRun: { runId: 'other-origin' } } } }
+  ]) {
+    const status = resumedWorker()
+    change(status)
+    const row = observeGoalExecution(goal, { ...interrupted, status }, now)
+    expect(row).toMatchObject({ execution: references[0], phase: 'unknown', alert: 'unknown' })
+    expect(row.observation).toBeUndefined()
+    expect(observeGoalExecution(goal, { ...interrupted, status, report: true }, now).phase).toBe('report-review')
+  }
+})
+
 it('preserves the producer output for every original evidence source and main semantic declaration', () => {
   for (const source of ['terminal-output', 'run-process', 'native-hook', 'native-transcript', 'acp', 'user', 'agentmux'] as const)
     for (const state of ['working', 'waiting', 'done', 'error'] as const) {
