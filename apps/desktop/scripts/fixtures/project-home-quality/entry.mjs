@@ -14,7 +14,7 @@ window.topicsQuality.addRecentTopic = () => {
   const id = 'project-home-recent'
   useAppStore.setState({ sessions: [active, {
     ...active, id, workspacePath: qualityTopics[1].physicalDirectoryPath, label: 'Interviews',
-    status: { ...active.status, state: 'idle' }, updatedAt: active.updatedAt - 60000,
+    status: { state: 'done', source: 'native-hook', observedAt: active.updatedAt, stateEnteredAt: active.updatedAt - 60000 },
     control: { ...active.control, agentSessionId: id, run: { runId: id + '-run' } }
   }] })
 }

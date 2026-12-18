@@ -82,7 +82,7 @@ if (project) {
     }
     if (method==='topic.knowledge.template') {
       const selection=useAppStore.getState().workbenchSpaceSelection, r=params.resource
-      if (params.action!=='preview'||params.spaceId!==selection.spaceId||r.zoneId!==selection.zoneId||r.hostId!==repo.hostId||
+      if (params.action!=='preview'||params.topicId!==undefined||params.spaceId!==selection.spaceId||r.zoneId!==selection.zoneId||r.hostId!==repo.hostId||
         r.workspaceId!==repo.id||r.workspacePath!==repo.path||r.zonePath!==repo.path) throw Error('Unexpected template operation')
       previewed = true
       return {...params,preview:'b'.repeat(64),items:['README.md','refs','outcome'].map(path=>({path,kind:path==='README.md'?'file':'directory',status:'absent'}))}
