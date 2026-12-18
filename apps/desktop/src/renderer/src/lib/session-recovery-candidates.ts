@@ -1,5 +1,6 @@
 import type { AgentSessionRecoveryCandidate, RuntimeEvent, RuntimeSnapshot, SessionControl, SessionSnapshot } from '../../../shared/contracts'
 import { configValuesEqual } from '../../../shared/config-edit'
+import { pickNativeSourceFacts } from '../../../shared/agent-native-source'
 import { agentSessionPresentationIndex } from './session-presentation'
 
 type Candidates = AgentSessionRecoveryCandidate[]
@@ -53,6 +54,29 @@ export function settleRecoveryCandidate(candidates: Candidates, control: Session
   const runId = candidates[position]!.run.runId
   return runId === control.run.runId || runId === successor?.run.runId
     ? candidates.filter((_, index) => index !== position) : candidates
+}
+
+export function advanceRecoveryCandidate(candidates: Candidates, previous: SessionControl, session: Extract<SessionSnapshot, { kind: 'agent' }>): Candidates {
+  const { hostId, agentSessionId, run } = session.control
+  const position = positionOf(candidates, hostId, agentSessionId)
+  if (position === undefined || candidates[position]!.run.runId !== previous.run.runId ||
+    candidates[position]!.updatedAt > session.agentSessionUpdatedAt) return candidates
+  const next = candidates.slice()
+  next[position] = {
+    hostId, agentSessionId, run, workspacePath: session.workspacePath, providerId: session.providerId,
+    executorId: session.executorId, capabilities: session.capabilities, label: session.label,
+    createdAt: session.createdAt, updatedAt: session.agentSessionUpdatedAt, ...pickNativeSourceFacts(session),
+    ...(session.inputEpoch !== undefined ? { inputEpoch: session.inputEpoch } : {}),
+    ...(session.nativeSessionId ? { nativeSessionId: session.nativeSessionId } : {}),
+    ...(session.toolExecution ? { toolExecution: session.toolExecution } : {}),
+    ...(session.workPlacement ? { workPlacement: session.workPlacement } : {}),
+    ...(session.semanticStatus ? { semanticStatus: session.semanticStatus } : {}),
+    ...(session.retainedTaskIdle ? { retainedTaskIdle: true } : {}),
+    ...(session.terminalCapability ? { terminalCapability: session.terminalCapability } : {}),
+    ...(session.continuity ? { continuity: session.continuity } : {}),
+    ...(session.continuityOperations ? { continuityOperations: session.continuityOperations } : {})
+  }
+  return next
 }
 
 export function observeRecoveryCandidate(candidates: Candidates, { hostId, event }: RuntimeEvent): Candidates {

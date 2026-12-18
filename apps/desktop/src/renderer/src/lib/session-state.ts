@@ -40,7 +40,7 @@ import { shallow } from 'zustand/shallow'
 import { applyCapturedTimelineAppendPreview, applyCapturedTimelinePresentation, compactCapturedTimeline,
   type CapturedTimelinePresentation } from './captured-timeline-presentation'
 import { patchSessionTimelines, preserveTimelineInputs } from './session-timeline-patch'
-import { observeRecoveryCandidate } from './session-recovery-candidates'
+import { advanceRecoveryCandidate, observeRecoveryCandidate } from './session-recovery-candidates'
 
 export type SessionViewMode = 'terminal' | 'activity'
 
@@ -1169,6 +1169,8 @@ export function projectRuntimeEvent(
     if (!changed) return { state }
     if (incoming) Object.assign(next, structuredClone(incoming))
     const sessions = replaceSessionPresentationAt(state.sessions, target.position, next)
+    if (!sameProcess && state.recoveryCandidates?.length) state = { ...state,
+      recoveryCandidates: advanceRecoveryCandidate(state.recoveryCandidates, item.control, next) }
     return { state: { ...state, sessions, ...(next.status.state !== 'working' || next.pendingInteraction ||
       !sameRun(item.control.run, next.control.run) || next.semanticStatus?.stateEnteredAt !== item.semanticStatus?.stateEnteredAt
       ? { timelines: clearLiveTool(state.timelines, item.id) } : {}) } }

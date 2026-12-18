@@ -235,6 +235,7 @@ import { activeSteerCount, appendSteer, filterSteers, findSteer, indexSteers, pr
 import { confirmedResumeInputDelivery, confirmedSteerDelivery, needsCapturedDelivery, reconcileDeliveredSteers, usesCapturedSteerDelivery } from './lib/steer-queue-delivery'
 import { membershipHistoryBatches, savedAgentExecutionKey, SessionTimelineDemand, type MembershipHistoryRequests } from './lib/session-membership-history'
 import { membershipRecoveryCandidates, settleRecoveryCandidate } from './lib/session-recovery-candidates'
+import { projectNativeSourceFacts } from '../../shared/agent-native-source'
 import { compactCapturedTimeline } from './lib/captured-timeline-presentation'
 import { archivedInputMatchesSession, readArchivedInputForSession, readWorkbenchInputArchive } from './lib/workbench-input-archive'
 import { browserOperatorForSession } from './lib/browser-operator-identity'
@@ -2741,6 +2742,7 @@ export function recoveryCandidateSession(
     ...(candidate.inputEpoch === undefined ? {} : { inputEpoch: candidate.inputEpoch }),
     providerId: candidate.providerId,
     executorId: candidate.executorId,
+    ...projectNativeSourceFacts(candidate),
     ...(candidate.nativeSessionId === undefined ? {} : { nativeSessionId: candidate.nativeSessionId }),
     capabilities: candidate.capabilities,
     agentSessionUpdatedAt: candidate.updatedAt,
@@ -17250,7 +17252,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return !!view && isSessionSurface(view) && view.phase === 'attached' && view.sessionId === sessionId
     }
     const ownsOriginalView = (state: AppState): boolean => [...retainedOriginalViews].some(view => hasOriginalBinding(state, view))
-    const sameOriginalOwner = (session: SessionSnapshot): boolean => session.id === sessionId &&
+    const sameOriginalOwner = (session: SessionSnapshot): boolean => (session.id === sessionId ||
+      control.kind === 'agent' && session.id === control.agentSessionId) &&
       session.hostId === control.hostId && session.control.hostId === control.hostId &&
       (control.kind === 'agent' ? session.kind === 'agent' && session.control.agentSessionId === control.agentSessionId
         : session.kind === 'terminal' && sessionOwnsControl(session, control))
@@ -17276,8 +17279,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         return result.session
       } else {
         try {
-          const session = await api.sessions.refresh(control)
-          if (!sameOriginalOwner(session)) throw new Error('Session recheck returned another original owner. The original Session and drafts are kept.')
+          const observed = await api.sessions.refresh(control)
+          if (!sameOriginalOwner(observed)) throw new Error('Session recheck returned another original owner. The original Session and drafts are kept.')
+          const session = observed.id === sessionId ? observed : { ...observed, id: sessionId }
           set((state) => {
             const live = state.sessions.find((item) => item.id === sessionId)
             if (!workbenchViewCloseAllowsSession(state.closingWorkbenchViews, sessionId) ||
