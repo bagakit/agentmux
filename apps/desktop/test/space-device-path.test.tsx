@@ -25,6 +25,40 @@ async function search(value: string) {
 }
 afterEach(() => vi.restoreAllMocks())
 
+it.each([false, true])('opens the only worktree matching the displayed path with reversed order %s', async reverse => {
+  const project = folder('local', 'Library', root + '/code')
+  const checkout = (id: string) => ({ ...folder('local', id, root + '/trees/' + id), kind: 'worktree' as const,
+    repoPath: project.path, branch: id })
+  const current = checkout('current')
+  const target = checkout('review')
+  const workspaces = [project, current, target]
+  const select = vi.spyOn(useAppStore.getState(), 'selectWorkspace').mockResolvedValue(undefined)
+  useAppStore.setState({ config: { ...composerConfig, workspaces: reverse ? workspaces.reverse() : workspaces },
+    localHome: root, activeWorkspaceId: current.id, collapsedProjectGroups: {} })
+  await dom.render(<WorkspaceSidebar />)
+  for (const query of ['~/trees/review', target.path, 'Library trees/review']) {
+    await search(query)
+    const result = row('local', project.name)
+    expect(result.querySelector('small')?.textContent).toBe('~/trees/review')
+    await act(async () => result.click())
+    expect(select).toHaveBeenCalledExactlyOnceWith(target.id)
+    expect(path('local', project.name)).toBe('~/trees/review')
+    expect(result.dataset.workspaceId).toBe(target.id)
+    expect(result.hasAttribute('aria-current')).toBe(false)
+    select.mockClear()
+  }
+  for (const query of ['~/trees', 'Library', '']) {
+    await search(query)
+    const result = row('local', project.name)
+    expect(result.querySelector('small')).toBeNull()
+    expect(result.dataset.workspaceId).toBe(current.id)
+    expect(result.getAttribute('aria-current')).toBe('page')
+    await act(async () => result.click())
+    expect(select).toHaveBeenCalledExactlyOnceWith(current.id)
+    select.mockClear()
+  }
+})
+
 it.each([false, true])('keeps same-path devices independent when remote absolute is %s', async absolute => {
   const read = vi.spyOn(api.spaceMounts, 'call').mockResolvedValue({ runtimeId: 'studio', home: root, copyPathsAsAbsolute: absolute } as never)
   const original = { ...config, copyPathsAsAbsolute: !absolute }
