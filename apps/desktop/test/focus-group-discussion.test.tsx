@@ -8,6 +8,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import type { MoteDialogueRead, MoteDialoguePage } from '@agentmux/core/mote-dialogue'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import { copyFocusAgents, focusRecipients, queueFocusQuery } from '../src/renderer/src/lib/focus-selection'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { FocusGroupDiscussion } from '../src/renderer/src/components/FocusGroupDiscussion'
 import { api } from '../src/renderer/src/lib/api'
@@ -43,12 +44,13 @@ function page(input: MoteDialogueRead, ready = true): MoteDialoguePage {
     documentRevision: 'document-original', roleRevision: ready ? 'role-original' : null, current: ready ? mainReference : null, issue: null },
     links: [], incarnation: null, throughSequence: 0, next: null, coverage: 'linked-sources-only', sourceStatus: 'read', sourceIssue: null }
 }
+const actor = (id: string, path: string) => ({ ...composerSession(id), label: 'Task ' + id, workspacePath: path,
+  status: { state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now(), stateEnteredAt: Date.now() },
+  semanticStatus: { state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now(), stateEnteredAt: Date.now() },
+  control: { ...composerSession(id).control, agentSessionId: 'core-' + id } })
+
 beforeEach(async () => {
   const config = { ...composerConfig, workspaces: [project, other, scratchWorkspace], focus: { recentActivityHours: 48 as const } }
-  const actor = (id: string, path: string) => ({ ...composerSession(id), label: 'Task ' + id, workspacePath: path,
-    status: { state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now(), stateEnteredAt: Date.now() },
-    semanticStatus: { state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now(), stateEnteredAt: Date.now() },
-    control: { ...composerSession(id).control, agentSessionId: 'core-' + id } })
   const sessions = [actor('first', project.path), actor('second', project.path), actor('other', other.path),
     { ...actor('main-ui', mote.directoryPath), control: { ...composerSession('main-ui').control, agentSessionId: 'core-main' } }]
   const tabs = Object.fromEntries(sessions.map(session => {
@@ -135,10 +137,151 @@ async function reviewTask(id: string, kind: 'mote' | 'new-agent' | 'existing-age
 }
 async function submitTask() { await click('[data-task-confirm]') }
 
+async function selectCrossProjectAgents() {
+  await dom.render(<GlobalFocusSurface />)
+  await click('[aria-label="Select Task first"]')
+  await click('[aria-label="Select Task other"]')
+}
+
+async function queryEditor() {
+  await click('.focus-batch [aria-label="Send query to selected Agents"]')
+  const editor = document.querySelector<HTMLTextAreaElement>('.focus-workspace-stage textarea')!
+  expect(document.activeElement).toBe(editor)
+  return editor
+}
+
+async function editQuery(editor: HTMLTextAreaElement, text: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, text)
+    editor.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+it('Focus selection copies only checked Core links once, then Escape clears without navigation', async () => {
+  const write = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const before = useAppStore.getState()
+  await selectCrossProjectAgents()
+  const first = document.querySelector<HTMLButtonElement>('button.focus-context[data-session-id="first"]')!
+  await act(async () => {
+    first.focus()
+    first.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true }))
+  })
+  await click('[data-copy-selected]')
+  expect(write.mock.calls).toEqual([['amux://agent/core-first\namux://agent/core-other']])
+  expect(document.querySelectorAll('.focus-derive-selection input:checked')).toHaveLength(2)
+  const editor = await queryEditor()
+  await editQuery(editor, 'Keep this draft')
+  await actionKey(editor, 'Escape')
+  expect(document.querySelectorAll('.focus-derive-selection input:checked')).toHaveLength(2)
+  expect((await queryEditor()).value).toBe('Keep this draft')
+  await actionKey(document.activeElement as HTMLElement, 'Escape')
+  const input = document.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
+  await actionKey(input, 'Escape')
+  expect(document.querySelector('.focus-batch')).toBeTruthy()
+  await actionKey(first, 'Escape')
+  expect(document.querySelectorAll('.focus-derive-selection input:checked')).toHaveLength(0)
+  expect(document.querySelector('.focus-batch')).toBeNull()
+  expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
+  expect(useAppStore.getState().agentSteerQueues).toEqual({})
+})
+
+it('Focus selection delivers independent ordinary conversation inputs and preserves original drafts', async () => {
+  const before = useAppStore.getState()
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (control, _text, submissionId) => {
+    if (control.kind !== 'agent') throw Error('Expected a configured Agent control')
+    const key = { kind: 'prompt' as const, agentSessionId: control.agentSessionId, expectedRun: control.run, submissionId }
+    const ref = { key, waitGeneration: 1 }
+    return { key, ref, persistence: 'confirmed', status: 'waiting', observation: 'rejoin-needed', admission: null,
+      control: { ref, state: 'enabled', at: 1, waiting: { phase: 'session', reason: 'native-session-starting', wake: 'session-restored' } } } as const
+  })
+  useAppStore.setState({ sendQueuedAgentSteer })
+  await selectCrossProjectAgents()
+  const editor = await queryEditor()
+  const send = document.querySelector<HTMLButtonElement>('.focus-workspace-stage .derive-recipient__actions button')!
+  expect(send.disabled).toBe(true)
+  const text = '  Report status\nwith evidence.  '
+  await editQuery(editor, text)
+  expect(submit).not.toHaveBeenCalled()
+  await act(async () => {
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }))
+    send.click()
+  })
+  await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(2))
+  const state = useAppStore.getState()
+  expect(Object.keys(state.agentSteerQueues).sort()).toEqual(['first', 'other'])
+  const ids = new Set()
+  for (const id of ['first', 'other']) {
+    const entry = state.agentSteerQueues[id]![0]!
+    ids.add(entry.operationId)
+    const target = before.sessions.find(session => session.id === id)!
+    if (target.kind !== 'agent') throw Error('Expected Agent')
+    const call = submit.mock.calls.find(([control]) => control.kind === 'agent' && control.agentSessionId === target.control.agentSessionId)!
+    expect(call.slice(0, 4)).toEqual([target.control, text, entry.operationId,
+      { expectedRun: target.control.run, admissionIntent: { kind: 'session-conversation' } }])
+    expect(entry.focusTask).toBeUndefined()
+    expect(state.agentSteerQueues[id]).toHaveLength(1)
+  }
+  expect(ids.size).toBe(2)
+  expect(state.agentComposerDrafts).toBe(before.agentComposerDrafts)
+  expect(state.agentFocus).toBe(before.agentFocus)
+})
+
+it('Focus selection never redirects a replaced presentation or drops its healthy neighbor', async () => {
+  const before = useAppStore.getState()
+  await selectCrossProjectAgents()
+  const editor = await queryEditor()
+  await editQuery(editor, 'Originals only')
+  await act(async () => useAppStore.setState({ sessions: before.sessions.map(session => session.id === 'first' && session.kind === 'agent'
+    ? { ...session, control: { ...session.control, agentSessionId: 'replacement' } } : session) }))
+  await click('.focus-workspace-stage .derive-recipient__actions button')
+  expect(Object.keys(useAppStore.getState().agentSteerQueues)).toEqual(['other'])
+  expect(useAppStore.getState().sendQueuedAgentSteer).toHaveBeenCalledOnce()
+  const rows = document.querySelectorAll('.focus-query-agents li')
+  expect(rows[0]?.textContent).toContain('Not queued')
+  expect(rows[1]?.textContent).toContain('Queued')
+  expect(editor.value).toBe('Originals only')
+  expect(editor.readOnly).toBe(true)
+})
+
+it('Focus selection extends across the displayed group in one Shift-click, including the middle row', async () => {
+  const before = useAppStore.getState()
+  const extra = actor('extra', project.path)
+  const tab = createWorkbenchTab('tab-extra', { kind: 'agent', phase: 'attached', regionId: 'region-extra', workspaceId: project.id, sessionId: extra.id })
+  useAppStore.setState({ sessions: [...before.sessions, extra], tabs: { ...before.tabs, [tab.id]: tab },
+    layouts: { ...before.layouts, [project.id]: createWorkspaceLayout('group-' + project.id, ['tab-first', 'tab-second', tab.id]) } })
+  await dom.render(<GlobalFocusSurface />)
+  const grid = document.querySelector('[aria-label="Select Task first"]')!.closest('.focus-context-group__cards')!
+  const boxes = [...grid.querySelectorAll<HTMLInputElement>('.focus-derive-selection input')]
+  expect(boxes.length).toBeGreaterThanOrEqual(3)
+  await act(async () => boxes[0]!.click())
+  await act(async () => boxes[2]!.dispatchEvent(new MouseEvent('click', { shiftKey: true, bubbles: true })))
+  expect(boxes.slice(0, 3).map(node => node.checked)).toEqual([true, true, true])
+  expect(document.querySelector<HTMLInputElement>('[aria-label="Select Task other"]')?.checked).toBe(false)
+  await act(async () => boxes[1]!.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
+  expect(document.querySelector('[aria-label="Actions for 3 selected Agents"]')).toBeTruthy()
+  expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
+})
+
+it.each([0, 1000])('Focus selection sends once per original identity with %i unrelated presentations and no source reads', async count => {
+  const before = useAppStore.getState()
+  const first = composerSession('first')
+  const agent = { contextId: 'first', name: 'First', sid: 'core-first', hostId: 'local' }
+  const agents = focusRecipients(new Map([['first', agent], ['alias', { ...agent, contextId: 'alias' }]]))
+  const write = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const extra = Array.from({ length: count }, (_, i) => ({ ...first, id: 'unrelated-' + i }))
+  useAppStore.setState({ sessions: [...extra, ...before.sessions] })
+  await copyFocusAgents(agents)
+  const sources = new Proxy([], { get() { throw Error('unrelated source read') } })
+  const results = queueFocusQuery(agents, 'Just once', sources, vi.fn())
+  expect([...results.values()]).toEqual(['Queued'])
+  expect(before.sendQueuedAgentSteer).toHaveBeenCalledOnce()
+  expect(write.mock.calls).toEqual([['amux://agent/core-first']])
+})
+
 it('routes checked cards to the full cross-project Derive selection and keeps the unchecked card menu individual', async () => {
   await dom.render(<GlobalFocusSurface />)
-  await click('[aria-label="Select Task first for Derive"]')
-  await click('[aria-label="Select Task other for Derive"]')
+  await click('[aria-label="Select Task first"]')
+  await click('[aria-label="Select Task other"]')
   async function openMenu(id: string, keyboard = false) {
     const card = document.querySelector<HTMLButtonElement>(`button.focus-context[data-session-id="${id}"]`)!
     expect(card).toBeTruthy()
@@ -150,12 +293,12 @@ it('routes checked cards to the full cross-project Derive selection and keeps th
     return card
   }
   const first = await openMenu('first', true)
-  expect(document.querySelector('[aria-label="Derive from 2 selected Agents"]')).toBeTruthy()
+  expect(document.querySelector('[aria-label="Actions for 2 selected Agents"]')).toBeTruthy()
   expect(document.querySelector('[data-agent-session-id="first"][role="menu"]')).toBeNull()
   await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
   await vi.waitFor(() => expect(document.activeElement).toBe(first))
   await openMenu('second')
-  expect(document.querySelector('[aria-label="Derive from 2 selected Agents"]')).toBeNull()
+  expect(document.querySelector('[aria-label="Actions for 2 selected Agents"]')).toBeNull()
   expect(document.querySelector('[role="menu"]')?.textContent).toContain('Task second')
   await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
   await openMenu('other')
@@ -730,8 +873,8 @@ it('keeps the checked cross-project scope when choosing an existing Agent by Hos
     control: { ...composerSession('remote').control, hostId: 'remote-host', agentSessionId: 'core-second' } }
   useAppStore.setState({ sessions: [...before.sessions, remote] })
   await dom.render(<GlobalFocusSurface />)
-  await click('[aria-label="Select Task first for Derive"]')
-  await click('[aria-label="Select Task other for Derive"]')
+  await click('[aria-label="Select Task first"]')
+  await click('[aria-label="Select Task other"]')
   const card = document.querySelector<HTMLElement>('button.focus-context[data-session-id="first"]')!
   await act(async () => card.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
   await reviewTask('organize', 'existing-agent')
@@ -798,7 +941,7 @@ function forkSessions() {
 
 async function singleAgentMenu() {
   await dom.render(<GlobalFocusSurface />)
-  await click('[aria-label="Select Task first for Derive"]')
+  await click('[aria-label="Select Task first"]')
   await click('[aria-label="Project preferences · Project"]')
   expect(document.querySelector('[data-mote-task-action-id="analyze"]')).toBeTruthy()
   const trigger = document.querySelector<HTMLElement>('[data-focus-source-actions]')!

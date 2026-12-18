@@ -5,6 +5,10 @@ import { resolve, relative } from 'node:path'
 import base from './vitest.focus-project-appearance.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations = {
+  'skip-selection-range': ['renderer/src/components/FocusContextCards.tsx', 'extend && anchor.current &&', 'false && anchor.current &&'],
+  'copy-display-id': ['renderer/src/lib/focus-selection.ts', 'formatSessionAddress(agent.sid)', 'formatSessionAddress(agent.contextId)'],
+  'keep-checked': ['renderer/src/components/FocusSelectionTools.tsx', 'event.preventDefault()\n      clear()', 'event.preventDefault()'],
+  'skip-second-query': ['renderer/src/lib/focus-selection.ts', 'if (queued) results.set(agent,', 'if (queued) break; if (queued) results.set(agent,'],
   'skip-review': ['renderer/src/components/AgentTaskAction.tsx', 'if (review) { review.open(action.id); return }', 'if (false) { review.open(action.id); return }'],
   'forget-shared-project': ['renderer/src/components/FocusGroupDiscussion.tsx', 'members.length === keys.size ? sharedTaskProject(projects, members)', 'false ? sharedTaskProject(projects, members)'],
   'lose-reviewed-instruction': ['renderer/src/components/AgentTaskAction.tsx', 'handoff(reviewed, button, editValue)', 'handoff(reviewed, button)'],

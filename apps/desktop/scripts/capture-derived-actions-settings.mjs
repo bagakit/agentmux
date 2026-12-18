@@ -17,7 +17,7 @@ await build({ configFile: false, root: fixture, base: './', logLevel: 'error', w
 const electron = createRequire(join(desktop, 'package.json'))('electron')
 const logs = [], exit = await new Promise((done, reject) => {
   const child = spawn(electron, [join(fixture, 'main.cjs')], { cwd: root,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, DERIVED_VISUAL_ROOT: directory, DERIVED_VISUAL_HTML: join(output, 'index.html') }, stdio: ['ignore', 'pipe', 'pipe'] })
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, DERIVED_FOCUS_PRESETS: process.argv.includes('--focus-presets') ? '1' : '0', DERIVED_VISUAL_ROOT: directory, DERIVED_VISUAL_HTML: join(output, 'index.html') }, stdio: ['ignore', 'pipe', 'pipe'] })
   const timeout = setTimeout(() => child.kill('SIGTERM'), 90000)
   child.once('close', () => clearTimeout(timeout))
   child.stdout.on('data', data => logs.push(data)); child.stderr.on('data', data => logs.push(data)); child.on('error', reject); child.on('close', done)

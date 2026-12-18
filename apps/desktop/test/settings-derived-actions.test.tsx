@@ -4,6 +4,8 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { tmpdir } from 'node:os'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
+import { AGENT_TASK_PRESETS } from '@agentmux/core/agent-derived-actions'
+import { agentTaskPresetPrompt } from '../src/renderer/src/lib/agent-task-presets'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -33,11 +35,35 @@ async function save() {
   for (let tries = 0; tries < 300 && pane().querySelector('.settings-pane-actions [role="status"]')?.textContent?.includes('Saving'); tries++) await act(async () => { await new Promise(done => setTimeout(done, 10)) })
 }
 
+it('Focus presets expose original task instructions and save only the chosen multiple-source copy', async () => {
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
+  for (const { id, label } of AGENT_TASK_PRESETS) {
+    const item = row(`preset:${id}`)
+    expect(item?.textContent).toContain(label)
+    await act(async () => item.click())
+    expect(pane().querySelector('.derived-actions__preset-text')?.textContent).toBe(agentTaskPresetPrompt(id, 'new-agent'))
+    expect(pane().querySelector('[data-derived-editor] input')).toBeNull()
+  }
+  await act(async () => button('Mote').click())
+  const instruction = agentTaskPresetPrompt('learn', 'mote')
+  expect(pane().querySelector('.derived-actions__preset-text')?.textContent).toBe(instruction)
+  await act(async () => button('Customize a copy').click())
+  expect((await f.disk()).agentDerivedActions).toBeUndefined()
+  expect(pane().querySelector<HTMLInputElement>('input[value="multiple"]')?.checked).toBe(true)
+  await fill(pane().querySelector<HTMLInputElement>('.derived-actions__name input')!, 'My review')
+  await save()
+  expect((await f.disk()).agentDerivedActions).toEqual({ actions: [
+    { id: expect.any(String), label: 'My review', instruction, base: 'new-agent', sourceCount: 'multiple' }
+  ] })
+  await act(async () => row('preset:learn').click())
+  expect(pane().querySelector('.derived-actions__preset-text')?.textContent).toBe(agentTaskPresetPrompt('learn', 'new-agent'))
+})
+
 it('lists the official actions read only and saves a hidden one without touching other settings', async () => {
   await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
-  expect([...pane().querySelectorAll<HTMLElement>('[data-derived-action-id]')].map(item => item.dataset.derivedActionId)).toEqual(['take-over', 'fork', 'pass-on-experience'])
+  expect([...pane().querySelectorAll<HTMLElement>('[data-derived-action-id]')].map(item => item.dataset.derivedActionId)).toEqual(['take-over', 'fork', 'pass-on-experience', 'preset:organize', 'preset:analyze', 'preset:learn'])
   const count = () => pane().querySelector('.settings-resource-count')?.textContent
-  expect(count()).toBe('3 editable actions')
+  expect(count()).toBe('6 actions')
   await act(async () => row('pass-on-experience').click())
   expect(pane().querySelector('[data-derived-editor="pass-on-experience"] textarea')).toBeNull()
   const before = await f.disk()
@@ -45,7 +71,7 @@ it('lists the official actions read only and saves a hidden one without touching
   await save()
   const after = await f.disk()
   expect(after.agentDerivedActions).toEqual({ hidden: ['pass-on-experience'] })
-  expect(count()).toBe('3 editable actions')
+  expect(count()).toBe('6 actions')
   expect({ ...after, agentDerivedActions: undefined }).toEqual({ ...before, agentDerivedActions: undefined })
   // Showing it again returns to the default, which is not written to disk at all.
   await act(async () => pane().querySelector<HTMLInputElement>('[data-derived-editor="pass-on-experience"] input[type="checkbox"]')!.click())

@@ -10,7 +10,7 @@ app.whenReady().then(async()=>{try{
   const read=source=>win.webContents.executeJavaScript(source)
   async function until(label,predicate){const end=Date.now()+12000;do{if(await predicate())return;await new Promise(done=>setTimeout(done,30))}while(Date.now()<end);throw new Error('Private collection scene did not settle: '+label)}
   const painted=()=>read(`(async()=>{await Promise.allSettled(document.getAnimations().filter(a=>a.playState==='running'&&Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a=>a.finished));await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))})()`)
-  async function shot(file,state){await painted();const bytes=(await win.webContents.capturePage()).toPNG();assert.ok(bytes.length>0);await fs.writeFile(path.join(evidence,file),bytes);result.frames.push({file,state})}
+  async function shot(file,state){await painted();const bytes=selectionMode?Buffer.from((await win.webContents.debugger.sendCommand('Page.captureScreenshot',{format:'png',fromSurface:true})).data,'base64'):(await win.webContents.capturePage()).toPNG();assert.ok(bytes.length>0);await fs.writeFile(path.join(evidence,file),bytes);result.frames.push({file,state})}
   const resize=async width=>{await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride',{width,height:960,deviceScaleFactor:1,mobile:false});await painted()}
   async function mode(value){await read(`collectionProof.mode(${JSON.stringify(value)})`);await until('actual mode '+value,()=>read(`document.querySelector('.global-focus-surface')?.dataset.focusTopicPresentation===${JSON.stringify(value)}`));await painted()}
   async function click(selector) {
@@ -217,23 +217,76 @@ app.whenReady().then(async()=>{try{
     const first = 'button.focus-context[data-session-id="task1"]'
     const point = await read(`(()=>{const n=document.querySelector('${first}');n.scrollIntoView({block:'nearest'});const r=n.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
     for (const type of ['mousePressed','mouseReleased']) await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type,...point,button:'right',buttons:type==='mousePressed'?2:0,clickCount:1})
-    const menu = '[role="dialog"][aria-label="Derive from 2 selected Agents"]'
+    const menu = '[role="dialog"][aria-label="Actions for 2 selected Agents"]'
     await until('full selection actions',()=>read(`!!document.querySelector(${JSON.stringify(menu + ' [data-mote-task-action-id="organize"]')})`))
     for (const type of ['keyDown','keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9})
     assert.equal(await read(`!!document.activeElement?.closest(${JSON.stringify(menu)}) && document.activeElement.matches('button')`),true,'Tab reaches the Derive controls')
     const appearance = () => read('document.documentElement.dataset.appearance')
-    const columns = () => read(`getComputedStyle(document.querySelector(${JSON.stringify(menu + ' .derive-panel__columns')})).gridTemplateColumns.split(' ').length`)
+    // Derive previews use a top-layer popover. Check what the user can see beside the menu.
+    const sideBySide = () => read(`(()=>{const m=document.querySelector(${JSON.stringify(menu)}),p=m.querySelector('.derive-panel__preview:popover-open');if(!p)return false
+      const a=m.getBoundingClientRect(),b=p.getBoundingClientRect()
+      return b.width>0 && b.right<=innerWidth && b.left>=0 && (b.left>=a.right-6 || b.right<=a.left+6)})()`)
     assert.equal(await appearance(),'dark')
-    assert.equal(await columns(),2)
+    await until('wide preview beside actions',sideBySide)
     await shot('selection-menu-wide-dark.png','Right-click an Agent checked alongside an Agent in another group')
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
     await resize(420)
     await read("collectionProof.theme('light', 'graphite')")
     assert.equal(await appearance(),'light')
-    assert.equal(await columns(),1)
+    await until('light menu surface painted',()=>read(`(()=>{const fill=document.createElement('canvas').getContext('2d')
+      fill.fillStyle=getComputedStyle(document.querySelector('${menu}')).backgroundColor
+      fill.fillRect(0,0,1,1)
+      return fill.getImageData(0,0,1,1).data[1]>170})()`))
+    await until('narrow single pane',async()=>!await sideBySide() && await read(`!!document.querySelector(${JSON.stringify(menu + ' .derive-panel[data-derive-compact]')})`))
     await shot('selection-menu-narrow-light.png','Same selection at narrow width with reduced motion')
     for (const type of ['keyDown','keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
     await until('Escape returns the original selected card',()=>read(`document.activeElement?.matches('${first}') && !document.querySelector(${JSON.stringify(menu)})`))
+    const escape=async()=>{for(const type of ['keyDown','keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27})}
+    const derive = '.focus-batch [aria-label="Derive from selected Agents"]'
+    await click(derive)
+    await until('toolbar offers the checked group presets',()=>read("document.querySelectorAll('.focus-derive-menu [data-mote-task-action-id]').length===3"))
+    await shot('selection-derive-light.png','Opened Derive from the footer without opening an Agent')
+    await escape()
+    await until('return to Derive',()=>read(`document.activeElement?.matches('${derive}')`))
+    await click('.focus-batch [aria-label="Send query to selected Agents"]')
+    await until('query editor',()=>read("document.activeElement?.matches('.focus-workspace-stage textarea')"))
+    await win.webContents.debugger.sendCommand('Input.insertText',{text:'请分别说明当前进展、遇到的阻塞和下一步计划。'})
+    const covered=()=>read("getComputedStyle(document.querySelector('.focus-batch')).visibility==='hidden'")
+    assert.equal(await covered(),true)
+    await shot('selection-query-narrow-light.png','Narrow query with checked recipients')
+    await escape()
+    await until('query closes separately',()=>read("!document.querySelector('.focus-workspace-stage textarea') && !!document.querySelector('.focus-batch')"))
+    await until('return keyboard focus to uncovered send button',()=>read("document.activeElement.matches('.focus-batch__query')"))
+    await resize(1200)
+    await read("collectionProof.theme('dark', 'graphite')")
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:10,y:10})
+    await shot('selection-toolbar-dark.png','Checked Agents and selection actions')
+    const rightClick=async()=>{
+      const spot=await read(`(()=>{const n=document.querySelector('${first}');n.scrollIntoView({block:'nearest'});const r=n.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+      for(const type of ['mousePressed','mouseReleased']) await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type,...spot,button:'right',buttons:type==='mousePressed'?2:0,clickCount:1})
+      await until('checked card menu',()=>read("!!document.querySelector('[data-copy-selected]')"))
+    }
+    await rightClick()
+    await click('[data-copy-selected]')
+    await until('copy both original links',()=>read("collectionProof.facts().headingTransport.clipboard.length===1"))
+    assert.deepEqual(await read('collectionProof.facts().headingTransport.clipboard'),['amux://agent/canonical-task1\namux://agent/canonical-task5'])
+    await rightClick()
+    await click('[data-query-selected]')
+    await until('retained query editor',()=>read("document.activeElement?.matches('.focus-workspace-stage textarea') && document.activeElement.value.includes('当前进展')"))
+    assert.equal(await covered(),true)
+    await shot('selection-query-wide-dark.png','Reopen the original query from the context menu')
+    await click('.focus-workspace-stage .derive-recipient__actions button')
+    await until('partial delivery',()=>read("document.querySelector('.focus-query-agents')?.textContent.includes('Check conversation')"))
+    assert.equal(await covered(),true)
+    await shot('selection-receipts-dark.png','One queue admission and one missing Host receipt')
+    const submitted=await read('collectionProof.facts().submissions')
+    assert.deepEqual(submitted.map(item=>item.id),['task1','task5'])
+    assert.equal(new Set(submitted.map(item=>item.operation)).size,2)
+    assert.ok(submitted.every(item=>item.text==='请分别说明当前进展、遇到的阻塞和下一步计划。'))
+    await escape()
+    await until('return to the task list',()=>read("!document.querySelector('.focus-workspace-stage textarea')"))
+    await escape()
+    await until('clear all checkboxes',()=>read("!document.querySelector('.focus-batch, .focus-derive-selection input:checked')"))
     result.after=await read('collectionProof.facts()')
     for (const key of ['sameSessions','sameTabs','sameLayouts','sameDrafts','sameFocus']) assert.equal(result.after[key],true,key)
     assert.deepEqual(result.after.controls,{stop:0,resume:0,write:0,launchAgent:0,interrupt:0})

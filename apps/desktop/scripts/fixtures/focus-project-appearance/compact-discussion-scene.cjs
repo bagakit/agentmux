@@ -126,7 +126,7 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   assert.equal(await read(`document.querySelector('${menu} .agent-task-source-count').textContent.includes('2 Agents')`), true)
   await frame('dark-derive-multiselect-1440.png','Two checked original cards feed the one group Derive menu','menu')
   await close()
-  await click('[aria-label^="Clear Derive selection"]')
+  await click('[aria-label^="Clear selection"]')
   await open()
   assert.equal(await read(`document.querySelectorAll('${menu} input,${menu} [data-focus-project-appearance],${menu} .focus-project-preferences__actions').length`),0,'Default actions are not a settings form')
   assert.equal(await read(`document.querySelector('${menu} [aria-label="Project appearance"]').getAttribute('aria-expanded')`),'false')

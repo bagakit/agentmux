@@ -593,6 +593,51 @@ it('different original Runtimes with the same raw SID remain separate ordinary c
   expect(dom.container.querySelector('[aria-label="Original project Agents"]')).toBeNull()
 })
 
+it('Focus selection sends to the mounted original and local Agent independently even with one shared SID', async () => {
+  const f = await fixture({ foreign: true })
+  await f.settle(2)
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(sourceProjectionObservation.value?.contexts[0]?.access?.observation).toBe('current')
+    expect(cardWith('真正远端的独立任务').textContent).toContain(foreignRecap)
+  }, { timeout: 10000 })
+  const clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const submit = vi.fn().mockResolvedValue(undefined)
+  const before = useAppStore.getState()
+  cleanup.push(() => {
+    clipboard.mockRestore()
+    useAppStore.setState({ sendQueuedAgentSteer: before.sendQueuedAgentSteer })
+  })
+  await act(async () => useAppStore.setState({ sendQueuedAgentSteer: submit }))
+  for (const name of [localName, '真正远端的独立任务']) {
+    const choices = [...document.querySelectorAll<HTMLInputElement>('.focus-derive-selection input')]
+    const box = choices.find(item => item.getAttribute('aria-label') === 'Select ' + name)
+    expect(box, `Select ${name}`).toBeDefined()
+    await act(async () => box!.click())
+  }
+  const click = (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click())
+  await click('.focus-batch [aria-label="Copy Agent links"]')
+  const runtimeId = f.d.owner.runtimeId
+  expect(clipboard.mock.calls).toEqual([[`amux://agent/${SID}\n${JSON.stringify({ runtimeId, agentSessionId: SID })}`]])
+  await click('.focus-batch__query')
+  const editor = document.querySelector<HTMLTextAreaElement>('.focus-workspace-stage textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, 'Two originals')
+    editor.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click('.focus-workspace-stage .derive-recipient__actions button')
+  const state = useAppStore.getState()
+  expect(submit).toHaveBeenCalledTimes(2)
+  expect(state.agentSteerQueues[SID]).toHaveLength(1)
+  expect(state.agentSteerQueues[SID]![0]!.originalMember).toBeUndefined()
+  const remote = state.agentSteerQueues[originalSourceInputOwnerKey(runtimeId, SID)]
+  expect(remote).toHaveLength(1)
+  expect(remote![0]!.originalMember?.target).toMatchObject({ runtimeId, agentSessionId: SID,
+    reference: f.target.reference, regionId: f.admitted.address.regionId })
+  expect(remote![0]!.text).toBe('Two originals')
+  expect(state.agentComposerDrafts).toBe(before.agentComposerDrafts)
+})
+
 it('keeps the real foreign Source projection through unrelated file metadata and consumes its next original name', async () => {
   const f = await fixture({ foreign: true }); await f.settle(2)
   await vi.waitFor(async () => {

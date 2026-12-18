@@ -32,6 +32,25 @@ app.whenReady().then(async () => {
     await win.loadFile(process.env.DERIVED_VISUAL_HTML)
     await ready('Boolean(window.derivedVisual && document.querySelector(\'[data-settings-pane="derived-actions"] [data-derived-action-id="take-over"]\'))')
     win.showInactive()
+    if (process.env.DERIVED_FOCUS_PRESETS === '1') {
+      await click('[data-derived-action-id="preset:organize"]')
+      await ready("!!document.querySelector('.derived-actions__preset-text')?.textContent.trim()")
+      await capture('settings-organize-dark', 1250, 900)
+      await click('[data-derived-action-id="preset:learn"]')
+      const earlier = await evaluate("document.querySelector('.derived-actions__preset-text').textContent")
+      await click('[aria-label="Preview recipient"] button:last-child')
+      assert.notEqual(await evaluate("document.querySelector('.derived-actions__preset-text').textContent"), earlier)
+      await capture('settings-experience-dark', 1250, 900)
+      await evaluate('derivedVisual.appearance("light")')
+      win.setContentSize(560, 860); await wait(300)
+      if (!await evaluate("document.querySelector('.derived-actions__preset-text')?.checkVisibility()")) await click('[data-derived-action-id="preset:learn"]')
+      await capture('settings-experience-narrow-light', 560, 860)
+      await click('[aria-label="Preset instruction"] .derived-actions__actions button')
+      await ready("document.querySelector('input[value=multiple]')?.checked")
+      await capture('settings-copy-narrow-light', 560, 860)
+      receipt.complete = true
+      return
+    }
     await capture('settings-official-dark', 1250, 900)
     await click('[data-derived-action-id="review-this-work"]')
     await capture('settings-custom-dark', 1250, 900)
@@ -163,6 +182,8 @@ app.whenReady().then(async () => {
     await capture('settings-prompt-provider-menu-narrow-light', 560, 860)
     receipt.complete = true
   } catch (error) { receipt.complete = false; receipt.failure = { message: error instanceof Error ? error.message : String(error) } }
-  writeFileSync(join(directory, 'capture.json'), JSON.stringify(receipt, null, 2))
-  app.quit()
+  finally {
+    writeFileSync(join(directory, 'capture.json'), JSON.stringify(receipt, null, 2))
+    app.quit()
+  }
 })

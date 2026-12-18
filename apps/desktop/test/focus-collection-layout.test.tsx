@@ -708,7 +708,7 @@ it('recovers the project rank from its exact original task time when the resumed
 
 it('releases pointer focus on a Derive checkbox and resumes holding it for the keyboard', async () => {
   const { firstProject, at, before } = await independentContainerScene()
-  const box = host.querySelector<HTMLInputElement>('[aria-label="Select Task project for Derive"]')!
+  const box = host.querySelector<HTMLInputElement>('[aria-label="Select Task project"]')!
   const pointer = (type: string) => box.dispatchEvent(new PointerEvent(type, { bubbles: true }))
   const activity = (id: string, delta: number) => act(async () => useAppStore.setState({ sessions: before.sessions.map(row =>
     row.id === id && row.kind === 'agent' ? { ...row, semanticStatus: { ...row.semanticStatus!, stateEnteredAt: at + delta } } : row) }))
@@ -1211,7 +1211,7 @@ it('prepares one original Collection Topic across sources, repeating the same cr
 it('reuses the exact original Topic Zone for checked sources in one Topic of a larger Collection', async () => {
   const original = useAppStore.getState(), create = vi.spyOn(api.topics, 'call')
   await render()
-  for (const id of ['a1', 'a2']) await clickDerive(`[aria-label="Select Task ${id} for Derive"]`)
+  for (const id of ['a1', 'a2']) await clickDerive(`[aria-label="Select Task ${id}"]`)
   expect(await reviewCollectionTask()).toContain(topicBy('a').title)
   await clickDerive('[data-task-confirm]')
   expect(create).not.toHaveBeenCalled()

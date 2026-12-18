@@ -43,6 +43,14 @@ const candidate = { ...config, workspaces: [scratch, project], focus: { recentAc
 mountThemeRuntime(window, candidate.appearance ?? {})
 api.scratch.listTopics = async () => topics
 api.workspaces.listBranches = async id => ({ kind: 'not-git-repository', workspaceId: id, branches: [] })
+const submissions = []
+if (new URLSearchParams(location.search).get('proofMode') === 'selection-menu') {
+  useAppStore.setState({ sendQueuedAgentSteer: async (id, operation) => {
+    const entry = useAppStore.getState().agentSteerQueues[id].find(item => item.operationId === operation)
+    submissions.push({ id, text: entry.text, operation })
+    if (id === 'task5') throw new Error('No response from the original Host.')
+  } })
+}
 const controls = { stop: 0, resume: 0, write: 0, launchAgent: 0, interrupt: 0 }
 const headingTransport = { clipboard: [], topicReads: [], topicWrites: [], appearanceReads: [], avatarWrites: [], iconWrites: [], reveals: [], terminalOpens: [], workspaceSelections: [] }
 api.ui.writeClipboardText = async text => { headingTransport.clipboard.push(text) }
@@ -108,7 +116,7 @@ window.collectionProof = {
   },
   headingTargets() { return { category: { title: categories[0].title, link: formatSpaceAddress({ spaceId: categories[0].spaceId }), subject: { hostId: categories[0].hostId, categoryId: categories[0].categoryId, spaceId: categories[0].spaceId }, preset: 'book' },
     secondCategory: { title: categories[1].title, link: formatSpaceAddress({ spaceId: categories[1].spaceId }) }, projectPath: project.path } },
-  facts() { const state = useAppStore.getState(); return { controls, selections, mode: state.config.focus.topicPresentation,
+  facts() { const state = useAppStore.getState(); return { controls, selections, submissions, mode: state.config.focus.topicPresentation,
     headingTransport, spaceObjectIcons: state.spaceObjectIcons, configuredSpaceObjectIcons: state.config.appearance.spaceObjectIcons ?? {},
     sameSessions: state.sessions === original.sessions, sameTabs: state.tabs === original.tabs, sameLayouts: state.layouts === original.layouts,
     sameDrafts: state.agentComposerDrafts === original.agentComposerDrafts, sameFocus: state.agentFocus === original.agentFocus, sameIcons: state.spaceObjectIcons === original.spaceObjectIcons,
