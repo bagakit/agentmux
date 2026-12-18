@@ -47,16 +47,17 @@ const execution: ToolkitConfirmedResult = { definition, executionId: 'test-execu
   startedAt: now - 100, endedAt: now, state: 'succeeded', reason: null, exitCode: 0, text: '',
   document: { schema: 'agentmux.toolkit.result.v1', summary: 'Quota remaining', items: [], links: [], notice: '', statusMetric: { label: 'Quota', value: 42, unit: '%' } }
 }
+let coverage: 'timed' | 'untimed' | 'partial' = 'timed'
 api.toolkit.observe = (toolId, read) => {
   if (toolId === AGENT_OBSERVATION_TOOL_ID) {
     const events = Array.from({ length: 30 }, (_, index) => ({
       source: String(index % 16), at: now - (29 - index) * OUTPUT_BUCKET_MS,
       inputTokens: 54000 + index * 1000, cachedInputTokens: 48000 + index * 800,
-      ...(index % 3 && { generationMs: 38500 }),
+      ...(coverage === 'timed' && index % 3 && { generationMs: 38500 }),
       outputTokens: 3500 + Math.round(1250 * Math.cos(index * 0.53) + 420 * Math.sin(index * 1.7))
     }))
     read({ schema: 'agentmux.toolkit.v1', kind: 'throughput', toolId,
-      observation: outputThroughput(events, now, 18, ['codex', 'claude'], false) })
+      observation: coverage === 'partial' ? outputThroughput([], now, 0, [], true) : outputThroughput(events, now, 18, ['codex', 'claude'], false) })
   }
   if (toolId === 'performance') read(readings)
   if (toolId === 'quota') read({ schema: 'agentmux.toolkit.v1', kind: 'script', toolId, definition, state: 'succeeded', reason: null,
@@ -105,7 +106,8 @@ const agent: SessionSnapshot = {
 useAppStore.setState({ config, detectExecutors: async () => {}, loading: false, sessions: [agent], agentFocus: { execution: { sessionId: agent.id, history: [] }, pmo: { sessionId: null } } })
 mountThemeRuntime(window, { appAppearance: 'light' })
 const root = createRoot(document.body.appendChild(document.createElement('div')))
-;(window as Window & { metricsScene?: unknown }).metricsScene = (theme: 'light' | 'dark', scene: 'footer' | 'settings' | 'baseline' | 'usage' | 'observation') => {
+;(window as Window & { metricsScene?: unknown }).metricsScene = (theme: 'light' | 'dark', scene: 'footer' | 'settings' | 'baseline' | 'usage' | 'observation', sample: typeof coverage = 'timed') => {
+  coverage = sample
   showUsage = scene === 'usage'
   const showRSS = scene !== 'baseline'
   useAppStore.setState({ sessions: showUsage ? [{ ...agent, semanticStatus: { state: 'working', source: 'native-hook', observedAt: now, nativeTurnId: 'active' } }] : [agent],

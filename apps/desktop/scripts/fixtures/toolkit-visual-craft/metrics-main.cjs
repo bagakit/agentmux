@@ -74,6 +74,12 @@ app.whenReady().then(async () => {
     win.webContents.sendInputEvent({type:'keyUp',keyCode:'Left'})
     await waitUntil(`document.querySelector('.fleet-output [data-sample-state=selected]')?.textContent.includes('Input')`)
     await capture('toolkit-fleet-selected.png', 920, 740, 'dark', 'fleet')
+    for (const [sample, expected] of [['untimed', 'No matching engine timing'], ['partial', 'Partial coverage']]) {
+      await read(`window.metricsScene('dark', 'footer', '${sample}')`)
+      await read("document.querySelector('.performance-actions button').click()")
+      await waitUntil(`document.querySelector('.fleet-output')?.textContent.includes('${expected}')`)
+      await capture('toolkit-fleet-' + sample + '.png', 920, 740, 'dark', 'fleet')
+    }
     await read("document.querySelector('[data-toolkit-close]').click()")
     await read("window.metricsScene('light','observation')")
     await waitUntil("document.querySelector('section[aria-label=\"Agent observation\"]')")

@@ -652,4 +652,7 @@ it('separates rolling average, latest and peak output and inspects both series a
   await show(outputThroughput([], 300000, 0, [], false))
   expect(rates()).toEqual([])
   expect(document.querySelector('.fleet-output')?.textContent).toContain('No attributable output reports')
+  await show(outputThroughput([], 300000, 0, [], true))
+  expect(rates()).toEqual([])
+  expect(document.querySelector('.fleet-output')?.textContent).toContain('Partial coverage')
 })
