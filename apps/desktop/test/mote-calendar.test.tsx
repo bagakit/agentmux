@@ -1906,6 +1906,25 @@ describe('Mote calendar Human Context', () => {
     await act(async () => control!.click())
   }
 
+  it('keeps a pending pause across refresh and updates only delivery fields', async () => {
+    await owner([])
+    const receipt = { ...subscription, receiving:false, deliveryRevision:1 }
+    const late = deferred<typeof receipt>()
+    const call = vi.spyOn(api.userContext,'call').mockResolvedValueOnce({ subscriptions:[subscription],next:null })
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce({ subscriptions:[{ ...subscription,reviewed:73 }],next:null })
+    await dom.render(<MoteCalendar scope={scope} active />)
+    await button('Context')
+    await act(async () => toggle().click())
+    await click('Refresh')
+    expect(toggle().disabled).toBe(true)
+    await act(async () => late.resolve(receipt))
+    expect(toggle().checked).toBe(false)
+    expect(toggle().disabled).toBe(false)
+    expect(dialog().textContent).toContain('Reviewed through #73')
+    expect(call).toHaveBeenCalledTimes(3)
+  })
+
   it('reads only on demand and uses the confirmed delivery revision and exact Home without changing schedules', async () => {
     await owner([saved('scheduled')])
     const open = vi.fn()

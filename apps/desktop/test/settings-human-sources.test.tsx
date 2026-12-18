@@ -1140,6 +1140,8 @@ it('recovers the whole saved batch after a detour and checks the off-page source
   expect(dom.container.querySelectorAll('[data-just-saved]')).toHaveLength(2)
   const batch = dom.container.querySelector('[data-saved-batch]')!
   expect(batch.textContent).toContain('1 new · 1 already saved')
+  expect(batch.textContent).toContain('No new access granted')
+  expect(batch.querySelector('.primary-button')).toBeNull()
   await dom.click('[data-saved-batch] summary')
   expect(batch.querySelector('details')?.open).toBe(true)
   expect(batch.textContent).toContain('Renamed')

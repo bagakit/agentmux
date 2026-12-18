@@ -280,6 +280,10 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
       await call('context.subscribe', destination)
       const operation = { subscriptionId: destination.subscriptionId, operationId: 'exact-operation' }
       const disclosure = { ...operation, source: destination.source, text: item.event.text, origin }
+      await call('context.delivery', { ...pause, expectedRevision: 2 })
+      await expect(call('context.disclose', disclosure)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+      expect(await call('context.read', origin)).toEqual({ source: item.source, event: item.event, ...origin })
+      await call('context.delivery', { ...pause, receiving: true, expectedRevision: 3 })
       expect(await call('context.disclose', disclosure)).toEqual({ ...disclosure, status: 'disclosed', messageId: null })
       expect(await call('context.approve', disclosure)).toEqual({ ...disclosure, status: 'approved', messageId: null })
       await expect(bridge.invoke('userContext:call', 'context.send', operation)).resolves.toMatchObject({
