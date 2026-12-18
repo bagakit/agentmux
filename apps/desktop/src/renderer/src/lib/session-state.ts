@@ -40,6 +40,7 @@ import { shallow } from 'zustand/shallow'
 import { applyCapturedTimelineAppendPreview, applyCapturedTimelinePresentation, compactCapturedTimeline,
   type CapturedTimelinePresentation } from './captured-timeline-presentation'
 import { patchSessionTimelines, preserveTimelineInputs } from './session-timeline-patch'
+import { observeRecoveryCandidate } from './session-recovery-candidates'
 
 export type SessionViewMode = 'terminal' | 'activity'
 
@@ -106,6 +107,7 @@ function clearLiveTool(timelines: SessionProjectionState['timelines'], sessionId
 }
 
 export type SessionProjectionState = {
+  recoveryCandidates?: RuntimeSnapshot['recoveryCandidates']
   displacedAgentSessionIds?: string[]
   noticeReadReceipts?: Record<string, Record<string, string>>
   sessions: SessionSnapshot[]
@@ -500,7 +502,9 @@ function runtimeEventTarget(sessions: SessionSnapshot[], event: RuntimeEvent, id
   let target: { position: number, session: SessionSnapshot } | undefined
   for (const position of agentSessionPresentationIndex(sessions).positionsForAgent(event.hostId, id)) {
     const session = sessions[position]!
-    if (session.hostId !== event.hostId || (session.id !== id && (!run || !sameRun(session.control.run, run)))) continue
+    if (session.kind !== 'agent' || session.hostId !== event.hostId) continue
+    if (session.id !== id && (!run || !sameRun(session.control.run, run)) &&
+      !(core.type === 'agent-session' && acceptsAgentSessionTransition(session, core.session))) continue
     if (target) return undefined
     target = { position, session }
   }
@@ -925,6 +929,13 @@ export function projectRuntimeEvent(
   const pendingAgentSessionId = eventAgentSessionId(core)
   const target = runtimeEventTarget(state.sessions, event, pendingAgentSessionId)
   const existingEventSession = target?.session
+  if (state.recoveryCandidates?.length && (core.type === 'run-removed' || core.type === 'process-state')) {
+    const candidates = observeRecoveryCandidate(state.recoveryCandidates, event)
+    if (candidates !== state.recoveryCandidates) {
+      state = { ...state, recoveryCandidates: candidates }
+      if (!existingEventSession && core.type === 'run-removed') return { state }
+    }
+  }
   // A stale or ambiguous existing presentation is an observation gap, never new membership.
   if (pendingAgentSessionId && !existingEventSession && agentSessionPresentationIndex(state.sessions).has(pendingAgentSessionId)) return { state }
   if (
@@ -1203,7 +1214,8 @@ export function projectRuntimeEvent(
     ? state.sessions.find((item) => item.hostId === event.hostId && ownsRunEvent(item, undefined, core.run))
     : existingEventSession && ownsRunEvent(existingEventSession, core.agentSessionId, core.run) ? existingEventSession : undefined
   if (!session) return { state }
-  return { state: removeSessionProjection(state, session.id) }
+  return { state: { ...removeSessionProjection(state, session.id),
+    ...(state.recoveryCandidates ? { recoveryCandidates: state.recoveryCandidates } : {}) } }
 }
 
 export function reduceRuntimeEvent(

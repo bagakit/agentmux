@@ -42,7 +42,7 @@ export type LauncherResumeRow = {
 }
 
 /** Running Sessions remain resumable even when they already have a Runtime projection. */
-export function launcherManagedCandidates(candidates: readonly AgentSessionRecoveryCandidate[], sessions: readonly SessionSnapshot[],
+export function launcherManagedCandidates(candidates: readonly LauncherManagedCandidate[], sessions: readonly SessionSnapshot[],
   sources: readonly SessionHistoryDescriptor[] = []): LauncherManagedCandidate[] {
   const key = (hostId: string, id: string) => JSON.stringify([hostId, id])
   const saved = new Map<string, LauncherManagedCandidate>(candidates.map(candidate => [key(candidate.hostId, candidate.agentSessionId), candidate]))

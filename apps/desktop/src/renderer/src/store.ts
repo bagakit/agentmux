@@ -234,6 +234,7 @@ import type { GitCommitSnapshot, GitHistoryResult, GitCommitDetailsResult } from
 import { activeSteerCount, appendSteer, filterSteers, findSteer, indexSteers, projectSteer, steerPositions, swapSteers } from './lib/agent-steer-index'
 import { confirmedResumeInputDelivery, confirmedSteerDelivery, needsCapturedDelivery, reconcileDeliveredSteers, usesCapturedSteerDelivery } from './lib/steer-queue-delivery'
 import { membershipHistoryBatches, savedAgentExecutionKey, SessionTimelineDemand, type MembershipHistoryRequests } from './lib/session-membership-history'
+import { membershipRecoveryCandidates, settleRecoveryCandidate } from './lib/session-recovery-candidates'
 import { compactCapturedTimeline } from './lib/captured-timeline-presentation'
 import { archivedInputMatchesSession, readArchivedInputForSession, readWorkbenchInputArchive } from './lib/workbench-input-archive'
 import { browserOperatorForSession } from './lib/browser-operator-identity'
@@ -5130,6 +5131,12 @@ function startSessionMembershipRead(
         publishRuntimeObservation((state) => {
           let projected = reduceAgentMembershipSnapshot(runtimeEventProjection(state), snapshot)
           projected = reduceTerminalMembershipSnapshot(projected, snapshot, savedCut.savedTerminalHosts)
+          const acceptsHost = (id: string) => (hostId === undefined || hostId === id) &&
+            confirmsMembership(id) && !runtimeSnapshotHostUnavailable(snapshot, id)
+          const recoveryCandidates = membershipRecoveryCandidates(state.recoveryCandidates, snapshot, projected.sessions, acceptsHost,
+            id => !readOverflowed && Boolean(observedHosts?.has(id)) && acceptsHost(id) &&
+              !snapshot.runtimeEndpointWarnings?.some(warning => warning.hostId === id && warning.scope === 'observation'))
+          projected = { ...projected, recoveryCandidates }
           for (const { candidate, sessionId } of startupCandidates) {
             if (projected.sessions.some((session) => session.id === sessionId)) continue
             projected = { ...projected, sessions: [...projected.sessions, { ...recoveryCandidateSession(candidate, {
@@ -8227,8 +8234,8 @@ function prepareSourceFileEffect(location: FileMutationLocation): (effect: FileM
 }
 
 function runtimeEventProjection(state: AppState): SessionProjectionState {
-  const { sessions, timelines, pendingAgentLaunches, tabs, layouts, viewModes, displacedAgentSessionIds, noticeReadReceipts } = state
-  return { sessions, timelines, pendingAgentLaunches, tabs, layouts, viewModes, displacedAgentSessionIds, noticeReadReceipts }
+  const { sessions, recoveryCandidates, timelines, pendingAgentLaunches, tabs, layouts, viewModes, displacedAgentSessionIds, noticeReadReceipts } = state
+  return { sessions, recoveryCandidates, timelines, pendingAgentLaunches, tabs, layouts, viewModes, displacedAgentSessionIds, noticeReadReceipts }
 }
 
 type RuntimeUpdate = Partial<AppState> | ((state: AppState) => Partial<AppState>)
@@ -17556,13 +17563,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       if (recovery.kind === 'retired') {
         if (options?.preserveView) {
+          set(state => ({ recoveryCandidates: settleRecoveryCandidate(state.recoveryCandidates, recoveryControl) }))
           get().reportError(new Error('The original Session is retired. Its Mote conversation and history are kept; choose another default conversation in Profile.'), { kind: 'indeterminate', subject: current.control })
           return
         }
         set((state) => {
           const next = removeSessionProjection(state, sessionId)
           recordClosedWorkbenchEntities(state.tabs, next.tabs)
-          return next
+          return { ...next, recoveryCandidates: settleRecoveryCandidate(state.recoveryCandidates, recoveryControl) }
         })
         if (priorFailure && get().notificationEvents.includes(priorFailure)) {
           set(state => settleNotificationRecords(state, [priorFailure]))
@@ -17631,7 +17639,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             return live.processState === 'running' && !live.runUnobserved ? live : undefined
           }
         }
-        set((state) => ({ ...projectRecoveredSession(state, sessionId, session), ...(options?.preserveView ? { agentFocus: state.agentFocus } : {}) }))
+        set((state) => ({ ...projectRecoveredSession(state, sessionId, session),
+          ...(session.kind === 'agent' && session.processState === 'running' && !session.runUnobserved
+            ? { recoveryCandidates: settleRecoveryCandidate(state.recoveryCandidates, recoveryControl, session.control) } : {}),
+          ...(options?.preserveView ? { agentFocus: state.agentFocus } : {}) }))
         reconcileRetainedQuestionReplies([sessionId])
         if (session.kind === 'agent' && (session.processState !== 'running' || session.runUnobserved)) return
         if (priorFailure && get().notificationEvents.includes(priorFailure)) {

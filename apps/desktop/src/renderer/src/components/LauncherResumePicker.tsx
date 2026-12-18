@@ -91,7 +91,8 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   const [reads, setReads] = useState<Record<string, RecapRead>>({})
   const [nativeReads, setNativeReads] = useState<Record<string, NativeRead>>({})
   const [recapRetry, setRecapRetry] = useState(0)
-  const [busyAction, setBusyAction] = useState<'resume' | 'open' | null>(null)
+  const [busyAction, setBusyAction] = useState<LauncherResumeRow | 'open' | null>(null)
+  const resuming = busyAction === 'open' ? null : busyAction?.candidate
   const [feedback, setFeedback] = useState<RecoveryFeedback | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const [list, setList] = useState<HTMLDivElement | null>(null)
@@ -102,7 +103,9 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   const selectionSourceOwner = useRef<string | undefined>(undefined)
   const listId = useId()
   const topics = useAppStore(state => scratchTopicsForConfig(state.config, state.scratchTopicSnapshots))
-  const candidates = useMemo(() => launcherManagedCandidates(savedCandidates, facts.sessions, retained.sources), [savedCandidates, facts.sessions, retained.sources])
+  const candidates = useMemo(() => launcherManagedCandidates(
+    resuming && !('native' in resuming) && resuming.run ? [resuming, ...savedCandidates] : savedCandidates,
+    facts.sessions, retained.sources), [savedCandidates, facts.sessions, retained.sources, resuming])
   const executorOptions = useMemo(() => {
     const labels = new Map(Object.entries(config?.executors ?? {}).map(([id, executor]) => [id, executor.label]))
     for (const candidate of candidates) if (!labels.has(candidate.executorId)) labels.set(candidate.executorId, candidate.executorId)
@@ -356,7 +359,7 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
     const unconfirmed = (text: string) => setFeedback({ id, name: row.name, outcome: 'unconfirmed', text })
     const retainedSource = 'retained' in row.candidate ? row.candidate.retained : undefined
     const reopen = savedReopen(row)
-    setBusyAction('resume'); setFeedback(null)
+    setBusyAction(row); setFeedback(null)
     try {
       if (!row.workspace) {
         if (!useAppStore.getState().config?.hosts.some(host => host.id === row.candidate.hostId)) {
@@ -629,8 +632,8 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
               onClick={() => void openCurrent(selectedReopen.source)}>{busyAction === 'open' ? 'Opening…' : 'Open current Session'}</Button> : null}
             <Button type="button" variant="primary" disabled={!selected || busyAction !== null || disabled}
               onClick={() => selected && void resume(selected)}>
-              {busyAction === 'resume' ? <ThemeStatusLoadingIcon size={13} animation="spin" /> : <ThemeActionResumeSessionIcon size={13} />}
-              {busyAction === 'resume' ? 'Restoring…' : checkingOriginalRoute || checkingOriginalReopen ? 'Check original resume' : selectedSession?.status.continuityConflict === 'session-run-changed' ? 'Open current Session' : selected && !selected.workspace && selectedHostConfigured ? 'Open project & resume' : 'Resume Session'}
+              {resuming ? <ThemeStatusLoadingIcon size={13} animation="spin" /> : <ThemeActionResumeSessionIcon size={13} />}
+              {resuming ? 'Restoring…' : checkingOriginalRoute || checkingOriginalReopen ? 'Check original resume' : selectedSession?.status.continuityConflict === 'session-run-changed' ? 'Open current Session' : selected && !selected.workspace && selectedHostConfigured ? 'Open project & resume' : 'Resume Session'}
             </Button>
           </div>
         </footer>
