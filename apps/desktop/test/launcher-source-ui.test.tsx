@@ -9,6 +9,7 @@ import { SourceAgentTargetSetup } from '../src/renderer/src/components/SourceAge
 import { ClusterQuickSettingsPane } from '../src/renderer/src/components/settings/quick/ClusterQuickSettingsPane'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import { projectTopicZoneId } from '@agentmux/core/spatial-graph'
 import { useAppStore } from '../src/renderer/src/store'
 import * as storeModule from '../src/renderer/src/store'
 import * as launcherState from '../src/renderer/src/lib/launcher-state'
@@ -235,6 +236,42 @@ it.each([true, false])('submits the selected configuration only from the prompt 
   expect(mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, key)?.origin?.names)
     .toEqual({ agentName: 'Agent name', tabName: 'Tab name' })
   expect(f.localLaunch).not.toHaveBeenCalled()
+})
+
+it.each(['original', 'unbound', 'moved'])('checks the %s directory Topic before dispatch through the registered project device', async condition => {
+  const fixture = await routedLauncher()
+  const { reference, workspaceId } = fixture.source.target
+  const topicId = '23456789ABCD', zoneId = projectTopicZoneId(topicId)
+  const projectTopic = { topicId, title: 'Original work' }
+  const spaceId = reference.spaceId
+  const zone = { kind: 'directory' as const, directoryPath: project.path, hostId: project.hostId, branch: null, projectTopic }
+  const original = useAppStore.getState().tabs['original-tab']!
+  await act(async () => useAppStore.setState({ tabs: { [original.id]: { ...original, space: { spaceId, zoneId } } },
+    spaceZoneBindings: { [zoneId]: { workspaceId: project.id, resource: zone, spaceId, relations: { [spaceId]: true } } } }))
+  const transport = vi.mocked(api.spaceMounts.call)
+  const call = transport.getMockImplementation()!
+  let observed = false
+  transport.mockImplementation((method, input, signal) => {
+    if (method !== 'snapshot') return call(method, input, signal)
+    observed = true
+    return Promise.resolve({ reference, source: { runtimeId: reference.runtimeId, ownerInstanceId: 'original' }, revision: 1,
+      scope: { space: { spaceId, hostId: 'local', name: 'Original', kind: 'folder', projectId: spaceId, directoryPath: project.path },
+        zones: [{ ...zone, workspaceId, zoneId, hostId: 'local', directoryPath: condition === 'moved' ? project.path + '/other' : project.path }],
+        bindings: condition === 'unbound' ? [] : [{ zoneId, spaceId }], tabs: [], regions: [] } }) as never
+  })
+  await act(async () => button('Launch').click())
+  await vi.waitFor(() => expect(observed || fixture.opens.length > 0).toBe(true))
+  if (condition === 'original') {
+    await vi.waitFor(() => expect(fixture.opens).toHaveLength(1))
+    expect(fixture.opens[0]?.destination).toEqual({ spaceId, zoneId, newTab: true })
+    const key = mountedOperationKey(fixture.source.target, fixture.opens[0]!.operationId!)
+    expect(mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, key)?.target.zoneId).toBe(zoneId)
+  } else {
+    expect(fixture.opens).toHaveLength(0)
+    expect(observed).toBe(true)
+    expect(useAppStore.getState().agentComposerDrafts['original-slot']).toBe('  original task\n')
+    expect(fixture.localLaunch).not.toHaveBeenCalled()
+  }
 })
 
 it('clicking Terminal from the routed Launcher sends only the project device its original directory', async () => {
