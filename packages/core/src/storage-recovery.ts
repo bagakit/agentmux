@@ -9,9 +9,10 @@ import { readProtectedIdentityFile } from './immutable-identity-file.js'
 import { isObjectId, mintObjectId } from './object-id.js'
 import { createRequire } from 'node:module'
 import { StorageRestoreOperations, type RestorePreflight, type RestoreObservation } from './storage-restore.js'
+import { compressRecoveryObject } from './storage-recovery-compression.js'
 import { planRecoveryCoverage, retainedProviderCoverageGap, validRetainedProviderCoverage, type RetainedProviderCoverageOrigin } from './storage-recovery-coverage.js'
 
-import { absent, automaticCapture, dataGeneration, hashOpenFile, hashRecoveryFile, invalid, issueCode, pendingCapture, sessionSource, recoveryDigest,
+import { absent, automaticCapture, dataGeneration, hashOpenFile, hashRecoveryFile, invalid, issueCode, pendingCapture, providerSource, sessionSource, recoveryDigest,
   requireRecoverySpace, snapshotRecoveryFile, stamp, syncFile, syncPath, confirmRecoveryDirectory as confirmDirectoryAncestry,
   type RecoveryCaptureIdentity, type RecoveryDigest, type RecoveryGap, type RecoveryInputCuts, type RecoveryMember,
   type RecoverySource, type RecoverySourceMember } from './storage-snapshot.js'
@@ -22,7 +23,9 @@ export { recoveryDigest, hashRecoveryFile, confirmRecoveryDirectory, snapshotRec
   verifyRecoverySqlite, backupRecoverySqlite, snapshotRecoverySqlite, recoveryFileRevision, captureRecoveryFile,
   recoverySourceCapture, recoveryDirectorySource, restoreMissingRecoveryFile } from './storage-snapshot.js'
 
-type RecoveryObjectCheck = { stamp: string; bytes: number; published?: true }
+type RecoveryObjectCheck = { stamp: string; bytes: number; published?: true; storageChecked?: true }
+type NativeOriginal = { target: string; revision: string }
+const minimumArchiveBytes = 1024 * 1024
 export type RecoveryManifest = {
   schema: 'agentmux.recovery-generation.v1'; generationId: string; namespace: string; createdAt: number
   sources: { id: string; revision: string; capturedAt: number; members: RecoveryMember[]; bindingDigests?: Record<string, string> }[]
@@ -391,6 +394,8 @@ export class AgentMuxStorageRecovery {
     for (const [sourceId, code] of failedSubscriptions) manifest.gaps.push({ sourceId, code })
     const targets = new Set<string>()
     const acknowledged = new Map<string, RecoveryObjectCheck>()
+    const nativeOriginals = automatic && process.platform === 'darwin' && (!selected || selected.has(providerSource))
+      ? new Map<string, NativeOriginal>() : undefined
     const objectDirectory = join(this.directory, 'objects')
     try {
       let previous: RecoveryManifest | undefined
@@ -429,6 +434,7 @@ export class AgentMuxStorageRecovery {
           let revision: string, bindingDigests: Record<string, string> | undefined
           const members: RecoveryMember[] = []
           const priorMembers = new Map(retainedSource?.members.map(member => [member.id, member]))
+          const reused = nativeOriginals && source.id === providerSource ? new Set<RecoveryMember>() : undefined
           const priorVersion = (member: RecoveryCaptureIdentity, revision: string | undefined) => {
             const prior = priorMembers.get(member.id)
             return revision && prior?.revision === revision && prior.target === member.target && prior.kind === member.kind ? prior : undefined
@@ -439,6 +445,7 @@ export class AgentMuxStorageRecovery {
               if (!prior) return
               try {
                 await this.verifyObject(prior, false, cost)
+                if (prior.kind === 'file' && prior.bytes >= minimumArchiveBytes) reused?.add(prior)
                 return { sha256: prior.sha256, bytes: prior.bytes, capturedAt: prior.capturedAt }
               } catch (error) { if (!absent(error)) throw error }
             }, automatic) : await source.capture(sourceOutput, automatic)
@@ -456,6 +463,8 @@ export class AgentMuxStorageRecovery {
               const prior = priorVersion(member, member.revision)
               if (!('file' in member)) {
                 if (prior?.sha256 !== member.sha256 || prior.bytes !== member.bytes) invalid('A source did not capture or reuse its original member.')
+                if (reused?.has(prior) && member.revision)
+                  nativeOriginals?.set(member.sha256, { target: member.target, revision: member.revision })
                 members.push(member)
                 continue
               }
@@ -530,7 +539,10 @@ export class AgentMuxStorageRecovery {
       if (firstObservation || (!same && this.restoreCleanupIssue)) await this.reclaimUnusedStorage(same ? 'check' : 'prune-on-publication')
       if (same) return verified
       this.maintenanceIssue = null
-      await this.prune(generationId).catch(error => { this.maintenanceIssue = issueCode(error) })
+      const retained = await this.prune(generationId).catch(error => { this.maintenanceIssue = issueCode(error) })
+      const cost = costs.get(providerSource)
+      if (retained && nativeOriginals && cost && !this.disposed && !this.manualOnly)
+        await this.compactNativeHistory(retained, generationId, output, nativeOriginals, cost)
       return verified
     } finally { await this.releaseCaptureStage(output) }
   }
@@ -787,10 +799,33 @@ export class AgentMuxStorageRecovery {
     if (selection.removed.length && !candidates.length) await syncPath(manifestDirectory)
     return candidates
   }
-  private async prune(generationId: string): Promise<void> {
+  private async prune(generationId: string) {
     const generations = await this.retentionEntries()
     const policy = await this.retentionPolicyAfterPublication(generationId, generations)
     const selection = await this.planRetention(generations, policy.ordinaryGenerations, policy.configuration !== 'existing', generationId)
     await this.applyRetentionSelection(selection)
+    return { generations, referenced: selection.referenced }
+  }
+  private async compactNativeHistory({ generations, referenced }: { generations: readonly RetentionEntry[]; referenced: ReadonlySet<string> },
+    publishedId: string, stage: string, originals: ReadonlyMap<string, NativeOriginal>, cost: CaptureCost) {
+    let probes = 0
+    for (const { manifest } of generations) {
+      if (manifest.generationId === publishedId) continue
+      const native = manifest.sources.find(source => source.id === providerSource)
+      for (const { sha256, bytes, kind } of native?.members ?? []) {
+        if (kind !== 'file' || bytes < minimumArchiveBytes || !referenced.has(sha256)) continue
+        const checked = this.objectChecks.get(sha256)
+        if (!checked || checked.storageChecked) continue
+        if (++probes > 16) return
+        checked.storageChecked = true
+        const start = performance.now()
+        try {
+          if (await compressRecoveryObject(this.blobPath(sha256), stage, { sha256, bytes, stamp: checked.stamp }, originals.get(sha256), cost)) return
+        } catch (error) {
+          process.emitWarning(`Retained history optimization deferred (${issueCode(error)}).`, { code: 'RECOVERY_COMPACTION_DEFERRED' })
+          return
+        } finally { cost.elapsedMs += performance.now() - start }
+      }
+    }
   }
 }
