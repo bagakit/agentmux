@@ -49,7 +49,8 @@ function page(id: string, text?: string): AgentSessionHistoryPage {
     items: text ? [{ id: `last-${id}`, kind: 'assistant-message', contentParts: [{ kind: 'text', text }] }] : [] }
 }
 function running(source: AgentSessionRecoveryCandidate): SessionSnapshot {
-  return { ...recoveryCandidateSession(source, { kind: 'pending', detail: 'Pending check' }), processState: 'running',
+  const { runUnobserved: _pending, ...observed } = recoveryCandidateSession(source, { kind: 'pending', detail: 'Pending check' })
+  return { ...observed, processState: 'running',
     status: { state: 'working', source: 'native-hook', observedAt: _reshape_fixtureEpoch(0, 0, 2000) },
     control: { kind: 'agent', hostId: source.hostId, agentSessionId: source.agentSessionId, run: { runId: `new-${source.agentSessionId}` } } } as SessionSnapshot
 }
