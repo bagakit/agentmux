@@ -106,10 +106,12 @@ export function MessageMediaSession({ children }: { children: ReactNode }) {
   return <Readers.Provider value={reader}>{children}</Readers.Provider>
 }
 
-const Media = createContext<{
+type MediaPolicy = {
   autoImages: boolean
   previewRevision: string | undefined
   reader: ReturnType<typeof createReader>
+}
+const Media = createContext<MediaPolicy & {
   gallery(id: string, input: Attachment, name: string): ConversationAttachmentGallery
 } | null>(null)
 
@@ -117,9 +119,26 @@ export function MessageMediaScope({ source, revision, rows, children, previewRev
   autoImages?: boolean; previewRevision?: string; source: ContextSource; revision: string; rows: readonly Message[]; children: ReactNode
 }) {
   const shared = useContext(Readers)
-  const key = sourceKey(source)
   const reader = useMemo(() => shared ?? createReader(), [shared, revision])
   useLayoutEffect(() => reader.revise(revision), [reader, revision])
+  return <GalleryScope source={source} rows={rows} reader={reader} autoImages={autoImages} previewRevision={previewRevision}>
+    {children}
+  </GalleryScope>
+}
+
+export function ExpandedMessageGallery({ source, sequence, parts, children }: {
+  source: ContextSource; sequence: number; parts: Message['parts']; children: ReactNode
+}) {
+  const scope = useContext(Media)
+  const rows = useMemo(() => parts?.length ? [{ sequence, parts, truncated: false }] : undefined, [sequence, parts])
+  if (!scope || !rows) return children
+  return <GalleryScope {...scope} source={source} rows={rows}>{children}</GalleryScope>
+}
+
+function GalleryScope({ source, rows, reader, autoImages, previewRevision, children }: MediaPolicy & {
+  source: ContextSource; rows: readonly Pick<Message, 'sequence' | 'parts' | 'deleted' | 'retained' | 'truncated'>[]; children: ReactNode
+}) {
+  const key = sourceKey(source)
   const scope = useMemo(() => {
     const inputs = new Map<string, Attachment>()
     const references: ConversationAttachmentGallery['references'][number][] = []
@@ -149,7 +168,6 @@ export function MessageMediaScope({ source, revision, rows, children, previewRev
       }
     }
     function gallery(id: string, input: Attachment, name: string) {
-      // A newly expanded long message may not be in the page's image index.
       if (inputs.has(id)) return images
       return { references: [{ path: id, text: name, label: name }],
         onWithdraw: reader.onWithdraw, readImage: () => original(input) }
