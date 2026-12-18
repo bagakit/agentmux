@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { HumanSource, UserContextResultMap } from '@agentmux/core'
 import { api } from '../src/renderer/src/lib/api'
 import { HumanMessage, messageLabel } from '../src/renderer/src/components/human-context/HumanMessage'
+import { ExpandedMessageGallery } from '../src/renderer/src/components/human-context/MessageAttachments'
 import { MessageMediaSession, MessageMediaScope, mediaRevision, messageLinks } from '../src/renderer/src/components/human-context/MessageContent'
 import { MessageTimeline } from '../src/renderer/src/components/human-context/MessageTimeline'
 import type { Message } from '../src/renderer/src/components/human-context/inboxPages'
@@ -184,6 +185,37 @@ it.each([false, true])('navigates the same originals in body order with truncati
     ['context.resource', { ...request('middle'), purpose: 'preview' }],
     ['context.resource', request('middle')], ['context.resource', request('last')]
   ])
+})
+
+it('keeps an expanded history gallery local and observes withdrawals from the same media session', async () => {
+  const observer = viewport()
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:first')
+  const first = { kind: 'image' as const, resourceId: 'first', name: 'first.png' }
+  const event = { ...photo(1), resources: ['first', 'photo'], parts: [first, first, ...photo(1).parts!] }
+  const message = <HumanMessage source={source} event={event} revision="full" self={undefined} continuation={false} />
+  await dom.render(<MessageMediaSession>
+    <MessageMediaScope source={source} rows={[photo(2)]} revision="full">
+      <ExpandedMessageGallery source={source} sequence={1} parts={event.parts}>{message}</ExpandedMessageGallery>
+    </MessageMediaScope>
+    <MessageMediaScope source={source} rows={[event]} revision="full"><div data-stream>{message}</div></MessageMediaScope>
+  </MessageMediaSession>)
+  expect(observer.observed.size).toBe(0)
+  expect(read).not.toHaveBeenCalled()
+  read.mockResolvedValueOnce({ ...data(1), resourceId: 'first' }).mockResolvedValueOnce(data(1))
+    .mockRejectedValueOnce(Object.assign(Error('Withdrawn'), { code: 'CONTROL_PERMISSION_DENIED' }))
+  await dom.click('.hi-resource [aria-expanded]')
+  await dom.click('[title="Enlarge first.png"]')
+  expect(read).toHaveBeenCalledOnce()
+  const next = document.querySelector<HTMLButtonElement>('[aria-label="Next image"]')
+  expect(next?.disabled).toBe(false)
+  await act(async () => next!.click())
+  expect(vi.mocked(api.userContext.call).mock.calls.at(-1)).toEqual(['context.resource', input(1)])
+  expect(document.querySelector('.md-conversation-image__full')?.getAttribute('alt')).toBe('photo.png')
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="Next image"]')?.disabled).toBe(true)
+  await dom.click('[data-stream] [aria-label="Save photo.png"]')
+  expect(document.querySelector('.md-conversation-image__full')).toBeNull()
+  expect(document.querySelector('.md-conversation-image__state')?.textContent).toContain('unavailable')
+  expect(dom.container.querySelector('img')?.alt).toBe('first.png')
 })
 
 it('reports visible preview and save progress independently and keeps each failure until its own retry', async () => {
