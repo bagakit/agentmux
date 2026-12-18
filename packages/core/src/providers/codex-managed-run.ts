@@ -11,7 +11,8 @@ import { resolve } from 'node:path'
 import { nativeProcessBirth, nativeProcessTcpListeners } from '../agent-native-process.js'
 import { codexManagedThreadParams, isCodexLoadedThread, type CodexManagedRunPlan } from '@agentmux/providers/codex/input-protocol'
 import { connectCodexNativeActor } from '@agentmux/providers/codex/native-rpc'
-import { codexDiagnosticStream, formatCodexManagedDiagnostic } from '@agentmux/providers/codex/managed-diagnostics'
+import { reportDecodeTiming } from '../decode-timing.js'
+import { codexDiagnosticStream, codexTimingOptions, codexTimingStream, formatCodexManagedDiagnostic } from '@agentmux/providers/codex/managed-diagnostics'
 import { createCodexConfigurationSource, codexConfigurationText } from './codex-configuration-source.js'
 
 export { CODEX_NATIVE_TOKEN_ENV } from './codex-managed-frontend.js'
@@ -29,9 +30,10 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
   if (!token || !actorId || !lifecycleOperationId) throw new ManagedNativeLaunchError('The original native actor launch credential is missing.')
   const options = plan.resume ?? plan.create
   const workspacePath = resolve(options.cwd ?? process.cwd())
+  const timing = codexTimingOptions(plan.serverConfig, process.env)
   const server = spawn(plan.command, [...plan.serverConfig, 'app-server', '--listen', 'ws://127.0.0.1:0',
     '--ws-auth', 'capability-token', '--ws-token-sha256', createHash('sha256').update(token).digest('hex')],
-  { cwd: process.cwd(), env: process.env, detached: false, stdio: ['ignore', 'ignore', 'pipe'] })
+  { cwd: process.cwd(), env: timing?.env ?? process.env, detached: false, stdio: ['ignore', 'ignore', 'pipe'] })
   // Own the exit listener before the first await; signal exits leave exitCode null.
   let backendEnded = false
   const backendExit = new Promise<{ code: number; error?: Error }>(resolve => {
@@ -48,13 +50,15 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
   let initialFrontendDispatched = false, initialFrontendWake = false
   let initializationBlocker: AgentTerminalInitialization['blocker']
   let initializationStep: NonNullable<AgentTerminalInitialization['failure']>['step'] = 'connection'
-  // Preserve the complete preparation diagnostic stream on this original Run, with backpressure.
-  // Exact known credentials are masked even when the native process splits their bytes.
+  // Strip timing before startup diagnostics reach the PTY. The same backend
+  // stays observed after startup, including while its TUI is detached.
+  const capture = timing ? codexTimingStream(reportDecodeTiming) : undefined
+  const diagnostics = capture ? server.stderr?.pipe(capture) : server.stderr
   const preparationDiagnostics = codexDiagnosticStream(diagnosticCredentials())
   const preparationDiagnosticsEnded = new Promise<void>(done => preparationDiagnostics.once('end', done))
-  server.stderr?.pipe(preparationDiagnostics).pipe(process.stderr, { end: false })
-  server.stderr?.once('close', () => preparationDiagnostics.end())
-  if (!server.stderr) preparationDiagnostics.end()
+  diagnostics?.pipe(preparationDiagnostics).pipe(process.stderr, { end: false })
+  server.stderr?.once('close', () => (capture ?? preparationDiagnostics).end())
+  if (!diagnostics) preparationDiagnostics.end()
   let frontend: AgentTerminalFrontendObservation = { frontendId: mintObjectId(), state: 'starting', backendState: 'running', source: 'managed-process', observedAt: Date.now() }
   let control: Awaited<ReturnType<typeof openCodexFrontendControl>> | undefined
   const configuration = createCodexConfigurationSource({ actorId, lifecycleOperationId,
@@ -260,13 +264,14 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
           }
           if (!live()) return
           const expected = codexManagedThreadParams(plan, workspacePath)
+          const params = timing ? { ...expected, config: { ...expected.config, ...timing.config } } : expected
           nativeRequested = true
           initializationStep = 'native-session'
           setInitialization({ lifecycleOperationId, phase: 'creating', native: { state: 'unknown' } })
           // This one native request is retained even after an observer times out.
           // There is no thread/start idempotency key; retrying a reader cannot repeat it.
           const prepared = await nativeConnection.request(plan.resume ? 'thread/resume' : 'thread/start',
-            expected, { retainPending: true }).catch(error => {
+            params, { retainPending: true }).catch(error => {
             // A settled resume rejection may follow loading the original thread.
             // Continuing this exact resume rejoins that backend's object; it does
             // not prove not-applied. Creation and uncertain transport stay latched.
@@ -288,7 +293,8 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
           nativeRuntimeSessionId = prepared.thread.sessionId
           setInitialization({ lifecycleOperationId, phase: 'ready', native: { state: 'confirmed', sessionId: id } })
           // Keep the original native connection alive and never let the TUI carry input.
-          server.stderr?.unpipe(preparationDiagnostics); preparationDiagnostics.end(); server.stderr?.resume()
+          capture?.finishPreparation()
+          diagnostics?.unpipe(preparationDiagnostics); preparationDiagnostics.end(); diagnostics?.resume()
           initializationStep = 'frontend'
           await continueInitialFrontend()
         } catch (error) {

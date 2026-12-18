@@ -1,4 +1,5 @@
 import { Transform } from 'node:stream'
+export { codexTimingOptions, codexTimingStream } from './decode-timing.js'
 
 const replacement = Buffer.from('[redacted]')
 const credentialBytes = (credentials: readonly string[]): Buffer[] => [...new Set(credentials.filter(Boolean))]
