@@ -6,6 +6,9 @@ import shared from '../workbench-identity/vitest.owning.config.mts'
 
 const root = resolve(import.meta.dirname, '../../../../..')
 const mutations = {
+  goalDoneHistory: ['apps/desktop/src/renderer/src/components/FocusGoalLinks.tsx', 'return conclusion.closed ?', "return status === 'done' || status === 'cancelled' ?"],
+  goalIgnoreEvidence: ['apps/desktop/src/renderer/src/lib/focus-goal-links.ts', 'goalConclusion(goal)', 'goalConclusion({ status: goal.status })'],
+  goalTicketCloseout: ['apps/desktop/src/renderer/src/lib/focus-goal-links.ts', 'goalWorkEnded(goal.status)', 'goalConclusion(goal).closed'],
   ticketUnit: ['apps/desktop/src/renderer/src/components/FocusGoalLinks.tsx', '<TicketIcon size={13} />', '<GoalIcon size={13} />'],
   ticketPartial: ['apps/desktop/src/renderer/src/components/FocusGoalLinks.tsx', "ticketsIncomplete ? '+' : ''", "''"],
   scanChoice: ['apps/desktop/src/renderer/src/store.ts', "mainSurface === 'workbench' && state.activeWorkspaceId", "mainSurface !== 'survey' && mainSurface !== 'recall' && state.activeWorkspaceId"],
@@ -44,7 +47,7 @@ const mutations = {
 export default defineConfig({ ...shared, cacheDir: resolve(root, '.tmp/focus-goal-access/vitest-cache'),
   plugins: [...shared.plugins ?? [], { name: 'original-focus-goal-consumer', enforce: 'pre', transform(code, id) {
     const path = relative(root, id.split('?')[0]!)
-    if (!path.startsWith('apps/desktop/src/') && !path.startsWith('packages/core/src/') && !path.startsWith('packages/client-ui/src/') && path !== 'packages/demand/src/relations.ts' && !['apps/desktop/test/focus-surface-residency.test.tsx', 'packages/client-ui/test/conversation-reading-activity.test.tsx', 'apps/desktop/test/focus-goal-relations.test.tsx'].includes(path)) return
+    if (!path.startsWith('apps/desktop/src/') && !path.startsWith('packages/core/src/') && !path.startsWith('packages/client-ui/src/') && !['packages/demand/src/relations.ts', 'packages/demand/src/goals.ts', 'apps/desktop/test/focus-surface-residency.test.tsx', 'packages/client-ui/test/conversation-reading-activity.test.tsx', 'apps/desktop/test/focus-goal-relations.test.tsx'].includes(path)) return
     const mutation = process.env.AGENTMUX_GOAL_MUTATION as keyof typeof mutations | undefined
     let served = code
     if (mutation && mutations[mutation]?.[0] === path) {

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { formatGoalAddress } from '@agentmux/core/sharing'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
+import * as goals from '@agentmux/demand/goals'
 import * as relations from '@agentmux/demand/relations'
 import type { GoalPlan, GoalPlanNodeInput, GoalPlanState, GoalPlanStateNode } from '@agentmux/demand/goal-plan'
 import type { DemandRecord } from '../src/renderer/src/lib/global-demand-board'
@@ -20,7 +21,7 @@ import { replaceSessionPresentationAt } from '../src/renderer/src/lib/session-pr
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 
-const dom = composerDOM(), workspace = composerConfig.workspaces[0]!
+const dom = composerDOM({ agentInformation: true }), workspace = composerConfig.workspaces[0]!
 const first = { ...composerSession('shared-session'), label: 'Original Agent', status: { state: 'running' as const, source: 'run-process' as const, observedAt: fixtureEpoch(0, 0, 1) } }
 const other = { ...composerSession('remote-presentation'), label: 'Other Host Agent', hostId: 'other-host',
   control: { ...first.control, hostId: 'other-host', agentSessionId: first.control.agentSessionId, run: { runId: 'other-run' } } }
@@ -29,6 +30,12 @@ const goal = (id: string, extra: Partial<DemandRecord> = {}): DemandRecord => ({
   priority: 'normal', projectId: null, projectName: null, sessionIds: [], source: 'default-topic', createdAt: fixtureEpoch(0, 0, 1), updatedAt: fixtureEpoch(0, 0, 1), ...extra })
 const participation = (id: string, hostId = 'local', kind: 'create' | 'discussion' | 'requirements' = 'discussion', agentSessionId = first.control.agentSessionId) => ({
   id, operationId: id, hostId, agentSessionId, kind, entryPoint: 'original-goal-entry', recordedAt: fixtureEpoch(0, 0, 1) })
+const alignment: goals.DemandAlignment = { revision: 1, summary: 'Check deployment', confirmedAt: fixtureEpoch(1),
+  criteria: [{ id: 'result', text: 'Deployment verified' }], openQuestions: [] }
+const grounding: goals.DemandGrounding = { alignmentRevision: 1, submissionId: 'report', acceptedAt: fixtureEpoch(2), summary: 'Checked deployment',
+  checks: [{ criterionId: 'result', outcome: 'met', evidence: ['report.md'], note: 'Verified' }] }
+const closure: goals.GoalClosure = { operationId: 'close', expectedUpdatedAt: fixtureEpoch(2), recordedAt: fixtureEpoch(3),
+  reason: 'End follow-up', by: { kind: 'user', id: 'reviewer' } }
 const dispatch = { operationId: 'original-dispatch', hostId: 'local', agentSessionId: first.control.agentSessionId, runId: first.control.run.runId,
   execution: 'finite' as const, prompt: 'Original request', stage: 'unknown' as const, preparedAt: fixtureEpoch(0, 0, 1) }
 const ticket = (id: string, title: string, executor: GoalPlanNodeInput['executor'], dependsOn: string[] = []): GoalPlanNodeInput => ({
@@ -65,6 +72,15 @@ async function inspect(id = first.id) {
   await act(async () => trigger(id).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', buttons: 0 })))
   expect(menu()).not.toBeNull()
 }
+async function inspectProfile(id = first.id) {
+  await act(async () => card(id).focus())
+  const facts = () => document.querySelector<HTMLButtonElement>('.agent-information-reader__facts')
+  await vi.waitFor(async () => { await settle(); expect(facts()).not.toBeNull() })
+  await act(async () => facts()!.click())
+  const tabs = document.querySelectorAll<HTMLButtonElement>('.agent-information-details__tabs button')
+  await act(async () => [...tabs].find(button => button.textContent === 'Goals')!.click())
+  return document.querySelector<HTMLElement>('[aria-label="Related Goals"]')!
+}
 function unchanged(before: ReturnType<typeof useAppStore.getState>) {
   const after = useAppStore.getState()
   for (const key of ['tabs', 'layouts', 'agentFocus', 'agentComposerDrafts'] as const) expect(after[key]).toBe(before[key])
@@ -84,6 +100,43 @@ beforeEach(async () => {
 })
 
 describe('actual Focus Goal relationships', () => {
+  it.for([1, 256])('derives only the changed conclusion with %i unrelated Goals and multiple aliases', (count, { task }) => {
+    const conclude = vi.spyOn(goals, 'goalConclusion')
+    const select = linksOwner.createFocusGoalLinksSelector()
+    const alias = { ...first, id: 'local-alias' }, sessions = [first, alias, other]
+    const unrelated = Array.from({ length: count }, (_, index) => goal(`other-${index}`, {
+      status: 'done', alignment, grounding, participations: [participation(`remote-${index}`, other.control.hostId)]
+    }))
+    const marked = goal('marked', { status: 'done', participations: [participation('local')] })
+    const demands = Object.fromEntries([...unrelated, marked].map(item => [item.id, item]))
+    const localKey = linksOwner.focusGoalCardKey(first.hostId, first.id)
+    const aliasKey = linksOwner.focusGoalCardKey(alias.hostId, alias.id)
+    const remoteKey = linksOwner.focusGoalCardKey(other.hostId, other.id)
+    const held = select({ sessions, demands })
+    expect(held.get(remoteKey)?.confirmedCount).toBe(count)
+    expect(held.get(localKey)?.items[0]?.conclusion).toEqual({ kind: 'marked-done', closed: false })
+    expect(conclude).toHaveBeenCalledTimes(count + 1)
+    conclude.mockClear()
+    const repeated = select({ sessions, demands: { ...demands } })
+    expect(conclude.mock.calls.length).toBe(0)
+    expect(repeated).toBe(held)
+    const next = { sessions, demands: { ...demands, marked: { ...marked, closures: [closure] } } }
+    expect(select(next, false)).toBe(held)
+    expect(conclude).not.toHaveBeenCalled()
+    const changed = select(next)
+    expect(changed.get(remoteKey)).toBe(held.get(remoteKey))
+    for (const key of [localKey, aliasKey]) {
+      expect(changed.get(key)?.items[0]?.conclusion).toEqual({ kind: 'closed', closed: true })
+    }
+    expect(select(next)).toBe(changed)
+    const removed = select({ sessions, demands: Object.fromEntries(unrelated.map(item => [item.id, item])) })
+    expect(removed.has(localKey)).toBe(false)
+    expect(removed.has(aliasKey)).toBe(false)
+    expect(removed.get(remoteKey)).toBe(held.get(remoteKey))
+    Object.assign(task.meta, { benchmark: { [`goals-${count}`]: { unrelatedGoals: count, conclusionUpdates: conclude.mock.calls.length } } })
+    expect(conclude).toHaveBeenCalledExactlyOnceWith(next.demands.marked)
+  })
+
   it.for([1, 256])('reads no unrelated Goal identities during progress with %i other Sessions', (count, { task }) => {
     let reads = 0
     const unrelated = Array.from({ length: count }, (_, index) => {
@@ -159,8 +212,10 @@ describe('actual Focus Goal relationships', () => {
     expect(localCard.parentElement?.querySelector('.focus-goal__trigger')).not.toBeNull()
     expect(remoteCard.parentElement?.querySelector('.focus-goal__trigger')).toBeNull()
   })
-  it('keeps an absent relation slot absent and a historical exact relation readable despite unknown activity', async () => {
-    useAppStore.setState({ demands: { closed: goal('closed', { status: 'done', participations: [participation('requirements-record', 'local', 'requirements')] }) } })
+  it('keeps marked work ended but awaiting closeout despite unknown activity', async () => {
+    const marked = goal('marked', { status: 'done', participations: [participation('requirements-record', 'local', 'requirements')],
+      ...ticketPlan([ticket('leftover', 'Former assignment', first.control)], [ticketState('leftover', 'working', 0)]) })
+    useAppStore.setState({ demands: { marked } })
     await mount()
     expect(trigger(other.id)).toBeNull(); expect(trigger()?.getAttribute('aria-label')).toBe('1 Goal')
     const heading = card().querySelector('.focus-context__identity')!
@@ -171,7 +226,10 @@ describe('actual Focus Goal relationships', () => {
     expect(heading.querySelector('.focus-context__state, .focus-goal__trigger, .focus-goal__space')).toBeNull()
     expect(card().querySelector('.focus-context__copy > .focus-context__detail')).not.toBeNull()
     const before = useAppStore.getState(); await inspect()
-    expect(menu().textContent).toContain('Historical Goal'); expect(menu().textContent).toContain('Requirements')
+    expect(menu().textContent).toContain('Marked done · Needs closeout')
+    expect(menu().textContent).not.toContain('Historical Goal')
+    expect(menu().textContent).toContain('Requirements')
+    expect(menu().querySelector('[data-focus-ticket-id]')).toBeNull()
     await showSources(); expect(menu().textContent).toContain('participation · requirements-record'); expect(menu().textContent).not.toContain('Executing')
     unchanged(before); expect(useAppStore.getState().mainSurface).toBe('agents')
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
@@ -179,6 +237,69 @@ describe('actual Focus Goal relationships', () => {
     await act(async () => trigger().focus()); expect(menu()).not.toBeNull()
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))); await settle()
     expect(menu()).toBeNull(); expect(document.activeElement).toBe(trigger()); unchanged(before)
+  })
+
+  it.each(['menu', 'profile'] as const)('shows the original Goal conclusion in the %s without confirming bare or foreign roles', async surface => {
+    const recorded = (id: string, facts: Partial<DemandRecord>) => goal(id, { status: 'done',
+      participations: [participation(id, other.control.hostId)], ...facts })
+    const demands = {
+      marked: recorded('marked', { sessionIds: [first.id] }),
+      closed: recorded('closed', { closures: [closure] }),
+      accepted: recorded('accepted', { alignment, grounding }),
+      cancelled: recorded('cancelled', { status: 'cancelled' }),
+      open: recorded('open', { status: 'in_review', alignment, grounding }),
+      gaps: recorded('gaps', { alignment, grounding: { ...grounding, checks: [{ ...grounding.checks[0]!, outcome: 'gap' }] } }),
+      unverified: recorded('unverified', { alignment, grounding: { ...grounding, checks: [{ ...grounding.checks[0]!, outcome: 'unknown' }],
+        unknownDecision: { by: { kind: 'user', id: 'reviewer' }, checks: [{ criterionId: 'result', reason: 'No archived evidence' }] } } }),
+      stale: recorded('stale', { alignment: { ...alignment, revision: 2 }, grounding }),
+      bare: goal('bare', { status: 'done', assigneeSessionIds: [first.id] }),
+      foreign: goal('foreign', { status: 'done', closures: [closure], participations: [participation('local-only')] })
+    }
+    useAppStore.setState({ demands })
+    await mount()
+    const before = useAppStore.getState()
+    if (surface === 'menu') await inspect(other.id)
+    const reading = surface === 'profile' ? await inspectProfile(other.id) : menu()
+    const entry = (id: string) => reading.querySelector<HTMLElement>(`[data-goal-id="${id}"]`)!
+    const status = (id: string) => entry(id)?.querySelector('small')?.textContent
+    expect(entry('foreign')).toBeNull()
+    expect(status('marked')).toBe('Marked done · Needs closeout')
+    expect(status('closed')).toBe('Closed · Historical Goal')
+    expect(status('accepted')).toBe('Accepted · Finished · Historical Goal')
+    expect(status('cancelled')).toBe('Cancelled · Historical Goal')
+    expect(status('open')).toBe('In review · Results accepted')
+    expect(status('gaps')).toBe('Accepted with gaps · Finished · Historical Goal')
+    expect(status('unverified')).toBe('Closed with unverified results · Historical Goal')
+    expect(status('stale')).toBe('Marked done · Needs closeout')
+    expect(status('bare')).toBe('Marked done · Needs closeout')
+    expect(entry('bare').querySelector('[data-goal-roles="confirmed"]')).toBeNull()
+    expect(entry('marked').querySelector('[data-goal-roles="confirmed"]')?.textContent).toBe('Discussion')
+    expect(entry('marked').querySelector('[data-goal-roles="unconfirmed"]')?.textContent).toContain('Related Session')
+    expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+    expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
+  })
+
+  it('updates an open menu when only the original conclusion changes and keeps the other Host isolated', async () => {
+    const marked = goal('original', { status: 'done', participations: [participation('local')] })
+    const remote = goal('remote', { status: 'cancelled', participations: [participation('remote', other.control.hostId)] })
+    useAppStore.setState({ demands: { original: marked, remote } })
+    await mount()
+    await inspect()
+    const before = useAppStore.getState(), held = menu()
+    const update = async (facts: Partial<DemandRecord>, label: string) => {
+      await act(async () => useAppStore.setState({ demands: { original: { ...marked, ...facts }, remote } }))
+      expect(menu()).toBe(held)
+      expect(held.querySelector('[data-goal-id="original"] small')?.textContent).toBe(label)
+      expect(held.querySelector('[data-goal-id="remote"]')).toBeNull()
+    }
+    await update({ closures: [closure] }, 'Closed · Historical Goal')
+    await update({ closures: [{ ...closure, reopenedAt: fixtureEpoch(4) }] }, 'Marked done · Needs closeout')
+    await update({ alignment, grounding }, 'Accepted · Finished · Historical Goal')
+    await update({ status: 'cancelled' }, 'Cancelled · Historical Goal')
+    await inspect(other.id)
+    expect(menu().querySelector('[data-goal-id="original"]')).toBeNull()
+    expect(menu().querySelector('[data-goal-id="remote"] small')?.textContent).toBe('Cancelled · Historical Goal')
+    unchanged(before)
   })
 
   it('keeps bare roles unknown on both Hosts and merges exact roles only at the original canonical subject', async () => {
