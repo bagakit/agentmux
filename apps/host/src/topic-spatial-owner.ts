@@ -47,13 +47,6 @@ function assertKnowledgeTopicIdentity(original: SpatialJson | undefined, content
 
 type TopicProject = TopicCategory | Pick<TopicCategory, 'spaceId' | 'hostId'>
 
-function confirmedProject(graph: AgentMuxSpatialGraph | undefined, workspace: WorkspaceRecord, spaceId: string) {
-  const project = graph && projectSpace(graph, graph.spaces.find(item => item.spaceId === spaceId))
-  if (!project || project.hostId !== workspace.hostId)
-    error('Choose a confirmed Project on the original Topic Host. Refresh the project list and retry with its exact Space.', 'PROJECT_TOPIC_TARGET_CHANGED')
-  return { spaceId: project.spaceId, hostId: project.hostId }
-}
-
 function hasExplicitOwner(graph: AgentMuxSpatialGraph, zoneId: string): boolean {
   const origin = graph.resources['zone:' + zoneId]
   return !!origin && typeof origin === 'object' && !Array.isArray(origin) && Object.hasOwn(origin, 'ownerSpaceId')
@@ -293,10 +286,21 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     if (JSON.stringify(graph) !== JSON.stringify(state?.graph)) await this.ports.state.commit({ expectedRevision: state?.revision ?? 0, graph })
     return this.inspect(topic)
   }
+  private async confirmedProject(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecord, spaceId: string): Promise<TopicProject> {
+    const project = projectSpace(graph, graph.spaces.find(item => item.spaceId === spaceId))
+    if (!project || project.hostId !== workspace.hostId)
+      error('Choose a confirmed Project on the original Topic Host. Refresh the project list and retry with its exact Space.', 'PROJECT_TOPIC_TARGET_CHANGED')
+    if (project.categoryId !== INBOX_CATEGORY_ID) return { spaceId, hostId: project.hostId }
+    const original = (await this.ports.categories()).find(item => item.categoryId === INBOX_CATEGORY_ID && item.spaceId === spaceId)
+    if (!original || original.readError)
+      error('Restore the original Inbox description before creating work.', 'TOPIC_CATEGORY_UNAVAILABLE')
+    confirmInboxDescription(graph, original)
+    return original
+  }
   async assertNewTopicId(topicId: string, spaceId?: string): Promise<void> {
-    const graph = (await this.ports.state.read())?.graph
+    const graph = (await this.ports.state.read())?.graph ?? emptyGraph()
     assertManagedTopicId(graph, topicId)
-    if (spaceId !== undefined) confirmedProject(graph, this.ports.workspace(), spaceId)
+    if (spaceId !== undefined) await this.confirmedProject(graph, this.ports.workspace(), spaceId)
   }
   async assertInboxCreation(category: TopicCategory): Promise<void> {
     const current = await this.ports.state.read()
@@ -331,7 +335,7 @@ export class TopicSpatialOwner implements TopicSpatialPort {
   private async destination(graph: AgentMuxSpatialGraph, workspace: WorkspaceRecord,
     topic: ScratchTopicSnapshot, requested: TopicDestination) {
     if (typeof requested === 'object') {
-      const project = confirmedProject(graph, workspace, requested.spaceId)
+      const project = await this.confirmedProject(graph, workspace, requested.spaceId)
       // New records have a durable owner. Only older classifications may need Host discovery.
       const zoneId = topicContentZoneId(workspace, topic)
       const legacy = !hasExplicitOwner(graph, zoneId) && graph.bindings.some(binding => binding.zoneId === zoneId)
@@ -507,7 +511,7 @@ export class TopicSpatialOwner implements TopicSpatialPort {
       const { ownerSpaceId, previousCategorySpaceIds } = membership(topic)
       // The user may already have assigned this legacy Home to a directory Project.
       const destination = ownerSpaceId && !previousCategorySpaceIds.includes(ownerSpaceId)
-        ? confirmedProject(graph, workspace, ownerSpaceId)
+        ? await this.confirmedProject(graph, workspace, ownerSpaceId)
         : categories.find(category => category.spaceId === item.categorySpaceId) ?? fallback
       if (!destination || destination.spaceId !== item.categorySpaceId || 'readError' in destination && destination.readError)
         error('Project discovery changed after preview. Original graph is retained; preview again.', 'TOPIC_MIGRATION_UNCONFIRMED')
