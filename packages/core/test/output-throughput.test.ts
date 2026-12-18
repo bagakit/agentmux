@@ -32,3 +32,31 @@ it('rejects inconsistent windows, extra native details and attempts to report a 
   expect(() => parseToolkitSnapshot({ ...snapshot, toolId: 'performance' })).toThrow()
   expect(() => parseToolkitResult('toolkit.run', { snapshot })).toThrow()
 })
+
+it('uses paired denominators for cache and server decode without sacrificing healthy counts', () => {
+  const aggregate = outputThroughput([
+    { ...at(0, 'a', 101), inputTokens: 40, cachedInputTokens: 40, generationMs: 2000 },
+    { ...at(1, 'b', 301), inputTokens: 60, cachedInputTokens: 0, generationMs: 1000 },
+    { ...at(2, 'c', 0), inputTokens: 900 },
+    { ...at(3, 'd', 1), generationMs: 100, inputTokens: 20, cachedInputTokens: 21 },
+    { ...at(4, 'e', 4), generationMs: Infinity, inputTokens: -1 }
+  ], now, 5, ['codex', 'claude'], false)
+  expect(parseMachineOutput(aggregate)).toMatchObject({
+    reports: 5, outputTokens: 407, activeSessions: 5, partial: false,
+    input: { tokens: 1020, reports: 4 }, cache: { readTokens: 40, inputTokens: 100, reports: 2 },
+    decode: { intervals: 400, generationMs: 3000, reports: 2 }
+  })
+  for (const change of [
+    { reports: 4 }, { input: { ...aggregate.input, reports: 6 } },
+    { cache: { ...aggregate.cache, readTokens: 101 } }, { cache: { ...aggregate.cache, reports: 4 } },
+    { decode: { ...aggregate.decode, responseId: 'private' } }, { decode: { ...aggregate.decode, intervals: 406 } },
+    { decode: { ...aggregate.decode, generationMs: 0 } }
+  ]) expect(() => parseMachineOutput({ ...aggregate, ...change })).toThrow()
+})
+
+it('keeps known zero inputs distinct from a missing denominator', () => {
+  const idle = outputThroughput([{ ...at(0, 'only', 0), inputTokens: 0, cachedInputTokens: 0 }], now, 1, [], false)
+  expect(parseMachineOutput(idle)).toMatchObject({ activeSessions: 0, input: { tokens: 0 }, cache: { inputTokens: 0 } })
+  expect(idle.decode).toBeUndefined()
+  expect(sample.input).toBeUndefined()
+})
