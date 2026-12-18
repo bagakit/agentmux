@@ -97,6 +97,31 @@ app.whenReady().then(async()=>{try{
     assert.ok(geometry.width>0&&geometry.x+geometry.width<=320)
     assert.ok(geometry.file.width>0&&geometry.file.height>0&&geometry.file.x>=0&&geometry.file.x+geometry.file.width<=320&&geometry.file.y>=0&&geometry.file.y+geometry.file.height<=640)
     assert.equal(geometry.bodyVisible,true)
+    result.narrowControls = await read(`(() => {
+      const rect = element => {
+        const {left, right, top, bottom, width} = element.getBoundingClientRect()
+        return {left, right, top, bottom, width}
+      }
+      const visible = element => element.getBoundingClientRect().height > 0
+      const editors = [...document.querySelectorAll('.workbench-region')].filter(visible).flatMap(region => {
+        const name = region.querySelector('.file-path-label__name')
+        const more = region.querySelector('.editor-header__more')
+        const close = region.querySelector(':scope > .workbench-region__close')
+        return name && more && close ? [{name: rect(name), more: rect(more), close: rect(close), region: rect(region)}] : []
+      })
+      const toolbar = [...document.querySelectorAll('.recent-focus__controls > *, .window-status-bar button')].filter(visible)
+        .map(button => ({label: button.getAttribute('aria-label') || button.className, ...rect(button)}))
+      return {editors, toolbar}
+    })()`)
+    assert.equal(result.narrowControls.editors.length, 2)
+    for (const {name, more, close, region} of result.narrowControls.editors) {
+      assert.ok(name.width > 0 && name.left >= region.left && name.right <= region.right)
+      assert.ok(more.width > 0 && close.width > 0 && more.right <= region.right)
+      assert.ok(more.right <= close.left || more.top >= close.bottom)
+    }
+    for (const button of result.narrowControls.toolbar) {
+      assert.ok(button.left >= 0 && button.right <= geometry.viewport, button.label)
+    }
     await fs.writeFile(path.join(evidence,'topics-restart-focus-narrow.png'),(await win.webContents.capturePage()).toPNG())
     win.setContentSize(1320,820)
     await click('[aria-label="Space: show terminal and file workbench"]')
