@@ -246,12 +246,40 @@ it('checkpoints the original Space Launcher request and its editable input befor
   state.setAgentComposerDraft(regionId, prompt)
   const launch = vi.spyOn(api.sessions, 'launchAgent')
   const observed = observePendingRequest(launch)
-  await expect(state.launchAgent('codex', prompt, groupId, { tabId, regionId })).rejects.toThrow()
+  await expect(state.launchAgent('codex', prompt, groupId, { tabId, regionId })).rejects.toThrow('Lost reply')
   expect(launch).toHaveBeenCalledOnce()
   expect(observed()).toMatchObject({ createOperationId: launch.mock.calls[0]![0].createOperationId, prompt, launcher: { tabId, regionId } })
   const stored = await new AgentMuxSpatialStateStore(file).readForLayout()
   expect(desktopWorkbenchFromSpatial(stored!.graph).tabs[tabId]?.regions[regionId]?.kind).toBe('launcher')
   expect(dom.draft(regionId)).toBe(prompt)
+})
+
+it('does not send a Space request while its original request checkpoint is unconfirmed', async () => {
+  await projectFixture()
+  const state = useAppStore.getState()
+  const tabId = state.openLauncher({ workspaceId: workspace.id, zoneId, tabGroupId: groupId, reveal: true })!
+  const regionId = useAppStore.getState().tabs[tabId]!.layout.activeRegionId
+  state.setAgentComposerDraft(regionId, prompt)
+  const launch = vi.spyOn(api.sessions, 'launchAgent')
+  const save = localStorage.setItem.bind(localStorage)
+  let failed = false
+  const storage = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+    if (name === WORKBENCH_USER_STATE_KEY && Object.keys(JSON.parse(value).state.pendingAgentLaunches).length) {
+      failed = true
+      throw Error('Space checkpoint unconfirmed')
+    }
+    save(name, value)
+  })
+  await expect(state.launchAgent('codex', prompt, groupId, { tabId, regionId })).rejects.toThrow('Space checkpoint unconfirmed')
+  expect(failed).toBe(true)
+  expect(launch).not.toHaveBeenCalled()
+  expect(useAppStore.getState().tabs[tabId]?.regions[regionId]?.kind).toBe('launcher')
+  expect(dom.draft(regionId)).toBe(prompt)
+  storage.mockRestore()
+  const observed = observePendingRequest(launch)
+  await expect(state.launchAgent('codex', prompt, groupId, { tabId, regionId })).rejects.toThrow('Lost reply')
+  expect(launch).toHaveBeenCalledOnce()
+  expect(observed()?.launcher).toEqual({ tabId, regionId })
 })
 
 it('keeps a pre-upgrade address-only shortcut eligible for a checkpoint without consuming its private input', async () => {
