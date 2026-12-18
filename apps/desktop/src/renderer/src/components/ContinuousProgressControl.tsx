@@ -70,7 +70,6 @@ export function ContinuousProgressControl({ session, original, targetName, selec
   const [saveNotice, setSaveNotice] = useState<string>()
   const [conflict, setConflict] = useState(false)
   const editBasis = useRef<ContinuousProgressLoop | undefined>(undefined)
-  const editVersion = useRef(0)
   const [initialDefaults] = useState(() => resolveAutomationPreferences(useAppStore.getState().config?.automation))
   const form = useRef({ target, defaults: initialDefaults })
   if (form.current.target !== target) form.current = { target, defaults: resolveAutomationPreferences(useAppStore.getState().config?.automation) }
@@ -81,11 +80,14 @@ export function ContinuousProgressControl({ session, original, targetName, selec
   const [actionNotice, setActionNotice] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [calendarStatus, setCalendarStatus] = useState<ContinuousProgressStatus>('checking')
-  const [interval, setInterval] = useState(() => String(initialDefaults.progressIntervalMs / 60_000))
-  const [prompt, setPrompt] = useState(initialDefaults.progressPrompt)
-  const source = useLauncherState(state => state.drafts[draftKey]?.progressDraft?.source)
+  const [baseInterval, setInterval] = useState(() => String(initialDefaults.progressIntervalMs / 60_000))
+  const [basePrompt, setPrompt] = useState(initialDefaults.progressPrompt)
+  const draft = useLauncherState(state => state.drafts[draftKey]?.progressDraft)
+  const interval = draft?.interval ?? (pendingUpdate ? String(pendingUpdate.intervalMs / 60_000) : baseInterval)
+  const prompt = draft?.prompt ?? pendingUpdate?.prompt ?? basePrompt
+  const source = draft?.source
   const { enabled: bindSource, root: sourceRoot, id: sourceId, readerPath } = source ?? emptySource
-  const hadLoop = useRef(false), edited = useRef(false), progressFormElement = useRef<HTMLFormElement>(null)
+  const hadLoop = useRef(false), progressFormElement = useRef<HTMLFormElement>(null)
   const submitButton = useRef<HTMLButtonElement>(null)
   const requestAction = useRef<HTMLButtonElement>(null)
   const requestFocus = useRef<string | undefined>(undefined)
@@ -101,10 +103,9 @@ export function ContinuousProgressControl({ session, original, targetName, selec
   const reads = useRef(new Map<string, Promise<ProgressList>>())
   useEffect(() => {
     updates.current++
-    const held = useLauncherState.getState().drafts[draftKey], retained = held?.progressUpdate, draft = held?.progressDraft
-    hadLoop.current = false; edited.current = !!(retained || draft); editBasis.current = draft?.expectedLoop ?? retained?.expectedLoop; editVersion.current++
+    hadLoop.current = false; editBasis.current = undefined
     setLoops([]); setError(undefined); setObservationError(undefined); setActionNotice(undefined); setBusy(false); setSaveNotice(undefined); setConflict(false)
-    setPrompt(draft?.prompt ?? retained?.prompt ?? form.current.defaults.progressPrompt); setInterval(draft?.interval ?? String((retained?.intervalMs ?? form.current.defaults.progressIntervalMs) / 60_000))
+    setPrompt(form.current.defaults.progressPrompt); setInterval(String(form.current.defaults.progressIntervalMs / 60_000))
   }, [target])
   useEffect(() => {
     if (!visible) return
@@ -160,7 +161,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     if (!loop) return
     // A late observation may provide the target but must not replace an edited draft or IME preview.
     if (!editBasis.current) editBasis.current = loop
-    if (edited.current || progressFormElement.current?.contains(document.activeElement)) return
+    if (progressFormElement.current?.contains(document.activeElement)) return
     editBasis.current = loop
     setInterval(String(loop.intervalMs / 60_000)); setPrompt(loop.prompt)
   }, [loop])
@@ -168,7 +169,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     if (loop) { hadLoop.current = true; return }
     if (observedTarget !== target || !hadLoop.current) return
     hadLoop.current = false
-    if (edited.current || progressFormElement.current?.contains(document.activeElement)) return
+    if (progressFormElement.current?.contains(document.activeElement)) return
     const defaults = resolveAutomationPreferences(useAppStore.getState().config?.automation)
     form.current.defaults = defaults
     setInterval(String(defaults.progressIntervalMs / 60_000)); setPrompt(defaults.progressPrompt)
@@ -191,7 +192,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     const submit = submitButton.current
     // Transfer focus only when this submit is still focused as its own request replaces it.
     if (submit && submit.ownerDocument.activeElement === submit) requestFocus.current = request.input.operationId
-    if (held || !useLauncherState.getState().setProgressRequest(draftKey, { ...request, dispatch: 'prepared' })) {
+    if (held || !useLauncherState.getState().setProgressRequest(draftKey, { ...request, dispatch: 'prepared' }, draft)) {
       requestFocus.current = undefined
       setSaveNotice('The original progress request is unconfirmed. Check that operation before another action.'); return
     }
@@ -203,6 +204,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
       useLauncherState.getState().setProgressRequestDispatch(draftKey, request.input.operationId, 'prepared')
       setSaveNotice('The original request could not be retained. No action was dispatched. ' + presentError(failure)); return
     }
+    if (useLauncherState.getState().drafts[draftKey]?.progressRequest?.input.operationId !== request.input.operationId) return
     return run(async () => {
       const result = await (request.kind === 'create' ? progressApi.create(request.input) : progressApi.action(request.input.target,
         request.input.loopId, request.input.action, request.input.expectedLoop, request.input.operationId))
@@ -210,8 +212,8 @@ export function ContinuousProgressControl({ session, original, targetName, selec
         if (current.current === captured) setSaveNotice('The original result remains unconfirmed. Check the original operation before continuing.')
         return
       }
-      useLauncherState.getState().clearProgressRequest(draftKey, request.input.operationId)
       const local = 'loop' in result && (request.kind === 'action' || sameContinuousProgressTarget(result.loop, captured))
+      if (!useLauncherState.getState().clearProgressRequest(draftKey, request.input.operationId)) return
       if (!local && current.current === captured) setSaveNotice('The Host confirmed the original creation. Current control of this automation is unconfirmed.')
       try { await checkpointLauncherState() }
       catch (failure) { if (current.current === captured) setSaveNotice(presentError(failure)) }
@@ -278,10 +280,10 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     editConfiguration({ source: { ...emptySource, ...source, ...patch } })
   }
   function editConfiguration(patch: { interval?: string; prompt?: string; source?: typeof emptySource }) {
-    edited.current = true; editVersion.current++
-    if (patch.interval !== undefined) setInterval(patch.interval)
-    if (patch.prompt !== undefined) setPrompt(patch.prompt)
-    useLauncherState.getState().setProgressDraft(draftKey, { interval, prompt, ...patch, expectedLoop: editBasis.current })
+    const state = useLauncherState.getState()
+    const held = state.drafts[draftKey]?.progressDraft
+    state.setProgressDraft(draftKey, { interval, prompt, ...held, ...patch,
+      expectedLoop: held?.expectedLoop ?? pendingUpdate?.expectedLoop ?? editBasis.current })
   }
   const configurationSave = useRef(false)
   async function saveConfiguration() {
@@ -294,15 +296,15 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     catch (error) { setSaveNotice(presentError(error)); return }
     if (current.current !== target) return
     const restoredPending = useLauncherState.getState().drafts[draftKey]?.progressUpdate
-    if (restoredPending && restoredPending.operationId !== pendingUpdate?.operationId) {
+    if (restoredPending?.operationId !== pendingUpdate?.operationId) {
       setSaveNotice('An original save request was restored. Inspect that request before retrying; your current draft is kept.')
       return
     }
-    const captured = target, version = editVersion.current
-    const request: ProgressUpdateRequest | undefined = restoredPending ?? (loop ? {
-      target, loopId: loop.loopId, expectedLoop: editBasis.current ?? loop,
+    const captured = target
+    const request: ProgressUpdateRequest | undefined = restoredPending ? { ...restoredPending } : loop ? {
+      target, loopId: loop.loopId, expectedLoop: draft?.expectedLoop ?? editBasis.current ?? loop,
       intervalMs: Math.round(Number(interval) * 60_000), prompt, operationId: mintObjectId()
-    } : undefined)
+    } : undefined
     if (!request) {
       let inputEpoch:string|undefined
       try{inputEpoch=await (original ? original.readInputEpoch() : api.sessions.readInputEpoch(target.hostId))??undefined}catch{/* Preserve the original request without guessing a storage cut. The final owner decides input. */}
@@ -311,33 +313,38 @@ export function ContinuousProgressControl({ session, original, targetName, selec
         ...(bindSource ? { taskSource: { root: sourceRoot, ownerId: sourceId, readerPath } } : {}), ...(inputEpoch ? { inputEpoch } : {}) } })
       if (created && current.current === captured) {
         editBasis.current = created
-        if (editVersion.current === version) { edited.current = false; useLauncherState.getState().setProgressDraft(draftKey, undefined) }
+        setPrompt(created.prompt); setInterval(String(created.intervalMs / 60_000))
       }
       return
     }
-    useLauncherState.getState().setProgressUpdate(draftKey, request)
-    try { await checkpointLauncherState() }
-    catch {
-      if (!restoredPending) useLauncherState.getState().retainProgressUpdate(draftKey, true)
-      setSaveNotice('The save request could not be retained on this device. No update was dispatched. Your original request is kept below; edit and explicitly save when storage is available.')
+    const retained = useLauncherState.getState().setProgressUpdate(draftKey, request, draft, restoredPending)
+    if (!retained && useLauncherState.getState().drafts[draftKey]?.progressUpdate !== request) {
+      setSaveNotice('Check the original request before saving. Your draft is kept.')
       return
     }
-    const saved = await run(async () => (await progressApi.update(request)).loop, failure => {
+    try { await checkpointLauncherState() }
+    catch {
+      if (!restoredPending) useLauncherState.getState().retainProgressUpdate(draftKey, request, true)
+      if (current.current === captured) setSaveNotice(restoredPending
+        ? 'The retry could not be saved on this device. The original result is still unconfirmed. Retry when storage is available.'
+        : 'The save request could not be retained on this device. No update was dispatched. Your original request is kept below; edit and explicitly save when storage is available.')
+      return
+    }
+    if (useLauncherState.getState().drafts[draftKey]?.progressUpdate !== request) return
+    const saved = await run(async () => {
+      const result = await progressApi.update(request)
+      if (useLauncherState.getState().finishProgressUpdate(draftKey, request, result.loop)) return result.loop
+    }, failure => {
       const code = (failure as { code?: string })?.code
       // Only an explicit first-attempt rejection proves this request was not applied.
       if (!restoredPending && ['CONTROL_REQUEST_CONFLICT', 'INVALID_CONTROL_REQUEST', 'CONTROL_PERMISSION_DENIED'].includes(code ?? '')) {
-        useLauncherState.getState().setProgressUpdate(draftKey, undefined)
-        if (current.current === captured) setConflict(code === 'CONTROL_REQUEST_CONFLICT')
+        if (useLauncherState.getState().finishProgressUpdate(draftKey, request) && current.current === captured) setConflict(code === 'CONTROL_REQUEST_CONFLICT')
       }
       if (current.current === captured) setSaveNotice(presentError(failure))
     })
-    if (!saved) return
-    useLauncherState.getState().setProgressUpdate(draftKey, undefined)
-    const heldDraft = useLauncherState.getState().drafts[draftKey]?.progressDraft
-    useLauncherState.getState().setProgressDraft(draftKey, heldDraft && (heldDraft.prompt !== request.prompt || Math.round(Number(heldDraft.interval) * 60_000) !== request.intervalMs) ? { expectedLoop: saved } : undefined)
-    if (current.current !== captured) return
+    if (!saved || current.current !== captured) return
     editBasis.current = saved; setConflict(false)
-    if (editVersion.current === version && request.prompt === prompt && request.intervalMs === Math.round(Number(interval) * 60_000)) edited.current = false
+    setPrompt(saved.prompt); setInterval(String(saved.intervalMs / 60_000))
     setSaveNotice('Changes saved. ' + (saved.status === 'paused' ? 'Continuous progress remains paused.' : 'The current check keeps its original settings.'))
     } finally { configurationSave.current = false }
   }
@@ -346,11 +353,12 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     try {
       const latest = currentLoops(await progressApi.list(target), target)
       if (current.current !== captured) return
+      const state = useLauncherState.getState()
+      if (state.drafts[draftKey]?.progressUpdate !== pendingUpdate || (pendingUpdate && !state.retainProgressUpdate(draftKey, pendingUpdate))) return
       updates.current++; setLoops(latest); setObservedTarget(target)
       editBasis.current = latest.find(value => value.loopId === loop?.loopId)
-      if (pendingUpdate) useLauncherState.getState().retainProgressUpdate(draftKey)
-      const draft = useLauncherState.getState().drafts[draftKey]?.progressDraft
-      useLauncherState.getState().setProgressDraft(draftKey, { interval: draft?.interval ?? interval, prompt: draft?.prompt ?? prompt, expectedLoop: editBasis.current })
+      const held = useLauncherState.getState().drafts[draftKey]?.progressDraft
+      useLauncherState.getState().setProgressDraft(draftKey, { interval, prompt, ...held, expectedLoop: editBasis.current })
       setConflict(false); setSaveNotice('Latest saved settings are available in the automation details. Your draft is kept; save again to apply it.' + (pendingUpdate ? ' The previous save remains unconfirmed below.' : ''))
     } catch (failure) { if (current.current === captured) setSaveNotice(presentError(failure)) }
   }
@@ -384,7 +392,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
       </div>
     </details>
   </> : null
-  const progressForm = <form ref={progressFormElement} aria-label="Continuous progress setup" onChange={() => { edited.current = true; editVersion.current++ }} onCompositionStart={() => { edited.current = true; editVersion.current++ }} onSubmit={event => { event.preventDefault(); if (!conflict) void saveConfiguration() }}>
+  const progressForm = <form ref={progressFormElement} aria-label="Continuous progress setup" onSubmit={event => { event.preventDefault(); if (!conflict) void saveConfiguration() }}>
       <section className="continuous-progress-control__group" aria-label="Continuation settings">
         <label className="continuous-progress-control__interval">Check every (minutes)<TextInput type="number" min="1" step="any" value={interval} onChange={event => editConfiguration({ interval: event.target.value })} /></label>
         <label>Continuation prompt<ComposerTextarea syntax="markdown" value={prompt} onValueChange={value => editConfiguration({ prompt: value })} /></label>
