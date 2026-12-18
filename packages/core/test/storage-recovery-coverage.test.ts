@@ -1,4 +1,4 @@
-import { appendFile, copyFile, lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, writeFileSync } from 'node:fs'
@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxFileAgentSessionStore, normalizeStoredAgentSession } from '../src/agent-session-store.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
@@ -15,7 +15,7 @@ import { AgentMuxStorageRecovery, recoveryDirectorySource, snapshotRecoveryFile 
 import { planRecoveryCoverage } from '../src/storage-recovery-coverage.js'
 import { startAgentMuxStorageRecovery } from '../src/storage-recovery-maintenance.js'
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
-import { recoveryDigest } from '../src/storage-snapshot.js'
+import { captureRecoveryFile, directoryRevision, recoveryDigest, recoveryFileRevision, recoverySourceCapture, type RecoveryCaptureMember } from '../src/storage-snapshot.js'
 import { deriveObjectId } from '../src/object-id.js'
 import type { AgentMuxStoredAgentSession } from '../src/types.js'
 import { grokChunk, grokDone, grokUpdate, grokUser } from './fixtures/grok-updates.js'
@@ -39,18 +39,19 @@ afterEach(async () => {
   vi.unstubAllEnvs()
 })
 
+const fileFlags = (path: string) => execFileSync('/usr/bin/stat', ['-f', '%Sf', path], { encoding: 'utf8' }).trim()
+
 async function flagFixture() {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-clone-flags-')))
   const original = join(root, 'original'), output = join(root, 'private'), candidate = join(output, 'candidate')
   const setFlags = (path: string, flags: string) => execFileSync('/usr/bin/chflags', [flags, path])
-  const flags = (path: string) => execFileSync('/usr/bin/stat', ['-f', '%Sf', path], { encoding: 'utf8' }).trim()
   cleanups.push(async () => {
     for (const file of [original, candidate]) if (existsSync(file)) setFlags(file, 'nouchg,nouappnd')
     await rm(root, { recursive: true, force: true })
   })
   const bytes = randomBytes(128 * 1024)
   await writeFile(original, bytes, { mode: 0o640 })
-  return { original, output, candidate, setFlags, flags, bytes }
+  return { original, output, candidate, setFlags, flags: fileFlags, bytes }
 }
 
 it.runIf(process.platform === 'darwin').each(['uchg', 'uappnd'])('copies a protected APFS original with %s without inheriting the flag', async flag => {
@@ -166,20 +167,6 @@ it.runIf(process.platform === 'darwin')('shares the original Provider prefix acr
   }
   const [earlier, later] = await Promise.all([blob(first), blob(second)])
   expect(earlier).not.toBe(later)
-  const koffi = createRequire(import.meta.url)('koffi') as typeof import('koffi')
-  const fcntl = koffi.load('/usr/lib/libSystem.B.dylib').func('int fcntl(int fd, int command, ...)')
-  const deviceOffsets = async (filePath: string) => {
-    const file = await open(filePath, 'r')
-    try {
-      return [0n, 1024n * 1024n, 3n * 1024n * 1024n].map(offset => {
-        // Darwin fcntl(F_LOG2PHYS_EXT) maps a logical offset to its actual APFS device offset.
-        const extent = Buffer.alloc(20)
-        extent.writeBigInt64LE(4096n, 4); extent.writeBigInt64LE(offset, 12)
-        expect(fcntl(file.fd, 65, 'void *', extent)).toBe(0)
-        return extent.readBigInt64LE(12)
-      })
-    } finally { await file.close() }
-  }
   const originalOffsets = await deviceOffsets(target)
   expect(await deviceOffsets(earlier)).toEqual(originalOffsets)
   expect(await deviceOffsets(later)).toEqual(originalOffsets)
@@ -191,6 +178,227 @@ it.runIf(process.platform === 'darwin')('shares the original Provider prefix acr
   const page = await client.sessionHistoryPage(agentSessionId)
   expect(page.source.nativeSessionId).toBe(nativeSessionId)
   expect(JSON.stringify(page.items)).toContain('later answer')
+})
+
+async function deviceOffsets(filePath: string, offsets = [0n, 1024n * 1024n, 3n * 1024n * 1024n]) {
+  const koffi = createRequire(import.meta.url)('koffi') as typeof import('koffi')
+  const fcntl = koffi.load('/usr/lib/libSystem.B.dylib').func('int fcntl(int fd, int command, ...)')
+  const F_LOG2PHYS_EXT = 65
+  const file = await open(filePath, 'r')
+  try {
+    return offsets.map(offset => {
+      const extent = Buffer.alloc(20)
+      extent.writeBigInt64LE(4096n, 4); extent.writeBigInt64LE(offset, 12)
+      expect(fcntl(file.fd, F_LOG2PHYS_EXT, 'void *', extent)).toBe(0)
+      return extent.readBigInt64LE(12)
+    })
+  } finally { await file.close() }
+}
+
+async function objectStorage(path: string) {
+  const { ino, ctimeNs, size, blocks, mode } = await lstat(path, { bigint: true })
+  return { ino, ctimeNs, bytes: Number(size), allocated: Number(blocks * 512n), mode: Number(mode & 0o7777n) }
+}
+
+async function physicalStorageFixture(bodies: Buffer[], shared = false) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-physical-')))
+  cleanups.push(() => rm(root, { recursive: true, force: true }))
+  const identity = (name: string) => ({ id: JSON.stringify(['original-agent', name]), target: join(root, name), kind: 'file' as const })
+  const originals = bodies.map((bytes, index) => ({ bytes, member: identity(`history-${index}.jsonl`) }))
+  const note = identity('note')
+  await writeFile(note.target, 'before', { mode: 0o600 })
+  for (const { bytes, member } of originals) await writeFile(member.target, bytes, { mode: 0o640 })
+  let carried: RecoveryCaptureMember[] | undefined
+  const native = { id: 'provider.native', ...recoverySourceCapture(async (output, reuse) => {
+    const members: RecoveryCaptureMember[] = carried?.slice() ?? []
+    if (!carried) for (const { member } of originals) {
+      const file = join(output, recoveryDigest(member.id))
+      if (reuse || shared) members.push(await captureRecoveryFile(member, file, 'file', reuse))
+      else {
+        const revision = await recoveryFileRevision(member.target)
+        if (!revision) throw Error('Missing original Provider file revision')
+        await writeFile(file, await readFile(member.target), { mode: 0o600 })
+        members.push({ ...member, file, revision, capturedAt: Date.now() })
+      }
+    }
+    members.push(await captureRecoveryFile(note, join(output, 'note'), 'file', reuse))
+    return { members, revision: directoryRevision(members), gaps: [] }
+  }) }
+  const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original-runtime', [native])
+  const attempts = vi.spyOn(await import('../src/storage-recovery-compression.js'), 'compressRecoveryObject')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
+  cleanups.push(async () => { attempts.mockRestore(); vi.useRealTimers() }, () => owner.dispose())
+  const automatic = async () => {
+    owner.changed(native.id)
+    vi.advanceTimersByTime(30_000)
+    expect(owner.status().state).toBe('capturing')
+    const point = await owner.capture({ changedOnly: true })
+    expect(point.gaps).toEqual([])
+    expect(owner.status().pending).toBe(false)
+    expect(await readdir(join(owner.directory, 'pending'))).toEqual([])
+    return point
+  }
+  const first = await automatic()
+  expect(attempts).not.toHaveBeenCalled()
+  const original = await owner.readManifest(first.generationId)
+  expect(original.hash).toBe(first.manifestHash)
+  expect(original.manifest.schema).toBe('agentmux.recovery-generation.v1')
+  const retained = original.manifest.sources.find(source => source.id === native.id)!.members
+  const objects = await Promise.all(originals.map(async ({ bytes, member }) => {
+    const sha256 = recoveryDigest(bytes), path = owner.blobPath(sha256), before = await objectStorage(path)
+    expect(retained).toContainEqual(expect.objectContaining({ ...member, sha256, bytes: bytes.length, revision: await recoveryFileRevision(member.target) }))
+    expect(before).toMatchObject({ bytes: bytes.length, mode: 0o600 })
+    expect(before.allocated).toBeGreaterThanOrEqual(bytes.length)
+    return { path, target: member.target, before }
+  }))
+  const publish = async (change: 'reuse' | 'retire' | 'cached' | 'manual') => {
+    if (change === 'retire') carried = []
+    if (change === 'cached') carried = retained.filter(member => member.id !== note.id)
+    await appendFile(note.target, ' after')
+    const prior = owner.status().lastGeneration!
+    const next = change === 'manual' ? await owner.capture() : await automatic()
+    expect(next.gaps).toEqual([])
+    expect(next.generationId).not.toBe(prior.generationId)
+    expect(next.memberCount).toBe(change === 'retire' ? 1 : originals.length + 1)
+    return next
+  }
+  const reopen = async () => {
+    await owner.dispose()
+    const cold = new AgentMuxStorageRecovery(owner.directory, owner.namespace, [])
+    cleanups.push(() => cold.dispose())
+    expect(await cold.readManifest(first.generationId, true)).toEqual(original)
+    for (const { bytes } of originals) expect((await readFile(cold.blobPath(recoveryDigest(bytes)))).equals(bytes)).toBe(true)
+  }
+  const unchanged = async () => {
+    for (const { path, before } of objects) expect(await objectStorage(path)).toEqual(before)
+  }
+  return { owner, first, objects, attempts, automatic, publish, reopen, unchanged }
+}
+
+describe.runIf(process.platform === 'darwin')('automatic Provider storage', () => {
+  const history = Buffer.alloc(2 * 1024 * 1024, '{"text":"kept"}\n')
+  const offsets = [0n, 1024n * 1024n, BigInt(history.length - 4096)]
+
+  it('shares a reused original on APFS and preserves the old bytes after a live write', async () => {
+    const fixture = await physicalStorageFixture([history])
+    const { target, path, before } = fixture.objects[0]!
+    const original = await objectStorage(target), extents = await deviceOffsets(target, offsets)
+    expect(await deviceOffsets(path, offsets)).not.toEqual(extents)
+    await fixture.publish('reuse')
+    const after = await objectStorage(path)
+    expect(after.ino).not.toBe(before.ino)
+    expect(after.ino).not.toBe(original.ino)
+    expect(after).toMatchObject({ bytes: history.length, mode: 0o600 })
+    expect(await deviceOffsets(path, offsets)).toEqual(extents)
+    expect(await objectStorage(target)).toEqual(original)
+    await writeFile(target, 'live replacement')
+    expect(await readFile(target, 'utf8')).toBe('live replacement')
+    await fixture.reopen()
+  })
+
+  it('rejects a same-byte rewrite after Provider reuse has confirmed the file revision', async () => {
+    const fixture = await physicalStorageFixture([history])
+    const { target, path } = fixture.objects[0]!
+    const revision = await recoveryFileRevision(target)
+    fault.beforeOpen = file => {
+      if (file !== path) return
+      fault.beforeOpen = undefined
+      writeFileSync(target, history)
+    }
+    await fixture.publish('reuse')
+    expect(await recoveryFileRevision(target)).not.toBe(revision)
+    await fixture.unchanged()
+    await fixture.reopen()
+  })
+
+  it.each(['retire', 'cached'] as const)('compresses without reopening a previously reused Provider path (%s)', async change => {
+    const fixture = await physicalStorageFixture([history])
+    const { target, path, before } = fixture.objects[0]!
+    expect((await fixture.automatic()).generationId).toBe(fixture.first.generationId)
+    expect(fixture.attempts).not.toHaveBeenCalled()
+    const opened: string[] = []
+    fault.beforeOpen = file => { if (file === target) opened.push(file) }
+    await fixture.publish(change)
+    expect.soft(opened).toEqual([])
+    const after = await objectStorage(path)
+    expect.soft(after.allocated).toBeLessThan(before.allocated)
+    expect.soft(fileFlags(path)).toContain('compressed')
+    expect(after).toMatchObject({ bytes: history.length, mode: 0o600 })
+    expect((await readFile(target)).equals(history)).toBe(true)
+    await fixture.reopen()
+  })
+
+  it('leaves a shared APFS clone intact without a current Provider reference', async () => {
+    const fixture = await physicalStorageFixture([history], true)
+    const { target, path, before } = fixture.objects[0]!
+    const extents = await deviceOffsets(target, offsets)
+    expect(before.ino).not.toBe((await objectStorage(target)).ino)
+    expect(await deviceOffsets(path, offsets)).toEqual(extents)
+    await fixture.publish('retire')
+    await fixture.unchanged()
+    expect(await deviceOffsets(path, offsets)).toEqual(extents)
+    await fixture.reopen()
+  })
+
+  it('attempts at most one incompressible object per publication without growing either', async () => {
+    const fixture = await physicalStorageFixture([randomBytes(history.length), randomBytes(history.length)])
+    await fixture.publish('retire')
+    expect(fixture.attempts).toHaveBeenCalledTimes(1)
+    await fixture.unchanged()
+    await fixture.reopen()
+  })
+
+  it('skips objects below one MiB, manual backups and repeated notifications', async () => {
+    const limit = 1024 * 1024
+    const fixture = await physicalStorageFixture([history.subarray(0, limit - 1), history.subarray(0, limit), randomBytes(limit)])
+    const manual = await fixture.publish('manual')
+    expect((await fixture.automatic()).generationId).toBe(manual.generationId)
+    expect(fixture.attempts).not.toHaveBeenCalled()
+    await fixture.unchanged()
+    await fixture.publish('reuse')
+    expect(fixture.attempts).toHaveBeenCalledTimes(1)
+    const replaced = []
+    for (const { path, before } of fixture.objects) {
+      const after = await objectStorage(path)
+      if (after.ino !== before.ino) replaced.push(after.bytes)
+      else expect(after).toEqual(before)
+    }
+    expect(replaced).toEqual([limit])
+  })
+
+  it('keeps the old object when retention cannot be confirmed', async () => {
+    const fixture = await physicalStorageFixture([history])
+    fault.directory = fault.supplemental = join(fixture.owner.directory, 'retention.json')
+    await fixture.publish('retire')
+    expect(fixture.owner.status().issue).toBe('RECOVERY_RETENTION_UNCONFIRMED')
+    expect(fixture.attempts).not.toHaveBeenCalled()
+    await fixture.unchanged()
+    await fixture.reopen()
+  })
+
+  it('preserves both points and removes the private stage on replacement failure', async () => {
+    const fixture = await physicalStorageFixture([history, Buffer.alloc(history.length, 'other')])
+    const { owner, objects } = fixture
+    const replace = rename
+    const tried: string[] = []
+    let lockIssue: string | undefined
+    const swap = vi.spyOn(await import('node:fs/promises'), 'rename').mockImplementation(async (from, to) => {
+      if (!objects.some(object => object.path === to)) return replace(from, to)
+      tried.push(String(from))
+      await owner.inventory({ requireIdle: true }).catch(error => { lockIssue = error.code })
+      throw Object.assign(Error('fixture failed recovery replacement'), { code: 'EIO' })
+    })
+    try {
+      const next = await fixture.publish('retire')
+      expect(tried).toHaveLength(1)
+      expect(lockIssue).toBe('STORAGE_RECOVERY_BUSY')
+      expect(tried[0]!.startsWith(join(owner.directory, 'pending', next.generationId) + '/')).toBe(true)
+      expect(fixture.attempts).toHaveBeenCalledTimes(1)
+      expect((await owner.inspect(next.generationId)).manifestHash).toBe(next.manifestHash)
+      await fixture.unchanged()
+      await fixture.reopen()
+    } finally { swap.mockRestore() }
+  })
 })
 
 async function nativeCoverageFixture() {
