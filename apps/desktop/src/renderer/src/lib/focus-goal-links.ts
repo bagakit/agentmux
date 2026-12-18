@@ -1,4 +1,4 @@
-import { pendingGoalDecision } from '@agentmux/demand/goals'
+import { goalConclusion, goalWorkEnded, pendingGoalDecision } from '@agentmux/demand/goals'
 import { demandRelationKey, projectDemandRelations, type GoalRelationRole, type GoalRelation, type DemandRelations } from '@agentmux/demand/relations'
 import { delegationWorkerHostId } from '@agentmux/demand/delegations'
 import type { GoalPlanStateNode } from '@agentmux/demand/goal-plan'
@@ -12,6 +12,7 @@ export type FocusGoalTicketReading = Pick<DemandRecord, 'plan' | 'planState' | '
   incomplete: boolean
 }
 export type FocusGoalLink = Pick<GoalRelation, 'goalId' | 'title' | 'status'> & {
+  conclusion: Pick<ReturnType<typeof goalConclusion>, 'kind' | 'closed'>
   confirmed: boolean
   confirmedRoles: readonly GoalRelationRole[]
   unconfirmedRoles: readonly GoalRelationRole[]
@@ -21,8 +22,9 @@ export type FocusGoalLink = Pick<GoalRelation, 'goalId' | 'title' | 'status'> & 
 export type FocusGoalLinks = { items: readonly FocusGoalLink[]; confirmedCount: number; ticketCount: number; ticketsIncomplete: boolean }
 export const focusGoalCardKey = (hostId: string, presentationId: string) => JSON.stringify([hostId, presentationId])
 const EMPTY_ROLES: readonly GoalRelationRole[] = []
-type IndexedRelation = GoalRelation & Pick<FocusGoalLink, 'ticketReading' | 'decision'>
-type RelationRows = ReadonlyMap<string, readonly IndexedRelation[]>
+type WorkRelation = GoalRelation & Pick<FocusGoalLink, 'ticketReading' | 'decision'>
+type RelationRows = ReadonlyMap<string, readonly WorkRelation[]>
+type IndexedRelation = WorkRelation & Pick<FocusGoalLink, 'conclusion'>
 
 function qualifyCurrentWork(goal: DemandRecord, qualified: DemandRelations['qualified']): RelationRows {
   const rows = qualifyTickets(goal, qualified)
@@ -53,7 +55,7 @@ function merge(confirmed: readonly IndexedRelation[] = [], unconfirmed: readonly
  * can establish a relation while the owner is unable to confirm that Ticket's current state. */
 function qualifyTickets(goal: DemandRecord, qualified: DemandRelations['qualified']): RelationRows {
   const { plan, address, planStateIssue } = goal
-  if (goal.status === 'done' || goal.status === 'cancelled' || !plan?.nodes.length && !planStateIssue) return qualified
+  if (goalWorkEnded(goal.status) || !plan?.nodes.length && !planStateIssue) return qualified
   const planState = !planStateIssue && goal.planState?.revision === plan?.revision ? goal.planState : undefined
   const states = new Map(planState?.nodes.map(node => [node.id, node]))
   const attempts = new Map(goal.delegations?.map(attempt => [attempt.operationId, attempt]))
@@ -81,11 +83,18 @@ function qualifyTickets(goal: DemandRecord, qualified: DemandRelations['qualifie
   ]))
 }
 
+function projectGoal(goal: DemandRecord) {
+  const { qualified, unqualified } = projectDemandRelations([goal])
+  const { kind, closed } = goalConclusion(goal)
+  return { goal, conclusion: { kind, closed }, qualified: qualifyCurrentWork(goal, qualified), unqualified }
+}
+
+type Contribution = ReturnType<typeof projectGoal>
 type Index = { groups: Map<string, Map<string, IndexedRelation>>; rows: Map<string, readonly IndexedRelation[]> }
-function replace(index: Index, goalId: string, before: RelationRows | undefined, after: RelationRows | undefined, affected: Set<string>) {
-  for (const key of new Set([...before?.keys() ?? [], ...after?.keys() ?? []])) {
-    const group = index.groups.get(key) ?? new Map<string, IndexedRelation>(), next = after?.get(key)?.[0]
-    if (next) group.set(goalId, next); else group.delete(goalId)
+function replace(index: Index, scope: 'qualified' | 'unqualified', goalId: string, before: Contribution | undefined, after: Contribution | undefined, affected: Set<string>) {
+  for (const key of new Set([...before?.[scope].keys() ?? [], ...after?.[scope].keys() ?? []])) {
+    const group = index.groups.get(key) ?? new Map<string, IndexedRelation>(), next = after?.[scope].get(key)?.[0]
+    if (next && after) group.set(goalId, { ...next, conclusion: after.conclusion }); else group.delete(goalId)
     if (group.size) { index.groups.set(key, group); index.rows.set(key, [...group.values()]) }
     else { index.groups.delete(key); index.rows.delete(key) }
     affected.add(key)
@@ -111,7 +120,7 @@ function sameGoalRoster(before: readonly SessionSnapshot[], sessions: readonly S
 export function createFocusGoalLinksSelector() {
   let previousGoals: Readonly<Record<string, DemandRecord>> | undefined
   let previousSessions: WeakRef<readonly SessionSnapshot[]> | undefined
-  const contributions = new Map<string, { goal: DemandRecord; qualified: RelationRows; unqualified: RelationRows }>()
+  const contributions = new Map<string, Contribution>()
   const qualified: Index = { groups: new Map(), rows: new Map() }, unqualified: Index = { groups: new Map(), rows: new Map() }
   let identities = new Map<string, { hostId: string; agentSessionId: string }>()
   let qualifiedCards = new Map<string, Set<string>>(), unqualifiedCards = new Map<string, Set<string>>()
@@ -125,11 +134,10 @@ export function createFocusGoalLinksSelector() {
       for (const id of new Set([...contributions.keys(), ...Object.keys(input.demands)])) {
         const old = contributions.get(id), goal = input.demands[id]
         if (old?.goal === goal) continue
-        const value = goal ? projectDemandRelations([goal]) : undefined
-        const exact = goal && value ? qualifyCurrentWork(goal, value.qualified) : undefined
-        replace(qualified, id, old?.qualified, exact, affectedQualified)
-        replace(unqualified, id, old?.unqualified, value?.unqualified, affectedBare)
-        if (goal && value && exact) contributions.set(id, { goal, qualified: exact, unqualified: value.unqualified }); else contributions.delete(id)
+        const value = goal ? projectGoal(goal) : undefined
+        replace(qualified, 'qualified', id, old, value, affectedQualified)
+        replace(unqualified, 'unqualified', id, old, value, affectedBare)
+        if (value) contributions.set(id, value); else contributions.delete(id)
       }
       previousGoals = input.demands
     }

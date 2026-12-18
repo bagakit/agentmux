@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { GoalRelationRole } from '@agentmux/demand/relations'
 import type { FocusGoalLinks as Links, FocusGoalLink, FocusGoalTicketReading } from '../lib/focus-goal-links'
+import { DEMAND_STATUS_LABELS } from '../lib/global-demand-board'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { useGoalNavigation } from '../lib/use-goal-navigation'
 import * as Menu from './HoverDropdownMenu'
@@ -68,12 +69,25 @@ function TicketEntries({ reading, onSelect }: { reading: FocusGoalTicketReading;
   </div>
 }
 
+function goalStatusLabel({ status, conclusion }: FocusGoalLink) {
+  const label = {
+    open: DEMAND_STATUS_LABELS[status],
+    'accepted-open': `${DEMAND_STATUS_LABELS[status]} · Results accepted`,
+    'marked-done': 'Marked done · Needs closeout',
+    closed: 'Closed',
+    finished: 'Accepted · Finished',
+    'finished-with-gaps': 'Accepted with gaps · Finished',
+    'finished-unverified': 'Closed with unverified results',
+    cancelled: 'Cancelled'
+  }[conclusion.kind]
+  return conclusion.closed ? `${label} · Historical Goal` : label
+}
+
 function GoalEntry({ goal, sources, onSelect, onSelectTicket }: { goal: FocusGoalLink; sources: boolean; onSelect(): void; onSelectTicket(nodeId: string): void }) {
-  const closed = goal.status === 'done' || goal.status === 'cancelled'
   return <Menu.Group className="focus-goal__group">
     <Menu.Item className="tab-context-menu__item focus-goal__item" data-goal-id={goal.goalId} onSelect={onSelect}>
       <span><strong>{goal.title}</strong>
-        {goal.decision && <span className="focus-goal__question">{goal.decision.question}</span>}<small>{goal.status.replaceAll('_', ' ')}{closed ? ' · Historical Goal' : ''}</small>
+        {goal.decision && <span className="focus-goal__question">{goal.decision.question}</span>}<small>{goalStatusLabel(goal)}</small>
         {goal.confirmedRoles.length ? <Roles roles={goal.confirmedRoles} sources={sources} /> : null}
         {goal.unconfirmedRoles.length ? <Roles roles={goal.unconfirmedRoles} sources={sources} showHostLabel={goal.confirmed} unconfirmed /> : null}
       </span>
@@ -144,7 +158,7 @@ export function AgentGoalRelationships({ links }: { links: Links }) {
     <h4>Goals</h4>
     <ul>{links.items.map(goal => <li key={goal.goalId} data-goal-id={goal.goalId}>
       <button type="button" onClick={() => void navigate(goal.goalId)}>{goal.title}</button>
-      <small>{goal.status.replaceAll('_', ' ')}{goal.status === 'done' || goal.status === 'cancelled' ? ' · Historical Goal' : ''}</small>
+      <small>{goalStatusLabel(goal)}</small>
       {goal.decision && <small className="focus-goal__question">{goal.decision.question}</small>}
       {goal.ticketReading ? <small>{ticketCountLabel(goal.ticketReading.items.length, goal.ticketReading.incomplete)}</small> : null}
       {goal.confirmedRoles.length ? <Roles roles={goal.confirmedRoles} sources={false} /> : null}
