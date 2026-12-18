@@ -118,6 +118,22 @@ it('keeps an ordinary Folder overview scoped to its bound Topics without a categ
   expect(list({ ...unlinked, workbenchSpaceSelection: null }, topicWorkspace).sessions).toContain(outside)
 })
 
+it('classifies a directory publication without rescanning all Mote bindings per Topic', () => {
+  const state = useAppStore.getState()
+  const topics = Array.from({ length: 128 }, (_, index) => ({ ...original, id: `view:member-${index}`,
+    identityDirectoryPath: fixturePath(`scope/topic--view--member-${index}`) }))
+  let reads = 0
+  const bindings = Object.fromEntries(topics.map(topic => {
+    const address = originalTopicAddress(topicWorkspace, topic, {})!
+    return [address.zoneId, { spaceId: address.spaceId, workspaceId: topicWorkspace.id, contentKind: 'topic' as const,
+      get topicId() { reads++; return topic.id }, relations: { [spaceId]: true } }]
+  }))
+  const catalog = desktopProjectCatalog({ ...state, spaceZoneBindings: bindings,
+    scratchTopicSnapshots: { [topicWorkspace.id]: { ...state.scratchTopicSnapshots[topicWorkspace.id]!, topics } } })
+  expect(catalog.members(spaceId).size).toBe(topics.length)
+  expect(reads).toBeLessThan(topics.length * 10)
+})
+
 it('restores the managed owner independently of a shared description and the original content identity', () => {
   const state = useAppStore.getState()
   const graph = desktopSpatialGraph(state, [original])
