@@ -960,7 +960,7 @@ export function projectRuntimeEvent(
       : target ? [[target.position, target.session] as const] : []
     for (const [index, item] of candidates) {
       if (item.hostId !== event.hostId || !ownsRunEvent(item, core.agentSessionId, core.run) ||
-        !(core.evidence.observedAt >= item.status.observedAt)) continue
+        !item.runUnobserved && !(core.evidence.observedAt >= item.status.observedAt)) continue
       const incomingStatus = item.kind === 'agent' && core.state === 'running' && isAgentActivityStatusSource(item.status.source)
         ? item.status : retainContinuityFailure(item.status, processStatus, core.state === 'running')
       const { interruptionReason: _interruptionReason, runUnobserved: _runUnobserved, ...current } = item
@@ -1031,6 +1031,7 @@ export function projectRuntimeEvent(
       terminalCapability: _terminalCapability,
       terminalPromptDelivery: _terminalPromptDelivery,
       terminalOutputChannel: _terminalOutputChannel,
+      interruptionReason,
       timelineObservation,
       turnUsage: _turnUsage,
       nativeSessionId: _nativeSessionId,
@@ -1051,7 +1052,8 @@ export function projectRuntimeEvent(
     const bindingChanged = nativeBindingKey(item) !== nativeBindingKey(core.session)
     const conflicted = nativeActivitySourceConflicted(core.session)
     const sourceRestored = !conflicted && (bindingChanged || nativeActivityConflicted(item))
-    const currentActivityAdvanced = sameRun(item.control.run, core.session.run) &&
+    const sameProcess = sameRun(item.control.run, core.session.run)
+    const currentActivityAdvanced = sameProcess &&
       (core.session.semanticStatus?.currentActivityRevision ?? 0) > (item.semanticStatus?.currentActivityRevision ?? 0)
     const reason = core.session.pendingInteraction ? agentInteractionResponseUnavailableReason(core.session.pendingInteraction) : undefined
     const pending = core.session.pendingInteraction
@@ -1064,7 +1066,7 @@ export function projectRuntimeEvent(
       ...(core.session.toolExecution ? { toolExecution: core.session.toolExecution } : {}),
       ...(core.session.hookIngressObservation ? { hookIngressObservation: core.session.hookIngressObservation } : {}),
       ...(core.session.hookDeliveryObservation ? { hookDeliveryObservation: core.session.hookDeliveryObservation } : {}),
-      nativeService: sameRun(item.control.run, core.session.run) ? item.nativeService ?? null : null,
+      nativeService: sameProcess ? item.nativeService ?? null : null,
       ...(timelineObservation && sameRun(timelineObservation.run, core.session.run) ? { timelineObservation } : {}),
       ...(core.session.nativeHandle ? { nativeSessionId: core.session.nativeHandle.sessionId } : {}),
       hostId: core.session.hostId,
@@ -1118,6 +1120,12 @@ export function projectRuntimeEvent(
         (semantic.observedAt > item.status.observedAt || currentActivityAdvanced || sourceRestored && isNativeActivitySource(semantic.source))
         ? { status: semantic }
         : {}),
+      ...(sameProcess && interruptionReason !== undefined ? { interruptionReason } : {}),
+      ...(!sameProcess ? { runUnobserved: true as const } : {}),
+      ...(!sameProcess && item.processState !== 'running' ? {
+        processState: 'interrupted' as const,
+        status: { state: 'disconnected' as const, source: 'run-process' as const, observedAt: core.session.updatedAt }
+      } : {}),
       ...(activeRequest ? { pendingInteraction: activeRequest } : {}),
       ...(pending?.response && activeRequest?.id !== pending.request.id ? { completedInteractionResponse: {
         requestId: pending.request.id, operationId: pending.response.operationId, acknowledged: pending.response.acknowledged

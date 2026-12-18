@@ -17460,11 +17460,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     const current = projected
     if (!current) return
-    const stillCurrent = () => {
+    const stillCurrent = (successor?: SessionControl) => {
       if (options?.stillCurrent && !options.stillCurrent()) return false
       if (!target) return true
       const live = uniqueSessionPresentation(get().sessions, sessionId)
-      return live && matchesTarget(live) && sessionOwnsControl(live, current.control)
+      return live && matchesTarget(live) &&
+        (sessionOwnsControl(live, current.control) || successor && sessionOwnsControl(live, successor))
     }
     const recoveryControl = structuredClone(options?.inputControl ?? current.control)
     if (options?.inputControl && (current.kind !== 'agent' || recoveryControl.kind !== 'agent' ||
@@ -17512,7 +17513,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         // request. Only its owner can reconcile a lost result or continue pending work.
         recovery = await recoverOriginal()
       }
-      if (!stillCurrent()) return
+      if (!stillCurrent(recovery.kind === 'resumed' ? recovery.session.control : undefined)) return
       if (recovery.kind === 'terminal-pending') {
         showPending({ kind: 'pending', operationId: recovery.recovery.operationId, receipt: recovery.recovery })
         return
@@ -17588,7 +17589,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         return
       }
       if (!matchesTarget(recovery.session) || recovery.session.hostId !== current.hostId || recovery.session.control.hostId !== current.control.hostId ||
-          recovery.session.kind !== current.kind || current.kind === 'agent' &&
+          recovery.session.kind !== current.kind || target && recovery.kind === 'reattachable' && !sessionOwnsControl(recovery.session, recoveryControl) ||
+          current.kind === 'agent' &&
           (recovery.session.kind !== 'agent' || recovery.session.control.agentSessionId !== current.control.agentSessionId))
         throw new Error('Recovery response belongs to another Agent Session. The original conversation is kept.')
       options?.onInputOutcome?.(recovery)
@@ -17611,6 +17613,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         // A late result can acknowledge the operation without rolling back the display.
         if (live.kind === 'agent' && session.kind === 'agent' && sessionOwnsControl(live, session.control)) {
           const front = live.terminalFrontend, incoming = session.terminalFrontend
+          if (!live.runUnobserved && live.processState !== 'running' && session.processState === 'running') return
           if (live.agentSessionUpdatedAt > session.agentSessionUpdatedAt ||
               front?.run.runId === live.control.run.runId && incoming?.run.runId === session.control.run.runId &&
               front.observedAt > incoming.observedAt) {
@@ -17620,6 +17623,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         }
         set((state) => ({ ...projectRecoveredSession(state, sessionId, session), ...(options?.preserveView ? { agentFocus: state.agentFocus } : {}) }))
         reconcileRetainedQuestionReplies([sessionId])
+        if (session.kind === 'agent' && (session.processState !== 'running' || session.runUnobserved)) return
         if (priorFailure && get().notificationEvents.includes(priorFailure)) {
           set(state => settleNotificationRecords(state, [priorFailure]))
         }
