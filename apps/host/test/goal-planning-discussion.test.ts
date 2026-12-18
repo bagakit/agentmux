@@ -97,8 +97,10 @@ it('the public CLI submits and reconciles an original managed planning input, th
   const request = goal.patrols.find((item: { purpose?: string }) => item.purpose === 'plan'), attempt = request.attempts[0]
   expect(request).toMatchObject({ requestedBy: { kind: 'agent', id: 'discussion' }, supervisorAgentSessionId: 'supervisor' })
   expect(attempt.agentMuxNote).toContain('goal plan revise')
-  expect(attempt.agentMuxNote).toContain('agentmux.goal-plan-request.v1')
-  const frozenPlan = JSON.parse(attempt.agentMuxNote.split('\n\n')[0])
+  const records = (attempt.agentMuxNote as string).split('\n').filter(line => line.startsWith('{"schema":"agentmux.goal-plan-request.v1"'))
+  expect(records).toHaveLength(1)
+  const frozenPlan = JSON.parse(records[0]!)
+  expect(frozenPlan).toMatchObject({ goalId, requestOperationId: operationId, inputOperationId: attempt.operationId, target: attempt.target })
   expect(frozenPlan.context.workflow).toMatchObject({ id: 'evidence-synthesis', title: 'Evidence and synthesis' })
   expect(frozenPlan.context.workflow.instructions).toContain('depends on those verified deliveries')
   const input = await f.client().inspectAgentPromptSubmission({ kind: 'prompt', agentSessionId: 'supervisor', expectedRun: { runId: 'run-supervisor' }, submissionId: attempt.operationId })
