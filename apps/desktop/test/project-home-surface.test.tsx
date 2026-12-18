@@ -853,8 +853,8 @@ it('keeps a directory project’s original tab scoped to its own overview when s
 
 it.each(['same', 'successor', 'unrelated', 'exited', 'exited-reply'] as const)(
   'settles the original Project Home recovery after a %s observation', async scenario => {
-    const reply = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.recover>>>()
-    const request = vi.spyOn(api.sessions, 'recover').mockReturnValue(reply.promise)
+    let reply!: (result: Awaited<ReturnType<typeof api.sessions.recover>>) => void
+    const request = vi.spyOn(api.sessions, 'recover').mockImplementation(() => new Promise(resolve => { reply = resolve }))
     const stop = vi.spyOn(api.sessions, 'stop')
     const launch = vi.spyOn(api.sessions, 'launchAgent')
     const recover = vi.spyOn(useAppStore.getState(), 'recoverSession')
@@ -883,7 +883,7 @@ it.each(['same', 'successor', 'unrelated', 'exited', 'exited-reply'] as const)(
         } })
         expect(useAppStore.getState().sessions[0]!.processState).toBe('exited')
       }
-      reply.resolve({ kind: replacing ? 'resumed' : 'reattachable', session: scenario === 'exited-reply'
+      reply({ kind: replacing ? 'resumed' : 'reattachable', session: scenario === 'exited-reply'
         ? { ...recovered, processState: 'exited', status: { state: 'exited', source: 'run-process', observedAt: 3, exitCode: 7 } }
         : recovered })
     })

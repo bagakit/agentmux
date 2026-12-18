@@ -15,17 +15,18 @@ import type { AppConfig, SessionSnapshot, RuntimeSnapshot, AgentTimelineSnapshot
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses';
 import { editTabLabel } from './helpers/spatial-label-edit';
 import { agent } from './helpers/workface-control-fixture';
+import { deferred } from './helpers/deferred';
 const config: AppConfig = { version: 9, hosts: [{ id: 'host', kind: 'local', label: 'Local' }], executors: {}, workspaces: [{ id: 'resource', name: 'Project', hostId: 'host', path: _hygiene_fixturePath("project"), kind: 'folder' }], appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } };
 const original = useAppStore.getState(), directories: string[] = [], disposers: (() => void)[] = [];
 function workbench(name: string) { const tab = createWorkbenchTab('file', { regionId: 'file-region', kind: 'file', workspaceId: 'resource', path: 'research.md' }, name); return { config, sessions: [], tabs: { file: tab }, layouts: { resource: createWorkspaceLayout('group', ['file']) }, spaceZoneBindings: {}, spatialRequests: {} }; }
-let observedNameCommit = false;
+let pendingSpatialWrite = false;
 afterEach(async () => {
   try {
     // A name receipt can queue layout writes. Join that writer after the assertions,
     // while the original subscription and filesystem owner are still connected.
-    if (observedNameCommit) await useAppStore.getState().refreshSpatialState();
+    if (pendingSpatialWrite) await useAppStore.getState().refreshSpatialState();
   } finally {
-    observedNameCommit = false;
+    pendingSpatialWrite = false;
     for (const dispose of disposers.splice(0)) dispose();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -45,7 +46,7 @@ async function fixture(sessions: SessionSnapshot[] = [], recoveryCandidates: Run
   }));
   vi.spyOn(api.spatial, 'commit').mockImplementation(input => store.commit(input));
   vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => store.subscribe(state => {
-    if (state.nameCommit) observedNameCommit = true;
+    if (state.nameCommit) pendingSpatialWrite = true;
     listener(state);
   }));
   vi.spyOn(api.config, 'get').mockResolvedValue(config);
@@ -212,7 +213,7 @@ describe('actual Desktop Store spatial cutover', () => {
     const source = aliasSession(), { agentSessionId, hostId } = source.control
     const candidate = { ...source, agentSessionId, run: source.control.run, nativeSessionId: 'original-native' }
     const store = await fixture([], [candidate])
-    const reply = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.recover>>>()
+    const reply = deferred<Awaited<ReturnType<typeof api.sessions.recover>>>()
     const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValueOnce({ kind: 'pending', reason: 'runtime-unverified',
       agentSessionId, previousRun: candidate.run, evidence: { kind: 'run-unknown', observedAt: 1, message: 'Unknown' } })
       .mockReturnValueOnce(reply.promise)
@@ -220,6 +221,7 @@ describe('actual Desktop Store spatial cutover', () => {
     await vi.waitFor(() => expect(recover).toHaveBeenCalledOnce())
     const before = useAppStore.getState()
     expect(before.recoveryCandidates).toEqual([candidate])
+    pendingSpatialWrite = true
     const manual = before.recoverSession(agentSessionId, undefined, { candidate })
     expect(recover).toHaveBeenLastCalledWith(source.control, source.workspacePath, expect.any(String), { trigger: 'manual' })
     const run = { runId: 'accepted-next' }

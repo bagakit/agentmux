@@ -444,7 +444,8 @@ it('refreshes only confirmed Host candidates and removes the exact original on r
   startup.snapshot.mockResolvedValue({ ...empty(), observedHostIds: [remote.hostId], sessions: [remoteSession] })
   await act(async () => {
     useAppStore.getState().applyEvent({ type: 'core', hostId: remote.hostId, event: {
-      type: 'connection-state', state: 'restored', evidence: { source: 'run-process', observedAt: 4 }
+      type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' },
+      evidence: { source: 'run-process', observedAt: 4 }
     } })
     await vi.waitFor(() => expect(catalog()).toEqual([]))
   })
