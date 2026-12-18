@@ -880,7 +880,7 @@ export class NodeCapsuleOwner implements CapsulePort {
                   join(current.managedDirectory, 'versions', hashKey(p.operationId)),
                 )
                 await durableMkdir(dirname(destination))
-                await copyTree(source, destination)
+                await copyTree(source, destination, current.record.contentRoot)
                 record.contentRoot = destination
               } else record.contentRoot = source
             }

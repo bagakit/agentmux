@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, rename, unlink, readdir, lstat, readFile, realpath } from 'node:fs/promises'
-import { constants } from 'node:fs'
+import { constants, type BigIntStats } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { publishMatchingClone, stageClones } from './managed-clones.js'
 
 export class CapsuleError extends Error {
   constructor(
@@ -132,37 +133,59 @@ export async function prepareImport(source: string, destination: string): Promis
   return target
 }
 /** Refuse links and special files during import. Copy each opened regular file, then sync it. */
-export async function copyTree(source: string, destination: string): Promise<void> {
+export async function copyTree(source: string, destination: string, previous?: string): Promise<void> {
   await mkdir(destination, { recursive: false, mode: 0o700 })
   await syncDirectory(dirname(destination))
-  for (const name of await readdir(source)) {
-    const from = join(source, name),
-      to = join(destination, name),
-      stat = await lstat(from)
-    if (stat.isSymbolicLink())
-      throw new CapsuleError(
-        'CAPSULE_SOURCE_UNSAFE',
-        'Managed import does not follow symbolic links. Publish a build directory with regular files.',
-      )
-    if (stat.isDirectory()) {
-      await copyTree(from, to)
-      continue
-    }
-    if (!stat.isFile())
-      throw new CapsuleError(
-        'CAPSULE_SOURCE_UNSAFE',
-        'Managed import accepts regular files and directories only.',
-      )
-    const input = await open(from, constants.O_RDONLY | constants.O_NOFOLLOW)
-    let output: Awaited<ReturnType<typeof open>> | undefined
+  const names = await readdir(source)
+  const batchSize = 32
+  for (let start = 0; start < names.length; start += batchSize) {
+    const entries = await Promise.all(
+      names.slice(start, start + batchSize).map(async name => ({
+        name, info: await lstat(join(source, name), { bigint: true }),
+      })),
+    )
+    const batch = await stageClones(previous, destination, entries)
     try {
+      for (const { name, info } of entries) {
+        const from = join(source, name), to = join(destination, name)
+        if (info.isSymbolicLink())
+          throw new CapsuleError(
+            'CAPSULE_SOURCE_UNSAFE',
+            'Managed import does not follow symbolic links. Publish a build directory with regular files.',
+          )
+        if (info.isDirectory()) {
+          const current = await lstat(from, { bigint: true })
+          if (!current.isDirectory() || current.ino !== info.ino || current.dev !== info.dev)
+            throw new CapsuleError('CAPSULE_SOURCE_CHANGED', 'The source directory changed during import.')
+          await copyTree(from, to, previous && join(previous, name))
+          continue
+        }
+        if (!info.isFile())
+          throw new CapsuleError(
+            'CAPSULE_SOURCE_UNSAFE',
+            'Managed import accepts regular files and directories only.',
+          )
+        await copyRegularFile(from, to, info, batch.paths.get(name))
+      }
+    } finally {
+      await batch.dispose()
+    }
+  }
+  await syncDirectory(destination)
+}
+
+async function copyRegularFile(from: string, to: string, stat: BigIntStats, clone?: string): Promise<void> {
+  const input = await open(from, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  let output: Awaited<ReturnType<typeof open>> | undefined
+  try {
+    const opened = await input.stat({ bigint: true })
+    if (!opened.isFile() || opened.ino !== stat.ino || opened.dev !== stat.dev)
+      throw new CapsuleError(
+        'CAPSULE_SOURCE_CHANGED',
+        'The source changed during import. Original published content is preserved.',
+      )
+    if (!clone || !(await publishMatchingClone(input, opened.size, clone, to))) {
       output = await open(to, 'wx', 0o600)
-      const opened = await input.stat()
-      if (!opened.isFile() || opened.ino !== stat.ino || opened.dev !== stat.dev)
-        throw new CapsuleError(
-          'CAPSULE_SOURCE_CHANGED',
-          'The source changed during import. Original published content is preserved.',
-        )
       const buffer = Buffer.allocUnsafe(64 * 1024)
       for (;;) {
         const { bytesRead } = await input.read(buffer, 0, buffer.length, null)
@@ -173,31 +196,25 @@ export async function copyTree(source: string, destination: string): Promise<voi
           offset += bytesWritten
         }
       }
-      const after = await input.stat()
-      if (
-        after.size !== opened.size ||
-        after.mtimeMs !== opened.mtimeMs ||
-        after.ctimeMs !== opened.ctimeMs
-      ) {
-        throw new CapsuleError(
-          'CAPSULE_SOURCE_CHANGED',
-          'The source changed during import. The prepared copy was not published.',
-        )
-      }
-      await output.sync()
-    } finally {
-      try {
-        await input.close()
-      } finally {
-        await output?.close()
-      }
     }
-  }
-  const dir = await open(destination, 'r')
-  try {
-    await dir.sync()
+    const after = await input.stat({ bigint: true })
+    if (
+      after.size !== opened.size ||
+      after.mtimeNs !== opened.mtimeNs ||
+      after.ctimeNs !== opened.ctimeNs
+    ) {
+      throw new CapsuleError(
+        'CAPSULE_SOURCE_CHANGED',
+        'The source changed during import. The prepared copy was not published.',
+      )
+    }
+    await output?.sync()
   } finally {
-    await dir.close()
+    try {
+      await input.close()
+    } finally {
+      await output?.close()
+    }
   }
 }
 /** Resolve only a regular file inside the pinned real root. Links are never served. */
