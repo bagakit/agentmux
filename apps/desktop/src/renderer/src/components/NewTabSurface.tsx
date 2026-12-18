@@ -12,7 +12,9 @@ import { TERMINAL_FONT_SIZE_DEFAULT, isScratchWorkspaceId } from '../../../share
 import { launcherWorkspacePath, lifecycleNotification, notificationEventIdentity, useAppStore, warmTerminalKey, currentCoreSpatialGraph } from '../store'
 import { originalSourceEntryForSelection, originalSourceLauncherExecution, originalSpaceWorkspace, originalRawSourceOccurrenceConfirmed, isOriginalSourceWorkspaceProjection } from '../lib/original-space-navigation'
 import { useWorkbenchBrowserPresentation, useWorkbenchPresentationActive } from '../lib/workbench-presentation'
-import { mainRegionReference } from '../lib/desktop-focus-navigation'
+import { mainRegionReference, workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
+import { originalTopicAddress } from '../../../shared/space-addresses'
+import { confirmsDirectoryTopic } from '../lib/directory-topic-location'
 import { workbenchTabDisplayWorkspaceId } from '../lib/workbench-resource-display'
 import { currentHostCheck } from '../lib/host-check'
 import { formatPathForDisplay } from '../lib/copy-path-display'
@@ -52,13 +54,14 @@ import { AgentExecutorPicker } from './AgentExecutorPicker'
 import { LauncherAvailabilityNotice } from './LauncherAvailabilityNotice'
 import { DEFAULT_LAUNCHER_SECTIONS, initializeLauncherState, useLauncherInputReady, useLauncherState, type LauncherSection, type LauncherSectionMode } from '../lib/launcher-state'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
-import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
+import { confirmedScratchTopicPhysicalPath, scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { primaryMoteExecutorId, primaryMoteHasBot } from '../lib/primary-mote-executor'
 import { SettingsNavigation } from './SettingsNavigation'
 import { useContext } from 'react'
 import { WorkbenchProjectionContext } from '../lib/workbench-projection'
 import { resolveBrandHero } from '../lib/brand-hero'
 import { useShallow } from 'zustand/react/shallow'
+import { shallow } from 'zustand/shallow'
 import { AgentOperationFeedback } from './AgentOperationFeedback'
 import { launcherSourceExecution, launcherSourceMatches } from '../lib/launcher-source'
 import { useSourceLauncher } from '../hooks/useSourceLauncher'
@@ -117,6 +120,25 @@ type NewTabSurfaceProps = {
   }
 })
 
+function emptyLauncherLocation(state: ReturnType<typeof useAppStore.getState>, workspaceId: string, zoneId: string) {
+  const workspace = state.config?.workspaces.find(item => item.id === workspaceId)
+  const zone = workbenchSelectionCatalog(state).zones.find(item => item.zoneId === zoneId)
+  if (!workspace || workspace.closeout || !zone || zone.kind === 'unknown' || zone.issue ||
+    zone.workspaceId !== workspaceId || zone.hostId !== workspace.hostId || !zone.directoryPath) return
+  const binding = state.spaceZoneBindings[zoneId]
+  if (workspace.id === SCRATCH_WORKSPACE_ID && zone.kind === 'home' && (binding?.topicId || zone.directoryPath !== workspace.path)) {
+    const topics = scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)
+    const matches = topics?.filter(item => originalTopicAddress(workspace, item, state.spaceZoneBindings)?.zoneId === zoneId)
+    const topic = matches?.length === 1 ? matches[0] : undefined
+    if (!topic || binding?.topicId && binding.topicId !== topic.id ||
+      confirmedScratchTopicPhysicalPath(workspace, topic) !== zone.directoryPath) return
+    return { hostId: workspace.hostId, path: zone.directoryPath, topicId: topic.id, name: topic.title || topic.id }
+  }
+  if (workspace.path !== zone.directoryPath || zone.projectTopic && !confirmsDirectoryTopic(binding, workspace, zone.projectTopic.topicId)) return
+  return { hostId: workspace.hostId, path: zone.directoryPath, name: zone.projectTopic?.title ?? workspace.name,
+    directoryTopicId: zone.projectTopic?.topicId, ownerSpaceId: zone.projectTopic && binding?.spaceId }
+}
+
 export function NewTabSurface({
   tabGroupId,
   tabId,
@@ -134,7 +156,7 @@ export function NewTabSurface({
   const emptyWorkspaceId = !tabId && !regionId ? emptyGroupWorkspaceId : undefined
   const ordinaryEmptyGroup = emptyWorkspaceId !== undefined && !isOriginalSourceWorkspaceProjection(emptyWorkspaceId)
   const virtualProject = focusProject !== undefined || pendingProject !== undefined
-  const projectScopedLauncher = virtualProject || ordinaryEmptyGroup
+  const projectScopedLauncher = virtualProject || ordinaryEmptyGroup || !!creationTarget
   const pendingRead = Boolean(pendingProject && !originalInputReady)
   const settings = useContext(SettingsNavigation)
   const surfaceRef = useRef<HTMLDivElement>(null)
@@ -293,14 +315,19 @@ export function NewTabSurface({
   // Runtime prepares a bound Topic in its own directory. Keep the original
   // Workspace as the launch request identity, and show the effective location.
   const focusLocation = focusProject?.target
-  const focusSnapshot = useAppStore(state => focusLocation?.topicId ? state.scratchTopicSnapshots[focusLocation.workspaceId] : undefined)
-  const focusBinding = useAppStore(state => focusLocation ? state.spaceZoneBindings[focusLocation.zoneId] : undefined)
+  const destination = focusLocation ?? creationTarget
+  const emptyCatalog = useAppStore(state => creationTarget ? workbenchSelectionCatalog(state) : undefined)
+  const focusSnapshot = useAppStore(state => destination?.workspaceId === SCRATCH_WORKSPACE_ID ? state.scratchTopicSnapshots[destination.workspaceId] : undefined)
+  const focusBinding = useAppStore(state => destination ? state.spaceZoneBindings[destination.zoneId] : undefined)
+  const emptyLocation = useMemo(() => creationTarget
+    ? emptyLauncherLocation(useAppStore.getState(), creationTarget.workspaceId, creationTarget.zoneId) : undefined,
+    [creationTarget?.workspaceId, creationTarget?.zoneId, emptyCatalog, focusSnapshot, focusBinding, workspace])
   const focusLayout = useAppStore(state => focusLocation ? state.layouts[focusLocation.displayWorkspaceId] : undefined)
   // A stale location stays visible for review, but only a confirmed original
   // resource may supply the project directory to tools or a new Agent.
-  const focusLocationConfirmed = useMemo(() => !focusProject || focusProject.valid(),
-    [focusProject, focusBinding, focusSnapshot, focusLayout, workspace])
-  const topicId = useAppStore(state => workspace?.id === SCRATCH_WORKSPACE_ID && tabId ? state.tabs[tabId]?.topicId : undefined)
+  const locationConfirmed = useMemo(() => creationTarget ? !!emptyLocation : !focusProject || focusProject.valid(),
+    [creationTarget, emptyLocation, focusProject, focusBinding, focusSnapshot, focusLayout, workspace])
+  const topicId = useAppStore(state => workspace?.id === SCRATCH_WORKSPACE_ID && tabId ? state.tabs[tabId]?.topicId : emptyLocation?.topicId)
   const topics = useAppStore(state => topicId ? scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace) : null)
   const topic = topics?.find(item => item.id === topicId)
   const inboxSurface = !virtualProject && !sourceMode && !mote && !splitExecution &&
@@ -312,20 +339,20 @@ export function NewTabSurface({
   // Preparing a Topic can remount its Launcher before the Agent consumes it.
   // Keep the Shell opt-in through that transition, including a retry after restart.
   const autoWarmTerminal = originalInputReady && !inbox && !agentTarget?.inboxTopicId && !virtualProject && presentation.surface !== 'focus'
-  const effectiveWorkspacePath = focusLocation
-    ? focusLocationConfirmed ? focusLocation.path : null
+  const effectiveWorkspacePath = !locationConfirmed ? null : focusLocation ? focusLocation.path
     : workspace ? launcherWorkspacePath(useAppStore.getState(), workspace, topicId) : null
   const topicDirectory = focusLocation?.topicId ? scratchTopicDirectoryName(focusLocation.topicId)
     : workspace && topic ? scratchTopicLogicalPath(workspace, topic) ?? undefined : undefined
-  const executionTopicDirectory = focusLocationConfirmed ? topicDirectory : undefined
+  const executionTopicDirectory = locationConfirmed ? topicDirectory : undefined
   const executionWorkspace = workspace && effectiveWorkspacePath ? { ...workspace, path: effectiveWorkspacePath } : workspace
-  const composerResourceWorkspace = focusLocationConfirmed ? executionWorkspace : undefined
+  const composerResourceWorkspace = locationConfirmed ? executionWorkspace : undefined
   const location = useMemo(() => {
     // A virtual Launcher has no Tab. Keep its confirmed location until the
     // user reselects it, and recheck that exact Topic and Zone before acting.
     if (workspace && focusLocation) return { ...workspace, name: focusLocation.context.label, hostId: focusLocation.hostId, path: focusLocation.path }
+    if (workspace && emptyLocation) return { ...workspace, name: emptyLocation.name, path: emptyLocation.path }
     return workspace && topic && effectiveWorkspacePath ? { ...workspace, name: topic.title || topic.id, path: effectiveWorkspacePath } : workspace
-  }, [workspace, topic, effectiveWorkspacePath, focusLocation])
+  }, [workspace, topic, effectiveWorkspacePath, focusLocation, emptyLocation])
   const displayPath = location ? formatPathForDisplay(location.path, {
     home: host?.kind === 'local' ? localHome : '', copyPathsAsAbsolute: config?.copyPathsAsAbsolute
   }) : ''
@@ -430,12 +457,12 @@ export function NewTabSurface({
     if (!displayedExecutorId || !selectedProviderId) throw Error('Choose the original Agent execution target to read Skills.')
     if (sourceMode) return sourceLauncher.readSkills(displayedExecutorId, selectedProviderId, executorRevision)
     if (!agentWorkspace) throw Error('The original Agent execution workspace is unavailable.')
-    if (!effectiveWorkspacePath && (skillTopicId || focusLocation && !splitExecution)) throw Error('The original project or Topic directory is unconfirmed. Refresh this location to read its Skills.')
+    if (!effectiveWorkspacePath && (skillTopicId || destination && !splitExecution)) throw Error('The original project or Topic directory is unconfirmed. Refresh this location to read its Skills.')
     return api.ui.listWorkspaceSkills(agentWorkspace.id, { hostId: agentWorkspace.hostId, workspacePath: agentWorkspace.path,
       ...(skillTopicId && effectiveWorkspacePath ? { topic: { id: skillTopicId, expectedDirectoryPath: effectiveWorkspacePath } } : {}),
       executorId: displayedExecutorId, providerId: selectedProviderId, ...(executorRevision ? { executorRevision } : {}),
       ...(executionRuntimeId ? { expectedRuntimeId: executionRuntimeId } : {}) })
-  }, [agentWorkspace, skillTopicId, focusLocation, splitExecution, effectiveWorkspacePath, displayedExecutorId, selectedProviderId, executorRevision, executionRuntimeId, sourceMode, sourceLauncher.readSkills])
+  }, [agentWorkspace, skillTopicId, destination, splitExecution, effectiveWorkspacePath, displayedExecutorId, selectedProviderId, executorRevision, executionRuntimeId, sourceMode, sourceLauncher.readSkills])
   const completion = useComposerCandidates({ scope: toolsScope, active: !pendingProject && motionActive && sections.agents === 'expanded' && busyKind === null, config, resourceWorkspace: composerResourceWorkspace, runtimeWorkspace: agentWorkspace, resourceDirectory: executionTopicDirectory,
     originalSkills: readLaunchSkills, projectMount,
     providerId: selectedProviderId, commands: sourceMode ? undefined : providerCatalog?.find(entry => entry.id === selectedProviderId)?.composer?.commands, insertion: insertionRef })
@@ -524,7 +551,7 @@ export function NewTabSurface({
   }
 
   const dialogDocument = useWorkbenchWindowDocument() ?? undefined
-  const attachmentFileResource = projectMount === null || !focusLocationConfirmed ? null : undefined
+  const attachmentFileResource = projectMount === null || !locationConfirmed ? null : undefined
   const attachmentResourceProps = attachmentFileResource === undefined ? {} : { fileResource: attachmentFileResource }
   const attachments = useComposerAttachments({ scope: toolsScope, hostId: workspace?.hostId, workspacePath: effectiveWorkspacePath ?? undefined, defaultPath: effectiveWorkspacePath ?? undefined,
     logicalDirectory: executionTopicDirectory, referenceWorkspacePath: effectiveWorkspacePath ?? undefined, ...attachmentResourceProps,
@@ -537,7 +564,7 @@ export function NewTabSurface({
     (splitExecution ? agentTarget?.agentExecutor : explicitSavedExecutor))
   const [choosing, setChoosing] = useState(false)
   const canLaunchDraft = launcherCanLaunch({
-    hasWorkspace: focusLocationConfirmed && (sourceMode ? Boolean(sourceExecution && (focusProject || sourceExecution.kind !== 'source-coordinator') &&
+    hasWorkspace: locationConfirmed && (sourceMode ? Boolean(sourceExecution && (focusProject || sourceExecution.kind !== 'source-coordinator') &&
       launcherSourceMatches(sourceExecution, workspace) && sourceLauncher.ready && !sourceSelectionIssue) : Boolean(workspace && effectiveWorkspacePath &&
         agentWorkspace && (!splitExecution || splitWorkspaceSupported))),
     busy: !launchInputReady || choosing || busyKind !== null || executionPreparing || attachments.preparingImage,
@@ -552,7 +579,7 @@ export function NewTabSurface({
       if (agentTarget?.inboxTopicId && (!inboxSurface || !workspace))
         throw new Error('Return to the original Inbox Launcher to retry this draft.')
       if (focusProject && sourceMode && sourceExecution?.kind !== 'source-coordinator') {
-        assertFocusProject()
+        assertLauncherLocation()
         return launchAtSource(sourceSlot)
       }
       const target = materializeLauncher(record)
@@ -596,25 +623,33 @@ export function NewTabSurface({
         destination: { spaceId: source.target.reference.spaceId, zoneId: source.target.zoneId, newTab: true }, focus: false } })
   }
 
-  function assertFocusProject() {
+  function assertLauncherLocation() {
+    if (creationTarget) {
+      const state = useAppStore.getState()
+      const current = emptyLauncherLocation(state, creationTarget.workspaceId, creationTarget.zoneId)
+      if (!emptyLocation || !current || !shallow({ ...current, name: undefined }, { ...emptyLocation, name: undefined }) ||
+        !state.layouts[creationTarget.displayWorkspaceId]?.groups.some(group => group.id === tabGroupId)) {
+        throw new Error('The original Zone or directory changed. Reopen this location to review the retained draft.')
+      }
+    }
     if (focusProject && (!focusProject.current() || !focusProject.valid())) {
       throw new Error('The original project or Group could not be confirmed. Return to its project heading and check the target again. Your draft is kept.')
     }
   }
 
-  function materializeLauncher(record?: RecordLauncher) {
+  function materializeLauncher(record?: RecordLauncher, arrangement?: LauncherExecutionSelection) {
     if (pendingProject) return
     if (launcherRef) return launcherRef
     if (!workspace) return undefined
-    assertFocusProject()
+    assertLauncherLocation()
     const store = useAppStore.getState()
-    const destination = focusProject?.target ?? creationTarget
+    const requestedTopic = focusLocation?.topicId ?? topicId
     const createdId = store.openLauncher({ workspaceId: workspace.id,
-      ...(focusLocation?.topicId ? { topicId: focusLocation.topicId } : {}),
+      ...(requestedTopic ? { topicId: requestedTopic } : {}),
       ...(focusLocation?.directoryTopic ? { targetSpaceId: focusLocation.directoryTopic.spaceId } : {}),
       ...(destination ? { displayWorkspaceId: destination.displayWorkspaceId, zoneId: destination.zoneId } : {}), tabGroupId,
-      reveal: !focusProject && Boolean(creationTarget && !projection),
-      ...(focusProject && !sourceMode && splitExecution ? { initialExecution: { resourceWorkspaceId: workspace.id, agentWorkspaceId: explicitAgentWorkspaceId } } : {}),
+      reveal: !focusProject && Boolean((creationTarget || arrangement) && !projection),
+      ...(arrangement ? { initialExecution: arrangement } : focusProject && !sourceMode && splitExecution ? { initialExecution: { resourceWorkspaceId: workspace.id, agentWorkspaceId: explicitAgentWorkspaceId } } : {}),
       initialInputs: { prompt, names, optionsByProvider, sourceLauncherId: launcherId,
         ...(focusProject ? { focusOrigin: focusLaunchOrigin(focusProject.spaceIds, focusProject.target) } : {}) } })
     const created = createdId ? useAppStore.getState().tabs[createdId] : undefined
@@ -655,7 +690,7 @@ export function NewTabSurface({
         return useLauncherState.getState().setSourceExecution(launcherId, selection.source)
       }
       if (focusProject) {
-        assertFocusProject()
+        assertLauncherLocation()
         if (selection.resourceWorkspaceId !== workspace.id) throw Error('Choose this project’s original Launcher. Your draft is kept.')
         const owner = useLauncherState.getState()
         const saved = owner.setFocusProject(launcherId, { ...focusArrangement, agentWorkspaceId: selection.agentWorkspaceId,
@@ -670,10 +705,9 @@ export function NewTabSurface({
         const result = state.selectLauncherExecution({ ...launcherRef, displayWorkspaceId, groupId: tabGroupId }, selection, { navigateProject: false, reveal: !projection })
         if (projection) projection.onSelect(result)
       } else {
-        const displayWorkspaceId = projection?.displayWorkspaceId ?? creationTarget?.displayWorkspaceId ?? workspace.id
-        const result = state.selectLauncherExecution({ displayWorkspaceId, groupId: tabGroupId, resourceWorkspaceId: workspace.id },
-          selection, { navigateProject: false, reveal: !projection })
-        if (projection) projection.onSelect(result)
+        const created = materializeLauncher(undefined, selection)
+        if (!created) return false
+        if (sourceExecution) useLauncherState.getState().setSourceExecution(warmLauncherId({ tabGroupId, regionId: created.regionId }), undefined)
       }
       useLauncherState.getState().setSourceExecution(launcherId, undefined)
       return true
@@ -719,11 +753,15 @@ export function NewTabSurface({
           explicitAgentWorkspaceId={explicitAgentWorkspaceId} sourceExecution={sourceExecution} disabled={busyKind !== null} active={motionActive}
           onSelect={chooseArrangement} onPreparingChange={setExecutionPreparing}
           onEditArrangement={settings ? () => settings.open('remote-execution') : undefined} /> : undefined} />
-      {focusProject && !focusLocationConfirmed ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
+      {!locationConfirmed ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
         step: 'The original project location is unconfirmed',
         mode: 'Your draft is kept. Confirm the original location before launching here.',
         restore: 'Check the project locations again or choose a confirmed location.'
-      } }} actions={focusProject.checkLocations} /> : null}
+      } }} actions={focusProject ? focusProject.checkLocations : <Button type="button" onClick={() => {
+        const state = useAppStore.getState()
+        void state.refreshSpatialState().catch(state.reportError)
+        if (workspace?.id === SCRATCH_WORKSPACE_ID) void state.refreshScratchTopics(workspace.id, true)
+      }}>Check project locations</Button>} /> : null}
       {regionId ? operationHosts.map(hostId => <AgentOperationFeedback key={hostId} compact subject={{ hostId, regionId }} />) : null}
 
 
@@ -819,7 +857,7 @@ export function NewTabSurface({
           <button className="launcher-mote__create" type="button" disabled>Mote</button>
           <small>Open on the project device</small>
         </div> : <LauncherMoteAction workspace={location} prompt={prompt} sourceTabId={tabId} sourceRegionId={regionId}
-          {...(focusProject ? { assertSource: assertFocusProject } : {})}
+          {...(destination ? { assertSource: assertLauncherLocation } : {})}
           disabled={!originalInputReady || choosing || busyKind !== null || !workspace || attachments.preparingImage && Boolean(prompt.trim())} />}
         <div className="launcher-primary-actions">{!pendingProject ? <LauncherResumePicker getTakeoverOrigin={getTakeoverOrigin} workspace={workspace} originalTarget={splitExecution || sourceMode} disabled={busyKind !== null} /> : null}
           <button className="primary-button launcher-launch-button" title={`${launchLabel} · ${isMacPlatform() ? '⌘' : 'Ctrl+'}Enter`} disabled={!canLaunchDraft} onClick={launchFromLauncher}>{busyKind === 'agent' ? <ThemeStatusLoadingIcon size={15} animation="spin" /> : <ThemeActionStartIcon size={15} />}{busyKind === 'agent' ? 'Launching…' : executionPreparing ? 'Review arrangement…' : !launchInputReady && !persistenceIssue ? 'Reading saved input…' : launchLabel}</button>
