@@ -217,10 +217,11 @@ from the Host use the confirmed execution Space's persistent Thread.
 After migration, `schedule.lastInputRef` still addresses the last direct input.
 Only inspecting that exact direct operation returns its `result.input`. For a
 pending Thread occurrence, read `pendingCompletion.operationId` and `lastDecision`.
-When present, `pendingCompletion.threadInput` is the original Core input key
-saved before submission. Use that exact key for `agent input inspect`, even
-after a Run or Session change. Saving the key alone does not confirm delivery.
-A missing Thread record does not authorize a second input.
+`pendingCompletion.threadInput` holds the original Core input key saved before
+submission. Use that exact key for `agent input inspect`, even after a Run or
+Session change. Saving the key alone does not confirm delivery. A null value
+marks preparation without a reserved key. An absent field or a missing Thread
+record cannot prove that a previous attempt was never submitted.
 A history row may still be absent. In a Thread row, `operationId` identifies
 the input and `runId` names the delivery Run.
 
