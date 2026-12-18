@@ -571,6 +571,21 @@ it('distinguishes empty text and truncated text from restricted summaries in sha
   expect(result.event).toBeUndefined()
 })
 
+it('reports retention and withdrawal separately even when the worker may read full text',async()=>{
+  const {worker,hooks,hit,f:sample}=await batch('around')
+  await sample.host.owner.call('context.source',{source,enabled:true,retention:'metadata'},person)
+  const plain={kind:'text' as const,at:1,senderId:'author'}
+  sample.collect.mockResolvedValueOnce({cursor:'next',more:false,events:[
+    {...plain,id:'limited',text:'private'},{...plain,id:'gone',deleted:true,text:''}]})
+  await sample.sync()
+  const result=await hooks().call('automation.hit',{...hit,after:2},worker)
+  expect(result.event?.text).toBe('body-c')
+  expect(result.neighbors).toEqual([
+    {sequence:4,state:'current',issue:expect.stringMatching(/retained/i)},
+    {sequence:5,state:'unavailable',issue:expect.stringMatching(/withdrawn/i)}
+  ])
+})
+
 it('reads just the hit and requested shared neighbors once as unrelated history grows',async()=>{
   const {worker,hooks,hit,f:sample}=await batch('around','summary')
   await sample.host.owner.call('context.source',{source,enabled:true,retention:'full'},person)
@@ -624,7 +639,10 @@ it.each(['metadata','summary'] as const)('does not disclose mentions or original
   const result=await hooks().call('automation.hit',{...hit,before:1},worker)
   expect(result.event).toBeUndefined()
   expect(JSON.stringify(result)).not.toContain('body-c')
-  if(read==='metadata') expect(JSON.stringify(result)).not.toContain('body-b')
+  if(read==='metadata') {
+    expect(JSON.stringify(result)).not.toContain('body-b')
+    expect(result.neighbors).toEqual([{sequence:2,state:'current',issue:expect.stringMatching(/metadata access/i)}])
+  }
 })
 
 it('returns no substitute for an edited or withdrawn hit',async()=>{
