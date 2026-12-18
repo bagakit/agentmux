@@ -45,6 +45,23 @@ it('the original Mailbox reads only its visible collaboration folder and exact H
   expect(dom.container.textContent).toContain('Delivery and supervision do not confirm execution or Goal acceptance')
   expect(dom.container.textContent).toContain('Current identity observation is unconfirmed'); expect(dom.container.textContent).not.toContain('Execution complete')
 })
+it('retains a visited collaboration detail and query only within its mailbox scope', async () => {
+  await start()
+  await findLoaded('source-two')
+  await select('source-two')
+  const original = dom.container.querySelector('[data-dispatch-source="source-two"]')
+  expect(original).not.toBeNull()
+  await dom.click('[aria-label="Back to Agent messages"]')
+  expect(api.sessions.dispatch).toHaveBeenCalledOnce()
+  await dom.click('button[id$="-collaboration-entry"]')
+  expect(dom.container.querySelector('[data-dispatch-source="source-two"]')).toBe(original)
+  await clickText('Back to records')
+  expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Find loaded collaboration records"]')?.value).toBe('source-two')
+  await dom.click('[aria-label="Back to Agent messages"]')
+  await render(true, { ...control, hostId: 'another-host' })
+  expect(dom.container.querySelector('[data-dispatch-source]')).toBeNull()
+  expect(api.sessions.dispatch).toHaveBeenCalledTimes(2)
+})
 it('same-source refresh and failure retain the original node, body selection and expanded details', async () => {
   await start(); await select(); const details = await expand(), body = details.querySelector('.message-content') ?? details.querySelector('.message-body') ?? details.querySelector('p')!
   const range = document.createRange(); range.selectNodeContents(body); getSelection()!.removeAllRanges(); getSelection()!.addRange(range); const selection = getSelection()!.toString()
