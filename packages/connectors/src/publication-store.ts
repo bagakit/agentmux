@@ -178,14 +178,23 @@ const scopeKey = (boundary: Pick<PublicationBoundary, 'bindingId' | 'revision'>)
 const ref = (boundary: PublicationBoundary): ConversationRef => ({ hostId: boundary.executionHostId, agentSessionId: boundary.agentSessionId })
 const same = (a: unknown, b: unknown) => encode(a) === encode(b)
 /** A neighboring observation revision does not replace an unchanged original image effect. */
-function sameImageEffect(a: PublicationPayload, b: PublicationPayload): boolean {
-  const effect = ({ part, image, phase, relay }: ImagePublicationPayload) => ({
-    part: { record: part.record, selector: part.selector }, image, phase,
+function sameMediaEffect(left: PublicationPayload, right: PublicationPayload): boolean {
+  const effect = ({ part, relay, ...body }: ImagePublicationPayload | FilePublicationPayload) => ({
+    part: { record: part.record, selector: part.selector }, ...body,
     relay: relay && { ...relay, sources: relay.sources.map(({ part, ...source }) => ({
       ...source, part: { record: part.record, selector: part.selector }
     })) }
   })
-  return a.kind === 'image' && b.kind === 'image' && same(effect(a), effect(b))
+  return (left.kind === 'image' || left.kind === 'file') && right.kind === left.kind && same(effect(left), effect(right))
+}
+type MediaSource = Pick<PublicationOperation, 'bindingId' | 'bindingRevision' | 'target' | 'publicationScope' |
+  'event' | 'reference' | 'sourceRecords' | 'sourceProofs' | 'replyQueryIngressId'>
+function sameMediaSource(original: PublicationOperation, current: MediaSource): boolean {
+  return !!original.event && !!original.sourceProofs?.length && original.bindingId === current.bindingId &&
+    original.bindingRevision === current.bindingRevision && original.publicationScope === current.publicationScope &&
+    original.replyQueryIngressId === current.replyQueryIngressId && same(original.target, current.target) &&
+    same(original.event, current.event) && same(original.reference, current.reference) &&
+    same(original.sourceRecords, current.sourceRecords) && same(original.sourceProofs, current.sourceProofs)
 }
 type RepresentationIntent = { kind: 'representation'; projectionId: string } & PublicationContentPlan['pieces'][number]
 type LegacyRepresentationIntent = { kind: 'legacy-representation'; projectionId: string; record: ConversationItemRef; operations: string[]; text: string }
@@ -436,7 +445,8 @@ export class PublicationStore {
     catch { /* This optional observation must not prevent original input or Outbox ownership. Exact lookup reports it. */ }
     this.decisionWrite = database.prepare(`INSERT INTO connector_publication_decision (binding_id,binding_revision,source_key,record_id,source_revision,reason,decision_json)
       VALUES (?,?,?,?,?,?,?) ON CONFLICT(binding_id,binding_revision,source_key,record_id,source_revision)
-      DO UPDATE SET reason=excluded.reason,decision_json=excluded.decision_json WHERE ?`)
+      DO UPDATE SET reason=excluded.reason,decision_json=excluded.decision_json
+      WHERE ? AND (reason IS NOT excluded.reason OR decision_json IS NOT excluded.decision_json)`)
   }
   private transaction<T>(action: () => T): T {
     let begun = false
@@ -468,6 +478,19 @@ export class PublicationStore {
       return { ...edge, ...(resolution ? { resolution: { ...resolution } } : {}) }
     })
   }
+  private currentMedia(original: PublicationOperation): boolean {
+    const { payload } = original
+    if (payload.kind !== 'image' && payload.kind !== 'file') return false
+    const row = this.database.prepare("SELECT decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? AND source_revision='current'")
+      .get(original.bindingId, original.bindingRevision, 'part-' + digest(publicationPartKey(payload.part)))
+    if (!row) return false
+    const value = JSON.parse(String(row.decision_json)) as RepresentationIntent
+    if (value.kind !== 'representation' || value.projectionId !== original.projectionId || value.purpose !== 'conversation' ||
+      !same(value.part.record, payload.part.record) || !same(value.part.selector, payload.part.selector) ||
+      value.part.record.source.kind === 'native' && value.contentEligibility !== 'public') return false
+    return payload.kind === 'file' ? same(value.file, payload.file)
+      : same(value.image, payload.image) || !!value.segments?.some(segment => same(segment.image, payload.image))
+  }
   /** Qualification reads the actual original effect receipt; it is never a grant. */
   private retrySource(original: PublicationOperation): ConnectionDeliveryRetrySource | undefined {
     if (original.state !== 'not-applied') return
@@ -477,7 +500,7 @@ export class PublicationStore {
       const row = this.database.prepare('SELECT receipt_json FROM connector_publication_attempt WHERE operation_id=? AND attempt=?').get(original.operationId, original.attempt)
       const receipt = row?.receipt_json ? parseReceipt(JSON.parse(String(row.receipt_json))) : undefined
       if (receipt?.state === 'not-applied' && same(receipt, original.receipt)) source = { kind: 'message', attempt: original.attempt }
-    } else if (!original.prepared && original.effect === 'upsert' && ['image', 'file'].includes(original.payload.kind) && original.uploads?.at(-1)?.state === 'unknown') {
+    } else if (!original.prepared && original.effect === 'upsert' && original.uploads?.at(-1)?.state === 'unknown' && this.currentMedia(original)) {
       source = { kind: 'content-upload', attempt: original.uploads.length }
     }
     if (source && !this.continuations(original).some(edge => same(edge.source, source))) return parseConnectionDeliveryRetrySource(source)
@@ -1361,19 +1384,25 @@ export class PublicationStore {
     this.saveDecision(boundary, 'reply-projection-' + digest(projectionId), 'current', projection)
     return record.original.item.messagePhase === 'final' ? this.replySnapshot(boundary, projection) : undefined
   }
+  private currentUpserts(projectionId: string): PublicationOperation[] {
+    return this.database.prepare(`SELECT operation_json,state FROM connector_publication_operation
+      WHERE ordinal IN (SELECT MAX(ordinal) FROM connector_publication_operation WHERE projection_id=? GROUP BY fragment_ordinal)
+        AND state NOT IN ('cancelled','superseded') ORDER BY fragment_ordinal`)
+      .all(projectionId).map(row => this.read(row)!).filter(operation => operation.effect === 'upsert' &&
+        (operation.state !== 'not-applied' || operation.uploads?.at(-1)?.state !== 'unknown' || this.currentMedia(operation)))
+  }
   /** A late snapshot changes only an already confirmed editable original card. */
   private refreshReplyMetadata(boundary: Pick<PublicationBoundary, 'bindingId' | 'revision'>, projectionId: string, fragmentText?: PublicationPageOptions['fragmentText']): void {
     const projection = this.replyProjection(boundary, projectionId)
     if (!projection) return
-    const latest = this.database.prepare('SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (SELECT MAX(ordinal) FROM connector_publication_operation WHERE projection_id=? GROUP BY fragment_ordinal) ORDER BY fragment_ordinal')
-      .all(projectionId).map(row => this.read(row)!)
-    const original = [...latest].reverse().find(operation => operation.effect === 'upsert' && operation.payload.kind === 'speech')
+    const latest = this.currentUpserts(projectionId)
+    const original = [...latest].reverse().find(operation => operation.payload.kind === 'speech')
     if (!original || original.state !== 'confirmed' || !original.mapping || original.payload.kind !== 'speech' || original.payload.phase !== 'final' || !original.payload.replyMetadata) return
     const metadata = this.replySnapshot(boundary, projection), payload = { ...original.payload, replyMetadata: metadata }
     if (same(original.payload, payload)) return
     const split = fragmentText?.(payload, original.speaker, original.originalMessage)
     if (split && (split.length !== 1 || split[0]!.text !== payload.text)) return
-    const represented = representation(latest.filter(operation => operation.effect === 'upsert').map(operation => operation.payload.kind === 'image' ? { text: '', part: operation.payload.part, image: operation.payload.image }
+    const represented = representation(latest.map(operation => operation.payload.kind === 'image' ? { text: '', part: operation.payload.part, image: operation.payload.image }
       : operation.payload.kind === 'file' ? { text: '', part: operation.payload.part, file: operation.payload.file }
       : { text: operation.payload.kind === 'speech' ? operation.payload.text : '' }), payload.phase, payload.relay, '', payload.inputSubmission)
     const revision = digest(withReplyMetadata(represented, metadata)), operationId = 'publication-' + digest([original.operationId, 'reply-metadata', revision])
@@ -1419,20 +1448,52 @@ export class PublicationStore {
     const frozenOriginal = latest.every(operation => !['cancelled', 'superseded'].includes(operation.state)) && latest.some(operation =>
       ['unknown', 'dispatching'].includes(operation.state) || operation.state === 'pending' && (operation.prepared !== undefined || operation.attempt !== undefined))
     if (metadataOnly && frozenOriginal) return
-    if (parts.length && latest.length && latest.every(o => o.sourceRevision === revision && o.state !== 'cancelled')) return
+    if (parts.length && latest.length && latest.every(o => o.sourceRevision === revision && o.state !== 'cancelled' && o.state !== 'superseded')) return
     // A form status update has its own original receipt; unchanged media must not be sent again.
     if (question && payload.kind === 'sequence' && parts.length === latest.length && latest.every((operation, index) => operation.effect === 'upsert' && !['cancelled', 'superseded'].includes(operation.state) && same(operation.payload, parts[index]))) return
     const sourceProofs = admissionProofs(unit, originalProofs)
+    const target = { connectionId: boundary.connectionId, application: boundary.application, externalConversationId: boundary.externalConversationId }
+    const mediaSource: MediaSource = { bindingId: boundary.bindingId, bindingRevision: boundary.revision, publicationScope: boundary.scope.publication,
+      reference: unit.event.reference!, target, sourceRecords: [...references], sourceProofs, ...(event ? { event } : {}),
+      ...(replyQueryIngressId ? { replyQueryIngressId } : {}) }
     const previous = new Map(latest.map(o => [o.fragment.ordinal, o])), count = Math.max(parts.length, ...latest.map(o => o.fragment.ordinal + 1))
+    let unchangedMedia = 0
+    if (parts.every(part => part.kind === 'image' || part.kind === 'file')) {
+      for (const part of parts) {
+        const original = previous.get(unchangedMedia)
+        if (!original || original.effect !== 'upsert' || ['cancelled', 'superseded'].includes(original.state) ||
+          !sameMediaSource(original, mediaSource) || !same(original.payload, part)) break
+        unchangedMedia++
+      }
+    }
     for (let ordinal = 0; ordinal < count; ordinal++) {
       const prior = previous.get(ordinal), body = parts[ordinal]
-      if (body && prior?.effect === 'upsert' && (same(prior.payload, body) || sameImageEffect(prior.payload, body)) && (['confirmed', 'unknown', 'dispatching'].includes(prior.state) || prior.attempt !== undefined || !!prior.uploads?.length)) continue
+      if (prior?.state === 'pending' && prior.fragment.count < parts.length && ordinal < unchangedMedia && prior.fragment.count <= unchangedMedia) continue
+      let retainedUploads: PublicationOperation['uploads']
+      if (body && prior?.effect === 'upsert' && (same(prior.payload, body) ||
+        (body.kind === 'image' || prior.uploads?.length && prior.attempt === undefined) && sameMediaEffect(prior.payload, body))) {
+        const retired = prior.state === 'cancelled' || prior.state === 'superseded'
+        const last = prior.uploads?.at(-1)
+        if (prior.attempt !== undefined || last?.state === 'dispatching' || last?.state === 'unknown') continue
+        if (!retired && (prior.state === 'pending' && prior.sourceRevision === revision ||
+          ['confirmed', 'unknown', 'dispatching'].includes(prior.state) || last?.state === 'confirmed')) continue
+        if (retired && last?.state === 'confirmed' && prior.bindingId === boundary.bindingId && prior.bindingRevision === boundary.revision &&
+          prior.publicationScope === boundary.scope.publication && same(prior.target, target) && same(prior.reference, unit.event.reference) &&
+          (body.kind === 'image' && 'imageKey' in last || body.kind === 'file' && 'fileKey' in last)) retainedUploads = prior.uploads
+      }
       if (!body && prior?.effect === 'withdraw' && prior.state !== 'cancelled') continue
       // Keep an already queued withdrawal as the barrier for a replacement.
       const direct = prior?.predecessorOperationId ? this.inspect(prior.predecessorOperationId) : null
       let predecessor = prior?.effect === 'withdraw' && !['cancelled', 'superseded'].includes(prior.state) ? prior
         : prior && ['pending', 'not-applied', 'cancelled', 'superseded'].includes(prior.state) && direct?.effect === 'withdraw' && !['cancelled', 'superseded'].includes(direct.state) ? direct : this.appliedPredecessor(prior)
-      if ((prior?.state === 'pending' || prior?.state === 'not-applied') && prior.operationId !== predecessor?.operationId) this.write({ ...prior, state: body ? 'superseded' : 'cancelled', ...(!body ? { reason: 'original-speech-withdrawn' as const } : {}) })
+      if ((prior?.state === 'pending' || prior?.state === 'not-applied') && prior.operationId !== predecessor?.operationId) {
+        const upload = prior.uploads?.at(-1)
+        if (!body && prior.effect === 'upsert' && prior.attempt === undefined && !prior.prepared && upload?.state === 'dispatching') {
+          this.write({ ...prior, state: 'not-applied', reason: 'effect-unconfirmed', uploads: [...prior.uploads!.slice(0, -1), { state: 'unknown' }] })
+        } else if (body || prior.state !== 'not-applied' || upload?.state !== 'unknown') {
+          this.write({ ...prior, state: body ? 'superseded' : 'cancelled', ...(!body ? { reason: 'original-speech-withdrawn' as const } : {}) })
+        }
+      }
       if (!body && (!predecessor || predecessor.effect === 'withdraw')) continue
       let identity = prior?.operationId ?? null
       const queue = (effect: 'upsert' | 'withdraw', payload: PublicationPayload, parent: PublicationOperation | null): PublicationOperation => {
@@ -1449,7 +1510,7 @@ export class PublicationStore {
           ...(speaker && (payload.kind === 'speech' || payload.kind === 'question') ? { speaker } : {}),
           ...(originalMessage ? { originalMessage: { messageId: originalMessage.messageId, senderSessionId: originalMessage.senderSessionId, ...(originalMessage.notificationId ? { notificationId: originalMessage.notificationId } : {}) } } : {}),
           bindingId: boundary.bindingId, bindingRevision: boundary.revision, publicationScope: boundary.scope.publication,
-          reference: unit.event.reference!, target: { connectionId: boundary.connectionId, application: boundary.application, externalConversationId: boundary.externalConversationId },
+          reference: unit.event.reference!, target, ...(effect === 'upsert' && retainedUploads ? { uploads: retainedUploads } : {}),
           payload, ...(plan.relay ? { relay: plan.relay } : {}), effect, fragment: { ordinal, count: parts.length }, state: 'pending', ...(parent ? { predecessorOperationId: parent.operationId } : {}) }
         this.database.prepare('INSERT INTO connector_publication_operation (operation_id,projection_id,source_revision,fragment_ordinal,binding_id,binding_revision,operation_json,state) VALUES (?,?,?,?,?,?,?,?)').run(operationId, projectionId, revision, ordinal, ...scopeKey(boundary), encode(operation), 'pending')
         if (!parent && address?.mentionUserId && groupReply) selected = operationId
@@ -1705,11 +1766,7 @@ export class PublicationStore {
       }
       // Verify the original whole payload and its exact stored fragments as well as each qualified slot.
       if (!failures.length) {
-        const original = this.database.prepare('SELECT operation_json,state FROM connector_publication_operation WHERE projection_id=? AND source_revision=? ORDER BY fragment_ordinal,ordinal')
-          .all(operation.projectionId, operation.sourceRevision).map(row => this.read(row)!).filter(value => value.effect === 'upsert')
-        const frozen = [...new Map(original.map(value => [value.fragment.ordinal, value])).values()]
-        const latest = this.database.prepare('SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (SELECT MAX(ordinal) FROM connector_publication_operation WHERE projection_id=? GROUP BY fragment_ordinal) ORDER BY fragment_ordinal')
-          .all(operation.projectionId).map(row => this.read(row)!).filter(value => value.effect === 'upsert')
+        const latest = this.currentUpserts(operation.projectionId)
         const latestSpeech = latest.find(value => value.payload.kind === 'speech')?.payload
         const payload = representation(rows.map(row => row.value), content.phase, content.relay, '\n\n', latestSpeech?.kind === 'speech' ? latestSpeech.inputSubmission : undefined)
         const assemble = (operations: PublicationOperation[], currentImages = false) => {
@@ -1731,23 +1788,43 @@ export class PublicationStore {
           if (questions.length > 1 || questions.length && operations.at(-1) !== questions[0]) return
           // Qualification above still owns every accepted part. Compare its current observation
           // with a retained identical image without rewriting that image's original effect.
-          const currentPart = (image: ImagePublicationPayload) => currentImages && payload.kind === 'sequence'
-            ? payload.parts.find((part): part is ImagePublicationPayload => part.kind === 'image' && sameImageEffect(part, image))?.part ?? image.part : image.part
+          const currentPart = (media: ImagePublicationPayload | FilePublicationPayload) => currentImages && payload.kind === 'sequence'
+            ? payload.parts.find((part): part is ImagePublicationPayload | FilePublicationPayload => sameMediaEffect(part, media))?.part ?? media.part : media.part
           const body = representation(operations.filter(value => value.payload.kind !== 'question').map(value => value.payload.kind === 'image' ? { text: '', part: currentPart(value.payload), image: value.payload.image }
-            : value.payload.kind === 'file' ? { text: '', part: value.payload.part, file: value.payload.file }
+            : value.payload.kind === 'file' ? { text: '', part: currentPart(value.payload), file: value.payload.file }
             : { text: value.payload.kind === 'speech' ? value.payload.text : '' }), content.phase, content.relay, '', inputSubmission)
           withReplyMetadata(body, metadata)
           return { body, whole: questions.length ? questionRepresentation(body, questions[0]!.payload as QuestionPublicationPayload) : body }
         }
-        const retained = assemble(latest, true), prior = assemble(frozen)
+        const retained = assemble(latest, true)
         if (retained) withReplyMetadata(payload, latest.flatMap(value => value.payload.kind === 'speech' && value.payload.replyMetadata ? [value.payload.replyMetadata] : []).at(-1))
         const current = latest.some(value => value.operationId === operation.operationId && same(value.payload, operation.payload))
-        if (current && operation.payload.kind === 'question' && operation.payload.text === questionText(payload) &&
-            digest(operation.payload) === operation.sourceRevision && frozen.length === 1 && same(frozen[0]!.payload, operation.payload)) return 'qualified'
+        const question = current && operation.payload.kind === 'question' && operation.payload.text === questionText(payload) &&
+          digest(operation.payload) === operation.sourceRevision
+        const matches = current && retained && same(payload, retained.body) &&
+          latest.every(value => ['speech', 'image', 'file', 'question'].includes(value.payload.kind))
         // A neighbor may change while a started original fragment remains exact. Verify both
         // the current accepted representation and its original immutable frozen cohort.
-        if (current && retained && same(payload, retained.body) && latest.every(value => ['speech', 'image', 'file', 'question'].includes(value.payload.kind)) &&
-          (digest(retained.whole) === operation.sourceRevision && latest.length === operation.fragment.count || prior && digest(prior.whole) === operation.sourceRevision && frozen.length === operation.fragment.count)) return 'qualified'
+        if (matches) {
+          if (latest.length === operation.fragment.count && digest(retained.whole) === operation.sourceRevision) return 'qualified'
+          if (operation.fragment.count < latest.length && operation.fragment.ordinal < operation.fragment.count &&
+            latest.every(value => value.payload.kind === 'image' || value.payload.kind === 'file')) {
+            const prefix = latest.slice(0, operation.fragment.count)
+            if (prefix.every((value, index) => value.fragment.ordinal === index && sameMediaSource(value, operation)) &&
+              digest({ kind: 'sequence', parts: prefix.map(value => value.payload) }) === operation.sourceRevision) return 'qualified'
+          }
+        }
+        if (matches || question) {
+          const frozen = this.database.prepare(`SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (
+            SELECT (SELECT original.ordinal FROM connector_publication_operation original
+              WHERE original.projection_id=? AND original.fragment_ordinal=slots.fragment_ordinal AND original.source_revision=?
+                AND json_extract(original.operation_json,'$.effect')='upsert' ORDER BY original.ordinal DESC LIMIT 1)
+            FROM (SELECT DISTINCT fragment_ordinal FROM connector_publication_operation WHERE projection_id=?) slots
+          ) ORDER BY fragment_ordinal`).all(operation.projectionId, operation.sourceRevision, operation.projectionId).map(row => this.read(row)!)
+          if (question && frozen.length === 1 && same(frozen[0]!.payload, operation.payload)) return 'qualified'
+          const prior = matches && frozen.length === operation.fragment.count && assemble(frozen)
+          if (prior && digest(prior.whole) === operation.sourceRevision) return 'qualified'
+        }
         failures.push({ reason: 'version-unavailable' })
       }
       // An already attempted request retains its prepared bytes and original receipt. It is never requalified into another effect.
