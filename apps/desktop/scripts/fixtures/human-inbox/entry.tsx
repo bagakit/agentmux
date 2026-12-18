@@ -103,6 +103,8 @@ let paged = false
 let native: UserContextResultMap['context.history']['events'] | undefined
 let collected = false
 let mixed = false
+type PosterRead = 'preview' | 'original'
+let posterReads: Map<PosterRead, (failure?: string) => void> | undefined
 const other = { ...base, source: { ...account, channelId: 'oc_new' }, displayName: 'New conversation', collectedAt: null }
 const second = { ...events[0]!, text: 'First import', sequence: 11, senderId: 'Leo' }
 const newlySaved = { ...other, revision: 'v2', collectedAt: now, savedSpan: { earliestAt: second.at, latestAt: second.at } }
@@ -179,6 +181,14 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
     }
   } else if (method === 'context.resource' && 'resourceId' in input && input.resourceId === 'img_poster' &&
     input.source.channelId === details.channelId && input.sequence === 3) {
+    const reads = posterReads
+    if (reads) {
+      const purpose = input.purpose ?? 'original'
+      if (reads.has(purpose)) throw Error('Duplicate poster request')
+      await new Promise<void>((resolve, reject) => {
+        reads.set(purpose, failure => failure ? reject(Error(failure)) : resolve())
+      })
+    }
     data = { ...input, mimeType: 'image/png', base64: art.split(',')[1] }
   } else if (method === 'context.resource' && 'resourceId' in input && input.resourceId === 'file_brief' &&
     input.source.channelId === details.channelId && input.sequence === 3) {
@@ -198,7 +208,23 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
 }
 const proof = { calls, extend() {long=true}, delayNextRead() { holdEarlier = true },
   failRead() { rejectEarlier?.(Error('Could not read earlier messages.')); rejectEarlier = undefined },
-  errors: [] as string[], reset(paginate = false, sample?: typeof native) { native = sample; paged = paginate; topicImported=false; long=false;calls.length = 0; pending = undefined; mixed = false; collected = false; full = false; imported = false; render(++generation) },
+  errors: [] as string[], reset(paginate = false, sample?: typeof native) {
+    if (posterReads?.size) throw Error('Unfinished poster request')
+    posterReads = undefined
+    native = sample; paged = paginate; topicImported=false; long=false;calls.length = 0; pending = undefined; mixed = false; collected = false; full = false; imported = false; render(++generation)
+  },
+  resetPosters() {
+    proof.reset()
+    full = true
+    imported = true
+    posterReads = new Map()
+  },
+  finishPoster(purpose: PosterRead, failure?: string) {
+    const finish = posterReads?.get(purpose)
+    if (!finish) throw Error('Missing poster request for ' + purpose)
+    posterReads!.delete(purpose)
+    finish(failure)
+  },
   showMixedHistory() { mixed = true },
   theme(appAppearance: 'light' | 'dark') { updateThemeSelection({ ...config.appearance, appAppearance }) } }
 Object.assign(window, { inboxProof: proof })

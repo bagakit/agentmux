@@ -8,7 +8,7 @@ const [html, privateRoot, evidence] = process.argv.slice(2)
 app.commandLine.appendSwitch('force-device-scale-factor', '1')
 app.setPath('userData', path.join(privateRoot, 'user-data'))
 app.setPath('sessionData', path.join(privateRoot, 'session-data'))
-const supplemental = ['native-search']
+const supplemental = ['preview-loading', 'preview-saving', 'preview-failed', 'image-saving', 'image-save-failed', 'native-search']
 const result = { passed: false, frames: [], supplementalFrames: [], interactions: [], boundary: 'Actual SurfaceSwitch and Human Context and production CSS with controlled typed device/application/original-request DTOs. No user App, device authorization, tenant sign-in, platform HTTP or Runtime claim.' }
 let win
 app.whenReady().then(async () => {
@@ -364,6 +364,51 @@ app.whenReady().then(async () => {
       await capture('sender-long')
       await press('Escape')
       await until('!document.querySelector(".hi-profile-card")')
+      await click('button[aria-label^="Space:"]')
+      await until('document.querySelector(".human-context-surface[hidden]")')
+
+      await read('window.inboxProof.resetPosters()')
+      await until('!document.querySelector(".human-context-surface")')
+      await click(launcher)
+      await until('document.querySelectorAll(".hi-row").length===4')
+      await click('js:[...document.querySelectorAll(".hi-row")].find(row => row.textContent.includes("Design studio"))')
+      const poster = '.hi-log [data-message-id=design-1] .hi-resource[data-kind=image]'
+      const save = poster + ' button[aria-label="Save image"]'
+      const view = poster + ' button[aria-expanded]'
+      const feedback = role => read(`[...document.querySelectorAll("${poster} [role=${role}]")].map(node => node.innerText)`)
+      await until(`document.querySelector("${poster} [role=status]")`)
+      await read(`document.querySelector("${poster}").scrollIntoView({ block: "nearest" })`)
+      assert.deepEqual(await feedback('status'), ['Loading preview…'])
+      await capture('preview-loading')
+      await click(save)
+      assert.deepEqual(await feedback('status'), ['Loading preview…', 'Saving…'])
+      assert.equal(await read(`document.querySelector('${save}').disabled`), true)
+      assert.equal(await read(`document.querySelector('${view}').disabled`), false)
+      await capture('preview-saving')
+      await read('window.inboxProof.finishPoster("preview", "Network offline.")')
+      await until(`document.querySelector("${poster} [role=alert]")`)
+      assert.deepEqual(await feedback('status'), ['Saving…'])
+      await read('window.inboxProof.finishPoster("original", "Connection interrupted.")')
+      await until(`document.querySelectorAll("${poster} [role=alert]").length === 2`)
+      assert.deepEqual(await feedback('status'), [])
+      assert.deepEqual(await feedback('alert'), ['Preview unavailable. Network offline.', 'Could not save. Connection interrupted.'])
+      await capture('preview-failed')
+      await click(view)
+      assert.deepEqual(await feedback('status'), ['Loading original…'])
+      await read('window.inboxProof.finishPoster("original")')
+      const posterVisible = `document.querySelector("${poster} img")?.naturalWidth === 760`
+      await until(posterVisible)
+      assert.deepEqual(await feedback('alert'), ['Could not save. Connection interrupted.'])
+      await click(save)
+      assert.deepEqual(await feedback('status'), ['Saving…'])
+      assert.deepEqual(await feedback('alert'), [])
+      assert.ok(await read(posterVisible))
+      await capture('image-saving')
+      await read('window.inboxProof.finishPoster("original", "Network offline.")')
+      await until(`document.querySelector("${poster} [role=alert]")`)
+      assert.deepEqual(await feedback('alert'), ['Could not save. Network offline.'])
+      assert.ok(await read(posterVisible))
+      await capture('image-save-failed')
       await click('button[aria-label^="Space:"]')
       await until('document.querySelector(".human-context-surface[hidden]")')
 
