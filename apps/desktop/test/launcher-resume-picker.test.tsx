@@ -141,6 +141,27 @@ describe('Launcher saved Session picker', () => {
     expect(after.tabs).toEqual({ original: tab })
     expect(after.agentComposerDrafts).toEqual({ [alias]: 'Unsent original' })
     expect(after.agentFocus.execution.sessionId).toBe(alias)
+    expect(after.recoveryCandidates).toEqual([])
+  })
+
+  it('retains the exact pending selection when a running event removes it before the Launcher receives the reply', async () => {
+    const source = candidate('selected'), neighbor = candidate('another')
+    const restored = { ...running(source), control: { kind: 'agent' as const, hostId: source.hostId, agentSessionId: source.agentSessionId, run: source.run } }
+    let finish!: (result: SessionRecoveryResult) => void
+    const recover = vi.spyOn(api.sessions, 'recover').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    await open([source, neighbor])
+    await click(options().find(row => row.id.endsWith('-selected'))!)
+    await click(button('Resume Session'))
+    await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: source.hostId, event: {
+      type: 'process-state', state: 'running', run: source.run, agentSessionId: source.agentSessionId, pid: 42,
+      evidence: { source: 'run-process', run: source.run, observedAt: 2 }
+    } }))
+    expect(useAppStore.getState().recoveryCandidates).toEqual([neighbor])
+    expect(dialog().querySelector('[aria-selected="true"]')?.textContent).toContain(source.label)
+    await act(async () => finish({ kind: 'reattachable', session: restored as SessionSnapshot }))
+    expect(recover).toHaveBeenCalledOnce()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(useAppStore.getState().sessions).toMatchObject([{ control: restored.control, processState: 'running' }])
   })
 
   it('shows and ranks confirmed activity independently of background updates', async () => {

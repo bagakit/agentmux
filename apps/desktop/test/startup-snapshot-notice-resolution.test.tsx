@@ -475,6 +475,35 @@ it('startup observation preserves exact pending identities through original cont
   assertRecovery()
   f.retained()
 })
+it('refreshes an unobserved saved Run from a newer exact catalog and ignores an older cut', async () => {
+  const startup = await fixture()
+  const original = candidates()[0]!
+  const recover = vi.spyOn(api.sessions, 'recover').mockImplementation(async control => ({
+    kind: 'pending', agentSessionId: control.kind === 'agent' ? control.agentSessionId : '', previousRun: control.run,
+    reason: 'runtime-unverified', evidence: { kind: 'run-unknown', observedAt: 2, message: 'Unobserved' }
+  }))
+  const first = { ...empty(), recoveryCandidates: candidates(), observedHostIds: ['local'] }
+  await startup.settle(first)
+  expect(recover).toHaveBeenCalledTimes(ids.length)
+  const updated = { ...original, run: { runId: 'next-original' }, updatedAt: original.updatedAt + 1, nativeSessionId: 'same-native' }
+  startup.snapshot.mockResolvedValue({ ...first, recoveryCandidates: [updated, first.recoveryCandidates[1]!] })
+  await act(async () => { startup.restore(); await vi.waitFor(() => expect(useAppStore.getState().recoveryCandidates).toContainEqual(updated)) })
+  const control = { ...original.control, run: updated.run }
+  const retained = () => {
+    expect(useAppStore.getState().sessions.find(session => session.id === original.id))
+      .toMatchObject({ control, runUnobserved: true, nativeSessionId: updated.nativeSessionId })
+    expect(useAppStore.getState().recoveryCandidates).toContainEqual(updated)
+    startup.retained()
+  }
+  retained()
+  expect(recover).toHaveBeenCalledWith(control, original.workspacePath, expect.any(String), { trigger: 'startup' })
+  const prior = startup.snapshot.mock.calls.length
+  startup.snapshot.mockResolvedValue(first)
+  await act(async () => { startup.restore(); await vi.waitFor(() => expect(startup.snapshot.mock.calls.length).toBeGreaterThan(prior)) })
+  retained()
+  await act(async () => { await useAppStore.getState().recoverSession(original.id, undefined, { candidate: updated }) })
+  expect(recover).toHaveBeenLastCalledWith(control, original.workspacePath, expect.any(String), { trigger: 'manual' })
+})
 it('settles original Runtime facts while a Provider retry is pending without another membership read', async () => {
   const catalog = new AgentProviderRegistry().catalog()
   let finish!: () => void
