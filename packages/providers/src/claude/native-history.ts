@@ -5,6 +5,7 @@ import { readMessageCandidates, readNativeInputCandidates } from '../jsonl-histo
 import type { NativeHistoryItem, NativeHistoryPart, NativeHistoryReaderContext, NativeHistoryTarget,
   NativeHistoryText, NativeJsonlHistoryReader, NativeJsonlHistoryServices } from '../jsonl-history-services.js'
 import { readClaudeBackgroundTaskOutcome } from './background-task-history.js'
+import { claudeResponseUsage, isClaudeGeneratedRecord } from './usage.js'
 
 type HistoryContext = NativeHistoryTarget & { limit: number }
 type ClaudeHistoryReader<Text, Item> = NativeJsonlHistoryReader<Text, Item> & {
@@ -112,7 +113,7 @@ export function createClaudeNativeHistory<Text extends { length: number }, Conte
     const messageParts = message ? parts(content) : undefined
 
     // Generated records remain neutral even when they carry a prompt-shaped attachment.
-    const isGenerated = record.isCompactSummary === true || record.isSynthetic === true || record.isMeta === true || record.isApiErrorMessage === true
+    const isGenerated = isClaudeGeneratedRecord(record)
     const isNeutralActivity = (!message && !queuedInput) || content === undefined ||
       isGenerated ||
       (!queuedInput && record.type !== 'user' && record.type !== 'assistant')
@@ -160,6 +161,8 @@ export function createClaudeNativeHistory<Text extends { length: number }, Conte
       ? message?.stop_reason === 'tool_use' ? 'progress' as const
         : message?.stop_reason === 'end_turn' ? 'final' as const : undefined
       : undefined
+    const usage = record.type === 'assistant' ? object(message?.usage) : undefined
+    const response = !isGenerated && message?.id ? claudeResponseUsage(usage) : undefined
 
     return {
       id: typeof record.uuid === 'string' && record.uuid ? record.uuid : `claude-record:${start}`,
@@ -171,12 +174,11 @@ export function createClaudeNativeHistory<Text extends { length: number }, Conte
       // Claude does not report one total_tokens value here; preserve that absence.
       ...(record.type === 'assistant' && message?.usage !== undefined ? normalizeSessionHistoryMetrics({
         metrics: { scope: 'response', usage: {
-          inputTokens: object(message.usage)?.input_tokens,
-          outputTokens: object(message.usage)?.output_tokens,
-          totalTokens: object(message.usage)?.total_tokens,
-          cachedInputTokens: object(message.usage)?.cache_read_input_tokens
-        }, ...(message.id && object(message.usage)?.output_tokens !== undefined
-          ? { response: { id: message.id, model: message.model, outputTokens: object(message.usage)?.output_tokens } } : {}) }
+          inputTokens: usage?.input_tokens,
+          outputTokens: usage?.output_tokens,
+          totalTokens: usage?.total_tokens,
+          cachedInputTokens: usage?.cache_read_input_tokens
+        }, ...(response ? { response: { id: message.id, model: message.model, ...response } } : {}) }
       }) : {}),
       ...(kind === 'system-message' ? { title: systemOriginInput ? originKind === 'task-notification' ? 'Task notification' : 'Claude system input' : 'System instructions' }
         : queuedInput && kind === 'user-message' ? { title: '运行中追加' } :

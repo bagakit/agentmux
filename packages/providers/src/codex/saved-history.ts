@@ -1,4 +1,5 @@
 import { usageOrigin, usageScope, type RolloutUsage } from './usage-origin.js'
+import { codexResponseUsage } from './usage.js'
 import { readMessageCandidates, readNativeInputCandidates } from '../jsonl-history-services.js'
 import { stat } from 'node:fs/promises'
 import { codexTurnOutcome, codexTurnRecordId } from './turn-outcome.js'
@@ -196,10 +197,10 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     // This record reports a cumulative whole-turn snapshot. Keep each native snapshot,
     // never sum them or replace them with token_count.info.last_token_usage (one response).
     const usage = object(payload.turn_token_usage)
-    const outputTokens = object(payload.usage).output_tokens
+    const response = codexResponseUsage(object(payload.usage))
     return normalizeSessionHistoryMetrics({ turnId: payload.turn_id, metrics: { scope: 'turn',
-      ...(payload.response_id && outputTokens !== undefined
-        ? { response: { id: payload.response_id, model: payload.model, outputTokens } } : {}),
+      ...(payload.response_id && response
+        ? { response: { id: payload.response_id, model: payload.model, ...response } } : {}),
       usage: {
         inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, totalTokens: usage.total_tokens,
         cachedInputTokens: usage.cached_input_tokens, reasoningOutputTokens: usage.reasoning_output_tokens

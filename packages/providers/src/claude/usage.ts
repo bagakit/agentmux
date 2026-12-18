@@ -2,6 +2,10 @@ import { isTokenCount, responseCounts, type OutputRecord } from '../output-sourc
 
 export const CLAUDE_USAGE_CAPABILITY = { kind: 'native-transcript', transcriptFormat: 'claude-jsonl' } as const
 
+export function isClaudeGeneratedRecord(record: OutputRecord) {
+  return record.isCompactSummary === true || record.isSynthetic === true || record.isMeta === true || record.isApiErrorMessage === true
+}
+
 /** Fresh, read and created tokens are disjoint. The creation breakdown repeats the created tokens. */
 export function claudeResponseUsage(usage: OutputRecord | undefined) {
   if (!usage) return
