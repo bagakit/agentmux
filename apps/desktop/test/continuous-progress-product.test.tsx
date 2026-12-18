@@ -95,7 +95,7 @@ let disposeIpc: (() => Promise<void>) | undefined, disposeStore: (() => void) | 
 let root: Root, surface: HTMLDivElement, container: HTMLElement, config: AppConfig, session: AgentMuxStoredAgentSession
 let writes: string[], cursor: number | null, requests: any[], observations: string[]
 let snapshot: Extract<SessionSnapshot, { kind: 'agent' }>, ended: boolean
-let notesReady: Promise<unknown>[]
+let startupWrites: Promise<unknown>[]
 let userStateRoot: string, userState: WorkbenchUserStateStore
 // This file retains one Renderer document cache. Its native document therefore
 // keeps the same owner across cases, as one real App lifetime does.
@@ -136,9 +136,9 @@ async function openSessionAutomation() {
 }
 const initializeNotes = NotesStorageOwner.prototype.initialize
 beforeEach(async () => {
-  notesReady = []
+  startupWrites = []
   vi.spyOn(NotesStorageOwner.prototype, 'initialize').mockImplementation(function (this: NotesStorageOwner) {
-    const pending = initializeNotes.call(this); notesReady.push(pending); return pending
+    const pending = initializeNotes.call(this); startupWrites.push(pending); return pending
   })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   // Short fixture names keep Main's Unix socket within the platform address limit.
@@ -223,7 +223,9 @@ beforeEach(async () => {
     scratchTopics: new ScratchTopics(), workspaceFiles: { listFiles: async () => [], readDirectory: async () => [], dispose: async () => {} } as unknown as WorkspaceFiles })
   bridge.invoke.mockImplementation(async (channel: string, ...values: unknown[]) => {
     const handler = bridge.handlers.get(channel); expect(handler).toBeTypeOf('function')
-    return handler!({ senderFrame: Reflect.get(bridge.sender as object, 'mainFrame'), sender: bridge.sender } as IpcMainInvokeEvent, ...values)
+    const reply = handler!({ senderFrame: Reflect.get(bridge.sender as object, 'mainFrame'), sender: bridge.sender } as IpcMainInvokeEvent, ...values)
+    if (channel === 'scratch:ensureMote') startupWrites.push(reply)
+    return reply
   })
   window.localStorage.clear()
   useAppStore.setState({ ...initial, loading: true, restoredWorkbench: null, tabs: {}, layouts: {}, sessions: [],
@@ -237,7 +239,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await act(async () => root?.unmount()); surface?.remove(); disposeStore?.(); disposeStore = undefined
-  await Promise.allSettled(notesReady)
+  await Promise.allSettled(startupWrites)
   useAppStore.setState(initial, true)
   window.dispatchEvent(new Event('pagehide'))
   await api.ui.requestStorageFlush()
