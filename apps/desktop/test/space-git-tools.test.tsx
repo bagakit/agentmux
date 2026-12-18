@@ -171,7 +171,8 @@ describe('Space Zone navigation and Git on the actual Dock', () => {
       workbenchSpaceSelection: { spaceId, zoneId, workspaceId: root.id, topicId: null, tabId: null, groupId: null, regionId: null } })
     await render()
     expect(visible('.workspace-changes-summary')).toHaveLength(0)
-    expect(visible('[role="status"]').filter(element => /unavailable/i.test(element.textContent ?? ''))).toHaveLength(1)
+    expect(visible('.workspace-zones-notice--issue p[role="status"]').map(element => element.textContent))
+      .toEqual([expect.stringMatching(/original Zone resource context is unavailable/i)])
     await tool('git')
     expect(visible('.changes-panel')).toHaveLength(0)
     expect(visible('[role="status"]').some(element => /unavailable|unconfirmed/i.test(element.textContent ?? ''))).toBe(true)
@@ -281,6 +282,69 @@ describe('Space Zone navigation and Git on the actual Dock', () => {
     await render(root)
     expect(document.querySelector<HTMLInputElement>('.branch-create-dialog label input')?.value).toBe(fixturePath('my-worktree-draft'))
     expect(create).not.toHaveBeenCalled()
+  })
+
+  it('locates the first displayed worktree after pin sorting without opening it', async () => {
+    useAppStore.setState({ pinnedItems: { [spaceId]: [other.branch] } })
+    vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'git-repository', hostId: root.hostId, repoPath: root.path,
+      branches: [root, other].map(item => ({ name: item.branch, worktreePath: item.path, workspaceId: item.id, isCurrent: item === root })) })
+    vi.spyOn(api.git, 'worktrees').mockResolvedValue({ kind: 'ready', repoPath: root.path, workspacePath: root.path,
+      hostId: root.hostId, checkedAt: _historyFixtureEpoch(0, 0, 1), warnings: [], directories: [],
+      worktrees: [root, other].map(item => ({ kind: item === root ? 'main' : 'linked', path: item.path, branch: item.branch, detached: false, aliases: [] })) })
+    const open = vi.spyOn(api.workspaces, 'openBranch').mockResolvedValue({ workspace: other, config })
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+    await render()
+    await tool('git')
+    await view('Branches')
+    const input = visible<HTMLInputElement>('[aria-label="Find branch or worktree path"]')[0]!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '/')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    input.focus()
+    await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    const rows = visible<HTMLButtonElement>('[data-branch-group="worktrees"] .branch-row__open')
+    expect(rows.map(row => row.querySelector('strong')?.textContent)).toEqual([other.branch, root.branch])
+    expect(document.activeElement === rows[0]).toBe(true)
+    expect(open).not.toHaveBeenCalled()
+    await act(async () => (document.activeElement as HTMLButtonElement).click())
+    expect(useAppStore.getState().activeWorkspaceId).toBe(other.id)
+  })
+
+  it('keeps a newly registered folder when an earlier checkout returns its old configuration', async () => {
+    vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'git-repository', hostId: root.hostId, repoPath: root.path,
+      branches: [{ name: other.branch, worktreePath: other.path, workspaceId: other.id, isCurrent: false }] })
+    const reply = Promise.withResolvers<Awaited<ReturnType<typeof api.workspaces.openBranch>>>()
+    const open = vi.spyOn(api.workspaces, 'openBranch').mockReturnValue(reply.promise)
+    await render()
+    await tool('git')
+    await view('Branches')
+    await dom.click('.branch-row__open')
+    expect(open).toHaveBeenCalledOnce()
+    const later = { ...composerConfig.workspaces[0]!, id: 'later', name: 'Later', path: fixturePath('other-folder') }
+    const updated = { ...config, workspaces: [...config.workspaces, later] }
+    await act(async () => useAppStore.getState().activateWorkspaceSelection({ workspace: later, config: updated }))
+    expect(useAppStore.getState().activeWorkspaceId).toBe(later.id)
+    await act(async () => reply.resolve({ workspace: other, config }))
+    expect(useAppStore.getState().config).toBe(updated)
+    expect(useAppStore.getState().activeWorkspaceId).toBe(later.id)
+  })
+
+  it('refuses an old checkout when the same Workspace ID now refers to another directory', async () => {
+    vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'git-repository', hostId: root.hostId, repoPath: root.path,
+      branches: [{ name: other.branch, worktreePath: other.path, workspaceId: other.id, isCurrent: false }] })
+    const reply = Promise.withResolvers<Awaited<ReturnType<typeof api.workspaces.openBranch>>>()
+    vi.spyOn(api.workspaces, 'openBranch').mockReturnValue(reply.promise)
+    await render()
+    await tool('git')
+    await view('Branches')
+    await dom.click('.branch-row__open')
+    const rebound = { ...config, workspaces: [root, { ...other, path: fixturePath('rebound') }] }
+    await act(async () => useAppStore.setState({ config: rebound }))
+    await act(async () => reply.resolve({ workspace: other, config }))
+    expect(useAppStore.getState().config).toBe(rebound)
+    expect(useAppStore.getState().activeWorkspaceId).toBe(root.id)
+    expect(visible('[role="alert"]')[0]?.textContent).toMatch(/refresh/i)
   })
 
   it('adopts a late worktree receipt without replacing a newer Zone or input target', async () => {

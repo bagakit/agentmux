@@ -14,17 +14,7 @@ const fixture = vi.hoisted(() => ({
   snapshot: null as WorkspaceBranchesSnapshot | null,
   loading: false,
   error: null as string | null,
-  refresh: vi.fn(),
-  state: {
-    localHome: _hygiene_fixturePath("home/private"),
-    config: { hosts: [{ id: 'local', kind: 'local' }], executors: {}, workspaces: [], copyPathsAsAbsolute: false },
-    sessions: [],
-    pinnedItems: {} as Record<string, string[]>,
-    togglePinnedItem: vi.fn(),
-    activateWorkspaceSelection: vi.fn(),
-    removeWorktree: vi.fn(),
-    runFanOut: vi.fn()
-  }
+  refresh: vi.fn()
 }))
 vi.mock('../src/renderer/src/hooks/useWorkspaceBranches', () => ({
   useWorkspaceBranches: () => ({ snapshot: fixture.snapshot, loading: fixture.loading, error: fixture.error, refresh: fixture.refresh })
@@ -35,15 +25,16 @@ vi.mock('../src/renderer/src/hooks/useZoneWorktrees', () => ({ useZoneWorktrees:
   directories: [], directoryObservation: null, directoryStale: false, stale: false, issue: null, loading: false, refresh: vi.fn()
 }) }))
 vi.mock('../src/renderer/src/hooks/useGitAheadBehind', () => ({ useGitAheadBehind: () => ({ facts: null }) }))
-vi.mock('../src/renderer/src/store', () => ({
-  useAppStore: Object.assign((select: (state: typeof fixture.state) => unknown) => select(fixture.state), { getState: () => fixture.state })
-}))
-
+import { useAppStore } from '../src/renderer/src/store'
+import { composerConfig } from './helpers/composer-dom-fixture'
 import { BranchesPanel } from '../src/renderer/src/components/BranchesPanel'
 import { api } from '../src/renderer/src/lib/api'
 import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
 
 const workspace: WorkspaceRecord = { id: 'branch-search', hostId: 'local', name: 'Private repo', path: _hygiene_fixturePath("repo"), repoPath: _hygiene_fixturePath("repo"), kind: 'folder', branch: 'main' }
+const initial = useAppStore.getState()
+const config = { ...composerConfig, workspaces: [workspace] }
+const pins = ['feature/renderer', 'feature/parser']
 const branch = (name: string, extra: Partial<WorkspaceBranchRecord> = {}): WorkspaceBranchRecord => ({ name, isCurrent: false, worktreePath: null, workspaceId: null, ...extra })
 const branches = [
   branch('main', { isCurrent: true, worktreePath: _hygiene_fixturePath("repo"), workspaceId: workspace.id }),
@@ -87,15 +78,21 @@ function count() { return element.querySelector('[aria-label="Local branch count
 beforeEach(async () => {
   fixture.snapshot = { kind: 'git-repository', hostId: 'local', repoPath: _hygiene_fixturePath("repo"), branches }
   fixture.loading = false; fixture.error = null
-  fixture.state.pinnedItems = { [workspaceProjectId(workspace)]: ['feature/renderer', 'feature/parser'] }
-  fixture.refresh.mockReset(); fixture.state.togglePinnedItem.mockReset(); fixture.state.activateWorkspaceSelection.mockReset()
-  openBranch = vi.spyOn(api.workspaces, 'openBranch').mockResolvedValue({ config: fixture.state.config, workspaceId: 'parser-workspace' } as never)
+  useAppStore.setState({ config, localHome: _hygiene_fixturePath('home/private'), activeWorkspaceId: workspace.id,
+    toolsOpen: true, pinnedItems: { [workspaceProjectId(workspace)]: pins } })
+  fixture.refresh.mockReset()
+  openBranch = vi.spyOn(api.workspaces, 'openBranch').mockImplementation(async (_, name) => {
+    const entry = fixture.snapshot?.kind === 'git-repository' && fixture.snapshot.branches.find(item => item.name === name)
+    if (!entry || !entry.workspaceId || !entry.worktreePath) throw new Error('No matching workspace')
+    const target = { ...workspace, id: entry.workspaceId, path: entry.worktreePath, branch: name, kind: 'worktree' as const }
+    return { config: { ...config, workspaces: [workspace, target] }, workspace: target }
+  })
   createWorktree = vi.spyOn(api.workspaces, 'createWorktreeForBranch').mockResolvedValue({} as never)
   vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
   element = document.createElement('div'); document.body.append(element); root = createClientUiRoot(element)
   await render()
 })
-afterEach(async () => { await act(async () => root.unmount()); element.remove(); vi.restoreAllMocks() })
+afterEach(async () => { await act(async () => root.unmount()); element.remove(); useAppStore.setState(initial, true); vi.restoreAllMocks() })
 
 it('matches case-insensitive trimmed names while preserving the two original groups and match/total counts', async () => {
   expect(names()).toHaveLength(6); expect(count()).toBe('6 branches')
@@ -116,7 +113,7 @@ it('finds actual, repo-relative and display-preference paths without changing th
   expect(rows()[0]!.querySelector('small')?.textContent).toBe('~/checkouts/external')
   await act(async () => rows()[0]!.click())
   expect(openBranch).toHaveBeenCalledExactlyOnceWith(workspace.id, 'fix/external')
-  expect(fixture.state.activateWorkspaceSelection).toHaveBeenCalledExactlyOnceWith(await openBranch.mock.results[0]!.value)
+  expect(useAppStore.getState().activeWorkspaceId).toBe('external-workspace')
   expect(createWorktree).not.toHaveBeenCalled()
 })
 
@@ -138,7 +135,7 @@ it('shows and searches a shorter sibling path while keeping its full tooltip and
 it('uses current, repo-scoped pinned and real worktree facts as mutually exclusive filters combined with text', async () => {
   await filter('current'); expect(names()).toEqual(['main']); expect(count()).toBe('1 / 6 branches')
   await filter('pinned'); expect(names()).toEqual(['feature/parser', 'feature/renderer'])
-  fixture.state.pinnedItems = { [workspaceProjectId({ ...workspace, repoPath: _hygiene_fixturePath("another-repo") })]: ['release/next'] }
+  await act(async () => useAppStore.setState({ pinnedItems: { [workspaceProjectId({ ...workspace, repoPath: _hygiene_fixturePath("another-repo") })]: ['release/next'] } }))
   await render(); expect(names()).toEqual([]); expect(count()).toBe('0 / 6 branches')
   await filter('worktree'); expect(names()).toEqual(['main', 'feature/parser', 'fix/external'])
   expect(element.querySelector('[data-branch-group="branches"]')).toBeNull()
@@ -196,7 +193,7 @@ it('retains explicit pure-branch creation and independent Pin actions after loca
   await query('renderer'); await key(input(), 'Enter')
   expect(document.activeElement).toBe(rows()[0]); expect(document.querySelector('[role="dialog"]')).toBeNull()
   await act(async () => element.querySelector<HTMLButtonElement>('.branch-row__pin')!.click())
-  expect(fixture.state.togglePinnedItem).toHaveBeenCalledExactlyOnceWith(workspaceProjectId(workspace), 'feature/renderer')
+  expect(useAppStore.getState().pinnedItems[workspaceProjectId(workspace)]).toEqual(['feature/parser'])
   expect(document.querySelector('[role="dialog"]')).toBeNull(); expect(openBranch).not.toHaveBeenCalled()
   await act(async () => rows()[0]!.click())
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Create worktree')
