@@ -156,7 +156,13 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
   const closedWorkspaceIds = useMemo(() => new Set(config?.workspaces.filter(item => item.closeout).map(item => item.id)), [config?.workspaces])
   const { snapshot, loading, error: loadError, refresh } = useWorkspaceBranches(workspace.id, active)
   const inventory = useZoneWorktrees(zoneContext?.spaceId ?? pinScope, inventoryWorkspace, active)
+  function refreshWorktrees() {
+    if (!activeRef.current) return
+    void refresh()
+    void inventory.refresh()
+  }
   const native = inventory.snapshot?.kind === 'ready' ? inventory.snapshot : null
+  const directoriesByPath = useMemo(() => new Map(inventory.directories.map(directory => [directory.path, directory])), [inventory.directories])
   const notHere = native && !inventory.stale && zoneContext ? unrepresentedWorktrees(native, zoneContext.zones, inventory.directories) : null
   // ahead/behind 是 **HEAD** 相对它自己 upstream 的事实，不是逐分支的——所以下面只把它画在
   // `isCurrent` 那一行。画到别的行上会是谎：那些分支各有各的 upstream，这一个计数说不了它们的事。
@@ -191,11 +197,18 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
     return query.length === 0 || [entry.branch, entry.path, ...entry.aliases, pathSummary(entry.path), entry.detached ? 'Detached HEAD' : worktreeKind(entry)]
       .some(value => value !== null && value.toLowerCase().includes(query))
   }).sort((left, right) => Number(pinnedNames.has(right.branch ?? '')) - Number(pinnedNames.has(left.branch ?? ''))) ?? []
-  const alignedRepository = native && snapshot?.kind === 'git-repository' && snapshot.hostId === native.hostId &&
-    (snapshot.repoPath === native.repoPath || native.worktrees.some(value => value.kind === 'main' && worktreeAtPath(value, snapshot.repoPath)))
-  // The new inventory is a weak read dependency: original branch-owner actions remain reachable.
-  const unbound = pinFirst(matches.filter(branch => !alignedRepository || inventory.stale ||
-    !native.worktrees.some(entry => entry.branch === branch.name && entry.path === branch.worktreePath)))
+  const actionsByPath = useMemo(() => {
+    const actions = new Map<string, WorkspaceBranchRecord>()
+    if (!native || inventory.stale || snapshot?.kind !== 'git-repository' || snapshot.hostId !== native.hostId ||
+        (snapshot.repoPath !== native.repoPath && !native.worktrees.some(entry => entry.kind === 'main' && worktreeAtPath(entry, snapshot.repoPath)))) return actions
+    const branches = new Map(snapshot.branches.map(branch => [branch.name, branch]))
+    for (const entry of native.worktrees) {
+      const branch = entry.branch && branches.get(entry.branch)
+      if (branch && branchWorktreePath(branch) === entry.path) actions.set(entry.path, branch)
+    }
+    return actions
+  }, [native, inventory.stale, snapshot])
+  const unbound = pinFirst(matches.filter(branch => actionsByPath.get(branchWorktreePath(branch) ?? '') !== branch))
 
   function updateSearch(next: typeof search): void {
     if (!filtering && (next.query.trim().length > 0 || next.filter !== 'all')) {
@@ -276,10 +289,12 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
     setBusyBranch(branch.name)
     const navigation = useAppStore.getState()
     try {
-      adoptSelection(await api.workspaces.openBranch(workspace.id, branch.name, {
+      const result = await api.workspaces.openBranch(workspace.id, branch.name, {
         hostId: snapshot.hostId, workspacePath: workspace.path, repoPath: snapshot.repoPath,
         worktreePath: intent.worktreePath, targetWorkspaceId: branch.workspaceId
-      }), navigation)
+      })
+      if (branch.workspaceId === null) refreshWorktrees()
+      adoptSelection(result, navigation)
     } catch (cause) {
       setActionError(message(cause))
     } finally {
@@ -294,11 +309,13 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
     setActionError(null)
     const navigation = useAppStore.getState()
     try {
-      adoptSelection(await api.workspaces.createWorktreeForBranch({
+      const result = await api.workspaces.createWorktreeForBranch({
         workspaceId: workspace.id,
         branch: createBranch.name,
         path: worktreePath.trim()
-      }), navigation)
+      })
+      refreshWorktrees()
+      adoptSelection(result, navigation)
       setCreateBranch(null)
     } catch (cause) {
       setActionError(message(cause))
@@ -333,7 +350,10 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
       })
       // Partial failures are already named on the shared error surface by the store; closing here would
       // hide a rejection the user never saw, so only a real fan-out dismisses the dialog.
-      if (result.kind === 'fanout') setFanOutOpen(false)
+      if (result.kind === 'fanout') {
+        setFanOutOpen(false)
+        refreshWorktrees()
+      }
       else if (result.kind === 'rejected') setActionError(result.reason)
     } catch (cause) {
       setActionError(message(cause))
@@ -362,14 +382,10 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
         // 取的就是确认键上那句话算出来的同一份，不在这里再判第二次。
         discardChanges: removalPrompt.discardChanges
       })
-      // 三种走向落到屏幕上是什么样，全在 `worktreeRemovalEffect` 里算。这里刻意**一个 if 都没有**：
-      // 分派留在面板里就没有任何东西执行它（renderToStaticMarkup 不跑 effect、也点不了确认键），
-      // 实测过 `setActionError(next.reason)` 改成 null 时 21 条 + tsc 全绿。搬进纯函数之后那九件事
-      // 逐条可判，而这里剩下的三句无条件赋值是「壳有没有接住」——由 AST 守卫钉住它们只是转发。
       const effect = worktreeRemovalEffect(nextAfterWorktreeRemoval(removal, outcome))
       setRemoval(effect.removal)
       setActionError(effect.error)
-      if (effect.rescan) await refresh()
+      if (effect.rescan) refreshWorktrees()
     } catch (cause) {
       setRemoval(null)
       setActionError(message(cause))
@@ -399,7 +415,7 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
         onOpen={() => void openBranch(branch)}
         onCopyBranchName={() => void copyText(branch.name)}
         onCopyWorktreePath={() => worktree !== null && void copyText(displayPath(worktree, workspace.hostId))}
-        onRefresh={() => void refresh()}
+        onRefresh={refreshWorktrees}
         onRemoveWorktree={() => {
           // 要删的是**这一行**那个 worktree，所以 workspaceId 取 branch.workspaceId，不取
           // `workspace.id`（那是当前打开的项目，通常正是别的分支）。两者今天在「点自己那一行」时
@@ -497,10 +513,10 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
   }
 
   function inventoryRow(entry: GitWorktreeEntry) {
-    const branch = alignedRepository && !inventory.stale && entry.branch ? snapshot.branches.find(value => value.name === entry.branch && value.worktreePath === entry.path) : undefined
+    const branch = actionsByPath.get(entry.path)
     const current = worktreeAtPath(entry, workspace.path)
     const relations = native && zoneContext ? worktreeZones(entry, native.hostId, zoneContext.zones) : []
-    const directory = inventory.directories.find(value => value.path === entry.path)
+    const directory = directoriesByPath.get(entry.path)
     const status = directoryStatus(directory)
     return <div className="worktree-inventory-entry" data-worktree-path={entry.path} key={entry.path}>
       {branch ? branchRow({ ...branch, isCurrent: current }, entry) : <div className="branch-row">
@@ -548,7 +564,7 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
                 <ThemeObjectWorkflowIcon size={13} />
               </button>
             ) : null}
-            <button type="button" title="Refresh branches" onClick={() => { void refresh(); void inventory.refresh() }} disabled={loading}>
+            <button type="button" title="Refresh branches" onClick={refreshWorktrees} disabled={loading}>
               {loading ? <ThemeStatusLoadingIcon animation="spin" size={13} /> : <ThemeActionRefreshIcon size={13} />}
             </button>
         </div>
@@ -618,8 +634,8 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
         {(native || snapshot?.kind === 'git-repository') && matches.length === 0 && bound.length === 0 && filtering ? (
           <div className="branches-empty"><strong>No matching branches</strong><span>Try another name, path or filter.</span><button className="small-button" onClick={clearSearch}>Clear search and filter</button></div>
         ) : null}
-        {!loading && loadError && !snapshot ? (
-          <div className="branches-empty branches-empty--error"><strong>Branches unavailable</strong><span>{loadError}</span><button className="small-button" onClick={() => void refresh()}>Retry</button></div>
+        {!loading && loadError ? (
+          <div className="branches-empty branches-empty--error" role="status"><strong>{snapshot ? 'Branch update failed. Last observation shown.' : 'Branches unavailable'}</strong><span>{loadError}</span><button className="small-button" onClick={refreshWorktrees}>Retry</button></div>
         ) : null}
       </div>
       {actionError && !createBranch && snapshot ? <div className="branches-inline-error" role="alert">{actionError}</div> : null}
