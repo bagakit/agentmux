@@ -253,16 +253,19 @@ function tableCellText(nodes: InlineNode[]): string {
     node.kind === 'break' ? '\n' : node.kind === 'image' ? node.alt || node.href : String(node.number)).join('')
 }
 
-function MarkdownTable({ node, context }: { node: Extract<BlockNode, { kind: 'table' }>; context: InlineContext }) {
+function MarkdownTable({ node, context }: { node: Extract<BlockNode, { kind: 'table' }> | MessageTable; context: InlineContext }) {
   const viewport = useVisibleWork<HTMLTableElement>(context.visible && !context.readOnly)
   const reading = useHorizontalReading<HTMLDivElement>(viewport.visible, node)
   const table = <div className="md-table-scroll md-horizontal-reading" {...reading} aria-label={reading.tabIndex === 0 ? 'Scrollable table' : undefined}>
     <table ref={viewport.ref} className="md-table"><thead><tr>{node.header.map((cell, index) => <th key={index}
       {...(node.align[index] ? { 'data-align': node.align[index] } : {})}><Inline nodes={cell} context={context} /></th>)}</tr></thead>
       <tbody>{node.rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, index) => <td key={index}
-        {...(node.align[index] ? { 'data-align': node.align[index] } : {})}><Inline nodes={cell} context={context} /></td>)}</tr>)}</tbody></table>
+        {...(node.align[index] ? { 'data-align': node.align[index] } : {})}>
+        {Array.isArray(cell) ? <Inline nodes={cell} context={context} />
+          : <MessageBlocks document={cell} context={context} />}
+      </td>)}</tr>)}</tbody></table>
   </div>
-  if (!context.previewPng) return table
+  if (!context.previewPng || node.kind === 'message-table') return table
   return <div className="md-export-block">{table}
     <MarkdownPngButton kind="table" onExport={context.previewPng} block={() => ({
       kind: 'table', align: node.align, rows: [node.header, ...node.rows].map(row => row.map(cell => tableCellText(cell)))
@@ -287,11 +290,15 @@ function MarkdownAlert({ node, context, path }: { node: Extract<BlockNode, { kin
   </div>
 }
 
+function htmlTableSections({ rows }: Extract<BlockNode, { kind: 'html-table' }>) {
+  return { head: rows.filter(row => row.head), body: rows.filter(row => !row.head) }
+}
+
 /** Author widths are proportions of the reading column; cells keep Markdown structure. */
 function MarkdownHtmlTable({ node, context, path }: { node: Extract<BlockNode, { kind: 'html-table' }>; context: InlineContext; path: string }) {
   const viewport = useVisibleWork<HTMLTableElement>(context.visible && !context.readOnly)
   const reading = useHorizontalReading<HTMLDivElement>(viewport.visible, node)
-  const head = node.rows.filter(row => row.head), body = node.rows.filter(row => !row.head)
+  const { head, body } = htmlTableSections(node)
   // Layout cards read authored percentages as proportions: when every cell of a row names one and they
   // sum to less than 100 (33% x 3), the row fills the column. Anything else keeps the author's widths.
   const row = (entry: (typeof node.rows)[number], rowIndex: number, section: string) => {
@@ -607,7 +614,11 @@ function markdownReadingBlocks(blocks: BlockNode[] | null, content: string, cont
       if (node.kind === 'alert') return [ALERT_PRESENTATION[node.alert].label, ...project(node.children)]
       // Matches the DOM walker: a summary is a control and a closed body is not readable.
       if (node.kind === 'details') return node.open ? project(node.children) : []
-      if (node.kind === 'html-table') return node.rows.flatMap(row => row.cells.flatMap(cell => project(cell.children)))
+      if (node.kind === 'html-table') {
+        const { head, body } = htmlTableSections(node)
+        const caption = node.caption ? segments(inline(node.caption)) : []
+        return [...caption, ...[...head, ...body].flatMap(row => row.cells.flatMap(cell => project(cell.children)))]
+      }
       if (node.kind === 'list') return node.items.flatMap(project)
       if (node.kind === 'table') return [node.header, ...node.rows].flatMap(row => row.flatMap(cell => segments(inline(cell))))
       if (node.kind === 'footnotes') return node.items.flatMap(note => project(note.children))
@@ -619,51 +630,90 @@ function markdownReadingBlocks(blocks: BlockNode[] | null, content: string, cont
 
 type MessageLink = { href: string; text: string }
 type TextSource = { readonly text: string }
+type TableSource = {
+  readonly header: readonly string[]
+  readonly rows: readonly (readonly string[])[]
+  readonly markdownColumns?: readonly number[]
+}
 type MessageDocument = { source: string; blocks: BlockNode[]; text: string; links: MessageLink[] }
+type MessageTable = {
+  kind: 'message-table'
+  align: []
+  header: InlineNode[][]
+  rows: (InlineNode[] | MessageDocument)[][]
+  text: string
+  links: MessageLink[]
+}
 
 // Reuse the exact grammar, blocks and reading projection of AgentMarkdown.
 // The lifetime is the caller's immutable message part, never a global text index.
 const messageDocuments = new WeakMap<TextSource, MessageDocument>()
+const messageTables = new WeakMap<TableSource, MessageTable>()
 const messageContext: InlineContext = {
   workspaceRoot: '', homeDir: '', openHttpLink: undefined,
   documentMode: false, inputMode: false, readOnly: true, readOnlyImages: false,
   visible: false, hasDiagramRenderer: false, embedCapsules: false
 }
 
+function parseMessage(source: string): MessageDocument {
+  const blocks = parseAgentMarkdown(source)
+  const links: MessageLink[] = []
+  const text = markdownReadingBlocks(blocks, source, messageContext, { links }).join('\n')
+  return { source, blocks, links, text }
+}
+
 function messageDocument(part: TextSource) {
   const known = messageDocuments.get(part)
   if (known?.source === part.text) return known
-  const blocks = parseAgentMarkdown(part.text)
-  const links: MessageLink[] = []
-  const text = markdownReadingBlocks(blocks, part.text, messageContext, { links }).join('\n')
-  const value = { source: part.text, blocks, links, text }
+  const value = parseMessage(part.text)
   messageDocuments.set(part, value)
   return value
 }
 
-/** Search and copy the rendered words. Link targets are separate from labels. */
-export function readConversationMarkdown(part: TextSource): { text: string; links: readonly MessageLink[] } {
-  return messageDocument(part)
+function messageTable(part: TableSource) {
+  const known = messageTables.get(part)
+  if (known) return known
+  const columns = new Set(part.markdownColumns)
+  const literal = (text: string): InlineNode[] => [{ kind: 'text', text }]
+  const links: MessageLink[] = []
+  const lines = [part.header.join('\t')]
+  const rows = part.rows.map(row => {
+    const words = [...row]
+    const cells = row.map((text, index) => {
+      if (!columns.has(index) || !text) return literal(text)
+      const cell = parseMessage(text)
+      words[index] = cell.text
+      for (const link of cell.links) links.push(link)
+      return cell
+    })
+    lines.push(words.join('\t'))
+    return cells
+  })
+  const table: MessageTable = { kind: 'message-table', align: [], header: part.header.map(literal), rows, links, text: lines.join('\n') }
+  messageTables.set(part, table)
+  return table
 }
 
-/** A captured body has no workspace, embed, image or file ports. Tables
- * accept literal cells only, even when their contents look like Markdown. */
+/** Search and copy the rendered words. Link targets are separate from labels. */
+export function readConversationMarkdown(part: TextSource | TableSource): { text: string; links: readonly MessageLink[] } {
+  return 'header' in part ? messageTable(part) : messageDocument(part)
+}
+
+function MessageBlocks({ document, context }: { document: MessageDocument; context: InlineContext }) {
+  if (!document.blocks.length) return context.decorateText?.(document.source) ?? document.source
+  return document.blocks.map((node, index) => <Block key={index} node={node} context={context} path={String(index)} topLevel />)
+}
+
 export const ConversationFormattedText = memo(function ConversationFormattedText({ part, decorateText, openLink }: {
-  part: (TextSource & { format?: 'markdown' | 'code' }) | { header: readonly string[]; rows: readonly (readonly string[])[] }
+  part: (TextSource & { format?: 'markdown' | 'code' | 'literal' }) | TableSource
   decorateText?: (text: string) => ReactNode
   openLink: (url: string) => Promise<void>
 }) {
   const context = { ...messageContext, decorateText, openMessageLink: openLink }
-  let blocks: BlockNode[]
-  if ('header' in part) {
-    const cells = (row: readonly string[]) => row.map(text => [{ kind: 'text' as const, text }])
-    blocks = [{ kind: 'table', header: cells(part.header), rows: part.rows.map(cells), align: [] }]
-  } else if (part.format === 'code') {
-    blocks = [{ kind: 'code', text: part.text, language: null }]
-  } else if (part.format === 'markdown') blocks = messageDocument(part).blocks
-  else return <>{decorateText?.(part.text) ?? part.text}</>
-  if (!blocks.length && 'text' in part) return <>{decorateText?.(part.text) ?? part.text}</>
-  return <div className="md md-input" data-markdown-root="">
-    {blocks.map((node, index) => <Block key={index} node={node} context={context} path={String(index)} topLevel />)}
-  </div>
+  let content: ReactNode
+  if ('header' in part) content = <MarkdownTable node={messageTable(part)} context={context} />
+  else if (part.format === 'code') content = <Block node={{ kind: 'code', text: part.text, language: null }} context={context} path="0" />
+  else if (part.format === 'markdown') content = <MessageBlocks document={messageDocument(part)} context={context} />
+  else return decorateText?.(part.text) ?? part.text
+  return <div className="md md-input" data-markdown-root="">{content}</div>
 })
