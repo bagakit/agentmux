@@ -620,3 +620,36 @@ it('keeps input, paired cache hit rate and server decode separate in the same ob
   await dom.render(<FleetOutput sample={missing} metric={fleetMetric('AgentMux', missing)} />)
   expect(rates()).toEqual(['6 tok/s', '—', '—'])
 })
+
+it('separates rolling average, latest and peak output and inspects both series at the same bucket', async () => {
+  const events = [
+    { at: 10000, source: 'first', outputTokens: 600, inputTokens: 0 },
+    { at: 290000, source: 'second', outputTokens: 100 },
+    { at: 300000, source: 'first', outputTokens: 200, inputTokens: 420 }
+  ]
+  const show = async (sample: ReturnType<typeof outputThroughput>) =>
+    dom.render(<FleetOutput sample={sample} metric={fleetMetric('AgentMux', sample)} />)
+  const rates = () => Array.from(document.querySelectorAll('[aria-label="Output speed"] dd'), el => el.textContent)
+  await show(outputThroughput(events, 300000, 2, ['codex'], false))
+  expect(rates()).toEqual(['20 tok/s', '3 tok/s', '60 tok/s'])
+  const chart = document.querySelector('[aria-label="Output and input per second history"]')!
+  const read = async (key: string) => {
+    await act(async () => { chart.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })) })
+    return document.querySelector('.performance-trend-detail > span')?.textContent
+  }
+  expect(await read('Home')).toBe('Output 60 tok/s · Input 0 tok/s')
+  expect(await read('ArrowLeft')).toBe('Output 60 tok/s · Input 0 tok/s')
+  expect(await read('End')).toBe('Output 20 tok/s · Input 42 tok/s')
+  expect(await read('ArrowLeft')).toBe('Output 10 tok/s · Input —')
+  expect(await read('Escape')).toBe('Explore samples')
+  await show(outputThroughput([...events, { at: 299999, source: 'second', outputTokens: 10 }], 300000, 2, ['codex'], false))
+  expect(await read('End')).toBe('Output 21 tok/s · Input ≥42 tok/s')
+  await show(outputThroughput(events.slice(0, 2), 300000, 2, ['codex'], true))
+  expect(rates()).toEqual(['≥0 tok/s', '≥2.33 tok/s', '≥60 tok/s'])
+  expect(document.querySelector('.usage-rates')?.textContent).toContain('0 / 2 reports')
+  await show(outputThroughput([], 300000, 1, ['codex'], false))
+  expect(rates()).toEqual(['0 tok/s', '0 tok/s', '0 tok/s'])
+  await show(outputThroughput([], 300000, 0, [], false))
+  expect(rates()).toEqual([])
+  expect(document.querySelector('.fleet-output')?.textContent).toContain('No attributable output reports')
+})
