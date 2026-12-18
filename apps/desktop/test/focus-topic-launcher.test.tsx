@@ -697,7 +697,7 @@ it('hands the empty Space Topic to a Mote using its original title and physical 
   await act(async () => { agentEditor().commands.insertContent(request) })
   const files = vi.spyOn(api.ui, 'chooseFiles').mockResolvedValue([])
   await dom.click('[aria-label="Reference files for the Agent"]')
-  expect(files.mock.calls[0]?.[0]).toMatchObject({ defaultPath: target.physicalDirectoryPath })
+  expect.soft(files.mock.calls[0]?.[0]).toMatchObject({ defaultPath: target.physicalDirectoryPath })
   await dom.click('.launcher-mote__create')
   expect(launch).toHaveBeenCalledWith('codex', expect.stringContaining(target.physicalDirectoryPath), groupId,
     { tabId: mote.id, regionId: 'mote-input' })

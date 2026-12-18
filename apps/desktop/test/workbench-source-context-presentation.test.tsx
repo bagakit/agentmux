@@ -52,7 +52,7 @@ it.each([false, true])('actual empty Group keeps its own project and draft under
       groupId: 'original-group', tabId: f.tab.id, regionId: f.tab.layout.activeRegionId },
     mountedSpaceInputs: openSourceFolderInput({}, source.target), mountedSpaceObservations: {},
     scratchTopicSnapshots: {}, prewarmTerminal: async () => {}, detectExecutors: vi.fn().mockResolvedValue(undefined) }, true)
-  useLauncherState.setState({ ...initialLauncher, drafts: { [`group:${emptyId}`]: { prompt: 'Original empty Group draft' } }, sections: {}, executors: {} }, true)
+  useLauncherState.setState({ ...initialLauncher, drafts: { [`group:${emptyId}`]: { prompt: 'Original empty Group draft', browser: '', note: '' } }, sections: {}, executors: {} }, true)
   const stop = vi.spyOn(api.sessions, 'stop'), launch = vi.spyOn(api.sessions, 'launchAgent')
   const { WorkspaceWorkbench } = await import('../src/renderer/src/components/WorkspaceWorkbench')
   const container = document.createElement('div'); document.body.append(container)
@@ -181,7 +181,7 @@ it('the actual owner consumes an explicit member composition even when its conte
   try {
     expect(originalSourceEntryForSelection(useAppStore.getState(), f.tab.workspaceId)).toBeDefined()
     await act(async () => root.render(<WorkspaceWorkbench workspaceId={f.tab.workspaceId} projection={projection}
-      viewTargets={{ [f.tab.id]: [{ hostId: workbenchProjectionSlotId('member-composition-slot', reference), surface: 'space', visible: true, reference, projection }] }} />))
+      viewTargets={{ [f.tab.id]: [{ hostId: workbenchProjectionSlotId('member-composition-slot', reference), surface: 'space', visible: true, active: true, reference, projection }] }} />))
     const slot = container.querySelector(`[data-active="true"] > [data-workbench-tab-id="${f.tab.id}"][data-workbench-group-id="${reference.groupId}"]`)
     expect(slot, 'An explicit member composition must select its exact owner slot').not.toBeNull()
     expect(slot?.querySelector('[data-original-session]')?.textContent).toContain('Original conversation content')

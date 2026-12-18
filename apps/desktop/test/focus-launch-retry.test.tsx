@@ -149,8 +149,9 @@ async function failedCreation(replaceShortcut = false) {
 function observePendingRequest(launch: Awaited<ReturnType<typeof failedCreation>>['launch']) {
   let original: ReturnType<typeof restoredPendingAgentLaunches>[string]['request']
   launch.mockImplementationOnce(async input => {
-    const saved = JSON.parse(localStorage.getItem(WORKBENCH_USER_STATE_KEY)!).state
-    original = restoredPendingAgentLaunches(saved.pendingAgentLaunches)[input.agentSessionId!]?.request
+    const bytes = localStorage.getItem(WORKBENCH_USER_STATE_KEY)
+    const saved = bytes ? JSON.parse(bytes).state : undefined
+    original = restoredPendingAgentLaunches(saved?.pendingAgentLaunches)[input.agentSessionId!]?.request
     throw Error('Lost reply')
   })
   return () => original
@@ -237,6 +238,31 @@ it.each(['unchanged', 'newer', 'retyped'])('settles only the %s Focus input afte
   expect(remaining.focusProject?.placement).toBeUndefined()
   expect(remaining.prompt).toBe(edit === 'unchanged' ? undefined : edit === 'newer' ? 'Another task' : prompt)
   expect(remaining.note).toBe('Private note')
+})
+
+it.each(['retyped', 'replaced'])('preserves a %s identical prompt while the first Focus launch is preparing', async change => {
+  const { key, target, spaceIds } = await projectFixture()
+  const start = vi.spyOn(useAppStore.getState(), 'launchAgent')
+  const launch = vi.spyOn(api.sessions, 'launchAgent').mockRejectedValue(Error('Lost reply'))
+  const handshake = vi.spyOn(api.sessions, 'readInputEpoch').mockImplementationOnce(async () => {
+    const drafts = useLauncherState.getState()
+    if (change === 'retyped') {
+      drafts.setDraft(key, 'prompt', '')
+      drafts.setDraft(key, 'prompt', prompt)
+    } else {
+      const tabId = useAppStore.getState().openLauncher({ workspaceId: workspace.id, zoneId, tabGroupId: groupId, reveal: false })!
+      const regionId = useAppStore.getState().tabs[tabId]!.layout.activeRegionId
+      drafts.setFocusProject(key, { placement: { displayWorkspaceId: workspace.id, groupId, tabId, regionId } })
+    }
+    return null
+  })
+  await dom.render(<NewTabSurface tabGroupId={groupId} focusProject={{ spaceIds, target,
+    current: () => true, valid: () => true, checkLocations: null, onMaterialized: vi.fn() }} />)
+  await dom.click('.launcher-launch-button')
+  await act(async () => { await expect(start.mock.results[0]!.value).rejects.toThrow('Lost reply') })
+  expect(handshake).toHaveBeenCalledOnce()
+  expect(launch).toHaveBeenCalledOnce()
+  expect(useLauncherState.getState().drafts[key]?.prompt).toBe(prompt)
 })
 
 it('checkpoints the original Space Launcher request and its editable input before dispatch', async () => {
