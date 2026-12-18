@@ -1047,6 +1047,8 @@ export type AgentProviderNativeResumeContext = AgentProviderNativeSessionListCon
 }
 
 export type AgentProviderSessionHistoryContext = {
+  /** Host-only lookup for a verified response digest, in milliseconds. */
+  decodeTiming?(key: string): number | undefined
   /** Core identity of the original reader, when invoked through a Core Session. */
   agentSessionId?: string
   /** A live reading window can retain exact witnesses for supplemental records. */

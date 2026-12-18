@@ -252,6 +252,7 @@ import { type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult }
 import { type AgentMuxContinuityControlInput, type AgentMuxContinuityControlResult } from './agent-session-recovery/control-contract.js'
 import type { AgentMuxContinuityLaunchInput, AgentMuxContinuityMessageInput } from './agent-session-recovery/continuity-contract.js'
 import { normalizePromptInputIntent } from './prompt-submission-record.js'
+import { decodeTimings } from './decode-timing.js'
 import { AgentHookServer, type AgentLifecycleHookBinding as AgentHookBinding } from './hook-server.js'
 import { AgentManagedHookInstaller, type AgentHostExecutorHookTarget, type AgentHostExecutorHookResult, type AgentManagedHookInspection, type AgentManagedHookPlan } from './managed-hook-installer.js'
 import { groupProviderHookScopes, managedHookHealth, managedHookInspectionFailure, managedHookObservation, unsupportedManagedHook,
@@ -5135,7 +5136,9 @@ export class AgentMuxClient {
       const source = { providerId: session.providerId, nativeSessionId: handle.sessionId }
       const metadata = await read(binding.readMetadata())
       const contentSigningSecret = metadata?.hookToken
+      using timings = purpose === 'model-usage' ? decodeTimings() : undefined
       const context: import('./types.js').AgentProviderSessionHistoryContext = {
+        ...(timings && { decodeTiming: timings.get }),
         agentSessionId, ...(contentSigningSecret === undefined ? {} : { contentSigningSecret }), source, limit, signal: controller.signal,
         ...(purpose === 'conversation' ? { trackSupplementalRecords: true } : {}),
         ...this.nativeWriterEvidence(binding, metadata),
