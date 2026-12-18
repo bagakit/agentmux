@@ -15,9 +15,12 @@ import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
 import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
 import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
-import { createMoteScheduleThreads } from '../src/mote-schedule-threads.js'
+import { createMoteScheduleThreads, type InternalScheduleThread } from '../src/mote-schedule-threads.js'
 import { createAutomationAgentOwner } from '../src/automation-owner.js'
 import { createGoalRuntime } from '../src/goal-runtime.js'
+import { createGoalAutomationPause } from '../src/goal-automation-pause.js'
+
+async function unexpectedDirectInput(): Promise<never> { throw Error('Expected an isolated Thread') }
 
 async function scheduledAgent() {
   const executor = { providerId: 'grok', executorId: 'grok' }
@@ -30,8 +33,7 @@ async function scheduledAgent() {
   const threads = createMoteScheduleThreads({ path: threadsPath, client: () => fixture.client,
     resource: async () => ({ path: fixture.root, executors: () => [] }), launch })
   const store = new ContinuousProgressLoopStore(join(fixture.root, 'loops.json'))
-  const unexpected = async (): Promise<never> => { throw Error('Expected a Thread') }
-  const manager = new ContinuousProgressLoopManager(store, unexpected, () => 1, unexpected,
+  const manager = new ContinuousProgressLoopManager(store, unexpectedDirectInput, () => 1, unexpectedDirectInput,
     createGoalRuntime({ clients: fixture.coreClients, checkIn: async () => { throw Error('Unexpected check-in') } }))
   manager.setAutomationAgentOwner(createAutomationAgentOwner(() => fixture.client))
   manager.setOriginalScheduleSpaceReader(async () => ({ spaceId: 'space', zoneId: 'zone',
@@ -131,8 +133,7 @@ it.each(['confirmed', 'unobserved', 'rolled-back'] as const)('recovers the origi
     await fixture.inner.registry.load('local')
     const reads = vi.spyOn(fixture.client, 'inspectAgentInput')
     const reopened = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(fixture.root, 'loops.json')),
-      async () => { throw Error('Expected Thread reconciliation') }, () => 1,
-      async () => { throw Error('Unexpected direct observation') })
+      unexpectedDirectInput, () => 1, unexpectedDirectInput)
     reopened.setMoteScheduleThreads(createMoteScheduleThreads({ path: threadsPath, client: () => fixture.client,
       resource: async () => ({ path: fixture.root, executors: () => [] }), launch: owner.launch }))
     try {
@@ -149,25 +150,59 @@ it.each(['confirmed', 'unobserved', 'rolled-back'] as const)('recovers the origi
   } finally { await owner.close() }
 })
 
+it.each(['worker', 'successor'])('yields only to manual input on the actual scheduled recipient (%s)', async agentSessionId => {
+  const owner = await scheduledAgent()
+  try {
+    const { fixture, manager, create } = owner
+    const { loopId, nextCheckAt, targetAgentId } = await create('yield')
+    const successor = (await fixture.store.readMetadata('successor'))!
+    const creationOperationId = 'same-agent'
+    await fixture.store.compareAndSwap(successor, { ...successor, creation: { createOperationId: creationOperationId, initialPrompt: 'not-requested' } })
+    await fixture.client.adoptAgentIdentitySession({ agentId: targetAgentId!, previousSessionId: 'worker', successorSessionId: 'successor', creationOperationId })
+    await fixture.inner.registry.load('local')
+    const pause = createGoalAutomationPause({ ownerInstanceId: () => 'original', client: fixture.client, progress: manager, cancel: vi.fn() })
+    const submit = vi.spyOn(fixture.client, 'submitAgentPrompt')
+    const inspection = vi.spyOn(fixture.client, 'inspectAgentInput').mockImplementationOnce(async () => {
+      const result = await pause.pause({ agentSessionId, expectedRun: { runId: 'run-' + agentSessionId },
+        operationId: 'manual', ownerInstanceId: 'original' }, { principal: { kind: 'user', id: 'person' } })
+      expect(result.receipt?.status).toBe('confirmed')
+      return null
+    })
+    await manager.check(nextCheckAt, loopId)
+    expect(inspection).toHaveBeenCalled()
+    if (agentSessionId === 'successor') {
+      expect(submit).not.toHaveBeenCalled()
+      expect(manager.inspectLoop(loopId)).toMatchObject({ status: 'active', nextCheckAt })
+      await manager.check(nextCheckAt + 5000, loopId)
+    }
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentSessionId: 'successor',
+      operationId: moteScheduleInputOperationId(loopId, nextCheckAt) }), expect.anything())
+    await vi.waitFor(() => expect(fixture.inner.kernel.input).toHaveBeenCalledOnce())
+  } finally { await owner.close() }
+})
+
 it('executes unrelated Mote schedules while their neighbor is held', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'amux-target-'))
   const now = 10_000
-  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(directory, 'loops.json')), async () => 'sent', () => now)
+  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(directory, 'loops.json')), unexpectedDirectInput, () => now, unexpectedDirectInput)
   let release!: () => void
   let reachedSecond!: () => void
   const hold = new Promise<void>(resolve => { release = resolve })
   const secondEntered = new Promise<void>(resolve => { reachedSecond = resolve })
-  const dispatch = vi.fn(async (work: { mote: { spaceId: string } }, _body, tick) => {
-    if (work.mote.spaceId === 'mote-a') await hold
+  function spaceId(work: InternalScheduleThread) {
+    if (work.kind !== 'internal') throw Error('Expected a Mote')
+    return work.mote.spaceId
+  }
+  const dispatch = vi.fn<ReturnType<typeof createMoteScheduleThreads>['dispatch']>(async (work, _body, tick) => {
+    if (spaceId(work) === 'mote-a') await hold
     else reachedSecond()
-    return { conversationId: work.mote.spaceId, messageId: tick.operationId }
+    return { conversationId: spaceId(work), messageId: tick.operationId }
   })
-  manager.setMoteScheduleThreads({
-    resource: async work => ({ path: join(directory, work.mote.spaceId), executors: () => [] }),
-    dispatch,
-    reportingInput: async () => null,
-    readHistory: async () => ({ coverage: 'recorded-inputs', entries: [], nextCursor: null })
+  const threads = createMoteScheduleThreads({
+    path: join(directory, 'threads.sqlite'), client: () => { throw Error('Unexpected client') },
+    resource: async work => ({ path: join(directory, spaceId(work)), executors: () => [] }), launch: unexpectedDirectInput
   })
+  manager.setMoteScheduleThreads({ ...threads, dispatch })
   let running: Promise<void> | undefined
   try {
     await manager.start()
@@ -180,7 +215,7 @@ it('executes unrelated Mote schedules while their neighbor is held', async () =>
     }
     running = manager.check(now + 60_000)
     await Promise.race([secondEntered, new Promise(resolve => setTimeout(resolve, 300))])
-    expect(dispatch.mock.calls.map(([work]) => work.mote.spaceId)).toEqual(['mote-a', 'mote-b'])
+    expect(dispatch.mock.calls.map(([work]) => spaceId(work))).toEqual(['mote-a', 'mote-b'])
   } finally {
     release()
     await running?.catch(() => {});
@@ -216,7 +251,7 @@ it.each(['resumed', 'unsaved', 'unproven', 'handed-off'] as const)('reconciles t
   let now = 10_000
   const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')), async () => {
     throw Error('Thread work must use its saved input owner')
-  }, () => now)
+  }, () => now, unexpectedDirectInput)
   manager.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(f.root, 'threads.sqlite'), client: () => f.client,
     resource: async () => ({ path: f.root, executors: () => [executor.executorId] }), launch: async () => 'worker' }))
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'schedule.sock'), schedules: manager })
@@ -235,7 +270,7 @@ it.each(['resumed', 'unsaved', 'unproven', 'handed-off'] as const)('reconciles t
       expect(input).toMatchObject({ agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: key.submissionId })
       if (state === 'unsaved') throw Error('Host saved the occurrence before Core accepted custody')
       const entry = (await queue.savePromptInput({ key, admissionIntent: { kind: 'session-conversation', expectedRun: originalRun }, execution: 'immediate',
-        environment: { ...executor, nativeHandle }, source: { kind: 'prompt', prompt: input.prompt, agentMuxNote: input.agentMuxNote, authorHuman: false } }))!
+        environment: { ...executor, nativeHandle }, source: { kind: 'prompt', prompt: input.prompt, ...(input.agentMuxNote && { agentMuxNote: input.agentMuxNote }), authorHuman: false } }))!
       if (state === 'handed-off') expect(await queue.authorizeInputDispatch(entry.control.ref)).not.toBeNull()
       return (await f.client.inspectAgentInput({ key }))!
     })
@@ -282,7 +317,8 @@ it.each(['resumed', 'unsaved', 'unproven', 'handed-off'] as const)('reconciles t
     }
     await vi.waitFor(async () => {
       const receipt = await f.client.inspectAgentInput({ key })
-      expect(receipt, receipt?.control.waiting?.failure?.message ?? rechecked?.lastDecision).toMatchObject({ key, status: 'terminal-confirmed' })
+      const waiting = receipt?.control.waiting
+      expect(receipt, waiting && 'failure' in waiting ? waiting.failure?.message : rechecked?.lastDecision).toMatchObject({ key, status: 'terminal-confirmed' })
     })
     now += 5_000
     await manager.check(now, scheduleId)
@@ -317,7 +353,7 @@ it.each(['lost-ack', 'gate', 'cancel', 'live-delivery', 'handoff', 'waiting', 's
     const storage = () => new ContinuousProgressLoopStore(join(f.root, 'loops.json'))
     const store = storage()
     const scheduler = (disk = storage()) => new ContinuousProgressLoopManager(disk,
-      async () => { throw Error('Unexpected direct input') }, () => now)
+      unexpectedDirectInput, () => now, unexpectedDirectInput)
     const manager = scheduler(store)
     manager.setMoteScheduleThreads(open())
     const server = new AgentMuxControlServer({ socketPath: join(f.root, 'schedule.sock'), schedules: manager })
@@ -343,7 +379,7 @@ it.each(['lost-ack', 'gate', 'cancel', 'live-delivery', 'handoff', 'waiting', 's
       } else {
         submit.mockImplementationOnce(async input => {
           const saved = (await queue.savePromptInput({ key, admissionIntent: { kind: 'session-conversation', expectedRun: key.expectedRun },
-            execution: 'immediate', environment: executor, source: { kind: 'prompt', prompt: input.prompt, agentMuxNote: input.agentMuxNote, authorHuman: false } }))!
+            execution: 'immediate', environment: executor, source: { kind: 'prompt', prompt: input.prompt, ...(input.agentMuxNote && { agentMuxNote: input.agentMuxNote }), authorHuman: false } }))!
           if (mode === 'stopped') await queue.stopInputWaiting(saved.control.ref, 'stop-original', false)
           else if (mode === 'handoff') {
             const journal = Reflect.get(f.client, 'messageQueue') as DurableAgentMuxMessageQueue
@@ -389,7 +425,7 @@ it.each(['lost-ack', 'gate', 'cancel', 'live-delivery', 'handoff', 'waiting', 's
         try {
           await manager.check(now += 5_000, scheduleId)
           expect({
-            claims: claims.mock.calls.filter(([id, at]) => id === scheduleId && at === due).length,
+            claims: claims.mock.calls.filter((parameters: unknown[]) => parameters[0] === scheduleId && parameters[1] === due).length,
             receipts: reads.mock.calls.map(([input]) => input),
             saves: saves.mock.calls.length
           }).toEqual({ claims: 1, receipts: [{ key }], saves: 0 })
@@ -510,7 +546,7 @@ it.each(['live', 'reopened'] as const)('recovers a Thread wait on the unchanged 
   const open = () => {
     const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')), async () => {
       throw Error('A Thread occurrence requires its saved input')
-    }, () => 0)
+    }, () => 0, unexpectedDirectInput)
     manager.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(f.root, 'threads.sqlite'), client: () => f.client,
       resource: async () => ({ path: f.root, executors: () => [executor.executorId] }), launch }))
     return manager
@@ -577,7 +613,7 @@ it('dispatches an Agent arrangement to its acknowledged successor Session', asyn
   const runtime = createGoalRuntime({ clients: f.coreClients, checkIn: async () => { throw Error('No Check-in was configured') } })
   const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')), async () => {
     throw Error('Thread work must use its saved input owner')
-  }, () => now, undefined, runtime)
+  }, () => now, unexpectedDirectInput, runtime)
   manager.setAutomationAgentOwner(createAutomationAgentOwner(() => f.client))
   manager.setOriginalScheduleSpaceReader(async () => ({ spaceId: 'schedule-space', zoneId: 'schedule-zone',
     expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: f.root } }))
@@ -663,7 +699,7 @@ it.each(['prepared', 'retiring', 'admitting', 'submitted', 'unknown', 'missing']
   const open = () => createMoteScheduleThreads({ path: join(f.root, 'threads.sqlite'), client: () => f.client, resource, launch })
   let now = 10_000
   const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')),
-    async () => { throw Error('Expected a scheduled Thread') }, () => now, undefined,
+    unexpectedDirectInput, () => now, unexpectedDirectInput,
     createGoalRuntime({ clients: f.coreClients, checkIn: async () => { throw Error('No Check-in was configured') } }))
   manager.setAutomationAgentOwner(createAutomationAgentOwner(() => f.client))
   manager.setOriginalScheduleSpaceReader(async () => ({ spaceId: 'space', zoneId: 'zone',
@@ -715,7 +751,7 @@ it.each(['prepared', 'retiring', 'admitting', 'submitted', 'unknown', 'missing']
         if (stage === 'unknown') {
           const queue = new DurableAgentMuxMessageQueue(f.client.agentMessageQueuePath())
           const entry = (await queue.savePromptInput({ key, admissionIntent: { kind: 'session-conversation', expectedRun: key.expectedRun },
-            execution: 'immediate', environment: executor, source: { kind: 'prompt', prompt: input.prompt, agentMuxNote: input.agentMuxNote, authorHuman: false } }))!
+            execution: 'immediate', environment: executor, source: { kind: 'prompt', prompt: input.prompt, ...(input.agentMuxNote && { agentMuxNote: input.agentMuxNote }), authorHuman: false } }))!
           expect(await queue.authorizeInputDispatch(entry.control.ref)).not.toBeNull()
         }
         throw Error('Submission acknowledgement unavailable')

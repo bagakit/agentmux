@@ -15,6 +15,8 @@ import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-sto
 import type { MoteMainReader } from '@agentmux/core/mote-dialogue'
 import { createAutomationAgentOwner } from '../src/automation-owner.js'
 import { createMoteScheduleThreads } from '../src/mote-schedule-threads.js'
+import { createGoalAutomationPause } from '../src/goal-automation-pause.js'
+import { fixture as heartbeat, person, target } from './helpers/context-heartbeat.js'
 
 const current = async () => {}
 const occurrence = (scheduleId: string, occurrenceAt: number) =>
@@ -263,7 +265,7 @@ it.each(['unclaimed', 'refused'] as const)('public cancellation preserves a late
       const value = await reconcile(...args)
       reading.resolve()
       await resumeReceipt.promise
-      return mode === 'refused' ? { ...value, refused: true } : value
+      return mode === 'refused' ? { agentSessionId: 'original', accepted: false, refused: true } : value
     })
     const submit = vi.spyOn(f.client, 'submitAgentPrompt')
     const checking = manager.check(at, id)
@@ -654,6 +656,44 @@ it('checks the exact private Session again inside Core, without mistaking a reta
       .rejects.toMatchObject({ code: 'MOTE_SCHEDULE_THREAD_UNCONFIRMED' })
     expect(f.inner.kernel.input).not.toHaveBeenCalled()
   } finally { await f.close() }
+})
+
+it('keeps the original Hook batch pending when its receiving Run gets manual input before submission', async () => {
+  const original = await fixture()
+  const threads = original.open()
+  const unexpected = async (): Promise<never> => { throw Error('Unexpected timer') }
+  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(original.root, 'loops.json')), unexpected, Date.now, unexpected)
+  manager.setMoteScheduleThreads(threads)
+  const pause = createGoalAutomationPause({ ownerInstanceId: () => 'original', client: original.client, progress: manager, cancel: vi.fn() })
+  const context = heartbeat(true)
+  try {
+    await manager.start()
+    await context.grant()
+    const subscriptionId = 'first'
+    await context.host.automationHooks.call('automation.hook', { target, subscriptionId, enabled: true,
+      rule: { event: 'group', prompt: 'Read changes', thread: 'shared', debounceMs: 0, maxWaitMs: 10000, revision: 0 } }, person)
+    context.collect.mockResolvedValueOnce({ cursor: 'next', more: false, events: [
+      { id: 'entry', senderId: 'other', kind: 'text', text: 'arrival', automationEvent: 'group', at: Date.now() }
+    ] })
+    const submit = vi.spyOn(original.client, 'submitAgentPrompt')
+    const inspect = vi.spyOn(original.client, 'inspectAgentInput').mockImplementationOnce(async () => {
+      await pause.pause({ agentSessionId: 'original', expectedRun: { runId: 'run-original' },
+        operationId: 'manual', ownerInstanceId: 'original' }, { principal: { kind: 'user', id: 'person' } })
+      return null
+    })
+    context.host.runner.start({ threads, resource: async () => ({ path: original.root }) })
+    await context.host.runner.poll()
+    await context.host.runner.poll()
+    expect(inspect).toHaveBeenCalled()
+    expect(submit).not.toHaveBeenCalled()
+    const pending = (await context.history()).events[0]!
+    expect(pending.execution?.status).toBe('unknown')
+    const later = Date.now() + 60000
+    vi.spyOn(Date, 'now').mockReturnValue(later)
+    await context.host.runner.poll()
+    await vi.waitFor(() => expect(original.inner.kernel.input).toHaveBeenCalledOnce())
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operationId: pending.submissionId }), expect.anything())
+  } finally { context.host.runner.close(); await manager.stop(); await original.close() }
 })
 
 it('delivers native Hook hits without a Main to the same durable Thread as a clock and reconciles the exact Core input', async () => {
