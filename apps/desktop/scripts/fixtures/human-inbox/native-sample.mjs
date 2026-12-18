@@ -11,7 +11,7 @@ export async function nativeSample() {
   const { feishuMessageParts } = await import(new URL('dist/human/feishu-content.js', pkg))
   const source = { adapterId:'feishu', accountId:'ou_local', channelId:'oc_launch' }
   const start = 365 * 86_400_000
-  const post = { zh_cn:{content:[[
+  const post = { zh_cn:{title:'[通知] 上线计划',content:[[
     {tag:'text',text:'Next steps',style:['bold']},{tag:'text',text:' · '},
     {tag:'at',user_id:'@_user_1'},{tag:'text',text:' 请复核 '},
     {tag:'text',text:'build-42',style:['inline_code']}, {tag:'text',text:' today',style:['italic']}

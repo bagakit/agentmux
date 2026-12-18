@@ -116,9 +116,11 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
     const list = sources.map(row => row.source.channelId === details.channelId && full ?
       pending ? { ...failed(), latest: withheld } : { ...design, latest: imported ? original : withheld, revision: imported ? 'v3' : 'v2' } : row)
     if (native) {
-      const {parts,...latest} = native[0]!
+      if (!('previews' in input) || !input.previews || input.rich !== 'styled') throw Error('Expected styled directory previews')
+      const { parts, mentions, resources, ...latest } = native[0]!
+      const caption = projectedText(parts!).replace(/\s+/gu, ' ').trim()
       data = {sources:[{...rows[0],canReadRichHistory:'styled',
-        latest:{...latest,text:projectedText(parts!).slice(0,240)},
+        latest:{...latest,text:caption.slice(0,240),truncated:caption.length > 240,projected:true},
         savedSpan:{earliestAt:native[1]!.at,latestAt:latest.at} }],next:null}
     }
     else if (paged && !('source' in input) && !('after' in input)) data = { sources: savedPage, next: savedPage.at(-1)!.source }
