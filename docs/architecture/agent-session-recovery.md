@@ -56,6 +56,8 @@ GUI 与 CLI 仅消费 Core 的原阶段和结果。原 Run 存活只证明物理
 
 Core 通过[持久 Hook 运行时](../../packages/core/src/managed-hook-runtime.ts)发布受托解释器与 worker。解释器的磁盘动态库须在受托闭包或系统目录内。Linux 内核注入的虚拟动态库由内核映射，直接复用宿主提供的映射。Hook 准备失败只影响对应身份和状态观察，运行中的 Agent 保持可用。
 
+实时退出沿原 Run 的启动环境定位对应解释器。完整重连时，[Session 注册表](../../packages/core/src/agent-session-registry.ts)从已经加载的当前和退休记录借出本机启动键。Core 用原 Runtime 与启动键计算引用摘要，只为命中未解决引用的键查询 `inspectRetainedStart`。核对原请求、退出事实与回调排空后，沿原引用目录释放对应代次。补查不扩大常规 Run 观察范围，也不建立另一份持久索引。释放条件见 [Hook 运行依赖](../design/behavior/agent-hooks.md)。
+
 启动规格只携带原执行器确实需要的参数和环境。已保存的规格留在原记录中，查旧 Run 时仍可准确识别其原启动定义。新启动按 Provider 的原生配置语义处理受管声明与用户回调的次序。共用的事件派发留在 Hook worker，声明只把原事件参数和输入交给它。缺少原运行时的回调仍沿原 Provider 的被动回复合同结束，实际投递结果由原回执确认。
 
 ## 持久 Session 与保存确认
