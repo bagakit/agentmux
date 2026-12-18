@@ -248,10 +248,15 @@
 @keyframes composer-mailbox-detail-arrive { from { opacity: 0; transform: translateX(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .composer-mailbox__detail, .composer-mailbox__detail.composer-notice, .composer-mailbox__content > [role='tabpanel']:not([hidden]) { animation: none; } .composer-notice__action, .composer-mailbox__row, .mote-input-receipt > summary, .mote-input-receipt__chevron { transition: none; } .composer-mailbox__row:active { transform: none; } }
 @media (hover: hover) and (pointer: fine) {
-  .composer-mailbox__record:not(:has(.composer-mailbox__record-status, .composer-outbox__send, .composer-notice__action, [role="status"])) > .composer-mailbox__record-footer { position: absolute; top: 3px; right: var(--sp-3); padding: 0; opacity: 0; pointer-events: none; border-radius: var(--radius-sm); background: transparent; }
-  .composer-mailbox__record:not(:has(.composer-mailbox__record-status, .composer-outbox__send, .composer-notice__action, [role="status"])) > .composer-mailbox__record-footer .composer-mailbox__record-actions > .composer-tool { min-width: 22px; min-height: 18px; width: 22px; height: 18px; padding: 0; }
-  .composer-mailbox__record:is(:hover, :focus-within) > .composer-mailbox__record-footer { opacity: 1; pointer-events: auto; }
-  .composer-mailbox__record:has(.composer-mailbox__record-actions):not(:has(.composer-mailbox__record-status, .composer-outbox__send, .composer-notice__action)):is(:hover, :focus-within) .composer-mailbox__metadata { visibility: hidden; }
+  .composer-mailbox__record:has(.composer-mailbox__record-actions > .composer-tool):not(:has(
+    .composer-mailbox__record-status, .composer-outbox__send, .composer-notice__action,
+    .composer-mailbox__record-actions > :not(.composer-tool[aria-label])
+  )) {
+    & > .composer-mailbox__record-footer { position: absolute; top: 3px; right: var(--sp-3); padding: 0; opacity: 0; pointer-events: none; border-radius: var(--radius-sm); background: transparent; }
+    & .composer-mailbox__record-actions > .composer-tool { min-width: 22px; min-height: 18px; width: 22px; height: 18px; padding: 0; }
+    &:is(:hover, :focus-within) > .composer-mailbox__record-footer { opacity: 1; pointer-events: auto; }
+    &:is(:hover, :focus-within) .composer-mailbox__metadata { visibility: hidden; }
+  }
 }
 
 .composer-mailbox .input-mailbox > .input-history__notice { padding: 0 var(--sp-3) var(--sp-2); }
