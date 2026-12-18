@@ -3,7 +3,7 @@ import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-valu
 // @vitest-environment happy-dom
 import { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import type { AgentSessionHistoryPage, AgentTimelineSnapshot } from '@agentmux/core'
 import type { AgentSessionRecoveryCandidate, AppConfig, NativeAgentSessionsInput, NativeAgentSessionsResult, SessionRecoveryResult, SessionSnapshot } from '../src/shared/contracts.js'
@@ -36,7 +36,7 @@ let root: Root
 
 function candidate(id: string, path = _hygiene_fixturePath("repo"), hostId = 'local', updatedAt = _reshape_fixtureEpoch(0, 0, 1000)): AgentSessionRecoveryCandidate {
   return { agentSessionId: id, hostId, workspacePath: path, providerId: 'codex', executorId: 'codex',
-    capabilities: { providerResume: true } as AgentSessionRecoveryCandidate['capabilities'],
+    capabilities: { terminal: true, timeline: 'complete-events', permission: 'observe', providerResume: true, replyCorrelation: 'none' },
     label: `Agent ${id}`, createdAt: _reshape_fixtureEpoch(0, 0, 500), updatedAt, run: { runId: `old-${id}` } }
 }
 function timeline(id: string, prompt: string, answer: string): AgentTimelineSnapshot {
@@ -49,11 +49,13 @@ function page(id: string, text?: string): AgentSessionHistoryPage {
   return { agentSessionId: id, source: { providerId: 'codex', nativeSessionId: `native-${id}` }, nextCursor: null,
     items: text ? [{ id: `last-${id}`, kind: 'assistant-message', contentParts: [{ kind: 'text', text }] }] : [] }
 }
-function running(source: AgentSessionRecoveryCandidate): SessionSnapshot {
-  const { runUnobserved: _pending, ...observed } = recoveryCandidateSession(source, { kind: 'pending', detail: 'Pending check' })
+function running(source: AgentSessionRecoveryCandidate): Extract<SessionSnapshot, { kind: 'agent' }> {
+  const session = recoveryCandidateSession(source, { kind: 'pending', detail: 'Pending check' })
+  if (session.kind !== 'agent') throw new Error('Expected the saved Agent Session')
+  const { runUnobserved: _pending, ...observed } = session
   return { ...observed, processState: 'running',
     status: { state: 'working', source: 'native-hook', observedAt: _reshape_fixtureEpoch(0, 0, 2000) },
-    control: { kind: 'agent', hostId: source.hostId, agentSessionId: source.agentSessionId, run: { runId: `new-${source.agentSessionId}` } } } as SessionSnapshot
+    control: { kind: 'agent', hostId: source.hostId, agentSessionId: source.agentSessionId, run: { runId: `new-${source.agentSessionId}` } } }
 }
 function nativeCatalog(input: NativeAgentSessionsInput, id = 'native-original', path = _hygiene_fixturePath("repo")): NativeAgentSessionsResult {
   return { hostId: input.hostId, executorId: input.executorId, providerId: 'codex', availability: 'available',
@@ -160,7 +162,7 @@ describe('Launcher saved Session picker', () => {
     } }))
     expect(useAppStore.getState().recoveryCandidates).toEqual([neighbor])
     expect(dialog().querySelector('[aria-selected="true"]')?.textContent).toContain(source.label)
-    await act(async () => finish({ kind: 'reattachable', session: restored as SessionSnapshot }))
+    await act(async () => finish({ kind: 'reattachable', session: restored }))
     expect(recover).toHaveBeenCalledOnce()
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(useAppStore.getState().sessions).toMatchObject([{ control: restored.control, processState: 'running' }])
@@ -367,8 +369,10 @@ describe('Launcher saved Session picker', () => {
 
   it('keeps an unavailable Host visible without touching other candidates and opens the existing Host settings route', async () => {
     const route = vi.fn(), absent = candidate('absent', _hygiene_fixturePath("repo"), 'lost-host')
+    const navigation = { open: route, openToolkit: vi.fn(), openHost: vi.fn(), openChannel: vi.fn(),
+      channelEntries: [], channelPresentation: () => null, openMoteConnection: vi.fn(), chooseAgent: vi.fn() }
     seed([absent, candidate('available')])
-    await act(async () => root.render(<SettingsNavigation.Provider value={{ open: route }}><LauncherResumePicker workspace={workspace} /></SettingsNavigation.Provider>))
+    await act(async () => root.render(<SettingsNavigation.Provider value={navigation}><LauncherResumePicker workspace={workspace} /></SettingsNavigation.Provider>))
     await click(button('Resume', container)); await click(button(/All projects/)); await click(options().find(option => option.id.endsWith('-absent'))!)
     expect(options()).toHaveLength(2)
     expect(dialog().textContent).toContain('Host is not configured')
@@ -439,7 +443,7 @@ describe('Launcher saved Session picker', () => {
 describe('Launcher native conversation resume', () => {
   it('discovers native history only when opened and resumes the selected original conversation without a prompt', async () => {
     const discovery = vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async input => nativeCatalog(input))
-    const resume = vi.fn(async () => running(candidate('new-managed')))
+    const resume = vi.fn<typeof initial.resumeNativeSession>().mockResolvedValue(running(candidate('new-managed')))
     seed([], { resumeNativeSession: resume })
     await act(async () => root.render(<LauncherResumePicker workspace={workspace} />))
     expect(discovery).not.toHaveBeenCalled()
@@ -453,7 +457,9 @@ describe('Launcher native conversation resume', () => {
     expect(dialog().textContent).toContain('native-original')
     await click(button('Resume Session', dialog()))
     expect(resume).toHaveBeenCalledTimes(1)
-    const [request, original] = resume.mock.calls[0] as unknown as [import('../src/shared/contracts.js').AgentLaunchInput, import('@agentmux/core').AgentNativeSessionCandidate]
+    const call = resume.mock.calls[0]
+    assert.isDefined(call)
+    const [request, original] = call
     expect(request.nativeResumeSource).toEqual(original.source)
     expect(request.nativeResumeSource?.nativeHandle.sessionId).toBe('native-original')
     expect(request.prompt).toBeUndefined()
@@ -465,7 +471,7 @@ describe('Launcher native conversation resume', () => {
   it('shows running managed Sessions and removes their duplicate native history row', async () => {
     vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async input => nativeCatalog(input))
     const live: SessionSnapshot = { ...running({ ...candidate('live'), nativeSessionId: 'native-original' }),
-      nativeHandle: nativeCatalog({ hostId: 'local', executorId: 'codex' }).sessions[0]!.source.nativeHandle } as SessionSnapshot
+      nativeHandle: nativeCatalog({ hostId: 'local', executorId: 'codex' }).sessions[0]!.source.nativeHandle }
     const recover = vi.fn(async () => live)
     await open([], { sessions: [live], recoverSession: recover })
     expect(options()).toHaveLength(1)
@@ -478,16 +484,18 @@ describe('Launcher native conversation resume', () => {
   it('keeps the exact native operation and Session ID when an unknown result is retried', async () => {
     vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async input => nativeCatalog(input))
     const epoch = vi.spyOn(api.sessions, 'readInputEpoch').mockResolvedValue('original-import-cut')
-    const resume = vi.fn().mockRejectedValue(new Error('Native resume acknowledgement is unknown'))
+    const resume = vi.fn<typeof initial.resumeNativeSession>().mockRejectedValue(new Error('Native resume acknowledgement is unknown'))
     await open([], { resumeNativeSession: resume })
     await click(button('Resume Session', dialog()))
-    const first = resume.mock.calls[0][0]
+    const first = resume.mock.calls[0]?.[0]
+    assert.isDefined(first)
     expect(first.inputEpoch).toBe('original-import-cut')
     expect(dialog().textContent).toContain('acknowledgement is unknown')
     expect(options()).toHaveLength(1)
     epoch.mockResolvedValue('later-import-cut')
     await click(button('Resume Session', dialog()))
-    expect(resume.mock.calls[1][0]).toEqual(first)
+    expect(resume).toHaveBeenCalledTimes(2)
+    expect(resume.mock.calls[1]?.[0]).toEqual(first)
     expect(epoch).toHaveBeenCalledExactlyOnceWith('local')
     expect(useAppStore.getState().agentComposerDrafts['launcher-region']).toBe('UNSENT DRAFT')
   })
@@ -523,13 +531,15 @@ describe('Launcher native conversation resume', () => {
     const launch = vi.spyOn(api.sessions, 'launchAgent').mockResolvedValue({ created: {
       kind: 'agent', agentSessionId: restored.id, hostId: 'local', workspacePath: _hygiene_fixturePath("repo"), providerId: 'codex', executorId: 'codex',
       run: restored.control.run, retiredRuns: [], createdAt: _reshape_fixtureEpoch(0, 0, 100), updatedAt: _reshape_fixtureEpoch(0, 0, 4000), nativeHandle: native.source.nativeHandle
-    }, session: restored as Extract<SessionSnapshot, { kind: 'agent' }>, projectionFailures: [] })
+    }, session: restored, projectionFailures: [] })
     const result = await act(async () => useAppStore.getState().resumeNativeSession({ hostId: 'local', executorId: 'codex', workspacePath: _hygiene_fixturePath("repo"),
       agentSessionId: 'adopted', createOperationId: 'original-resume', nativeResumeSource: native.source }, native, candidate('caps').capabilities))
     expect(result?.id).toBe('adopted')
     expect(launch.mock.calls[0]![0].nativeResumeSource).toEqual(native.source)
     const state = useAppStore.getState()
-    expect(state.sessions.find(session => session.id === 'adopted')?.nativeSessionId).toBe('native-original')
+    const adopted = state.sessions.find(session => session.id === 'adopted')
+    if (adopted?.kind !== 'agent') throw new Error('The adopted Agent Session must reach the Store')
+    expect(adopted.nativeSessionId).toBe('native-original')
     expect(Object.values(state.tabs).some(tab => Object.values(tab.regions).some(region => region.kind === 'agent' && region.sessionId === 'adopted'))).toBe(true)
     expect(state.activeWorkspaceId).toBe('project')
   })

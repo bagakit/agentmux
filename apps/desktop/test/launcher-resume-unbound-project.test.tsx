@@ -19,9 +19,11 @@ const config: AppConfig = {
   appearance: { terminalTheme: 'graphite' },
   browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } }
 }
-const managed: AgentSessionRecoveryCandidate = { agentSessionId: 'managed-original', hostId: 'local', workspacePath: _reshape_fixturePath("repo"),
+const managed = { agentSessionId: 'managed-original', nativeSessionId: 'native-managed-original', hostId: 'local', workspacePath: _reshape_fixturePath("repo"),
   providerId: 'codex', executorId: 'codex', label: 'Managed original', createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 2),
-  run: { runId: 'retained-run' }, capabilities: { providerResume: true } as AgentSessionRecoveryCandidate['capabilities'] }
+  run: { runId: 'retained-run' },
+  capabilities: { terminal: true, timeline: 'complete-events', permission: 'observe', providerResume: true, replyCorrelation: 'none' }
+} satisfies AgentSessionRecoveryCandidate
 function catalogue(input: NativeAgentSessionsInput): NativeAgentSessionsResult {
   return { ...input, providerId: 'codex', availability: 'available', capabilities: managed.capabilities,
     sessions: [_reshape_fixturePath("repo"), _reshape_fixturePath("other")].map((workspacePath, index) => ({ title: index ? 'Other saved conversation' : 'External saved conversation',
@@ -44,13 +46,17 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div'); document.body.append(container); root = createClientUiRoot(container)
   useAppStore.setState({ config, activeWorkspaceId: null, sessions: [], recoveryCandidates: [managed], timelines: {}, agentNames: {},
-    tabs: {}, layouts: {}, runtimeConnected: true, startupComplete: true, loading: false, warmTerminals: {} })
+    tabs: {}, layouts: {}, loading: false, warmTerminals: {} })
   vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async input => catalogue(input))
   vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
   vi.spyOn(api.sessions, 'nativeHistoryPage').mockImplementation(async input => ({ ...input,
     nativeSource: input.source, source: { providerId: 'codex', nativeSessionId: input.source.nativeHandle.sessionId },
     items: [{ id: 'original-record', kind: 'assistant-message', contentParts: [{ kind: 'text', text: 'Original saved reply' }] }], nextCursor: null }))
-  vi.spyOn(api.sessions, 'historyPage').mockImplementation(async input => ({ agentSessionId: input.agentSessionId, source: { providerId: 'codex' }, items: [], nextCursor: null }))
+  vi.spyOn(api.sessions, 'historyPage').mockImplementation(async input => {
+    if (input.hostId !== managed.hostId || input.agentSessionId !== managed.agentSessionId) throw new Error('Unexpected managed history source')
+    return { agentSessionId: managed.agentSessionId, source: { providerId: managed.providerId, nativeSessionId: managed.nativeSessionId },
+      items: [], nextCursor: null }
+  })
   vi.spyOn(api.sessions, 'launchAgent').mockRejectedValue(new Error('Browsing must not start a Run'))
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); useAppStore.setState(initial, true); vi.restoreAllMocks() })
@@ -66,6 +72,9 @@ describe('Resume from a Launcher without a Project', () => {
     await click(rows().find(row => row.textContent?.includes('External saved conversation'))!)
     expect(document.querySelector('.launcher-resume__detail')?.textContent).toContain('Original saved reply')
     expect(api.sessions.nativeHistoryPage).toHaveBeenCalledWith(expect.objectContaining({ source: catalogue({ hostId: 'local', executorId: 'codex' }).sessions[0]!.source }))
+    await click(rows().find(row => row.textContent?.includes(managed.label))!)
+    expect(api.sessions.historyPage).toHaveBeenCalledWith({ hostId: managed.hostId, agentSessionId: managed.agentSessionId }, { limit: 100 })
+    expect(document.querySelector('.launcher-resume__detail')?.textContent).toContain(managed.nativeSessionId)
     await click(document.querySelector<HTMLButtonElement>('[aria-label="Close resume picker"]')!)
     await click(button('Resume'))
     expect(rows()).toHaveLength(3)

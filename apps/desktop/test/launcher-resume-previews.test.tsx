@@ -10,33 +10,47 @@ vi.mock('@agentmux/client-ui/components/ConversationMessage', async importOrigin
  } }
 })
 import type { Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
-import type { AppConfig, NativeAgentHistoryInput, NativeAgentHistoryResult } from '../src/shared/contracts'
+import type { AppConfig, NativeAgentHistoryInput, NativeAgentHistoryResult, NativeAgentSessionsResult } from '../src/shared/contracts'
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
-const config = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'This Mac' }],
- executors: { codex: { label: 'Codex', providerId: 'codex', command: 'codex', args: [], env: {} } },
+const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'This Mac' }],
+ executors: { codex: { label: 'Codex', providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: true } },
  workspaces: [{ id: 'project', name: 'Project', hostId: 'local', path: _reshape_fixturePath("repo"), kind: 'folder' }],
- appearance: { terminalTheme: 'graphite' }, browser: { toolbar: {} } } as AppConfig
-const sources = Array.from({ length: 30 }, (_, n) => ({ nativeHandle: { kind: 'provider' as const, providerId: 'codex' as const,
- sessionId: `original-${n}`, transcriptPath: _reshape_fixturePath(`native/${n}.jsonl`) }, workspacePath: _reshape_fixturePath("repo"), revision: 'a'.repeat(64) }))
+ appearance: { terminalTheme: 'graphite' },
+ browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
+const capabilities: NativeAgentSessionsResult['capabilities'] = {
+ terminal: true, timeline: 'complete-events', permission: 'observe', providerResume: true, replyCorrelation: 'none'
+}
+const sources = Array.from({ length: 30 }, (_, index) => ({ nativeHandle: { kind: 'provider' as const, providerId: 'codex' as const,
+ sessionId: `original-${index}`, transcriptPath: _reshape_fixturePath(`native/${index}.jsonl`) }, workspacePath: _reshape_fixturePath("repo"), revision: 'a'.repeat(64) }))
 const calls: { input: NativeAgentHistoryInput; resolve: (page: NativeAgentHistoryResult) => void; reject: (cause: Error) => void }[] = []
 const initial = useAppStore.getState()
 let container: HTMLDivElement, root: Root, observer: TestObserver
-class TestObserver {
- callback: IntersectionObserverCallback
- constructor(callback: IntersectionObserverCallback) { this.callback = callback; observer = this }
+class TestObserver extends IntersectionObserver {
+ private readonly targets = new Set<Element>()
+ constructor(private readonly callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+  super(callback, options)
+  observer = this
+ }
  observes = 0; unobserves = 0; disconnects = 0
- observe() { this.observes += 1 } unobserve() { this.unobserves += 1 } disconnect() { this.disconnects += 1 }
+ override observe(target: Element) { this.observes += 1; this.targets.add(target) }
+ override unobserve(target: Element) { this.unobserves += 1; this.targets.delete(target) }
+ override disconnect() { this.disconnects += 1; this.targets.clear() }
  notify(visible: number[]) {
-  this.callback([...document.querySelectorAll<HTMLElement>('[role="option"]')].map((target, n) =>
-   ({ target, isIntersecting: visible.includes(n) })) as IntersectionObserverEntry[], this as unknown as IntersectionObserver)
+  const entries = [...document.querySelectorAll<HTMLElement>('[role="option"]')].flatMap((target, index) => {
+   if (!this.targets.has(target)) return []
+   const isIntersecting = visible.includes(index), boundingClientRect = target.getBoundingClientRect()
+   return [{ target, isIntersecting, boundingClientRect, intersectionRatio: isIntersecting ? 1 : 0,
+    intersectionRect: isIntersecting ? boundingClientRect : new DOMRect(), rootBounds: null, time: 0 }]
+  })
+  this.callback(entries, this)
  }
 }
-function page(call: (typeof calls)[number], text: string, extra = {}): NativeAgentHistoryResult {
+function page(call: (typeof calls)[number], text: string, extra: Partial<NativeAgentHistoryResult> = {}): NativeAgentHistoryResult {
  return { hostId: call.input.hostId, executorId: call.input.executorId, nativeSource: call.input.source,
  source: { providerId: 'codex', nativeSessionId: call.input.source.nativeHandle.sessionId },
  items: [{ id: 'reply', kind: 'assistant-message', contentParts: [{ kind: 'text', text }] }], nextCursor: null, ...extra }
@@ -51,10 +65,10 @@ beforeEach(() => {
  renders.messages = 0; calls.length = 0; vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGlobal('IntersectionObserver', TestObserver)
  container = document.createElement('div'); document.body.append(container); root = createClientUiRoot(container)
  useAppStore.setState({ config, activeWorkspaceId: 'project', sessions: [], recoveryCandidates: [], timelines: {}, agentNames: {},
- tabs: {}, layouts: {}, runtimeConnected: true, startupComplete: true, loading: false, warmTerminals: {} })
+ tabs: {}, layouts: {}, loading: false, warmTerminals: {} })
  vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async input => ({ ...input, providerId: 'codex', availability: 'available',
- capabilities: { providerResume: true } as any, issues: [], sessions: sources.map((source, n) => ({ source, updatedAt: 3000 - n,
- ...(n === 2 ? {} : { title: 'Repeated real title' }) })) }))
+ capabilities, issues: [], sessions: sources.map((source, index) => ({ source, updatedAt: 3000 - index,
+ ...(index === 2 ? {} : { title: 'Repeated real title' }) })) }))
  vi.spyOn(api.sessions, 'nativeHistoryPage').mockImplementation(input => new Promise((resolve, reject) => calls.push({ input, resolve, reject })))
  vi.spyOn(api.sessions, 'launchAgent').mockRejectedValue(new Error('Browsing cannot start a Run'))
 })
@@ -76,10 +90,14 @@ it('reads only visible rows with two previews in flight, and preserves real titl
 })
 it('rejects another exact source and keeps selected full history independent from late previews', async () => {
  await open(); await act(async () => observer.notify([1, 2]))
- await act(async () => calls[1]!.resolve(page(calls[1]!, 'Wrong private reply', { nativeSource: sources[20] })))
+ const wrongSource = sources[20]
+ assert.isDefined(wrongSource)
+ await act(async () => calls[1]!.resolve(page(calls[1]!, 'Wrong private reply', { nativeSource: wrongSource })))
  expect(row(1).textContent).toContain('Preview could not be read'); expect(document.body.textContent).not.toContain('Wrong private reply')
  await act(async () => row(2).click())
- const detail = calls.findLast(c => c.input.source.nativeHandle.sessionId === 'original-2')!
+ const detail = calls.findLast(call => call.input.source.nativeHandle.sessionId === 'original-2')
+ assert.isDefined(detail)
+ expect(detail).not.toBe(calls[2])
  await act(async () => detail.resolve(page(detail, 'Full selected reply', { items: [
  { id: 'input', kind: 'user-message', contentParts: [{ kind: 'text', text: 'Full original input' }] },
  { id: 'reply', kind: 'assistant-message', contentParts: [{ kind: 'text', text: 'Full selected reply' }] }] })))
@@ -111,7 +129,7 @@ it('releases a settled loading entry when adoption temporarily removes the nativ
  const pending = calls[1]!
  await act(async () => useAppStore.setState({ recoveryCandidates: [{ agentSessionId: 'adopted-1', hostId: 'local',
   workspacePath: _reshape_fixturePath("repo"), providerId: 'codex', executorId: 'codex', nativeSessionId: 'original-1', nativeHandle: sources[1]!.nativeHandle, label: 'Adopted original',
-  createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 4000), run: { runId: 'retained-adopted-run' }, capabilities: { providerResume: true } as any }] }))
+  createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 4000), run: { runId: 'retained-adopted-run' }, capabilities }] }))
  expect(row(1)).toBeNull()
  await act(async () => pending.resolve(page(pending, 'Completed while candidate absent')))
  await act(async () => useAppStore.setState({ recoveryCandidates: [] }))
@@ -122,12 +140,12 @@ it('releases a settled loading entry when adoption temporarily removes the nativ
  expect(row(1).textContent).toContain('Saved conversation excerpt · Returned candidate original reply')
 })
 it('uses managed Core history and refuses a reply for another managed Session without disabling Resume', async () => {
- const managed = (id: string, n: number) => ({ agentSessionId: id, hostId: 'local', workspacePath: _reshape_fixturePath("repo"), providerId: 'codex' as const,
-  executorId: 'codex', label: id, nativeSessionId: `provider-${id}`, createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: 5000 - n,
-  run: { runId: `retained-${id}` }, capabilities: { providerResume: true } as any })
+ const managed = (id: string, index: number) => ({ agentSessionId: id, hostId: 'local', workspacePath: _reshape_fixturePath("repo"), providerId: 'codex' as const,
+  executorId: 'codex', label: id, nativeSessionId: `provider-${id}`, createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: 5000 - index,
+  run: { runId: `retained-${id}` }, capabilities })
  useAppStore.setState({ recoveryCandidates: [managed('selected', 0), managed('original', 1), managed('other', 2)] })
  vi.mocked(api.sessions.nativeSessions).mockResolvedValue({ hostId: 'local', executorId: 'codex', providerId: 'codex',
-  availability: 'available', capabilities: { providerResume: true } as any, sessions: [], issues: [] })
+  availability: 'available', capabilities, sessions: [], issues: [] })
  vi.spyOn(api.sessions, 'historyPage').mockImplementation(async input => ({ agentSessionId: input.agentSessionId === 'other' ? 'wrong' : input.agentSessionId,
   source: { providerId: 'codex', nativeSessionId: `provider-${input.agentSessionId}` }, nextCursor: null,
   items: [{ id: 'request', kind: 'user-message', contentParts: [{ kind: 'text', text: 'Actual managed request' }] }] }))
