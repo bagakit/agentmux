@@ -206,9 +206,18 @@ export function normalizeSessionHistoryMetrics(item: { metrics?: unknown; metric
       if (value.response !== undefined) {
         const response = optionalObject(value.response)
         const label = (v: unknown): v is string => typeof v === 'string' && v.length <= 512 && !!v.trim() && !/[\u0000-\u001f\u007f]/u.test(v)
-        if (response && label(response.id) && Number.isSafeInteger(response.outputTokens) && Number(response.outputTokens) >= 0) {
-          metrics.response = { id: response.id, outputTokens: Number(response.outputTokens),
+        const count = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0
+        if (response && label(response.id) && count(response.outputTokens)) {
+          const { inputTokens, cachedInputTokens, outputTokens, generationMs } = response
+          metrics.response = { id: response.id, outputTokens,
             ...(label(response.model) ? { model: response.model } : {}) }
+          if (count(inputTokens)) {
+            metrics.response.inputTokens = inputTokens
+            if (count(cachedInputTokens) && cachedInputTokens <= inputTokens) metrics.response.cachedInputTokens = cachedInputTokens
+          }
+          if (outputTokens > 1 && typeof generationMs === 'number' && Number.isFinite(generationMs) && generationMs > 0) {
+            metrics.response.generationMs = generationMs
+          }
         }
       }
       if (metrics.turnStart || metrics.response || metrics.durationMs !== undefined || metrics.usage !== undefined) result.metrics = metrics

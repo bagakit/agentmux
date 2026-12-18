@@ -1,4 +1,4 @@
-import type { AgentSessionHistoryItem } from './types.js'
+import type { AgentSessionHistoryItem, AgentSessionHistoryMetrics } from './types.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 
@@ -7,7 +7,7 @@ export type AgentModelUsage = {
   observedAt: number
   truncated: boolean
   /** Each identified response is counted once. Unattributed output stays separate. */
-  responses: { model?: string; outputTokens: number; at?: number }[]
+  responses: (Omit<NonNullable<AgentSessionHistoryMetrics['response']>, 'id'> & { at?: number })[]
   turn?: {
     id: string
     waiting: boolean
@@ -57,9 +57,13 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
   for (const item of items) {
     const { metrics, turnId, startedAt: at } = item
     const response = metrics?.response
-    if (response && !item.metricsDiagnostic) {
-      responses.set(response.id, { outputTokens: response.outputTokens,
-        ...(response.model ? { model: response.model } : {}), ...(at === undefined ? {} : { at }) })
+    // A malformed optional turn counter does not revoke an independently qualified receipt.
+    if (response && (!item.metricsDiagnostic || item.metricsDiagnostic.code === 'NATIVE_HISTORY_METRICS_UNAVAILABLE')) {
+      const { id, model, outputTokens, inputTokens, cachedInputTokens, generationMs } = response
+      responses.set(id, { outputTokens, ...(model ? { model } : {}), ...(at === undefined ? {} : { at }),
+        ...(inputTokens === undefined ? {} : { inputTokens }),
+        ...(cachedInputTokens === undefined ? {} : { cachedInputTokens }),
+        ...(generationMs === undefined ? {} : { generationMs }) })
     }
     const starts = metrics?.turnStart
     const total = metrics?.scope === 'turn' ? metrics.usage?.outputTokens : undefined
@@ -163,15 +167,18 @@ export function observeModelUsage(items: readonly AgentSessionHistoryItem[], tru
 export function validateModelUsage(value: unknown, limit: number): void {
   const bad = (): never => { throw new AgentMuxError('Invalid native model usage observation.', 'CONTROL_PROTOCOL_ERROR') }
   const row = (v: unknown, fields: string[]) => rpcRecord(v, fields, 'CONTROL_PROTOCOL_ERROR')
-  const count = (v: unknown) => Number.isSafeInteger(v) && Number(v) >= 0
+  const count = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) >= 0
   const label = (v: unknown) => typeof v === 'string' && !!v.trim() && !/[\u0000-\u001f\u007f]/u.test(v)
   const positive = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0
   const report = row(value, ['observedAt', 'truncated', 'responses', 'turn', 'completed'])
   if (!count(report.observedAt) || typeof report.truncated !== 'boolean' ||
       !Array.isArray(report.responses) || report.responses.length > limit) return bad()
   for (const entry of report.responses) {
-    const r = row(entry, ['model', 'at', 'outputTokens'])
-    if (!count(r.outputTokens) || r.at !== undefined && !count(r.at) || r.model !== undefined && !label(r.model)) bad()
+    const r = row(entry, ['model', 'at', 'outputTokens', 'inputTokens', 'cachedInputTokens', 'generationMs'])
+    if (!count(r.outputTokens) || r.at !== undefined && !count(r.at) || r.model !== undefined && !label(r.model) ||
+        r.inputTokens !== undefined && !count(r.inputTokens) ||
+        r.cachedInputTokens !== undefined && (!count(r.inputTokens) || !count(r.cachedInputTokens) || r.cachedInputTokens > r.inputTokens) ||
+        r.generationMs !== undefined && (r.outputTokens <= 1 || !positive(r.generationMs))) bad()
   }
   if (report.completed !== undefined) {
     const c = row(report.completed, ['id', 'outputTokens', 'durationMs', 'at', 'decode'])

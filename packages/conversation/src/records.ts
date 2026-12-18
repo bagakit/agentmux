@@ -110,7 +110,17 @@ export type AgentSessionHistoryMetrics = {
   /** Explicit native boundary. No start time is inferred from a message. */
   turnStart?: true
   /** One native response, independent of any cumulative turn counters above. */
-  response?: { id: string; model?: string; outputTokens: number }
+  response?: {
+    id: string
+    model?: string
+    outputTokens: number
+    /** Inclusive of cache reads and creation, each counted once. */
+    inputTokens?: number
+    /** Reads only, a subset of the inclusive input count. */
+    cachedInputTokens?: number
+    /** Paired engine time between the first and last output token. */
+    generationMs?: number
+  }
 }
 
 /** A result of the original native turn, never current activity or task acceptance. */
