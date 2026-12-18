@@ -151,10 +151,11 @@ it('the restored original intent admits its exact positive API snapshot, then ke
   await dom.render(pane(id)); expect(dom.container.textContent).toContain('Creation status is unconfirmed')
   const healthy = composerSession(id)
   let payload: RuntimeSnapshot = { sessions: [{ ...healthy, hostId: 'foreign', control: { ...healthy.control, hostId: 'foreign' } }],
-    timelines: { [id]: { agentSessionId: id, revision: 1, items: [] } }, recoveryCandidates: [] }
+    recoveryCandidates: [] }
   const read = vi.spyOn(api.sessions, 'snapshot').mockImplementation(async () => payload)
   async function resync() { const count = read.mock.calls.length + 1; await act(async () => {
-    useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'connection-state', state: 'restored', evidence: { source: 'run-process', observedAt: Date.now() } } })
+    useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'connection-state', state: 'restored',
+      observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence: { source: 'run-process', observedAt: Date.now() } } })
     await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(count))
   }) }
   await resync(); expect(useAppStore.getState().sessions.some(session => session.id === id)).toBe(false)
@@ -167,8 +168,16 @@ it('the restored original intent admits its exact positive API snapshot, then ke
   expect(useAppStore.getState().sessions.find(session => session.id === id)?.status.state).toBe('working')
   const record = { id: 'later-record', agentSessionId: id, kind: 'assistant_message' as const, status: 'complete' as const, source: 'native-hook' as const,
     title: 'Later original reply', content: 'The original runtime continues updating.', createdAt: 2, updatedAt: 2 }
-  payload = { ...payload, sessions: [useAppStore.getState().sessions.find(session => session.id === id)!], timelines: { [id]: { agentSessionId: id, revision: 2, items: [record] } } }
-  await resync(); expect(useAppStore.getState().timelines[id]?.items).toEqual([record])
+  payload = { ...payload, sessions: [useAppStore.getState().sessions.find(session => session.id === id)!] }
+  const history = vi.spyOn(api.sessions, 'timelineObservations').mockImplementation(async sources => sources.map(source => ({
+    source, timeline: { agentSessionId: source.agentSessionId, sourceHostId: source.hostId, revision: 2, items: [record] }
+  })))
+  const release = useAppStore.getState().observeTimeline(id, healthy.control)
+  try {
+    await resync()
+    await vi.waitFor(() => expect(useAppStore.getState().timelines[id]?.items).toEqual([record]))
+    expect(history).toHaveBeenCalledWith([{ hostId: healthy.control.hostId, agentSessionId: id }])
+  } finally { release() }
   expect(useAppStore.getState().pendingAgentLaunches[id]?.requestIssue).toEqual(retained.requestIssue)
   expect(useAppStore.getState().agentComposerDrafts).toEqual(before.agentComposerDrafts)
   expect(launch).toHaveBeenCalledOnce()
