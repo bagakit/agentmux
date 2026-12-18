@@ -680,41 +680,65 @@ export class NativeJsonlHistoryReader {
     return null
   }
 
-  /** Recent complete lines, newest first. Only for observers that need plain JSON
-   * without content ranges. Match ASCII hints conservatively (including escaped
-   * keys), then let the Provider validate each parsed record. A split EOF remains
-   * beyond the committed changes cursor until its newline is appended. */
-  async *recentChanges(markers: readonly string[]): AsyncGenerator<Record<string, unknown> | null> {
-    const after = this.forwardPosition, floor = Math.max(after, this.cut - SESSION_HISTORY_MAX_PAGE_BYTES)
-    let carry: Buffer = Buffer.alloc(0)
+  private clippedChanges = false
+  /** True when the scan ran out of bytes before reaching the prior cursor.
+   * A consumer that found its own boundary and stopped early has not exhausted the budget. */
+  get recentChangesClipped(): boolean { return this.clippedChanges }
+
+  /** Recent complete lines, newest first. The scan budget is independent of
+   * the per-record allocation limit. Leave a split EOF for the next append. */
+  async *recentChanges(markers: readonly string[], maxBytes = SESSION_HISTORY_MAX_PAGE_BYTES): AsyncGenerator<Record<string, unknown> | null> {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) return failure('INVALID_TRANSCRIPT', 'Invalid recent history scan budget.')
+    this.clippedChanges = false
+    const after = this.forwardPosition, floor = Math.max(after, this.cut - maxBytes)
+    const hints = ['\\u00', ...markers].map(hint => Buffer.from(hint))
+    const matches = (bytes: Buffer) => hints.some(hint => bytes.includes(hint))
+    const overlap = Math.max(...hints.map(hint => hint.length)) - 1
+    const pieces: Buffer[] = []
+    let prefix: Buffer | undefined, length = 0, candidate = false
     let end = this.cut, committed = false, chunk = 128 * 1024
     while (end > floor) {
       const start = Math.max(floor, end - chunk)
-      const part = await this.read(start, end - start)
-      const bytes = carry.length ? Buffer.concat([part, carry]) : part
+      const bytes = await this.read(start, end - start)
       end = start
-      chunk *= 2
+      chunk = Math.min(chunk * 2, SESSION_HISTORY_MAX_PAGE_BYTES)
       let stop = bytes.length
       if (!committed) {
         stop = bytes.lastIndexOf(10)
-        if (stop < 0) { carry = bytes; continue }
+        if (stop < 0) continue
         this.forwardPosition = start + stop + 1
         committed = true
       }
-      while (stop > 0) {
-        const from = bytes.lastIndexOf(10, stop - 1) + 1
-        if (!from && start !== after) break
-        const line = bytes.subarray(from, stop)
-        stop = from - 1
-        if (!line.includes('\\u00') && !markers.some(marker => line.includes(marker))) continue
-        this.check()
-        let record: unknown
-        try { record = JSON.parse(line.toString('utf8')) } catch { record = null }
-        yield record && typeof record === 'object' && !Array.isArray(record) ? record as Record<string, unknown> : null
+      while (stop >= 0) {
+        const newline = stop ? bytes.lastIndexOf(10, stop - 1) : -1
+        const part = bytes.subarray(newline + 1, stop)
+        // Check hints across block boundaries even after dropping an oversized
+        // line. Only a possible usage record needs to signal lost evidence.
+        candidate ||= matches(part) || !!prefix && matches(Buffer.concat([part.subarray(-overlap), prefix]))
+        length += part.length
+        if (newline < 0 && start !== after) {
+          if (length <= SESSION_HISTORY_MAX_PAGE_BYTES) pieces.push(part)
+          else pieces.length = 0
+          prefix = part.subarray(0, overlap)
+          break
+        }
+        if (candidate) {
+          this.check()
+          let record: unknown
+          if (length <= SESSION_HISTORY_MAX_PAGE_BYTES) {
+            const line = pieces.length ? Buffer.concat([part, ...pieces.reverse()], length) : part
+            try { record = JSON.parse(line.toString('utf8')) } catch { record = null }
+          }
+          yield record && typeof record === 'object' && !Array.isArray(record) ? record as Record<string, unknown> : null
+        }
+        if (pieces.length) pieces.length = 0
+        length = 0
+        prefix = undefined
+        candidate = false
+        stop = newline
       }
-      carry = bytes.subarray(0, Math.max(0, stop))
     }
-    if (!committed && floor > after) return failure('TOO_LARGE', 'The recent history has no complete record boundary.')
+    this.clippedChanges = floor > after
   }
 
   /** Reuse the physical source boundary for durable append reads, independently of UI page cursors. */
