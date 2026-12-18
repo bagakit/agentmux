@@ -5,7 +5,7 @@ import { projectCatalog, type ProjectGraph, type ProjectTopicFact } from '@agent
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { categoryResource, topicVisibility } from '@agentmux/host/topic-categories'
 import type { ScratchTopicSnapshot } from '../../../shared/contracts'
-import { directoryTopicDescriptor, originalTopicAddress } from '../../../shared/space-addresses'
+import { originalTopicAddress, originalTopicDescriptor } from '../../../shared/space-addresses'
 import { matchesSpaceQuery } from './space-tree-navigation'
 import { useAppStore } from '../store'
 import { workbenchSelectionCatalog, type NavigationState } from './desktop-focus-navigation'
@@ -27,8 +27,8 @@ function projectNavigation(state: ProjectState, sources: Sources, snapshots: Ret
   const bindings = state.spaceZoneBindings
   for (const category of state.topicCategories ?? []) resources['space:' + category.spaceId] = categoryResource(category)
   for (const [zoneId, binding] of Object.entries(bindings)) {
-    if (directoryTopicDescriptor in binding) {
-      const descriptor = binding[directoryTopicDescriptor]
+    if (originalTopicDescriptor in binding) {
+      const descriptor = binding[originalTopicDescriptor]
       if (descriptor !== undefined) resources['zone:' + zoneId] = descriptor
       continue
     }

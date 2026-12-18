@@ -2,7 +2,7 @@ import type { AgentMuxSpatialGraph, AgentMuxSpatialState, AgentMuxSpatialCommit,
 import { projectCatalog, retainAdmittedAgentIdentity } from '@agentmux/core/spatial-graph';
 import { retainFolderDirectoryIdentity } from '@agentmux/core/space-folder-resources';
 import { reconcileSpatialGraphs, sameSpatialValue, type SpatialConflict, type SpatialMerge } from './spatial-merge';
-import { directoryTopicDescriptor, homeZoneId, observedSpatialSpaces, observedProjectTopic, spatialSources, type SpaceZoneBindings } from '../../../shared/space-addresses';
+import { homeZoneId, observedSpatialSpaces, observedProjectTopic, originalTopicDescriptor, spatialSources, type SpaceZoneBindings } from '../../../shared/space-addresses';
 import type { ScratchTopicSnapshot } from '@agentmux/host/mote-model';
 import { spatialCatalog, type SpatialWorkbench } from './space-agent-control';
 import { categoriesFromSpatial, categoryResource } from '@agentmux/host/topic-categories';
@@ -93,6 +93,15 @@ export function desktopSpatialGraph(state: SpatialWorkbench, topics: readonly Sc
   const ordinaryLayouts = ordinarySpatialLayouts(state, tabs);
   const catalog = spatialCatalog({ ...state, tabs: ordinaryTabs, layouts: ordinaryLayouts, topicCategories: categories }, topics);
   const { locations: _, ...facts } = catalog;
+  if (previous) {
+    const unprojected = new Set(previous.zones.filter(zone => zone.projectTopic &&
+      !state.spaceZoneBindings[zone.zoneId] && !removed.has(zone.zoneId)).map(zone => zone.zoneId));
+    if (unprojected.size) {
+      facts.zones = facts.zones.filter(zone => !unprojected.has(zone.zoneId));
+      facts.bindings = facts.bindings.filter(binding => !unprojected.has(binding.zoneId))
+        .concat(previous.bindings.filter(binding => unprojected.has(binding.zoneId)));
+    }
+  }
   if (state.projectGroups === undefined && previous?.projectGroups) facts.projectGroups = previous.projectGroups;
   const persisted = { tabs: Object.fromEntries(Object.values(ordinaryTabs).map(tab => [tab.id, reducePersistedTab(tab)])), layouts: ordinaryLayouts };
   const sessions = sessionPresentationById(state.sessions);
@@ -139,8 +148,8 @@ export function desktopSpatialGraph(state: SpatialWorkbench, topics: readonly Sc
   for (const zone of facts.zones) {
     const id = zone.zoneId;
     const projected = state.spaceZoneBindings[id];
-    if (zone.projectTopic && (previous || projected && directoryTopicDescriptor in projected)) {
-      const descriptor = previous ? previous.resources[zoneKey(id)] : projected?.[directoryTopicDescriptor];
+    if (projected && originalTopicDescriptor in projected) {
+      const descriptor = previous ? previous.resources[zoneKey(id)] : projected[originalTopicDescriptor];
       if (descriptor !== undefined) resources[zoneKey(id)] = descriptor;
       continue;
     }
@@ -291,7 +300,7 @@ export function desktopBindingsFromSpatial(graph: AgentMuxSpatialGraph, config?:
       return space ? [space] : [];
     }).sort((left, right) => left.order - right.order);
     result[zone.zoneId] = { spaceId, workspaceId: zone.workspaceId,
-      ...(zone.projectTopic ? { [directoryTopicDescriptor]: graph.resources[zoneKey(zone.zoneId)] } : {}),
+      ...(zone.projectTopic || originalKind === 'topic' ? { [originalTopicDescriptor]: graph.resources[zoneKey(zone.zoneId)] } : {}),
       ...(originalKind === 'topic' || originalKind === 'mote' ? { contentKind: originalKind } : {}),
       ...(topicId ? { topicId } : {}),
       ...(topic || originalKind === 'topic' ? { [observedProjectTopic]: topic ?? null } : {}),

@@ -105,11 +105,11 @@ export type SpaceZoneBinding = {
   [observedSpatialSpaces]?: ReadonlySet<string>
   /** Derived from the original Core catalog. Never write a legacy inference to the descriptor. */
   [observedProjectTopic]?: ProjectTopicFact | null
-  [directoryTopicDescriptor]?: SpatialJson | undefined
+  [originalTopicDescriptor]?: SpatialJson | undefined
 }
 // The scope belongs to the live Core projection and never enters the preference file.
 export const observedProjectTopic = Symbol('observedProjectTopic')
-export const directoryTopicDescriptor = Symbol('directoryTopicDescriptor')
+export const originalTopicDescriptor = Symbol('originalTopicDescriptor')
 export const observedSpatialSpaces = Symbol('observedSpatialSpaces')
 export type SpaceZoneBindings = Record<string, SpaceZoneBinding>
 /** Original spatial admissions and bounded follow-up input; layout, Session and delivery facts keep their existing owners. */
