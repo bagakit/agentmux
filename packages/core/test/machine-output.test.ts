@@ -364,3 +364,40 @@ it('revisits a source clipped by shared capacity but never loops on a hard cap',
   await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 23, partial: true })
   expect(open).toHaveBeenCalledTimes(4)
 })
+
+it('never turns a copied prefix into a burst before the first owned fork response', async () => {
+  const path = join(codex, 'rollout-fork.jsonl')
+  const fork = { session_id: 'parent', forked_from_id: 'parent' }
+  await writeFile(path, jsonl(header('child', fork), legacy(-4000, 5), legacy(-3000, 400005)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 0, sources: 0, reports: 0 })
+  await appendFile(path, jsonl(response(-100, 'own', 7, { thread_id: 'child', session_id: 'parent' })))
+  const warm = await sample(lease.signal)
+  expect(warm).toMatchObject({ outputTokens: 7, sources: 1, reports: 1, partial: false })
+  const cold = new AbortController()
+  try { expect(await sample(cold.signal)).toEqual(warm) }
+  finally { cold.abort() }
+})
+
+it('keeps original counters from non-fork children and proven intervals in forked histories', async () => {
+  const shared = { session_id: 'parent', parent_thread_id: 'parent' }
+  const fork = { ...shared, forked_from_id: 'parent' }
+  await writeFile(join(codex, 'rollout-child.jsonl'), jsonl(header('child', shared), legacy(-2000, 1), legacy(-1000, 4)))
+  await writeFile(join(codex, 'rollout-boundary.jsonl'), jsonl(header('boundary', { ...fork, subagent_history_start_ordinal: 4 }),
+    { ...legacy(-3000, 2), ordinal: 3 }, { ...legacy(-2000, 1000), ordinal: 4 }, { ...legacy(-1000, 1005), ordinal: 5 }))
+  const owned = (ms: number, amount: number) => {
+    const row = legacy(ms, amount)
+    return { ...row, payload: { ...row.payload, thread_id: 'identified', session_id: 'parent' } }
+  }
+  await writeFile(join(codex, 'rollout-identified.jsonl'), jsonl(header('identified', fork),
+    legacy(-3000, 10), owned(-2000, 900), owned(-1000, 911)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 19, sources: 3, reports: 3, partial: false })
+})
+
+it('reports a broken cumulative interval only when that stream supplies the window', async () => {
+  const path = join(codex, 'rollout-mixed.jsonl')
+  await writeFile(path, jsonl(header('one'), legacy(-700000, 1), response(-290000, 'own', 23),
+    legacy(-2000, 400), legacy(-1000, 405)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 23, reports: 1, partial: false })
+  vi.mocked(Date.now).mockReturnValue(now + 20000)
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 5, reports: 1, partial: true })
+})
