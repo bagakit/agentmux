@@ -18,6 +18,7 @@ export { focusLauncherId, earlierTopicInputId }
 export type FocusLauncherTarget = FocusLaunchLocation & {
   context: { id: string; label: string; host: string; path: string; summary?: string; iconKey?: string }
   displayLabel?: string
+  displayTabs?: readonly string[]
   layout: WorkspaceLayout['root']
   paneLabel: string
   activeTab?: string
@@ -51,6 +52,7 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
   // An additional Topic in one Workspace must not rescan every other layout and Tab.
   type Display = {
     displayWorkspaceId: string; displayName: string; root: WorkspaceLayout['root']; id: string; paneLabel: string; tabId: string | null
+    displayTabs?: readonly string[]
   }
   const byWorkspace = new Map<string, Display[]>(), byZone = new Map<string, Display[]>()
   for (const [displayWorkspaceId, layout] of Object.entries(graph.layouts)) {
@@ -67,10 +69,13 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
       const item = { displayWorkspaceId, displayName: display.name, root: layout.root, id, tabId: group.activeTabId,
         paneLabel: panes.length === 1 ? 'Main pane' : `Pane ${index + 1} of ${panes.length}` }
       entries.push(item)
-      for (const zoneId of linkedZones(displayWorkspaceId, group.tabOrder, pane.tabOrder)) {
+      for (const [zoneId, anchors] of linkedZones(displayWorkspaceId, group.tabOrder, pane.tabOrder)) {
+        const choice = state.workbenchSpaceSelection
+        const selected = choice?.zoneId === zoneId && choice.workspaceId === displayWorkspaceId && choice.groupId === id && choice.tabId
+        const linked = { ...item, displayTabs: selected && anchors.has(selected) ? [selected] : [...anchors] }
         const members = byZone.get(zoneId)
-        if (members) members.push(item)
-        else byZone.set(zoneId, [item])
+        if (members) members.push(linked)
+        else byZone.set(zoneId, [linked])
       }
     }
   }
@@ -83,7 +88,7 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
       ...(topic ? { summary: topic.summary, iconKey: state.spaceZoneBindings[zone.zoneId]!.spaceId } : {}),
       host: host.label, path }
     const locations = [...byWorkspace.get(workspace.id) ?? [], ...byZone.get(zone.zoneId) ?? []]
-    for (const { displayWorkspaceId, displayName, root, id, paneLabel, tabId } of locations) {
+    for (const { displayWorkspaceId, displayName, root, id, paneLabel, tabId, displayTabs } of locations) {
       const tab = tabId ? state.tabs[tabId] : undefined
       if (tab && !tabNames.has(tab.id)) {
         const sessions = Object.values(tab.regions).flatMap(surface => {
@@ -95,7 +100,7 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
       const activeTab = tabId ? tabNames.get(tabId) ?? tabs.get(tabId)?.name : undefined
       const target = { workspaceId: workspace.id, displayWorkspaceId, zoneId: zone.zoneId, groupId: id,
         ...(topic ? { topicId: topic.id } : {}), ...(directoryTopic ? { directoryTopic } : {}),
-        hostId: host.id, path, context, layout: root, paneLabel,
+        hostId: host.id, path, context, layout: root, paneLabel, ...(displayTabs ? { displayTabs } : {}),
         ...(activeTab ? { activeTab } : {}), ...(displayWorkspaceId !== workspace.id ? { displayLabel: displayName } : {}) }
       const key = focusLauncherId(target), draft = drafts[key]
       if (ordinary || topic || directoryTopic && !zone.projectTopic?.archived) result.set(key, target)
@@ -114,9 +119,10 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
   return [...result.values()]
 }
 
-function isSelectedLocation(target: FocusLaunchLocation, { layouts, workbenchSpaceSelection: selection }: Pick<ReturnType<typeof useAppStore.getState>, 'layouts' | 'workbenchSpaceSelection'>) {
+function isSelectedLocation(target: FocusLauncherTarget, { layouts, workbenchSpaceSelection: selection }: Pick<ReturnType<typeof useAppStore.getState>, 'layouts' | 'workbenchSpaceSelection'>) {
   return selection?.zoneId === target.zoneId && selection.workspaceId === target.displayWorkspaceId &&
     (selection.groupId ?? layouts[selection.workspaceId]?.activeGroupId) === target.groupId &&
+    (!selection.tabId || !target.displayTabs || target.displayTabs.includes(selection.tabId)) &&
     (!selection.topicId || (target.topicId ?? target.directoryTopic?.topicId) === selection.topicId)
 }
 

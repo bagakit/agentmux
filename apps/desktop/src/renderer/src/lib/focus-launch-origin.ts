@@ -41,8 +41,7 @@ export function parseFocusLaunchOrigin(value: unknown): FocusLaunchOrigin | unde
       !present(hostId) || !present(workspaceId) || !present(path) || !present(zoneId) ||
       !present(displayWorkspaceId) || !present(groupId)) return
   if (topicId !== undefined && (!present(topicId) || directoryTopic !== undefined)) return
-  if (directoryTopic !== undefined && (!present(directoryTopic?.topicId) || !present(directoryTopic?.spaceId) ||
-      !spaceIds.includes(directoryTopic.spaceId))) return
+  if (directoryTopic !== undefined && (!present(directoryTopic?.topicId) || !present(directoryTopic?.spaceId))) return
   return focusLaunchOrigin(spaceIds, { hostId, workspaceId, path, zoneId, displayWorkspaceId, groupId,
     ...(topicId ? { topicId } : {}), ...(directoryTopic ? { directoryTopic } : {}) })
 }
@@ -128,7 +127,7 @@ export function focusLaunchResources(state: AppState, graph: AgentMuxSpatialGrap
         binding.relations?.[id] === true && topic.spaceIds.includes(id))) return
     if (topic.source === 'directory') {
       const spaceId = topic.ownerSpaceId
-      if (!spaceId || !spaceIds.includes(spaceId) || binding.spaceId !== spaceId || binding.contentKind ||
+      if (!spaceId || binding.spaceId !== spaceId || binding.relations?.[spaceId] !== true || binding.contentKind ||
           zone.directoryPath !== workspace.path || !confirmsDirectoryTopic(binding, workspace, topic.topicId)) return
       return { ...location, directoryTopic: { topicId: topic.topicId, spaceId } }
     }
@@ -144,11 +143,15 @@ export function focusLaunchResources(state: AppState, graph: AgentMuxSpatialGrap
   // A remote display survives only while this exact placement also exists locally.
   function linkedZones(displayWorkspaceId: string, saved: readonly string[], local: readonly string[]) {
     const current = new Set(local)
-    const linked = new Set<string>()
+    const linked = new Map<string, Set<string>>()
     for (const id of saved) {
       const tab = tabs.get(id), view = state.tabs[id]
       if (tab?.zoneId && tab.workspaceId !== displayWorkspaceId && current.has(id) && view && !view.source &&
-          view.workspaceId === tab.workspaceId && (!view.space || view.space.zoneId === tab.zoneId)) linked.add(tab.zoneId)
+          view.workspaceId === tab.workspaceId && (!view.space || view.space.zoneId === tab.zoneId)) {
+        const anchors = linked.get(tab.zoneId) ?? new Set<string>()
+        anchors.add(id)
+        linked.set(tab.zoneId, anchors)
+      }
     }
     return linked
   }
@@ -156,7 +159,7 @@ export function focusLaunchResources(state: AppState, graph: AgentMuxSpatialGrap
 }
 
 export function confirmsFocusLaunchOrigin(state: AppState, origin: FocusLaunchOrigin, graph: AgentMuxSpatialGraph | null,
-  phase: 'virtual' | 'materialized' = 'virtual'): boolean {
+  phase: 'virtual' | 'materialized' = 'virtual', displayTabs?: readonly string[]): boolean {
   if (!graph) return false
   const { spaceIds, zoneId, displayWorkspaceId, groupId } = origin
   const { resource, workspaces, linkedZones } = focusLaunchResources(state, graph, spaceIds)
@@ -172,6 +175,8 @@ export function confirmsFocusLaunchOrigin(state: AppState, origin: FocusLaunchOr
       !groupIds(local.root).includes(groupId)) return false
   const group = recorded.groups.find(group => group.id === groupId)
   const pane = local.groups.find(group => group.id === groupId)
-  return !!group && !!pane && (displayWorkspaceId === origin.workspaceId ||
-    linkedZones(displayWorkspaceId, group.tabOrder, pane.tabOrder).has(zoneId))
+  if (!group || !pane) return false
+  if (displayWorkspaceId === origin.workspaceId) return true
+  const linked = linkedZones(displayWorkspaceId, group.tabOrder, pane.tabOrder).get(zoneId)
+  return !!linked && (!displayTabs || displayTabs.some(id => linked.has(id)))
 }

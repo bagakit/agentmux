@@ -179,6 +179,7 @@ type LauncherOpen = {
   waitingForDrafts: boolean
   navigation: ReturnType<typeof focusNavigation>
   target?: FocusLauncherTarget | undefined
+  attempted?: FocusLauncherTarget | undefined
   retained?: WorkbenchProjectionSelection | undefined
   issue?: string | undefined
 }
@@ -195,7 +196,7 @@ function sameNavigation(owner: LauncherOpen, current = focusNavigation()) {
 }
 
 function confirmed(owner: LauncherOpen, target: FocusLauncherTarget) {
-  return confirmsFocusLaunchOrigin(useAppStore.getState(), focusLaunchOrigin(owner.project.spaceIds, target), currentCoreSpatialGraph())
+  return confirmsFocusLaunchOrigin(useAppStore.getState(), focusLaunchOrigin(owner.project.spaceIds, target), currentCoreSpatialGraph(), 'virtual', target.displayTabs)
 }
 
 export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjectionSelection) => boolean | void) | undefined) {
@@ -219,7 +220,7 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
   function select(target: FocusLauncherTarget, owner: LauncherOpen, candidates?: readonly FocusLauncherTarget[]) {
     if (!canContinue(owner)) return
     if (!candidates && !confirmed(owner, target)) {
-      update({ ...owner, target: undefined, retained: undefined, issue: 'The original project location changed. Check the confirmed locations again. Your draft is kept.' })
+      update({ ...owner, attempted: target, target: undefined, retained: undefined, issue: 'The original project location changed. Check the confirmed locations again. Your draft is kept.' })
       return
     }
     const launcher = useLauncherState.getState()
@@ -236,10 +237,10 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
       }
     }
     if (surface?.kind === 'launcher' || surface?.kind === 'agent' && surface.phase === 'launching') {
-      update({ ...owner, target, retained: reference, issue: undefined })
+      update({ ...owner, target, attempted: undefined, retained: reference, issue: undefined })
       return
     }
-    update({ ...owner, target, issue: undefined, retained: undefined })
+    update({ ...owner, target, attempted: undefined, issue: undefined, retained: undefined })
   }
   function open(project: FocusLauncherProject, trigger: HTMLButtonElement) {
     if (!project.spaceIds.length) return
@@ -287,7 +288,7 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
   function materialized(reference: WorkbenchProjectionSelection, owner: LauncherOpen) {
     if (!canContinue(owner)) return
     if (onSelect && onSelect(reference) !== false) dismiss()
-    else update({ ...owner, target: undefined, issue: 'The Launcher was placed in its original Group. Its display is unconfirmed. Check the same location to continue.' })
+    else update({ ...owner, retained: reference, issue: 'The Launcher was placed in its original Group. Its display is unconfirmed. Check the same location to continue.' })
   }
   const target = opened?.target
   const pending = useLauncherState(state => !!opened && hasProjectDraft(state.drafts[opened.draftId]))
@@ -299,21 +300,22 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
     const state = useAppStore.getState()
     const library = state.config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID && !item.closeout && item.hostId === hostId)
     try {
-      const refreshTopics = library && (!owner.targets.length || owner.target?.topicId || owner.navigation.choice?.topicId)
+      const requested = owner.attempted ?? owner.target
+      const refreshTopics = library && (!owner.targets.length || requested?.topicId || owner.navigation.choice?.topicId)
       await Promise.all([state.refreshSpatialState(), refreshTopics ? state.refreshScratchTopics(library.id, true) : undefined])
       if (!canContinue(owner)) return
-      if (!owner.target) return open(owner.project, owner.trigger)
+      if (!requested) return open(owner.project, owner.trigger)
       // The user may have chosen a different location from the active workface.
       const targets = focusLauncherTargets(owner.project)
-      const key = focusLauncherId(owner.target)
+      const key = focusLauncherId(requested)
       const currentTarget = targets.find(item => focusLauncherId(item) === key)
-      if (!currentTarget) {
-        update({ ...owner, targets: [owner.target, ...targets], issue: undefined })
+      if (!currentTarget || !confirmed(owner, requested)) {
+        update(owner.attempted ? { ...owner, targets } : { ...owner, targets: [requested, ...targets.filter(item => focusLauncherId(item) !== key)], issue: undefined })
         return
       }
       const next = { ...owner, targets }
       update(next)
-      select(currentTarget, next, targets)
+      select(requested.displayTabs ? { ...currentTarget, displayTabs: requested.displayTabs } : currentTarget, next, targets)
     } catch (error) {
       if (canContinue(owner)) update({ ...owner, issue: error instanceof Error ? error.message : 'Project locations are unconfirmed. Your draft is kept.' })
     } finally {
