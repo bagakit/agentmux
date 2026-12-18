@@ -7,6 +7,7 @@ import { workspaceOwnsSessionPath } from '@agentmux/host/mote-model'
 import { resolveAgentName, firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
 import { workspaceProjectId } from './workspace-projects'
 import { launcherNativeLocatorKey } from './launcher-native-discovery'
+import { recoveryPresentation } from './session-presentation'
 
 export type LauncherNativeCandidate = Pick<AgentSessionRecoveryCandidate,
   'hostId' | 'workspacePath' | 'providerId' | 'executorId' | 'label' | 'createdAt' | 'updatedAt' | 'capabilities'> & {
@@ -21,7 +22,7 @@ export type LauncherResumeCandidate = LauncherManagedCandidate | LauncherNativeC
 export function launcherCandidateKey(candidate: LauncherResumeCandidate): string {
   return 'native' in candidate
     ? `native:${encodeURIComponent(candidate.hostId)}:${encodeURIComponent(launcherNativeLocatorKey(candidate.native.source))}`
-    : candidate.agentSessionId
+    : `managed:${encodeURIComponent(candidate.hostId)}:session-${encodeURIComponent(candidate.agentSessionId)}`
 }
 export function launcherCandidateIdentity(candidate: LauncherResumeCandidate): string {
   return 'native' in candidate ? candidate.nativeSessionId : candidate.agentSessionId
@@ -47,7 +48,9 @@ export function launcherManagedCandidates(candidates: readonly AgentSessionRecov
   const saved = new Map<string, LauncherManagedCandidate>(candidates.map(candidate => [key(candidate.hostId, candidate.agentSessionId), candidate]))
   for (const session of sessions) {
     if (session.kind !== 'agent') continue
-    saved.set(key(session.hostId, session.id), { agentSessionId: session.id, hostId: session.hostId, workspacePath: session.workspacePath,
+    const { agentSessionId } = session.control
+    if (session.hostId !== session.control.hostId) continue
+    saved.set(key(session.hostId, agentSessionId), { agentSessionId, hostId: session.hostId, workspacePath: session.workspacePath,
       providerId: session.providerId, executorId: session.executorId,
       label: session.label, createdAt: session.createdAt, updatedAt: session.updatedAt, run: session.control.run,
       ...(session.semanticStatus ? { semanticStatus: session.semanticStatus } : {}),
@@ -136,13 +139,15 @@ export function launcherResumeRows(input: {
   nativeRecaps: Readonly<Record<string, LauncherRecap | null | undefined>>
 }): LauncherResumeRow[] {
   const projectId = input.workspace ? workspaceProjectId(input.workspace) : null
-  const sessions = new Map(input.sessions.map(session => [session.id, session]))
   const now = Date.now()
   return input.candidates.map(candidate => {
     const workspace = input.config?.workspaces.find(item => workspaceOwnsSessionPath(item, candidate, input.topics))
-    const timeline = input.timelines[candidate.agentSessionId]
+    const session = recoveryPresentation(input.sessions, candidate.hostId, candidate.agentSessionId)
+    const presentationId = session?.id ?? candidate.agentSessionId
+    const observed = input.timelines[presentationId]
+    const timeline = observed?.agentSessionId === candidate.agentSessionId &&
+      (observed.sourceHostId === undefined ? session !== null : observed.sourceHostId === candidate.hostId) ? observed : undefined
     const records = timeline ? projectConversationRecords({ agentSessionId: timeline.agentSessionId, timeline }) : []
-    const session = sessions.get(candidate.agentSessionId)
     const continuity = session?.status.continuity
     const retired = candidate.retained?.state === 'retired'
     const stateLabel = retired ? 'Saved · Closed' : continuity === 'unavailable' ? 'Resume unavailable'
@@ -155,7 +160,7 @@ export function launcherResumeRows(input: {
       time: retired ? { label: 'Closed', at: candidate.retained?.retiredAt ?? null }
         : { label: 'Last active', at: projectAgentTimelineTimes(candidate, timeline, candidate.semanticStatus, now).lastActivityAt },
       name: resolveAgentName({
-        userName: input.agentNames[candidate.agentSessionId],
+        userName: session === null ? undefined : input.agentNames[presentationId],
         firstPrompt: firstPromptFromTimeline(timeline),
         fallback: candidate.label
       }).name,
@@ -163,7 +168,7 @@ export function launcherResumeRows(input: {
       projectName: workspace?.name ?? candidate.workspacePath.split(/[\\/]/u).filter(Boolean).at(-1) ?? candidate.workspacePath,
       hostName: input.config?.hosts.find(host => host.id === candidate.hostId)?.label ?? candidate.hostId,
       executorName: input.config?.executors[candidate.executorId]?.label ?? candidate.executorId,
-      recap: launcherTimelineRecap(records) ?? input.nativeRecaps[candidate.agentSessionId] ?? null,
+      recap: launcherTimelineRecap(records) ?? input.nativeRecaps[launcherCandidateKey(candidate)] ?? null,
       inProject: Boolean(projectId && workspace && workspaceProjectId(workspace) === projectId),
       stateLabel,
       stateDetail: retired ? candidate.retained?.pendingReopen

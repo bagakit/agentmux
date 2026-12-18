@@ -32,7 +32,7 @@ import { useLauncherNativeCatalogs } from '../hooks/useLauncherNativeCatalogs'
 import { launcherPreviewKey, useLauncherResumePreviews } from '../hooks/useLauncherResumePreviews'
 import { useFocusHistorySources } from '../lib/focus-history-sources'
 import { focusTimelineForSession } from '../lib/focus-context'
-import { uniqueSessionPresentation } from '../lib/session-presentation'
+import { recoveryPresentation } from '../lib/session-presentation'
 import { useSessionTimelineObservation } from '../lib/use-session-timeline-observation'
 import { timelineSummaryItems } from '../lib/captured-timeline-presentation'
 
@@ -130,6 +130,7 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
         ? { ...row, recap: read.recap } : row
     })
   ].sort((left, right) => resumeTimeRank(left) - resumeTimeRank(right) || (right.time.at ?? 0) - (left.time.at ?? 0) ||
+    launcherCandidateIdentity(left.candidate).localeCompare(launcherCandidateIdentity(right.candidate)) ||
     launcherCandidateKey(left.candidate).localeCompare(launcherCandidateKey(right.candidate))) : EMPTY_ROWS,
   [open, candidates, catalogs, config, workspace, facts, reads, nativeReads, topics, executorFilter, retained.sources])
   const previews = useLauncherResumePreviews(open, list, sourceRows, selectedId, recapRetry, JSON.stringify([scope, query, executorFilter]))
@@ -155,26 +156,26 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   const previousNativeOperation = selectedKey ? nativeOperations.current[selectedKey] : undefined
   const checkingOriginalRoute = Boolean(nativeCandidate && previousNativeOperation?.attempted &&
     previousNativeOperation.request.executorId !== nativeCandidate.executorId)
-  const selectedTimeline = useAppStore(state => open && selectedSessionId ? state.timelines[selectedSessionId] : undefined)
-  const selectedName = useAppStore(state => open && selectedSessionId ? state.agentNames[selectedSessionId] : undefined)
-  const selectedSession = useAppStore(state => {
-    const session = open && selectedSessionId ? uniqueSessionPresentation(state.sessions, selectedSessionId) : undefined
-    return session?.kind === 'agent' && session.control.hostId === selectedHostId ? session : undefined
-  })
+  const selectedSession = useAppStore(state => open && selectedSessionId && selectedHostId
+    ? recoveryPresentation(state.sessions, selectedHostId, selectedSessionId) : undefined)
   const selectedControl = selectedSession?.control
-  const savedSession = useMemo(() => facts.sessions.find(session => session.id === selectedSessionId && session.hostId === selectedHostId), [facts.sessions, selectedSessionId, selectedHostId])
-  const recapTimeline = selectedSessionId ? focusTimelineForSession(selectedTimeline ?? facts.timelines[selectedSessionId], selectedControl?.agentSessionId ?? selectedSessionId) : undefined
+  const presentationId = selectedSession?.id ?? selectedSessionId
+  const selectedTimeline = useAppStore(state => open && presentationId ? state.timelines[presentationId] : undefined)
+  const selectedName = useAppStore(state => open && presentationId ? state.agentNames[presentationId] : undefined)
+  const observed = presentationId ? focusTimelineForSession(selectedTimeline ?? facts.timelines[presentationId], selectedSessionId) : undefined
+  const recapTimeline = observed?.sourceHostId === undefined ? selectedSession === null ? undefined : observed
+    : observed.sourceHostId === selectedHostId ? observed : undefined
   const selected = useMemo(() => {
-    if (!savedSelection || !selectedSessionId || 'native' in savedSelection.candidate) return savedSelection
+    if (!savedSelection || !presentationId || !selectedKey || 'native' in savedSelection.candidate) return savedSelection
     const [detail] = launcherResumeRows({ topics,
       candidates: [savedSelection.candidate], config, workspace,
-      timelines: recapTimeline ? { [selectedSessionId]: recapTimeline } : {},
-      agentNames: selectedName === undefined ? facts.names : { [selectedSessionId]: selectedName },
-      sessions: selectedSession ? [selectedSession] : savedSession ? [savedSession] : [],
-      nativeRecaps: { [selectedSessionId]: reads[selectedSessionId]?.recap ?? previews[launcherPreviewKey(savedSelection)]?.recap }
+      timelines: recapTimeline ? { [presentationId]: recapTimeline } : {},
+      agentNames: selectedSession === null ? {} : selectedName === undefined ? facts.names : { [presentationId]: selectedName },
+      sessions: selectedSession ? [selectedSession] : facts.sessions,
+      nativeRecaps: { [selectedKey]: reads[selectedKey]?.recap ?? previews[launcherPreviewKey(savedSelection)]?.recap }
     })
     return { ...detail!, time: savedSelection.time }
-  }, [savedSelection, selectedSessionId, config, workspace, recapTimeline, selectedName, selectedSession, savedSession, facts.names, reads, previews, topics])
+  }, [savedSelection, presentationId, selectedKey, config, workspace, recapTimeline, selectedName, selectedSession, facts, reads, previews, topics])
   const selectedRetirement = selected && 'retained' in selected.candidate && selected.candidate.retained?.state === 'retired'
     ? selected.candidate.retained : undefined
   function savedReopen(row: LauncherResumeRow) {
@@ -194,12 +195,12 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   const checkingOriginalReopen = Boolean(selectedReopen && (selectedReopen.operationId || selectedReopen.source.pendingReopen))
   const selectedTimelineRecap = recapTimeline ? launcherTimelineRecap(projectConversationRecords({ agentSessionId: recapTimeline.agentSessionId,
     timeline: { ...recapTimeline, items: timelineSummaryItems(recapTimeline) ?? [] } })) : null
-  const capturedRecap = useSessionTimelineObservation(selectedSessionId ?? null, selectedControl, open && !conversationKey)
+  const capturedRecap = useSessionTimelineObservation(presentationId ?? null, selectedControl, open && !conversationKey)
   const readingCapturedRecap = Boolean(selectedControl && !recapTimeline && capturedRecap.status !== 'unavailable')
   const projectCount = rows.filter(row => row.inProject).length
   const selectedHostConfigured = Boolean(config?.hosts.some(host => host.id === selectedHostId))
   const selectedNativeRead = selectedKey && nativeReads[selectedKey]?.sourceKey === conversationKey ? nativeReads[selectedKey] : undefined
-  const selectedRead = selectedSessionId ? reads[selectedSessionId] : selectedNativeRead
+  const selectedRead = selectedSessionId && selectedKey ? reads[selectedKey] : selectedNativeRead
   const recapError = capturedRecap.error ?? selectedRead?.error
   const selectedProviderLabel = selected ? agentProviderLabel(selected.candidate.providerId) : ''
   const discoveryErrors = [...discovery.errors, ...discoveryPlan.inventoryErrors]
@@ -278,23 +279,23 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   }, [open, selectedKey, readConversation, conversationKey, recapRetry])
 
   useEffect(() => {
-    if (!open || !selectedSessionId || !selectedHostId || selectedTimelineRecap || conversationKey) return
-    if (reads[selectedSessionId]?.state === 'ready') return
+    if (!open || !selectedKey || !selectedSessionId || !selectedHostId || selectedTimelineRecap || conversationKey) return
+    if (reads[selectedKey]?.state === 'ready') return
     const owner = ++requestOwner.current
     let current = true
-    setReads(values => ({ ...values, [selectedSessionId]: { state: 'loading', recap: null } }))
+    setReads(values => ({ ...values, [selectedKey]: { state: 'loading', recap: null } }))
     const agentSessionId = selectedControl?.agentSessionId ?? selectedSessionId
     void api.sessions.historyPage({ hostId: selectedHostId, agentSessionId }, { limit: 100 }).then(page => {
       if (!current || owner !== requestOwner.current) return
       if (page.agentSessionId !== agentSessionId) throw new Error('Conversation read returned another Session identity.')
       const recap = launcherNativeRecap(page)
-      setReads(values => ({ ...values, [selectedSessionId]: { state: 'ready', recap } }))
+      setReads(values => ({ ...values, [selectedKey]: { state: 'ready', recap } }))
     }).catch(cause => {
       if (!current || owner !== requestOwner.current) return
-      setReads(values => ({ ...values, [selectedSessionId]: { state: 'error', recap: null, error: presentError(cause) } }))
+      setReads(values => ({ ...values, [selectedKey]: { state: 'error', recap: null, error: presentError(cause) } }))
     })
     return () => { current = false }
-  }, [open, selectedSessionId, selectedHostId, selectedControl?.agentSessionId, selectedTimelineRecap?.text, conversationKey, recapRetry])
+  }, [open, selectedKey, selectedSessionId, selectedHostId, selectedControl?.agentSessionId, selectedTimelineRecap?.text, conversationKey, recapRetry])
 
   function changeOpen(value: boolean) {
     presentationOwner.current += 1
@@ -305,13 +306,14 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
       setDiscoveryPaused(false)
       retained.refresh()
       const state = useAppStore.getState()
-      const ids = new Set(launcherManagedCandidates(state.recoveryCandidates, state.sessions).map(candidate => candidate.agentSessionId))
+      const sessions = state.sessions.filter(session => session.kind === 'agent')
+      const ids = new Set([...state.recoveryCandidates.map(candidate => candidate.agentSessionId), ...sessions.map(session => session.id)])
       setFacts({
         timelines: Object.fromEntries([...ids].flatMap(id => state.timelines[id] ? [[id, state.timelines[id]!]] : [])),
         // Retired native candidates arrive after discovery. Keep the existing name
         // snapshot available by original SID without subscribing to unrelated output.
         names: state.agentNames,
-        sessions: state.sessions.filter(session => ids.has(session.id))
+        sessions
       })
       setScope('project'); setExecutorFilter(''); setQuery(''); setSelectedId(null); setFeedback(null)
     } else setFacts(EMPTY_FACTS)
@@ -408,23 +410,28 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
         if (!await useAppStore.getState().projectCurrentSavedSession(retainedSource, stillSelected)) return
       }
       const before = useAppStore.getState()
-      const current = before.sessions.find(session => session.id === id)
-      if (current && current.hostId !== row.candidate.hostId) {
+      const current = recoveryPresentation(before.sessions, row.candidate.hostId, id)
+      if (current === null || current && current.workspacePath !== row.candidate.workspacePath) {
         fail('This display currently belongs to a different Host. The original Session and its history are kept.')
         return
       }
-      if (current && stillSelected()) before.selectSession(id)
       // Core can report that this stable Session already owns a newer Run. Re-read that exact
       // identity instead of retrying the obsolete Run or starting a replacement Agent.
-      if (current?.status.continuityConflict === 'session-run-changed') await before.refreshSession(id)
-      const recovered = await recoverSession(id, mintObjectId(), { stillCurrent: stillSelected })
+      if (current?.status.continuityConflict === 'session-run-changed') await before.refreshSession(current.id)
+      const run = current?.control.run ?? row.candidate.run
+      if (!run) {
+        unconfirmed('The original Run is not confirmed. Refresh this saved Session to continue.')
+        return
+      }
+      const recovered = await recoverSession(id, mintObjectId(), { stillCurrent: stillSelected,
+        candidate: { hostId: row.candidate.hostId, agentSessionId: id, workspacePath: row.candidate.workspacePath, run } })
       if (recovered) {
         if (stillSelected()) changeOpen(false)
         else setFeedback({ id, name: row.name, outcome: 'restored', text: 'This saved Session was restored in its original project. Its current Run remains available.' })
         return
       }
       const state = useAppStore.getState()
-      fail(state.sessions.find(session => session.id === id)?.status.detail
+      fail(recoveryPresentation(state.sessions, row.candidate.hostId, id)?.status.detail
         ?? 'Recovery did not confirm a current Run. The saved Session is kept; retry to check attachment or resume.')
     } catch (cause) {
       const notApplied = cause && typeof cause === 'object' && 'controlFailure' in cause &&

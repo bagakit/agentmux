@@ -221,7 +221,7 @@ import { observeAgentInputOccupation } from './lib/continuous-progress-input'
 import type { DesktopWorkbenchObservation } from '../../shared/client-observation'
 import type { MoteContextOperations } from '../../shared/mote-context-observation'
 import { observeMoteContextOperation } from './lib/mote-context-observation'
-import { sessionPresentationById, uniqueSessionPresentation, selectedAgentSession, agentSessionPresentationIndex, replaceSessionPresentation, sessionPresentationReplacementPosition } from './lib/session-presentation'
+import { sessionPresentationById, uniqueSessionPresentation, recoveryPresentation, selectedAgentSession, agentSessionPresentationIndex, replaceSessionPresentation, sessionPresentationReplacementPosition } from './lib/session-presentation'
 import { SessionTimelineGaps } from './lib/session-timeline-gaps'
 import { observeFocusHistoryIdentity } from './lib/focus-history-identity'
 import { restoreTimelineScales, timelineCompression, type TimelineSurface } from './lib/timeline-scale'
@@ -17434,25 +17434,32 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (reveal()) get().selectSession(session.id)
     return session
   },
-  async recoverSession(sessionId, operationId, options) {
+  async recoverSession(requestedId, operationId, options) {
     const before = get()
     if (options?.stillCurrent && !options.stillCurrent()) return
-    if (options?.preserveView && !hasAttachedSessionView(before.tabs, sessionId)) return
-    if (!workbenchViewCloseAllowsSession(before.closingWorkbenchViews, sessionId)) return
     // A catalogue selection is scoped to its original Host and directory. A live
     // projection of that Session may already have a newer Run than the catalogue.
     const target = options?.candidate
     const matchesTarget = (session: SessionSnapshot | null) => !target || session?.kind === 'agent' &&
       session.hostId === target.hostId && session.control.hostId === target.hostId &&
       session.control.agentSessionId === target.agentSessionId && session.workspacePath === target.workspacePath
-    let projected = uniqueSessionPresentation(before.sessions, sessionId)
+    const presentation = (state: AppState) => target
+      ? recoveryPresentation(state.sessions, target.hostId, target.agentSessionId)
+      : uniqueSessionPresentation(state.sessions, requestedId)
+    const originalPresentation = presentation(before)
+    let projected = originalPresentation
+    const sessionId = projected?.id ?? requestedId
+    if (options?.preserveView && !hasAttachedSessionView(before.tabs, sessionId)) return
+    if (!workbenchViewCloseAllowsSession(before.closingWorkbenchViews, sessionId)) return
     if (projected === null || projected && !sessionOwnsControl(projected, projected.control))
       throw controlFailure('STALE_AGENT_SESSION', 'The selected Session is ambiguous or its Host changed. The original conversation is kept.')
-    if (target && (target.agentSessionId !== sessionId || projected !== undefined && !matchesTarget(projected)))
+    if (target && (target.agentSessionId !== requestedId || projected !== undefined && !matchesTarget(projected)))
       throw new Error('The current view cannot confirm the selected Session, Host and directory. Check the original project and retry. Existing work is kept.')
     if (!projected) {
-      const candidate = before.recoveryCandidates.find(item => item.agentSessionId === sessionId &&
+      const matches = before.recoveryCandidates.filter(item => item.agentSessionId === requestedId &&
         (!target || item.hostId === target.hostId && item.workspacePath === target.workspacePath && item.run.runId === target.run.runId))
+      if (matches.length > 1) throw controlFailure('STALE_AGENT_SESSION', 'Choose the exact saved Session and Host. The original conversation is kept.')
+      const candidate = matches[0]
       if (!candidate) return
       projected = recoveryCandidateSession(candidate, { kind: 'pending', detail: 'Checking this saved Session for attachment or native resume.' })
       const projection = projected
@@ -17463,8 +17470,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const stillCurrent = (successor?: SessionControl) => {
       if (options?.stillCurrent && !options.stillCurrent()) return false
       if (!target) return true
-      const live = uniqueSessionPresentation(get().sessions, sessionId)
-      return live && matchesTarget(live) &&
+      const live = presentation(get())
+      return live && live.id === sessionId && matchesTarget(live) &&
         (sessionOwnsControl(live, current.control) || successor && sessionOwnsControl(live, successor))
     }
     const recoveryControl = structuredClone(options?.inputControl ?? current.control)
@@ -17474,7 +17481,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     // A candidate can exist only in Core's durable catalogue. Give it a view at its registered
     // original Host/directory before recovery; the commit below intentionally needs an attached
     // view owner. Existing durable Regions keep their layout/focus during background resync.
-    if (!options?.preserveView && !hasAttachedSessionView(get().tabs, sessionId)) get().selectSession(sessionId)
+    if (!options?.preserveView && (target && originalPresentation || !hasAttachedSessionView(get().tabs, sessionId))) {
+      const selected = get().selectSession(sessionId)
+      if (target && !selected && !hasAttachedSessionView(get().tabs, sessionId)) return
+    }
     const priorFailure = current.kind === 'agent' ? lifecycleNotification(before.notificationEvents, { subject: current.control }) : undefined
     const resolution = currentUnconfirmedResumeOperation(current)?.resolution
     const retryResolution = !options?.input && !options?.timingOverride && (options?.trigger ?? 'manual') === 'manual' &&

@@ -104,6 +104,13 @@ export function uniqueSessionPresentation(sessions: readonly SessionSnapshot[], 
   return index.positions.duplicates.has(id) ? null : index.get(id)
 }
 
+export function recoveryPresentation(sessions: readonly SessionSnapshot[], hostId: string, agentSessionId: string) {
+  const matches = agentSessionPresentationIndex(sessions).forAgent(hostId, agentSessionId)
+  const match = matches[0]
+  if (!match) return uniqueSessionPresentation(sessions, agentSessionId) === undefined ? undefined : null
+  return matches.length === 1 && match.hostId === hostId && uniqueSessionPresentation(sessions, match.id) === match ? match : null
+}
+
 export type ExistingAgentTarget = { hostId: string; sessionId: string; presentationSessionId: string }
 
 /** A recipient is selected by its original control identity inside one exact presentation.
