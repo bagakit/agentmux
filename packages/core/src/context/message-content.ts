@@ -17,8 +17,8 @@ export type ContextMessageStyle = {
 
 /** A read-only rendering of one stored version. Binary references never carry a URL. */
 export type ContextMessagePart =
-  | { kind: 'text'; text: string; format?: 'markdown' | 'code'; style?: ContextMessageStyle }
-  | { kind: 'table'; header: string[]; rows: string[][] }
+  | { kind: 'text'; text: string; format?: 'markdown' | 'code' | 'literal'; style?: ContextMessageStyle }
+  | { kind: 'table'; header: string[]; rows: string[][]; markdownColumns?: number[] }
   | { kind: 'link'; text: string; href: string; style?: ContextMessageStyle }
   | { kind: 'image' | 'file' | 'audio' | 'video'; resourceId: string; name?: string }
 
@@ -41,9 +41,18 @@ export function legacyContextParts(parts: ContextMessagePart[]): ContextMessageP
   })
 }
 
-function checkTable(value: unknown) {
-  const {header, rows} = rpcRecord(value, ['kind','header','rows'], protocol)
+function checkTable(value: unknown, format?: ContextHistoryFormat) {
+  const table = rpcRecord(value, ['kind','header','rows','markdownColumns'], protocol)
+  const {header, rows, markdownColumns} = table
   if (!Array.isArray(header) || !header.length || !Array.isArray(rows) || header.length * (rows.length + 1) > 2048) invalid()
+  if ('markdownColumns' in table) {
+    if (format !== 'styled' || !Array.isArray(markdownColumns) || !markdownColumns.length) invalid()
+    let previous = -1
+    for (const column of markdownColumns) {
+      if (!Number.isInteger(column) || column <= previous || column >= header.length) invalid()
+      previous = column
+    }
+  }
   for (const row of [header, ...rows]) {
     if (!Array.isArray(row) || row.length !== header.length) invalid()
     for (const cell of row) if (typeof cell !== 'string') invalid()
@@ -69,14 +78,14 @@ export function checkParts(parts: unknown, event: ContextSignal, format?: Contex
       !parts.length || parts.length > 1024 || JSON.stringify(parts).length > 262144) invalid()
   for (const value of parts) {
     const { kind } = rpcRecord(value, undefined, protocol)
-    if (kind === 'table') checkTable(value)
+    if (kind === 'table') checkTable(value, format)
     else if (kind === 'text' || kind === 'link') {
       const part = rpcRecord(value, kind === 'link' ? ['kind','text','href','style'] : ['kind','text','format','style'], protocol)
       if ('style' in part) {
         if (format !== 'styled') invalid()
         checkStyle(part.style)
       }
-      if ('format' in part && part.format !== 'markdown' && part.format !== 'code') invalid()
+      if ('format' in part && part.format !== 'markdown' && part.format !== 'code' && !(format && part.format === 'literal')) invalid()
       if (typeof part.text !== 'string' || !part.text || part.text.length > 65536) invalid()
       if (kind === 'link') {
         const href = id(part.href)

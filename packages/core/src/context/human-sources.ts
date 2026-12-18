@@ -69,7 +69,7 @@ export type HumanSourceResultMap = {
   'context.accounts': { adapterId: string; accountIds: string[]; unconfirmed?: number; custom: boolean; hasDefault: boolean }
   'context.account': Pick<ContextSource, 'adapterId' | 'accountId'>
   'context.connectors': { connectors: { adapterId: string; identity: 'agent' | 'human'; capabilities: ContextCapability[] }[] }
-  'context.sources': { sources: (HumanSource & { latest?: Preview; avatarDataUrl?: string })[]; next: ContextSource | null }
+  'context.sources': { sources: (HumanSource & { latest?: Preview & { projected?: true }; avatarDataUrl?: string })[]; next: ContextSource | null }
   'context.source': HumanSource & { existing?: true }
   'context.background-source': HumanSourceResultMap['context.source']
   /** Counts belong only to this caller's committed page, never to the durable source. */
@@ -303,8 +303,12 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
       if (saved.canReadRichHistory === 'styled' && rich !== 'styled') invalid()
       if ('latest' in entry) {
         if (!previews) invalid()
-        checkContextPreviews([latest], null, 0)
-        if (order === 'sent' && saved.savedSpan !== undefined && (latest as Preview).at !== saved.savedSpan?.latestAt) invalid()
+        const record = rpcRecord(latest, undefined, protocol)
+        const { projected, ...preview } = record
+        checkContextPreviews([preview], null, 0)
+        if ('projected' in record && (rich !== 'styled' || projected !== true || !preview.text ||
+            preview.retained || preview.deleted || preview.kind === 'document')) invalid()
+        if (order === 'sent' && saved.savedSpan !== undefined && preview.at !== saved.savedSpan?.latestAt) invalid()
       }
       last = saved.source
       const key = JSON.stringify(last)
