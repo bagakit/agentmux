@@ -64,6 +64,20 @@ With compression 2–5, supply an interior anchor with `anchor - start = 3 × co
 
 Only render intervals intersecting the view. When the helper returns `undefined`, clip each endpoint and use `timePosition` directly. Compressed rows fall back when the join is missing or uneven, the row lies entirely in the linear tail, or the box would be too small or exceed the overscan bounds.
 
+### Batch a compressed row
+
+For a run of 3–16 visible, ordered, non-overlapping clips, update the parent’s grid once per zoom. Each gap and clip occupy consecutive columns. Anchor each absolutely positioned child to exactly one column. Keep the parent positioned and use a left-to-right time axis.
+
+```ts
+const columns = row?.gridColumns?.(visible, clip => clip.start, clip => clip.end)
+const style = columns ? { ...row?.style, display: 'grid', gridTemplateColumns: columns } : row?.style
+const position = (index: number) => columns
+  ? { gridColumn: `${index * 2 + 2} / span 1`, left: '0%', width: '100%' }
+  : row?.place(visible[index].start, visible[index].end)
+```
+
+Use the same source times for the row and the visible clips. The limit bounds accumulated grid rounding. A linear row, overlap, reversed order or out-of-bounds endpoint uses individual placement. Keep all clip controls in source order, including instantaneous events.
+
 ## React
 
 ```tsx
