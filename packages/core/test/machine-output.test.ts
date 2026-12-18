@@ -478,3 +478,23 @@ it('keeps a clipped root partial until the omitted active files leave the window
   await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 64, partial: false })
   expect(reads).toHaveBeenCalledTimes(64)
 })
+
+it('rebinds a changed native directory without mixing the previous watch or hot files', async () => {
+  const linked = join(root, 'linked'), original = join(root, 'original'), replacement = join(root, 'replacement')
+  await mkdir(linked)
+  for (const [dir, count] of [[original, 5], [replacement, 12]] as const) {
+    await mkdir(dir)
+    await writeFile(join(dir, 'rollout-own.jsonl'), jsonl(header('thread-' + count), response(-100, 'own', count)))
+  }
+  const location = join(linked, 'sessions')
+  const read = createMachineOutputReader(() => [{ providerId: 'codex', env: { CODEX_HOME: linked } }])
+  await symlink(original, location)
+  await expect(read(lease.signal)).resolves.toMatchObject({ sources: 1, outputTokens: 5 })
+  await rm(location)
+  await symlink(replacement, location)
+  await expect(read(lease.signal)).resolves.toMatchObject({ sources: 1, outputTokens: 12 })
+  await rm(location)
+  await expect(read(lease.signal)).resolves.toMatchObject({ sources: 0 })
+  await symlink(original, location)
+  await expect(read(lease.signal)).resolves.toMatchObject({ sources: 1, outputTokens: 5 })
+})
