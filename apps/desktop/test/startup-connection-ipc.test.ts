@@ -43,9 +43,11 @@ vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ Br
 vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { dispose() {} async release() {} resourceTargets() { return [] } async flushProfileActivity() {} setPresentationWindowOwner() {} } }))
 vi.mock('../src/main/native-overlay-windows', () => ({ NativeOverlayWindows: class { dispose() {} resourceProcessIds() { return [] } } }))
 vi.mock('../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
-import { AgentMuxMemoryAgentSessionStore, AgentProviderRegistry, type AgentMuxClient, type AgentMuxClientEvent } from '@agentmux/core'
+import { AgentMuxClient, AgentMuxMemoryAgentSessionStore, AgentProviderRegistry, projectAgentMuxRuntimeSubjects,
+  type AgentMuxClientEvent, type AgentMuxRun, type AgentMuxRuntimeOwnerIdentity } from '@agentmux/core'
 import { postureChoice } from '@agentmux/core/agent-posture'
 import { ConfigOwner } from '../src/main/config-owner'
+import { createExecutionHost } from '../src/main/host-factory'
 import { RuntimeController } from '../src/main/runtime-controller'
 import { registerIpc } from '../src/main/ipc'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
@@ -211,23 +213,32 @@ it('actual preload and registered Main IPC preserve the original posture inspect
 
 it('actual preload and Main keep healthy Runtime membership available when the saved Terminal index cannot be read', async () => {
   const controller = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
-  const run = { kind: 'terminal', runId: 'original-live-terminal', nativeService: null, workspacePath: bridge.directory, pid: 421,
+  const run: AgentMuxRun = { kind: 'terminal', runId: 'original-live-terminal', nativeService: null, workspacePath: bridge.directory, pid: 421,
     providerId: null, executorId: null, agentSessionId: null, state: 'running', cols: 80, rows: 24, observedAt: 1,
     acceptedInputBytes: 0, latestOutputBytes: 4 }
-  const client = { providers: new AgentProviderRegistry(), connectRuntime: vi.fn(), dispose: vi.fn(), onEvent: () => () => {},
-    agentSessions: () => [], runtimeIdentity: () => ({ ownership: 'owned' }), runtimeProjection: vi.fn(async () => ({ hostId: 'local',
-      subjects: [{ subjectId: 'terminal:local:original-live-terminal', kind: 'terminal', hostId: 'local', workspacePath: bridge.directory, run }] })) }
+  function terminalClient(terminal: AgentMuxRun) {
+    const client = new AgentMuxClient({ store: new AgentMuxMemoryAgentSessionStore() })
+    vi.spyOn(client, 'connect').mockResolvedValue(undefined)
+    vi.spyOn(client, 'connectRuntime').mockResolvedValue(undefined)
+    vi.spyOn(client, 'runtimeIdentity').mockReturnValue({ hostId: 'local', ownership: 'owned', instanceId: `runtime-${terminal.runId}`,
+      buildIdentity: 'fixture', protocolVersion: 1, processId: null })
+    vi.spyOn(client, 'runtimeProjection').mockResolvedValue({
+      hostId: 'local', subjects: projectAgentMuxRuntimeSubjects('local', [terminal], [])
+    })
+    return client
+  }
+  const client = terminalClient(run)
   const sharedRun = 'same-run-on-two-hosts'
-  const foreignHost = { id: 'other-host', kind: 'local' as const, label: 'Other Host' }
-  const foreignClient = { ...client, runtimeProjection: vi.fn(async () => ({ hostId: 'local', subjects: [{ subjectId: 'terminal:local:' + sharedRun,
-    kind: 'terminal', hostId: 'local', workspacePath: bridge.directory, run: { ...run, runId: sharedRun } }] })) }
-  const config = structuredClone(DEFAULT_CONFIG)
-  config.hosts.push(foreignHost)
+  const localHost = { id: 'local', kind: 'local', label: 'Local' } as const
+  const foreignHost = { id: 'other-host', kind: 'ssh' as const, label: 'Other Host', hostname: 'other.invalid', runtimeId: 'other-runtime' }
+  const foreignClient = terminalClient({ ...run, runId: sharedRun })
+  const owner: AgentMuxRuntimeOwnerIdentity = { runtimeId: foreignHost.runtimeId, ownerInstanceId: 'other-owner',
+    protocolVersion: 2, processId: 42, availability: 'connected', ctxmux: foreignClient.runtimeIdentity() }
+  Object.assign(foreignClient, { runtimeOwnerIdentity: () => owner })
+  const config = { ...structuredClone(DEFAULT_CONFIG), hosts: [localHost, foreignHost] }
   controller.commit({ hosts: [
-    { id: 'local', config: { id: 'local', kind: 'local', label: 'Local' },
-      client: client as unknown as AgentMuxClient, executionHost: { kind: 'local', dispose: vi.fn() } as never },
-    { id: foreignHost.id, config: foreignHost,
-      client: foreignClient as unknown as AgentMuxClient, executionHost: { kind: 'local', dispose: vi.fn() } as never }],
+    { id: localHost.id, config: localHost, client, executionHost: createExecutionHost(localHost) },
+    { id: foreignHost.id, config: foreignHost, client: foreignClient, executionHost: createExecutionHost(foreignHost) }],
     removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
   controller.reportBindingSaveFailure({ runtimeBindings: new Map([['local', 'original-runtime']]) }, new Error('Independent binding write failed'))
   const path = join(bridge.directory, 'spatial-state.json')
@@ -237,6 +248,7 @@ it('actual preload and Main keep healthy Runtime membership available when the s
     await writeFile(path, '{')
     const result = await bridge.api!.sessions.snapshot()
     expect(client.runtimeProjection).toHaveBeenCalledExactlyOnceWith({ retainedTerminalRunIds: [] })
+    expect(foreignClient.runtimeProjection).toHaveBeenCalledExactlyOnceWith({ retainedTerminalRunIds: [] })
     expect(result.observedHostIds).toEqual(['local', foreignHost.id])
     expect(result.sessions).toContainEqual(expect.objectContaining({ id: run.runId, processState: 'running' }))
     expect(result.runtimeEndpointWarnings).toEqual(expect.arrayContaining([

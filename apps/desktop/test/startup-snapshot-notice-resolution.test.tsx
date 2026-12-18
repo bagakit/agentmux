@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { AgentProviderRegistry } from '@agentmux/core'
-import type { AgentSessionNameMetadata, AppConfig, RuntimeEndpointWarning, RuntimeEvent, RuntimeSnapshot } from '../src/shared/contracts'
+import type { AgentSessionNameMetadata, AppConfig, ProviderCatalogObservation, RuntimeEndpointWarning, RuntimeEvent, RuntimeSnapshot } from '../src/shared/contracts'
 import type { AgentSessionHistoryDescriptor } from '@agentmux/core'
 import { api } from '../src/renderer/src/lib/api'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -373,7 +373,8 @@ async function fixture(bufferedEvent = false, overflow?: 'complete' | 'partial',
   }
   retained()
   return { settle, retained, warning, snapshot, restore: () => listener({ type: 'core', hostId: 'local', event: {
-    type: 'connection-state', state: 'restored', evidence: { source: 'run-process', observedAt: 2 }
+    type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' },
+    evidence: { source: 'agentmux', observedAt: 2 }
   } }) }
 }
 const candidates = () => complete().sessions.map(session => ({ ...session, agentSessionId: session.id, run: session.control.run }))
@@ -536,9 +537,16 @@ it('settles original Runtime facts while a Provider retry is pending without ano
   const catalog = new AgentProviderRegistry().catalog()
   let finish!: () => void
   const held = new Promise<void>(resolve => { finish = resolve })
+  const readCatalog = providerCatalogReader(catalog)
+  async function retryCatalog(options: { observation: true }): Promise<ProviderCatalogObservation>
+  async function retryCatalog(): Promise<ProviderCatalogObservation['catalog']>
+  async function retryCatalog(options?: { observation: true }) {
+    await held
+    return options ? readCatalog(options) : readCatalog()
+  }
   const assertRecovery = observeOriginalStartupRecovery()
   const providers = vi.mocked(api.providers.list).mockRejectedValueOnce(new Error('Original Provider lookup was unavailable'))
-    .mockImplementation((async () => { await held; return { catalog, warnings: [] } }) as typeof api.providers.list)
+    .mockImplementation(retryCatalog)
   vi.mocked(api.demands.list).mockRejectedValue(new Error('Independent Demand failure'))
   try {
     const f = await fixture()
@@ -552,6 +560,7 @@ it('settles original Runtime facts while a Provider retry is pending without ano
     const reads = f.snapshot.mock.calls.length
     await act(async () => finish())
     await vi.waitFor(() => expect(useAppStore.getState().providerCatalog).toEqual(catalog))
+    expect(useAppStore.getState().providerCatalogsByHost.local).toEqual(catalog)
     expect(f.snapshot).toHaveBeenCalledTimes(reads)
     expect(useAppStore.getState().errorNoticeContext).toBeNull()
     expect(useAppStore.getState().notificationEvents.map(record => record.message).join('\n')).toContain('Independent Demand failure')

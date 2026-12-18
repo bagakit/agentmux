@@ -16,7 +16,13 @@ import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresse
 import { editTabLabel } from './helpers/spatial-label-edit';
 import { agent } from './helpers/workface-control-fixture';
 import { deferred } from './helpers/deferred';
-const config: AppConfig = { version: 9, hosts: [{ id: 'host', kind: 'local', label: 'Local' }], executors: {}, workspaces: [{ id: 'resource', name: 'Project', hostId: 'host', path: _hygiene_fixturePath("project"), kind: 'folder' }], appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } };
+import { historySourcesReader } from './helpers/startup-observation-api-fixture';
+const project = { id: 'resource', name: 'Project', hostId: 'local', path: _hygiene_fixturePath("project"), kind: 'folder' } as const;
+const config: AppConfig = {
+  version: 9, hosts: [{ id: project.hostId, kind: 'local', label: 'Local' }], executors: {}, workspaces: [project],
+  appearance: { terminalTheme: 'graphite' },
+  browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } }
+};
 const original = useAppStore.getState(), directories: string[] = [], disposers: (() => void)[] = [];
 function workbench(name: string) { const tab = createWorkbenchTab('file', { regionId: 'file-region', kind: 'file', workspaceId: 'resource', path: 'research.md' }, name); return { config, sessions: [], tabs: { file: tab }, layouts: { resource: createWorkspaceLayout('group', ['file']) }, spaceZoneBindings: {}, spatialRequests: {} }; }
 let pendingSpatialWrite = false;
@@ -58,14 +64,14 @@ function splitWorkbench() {
   const work = workbench('Original');
   const file = addWorkbenchRegion(work.tabs.file, 'file-region', 'right',
     { regionId: 'notes-region', kind: 'file', workspaceId: 'resource', path: 'notes.md' });
-  const spaceId = directoryIdentity('host', config.workspaces[0]!.path);
+  const spaceId = directoryIdentity(project.hostId, project.path);
   file.space = { spaceId, zoneId: workspaceZoneId(spaceId, 'resource') };
   return { ...work, tabs: { file }, projectGroups: [] };
 }
 function aliasSession() {
   const session = agent('original-pane-alias');
-  return { ...session, hostId: 'host', workspacePath: config.workspaces[0]!.path,
-    control: { ...session.control, hostId: 'host', agentSessionId: 'original-core-session' } };
+  return { ...session, hostId: project.hostId, workspacePath: project.path,
+    control: { ...session.control, hostId: project.hostId, agentSessionId: 'original-core-session' } };
 }
 async function seedAlias(store: AgentMuxSpatialStateStore, session = aliasSession(), aliases = [session.id]) {
   const tabs = Object.fromEntries(aliases.map((alias, index) => {
@@ -249,11 +255,12 @@ describe('actual Desktop Store spatial cutover', () => {
   })
   it('maps exact canonical retirement metadata to its alias notice without removing the original surface', async () => {
     const source = aliasSession(), store = await fixture();
-    vi.spyOn(api.sessions, 'historySources').mockImplementation(async options => options?.observation
-      ? { sources: [{ agentSessionId: source.control.agentSessionId, hostId: source.control.hostId, state: 'retired' as const }], warnings: [] }
-      : [{ agentSessionId: source.control.agentSessionId, hostId: source.control.hostId, state: 'retired' as const }]);
+    vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader([
+      { agentSessionId: source.control.agentSessionId, hostId: source.control.hostId, state: 'retired' }
+    ]));
     await seedAlias(store);
     await vi.waitFor(() => expect(useAppStore.getState().error).toBeNull());
+    expect(api.sessions.historySources).toHaveBeenCalledWith({ observation: true, hostId: source.control.hostId });
     expect(useAppStore.getState().tabs['agent-tab-0']!.regions['agent-region-0']).toHaveProperty('sessionId', source.id);
   });
   it('keeps the exact canonical saved Session when another Host supplies the same SID in the cold snapshot', async () => {
@@ -290,14 +297,17 @@ describe('actual Desktop Store spatial cutover', () => {
     const persisted = partialize(useAppStore.getState());
     expect(persisted).not.toHaveProperty('restoredWorkbench');
     expect(persisted).not.toHaveProperty('spaceZoneBindings');
-    const surface = useAppStore.getState().tabs.file!.regions['file-region'], draft = { content: 'unsaved thought', dirty: true };
-    useAppStore.setState({ documents: { ...useAppStore.getState().documents, ['resource\0research.md']: draft as never } });
+    const surface = useAppStore.getState().tabs.file!.regions['file-region'];
+    const draft = { path: 'research.md', revision: 'original', content: 'unsaved thought' };
+    useAppStore.setState(state => ({ documents: { ...state.documents, ['resource\0research.md']: draft },
+      dirtyDocuments: { ...state.dirtyDocuments, ['resource\0research.md']: true } }));
     const changed = await editTabLabel(store, 'file', 'CLI title');
     expect(changed).toMatchObject({ applied: true, diskDurability: 'confirmed',
       record: { status: 'applied', target: { kind: 'tab', id: 'file' }, before: 'Canonical', actual: 'CLI title' } });
     await vi.waitFor(() => expect(useAppStore.getState().tabs.file?.name).toBe('CLI title'));
     expect(useAppStore.getState().tabs.file!.regions['file-region']).toBe(surface);
     expect(useAppStore.getState().documents['resource\0research.md']).toBe(draft);
+    expect(useAppStore.getState().dirtyDocuments['resource\0research.md']).toBe(true);
   });
   it('imports the original workbench only when Core has no document and writes later structural changes through the same owner', async () => {
     const store = await fixture(), work = workbench('Original');
@@ -323,8 +333,8 @@ describe('actual Desktop Store spatial cutover', () => {
     disposers.push(await useAppStore.getState().initialize());
     expect(useAppStore.getState().workbenchSaveWarning).toContain('has not been read');
     const live = useAppStore.getState().tabs.file!.regions['file-region'];
-    const draft = {content: 'thought retained during read failure', dirty: true};
-    useAppStore.setState({documents: {'resource\0research.md': draft as never}});
+    const draft = { path: 'research.md', revision: 'original', content: 'thought retained during read failure' };
+    useAppStore.setState({ documents: { 'resource\0research.md': draft }, dirtyDocuments: { 'resource\0research.md': true } });
     // New entities are a disjoint local edit; the unchanged stale title must not overwrite Core.
     useAppStore.getState().openLauncher({ workspaceId: 'resource', tabGroupId: 'group', reveal: false });
     const [note] = Object.values(useAppStore.getState().tabs).filter(tab => tab.id !== 'file');
@@ -340,6 +350,7 @@ describe('actual Desktop Store spatial cutover', () => {
     expect(saved.graph.layouts.resource!.groups[0]!.tabOrder).toEqual(['file', note!.id]);
     expect(useAppStore.getState().tabs.file!.regions['file-region']).toBe(live);
     expect(useAppStore.getState().documents['resource\0research.md']).toBe(draft);
+    expect(useAppStore.getState().dirtyDocuments['resource\0research.md']).toBe(true);
     expect(useAppStore.getState().workbenchSaveWarning).toBeNull();
     expect(useAppStore.persist.getOptions().partialize!(useAppStore.getState())).not.toHaveProperty('restoredWorkbench');
     expect(await editTabLabel(store, 'file', 'Later CLI title')).toMatchObject({
