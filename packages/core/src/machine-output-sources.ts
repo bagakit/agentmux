@@ -21,25 +21,33 @@ function childPath(root: string, path: string) {
   if (isAbsolute(path) && local && !isAbsolute(local) && local !== '..' && !local.startsWith('..' + sep)) return local
 }
 
+function uniqueFiles(files: OutputFile[]) {
+  const seen = new Set<string>()
+  return files.sort(newest).filter(file => {
+    const identity = file.ino ? JSON.stringify([file.dev, file.ino]) : file.path
+    if (seen.has(identity)) return false
+    seen.add(identity)
+    return true
+  })
+}
+
 /** Share a single physical read budget across Providers, returning unused capacity to busy peers. */
 export function selectOutputFiles(discovered: OutputDiscovery[]) {
-  const unique = new Set<string>(), providers = new Map<string, OutputFile[]>()
-  for (const file of discovered.flatMap(result => result.files).sort(newest)) {
-    const identity = file.ino ? JSON.stringify([file.dev, file.ino]) : file.path
-    if (unique.has(identity)) continue
-    unique.add(identity)
+  const unique = uniqueFiles(discovered.flatMap(result => result.files))
+  const providers = new Map<string, OutputFile[]>()
+  for (const file of unique) {
     const group = providers.get(file.provider.id) ?? []
     group.push(file)
     providers.set(file.provider.id, group)
   }
   const files: OutputFile[] = []
-  for (let index = 0; files.length < Math.min(unique.size, MAX_OUTPUT_FILES); index++) {
+  for (let index = 0; files.length < Math.min(unique.length, MAX_OUTPUT_FILES); index++) {
     for (const group of providers.values()) {
       const file = group[index]
       if (file && files.length < MAX_OUTPUT_FILES) files.push(file)
     }
   }
-  return { files, partial: discovered.some(result => result.partial) || unique.size > files.length }
+  return { files, partial: discovered.some(result => result.partial) || unique.length > files.length }
 }
 
 export function watchOutputRoot(provider: OutputProvider, configuredRoot: string, signal: AbortSignal) {
@@ -143,7 +151,8 @@ export function watchOutputRoot(provider: OutputProvider, configuredRoot: string
       return { files: [], partial: (error as NodeJS.ErrnoException).code !== 'ENOENT' }
     }
     signal.throwIfAborted()
-    const paths = new Set(hot), files: OutputFile[] = []
+    const paths = new Set(hot)
+    let files: OutputFile[] = []
     let partial = false
     const changed = Array.from(changes)
     changes.clear()
@@ -205,8 +214,8 @@ export function watchOutputRoot(provider: OutputProvider, configuredRoot: string
       }))
     }
     signal.throwIfAborted()
+    if (files.length > MAX_OUTPUT_FILES) files = uniqueFiles(files)
     if (files.length > MAX_OUTPUT_FILES) {
-      files.sort(newest)
       // A quiet next poll cannot certify that omitted activity has expired.
       omittedAt = Math.max(omittedAt, Math.min(now, files[MAX_OUTPUT_FILES]!.mtimeMs))
       files.length = MAX_OUTPUT_FILES
