@@ -3,7 +3,7 @@ import { feishuQuestionCard } from '../src/adapters/feishu/question-card.js'
 import { feishuReplyCard } from '../src/adapters/feishu/reply-card.js'
 import { createFeishuContextChannel } from '../src/human/feishu.js'
 import { createFeishuCliContextChannel } from '../src/human/feishu-cli.js'
-import { feishuMessageParts, feishuResourceType } from '../src/human/feishu-content.js'
+import { feishuMessageParts, feishuResources, feishuResourceType } from '../src/human/feishu-content.js'
 import { messagePage } from '../src/human/feishu-history.js'
 import { openHistoryWindow } from '../src/human/history.js'
 
@@ -214,13 +214,76 @@ it('retains literal button and code captions after a styled card exceeds the par
 })
 
 it('preserves the displayed body and native image keys when newer alternatives or fallbacks are blank', () => {
-  for (const fallback of [{}, {tag:'fallback_text',property:{content:''}}, {tag:'markdown',elements:[plain(' ')]}]) {
-    const {event,styled} = read({newBody:{elements:[]},body:{elements:[
+  for (const fallback of [{}, {tag:'img',img_key:'img_fallback'}, {tag:'fallback_text',property:{content:'&#x20;&nbsp;'}},
+    {tag:'markdown',content:'&#160;<br>'}, {tag:'markdown',elements:[plain(' ')]}]) {
+    const {event,styled} = read({newBody:{elements:[plain(' '),{tag:'br'}]},body:{elements:[
       {tag:'markdown_v1',property:{elements:[plain('A'),{tag:'img',img_key:'img_a'}]},fallback}
     ]}})
     expect(event.resources).toEqual(['img_a'])
     expect(feishuResourceType(event,'img_a')).toBe('image')
     expect(styled).toEqual([text('A'),{kind:'image',resourceId:'img_a'}])
+  }
+})
+
+it('selects a visible translation across card envelopes and never collects discarded branches', () => {
+  const image = {tag:'img',img_key:'img_report'}
+  const hidden = {tag:'img',img_key:'img_private'}
+  const blank = [plain(' '),{tag:'hr'},{tag:'markdown',content:'&nbsp;&#x20;<br/>'},
+    {tag:'button',text:plain(' '),behaviors:[{type:'callback',value:hidden}]},{tag:'img',img_key:'../invalid'}]
+  const report = [plain('Report'),image,image]
+  const variants = {zh_cn:blank,en_us:report,ja_jp:[hidden]}
+  for (const card of [
+    {i18n_elements:variants,elements:[hidden]},
+    {body:{tag:'body',property:{i18nElements:variants,elements:[hidden]}}},
+    {zh_cn:{body:{elements:blank}},en_us:{elements:report},ja_jp:{elements:[hidden]}},
+    {i18n_elements:{zh_cn:blank},elements:report},
+    {newBody:{elements:blank},body:{elements:report}}
+  ]) {
+    const {event,styled} = read(card)
+    const part = {kind:'image',resourceId:'img_report'}
+    expect(event.resources).toEqual(['img_report'])
+    expect(styled).toEqual([text('Report\n'),part,text('\n'),part])
+    expect(feishuMessageParts(event,true)).toEqual(styled)
+    expect(feishuResourceType(event,'img_report')).toBe('image')
+    expect(() => feishuResourceType({...event,resources:['img_private','img_report']},'img_private')).toThrow()
+  }
+})
+
+it('keeps image-only, form-only and table-only translations ahead of other languages', () => {
+  const image = {tag:'img',img_key:'img_first'}
+  const other = [plain('Other'),{tag:'img',img_key:'img_other'}]
+  const {event,styled} = read({i18n_elements:{en_us:other,zh_cn:[image]}})
+  expect(event.resources).toEqual(['img_first'])
+  expect(styled).toEqual([{kind:'image',resourceId:'img_first'}])
+  expect(feishuMessageParts({...event,resources:['img_other']},'styled')).toBeUndefined()
+  const field = {tag:'select_static',options:[{text:plain('Choice'),value:'private'}]}
+  const table = {tag:'table',columns:[{name:'Status'}],rows:[{Status:'Done'}]}
+  const result = read({elements:[{i18n_elements:{en_us:other,zh_cn:[field]}},{i18n_elements:{en_us:other,zh_cn:[table]}}]})
+  expect(result.event.resources).toBeUndefined()
+  expect(result.styled).toEqual([{...text('Choice'),style:{role:'action'}},text('\n'),
+    {kind:'table',header:['Status'],rows:[['Done']]}])
+})
+
+it('skips blank character references without decoding a visible reference twice', () => {
+  const {styled} = read({elements:[
+    {tag:'markdown',i18n_content:{zh_cn:'<br/>&nbsp;',en_us:'Report'}},
+    {tag:'markdown',property:{i18nElements:{zh_cn:[plain('&#xA0;')],en_us:[plain('Next')]}}},
+    {tag:'markdown',property:{i18nElements:{zh_cn:[plain('&amp;nbsp;')],en_us:[plain('Other')]}}},
+    {tag:'markdown',elements:[plain('&#x20;')],content:'Body'}
+  ]})
+  expect(styled).toEqual([{...text('Report'),format:'markdown'},text('\nNext\n&nbsp;\n'),{...text('Body'),format:'markdown'}])
+})
+
+it('stops inspecting translations after a visible preferred branch regardless of native key order', () => {
+  for (const size of [1,500]) {
+    let reads = 0
+    const inactive = Array.from({length:size},() => ({tag:'img',img_key:'img_other'}))
+    const i18n_elements = {get en_us() { reads++; return inactive },zh_cn:[{tag:'img',img_key:'img_selected'}]}
+    expect([...feishuResources('card',{i18n_elements}).keys()]).toEqual(['img_selected'])
+    const prose = Array.from({length:size},() => ({tag:'markdown',get content() { reads++; return 'Report' }}))
+    const body = {elements:[...prose,{tag:'img',img_key:'img_current'}]}
+    expect([...feishuResources('card',{body}).keys()]).toEqual(['img_current'])
+    expect(reads).toBe(0)
   }
 })
 
