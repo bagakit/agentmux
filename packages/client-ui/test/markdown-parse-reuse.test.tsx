@@ -97,3 +97,44 @@ it('keeps inert image labels and formulas readable without mounting a Capsule or
   expect(readConversationMarkdown(part).links).toEqual([])
   expect(open).not.toHaveBeenCalled()
 })
+
+it('reads the caption and links in the displayed order of an HTML table', async () => {
+  const part = { format: 'markdown' as const, text: [
+    '<table><caption><a href="https://example.org/summary">Report</a> summary</caption>',
+    '<tbody><tr><td><a href="https://example.org/details">Details</a></td></tr></tbody>',
+    '<thead><tr><th>Title</th></tr></thead></table>'
+  ].join('') }
+  const open = vi.fn(async (_href: string) => {})
+  await render(<ConversationFormattedText part={part} openLink={open} />)
+  expect(container.querySelector('table')?.textContent).toBe('Report summaryTitleDetails')
+  expect(readConversationMarkdown(part).text).toBe('Report summary\nTitle\nDetails')
+  expect(readConversationMarkdown(part).links).toEqual([
+    { text: 'Report', href: 'https://example.org/summary' },
+    { text: 'Details', href: 'https://example.org/details' }
+  ])
+  await act(async () => action('Report').click())
+  expect(open).toHaveBeenCalledWith('https://example.org/summary')
+  expect(markdownReadingGrammar.parse).toHaveBeenCalledTimes(1)
+})
+
+it('reuses each declared Markdown cell across reading, rendering and callback changes', async () => {
+  const part = {
+    header: ['*Key*', '**Value**'], markdownColumns: [1],
+    rows: [['**plain**', '**one**\n\n- [two](https://example.org/second)'], ['three', '`four`']]
+  }
+  const calls: string[] = []
+  for (const pass of ['first', 'next']) {
+    await render(<ConversationFormattedText part={part} openLink={async href => { calls.push(pass + href) }} />)
+    expect(container.querySelector('th strong, td:first-child strong')).toBeNull()
+    expect(container.querySelector('td strong')?.textContent).toBe('one')
+    expect(container.querySelector('td li [role=link]')?.textContent).toBe('two')
+    expect(readConversationMarkdown(part).text).toBe('*Key*\t**Value**\n**plain**\tone\ntwo\nthree\tfour')
+    expect(readConversationMarkdown(part).links).toEqual([{ text: 'two', href: 'https://example.org/second' }])
+  }
+  expect(markdownReadingGrammar.parse).toHaveBeenCalledTimes(2)
+  await act(async () => action('two').click())
+  expect(calls).toEqual(['nexthttps://example.org/second'])
+  await render(<ConversationFormattedText part={{ ...part, rows: [['**plain**', '*updated*']] }} openLink={async () => {}} />)
+  expect(container.querySelector('td em')?.textContent).toBe('updated')
+  expect(markdownReadingGrammar.parse).toHaveBeenCalledTimes(3)
+})
