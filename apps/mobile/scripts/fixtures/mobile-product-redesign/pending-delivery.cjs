@@ -347,12 +347,19 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     await checkOwner()
     const targets = await read(`[...document.querySelector(${JSON.stringify(actions)}).querySelectorAll('button')].map(node=>{
       const rect=node.getBoundingClientRect(), hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)
-      return {label:node.textContent.trim(),width:rect.width,height:rect.height,reachable:node.contains(hit)}
+      return {label:node.getAttribute('aria-label')||node.textContent.trim(),width:rect.width,height:rect.height,reachable:node.contains(hit)}
     })`)
     result.operations.push({ action: 'retained-input-targets', width, height, appearance, targets })
     for (const label of ['恢复原投递', '复制正文']) {
       const target = targets.find(item => item.label === label)
       assert.ok(target?.reachable && target.width >= 44 && target.height >= 44, `${label} is a distinct touch target at ${width}`)
+    }
+    if (width === 390) {
+      await read('window.copiedDiagnostic = null')
+      await button('复制正文', original)
+      await until('window.copiedDiagnostic')
+      assert.equal(await read('window.copiedDiagnostic'), waitingBody)
+      assertIdentity(stopped, await state(original))
     }
     if (width === 320) {
       const content = `${original} .mobile-delivery-details__content`
@@ -387,4 +394,23 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await capture('resumed-320-light')
   await checkOwner()
   result.operations.push({ action: 'resume-after-missing-stop-read', ref, calls: restored.calls.slice(calls.length), target: restored.target, draft: restored.editor.text })
+  const stopPoint = await read(`(()=>{
+    const controls = document.querySelector(${JSON.stringify(original)}).querySelectorAll('button')
+    const stop = [...controls].find(node=>node.textContent.trim()==='停止等待')
+    window.previousStop=stop
+    const rect=stop.getBoundingClientRect()
+    return {x:rect.x+rect.width/2,y:rect.y+rect.height/2,id:1}
+  })()`)
+  await cdp.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stopPoint] })
+  const successor = await read(`mobileProductScene.advancePendingWait(${JSON.stringify(waiting)})`)
+  await until('!window.previousStop.isConnected')
+  await cdp.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await read('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+  const afterRelease = await state(original)
+  assert.deepEqual(afterRelease.calls.slice(restored.calls.length).filter(call => effectCalls.test(call.method)), [], 'A prior touch cannot stop the successor')
+  await button('停止等待', original)
+  await until(`document.querySelector(${JSON.stringify(original)})?.dataset.kind==="stopped"`)
+  const stops = (await state(original)).calls.slice(restored.calls.length).filter(call => call.method === 'sdk.stopAgentInputWaiting')
+  assert.deepEqual(stops.map(call => call.params.ref), [successor])
+  result.operations.push({ action: 'wait-changed-during-touch', stopPoint, successor })
 }

@@ -78,14 +78,19 @@ function terminalInputReceipt(params: CapturedPrompt & { operationId: string; ex
 
 function capturedPendingDelivery(params: CapturedPrompt & { operationId: string; expectedRun: { runId: string } }): AgentInputSubmissionReceipt {
   const terminal = terminalInputReceipt(params), { key, ref } = terminal
+  if (nextPendingDelivery === 'not-applied') {
+    const claim = terminal.admission?.admission
+    if (claim?.transport !== 'pty') throw Error('Expected the original terminal admission')
+    claim.acknowledged = false
+    claim.notApplied = true
+  }
   const receipt: AgentInputSubmissionReceipt = nextPendingDelivery === 'waiting'
     ? { key, ref, persistence: 'confirmed', status: 'waiting', observation: 'owned', admission: null,
       control: { ref, state: 'enabled', at: terminal.control.at, waiting: { phase: 'runtime', reason: 'runtime-unavailable', wake: 'runtime-restored',
         failure: { name: 'AgentMuxError', code: 'ORIGINAL_INPUT_RUNTIME_UNAVAILABLE', message: '本次输入还在等待原 Runtime 的连接。',
           detail: '连接恢复后，Core 继续核对这条原消息的输入环境和精确运行身份。原正文和已编辑的后续草稿保持可用。' } } } }
     : nextPendingDelivery === 'not-applied'
-      ? { key, ref, persistence: 'confirmed', status: 'not-applied', observation: 'closed', admission: null,
-        control: { ref, state: 'enabled', at: terminal.control.at } }
+      ? { ...terminal, status: 'not-applied' }
       : { ...terminal, status: 'unknown', admission: null,
       admissionFailure: { name: 'AgentMuxError', code: 'ORIGINAL_INPUT_ADMISSION_UNCONFIRMED', message: '原投递已经获得派发资格，回执尚未读到。' } }
   pendingDeliveries.set(params.operationId, { prompt: structuredClone(params), receipt })
@@ -1142,6 +1147,14 @@ function Scene() {
     },
     omitNextPendingObservation: () => { omitPendingObservation = true },
     pendingDeliverySaved: async () => (await getDeviceWorkface().preparePageReload())(),
+    advancePendingWait: (operationId: string) => {
+      const current = pendingDeliveries.get(operationId)
+      if (current?.receipt.status !== 'waiting') throw Error('Expected an existing wait')
+      const ref = { ...current.receipt.ref, waitGeneration: current.receipt.ref.waitGeneration + 1 }
+      current.receipt = { ...current.receipt, ref, control: { ...current.receipt.control, ref } }
+      for (const listener of listeners) listener({ type: 'agent-input', receipt: current.receipt })
+      return ref
+    },
     confirmPendingDelivery: (operationId: string) => {
       const current = pendingDeliveries.get(operationId)
       if (!pendingDeliveryFixture || current?.receipt.status !== 'unknown') throw Error('The original controlled input must already be dispatch-authorized')
