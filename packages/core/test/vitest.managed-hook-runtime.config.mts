@@ -4,13 +4,18 @@ import { createHash } from 'node:crypto'
 import { defineConfig } from 'vitest/config'
 
 export const managedHookRuntimeMutants = {
+  'sweep-unrelated-generations': {
+    from: 'if (uses.length && !retired.size && !reconcile) return',
+    to: 'if (false) return',
+    test: 'releases only the confirmed interpreter'
+  },
   'source-paths': {
-    from: '    return { ...interpreter, runnerPath }',
+    from: '    return { ...admission, nodePath: join(directory, value.interpreter.executable), runnerPath }',
     to: '    return { nodePath: source!.executablePath, runnerPath: source!.workerPath }',
     test: 'runs the real bundled worker'
   },
   'unretained-worker': {
-    from: "    const runnerPath = await publishWorker(join(root, 'workers'), value)",
+    from: '    const runnerPath = await sharePublication(workerPublications, join(workers, value.workerIdentity), () => publishWorker(workers, value))',
     to: '    const runnerPath = source!.workerPath',
     test: 'runs the real bundled worker'
   },
@@ -33,6 +38,31 @@ export const managedHookRuntimeMutants = {
     from: "publishInterpreter(join(root, 'interpreters'), value.interpreter)",
     to: "publishInterpreter(join(root, 'interpreters', value.workerIdentity), value.interpreter)",
     test: 'retains both immutable worker revisions'
+  },
+  'worker-per-run': {
+    from: 'sharePublication(workerPublications, join(workers, value.workerIdentity),',
+    to: 'sharePublication(workerPublications, key,',
+    test: 'shares cold and warm publication work across 8 independent Runs'
+  },
+  'rescan-per-run': {
+    from: 'const admitted = await admitExistingInterpreter(current.directory, interpreter, use)',
+    to: 'const admitted = null',
+    test: 'shares cold and warm publication work across 8 independent Runs'
+  },
+  'borrow-run-admission': {
+    from: 'const admitted = await admitExistingInterpreter(current.directory, interpreter, use)',
+    to: 'const admitted = current',
+    test: 'shares cold and warm publication work across 8 independent Runs'
+  },
+  'ignore-retired-directory': {
+    from: "if ((error as NodeJS.ErrnoException).code === 'EINVAL' &&",
+    to: 'if (false &&',
+    test: 'retries admission after concurrent removal with EINVAL'
+  },
+  'skip-cold-publication-lock': {
+    from: 'const claim = use && await claimColdPublication(parent, interpreter.identity)',
+    to: 'const claim = false ? await claimColdPublication(parent, interpreter.identity) : undefined',
+    test: 'publishes one managed generation for two cold processes'
   }
 } as const
 
