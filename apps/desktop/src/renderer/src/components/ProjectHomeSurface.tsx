@@ -20,6 +20,7 @@ import { useTopicSessionPaths, useTopicSessions } from '../lib/topic-session-sub
 import { openProjectBranches } from '../lib/project-branch-navigation'
 import { openTopicDirectory } from '../lib/topic-directory-navigation'
 import { useWorkspaceBranches } from '../hooks/useWorkspaceBranches'
+import { usePathDisplay } from '../hooks/usePathDisplay'
 import { useAppStore, type AppState } from '../store'
 import { newTopicTitle, useProjectTopicCreation } from '../hooks/useProjectTopicCreation'
 import { WindowSidebarLayoutContext } from './TopRowChrome'
@@ -37,6 +38,7 @@ const ResumeIcon = semanticIconComponent('action.resume-session')
 
 // The global directory has no selected Project and no implicit write target.
 export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: WorkspaceRecord }) {
+  const displayPath = usePathDisplay()
   const catalog = useDesktopProjectCatalog()
   const config = useAppStore(state => state.config)
   const reportError = useAppStore(state => state.reportError)
@@ -78,7 +80,7 @@ export function AllTopicsHome({ scratchWorkspace }: { scratchWorkspace: Workspac
           else if (zoneId && project.zoneIds.includes(zoneId)) void focusProjectZone(spaceId, zoneId)
           else reportError(new Error('The original project directory is unavailable. Choose a confirmed Topic from the directory.'))
         }
-        const location = `${hostLabels.get(project.hostId) || project.hostId} · ${project.directoryPath}`
+        const location = `${hostLabels.get(project.hostId) || project.hostId} · ${displayPath(project.directoryPath, project.hostId)}`
         return <section className="project-home__card" key={spaceId} aria-label={name}>
           <button type="button" className="project-home__recent-item" onClick={open} title={location}>
             <span className="project-home__recent-icon"><FolderIcon size={15} aria-hidden="true" /></span>
@@ -102,6 +104,7 @@ type ProjectHomeSurfaceProps = {
 }
 
 export function ProjectHomeSurface({ category, scratchWorkspace, visible = true }: ProjectHomeSurfaceProps) {
+  const displayPath = usePathDisplay()
   const config = useAppStore(state => state.config)
   const { topics, complete: topicsKnown, discoveryError: topicDiscoveryError } = useTopicDirectorySnapshot(scratchWorkspace)
   const { creating, createTopic: requestCreation } = useProjectTopicCreation(scratchWorkspace, category.spaceId)
@@ -151,13 +154,14 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
   const recoveryCandidate = recovery?.candidate
   const positions = useProjectOpenTabs(project)
   const hasPins = useAppStore(state => Boolean(folder && state.pinnedItems[folder.id]?.length))
-  const { snapshot: branchSnapshot } = useWorkspaceBranches(workspaceId ?? null, visible)
+  const { snapshot: branchSnapshot, error: branchError, refresh: refreshBranches } = useWorkspaceBranches(workspaceId ?? null, visible)
   const hasGit = branchSnapshot?.kind === 'git-repository'
   const count = topicList.length + directories.length
   const hasTopics = count > 0
   const chooseTopic = hasTopics && !lead && !recovery
   const waitingForTopics = !topicsKnown && !hasTopics && !recovery
-  const firstTopic = topicsKnown && !hasTopics && !positions.length && !hasPins && !hasGit
+  const firstTopic = topicsKnown && !hasTopics && !positions.length && !hasPins &&
+    (!workspaceId || !branchError && branchSnapshot?.kind === 'not-a-git-repository')
   const leadState = waitingForTopics ? (topicDiscoveryError ? 'error' : 'unknown') :
     recovery ? 'recovery' : lead ? (lead.active ? 'active' : 'recent') : firstTopic ? 'empty' : null
   const recoveryKey = recoveryCandidate && JSON.stringify([recoveryCandidate.hostId, recoveryCandidate.workspacePath,
@@ -243,13 +247,17 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
         <h1>{category.title}</h1>
         <div className="project-home__hero-meta">
           <span>{hostLabel}</span>
-          <span title={category.directoryPath}>{category.directoryPath}</span>
+          <span title={category.directoryPath}>{displayPath(category.directoryPath, category.hostId)}</span>
           {!topicsKnown && !waitingForTopics ? <span>Topic count unavailable</span> : null}
           {topicsKnown && hasTopics ? <span>{count} {count === 1 ? 'Topic' : 'Topics'}</span> : null}
         </div>
       </div>
     </header>
     {category.readError ? <p className="project-home__notice" role="status">Project description is temporarily unavailable. Existing Topics and drafts remain available.</p> : null}
+    {branchError ? <p className="project-home__notice" role="status">
+      Git status unavailable. {branchError}{' '}
+      <Button type="button" aria-label="Retry Git discovery" onClick={() => void refreshBranches()}>Retry Git</Button>
+    </p> : null}
     {topicDiscoveryError && !waitingForTopics ? <p className="project-home__notice" role="status" data-directory-feedback>Topics could not be refreshed: {topicDiscoveryError}. Existing Topics and drafts remain available. <Button type="button" aria-label="Retry Topics" onClick={() => void retryTopicDiscovery()}>Retry Topics</Button></p> : null}
     {topicReadErrors.length && !topicDiscoveryError ? <p className="project-home__notice" role="status">
       {topicReadErrors.length === 1 ? `A Topic directory could not be confirmed: ${topicReadErrors[0]}.` : `${topicReadErrors.length} Topic directories could not be confirmed.`}
