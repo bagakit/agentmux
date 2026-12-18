@@ -387,3 +387,22 @@ it('public usage helper also projects a standalone reader and rejects a mismatch
   await expect(readAgentSessionHistory(reader, input)).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
   await f.unchanged()
 })
+
+it('pins the Claude lookup behind a busy page to the retained main session instead of the file name', async () => {
+  const at = Date.now()
+  const assistant = (id: string, tokens: number) => ({
+    type: 'assistant', uuid: id, sessionId: nativeSessionId, timestamp: new Date(at - 1000).toISOString(),
+    message: { id, role: 'assistant', usage: { output_tokens: tokens }, content: [] }
+  })
+  const f = await fixture('claude', [
+    { ...assistant('foreign', 1200), sessionId: 'original' },
+    assistant('earlier', 12),
+    { ...assistant('branch', 900), isSidechain: true },
+    ...Array.from({ length: 4 }, (_, index) => ({ type: 'user', sessionId: nativeSessionId,
+      uuid: 'question-' + index, message: { role: 'user', content: 'input' } })),
+    assistant('latest', 3)
+  ])
+  const report = await f.rpc.call('agent.history', { ...f.reference, source: 'native', kind: 'model-usage', limit: 3 })
+  expect(report.modelUsage?.responses.map(r => r.outputTokens)).toEqual([12, 3])
+  await f.unchanged()
+})
