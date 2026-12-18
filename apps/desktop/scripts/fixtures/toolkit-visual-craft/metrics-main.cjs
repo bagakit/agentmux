@@ -146,6 +146,9 @@ app.whenReady().then(async () => {
     win.webContents.sendInputEvent({type:'keyUp',keyCode:'Left'})
     await waitUntil("document.querySelector('.usage-speed [data-sample-state=selected]')?.textContent.includes('62 tok/s')")
     await capture('toolkit-speed-narrow.png', 420, 760, 'dark', 'narrow-speed')
+    await read("document.querySelector('.usage-rates').scrollIntoView({ block: 'center' })")
+    await waitUntil("document.querySelector('.usage-rates')?.textContent.includes('No matching engine timing')")
+    await capture('toolkit-speed-coverage.png', 420, 760, 'dark', 'coverage')
     await fs.writeFile(path.join(evidence, stage + '-scene.json'), JSON.stringify({ completed: true, frames }, null, 2))
     win.destroy(); app.exit(0)
   } catch (error) {

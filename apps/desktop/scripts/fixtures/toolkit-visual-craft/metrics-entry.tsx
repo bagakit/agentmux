@@ -68,7 +68,7 @@ api.deviceManagement.ls = async () => ({ hostId: 'local', mobileAccess: { state:
 ] })
 let showUsage = false
 const responses = usageSample(now)
-const sampledAt = responses.at(-1)!.at + 12 * 3_600_000
+const sampledAt = responses.at(-1)!.at + 3 * 60000
 const turn = usageTurnFixture('active', sampledAt, 2000, [
   200, 252, 322, 400, 484, 562, 654, 738, 812, 876, 944, 1030, 1140, 1258, 1364, 1484, 1604, 1736, 1826
 ])
@@ -77,7 +77,9 @@ api.sessions.readHistory = async reference => ({
   ...reference, source: 'native', revision: 'test-version', availability: 'available', order: 'chronological-page', budgetBytes: 131072,
   nativeSource: { providerId: 'codex', nativeSessionId: 'native-source' }, nextCursor: null, items: [],
   kind: 'model-usage', modelUsage: {
-    observedAt: sampledAt, truncated: true, responses,
+    observedAt: sampledAt, truncated: true, responses: [...responses.slice(2),
+      { at: sampledAt - 60000, model: responses.at(-1)!.model, outputTokens: 420, inputTokens: 7200, cachedInputTokens: 4800 },
+      { at: sampledAt - 2000, model: responses.at(-1)!.model, outputTokens: 1826, inputTokens: 10800, cachedInputTokens: 9600 }],
     ...(showUsage ? { turn } : {}),
     completed: { id: 'turn', outputTokens: 420, durationMs: 20000, decode: { measuredTokens: 245, measuredMs: 5000 }, at: sampledAt - 60000 }
   }
