@@ -250,6 +250,41 @@ it('reports visible preview and save progress independently and keeps each failu
   expect(messages('alert')).toEqual([])
 })
 
+it('keeps the original usable during a save and ignores a superseded thumbnail failure', async () => {
+  const observer = viewport()
+  const thumbnail = Promise.withResolvers<UserContextResultMap['context.resource']>()
+  const saving = Promise.withResolvers<UserContextResultMap['context.resource']>()
+  const original = Promise.withResolvers<UserContextResultMap['context.resource']>()
+  read.mockReturnValueOnce(thumbnail.promise).mockReturnValueOnce(saving.promise).mockReturnValueOnce(original.promise)
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:original')
+  await previewRows([photo(1)])
+  await observer.enter()
+  await dom.click('[aria-label="Save photo.png"]')
+  await dom.click('.hi-resource [aria-expanded]')
+  expect(vi.mocked(api.userContext.call).mock.calls).toEqual([
+    ['context.resource', { ...input(1), purpose: 'preview' }], ['context.resource', input(1)], ['context.resource', input(1)]
+  ])
+  expect(dom.container.querySelectorAll('.hi-resource button:disabled')).toHaveLength(2)
+  expect(dom.container.querySelector('.hi-resource [role=status]')?.textContent).toMatch(/original/i)
+  await act(async () => original.resolve(data(1)))
+  await act(async () => thumbnail.reject(Error('Late failure')))
+  expect(dom.container.querySelector('.hi-resource [role=status]')?.textContent).toMatch(/sav/i)
+  expect(dom.container.querySelector('[role=alert]')).toBeNull()
+  expect(dom.container.querySelector('img')?.src).toBe('blob:original')
+  await act(async () => saving.reject(Error('Offline')))
+  expect(dom.container.querySelector('[role=alert]')?.textContent).toContain('Offline')
+  expect(dom.container.querySelector('img')?.src).toBe('blob:original')
+  expect(dom.container.querySelector('.hi-resource [role=status]')).toBeNull()
+})
+
+it('reports only the failed save for a file without a preview', async () => {
+  read.mockRejectedValueOnce(Object.assign(Error('Source access denied'), { code: 'CONTROL_PERMISSION_DENIED' }))
+  await render([{ ...photo(1), kind: 'file', parts: [{ kind: 'file', resourceId: 'photo', name: 'report.pdf' }] }])
+  await dom.click('[aria-label="Save report.pdf"]')
+  expect([...dom.container.querySelectorAll('[role=alert]')].map(node => node.textContent))
+    .toEqual([expect.stringMatching(/sav.*Source access denied/i)])
+})
+
 it('automatically shares the exact visible thumbnail across views and reads the original only when enlarged', async () => {
   const observer = viewport()
   const url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:small')
@@ -280,13 +315,41 @@ it('bounds a 100-image burst and retires waiting rows when they leave the viewpo
   expect(observer.observed.size).toBe(100)
   await observer.enter()
   expect(read).toHaveBeenCalledTimes(3)
+  expect(dom.container.querySelectorAll('.hi-resource [role=status]')).toHaveLength(3)
   await observer.enter(false)
   await act(async () => { for (const done of finish.splice(0)) done() })
   expect(read).toHaveBeenCalledTimes(3)
+  expect(dom.container.querySelectorAll('.hi-resource [role=status]')).toHaveLength(0)
   await observer.enter(true, [...observer.observed.keys()].slice(-1))
   expect(read).toHaveBeenCalledTimes(4)
   expect(vi.mocked(api.userContext.call).mock.calls.at(-1)).toEqual(['context.resource', { ...input(100), purpose: 'preview' }])
   await act(async () => { for (const done of finish.splice(0)) done() })
+})
+
+it('shares progress only with visible duplicates and resumes one queued preview on a metered connection', async () => {
+  vi.stubGlobal('navigator', { ...navigator, connection: { saveData: true } })
+  const observer = viewport()
+  const first = Promise.withResolvers<UserContextResultMap['context.resource']>()
+  const second = Promise.withResolvers<UserContextResultMap['context.resource']>()
+  read.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:small')
+  await previewRows([photo(1), photo(1), photo(2), ...Array.from({ length: 100 }, () => photo(1))])
+  const targets = [...observer.observed.keys()]
+  await observer.enter(true, targets.slice(0, 1))
+  const progress = () => dom.container.querySelectorAll('.hi-resource [role=status]')
+  expect(progress()).toHaveLength(1)
+  await observer.enter(true, targets.slice(1, 3))
+  expect(read).toHaveBeenCalledOnce()
+  expect(progress()).toHaveLength(2)
+  await act(async () => first.resolve({ ...data(1), purpose: 'preview' }))
+  expect(dom.container.querySelectorAll('[data-thumbnail] img')).toHaveLength(2)
+  expect(progress()).toHaveLength(1)
+  expect(targets[2]!.contains(progress()[0]!)).toBe(true)
+  expect(vi.mocked(api.userContext.call).mock.calls).toEqual([1, 2].map(sequence =>
+    ['context.resource', { ...input(sequence), purpose: 'preview' }]))
+  await act(async () => second.reject(Error('Offline')))
+  expect(progress()).toHaveLength(0)
+  expect(dom.container.querySelectorAll('.hi-resource [role=alert]')).toHaveLength(1)
 })
 
 it('keeps already visible images on transient failures, but retires them when a resource is denied', async () => {
