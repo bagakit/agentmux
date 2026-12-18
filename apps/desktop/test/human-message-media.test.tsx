@@ -9,6 +9,7 @@ import { MessageMediaSession, MessageMediaScope, mediaRevision, messageLinks } f
 import { MessageTimeline } from '../src/renderer/src/components/human-context/MessageTimeline'
 import type { Message } from '../src/renderer/src/components/human-context/inboxPages'
 import { composerDOM } from './helpers/composer-dom-fixture'
+import { deferred } from './helpers/deferred'
 
 afterEach(() => { vi.unstubAllGlobals() })
 const dom = composerDOM()
@@ -220,8 +221,8 @@ it('keeps an expanded history gallery local and observes withdrawals from the sa
 
 it('reports visible preview and save progress independently and keeps each failure until its own retry', async () => {
   const observer = viewport()
-  const thumbnail = Promise.withResolvers<UserContextResultMap['context.resource']>()
-  const saving = Promise.withResolvers<UserContextResultMap['context.resource']>()
+  const thumbnail = deferred<UserContextResultMap['context.resource']>()
+  const saving = deferred<UserContextResultMap['context.resource']>()
   read.mockReturnValueOnce(thumbnail.promise).mockReturnValueOnce(saving.promise)
   const messages = (role: string) => [...dom.container.querySelectorAll(`.hi-resource [role=${role}]`)].map(node => node.textContent)
   const save = '[aria-label="Save photo.png"]'
@@ -252,9 +253,9 @@ it('reports visible preview and save progress independently and keeps each failu
 
 it('keeps the original usable during a save and ignores a superseded thumbnail failure', async () => {
   const observer = viewport()
-  const thumbnail = Promise.withResolvers<UserContextResultMap['context.resource']>()
-  const saving = Promise.withResolvers<UserContextResultMap['context.resource']>()
-  const original = Promise.withResolvers<UserContextResultMap['context.resource']>()
+  const thumbnail = deferred<UserContextResultMap['context.resource']>()
+  const saving = deferred<UserContextResultMap['context.resource']>()
+  const original = deferred<UserContextResultMap['context.resource']>()
   read.mockReturnValueOnce(thumbnail.promise).mockReturnValueOnce(saving.promise).mockReturnValueOnce(original.promise)
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:original')
   await previewRows([photo(1)])
@@ -314,8 +315,8 @@ it('bounds a 100-image burst and retires waiting rows when they leave the viewpo
   await previewRows(Array.from({ length: 100 }, (_, index) => photo(index + 1)))
   expect(observer.observed.size).toBe(100)
   await observer.enter()
-  expect(read).toHaveBeenCalledTimes(3)
-  expect(dom.container.querySelectorAll('.hi-resource [role=status]')).toHaveLength(3)
+  expect.soft(read).toHaveBeenCalledTimes(3)
+  expect.soft(dom.container.querySelectorAll('.hi-resource [role=status]')).toHaveLength(3)
   await observer.enter(false)
   await act(async () => { for (const done of finish.splice(0)) done() })
   expect(read).toHaveBeenCalledTimes(3)
@@ -329,8 +330,8 @@ it('bounds a 100-image burst and retires waiting rows when they leave the viewpo
 it('shares progress only with visible duplicates and resumes one queued preview on a metered connection', async () => {
   vi.stubGlobal('navigator', { ...navigator, connection: { saveData: true } })
   const observer = viewport()
-  const first = Promise.withResolvers<UserContextResultMap['context.resource']>()
-  const second = Promise.withResolvers<UserContextResultMap['context.resource']>()
+  const first = deferred<UserContextResultMap['context.resource']>()
+  const second = deferred<UserContextResultMap['context.resource']>()
   read.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:small')
   await previewRows([photo(1), photo(1), photo(2), ...Array.from({ length: 100 }, () => photo(1))])
