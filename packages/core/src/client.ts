@@ -239,7 +239,7 @@ import { agentCreationNotAppliedError, finishAgentCreationCleanup } from './agen
 import { parseSessionHistoryResourceOptions, SESSION_HISTORY_IMAGE_MAX_BYTES } from './session-history-resource.js'
 import { readRecordedFile, readRecordedImage, readRecordedMarkdownImage } from './session-history-resource-read.js'
 import { nativeContentSnapshotBacking, nativeContentSnapshotBacked, isNativeContentReference, nativeContentNeedsRevalidation, readNativeContentResource, revalidateNativeContentReference } from './native-history-content.js'
-import { isUserMessageHistoryRead, readAgentSessionHistory, type AgentSessionHistoryReadInput, type AgentSessionHistoryReadPage } from './session-history-reader.js'
+import { isUserMessageHistoryRead, readAgentSessionHistory, type AgentSessionHistoryReadInput, type AgentSessionHistoryReadPage, type NativeUsagePage } from './session-history-reader.js'
 import { deriveAgentSessionId, mintAgentSessionId } from './agent-session-id.js'
 import { AgentMuxFileAgentSessionStore, AgentMuxSessionDurabilityError, loadAgentSessionMetadata, loadSessionHistorySources, type AgentMuxAgentSessionStore, type AgentMuxMetadataTimelineResult, type AgentMuxLifecycleReservation, type AgentMuxPreparedCreation } from './agent-session-store.js';
 import { normalizeAgentInteractionRequest, parseAgentCreationSpatialIntent } from "./agent-session-codec.js";
@@ -252,6 +252,7 @@ import { type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult }
 import { type AgentMuxContinuityControlInput, type AgentMuxContinuityControlResult } from './agent-session-recovery/control-contract.js'
 import type { AgentMuxContinuityLaunchInput, AgentMuxContinuityMessageInput } from './agent-session-recovery/continuity-contract.js'
 import { normalizePromptInputIntent } from './prompt-submission-record.js'
+import { earlierUsageResponses } from './model-usage-history.js'
 import { decodeTimings } from './decode-timing.js'
 import { AgentHookServer, type AgentLifecycleHookBinding as AgentHookBinding } from './hook-server.js'
 import { AgentManagedHookInstaller, type AgentHostExecutorHookTarget, type AgentHostExecutorHookResult, type AgentManagedHookInspection, type AgentManagedHookPlan } from './managed-hook-installer.js'
@@ -5096,7 +5097,7 @@ export class AgentMuxClient {
 
   private async readSessionHistoryPage(agentSessionId: string, options: AgentSessionHistoryPageOptions,
     originalSource?: AgentSessionHistorySource, purpose: 'history' | 'conversation' | 'model-usage' | { cursor: string; messageIds: readonly string[] } = 'history',
-    conversationRead?: ConversationNativeRead, priority: ProviderReadPriority = 'ordinary', deferIfBusy = false): Promise<AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords' | 'revisionedIds'>> {
+    conversationRead?: ConversationNativeRead, priority: ProviderReadPriority = 'ordinary', deferIfBusy = false): Promise<NativeUsagePage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords' | 'revisionedIds'>> {
     if (this.providerReadsDisposed) {
       throw new AgentMuxError('History reading client was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
     }
@@ -5151,11 +5152,12 @@ export class AgentMuxClient {
         ? { source, items: await read(provider.readNativeMessageCandidates!({ ...context, ...purpose })), nextCursor: null }
         : await read(provider.readSessionHistoryPage(context))
       controller.signal.throwIfAborted()
-      await read(binding.assertCurrent())
       const normalized = normalizeSessionHistoryPage(source, page, limit)
       // Usage needs the verified native counts and tool boundaries only. Input adoption,
       // notification delivery and queue settlement belong to ordinary history consumers.
-      if (purpose === 'model-usage') return { agentSessionId, sourceHostId: binding.sourceHostId, ...normalized }
+      const earlierResponses = purpose === 'model-usage' ? await earlierUsageResponses(context, normalized) : undefined
+      await read(binding.assertCurrent())
+      if (earlierResponses) return { agentSessionId, sourceHostId: binding.sourceHostId, ...normalized, earlierResponses }
       const nativeInputCoverage = page.items.length === normalized.items.length && page.items.every((item, index) =>
         isDeepStrictEqual(item.conversation?.nativeInput, normalized.items[index]?.conversation?.nativeInput))
       const items = await read(confirmNativeInputAdoptions(normalized.items, { hostId: binding.sourceHostId, agentSessionId }, source,

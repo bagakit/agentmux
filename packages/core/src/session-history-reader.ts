@@ -3,7 +3,7 @@ import { AgentMuxError } from './errors.js'
 import type { AgentMuxClient } from './client.js'
 import type { AgentSessionHistoryItem, AgentTimelineItem, AgentSessionHistorySource, AgentSessionHistoryDescriptor, AgentCapturedTimelineRead, AgentCapturedTimelinePage, AgentSessionHistoryPage, AgentSessionHistoryPageOptions } from './types.js'
 import { readAgentSessionHistoryQuery } from './session-history-query.js'
-import { observeModelUsage } from './model-usage.js'
+import { observeModelUsage, type AgentModelUsage } from './model-usage.js'
 import { latestFollowUpReply } from './agent-follow-up-prompts.js'
 import type { AgentPromptInputKey } from './agent-prompt-condition.js'
 import type { AgentInputMoteSource } from './mote/input-source.js'
@@ -12,10 +12,11 @@ export * from './session-history-read-codec.js'
 import { validateSessionHistoryReadInput, isSessionHistoryQuery, type AgentSessionContextReference, type AgentSessionHistoryReadInput, type AgentSessionHistoryReadPage, type AgentSessionHistoryReadEntry } from './session-history-read-codec.js'
 
 export type AgentSessionHistoryReader = Pick<AgentMuxClient, 'sessionHistorySources' | 'sessionTimeline' | 'sessionHistoryPage' | 'sessionHistoryResource'>
+export type NativeUsagePage = AgentSessionHistoryPage & { earlierResponses?: AgentModelUsage['responses'] }
 type Reader = Pick<AgentSessionHistoryReader, 'sessionHistorySources' | 'sessionTimeline' | 'sessionHistoryPage'> & Partial<Pick<AgentSessionHistoryReader, 'sessionHistoryResource'>> & Partial<Pick<AgentMuxClient, 'readAgentSessionHistory'>>
 /** Host-local owner port, never a wire parameter or caller-supplied source fact. */
 export type AgentSessionHistoryReadContext = { signal?: AbortSignal; resolveSource?: (agentSessionId: string) => Promise<AgentSessionHistoryDescriptor>; readCapturedHistory?: (agentSessionId: string, input?: AgentCapturedTimelineRead) => Promise<AgentCapturedTimelinePage>
-  readPinnedNativeHistory?: (agentSessionId: string, options: AgentSessionHistoryPageOptions, source: AgentSessionHistorySource) => Promise<AgentSessionHistoryPage>
+  readPinnedNativeHistory?: (agentSessionId: string, options: AgentSessionHistoryPageOptions, source: AgentSessionHistorySource) => Promise<NativeUsagePage>
   readMoteInputSource?: (key: AgentPromptInputKey) => Promise<AgentInputMoteSource | undefined>
   qualifyFollowUp?: (item: AgentSessionHistoryItem, source: AgentSessionHistorySource, atHead: boolean) => Promise<boolean>
 }
@@ -76,7 +77,7 @@ export async function readAgentSessionHistory(client: Reader, input: AgentSessio
       limit: cursor.nativeLimit ?? limit, ...(cursor.nativeCursor === undefined ? {} : { cursor: cursor.nativeCursor }), ...(options.signal ? { signal: options.signal } : {})
     }
     const handle = descriptor.history?.nativeHandle
-    let page: AgentSessionHistoryPage
+    let page: NativeUsagePage
     if (input.kind === 'model-usage' && options.readPinnedNativeHistory) {
       if (handle?.kind !== 'provider') return fail('The original native usage source is unconfirmed.', 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE')
       page = await options.readPinnedNativeHistory(input.agentSessionId, query, { providerId: handle.providerId, nativeSessionId: handle.sessionId })
@@ -88,6 +89,17 @@ export async function readAgentSessionHistory(client: Reader, input: AgentSessio
     if (input.kind === 'model-usage') {
       options.signal?.throwIfAborted()
       const modelUsage = observeModelUsage(page.items, page.nextCursor !== null, Date.now())
+      if (options.readPinnedNativeHistory && page.earlierResponses?.length) {
+        // Keep the newest receipts within the original wire budget.
+        let available = (input.maxBytes ?? 64 * 1024) - 2048 - Buffer.byteLength(JSON.stringify(modelUsage))
+        let included = 0
+        for (const receipt of page.earlierResponses) {
+          available -= Buffer.byteLength(JSON.stringify(receipt)) + 1
+          if (available < 0) break
+          included++
+        }
+        modelUsage.responses.unshift(...page.earlierResponses.slice(0, included).reverse())
+      }
       const result: AgentSessionHistoryReadPage = {
         hostId: input.hostId, sourceHostId: descriptor.hostId, agentSessionId: input.agentSessionId,
         source: 'native', nativeSource: page.source, kind: input.kind, availability: 'available',

@@ -1,5 +1,6 @@
 import type { AgentExecutorConfig } from './types.js'
 import { outputProviders, type OutputSource } from '@agentmux/providers/machine-output'
+import { MAX_USAGE_SCAN_BYTES } from './model-usage-history.js'
 import { decodeTimings } from './decode-timing.js'
 import { NativeJsonlHistoryReader } from './native-jsonl-history-reader.js'
 import { selectOutputFiles, watchOutputRoot, type OutputFile } from './machine-output-sources.js'
@@ -9,11 +10,10 @@ import { SESSION_HISTORY_MAX_PAGE_BYTES } from './session-history.js'
 const MAX_REPORTS = 2048
 // Separate the size of one materialized line from the amount of history
 // between two receipts. Share additional lookback across the whole poll.
-const MAX_LOOKBACK = 32 * 1024 * 1024
-const EXTRA_LOOKBACK_PER_POLL = 2 * MAX_LOOKBACK
+const EXTRA_LOOKBACK_PER_POLL = 2 * MAX_USAGE_SCAN_BYTES
 
 type Fact = Exclude<ReturnType<OutputSource['project']>, undefined>
-type Amount = Omit<NonNullable<Fact>, 'responseId'>
+type Amount = Omit<NonNullable<Fact>, 'responseId' | 'model'>
 type Reading = {
   file: OutputFile
   source: OutputSource
@@ -32,7 +32,7 @@ function expire(reading: Reading, since: number) {
 
 function accept(reading: Reading, fact: Fact, now: number) {
   if (!fact || fact.at > Date.now()) { reading.uncertainAt = now; delete reading.baseline; return }
-  const { responseId, ...amount } = fact
+  const { responseId, model: _model, ...amount } = fact
   const { at, outputTokens, inputTokens, cachedInputTokens } = amount
   if (responseId !== undefined) {
     if (at <= now - OUTPUT_WINDOW_MS) return
@@ -63,8 +63,8 @@ function accept(reading: Reading, fact: Fact, now: number) {
 async function readFile(file: OutputFile, old: Reading | undefined, signal: AbortSignal, now: number, lookback: { remaining: number }): Promise<Reading | undefined> {
   const { dev, ino, path, size, provider } = file
   const same = old && old.file.dev === dev && old.file.ino === ino
-  const scanBytes = Math.min(MAX_LOOKBACK, SESSION_HISTORY_MAX_PAGE_BYTES + lookback.remaining)
-  const retry = same && old.retryLookback && scanBytes === MAX_LOOKBACK
+  const scanBytes = Math.min(MAX_USAGE_SCAN_BYTES, SESSION_HISTORY_MAX_PAGE_BYTES + lookback.remaining)
+  const retry = same && old.retryLookback && scanBytes === MAX_USAGE_SCAN_BYTES
   if (same && !retry && old.file.size === size && old.file.mtimeMs === file.mtimeMs) return old
   const append = same && !retry && old.file.size < size
   const budget = { startedAt: Date.now(), bytesRead: 0, maxBytes: scanBytes + SESSION_HISTORY_MAX_PAGE_BYTES }
@@ -97,7 +97,7 @@ async function readFile(file: OutputFile, old: Reading | undefined, signal: Abor
     }
     // A sibling used this poll's spare capacity. Rebuild once with a full
     // allowance even if no further bytes arrive. Never rescan a hard cap.
-    if (reader.recentChangesClipped && scanBytes < MAX_LOOKBACK) reading.retryLookback = true
+    if (reader.recentChangesClipped && scanBytes < MAX_USAGE_SCAN_BYTES) reading.retryLookback = true
     if (clipped || reader.recentChangesClipped) { reading.uncertainAt = now; delete reading.baseline }
     for (const fact of facts.reverse()) accept(reading, fact, now)
     reading.cursor = await reader.changesCursor()
