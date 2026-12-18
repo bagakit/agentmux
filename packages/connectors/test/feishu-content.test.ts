@@ -176,6 +176,29 @@ it('selects one meaningful post translation and preserves repeated image positio
   }
 })
 
+it('chooses post translations and body versions by decoded text or visible native media only', () => {
+  const blank = [[{tag:'text',text:'&nbsp;&#x20;',un_escape:true},{tag:'img',image_key:'../invalid'},
+    {tag:'text',image_key:'img_hidden'},{tag:'md',text:'<br>&nbsp;'}]]
+  const content = [[{tag:'text',text:'Report'},{tag:'img',image_key:'img_report'}]]
+  const other = {content:[[{tag:'img',image_key:'img_other'}]]}
+  for (const post of [
+    {zh_cn:{content:blank},en_us:{content},ja_jp:other},
+    {post:{zh_cn:{content_v2:blank,content},en_us:other}},
+    {content_v2:blank,content}
+  ]) {
+    expect([...feishuResources('post',post).keys()]).toEqual(['img_report'])
+    const saved = {...event,text:JSON.stringify(post),resources:['img_other','img_hidden','img_report']}
+    for (const rich of [true,false,'styled'] as const) expect(feishuMessageParts(saved,rich)).toEqual([
+      {kind:'text',text:'Report'},{kind:'image',resourceId:'img_report'}
+    ])
+    expect(feishuResourceType(saved,'img_report')).toBe('image')
+    expect(() => feishuResourceType(saved,'img_other')).toThrow()
+    expect(() => feishuResourceType(saved,'img_hidden')).toThrow()
+  }
+  const escaped = {zh_cn:{content:[[{tag:'text',text:'&amp;nbsp;',un_escape:true}]]},en_us:other}
+  expect(feishuMessageParts({...event,text:JSON.stringify(escaped)})).toEqual([{kind:'text',text:'&nbsp;'}])
+})
+
 it('keeps independent media and checks historical keys against the actual rendered card', () => {
   const card = {elements:[
     {tag:'button', text:{tag:'plain_text',content:'Read'}, value:{image_key:'img_action'}},
