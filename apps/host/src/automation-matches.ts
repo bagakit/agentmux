@@ -3,7 +3,7 @@ import type { AutomationHit, AutomationHookParamsMap, AutomationHookResultMap,
   ContextReadScope, ContextSignal, ContextSubscription, UserContextCaller } from '@agentmux/core'
 import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
 import { allowsSummaryText, preview } from './context/human/signals.js'
-import { around } from './context/human/query.js'
+import { adjacentSignals } from './context/human/query.js'
 import { sourceKey } from './context/human/sources.js'
 import { decodeRule } from './automation-rules.js'
 import { denied } from './context/store.js'
@@ -39,11 +39,12 @@ export function matchReceipt(db:DatabaseSync, input: MatchRequest, scope:string,
 
 function describe(sequence:number, event:ContextSignal|undefined, read:ContextReadScope['read'], nativeMention=false):AutomationHit {
   if (!event || event.deleted) return {sequence,state:'unavailable',issue:'Original changed or withdrawn.'}
-  const item = preview(event,read)
   const issue = event.retained ? 'Only metadata was retained.' : read==='metadata' ? 'Metadata access only.' :
     read==='summary' && (nativeMention || !allowsSummaryText(event))
       ? 'Preview withheld for mentions, attachments or structured content.' : undefined
-  return {sequence,state:'current',...(issue ? {issue} : {preview:item.text,truncated:item.truncated})}
+  if (issue) return {sequence,state:'current',issue}
+  const item = preview(event,read)
+  return {sequence,state:'current',preview:item.text,truncated:item.truncated}
 }
 
 /** Join the exact batch members, not a high-water mark or a copy of message bodies. */
@@ -56,7 +57,8 @@ export function readMatches(db:DatabaseSync, input:MatchRequest, sub:ContextSubs
   const mention=read==='summary' && db.prepare('SELECT event FROM hook_batches WHERE id=?').get(receiptId)?.event==='mention'
   const prefix = `SELECT h.seq,s.data FROM hook_hits h LEFT JOIN signals s ON s.seq=h.seq AND s.source=?
     WHERE h.batch=? AND h.subscription=? AND h.seq`
-  const args = [sourceKey(source),receiptId,subscriptionId] as const
+  const key = sourceKey(source)
+  const args = [key,receiptId,subscriptionId] as const
   if ('sequence' in input) {
     const {sequence,before=0,after=0} = input
     const row = db.prepare(prefix+'=?').get(...args,sequence)
@@ -72,11 +74,12 @@ export function readMatches(db:DatabaseSync, input:MatchRequest, sub:ContextSubs
       result.event = {id, at, senderId, kind:'document', text:''}
     } else if (read==='full' && !event.retained) result.event = event
     if (before || after) {
-      const page = around(db,{ref:{source,sequence},before,after},{read})
-      result.neighbors = page.items.filter(item=>item.ref.sequence!==sequence).map(item => {
-        const neighbor = describe(item.ref.sequence,item.event,read)
-        if (item.truncated) neighbor.truncated=true
-        return neighbor
+      const {prior,following} = adjacentSignals(db,key,sequence,before,after)
+      const mentions = read==='summary' && db.prepare(`SELECT 1 FROM hook_hits JOIN hook_batches ON hook_batches.id=hook_hits.batch
+        WHERE hook_hits.subscription=? AND hook_hits.seq=? AND hook_batches.event='mention'`)
+      result.neighbors = [...prior.reverse(),...following].map(row => {
+        const position = Number(row.seq)
+        return describe(position,JSON.parse(String(row.data)),read,mentions && !!mentions.get(subscriptionId,position))
       })
     }
     return result

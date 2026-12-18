@@ -75,18 +75,24 @@ export function query(db: DatabaseSync, input: ContextQuery, info: (source: Cont
   return page(false)
 }
 
+export function adjacentSignals(db: DatabaseSync, key: string, sequence: number, before: number, after: number, personal = false) {
+  const { table } = visibility(undefined,personal)
+  const select = `SELECT seq,data FROM ${table} WHERE source=? AND seq`
+  const prior = before ? db.prepare(select+'<? ORDER BY seq DESC LIMIT ?').all(key,sequence,before) : []
+  const following = after ? db.prepare(select+'>? ORDER BY seq LIMIT ?').all(key,sequence,after) : []
+  return { prior,following }
+}
+
 export function around(db: DatabaseSync, input: ContextAround, shared?: { read: Read }): ContextAroundResult {
   const { source,sequence } = input.ref
   const key = sourceKey(source)
   const { table } = visibility(undefined,!shared)
   const read = shared?.read ?? 'full'
-  const select = `SELECT seq,data FROM ${table} WHERE source=? AND seq`
-  const center = db.prepare(select+'=?').get(key,sequence)
+  const center = db.prepare(`SELECT seq,data FROM ${table} WHERE source=? AND seq=?`).get(key,sequence)
   if (!center) throw new AgentMuxError('Check the exact source and use a current item reference.', 'INVALID_CONTROL_REQUEST')
   const item = (row: Row) => project(source,Number(row.seq),JSON.parse(String(row.data)),read)
   const before = input.before ?? (shared ? 0 : 2), after = input.after ?? (shared ? 0 : 2)
-  const prior = db.prepare(select+'<? ORDER BY seq DESC LIMIT ?').all(key,sequence,before+1)
-  const following = db.prepare(select+'>? ORDER BY seq LIMIT ?').all(key,sequence,after+1)
+  const { prior,following } = adjacentSignals(db,key,sequence,before+1,after+1,!shared)
   return {
     items:[...prior.slice(0,before).reverse().map(item),item(center),...following.slice(0,after).map(item)],
     moreBefore:prior.length > before, moreAfter:following.length > after
