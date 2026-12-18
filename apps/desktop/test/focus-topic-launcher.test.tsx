@@ -376,6 +376,34 @@ it('offers only an original shared Topic from its multi-project group', () => {
   expect(focusLauncherTargets(project).map(item => item.topicId)).toEqual([target.id])
 })
 
+it('opens a shared directory Topic from a display project without changing the resource owner', async () => {
+  await useAppStore.getState().refreshSpatialState()
+  const saved = (await api.spatial.read())!
+  saved.graph.bindings.push({ zoneId: libraryZone, spaceId: folderSpace })
+  await api.spatial.commit({ expectedRevision: saved.revision, graph: saved.graph })
+  await useAppStore.getState().refreshSpatialState()
+  useAppStore.setState({ workbenchSpaceSelection: { spaceId: folderSpace, zoneId: libraryZone, workspaceId: library.id,
+    tabId: null, regionId: null, groupId: null, topicId: null } })
+  const candidate = focusLauncherTargets(folderProject).find(item => item.zoneId === libraryZone)
+  expect(candidate?.directoryTopic).toEqual({ topicId: libraryTopic, spaceId: librarySpace })
+  const owned = focusLauncherTargets(libraryProject).find(item => item.zoneId === libraryZone)!
+  expect(focusLauncherId(candidate!)).toBe(focusLauncherId(owned))
+  const original = focusLaunchOrigin(folderProject.spaceIds, candidate!)
+  expect(parseFocusLaunchOrigin(JSON.parse(JSON.stringify(original)))).toEqual(original)
+  const { launch, dispatched } = holdLaunch()
+  await dom.render(<TabBoard />)
+  await dom.click(`[aria-label="New Agent · ${folder.name}"]`)
+  await dom.click('.launcher-launch-button')
+  await act(async () => { await dispatched })
+  const input = launch.mock.calls[0]![0]
+  expect(input).toMatchObject({ executionWorkspaceId: library.id, workspacePath: library.path })
+  expect(useAppStore.getState().tabs[input.launcher!.tabId]?.space).toEqual({ spaceId: librarySpace, zoneId: libraryZone })
+  const current = useAppStore.getState()
+  const binding = current.spaceZoneBindings[libraryZone]!
+  expect(confirmsFocusLaunchOrigin({ ...current, spaceZoneBindings: { ...current.spaceZoneBindings,
+    [libraryZone]: { ...binding, relations: { [folderSpace]: true, [librarySpace]: false } } } }, original, currentCoreSpatialGraph())).toBe(false)
+})
+
 it('preserves a selected Topic after a Focus search hides its card', async () => {
   const project = topicProject([other, target], other)
   expect(topicHeading([other, target], other).collection!.topics.map(item => item.topicId)).toEqual([other.id])
@@ -747,9 +775,11 @@ it('retains only the selected resource and heading, never inferred Topic or owne
   expect(origin).not.toHaveProperty('context')
   expect(parseFocusLaunchOrigin(JSON.parse(JSON.stringify(origin)))).toEqual(origin)
   for (const invalid of [null, {}, { ...origin, topicId: other.id }, { ...origin, spaceIds: [] },
-    { ...origin, directoryTopic: { topicId: libraryTopic, spaceId: folderSpace } }]) {
+    { ...origin, directoryTopic: { topicId: libraryTopic, spaceId: '' } }]) {
     expect(parseFocusLaunchOrigin(invalid)).toBeUndefined()
   }
+  const wrongOwner = parseFocusLaunchOrigin({ ...origin, directoryTopic: { topicId: libraryTopic, spaceId: folderSpace } })
+  expect(wrongOwner && confirmsFocusLaunchOrigin(useAppStore.getState(), wrongOwner, currentCoreSpatialGraph(), 'materialized')).toBeFalsy()
   const { directoryTopic: _removed, ...ordinary } = origin
   expect(confirmsFocusLaunchOrigin(useAppStore.getState(), ordinary, currentCoreSpatialGraph())).toBe(false)
 })
@@ -1025,6 +1055,30 @@ it('requires a cross-workspace Tab in both the recorded and current display grou
   useAppStore.setState({ layouts: { ...original.layouts, [folder.id]: peer }, tabs: {} })
   expect(cross()).toBeUndefined()
   expect(confirmed()).toBe(false)
+})
+
+it('a different Tab from the same Zone cannot witness the selected cross-workspace placement', async () => {
+  await useAppStore.getState().refreshSpatialState()
+  const peer = { ...createWorkbenchTab('peer', { kind: 'launcher', regionId: 'peer-input', workspaceId: scratch.id }),
+    topicId: other.id, space: address(other) }
+  const display = createWorkspaceLayout('folder-pane', [active.id, peer.id])
+  const state = useAppStore.getState()
+  const tabs = { ...state.tabs, [peer.id]: peer }
+  const layouts = { ...state.layouts, [folder.id]: display }
+  const saved = (await api.spatial.read())!
+  const graph = desktopSpatialGraph({ ...state, tabs, layouts }, topics, saved.graph)
+  await api.spatial.commit({ expectedRevision: saved.revision, graph })
+  await state.refreshSpatialState()
+  useAppStore.setState({ tabs, layouts, workbenchSpaceSelection: { ...address(other), workspaceId: folder.id, topicId: other.id,
+    tabId: active.id, groupId: 'folder-pane', regionId } })
+  const project = topicProject()
+  await dom.render(<Heading project={project} />)
+  await dom.click('.focus-project-launcher-button')
+  const launch = dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')!
+  expect(launch.disabled).toBe(false)
+  await act(async () => useAppStore.setState({ layouts: { ...layouts, [folder.id]: createWorkspaceLayout('folder-pane', [peer.id]) } }))
+  expect(launch.disabled).toBe(true)
+  expect(useAppStore.getState().tabs[peer.id]).toBe(peer)
 })
 
 it('keeps the original directory when registration is sufficient but rejects explicit conflicts', () => {

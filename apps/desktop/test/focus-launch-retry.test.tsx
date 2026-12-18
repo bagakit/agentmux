@@ -91,6 +91,28 @@ it('rechecks a manually chosen location without falling back to the root or repl
   expect(useAppStore.getState().tabs).toEqual({})
 })
 
+it('rechecks the clicked stale option even when the project root remains usable', async () => {
+  await projectFixture()
+  await dom.render(<Heading />)
+  await dom.click('.focus-project-launcher-button')
+  await dom.click('[aria-label="New tab location"]')
+  const option = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(item => item.textContent?.includes('First topic'))!
+  const original = useAppStore.getState().spaceZoneBindings
+  const refresh = vi.fn(async () => {})
+  await act(async () => useAppStore.setState({ refreshSpatialState: refresh, spaceZoneBindings: {
+    ...original, [zoneId]: { ...original[zoneId]!, relations: {} }
+  } }))
+  await act(async () => option.click())
+  const check = () => [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Check project locations')!
+  await act(async () => check().click())
+  expect(refresh).toHaveBeenCalledOnce()
+  expect(dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')?.disabled).toBe(true)
+  refresh.mockImplementationOnce(async () => { useAppStore.setState({ spaceZoneBindings: original }) })
+  await act(async () => check().click())
+  expect(dom.editorText()).toBe(prompt)
+  expect(useAppStore.getState().tabs).toEqual({})
+})
+
 async function failedCreation(replaceShortcut = false) {
   const { file, key, target, spaceIds } = await projectFixture()
   const rejected = Object.assign(new Error('Not applied'), { controlFailure: { disposition: 'not_applied' } })
