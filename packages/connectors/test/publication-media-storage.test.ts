@@ -1,0 +1,307 @@
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, expect, it, vi } from 'vitest'
+import type { AgentSessionHistoryItem } from '@agentmux/core'
+import { publicationPage } from './fixtures/publication-page.js'
+import { publicationPartKey } from '../src/publication-content.js'
+import { publicationEffectContext, publicationFile, publicationImage, publicationResourceDescriptor } from '../src/publication-resource.js'
+import { PublicationStore, publicDelivery, type PublicationBoundary, type PublicationOperation } from '../src/publication-store.js'
+import type { PublicationPreparer } from '../src/publication-wire.js'
+
+const close: Array<() => void> = []
+afterEach(() => { for (const cleanup of close.splice(0).reverse()) cleanup() })
+const native = { agentSessionId: 'session', source: { providerId: 'claude', nativeSessionId: 'original' }, cursor: 'origin' }
+const boundary: PublicationBoundary = {
+  bindingId: 'room', revision: 1, connectionId: 'connection', application: { domain: 'chat.example', appId: 'app' },
+  executionHostId: 'local', agentSessionId: 'session', externalConversationId: 'room', sourceCheckpoints: [native],
+  scope: { input: 'mentions-and-replies', publication: 'future-shared-conversation' },
+}
+const adapter: PublicationPreparer = {
+  adapterId: 'fixture', renderVersion: 'v1', supportedRenderVersions: ['v1'],
+  prepare: operation => ({ adapterId: 'fixture', renderVersion: 'v1', requestKey: operation.operationId,
+    request: { method: operation.effect === 'withdraw' ? 'DELETE' : 'POST', path: '/messages', body: JSON.stringify({ key: operation.uploads?.at(-1), label: '确认' }) } }),
+}
+const allow = () => true
+const bytesOf = (operation: PublicationOperation) => publicationEffectContext(operation).readResource(publicationResourceDescriptor(operation))
+function resource(kind: 'image' | 'file', bytes: Buffer) {
+  const body = { dataBase64: bytes.toString('base64'), byteLength: bytes.length }
+  return kind === 'image'
+    ? { kind, image: publicationImage({ status: 'read', ...body, mimeType: 'image/png', width: 256, height: 256 }) }
+    : { kind, file: publicationFile({ status: 'file', ...body, mimeType: 'application/octet-stream', label: '原件.bin' }) }
+}
+
+function fixture(kind: 'image' | 'file', size = 96 * 1024) {
+  const directory = mkdtempSync(join(tmpdir(), 'publication-media-')), path = join(directory, 'connections.sqlite')
+  close.push(() => rmSync(directory, { recursive: true, force: true }))
+  const open = () => {
+    const database = new DatabaseSync(path)
+    close.push(() => { if (database.isOpen) database.close() })
+    database.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=0')
+    return new PublicationStore(database)
+  }
+  const store = open(), bytes = randomBytes(size)
+  let sequence = 0
+  const page = (content: Buffer | null, caption: boolean, audience = boundary) => {
+    const item: AgentSessionHistoryItem = { id: 'reply', kind: 'assistant-message', messagePhase: 'final',
+      contentParts: [...(content ? [{ kind: 'resource' as const, resourceType: kind, reference: 'original-ref', contentEligibility: 'public' as const }] : []),
+        ...(caption ? [{ kind: 'text' as const, text: 'trailing text', contentEligibility: 'public' as const }] : [])] }
+    const result = publicationPage(audience, { ...native, cursor: `cut-${++sequence}` }, [item])
+    if (content) {
+      const unit = result.units[0]!, record = unit.records[0]!
+      const key = publicationPartKey({ record: record.reference!, selector: unit.event.content[0]!.selector })
+      result.resolvedText.set(key, resource(kind, content))
+    }
+    return result
+  }
+  const commit = (owner: PublicationStore, content: Buffer | null, caption = false, audience = boundary) => {
+    const result = page(content, caption, audience)
+    owner.commitPage(audience, owner.checkpoint(audience, 'local'), result.page, allow, result)
+    return result
+  }
+  const qualify = (owner: PublicationStore, operation: PublicationOperation) =>
+    owner.qualifyPending(boundary, operation, new Map(), owner.checkpoint(boundary, 'local'))
+  const upload = kind === 'image' ? { state: 'confirmed' as const, imageKey: 'image-key' }
+    : { state: 'confirmed' as const, fileKey: 'file-key' }
+  const wal = () => statSync(path + '-wal').size
+  const retained = (owner: PublicationStore) => owner.database.prepare(`SELECT COUNT(*) AS copies,
+    coalesce(sum(length(CAST(operation_json AS BLOB))),0) AS bytes FROM connector_publication_operation
+    WHERE binding_id=? AND binding_revision=? AND json_extract(operation_json,'$.payload.kind')=?`)
+    .get(boundary.bindingId, boundary.revision, kind)!
+  return { store, open, bytes, commit, qualify, upload, wal, retained }
+}
+
+for (const kind of ['image', 'file'] as const) {
+  it(`${kind} successive exact part recovery keeps one operation per distinct original`, () => {
+    const { store, bytes, qualify, retained, upload } = fixture(kind, 24 * 1024)
+    const count = 6
+    const page = publicationPage(boundary, { ...native, cursor: 'multi' }, [{
+      id: 'multi', kind: 'assistant-message', messagePhase: 'final',
+      contentParts: Array.from({ length: count }, () => ({ kind: 'resource', resourceType: kind,
+        reference: 'same-bytes-at-different-positions', contentEligibility: 'public' })),
+    }])
+    const unit = page.units[0]!
+    for (const slot of unit.event.content) {
+      const key = publicationPartKey({ record: unit.records[0]!.reference!, selector: slot.selector })
+      page.resolvedText.set(key, { kind: `${kind}-unavailable` })
+    }
+    store.commitPage(boundary, store.checkpoint(boundary, 'local'), page.page, allow, page)
+    const ids: string[] = []
+    for (let index = 0; index < count; index++) {
+      const gap = store.recoverableGaps(boundary, 0)[0]!.gap
+      const parts = new Map(page.resolvedText)
+      parts.set(publicationPartKey(gap.part!), resource(kind, bytes))
+      expect(store.recoverPart(boundary, gap, unit, parts, allow, 4096)).toBe(true)
+      const active = store.list(boundary).filter(operation => operation.state === 'pending')
+      expect(active).toHaveLength(index + 1)
+      expect(active.slice(0, index).map(value => value.operationId), 'unchanged prefix retains its original operation IDs').toEqual(ids)
+      ids.push(active.at(-1)!.operationId)
+      expect(store.recoverPart(boundary, gap, unit, parts, allow, 4096)).toBe(false)
+    }
+    expect(retained(store).copies).toBe(count)
+    expect(store.recoverableGaps(boundary, 0)).toEqual([])
+    for (const id of ids) {
+      const next = store.next(boundary)!
+      expect(next.operationId).toBe(id)
+      expect(qualify(store, next), 'a retained media prefix must still qualify').toBe('qualified')
+      store.claimResourceUpload(id, allow)
+      store.settleResourceUpload(id, 1, upload)
+      expect(store.claimNext(boundary, id, allow, adapter)?.operationId).toBe(id)
+      store.settle(id, 1, { state: 'confirmed', mapping: { messageId: id } })
+    }
+    expect(store.list(boundary).every(value => value.state === 'confirmed')).toBe(true)
+    console.info({ kind, recoveredParts: count, retained: retained(store) })
+  })
+
+  it(`${kind} authorization withdrawal retains the unknown attempt without granting a retry`, () => {
+    const { store, commit, bytes } = fixture(kind)
+    commit(store, bytes)
+    const original = store.next(boundary)!
+    store.claimResourceUpload(original.operationId, allow)
+    store.settleResourceUpload(original.operationId, 1, { state: 'unknown' })
+    const request = { operationId: original.operationId, source: { kind: 'content-upload' as const, attempt: 1 } }
+    commit(store, null)
+    expect(store.delivery(store.inspect(original.operationId)!).retrySource, 'a withdrawn resource cannot authorize a retry').toBeUndefined()
+    expect(() => store.retry(request, allow), 'a withdrawn resource cannot authorize a retry').toThrow()
+    expect(store.next(boundary)).toBeNull()
+    commit(store, bytes)
+    expect(store.next(boundary)).toBeNull()
+    expect(store.retry(request, allow).accepted).toBe(true)
+    expect(store.next(boundary)?.operationId).toBe(original.operationId)
+  })
+
+  it(`${kind} old cancelled payload history does not multiply the frozen cohort read`, () => {
+    const { store, commit, bytes, qualify, upload } = fixture(kind)
+    commit(store, bytes)
+    const originals: string[] = []
+    for (let index = 0; index < 8; index++) {
+      const prior = store.next(boundary)!
+      originals.push(prior.operationId)
+      store.database.exec(`UPDATE connector_publication_decision SET decision_json=json_remove(decision_json,'$.purpose')
+        WHERE json_extract(decision_json,'$.kind')='representation'`)
+      expect(qualify(store, prior)).toBe('cancelled')
+      commit(store, bytes)
+    }
+    const current = store.next(boundary)!
+    store.claimResourceUpload(current.operationId, allow)
+    const uploaded = store.settleResourceUpload(current.operationId, 1, upload)
+    commit(store, bytes, true)
+    expect(store.next(boundary)?.operationId).toBe(current.operationId)
+    const prepare = store.database.prepare.bind(store.database)
+    let materialized = 0
+    const observed = vi.spyOn(store.database, 'prepare').mockImplementation(sql => {
+      const statement = prepare(sql)
+      const all = statement.all.bind(statement)
+      statement.all = (...args: Parameters<typeof all>) => {
+        const rows = all(...args)
+        materialized += rows.filter(row => typeof row.operation_json === 'string' && row.operation_json.length > bytes.length).length
+        return rows
+      }
+      return statement
+    })
+    try { expect(qualify(store, uploaded)).toBe('qualified') } finally { observed.mockRestore() }
+    expect(materialized, 'historical bodies must stay outside the returned SQL rows').toBe(2)
+    expect(originals.every(id => store.inspect(id)?.state === 'cancelled')).toBe(true)
+  })
+
+  it(`${kind} shrink retires only the obsolete tail and repeated observations stay bounded`, () => {
+    const { store, bytes, commit, qualify, retained, wal } = fixture(kind)
+    commit(store, bytes, true)
+    const tail = store.list(boundary).at(-1)!
+    expect(tail.payload.kind).toBe('speech')
+    commit(store, bytes)
+    const current = store.next(boundary)!
+    expect(store.inspect(tail.operationId)).toMatchObject({ state: 'cancelled', reason: 'original-speech-withdrawn' })
+    expect(qualify(store, current), 'retired tail cannot cancel a valid replacement').toBe('qualified')
+    const before = retained(store), start = wal()
+    for (let index = 0; index < 8; index++) {
+      commit(store, bytes)
+      expect(store.next(boundary)?.operationId, 'an unchanged pending original must keep its operation').toBe(current.operationId)
+    }
+    expect(retained(store)).toEqual(before)
+    expect(Number(before.copies)).toBeLessThanOrEqual(2)
+    const repeatWriteBytes = wal() - start
+    expect(repeatWriteBytes, 'replay must not write another resource').toBeLessThan(bytes.length)
+    expect(store.recoverableGaps(boundary, 0)).toEqual([])
+    console.info({ kind, observations: 8, repeatWriteBytes, retainedBytes: before.bytes, copies: before.copies })
+    expect(qualify(store, current)).toBe('qualified')
+    expect(Buffer.from(bytesOf(store.inspect(current.operationId)!)).equals(bytes)).toBe(true)
+    commit(store, bytes, true)
+    const restored = store.list(boundary).at(-1)!
+    expect(restored.operationId).not.toBe(tail.operationId)
+    expect(restored).toMatchObject({ state: 'pending', payload: { kind: 'speech', text: 'trailing text' } })
+    expect(qualify(store, restored)).toBe('qualified')
+  })
+
+  it(`${kind} preserves actual cancelled originals and admits newly qualified identical bytes`, () => {
+    const { store, open, bytes, commit, qualify } = fixture(kind)
+    commit(store, bytes)
+    const original = store.next(boundary)!
+    store.database.exec(`UPDATE connector_publication_decision SET decision_json=json_remove(decision_json,'$.purpose','$.contentEligibility')
+      WHERE json_extract(decision_json,'$.kind')='representation'`)
+    expect(qualify(store, original)).toBe('cancelled')
+    store.database.close()
+    const reopened = open()
+    commit(reopened, bytes)
+    const restored = reopened.next(boundary)
+    expect(restored, 'a new valid observation must recover the cancelled media').toBeTruthy()
+    expect(restored!.operationId).not.toBe(original.operationId)
+    expect(qualify(reopened, restored!)).toBe('qualified')
+    expect(reopened.inspect(original.operationId)).toMatchObject({ state: 'cancelled', payload: original.payload })
+  })
+
+  it(`${kind} identical decisions stay untouched while real changes still reach the original projection`, () => {
+    const { store, bytes, commit, qualify, upload, retained } = fixture(kind)
+    commit(store, bytes)
+    const first = store.next(boundary)!
+    expect(qualify(store, first)).toBe('qualified')
+    store.claimResourceUpload(first.operationId, allow)
+    store.settleResourceUpload(first.operationId, 1, upload)
+    store.claimNext(boundary, first.operationId, allow, adapter)
+    store.settle(first.operationId, 1, { state: 'confirmed', mapping: { messageId: 'original' } })
+    store.database.exec(`CREATE TEMP TABLE observed_updates(identical INTEGER);
+      CREATE TEMP TRIGGER observe_updates AFTER UPDATE ON connector_publication_decision
+      BEGIN INSERT INTO observed_updates VALUES (OLD.decision_json IS NEW.decision_json AND OLD.reason IS NEW.reason); END`)
+    commit(store, bytes)
+    expect(store.database.prepare('SELECT * FROM observed_updates').all(), 'unchanged decisions cannot be rewritten').toEqual([])
+    expect(retained(store).copies).toBe(1)
+    const next = Buffer.from(bytes)
+    next[next.length - 1] ^= 1
+    commit(store, next)
+    expect(store.database.prepare('SELECT 1 FROM observed_updates WHERE identical=0').get()).toBeDefined()
+    let replacement = store.next(boundary)!
+    if (kind === 'file') {
+      expect(replacement).toMatchObject({ effect: 'withdraw', predecessorOperationId: first.operationId })
+      expect(store.claimNext(boundary, replacement.operationId, allow, adapter)?.prepared?.request.method).toBe('DELETE')
+      store.settle(replacement.operationId, 1, { state: 'confirmed', mapping: { messageId: 'original' } })
+      const withdrawal = replacement
+      replacement = store.next(boundary)!
+      expect(replacement.predecessorOperationId).toBe(withdrawal.operationId)
+    }
+    expect(replacement.effect).toBe('upsert')
+    expect(qualify(store, replacement)).toBe('qualified')
+    expect(Buffer.from(bytesOf(replacement)).equals(next)).toBe(true)
+    expect(Buffer.from(bytesOf(store.inspect(first.operationId)!)).equals(bytes)).toBe(true)
+    expect(() => publicationEffectContext(replacement).readResource(publicationResourceDescriptor(first))).toThrow()
+    expect(retained(store).copies).toBe(2)
+  })
+
+  it(`${kind} upload and dispatch retain the exact resource through retry and reopen`, () => {
+    const { store, open, bytes, commit, upload, qualify, wal, retained } = fixture(kind, 512 * 1024)
+    const initial = wal()
+    commit(store, bytes)
+    const operation = store.next(boundary)!, id = operation.operationId
+    const writes = [wal() - initial]
+    expect(qualify(store, operation)).toBe('qualified')
+    const other = open()
+    const change = (action: () => unknown) => {
+      const start = wal()
+      action()
+      writes.push(wal() - start)
+      expect(retained(other).copies).toBe(1)
+      const row = other.database.prepare('SELECT operation_json,state FROM connector_publication_operation WHERE operation_id=?').get(id)!
+      const decoded = JSON.parse(String(row.operation_json)) as PublicationOperation
+      expect(decoded.state).toBe(row.state)
+      expect(JSON.stringify(decoded)).toBe(row.operation_json)
+      expect(decoded).toEqual(store.inspect(id))
+      expect(Buffer.from(bytesOf(decoded)).equals(bytes)).toBe(true)
+      expect(JSON.stringify(publicDelivery(decoded))).not.toContain(bytes.toString('base64').slice(0, 128))
+    }
+    other.database.exec('BEGIN IMMEDIATE')
+    try {
+      expect(() => store.claimResourceUpload(id, allow)).toThrowError(expect.objectContaining({ code: 'PUBLICATION_STORAGE_UNCONFIRMED' }))
+      expect(other.inspect(id)).toEqual(operation)
+    } finally { other.database.exec('ROLLBACK') }
+    store.database.exec(`CREATE TEMP TRIGGER fail_upload BEFORE UPDATE ON connector_publication_operation
+      BEGIN SELECT RAISE(ABORT, 'controlled storage failure'); END`)
+    expect(() => store.claimResourceUpload(id, allow)).toThrowError(expect.objectContaining({ code: 'PUBLICATION_STORAGE_UNCONFIRMED' }))
+    store.database.exec('DROP TRIGGER fail_upload')
+    expect(other.inspect(id)).toEqual(operation)
+    change(() => expect(store.claimResourceUpload(id, allow)).toBeTruthy())
+    const start = wal()
+    expect(other.claimResourceUpload(id, allow)).toBeNull()
+    expect(wal() - start).toBe(0)
+    change(() => store.settleResourceUpload(id, 1, { state: 'unknown' }))
+    const request = { operationId: id, source: { kind: 'content-upload' as const, attempt: 1 } }
+    expect(() => other.retry(request, () => false)).toThrow()
+    change(() => expect(other.retry(request, allow).accepted).toBe(true))
+    const replay = wal()
+    expect(store.retry(request, allow).accepted).toBe(false)
+    expect(wal() - replay).toBe(0)
+    change(() => store.claimResourceUpload(id, allow))
+    change(() => store.settleResourceUpload(id, 2, upload))
+    change(() => expect(store.claimNext(boundary, id, allow, adapter)).toBeTruthy())
+    change(() => store.settle(id, 1, { state: 'confirmed', mapping: { messageId: 'delivered' } }))
+    store.database.close()
+    other.database.close()
+    const reopened = open()
+    expect(reopened.inspect(id)).toMatchObject({ state: 'confirmed', mapping: { messageId: 'delivered' }, uploads: [{ state: 'unknown' }, upload] })
+    expect(Buffer.from(bytesOf(reopened.inspect(id)!)).equals(bytes)).toBe(true)
+    expect(reopened.next(boundary)).toBeNull()
+    const retainedBytes = Number(retained(reopened).bytes)
+    console.info({ kind, writes, retainedBytes })
+    expect(retainedBytes).toBeLessThan(bytes.toString('base64').length + 8 * 1024)
+  })
+}

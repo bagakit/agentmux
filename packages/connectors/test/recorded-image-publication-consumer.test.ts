@@ -439,6 +439,44 @@ it('a foreign original resource response stays an exact recoverable image gap wh
   expect(f.services.publication!.store.coverage(f.binding)).toMatchObject({ state: 'incomplete', gaps: [expect.objectContaining({ reason: 'resource-unavailable', part: { record: expect.objectContaining({ source: expect.objectContaining({ recordId: 'wrong-resource-reply' }) }), recordRevision: expect.any(String), selector: { kind: 'native-part', partIndex: 0 } } })] })
 }, 15_000)
 
+it('a shortened pending reply sends its surviving image once and still replaces it after a real edit', async () => {
+  const original = await fixture()
+  const publication = original.services.publication!, store = publication.store
+  const operations = () => contentOperations(store, original.binding, 100)
+  const paused = vi.spyOn(store, 'next').mockReturnValue(null)
+  const edit = async (parts: unknown[]) => {
+    await append(original, native('pending-caption', parts))
+    publication.refresh()
+  }
+  await edit([imageBlock(), { type: 'text', text: 'remove this caption before dispatch' }])
+  await vi.waitFor(() => {
+    const pending = operations().filter(operation => operation.state === 'pending')
+    expect(pending.map(operation => operation.payload.kind)).toEqual(['image', 'speech'])
+  }, { timeout: 8_000 })
+  const caption = operations().find(operation => operation.state === 'pending' && operation.payload.kind === 'speech')!
+  await edit([imageBlock()])
+  await vi.waitFor(() => expect(store.inspect(caption.operationId)).toMatchObject({
+    state: 'cancelled', reason: 'original-speech-withdrawn',
+  }), { timeout: 8_000 })
+  expect(original.remote.uploads).toHaveLength(0)
+  paused.mockRestore()
+  publication.refresh()
+  await vi.waitFor(() => expect(operations().some(operation => operation.payload.kind === 'image' &&
+    operation.state === 'confirmed'), 'the shortened reply must reach its original audience').toBe(true), { timeout: 8_000 })
+  const delivered = operations().find(operation => operation.state === 'confirmed' && operation.payload.kind === 'image')!
+  expect(operations().filter(operation => operation.payload.kind === 'image' && operation.state === 'cancelled')).toHaveLength(0)
+  expect(original.remote.uploads).toEqual([png])
+  expect(await original.cli(delivered.operationId)).toEqual(await original.rpc.call('connection.delivery.inspect', { operationId: delivered.operationId }))
+  await edit([{ type: 'text', text: 'replacement without the image' }])
+  await vi.waitFor(() => expect(operations().find(operation => operation.predecessorOperationId === delivered.operationId))
+    .toMatchObject({ state: 'confirmed', payload: { kind: 'speech', text: 'replacement without the image' } }), { timeout: 8_000 })
+  expect(original.remote.calls.some(call => call.method === 'PATCH' && call.path.endsWith('/' + delivered.mapping!.messageId))).toBe(true)
+  expect(original.remote.uploads).toEqual([png])
+  expect(store.inspect(caption.operationId)?.state).toBe('cancelled')
+  expect(original.inner.kernel.input).not.toHaveBeenCalled()
+  expect(original.inner.kernel.stop).not.toHaveBeenCalled()
+}, 30_000)
+
 it('different original image parts retain distinct original operations, mapping updates and ordered withdrawals', async () => {
   const f = await fixture()
   await append(f, native('two-original-parts', [imageBlock(), imageBlock()])); f.services.publication!.refresh()
