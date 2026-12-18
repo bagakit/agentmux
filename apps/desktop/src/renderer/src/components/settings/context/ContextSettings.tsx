@@ -15,7 +15,7 @@ import { useExistingGrants } from './useExistingGrants'
 import { clearUnsubmittedDrafts, type BatchDrafts, type SavedSelection } from './batchGrantState'
 import { GrantEffect, GrantLimits, GrantPolicy, ReadingScope, SourceRetention } from './GrantControls'
 import { contextRetentionNotice, defaultPolicy, grantDecision, levels } from './grantPolicy'
-import { grantRequest, subscribe } from './grantRequest'
+import { grantRequest, subscribe, type GrantFailure } from './grantRequest'
 import { selectedSubscription } from './ContextHome'
 import { ContextDeliverySwitch } from './ContextDeliverySwitch'
 import { conversationId, ConversationPicker, SavedSourcePicker, useConversationPicker, type ConversationChoice } from './ConversationPicker'
@@ -37,8 +37,15 @@ function emptyGrant() {
     request: crypto.randomUUID() }
 }
 type Submission = ReturnType<typeof subscribe>
-type GrantDraft = ReturnType<typeof emptyGrant> & { pending?: Submission | undefined; error?: string | undefined }
+type GrantDraft = ReturnType<typeof emptyGrant> & {
+  pending?: Submission | undefined
+  failure?: GrantFailure | undefined
+}
 type Drafts = Map<string, GrantDraft>
+
+function failedGrant(form: GrantDraft, failure: GrantFailure): GrantDraft {
+  return { ...form, observedGrant: form.observedGrant || !!failure.revoked, pending: undefined, failure }
+}
 
 function draftKey(home: string, savedMode: boolean, source?: ContextSource) {
   if (!savedMode) return home + '/manual'
@@ -49,7 +56,7 @@ function restoreGrant(drafts: Drafts, home: string, savedMode: boolean, saved?: 
   const prior = drafts.get(draftKey(home, savedMode, saved?.source))
   if (!prior || (reselected && prior.observedGrant && !prior.pending)) return { ...emptyGrant(), saved }
   if (prior.pending || prior.saved?.retention === saved?.retention) return prior
-  return { ...prior, saved, request: crypto.randomUUID(), error: undefined }
+  return { ...prior, saved, request: crypto.randomUUID(), failure: undefined }
 }
 
 function latestSavedSource(drafts: Drafts, homeId: string) {
@@ -113,7 +120,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
 
   function edit(next: Partial<typeof form>) {
     const request = crypto.randomUUID()
-    setForm(current => ({ ...current, ...next, request, error: undefined }))
+    setForm(current => ({ ...current, ...next, request, failure: undefined }))
   }
 
   function submit() {
@@ -121,12 +128,12 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
     const input = grantRequest(home.target, source, request, { ...form, history }, saved?.retention)
     if (!writes.reserve(home.id, [identity])) return
     const pending = subscribe(input).finally(() => writes.finish(home.id, identity))
-    const submitting = { ...form, pending, error: undefined }
+    const submitting = { ...form, pending, failure: undefined }
     drafts.set(key, submitting)
     // Settle the original draft even if its editor has gone away. A later visit reads current grants.
     void pending.then(result => {
       if (drafts.get(key) !== submitting) return
-      if ('error' in result) drafts.set(key, { ...form, observedGrant: form.observedGrant || !!result.revoked, error: result.error })
+      if (!result.item) drafts.set(key, failedGrant(form, result))
       else drafts.delete(key)
     })
     setForm(submitting)
@@ -137,8 +144,8 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
     let mounted = true
     void form.pending.then(result => {
       if (!mounted) return
-      if ('error' in result) {
-        setForm(current => ({ ...current, observedGrant: current.observedGrant || !!result.revoked, pending: undefined, error: result.error }))
+      if (!result.item) {
+        setForm(current => failedGrant(current, result))
         inventory.reload()
         if (saved) check.reload()
       } else {
@@ -195,8 +202,9 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
             {form.pending && <p>Waiting for receipt from this request.</p>}
             <Button onClick={() => inspect(shared)}>View grant</Button>
           </div> : action === 'reselect' ? <div className="context-actions">
-            <p role="status">{removed ? 'No longer shared. Choose this source again to grant new access.'
-              : 'Previously shared. Current access is unconfirmed.'}</p>
+            <p role="status">{form.failure?.revoked ? form.failure.error
+              : removed ? 'No longer shared.' : 'Previously shared. Current access is unconfirmed.'}
+              {(removed || form.failure?.revoked) && ' Choose this source again to grant new access.'}</p>
             {issue && <Button onClick={inventory.reload}>Retry check</Button>}
             <Button onClick={() => edit(savedMode ? emptyGrant() : { chat: undefined, observedGrant: false, ...defaultPolicy() })}>Choose again</Button>
           </div> : unresolved ? <p role="status">Another request is in progress. Access will refresh when it finishes.</p> : <>
@@ -218,7 +226,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, conne
               </Button>
             </div>
             {action === 'verify' && <p role="alert">Access could not be checked. Existing access will stay unchanged. <Button onClick={inventory.reload}>Retry check</Button></p>}
-            {form.error && <p role="alert">{form.error}</p>}
+            {form.failure && <p role="alert">{form.failure.error}</p>}
           </>}
         </ConversationPicker>
       </fieldset>}

@@ -18,11 +18,12 @@ export function grantRequest(target: Grant['target'], source: Grant['source'], s
   }
 }
 
+export type GrantFailure = { error: string; item?: never; revoked?: boolean }
 export async function subscribe(input: Grant): Promise<
-  { item: ContextSubscription; error?: never; revoked?: never } | { error: string; item?: never; revoked?: boolean }
+  { item: ContextSubscription; error?: never; revoked?: never } | GrantFailure
 > {
   try {
     const item = await api.userContext.call('context.subscribe', input)
-    return item.active ? { item } : { revoked: true, error: 'This grant was revoked. Check the current access list.' }
+    return item.active ? { item } : { revoked: true, error: 'This grant was revoked.' }
   } catch (cause) { return { error: presentError(cause) } }
 }
