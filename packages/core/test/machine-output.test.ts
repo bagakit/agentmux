@@ -438,6 +438,7 @@ it('resumes a wide leaf at its original cursor and releases it on cancellation',
       }
       yield entry
     }
+    return undefined
   })
   const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
   await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 0, partial: true })
