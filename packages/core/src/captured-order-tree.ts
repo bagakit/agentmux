@@ -83,9 +83,12 @@ export class CapturedOrderTree {
         if (member.record_id !== node.member.record_id) throw new Error('Duplicate original captured sort key.')
         return member.recorded_at === node.member.recorded_at ? ref : { ...node, member }
       }
+      const appendRight = !replace && member.lane === '' && order > 0
+      if (appendRight && node.height === 1 && node.left === null && node.right === null)
+        return { member, left: ref, right: null, height: 2 }
       const left = order < 0 ? insertAt(node.left) : node.left
       const right = order > 0 ? insertAt(node.right) : node.right
-      return left === node.left && right === node.right ? ref : this.balance(node.member, left, right)
+      return left === node.left && right === node.right ? ref : this.balance(node.member, left, right, appendRight)
     }
     const remaining = replace ? this.remove(root, replace) : root
     if (replace && remaining === root) throw new Error('The original captured sort key to replace is unavailable.')
@@ -182,10 +185,15 @@ export class CapturedOrderTree {
     return this.draft(left.member, left.left, this.draft(member, left.right, right))
   }
 
-  private balance(member: CapturedOrderMember, left: Ref, right: Ref): Draft {
+  private balance(member: CapturedOrderMember, left: Ref, right: Ref, appendRight = false): Draft {
     const leftHeight = this.height(left)
     const rightHeight = this.height(right)
     const difference = leftHeight - rightHeight
+    if (appendRight && difference === -1 && right !== null && typeof right !== 'number' &&
+        typeof right.right !== 'number' && right.right?.height === leftHeight) {
+      const newLeft = { member, left, right: right.left, height: rightHeight }
+      return { member: right.member, left: newLeft, right: right.right, height: rightHeight + 1 }
+    }
     if (difference > 1) {
       let child = this.node(left!)
       if (this.height(child.right) > this.height(child.left)) child = this.rotateLeft(child.member, child.left, this.node(child.right!))
