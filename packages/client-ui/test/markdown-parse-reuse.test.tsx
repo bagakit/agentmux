@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { markdownReadingGrammar } from '../src/lib/markdown-source.js'
 
-import { AgentMarkdown, ConversationFormattedText, readConversationMarkdown } from '../src/components/AgentMarkdown.js'
+import { AgentMarkdown, ConversationFormattedText, ConversationParts, createConversationReader, readConversationMarkdown } from '../src/components/AgentMarkdown.js'
 import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
 
 let root: Root, container: HTMLDivElement
@@ -137,4 +137,31 @@ it('reuses each declared Markdown cell across reading, rendering and callback ch
   await render(<ConversationFormattedText part={{ ...part, rows: [['**plain**', '*updated*']] }} openLink={async () => {}} />)
   expect(container.querySelector('td em')?.textContent).toBe('updated')
   expect(markdownReadingGrammar.parse).toHaveBeenCalledTimes(3)
+})
+
+it('scans each complete address once per projection and reuses the same Markdown during search', async () => {
+  const address = vi.fn((token: string) => token)
+  const read = createConversationReader(address, part => part.kind)
+  const open = vi.fn(async (_href: string) => {})
+  const shared = { kind: 'text' as const, text: ' **Shared** [report](https://example.org/target)', format: 'markdown' as const }
+  for (const count of [4, 40]) {
+    address.mockClear()
+    const urls = Array.from({ length: count }, (_, index) => 'https://example.org/' + index)
+    const parts = [...Array.from(urls.join(' '), (text, index) => ({
+      kind: 'text' as const, text, ...(index % 2 && { style: { tone: 'info' as const } })
+    })), shared]
+    for (const term of ['org/', 'shared report', '']) {
+      const reading = read(parts)
+      expect(reading.links.map(link => link.href)).toEqual([...urls, 'https://example.org/target'])
+      expect(reading.text).toBe(urls.join(' ') + 'Shared report')
+      await render(<ConversationParts reading={reading} term={term} openLink={open} renderResource={() => null} />)
+      expect(container.querySelectorAll('[role=link]')).toHaveLength(count + 1)
+      const marked = Array.from(container.querySelectorAll('mark'), mark => mark.textContent).join('')
+      expect(marked).toBe(term === 'org/' ? term.repeat(count) : term ? 'Shared report' : '')
+    }
+    expect(address.mock.calls.flat()).toEqual(urls)
+    expect(markdownReadingGrammar.parse).toHaveBeenCalledTimes(1)
+    await act(async () => action(urls.at(-1)!).click())
+    expect(open).toHaveBeenLastCalledWith(urls.at(-1))
+  }
 })
