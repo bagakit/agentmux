@@ -142,7 +142,8 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
 
   function markSubmissionStarted(scheduleId: string, at: number, original: Claim) {
     if (original.submission?.owner !== ownerId || original.submission.phase !== 'authorizing') return { state: 'lost' } as const
-    const next = { ...original, submission: { ...original.submission, phase: 'submitted' as const } }
+    const { preparedAgentId, ...bound } = original
+    const next = { ...bound, submission: { ...original.submission, phase: 'submitted' as const } }
     const changed = write(db => db.prepare(`UPDATE inputs SET body=?
       WHERE schedule=? AND occurrence=? AND accepted=0 AND body=?`)
       .run(JSON.stringify(next), scheduleId, at, JSON.stringify(original)).changes)
@@ -648,10 +649,12 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         }
         if (source.kind === 'agent' && source.agentSessionId === claim.sessionId && source.workspacePath === expectedPath &&
             (source.run.runId !== claim.run.runId || needsSession)) {
+          if (!receipt) preparation.bind(source.agentSessionId, source.run)
           await assertInputAllowed()
           const recovered = await rejoinSession(address, source, assertInputAllowed)
           if (recovered.kind !== 'resumed' && recovered.kind !== 'reattachable')
             return unconfirmed(`The original Thread Session recovery is ${'reason' in recovered ? recovered.reason : recovered.kind}; the original input is retained.`)
+          if (!receipt) preparation.bind(recovered.session.agentSessionId, recovered.session.run)
         }
       }
       if (receipt?.continuation && originalReceipt(receipt, claim, operationId) && isDeepStrictEqual(receipt.control.ref, receipt.ref)) {
@@ -670,9 +673,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         preparation.signal.throwIfAborted()
         if (prepared) {
           if (prepared.preparedAgentId !== scheduledAgent) return unconfirmed('The scheduled Agent binding changed.')
-          const { preparedAgentId: _, ...bound } = claim
-          replacePending(scheduleId, occurrenceAt, prepared, bound)
-          claim = bound
+          if (prepared !== claim) replacePending(scheduleId, occurrenceAt, prepared, claim)
         }
         const reserved = reserveSubmission(scheduleId, occurrenceAt, claim)
         if (!reserved) return unconfirmed('The original input changed before submission. Keep it for reconciliation.')
