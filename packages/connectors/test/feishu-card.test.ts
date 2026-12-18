@@ -149,6 +149,32 @@ it('uses only explicit navigation targets on buttons and never promotes a callba
     {...text('Open'),style:{role:'action'}},text('\n'),{...text('Open'),style:{role:'action'}}])
 })
 
+it('retains read-only captions and inline code beside authored links without style hints', () => {
+  const code = `<a href="${url}">Sample</a>`
+  const {event,styled} = read({elements:[{tag:'markdown',property:{elements:[
+    {tag:'button',text:plain(url),behaviors:[{type:'callback',value:{url}}]},
+    plain(' '),{tag:'code_span',property:{content:url}},plain(' '),
+    {tag:'plain_text',property:{content:code,textStyle:{attributes:['inline_code']}}},plain(' '),
+    {tag:'button',text:plain('Read'),behaviors:[{type:'open_url',default_url:url}]}
+  ]}}]})
+  const space = text(' ')
+  const link = {kind:'link',href:url,text:'Read'}
+  const action = {role:'action'}
+  const marks = ['code']
+  expect(styled).toEqual([{...text(url),style:action},space,{...text(url),style:{marks}},space,
+    {...text(code),style:{marks}},space,{...link,style:action}])
+  const literal = {...text(url),format:'literal'}
+  expect(feishuMessageParts(event,true)).toEqual([literal,space,literal,space,{...text(code),format:'literal'},space,link])
+})
+
+it('retains literal button and code captions after a styled card exceeds the part budget', () => {
+  const runs = Array.from({length:1050}, () => ({tag:'text',text:'x',style:['italic']}))
+  const {styled,event} = read({elements:[[...runs,{tag:'button',text:plain(url)},plain(' '),{tag:'code_span',content:url}]]})
+  const literal = {...text(url),format:'literal'}
+  expect(styled).toEqual([text('x'.repeat(runs.length)),literal,text(' '),literal])
+  expect(feishuMessageParts(event,true)).toEqual(styled)
+})
+
 it('preserves the displayed body and native image keys when newer alternatives or fallbacks are blank', () => {
   for (const fallback of [{}, {tag:'fallback_text',property:{content:''}}, {tag:'markdown',elements:[plain(' ')]}]) {
     const {event,styled} = read({newBody:{elements:[]},body:{elements:[

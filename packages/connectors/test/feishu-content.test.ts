@@ -89,7 +89,8 @@ it('projects a localized card, table and Lark markdown with inert nested control
     { kind: 'text', format: 'markdown', text: '@Mary [Report](https://example.org/report)' },
     { kind: 'text', text: '\n' },
     { kind: 'table', header: ['Task', 'Open'], rows: [['Review', '0']] },
-    { kind: 'text', text: '\n确认' }
+    { kind: 'text', text: '\n' },
+    { kind: 'text', text: '确认', format: 'literal' }
   ])
 })
 
@@ -181,7 +182,9 @@ it('keeps independent media and checks historical keys against the actual render
     {tag:'img', img_key:'picture'}
   ]}
   const old = {...event, kind:'card' as const, resources:['img_action','picture'], text:JSON.stringify(card)}
-  expect(feishuMessageParts(old)).toEqual([{kind:'text',text:'Read\n'},{kind:'image',resourceId:'picture'}])
+  expect(feishuMessageParts(old)).toEqual([
+    {kind:'text',text:'Read',format:'literal'},{kind:'text',text:'\n'},{kind:'image',resourceId:'picture'}
+  ])
   expect(feishuResourceType(old,'picture')).toBe('image')
   expect(() => feishuResourceType(old,'img_action')).toThrow()
   const audio = {...event,kind:'audio' as const,resources:['img_audio'],text:'{"file_key":"img_audio","file_name":"voice.ogg"}'}
@@ -240,11 +243,27 @@ it('selects attachment-only posts and reads only their own and common files acro
   }
 })
 
-it('treats native inline_code runs as literal inline text only on styled reads', () => {
-  const value = '[literal](https://example.org/)'
-  const saved = {...event, text:JSON.stringify({content:[[{tag:'text',text:value,style:['inline_code','bold']}]]})}
-  expect(feishuMessageParts(saved,'styled')).toEqual([{kind:'text',text:value,style:{marks:['code','bold']}}])
-  expect(feishuMessageParts(saved,true)).toEqual([{kind:'text',text:value}])
+it('keeps native inline code separate from neighboring prose even without style hints', () => {
+  const value = 'https://example.org/'
+  const prose = {kind:'text',text:value}
+  const saved = {...event, text:JSON.stringify({content:[[
+    {tag:'text',text:value},{tag:'text',text:value,style:['inline_code','bold']},{tag:'text',text:value}
+  ]]})}
+  expect(feishuMessageParts(saved,'styled')).toEqual([prose,{...prose,style:{marks:['code','bold']}},prose])
+  expect(feishuMessageParts(saved,true)).toEqual([prose,{...prose,format:'literal'},prose])
+  expect(feishuMessageParts(saved,false)).toEqual([{kind:'text',text:value.repeat(3)}])
+})
+
+it('preserves inline code and declared table semantics when a styled post exceeds the part budget', () => {
+  const runs = Array.from({length:1050}, () => ({tag:'text',text:'x',style:['bold']}))
+  const value = 'https://example.org/'
+  const table = {tag:'table',columns:[{name:'doc',data_type:'lark_md'}],rows:[{doc:`[Doc](${value})`}]}
+  const text = JSON.stringify({content:[[...runs,{tag:'text',style:['code'],text:value},table]]})
+  expect(text.length).toBeLessThan(65536)
+  expect(feishuMessageParts({...event,text},'styled')).toEqual([
+    {kind:'text',text:'x'.repeat(runs.length)},{kind:'text',text:value,format:'literal'},
+    {kind:'table',header:['doc'],rows:[[`[Doc](${value})`]],markdownColumns:[0]}
+  ])
 })
 
 it('annotates only native post mentions, keeping lookalike prose literal', () => {
