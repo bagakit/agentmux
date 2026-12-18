@@ -199,13 +199,14 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
   const owner = getDeviceWorkface(storage)
   const state = { drafts, moteTextSources, attachmentDrafts, saveAttachmentDraft, attempts, responses, questions, questionDrafts, conflicts: [] as ConversationConflict[], canSave: true, notice: null as string | null, save, saveText, exportBackup, exportCommittedBackup: () => owner.exportCommittedBackup(exportBackup), unstoredDraftEdits, recordChanged: false,
     get saveIssue() { return owner.snapshotIssue() },
-    get hasUnconfirmedSave() { return pendingSaves > 0 || saveRevision !== durableRevision } }
+    get hasUnconfirmedSave() { return pendingSaves > 0 || saveRevision !== durableRevision || unconfirmedFullRevision !== undefined } }
   let baseline: DraftRecord = { version: 1, drafts: [], attempts: [], responses: [] }
   let durableBaseline = baseline
   const snapshot = owner.snapshot()
   let originalRecord: DeviceWorkface = snapshot.record
   let recordId: string | null = null
   let saveRevision = 0, durableRevision = 0, pendingSaves = 0
+  let unconfirmedFullRevision: number | undefined
   // Edit identity only: a late whole-save callback cannot replace newer text,
   // including an edit back to the same string. Durable data remains in the original baselines.
   const textEdits = new Map<string, { bucket: TextBucket; key: string; intent: object; acknowledged: number }>()
@@ -291,6 +292,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
     const capturedTextEdits = new Map([...textEdits].map(([key, value]) => [key, value.intent]))
     const edits = changesSince(baseline, captured)
     baseline = captured
+    unconfirmedFullRevision = revision
     let operation: Promise<ConversationCommit>
     try { operation = owner.editConversation(edits, recordId) } catch (error) { operation = Promise.reject(error) }
     return acknowledge(operation, revision, expectedRecordId, saved => {
@@ -334,7 +336,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
         durable = withText(durable, text.bucket, text.key, durableBaseline[text.bucket]?.find(([key]) => key === text.key)?.[1])
       }
       durableBaseline = durable
-      if (revision === saveRevision) baseline = durable
+      if (revision === unconfirmedFullRevision) baseline = durable
     }, requirement)
   }
   /** A text edit owns these exact keys, not a snapshot of other input intents. */
@@ -389,7 +391,8 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       adopt(saved)
       if (currentReceipt) state.conflicts = saved.conflicts ?? []
       durableRevision = Math.max(durableRevision, revision)
-      if (revision === saveRevision) {
+      if (revision === unconfirmedFullRevision) unconfirmedFullRevision = undefined
+      if (durableRevision === saveRevision && unconfirmedFullRevision === undefined) {
         state.canSave = true
         state.recordChanged = false
         state.notice = state.conflicts.length ? '另一个页面更新了同一条记录，两份正文都已保留。请核对保留的内容，不会自动重发。' : null
@@ -402,7 +405,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
         if (committed.recordId === expectedRecordId) adopt(committed.conversation)
       }
       const issue = owner.snapshotIssue()
-      if (revision === saveRevision) baseline = durableBaseline
+      if (revision === unconfirmedFullRevision) baseline = durableBaseline
       state.recordChanged = error instanceof DeviceWorkfaceRecordChangedError
       state.canSave = !state.recordChanged && owner.canRetrySave()
       state.notice = error instanceof DeviceWorkfaceRecordChangedError ? error.message : issue ?? '草稿暂时存不到这台手机上，先前记录仍保留。可以继续编辑和发送，但新草稿只留在当前页面。请恢复设备存储后重试保存。'
