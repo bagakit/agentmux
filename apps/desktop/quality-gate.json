@@ -1051,6 +1051,10 @@
     "message-projection-cost": "apps/desktop/test/message-projection-cost.test.tsx",
     "automation-mote-routing": "apps/desktop/test/automation-workspace-mote.test.tsx",
     "automation-directory": "apps/desktop/test/automation-workspace-ui.test.tsx",
+    "automation-identities": "apps/desktop/test/automation-workspace-agents.test.tsx",
+    "automation-entry": "apps/desktop/test/automation-workspace-opening.test.tsx",
+    "mailbox-collaboration": "apps/desktop/test/mailbox-collaboration.test.tsx",
+    "composer-workface-restart": "apps/desktop/scripts/verify-composer-workface-restart.mjs",
     "automation-bridge": "apps/desktop/test/automation-workspace.test.ts",
     "automation-remote-inspection": "apps/desktop/test/automation-workspace-remote.test.tsx",
     "automation-creation": "apps/desktop/test/automation-schedule-review.test.tsx",
@@ -1303,6 +1307,7 @@
       "focus-timeline-measurement",
       "message-projection-cost",
       "automation-directory",
+      "automation-identities",
       "automation-bridge",
       "nested-prompts",
       "goals-prompt-expansion",
@@ -1678,6 +1683,9 @@
       "agent-close-receipts",
       "message-projection-cost",
       "automation-directory",
+      "automation-entry",
+      "mailbox-collaboration",
+      "composer-workface-restart",
       "automation-creation",
       "automation-session",
       "nested-prompts",
@@ -1764,5 +1772,5 @@
       "machine-output-lease"
     ]
   },
-  "revision": "5c6e0de1891c9673912f64a8a270208bf22051424d168a9cdacf4988a550b139"
+  "revision": "faa0bb883b5d7cddf08a0ddaf9b41e6af4e89183ca68e68ac0679cd3b6165a33"
 }
