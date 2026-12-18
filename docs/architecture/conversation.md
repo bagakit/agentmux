@@ -444,7 +444,14 @@ Desktop 与 Mobile 共用 [`CapturedProcessRecord`](../../packages/client-ui/src
 
 #### Human Context 的消息正文和附件
 
-[个人消息卡片](../../apps/desktop/src/renderer/src/components/human-context/HumanMessage.tsx) 复用 `ConversationSpeechCard`。连接器将原始记录投影为 `ContextMessagePart`，[正文适配器](../../apps/desktop/src/renderer/src/components/human-context/MessageContent.tsx) 据此提供正文、引用摘要、检索与复制用的可读文本。链接列表和正文共用分词与目标校验。共享的 [`ConversationLink` 与 `ConversationQuote`](../../packages/client-ui/src/components/ConversationProse.tsx) 只在用户操作后回调宿主，显示消息不读取链接目标。
+[个人消息卡片](../../apps/desktop/src/renderer/src/components/human-context/HumanMessage.tsx) 复用 `ConversationSpeechCard`。同一份存档可按不同目的读取。每个判断只由持有相应事实的一层做出。
+
+| 判断 | 归属和消费 |
+| --- | --- |
+| 可以保留和交付哪些字段 | [Host 存档](context/human.md#存档身份与留存)先按来源留存，再按本次调用者与版本交付。目录只处理本页最新消息，不为摘要取全文或下载媒体。 |
+| 哪些内容对读者有意义 | [连接器](context/connectors/human.md#读取消息和附件)从原件选出一份可见内容。文字、表单标签、显式链接、表格列和媒体位置用 Core 的[只读部件](../specs/connection-protocol.md#正文与附件)表达，原生回调不出连接器。 |
+| 文字如何呈现与使用 | 共享对话组件解释通用排版和 Markdown。[正文适配器](../../apps/desktop/src/renderer/src/components/human-context/MessageContent.tsx)复用相同的阅读结果展示、检索、引用与复制。相邻正文先识别完整链接，再应用各段强调。显式目标、只读标签、代码和块边界隔开识别范围。 |
+| 何时发生操作 | Desktop 持有阅读位置、焦点和取件请求。[链接和引用](../../packages/client-ui/src/components/ConversationProse.tsx)只在用户操作后回调宿主。查看原文不会执行卡片动作。 |
 
 [`ConversationAttachment`](../../packages/client-ui/src/components/ConversationAttachment.tsx) 呈现文件卡片、播放控件和缩略图。放大图片时固定已载入图片的次序，复用[对话画廊](../../packages/client-ui/src/components/ConversationImageGallery.tsx)的键盘切换、缩放与拖拽。[Desktop 的附件读取器](../../apps/desktop/src/renderer/src/components/human-context/MessageAttachments.tsx) 以来源、消息序号和资源 ID 标识附件，同一聊天和话题共享缩略图与撤回通知，普通采集翻页不清空未变更版本。
 
