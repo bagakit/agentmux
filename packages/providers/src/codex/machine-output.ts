@@ -47,9 +47,9 @@ export const codexOutput: OutputProvider = {
           timingKey: counts && counts.outputTokens > 1 ? codexTimingKey(payload.thread_id, payload.turn_id, payload.response_id) : undefined })
       }
       if (unboundedFork && (payload.thread_id === undefined || payload.session_id === undefined)) return
-      // Legacy reports mirror the last response. Only the session counter can establish a delta.
+      // A last-response echo contributes neither a session delta nor a gap.
       const info = payload.info as OutputRecord | undefined
-      if (!info) return
+      if (info?.total_token_usage === undefined) return
       return outputFact(record, codexResponseUsage(info.total_token_usage as OutputRecord | undefined))
     } }
   }
