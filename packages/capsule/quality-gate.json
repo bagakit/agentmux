@@ -1,5 +1,6 @@
 {
   "checks": {
+    "managed-content-reuse": "packages/capsule/test/managed-clones.node-test.mjs",
     "runtime-consumer": "packages/capsule/test/runtime.node-test.mjs",
     "runtime-mutations": "packages/capsule/scripts/runtime-mutation.mjs"
   },
@@ -10,12 +11,12 @@
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
     },
-    "disk": {
-      "gap": "缺少物理写入量与稳定占用对照。"
-    },
+    "disk": [
+      "managed-content-reuse"
+    ],
     "memory": {
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "2dba102b4dfb2f945b79ff3a65f747fe08ae261f2743dedce0db58ca176aa301"
+  "revision": "d5102655aa295e542c219892fa815d687d7807db9716507538e740dd821b076a"
 }

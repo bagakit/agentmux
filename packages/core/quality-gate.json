@@ -457,6 +457,8 @@
     "launch-context": "packages/core/test/codex-launch-contract.test.ts",
     "live-session-diagnostics": "packages/core/test/public-rpc-session-refresh.test.ts",
     "native-capture-isolation": "packages/core/test/storage-recovery-coverage.test.ts",
+    "backup-compaction-lifecycle": "packages/core/test/storage-recovery-compaction-lifecycle.test.ts",
+    "remote-artifact-cleanup": "packages/core/test/remote-core-artifact-cleanup.test.ts",
     "project-template-contract": "packages/core/test/project-template.test.ts",
     "captured-storage-cost": "packages/core/test/captured-storage-cost.test.ts",
     "captured-frame-integrity": "packages/core/test/captured-body.test.ts",
@@ -671,6 +673,8 @@
       "ticket-workflow-review",
       "backup-session-witness",
       "retained-backup-references",
+      "backup-compaction-lifecycle",
+      "remote-artifact-cleanup",
       "passive-hook-load",
       "spatial-backup-idle",
       "session-backup-cut-reuse",
@@ -733,5 +737,5 @@
       "usage-lookback"
     ]
   },
-  "revision": "140a56e126b7d0991fd75e5916367cd4174596c9508683e328499d1d93a25b99"
+  "revision": "2ec5d1024e8bd7169e150ebd2bf0ae693cf786a6ffdf1f97e1c08b36d58b14c4"
 }
