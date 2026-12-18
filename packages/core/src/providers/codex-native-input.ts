@@ -42,7 +42,7 @@ export const prepareCodexManagedLaunch: NonNullable<AgentProvider['prepareManage
   const nativeActor = { protocolId: PROTOCOL_ID, actorId: mintObjectId(), lifecycleOperationId, token: randomBytes(32).toString('hex'), frontendControl: true as const,
     initializationControl: true as const, listenerControl: true as const, configurationObservation: true as const, launch: { command: plan.command, args: [...plan.args] } }
   return { nativeActor, managedLaunchRelease, promptDelivery: 'post-launch', plan: { ...plan, command: process.execPath,
-    args: [fileURLToPath(new URL('./codex-managed-run.js', import.meta.url)), JSON.stringify(managed)],
+    args: ['--disable-warning=ExperimentalWarning', fileURLToPath(new URL('./codex-managed-run.js', import.meta.url)), JSON.stringify(managed)],
     env: { ...plan.env, ELECTRON_RUN_AS_NODE: '1', [CODEX_NATIVE_TOKEN_ENV]: nativeActor.token, [CODEX_ACTOR_ID_ENV]: nativeActor.actorId, [CODEX_ACTOR_LIFECYCLE_ENV]: lifecycleOperationId } } }
 }
 
