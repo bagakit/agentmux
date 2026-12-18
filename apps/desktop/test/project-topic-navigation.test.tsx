@@ -18,6 +18,7 @@ import { focusWorkfaceDirectory } from '../src/renderer/src/lib/focus-workfaces'
 import { desktopBindingsFromSpatial, desktopSpatialGraph, DesktopSpatialPersistence } from '../src/renderer/src/lib/desktop-spatial-state'
 import { desktopProjectCatalog, openDirectoryTopic } from '../src/renderer/src/lib/project-topic-navigation'
 import { useAppStore } from '../src/renderer/src/store'
+import * as desktopStore from '../src/renderer/src/store'
 import { directoryIdentity, originalTopicAddress, spatialSources, topicSpatialAddress, workspaceZoneId } from '../src/shared/space-addresses'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import { qualityTopics, seedTopicNavigation, topicCategory, topicConfig, topicWorkspace } from './fixtures/topics-navigation-quality'
@@ -102,6 +103,46 @@ it('continues a working directory Topic via its exact Region without borrowing a
   await dom.click('[data-home-state="active"] button')
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId, zoneId, workspaceId: folder.id })
 })
+
+it.each(['saved', 'observed', 'foreign', 'conflict'] as const)(
+  'resolves a directory Topic recovery from its exact aliased Region (%s)', async scenario => {
+    const session = { ...composerSession('canonical-agent'), workspacePath: folder.path }
+    const alias = 'display-only'
+    const tab = { ...createWorkbenchTab('work', { kind: 'agent', workspaceId: folder.id, phase: 'attached',
+      regionId: 'work-region', sessionId: alias }), space: { spaceId, zoneId } }
+    const candidate = { ...session.control, workspacePath: folder.path, label: 'Original agent',
+      providerId: session.providerId, executorId: session.executorId, capabilities: session.capabilities,
+      createdAt: session.createdAt, updatedAt: session.updatedAt }
+    const reference = vi.spyOn(desktopStore, 'agentRegionNameReference').mockImplementation(input =>
+      input.tabId === tab.id && input.regionId === 'work-region' && input.agentSessionId === alias && scenario !== 'observed'
+        ? { hostId: scenario === 'foreign' ? 'remote' : session.hostId, agentSessionId: session.id } : undefined)
+    const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValue({ kind: 'reattachable', session })
+    const view = { ...session, id: alias }
+    useAppStore.setState({ tabs: { [tab.id]: tab }, layouts: { [folder.id]: createWorkspaceLayout('index-group', [tab.id]) },
+      sessions: scenario === 'saved' || scenario === 'foreign' ? [] : [scenario === 'conflict'
+        ? { ...view, control: { ...view.control, agentSessionId: 'other-agent' } } : view],
+      recoveryCandidates: [candidate, { ...candidate, hostId: 'remote', label: 'Remote agent', updatedAt: 4 },
+        { ...candidate, agentSessionId: alias, label: 'Alias collision', updatedAt: 3 },
+        { ...candidate, agentSessionId: 'same-path', label: 'Same directory', updatedAt: 5 }],
+      agentComposerDrafts: { [alias]: 'Original unsent draft' } })
+    const category = desktopProjectCatalog(useAppStore.getState()).overviewById.get(spaceId)!
+    await dom.render(<ProjectHomeSurface category={category} scratchWorkspace={topicWorkspace} />)
+    const lead = () => dom.container.querySelector('[data-home-state="recovery"]')
+    expect(lead()?.textContent ?? '').not.toMatch(/Remote agent|Alias collision|Same directory/)
+    expect(reference).toHaveBeenCalledWith(expect.objectContaining({ tabId: tab.id, regionId: 'work-region', agentSessionId: alias }))
+    if (scenario === 'foreign' || scenario === 'conflict') {
+      expect(lead()).toBeNull()
+      expect(recover).not.toHaveBeenCalled()
+      return
+    }
+    expect(lead()?.textContent).toContain('Original agent')
+    if (scenario === 'saved') await act(async () => useAppStore.setState({ sessions: [view] }))
+    await dom.click('[aria-label="Resume Original agent"]')
+    expect(recover).toHaveBeenCalledExactlyOnceWith(session.control, folder.path, expect.any(String), { trigger: 'manual' })
+    expect(useAppStore.getState().sessions.map(item => item.id)).toEqual([alias])
+    expect(useAppStore.getState().agentComposerDrafts[alias]).toBe('Original unsent draft')
+    expect(Object.keys(useAppStore.getState().tabs)).toEqual([tab.id])
+  })
 
 it('keeps an ordinary Folder overview scoped to its bound Topics without a category description', () => {
   const state = useAppStore.getState()
