@@ -6,6 +6,7 @@ import { ProjectOpenTabs, useProjectOpenTabs } from './ProjectOpenTabs'
 import { ProjectPinnedBranches } from './ProjectPinnedBranches'
 import { createHomeRegionSelector, projectHomeMembership, projectHomeRecovery, projectHomeWork, type HomeTopic } from '../lib/project-home-work'
 import { retainedTaskTime } from '../lib/session-name-metadata'
+import { createRecoveryCandidateSelector } from '../lib/session-recovery-candidates'
 import { agentRegionsByZone } from '../lib/workspace-agent-scope'
 import { workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
 import { projectRailNavigation, projectWorkspaces } from '../lib/workspace-projects'
@@ -143,7 +144,9 @@ export function ProjectHomeSurface({ category, scratchWorkspace, visible = true 
     }
   }, [sessions, visible])
   const retained = useAppStore(useShallow(selectTimes))
-  const candidates = useAppStore(state => visible ? state.recoveryCandidates : null)
+  const selectCandidates = useMemo(() => createRecoveryCandidateSelector(category.hostId, membership.paths, membership.ids),
+    [category.hostId, membership])
+  const candidates = useAppStore(useShallow(state => visible ? selectCandidates(state) : null))
   const recovery = useMemo(() => candidates ? projectHomeRecovery(membership, candidates) : undefined, [membership, candidates])
   const folder = useMemo(() => projectRailNavigation(config?.workspaces ?? []).projects.find(item =>
     item.id === category.spaceId && item.hostId === category.hostId && item.repoPath === category.directoryPath),
