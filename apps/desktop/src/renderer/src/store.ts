@@ -1960,7 +1960,7 @@ export type AppState = GitReadingActions & {
   refreshSpatialState(): Promise<void>
   initialize(): Promise<() => void>
   selectWorkspace(id: string): Promise<void>
-  activateWorkspaceSelection(result: WorkspaceSelectionResult, reveal?: boolean): void
+  activateWorkspaceSelection(result: WorkspaceSelectionResult, reveal?: boolean, requestedConfig?: AppConfig | null): void
   runFanOut(input: RunFanOutInput): Promise<RunFanOutResult>
   keepOneOfFanOut(input: KeepOneOfFanOutInput): Promise<KeepOneOfFanOutOutcome | null>
   /**
@@ -9589,15 +9589,19 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     void checkWorkspaceFolder(id).catch(error => get().reportError(error))
   },
-  activateWorkspaceSelection(result, reveal = true) {
-    if (reveal && get().retainedSpatialFocus !== null) set({ retainedSpatialFocus: null })
-    const workspace = result.workspace
+  activateWorkspaceSelection(result, reveal = true, requestedConfig = get().config) {
     set((state) => {
+      const config = state.config === requestedConfig ? result.config : state.config
+      const workspace = config?.workspaces.find(item => item.id === result.workspace.id)
+      if (!config || !workspace || workspace.closeout || workspace.hostId !== result.workspace.hostId ||
+          workspace.path !== result.workspace.path || workspace.repoPath !== result.workspace.repoPath) {
+        throw new Error('The original worktree registration changed. Your current workface is kept. Refresh branches and select the directory again.')
+      }
       const existingLayout = state.layouts[workspace.id]
       return {
-        ...adoptedConfig(state.activeWorkspaceId, result.config),
+        config,
         ...(reveal ? { activeWorkspaceId: workspace.id, workbenchSpaceSelection: null, workbenchNavigationInputPolicy: null,
-          mainSurface: 'workbench' as const, regionCaretFocus: null, error: null, errorDismissed: true } : {}),
+          mainSurface: 'workbench' as const, retainedSpatialFocus: null, regionCaretFocus: null, error: null, errorDismissed: true } : {}),
         layouts: existingLayout
           ? state.layouts
           : { ...state.layouts, [workspace.id]: createWorkspaceLayout(newTabGroupId()) }

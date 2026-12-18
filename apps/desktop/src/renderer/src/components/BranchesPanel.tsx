@@ -89,13 +89,13 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
   const runFanOut = useAppStore((state) => state.runFanOut)
   const config = useAppStore((state) => state.config)
   const removeWorktree = useAppStore((state) => state.removeWorktree)
-  const pinnedItems = useAppStore((state) => state.pinnedItems)
   const togglePinnedItem = useAppStore((state) => state.togglePinnedItem)
   // 分支名只在一个 repo 内唯一——两个项目都能有 `main`。所以 pin 的 scope 必须**派生**自
   // workspaceProjectId（= `[hostId, repoPath]`，横跨一个 repo 的多个 worktree），绝不在这里手写一个
   // 字面量：手写的常量在单项目测试下看着没问题，真实使用里会跨项目串 pin（见 pinnedItems 的注释）。
   const pinScope = workspaceProjectId(workspace)
-  const pinnedBranches = pinnedItems[pinScope] ?? []
+  const pinnedBranches = useAppStore(state => state.pinnedItems[pinScope]) ?? []
+  const pinnedNames = new Set(pinnedBranches)
   const [selectedBranch, setSelectedBranch] = useState(workspace.branch ?? null)
   const [createBranch, setCreateBranch] = useState<WorkspaceBranchRecord | null>(null)
   const [worktreePath, setWorktreePath] = useState('')
@@ -178,7 +178,7 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
   const matches = snapshot?.kind === 'git-repository' ? snapshot.branches.filter((branch) => {
     if (branch.workspaceId && closedWorkspaceIds.has(branch.workspaceId)) return false
     if (search.filter === 'current' && !branch.isCurrent) return false
-    if (search.filter === 'pinned' && !pinnedBranches.includes(branch.name)) return false
+    if (search.filter === 'pinned' && !pinnedNames.has(branch.name)) return false
     if (search.filter === 'worktree' && !branchHasWorktree(branch)) return false
     const worktree = branchWorktreePath(branch)
     return query.length === 0 || [branch.name, worktree, worktree === null ? null : pathSummary(worktree)]
@@ -187,15 +187,15 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
   // Filtering is a projection of the original snapshot; the worktree predicate and row actions stay shared.
   const bound = native?.worktrees.filter(entry => {
     if (search.filter === 'current' && !worktreeAtPath(entry, workspace.path)) return false
-    if (search.filter === 'pinned' && (!entry.branch || !pinnedBranches.includes(entry.branch))) return false
+    if (search.filter === 'pinned' && (!entry.branch || !pinnedNames.has(entry.branch))) return false
     return query.length === 0 || [entry.branch, entry.path, ...entry.aliases, pathSummary(entry.path), entry.detached ? 'Detached HEAD' : worktreeKind(entry)]
       .some(value => value !== null && value.toLowerCase().includes(query))
-  }) ?? []
+  }).sort((left, right) => Number(pinnedNames.has(right.branch ?? '')) - Number(pinnedNames.has(left.branch ?? ''))) ?? []
   const alignedRepository = native && snapshot?.kind === 'git-repository' && snapshot.hostId === native.hostId &&
     (snapshot.repoPath === native.repoPath || native.worktrees.some(value => value.kind === 'main' && worktreeAtPath(value, snapshot.repoPath)))
   // The new inventory is a weak read dependency: original branch-owner actions remain reachable.
-  const unbound = matches.filter(branch => !alignedRepository || inventory.stale ||
-    !native.worktrees.some(entry => entry.branch === branch.name && entry.path === branch.worktreePath))
+  const unbound = pinFirst(matches.filter(branch => !alignedRepository || inventory.stale ||
+    !native.worktrees.some(entry => entry.branch === branch.name && entry.path === branch.worktreePath)))
 
   function updateSearch(next: typeof search): void {
     if (!filtering && (next.query.trim().length > 0 || next.filter !== 'all')) {
@@ -219,7 +219,7 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
   }
 
   function locateFirstMatch(): void {
-    const first = bound[0] ?? pinFirst(unbound)[0]
+    const first = bound[0] ?? unbound[0]
     if (!first) return
     if ('path' in first) setWorktreesExpanded(true)
     else setBranchesExpanded(true)
@@ -240,9 +240,6 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
     buttons[next]?.scrollIntoView({ block: 'nearest' })
   }
 
-  // 置顶是**组内**的一次分区，不是重新分组：`partitionPinned` 只重排一段里的次序（置顶的靠前，
-  // 两段各自的相对次序原样保留），绝不把一个没有 worktree 的分支提进「Worktrees」组——那会让
-  // 那个标题说谎。所以对 bound / unbound 各调一次，而不是对合并后的全表调一次。
   function pinFirst(branches: WorkspaceBranchRecord[]): WorkspaceBranchRecord[] {
     const order = partitionPinned(branches.map((branch) => branch.name), pinnedBranches)
     const byName = new Map(branches.map((branch) => [branch.name, branch]))
@@ -261,9 +258,8 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
     const current = useAppStore.getState()
     const reveal = activeRef.current && current.toolsOpen !== false && current.activeWorkspaceId === navigation.activeWorkspaceId && current.workbenchSpaceSelection === navigation.workbenchSpaceSelection &&
       current.mainSurface === navigation.mainSurface && current.workspaceTool === navigation.workspaceTool && current.workspaceGitView === navigation.workspaceGitView
-    if (reveal) activateWorkspaceSelection(result)
-    else {
-      activateWorkspaceSelection(result, false)
+    activateWorkspaceSelection(result, reveal, navigation.config)
+    if (!reveal) {
       setActionError('The worktree is available. Your newer workface and selection are kept; open the worktree explicitly to continue there.')
     }
   }
@@ -381,7 +377,7 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
 
   function branchRow(branch: WorkspaceBranchRecord, entry?: GitWorktreeEntry) {
     const selectedRow = selectedBranch === branch.name
-    const pinned = pinnedBranches.includes(branch.name)
+    const pinned = pinnedNames.has(branch.name)
     // 一次判断给出标志与取值。分开算两次是这一族缺陷的来源，所以这里也不许再判第二次。
     const worktree = branchWorktreePath(branch)
     // 只有当前分支能带同步计数（见 syncFacts 处注释）。`label` 为空的两种状态（没 upstream / 已同步）
@@ -602,13 +598,13 @@ export function BranchesPanel({ workspace, inventoryWorkspace = workspace, activ
           <button className="branch-group__heading" type="button" aria-expanded={worktreesExpanded} onClick={() => setWorktreesExpanded(expanded => !expanded)}>
             <ThemeNavigationDownIcon size={12} /><span>Worktrees</span><span className="branch-group__count">{filtering ? `${bound.length} / ` : ''}{native.worktrees.length}</span>
           </button>
-          {worktreesExpanded && <div ref={worktreeRows} className="branch-group__rows">{[...bound].sort((a, b) => Number(Boolean(b.branch && pinnedBranches.includes(b.branch))) - Number(Boolean(a.branch && pinnedBranches.includes(a.branch)))).map(inventoryRow)}</div>}
+          {worktreesExpanded && <div ref={worktreeRows} className="branch-group__rows">{bound.map(inventoryRow)}</div>}
         </div> : null}
         {unbound.length > 0 ? <div className={`branch-group${branchesExpanded ? ' branch-group--expanded' : ''}`} data-branch-group="branches">
           <button className="branch-group__heading" type="button" aria-expanded={branchesExpanded} title="Branches without a worktree" onClick={() => setBranchesExpanded(expanded => !expanded)}>
             <ThemeNavigationDownIcon size={12} /><span>Branches</span><span className="branch-group__count">{unbound.length}</span>
           </button>
-          {branchesExpanded && <div ref={branchRows} className="branch-group__rows">{pinFirst(unbound).map(branch => branchRow(branch))}</div>}
+          {branchesExpanded && <div ref={branchRows} className="branch-group__rows">{unbound.map(branch => branchRow(branch))}</div>}
         </div> : null}
         {!loading && snapshot?.kind === 'not-a-git-repository' ? (
           <div className="branches-empty"><strong>Not a Git repository</strong><span>This workspace is not linked to a Git repository.</span></div>
