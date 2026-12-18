@@ -3,6 +3,7 @@ import { cardEntities, cardTone, projectFeishuMarkdown } from './feishu-markdown
 
 const array = (value: unknown): value is unknown[] => Array.isArray(value) && value.length > 0
 const fields = (node: Node): Node => object(node.property) ? { ...node.property, ...node } : node
+const formField = (tag: unknown) => tag === 'select_static' || tag === 'multi_select_static' || tag === 'input'
 const content = (node: Node) => localized(node.i18n_content ?? node.i18nContent, nonblank)
   ?? localized(node.i18n, nonblank) ?? node.content
 const elements = (node: Node) => localized(node.i18n_elements ?? node.i18nElements, array) ?? node.elements
@@ -174,8 +175,24 @@ export function projectFeishuCard(body: Node, out: FeishuProjection) {
         else out.text(label(node), style)
         return
       case 'action':
-        if (Array.isArray(node.actions)) next(node.actions.filter(child => object(child) && child.tag === 'button'))
+        if (array(node.actions)) next(node.actions.filter(child => object(child) && (child.tag === 'button' || formField(child.tag))))
         return
+    }
+
+    if (formField(tag)) {
+      if (out.collecting) return
+      const caption = (field: unknown) => {
+        const value = label(field)
+        if (!nonblank(value)) return
+        out.separate()
+        out.text(value, { ...style, role:'action' })
+      }
+      caption(node.label)
+      caption(node.placeholder ?? node.text ?? content(node))
+      if (tag !== 'input' && array(node.options))
+        for (const option of node.options) if (object(option)) caption(fields(option).text)
+      caption(node.description)
+      return
     }
 
     block(node.header)
