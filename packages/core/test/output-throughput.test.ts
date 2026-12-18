@@ -67,10 +67,13 @@ it('aligns measured input with output bins and rejects divergent totals and leak
     { ...at(9999, 'a', 30), inputTokens: 40 }, { ...at(0, 'b', 10), inputTokens: 20 }
   ], now, 2, ['codex'], false)
   expect(parseMachineOutput(value).samples.slice(-3)).toEqual([
-    { at: now - 20000, outputTokens: 120, input: { tokens: 0, reports: 1 } },
-    { at: now - 10000, outputTokens: 70 },
-    { at: now, outputTokens: 40, input: { tokens: 60, reports: 2 } }
+    { at: now - 20000, reports: 1, outputTokens: 120, input: { tokens: 0, reports: 1 } },
+    { at: now - 10000, reports: 1, outputTokens: 70 },
+    { at: now, reports: 2, outputTokens: 40, input: { tokens: 60, reports: 2 } }
   ])
+  const swapped = value.samples.with(-2, { ...value.samples.at(-2)!, reports: 2 })
+    .with(-1, { ...value.samples.at(-1)!, reports: 1 })
+  expect(() => parseMachineOutput({ ...value, samples: swapped })).toThrow()
   for (const input of [{ tokens: 60, reports: 1 }, { tokens: 59, reports: 2 }, { tokens: 60, reports: 2, source: 'private' }]) {
     const samples = value.samples.with(-1, { ...value.samples.at(-1)!, input })
     expect(() => parseMachineOutput({ ...value, samples })).toThrow()

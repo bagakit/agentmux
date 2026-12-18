@@ -65,7 +65,7 @@ it('counts external responses once across both native trees, including only the 
   const result = await sample(lease.signal)
   expect(result).toEqual({ observedAt: now, windowMs: 300000, outputTokens: 29, reports: 5, activeSessions: 4, sources: 4,
     partial: false, providers: ['claude', 'codex'], samples: Array.from({ length: 30 }, (_, i) => ({
-      at: now - (29 - i) * 10000, outputTokens: i === 0 ? 2 : i === 29 ? 27 : 0 })) })
+      at: now - (29 - i) * 10000, reports: i === 0 ? 1 : i === 29 ? 4 : 0, outputTokens: i === 0 ? 2 : i === 29 ? 27 : 0 })) })
 })
 
 it('requires a matching native origin and exact response, preserving healthy coverage on a bad sibling', async () => {
