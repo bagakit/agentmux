@@ -7,7 +7,7 @@ import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { AGENTMUX_RPC_MAX_MESSAGE_BYTES } from './public-rpc-frame.js'
 import { normalizeScheduleDisplayTitle, parseAgentScheduleCheckIn, parseAgentScheduleTiming, type AgentScheduleTiming } from './agent-schedule.js'
-import { optionalInputEpoch, agentPromptInputId, validateAgentPromptCondition } from './agent-prompt-condition.js'
+import { optionalInputEpoch, agentPromptInputId, validateAgentPromptCondition, validateAgentPromptInputKey } from './agent-prompt-condition.js'
 import { continuousProgressRequestDigest, isAgentSchedule, matchesAutomationTarget, sameContinuousProgressTarget, validateContinuousProgressPause, type AutomationAgentScope, type ContinuousProgressLoop, type ContinuousProgressTarget, type ScheduleCreator } from './continuous-progress-scheduler.js'
 import { supportsScheduleOccurrenceOverrides, type SchedulePromptTarget } from './schedule-calendar.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
@@ -562,8 +562,18 @@ export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
     }
   }
   if (p.pendingCompletion !== undefined) {
-    const claim = rpcRecord(p.pendingCompletion, ['id','operationId','condition','inputByte','prompt','agentMuxNote','futureIntent','restoredFrom'], code)
+    const claim = rpcRecord(p.pendingCompletion, ['id','operationId','threadInput','condition','inputByte','prompt','agentMuxNote','futureIntent','restoredFrom'], code)
     string(claim.id, code); string(claim.operationId, code)
+    if (claim.threadInput !== undefined) {
+      let key
+      try { key = validateAgentPromptInputKey(claim.threadInput) }
+      catch { return invalid('Invalid original Thread input.', code) }
+      if ((!threadSpace && work?.kind !== 'internal') || key.kind !== 'prompt' || key.attemptId !== undefined ||
+          key.submissionId !== moteScheduleInputOperationId(p.loopId, p.nextCheckAt) ||
+          claim.operationId !== `scheduled/${p.loopId}/${p.nextCheckAt}` || claim.id !== claim.operationId ||
+          claim.condition !== undefined || claim.futureIntent !== undefined)
+        invalid('The original Thread input must belong to this scheduled occurrence.', code)
+    }
     if (claim.condition !== undefined) validateAgentPromptCondition(claim.condition)
     if (claim.inputByte !== undefined) integer(claim.inputByte, code)
     for (const key of ['prompt','agentMuxNote']) if (claim[key] !== undefined) string(claim[key], code, 64 * 1024)
