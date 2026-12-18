@@ -1,4 +1,5 @@
 import { openPrimary } from './mobile-root-navigation'
+import { fixturePath } from '../../../test/fixture-values.mjs'
 import { act, createRef } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fileUploadRevision } from '@agentmux/core/files'
@@ -14,6 +15,7 @@ import { MobileNoteFile } from '../src/navigation/MobileNoteFile'
 import { MobileAgentCreate } from '../src/navigation/MobileAgentCreate'
 import { MobileConversationSurface } from '../src/conversation/MobileConversationSurface'
 import { createLocalDrafts } from '../src/conversation/local-drafts'
+import { MobileLocalDraftsOwner, useMobileLocalDrafts } from '../src/conversation/local-drafts-owner'
 import * as localDraftModule from '../src/conversation/local-drafts'
 import { MobileApp } from '../src/MobileApp'
 import { createBrowserPlatform } from '../src/platform/browser'
@@ -209,7 +211,10 @@ it('explicitly cancels an unknown input check while the original observation is 
   await click(button(view.element, '取消核对'))
   expect(await apply()).toEqual({ status: 'navigating' })
   const save = vi.spyOn(getDeviceWorkface(), 'editConversation')
-  await act(async () => gate.resolve(null))
+  const input = { kind: 'prompt', submissionId: 'original-prompt', agentSessionId: 'session-original', expectedRun: { runId: 'run-original' } }
+  const ref = { key: input, waitGeneration: 1 }
+  await act(async () => gate.resolve({ key: input, ref, status: 'stopped', persistence: 'confirmed', observation: 'closed',
+    admission: null, control: { state: 'stopped-before-dispatch', ref, at: Date.now() } }))
   expect(f.submit).not.toHaveBeenCalled(); expect(f.rejoinInput).not.toHaveBeenCalled()
   expect(save).not.toHaveBeenCalled()
   expect(createLocalDrafts().attempts.get(key)).toMatchObject({ operationId: 'original-prompt', draft: '原正文', phase: 'unknown' })
@@ -467,7 +472,9 @@ it('retains an already dispatched stop across update without issuing a second st
   expect(await apply()).toEqual({ status: 'navigating' })
   expect(createLocalDrafts().attempts.get(JSON.stringify(['draft', 'session-original']))?.manualInput?.stopIntent).toEqual(f.stopInput.mock.calls[0]![0])
   expect(f.stopInput).toHaveBeenCalledOnce()
-  await act(async () => gate.resolve({ ...f.stopInput.mock.calls[0]![0], outcome: 'stopped-before-dispatch', at: new Date().toISOString() }))
+  const stop = { ...f.stopInput.mock.calls[0]![0], outcome: 'stopped-before-dispatch', at: Date.now() }
+  await act(async () => gate.resolve(stop))
+  await vi.waitFor(() => expect(createLocalDrafts().attempts.get(JSON.stringify(['draft', 'session-original']))?.manualInput?.stopReceipt).toEqual(stop))
 })
 
 it('updates after the exact original send was dispatched and cold-reads it as unknown without replay', async () => {
@@ -574,6 +581,90 @@ it('does not update a dispatched send whose original intent failed to persist', 
   expect(await apply()).toMatchObject({ status: 'blocked', message: expect.stringContaining('尚未确认保存在设备') })
   expect(f.submit).toHaveBeenCalledOnce()
   await act(async () => receipt.resolve(await acceptedPrompt(f.submit.mock.calls[0]![0])))
+})
+
+it('keeps an unsaved dispatch protected after a different draft saves and releases it on a full save', async () => {
+  const source = fixture(), owner = getDeviceWorkface(), write = owner.editConversation.bind(owner)
+  const gate = deferred<Awaited<ReturnType<typeof acceptedPrompt>>>()
+  source.submit.mockImplementation(() => gate.promise)
+  const broken = vi.spyOn(owner, 'editConversation').mockImplementation((edits, recordId) => {
+    if (edits.some(item => item.bucket === 'attempts' && (item.next as { inputRequested?: boolean })?.inputRequested))
+      return Promise.reject(new Error('Device save unavailable'))
+    return write(edits, recordId)
+  })
+  let local!: ReturnType<typeof createLocalDrafts>
+  function Capture() { local = useMobileLocalDrafts(); return null }
+  const scene = (sessionId: string) => <MobileWebUpdateSafetyProvider verifyConnection={verifyConnection}>
+    <Action /><MobileLocalDraftsOwner><Capture /><MobileConversationSurface client={source.client} agentSessionId={sessionId}
+      connection={{ state: 'connected', message: '原连接' }} platform={createBrowserPlatform()} /></MobileLocalDraftsOwner>
+  </MobileWebUpdateSafetyProvider>
+  const view = await mount(scene('session-original'))
+  await paste(view.element, '原消息')
+  await click(button(view.element, 'Send'))
+  await vi.waitFor(() => expect(source.submit).toHaveBeenCalledOnce())
+  broken.mockRestore()
+  await view.render(scene('other'))
+  await paste(view.element, '另一份草稿')
+  await vi.waitFor(() => expect(createLocalDrafts().drafts.get(JSON.stringify(['draft', 'other']))).toBe('另一份草稿'))
+  expect(await apply()).toMatchObject({ status: 'blocked' })
+  await act(async () => { await local.save('durable') })
+  const original = source.submit.mock.calls[0]![0]
+  expect(createLocalDrafts().attempts.get(JSON.stringify(['draft', 'session-original']))).toMatchObject({
+    operationId: original.operationId, draft: '原消息', inputRequested: true, phase: 'unknown'
+  })
+  expect(await apply()).toEqual({ status: 'navigating' })
+  await act(async () => gate.resolve(await acceptedPrompt(original)))
+  expect(source.submit).toHaveBeenCalledOnce()
+  expect(editor(view.element).textContent).toBe('另一份草稿')
+})
+
+it('allows updating after a saved Main question has actually reached the thread RPC', async () => {
+  const source = fixture(), gate = deferred<never>()
+  const hostId = 'host-original', sessionId = 'session-original'
+  const resource = { hostId, workspaceId: 'main-workspace', workspacePath: fixturePath('main-workspace') }
+  const target = { spaceId: 'main-space', zoneId: 'main-zone', expectedResource: resource }
+  const current = { hostId, sessionId, displayWorkspaceId: resource.workspaceId, groupId: 'main-group', tabId: 'main-tab', regionId: 'main-region' }
+  const question = vi.fn(() => gate.promise)
+  source.client.forwardRpc = vi.fn(async method => {
+    if (method === 'space.mote.dialogue.input.submit') return question()
+    throw new Error('Unavailable auxiliary observation')
+  })
+  const view = await mount(<MobileWebUpdateSafetyProvider verifyConnection={verifyConnection}><Action />
+    <MobileConversationSurface client={source.client} agentSessionId={sessionId} moteTarget={target} moteDirectAgent={false}
+      moteDialogue={{ key: 'original', read: undefined, issue: null, unavailable: false, loading: false, refresh: () => {}, older: async () => {},
+        page: { main: { target, identity: { hostId, moteId: target.spaceId }, status: 'ready', current, issue: null,
+          resource: { ...resource, zoneId: target.zoneId, zonePath: resource.workspacePath, path: 'MOTE.md' },
+          documentRevision: 'main-document', roleRevision: 'main-role' }, links: [], incarnation: 'journal', throughSequence: 0,
+          next: null, coverage: 'linked-sources-only', sourceStatus: 'read', sourceIssue: null } }}
+      connection={{ state: 'connected', message: '原连接' }} platform={createBrowserPlatform()} />
+  </MobileWebUpdateSafetyProvider>)
+  await paste(view.element, '原主对话问题')
+  await click(button(view.element, 'Send'))
+  await vi.waitFor(() => expect(question).toHaveBeenCalledOnce())
+  expect(await apply()).toEqual({ status: 'navigating' })
+  expect([...createLocalDrafts().attempts.values()]).toMatchObject([{ inputRequested: true, phase: 'unknown', draft: '原主对话问题' }])
+  await act(async () => gate.reject(new Error('Thread acknowledgement lost')))
+  expect(question).toHaveBeenCalledOnce()
+  expect(source.submit).not.toHaveBeenCalled()
+})
+
+it('releases the in-flight state when a reply arrives with only the device draft owner mounted', async () => {
+  const source = fixture(), gate = deferred<Awaited<ReturnType<typeof acceptedPrompt>>>()
+  source.submit.mockImplementation(() => gate.promise)
+  const scene = (visible: boolean) => <MobileWebUpdateSafetyProvider verifyConnection={verifyConnection}>
+    <Action /><MobileLocalDraftsOwner>{visible && <MobileConversationSurface client={source.client} agentSessionId="session-original"
+      connection={{ state: 'connected', message: '原连接' }} platform={createBrowserPlatform()} />}</MobileLocalDraftsOwner>
+  </MobileWebUpdateSafetyProvider>
+  const view = await mount(scene(true))
+  await paste(view.element, '保留的原文')
+  await click(button(view.element, 'Send'))
+  await vi.waitFor(() => expect(source.submit).toHaveBeenCalledOnce())
+  await view.render(scene(false))
+  await act(async () => gate.resolve(await acceptedPrompt(source.submit.mock.calls[0]![0])))
+  await view.render(scene(true))
+  expect(editor(view.element).textContent).toBe('保留的原文')
+  expect(await apply()).toEqual({ status: 'navigating' })
+  expect(source.submit).toHaveBeenCalledOnce()
 })
 
 it.each(['confirmed', 'unavailable'])('keeps a dispatched original send updateable after switching and remounting with %s source identity', async identity => {

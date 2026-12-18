@@ -216,6 +216,37 @@ describe('one durable mobile workface owner', () => {
     const exported = owner.parseBackup(owner.exportBackup())
     expect(exported).toEqual({ ...original(), panel: 'terminal' })
   })
+  it.each(['after', 'during'])('keeps a failed input save unconfirmed when text is saved %s the failed write', async timing => {
+    const disk = storage(), drafts = createLocalDrafts(() => disk)
+    const read = () => new DeviceWorkfaceStore(() => disk).snapshot().record.conversation
+    const attempt = { operationId: 'intent-original', runId: 'run-original', draft: '原正文', phase: 'sending' as const,
+      explicit: true, inputRequested: false, message: 'pending',
+      manualInput: { agentSessionId: 'session-original', expectedRun: { runId: 'run-original' }, runtimeId: 'runtime-original' } }
+    drafts.drafts.set(key, attempt.draft)
+    drafts.attempts.set(key, attempt)
+    await drafts.save()
+    const before = read()
+    expect(before.attempts[0]![1].inputRequested).toBe(false)
+
+    attempt.inputRequested = true
+    disk.setItem.mockImplementationOnce(() => { throw new Error('quota') })
+    const saving = drafts.save()
+    if (timing === 'after') await saving
+    drafts.drafts.set(key, '后来编辑的草稿')
+    await drafts.saveText(key, attempt.draft)
+    expect(await saving).toBe(true)
+    expect(read()).toEqual({ ...before, drafts: [[key, '后来编辑的草稿']] })
+    expect(drafts.hasUnconfirmedSave).toBe(true)
+    expect(drafts.notice).toBeTruthy()
+    expect(drafts.canSave).toBe(true)
+
+    expect(await drafts.save()).toBe(true)
+    expect(read()).toEqual({ ...before, drafts: [[key, '后来编辑的草稿']],
+      attempts: [[key, { ...before.attempts[0]![1], inputRequested: true }]] })
+    expect(drafts.attempts.get(key)).toBe(attempt)
+    expect(drafts.hasUnconfirmedSave).toBe(false)
+    expect(drafts.notice).toBeNull()
+  })
   it('retains the original posture request when two device readers save the same session mode with refreshed declarations', async () => {
     const target = { hostId: 'local', runtimeId: 'native-original', agentSessionId: 'session-original', expectedRun: { runId: 'run-original' }, providerId: 'grok' }
     const pending = { runtimeId: 'runtime-original', request: {
