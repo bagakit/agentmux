@@ -107,9 +107,11 @@ describe('Launcher saved Session picker', () => {
     const remote = { ...candidate('shared', workspace.path, 'remote'), run: { runId: 'remote-original' } }
     vi.mocked(api.sessions.historyPage).mockImplementation(async source => page(source.agentSessionId, `${source.hostId} reply`))
     const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValue({ kind: 'resumed', session: running(remote) })
-    await open([local, remote])
+    await open([local, remote], { timelines: { shared: timeline('shared', 'Unscoped request', 'Unscoped reply') },
+      agentNames: { shared: 'Unscoped name' } })
     await click(button(/All projects/))
     expect(options()).toHaveLength(2)
+    expect(dialog().textContent).not.toContain('Unscoped')
     expect(dialog().querySelector('.launcher-resume__detail')?.textContent).toContain('local reply')
     const selected = options().find(row => row.textContent?.includes('Build Host'))!
     await click(selected)
