@@ -259,6 +259,63 @@ it('preserves a lost stop ACK identity across cold read and honors its confirmed
   expect(attempt().draft).toBe(body)
 })
 
+async function openWaitingMessage() {
+  const source = fixture()
+  let saved: AgentInputSubmissionReceipt
+  source.submit.mockImplementation(async input => saved = waiting(await receiptFor(input)))
+  const view = await mount(<MobileConversationSurface {...props(source)} />)
+  await paste(view.element, body)
+  await click(button(view.element, 'Send'))
+  await settled(() => expect(attempt().phase).toBe('unknown'))
+  const panel = await setDeliveryDisclosure(view.element, true)
+  return { source, view, panel, saved: saved! }
+}
+
+it('resumes the exact stopped wait on the first explicit tap after the stop acknowledgement outlives its follow-up read', async () => {
+  const { source, view, panel, saved } = await openWaitingMessage()
+  source.stopInput.mockImplementation(async input => ({ ...input, outcome: 'stopped-before-dispatch', at: _liveTailFixtureEpoch(0, 0, 2) }))
+  source.inspectInput.mockRejectedValueOnce(new Error('Disconnected after the stop receipt'))
+  await click(button(panel, '停止等待'))
+  await settled(() => expect(attempt().logId).toBeDefined())
+  expect(panel.textContent).toContain('已停止等待')
+  expect(attempt().manualInput?.stopReceipt?.ref).toEqual(saved.ref)
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+
+  source.inspectInput.mockResolvedValue({ ...saved, status: 'stopped', observation: 'closed',
+    control: { state: 'stopped-before-dispatch', ref: saved.ref, at: _liveTailFixtureEpoch(0, 0, 2) } })
+  const next = { ...saved.ref, waitGeneration: saved.ref.waitGeneration + 1 }
+  source.rejoinInput.mockResolvedValue({ ...saved, ref: next, control: { ...saved.control, ref: next } })
+  const reads = source.inspectInput.mock.calls.length
+  await click(button(panel, '恢复原投递'))
+  expect(source.inspectInput.mock.calls.slice(reads)).toEqual([[{ key: saved.key }]])
+  expect(source.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref: saved.ref })
+  expect(panel.dataset.kind).toBe('saved-waiting')
+  expect(editor(view.element).textContent).toBe(body)
+  expect(source.submit).toHaveBeenCalledOnce()
+  expect(source.stopInput).toHaveBeenCalledOnce()
+})
+
+it.each(['停止等待', '继续确认'])('does not retarget the rendered %s action when a successor arrives before React commits it', async action => {
+  const { source, view, panel, saved } = await openWaitingMessage()
+  const ref = { ...saved.ref, waitGeneration: saved.ref.waitGeneration + 1 }
+  const successor = { ...saved, ref, control: { ...saved.control, ref } }
+  const previous = button(panel, action)
+  source.inspectInput.mockResolvedValue(successor)
+  source.rejoinInput.mockResolvedValue(successor)
+  source.stopInput.mockImplementation(async input => ({ ...input, outcome: 'stopped-before-dispatch', at: _liveTailFixtureEpoch(0, 0, 3) }))
+  await act(async () => {
+    source.emit({ type: 'agent-input', receipt: successor })
+    previous.click()
+  })
+  expect(source.stopInput).not.toHaveBeenCalled()
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  await click(button(panel, action))
+  if (action === '停止等待') expect(source.stopInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ref }))
+  else expect(source.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref, scope: 'wake-only' })
+  expect(source.submit).toHaveBeenCalledOnce()
+  expect(editor(view.element).textContent).toBe(body)
+})
+
 it('keeps an old exact request on its original condition rather than upgrading its retry to manual', async () => {
   const request = { condition: { expectedRun: { runId: 'run-original' }, afterSubmissionId: 'original-predecessor' }, execution: 'immediate' as const,
     explicit: true, runtimeId: 'original-runtime' }

@@ -23,6 +23,13 @@ import { acceptedPrompt, button, click, deferred, editor, fixture, mount, mounte
 
 let apply: ReturnType<typeof useMobileWebUpdateSafety>['apply']
 function Action() { apply = useMobileWebUpdateSafety().apply; return null }
+async function openDeliveryDetails(element: HTMLElement) {
+  const details = await waitForElement<HTMLDetailsElement>(element, '.mobile-delivery-details')
+  await act(async () => {
+    details.open = true
+    details.dispatchEvent(new Event('toggle'))
+  })
+}
 function Owner({ check }: { check: () => string | null }) { useMobileWebUpdateSafetyOwner(check); return null }
 let dispatches: ReturnType<typeof useMobileWebDispatchedOperations>
 function DispatchProbe() { dispatches = useMobileWebDispatchedOperations(); return null }
@@ -150,6 +157,7 @@ it('keeps the real Composer text when an oversized draft cannot be encoded to th
   const view = await mount(<MobileWebUpdateSafetyProvider verifyConnection={verifyConnection}><Action /><MobileConversationSurface client={f.client}
     agentSessionId="session-original" connection={{ state: 'connected', message: '原连接' }} platform={platform} /></MobileWebUpdateSafetyProvider>)
   await paste(view.element, body)
+  await click(button(view.element, 'View full text'))
   await vi.waitFor(() => expect(editor(view.element).textContent).toContain(body))
   expect(await apply()).toMatchObject({ status: 'blocked', message: expect.stringContaining('草稿') })
   expect(fetch).not.toHaveBeenCalled()
@@ -158,7 +166,7 @@ it('keeps the real Composer text when an oversized draft cannot be encoded to th
 it('protects an accepted retry until dispatch and retains it after its conversation unmounts without replaying it for update', async () => {
   const key = JSON.stringify(['draft', 'session-original']), gate = deferred<any>(), reply = deferred<any>(), f = fixture()
   await getDeviceWorkface().updateConversation({ version: 1, drafts: [[key, '原正文']], responses: [], attempts: [[key, {
-    operationId: 'original-prompt', runId: 'run-original', draft: '原正文', phase: 'unknown', inputRequested: true,
+    operationId: 'original-prompt', runId: 'run-original', draft: '原正文', phase: 'unknown', inputRequested: false,
     originalRuntimeId: 'original-runtime', originalHostId: 'host-original', explicit: true,
     manualInput: { agentSessionId: 'session-original', expectedRun: { runId: 'run-original' }, runtimeId: 'original-runtime' }
   }]] })
@@ -183,7 +191,7 @@ it('protects an accepted retry until dispatch and retains it after its conversat
   expect(f.submit).toHaveBeenCalledOnce()
 })
 
-it('explicitly cancels a retry while the original observation is pending, without submitting later', async () => {
+it('explicitly cancels an unknown input check while the original observation is pending, without submitting later', async () => {
   const key = JSON.stringify(['draft', 'session-original']), gate = deferred<any>(), f = fixture()
   await getDeviceWorkface().updateConversation({ version: 1, drafts: [[key, '原正文']], responses: [], attempts: [[key, {
     operationId: 'original-prompt', runId: 'run-original', draft: '原正文', phase: 'unknown', inputRequested: true,
@@ -196,8 +204,9 @@ it('explicitly cancels a retry while the original observation is pending, withou
   </MobileWebUpdateSafetyProvider>)
   await vi.waitFor(() => expect(f.inspectInput).toHaveBeenCalled())
   f.inspectInput.mockClear().mockImplementation(() => gate.promise)
-  await click(button(view.element, '重试发送'))
-  await click(button(view.element, '取消未发起的重试'))
+  await openDeliveryDetails(view.element)
+  await click(button(view.element, '核对原输入'))
+  await click(button(view.element, '取消核对'))
   expect(await apply()).toEqual({ status: 'navigating' })
   const save = vi.spyOn(getDeviceWorkface(), 'editConversation')
   await act(async () => gate.resolve(null))
@@ -221,7 +230,7 @@ it('cancels the original retry reached from Send without retaining a second upda
   f.inspectInput.mockClear().mockImplementation(() => gate.promise)
   await click(button(view.element, 'Send'))
   await vi.waitFor(() => expect(f.inspectInput).toHaveBeenCalledOnce())
-  await click(button(view.element, '取消未发起的重试'))
+  await click(button(view.element, '取消核对'))
   expect(await apply()).toEqual({ status: 'navigating' })
   await act(async () => gate.resolve(null))
   expect(f.submit).not.toHaveBeenCalled(); expect(f.rejoinInput).not.toHaveBeenCalled()
@@ -230,7 +239,7 @@ it('cancels the original retry reached from Send without retaining a second upda
 it('updates after the original manual retry is dispatched without replaying it', async () => {
   const key = JSON.stringify(['draft', 'session-original']), gate = deferred<any>(), f = fixture()
   await getDeviceWorkface().updateConversation({ version: 1, drafts: [[key, '原正文']], responses: [], attempts: [[key, {
-    operationId: 'original-prompt', runId: 'run-original', draft: '原正文', phase: 'unknown', inputRequested: true,
+    operationId: 'original-prompt', runId: 'run-original', draft: '原正文', phase: 'unknown', inputRequested: false,
     originalRuntimeId: 'original-runtime', originalHostId: 'host-original', explicit: true,
     manualInput: { agentSessionId: 'session-original', expectedRun: { runId: 'run-original' }, runtimeId: 'original-runtime' }
   }]] })
@@ -422,6 +431,7 @@ it('cancels a stop while its intent save is pending, retaining the original wait
       connection={{ state: 'connected', message: '原连接' }} platform={createBrowserPlatform()} />
   </MobileWebUpdateSafetyProvider>)
   await paste(view.element, '原正文'); await click(button(view.element, 'Send'))
+  await openDeliveryDetails(view.element)
   await vi.waitFor(() => expect(button(view.element, '停止等待')).toBeDefined())
   await click(button(view.element, '停止等待')); await vi.waitFor(() => expect(entered).toHaveBeenCalledOnce())
   await click(button(view.element, '取消未发起的停止'))
@@ -449,6 +459,7 @@ it('retains an already dispatched stop across update without issuing a second st
     connection={{ state: 'connected', message: '原连接' }} platform={createBrowserPlatform()} />
   const view = await mount(<MobileWebUpdateSafetyProvider verifyConnection={verifyConnection}><Action />{surface}</MobileWebUpdateSafetyProvider>)
   await paste(view.element, '原正文'); await click(button(view.element, 'Send'))
+  await openDeliveryDetails(view.element)
   await vi.waitFor(() => expect(button(view.element, '停止等待')).toBeDefined())
   await click(button(view.element, '停止等待'))
   await vi.waitFor(() => expect(f.stopInput).toHaveBeenCalledOnce())
@@ -565,8 +576,10 @@ it('does not update a dispatched send whose original intent failed to persist', 
   await act(async () => receipt.resolve(await acceptedPrompt(f.submit.mock.calls[0]![0])))
 })
 
-it('keeps a dispatched original send updateable across real mobile workface switches and remount', async () => {
+it.each(['confirmed', 'unavailable'])('keeps a dispatched original send updateable after switching and remounting with %s source identity', async identity => {
   const f = fixture(), gate = deferred<any>(), platform = createBrowserPlatform()
+  if (identity === 'confirmed') f.client.runtimeIdentity = () => ({ hostId: 'host-original', instanceId: 'original-runtime',
+    buildIdentity: 'fixture', protocolVersion: 1, processId: null })
   f.submit.mockImplementation(() => gate.promise)
   f.client.subscribeRpc = vi.fn().mockResolvedValue({ subscriptionId: 'appearance', dispose: async () => {} })
   f.client.forwardRpc = vi.fn().mockImplementation(async method => {
@@ -587,8 +600,10 @@ it('keeps a dispatched original send updateable across real mobile workface swit
   expect(await apply()).toEqual({ status: 'navigating' })
   await view.render(<MobileWebUpdateSafetyProvider verifyConnection={verifyConnection}><Action /></MobileWebUpdateSafetyProvider>)
   await view.render(<MobileWebUpdateSafetyProvider verifyConnection={verifyConnection}><Action />{app}</MobileWebUpdateSafetyProvider>)
-  expect(editor(view.element).textContent).toBe('原正文')
-  expect(createLocalDrafts().attempts.get(JSON.stringify(['draft', 'session-original']))?.phase).toBe('unknown')
+  expect(editor(view.element).textContent).toBe(identity === 'confirmed' ? '原正文' : '')
+  const retained = createLocalDrafts(), originalKey = JSON.stringify(['draft', 'session-original'])
+  expect(retained.drafts.get(originalKey)).toBe('原正文')
+  expect(retained.attempts.get(originalKey)).toMatchObject({ phase: 'unknown', draft: '原正文', operationId: f.submit.mock.calls[0]![0].operationId })
   expect(await apply()).toEqual({ status: 'navigating' })
   expect(f.submit).toHaveBeenCalledOnce()
   await act(async () => gate.resolve(await acceptedPrompt(f.submit.mock.calls[0]![0])))
