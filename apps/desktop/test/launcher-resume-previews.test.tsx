@@ -134,7 +134,7 @@ it('uses managed Core history and refuses a reply for another managed Session wi
  await act(async () => root.render(<NewTabSurface tabGroupId="group" />))
  await act(async () => document.querySelector<HTMLButtonElement>('.launcher-resume-trigger')!.click())
  await act(async () => observer.notify([0, 1, 2]))
- const original = document.querySelector<HTMLElement>('[data-resume-key="original"]')!, other = document.querySelector<HTMLElement>('[data-resume-key="other"]')!
+ const original = document.querySelector<HTMLElement>('[data-resume-key$="-original"]')!, other = document.querySelector<HTMLElement>('[data-resume-key$="-other"]')!
  expect(original.textContent).toContain('Input · Actual managed request'); expect(other.textContent).toContain('Preview could not be read')
  expect(api.sessions.historyPage).toHaveBeenCalledWith({ hostId: 'local', agentSessionId: 'original' }, { limit: 100 })
  vi.mocked(api.sessions.historyPage).mockImplementationOnce(() => new Promise(() => {}))
