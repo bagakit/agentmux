@@ -20,7 +20,9 @@ import { defaultFocusLauncherTarget, focusLauncherId, focusLauncherTargets, type
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
-import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
+import { projectWorkspaces, workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
+import { ProjectPinnedBranches } from '../src/renderer/src/components/ProjectPinnedBranches'
+import { dispatchWorkbenchCommand } from '../src/renderer/src/lib/workbench-shortcuts'
 import { currentCoreSpatialGraph, useAppStore } from '../src/renderer/src/store'
 import { directoryIdentity, homeZoneId, workspaceZoneId, type SpaceZoneBindings } from '../src/shared/space-addresses'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
@@ -146,6 +148,43 @@ beforeEach(async () => {
   vi.spyOn(api.spatial, 'retainLabels').mockImplementation(input => owner.retainDisplayLabels(input))
   vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => owner.subscribe(listener))
   await initializeSpatialControlFixture(topics)
+})
+
+it.each(['tasks', 'tabs'])('dispatches from the pinned empty checkout through the Focus %s heading', async view => {
+  const project = projectWorkspaces(useAppStore.getState().config!.workspaces).find(entry => entry.id === folderSpace)!
+  useAppStore.setState({ pinnedItems: { [folderSpace]: [checkout.branch] }, mainSurface: 'workbench' })
+  await dom.render(<ProjectPinnedBranches project={project} />)
+  await dom.click(`[aria-label="Open pinned branch · ${checkout.branch}"]`)
+  expect(useAppStore.getState().activeWorkspaceId).toBe(checkout.id)
+  await act(async () => useAppStore.getState().setMainSurface('agents'))
+  await dom.render(view === 'tasks' ? <FilteredBoard /> : <TabBoard />)
+  await dom.click(`[aria-label="New Agent · ${folder.name}"]`)
+  const path = dom.container.querySelector('.launcher-environment__path')?.textContent
+  const { launch } = holdLaunch()
+  await dom.click('.launcher-launch-button')
+  await act(async () => vi.waitFor(() => expect(launch).toHaveBeenCalledOnce()))
+  const input = launch.mock.calls[0]![0]
+  expect(input).toMatchObject({ executionWorkspaceId: checkout.id, workspacePath: checkout.path })
+  expect(useAppStore.getState().tabs[input.launcher!.tabId]?.space?.zoneId).toBe(workspaceZoneId(folderSpace, checkout.id))
+  expect(path).toBe(checkout.path)
+})
+
+it.each(['managed', 'directory'])('the new tab command dispatches in the selected empty %s Topic', async kind => {
+  const managed = kind === 'managed'
+  const choice = managed ? selectedHome : { workspaceId: library.id, spaceId: librarySpace, zoneId: libraryZone,
+    topicId: null, tabId: null, regionId: null, groupId: null }
+  useAppStore.setState({ activeWorkspaceId: choice.workspaceId, mainSurface: 'workbench', workbenchSpaceSelection: choice })
+  expect(dispatchWorkbenchCommand({ kind: 'new-tab' }, useAppStore.getState())).toBe(true)
+  const state = useAppStore.getState()
+  const created = state.tabs[state.workbenchSpaceSelection!.tabId!]!
+  const { launch } = holdLaunch()
+  void state.launchAgent('codex', request, state.workbenchSpaceSelection!.groupId!, { tabId: created.id, regionId: created.layout.activeRegionId })
+  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
+  expect(launch.mock.calls[0]![0]).toMatchObject(managed
+    ? { scratchTopicId: target.id, expectedTopicPath: target.physicalDirectoryPath }
+    : { executionWorkspaceId: library.id, workspacePath: library.path })
+  expect(useAppStore.getState().tabs[created.id]?.space?.zoneId).toBe(choice.zoneId)
+  expect(useAppStore.getState().agentComposerDrafts[regionId]).toBe('Keep active draft')
 })
 
 it('offers the same original knowledge project and its sibling Topics from Tabs', async () => {
