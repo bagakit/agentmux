@@ -6,8 +6,10 @@ import type { AutomationHostView } from '@agentmux/client-ui/automation'
 import type { Row } from '@agentmux/automation'
 import type { SessionHistoryReference } from '../../../../shared/contracts'
 import { useAppStore, type AppState } from '../../store'
+import { focusProjectRoots } from '../../lib/focus-project-lanes'
 import { originalSessionNameMetadata, sessionNameMetadataKey } from '../../lib/session-name-metadata'
-import { agentSessionPresentationIndex, createFirstPromptSelector, uniqueSessionPresentation } from '../../lib/session-presentation'
+import { agentSessionPresentationIndex, createFirstPromptSelector, sessionPresentationReplacementPosition, uniqueSessionPresentation } from '../../lib/session-presentation'
+import { changedTimelineIds } from '../../lib/session-timeline-patch'
 import { executorAvatarAppearance, ResolvedAgentAvatar } from '../AgentAvatar'
 import { FocusListLine } from '../FocusListLine'
 
@@ -42,34 +44,63 @@ function identify(state: AppState, ref: Reference, prompt: (id: string) => strin
     fallback: source.label.trim() || source.providerId
   })
   const { providerId, executorId, workspacePath } = source
-  const workspace = state.config?.workspaces.find(item => item.hostId === hostId && item.path === workspacePath)
+  const workspace = focusProjectRoots(state.config).get(JSON.stringify([hostId, workspacePath]))
   const project = workspace?.name || workspacePath.split('/').filter(Boolean).at(-1)
   return { ...name, providerId, executorId, project, hostId, appearance: executorAvatarAppearance(state.config, executorId) }
 }
 
 type Identity = NonNullable<ReturnType<typeof identify>>
+type Inputs = Pick<AppState, 'sessions' | 'agentNames' | 'nameLabels' | 'sessionNameMetadata' | 'timelines' | 'config'>
+
+function changedSubjects(previous: Inputs, next: Inputs) {
+  const changed = new Set<string>()
+  if (previous.sessions !== next.sessions) {
+    const position = sessionPresentationReplacementPosition(previous.sessions, next.sessions)
+    if (position === undefined) return
+    for (const session of [previous.sessions[position], next.sessions[position]]) {
+      if (session?.kind === 'agent') changed.add(key(session.control))
+    }
+  }
+  if (previous.timelines !== next.timelines) {
+    const ids = changedTimelineIds(previous.timelines, next.timelines)
+    if (!ids) return
+    for (const id of ids) {
+      const session = uniqueSessionPresentation(next.sessions, id)
+      if (session?.kind === 'agent') changed.add(key(session.control))
+    }
+  }
+  return changed
+}
 
 /** Only the original subjects in the open view. Activity, output and object churn do not repaint the agenda. */
 export function createAutomationAgentSelector(refs: readonly Reference[]) {
   const subjects = new Map(refs.map(ref => [key(ref), ref]))
   const prompts = new Map<string, ReturnType<typeof createFirstPromptSelector>>()
   let current = new Map<string, Identity>()
-  let inputs: readonly unknown[] = []
+  let previous: Inputs | undefined
   return (state: AppState) => {
-    const nextInputs = [state.sessions, state.agentNames, state.nameLabels, state.sessionNameMetadata, state.timelines, state.config]
-    if (nextInputs.every((value, i) => value === inputs[i])) return current
-    inputs = nextInputs
+    if (!subjects.size) return current
+    const { sessions, agentNames, nameLabels, sessionNameMetadata, timelines, config } = state
+    let changed: Set<string> | undefined
+    if (previous && previous.agentNames === agentNames && previous.nameLabels === nameLabels &&
+        previous.sessionNameMetadata === sessionNameMetadata && previous.config === config) {
+      if (previous.sessions === sessions && previous.timelines === timelines) return current
+      changed = changedSubjects(previous, state)
+    }
+    previous = { sessions, agentNames, nameLabels, sessionNameMetadata, timelines, config }
     let next = current
-    for (const [k, ref] of subjects) {
+    for (const subject of changed ?? subjects.keys()) {
+      const ref = subjects.get(subject)
+      if (!ref) continue
       const identity = identify(state, ref, id => {
         let read = prompts.get(id)
         if (!read) { read = createFirstPromptSelector(id); prompts.set(id, read) }
         return read(state)
       })
-      if (shallow(identity, current.get(k))) continue
+      if (shallow(identity, current.get(subject))) continue
       if (next === current) next = new Map(current)
-      if (identity) next.set(k, identity)
-      else next.delete(k)
+      if (identity) next.set(subject, identity)
+      else next.delete(subject)
     }
     current = next
     return current
