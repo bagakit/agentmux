@@ -2,14 +2,18 @@
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import type { Row } from '@agentmux/automation'
+import { conversationRevision } from '@agentmux/core/conversation'
+import { applyAgentTimelineMutation } from '@agentmux/core/timeline'
 import { AutomationOverview } from '../src/renderer/src/components/automation/AutomationOverview'
 import { CreateArrangement } from '../src/renderer/src/components/automation/CreateArrangement'
 import { agentReference, createAutomationAgentSelector } from '../src/renderer/src/components/automation/automation-agents'
 import { api } from '../src/renderer/src/lib/api'
 import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
 import { sessionNameMetadataKey } from '../src/renderer/src/lib/session-name-metadata'
+import { replaceSessionPresentationAt } from '../src/renderer/src/lib/session-presentation'
+import { patchSessionTimelines } from '../src/renderer/src/lib/session-timeline-patch'
 import { useAppStore } from '../src/renderer/src/store'
-import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
 const dom = composerDOM()
 const original = composerSession('view')
@@ -86,13 +90,77 @@ it('updates the destination text without switching the schedule or its draft', a
   expect(dom.container.querySelector('[aria-label="Arranged message"]')).toBe(draft)
 })
 
+function firstInput(agentSessionId: string, text: string) {
+  return { agentSessionId, revision: 1, sourceHostId: 'local', items: [{
+    agentSessionId, id: 'question', title: 'User', kind: 'user_message' as const, status: 'complete' as const,
+    source: 'native-hook' as const, content: text, createdAt: 1, updatedAt: 1
+  }] }
+}
+
+it.each([1, 100, 1000])('projects only changed subjects beside %i other receivers', count => {
+  let peerReads = 0, workspaceReads = 0
+  const peers = Array.from({ length: count }, (_, index) => ({
+    ...composerSession('peer-' + index), get label() { peerReads++; return 'Neighbor' }
+  }))
+  const workspaces = Array.from({ length: 50 }, (_, index) => ({
+    ...composerConfig.workspaces[0]!, id: String(index), path: 'other-' + index,
+    get hostId() { workspaceReads++; return 'local' }
+  }))
+  const sessions = [...peers, agent]
+  const state = { ...useAppStore.getState(), sessions, config: { ...composerConfig, workspaces } }
+  const select = createAutomationAgentSelector(sessions.map(session => session.control))
+  const before = select(state)
+  const subject = sessionNameMetadataKey('local', 'session')
+  expect(before.size).toBe(count + 1)
+  expect(peerReads).toBeGreaterThan(0)
+  expect.soft(workspaceReads).toBeLessThanOrEqual(workspaces.length)
+  peerReads = workspaceReads = 0
+  const other = patchSessionTimelines(state.timelines, { outside: firstInput('outside', 'Elsewhere') })
+  expect(select({ ...state, timelines: other })).toBe(before)
+  expect.soft({ peerReads, workspaceReads }).toEqual({ peerReads: 0, workspaceReads: 0 })
+  peerReads = workspaceReads = 0
+  const timelines = patchSessionTimelines(other, { view: firstInput('session', 'New title') })
+  const updated = replaceSessionPresentationAt(sessions, count, { ...agent, updatedAt: 2 })
+  const result = select({ ...state, sessions: updated, timelines })
+  expect(result.get(subject)?.name).toBe('New title')
+  expect.soft({ peerReads, workspaceReads }).toEqual({ peerReads: 0, workspaceReads: 0 })
+  const removed = patchSessionTimelines(timelines, { view: null })
+  const renamed = replaceSessionPresentationAt(updated, 0, { ...peers[0]!, label: 'New neighbor' })
+  const both = select({ ...state, sessions: renamed, timelines: removed })
+  expect(both.get(subject)?.name).toBe(agent.label)
+  expect(both.get(sessionNameMetadataKey('local', 'peer-0'))?.name).toBe('New neighbor')
+  const skipped = patchSessionTimelines(removed, { view: firstInput('session', 'Recovered title') })
+  const latest = patchSessionTimelines(skipped, { outside: null })
+  expect(select({ ...state, sessions: renamed, timelines: latest }).get(subject)?.name).toBe('Recovered title')
+  expect(select({ ...state, config: composerConfig }).get(subject)?.project).toBe('Project')
+})
+
+it('keeps unrelated recipients out of a live Store update while the directory is open', async () => {
+  let reads = 0
+  const peer = { ...composerSession('peer'), get label() { reads++; return 'Neighbor' } }
+  useAppStore.setState({ sessions: [peer, agent], timelines: {} })
+  const list = await show([rule('one', 'peer'), rule('two', 'session')])
+  expect(reads).toBeGreaterThan(0)
+  reads = 0
+  const item = firstInput('session', 'New review').items[0]!
+  const mutation = { type: 'append' as const, agentSessionId: 'session', item }
+  const [normalized] = applyAgentTimelineMutation([], mutation)
+  await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: {
+    type: 'agent-timeline', agentSessionId: 'session', sourceHostId: 'local', revision: 1, mutation,
+    stream: { epoch: 'directory', revision: 1, sequence: 1, origin: 'beginning', gaps: [] },
+    position: { id: item.id, firstSequence: 1, sequence: 1, revision: conversationRevision(normalized!) },
+    evidence: { source: 'native-hook', observedAt: 2, run: agent.control.run }
+  } }))
+  expect(useAppStore.getState().timelines.view?.revision).toBe(1)
+  expect(dom.container.querySelector('.aw-directory')?.textContent).toContain('New review')
+  expect(reads).toBe(0)
+  expect(list).toHaveBeenCalledOnce()
+})
+
 it('reads only a matching original timeline and does not invalidate names for unrelated activity', () => {
   const state = { ...useAppStore.getState(), sessions: [agent] }
   const select = createAutomationAgentSelector(Array(100).fill(agent.control))
-  const timeline = { agentSessionId: 'session', revision: 1, sourceHostId: 'local', items: [{
-    agentSessionId: 'session', id: 'question', title: 'User', kind: 'user_message' as const, status: 'complete' as const,
-    source: 'native-hook' as const, text: 'Review the layout', displayPrompt: 'Review the layout', createdAt: 1, updatedAt: 1
-  }] }
+  const timeline = firstInput('session', 'Review the layout')
   const current = select({ ...state, timelines: { view: timeline } })
   expect(current.size).toBe(1)
   expect([...current.values()][0]?.name).toBe('Review the layout')

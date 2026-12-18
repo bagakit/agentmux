@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { scopeKey } from '../src/automation-hook-journal.js'
-import { fixture, identity, person, ref, target } from './helpers/context-heartbeat.js'
+import { fixture, identity, person, ref, source, target } from './helpers/context-heartbeat.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -179,7 +179,8 @@ it('reads each event Agent binding once on the authorized page and retains event
   }
   const store = ContinuousProgressLoopStore.forUserData(owner.root)
   await store.save([arrangement('saved', { targetAgentId: a })])
-  const progress = new ContinuousProgressLoopManager(store, async () => { throw Error('Unexpected delivery') }, () => 100)
+  const observe = vi.fn(async () => { throw Error('Unexpected observation') })
+  const progress = new ContinuousProgressLoopManager(store, async () => { throw Error('Unexpected delivery') }, () => 100, observe)
   cleanup.push(() => progress.stop())
   await progress.start()
   const read = vi.spyOn(owner.client, 'readAgentIdentity')
@@ -209,6 +210,7 @@ it('reads each event Agent binding once on the authorized page and retains event
   expect(events.at(-1)?.target).toMatchObject({ kind: 'thread', id: a })
   expect(JSON.stringify(page)).not.toContain('private event')
   expect(retain).not.toHaveBeenCalled()
+  expect(observe).not.toHaveBeenCalled()
   expect(c.collect).not.toHaveBeenCalled()
   expect(c.send).not.toHaveBeenCalled()
   expect(owner.inner.kernel.input).not.toHaveBeenCalled()
@@ -322,6 +324,46 @@ it('keeps weekdays distinct without using prompts as display titles', async () =
   const page = await f.list()
   expect(page.rows.map(row => row.ruleLabel)).toEqual(['weekly Mon 09:00 UTC','weekly Fri 09:00 UTC'])
   expect(JSON.stringify(page)).not.toContain('private first line')
+})
+
+it('pages the hook directory without reading unrelated message history, even when an archive is damaged', async () => {
+  const context = fixture(true)
+  await context.grant()
+  await context.set(true)
+  await context.host.owner.call('context.subscribe', {
+    subscriptionId: 'archive', target, userId: 'local', source: { ...source, channelId: 'past' },
+    scope: { read: 'full', range: { from: 1000, to: 2000 } }
+  }, person)
+  const owner = await open([arrangement('first-page')], undefined, context.host.readSharing)
+  const read = async () => {
+    const trace = vi.spyOn(DatabaseSync.prototype, 'prepare')
+    try {
+      const first = await owner.service.call('automation.list', { ...all, limit: 1 }, user)
+      expect(first.rows[0]?.ref).toMatchObject({ scheduleId: 'first-page' })
+      expect(first.nextCursor).toBeTruthy()
+      const page = await owner.service.call('automation.list', { ...all, limit: 1, cursor: first.nextCursor! }, user)
+      const queries = trace.mock.calls.map(([sql]) => sql)
+      expect(queries.some(sql => /\bsubscriptions\b/iu.test(sql))).toBe(true)
+      expect.soft(queries.filter(sql => /\b(?:personal_|past_)?signals\b/iu.test(sql))).toEqual([])
+      expect(page.coverage).toContainEqual({ source: 'subscriptions', state: 'complete' })
+      expect(page.rows).toMatchObject([{ ref: { kind: 'recording', subscriptionId: ref.subscriptionId }, state: 'active' }])
+      expect(page.nextCursor).toBeUndefined()
+      return page.rows
+    } finally { trace.mockRestore() }
+  }
+  const before = await read()
+  const database = new DatabaseSync(context.path)
+  try {
+    const channel = database.prepare("SELECT source FROM subscriptions WHERE id='archive'").get()!.source!
+    database.prepare(`WITH RECURSIVE series(num) AS (VALUES(1) UNION ALL SELECT num+1 FROM series WHERE num<8192)
+      INSERT INTO personal_signals(seq,source,native,data) SELECT num,?,num,json_object('at',1) FROM series`).run(channel)
+    expect(await read()).toEqual(before)
+    database.prepare("INSERT INTO personal_signals(seq,source,native,data) VALUES(8193,?,'last','invalid')").run(channel)
+    await expect(context.host.owner.call('context.sharing', {}, person)).rejects.toThrow(/malformed JSON/iu)
+    expect(await read()).toEqual(before)
+    expect(context.collect).not.toHaveBeenCalled()
+    expect(context.send).not.toHaveBeenCalled()
+  } finally { database.close() }
 })
 
 it('continues within a grant without rescanning earlier subscription pages', async () => {

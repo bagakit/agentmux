@@ -411,6 +411,39 @@ it('filters actual recipients without confusing Mote ownership, labels, or repla
   expect(props.onRefresh).not.toHaveBeenCalled()
 })
 
+it.each(['online', 'disconnected', 'replaced', 'removed'])(
+  'clears a concrete recipient on explicit switch to a different host when the original is %s',
+  async (mode) => {
+    const peer = { ...host('peer', [rule('Peer task', 'peer')]), connectionKey: 'first' }
+    const local = host('local', [rule('Local task', 'local')])
+    props.hosts = [peer, local]
+    props.onMore = vi.fn()
+    draw()
+    await click(find('.aw-directory [data-level=item]'))
+    expect(find('.aw-rule').textContent).toContain('Peer task')
+    if (mode === 'removed') props.hosts = [local]
+    if (mode === 'disconnected') props.hosts = [{ hostId: 'peer', label: peer.label, issue: 'Offline' }, local]
+    if (mode === 'replaced') props.hosts = [{ ...peer, connectionKey: 'second' }, local]
+    draw()
+    if (mode !== 'online') expect(all('.aw-rule')).toHaveLength(0)
+    await click(action('Search and filter'))
+    const select = find('select[aria-label="Host"]') as HTMLSelectElement
+    const chooseHost = (id: string) => act(() => {
+      select.value = id
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    if (mode === 'replaced') {
+      chooseHost('peer')
+      expect(all('.aw-rule')).toHaveLength(0)
+    }
+    chooseHost('local')
+    expect(all('.aw-rule')).toHaveLength(1)
+    expect(find('.aw-rule').textContent).toContain('Local task')
+    expect(props.onRefresh).not.toHaveBeenCalled()
+    expect(props.onMore).not.toHaveBeenCalled()
+  }
+)
+
 it('groups timed rows by next local day and keeps undated and paused rules out of the date filter', async () => {
   const year = new Date().getFullYear()
   const noon = new Date(year, 3, 8, 12).valueOf()
