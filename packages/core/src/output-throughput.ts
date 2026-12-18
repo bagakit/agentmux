@@ -4,10 +4,23 @@ import { rpcRecord } from './rpc-data.js'
 export const OUTPUT_WINDOW_MS = 300_000
 export const OUTPUT_BUCKET_MS = 10_000
 export const AGENT_OBSERVATION_TOOL_ID = 'builtin:agent-observation'
+export type OutputEvent = {
+  source: string
+  at: number
+  outputTokens: number
+  inputTokens?: number
+  cachedInputTokens?: number
+  generationMs?: number
+}
 export type MachineOutputSnapshot = {
   observedAt: number
   windowMs: number
   outputTokens: number
+  /** Distinct receipts or intervals between cumulative reports, including measured zeroes. */
+  reports: number
+  input?: { tokens: number; reports: number }
+  cache?: { readTokens: number; inputTokens: number; reports: number }
+  decode?: { intervals: number; generationMs: number; reports: number }
   activeSessions: number
   /** Native sources with usable counters. Zero sources is unknown, not measured idle. */
   sources: number
@@ -16,30 +29,53 @@ export type MachineOutputSnapshot = {
   samples: { at: number; outputTokens: number }[]
 }
 
+const count = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0
+const duration = (n: unknown): n is number => typeof n === 'number' && n > 0 && Number.isFinite(n)
+
 /** Callers resolve original source identity and deduplicate before projecting.
  * Buckets and the enclosing wall-time window are left-open, right-closed. */
 export function outputThroughput(
-  events: Iterable<{ source: string; at: number; outputTokens: number }>,
+  events: Iterable<OutputEvent>,
   observedAt: number, sources: number, providers: string[], partial: boolean
 ): MachineOutputSnapshot {
   const start = observedAt - OUTPUT_WINDOW_MS
   const samples = Array.from({ length: OUTPUT_WINDOW_MS / OUTPUT_BUCKET_MS }, (_, i) =>
     ({ at: start + (i + 1) * OUTPUT_BUCKET_MS, outputTokens: 0 }))
   const active = new Set<string>()
-  let outputTokens = 0
+  let outputTokens = 0, reports = 0
+  const input = { tokens: 0, reports: 0 }
+  const cache = { readTokens: 0, inputTokens: 0, reports: 0 }
+  const decode = { intervals: 0, generationMs: 0, reports: 0 }
   for (const event of events) {
-    if (event.at <= start || event.outputTokens === 0) continue
-    if (!Number.isSafeInteger(event.at) || event.at > observedAt || !Number.isSafeInteger(event.outputTokens) ||
-        event.outputTokens < 0 || !Number.isSafeInteger(outputTokens + event.outputTokens)) {
+    if (event.at <= start) continue
+    if (!count(event.at) || event.at > observedAt || !count(event.outputTokens) || !count(outputTokens + event.outputTokens)) {
       partial = true
       continue
     }
     const index = Math.ceil((event.at - start) / OUTPUT_BUCKET_MS) - 1
     samples[index]!.outputTokens += event.outputTokens
-    active.add(event.source)
+    reports++
     outputTokens += event.outputTokens
+    if (event.outputTokens) active.add(event.source)
+    const { inputTokens, cachedInputTokens, generationMs } = event
+    if (count(inputTokens) && count(input.tokens + inputTokens)) {
+      input.tokens += inputTokens
+      input.reports++
+      if (inputTokens) active.add(event.source)
+      if (count(cachedInputTokens) && cachedInputTokens <= inputTokens) {
+        cache.inputTokens += inputTokens
+        cache.readTokens += cachedInputTokens
+        cache.reports++
+      }
+    }
+    if (event.outputTokens > 1 && duration(generationMs) && duration(decode.generationMs + generationMs)) {
+      decode.intervals += event.outputTokens - 1
+      decode.generationMs += generationMs
+      decode.reports++
+    }
   }
-  return { observedAt, windowMs: OUTPUT_WINDOW_MS, outputTokens, activeSessions: active.size,
+  return { observedAt, windowMs: OUTPUT_WINDOW_MS, outputTokens, reports, activeSessions: active.size,
+    ...(input.reports && { input }), ...(cache.reports && { cache }), ...(decode.reports && { decode }),
     sources, providers: [...new Set(providers)].sort(), partial, samples }
 }
 
@@ -47,14 +83,33 @@ export function outputThroughput(
 export function parseMachineOutput(value: unknown): MachineOutputSnapshot {
   const code = 'CONTROL_PROTOCOL_ERROR'
   const bad = (): never => { throw new AgentMuxError('Invalid output throughput sample.', code) }
-  const count = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0
-  const data = rpcRecord(value, ['observedAt', 'windowMs', 'outputTokens', 'activeSessions', 'sources', 'providers', 'partial', 'samples'], code)
-  const { observedAt, windowMs, outputTokens, activeSessions, sources, providers, partial, samples } = data
-  if (!count(observedAt) || windowMs !== OUTPUT_WINDOW_MS || !count(outputTokens) || !count(sources) ||
-      !count(activeSessions) || activeSessions > sources || (activeSessions === 0) !== (outputTokens === 0) ||
+  const covered = (n: unknown, limit: number): n is number => count(n) && n > 0 && n <= limit
+  const data = rpcRecord(value, ['observedAt', 'windowMs', 'outputTokens', 'reports', 'input', 'cache', 'decode',
+    'activeSessions', 'sources', 'providers', 'partial', 'samples'], code)
+  const { observedAt, windowMs, outputTokens, reports, activeSessions, sources, providers, partial, samples } = data
+  if (!count(observedAt) || windowMs !== OUTPUT_WINDOW_MS || !count(outputTokens) || !count(sources) || !count(reports) ||
+      !count(activeSessions) || activeSessions > sources || activeSessions > reports ||
       typeof partial !== 'boolean' || !Array.isArray(providers) || providers.length > 128 ||
       !providers.every(id => typeof id === 'string' && /^[a-zA-Z0-9._-]{1,128}$/.test(id)) ||
       new Set(providers).size !== providers.length || !Array.isArray(samples) || samples.length !== OUTPUT_WINDOW_MS / OUTPUT_BUCKET_MS) return bad()
+  let inputs = 0, inputReports = 0
+  if (data.input !== undefined) {
+    const input = rpcRecord(data.input, ['tokens', 'reports'], code)
+    if (!count(input.tokens) || !covered(input.reports, reports)) return bad()
+    inputs = input.tokens
+    inputReports = input.reports
+  }
+  if ((activeSessions === 0) !== (outputTokens === 0 && inputs === 0)) return bad()
+  if (data.cache !== undefined) {
+    const cache = rpcRecord(data.cache, ['readTokens', 'inputTokens', 'reports'], code)
+    if (!covered(cache.reports, inputReports) || !count(cache.inputTokens) || cache.inputTokens > inputs ||
+        cache.reports === inputReports && cache.inputTokens !== inputs || !count(cache.readTokens) || cache.readTokens > cache.inputTokens) return bad()
+  }
+  if (data.decode !== undefined) {
+    const decode = rpcRecord(data.decode, ['intervals', 'generationMs', 'reports'], code)
+    if (!covered(decode.reports, reports) || !count(decode.intervals) || decode.intervals < decode.reports ||
+        decode.intervals + decode.reports > outputTokens || !duration(decode.generationMs)) return bad()
+  }
   let sum = 0
   for (const [i, point] of samples.entries()) {
     const row = rpcRecord(point, ['at', 'outputTokens'], code)
