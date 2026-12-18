@@ -257,7 +257,7 @@ it('actual preload and Main keep healthy Runtime membership available when the s
   } finally { await rm(path, { force: true }); if (dispose) await dispose(); else await controller.dispose() }
 })
 
-it('retains a directory Topic and its original owner when a display is added before a second layout save', async () => {
+it.each([false, true])('retains a shared directory Topic through two layout saves (already ambiguous=%s)', async ambiguous => {
   const controller = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
   const file = join(bridge.directory, 'spatial-state.json')
   const writer = new AgentMuxSpatialStateStore(file)
@@ -277,6 +277,7 @@ it('retains a directory Topic and its original owner when a display is added bef
     const seed = desktopSpatialGraph({ ...base, tabs: { original: tab }, layouts: { ...base.layouts, one: createWorkspaceLayout('first', [tab.id]) },
       spaceZoneBindings: desktopBindingsFromSpatial(graph, config) }, [], graph)
     delete seed.resources['zone:' + zoneId]
+    if (ambiguous) seed.bindings.push({ spaceId: display, zoneId })
     await writer.commit({ expectedRevision: 0, graph: seed })
     const api = createRendererSpatialApi(bridge.api!.spatial)
     for (const share of [true, false]) {
@@ -284,14 +285,14 @@ it('retains a directory Topic and its original owner when a display is added bef
       const bindings = desktopBindingsFromSpatial(before.graph, config)
       const workbench = desktopWorkbenchFromSpatial(before.graph)
       const original = bindings[zoneId]!
-      if (share) bindings[zoneId] = { ...original, relations: { ...original.relations, [display]: true } }
+      if (share && !ambiguous) bindings[zoneId] = { ...original, relations: { ...original.relations, [display]: true } }
       const layouts = share ? workbench.layouts : { ...workbench.layouts, two: createWorkspaceLayout('rearranged') }
       const next = desktopSpatialGraph({ ...base, tabs: { original: tab }, layouts, spaceZoneBindings: bindings }, [], before.graph)
       await api.commit({ expectedRevision: before.revision, graph: next })
     }
     const persisted = (await new AgentMuxSpatialStateStore(file).read())!
     expect(persisted.graph.layouts.two?.activeGroupId).toBe('rearranged')
-    expect(projectCatalog(persisted.graph).topics).toMatchObject([{ topicId, ownerSpaceId: owner, zoneId }])
+    expect(projectCatalog(persisted.graph).topics).toMatchObject([{ topicId, ownerSpaceId: ambiguous ? null : owner, zoneId }])
     expect(persisted.graph.bindings.filter(binding => binding.zoneId === zoneId).map(binding => binding.spaceId).sort()).toEqual([owner, display].sort())
     expect(desktopWorkbenchFromSpatial(persisted.graph).tabs.original?.space).toEqual(tab.space)
   } finally {

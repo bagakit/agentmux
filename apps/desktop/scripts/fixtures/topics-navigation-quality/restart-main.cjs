@@ -10,7 +10,7 @@ app.whenReady().then(async()=>{try{
     result.calls.push({operation})
     if(operation==='setup')return {phase,scope,project:scene==='project'}
     if(operation==='spatial-read')return spatial.readForLayout()
-    if(operation==='spatial-commit')return spatial.commit(args[0])
+    if(operation==='spatial-commit')return spatial.commitLayout(args[0])
     if(operation==='spatial-labels')return spatial.retainDisplayLabels(args[0])
     if(operation==='flush')return win.webContents.session.flushStorageData()
     throw Error('Unsupported private layout request: '+operation)
