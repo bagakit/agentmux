@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import type { AgentSessionHistoryItem as Item } from '../src/types.js'
 import { observeModelUsage, validateModelUsage } from '../src/model-usage.js'
+import { normalizeSessionHistoryMetrics } from '../src/session-history.js'
 
 const row = (at: number, fields: Partial<Item>): Item =>
   ({ id: String(at), startedAt: at, kind: 'activity', contentParts: [], ...fields })
@@ -86,6 +87,26 @@ it('counts a response once across blocks, keeps a missing model unknown and omit
   expect(report.responses).toEqual([{ at: 2, outputTokens: 10 }, { at: 3, outputTokens: 0 }])
   expect(JSON.stringify(report)).not.toContain('private')
   expect(report.turn).toBeUndefined()
+})
+
+it('keeps only the latest qualified receipt and validates paired fields at the public boundary', () => {
+  const receipt = (at: number, extra: object) => row(at, normalizeSessionHistoryMetrics({
+    metrics: { scope: 'response', response: { id: 'same', outputTokens: 3, timingKey: 'private', ...extra } }
+  }))
+  const counts = { inputTokens: 15, cachedInputTokens: 0, generationMs: 3.5 }
+  const report = read(receipt(1, { inputTokens: 10, cachedInputTokens: 4 }), receipt(2, counts))
+  expect(report.responses).toEqual([{ at: 2, outputTokens: 3, ...counts }])
+  expect(() => validateModelUsage(report, 1)).not.toThrow()
+  for (const invalid of [{ inputTokens: -1 }, { inputTokens: 0.5 }, { cachedInputTokens: 1 },
+    { inputTokens: 2, cachedInputTokens: 3 }, { inputTokens: 1, cachedInputTokens: -1 },
+    { generationMs: 0 }, { generationMs: Infinity }, { generationMs: 1, outputTokens: 1 }, { timingKey: 'private' }]) {
+    const responses = [{ outputTokens: 3, ...invalid }]
+    expect(() => validateModelUsage({ ...report, responses }, 1)).toThrow()
+  }
+  expect(read(receipt(1, counts), receipt(2, { inputTokens: 2, cachedInputTokens: 3, generationMs: 0 })).responses)
+    .toEqual([{ at: 2, outputTokens: 3, inputTokens: 2 }])
+  expect(read(receipt(3, { outputTokens: 1, generationMs: 1, cachedInputTokens: 1 })).responses)
+    .toEqual([{ at: 3, outputTokens: 1 }])
 })
 
 it('pairs first-token latency with the first response only, ending at the first tool dispatch', () => {
