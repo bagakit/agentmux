@@ -209,7 +209,8 @@ it.each(['unchanged', 'newer', 'retyped'])('settles only the %s Focus input afte
   const { key, target, spaceIds } = await projectFixture()
   const launch = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async input => {
     const session = composerSession(input.agentSessionId!)
-    return { session, created: agentCreationFixture(session), projectionFailures: [], timeline: { agentSessionId: session.id, revision: 1, items: [] } }
+    const { continuity: _private, continuityOperations: _operations, ...created } = agentCreationFixture(session)
+    return { session, created, projectionFailures: [], timeline: { agentSessionId: session.id, revision: 1, items: [] } }
   })
   vi.spyOn(api.sessions, 'readInputEpoch').mockRejectedValueOnce(new Error('Input unavailable'))
   const start = vi.spyOn(useAppStore.getState(), 'launchAgent')
