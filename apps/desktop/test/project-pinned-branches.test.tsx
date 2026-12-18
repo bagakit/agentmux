@@ -55,7 +55,7 @@ it('keeps independent project actions available while Git is unknown and waits f
   expect(dom.container.textContent).not.toContain('Start your first Topic')
   expect(dom.container.textContent).toContain('New Topic')
   expect(dom.container.querySelector('[aria-label="Open project Knowledge"]')).not.toBeNull()
-  const response = Promise.withResolvers<Awaited<ReturnType<typeof api.workspaces.listBranches>>>()
+  const response = deferred<Awaited<ReturnType<typeof api.workspaces.listBranches>>>()
   read.mockReturnValueOnce(response.promise)
   await dom.click('[aria-label="Retry Git discovery"]')
   expect(dom.container.textContent).not.toContain('Start your first Topic')

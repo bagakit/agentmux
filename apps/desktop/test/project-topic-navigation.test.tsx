@@ -267,7 +267,8 @@ it('finds distinct Topics with the same name, deduplicates shared Zones and navi
   expect(projects.bySpace.get(spaceId)?.map(item => item.source)).toEqual(['managed', 'directory'])
   expect(projects.bySpace.get(topicCategory.spaceId)?.map(item => item.zoneId)).toEqual([home.zoneId])
   expect(projects.topics).toHaveLength(2)
-  expect(desktopProjectCatalog({ ...before, sessions: [], workbenchSpaceSelection: null })).toBe(projects)
+  const changedSelection = { ...before, sessions: [], workbenchSpaceSelection: null }
+  expect(desktopProjectCatalog(changedSelection)).toBe(projects)
   const launch = vi.spyOn(api.sessions, 'launchAgent')
   const open = vi.spyOn(before, 'openScratchTopic').mockResolvedValue(true)
   await dom.render(<SpaceTopicsTree workspace={topicWorkspace} query="Design system" icons={{}} onChangeIcon={vi.fn()} />)
