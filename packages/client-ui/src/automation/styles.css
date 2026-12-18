@@ -20,7 +20,7 @@
   font: inherit; font-weight: 500; line-height: 1.4; cursor: pointer; text-align: start;
   min-width: 0; min-height: 32px; padding: 6px 9px; border-radius: var(--radius);
 }
-:is(.aw-board,.aw-sheet) button:not(.agent-button,.icon-button):hover:not(:disabled) {
+:is(.aw-board,.aw-sheet) button:not(.agent-button,.icon-button):hover:not(:disabled,[aria-pressed=true]) {
   background: var(--wash-2); color: var(--text);
 }
 :is(.aw-board,.aw-sheet) :where(button,.icon-button):disabled { opacity: .57; cursor: default }
@@ -55,6 +55,24 @@
 .aw-stage { flex:1; min-height:0; display:grid; grid-template-columns:clamp(182px,19%,238px) minmax(0,1fr); border-top:1px solid var(--aw-line) }
 .aw-stage[data-open=true] { grid-template-columns:clamp(182px,19%,238px) minmax(0,1fr) clamp(300px,30%,394px) }
 .aw-target-menu { display:none }
+@supports (appearance:base-select) {
+  .aw-board select.aw-target-menu:not([multiple]), .aw-target-menu::picker(select) { appearance:base-select }
+  .aw-target-menu::picker-icon { display:none }
+  .aw-target-menu::picker(select) {
+    width:anchor-size(width); min-width:0; box-sizing:border-box;
+    margin-block:4px; padding:4px; max-height:min(60dvh,360px); overflow:auto; overscroll-behavior:contain;
+    background:var(--surface-1); color:var(--text); border:1px solid var(--line); border-radius:var(--radius);
+    font:var(--aw-body)/1.45 var(--font-sans); box-shadow:var(--elev-3);
+  }
+  .aw-target-menu option { white-space:normal; overflow-wrap:anywhere; padding:6px 8px; border-radius:var(--radius-sm) }
+  .aw-target-menu option:hover { background:var(--wash-2) }
+  .aw-target-menu option:checked { background:var(--aw-tint); color:var(--green-text); font-weight:600 }
+  .aw-target-menu option:focus-visible { outline:2px solid var(--focus-line); outline-offset:-2px }
+  .aw-target-menu option[title]:focus-visible { display:grid; grid-template-columns:1em minmax(0,1fr); row-gap:1px }
+  .aw-target-menu option[title]:focus-visible::after {
+    content:attr(title) / ''; grid-column:2; font-size:var(--fs-meta,13px); font-weight:400; color:var(--aw-muted);
+  }
+}
 .aw-targets { border-inline-end:1px solid var(--aw-line); min-height:0; display:flex; flex-direction:column; background:var(--surface-0) }
 .aw-directory { flex:1; min-height:0; overflow:auto; padding:8px; scrollbar-width:thin }
 .aw-directory button:not(.agent-button,.icon-button) { min-height:32px; width:100%; justify-content:flex-start; padding-inline:10px; gap:9px; color:var(--text); font-size:var(--fs-meta,13px) }
@@ -62,8 +80,17 @@
 .aw-directory button svg { color:var(--aw-muted) }
 .aw-directory button small { margin-inline-start:auto }
 .aw-directory button[data-level=kind] { margin-top:10px; color:var(--aw-muted); font-size:var(--aw-small); font-weight:600 }
-.aw-directory button[aria-pressed=true]:not(.agent-button) { background:var(--aw-tint); color:var(--green-text) }
+.aw-directory button[aria-pressed=true]:not(.agent-button) { background:var(--aw-tint); color:var(--green-text); font-weight:620 }
+.aw-directory button[aria-pressed=true] strong { font-weight:inherit }
 .aw-directory button[aria-pressed=true] :is(small,svg) { color:inherit }
+.aw-directory button[data-level=item]:focus-visible { anchor-name:--aw-target }
+.aw-directory button[data-level=item]:focus-visible::after {
+  content:attr(title) / ''; position:fixed; position-anchor:--aw-target; position-area:inline-end center;
+  margin-inline-start:10px; z-index:var(--layer-popover); pointer-events:none;
+  width:max-content; max-width:min(32em,45vw); padding:7px 10px; overflow-wrap:anywhere;
+  font:var(--aw-body)/1.45 var(--font-sans); color:var(--text); background:var(--surface-2);
+  border:1px solid var(--line); border-radius:var(--radius-sm); box-shadow:var(--elev-2);
+}
 .aw-directory > small { padding:12px; display:block }
 .aw-date { display:flex; gap:6px; align-items:center; flex-wrap:wrap; color:var(--aw-muted) }
 .aw-date input { min-width:0; font:inherit; color:var(--text); background:var(--surface-1); border:1px solid var(--line); border-radius:var(--radius); padding:6px }
@@ -124,7 +151,7 @@
 .aw-rule strong { font-size:var(--aw-body); font-weight:560 }
 .aw-reference { display:block; overflow-wrap:anywhere; font-family:var(--font-mono,monospace) }
 .aw-rule strong svg { color:var(--aw-muted); margin-inline-end:6px }
-.aw-rule small { display:block; margin-top:1px; min-width:0 }
+.aw-rule small { display:block; margin-top:1px; min-width:0; font-size:var(--fs-meta,13px) }
 .aw-outcome span { display:flex; gap:5px; align-items:center }
 .aw-eta { font-weight:540; font-size:var(--aw-body) }
 .aw-eta small { font-weight:400 }
@@ -176,6 +203,11 @@
   .aw-header h2 { font-size:1.15em;gap:5px }
   .aw-header button.aw-coverage:not(.agent-button) { padding-inline:4px;gap:4px }
 }
+@media (max-width:600px) {
+  [data-overlay-modal-scope] [data-overlay-modal-part=content][data-state=open]:has(> .aw-board) {
+    margin:var(--sp-4); border-radius:var(--radius);
+  }
+}
 @container aw (max-width:430px) {
   .aw-header,.aw-stage { --aw-inset:12px }
   .aw-header h2 svg,.aw-header .aw-coverage svg { display:none }
@@ -199,7 +231,7 @@
   .aw-results button.aw-rule:not(.agent-button) { grid-template-columns:minmax(57px,.34fr) minmax(0,1fr) 14px; gap:1px 10px; padding-block:6px }
   .aw-rule .aw-outcome { grid-column:2; grid-row:2; display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 9px; font-size:var(--aw-small) }
   .aw-rule .aw-outcome small { margin:0 }
-  .aw-rule strong,.aw-eta { font-size:var(--fs-meta,13px) }
+  .aw-rule strong { white-space:normal; overflow-wrap:anywhere }
   .aw-rule .aw-eta { align-self:start }
   .aw-rule .aw-identity { white-space:normal; overflow-wrap:anywhere }
   .aw-bar { gap:8px;padding-block:4px }.aw-tabs {gap:10px;font-size:var(--aw-small)}

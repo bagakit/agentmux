@@ -1,4 +1,4 @@
-import { memo, type KeyboardEvent } from 'react'
+import { memo, useEffect, useRef, type KeyboardEvent } from 'react'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import type { Row } from '@agentmux/automation'
 import { SemanticIcon as Icon } from '../theme/semantic-icon.js'
@@ -12,6 +12,15 @@ const icons = {
   legacy: 'object.automation',
 } as const
 type Kind = Row['target']['kind']
+type TargetEntry = {
+  key: string
+  label: string
+  count: number
+  level: 'all' | 'kind' | 'item'
+  icon: (typeof icons)[Kind]
+  row?: Row
+  detail?: string
+}
 
 /** Use the receiver, not the Mote owning the subscription. A host alias alone is not an identity. */
 export function targetKey(row: Row, connection?: string) {
@@ -73,7 +82,19 @@ export const Targets = memo(function Targets({
   const { t } = display
   const labels = { agent: 'Agent', mote: 'Mote', thread: 'Thread', legacy: t('Original target', '原目标') }
   const title = t('Delivery target', '生效对象')
-  const entries: { key: string; label: string; count: number; level: string; icon: (typeof icons)[Kind]; row?: Row }[] = [
+  const menu = useRef<HTMLSelectElement>(null)
+  useEffect(() => {
+    const select = menu.current
+    const owner = select?.ownerDocument.defaultView
+    if (!select || !owner?.CSS?.supports('selector(select:open)')) return
+    const keepEscapeInPicker = (event: WindowEventMap['keydown']) => {
+      if (event.key !== 'Escape' || isImeOwnedKeyboardEvent(event)) return
+      if (event.composedPath().includes(select) && select.matches(':open')) event.stopPropagation()
+    }
+    owner.addEventListener('keydown', keepEscapeInPicker, true)
+    return () => owner.removeEventListener('keydown', keepEscapeInPicker, true)
+  }, [])
+  const entries: TargetEntry[] = [
     {
       key: '',
       label: t('All targets', '全部对象'),
@@ -90,13 +111,15 @@ export const Targets = memo(function Targets({
       if (row.target.kind !== kind) continue
       const hostId = row.targetHostId ?? row.ref.hostId
       const name = row.target.label
-      const label =
-        index.names.get(name)! > 1
-          ? [name, hosts.get(hostId) ?? hostId, row.target.id === name ? undefined : row.target.id]
-              .filter(Boolean)
-              .join(' · ')
-          : name
-      entries.push({ key, row, label, count, level: 'item', icon: icons[kind] })
+      const detail = [hosts.get(hostId) ?? hostId, row.target.id === name ? undefined : row.target.id]
+        .filter(Boolean)
+        .join(' · ')
+      const repeated = index.names.get(name)! > 1
+      entries.push({
+        key, row, count, level: 'item', icon: icons[kind],
+        label: repeated ? name + ' · ' + detail : name,
+        ...(!repeated && { detail }),
+      })
     }
   }
   if (selected && !entries.some((e) => e.key === selected))
@@ -117,7 +140,7 @@ export const Targets = memo(function Targets({
           aria-label={title}
           onKeyDown={moveTarget}
         >
-          {entries.map(({ key, label, level, count, icon, row }) => (
+          {entries.map(({ key, label, level, count, icon, row, detail }) => (
             <button
               type="button"
               key={key}
@@ -125,7 +148,7 @@ export const Targets = memo(function Targets({
               tabIndex={key === selected ? 0 : -1}
               aria-pressed={key === selected}
               onClick={() => onSelect(key)}
-              title={row && renderTarget && label === row.target.label && label !== row.target.id ? label + ' · ' + row.target.id : label}
+              title={detail ? label + ' · ' + detail : label}
             >
               {(row && renderTarget?.(row)) ?? (
                 <>
@@ -140,13 +163,14 @@ export const Targets = memo(function Targets({
         </div>
       </aside>
       <select
+        ref={menu}
         className="aw-target-menu"
         aria-label={title}
         value={selected}
         onChange={(event) => onSelect(event.currentTarget.value)}
       >
-        {entries.map(({ key, label, count }) => (
-          <option value={key} key={key}>
+        {entries.map(({ key, label, count, detail }) => (
+          <option value={key} key={key} title={detail}>
             {label} · {count}
           </option>
         ))}
