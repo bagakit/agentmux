@@ -246,7 +246,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const moteMainIssue = moteDirectAgent ? undefined : mobileMoteMainInputIssue(moteDialogue?.page?.main, moteTarget, agentSessionId, Boolean(moteDialogue?.unavailable))
     ?? ((moteTarget || moteDirectAgent === false) && !moteMain ? '主对话角色还没核对。可以重新核对，或从 Threads 打开之前的 Agent。' : undefined)
   const { draftKey, textDraftKey, draft, attemptKey, attempt, conflicts, available, diagnostics, setDraft, submit, sendBodyOnly, confirmedAttachmentPrompt, promptActions, preparing, preparationIssue, preparationDetail,
-    historyLocalEntries, retainedAttempts, sessionAttempts, promptWasRefused, hasAnyPreparation, isDispatchedPrompt, hasPendingAction, cancelPendingAction, cancelPreparation } = useMobilePromptController({ local, textDraft: composer?.text,
+    historyLocalEntries, retainedAttempts, sessionAttempts, promptWasRefused, hasAnyPreparation, isDispatchedPrompt, cancelPreparation } = useMobilePromptController({ local, textDraft: composer?.text,
       isTextTargetCurrent: composer ? () => composer.sourceCurrent(composerSource) : undefined,
       client, agentSessionId, draftScope, moteSource, moteMain, ...(moteThreadClient ? { moteThreadClient } : {}), moteMainIssue, moteDirectAgent, onRolloverRequired: onMoteRolloverRequired, threadNavigationRevision: moteThreadNavigationRevision, ...(onMoteThreadSetup ? { onThreadSetup: onMoteThreadSetup } : {}),
       session: conversationStatus.session, sessionState: conversationStatus.metadata.state, timeline: reading.timeline, connection, disconnected: reading.disconnected, visible, refresh: reading.refresh })
@@ -593,12 +593,15 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const nativeReadingProps = { ...sharedReadingProps,
     ...(reading.pageOwner?.hostId ? { executionHostId: reading.pageOwner.hostId } : {}),
     workspaceRoot: reading.pageOwner?.workspacePath ?? '', readHistoryResource: readNativeResource }
+  const pressedAction = useRef<HTMLButtonElement | null>(null)
   const renderPromptAttempt = ([key, original]: [string, PromptAttempt]) => {
     const receipt = original.inputReceipt
     const waiting = receipt?.control.waiting
     const accepted = originalInputAcceptance(receipt)
     const actions = promptActions(key, original)
     const canStop = !accepted && receipt?.persistence === 'confirmed' && receipt.status === 'waiting' && !actions.stopped
+    const { stopIntent, stopReceipt } = original.manualInput ?? {}
+    const retryStop = stopIntent && stopIntent.ref.waitGeneration === receipt?.ref.waitGeneration && stopIntent.cancelOperationId !== stopReceipt?.cancelOperationId
     const canResend = receipt?.persistence === 'confirmed' && receipt.status === 'not-applied'
     const failure = waiting?.phase === 'native-environment' ? waiting.observation?.failure : waiting?.failure
     const signature = JSON.stringify([key, original.operationId, original.phase, original.phase === 'confirmed' ? original.logId ?? null : null,
@@ -613,7 +616,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     const log = original.logId ? diagnostics.get(original.logId) : undefined
     const diagnostic = { error: failure ?? log?.record.error ?? (original.message || undefined), logId: original.logId, log,
       inputReceipt: receipt, inputStopReceipt: original.manualInput?.stopReceipt, inputUnconfirmed: !receipt && checkOnly }
-    if (!controlledManual && original.phase !== 'sending' && dismissed.has(signature) && !hasPendingAction(key, 'retry') && !hasPendingAction(key, 'stop')) {
+    if (!controlledManual && original.phase !== 'sending' && dismissed.has(signature) && !actions.cancelRetry && !actions.cancelStop) {
       const summary = original.phase === 'unknown' ? '发送结果未确认 · 草稿已保留' : '尚未发送 · 草稿已保留'
       return <aside className="mobile-send-status mobile-send-status--collapsed" key={key} data-phase={original.phase}
         data-collapsed="true" data-manual={Boolean(original.manualInput) || undefined} data-retained={key !== attemptKey || undefined}
@@ -627,20 +630,20 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     return <aside
           className="mobile-send-status" key={key} data-phase={original.phase} data-manual={Boolean(original.manualInput) || undefined} data-retained={key !== attemptKey || undefined}
           data-original-operation={original.operationId} aria-live="polite">
-          {(hasPendingAction(key, 'retry') || hasPendingAction(key, 'stop')) && <div className="mobile-send-status__actions">
-            {hasPendingAction(key, 'retry') && <button type="button" onClick={() => cancelPendingAction(key, 'retry')}>{checkOnly ? '取消核对' : '取消未发起的重试'}</button>}
-            {hasPendingAction(key, 'stop') && <button type="button" onClick={() => cancelPendingAction(key, 'stop')}>取消未发起的停止</button>}
+          {(actions.cancelRetry || actions.cancelStop) && <div className="mobile-send-status__actions">
+            {actions.cancelRetry && <button type="button" onClick={actions.cancelRetry}>{checkOnly ? '取消核对' : '取消未发起的重试'}</button>}
+            {actions.cancelStop && <button type="button" onClick={actions.cancelStop}>取消未发起的停止</button>}
           </div>}
           {controlledManual ? <>
             {original.phase === 'sending' && !original.inputReceipt ? <p role="status">正在保存这条消息…</p>
               : original.phase === 'confirmed' && !original.inputReceipt ? <p role="status">之前的输入已送达，最新状态还没读到。这不代表任务已完成。</p>
-              : <MobileDeliveryDetails key={original.operationId} body={original.draft} {...diagnostic}
+              : <MobileDeliveryDetails key={original.operationId} actionKey={actions.selection} body={original.draft} {...diagnostic}
                 onRetry={actions.stopped ? undefined : retry}
                 originalActions={<>
                   {actions.stopped && retry ? <button type="button" onClick={retry}>恢复原投递</button> : null}
                   {checkOnly ? <button type="button" onClick={() => { void actions.check() }}>核对原输入</button> : null}
                   {canStop ? <button type="button" onClick={() => { void actions.stop() }}>
-                    {original.manualInput?.stopIntent?.ref.waitGeneration === receipt.ref.waitGeneration && original.manualInput.stopIntent.cancelOperationId !== original.manualInput.stopReceipt?.cancelOperationId ? '重试停止等待' : '停止等待'}</button> : null}
+                    {retryStop ? '重试停止等待' : '停止等待'}</button> : null}
                   {canResend ? <button type="button" onClick={() => { clearDismissedForOperation(); void actions.resend() }}>重新发送</button> : null}
                   {key !== attemptKey && <ContentCopyButton text={original.draft} identity={original.operationId} label="复制正文" actionLabel="复制正文" />}
                   {onShowTerminal ? <button type="button" onClick={onShowTerminal}>终端</button> : null}
@@ -868,7 +871,17 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           onDropFiles={files => { void attachmentControls.current?.stageFiles(files) }}
           {...(readPastedImage ? { readPastedImage } : {})}
           />
-        <div className="mobile-composer-feedback">
+        <div className="mobile-composer-feedback"
+          onPointerDownCapture={event => { pressedAction.current = (event.target as Element).closest('button') }}
+          onPointerCancelCapture={() => { pressedAction.current = null }}
+          onClickCapture={event => {
+            const pressed = pressedAction.current
+            pressedAction.current = null
+            if (event.detail && pressed && pressed !== (event.target as Element).closest('button')) {
+              event.preventDefault()
+              event.stopPropagation()
+            }
+          }}>
         {preparationIssue ? <MobileNotice identity={[agentSessionId,preparationIssue]} role="status" className="mobile-compact-notice">{preparationDetail
           ? <NoticeDiagnostics summary={preparationIssue} text={preparationDetail} identity={agentSessionId ?? undefined} copyLabel="复制输入准备诊断" />
           : <p>{preparationIssue}</p>}</MobileNotice> : null}

@@ -2,8 +2,9 @@ import { MessageDeliveryDisclosure, MessageDeliveryFailure, type MessageDelivery
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'
 
-export function MobileDeliveryDetails({ body, submittingLabel, ...diagnostic }: Omit<MessageDeliveryFailureProps, 'compact' | 'embedded'> & {
+export function MobileDeliveryDetails({ body, submittingLabel, actionKey, ...diagnostic }: Omit<MessageDeliveryFailureProps, 'compact' | 'embedded'> & {
   body: string
+  actionKey?: string
   submittingLabel?: string | undefined
 }) {
   const outcome = submittingLabel ? null : presentMessageDeliveryFailure(diagnostic)
@@ -20,6 +21,6 @@ export function MobileDeliveryDetails({ body, submittingLabel, ...diagnostic }: 
         <SemanticIcon className="mobile-delivery-details__caret" name="navigation.disclosure" size={12} aria-hidden="true" />
       </span>
     </>}>
-    {outcome ? <MessageDeliveryFailure {...diagnostic} embedded /> : diagnostic.originalRecord}
+    {outcome ? <MessageDeliveryFailure key={actionKey} {...diagnostic} embedded /> : diagnostic.originalRecord}
   </MessageDeliveryDisclosure>
 }
