@@ -143,10 +143,25 @@ it('retains unreadable and contradictory descriptors verbatim across a layout ed
   const layouts = { repo: createWorkspaceLayout('changed', ['work']) }
   const resources = { ...graph.resources }
   delete resources['zone:' + homeId]
+  resources['zone:' + zoneId] = { workspaceId: 'other', spaceId: 'original' }
   await rpc.call('space.commit', { expectedRevision: before.revision, graph: { ...graph, layouts, resources } })
   const saved = await cold()
   expect(saved.graph).toEqual({ ...graph, layouts })
   expect((await rpc.call('project.ls', {})).topics).toMatchObject([{ zoneId, ownerSpaceId: null }])
+})
+
+it.each([{ value: false }, { value: null }, { value: ['opaque'] }])('keeps an opaque Home resource $value when a client sends a partial descriptor', async ({ value }) => {
+  const { graph, homeId } = projects()
+  const key = 'zone:' + homeId
+  graph.resources[key] = value
+  const { rpc, before, cold } = await open(graph)
+  const resources = { ...graph.resources, [key]: { workspaceId: 'library' } }
+  await expect(rpc.call('space.commit', { expectedRevision: before.revision, graph: { ...graph, resources } }))
+    .rejects.toMatchObject(refusal)
+  expect(await cold()).toEqual(before)
+  const layouts = { repo: createWorkspaceLayout('changed', ['work']) }
+  await rpc.call('space.commit', { expectedRevision: before.revision, graph: { ...graph, layouts } })
+  expect((await cold()).graph).toEqual({ ...graph, layouts })
 })
 
 it('reports the original Zone and recovery through both compiled CLI commands without a write', async () => {
