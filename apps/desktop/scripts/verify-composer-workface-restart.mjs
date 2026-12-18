@@ -148,6 +148,24 @@ try {
   receipt.original.pid = originalRun.pid
   const scope = `[data-workbench-region-id=${q(regionId)}] [data-agent-composer]`
   const editor = `${scope} [role="textbox"]`
+  const automation = `[data-workbench-region-id=${q(regionId)}] button.agent-automation-entry`
+  const management = '.automation-window[data-mode="session"]'
+  const progressPrompt = `${management} form[aria-label="Continuous progress setup"] textarea`
+  const progressDraft = 'Unsubmitted continuation draft'
+  async function openProgress(probe) {
+    const visible = selector => probe.cdp.evaluate(`Boolean(document.querySelector(${q(selector)})?.getClientRects().length)`)
+    await waitFor('original Agent header', () => visible(automation))
+    await click(probe.cdp, automation)
+    const create = `${management} .calendar-schedules__heading button`
+    await waitFor('original schedule controls', () => visible(create))
+    await click(probe.cdp, create)
+    await click(probe.cdp, `${management} label:has(input[type="radio"][value="progress"])`)
+    await waitFor('original progress form', () => visible(progressPrompt))
+  }
+  async function closeProgress(probe) {
+    await click(probe.cdp, `${management} [aria-label="Close Automation"]`)
+    await waitFor('return to original header', () => probe.cdp.evaluate(`!document.querySelector(${q(management)}) && document.activeElement === document.querySelector(${q(automation)})`))
+  }
   const readDraft = probe => probe.cdp.evaluate(`document.querySelector(${q(editor)})?.textContent`)
   const persistedDraft = probe => probe.cdp.evaluate(`(async () => JSON.parse(await window.agentmux.ui.readWorkbenchState() ?? '{}').state?.agentComposerDrafts?.[${q(agentSessionId)}])()`)
   await waitFor('original visible editor', () => first.cdp.evaluate(`Boolean(document.querySelector(${q(editor)})?.getClientRects().length)`))
@@ -155,6 +173,16 @@ try {
   await first.cdp.call('Input.insertText', { text: draft })
   await waitFor('naturally saved original draft', async () => (await persistedDraft(first)) === draft)
   assert.equal(await readDraft(first), draft)
+  await openProgress(first)
+  await first.cdp.evaluate(`document.querySelector(${q(progressPrompt)}).select()`)
+  await first.cdp.call('Input.insertText', { text: progressDraft })
+  await waitFor('persisted unsent progress draft', () => first.cdp.evaluate(`(async () => {
+    const document = JSON.parse(await window.agentmux.ui.readWorkbenchState() ?? '{}')
+    const launcher = JSON.parse(document.desktopFragments?.launcher ?? '{}')
+    return Object.values(launcher.state?.drafts ?? {}).some(item => item.progressDraft?.prompt === ${q(progressDraft)} && !item.progressRequest)
+  })()`))
+  await closeProgress(first)
+  await first.cdp.evaluate(`document.querySelector(${q(editor)}).focus()`)
   await quit(first)
 
   receipt.phase = 'restore'
@@ -176,12 +204,17 @@ try {
   assert.equal(restoredRun.pid, originalRun.pid, 'A new process cannot substitute for the original healthy Run')
   receipt.restored = { draft, healthyRun: { runId: restoredRun.runId, pid: restoredRun.pid } }
   const actions = `${scope} [role="group"][aria-label="Message actions"]`
-  assert.equal(await second.cdp.evaluate(`(() => {
+  const segments = await second.cdp.evaluate(`(() => {
     const group = document.querySelector(${q(actions)})
-    const targets = group && [...group.querySelectorAll(':scope > button')]
-    return targets?.length === 2 && targets.every(target => target.getClientRects().length > 0)
-  })()`), true, 'Original workface shows both action segments after restart')
-  receipt.restored.messageActionSegments = 2
+    return [...group.querySelectorAll(':scope > button')].filter(button => button.getClientRects().length)
+      .map(button => button.matches('.composer__mailbox') ? 'mailbox' : button.getAttribute('aria-label'))
+  })()`)
+  assert.deepEqual(segments, ['mailbox', 'Schedule a copy of this message', 'Send'])
+  receipt.restored.messageActionSegments = segments.length
+  await openProgress(second)
+  assert.equal(await second.cdp.evaluate(`document.querySelector(${q(progressPrompt)}).value`), progressDraft)
+  receipt.restored.progressDraft = progressDraft
+  await closeProgress(second)
   const mailbox = `${scope} .composer__mailbox`
   await click(second.cdp, mailbox)
   const panel = `${scope} .composer-mailbox:popover-open`
