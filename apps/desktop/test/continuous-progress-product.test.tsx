@@ -80,6 +80,7 @@ import { regionExecutionHost } from '../src/renderer/src/lib/region-execution-ho
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { checkpointLauncherState, useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { privateTracker } from './helpers/continuous-progress-tracker'
+import { deferred } from './helpers/deferred'
 import { NotesStorageOwner } from '../src/main/notes-storage-owner'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 
@@ -303,16 +304,19 @@ async function click(label: string) {
 }
 const originalProgressDraft = () => useLauncherState.getState().drafts['progress-update:' + JSON.stringify([
   target().hostId, target().agentSessionId, target().providerId, target().workspacePath])]
-async function persistedProgressRequest() {
-  const document = JSON.parse(await userState.read() ?? '{}')
+async function persistedProgressState() {
+  const document = JSON.parse(await new WorkbenchUserStateStore(userState.path).read() ?? '{}')
   const launcher = JSON.parse(document.desktopFragments?.launcher ?? '{"state":{"drafts":{}}}')
-  return launcher.state.drafts['progress-update:' + JSON.stringify([target().hostId, target().agentSessionId, target().providerId, target().workspacePath])]?.progressRequest
+  return launcher.state.drafts['progress-update:' + JSON.stringify([target().hostId, target().agentSessionId, target().providerId, target().workspacePath])]
 }
-async function prepareOriginalProgress() {
+async function persistedProgressRequest() {
+  return (await persistedProgressState())?.progressRequest
+}
+async function prepareOriginalProgress(message = 'continue the assigned work') {
   await showProgressForm()
   const prompt = container.querySelector<HTMLTextAreaElement>('form[aria-label="Continuous progress setup"] textarea')!
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(prompt, 'continue the assigned work')
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(prompt, message)
     prompt.dispatchEvent(new Event('input', { bubbles: true }))
   })
   expect(container.querySelector<HTMLButtonElement>('form[aria-label="Continuous progress setup"] button[type="submit"]')!.disabled).toBe(false)
@@ -334,6 +338,70 @@ function originalRequestAction(label: string) {
   expect(container.querySelector('form[aria-label="Continuous progress setup"] button[type="submit"]')).toBeNull()
   return actions[0]!
 }
+
+it.each(['create', 'update'] as const)('settles a late Host %s without erasing a draft edited in a reopened window on disk', async kind => {
+  if (kind === 'update') {
+    await create()
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')))
+    await vi.waitFor(() => expect(container.querySelector('[aria-label="Edit continuous progress"]')).not.toBeNull())
+  }
+  const invoke = bridge.invoke.getMockImplementation()!
+  const channel = `continuousProgress:${kind}`
+  const release = deferred<void>()
+  const received = vi.fn()
+  bridge.invoke.mockImplementation(async (method, ...args) => {
+    const result = await invoke(method, ...args)
+    if (method === channel) { received(); await release.promise }
+    return result
+  })
+  const reopen = async () => {
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Close Automation"]')!.click())
+    expect(document.querySelector('.automation-window')).toBeNull()
+    await openSessionAutomation()
+    await showProgressForm()
+    return container.querySelector<HTMLTextAreaElement>('form[aria-label="Continuous progress setup"] textarea')!
+  }
+  const original = 'Submitted before closing'
+  const later = 'Edited after reopening'
+  try {
+    const submit = await prepareOriginalProgress(original)
+    await act(async () => submit.click())
+    await vi.waitFor(() => expect(received).toHaveBeenCalledOnce(), { timeout: 5000 })
+    const pending = await persistedProgressState()
+    const request = kind === 'create' ? pending.progressRequest.input : pending.progressUpdate
+    expect(request.prompt).toBe(original)
+    const prompt = await reopen()
+    expect(prompt.disabled).toBe(false)
+    const edit = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(prompt, value)
+      prompt.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await edit(later)
+    if (kind === 'update') await edit(original)
+    const expected = kind === 'update' ? original : later
+    await checkpointLauncherState()
+    expect((await persistedProgressState()).progressDraft.prompt).toBe(expected)
+    await act(async () => {
+      release.resolve()
+      await vi.waitFor(() => {
+        expect(originalProgressDraft()?.progressRequest).toBeUndefined()
+        expect(originalProgressDraft()?.progressUpdate).toBeUndefined()
+      })
+    })
+    await checkpointLauncherState()
+    const after = await persistedProgressState()
+    expect(after.progressRequest).toBeUndefined()
+    expect(after.progressUpdate).toBeUndefined()
+    expect(after.progressDraft?.prompt).toBe(expected)
+    expect((await reopen()).value).toBe(expected)
+    const loops = await ContinuousProgressLoopStore.forUserData(directory).load()
+    expect(loops).toHaveLength(1)
+    expect(loops[0]?.prompt).toBe(original)
+    expect(kind === 'create' ? loops[0]?.creationOperationId : loops[0]?.lastMutation?.operationId).toBe(request.operationId)
+    expect(received).toHaveBeenCalledOnce()
+    expect(writes).toEqual([])
+  } finally { release.resolve() }
+}, 20_000)
 
 it('retains the original create request after the actual Host response is lost and only queries that operation', async () => {
   let savedBeforeDispatch: unknown
@@ -359,6 +427,9 @@ it('retains the original create request after the actual Host response is lost a
   await vi.waitFor(() => expect(inspect!.disabled).toBe(false))
   await act(async () => inspect!.click())
   await vi.waitFor(() => expect(originalProgressDraft()?.progressRequest).toBeUndefined())
+  expect(originalProgressDraft()?.progressDraft).toBeUndefined()
+  await checkpointLauncherState()
+  expect((await persistedProgressState()).progressDraft).toBeUndefined()
   expect(bridge.invoke.mock.calls.filter(([channel]) => channel === 'continuousProgress:create')).toHaveLength(1)
   expect(manager.list()).toHaveLength(1)
   expect(writes).toEqual([])
@@ -650,6 +721,8 @@ it('saves an existing paused configuration through session Automation, preload, 
   expect(client.agentSession(session.agentSessionId).run).toEqual(session.run)
   expect(createAgain).not.toHaveBeenCalled(); expect(writes).toEqual([])
   expect(form.textContent).toContain('Changes saved. Continuous progress remains paused.')
+  await checkpointLauncherState()
+  expect((await persistedProgressState()).progressDraft).toBeUndefined()
   await expect(api.continuousProgress.update({ ...request, prompt: 'stale edit must not overwrite', operationId: 'stale-configuration-update' }))
     .rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
   expect(manager.list()[0]!.prompt).toBe('检查最新成果并继续原任务')

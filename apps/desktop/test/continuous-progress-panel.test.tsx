@@ -8,6 +8,7 @@ import { ContinuousProgressControl } from '../src/renderer/src/components/Contin
 import { api } from '../src/renderer/src/lib/api'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { deferred } from './helpers/deferred'
 import { continuousProgressRequestDigest, type ContinuousProgressLoop } from '@agentmux/core'
 
 const dom = composerDOM()
@@ -81,6 +82,168 @@ describe('continuous progress panel', () => {
     })
   }
   const submit = async () => { await showProgressEditor(); await dom.click('form[aria-label="Continuous progress setup"] button[type="submit"]') }
+  const draftKey = 'progress-update:' + JSON.stringify(Object.values(target))
+  const held = () => useLauncherState.getState().drafts[draftKey]
+
+  it.each(['unchanged', 'interval', 'source', 'during preparation', 'reverted'])('settles only the submitted creation draft after remount: %s', async mode => {
+    const epoch = deferred<string | null>()
+    const reply = deferred<void>()
+    vi.spyOn(api.sessions, 'readInputEpoch').mockReturnValue(epoch.promise)
+    vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
+    const create = vi.spyOn(api.continuousProgress, 'create').mockImplementation(async input => {
+      await reply.promise
+      return confirmed({ ...input.target, loopId: 'created', prompt: input.prompt, intervalMs: input.intervalMs,
+        status: 'active', nextCheckAt: 60_000, creationOperationId: input.operationId })
+    })
+    const render = () => dom.render(<ContinuousProgressControl session={composerSession()} />)
+    await render()
+    await edit('textarea', 'First draft')
+    await submit()
+    await vi.waitFor(() => expect(api.sessions.readInputEpoch).toHaveBeenCalledOnce())
+    if (mode === 'during preparation') await edit('textarea', 'Edited before dispatch')
+    await act(async () => epoch.resolve(null))
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce())
+    expect(create.mock.calls[0]![0].prompt).toBe('First draft')
+    await dom.render(null)
+    await useLauncherState.persist.rehydrate()
+    await render()
+    if (mode === 'interval') await edit('input[type="number"]', '65')
+    if (mode === 'source') {
+      await showProgressEditor()
+      await dom.click('[aria-label="Optional task source"] summary')
+      await dom.click('[aria-label="Optional task source"] input[type="checkbox"]')
+      await edit('[aria-label="Feature ID"]', 'f-new')
+    }
+    if (mode === 'reverted') {
+      await edit('textarea', 'Second draft')
+      await edit('textarea', 'First draft')
+    }
+    const before = held()?.progressDraft
+    expect(before).toBeDefined()
+    expect(held()?.progressRequest?.dispatch).toBe('started')
+    await act(async () => { reply.resolve(); await create.mock.results[0]!.value })
+    await vi.waitFor(() => expect(held()?.progressRequest).toBeUndefined())
+    expect(held()?.progressDraft).toEqual(mode === 'unchanged' ? undefined : before)
+    expect(dom.draft()).toBe('Keep my draft')
+  })
+
+  it.each(['success', 'refusal'] as const)('does not settle another update when the old %s arrives after review', async outcome => {
+    const original = saved()
+    const reply = deferred<ReturnType<typeof confirmed>>()
+    const update = vi.spyOn(api.continuousProgress, 'update').mockReturnValueOnce(reply.promise)
+      .mockRejectedValueOnce(new Error('New reply missing'))
+    await mount(original)
+    await edit('textarea', 'First update')
+    await submit()
+    await vi.waitFor(() => expect(update).toHaveBeenCalledOnce())
+    await dom.render(null)
+    await mount(original)
+    await showProgressEditor()
+    await act(async () => [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Review latest settings')!.click())
+    await edit('textarea', 'New update')
+    await submit()
+    const pending = held()?.progressUpdate
+    expect(pending?.prompt).toBe('New update')
+    expect(pending?.operationId).not.toBe(update.mock.calls[0]![0].operationId)
+    const before = held()?.progressDraft
+    await act(async () => {
+      if (outcome === 'success') reply.resolve(confirmed({ ...original, prompt: 'First update', revision: 1 }))
+      else reply.reject(Object.assign(new Error('Earlier rejection'), { code: 'CONTROL_REQUEST_CONFLICT' }))
+      await reply.promise.catch(() => {})
+    })
+    expect(held()?.progressUpdate).toEqual(pending)
+    expect(held()?.progressDraft).toEqual(before)
+    update.mockResolvedValueOnce(confirmed({ ...original, prompt: 'New update', revision: 1 }))
+    await submit()
+    expect(update.mock.calls[2]![0]).toEqual(pending)
+    expect(held()?.progressDraft).toBeUndefined()
+    expect(held()?.progressUpdate).toBeUndefined()
+  })
+
+  it('keeps the same unconfirmed operation when the first attempt is refused after a retry', async () => {
+    const original = saved()
+    const reply = deferred<ReturnType<typeof confirmed>>()
+    const update = vi.spyOn(api.continuousProgress, 'update').mockReturnValueOnce(reply.promise)
+      .mockRejectedValueOnce(new Error('Retry response lost'))
+    await mount(original)
+    await edit('textarea', 'Original update')
+    await submit()
+    await vi.waitFor(() => expect(update).toHaveBeenCalledOnce())
+    await dom.render(null)
+    await mount(original)
+    await submit()
+    expect(update.mock.calls[1]).toEqual(update.mock.calls[0])
+    await act(async () => {
+      reply.reject(Object.assign(new Error('First refusal'), { code: 'CONTROL_PERMISSION_DENIED' }))
+      await reply.promise.catch(() => {})
+    })
+    expect(held()?.progressUpdate).toEqual(update.mock.calls[0]![0])
+    expect(held()?.progressDraft?.prompt).toBe('Original update')
+  })
+
+  it.each(['unchanged', 'reverted', 'legacy'])('retries a restored update without reclaiming the %s draft', async mode => {
+    const original = saved()
+    const update = vi.spyOn(api.continuousProgress, 'update').mockRejectedValueOnce(new Error('Reply missing'))
+      .mockRejectedValueOnce(Object.assign(new Error('Retry refused'), { code: 'CONTROL_PERMISSION_DENIED' }))
+    await mount(original)
+    await edit('textarea', 'Submitted')
+    await submit()
+    const request = held()!.progressUpdate!
+    if (mode === 'reverted') {
+      await edit('textarea', 'Revised')
+      await edit('textarea', 'Submitted')
+    }
+    await dom.render(null)
+    if (mode === 'legacy') {
+      const { progressDraftOperationId, ...legacy } = held()!
+      expect(progressDraftOperationId).toBe(request.operationId)
+      useLauncherState.setState({ drafts: { [draftKey]: legacy } })
+    }
+    await useLauncherState.persist.rehydrate()
+    await mount(original)
+    await submit()
+    expect(held()?.progressUpdate).toEqual(request)
+    expect(held()?.progressDraft?.prompt).toBe(request.prompt)
+    update.mockResolvedValueOnce(confirmed({ ...original, prompt: request.prompt, revision: 1 }))
+    await submit()
+    expect(update.mock.calls).toEqual([[request], [request], [request]])
+    expect(held()?.progressUpdate).toBeUndefined()
+    expect(held()?.progressDraft?.prompt).toBe(mode === 'unchanged' ? undefined : request.prompt)
+  })
+
+  it('shares the edited fields between live editors while a retry awaits the same operation', async () => {
+    const original = saved()
+    const reply = deferred<ReturnType<typeof confirmed>>()
+    vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [original] })
+    const update = vi.spyOn(api.continuousProgress, 'update').mockReturnValueOnce(reply.promise)
+      .mockRejectedValueOnce(new Error('Retry reply lost'))
+    await dom.render(<><ContinuousProgressControl session={composerSession()} />
+      <section aria-label="Other window"><ContinuousProgressControl session={composerSession()} /></section></>)
+    await edit('textarea', 'Submitted')
+    await submit()
+    await vi.waitFor(() => expect(update).toHaveBeenCalledOnce())
+    const peer = '[aria-label="Other window"] '
+    await dom.click(peer + '[aria-label="Edit continuous progress"]')
+    const form = peer + 'form[aria-label="Continuous progress setup"] '
+    const text = dom.container.querySelector<HTMLTextAreaElement>(form + 'textarea')!
+    expect(text.value).toBe('Submitted')
+    await dom.click(form + 'button[type="submit"]')
+    expect(update.mock.calls[1]).toEqual(update.mock.calls[0])
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, 'From second editor')
+      text.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await edit('input[type="number"]', '42')
+    const accepted = { ...original, prompt: 'Submitted', revision: 1 }
+    await act(async () => reply.resolve(confirmed(accepted)))
+    expect(held()?.progressUpdate).toBeUndefined()
+    expect(held()?.progressDraft).toMatchObject({ prompt: 'From second editor', interval: '42', expectedLoop: accepted })
+    expect(text.value).toBe('From second editor')
+    update.mockResolvedValueOnce(confirmed({ ...accepted, prompt: 'From second editor', revision: 2, intervalMs: 2_520_000 }))
+    await dom.click(form + 'button[type="submit"]')
+    expect(update.mock.calls[2]![0]).toMatchObject({ expectedLoop: accepted, prompt: 'From second editor', intervalMs: 2_520_000 })
+    expect(held()?.progressDraft).toBeUndefined()
+  })
 
   it.each(['active', 'paused'] as const)('edits and saves the original %s loop without a second creation or state action', async status => {
     const original = saved(status), updated = { ...original, intervalMs: 3_600_000, prompt: '检查最新成果', revision: 1 }
