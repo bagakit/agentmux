@@ -14527,6 +14527,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const originalOptions = providerId ? state.launcherOptionDrafts[regionId]?.[providerId] : undefined
     const submittedOptions = originalOptions && launchOptions && shallow(originalOptions, launchOptions) ? originalOptions : undefined
     const launchNote = agentMuxNote ?? state.agentComposerNotes[regionId]
+    let regionPromptEdited = false
+    const stopWatchingPrompt = submittedPrompt === undefined ? undefined : useAppStore.subscribe((current, previous) => {
+      if (current.agentComposerDrafts === previous.agentComposerDrafts ||
+        current.agentComposerDrafts[regionId] === previous.agentComposerDrafts[regionId]) return
+      regionPromptEdited = true
+      stopWatchingPrompt?.()
+    })
+    try {
     const createOperationId = pmo?.intent.creationOperationId === undefined ? mintObjectId() : await goalPmoOperation(pmo.intent, 'create')
     const sessionId = pmo?.intent.creationOperationId === undefined ? mintObjectId() : await api.sessions.resolveCreationSessionId(workspace.hostId, createOperationId)
     const retainedBirth = get().pendingAgentLaunches[sessionId]?.request
@@ -14746,7 +14754,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // 只有启动成功、region 从 launcher 变成 agent 之后，才清掉这条 launcher 草稿——此刻它已失去归属。
       // 失败路径（下方 catch → reduceSessionLaunchFailed）绝不清：region 会翻回 launcher 且沿用同一个
       // regionId，草稿留在原地供用户直接重试。这正是用户报告"报错退回初始页、之前输入没缓存"要修的行为。
-      if (submittedPrompt !== undefined) get().clearAgentComposerDraftIfUnchanged(regionId, submittedPrompt)
+      if (submittedPrompt !== undefined && !regionPromptEdited) get().clearAgentComposerDraftIfUnchanged(regionId, submittedPrompt)
       set(current => {
         if (current.agentComposerNotes[regionId] !== launchNote) return current
         const agentComposerNotes = { ...current.agentComposerNotes }
@@ -14816,6 +14824,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       get().reportError(error, { kind: 'indeterminate', lifecycle: { step: 'launch', regionId, tabId, hostId: executionHostId } })
       throw error
     }
+    } finally { stopWatchingPrompt?.() }
   },
   async launchTerminal(tabGroupId, launcher, workspacePath) {
     const state = get()
