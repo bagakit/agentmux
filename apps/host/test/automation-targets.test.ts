@@ -61,7 +61,14 @@ async function scheduledAgent() {
     const create = async (operationId: string, inputEpoch?: string) => (await rpc!.call('schedule.create', {
       target, operationId, afterMs: 60_000, prompt: 'Check the original task', ...(inputEpoch && { inputEpoch })
     })).schedule
-    return { fixture, target, manager, threadsPath, store, rpc, endpoint: server.path, create, cut, launch, close }
+    const adopt = async (agentId: string) => {
+      const successor = (await fixture.store.readMetadata('successor'))!
+      const creationOperationId = 'same-agent'
+      await fixture.store.compareAndSwap(successor, { ...successor, creation: { createOperationId: creationOperationId, initialPrompt: 'not-requested' } })
+      await fixture.client.adoptAgentIdentitySession({ agentId, previousSessionId: 'worker', successorSessionId: 'successor', creationOperationId })
+      await fixture.inner.registry.load('local')
+    }
+    return { fixture, target, manager, threadsPath, store, rpc, endpoint: server.path, create, cut, adopt, launch, close }
   } catch (error) {
     await close()
     throw error
@@ -167,11 +174,7 @@ it.each(['worker', 'successor'].flatMap(agentSessionId =>
   try {
     const { fixture, manager, create } = owner
     const { loopId, nextCheckAt, targetAgentId } = await create('yield')
-    const successor = (await fixture.store.readMetadata('successor'))!
-    const creationOperationId = 'same-agent'
-    await fixture.store.compareAndSwap(successor, { ...successor, creation: { createOperationId: creationOperationId, initialPrompt: 'not-requested' } })
-    await fixture.client.adoptAgentIdentitySession({ agentId: targetAgentId!, previousSessionId: 'worker', successorSessionId: 'successor', creationOperationId })
-    await fixture.inner.registry.load('local')
+    await owner.adopt(targetAgentId!)
     const pause = createGoalAutomationPause({ ownerInstanceId: () => 'original', client: fixture.client, progress: manager, cancel: vi.fn() })
     const submit = vi.spyOn(fixture.client, 'submitAgentPrompt')
     const interrupt = vi.fn(async () => {
@@ -199,13 +202,13 @@ it.each(['worker', 'successor'].flatMap(agentSessionId =>
   } finally { await owner.close() }
 })
 
-it('resumes the same unsubmitted occurrence after a pause during the Thread checkpoint', async () => {
+it.each(['worker', 'successor'])('resumes the same unsubmitted occurrence after a pause during the Thread checkpoint on %s', async recipient => {
   const owner = await scheduledAgent()
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
   const { manager, store, create, rpc, fixture } = owner
   const submit = vi.spyOn(fixture.client, 'submitAgentPrompt')
   try {
-    const { loopId, nextCheckAt, revision } = await create('pause-checkpoint')
+    const { loopId, nextCheckAt, revision, targetAgentId } = await create('pause-checkpoint')
     const save = store.save.bind(store)
     const held = vi.spyOn(store, 'save').mockImplementation(async (...args) => {
       await save(...args)
@@ -224,12 +227,52 @@ it('resumes the same unsubmitted occurrence after a pause during the Thread chec
     const disk = (await store.load())[0]!
     expect(disk.status).toBe('paused')
     expect(disk.pendingCompletion?.threadInput).toBeNull()
+    if (recipient === 'successor') await owner.adopt(targetAgentId!)
     await rpc.call('schedule.resume', { scheduleId: loopId, expectedRevision: paused.schedule.revision!, operationId: 'resume' })
     await manager.check(nextCheckAt + 5000, loopId)
     expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      operationId: moteScheduleInputOperationId(loopId, nextCheckAt)
+      agentSessionId: recipient, operationId: moteScheduleInputOperationId(loopId, nextCheckAt)
     }), expect.anything())
   } finally { release.resolve(); await owner.close() }
+})
+
+it('yields during recovery on the new Run without rekeying the prepared input', async () => {
+  const owner = await scheduledAgent()
+  const { fixture, manager } = owner
+  try {
+    const { loopId, nextCheckAt } = await owner.create('yield-twice')
+    const pause = createGoalAutomationPause({ ownerInstanceId: () => 'original', client: fixture.client, progress: manager, cancel: vi.fn() })
+    const manual = async (runId: string) => pause.pause({ agentSessionId: 'worker', expectedRun: { runId },
+      operationId: 'manual-' + runId, ownerInstanceId: 'original' }, { principal: { kind: 'user', id: 'person' } })
+    const submit = vi.spyOn(fixture.client, 'submitAgentPrompt')
+    vi.spyOn(fixture.client, 'inspectAgentInput').mockImplementationOnce(async () => { await manual('run-worker'); return null })
+    await manager.check(nextCheckAt, loopId)
+    expect(submit).not.toHaveBeenCalled()
+    const prior = (await fixture.store.readMetadata('worker'))!
+    const run = { runId: 'recovered-worker' }
+    const nativeHandle = { kind: 'provider' as const, providerId: prior.providerId, sessionId: 'original-native' }
+    const continuity: AgentMuxContinuityOperation = { operationId: 'resume', agentSessionId: 'worker', trigger: 'manual',
+      policy: DEFAULT_AGENT_CONTINUITY_POLICY, previousRun: prior.run, newRun: run, nativeTarget: nativeHandle,
+      admittedAt: nextCheckAt, observedAt: nextCheckAt, rechecks: 0, kind: 'resumed', reason: 'run-ended',
+      evidence: { kind: 'run-ended', state: 'exited', observedAt: nextCheckAt } }
+    await fixture.store.compareAndSwap(prior, { ...prior, run, nativeHandle, retiredRuns: [prior.run], updatedAt: Math.max(prior.updatedAt, nextCheckAt),
+      nativeBinding: { source: 'native-hook', run, observedAt: nextCheckAt }, continuity,
+      continuityOperations: { [continuity.operationId]: continuity },
+      continuityExecutors: { [continuity.operationId]: { source: 'provider', providerId: prior.providerId, executorId: prior.executorId } } })
+    await fixture.inner.registry.load('local')
+    const resume = fixture.client.ensureAgentContinuity.bind(fixture.client)
+    const entered = vi.spyOn(fixture.client, 'ensureAgentContinuity').mockImplementationOnce(async (...args) => {
+      await manual(run.runId)
+      return resume(...args)
+    })
+    await manager.check(nextCheckAt + 5000, loopId)
+    expect(entered).toHaveBeenCalledOnce()
+    expect(submit).not.toHaveBeenCalled()
+    await manager.check(nextCheckAt + 15000, loopId)
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentSessionId: 'worker',
+      operationId: moteScheduleInputOperationId(loopId, nextCheckAt), expectedRun: prior.run }), expect.anything())
+    await vi.waitFor(() => expect(fixture.inner.kernel.input).toHaveBeenCalledExactlyOnceWith(run.runId, expect.anything()))
+  } finally { await owner.close() }
 })
 
 it('executes unrelated Mote schedules while their neighbor is held', async () => {
