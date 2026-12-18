@@ -21,8 +21,10 @@ If the original is already correct, leave it alone.
 For a managed scope run amux knowledge dream --input - (see --help). Pending may
 still be in progress. Only an explicit omission triggers the isolated AMUX Mem Bench.
 Require both a candidate verdict and independent evidence of the missed save.
-For unregistered notes compare the approval and saved text directly. For a unique
-mismatch use amux knowledge dream --input - with unregistered:{sourceRef,entry}.
+A current receipt verifies the last save. Compare later unregistered decisions
+with the original too. For a unique mismatch use amux knowledge dream --input -
+with unregistered:{sourceRef,entry}. For current managed notes use the full
+isolated `memory:<scope>` line before and after, preserving its tag.
 Use the original resource, revision and exact fragments. Require candidate and
 independent decision evidence. Report the affected rule, latest source and a
 neighbor to preserve. In the preview and the proposal, cite the actual source
