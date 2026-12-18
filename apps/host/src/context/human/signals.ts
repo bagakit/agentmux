@@ -38,8 +38,16 @@ function revision(event: ContextSignal) {
 
 // Same native version, same original payload. A fuller projection can supply
 // missing attributes, never replace existing evidence or classify a live event.
-const personalDetails = ['senderName','threadId','parentId','mentions','mentionLabels','resources'] as const
+const personalDetails = ['senderName','threadId','parentId','mentions','mentionLabels'] as const
 const sharedDetails = ['mentions'] as const
+function fullerResources(saved: ContextSignal, item: ContextSignal) {
+  if (!item.resources) return
+  const confirmed = new Set(item.resources)
+  if (saved.resources && (confirmed.size <= new Set(saved.resources).size ||
+      !saved.resources.every(key => confirmed.has(key)))) return
+  return [...confirmed]
+}
+
 function completeDetails(saved: ContextSignal, item: ContextSignal, personal: boolean) {
   // Shared rereads can only tighten summary handling for a missed mention.
   if (!personal && (saved.mentions !== undefined || item.mentions === undefined)) return
@@ -47,8 +55,9 @@ function completeDetails(saved: ContextSignal, item: ContextSignal, personal: bo
       saved.kind !== item.kind || saved.text !== item.text) return
   const fields = personal ? personalDetails : sharedDetails
   const missing = fields.filter(field => saved[field] === undefined && item[field] !== undefined)
-  if (!missing.length) return
-  const combined = { ...saved, ...Object.fromEntries(missing.map(field => [field,item[field]])) }
+  const resources = personal && fullerResources(saved,item)
+  if (!missing.length && !resources) return
+  const combined = { ...saved, ...Object.fromEntries(missing.map(field => [field,item[field]])), ...(resources && { resources }) }
   // Two individually valid projections can exceed the public record budget together.
   try { return parseContextSignal(combined) } catch { return }
 }
