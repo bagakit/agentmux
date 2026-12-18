@@ -25,6 +25,7 @@
   "coverage": {
     "performance": [
       "native-collaboration-reading",
+      "native-turn-model",
       "native-history-cost",
       "a2a-idle-retry",
       "native-queue-source",
@@ -46,5 +47,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "874408cca9f55c33f3976cb34e33d2e43331088b96ac1b08b373970ff9a6ba64"
+  "revision": "f0335a2d5ca6566119e7252e92bf70364779fef7c6faec889c8789338400d008"
 }

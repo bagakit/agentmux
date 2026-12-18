@@ -11,6 +11,10 @@ import type { AgentMuxClientEvent, AgentMuxStoredAgentSession, AgentProviderId }
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { agentPromptCondition } from '../src/agent-prompt-condition.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
+import { RuntimeController } from '../../../apps/desktop/src/main/runtime-controller.js'
+import { projectRuntimeEvent } from '../../../apps/desktop/src/renderer/src/lib/session-state.js'
+import { agentContextForSession } from '../../../apps/desktop/src/renderer/src/lib/focus-context.js'
+import { observeAgentSession } from '../../../apps/desktop/src/renderer/src/lib/agent-observation.js'
 import type { DesktopRuntimeClient } from '../../../apps/desktop/src/main/desktop-host.js'
 import type { AppConfig } from '../../../apps/desktop/src/shared/contracts.js'
 
@@ -38,7 +42,8 @@ const generic: AgentNativeHookSpecification = {
 // Built-in declarations are exercised below; this does not claim that a real vendor emitted them.
 type NativeFixture = boolean | 'codex-rollout' | 'codex-retained' | 'codex-retained-unavailable'
   | 'codex-retained-without-main' | 'codex-retained-oversized-suffix' | 'codex-retained-invalid-main'
-async function fixture(providerId: AgentProviderId, hook = native.get(providerId).hook, observeNative: NativeFixture = false) {
+async function fixture(providerId: AgentProviderId, hook = native.get(providerId).hook, observeNative: NativeFixture = false,
+  childItem: (id: string, at: number, kind?: string) => Record<string, unknown> = codexChildItem) {
   const root = await mkdtemp(join(tmpdir(), 'amx-completion-'))
   for (const key of Object.keys(process.env)) if (/^(AGENTMUX_|CTXMUX_)/u.test(key) && key !== 'AGENTMUX_TEST_OBJECT_CLI') vi.stubEnv(key, undefined)
   vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', root); vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(root, 'state'))
@@ -57,14 +62,14 @@ async function fixture(providerId: AgentProviderId, hook = native.get(providerId
     if (retainedChildren) {
       await appendNative(
         codexChildItem('retained-child', retainedAt + 1),
-        codexChildItem('superseded-child', retainedAt + 2),
-        codexChildItem('superseded-child', retainedAt + 3, 'interacted'),
+        childItem('superseded-child', retainedAt + 2),
+        childItem('superseded-child', retainedAt + 3, 'interacted'),
         codexChildItem('legacy-superseded-child', retainedAt + 4),
         { type: 'sub_agent_activity', event_id: 'later-legacy-activity',
           agent_thread_id: 'legacy-superseded-child', kind: 'interrupted' },
         codexChildItem('foreign-child', retainedAt + 4, 'completed', 'foreign-parent'),
         codexChildItem('unlisted-child', retainedAt + 5),
-        codexChildItem('retained-child', retainedAt + 10),
+        childItem('retained-child', retainedAt + 10),
       )
       if (observeNative === 'codex-retained-unavailable') await appendFile(transcriptPath, '{invalid native history\n')
       // A regular multi-block native history puts child outcomes outside the recent window.
@@ -155,6 +160,18 @@ function codexChildItem(nativeAgentId: string, at: number, kind = 'completed', p
     item: { type: 'SubAgentActivity', id: 'native-item-' + nativeAgentId, kind, agent_thread_id: nativeAgentId, agent_path: '/root/review' } }
 }
 
+function collabCall(tool: string, at: number, states: Record<string, unknown>, receivers = Object.keys(states)) {
+  return { type: 'item_completed', thread_id: 'original-native', turn_id: 'original-turn', completed_at_ms: at,
+    item: { type: 'CollabAgentToolCall', id: 'call-' + at, sender_thread_id: 'original-native', tool, status: 'completed',
+      receiver_thread_ids: receivers, agents_states: states } }
+}
+
+const childReceipts = [
+  { protocol: 'activity', childItem: codexChildItem },
+  { protocol: 'collaboration', childItem: (id: string, at: number, kind = 'completed') => kind === 'completed'
+    ? collabCall('close_agent', at, { [id]: { completed: 'output' } }) : collabCall('send_input', at, { [id]: 'running' }) },
+]
+
 const gates = [
   { provider: 'copilot', begin: 'userPromptSubmitted', gate: 'agentStop', next: 'postToolUse', key: 'sessionId' },
   { provider: 'gemini', begin: 'BeforeAgent', gate: 'AfterAgent', next: 'AfterTool', key: 'session_id' },
@@ -185,10 +202,6 @@ describe('native completion authority through actual Core consumers', () => {
   })
 
   it('semantic admission still consumes completion and native events update Main Renderer and Focus in order', async () => {
-    const [{ RuntimeController }, { projectRuntimeEvent }, { agentContextForSession }, { observeAgentSession }] = await Promise.all([
-      import('../../../apps/desktop/src/main/runtime-controller.js'), import('../../../apps/desktop/src/renderer/src/lib/session-state.js'),
-      import('../../../apps/desktop/src/renderer/src/lib/focus-context.js'), import('../../../apps/desktop/src/renderer/src/lib/agent-observation.js')
-    ])
     const h = await fixture('synthetic-raw-consumers', { ...generic,
       resolveSubject: payload => payload.workerId === 'real-child'
         ? { kind: 'child', basis: 'provider-protocol', reason: 'fixture-confirmed-child', nativeSessionId: 'real-child' }
@@ -399,9 +412,6 @@ describe('native completion authority through actual Core consumers', () => {
   })
 
   async function modelSnapshot(h: Awaited<ReturnType<typeof fixture>>) {
-    const [{ RuntimeController }, { projectRuntimeEvent }] = await Promise.all([
-      import('../../../apps/desktop/src/main/runtime-controller.js'), import('../../../apps/desktop/src/renderer/src/lib/session-state.js')
-    ])
     const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private fixture' }], executors: {}, workspaces: [],
       appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, more: true, saveBookmark: true } } }
     const controller = new RuntimeController(h.store, async () => h.desktopClient)
@@ -506,11 +516,7 @@ describe('native completion authority through actual Core consumers', () => {
     expect(projectRuntimeEvent(updated, { type: 'core', hostId: 'local', event: { type: 'agent-session', session } }).state.sessions[0]).not.toHaveProperty('nativeTurnModel')
   })
 
-  it('Codex observed completion reaches the original CLI and Focus child without altering the main turn', async () => {
-    const [{ RuntimeController }, { projectRuntimeEvent }, { agentContextForSession }] = await Promise.all([
-      import('../../../apps/desktop/src/main/runtime-controller.js'), import('../../../apps/desktop/src/renderer/src/lib/session-state.js'),
-      import('../../../apps/desktop/src/renderer/src/lib/focus-context.js'),
-    ])
+  it.each(childReceipts)('Codex observed completion reaches the original CLI and Focus child without altering the main turn ($protocol)', async ({ childItem }) => {
     const h = await fixture('codex', generic, 'codex-rollout')
     await h.feed('begin', {}); await h.feed('child-begin', { workerId: 'first' }); await h.feed('child-begin', { workerId: 'second' })
     await h.observer()
@@ -535,7 +541,7 @@ describe('native completion authority through actual Core consumers', () => {
     const snapshot = await controller.snapshot(config)
     const view = { sessions: snapshot.sessions, timelines: {}, pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {} }
     const eventStart = h.events.length, firstEnd = Date.now()
-    await h.appendNative(codexChildItem('first', firstEnd))
+    await h.appendNative(childItem('first', firstEnd))
     await vi.waitFor(async () => expect((await h.saved()).nativeSubagents?.sessions[0]).toMatchObject({
       nativeAgentId: 'first', phase: 'ended', state: 'done', outcome: 'completed', observedAt: firstEnd,
     }))
@@ -564,11 +570,56 @@ describe('native completion authority through actual Core consumers', () => {
     expect((await h.saved()).semanticStatus).toEqual(original.semanticStatus)
   })
 
-  it('Codex retained completion settles a known child when the original native source is first watched', async () => {
-    const [{ RuntimeController }, { agentContextForSession }] = await Promise.all([
-      import('../../../apps/desktop/src/main/runtime-controller.js'), import('../../../apps/desktop/src/renderer/src/lib/focus-context.js'),
-    ])
-    const h = await fixture('codex', generic, 'codex-retained')
+  it.each([1, 256])('Codex startup publishes one current child outcome across %i repeated waits', async count => {
+    const h = await fixture('codex', generic, 'codex-rollout')
+    const started = Date.now() - count, completed = { completed: 'output' }
+    await h.appendNative(
+      ...Array.from({ length: count }, (_, n) => collabCall('wait', started + n, { first: completed, second: completed })),
+      collabCall('send_input', started + count, { second: 'running' }),
+      collabCall('wait', started + count, {}),
+    )
+    const onSubagentCompletion = vi.fn(), onUnavailable = vi.fn()
+    const reader = await native.get('codex').observeSessionStatus!({
+      args: [], workspacePath: h.root, nativeHandle: h.original.nativeHandle!, signal: new AbortController().signal,
+      onStatus: vi.fn(), onSubagentCompletion, onUnavailable,
+    })
+    cleanup.push(async () => reader.dispose())
+    expect(onUnavailable).not.toHaveBeenCalled()
+    expect(onSubagentCompletion.mock.calls).toEqual([[
+      { nativeSessionId: 'original-native', nativeAgentId: 'first', observedAt: started + count - 1 },
+    ]])
+  })
+
+  it('Codex waits settle only confirmed receiver outcomes and ignore foreign, failed and older receipts', async () => {
+    const h = await fixture('codex', generic, 'codex-rollout')
+    await h.feed('begin')
+    for (const workerId of ['first', 'second', 'third']) await h.feed('child-begin', { workerId })
+    await h.observer()
+    const now = Date.now(), completed = { completed: 'output' }, success = collabCall('close_agent', now, { third: completed })
+    await h.appendNative(
+      { ...success, thread_id: 'wrong' },
+      { ...success, item: { ...success.item, sender_thread_id: 'wrong' } },
+      { ...success, item: { ...success.item, status: 'failed' } },
+      { ...success, item: { ...success.item, id: '' } },
+      { ...success, completed_at_ms: 0 },
+      collabCall('close_agent', h.original.createdAt - 1, { third: completed }),
+      collabCall('close_agent', now, { third: completed }, ['first']),
+      collabCall('close_agent', now, { third: { completed: false } }),
+      collabCall('wait', now, {}),
+      collabCall('wait', now, { first: completed, second: 'running' }),
+      collabCall('wait', now, { first: completed, second: { completed: null } }),
+      { type: 'task_complete', thread_id: 'original-native', turn_id: 'original-turn' },
+    )
+    await vi.waitFor(async () => expect((await h.saved()).semanticStatus?.state).toBe('done'))
+    await vi.waitFor(async () => expect((await h.saved()).nativeSubagents?.sessions.map(c => c.phase))
+      .toEqual(['ended', 'ended', 'running']))
+    expect((await h.client.statusAgent(h.original.agentSessionId)).observation.semantic).toBe('active')
+    await h.appendNative(success)
+    await vi.waitFor(async () => expect((await h.client.statusAgent(h.original.agentSessionId)).observation.semantic).toBe('idle'))
+  })
+
+  it.each(childReceipts)('Codex retained completion settles a known child when the original native source is first watched ($protocol)', async ({ childItem }) => {
+    const h = await fixture('codex', generic, 'codex-retained', childItem)
     await h.client.statusAgent(h.original.agentSessionId)
     await vi.waitFor(async () => expect((await h.saved()).nativeSubagents?.sessions[0]).toMatchObject({
       nativeAgentId: 'retained-child', hookReceiptId: 'retained-child-start', phase: 'ended', state: 'done', outcome: 'completed',
@@ -660,7 +711,7 @@ describe('native completion authority through actual Core consumers', () => {
       expect((await h.client.statusAgent(h.original.agentSessionId)).observation.semantic).toBe('active')
       expect(agentTurnCompletionIdentity(await h.saved())).toBeUndefined()
     }
-    expect(h.events.filter(e => e.type === 'agent-status' && e.evidence?.source === 'native-transcript').map(e => e.state)).toEqual(['error', 'unknown', 'done'])
+    expect(h.events.flatMap(e => e.type === 'agent-status' && e.evidence?.source === 'native-transcript' ? [e.state] : [])).toEqual(['error', 'unknown', 'done'])
   })
 })
 

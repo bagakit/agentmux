@@ -490,6 +490,7 @@
   "coverage": {
     "performance": [
       "native-collaboration-reading",
+      "native-turn-model",
       "terminal-readiness",
       "terminal-input-receipt",
       "routed-launch-authority",
@@ -739,5 +740,5 @@
       "usage-lookback"
     ]
   },
-  "revision": "1df8c8acd249625159f1407251f9930cbbf49328fb79eea20b9831edf0f26369"
+  "revision": "5941b5b5d27f4fd3a7902e8a92c32ccd0cf8140a6f0ea6c789585a9353815975"
 }
