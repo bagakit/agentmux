@@ -401,3 +401,80 @@ it('reports a broken cumulative interval only when that stream supplies the wind
   vi.mocked(Date.now).mockReturnValue(now + 20000)
   await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 5, reports: 1, partial: true })
 })
+
+it('continues past a directory budget while serving hot appends without reopening cold transcripts', async () => {
+  const cold = join(codex, 'a')
+  const hot = join(codex, 'z')
+  await Promise.all(Array.from({ length: 130 }, (_, i) => mkdir(join(codex, 'm' + i))))
+  await mkdir(cold)
+  await mkdir(hot)
+  const file = join(hot, 'rollout-live.jsonl')
+  await writeFile(file, jsonl(header('hot'), response(-2000, 'first', 5)))
+  await writeFile(join(cold, 'rollout-earlier.jsonl'), jsonl(header('other'), response(-3000, 'other', 7)))
+  const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 5, partial: true })
+  await appendFile(file, jsonl(response(-1000, 'second', 11)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 23, sources: 2, partial: false })
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 23, partial: false })
+  expect(reads).toHaveBeenCalledTimes(3)
+  const live = reads.mock.calls.filter(([c]) => c.transcriptPath === reads.mock.calls[0]![0].transcriptPath)
+  expect(live).toHaveLength(2)
+  expect(live[1]![1]!.bytesRead).toBeLessThan(4096)
+})
+
+it('resumes a wide leaf at its original cursor and releases it on cancellation', async () => {
+  await writeFile(join(codex, 'rollout-last.jsonl'), jsonl(header('last'), response(-100, 'receipt', 17)))
+  const iterate = fs.Dir.prototype[Symbol.asyncIterator]
+  let openLeaves = 0, visited = 0
+  // Pad the real leaf with irrelevant entries without allocating thousands of files.
+  vi.spyOn(fs.Dir.prototype, Symbol.asyncIterator).mockImplementation(async function* (this: fs.Dir) {
+    for await (const entry of iterate.call(this)) {
+      if (entry.name === 'rollout-last.jsonl') {
+        openLeaves++
+        try {
+          const unrelated = { name: 'unused', isFile: () => true, isDirectory: () => false } as fs.Dirent
+          for (let i = 0; i < 2100; i++) { visited++; yield unrelated }
+        } finally { openLeaves-- }
+      }
+      yield entry
+    }
+  })
+  const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 0, partial: true })
+  expect(openLeaves).toBe(1)
+  expect(visited).toBeLessThan(2100)
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 17, partial: false })
+  expect(visited).toBe(2100)
+  expect(openLeaves).toBe(0)
+  expect(reads).toHaveBeenCalledOnce()
+  lease.abort()
+  lease = new AbortController()
+  await expect(sample(lease.signal)).resolves.toMatchObject({ partial: true })
+  expect(openLeaves).toBe(1)
+  lease.abort()
+  await vi.waitFor(() => expect(openLeaves).toBe(0))
+})
+
+it('reconciles a silent write outside the hot set on the same subscription', async () => {
+  const watch = vi.mocked(fs.watch).mockClear()
+  await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 0, partial: false })
+  for (const result of watch.mock.results) if (result.type === 'return') result.value.removeAllListeners('change')
+  await writeFile(join(claude, 'local.jsonl'), jsonl(assistant(5000, 'new', 12)))
+  vi.mocked(Date.now).mockReturnValue(now + 160000)
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 12, partial: false })
+})
+
+it('keeps a clipped root partial until the omitted active files leave the window', async () => {
+  const files = Array.from({ length: 66 }, (_, i) => join(codex, 'rollout-cap-' + i + '.jsonl'))
+  await Promise.all(files.map(async (file, index) => {
+    const at = index < 2 ? -200000 : -5000
+    await writeFile(file, jsonl(header('cap-' + index), response(at, 'receipt', 1)))
+    await utimes(file, new Date(now + at), new Date(now + at))
+  }))
+  const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 64, partial: true })
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 64, partial: true })
+  vi.mocked(Date.now).mockReturnValue(now + 120000)
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 64, partial: false })
+  expect(reads).toHaveBeenCalledTimes(64)
+})
