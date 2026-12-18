@@ -1,14 +1,15 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Editor } from '@tiptap/core'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { fixturePath } from '../../../test/fixture-values.mjs'
 import { fileUploadRevision } from '@agentmux/core/files'
 import { expandSemanticReferences } from '@agentmux/client-ui/composer-semantic-reference'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
+import { renderScheduleCopy } from '../src/renderer/src/components/automation/AutomationEntry'
 import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
@@ -20,6 +21,7 @@ import { sessionResourceContext } from '../src/renderer/src/lib/session-resource
 import { composerDOM, composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { scratchTopicDirectoryName, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { ScratchTopics } from '@agentmux/host/mote-resources'
+import { OrdinaryWorkspaceFiles } from '@agentmux/host/ordinary-files'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { registerLauncherSkillsIpc } from '../src/main/launcher-skills'
 import { AgentMuxRpcService, type AgentMuxRpcCoreClient } from '../../../packages/core/src/public-rpc-service'
@@ -32,7 +34,7 @@ async function text(value: string) {
   await act(async () => { editor().commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: value }] }] }); editor().commands.setTextSelection(value.length + 1) })
 }
 async function wait(check: () => void) { await vi.waitFor(async () => { await act(async () => {}); check() }) }
-function seed(resourceHost: 'local' | 'remote', runtimeHost: 'local' | 'remote') {
+function seed(resourceHost: string, runtimeHost: 'local' | 'remote') {
   const runtime = { ...composerConfig.workspaces[0]!, hostId: runtimeHost, path: runtimePath }
   const resource = { ...runtime, id: 'resource', name: 'Project files', hostId: resourceHost, path: resourcePath }
   const session = { ...composerSession(), hostId: runtimeHost, workspacePath: runtime.path,
@@ -45,7 +47,7 @@ function seed(resourceHost: 'local' | 'remote', runtimeHost: 'local' | 'remote')
   return { session, resource, runtime }
 }
 beforeEach(() => {
-  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue()
   vi.spyOn(api.files, 'list').mockResolvedValue({ status: 'listed', files: [], complete: true, partialReason: null, omitted: 'none' })
   vi.spyOn(api.browser, 'listTargets').mockResolvedValue({ targets: [], coverage: 'complete' })
@@ -142,6 +144,60 @@ function connectLauncherSkills(preview: Parameters<typeof registerLauncherSkills
     } })
 }
 
+it.each(['current', 'child', 'search', 'active'])('keeps the Scratch Topic execution root for the %s file through preview, copy and Send', async source => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'am-topic-reference-')))
+  vi.stubEnv('GIT_CEILING_DIRECTORIES', root)
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const workspace = { ...composerConfig.workspaces[0]!, id: SCRATCH_WORKSPACE_ID, path: join(root, 'scratch') }
+  const id = 'view:original', directoryPath = scratchTopicDirectoryName(id)
+  const topic = await new ScratchTopics().ensure(workspace, id)
+  const session = { ...composerSession(), workspacePath: topic.physicalDirectoryPath! }
+  await mkdir(join(session.workspacePath, directoryPath))
+  await writeFile(join(session.workspacePath, 'notes.md'), 'original')
+  await writeFile(join(session.workspacePath, directoryPath, 'notes.md'), 'nested')
+  const nested = source === 'child' || source === 'search'
+  const relative = nested ? directoryPath + '/notes.md' : 'notes.md'
+  const path = directoryPath + '/' + relative
+  useAppStore.setState({ sessions: [session], config: { ...composerConfig, workspaces: [workspace] },
+    lastActiveFileByWorkspace: { [workspace.id]: path }, agentComposerDrafts: { [session.id]: 'Read' },
+    scratchTopicSnapshots: { [workspace.id]: { scope: scratchTopicsScope(workspace), revision: 1, reading: false, error: null, topics: [topic] } } })
+  const files = new OrdinaryWorkspaceFiles()
+  vi.mocked(api.files.readDirectory).mockImplementation((_id, folder) => files.readDirectory(workspace, folder))
+  vi.mocked(api.files.list).mockImplementation((_id, folder) => files.listFiles(workspace, folder))
+  const select = vi.spyOn(useAppStore.getState(), 'selectWorkspace').mockResolvedValue(undefined)
+  const open = vi.spyOn(useAppStore.getState(), 'openFile').mockResolvedValue(true)
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(false)
+  vi.spyOn(api.schedule, 'list').mockResolvedValue({ executionScope: 'connected-host', schedules: [] })
+  await dom.render(<AgentSessionComposer sessionId={session.id} renderDraftAction={renderScheduleCopy} />)
+  if (source === 'active') {
+    await dom.click('.composer-tool--mode')
+    await dom.click(`[aria-label="Reference ${path}"]`)
+  } else {
+    await text(source === 'child' ? `Read &${directoryPath}/notes` : 'Read &notes')
+    await wait(() => expect(api.files.readDirectory).toHaveBeenCalledWith(workspace.id, source === 'child' ? directoryPath + '/' + directoryPath : directoryPath))
+    if (source !== 'child') expect(api.files.list).toHaveBeenCalledExactlyOnceWith(workspace.id, directoryPath)
+    await act(async () => { await Promise.all([...vi.mocked(api.files.list).mock.results, ...vi.mocked(api.files.readDirectory).mock.results].map(result => result.value)) })
+    const option = () => [...document.querySelectorAll<HTMLButtonElement>('.composer__suggestions [role="option"]')].find(button => button.querySelector('small')?.textContent === path)
+    await wait(() => expect(option()).toBeDefined())
+    await act(async () => option()!.click())
+  }
+  const expanded = expandSemanticReferences(dom.draft()!)
+  expect(expanded.trim()).toBe('Read @' + relative)
+  expect(await readFile(join(session.workspacePath, expanded.trim().slice('Read @'.length)), 'utf8')).toBe(nested ? 'nested' : 'original')
+  await dom.click('button.composer-file__name')
+  await act(async () => [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Open file')!.click())
+  expect(select).toHaveBeenCalledWith(workspace.id)
+  expect(open).toHaveBeenCalledWith(path, undefined, undefined, workspace.id)
+  await dom.click('.composer-delivery-action')
+  await act(async () => { await vi.dynamicImportSettled() })
+  expect(document.querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')?.value).toBe(expanded)
+  expect(send).not.toHaveBeenCalled()
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close Automation"]')!.click())
+  await dom.click('.composer-send')
+  expect(send.mock.calls[0]![1]).toBe(expanded)
+})
+
 it('Launcher previews only the confirmed Scratch Topic Skills and matches the prepared Agent directory', async () => {
   const root = await mkdtemp(join(tmpdir(), 'am-topic-skills-'))
   const workspace = { ...composerConfig.workspaces[0]!, id: SCRATCH_WORKSPACE_ID, path: join(root, 'scratch') }
@@ -207,7 +263,7 @@ it('drops a late Skill preview when switching to an unconfirmed Topic and never 
   await act(async () => useAppStore.setState({ tabs: { launcher: { ...launcher, topicId: 'launcher:unconfirmed' } } }))
   await text('Keep the draft $rev')
   await act(async () => finish())
-  await wait(() => expect(document.body.textContent).toContain('The original Topic directory is unconfirmed'))
+  await wait(() => expect(document.querySelector('.composer-completion-popover')?.textContent).toContain('The original project or Topic directory is unconfirmed'))
   expect(document.body.textContent).not.toContain('Late original Skill')
   expect(read).toHaveBeenCalledOnce()
   expect(editor().getText()).toBe('Keep the draft $rev')

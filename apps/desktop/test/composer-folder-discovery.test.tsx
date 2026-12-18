@@ -162,15 +162,17 @@ it('keeps same-name children relative to the Topic, reuses a single discovery pe
   const source = { ...context, resourceDirectory: 'topic' }
   vi.mocked(api.files.readDirectory).mockResolvedValueOnce([entry('topic/topic', true)])
     .mockResolvedValueOnce([entry('topic/topic/inside.md')])
-  vi.mocked(api.files.list).mockResolvedValue({ status: 'listed', complete: true, partialReason: null, omitted: 'none',
-    files: ['other/notes.md', 'topic/notes.md', 'topic/folder/notes.md'] })
+  vi.mocked(api.files.list).mockImplementation(async (_workspace, directory) => ({
+    status: 'listed', complete: true, partialReason: null, omitted: 'none',
+    files: directory === 'topic' ? ['notes.md', 'folder/notes.md'] : ['other/notes.md']
+  }))
   await dom.render(<Reader source={source} query={null} />)
   expect(api.browser.onTargetsChanged).not.toHaveBeenCalled()
   expect(api.files.readDirectory).not.toHaveBeenCalled()
   for (const query of ['n', 'no', 'note', 'notes']) await dom.render(<Reader source={source} query={query} />)
   expect(references()).toEqual(['@notes.md', '@folder/notes.md'])
   expect(api.files.readDirectory).toHaveBeenCalledOnce()
-  expect(api.files.list).toHaveBeenCalledOnce()
+  expect(api.files.list).toHaveBeenCalledExactlyOnceWith(workspace.id, 'topic')
   await dom.render(<Reader source={source} query="topic" />)
   expect(references()).toEqual(['&topic/'])
   await dom.render(<Reader source={source} query="topic/" />)

@@ -8,6 +8,9 @@ import { defineAgentProvider } from '../../../packages/core/src/agent-provider'
 import { createCodexProvider } from '../../../packages/core/src/providers/codex'
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
+import { renderScheduleCopy } from '../src/renderer/src/components/automation/AutomationEntry'
+import { agentScheduleTarget } from '../src/renderer/src/lib/schedule-draft'
+import { deferred } from './helpers/deferred'
 import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
@@ -65,6 +68,53 @@ async function historySession(...entries: string[]) {
 }
 
 const pressActive = (key: string, repeat = false) => dom.press(key, { repeat }, document.activeElement as HTMLElement)
+
+it.each(['open', 'closed'])('keeps the first Up key while unfiltered history loads after a completed %s mailbox search', async mode => {
+  const gate = deferred<void>()
+  let delayed = false
+  const reads = vi.spyOn(api.sessions, 'readHistory').mockImplementation(async (reference, input) => {
+    const recalling = !input.query && delayed
+    if (recalling) await gate.promise
+    const body = 'Earlier unfiltered message'
+    const userMessages = recalling && input.source === 'captured' ? [{
+      id: 'captured:earlier', rawId: 'earlier', agentSessionId: reference.agentSessionId,
+      source: { kind: 'captured' as const, submissionId: 'earlier' }, author: { kind: 'human' as const },
+      publicContent: 'confirmed' as const, content: body, contentParts: [{ kind: 'text' as const, text: body }]
+    }] : []
+    return { ...reference, source: input.source, kind: 'user-message', revision: 'a'.repeat(64), order: 'newest-first',
+      availability: userMessages.length ? 'available' : 'empty', items: [], userMessages, budgetBytes: 128 * 1024,
+      scan: { examined: userMessages.length, complete: true }, nextCursor: null }
+  })
+  await historySession()
+  const panel = dom.container.querySelector<HTMLElement>('.composer-mailbox')!
+  for (const [type, newState] of [['beforetoggle', 'open'], ['toggle', 'open']] as const)
+    await act(async () => panel.dispatchEvent(Object.assign(new Event(type), { newState })))
+  await dom.click('[role="tab"][id$="-user-tab"]')
+  const field = panel.querySelector<HTMLInputElement>('.input-history input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'no-match')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => field.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+  expect(reads.mock.calls.slice(-2).map(([, input]) => input.query)).toEqual(['no-match', 'no-match'])
+  await act(async () => {
+    if (mode === 'closed') panel.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'closed' }))
+    editor().view.dom.focus()
+    editor().commands.setTextSelection(4)
+  })
+  reads.mockClear()
+  delayed = true
+  const event = await dom.press('ArrowUp')
+  expect(reads.mock.calls.map(([, input]) => input.query)).toEqual(['', ''])
+  expect(event.defaultPrevented).toBe(true)
+  expect(editor().state.selection.from).toBe(4)
+  expect(dom.editorText()).toBe('Keep draft')
+  await act(async () => gate.resolve())
+  await wait(() => expect(dom.editorText()).toBe('Earlier unfiltered message'))
+  await dom.press('ArrowDown')
+  expect(dom.editorText()).toBe('Keep draft')
+  expect(editor().state.selection.from).toBe(4)
+})
 
 it('keeps repeated arrows in history across commands, prompts, mentions, skills and materials without querying them', async () => {
   const entries = ['older', '@Review', '$rev', '&', 'brief', '/status']
@@ -485,6 +535,68 @@ it('submits only the selected Browser document identity from the original Sessio
   expect(body).not.toMatch(/first|private|example.org|Quarterly/)
 })
 
+it('copies the complete folded paste, mention and Browser reference to the original Agent through review and confirmation', async () => {
+  const session = composerSession()
+  const previous = useLauncherState.getState()
+  onTestFinished(() => { useLauncherState.setState(previous, true) })
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(false)
+  const queue = vi.spyOn(useAppStore.getState(), 'enqueueAgentSteer').mockReturnValue(false)
+  vi.mocked(api.browser.listTargets).mockResolvedValue({ coverage: 'complete', targets: [
+    { id: 'source', workspaceId: 'workspace', source: 'embedded', status: 'ready', title: 'Quarterly', navigationId: 'nav-2',
+      url: 'https://example.org/plan?private=query', capabilities: [] }
+  ] })
+  vi.spyOn(api.sessions, 'readInputEpoch').mockResolvedValue(null)
+  vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
+  const acknowledgement = deferred<void>()
+  const create = vi.spyOn(api.schedule, 'create').mockImplementation(async request => {
+    await acknowledgement.promise
+    return { executionScope: 'connected-host', diskDurability: 'confirmed',
+      schedule: { ...request.target!, loopId: 'copy', revision: 1, status: 'active', creationOperationId: request.operationId,
+        futureIntentId: 'future', prompt: request.prompt, nextCheckAt: Date.now() + 300000, intervalMs: 1000, afterMs: 300000 } }
+  })
+  const { SessionPane } = await import('../src/renderer/src/components/SessionPane')
+  await dom.render(<SessionPane sessionId={session.id} surfaceKind="agent" interactiveResize={false} visible
+    linkOrigin={{ workspaceId: 'workspace', sessionId: session.id }} />)
+  const pasted = 'First line\n\nMiddle line\n@literal\n&literal\nLast line '
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: { items: [], getData: () => pasted } })
+  await act(async () => editor().view.dom.dispatchEvent(event))
+  await act(async () => editor().commands.insertContent('@Review'))
+  await choose(button => !!button.textContent?.includes('peer-two'))
+  await act(async () => editor().commands.insertContent('&quarter'))
+  await choose(button => !!button.textContent?.includes('Quarterly'))
+  expect(dom.container.querySelector('.composer-long-paste-toggle')?.getAttribute('aria-expanded')).toBe('false')
+  const original = dom.draft()!
+  const prompt = expandSemanticReferences(original)
+  expect(prompt).toContain(pasted + 'amux://agent/peer-two Browser ')
+  expect(prompt).toContain('"browserId":"source","navigationId":"nav-2"')
+  expect(prompt).not.toContain('private=query')
+  await dom.click('.composer-delivery-action')
+  await act(async () => { await vi.dynamicImportSettled() })
+  expect(document.querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')?.value).toBe(prompt)
+  const submit = () => act(async () => document.querySelector<HTMLButtonElement>('.calendar-schedules__form button[type="submit"]')!.click())
+  await submit()
+  expect(document.querySelector('.automation-review')?.textContent).toContain(prompt)
+  expect(create).not.toHaveBeenCalled()
+  await submit()
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt, afterMs: 300000, target: {
+    hostId: session.hostId, agentSessionId: session.id, providerId: session.providerId, workspacePath: session.workspacePath
+  } }))
+  const key = 'schedule-create:' + JSON.stringify(agentScheduleTarget(session))
+  const schedule = () => useLauncherState.getState().drafts[key]?.schedule
+  expect(schedule()?.pending?.params.operationId).toBe(create.mock.calls[0]![0].operationId)
+  await act(async () => { acknowledgement.resolve(); await create.mock.results[0]!.value })
+  expect(schedule()?.pending).toBeUndefined()
+  expect(schedule()?.form).toBeUndefined()
+  expect(dom.draft()).toBe(original)
+  expect(send).not.toHaveBeenCalled()
+  expect(queue).not.toHaveBeenCalled()
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close Automation"]')!.click())
+  await dom.press('Enter', { metaKey: true })
+  expect(send).toHaveBeenCalledExactlyOnceWith(session.id, prompt, expect.any(Function), 'manual', undefined,
+    expect.objectContaining({ originalSession: expect.objectContaining({ control: session.control }), inputImages: [] }))
+})
+
 it('limits a long file list after filtering and navigates mixed-case folders in the picker without editing the draft', async () => {
   const read = vi.mocked(api.files.readDirectory)
   const directory = 'Project Notes'
@@ -559,6 +671,45 @@ async function pickMaterial(name: string) {
   await wait(() => expect(choice()).toBeDefined())
   await act(async () => choice()!.click())
 }
+
+it.each(['prefix', 'picker', 'failed'])('waits for the chosen reference before copying a schedule via %s', async via => {
+  const note = slowNote()
+  if (via === 'failed') note.read.mockRejectedValueOnce(new Error('Original note offline'))
+  const list = vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
+  const create = vi.spyOn(api.schedule, 'create')
+  const send = vi.spyOn(useAppStore.getState(), 'send')
+  const queue = vi.spyOn(useAppStore.getState(), 'enqueueAgentSteer')
+  await dom.render(<AgentSessionComposer sessionId="agent-1" renderDraftAction={renderScheduleCopy} />)
+  const schedule = () => dom.container.querySelector<HTMLButtonElement>('.composer-delivery-action')!
+  const message = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')
+  const original = via === 'prefix' ? 'review &Plan' : 'inspect'
+  await text(original)
+  expect(schedule().disabled).toBe(false)
+  if (via === 'prefix') await choose(button => !!button.textContent?.includes('Plan'))
+  else { await dom.click('.composer-tool--mode'); await pickMaterial('Plan') }
+  expect(note.read).toHaveBeenCalledOnce()
+  await wait(() => expect(document.body.textContent).toContain(via === 'failed' ? 'Original note offline' : 'Preparing reference'))
+  await act(async () => { schedule().click(); await vi.dynamicImportSettled() })
+  expect(message()).toBeNull()
+  expect(schedule().disabled).toBe(true)
+  expect(list).not.toHaveBeenCalled()
+  expect(dom.draft()).toBe(original)
+  if (via === 'failed') await confirmKey('Escape')
+  else await act(async () => note.finish())
+  await wait(() => expect(schedule().disabled).toBe(false))
+  expect(message()).toBeNull()
+  const resolved = expandSemanticReferences(dom.draft()!)
+  if (via === 'failed') expect(resolved).toBe(original)
+  else {
+    expect(resolved).toContain('amux://recall/today?library=work')
+    expect(resolved).toContain('"revision":"original"')
+  }
+  await act(async () => { schedule().click(); await vi.dynamicImportSettled() })
+  expect(message()?.value).toBe(resolved)
+  expect(create).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
+  expect(queue).not.toHaveBeenCalled()
+})
 
 it.each(['prefix', 'picker'])('does not hand off the draft before a chosen Recall resolves via %s', async via => {
   const note = slowNote()

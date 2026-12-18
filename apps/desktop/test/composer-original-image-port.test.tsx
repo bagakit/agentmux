@@ -14,6 +14,7 @@ import { screenshotAttachmentReceiver } from '../src/renderer/src/lib/screenshot
 import { originalSourceInputOwnerKey } from '../src/renderer/src/lib/original-space-navigation'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { deferred } from './helpers/deferred'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import type { SpaceMountMemberTarget } from '../src/shared/space-mount'
 
@@ -95,7 +96,7 @@ it('pastes through the original image port while preserving the maintained selec
 })
 
 it('keeps two explicit image pastes in gesture order when the second original upload replies first', async () => {
-  const first = Promise.withResolvers<Result>(), second = Promise.withResolvers<Result>()
+  const first = deferred<Result>(), second = deferred<Result>()
   const retain = vi.fn<Retain>().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
   const secondUpload = { ...upload, operationId: 'second-explicit-paste', revision: fileUploadRevision(new Uint8Array([4, 5, 6])) }
   await dom.render(<SharedAttachments retainImage={retain} />)
@@ -117,7 +118,7 @@ it('keeps two explicit image pastes in gesture order when the second original up
 })
 
 it('shows preparation before the original file saves and drops its pending state when the editor changes', async () => {
-  const saved = Promise.withResolvers<string>()
+  const saved = deferred<string>()
   vi.mocked(api.ui.savePastedImage).mockReturnValueOnce(saved.promise)
   const retain = vi.fn<Retain>()
   await dom.render(<SharedAttachments retainImage={retain} />)
@@ -205,8 +206,10 @@ it('routes the original focused screenshot shortcut through the same port exactl
   const retain = vi.fn<Retain>().mockResolvedValue({ upload, observation: 'confirmed' })
   await dom.render(<SharedAttachments retainImage={retain} />)
   await act(async () => { editor().commands.focus(); dom.container.querySelector<HTMLElement>('.tiptap')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
-  expect(screenshotAttachmentReceiver.prepare('original-capture')).toEqual(documentRef)
+  await act(async () => { expect(screenshotAttachmentReceiver.prepare('original-capture')).toEqual(documentRef) })
+  expect(preparation()?.textContent).toBe('Preparing image attachment…')
   await act(async () => screenshotAttachmentReceiver.complete('original-capture', localImage))
+  expect(preparation()?.textContent).toBe('')
   expect(expandComposerInput(dom.draft(owner)!).inputImages[0]?.upload).toEqual(upload)
   expect(retain).toHaveBeenCalledTimes(1)
 })

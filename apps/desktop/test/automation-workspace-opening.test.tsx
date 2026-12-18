@@ -4,6 +4,8 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { WindowUtilityBar } from '../src/renderer/src/components/WindowUtilityBar'
 import { AutomationEntry, renderScheduleCopy } from '../src/renderer/src/components/automation/AutomationEntry'
 import { api } from '../src/renderer/src/lib/api'
+import { agentScheduleTarget } from '../src/renderer/src/lib/schedule-draft'
+import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
@@ -81,7 +83,7 @@ it('can retry a failed download from the same button without submitting or clear
   await dom.render(renderScheduleCopy(session, () => dom.draft()))
   const button = dom.container.querySelector<HTMLButtonElement>('button')!
   await act(async () => { button.focus(); button.click(); await vi.dynamicImportSettled() })
-  expect(useAppStore.getState().error).toContain('Could not load Automation')
+  await vi.waitFor(() => expect(useAppStore.getState().error).toContain('Could not load Automation'))
   expect(document.activeElement).toBe(button)
   expect(button.getAttribute('aria-busy')).toBe('false')
   expect(button.getAttribute('aria-expanded')).toBe('false')
@@ -102,4 +104,62 @@ it('never opens a delayed draft on a replacement session', async () => {
   await deliver()
   expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(dom.container.querySelector('button')?.getAttribute('aria-busy')).toBe('false')
+})
+
+it.each(['directory', 'provider', 'host', 'session', 'same destination'])('keeps a delayed copy bound to its original %s', async change => {
+  const { load, deliver } = holdWindow()
+  const list = vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
+  const next = { ...session, label: 'New name', control: { ...session.control, run: { runId: 'next' } } }
+  if (change === 'directory') next.workspacePath += '-other'
+  if (change === 'provider') next.providerId = 'other'
+  if (change === 'host') next.hostId = next.control.hostId = 'other'
+  if (change === 'session') next.control.agentSessionId = 'other'
+  const create = vi.spyOn(api.schedule, 'create')
+  await dom.render(renderScheduleCopy(session, () => 'Original text'))
+  await dom.click('button')
+  await vi.waitFor(() => expect(load).toHaveBeenCalledOnce())
+  await dom.render(renderScheduleCopy(next, () => 'New text'))
+  await deliver()
+  const copied = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')?.value
+  if (change === 'same destination') {
+    expect(copied()).toBe('Original text')
+  } else {
+    expect(copied()).toBeUndefined()
+    expect(list).not.toHaveBeenCalled()
+    await dom.click('button')
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(copied()).toBe('New text')
+  }
+  expect(list).toHaveBeenCalledWith({ target: agentScheduleTarget(next) })
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('keeps edits on the original destination after an open copy changes directory', async () => {
+  const previous = useLauncherState.getState()
+  onTestFinished(() => { useLauncherState.setState(previous, true) })
+  const list = vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
+  const changed = { ...session, workspacePath: session.workspacePath + '-other' }
+  const field = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')
+  const open = async () => {
+    await dom.click('button')
+    await act(async () => { await vi.dynamicImportSettled() })
+  }
+  await dom.render(renderScheduleCopy(session, () => 'A'))
+  await open()
+  const original = field()!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(original, 'Edited A')
+    original.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await dom.render(renderScheduleCopy({ ...session, label: 'Renamed' }, () => 'Later A'))
+  expect(field()).toBe(original)
+  expect(field()?.value).toBe('Edited A')
+  await dom.render(renderScheduleCopy(changed, () => 'B'))
+  expect(field()).toBeNull()
+  expect(list).not.toHaveBeenCalledWith({ target: agentScheduleTarget(changed) })
+  await open()
+  expect(field()?.value).toBe('B')
+  await dom.render(renderScheduleCopy(session, () => 'Later A'))
+  await open()
+  expect(field()?.value).toBe('Edited A')
 })

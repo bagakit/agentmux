@@ -3,12 +3,13 @@ const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await
 import { act } from 'react'
 import type { Editor } from '@tiptap/core'
 import { expect, it, vi } from 'vitest'
-import { expandComposerInput, parseComposerDraft } from '@agentmux/client-ui/composer-semantic-reference'
+import { encodeSelectedImageReference, expandComposerInput, parseComposerDraft } from '@agentmux/client-ui/composer-semantic-reference'
 import { fileUploadRevision } from '@agentmux/core/files'
 import { createWorkspaceLayout } from '@agentmux/layout'
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
+import { renderScheduleCopy } from '../src/renderer/src/components/automation/AutomationEntry'
 import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore, MAX_AGENT_STEER_QUEUE_ENTRIES, executorDetectionKey } from '../src/renderer/src/store'
@@ -112,7 +113,7 @@ it.each(['send', 'queue'] as const)('keeps the current draft and its preparing i
   const reply = deferred<ReturnType<typeof promptCarrierWaiting>>()
   const submit = vi.spyOn(api.sessions, 'submitPrompt').mockReturnValue(reply.promise)
   const flush = vi.spyOn(useAppStore.getState(), 'flushAgentSteerQueue')
-  await dom.render(<AgentSessionComposer sessionId={sid} />)
+  await dom.render(<AgentSessionComposer sessionId={sid} renderDraftAction={renderScheduleCopy} />)
   const send = () => action === 'send' ? dom.click('.composer-send') : dom.press('Enter', {}, dom.container.querySelector<HTMLElement>('.tiptap')!)
   await pasteImage(bytes)
   await vi.waitFor(() => expect(saved).toHaveBeenCalledExactlyOnceWith({ bytes, extension: 'png' }))
@@ -176,6 +177,116 @@ it.each(['send', 'queue'] as const)('keeps the current draft and its preparing i
   expect(saved).toHaveBeenCalledOnce()
   expect(uploaded).toHaveBeenCalledOnce()
   expect(dom.draft(sid)).toBeUndefined()
+  await dom.press('ArrowUp')
+  const recalled = useAppStore.getState().agentComposerHistoryNavigation[sid]!
+  expect(expandComposerInput(recalled.entries![recalled.cursor]!)).toEqual({ text, inputImages })
+  await dom.click('.composer-delivery-action')
+  expect(dom.container.textContent).toContain('Scheduled messages support text only')
+  await dom.press('ArrowDown')
+  expect(dom.container.textContent).not.toContain('Scheduled messages support text only')
+  expect(dom.draft(sid)).toBeUndefined()
+})
+
+it('holds Send, Queue and Schedule until the screenshot is inserted or cancelled', async () => {
+  const session = composerSession()
+  useAppStore.setState({ sessions: [{ ...session, status: { ...session.status, state: 'working' } }] })
+  const saved = deferred<string | null>(), retained = deferred<Awaited<ReturnType<typeof api.ui.retainInputImage>>>()
+  const capture = vi.spyOn(api.ui, 'captureScreenshot').mockResolvedValueOnce(null).mockReturnValueOnce(saved.promise)
+  vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue({ dataUrl: 'data:image/png;base64,AQID' })
+  const retain = vi.spyOn(api.ui, 'retainInputImage').mockReturnValue(retained.promise)
+  const queue = vi.spyOn(useAppStore.getState(), 'enqueueAgentSteer').mockReturnValue(false)
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(false)
+  const list = vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
+  await dom.render(<AgentSessionComposer sessionId={session.id} renderDraftAction={renderScheduleCopy} />)
+  await dom.click('.composer-tool--mode')
+  const schedule = () => dom.container.querySelector<HTMLButtonElement>('.composer-delivery-action')!
+  await dom.click('[aria-label="Capture a screen region"]')
+  expect(schedule().disabled).toBe(false)
+  await dom.click('[aria-label="Capture a screen region"]')
+  expect(capture).toHaveBeenCalledTimes(2)
+  expect(schedule().disabled).toBe(true)
+  const path = _hygiene_fixturePath('.agentmux/pasted/shot.png')
+  await act(async () => saved.resolve(path))
+  await vi.waitFor(() => expect(retain).toHaveBeenCalledOnce())
+  await appendToDraft(' during upload')
+  await dom.press('Enter')
+  await dom.press('Enter', { metaKey: true })
+  await dom.click('.composer-delivery-action')
+  expect(queue).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
+  expect(list).not.toHaveBeenCalled()
+  const upload = { hostId: session.hostId, agentSessionId: session.id, expectedRun: session.control.run,
+    operationId: 'screenshot-upload', name: 'shot.png', mimeType: 'image/png', byteLength: 3, revision: fileUploadRevision(Uint8Array.of(1, 2, 3)) }
+  await act(async () => retained.resolve({ upload, observation: 'confirmed' }))
+  expect(schedule().disabled).toBe(false)
+  expect(send).not.toHaveBeenCalled()
+  const input = expandComposerInput(dom.draft()!)
+  expect(input.text).toContain('during upload')
+  expect(input.inputImages).toMatchObject([{ upload }])
+  await dom.press('Enter', { ctrlKey: true })
+  expect(send).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0]![1]).toBe(input.text)
+  expect(send.mock.calls[0]![5]?.inputImages).toEqual(input.inputImages)
+})
+
+it('explains the image limit without replacing a retry or adding a mailbox notice', async () => {
+  const session = composerSession()
+  const draft = 'Read ' + encodeSelectedImageReference('[Selected image]', {
+    hostId: session.hostId, agentSessionId: session.id, expectedRun: session.control.run, operationId: 'selected-upload',
+    name: 'shot.png', mimeType: 'image/png', byteLength: 3, revision: fileUploadRevision(Uint8Array.of(1, 2, 3))
+  })
+  useAppStore.setState({ agentComposerDrafts: { [session.id]: draft } })
+  const choose = vi.spyOn(api.ui, 'chooseFiles').mockRejectedValueOnce(new Error('Picker unavailable')).mockResolvedValueOnce([])
+  const list = vi.spyOn(api.schedule, 'list')
+  await dom.render(<AgentSessionComposer sessionId={session.id} renderDraftAction={renderScheduleCopy} />)
+  const mailbox = () => dom.container.querySelector('.composer__mailbox')!.getAttribute('aria-label')
+  const initial = mailbox()
+  await dom.click('.composer-tool--mode')
+  await dom.click('[aria-label="Reference files for the Agent to read"]')
+  const failed = mailbox()
+  expect(failed).not.toBe(initial)
+  const originalRetry = retry()
+  expect(originalRetry).toBeDefined()
+  await dom.click('.composer-delivery-action')
+  expect(retry()).toBe(originalRetry)
+  expect(mailbox()).toBe(failed)
+  expect(dom.container.textContent).toContain('Scheduled messages support text only')
+  await retryFeedback()
+  expect(choose).toHaveBeenCalledTimes(2)
+  expect(mailbox()).toBe(initial)
+  await dom.click('.composer-delivery-action')
+  expect(mailbox()).toBe(initial)
+  expect(list).not.toHaveBeenCalled()
+  expect(dom.draft()).toBe(draft)
+  await dom.click('.composer-image__remove')
+  expect(dom.container.textContent).not.toContain('Scheduled messages support text only')
+})
+
+it('shows and copies the submitted body while keeping the selected image for explicit local draft insertion', async () => {
+  const session = composerSession('image-copy')
+  const upload = { hostId: session.hostId, agentSessionId: session.id, expectedRun: session.control.run,
+    operationId: 'original-upload', name: 'original.png', mimeType: 'image/png', byteLength: 3, revision: fileUploadRevision(Uint8Array.of(1, 2, 3)) }
+  const draft = 'Inspect ' + encodeSelectedImageReference('[Selected image]', upload)
+  useAppStore.setState({ sessions: [session], agentComposerDrafts: { [session.id]: draft } })
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(true)
+  await dom.render(<AgentSessionComposer sessionId={session.id} renderDraftAction={renderScheduleCopy} />)
+  await dom.press('Enter', { metaKey: true })
+  expect(send).toHaveBeenCalledOnce()
+  expect(dom.draft(session.id)).toBeUndefined()
+  for (const type of ['beforetoggle', 'toggle']) {
+    const event = new Event(type)
+    Object.defineProperty(event, 'newState', { value: 'open' })
+    await act(async () => dom.container.querySelector('.composer-mailbox')!.dispatchEvent(event))
+  }
+  await dom.click('[role="tab"][id$="-user-tab"]')
+  const row = dom.container.querySelector('.input-history__local-item')!
+  expect(row.querySelector('p')?.textContent).toBe('Inspect [Selected image]')
+  await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="复制全文"]')!.click())
+  expect(copy).toHaveBeenCalledExactlyOnceWith('Inspect [Selected image]')
+  await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="填入草稿"]')!.click())
+  expect(expandComposerInput(dom.draft(session.id)!)).toEqual(expandComposerInput(draft))
+  expect(send).toHaveBeenCalledOnce()
 })
 
 it('keeps a late preparing image upload out of the next Session and the reopened draft', async () => {
