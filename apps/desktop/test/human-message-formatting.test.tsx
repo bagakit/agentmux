@@ -2,6 +2,7 @@
 import { matchesMessage } from '../src/renderer/src/components/human-context/MessageSearch'
 import { expect, it, vi } from 'vitest'
 import { feishuMessageParts } from '../../../packages/connectors/src/human/feishu-content'
+import { feishuReplyCard } from '../../../packages/connectors/src/adapters/feishu/reply-card'
 import { api } from '../src/renderer/src/lib/api'
 import { HumanMessage, messageLabel } from '../src/renderer/src/components/human-context/HumanMessage'
 import { MatchTerm, messageLinks } from '../src/renderer/src/components/human-context/MessageContent'
@@ -14,6 +15,192 @@ const row: Message = { id:'m', senderId:'sender', sequence:7, truncated:false, k
 const view = (event: Message, term = '') => dom.render(<MatchTerm.Provider value={term}>
   <HumanMessage source={source} event={event} revision="v1" self={undefined} continuation={false} />
 </MatchTerm.Provider>)
+
+function highlighted(selector: string) {
+  return Array.from(dom.container.querySelectorAll(selector + ' mark'), mark => mark.textContent).join('')
+}
+
+it('uses the same literal case-insensitive match for filtering and highlighting styled text', async () => {
+  const event: Message = { ...row, parts: [
+    { kind: 'text', text: 'İ Σ' },
+    { kind: 'text', text: '.A+', style: { marks: ['underline'] } }
+  ] }
+  await view(event, 'ς.a+')
+  expect(highlighted('.log-turn__text')).toBe('Σ.A+')
+  expect(matchesMessage(event, 'ς.a+', false)).toBe(true)
+  expect(matchesMessage(event, 'ς.a+', true)).toBe(false)
+  expect(matchesMessage(event, 'ς.a*', false)).toBe(false)
+})
+
+it('opens and highlights the same complete address with and without native post emphasis', async () => {
+  const open = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const href = 'https://example.org.test/report'
+  for (const styled of [false, true]) {
+    const content = [[{ tag: 'text', text: 'Read https://example.org' },
+      { tag: 'text', text: '.test/report', ...(styled && { style: ['bold'] }) }, { tag: 'text', text: '。' }]]
+    const post = { ...row, text: JSON.stringify({ zh_cn: { content } }) }
+    const event = { ...post, parts: feishuMessageParts(post, 'styled')! }
+    expect(matchesMessage(event, 'org.test', false)).toBe(true)
+    await view(event, 'org.test')
+    await dom.click('[role=link]')
+    expect.soft(open).toHaveBeenLastCalledWith(href)
+    expect.soft(messageLinks(event)).toEqual([{ kind: 'link', href, text: href }])
+    expect.soft(highlighted('[role=link]')).toBe('org.test')
+    expect.soft(dom.container.querySelector('[role=link] strong')?.textContent).toBe(styled ? '.test/report' : undefined)
+    await dom.click('[aria-label="Copy message"]')
+    expect(copy).toHaveBeenLastCalledWith('Read ' + href + '。')
+  }
+})
+
+it('joins split schemes and words without crossing literal, code, action or authored link boundaries', async () => {
+  const open = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const href = 'https://example.org/report'
+  const event: Message = { ...row, kind: 'text', parts: [
+    { kind: 'text', text: 'Re' },
+    { kind: 'text', text: 'ad ht', style: { marks: ['italic'] } },
+    { kind: 'text', text: 'tps://example.', style: { tone: 'success' } },
+    { kind: 'text', text: 'org/report' },
+    { kind: 'link', text: '.test', href: 'https://example.org/explicit' },
+    { kind: 'text', text: ' https://example.org/literal', format: 'literal', style: { marks: ['bold'] } },
+    { kind: 'text', text: ' https://', style: { marks: ['code'] } },
+    { kind: 'text', text: 'example.org/code https://' },
+    { kind: 'text', text: 'example.org/action', style: { role: 'action' } }
+  ] }
+  await view(event, 'read http')
+  expect(highlighted('.log-turn__text')).toBe('Read http')
+  expect(dom.container.querySelector('[role=link] em')?.textContent).toBe('ht')
+  expect(dom.container.querySelector('[data-part-tone=success]')?.textContent).toBe('tps://example.')
+  expect(dom.container.querySelector('.md, code [role=link], strong [role=link]')).toBeNull()
+  expect(dom.container.querySelectorAll('[role=link]')).toHaveLength(2)
+  expect(messageLinks(event).map(link => link.href)).toEqual([href, 'https://example.org/explicit'])
+  await dom.click('[role=link]')
+  expect(open).toHaveBeenCalledWith(href)
+  const across = 'report.test https'
+  expect(matchesMessage(event, across, false)).toBe(true)
+  await view(event, across)
+  expect(highlighted('.log-turn__text')).toBe(across)
+  await dom.click('[role=link][title="https://example.org/explicit"]')
+  expect(open).toHaveBeenLastCalledWith('https://example.org/explicit')
+  await dom.click('[aria-label="Copy message"]')
+  expect(copy).toHaveBeenCalledWith('Read ' + href + '.test https://example.org/literal https://example.org/code https://example.org/action')
+})
+
+it('does not open a safe-looking prefix of a styled credential URL or lose the next link', async () => {
+  const open = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
+  const event: Message = { ...row, parts: [
+    { kind: 'text', text: 'https://example.org' },
+    { kind: 'text', text: '@example.net/private ', style: { marks: ['underline'] } },
+    { kind: 'text', text: 'https://example.org/public' }
+  ] }
+  await view(event, 'org@example')
+  expect(highlighted('.log-turn__text')).toBe('org@example')
+  expect(messageLabel(event)).toBe('https://example.org@example.net/private https://example.org/public')
+  expect(messageLinks(event).map(link => link.href)).toEqual(['https://example.org/public'])
+  expect(dom.container.querySelectorAll('[role=link]')).toHaveLength(1)
+  await dom.click('[role=link]')
+  expect(open).toHaveBeenCalledExactlyOnceWith('https://example.org/public')
+})
+
+it('keeps one authored heading around prose and a link across emphasis', async () => {
+  const event: Message = { ...row, parts: [
+    { kind: 'text', text: 'Plan https://example.', style: { role: 'title' } },
+    { kind: 'text', text: 'org/plan', style: { role: 'title', marks: ['bold'] } },
+    { kind: 'text', text: '\nNotes' }
+  ] }
+  await view(event, 'example.org')
+  expect(dom.container.querySelectorAll('[role=heading]')).toHaveLength(1)
+  expect(dom.container.querySelector('[role=heading]')?.textContent).toBe('Plan https://example.org/plan')
+  expect(highlighted('[role=heading] [role=link]')).toBe('example.org')
+})
+
+it('keeps card runs actionable only for the complete prose URL when emphasis falls back to literal labels', async () => {
+  const open = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const href = 'https://example.org/notes'
+  const label = 'https://example.org/label'
+  for (const size of [2, 1050]) {
+    const prefix = Array.from({ length: size }, () => ({ tag: 'text', text: 'x', style: ['italic'] }))
+    const elements = [[...prefix, { tag: 'text', text: ' ht' }, { tag: 'text', text: 'tps://example.', style: ['bold'] },
+      { tag: 'text', text: 'org/notes ' }, { tag: 'button', text: { tag: 'plain_text', content: label } },
+      { tag: 'text', text: ' ' }, { tag: 'code_span', content: label }]]
+    const card = { ...row, kind: 'card' as const, text: JSON.stringify({ elements }) }
+    const event = { ...card, parts: feishuMessageParts(card, 'styled')! }
+    await view(event, 'https')
+    expect(highlighted('[role=link]')).toBe('https')
+    expect(dom.container.querySelectorAll('[role=link]')).toHaveLength(1)
+    expect(messageLinks(event).map(link => link.href)).toEqual([href])
+    expect(matchesMessage(event, '/label', false)).toBe(true)
+    await dom.click('[role=link]')
+    expect(open).toHaveBeenLastCalledWith(href)
+    await dom.click('[aria-label="Copy message"]')
+    expect(copy).toHaveBeenLastCalledWith('x'.repeat(size) + ' ' + href + ' ' + label + ' ' + label)
+  }
+})
+
+it('finds and opens only the visible links of a captured HTML table in display order', async () => {
+  const open = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const text = '<table><caption><a href="https://example.org/summary">Re<strong>port</strong></a></caption>' +
+    '<tr><th>Owner</th></tr><tr><td><a href="https://example.org/team">Design</a></td></tr></table>'
+  const event: Message = { ...row, parts: [{ kind: 'text', text, format: 'markdown' }] }
+  await view(event, 'report')
+  expect(highlighted('caption [role=link]')).toBe('Report')
+  expect(messageLabel(event)).toBe('Report\nOwner\nDesign')
+  expect(matchesMessage(event, 'report', false)).toBe(true)
+  expect(matchesMessage(event, '/summary', false)).toBe(true)
+  expect(matchesMessage(event, '<caption>', false)).toBe(false)
+  expect(messageLinks(event).map(link => link.text)).toEqual(['Report', 'Design'])
+  await dom.click('caption [role=link]')
+  expect(open).toHaveBeenCalledWith('https://example.org/summary')
+  await dom.click('[aria-label="Copy message"]')
+  expect(copy).toHaveBeenCalledWith('Report\nOwner\nDesign')
+})
+
+it('reads Markdown cells from a native reply card through search, links and the clipboard', async () => {
+  const open = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const body = feishuReplyCard('| 项目 | 进度 |\n|---|---|\n| **报告** | [计划](https://example.org/plan) |')
+  const card = { ...row, kind: 'card' as const, text: JSON.stringify(body) }
+  const event = { ...card, parts: feishuMessageParts(card, 'styled')! }
+  await view(event, '计划')
+  expect(dom.container.querySelector('td [role=link] mark')?.textContent).toBe('计划')
+  expect(dom.container.querySelector('td strong')?.textContent).toBe('报告')
+  expect(messageLinks(event)).toEqual([{ kind: 'link', text: '计划', href: 'https://example.org/plan' }])
+  expect(matchesMessage(event, 'example.org/plan', false)).toBe(true)
+  expect(matchesMessage(event, '**报告**', false)).toBe(false)
+  expect(messageLabel(event)).toBe('项目\t进度\n报告\t计划')
+  await dom.click('td [role=link]')
+  expect(open).toHaveBeenCalledWith('https://example.org/plan')
+  await dom.click('[aria-label="Copy message"]')
+  expect(copy).toHaveBeenCalledWith('项目\t进度\n报告\t计划')
+})
+
+it('keeps plain columns and headings literal while reading only the declared Markdown column', async () => {
+  const open = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const event: Message = { ...row, kind: 'card', parts: [{
+    kind: 'table', header: ['Name', '[Owner](https://example.org/header)'], markdownColumns: [1],
+    rows: [['**draft** https://example.org/plain', '[Re**view**](https://example.org/target)'],
+      ['**draft**', '`sample` [private](https://user@example.org/secret)']]
+  }] }
+  const words = 'Name\t[Owner](https://example.org/header)\n**draft** https://example.org/plain\tReview\n**draft**\tsample private'
+  await view(event, 'review')
+  expect(highlighted('td [role=link]')).toBe('Review')
+  expect(dom.container.querySelector('th [role=link], td:first-child strong, td:first-child [role=link]')).toBeNull()
+  expect(dom.container.querySelectorAll('[role=link]')).toHaveLength(1)
+  expect(dom.container.querySelector('td code')?.textContent).toBe('sample')
+  expect(messageLinks(event)).toEqual([{ kind: 'link', text: 'Review', href: 'https://example.org/target' }])
+  expect(matchesMessage(event, 'review', false)).toBe(true)
+  expect(matchesMessage(event, '/target', false)).toBe(true)
+  expect(matchesMessage(event, '/secret', false)).toBe(false)
+  expect(messageLabel(event)).toBe(words)
+  await dom.click('[role=link]')
+  expect(open).toHaveBeenCalledWith('https://example.org/target')
+  await dom.click('[aria-label="Copy message"]')
+  expect(copy).toHaveBeenCalledWith(words)
+})
 
 it('presents the same words differently according to the supplied roles and emphasis', async () => {
   const card: Message = { ...row, kind: 'card', text: '{}', parts: [
