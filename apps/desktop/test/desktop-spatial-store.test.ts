@@ -208,6 +208,43 @@ describe('actual Desktop Store spatial cutover', () => {
     expect(useAppStore.getState().sessions.find(session => session.id === source.id)?.control).toEqual(source.control);
     expect(useAppStore.getState().tabs['agent-tab-0']!.regions['agent-region-0']).toHaveProperty('sessionId', source.id);
   });
+  it('follows a pending alias through successor metadata, process observation and the original manual receipt', async () => {
+    const source = aliasSession(), { agentSessionId, hostId } = source.control
+    const candidate = { ...source, agentSessionId, run: source.control.run, nativeSessionId: 'original-native' }
+    const store = await fixture([], [candidate])
+    const reply = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.recover>>>()
+    const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValueOnce({ kind: 'pending', reason: 'runtime-unverified',
+      agentSessionId, previousRun: candidate.run, evidence: { kind: 'run-unknown', observedAt: 1, message: 'Unknown' } })
+      .mockReturnValueOnce(reply.promise)
+    await seedAlias(store)
+    await vi.waitFor(() => expect(recover).toHaveBeenCalledOnce())
+    const before = useAppStore.getState()
+    expect(before.recoveryCandidates).toEqual([candidate])
+    const manual = before.recoverSession(agentSessionId, undefined, { candidate })
+    expect(recover).toHaveBeenLastCalledWith(source.control, source.workspacePath, expect.any(String), { trigger: 'manual' })
+    const run = { runId: 'accepted-next' }
+    const restored = { ...source, id: agentSessionId, agentSessionUpdatedAt: 2, control: { ...source.control, run },
+      nativeSessionId: candidate.nativeSessionId }
+    before.applyEvent({ type: 'core', hostId, event: { type: 'agent-session', session: {
+      kind: 'agent', hostId, agentSessionId, providerId: source.providerId, executorId: source.executorId,
+      workspacePath: source.workspacePath, createdAt: 1, updatedAt: 2, retiredRuns: [candidate.run], run,
+      nativeHandle: { kind: 'provider', providerId: source.providerId, sessionId: candidate.nativeSessionId }
+    } } })
+    expect(useAppStore.getState().sessions).toMatchObject([{ id: source.id, control: restored.control, runUnobserved: true }])
+    expect(useAppStore.getState().recoveryCandidates).toMatchObject([{ hostId, agentSessionId, run }])
+    before.applyEvent({ type: 'core', hostId, event: { type: 'process-state', agentSessionId, run,
+      state: 'running', pid: 42, evidence: { source: 'run-process', run, observedAt: 3 } } })
+    expect(useAppStore.getState().recoveryCandidates).toEqual([])
+    reply.resolve({ kind: 'resumed', session: restored })
+    await expect(manual).resolves.toMatchObject({ id: source.id, control: restored.control, nativeSessionId: candidate.nativeSessionId })
+    expect(recover).toHaveBeenCalledTimes(2)
+    expect(useAppStore.getState().tabs).toEqual(before.tabs)
+    expect(useAppStore.getState().agentComposerDrafts[source.id]).toBe('Original unsent alias draft')
+    const refresh = vi.spyOn(api.sessions, 'refresh').mockResolvedValue(restored)
+    await expect(before.refreshSession(source.id)).resolves.toMatchObject({ id: source.id, control: restored.control })
+    expect(refresh).toHaveBeenCalledExactlyOnceWith(restored.control)
+    expect(useAppStore.getState().sessions.map(session => session.id)).toEqual([source.id])
+  })
   it('maps exact canonical retirement metadata to its alias notice without removing the original surface', async () => {
     const source = aliasSession(), store = await fixture();
     vi.spyOn(api.sessions, 'historySources').mockImplementation(async options => options?.observation
