@@ -1,13 +1,14 @@
 import { useId, useRef, useState } from 'react'
 
-type Point = { id: string; at: number; value: number | null }
+type Point = { id: string; at: number; value: number | null; bar?: number; detail?: string }
 type Selection = Pick<Point, 'id' | 'at'>
 const available = (value: number | null): value is number => value !== null && Number.isFinite(value)
 const sampleTime = (at: number) => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3 })
 
 /** A local reader of the original owner's bounded samples; it never collects history. */
-export function PerformanceTrend({ points, color, label, unit, compact = false, live = false, emptyLabel = 'Collecting history' }: {
+export function PerformanceTrend({ points, color, label, unit, ticks, barColor, reference, compact = false, live = false, emptyLabel = 'Collecting history' }: {
   points: Point[]; color: string; label: string; unit: '%' | 'KiB' | 'tok/s'; compact?: boolean; live?: boolean; emptyLabel?: string | undefined
+  ticks?: string[]; barColor?: string; reference?: number
 }) {
   const detailId = useId()
   const gradientId = useId().replace(/:/g, '')
@@ -23,7 +24,10 @@ export function PerformanceTrend({ points, color, label, unit, compact = false, 
   let latestIndex = -1
   for (let index = points.length - 1; index >= 0; index--) if (available(points[index]!.value)) { latestIndex = index; break }
   const max = valid.length ? Math.max(1, ...valid.map(point => point.value!)) * 1.12 : 1
-  const x = (index: number) => points.length > 1 ? index / (points.length - 1) * 180 : 180
+  // Paired bars share the cursor and the bin centres, but have their own scale.
+  const step = 180 / Math.max(1, points.length)
+  const barMax = barColor ? Math.max(1, ...points.map(point => point.bar ?? 0)) : 0
+  const x = (index: number) => barColor ? (index + .5) * step : points.length > 1 ? index / (points.length - 1) * 180 : 180
   const y = (value: number) => 42 - value / max * 34
   const segments: { index: number; value: number }[][] = []
   let segment: { index: number; value: number }[] = []
@@ -38,14 +42,15 @@ export function PerformanceTrend({ points, color, label, unit, compact = false, 
   const drawable = segments.filter(values => values.length > 1)
   const nearest = (event: React.PointerEvent<SVGSVGElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect()
-    const index = Math.round(Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)) * (points.length - 1))
+    const position = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width))
+    const index = barColor ? Math.min(points.length - 1, Math.floor(position * points.length)) : Math.round(position * (points.length - 1))
     const point = points[index]
     return point ? { id: point.id, at: point.at } : null
   }
   const clear = () => { setSelected(null); setHover(null) }
   const value = point ? available(point.value) ? `${String(point.value)}${unit === '%' ? '%' : ' ' + unit}` : 'Unavailable' : expired ? 'Sample expired' : 'Explore samples'
   return <div className="performance-trend-reader" style={{ color }} data-compact={compact || undefined} data-live={live || undefined}>
-    <svg ref={chart} className="performance-trend" viewBox="0 0 180 48" preserveAspectRatio={unit === 'tok/s' ? 'none' : undefined} role="group" aria-roledescription="sample chart" tabIndex={points.length ? 0 : undefined}
+    <svg ref={chart} className="performance-trend" viewBox={barColor ? '0 0 180 66' : '0 0 180 48'} preserveAspectRatio={unit === 'tok/s' ? 'none' : undefined} role="group" aria-roledescription="sample chart" tabIndex={points.length ? 0 : undefined}
       aria-label={`${label} history`} aria-describedby={detailId} data-toolkit-local-escape={selected !== null || hover !== null ? '' : undefined}
       onPointerMove={event => { if (selected === null && event.pointerType !== 'touch') setHover(nearest(event)) }}
       onPointerLeave={() => setHover(null)}
@@ -62,6 +67,12 @@ export function PerformanceTrend({ points, color, label, unit, compact = false, 
       }}>
       <defs><linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="currentColor" stopOpacity=".24" /><stop offset="1" stopColor="currentColor" stopOpacity="0" /></linearGradient></defs>
       <path className="performance-trend__grid" d="M0 8H180 M0 25H180 M0 43H180" />
+      {reference !== undefined && <path className="performance-trend__reference" d={`M0 ${y(reference)}H180`} />}
+      {barColor && <g fill={barColor} aria-hidden="true">{points.map(({ id, bar }, i) => {
+        if (bar === undefined) return null
+        const height = Math.max(.6, bar / barMax * 16)
+        return <rect key={id} x={x(i) - step * .36} y={65 - height} width={step * .72} height={height} rx=".65" opacity={index === i ? 1 : .56} />
+      })}</g>}
       {live && latestIndex >= 0 ? <g key={points[latestIndex]!.id} className="performance-trend__latest" aria-hidden="true">
         <circle className="performance-trend__latest-halo" cx={x(latestIndex)} cy={y(points[latestIndex]!.value!)} r="5" />
         <circle cx={x(latestIndex)} cy={y(points[latestIndex]!.value!)} r="2" />
@@ -71,11 +82,12 @@ export function PerformanceTrend({ points, color, label, unit, compact = false, 
         return <g key={segmentIndex} className="performance-trend__series" aria-hidden="true"><path className="performance-trend__area" d={area(values)} fill={`url(#${gradientId})`} />
           <path className="performance-trend__line" pathLength="1" d={d} /></g>
       }) : <text x="0" y="32">{emptyLabel}</text>}
-      {point ? <g className="performance-trend__cursor" aria-hidden="true"><line x1={x(index)} x2={x(index)} y1="4" y2="43" />
+      {point ? <g className="performance-trend__cursor" aria-hidden="true"><line x1={x(index)} x2={x(index)} y1="4" y2={barColor ? 65 : 43} />
         {available(point.value) ? <circle cx={x(index)} cy={y(point.value)} r="2.5" /> : null}</g> : null}
     </svg>
+    {ticks && <div className="performance-trend-ticks" aria-hidden="true">{ticks.map(tick => <span key={tick}>{tick}</span>)}</div>}
     <div className="performance-trend-detail" id={detailId} data-sample-state={expired ? 'expired' : selected !== null ? 'selected' : point ? 'preview' : 'idle'} aria-live={selected !== null ? 'polite' : 'off'}>
-      <span>{value}</span><small>{at === null ? 'Hover or use ← → to inspect' : `${selected === null ? 'Preview' : expired ? 'Left retained history' : 'Selected'} · ${sampleTime(at)}`}</small>
+      <span>{point?.detail ?? value}</span><small>{at === null ? 'Hover or use ← → to inspect' : `${selected === null ? 'Preview' : expired ? 'Left retained history' : 'Selected'} · ${sampleTime(at)}`}</small>
       {selected !== null ? <button type="button" aria-label={`Clear ${label} sample selection`} onClick={event => {
         const restore = document.activeElement === event.currentTarget
         clear()
