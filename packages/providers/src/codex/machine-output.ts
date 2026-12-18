@@ -30,6 +30,9 @@ export const codexOutput: OutputProvider = {
     if (nativeSessionId !== undefined && meta.id !== nativeSessionId) return
     const rollout = { nativeSessionId: meta.id, usage: usageScope(meta) }
     if (!rollout.usage) return
+    // A fork can replay the parent's anonymous snapshots with fresh timestamps.
+    // Sharing a Session alone does not imply that any history was copied.
+    const unboundedFork = meta.forked_from_id != null && rollout.usage.firstOrdinal === undefined
     return { id: meta.id, project(record) {
       const payload = record.payload as OutputRecord | undefined
       const response = record.type === 'token_usage_record'
@@ -43,6 +46,7 @@ export const codexOutput: OutputProvider = {
         return outputFact(record, counts, { id: payload.response_id, model: payload.model,
           timingKey: counts && counts.outputTokens > 1 ? codexTimingKey(payload.thread_id, payload.turn_id, payload.response_id) : undefined })
       }
+      if (unboundedFork && (payload.thread_id === undefined || payload.session_id === undefined)) return
       // Legacy reports mirror the last response. Only the session counter can establish a delta.
       const info = payload.info as OutputRecord | undefined
       if (!info) return
