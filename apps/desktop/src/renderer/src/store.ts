@@ -5138,7 +5138,22 @@ function startSessionMembershipRead(
           const recoveryCandidates = membershipRecoveryCandidates(state.recoveryCandidates, snapshot, projected.sessions, acceptsHost,
             id => !readOverflowed && Boolean(observedHosts?.has(id)) && acceptsHost(id) &&
               !snapshot.runtimeEndpointWarnings?.some(warning => warning.hostId === id && warning.scope === 'observation'))
-          projected = { ...projected, recoveryCandidates }
+          let sessions = projected.sessions
+          const originals = agentSessionPresentationIndex(sessions)
+          for (const candidate of recoveryCandidates) {
+            if (!acceptsHost(candidate.hostId)) continue
+            const slots = originals.positionsForAgent(candidate.hostId, candidate.agentSessionId)
+            if (slots.length !== 1) continue
+            const position = slots[0]!, held = sessions[position]!
+            if (held.kind !== 'agent' || !held.runUnobserved || held.hostId !== candidate.hostId ||
+              held.workspacePath !== candidate.workspacePath || held.agentSessionUpdatedAt >= candidate.updatedAt ||
+              held.control.run.runId === candidate.run.runId) continue
+            if (sessions === projected.sessions) sessions = sessions.slice()
+            sessions[position] = { ...recoveryCandidateSession(candidate, {
+              kind: 'pending', detail: agentContinuityDetail(candidate.continuity)
+            }), id: held.id }
+          }
+          projected = { ...projected, recoveryCandidates, sessions }
           for (const { candidate, sessionId } of startupCandidates) {
             if (projected.sessions.some((session) => session.id === sessionId)) continue
             projected = { ...projected, sessions: [...projected.sessions, { ...recoveryCandidateSession(candidate, {
@@ -17528,7 +17543,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       catch (error) {
         if (current.kind !== 'agent' || !isSessionRecoveryReplyUnconfirmed(error)) throw error
         if (!stillCurrent()) return
-        if (options?.preserveView && !hasAttachedSessionView(get().tabs, sessionId)) return
+        if ((target || options?.preserveView) && !hasAttachedSessionView(get().tabs, sessionId)) return
         if (!workbenchViewCloseAllowsSession(get().closingWorkbenchViews, sessionId)) return
         // Core re-enters this exact durable operation and validates its immutable
         // request. Only its owner can reconcile a lost result or continue pending work.
@@ -17640,12 +17655,15 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               front?.run.runId === live.control.run.runId && incoming?.run.runId === session.control.run.runId &&
               front.observedAt > incoming.observedAt) {
             // A newer catalogue placeholder preserves identity without confirming a live Run.
-            return live.processState === 'running' && !live.runUnobserved ? live : undefined
+            if (live.processState !== 'running' || live.runUnobserved) return
+            const recoveryCandidates = settleRecoveryCandidate(after.recoveryCandidates, recoveryControl, live, before.recoveryCandidates)
+            if (recoveryCandidates !== after.recoveryCandidates) publishRuntimeObservation({ recoveryCandidates })
+            return live
           }
         }
         set((state) => ({ ...projectRecoveredSession(state, sessionId, session),
           ...(session.kind === 'agent' && session.processState === 'running' && !session.runUnobserved
-            ? { recoveryCandidates: settleRecoveryCandidate(state.recoveryCandidates, recoveryControl, session.control) } : {}),
+            ? { recoveryCandidates: settleRecoveryCandidate(state.recoveryCandidates, recoveryControl, session, before.recoveryCandidates) } : {}),
           ...(options?.preserveView ? { agentFocus: state.agentFocus } : {}) }))
         reconcileRetainedQuestionReplies([sessionId])
         if (session.kind === 'agent' && (session.processState !== 'running' || session.runUnobserved)) return

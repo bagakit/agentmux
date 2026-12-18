@@ -47,12 +47,16 @@ export function membershipRecoveryCandidates(previous: Candidates, snapshot: Run
   return previous.length === next.length && next.every((candidate, index) => previous[index] === candidate) ? previous : next
 }
 
-export function settleRecoveryCandidate(candidates: Candidates, control: SessionControl, successor?: SessionControl): Candidates {
+export function settleRecoveryCandidate(candidates: Candidates, control: SessionControl,
+  observed?: Extract<SessionSnapshot, { kind: 'agent' }>, original?: Candidates): Candidates {
   if (control.kind !== 'agent') return candidates
   const position = positionOf(candidates, control.hostId, control.agentSessionId)
   if (position === undefined) return candidates
-  const runId = candidates[position]!.run.runId
-  return runId === control.run.runId || runId === successor?.run.runId
+  const candidate = candidates[position]!
+  const superseded = observed && original && candidate.workspacePath === observed.workspacePath &&
+    candidate.updatedAt <= observed.agentSessionUpdatedAt &&
+    original[positionOf(original, control.hostId, control.agentSessionId) ?? -1] === candidate
+  return candidate.run.runId === control.run.runId || candidate.run.runId === observed?.control.run.runId || superseded
     ? candidates.filter((_, index) => index !== position) : candidates
 }
 
