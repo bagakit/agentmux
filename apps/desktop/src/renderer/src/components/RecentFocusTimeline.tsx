@@ -199,8 +199,12 @@ function captionFit(width: number, scaleWidth: number, insets: ClipInsets) {
   if (!scaleWidth) return 'normal'
   const reserved = insets && !insets.captionBelow ? insets.left + insets.right : 0
   const space = width * scaleWidth / 100 - reserved
-  // One 10px glyph, two half-pixel insets and the transparent seam.
-  return space < 11 ? 'hidden' : space < 19 ? 'narrow' : space < 44 ? 'short' : space < 94 ? 'normal' : 'wide'
+  // Reserve the seam. At 18–28px a short Latin word may still fit on one line.
+  return space < 11 ? 'hidden' : space < 18 ? 'narrow' : space < 28 ? 'compact' : space < 44 ? 'short' : space < 94 ? 'normal' : 'wide'
+}
+
+function shortCaption(fit: ReturnType<typeof captionFit> | 'shared') {
+  return fit === 'narrow' || fit === 'compact' || fit === 'short'
 }
 
 // At a cut, spend the first visible characters on what differs from the
@@ -266,16 +270,21 @@ function FocusWorkLabel({ text, cue, insets, fit }: {
   </span>
   const { captionBelow, ...offsets } = insets ?? {}
   if (!cue?.frames?.length) {
-    // Keep short technical identifiers complete. At one glyph per line a
-    // three-letter word fits, while arbitrary prose would lose its meaning.
-    const token = !captionBelow && (fit === 'narrow' || fit === 'short')
-      ? text?.match(/(?:^|\s)([A-Z][A-Z0-9]{1,2})(?=$|[\s.,:])/u)?.[1] : undefined
+    // Only balance short tokens. Long excerpts and image labels keep the
+    // usual line breaking without measuring every clip during a zoom.
+    const compact = !captionBelow && shortCaption(fit)
+    const label = compact ? text?.match(/(?:^|\s)([A-Z][A-Z0-9]{1,3})(?=$|[\s.,:])/u)?.[1] ?? text : text
+    const token = compact && !cue?.image && label && label.length <= 8 && !/\s/u.test(label)
+    const stack = token && (fit === 'narrow' && /^[A-Z0-9]{3}$/.test(label) ||
+      fit !== 'short' && /^\p{Script=Han}{3}$/u.test(label))
+    const tight = token && fit === 'compact' && /^[A-Za-z0-9]{3,6}$/.test(label)
     const mark = fit === 'wide' && !captionBelow
-    return <span aria-hidden="true" className="recent-focus__clip-body" data-plain={fit} data-stack={!!token && fit === 'narrow' || undefined}
+    return <span aria-hidden="true" className="recent-focus__clip-body" data-plain={fit}
+      data-token={stack ? 'stack' : tight ? 'tight' : token ? 'balance' : undefined}
       data-caption-below={captionBelow} dir="auto" style={captionBelow ? undefined : offsets}>
       {cue?.image ? <ThemeFileImageIcon size={11} /> : mark && (cue?.source === 'Query' ? <ThemeConversationOutgoingIcon size={10} />
         : cue?.source === 'Reply' ? <ThemeConversationIncomingIcon size={10} /> : <ThemeObjectHistoryIcon size={10} />)}
-      {token && fit === 'narrow' ? [...token].map((letter, index) => <span key={index}>{letter}</span>) : token ?? text}
+      {label}
     </span>
   }
   const caption = text && <span aria-hidden="true" className="recent-focus__clip-body">
@@ -763,7 +772,7 @@ function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source
             const fit = skipped || shared && index >= shared.first ? 'shared' : captionFit(width, scaleWidth, insets)
             if (shared?.last === index) captionIndex++
             let neighbor: string | undefined
-            if ((fit === 'short' || fit === 'narrow') && cue && !cue.image) {
+            if (shortCaption(fit) && cue && !cue.image) {
               for (const nearby of [workIntervals[index - 1], workIntervals[index + 1]]) {
                 if (!nearby || nearby.segment.run.runId !== segment.run.runId) continue
                 const other = matches.get(nearby.segment)

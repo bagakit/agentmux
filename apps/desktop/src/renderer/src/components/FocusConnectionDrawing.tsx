@@ -115,6 +115,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
     if (!port || !layer || !paths.length) { setKeyboard(null); return }
     // Observe the gutters through the scrollport. The SVG never intercepts card input.
     const targets = Array.from(layer.querySelectorAll<SVGPathElement>('.focus-creation-hit'))
+    const strokes = timeline && paths.length > 1 ? layer.querySelectorAll<SVGPathElement>('.focus-creation-underlay') : null
     const hitIndex = new CollaborationBoundsIndex(paths.map((edge, order) => ({ ...edge.bounds, order, edge, path: targets[order]! })))
     // Routing can change without a new focus event. Read the focused edge in
     // this document and move its hint along the newly rendered curve.
@@ -151,7 +152,11 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
       if (!nearby.length) return leave()
       const point = layer.createSVGPoint()
       point.x = x; point.y = y
-      const found = nearby.sort((first, second) => first.order - second.order).find(candidate => candidate.path.isPointInStroke(point))
+      nearby.sort((first, second) => first.order - second.order)
+      // A tight seam can fit two strokes but not both 10px hit areas.
+      // Prefer the solid outline, including the gaps of a dashed message.
+      const stroke = strokes && nearby.length > 1 && nearby.find(candidate => strokes[candidate.order]!.isPointInStroke(point))
+      const found = stroke || nearby.find(candidate => candidate.path.isPointInStroke(point))
       if (!found) { leave(); return }
       const { path: hit, edge } = found
       if (pointed === edge) return

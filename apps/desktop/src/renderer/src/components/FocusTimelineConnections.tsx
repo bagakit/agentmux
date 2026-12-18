@@ -5,7 +5,7 @@ import { createTimelineIntervalIndex, timePosition, type TimeWindow } from '../l
 import { relationPathData, relationTerminal, type RelationPoint, type RelationSegment } from '../lib/relation-curve'
 import { TIMELINE_MARKER_RADIUS, TIMELINE_MARKER_SIZE } from '../lib/timeline-marker-layout'
 import { projectTimelineMessages, type TimelineMessage } from '../lib/focus-timeline-messages'
-import { timelineClipRoute, type TimelineObstacle } from '../lib/focus-timeline-route'
+import { timelineClipRouter, type TimelineObstacle } from '../lib/focus-timeline-route'
 import { FOCUS_RELATION_ARROW_LENGTH } from '../lib/focus-card-link-path'
 
 /** Keep entity relationships with insufficient timing evidence in the name column. */
@@ -125,10 +125,10 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
   const occupied = new Map<HTMLElement, TimelineObstacle[]>()
   const left = scale.left - layer.left
   // Consecutive messages of a pair traverse exactly the same occupied rows.
-  let lastCrossing: { low: number; high: number; spans: TimelineObstacle[] } | undefined
+  let lastCrossing: { low: number; high: number; router: ReturnType<typeof timelineClipRouter> } | undefined
   const between = (from: number, to: number) => {
     const low = Math.min(from, to), high = Math.max(from, to)
-    if (lastCrossing?.low === low && lastCrossing.high === high) return lastCrossing.spans
+    if (lastCrossing?.low === low && lastCrossing.high === high) return lastCrossing.router
     const spans: TimelineObstacle[] = []
     for (let i = low + 1; i < high; i++) {
       const row = order[i]!
@@ -149,10 +149,11 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
       }
       spans.push(...boxes)
     }
-    lastCrossing = { low, high, spans }
-    return spans
+    const router = timelineClipRouter(left, left + scale.width, spans)
+    lastCrossing = { low, high, router }
+    return router
   }
-  const project = (edge: FocusCardConnection, from: Track, to: Track) => {
+  const project = (edge: FocusCardConnection, from: Track, to: Track, nextGap?: number) => {
     if (edge.kind === 'path' || !edge.origin || scale.width <= 0 || viewport.height <= 0) return
     const { at } = edge.origin
     if (at < range.start || at > range.end) return
@@ -192,9 +193,8 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
     if (source) lanes.set(source, { x: scale.left - layer.left, y: from.top })
     if (target) lanes.set(target, { x: scale.left - layer.left, y: to.top })
     return { ...edge, timelineAt: at, clips: { from: a, to: b, height: Math.max(first.height, last.height) },
-      ...timelineClipRoute(x - layer.left, start - layer.top, end - layer.top, left, left + scale.width,
-        edge.kind === 'communication', between(from.index, to.index),
-        b.dataset.directMessageId && !down ? 2 * to.center - to.top - 1 : undefined) }
+      ...between(from.index, to.index)(x - layer.left, start - layer.top, end - layer.top, edge.kind === 'communication',
+        b.dataset.directMessageId && !down ? 2 * to.center - to.top - 1 : undefined, nextGap) }
   }
   return { project, checks, width: scale.width }
 }
@@ -236,7 +236,7 @@ function TrackLinks({ edges, range, formatEventTime }: TimelineScope & { edges: 
         if (!from || !to || !Number.isFinite(from.center) || !Number.isFinite(to.center) || from.center === to.center) return []
         if (edge.kind === 'communication' && edge.messages?.length && clips && clips.width > 0) {
           return projectTimelineMessages<Connection>(edge, currentRange.current, clips.width,
-            message => message.from === edge.from ? clips.project(message, from, to) : clips.project(message, to, from),
+            (message, gap) => message.from === edge.from ? clips.project(message, from, to, gap) : clips.project(message, to, from, gap),
             rest => rest.from === edge.from ? route(rest, from.center, to.center) : route(rest, to.center, from.center))
         }
         return [clips?.project(edge, from, to) ?? route(edge, from.center, to.center)]

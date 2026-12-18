@@ -25,20 +25,20 @@ export type FocusMessageConnection = {
 
 // The existing transparent hit stroke is 10 CSS pixels wide. Keep both
 // members of a collision undated rather than picking an arbitrary winner.
-const hitWidth = 10
+export const TIMELINE_LINK_HIT_WIDTH = 10
 
 /** Consume each confirmed event once. Only the unplaced balance remains on the rail. */
 export function projectTimelineMessages<T>(pair: FocusMessageConnection, range: TimeWindow, width: number,
-  project: (edge: FocusMessageConnection) => T | undefined, rail: (edge: FocusMessageConnection) => T): T[] {
+  project: (edge: FocusMessageConnection, nextGap?: number) => T | undefined, rail: (edge: FocusMessageConnection) => T): T[] {
   const { from, to, sender, recipient, coverage } = pair
   let { sent, received } = pair
   const result: T[] = []
   let previous = -Infinity
   let pending: TimelineMessage | undefined
-  function place(message: TimelineMessage) {
+  function place(message: TimelineMessage, nextGap?: number) {
     const forward = message.from === from
     const link = project({ kind: 'communication', coverage, sent: 1, received: 0, origin: { at: message.at, message },
-      ...(forward ? { from, to, sender, recipient } : { from: to, to: from, sender: recipient, recipient: sender }) })
+      ...(forward ? { from, to, sender, recipient } : { from: to, to: from, sender: recipient, recipient: sender }) }, nextGap)
     if (!link) return
     result.push(link)
     if (forward) sent--
@@ -50,8 +50,8 @@ export function projectTimelineMessages<T>(pair: FocusMessageConnection, range: 
     if (message.at < range.start) continue
     if (message.at > range.end) break
     const x = timePosition(message.at, range) * width / 100
-    const clear = x - previous >= hitWidth
-    if (pending && clear) place(pending)
+    const clear = x - previous >= TIMELINE_LINK_HIT_WIDTH
+    if (pending && clear) place(pending, x - previous)
     pending = clear ? message : undefined
     previous = x
   }

@@ -16,7 +16,7 @@
 
 /* Two lines fit inside a single 30px edit. Keep the area under an
    overlapping message to one line so the control stays readable. */
-.recent-focus__working > .recent-focus__clip-body:is([data-plain='short'], [data-plain='narrow']) {
+.recent-focus__working > .recent-focus__clip-body:is([data-plain='short'], [data-plain='compact'], [data-plain='narrow']) {
   display: block;
   overflow: hidden;
   line-height: 11px;
@@ -28,7 +28,7 @@
   text-overflow: clip;
   text-align: center;
 }
-.recent-focus__working > .recent-focus__clip-body:is([data-plain='short'], [data-plain='narrow'])[data-caption-below] { max-height: 11px; }
+.recent-focus__working > .recent-focus__clip-body:is([data-plain='short'], [data-plain='compact'], [data-plain='narrow'])[data-caption-below] { max-height: 11px; }
 .recent-focus__shared-caption {
   position: absolute;
   bottom: 8px;
@@ -52,17 +52,26 @@
   line-height: 10px;
   max-height: 20px;
 }
-.recent-focus__working > .recent-focus__clip-body[data-stack] {
-  inset: auto 0 2px;
-  display: grid;
-  gap: 0;
-  place-items: center;
-  line-height: 8px;
-  max-height: 24px;
-  font-weight: 550;
+.recent-focus__working > .recent-focus__clip-body[data-token] {
+  inset: 0;
+  height: fit-content;
+  margin: auto;
+  padding-inline: 0;
+  text-wrap: balance;
+  letter-spacing: -.2px;
+  word-break: break-all;
+}
+.recent-focus__working > .recent-focus__clip-body[data-token='tight'] {
+  font-size: 9px;
+  letter-spacing: -.5px;
+}
+.recent-focus__working > .recent-focus__clip-body[data-token='stack'] {
+  width: 1em;
+  font-size: 9px;
+  line-height: 9px;
+  max-height: 27px;
   letter-spacing: normal;
 }
-.recent-focus__working > .recent-focus__clip-body[data-stack] span { overflow: visible; }
 .recent-focus__working > .recent-focus__clip-body svg { color: var(--text-2); }
 .recent-focus__activity {
   position: absolute;
@@ -73,7 +82,7 @@
   color: var(--text-2);
   font: 450 var(--fs-micro)/12px var(--font-sans);
 }
-.recent-focus__activity:is([data-fit='short'], [data-fit='narrow']) {
+.recent-focus__activity:is([data-fit='short'], [data-fit='compact'], [data-fit='narrow']) {
   inset-inline: 0;
   justify-content: center;
 }

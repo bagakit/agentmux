@@ -16,9 +16,9 @@ input:where([type='checkbox'], [type='radio'], [type='range'], [type='color'], [
   outline: 2px solid color-mix(in srgb, var(--green) 55%, transparent);
   outline-offset: 1px;
 }
-/* Selecting text anywhere should stay inside the palette; the OS default paints a saturated system
-   blue that reads as a foreign artifact on graphite. */
-::selection { color: var(--text); background: color-mix(in srgb, var(--green) 24%, transparent); }
+/* Inherit the palette through the selection highlight tree. A universal
+   selector forces every moving control to resolve its own selection style. */
+:root::selection { color: var(--text); background: color-mix(in srgb, var(--green) 24%, transparent); }
 /* Every dark scroll panel gets the terminal's scrollbar treatment, not the light OS default. */
 * { scrollbar-width: thin; scrollbar-color: var(--surface-3) transparent; }
 ::-webkit-scrollbar { width: 9px; height: 9px; }
