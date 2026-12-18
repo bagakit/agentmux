@@ -133,6 +133,7 @@ export type Demand = {
   decisionRequests?: import('./goal-decision.js').GoalDecisionRequest[]
   alignment?: DemandAlignment
   grounding?: DemandGrounding
+  groundingWorkRound?: number
   /** Original Goal report retained when a combined result is accepted. */
   acceptedGroundingSource?: DemandGrounding
   acceptedResults?: DemandGrounding[]

@@ -247,6 +247,7 @@ function parseDemand(value: unknown, label: string): Demand {
     'decisionRequests',
     'alignment',
     'grounding',
+    'groundingWorkRound',
     'acceptedGroundingSource',
     'acceptedResults',
     'closures',
@@ -254,7 +255,7 @@ function parseDemand(value: unknown, label: string): Demand {
     'cancelledAt',
     'createdAt',
     'updatedAt',
-  ], label, ['decisionRequests', 'tags', 'plannedStartAt', 'targetAt', 'parentDemandId', 'phaseIndex', 'alignment', 'grounding', 'acceptedGroundingSource', 'acceptedResults', 'closures', 'workRound', 'cancelledAt', 'contentRefs', 'assigneeSessionIds', 'supervisorSessionId', 'participations', 'creationOrigin', 'discussionOperationId', 'discussionIntent', 'discussionInputs', 'verificationCreations', 'dispatches', 'delegations', 'progressUpdates', 'patrols', 'plan'])
+  ], label, ['decisionRequests', 'tags', 'plannedStartAt', 'targetAt', 'parentDemandId', 'phaseIndex', 'alignment', 'grounding', 'groundingWorkRound', 'acceptedGroundingSource', 'acceptedResults', 'closures', 'workRound', 'cancelledAt', 'contentRefs', 'assigneeSessionIds', 'supervisorSessionId', 'participations', 'creationOrigin', 'discussionOperationId', 'discussionIntent', 'discussionInputs', 'verificationCreations', 'dispatches', 'delegations', 'progressUpdates', 'patrols', 'plan'])
   if (!isDemandStatus(record.status)) throw new Error(`${label}.status is invalid`)
   if (!isDemandPriority(record.priority)) throw new Error(`${label}.priority is invalid`)
   if (!Array.isArray(record.activities)) throw new Error(`${label}.activities must be an array`)
@@ -307,6 +308,7 @@ function parseDemand(value: unknown, label: string): Demand {
     decisions: record.decisions.map((entry, index) => parseDecision(entry, `${label}.decisions[${index}]`)),
     ...(record.alignment === undefined ? {} : { alignment: parseAlignment(record.alignment) }),
     ...(record.grounding === undefined ? {} : { grounding: parseGrounding(record.grounding) }),
+    ...(record.groundingWorkRound === undefined ? {} : { groundingWorkRound: parseGoalWorkRound(record.groundingWorkRound) }),
     ...(record.acceptedGroundingSource === undefined ? {} : { acceptedGroundingSource: parseGrounding(record.acceptedGroundingSource) }),
     ...(record.acceptedResults === undefined ? {} : { acceptedResults: parseAcceptedGoalResults(record.acceptedResults) }),
     ...(closures === undefined ? {} : { closures }),
@@ -324,6 +326,7 @@ function replaceGoalGrounding(goal: Demand, next: NonNullable<Demand['grounding'
   if (previous?.acceptedAt != null && previous.submissionId !== next.submissionId &&
       !goal.acceptedResults?.some(item => item.submissionId === previous.submissionId))
     goal.acceptedResults = [...goal.acceptedResults ?? [], previous]
+  if (previous?.submissionId !== next.submissionId) goal.groundingWorkRound = goal.workRound ?? 0
   goal.grounding = next
 }
 
@@ -1755,7 +1758,8 @@ export class DemandStore {
           if (proposal.checks.some(check => !criterionIds.has(check.criterionId))) throw new Error('Grounding references an unknown success criterion.')
           const matches = (saved: Demand['grounding']) => saved && isDeepStrictEqual(proposal,
             { alignmentRevision: saved.alignmentRevision, summary: saved.summary, checks: saved.checks })
-          if (!matches(demand.grounding) && !matches(demand.acceptedGroundingSource)) {
+          const sameRound = (demand.groundingWorkRound ?? 0) === (demand.workRound ?? 0)
+          if (!sameRound || !matches(demand.grounding) && !matches(demand.acceptedGroundingSource)) {
             replaceGoalGrounding(demand, { ...proposal, submissionId: mintObjectId(), acceptedAt: null })
             delete demand.acceptedGroundingSource
           }
@@ -2487,7 +2491,7 @@ async function enqueue<T>(root: string, fn: () => Promise<T>): Promise<T> {
 function rejectProvenanceInput(value: object): void {
   if (Object.hasOwn(value, 'decisionRequests')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Use the authenticated Goal decision operation.')
   if (['closures', 'workRound', 'cancelledAt'].some(key => Object.hasOwn(value, key))) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Record closure through the authenticated Goal close operation.')
-  if (Object.hasOwn(value, 'progressUpdates') || Object.hasOwn(value, 'patrols')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Only the original responsibility owner records progress and inspection facts')
+  if (['progressUpdates', 'patrols', 'groundingWorkRound'].some(key => Object.hasOwn(value, key))) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Only the original responsibility owner records progress and inspection facts')
   if (Object.hasOwn(value, 'delegations')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Only the actual delegation owner can prepare, link, report or collect original business work.')
   if (Object.hasOwn(value, 'plan')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Revise the Goal plan through its plan revision, and record node verdicts through plan review.')
   if (['participations', 'creationOrigin', 'discussionOperationId', 'discussionIntent', 'discussionInputs', 'verificationCreations', 'requesterParticipationId', 'requesterAsSupervisor', 'supervisorDefaultPending', 'assigneeExecutorId'].some(key => Object.hasOwn(value, key)))

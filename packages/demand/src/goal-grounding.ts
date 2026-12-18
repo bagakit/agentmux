@@ -11,10 +11,11 @@ export function goalClosureBasis(goal: Demand, grounding: DemandGrounding | null
   ]))
 }
 
-type GoalGroundingFacts = Pick<Demand, 'id' | 'alignment' | 'grounding' | 'acceptedGroundingSource' | 'plan' | 'delegations' | 'patrols' | 'workRound'>
+type GoalGroundingFacts = Pick<Demand, 'id' | 'alignment' | 'grounding' | 'groundingWorkRound' | 'acceptedGroundingSource' | 'plan' | 'delegations' | 'patrols' | 'workRound'>
 
 /** Distinguish an original Goal report from the prior flat collection of worker reports. */
 export function independentGoalGrounding(goal: GoalGroundingFacts): DemandGrounding | undefined {
+  if ((goal.groundingWorkRound ?? 0) !== (goal.workRound ?? 0)) return undefined
   const { alignment, delegations, patrols } = goal
   const grounding = goal.grounding?.acceptedAt != null ? goal.acceptedGroundingSource : goal.grounding
   if (!alignment || !grounding || grounding.alignmentRevision !== alignment.revision || grounding.acceptedAt !== null) return undefined
@@ -190,7 +191,7 @@ export function goalScopeReview(goal: GoalGroundingFacts & Pick<Demand, 'status'
   }
   // Propagate the need for a prerequisite backwards once, regardless of plan order.
   for (const id of keep) for (const parent of parents.get(id) ?? []) if (nodeIds.delete(parent)) keep.push(parent)
-  return nodeIds.size ? { submissionId: report.submissionId, workRound: goal.workRound ?? 0, nodeIds } : undefined
+  return nodeIds.size ? { submissionId: report.submissionId, workRound: goal.groundingWorkRound ?? 0, nodeIds } : undefined
 }
 
 /** A deliberate retirement returns to the Goal result even if no live Ticket remains. */
