@@ -1,7 +1,11 @@
 import type { ContinuousProgressInputFacts } from '@agentmux/core/schedule-rpc'
+import { dirname, join } from 'node:path'
 import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { it, expect, vi, afterEach } from 'vitest'
 import { type AutomationHookRule, type UserContextCaller, parseAutomationHookParams } from '@agentmux/core'
+import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
+import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
+import { readMatches } from '../src/automation-matches.js'
 import { fixture, source, ref, person, target, other } from './helpers/context-heartbeat.js'
 
 afterEach(()=>vi.useRealTimers())
@@ -523,6 +527,81 @@ it('allows explicit local inspection, never gives default, shared or delegated a
   await hooks().call('automation.hook',{target,...ref,enabled:false,delegated:true},person)
   await expect(hooks().call('automation.hook',{target,...ref,enabled:true,rule:{...rule,revision:1,access:'hits'}},main)).rejects.toMatchObject(deny)
   await expect(hooks().call('automation.hits',request,main)).rejects.toMatchObject(deny)
+})
+
+it('explains both recorded and batch-only mentions as neighbors without hiding the intervening text',async()=>{
+  const {worker,hooks,hit,f:sample}=await batch('around','summary')
+  const left={...hit,sequence:1,after:2}
+  const right={...hit,before:2}
+  const first=await hooks().call('automation.hit',left,worker)
+  const last=await hooks().call('automation.hit',right,worker)
+  const middle={sequence:2,state:'current',preview:'body-b',truncated:false}
+  for (const direct of [first.hit,last.hit]) {
+    expect(direct).toEqual({sequence:direct.sequence,state:'current',issue:expect.stringMatching(/withheld/i)})
+  }
+  expect.soft(last.neighbors).toEqual([first.hit,middle])
+  expect.soft(first.neighbors).toEqual([middle,last.hit])
+  const root=dirname(sample.path)
+  const server=new AgentMuxControlServer({socketPath:join(root,'hit.sock'),coreClients:()=>[],automationHooks:hooks()})
+  await server.start()
+  try {
+    const reply=await runCompiledObjectCli(['--endpoint','unix:'+server.path,'automation','hit','--input','-'],
+      objectCliEnvironment(root),JSON.stringify(right))
+    expect(reply.code,reply.stdout+reply.stderr).toBe(0)
+    expect(JSON.parse(reply.stdout).result).toEqual({receiptId:hit.receiptId,source,hit:last.hit,neighbors:[first.hit,middle]})
+  } finally { await server.stop() }
+})
+
+it('distinguishes empty text and truncated text from restricted summaries in shared neighbors',async()=>{
+  const {worker,hooks,hit,f:sample}=await batch('around','summary')
+  const plain={kind:'text' as const,at:1,senderId:'sender',text:'private'}
+  const prefix='long'.repeat(60)
+  sample.collect.mockResolvedValueOnce({cursor:'next',more:false,events:[
+    {...plain,id:'empty',text:''},{...plain,id:'attachment',resources:['file']},
+    {...plain,id:'unresolved',mentions:[]},{...plain,id:'structured',kind:'card'},
+    {...plain,id:'long',text:prefix+'suffix'}]})
+  await sample.sync()
+  const result=await hooks().call('automation.hit',{...hit,after:5},worker)
+  const withheld={state:'current',issue:expect.stringMatching(/withheld/i)}
+  expect(result.neighbors).toEqual([
+    {sequence:4,state:'current',preview:'',truncated:false},
+    {sequence:5,...withheld},{sequence:6,...withheld},{sequence:7,...withheld},
+    {sequence:8,state:'current',preview:prefix,truncated:true}
+  ])
+  expect(result.event).toBeUndefined()
+})
+
+it('reads just the hit and requested shared neighbors once as unrelated history grows',async()=>{
+  const {worker,hooks,hit,f:sample}=await batch('around','summary')
+  await sample.host.owner.call('context.source',{source,enabled:true,retention:'full'},person)
+  const message={kind:'text' as const,at:1,senderId:'author'}
+  sample.collect.mockResolvedValueOnce({cursor:'own',more:false,events:[{...message,id:'own',text:'personal'}]})
+  await sample.host.owner.call('context.collect',{source},person)
+  sample.collect.mockResolvedValueOnce({cursor:'shared',more:false,events:[{...message,id:'next',text:'shared'}]})
+  await sample.sync()
+  const input={...hit,before:1,after:1}
+  const expected=await hooks().call('automation.hit',input,worker)
+  expect(expected.neighbors).toEqual([
+    {sequence:2,state:'current',preview:'body-b',truncated:false},
+    {sequence:5,state:'current',preview:'shared',truncated:false}
+  ])
+  const {subscription}=await sample.host.owner.call('context.events',ref,person)
+  const database=new DatabaseSync(sample.path)
+  try {
+    const reads:number[]=[]
+    database.function('observe',(sequence,data)=>{ reads.push(Number(sequence)); return data })
+    database.exec(`CREATE TEMP VIEW signals AS SELECT seq,source,native,observe(seq,data) AS data FROM main.signals`)
+    const check=()=>{
+      reads.length=0
+      expect(readMatches(database,input,subscription)).toEqual(expected)
+      expect(reads.sort()).toEqual([2,3,5])
+    }
+    check()
+    database.exec(`WITH RECURSIVE tail(position) AS (VALUES(6) UNION ALL SELECT position+1 FROM tail WHERE position<2005)
+      INSERT INTO main.signals(seq,source,native,data)
+      SELECT position,source,position,json_set(data,'$.id',CAST(position AS TEXT)) FROM tail CROSS JOIN main.signals WHERE seq=5`)
+    check()
+  } finally { database.close() }
 })
 
 it('limits expansion to five shared neighbors, and a rule edit or grant revocation fences the old delivery',async()=>{
