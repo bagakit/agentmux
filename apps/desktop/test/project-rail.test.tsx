@@ -521,7 +521,8 @@ describe('Project Rail 的分组与嵌套', () => {
     surface.innerHTML = markup
     const header = surface.querySelector('.project-rail-group__header')!
     expect(header.getAttribute('aria-description')).toContain(_hygiene_fixturePath("private/me/proj/kit"))
-    expect(header.textContent).toBe('kit')
+    expect(header.querySelector('.project-rail-group__label')?.textContent).toBe('kit')
+    expect(header.querySelector('small')?.textContent).toBe('2')
   })
 
   it('折叠的分组把里面等你的 Agent 卷到头上——不是藏起来', () => {

@@ -11,6 +11,7 @@ import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { SessionSnapshot } from '../src/shared/contracts'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
+import { directoryIdentity } from '../src/shared/space-addresses'
 import { topicContentSpaceId, topicContentZoneId } from '@agentmux/host/topic-categories'
 import { readStyleSheet } from './helpers/styles'
 
@@ -89,6 +90,39 @@ beforeEach(async () => {
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.clearAllMocks(); useAppStore.setState(initial, true) })
 
+it('keeps the All Topics page current across focus moves until another overview opens', async () => {
+  const overview = button('[data-space-nav="space:topics"]')
+  const project = button('[data-space-nav="category-space-0"]')
+  expect(overview.hasAttribute('aria-current')).toBe(false)
+  await act(async () => overview.click())
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({
+    spaceId: directoryIdentity(scratch.hostId, scratch.path), zoneId: null, workspaceId: scratch.id, topicId: null
+  })
+  await act(async () => project.focus())
+  expect(document.activeElement).toBe(project)
+  expect([...container.querySelectorAll('[aria-current="page"]')]).toEqual([overview])
+  await act(async () => project.click())
+  expect([...container.querySelectorAll('[aria-current="page"]')]).toEqual([project])
+  const icon = overview.querySelector('.project-rail-row__icon')
+  expect(icon).toBeTruthy()
+  await act(async () => icon!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+  expect([...container.querySelectorAll('[aria-current="page"]')]).toEqual([overview])
+  expect(preserved().tabs).toBe(original.tabs)
+  expect(preserved().layouts).toBe(original.layouts)
+})
+
+it.each(['space:topics', 'category-space-0'])('does not mark %s current while an original Zone is open', async id => {
+  const overview = button(`[data-space-nav="${id}"]`)
+  await act(async () => overview.click())
+  const selection = useAppStore.getState().workbenchSpaceSelection!
+  await act(async () => useAppStore.setState({ workbenchSpaceSelection: { ...selection, zoneId: 'original' } }))
+  expect(overview.hasAttribute('aria-current')).toBe(false)
+  await act(async () => useAppStore.setState({ workbenchSpaceSelection: { ...selection, sourceRuntimeId: 'other' } }))
+  expect(overview.hasAttribute('aria-current')).toBe(false)
+  await act(async () => useAppStore.setState({ workbenchSpaceSelection: selection }))
+  expect(overview.getAttribute('aria-current')).toBe('page')
+})
+
 it('reveals matching descendants through all original disclosures and restores collapse, scroll, pins and healthy work', async () => {
   await act(async () => useAppStore.setState({ collapsedProjectGroups: { 'space:topics': true, 'space:folders': true, [groupKey]: true, [alphaKey]: true } }))
   original = preserved()
@@ -157,12 +191,14 @@ it('moves through rendered objects, first/last and disclosure parents without ac
   expect(document.activeElement).toBe(button(`[data-space-nav='${groupKey}']`))
   await key(document.activeElement as HTMLElement, 'ArrowLeft')
   expect(document.activeElement?.getAttribute('data-space-expanded')).toBe('false')
+  expect(document.activeElement?.querySelector('small')?.textContent).toBe('2')
   await key(document.activeElement as HTMLElement, 'ArrowLeft')
   expect(document.activeElement).toBe(topics)
   await key(topics, 'ArrowLeft')
   expect(container.querySelectorAll('[data-project-entry-space]')).toHaveLength(0)
   await key(topics, 'ArrowRight')
   await key(button(`[data-space-nav='${groupKey}']`), 'ArrowRight')
+  expect(button(`[data-space-nav='${groupKey}']`).querySelector('small')).toBeNull()
   const projects = [...container.querySelectorAll<HTMLButtonElement>('[data-project-entry-space]')]
   const expected = [...categories.map(category => category.spaceId), ...[alpha, core, beta].map(workspaceProjectId)]
   expect(projects.map(row => row.dataset.projectEntrySpace).sort()).toEqual(expected.sort())
