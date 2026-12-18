@@ -437,6 +437,36 @@ module.exports = async ({ evaluate, size, click, pointer, capture, waitFor, pain
       }
       await evaluate(q('.goal-plan-neighbors') + '.scrollIntoView({block:"center"})')
       await take('list')
+      const rows = '[...document.querySelectorAll(".goal-plan__canvas[data-indexed] .goal-plan-node__head")]'
+      const current = q('.goal-plan__canvas[data-indexed] [aria-current="true"] .goal-plan-node__head')
+      const index = await evaluate(`${rows}.indexOf(${current})`)
+      assert.ok(index >= 2, 'The selected Ticket needs two preceding rows for the pointer and keyboard comparison')
+      const hover = `${rows}[${index - 2}]`, focus = `${rows}[${index - 1}]`
+      await evaluate(`${current}.scrollIntoView({block:"center"}); ${hover}.focus({preventScroll:true})`)
+      await paint()
+      await pointer(hover)
+      for (const type of ['keyDown', 'keyUp']) await debuggerSession.sendCommand('Input.dispatchKeyEvent', {
+        type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
+      await waitFor(`${focus}.matches(":focus-visible") && ${hover}.matches(":hover")`)
+      await paint()
+      const list = await evaluate(`(() => {
+        const selected = ${current}, hovered = ${hover}, focused = ${focus}
+        const row = button => getComputedStyle(button.closest('[data-goal-plan-node]'))
+        const weight = button => Number(getComputedStyle(button.querySelector('.goal-plan-node__title')).fontWeight)
+        return { ticket: selected.closest('[data-goal-plan-node]').dataset.goalPlanNode,
+          backgrounds: [selected, hovered, focused].map(button => row(button).backgroundColor),
+          shadows: [row(selected).boxShadow, getComputedStyle(selected).boxShadow],
+          weights: [weight(selected), weight(hovered)], outline: getComputedStyle(focused).outlineStyle,
+          traces: document.querySelectorAll('.goal-plan__canvas[data-goal-trace], [data-goal-plan-node][data-goal-path]').length }
+      })()`)
+      assert.equal(list.ticket, target.id)
+      assert.equal(list.traces, 0)
+      assert.deepEqual(list.shadows, ['none', 'none'])
+      assert.equal(new Set(list.backgrounds).size, 3)
+      assert.ok(list.weights[0] > list.weights[1])
+      assert.notEqual(list.outline, 'none')
+      result.observations.at(-1).list = list
+      await take('list-selection')
       await go(views + ':first-of-type')
       await waitFor('Boolean(' + q('.goal-plan__reader-dock .goal-plan-neighbors') + ')')
       assert.equal(await evaluate(activeTicket), target.id)

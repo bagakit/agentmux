@@ -1572,7 +1572,10 @@ describe('Reading a branching plan', () => {
     expect(buttons().map(button => [button.textContent, button.getAttribute('aria-pressed')])).toEqual([['Graph', 'true'], ['List', 'false']])
     expect(drawn()).toEqual(links)
     const task = () => root.querySelector<HTMLButtonElement>('[data-goal-plan-node="release"] .goal-plan-node__head')!
+    const currentTickets = () => [...root.querySelectorAll<HTMLElement>('[data-goal-plan-node][aria-current="true"]')].map(row => row.dataset.goalPlanNode)
+    expect(currentTickets()).toEqual([])
     await act(async () => task().click())
+    expect(currentTickets()).toEqual(['release'])
     const reader = root.querySelector('.goal-plan__reading')!
     expect(reader.textContent).toContain('Deliver release')
     expect(reader.querySelectorAll('.goal-plan-neighbors button')).toHaveLength(3)
@@ -1586,14 +1589,25 @@ describe('Reading a branching plan', () => {
     expect(drawn()).toEqual([])
     expect(root.querySelectorAll('[data-goal-plan-node]')).toHaveLength(tasks.length)
     expect(task().getAttribute('aria-expanded')).toBe('true')
+    const neighbor = root.querySelector<HTMLButtonElement>('[data-goal-plan-node="ui"] .goal-plan-node__head')!
+    await act(async () => { neighbor.focus(); neighbor.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })) })
+    expect(document.activeElement).toBe(neighbor)
+    expect(currentTickets()).toEqual(['release'])
+    expect(root.querySelector('[data-goal-trace], [data-goal-path]')).toBeNull()
     expect(root.querySelector('.goal-plan__reading')).toBe(reader)
     await act(async () => buttons()[0]!.click())
     expect(drawn()).toEqual(links)
+    expect(currentTickets()).toEqual(['release'])
+    expect(document.activeElement).toBe(neighbor)
+    expect(root.querySelector('[data-goal-trace]')?.getAttribute('data-goal-trace')).toBe('ui')
+    await act(async () => neighbor.blur())
+    expect(root.querySelector('[data-goal-trace]')?.getAttribute('data-goal-trace')).toBe('release')
     expect(task().getAttribute('aria-expanded')).toBe('true')
     expect(root.querySelector('.goal-plan__reading')).toBe(reader)
     expect(root.querySelector('.goal-execution-time')).toBeNull()
     await act(async () => reader.querySelector<HTMLButtonElement>('.goal-plan__reading-header button')!.click())
     expect(document.activeElement).toBe(task())
+    expect(currentTickets()).toEqual([])
   })
 
   it('jumps to a level, follows each direct edge in both directions and returns to the exact Ticket', async () => {
