@@ -48,7 +48,8 @@ export function AutomationWorkbench({
   const [kind, setKind] = useState('')
   const [filters, setFilters] = useState(false)
   const [compact, setCompact] = useState(true)
-  const [target, setTarget] = useState('')
+  const [recipient, setRecipient] = useState<{ key: string; owner: string | undefined }>()
+  const target = recipient?.key ?? ''
   const [day, setDay] = useState('')
   const [selected, setSelected] = useState<string>()
   const [sheet, setSheet] = useState<BatchStart | 'coverage'>()
@@ -134,11 +135,12 @@ export function AutomationWorkbench({
   }, [])
   const changeTarget = useCallback(
     (key: string) => {
-      setTarget(key)
+      const owner = directory.index.targets.get(key)?.row.ref.hostId
+      setRecipient((prior) => prior?.key === key ? prior : { key, owner })
       setSelected(undefined)
       switchView('all')
     },
-    [switchView]
+    [directory.index, switchView]
   )
   function clearFilters() {
     setDay('')
@@ -332,8 +334,7 @@ export function AutomationWorkbench({
                 onChange={(e) => {
                   const host = e.currentTarget.value
                   setHostId(host)
-                  const selected = directory.index.targets.get(target)
-                  if (host && selected && selected.row.ref.hostId !== host) changeTarget('')
+                  if (host && recipient?.owner && recipient.owner !== host) changeTarget('')
                 }}
                 aria-label={t('Host', '主机')}
               >
