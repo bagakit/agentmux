@@ -29,8 +29,10 @@ const definitions = {
     tests: ['provider-hook-environment.test.ts', 'claude-hook-activation.test.ts'],
     mutants: ['ignore-home', 'inherit-unset', 'drop-provider-env', 'core-cwd-relative', 'ignore-gemini-home', 'drop-inspect-unset',
       'ignore-claude-inspection-home', 'ignore-claude-trust-env', 'ignore-grok-home', 'trim-opencode-override'] },
-  runtime: { config: 'vitest.managed-hook-runtime.config.mts', env: 'AGENTMUX_HOOK_RUNTIME_MUTATION', owners: ['managed-hook-runtime.ts'],
+  runtime: { config: 'vitest.managed-hook-runtime.config.mts', env: 'AGENTMUX_HOOK_RUNTIME_MUTATION',
+    owners: ['managed-hook-runtime.ts', 'client.ts', 'agent-session-registry.ts'],
     inputs: ['managed-hook-runtime.ts', 'runtime-paths.ts', 'client.ts', 'agent-session-recovery/lifecycle.ts',
+      'agent-session-registry.ts', 'agent-session-identity.ts', 'ctxmux-run-adapter.ts', 'run-observation.ts',
       'agent-session-recovery/ports.ts', 'agent-provider.ts', 'providers/shared.ts', 'hook-server.ts',
       'providers/claude.ts', 'providers/claude-plugin.ts', 'packages/providers/src/claude/provider.ts', 'packages/providers/src/claude/native-activity.ts', 'providers/codex.ts', 'providers/codex-hook-services.ts', 'packages/providers/src/codex/provider.ts', 'packages/providers/src/codex/launch-hooks.ts'].map(source),
     tests: ['managed-hook-runtime.test.ts', 'launch-scoped-hook-environment.test.ts', 'codex-claude-retained-hook.test.ts',
@@ -99,7 +101,8 @@ function qualify(report, red = false, framework = false) {
     const failed = assertions.filter(item => item.status === 'failed')
     assert(report.numFailedTests > 0 && failed.length > 0, 'Mutation must fail actual assertions')
     assert(failed.every(item => item.failureMessages?.some(message => /AssertionError/.test(message) ||
-      framework && /_Assertion\.__VITEST_RESOLVES__/.test(message) && /managed-hook-runtime\.test\.ts:266/.test(message))),
+      framework && item.title?.includes(definitions.runtime.filters['framework-omitted']) &&
+      /_Assertion\.__VITEST_RESOLVES__/.test(message) && /managed-hook-runtime\.test\.ts:\d+:\d+/.test(message))),
     'Loader, timeout, ENOENT or resource failures are not semantic mutation RED')
   }
   return assertions.filter(item => item.status === (red ? 'failed' : 'passed')).length
@@ -114,7 +117,7 @@ async function loadedOwner(entries, mutation) {
     else assert.equal(entry.loadedSHA256, original, 'Positive owner was changed')
   }
 }
-async function runTests(config, label, mutation, filter, include) {
+async function runTests(config, label, mutation, filter, include, mutationEnv) {
   const loaded = join(evidence, label + '.loaded.jsonl'), reportPath = join(evidence, label + '.json')
   await writeFile(loaded, '')
   const definition = definitions[suite], owners = (definition?.owners ?? ['client.ts']).map(source), wrapper = join(privateRoot, label + '.config.mts')
@@ -122,7 +125,7 @@ async function runTests(config, label, mutation, filter, include) {
     `import{appendFileSync,readFileSync}from'node:fs';import{createHash}from'node:crypto';import{relative}from'node:path';\n` +
     `export default {...base,plugins:[...(base.plugins??[]),{name:'gate-loaded-owner',enforce:'pre',transform(code,id){const path=relative(${JSON.stringify(root)},id.split('?')[0]);if(!${JSON.stringify(owners)}.includes(path))return;const hash=x=>createHash('sha256').update(x).digest('hex');appendFileSync(${JSON.stringify(loaded)},JSON.stringify({path,mutation:${JSON.stringify(mutation ?? null)},originalSHA256:hash(readFileSync(id.split('?')[0])),loadedSHA256:hash(code)})+'\\n')}}],test:{...base.test,${include ? `include:${JSON.stringify(include)},` : ''}passWithNoTests:false}};\n`)
   const code = await command(label, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', wrapper,
-    '--reporter=default', '--reporter=json', '--outputFile=' + reportPath, ...(filter ? ['-t', filter] : [])], mutation ? { [definition.env]: mutation } : {})
+    '--reporter=default', '--reporter=json', '--outputFile=' + reportPath, ...(filter ? ['-t', filter] : [])], mutation ? { [mutationEnv ?? definition.env]: mutation } : {})
   const report = await json(reportPath), count = qualify(report, !!mutation, mutation === 'framework-omitted')
   assert(mutation ? code !== 0 : code === 0, 'Unexpected semantic proof exit')
   assert(!/Unhandled Errors|Unhandled Rejection|Uncaught Exception/i.test(await readFile(join(evidence, label + '.log'), 'utf8')), 'Unhandled process error is not proof')
@@ -205,6 +208,17 @@ try {
       else if (mode === 'positive') await runTests(definition.config, 'publisher')
       else for (const name of definition.mutants) await runTests(definition.config, name, name, definition.filters[name])
       if (mode === 'positive') { await nativeCarriers(); await runTests('vitest.hook-runtime-core.config.mts', 'core-lifecycle') }
+      else {
+        for (const [name, pattern] of Object.entries({
+          'forget-retired-hook-keys': 'rechecks only unresolved launch keys',
+          'accept-live-hook-retirement': 'reclaims a retired launch',
+          'ignore-hook-generation': 'reclaims a retired launch',
+          'ignore-pending-hook-restore': 'reclaims a retired launch',
+          'forget-stop-hook-receipt': 'drains a live Stop',
+          'forget-fenced-hook-receipt': 'retains an unknown creation'
+        })) await runTests('vitest.hook-runtime-core.config.mts', name, name, pattern, undefined, definitions.environment.env)
+        await runTests(definition.config, 'sweep-unrelated-generations', 'sweep-unrelated-generations', 'releases only the confirmed interpreter')
+      }
     } else {
       if (mode === 'positive') await runTests(definition.config, suite)
       else for (const name of definition.mutants) await runTests(definition.config, name, name)

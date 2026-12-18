@@ -1,13 +1,14 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { writeFile } from 'node:fs/promises'
+import { readdir, writeFile } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { parseRpcAgentSession } from "../src/agent-session-codec.js";
 import { parseRpcControlResult } from '../src/rpc-business-codec.js'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { expect, it, vi } from 'vitest'
 import { agentLifecycleOperationIdentity } from "../src/agent-session-identity.js";
+import { decodePreparedRun } from '../src/prepared-run.js'
 import { core, cleanups, fixture, otherRuntime } from './helpers/prepared-resume-fixture.js'
 
 it.each([['file', 'positional-argv'], ['memory', 'positional-argv'], ['file', 'post-launch-only']] as const)('explicit resolution fences the exact missing prepared Start and resumes once without old input: %s %s', async (owner, delivery) => {
@@ -69,6 +70,7 @@ it('explicit resolution redrives the same durable intent after a pre-send owner 
 
 it('explicit resolution consumes a late retained original Start and delivers its unadmitted post-launch input once', async () => {
   const f = await fixture('post-launch-only')
+  const release = vi.spyOn(f.inner.recovery.ports.hooks, 'retireFencedRuntime')
   f.start.mockRejectedValueOnce(new Error('Controlled unknown Start'))
   await expect(f.resume()).rejects.toMatchObject({ code: 'AGENT_RESUME_UNCONFIRMED' })
   const saved = (await f.correlation())!, dispatch = saved.preparedDispatch!, raw = JSON.parse(dispatch.prepared.launch)
@@ -91,6 +93,7 @@ it('explicit resolution consumes a late retained original Start and delivers its
   await vi.waitFor(async () => expect(await f.replay(result.session)).toContain(f.request.prompt))
   await f.client.ensureAgentContinuity(manual)
   expect(f.inputCount()).toBe(1)
+  expect(release).not.toHaveBeenCalled()
 })
 
 it.each([false, true])('explicit resolution records the manual retained relation before settling a first-observed lost ACK: chained=%s', async chained => {
@@ -189,9 +192,17 @@ it('explicit resolution observer cannot release another still executing owner', 
 
 it('explicit resolution retries an already retired key after failed atomic handoff without re-retiring or replaying input', async () => {
   const f = await fixture()
+  f.client.providers.replace({ ...f.provider, catalog: { ...f.provider.catalog, hookStrategy: { kind: 'native', installation: 'launch-carried' } },
+    hook: { ...f.provider.hook, launchCarried: true } })
   f.start.mockRejectedValueOnce(new Error('Unknown original Start'))
   await expect(f.resume()).rejects.toMatchObject({ code: 'AGENT_RESUME_UNCONFIRMED' })
   const old = (await f.correlation())!, retire = vi.spyOn(f.inner.kernel, 'retirePreparedStart')
+  const binding = f.inner.pendingLifecycleBindings.get(old.operationId)
+  expect(binding).toBeDefined()
+  const node = decodePreparedRun(old.preparedDispatch!.prepared).request.env.AGENTMUX_HOOK_NODE!
+  expect(node).toContain(join(f.inner.hookInstaller.stateDirectory, 'hook-runtime', 'interpreters'))
+  const references = join(dirname(node), 'references'), original = await readdir(references)
+  expect(original).toHaveLength(1)
   vi.spyOn(f.store, 'handoffResumeResolution').mockRejectedValueOnce(new Error('Controlled durable handoff rejected'))
   const manual = { agentSessionId: f.previous.agentSessionId, expectedRun: f.previous.run, operationId: 'handoff-retry', trigger: 'manual', args: f.request.args, env: f.request.env }
   const pending = await f.client.ensureAgentContinuity(manual)
@@ -199,8 +210,19 @@ it('explicit resolution retries an already retired key after failed atomic hando
   expect((await f.correlation())?.operationId).toBe(old.operationId)
   expect(await f.inner.kernel.observePreparedStartRetirement(old.operationId, old.preparedDispatch!.runtime)).toMatchObject({ outcome: 'retired' })
   expect(f.start).toHaveBeenCalledTimes(1)
+  expect(f.inner.pendingLifecycleBindings.get(old.operationId)).toBe(binding)
+  expect(await readdir(references)).toContain(original[0])
   const result = await f.client.ensureAgentContinuity(manual)
   expect(result.kind).toBe('resumed'); expect(retire).toHaveBeenCalledTimes(1); expect(f.start).toHaveBeenCalledTimes(2); expect(f.inputCount()).toBe(0)
+  const successor = await f.inner.kernel.inspectRetainedStart(agentLifecycleOperationIdentity('resume', manual.agentSessionId, manual.operationId))
+  expect(decodePreparedRun(successor?.prepared).request.env.AGENTMUX_HOOK_NODE).toBe(node)
+  await vi.waitFor(async () => {
+    expect(f.inner.pendingLifecycleBindings.has(old.operationId)).toBe(false)
+    const held = await readdir(references)
+    expect(held).toHaveLength(1)
+    expect(held).not.toContain(original[0])
+  })
+  if (result.kind === 'resumed') await f.write(result.session)
 })
 
 it('explicit resolution after atomic handoff never resends unknown successor and requires a new manual intent', async () => {
@@ -208,6 +230,7 @@ it('explicit resolution after atomic handoff never resends unknown successor and
   f.start.mockRejectedValueOnce(new Error('Unknown original Start'))
   await expect(f.resume()).rejects.toMatchObject({ code: 'AGENT_RESUME_UNCONFIRMED' })
   const retire = vi.spyOn(f.inner.kernel, 'retirePreparedStart'), handoff = f.store.handoffResumeResolution.bind(f.store)
+  const release = vi.spyOn(f.inner.recovery.ports.hooks, 'retireFencedRuntime')
   vi.spyOn(f.store, 'handoffResumeResolution').mockImplementationOnce(async (...args: any[]) => { await handoff(...args); throw new Error('Lost committed handoff acknowledgement before Start') })
   const manual = { agentSessionId: f.previous.agentSessionId, expectedRun: f.previous.run, operationId: 'handoff-unknown', trigger: 'manual', args: f.request.args, env: f.request.env }
   const first = await f.client.ensureAgentContinuity(manual)
@@ -218,11 +241,14 @@ it('explicit resolution after atomic handoff never resends unknown successor and
   if (process.env.AGENTMUX_TEST_RESOLUTION_HANDOFF_RECEIPT) await writeFile(process.env.AGENTMUX_TEST_RESOLUTION_HANDOFF_RECEIPT, JSON.stringify(canonical))
   const successor = await f.store.readLifecycleReservation(f.previous.agentSessionId)
   expect(successor?.operationId).toBe(first.continuity?.resolution?.continuedBy?.creationKey)
+  if (successor?.kind !== 'resume' || !successor.preparedDispatch) throw Error('Expected the durable successor dispatch')
   const retry = await f.client.ensureAgentContinuity(manual)
   expect(retry.kind).toBe('pending'); expect(f.start).toHaveBeenCalledTimes(1); expect(retire).toHaveBeenCalledTimes(1)
+  expect(release).not.toHaveBeenCalled()
   const continued = await f.client.ensureAgentContinuity({ ...manual, operationId: 'new-successor-resolution' })
   expect(continued.kind).toBe('resumed'); expect(f.start).toHaveBeenCalledTimes(2); expect(retire).toHaveBeenCalledTimes(2)
   expect(continued.continuity?.resolution).toMatchObject({ originalOperationId: manual.operationId, originalCreationKey: successor!.operationId, outcome: 'retired' })
+  expect(release).toHaveBeenCalledExactlyOnceWith(successor.preparedDispatch.runtime.runtimeId, successor.operationId)
   expect(f.inputCount()).toBe(0)
 })
 
@@ -393,6 +419,7 @@ it.skipIf(!process.env.AGENTMUX_TEST_DURABLE_RESUME_ENTRY)('explicit resolution 
 
 it('explicit resolution leaves an independent healthy Session and its real input usable while pending and after handoff', async () => {
   const f = await fixture()
+  const release = vi.spyOn(f.inner.recovery.ports.hooks, 'retireFencedRuntime')
   const healthy = await f.client.createAgent({ agentSessionId: 'independent-healthy', createOperationId: 'healthy-create', providerId: f.provider.id, executorId: 'configured-resume', workspacePath: f.root,
     commandOverride: process.execPath, args: f.request.args, injectAgentMuxGuide: false })
   await f.write(healthy)
@@ -401,6 +428,7 @@ it('explicit resolution leaves an independent healthy Session and its real input
   vi.spyOn(f.inner.kernel, 'observePreparedStartRetirement').mockRejectedValueOnce(new Error('Resolution observation temporarily unavailable'))
   const manual = { agentSessionId: f.previous.agentSessionId, expectedRun: f.previous.run, operationId: 'isolated-resolution', trigger: 'manual', args: f.request.args, env: f.request.env }
   expect((await f.client.ensureAgentContinuity(manual)).kind).toBe('pending')
+  expect(release).not.toHaveBeenCalled()
   await f.write(healthy)
   expect((await f.client.ensureAgentContinuity(manual)).kind).toBe('resumed')
   await f.write(healthy)
@@ -413,6 +441,7 @@ it('explicit resolution retains a refused successor while preserving the predece
   const f = await fixture()
   f.start.mockRejectedValueOnce(new Error('Unknown original Start'))
   await expect(f.resume()).rejects.toMatchObject({ code: 'AGENT_RESUME_UNCONFIRMED' })
+  const original = (await f.correlation())!, release = vi.spyOn(f.inner.recovery.ports.hooks, 'retireFencedRuntime')
   const successorKey = agentLifecycleOperationIdentity('resume', f.previous.agentSessionId, 'handoff-not-applied')
   f.start.mockImplementationOnce(async (_request: unknown, operationId: string) => {
     throw new core.AgentMuxError('Controlled Runtime refusal before any process', 'CTXMUX_io', undefined, undefined, undefined,
@@ -421,6 +450,7 @@ it('explicit resolution retains a refused successor while preserving the predece
   const manual = { agentSessionId: f.previous.agentSessionId, expectedRun: f.previous.run, operationId: 'handoff-not-applied', trigger: 'manual', args: f.request.args, env: f.request.env }
   const result = await f.client.ensureAgentContinuity(manual)
   expect(f.start).toHaveBeenCalledTimes(2); expect(f.start.mock.calls[1]![1]).toBe(successorKey)
+  expect(release).toHaveBeenCalledExactlyOnceWith(original.preparedDispatch!.runtime.runtimeId, original.operationId)
   expect(result).toMatchObject({ kind: 'unavailable', reason: 'start-not-applied', continuity: { kind: 'unavailable', errorCode: 'CTXMUX_io', resolution: { outcome: 'retired' } } })
   const saved = (await f.store.readMetadata(f.previous.agentSessionId))!
   expect(saved.continuity).toMatchObject({ errorCode: 'CTXMUX_io', error: expect.stringContaining('Controlled Runtime refusal') })

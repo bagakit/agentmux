@@ -8,6 +8,18 @@ const root = resolve(import.meta.dirname, '../../..')
 const { source: identitySource } = await bundleIdentityRuntime()
 const mutation = process.env.AGENTMUX_HOOK_ENVIRONMENT_MUTATION
 const mutants: Record<string, [string, string, string]> = {
+  'forget-retired-hook-keys': ['packages/core/src/agent-session-registry.ts',
+    'for (const rows of [this.sessions, this.retiredAgentSessions])', 'for (const rows of [this.sessions])'],
+  'accept-live-hook-retirement': ['packages/core/src/client.ts',
+    "retained.runtime.runtimeId !== runtimeId || retained.run.state.type !== 'exited' ||", 'retained.runtime.runtimeId !== runtimeId ||'],
+  'ignore-hook-generation': ['packages/core/src/managed-hook-runtime.ts',
+    'node && interpreterDirectory(parent, node)', 'paths[0]'],
+  'forget-stop-hook-receipt': ['packages/core/src/client.ts',
+    'stopEpoch === this.connectionEpoch && run?.state.type', 'false && run?.state.type'],
+  'forget-fenced-hook-receipt': ['packages/core/src/client.ts',
+    'this.retireFencedHookRuntime(fence.runtime.runtimeId, closed.operationId)', ''],
+  'ignore-pending-hook-restore': ['packages/core/src/client.ts',
+    'this.pendingLifecycleBindings.has(operationId) || this.hookRestorations.has(runId)', 'this.pendingLifecycleBindings.has(operationId)'],
   'ignore-home': ['packages/core/src/providers/execution-environment.ts',
     'return executionEnvironmentValue(env, key) ?? userInfo().homedir', 'return userInfo().homedir'],
   'inherit-unset': ['packages/core/src/providers/execution-environment.ts',

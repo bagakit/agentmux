@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { existsSync } from 'node:fs'
 import { lstat, mkdir, readdir } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
@@ -43,8 +44,8 @@ function failInstallation(client: AgentMuxClient) {
     new AgentMuxError('Private plugin directory cannot be written.', 'HOOK_TARGET_UNPARSEABLE'))
 }
 
-async function launchFixture() {
-  const f = await rpcOwnerFixture(['original'], undefined, () => ({
+async function launchFixture(ids = ['original']) {
+  const f = await rpcOwnerFixture(ids, undefined, () => ({
     providerId: 'claude', executorId: 'claude',
     nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'private-native' }
   }))
@@ -63,7 +64,56 @@ async function launchFixture() {
   const create = (id = 'fresh') => client.createAgent({ providerId: 'claude', executorId: 'claude', workspacePath: f.root,
     injectAgentMuxGuide: false, agentSessionId: id, createOperationId: `create-${id}` })
   const resume = () => client.resumeAgent({ agentSessionId: 'original', operationId: 'resume-original', prompt: 'continue' })
-  return { inner, adapter, create, resume, starts, startPrepared }
+  return { client, store: f.store, run: f.run, inner, adapter, create, resume, starts, startPrepared }
+}
+
+async function hookReferenceFixture() {
+  const { client, store, inner, adapter, create, startPrepared } = await launchFixture([])
+  vi.spyOn(adapter, 'prepareStop').mockImplementation(async (runId, operationKey = randomUUID()) =>
+    ({ runId, operationKey, daemonInstance: adapter.creationRuntimeIdentity().instanceId }))
+  const launch = async (id: string) => {
+    const session = await create(id)
+    const [request, key, runtime] = startPrepared.mock.calls.at(-1)!
+    const node = request.env.AGENTMUX_HOOK_NODE!
+    expect(node).toContain('/hook-runtime/interpreters/managed-')
+    const transport = new CtxmuxRunAdapter()
+    Object.assign(transport, { client: { status: async (id: string) => ({
+      id, spec: request, current_size: request.initial_size, pid: null, backend: { type: 'native' },
+      state: { type: 'exited', code: 0, signal: null }, latest_output_bytes: 0, first_available_byte: 0,
+      applied_input_bytes: 0, native_service: null
+    }) } })
+    const exited = await transport.status(session.run.runId)
+    expect(exited).toMatchObject({ lifecycleOperationId: key, managedHookNode: node })
+    const retained = (env: Record<string, string> = {}) => {
+      const createOperationId = env.AGENTMUX_LIFECYCLE_OPERATION_ID ?? key
+      return { runtime: runtime!, run: exited, prepared: { createOperationId, workspacePath: session.workspacePath,
+        launch: JSON.stringify({ createOperationId, request: { ...request, env: { ...request.env, ...env } } }) } }
+    }
+    const stop = () => client.stopAgent(id, session.run, { operationId: `stop-${id}` })
+    return { key, node, references: join(dirname(node), 'references'), exited, retained, stop }
+  }
+  const retire = async (id: string) => {
+    const original = await launch(id)
+    vi.mocked(adapter.status).mockRejectedValueOnce(new AgentMuxError('Run unavailable', 'CTXMUX_run_not_found'))
+    expect((await original.stop()).runtime.observed).toBe('not-found')
+    expect((await store.readRetiredAgentSession(id))?.nativeCreationKeys?.keys).toContain(original.key)
+    return original
+  }
+  const inspect = vi.spyOn(adapter, 'inspectRetainedStart').mockResolvedValue(null)
+  const list = vi.spyOn(adapter, 'list').mockResolvedValue([])
+  const reclaim = vi.spyOn(managedRuntime, 'reclaimManagedHookInterpreters')
+  const reconnect = async () => {
+    inspect.mockClear()
+    list.mockClear()
+    reclaim.mockClear()
+    client.disconnect()
+    await client.connect()
+    for (const [, scope] of list.mock.calls) expect((await scope?.targets)?.runIds).toEqual(new Set())
+    expect(reclaim).toHaveBeenCalledOnce()
+    await reclaim.mock.results[0]!.value
+    return inspect.mock.calls.map(([key]) => key).sort()
+  }
+  return { launch, retire, reconnect, inspect, adapter, inner }
 }
 
 describe('public Agent lifecycle carries launch-scoped Hook environment to Runtime', () => {
@@ -235,7 +285,7 @@ describe('public Agent lifecycle carries launch-scoped Hook environment to Runti
     expect(path).toContain('/hook-runtime/interpreters/managed-')
     expect(starts[1]!.env.AGENTMUX_HOOK_NODE).toEqual(path)
     const terminal = (id: string, index: number): CtxmuxAdapterRun => ({
-      ...f.run(id), lifecycleOperationId: starts[index]!.env.AGENTMUX_LIFECYCLE_OPERATION_ID!,
+      ...f.run(id), lifecycleOperationId: starts[index]!.env.AGENTMUX_LIFECYCLE_OPERATION_ID!, managedHookNode: path,
       state: { type: 'exited', code: 0, signal: null }
     })
     const reclaim = vi.spyOn(managedRuntime, 'reclaimManagedHookInterpreters')
@@ -248,6 +298,99 @@ describe('public Agent lifecycle carries launch-scoped Hook environment to Runti
     await vi.waitFor(async () => { await expect(lstat(path)).rejects.toMatchObject({ code: 'ENOENT' }) })
     expect(client.agentSession(a.agentSessionId).run).toEqual(a.run)
     expect(client.agentSession(b.agentSessionId).run).toEqual(b.run)
+  })
+
+  it('reclaims a retired launch on reconnect only with its exact exited Start and interpreter generation', async () => {
+    const { retire, reconnect, inspect, inner } = await hookReferenceFixture()
+    const original = await retire('offline')
+    const markers = await readdir(original.references)
+    expect(markers).toHaveLength(1)
+    const parent = dirname(dirname(original.node))
+    const other = join(parent, `managed-${'0'.repeat(64)}-${randomUUID()}`, 'references', markers[0]!)
+    await mkdir(other, { recursive: true })
+    const proof = original.retained()
+    for (const result of [null, { ...proof, runtime: { ...proof.runtime, runtimeId: 'other-runtime' } },
+      { ...proof, run: { ...proof.run, lifecycleOperationId: 'other-operation' } },
+      original.retained({ AGENTMUX_LIFECYCLE_OPERATION_ID: 'other-operation' }),
+      original.retained({ AGENTMUX_AGENT_SESSION_ID: 'other-session' }),
+      original.retained({ AGENTMUX_HOOK_NODE: join(parent, 'other-generation', 'node') }),
+      { ...proof, run: { ...proof.run, state: { type: 'running' as const } } },
+      { ...proof, run: { ...proof.run, state: { type: 'interrupted' as const, reason: 'daemon_restart' } } }]) {
+      inspect.mockResolvedValue(result)
+      expect(await reconnect()).toEqual([original.key])
+      expect(existsSync(join(original.references, markers[0]!))).toBe(true)
+    }
+    inspect.mockResolvedValue(proof)
+    inner.hookRestorations.set(proof.run.runId, { pending: Promise.resolve() })
+    expect(await reconnect()).toEqual([original.key])
+    expect(existsSync(join(original.references, markers[0]!))).toBe(true)
+    inner.hookRestorations.delete(proof.run.runId)
+    expect(await reconnect()).toEqual([original.key])
+    await expect(lstat(dirname(original.node))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(existsSync(other)).toBe(true)
+  })
+
+  it('retains an unknown creation until the original Start fence is committed', async () => {
+    const { client, store, adapter, startPrepared, create } = await launchFixture([])
+    startPrepared.mockRejectedValueOnce(new AgentMuxError('Start is unknown', 'CONTROL_UNAVAILABLE', undefined,
+      { disposition: 'unknown', confirmedInputBytes: null }))
+    vi.spyOn(adapter, 'inspectPreparedStart').mockResolvedValue(null)
+    await expect(create('fenced')).rejects.toMatchObject({ code: 'AGENT_CREATION_UNCONFIRMED' })
+    const [request, key, runtime] = startPrepared.mock.calls[0]!
+    const node = request.env.AGENTMUX_HOOK_NODE!
+    const control = { createOperationId: 'create-fenced', agentSessionId: 'fenced', operationId: 'seal-original' }
+    const observe = vi.spyOn(adapter, 'observePreparedStartRetirement').mockRejectedValueOnce(new Error('missing fence'))
+    await expect(client.resolveAgentCreation(control)).rejects.toThrow('missing fence')
+    await expect(lstat(node)).resolves.toBeDefined()
+    observe.mockResolvedValue({ runtime: runtime!, outcome: 'retired' })
+    await client.resolveAgentCreation(control)
+    expect((await store.loadClosedCreation('fenced'))?.creationResolution?.receipt).toMatchObject({
+      outcome: 'fenced', originalCreationKey: key, runtimeId: runtime!.runtimeId
+    })
+    await vi.waitFor(() => expect(existsSync(node)).toBe(false))
+    expect(startPrepared).toHaveBeenCalledOnce()
+  })
+
+  it('rechecks only unresolved launch keys when retired Runs shared an interpreter', async () => {
+    const { retire, reconnect, inspect } = await hookReferenceFixture()
+    const first = await retire('first'), second = await retire('second')
+    expect(second.node).toBe(first.node)
+    expect(await readdir(first.references)).toHaveLength(2)
+    inspect.mockImplementation(async key => key === first.key ? first.retained() : null)
+    expect(await reconnect()).toEqual([first.key, second.key].sort())
+    expect(await readdir(second.references)).toHaveLength(1)
+    await expect(lstat(second.node)).resolves.toBeDefined()
+    inspect.mockResolvedValue(second.retained())
+    expect(await reconnect()).toEqual([second.key])
+    await expect(lstat(second.node)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await reconnect()).toEqual([])
+  })
+
+  it('drains a live Stop before releasing its reference and preserves a concurrent launch in the same generation', async () => {
+    const { launch, adapter, inner } = await hookReferenceFixture()
+    const first = await launch('stopping')
+    const markers = await readdir(first.references)
+    expect(markers).toHaveLength(1)
+    let release!: () => void
+    const drain = new Promise<void>(resolve => { release = resolve })
+    const close = vi.spyOn(inner.hookBindings.get(first.exited.runId), 'close').mockReturnValue(drain)
+    vi.mocked(adapter.status).mockResolvedValueOnce({ ...first.exited, state: { type: 'running' } })
+    vi.mocked(adapter.stop).mockResolvedValueOnce({ disposition: 'graceful', run: first.exited })
+    const stopping = first.stop()
+    let receipt
+    try {
+      await vi.waitFor(() => expect(close).toHaveBeenCalled())
+      const peer = await launch('concurrent')
+      expect(peer.node).toBe(first.node)
+      expect(await readdir(first.references)).toHaveLength(2)
+    } finally { release(); receipt = await stopping }
+    expect(receipt.runtime).toEqual({ observed: 'running', stop: 'graceful' })
+    await vi.waitFor(async () => {
+      const remaining = await readdir(first.references)
+      expect(remaining).toHaveLength(1)
+      expect(remaining).not.toContain(markers[0])
+    })
+    await expect(lstat(first.node)).resolves.toBeDefined()
   })
 
   it.each([false, true])('reopen preserves the original Claude identity and starts with installation failed=%s', async failed => {
