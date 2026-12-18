@@ -18,6 +18,14 @@ directories and worktrees. `topicZoneIds` includes displayed references.
 `ownedTopicZoneIds` identifies confirmed ownership. If an older response omits
 these lists, inspect the original Zone and its owner before changing anything.
 
+Sharing or removing a display keeps the original Topic owner. If that owner
+loses its binding, ownership stays unconfirmed until the original binding
+can be verified again. Keep the original Zone and `projectTopic` unchanged
+in `space apply` and `space commit`. On `PROJECT_TOPIC_AUTHORITY_CONFLICT`,
+read `project ls` and `space state` again. Preserve the pending layout edit.
+Use `space project-topic` for a directory Topic or `topic move` for a managed
+Topic after confirming the original owner, intended change and revision.
+
 Use `project ls --materials` to include each Topic's folder (`path`) and opening
 document (`overview`) in `materials`.
 Both paths are relative to the original Zone, even when the project displays
