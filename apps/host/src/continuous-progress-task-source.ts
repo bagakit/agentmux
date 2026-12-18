@@ -183,7 +183,8 @@ function decideGoalPlanProgress(prefix: string, goal: GoalProgressRecord, projec
     const attempt = item.delegation
     if (attempt && (next.kind === 'observe' || next.kind === 'wait' && next.phase !== 'handed-off')) {
       const observed = feedback.get(JSON.stringify([attempt.operationId, delegationWorkerHostId(attempt), attempt.workerAgentSessionId, attempt.workerRunId]))
-      if (observed && (next.kind === 'observe' || observed.phase === 'ended' || observed.kind === 'inspect-report')) next = observed
+      if (observed && (next.kind === 'observe' || observed.phase === 'ended' || observed.kind === 'inspect-report' ||
+          next.phase === 'waiting-external' && observed.kind === 'recover')) next = observed
     }
     // A pending choice leaves independent reports actionable. It cannot authorize another assignment.
     if (pendingId && next.kind !== 'collect' && next.kind !== 'review' && next.kind !== 'inspect-review' && next.kind !== 'inspect-report') return []
