@@ -4,7 +4,6 @@ import { useMobileAgentReferences } from './use-mobile-agent-references'
 import { clearSelectionForReadingNavigation, hasReadingSelection, observeReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import type { ConversationReadingGeometry } from '@agentmux/client-ui/conversation-body-work'
 import { MobileDeliveryDetails } from './MobileDeliveryDetails'
-import { isOriginalInputWaitStopped } from '@agentmux/client-ui/message-delivery-presentation'
 import { originalInputAcceptance } from '@agentmux/core/input-receipt-projection'
 import { postureChoice, postureControlDigest, postureReceiptMatches, type PostureChoice } from '@agentmux/core/agent-posture'
 import { projectSessionInputs } from '@agentmux/core/conversation'
@@ -246,7 +245,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   mainObservation.current = moteMain
   const moteMainIssue = moteDirectAgent ? undefined : mobileMoteMainInputIssue(moteDialogue?.page?.main, moteTarget, agentSessionId, Boolean(moteDialogue?.unavailable))
     ?? ((moteTarget || moteDirectAgent === false) && !moteMain ? '主对话角色还没核对。可以重新核对，或从 Threads 打开之前的 Agent。' : undefined)
-  const { draftKey, textDraftKey, draft, attemptKey, attempt, conflicts, available, diagnostics, setDraft, submit, sendBodyOnly, confirmedAttachmentPrompt, retryOriginalPrompt, checkOriginalPrompt, stopManualInput, preparing, preparationIssue, preparationDetail,
+  const { draftKey, textDraftKey, draft, attemptKey, attempt, conflicts, available, diagnostics, setDraft, submit, sendBodyOnly, confirmedAttachmentPrompt, promptActions, preparing, preparationIssue, preparationDetail,
     historyLocalEntries, retainedAttempts, sessionAttempts, promptWasRefused, hasAnyPreparation, isDispatchedPrompt, hasPendingAction, cancelPendingAction, cancelPreparation } = useMobilePromptController({ local, textDraft: composer?.text,
       isTextTargetCurrent: composer ? () => composer.sourceCurrent(composerSource) : undefined,
       client, agentSessionId, draftScope, moteSource, moteMain, ...(moteThreadClient ? { moteThreadClient } : {}), moteMainIssue, moteDirectAgent, onRolloverRequired: onMoteRolloverRequired, threadNavigationRevision: moteThreadNavigationRevision, ...(onMoteThreadSetup ? { onThreadSetup: onMoteThreadSetup } : {}),
@@ -598,7 +597,8 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     const receipt = original.inputReceipt
     const waiting = receipt?.control.waiting
     const accepted = originalInputAcceptance(receipt)
-    const canStop = !accepted && receipt?.persistence === 'confirmed' && receipt.status === 'waiting' && !isOriginalInputWaitStopped(receipt, original.manualInput?.stopReceipt)
+    const actions = promptActions(key, original)
+    const canStop = !accepted && receipt?.persistence === 'confirmed' && receipt.status === 'waiting' && !actions.stopped
     const canResend = receipt?.persistence === 'confirmed' && receipt.status === 'not-applied'
     const failure = waiting?.phase === 'native-environment' ? waiting.observation?.failure : waiting?.failure
     const signature = JSON.stringify([key, original.operationId, original.phase, original.phase === 'confirmed' ? original.logId ?? null : null,
@@ -608,6 +608,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       for (const item of [...set]) if (item.includes(JSON.stringify(original.operationId))) set.delete(item)
     })
     const checkOnly = originalPromptNeedsCheck(original)
+    const retry = accepted || original.phase === 'confirmed' || checkOnly ? undefined : () => { clearDismissedForOperation(); void actions.retry() }
     const controlledManual = Boolean(original.manualInput && (receipt || original.phase === 'sending' || checkOnly))
     const log = original.logId ? diagnostics.get(original.logId) : undefined
     const diagnostic = { error: failure ?? log?.record.error ?? (original.message || undefined), logId: original.logId, log,
@@ -634,12 +635,13 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
             {original.phase === 'sending' && !original.inputReceipt ? <p role="status">正在保存这条消息…</p>
               : original.phase === 'confirmed' && !original.inputReceipt ? <p role="status">之前的输入已送达，最新状态还没读到。这不代表任务已完成。</p>
               : <MobileDeliveryDetails key={original.operationId} body={original.draft} {...diagnostic}
-                onRetry={accepted || original.phase === 'confirmed' || checkOnly ? undefined : () => { clearDismissedForOperation(); void retryOriginalPrompt(key) }}
+                onRetry={actions.stopped ? undefined : retry}
                 originalActions={<>
-                  {checkOnly ? <button type="button" onClick={() => { void checkOriginalPrompt(key) }}>核对原输入</button> : null}
-                  {canStop ? <button type="button" onClick={() => { void stopManualInput(key, original) }}>
-                    {original.manualInput!.stopIntent && !original.manualInput!.stopReceipt ? '重试停止等待' : '停止等待'}</button> : null}
-                  {canResend ? <button type="button" onClick={() => { clearDismissedForOperation(); void submit(true, original, key) }}>重新发送</button> : null}
+                  {actions.stopped && retry ? <button type="button" onClick={retry}>恢复原投递</button> : null}
+                  {checkOnly ? <button type="button" onClick={() => { void actions.check() }}>核对原输入</button> : null}
+                  {canStop ? <button type="button" onClick={() => { void actions.stop() }}>
+                    {original.manualInput?.stopIntent?.ref.waitGeneration === receipt.ref.waitGeneration && original.manualInput.stopIntent.cancelOperationId !== original.manualInput.stopReceipt?.cancelOperationId ? '重试停止等待' : '停止等待'}</button> : null}
+                  {canResend ? <button type="button" onClick={() => { clearDismissedForOperation(); void actions.resend() }}>重新发送</button> : null}
                   {key !== attemptKey && <ContentCopyButton text={original.draft} identity={original.operationId} label="复制正文" actionLabel="复制正文" />}
                   {onShowTerminal ? <button type="button" onClick={onShowTerminal}>终端</button> : null}
                 </>}
@@ -652,7 +654,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
               ? original.phase === 'unknown' ? '之前的消息还没确认送达' : '之前的消息没有发送'
               : original.phase === 'unknown' ? '发送结果未确认 · 草稿已保留' : '尚未发送 · 草稿已保留'}</span>
             {original.phase !== 'sending' ? <div className="mobile-send-status__actions">
-              <button type="button" onClick={() => { clearDismissedForOperation(); void retryOriginalPrompt(key) }}>{original.movedToDraft ? '核对原输入' : (original.moteMain || original.mainThread) ? originalMainQuestionNotStarted(original) ? '发送这条消息' : '核对主对话消息' : promptWasRefused(original) ? '重新发送' : key === attemptKey ? '重试发送' : '重试这条消息'}</button>
+              <button type="button" onClick={() => { clearDismissedForOperation(); void actions.retry() }}>{original.movedToDraft ? '核对原输入' : (original.moteMain || original.mainThread) ? originalMainQuestionNotStarted(original) ? '发送这条消息' : '核对主对话消息' : promptWasRefused(original) ? '重新发送' : key === attemptKey ? '重试发送' : '重试这条消息'}</button>
               <button type="button" onClick={() => { void reading.refresh() }}>刷新</button>
               <button type="button" className="mobile-send-status__dismiss" aria-label="关闭操作说明" title="关闭操作说明" onClick={() => updateDismissed(set => set.add(signature))}>收起</button>
             </div> : null}

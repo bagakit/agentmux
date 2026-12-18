@@ -160,6 +160,7 @@
 .mobile-retained-prompts { margin: 4px 6px; color: var(--text-3); font-size: var(--fs-meta); }
 .mobile-retained-prompts > summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
 .mobile-retained-prompts[open] { max-height: min(36dvh, 280px); overflow: auto; overscroll-behavior: contain; }
+.mobile-retained-prompts .mobile-delivery-details__content { max-height: min(calc(36dvh - 48px), 220px); }
 .mobile-send-status summary:not(.mobile-delivery-details > summary) { display: flex; align-items: center; gap: 8px; color: var(--text-3); }
 .mobile-message-tools__attempts { display: grid; gap: 8px; margin-bottom: 10px; }
 .mobile-message-tools__attempt { display: grid; gap: 4px; }
