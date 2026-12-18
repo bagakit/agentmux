@@ -1824,7 +1824,7 @@ export async function registerIpc(args: {
   handleWithEvent('spatial:inspectOperation', (_event, input: import('@agentmux/core').AgentMuxRpcParams<'space.inspect'>, expectedRuntimeId?: string) =>
     callSpatialOwner('space.inspect', input, expectedRuntimeId))
   handleWithEvent('spatial:commit', (_event, input: import('@agentmux/core/spatial-graph').AgentMuxSpatialCommit) =>
-    ipcResult(() => spatialState.commit(input)))
+    ipcResult(() => spatialState.commitLayout(input)))
   handleWithEvent('spatial:renameLabel', async (event, input: import('@agentmux/core/spatial-graph').AgentMuxDisplayLabelMutation) => {
     if (!input || Object.keys(input).some(key => !['operationId', 'target', 'value', 'source', 'expectedNameRevision'].includes(key)) ||
         !input.target || !['agent-session', 'tab', 'zone'].includes(input.target.kind)) throw new Error('An exact supported label mutation is required.')

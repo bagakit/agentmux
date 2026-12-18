@@ -1033,7 +1033,10 @@ export class AgentMuxSpatialStateStore {
   async commitSpaceEdit(input: AgentMuxSpatialCommit): Promise<AgentMuxSpatialState> {
     return this.commitGraph(input, 'space');
   }
-  private async commitGraph(input: AgentMuxSpatialCommit, writer: 'space' | 'owner'): Promise<AgentMuxSpatialState> {
+  async commitLayout(input: AgentMuxSpatialCommit): Promise<AgentMuxSpatialState> {
+    return this.commitGraph(input, 'layout');
+  }
+  private async commitGraph(input: AgentMuxSpatialCommit, writer: 'space' | 'layout' | 'owner'): Promise<AgentMuxSpatialState> {
     if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)
       invalid('An exact nonnegative expected revision is required.');
     if (input.removedProjectGroupIds !== undefined && (!Array.isArray(input.removedProjectGroupIds) ||
@@ -1057,7 +1060,7 @@ export class AgentMuxSpatialStateStore {
         if (key.startsWith('owned:') || key === TAKEOVER_CANCELLATION_RESOURCE) graph.resources[key] = value;
       }
       if (current) retainFolderDirectoryIdentity(graph,current.graph);
-      if (current && writer === 'space') retainProjectTopicAuthority(current.graph, graph);
+      if (current && writer !== 'owner') retainProjectTopicAuthority(current.graph, graph, writer);
       if (current) retainAdmittedAgentIdentity(graph, current.graph);
       const groupIds = new Set(graph.projectGroups?.map(group => group.groupId));
       const removedGroupIds = new Set(input.removedProjectGroupIds ?? []);

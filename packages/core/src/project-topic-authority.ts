@@ -53,7 +53,7 @@ function retainImplicitOwners(previous: ProjectGraph, graph: ProjectGraph, impli
   }
 }
 
-export function retainProjectTopicAuthority(previous: ProjectGraph, graph: ProjectGraph): void {
+export function retainProjectTopicAuthority(previous: ProjectGraph, graph: ProjectGraph, writer: 'space' | 'layout' = 'space'): void {
   const zones = new Map(graph.zones.map(zone => [zone.zoneId, zone]))
   const references = new Map<string, string>()
   const implicit = new Set<string>()
@@ -64,6 +64,7 @@ export function retainProjectTopicAuthority(previous: ProjectGraph, graph: Proje
     const key = 'zone:' + zoneId
     const prior = previous.resources[key], proposed = graph.resources[key]
     const before = descriptor(prior), after = descriptor(proposed)
+    if (writer === 'layout' && !original.projectTopic && !zone?.projectTopic && !hasTopicIdentity(before)) continue
     if (!original.projectTopic && !zone?.projectTopic && !hasTopicIdentity(before) && !hasTopicIdentity(after)) {
       if (original.kind === 'home' && prior !== undefined) {
         if (proposed === undefined) graph.resources[key] = prior
@@ -89,7 +90,7 @@ export function retainProjectTopicAuthority(previous: ProjectGraph, graph: Proje
       if (Object.keys(before).some(field => !Object.hasOwn(after, field))) graph.resources[key] = { ...before, ...after }
     }
   }
-  for (const zone of zones.values())
+  if (writer === 'space') for (const zone of zones.values())
     if (zone.projectTopic || hasTopicIdentity(descriptor(graph.resources['zone:' + zone.zoneId]))) conflict(zone.zoneId)
   retainImplicitOwners(previous, graph, implicit, references)
   checkOriginalSpaces(previous, graph, references)
