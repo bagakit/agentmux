@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ctxmuxOwnerReceiptPath } from '../src/runtime-paths.js'
+import { CTXMUX_VERSION } from '../src/ctxmux-run-adapter.js'
 import { RemoteCoreUpgradeManager, remoteCoreUpgradeTargetDigest, type RemoteCoreUpgradeHost } from '../src/remote-core-upgrade.js'
 import { INSPECT_CORE_OWNER, READ_CORE_MAINTENANCE, OWNER_GONE, STAGE_CORE, START_CORE, SELECT_CORE_RELEASE, REPLACE_NATIVE } from '../src/remote-core-upgrade-programs.js'
 import { parseRemoteCoreUpgradeCheck } from '../src/remote-core-upgrade-codec.js'
@@ -22,7 +23,7 @@ async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'core-upgrade-')); directories.push(root)
   const archivePath = join(root, 'archive.tar.gz'); await writeFile(archivePath, 'offline-candidate')
   const effects: string[] = []
-  const native = { instanceId: 'native-original', processId: 202, buildIdentity: 'ctxmuxd/0.1.0', protocolVersion: PROTOCOL_VERSION }
+  const native = { instanceId: 'native-original', processId: 202, buildIdentity: `ctxmuxd/${CTXMUX_VERSION}`, protocolVersion: PROTOCOL_VERSION }
   let owner = { runtimeId: 'runtime', ownerInstanceId: 'original', protocolVersion: 2 as const, processId: 101, ctxmux: native, availability: 'connected' as const }
   let launch = { node: fixturePath("original/bin/node"), cli: fixturePath("original/core/dist/headless-runtime-cli.js"), cwd: fixturePath("original/work"), processId: 101, startTicks: '1234',
     env: { HOME: fixturePath("scope/home"), PATH: fixturePath("original/bin:/usr/bin"), AGENTMUX_STATE_DIRECTORY: fixturePath("scope/state"), AGENTMUX_RUNTIME_DIRECTORY: fixturePath("scope/runtime"), AGENTMUX_AGENT_SESSION_STORE: fixturePath("scope/state/sessions.json") },
@@ -147,6 +148,10 @@ it('performs one fenced Core update and preserves the original namespace, Sessio
   expect(receipt.remoteCommand).toBe(fixturePath("scope/state/core-releases/") + digest + '/launcher/amux')
   expect(receipt.input).toEqual(host)
   expect(f.effects).toEqual(['stage-offline-candidate', 'stop-original-core', 'start-new-core', 'select-current-release'])
+  const archive = Buffer.from('offline-candidate')
+  const staged = f.run.mock.calls.filter(([, args]) => args[1] === STAGE_CORE).map(([, , options]) => JSON.parse(options.input))
+  expect(staged).toEqual([expect.objectContaining({ digest, archive: archive.toString('base64'),
+    archiveDigest: createHash('sha256').update(archive).digest('hex') })])
   const again = await f.manager.upgrade(host, check.expected!, 'once')
   expect(again).toEqual(receipt); expect(f.effects).toHaveLength(4)
   expect((await f.manager.inspect({ ...host, remoteCommand: receipt.remoteCommand! }, 'once'))?.status).toBe('completed')
