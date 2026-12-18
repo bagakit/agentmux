@@ -213,3 +213,23 @@ it('does not close a wait with another call or turn, or charge ambiguous tools a
     expect(item.conversation?.nativeInvocationScope?.source).toEqual(source)
   }
 })
+
+it('looks behind a tool-heavy page for the same window without inventing a generation interval', async () => {
+  const now = Date.now()
+  const duplicate = { response_id: 'last', usage: { output_tokens: 999 } }
+  const usage = { input_tokens: 100, cached_input_tokens: 80, output_tokens: 12 }
+  const f = await fixture(split, [
+    total(now - 600000, 5), total(now - 310000, 10),
+    timed(now - 150000, counter(undefined, { response_id: 'earlier', usage })),
+    timed(now - 120000, counter(undefined, duplicate)),
+    ...Array.from({ length: 90 }, (_, index) => tool(now - 100000 + index, { ...shell, call_id: 'call-' + index })),
+    timed(now - 500, counter(undefined, { response_id: 'last' }))
+  ])
+  expect((await f.page()).items.filter(item => item.metrics?.response)).toHaveLength(1)
+  const view = (await f.usage()).modelUsage!
+  expect(view.responses.map(r => r.outputTokens)).toEqual([17, 12, 17])
+  expect(view.responses[1]).toMatchObject({ inputTokens: 100, cachedInputTokens: 80, model: 'reported-model' })
+  expect(view.truncated).toBe(true)
+  expect(view.turn?.samples ?? []).toEqual([])
+  expect(JSON.stringify(view)).not.toContain('response_id')
+})
