@@ -54,7 +54,9 @@
       "human-automation",
       "feishu-cli",
       "human-discovery",
-      "retained-message-fields"
+      "retained-message-fields",
+      "feishu-card",
+      "feishu-history-integrity"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -66,5 +68,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "0da9f8ebb1bb676c82332aa372e4a0f9b36ed32505325df6f96d6888be1684c7"
+  "revision": "fe55eab56a630607b542f48d132d67dbc2aacda17402ffa159314b9a1bdd7806"
 }

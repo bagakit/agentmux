@@ -27,6 +27,7 @@
     "conversation-side-reference": "apps/desktop/scripts/fixtures/conversation-side-reference/verify.mjs",
     "attention-question-draft": "apps/desktop/test/attention-request-panel.test.tsx",
     "conversation-find-history": "apps/desktop/scripts/verify-conversation-find-history.mjs",
+    "conversation-markdown-reuse": "packages/client-ui/test/markdown-parse-reuse.test.tsx",
     "message-tool-workspace": "apps/desktop/scripts/verify-message-tool-workspace.mjs",
     "terminal-history-batches": "apps/desktop/test/terminal-retained-history-recovery.test.ts",
     "permission-scope": "apps/desktop/test/agent-interaction-card.test.tsx",
@@ -95,6 +96,7 @@
       "conversation-side-question",
       "conversation-side-reference",
       "conversation-find-history",
+      "conversation-markdown-reuse",
       "terminal-history-batches",
       "visible-file-visuals",
       "folded-reply-snapshots",
@@ -200,7 +202,7 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "cf5be37ac29eb3ad5845bd4fcbeb70287e4a68b24833139de83b1dd0d47d9896",
+  "revision": "1c2a8fa278aeb5914728393f33807cde46f4eeebed563b02fa422cf62b15b446",
   "benchmarks": {
     "composer-editing": {
       "config": "packages/client-ui/test/composer-editing.config.mts",
