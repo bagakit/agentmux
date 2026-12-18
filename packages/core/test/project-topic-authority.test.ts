@@ -232,17 +232,104 @@ it('does not resolve an ambiguous Home or unclaimed Home by replacing display bi
   graph.zones.push({ ...graph.zones.find(zone => zone.zoneId === homeId)!, zoneId: otherId })
   graph.resources['zone:' + otherId] = { ...home, spaceId: 'unclaimed', topicId: mintObjectId() }
   graph.bindings.push({ spaceId: 'third', zoneId: homeId })
-  const { rpc, cold, before } = await open(graph)
+  const { rpc, cold, before, reference } = await open(graph)
   const reordered = { ...graph, bindings: [...graph.bindings].reverse() }
   const { state } = await rpc.call('space.commit', { expectedRevision: before.revision, graph: reordered })
   expect(state.graph.resources[key]).toEqual(home)
   const bindings = reordered.bindings.filter(binding => binding.zoneId !== homeId)
   bindings.push({ spaceId: 'display', zoneId: homeId }, { spaceId: 'display', zoneId: otherId })
-  await rpc.call('space.commit', { expectedRevision: state.revision, graph: { ...graph, bindings } })
+  const shared = await rpc.call('space.commit', { expectedRevision: state.revision, graph: { ...graph, bindings } })
   const catalog = projectCatalog((await cold()).graph)
   for (const zoneId of [homeId, otherId])
     expect(catalog.topics.find(topic => topic.zoneId === zoneId)).toMatchObject({ ownerSpaceId: null, spaceIds: ['display'] })
   expect(catalog.projects.find(project => project.spaceId === 'display')!.ownedTopicZoneIds).toEqual([])
+  const detached = await rpc.call('space.apply', { reference,
+    expectedRevision: shared.state.revision, changes: { bindings: bindings.filter(binding =>
+      binding.spaceId === 'display' && binding.zoneId !== homeId && binding.zoneId !== otherId) } })
+  const saved = await cold()
+  expect(saved.revision).toBe(detached.revision)
+  const claim = (zoneId: string) => planProjectTopicOwnership(saved.graph, {
+    source: 'managed', ownerSpaceId: null, zoneId, topicId: catalog.topics.find(topic => topic.zoneId === zoneId)!.topicId,
+    targetSpaceId: 'display' })
+  expect(() => claim(homeId)).toThrowError(expect.objectContaining({ code: 'PROJECT_TOPIC_OWNER_UNKNOWN' }))
+  expect(projectCatalog(claim(otherId).graph).topics.find(topic => topic.zoneId === otherId)?.ownerSpaceId).toBe('display')
+})
+
+it.each(['home', 'container', 'folder'] as const)('keeps unrelated folder displays across a first claim after multiple category displays (%s)', async kind => {
+  const { graph, key, homeId, topicId } = legacyHome()
+  if (kind !== 'home') graph.spaces.push({ spaceId: 'content', kind, hostId: 'local', projectId: null,
+    name: 'Content', directoryPath: graph.zones.find(zone => zone.zoneId === homeId)!.directoryPath! })
+  graph.spaces.push({ spaceId: 'folder', kind: 'folder', hostId: 'local', projectId: 'folder',
+    name: 'Folder', directoryPath: fixturePath('folder') })
+  graph.bindings = graph.bindings.filter(binding => binding.zoneId !== homeId)
+  graph.bindings.push({ spaceId: 'folder', zoneId: homeId })
+  const { rpc, before, cold } = await open(graph)
+  const displays = ['original', 'display'].map(spaceId => ({ zoneId: homeId, spaceId }))
+  const shared = await rpc.call('space.commit', { expectedRevision: before.revision,
+    graph: { ...graph, bindings: [...graph.bindings, ...displays] } })
+  const original = { source: 'managed' as const, ownerSpaceId: null, zoneId: homeId, topicId, targetSpaceId: 'third' }
+  for (const binding of displays) {
+    const observation = await rpc.call('project.ls', { spaceId: binding.spaceId })
+    expect(observation.topics.find(topic => topic.zoneId === homeId)?.ownerSpaceId).toBeNull()
+    expect(observation.projects[0]!.ownedTopicZoneIds).not.toContain(homeId)
+    await rpc.call('space.unbind', { binding: { ...binding, kind: 'zone-space' } })
+  }
+  const restored = await cold()
+  expect(restored.graph.bindings).toEqual(before.graph.bindings)
+  expect(restored.graph.resources[key]).toEqual(shared.state.graph.resources[key])
+  const planned = planProjectTopicOwnership(restored.graph, original)
+  expect(projectCatalog(planned.graph).topics.find(topic => topic.zoneId === homeId)).toMatchObject({
+    ownerSpaceId: 'third', spaceIds: ['folder', 'third'] })
+})
+
+it('cannot turn a disputed claim into an empty Home by dropping all classifications at once', async () => {
+  const { graph, key, homeId, topicId } = legacyHome()
+  graph.bindings.push({ spaceId: 'third', zoneId: homeId })
+  const { rpc, before, cold } = await open(graph)
+  await rpc.call('space.commit', { expectedRevision: before.revision,
+    graph: { ...graph, bindings: graph.bindings.filter(binding => binding.zoneId !== homeId) } })
+  const detached = await cold()
+  expect(detached.graph.resources[key]).toMatchObject({ ownerSpaceId: null })
+  expect(() => planProjectTopicOwnership(detached.graph, { source: 'managed', ownerSpaceId: null, zoneId: homeId, topicId,
+    targetSpaceId: 'third' })).toThrowError(expect.objectContaining({ code: 'PROJECT_TOPIC_OWNER_UNKNOWN' }))
+})
+
+it('does not treat the original content address as a free claim when it is also a registered Project', async () => {
+  const { graph, key, home, homeId, topicId } = legacyHome()
+  const zone = graph.zones.find(item => item.zoneId === homeId)!
+  graph.spaces.push({ spaceId: home.spaceId, projectId: 'registered', kind: 'folder', name: 'Registered',
+    directoryPath: zone.directoryPath!, hostId: 'local' })
+  graph.resources[key] = { ...home, ownerSpaceId: home.spaceId }
+  const { rpc, cold } = await open(graph)
+  const binding = { kind: 'zone-space' as const, spaceId: home.spaceId, zoneId: homeId }
+  await rpc.call('space.bind', { binding })
+  const attached = await cold()
+  expect(projectCatalog(attached.graph).topics.find(topic => topic.zoneId === homeId)?.ownerSpaceId).toBe(home.spaceId)
+  await rpc.call('space.unbind', { binding })
+  const detached = await cold()
+  expect(detached.graph.resources[key]).toEqual(graph.resources[key])
+  expect(projectCatalog(detached.graph).topics.find(topic => topic.zoneId === homeId)?.ownerSpaceId).toBeNull()
+  expect(() => planProjectTopicOwnership(detached.graph, { source: 'managed', ownerSpaceId: null, zoneId: homeId, topicId,
+    targetSpaceId: 'original' })).toThrowError(expect.objectContaining({ code: 'PROJECT_TOPIC_OWNER_UNKNOWN' }))
+})
+
+it('keeps the first claim when using the content Space as owner would grant a folder management rights', async () => {
+  const { graph, home, homeId, topicId } = legacyHome()
+  const zone = graph.zones.find(item => item.zoneId === homeId)!
+  graph.spaces.push({ spaceId: home.spaceId, projectId: 'registered', kind: 'folder', name: 'Registered',
+    directoryPath: zone.directoryPath!, hostId: 'local' })
+  graph.bindings = graph.bindings.filter(binding => binding.zoneId !== homeId)
+  graph.bindings.push({ spaceId: home.spaceId, zoneId: homeId })
+  const { rpc, before, cold, store } = await open(graph)
+  const binding = { kind: 'zone-space' as const, spaceId: 'display', zoneId: homeId }
+  await expect(rpc.call('space.bind', { binding })).rejects.toMatchObject(refusal)
+  expect(await cold()).toEqual(before)
+  const claimed = planProjectTopicOwnership(graph, { source: 'managed', ownerSpaceId: null, topicId, zoneId: homeId,
+    targetSpaceId: 'original' })
+  await store.commit({ expectedRevision: before.revision, graph: claimed.graph })
+  await rpc.call('space.bind', { binding })
+  expect(projectCatalog((await cold()).graph).topics.find(topic => topic.zoneId === homeId)).toMatchObject({
+    ownerSpaceId: 'original', spaceIds: [home.spaceId, 'original', 'display'] })
 })
 
 it('keeps a legacy directory owner when the last display is exchanged through the compiled CLI', async () => {
