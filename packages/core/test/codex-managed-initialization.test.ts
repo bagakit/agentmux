@@ -399,7 +399,7 @@ it.runIf(process.platform === 'darwin').each([
   await reconnectCodexTerminalFrontend(f.context, request)
   const native = (await rows(f.log)).filter(row => row.method === 'thread/resume' && row.params.cwd !== undefined)
   expect(native).toHaveLength(2); expect(native[1].params).toEqual(native[0].params)
-  expect(native[1].params).toEqual({ ...f.plan.resume, excludeTurns: true })
+  expect(native[1].params).toEqual({ ...f.plan.resume, excludeTurns: true, config: { 'features.runtime_metrics': true } })
   expect(JSON.parse(await readFile(f.heartbeat, 'utf8')).pid).toBe(backend.pid)
   if (loadedBefore) expect(await readFile(f.loaded, 'utf8')).toBe(loadedBefore)
   expect((await rows(f.events)).map(row => row.args.slice(4))).toEqual([['--cd', f.directory, 'resume', sid, '--no-alt-screen']])

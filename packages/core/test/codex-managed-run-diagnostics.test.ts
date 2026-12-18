@@ -5,9 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { parseTerminalFrontendObservation, type AgentTerminalFrontendObservation } from '../src/agent-terminal-frontend.js'
 import { runCodexManaged } from '../src/providers/codex-managed-run.js'
 
-const boundary = vi.hoisted(() => ({ spawn: vi.fn(), listeners: vi.fn(), publish: vi.fn(), handlers: undefined as any }))
+const boundary = vi.hoisted(() => ({ spawn: vi.fn(), listeners: vi.fn(), publish: vi.fn(), timing: vi.fn(), handlers: undefined as any }))
 vi.mock('node:child_process', () => ({ spawn: boundary.spawn }))
-vi.mock('../src/agent-native-process.js', () => ({ nativeProcessTcpListeners: boundary.listeners }))
+vi.mock('../src/agent-native-process.js', () => ({ nativeProcessTcpListeners: boundary.listeners, nativeProcessBirth: async () => 'original' }))
+vi.mock('../src/decode-timing.js', () => ({ reportDecodeTiming: boundary.timing }))
 vi.mock('../src/providers/codex-managed-frontend.js', async importOriginal => ({
   ...await importOriginal<typeof import('../src/providers/codex-managed-frontend.js')>(),
   CODEX_NATIVE_TOKEN_ENV: 'AGENTMUX_CODEX_ACTOR_TOKEN',
@@ -22,6 +23,8 @@ vi.mock('@agentmux/providers/codex/native-rpc', () => ({ connectCodexNativeActor
 }) }))
 
 class Child extends EventEmitter {
+  exitCode = null
+  signalCode = null
   stderr = new PassThrough()
   kill = vi.fn(() => { this.stderr.end(); return true })
 }
@@ -33,6 +36,8 @@ async function start() {
   return children[1]!
 }
 beforeEach(() => {
+  boundary.spawn.mockClear(); boundary.timing.mockClear()
+  vi.stubEnv('RUST_LOG', undefined); vi.stubEnv('LOG_FORMAT', undefined)
   children = []; originalBytes = []; boundary.publish.mockClear(); boundary.handlers = undefined
   boundary.listeners.mockReset().mockResolvedValue([{ endpoint: 'ws://127.0.0.1:12345' }])
   vi.stubEnv('AGENTMUX_CODEX_ACTOR_TOKEN', 'private-token')
@@ -127,5 +132,32 @@ it('keeps complete preparation diagnostics before TUI start and drains later bac
     expect(current()).toMatchObject({ state: 'attached', backendState: 'running' })
     expect(current().message).toBeUndefined()
     expect(children[0]!.kill).not.toHaveBeenCalled()
+  } finally { endpoint.resolve([{ endpoint: 'ws://127.0.0.1:12345' }]) }
+})
+
+it('keeps server timing out of preparation and observes it on the original backend while the TUI is detached', async () => {
+  const endpoint = Promise.withResolvers<Array<{ endpoint: string }>>()
+  boundary.listeners.mockReturnValueOnce(endpoint.promise)
+  const line = (warmup: boolean) => JSON.stringify({
+    level: 'TRACE', target: 'codex_api::responses_websocket_timing',
+    fields: { message: 'responses websocket timing', thread_id: 'original-native', turn_id: 'turn', warmup,
+      payload: JSON.stringify({ type: 'responsesapi.websocket_timing', timing_metrics: { response_id: 'response', critical_path: {
+        scope: 'response', num_engine_calls: 1, engine_iapi_total_ms: 76, sampling_and_stream_total_ms: 51.5
+      } } }) }
+  }) + '\n'
+  pending = runCodexManaged({ command: 'private-provider', create: {}, serverConfig: [], frontendArgs: [] })
+  try {
+    await vi.waitFor(() => expect(boundary.handlers).toBeDefined())
+    children[0]!.stderr.write(line(true) + 'prepare private-token\n{partial')
+    endpoint.resolve([{ endpoint: 'ws://127.0.0.1:12345' }])
+    await vi.waitFor(() => expect(current().state).toBe('attached'))
+    expect(boundary.spawn.mock.calls[0]![2].env.LOG_FORMAT).toBe('json')
+    expect(boundary.spawn.mock.calls[1]![2].env.LOG_FORMAT).toBeUndefined()
+    expect(boundary.timing).not.toHaveBeenCalled()
+    children[1]!.emit('exit', 0, null)
+    children[0]!.stderr.write(line(false))
+    expect(current().state).toBe('detached')
+    expect(boundary.timing).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^[a-f0-9]{64}$/u), 51.5)
+    expect(Buffer.concat(originalBytes).toString()).toBe('prepare [redacted]\n{partial')
   } finally { endpoint.resolve([{ endpoint: 'ws://127.0.0.1:12345' }]) }
 })

@@ -4,10 +4,10 @@ import { relative, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '../../../..')
 const mutants: Record<string, [string, string, string]> = {
-  'drain-native-stderr': ['packages/core/src/providers/codex-managed-run.ts', 'server.stderr?.pipe(preparationDiagnostics).pipe(process.stderr, { end: false })', 'server.stderr?.pipe(preparationDiagnostics).resume()'],
+  'drain-native-stderr': ['packages/core/src/providers/codex-managed-run.ts', 'diagnostics?.pipe(preparationDiagnostics).pipe(process.stderr, { end: false })', 'diagnostics?.pipe(preparationDiagnostics).resume()'],
   'discard-native-cause': ['packages/core/src/providers/codex-managed-run.ts', 'formatCodexManagedDiagnostic(diagnostic, diagnosticCredentials())', 'diagnostic.message'],
   'expose-native-credentials': ['packages/providers/src/codex/managed-diagnostics.ts', 'const secrets = credentialBytes(credentials), retained', 'const secrets: Buffer[] = [], retained'],
-  'mix-background-server-logs': ['packages/core/src/providers/codex-managed-run.ts', 'server.stderr?.unpipe(preparationDiagnostics); preparationDiagnostics.end(); server.stderr?.resume()', '/* Keep forwarding background native output. */']
+  'mix-background-server-logs': ['packages/core/src/providers/codex-managed-run.ts', 'diagnostics?.unpipe(preparationDiagnostics); preparationDiagnostics.end(); diagnostics?.resume()', '/* Keep forwarding background native output. */']
 }
 
 /** Loaded by both Vitest and the actual managed child compilation. */

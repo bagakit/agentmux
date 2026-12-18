@@ -191,6 +191,7 @@ it('never replaces a failed frozen native bootstrap with an embedded TUI', async
 })
 
 async function nativeLifecycleFixture(response: 'confirmed' | 'wrong-policy' | 'wrong-thread' | 'not-direct' = 'confirmed') {
+  vi.stubEnv('RUST_LOG', undefined); vi.stubEnv('LOG_FORMAT', undefined)
   const f = await command(), script = join(f.root, 'native-lifecycle.mjs'), log = join(f.root, 'requests.jsonl'), marker = join(f.root, 'tui.json'), gate = join(f.root, 'policy-ready'), connection = join(f.root, 'connection.json')
   const sid = '00000000-0000-4000-8000-000000000001'
   const expected = { thread: { id: response === 'wrong-thread' ? 'foreign-thread' : sid, sessionId: 'original-loaded-session', canAcceptDirectInput: response !== 'not-direct' },
@@ -272,7 +273,7 @@ it.runIf(process.platform === 'darwin')('starts the real child TUI only after au
   const actual = JSON.parse(await readFile(f.marker, 'utf8'))
   expect(actual.connected).toBe(true)
   expect(actual.requests.filter((row: { method: string }) => row.method !== 'initialized').map((row: { method: string }) => row.method)).toEqual(['initialize', 'account/read', 'thread/resume', 'thread/read', 'thread/resume'])
-  expect(actual.requests.find((row: { method: string }) => row.method === 'thread/resume').params).toEqual({ ...f.plan.resume, cwd: f.root, excludeTurns: true })
+  expect(actual.requests.find((row: { method: string }) => row.method === 'thread/resume').params).toEqual({ ...f.plan.resume, cwd: f.root, excludeTurns: true, config: { 'features.runtime_metrics': true } })
   expect(actual.args.slice(4)).toEqual(['--cd', f.root, 'resume', f.plan.resume!.threadId, ...f.plan.frontendArgs])
 })
 
@@ -297,7 +298,7 @@ it.runIf(process.platform === 'darwin').each([
   const resume = actual.requests.filter((row: { method: string; params: { cwd?: string } }) => row.method === 'thread/resume' && row.params.cwd !== undefined)
   expect(resume).toHaveLength(1)
   expect(resume[0].params).toEqual({ ...f.plan.resume, excludeTurns: true,
-    ...(flag ? { config: { bypass_hook_trust: true } } : {}) })
+    config: { 'features.runtime_metrics': true, ...(flag ? { bypass_hook_trust: true } : {}) } })
   expect(actual.args.slice(4)).toEqual(['--cd', f.root, 'resume', f.plan.resume!.threadId, ...f.plan.frontendArgs])
   expect(original.args).toContain(prompt)
 })
