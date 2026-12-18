@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { act } from 'react'
+import type { Editor } from '@tiptap/core'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
@@ -21,6 +22,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { workspaceZoneId } from '../src/shared/space-addresses'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { agentCreationFixture } from './helpers/agent-creation-fixture'
+import { deferred } from './helpers/deferred'
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
@@ -263,6 +265,63 @@ it.each(['retyped', 'replaced'])('preserves a %s identical prompt while the firs
   expect(handshake).toHaveBeenCalledOnce()
   expect(launch).toHaveBeenCalledOnce()
   expect(useLauncherState.getState().drafts[key]?.prompt).toBe(prompt)
+})
+
+it.each(['retyped', 'unchanged', 'neighbor', 'retry'])('settles only the submitted Region edit across a held spatial save (%s)', async scenario => {
+  await projectFixture()
+  const state = useAppStore.getState()
+  await state.refreshSpatialState()
+  const tabId = state.openLauncher({ workspaceId: workspace.id, zoneId, tabGroupId: groupId, reveal: true })!
+  const regionId = useAppStore.getState().tabs[tabId]!.layout.activeRegionId
+  state.setAgentComposerDraft(regionId, prompt)
+  const commit = vi.mocked(api.spatial.commit), save = commit.getMockImplementation()!
+  const resume = deferred<void>()
+  commit.mockClear().mockImplementationOnce(async input => {
+    await resume.promise
+    return save(input)
+  })
+  const launch = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async input => {
+    const session = composerSession(input.agentSessionId!)
+    const { continuity: _private, continuityOperations: _operations, ...created } = agentCreationFixture(session)
+    return { session, created, projectionFailures: [], timeline: { agentSessionId: session.id, revision: 1, items: [] } }
+  })
+  const start = vi.spyOn(useAppStore.getState(), 'launchAgent')
+  await dom.render(<NewTabSurface tabId={tabId} regionId={regionId} tabGroupId={groupId} />)
+  const editor = (dom.editor() as HTMLElement & { editor: Editor }).editor
+  await dom.click('.launcher-launch-button')
+  try {
+    await vi.waitFor(() => expect(commit).toHaveBeenCalledOnce())
+    expect(commit.mock.calls[0]![0].graph.regions).toContainEqual(expect.objectContaining({ tabId, regionId, kind: 'launcher' }))
+    expect(launch).not.toHaveBeenCalled()
+    if (scenario === 'retyped' || scenario === 'retry') {
+      expect(editor.isEditable).toBe(true)
+      await act(async () => { editor.commands.setContent('Second edit') })
+      expect(dom.draft(regionId)).toBe('Second edit')
+      await act(async () => { editor.commands.setContent(prompt) })
+    } else if (scenario === 'neighbor') {
+      await act(async () => state.setAgentComposerDraft('another-region', 'Neighbor input'))
+    }
+    expect(dom.draft(regionId)).toBe(prompt)
+  } finally {
+    if (scenario === 'retry') resume.reject(Error('Original spatial save failed'))
+    else resume.resolve()
+  }
+  if (scenario === 'retry') {
+    await act(async () => { await expect(start.mock.results[0]!.value).rejects.toThrow('Original spatial save failed') })
+    expect(launch).not.toHaveBeenCalled()
+    expect(dom.draft(regionId)).toBe(prompt)
+    expect(useAppStore.getState().tabs[tabId]?.regions[regionId]?.kind).toBe('launcher')
+    await dom.click('.launcher-launch-button')
+  }
+  await act(async () => { await start.mock.results.at(-1)!.value })
+  expect(launch).toHaveBeenCalledOnce()
+  const dispatched = launch.mock.calls[0]![0]
+  expect(dispatched).toMatchObject({ prompt, launcher: { tabId, regionId } })
+  expect(useAppStore.getState().tabs[tabId]?.regions[regionId]).toMatchObject({
+    kind: 'agent', phase: 'attached', sessionId: dispatched.agentSessionId
+  })
+  expect(dom.draft(regionId)).toBe(scenario === 'retyped' ? prompt : undefined)
+  if (scenario === 'neighbor') expect(dom.draft('another-region')).toBe('Neighbor input')
 })
 
 it('checkpoints the original Space Launcher request and its editable input before dispatch', async () => {
