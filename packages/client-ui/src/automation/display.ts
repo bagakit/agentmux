@@ -124,13 +124,13 @@ export function presentation(locale = 'en') {
     },
     issue(row: Row) {
       if (row.issue === 'preparation-unconfirmed') return t('Preparation unconfirmed', '准备结果未确认')
-      if (row.issue === 'invalid-time') return t('Check schedule time', '请核对安排时间')
+      if (row.issue === 'invalid-time') return t('Check timing', '请核对时间')
     },
     decision(row: Row) {
       return row.last ? (decisions.get(row.last.kind) ?? row.last.kind) : t('No record', '暂无记录')
     },
     tabs: {
-      all: t('All', '全部安排'),
+      all: t('All', '全部规则'),
       attention: t('Needs review', '需处理'),
       upcoming: t('Upcoming', '即将检查'),
       latest: t('Recent', '最近记录'),

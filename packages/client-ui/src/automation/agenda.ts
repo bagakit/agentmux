@@ -27,6 +27,6 @@ export function agenda(rows: readonly Row[], now: number, display: Display) {
     }
     previous = key
   }
-  if (other.length) headings.set(other[0]!, t('Events & arrangements without a next check', '事件与暂无下次检查的安排'))
+  if (other.length) headings.set(other[0]!, t('Rules without a next check', '暂无下次检查的规则'))
   return { headings, rows: [...timed, ...other] }
 }

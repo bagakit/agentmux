@@ -70,7 +70,7 @@ export default function AutomationWindow({ session, source, name, draft, opener,
           if (opener?.isConnected) { event.preventDefault(); opener.focus({ preventScroll: true }) }
         }}>
         <Dialog.Title className="automation-window__sr">Automation</Dialog.Title>
-        <Dialog.Description className="automation-window__sr">Check upcoming arrangements, inspect the original task or create an arrangement.</Dialog.Description>
+        <Dialog.Description className="automation-window__sr">Review rules and upcoming checks, inspect the original task or schedule a message.</Dialog.Description>
         {(session || source) && <div className="automation-window__target" hidden={!local}>
           <header>
             <strong title={label}>{label}</strong>

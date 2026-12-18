@@ -42,6 +42,8 @@ export function AutomationWorkbench({
 }: AutomationWorkbenchProps) {
   const display = useMemo(() => presentation(locale), [locale])
   const { t, types, tabs } = display
+  const createLabel = t('Schedule message', '定时消息')
+  const searchLabel = t('Search rules or targets', '搜索规则或目标')
   const [view, setView] = useState<View>('all')
   const [query, setQuery] = useState('')
   const [hostId, setHostId] = useState('')
@@ -183,12 +185,12 @@ export function AutomationWorkbench({
     }
   }
   const empty = loading
-    ? t('Reading schedules…', '正在读取安排…')
+    ? t('Reading rules…', '正在读取规则…')
     : partial
-      ? t('No matches in the loaded range.', '已读取范围内没有匹配的安排。')
+      ? t('No matches in the loaded range.', '已读取范围内没有匹配的规则。')
       : filtered || target || view !== 'all'
-        ? t('No matching schedules.', '没有匹配的安排。')
-        : t('No schedules yet.', '还没有安排。')
+        ? t('No matching rules.', '没有匹配的规则。')
+        : t('No rules yet.', '还没有规则。')
   return (
     <div
       className="aw-board"
@@ -234,12 +236,12 @@ export function AutomationWorkbench({
         <Button
           variant="primary"
           className="aw-create"
-          aria-label={t('New schedule', '新建安排')}
-          title={t('New schedule', '新建安排')}
+          aria-label={createLabel}
+          title={createLabel}
           onClick={() => onCreate(directory.index.targets.get(target)?.row)}
         >
           <Icon name="action.create" size={17} />
-          <span>{t('New schedule', '新建安排')}</span>
+          <span>{createLabel}</span>
         </Button>
         {onClose && (
           <IconButton aria-label={t('Close', '关闭')} onClick={onClose}>
@@ -326,8 +328,8 @@ export function AutomationWorkbench({
                 ref={search}
                 value={query}
                 onChange={(e) => setQuery(e.currentTarget.value)}
-                placeholder={t('Search schedules or targets', '搜索安排或目标')}
-                aria-label={t('Search schedules or targets', '搜索安排或目标')}
+                placeholder={searchLabel}
+                aria-label={searchLabel}
               />
               <select
                 value={hostId}

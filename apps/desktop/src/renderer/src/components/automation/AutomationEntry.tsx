@@ -51,7 +51,7 @@ export function AutomationEntry({ session, source, name, readMessage, disabled }
   }
 
   const title = readMessage ? 'Schedule a copy of this message' : session || source
-    ? 'Automation for ' + (name || session?.label) : 'Automation — upcoming checks, schedules and activity'
+    ? 'Automation for ' + (name || session?.label) : 'Automation — rules, upcoming checks and activity'
   const Icon = readMessage ? ScheduleIcon : AutomationIcon
   const icon = opening ? <LoadingIcon size={14} animation="spin" aria-hidden /> : <Icon size={14} aria-hidden />
   const entry = readMessage ? 'composer-delivery-action' : 'agent-automation-entry'

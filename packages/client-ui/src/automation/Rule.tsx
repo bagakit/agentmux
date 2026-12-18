@@ -101,7 +101,7 @@ export function RuleDetail({
       <div className="aw-detail-back">
         <button type="button" onClick={onBack}>
           <Icon name="navigation.back" />
-          {t('Back', '返回安排')}
+          {t('Back', '返回列表')}
         </button>
         <small>{host}</small>
       </div>

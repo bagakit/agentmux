@@ -134,15 +134,15 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
         <Dialog.Overlay className="dialog-scrim" />
         <Dialog.Content className="dialog-surface automation-window" data-mode="session" aria-describedby={undefined}>
           <div className="automation-window__target">
-            <header><Dialog.Title>{editor === 'create' ? 'New schedule' : editor.title}</Dialog.Title>
+            <header><Dialog.Title>{editor === 'create' ? 'Schedule message' : editor.title}</Dialog.Title>
               <Dialog.Close className="automation-button">Back</Dialog.Close></header>
             <div className="automation-window__body">
               {editor === 'create' ? <CreateArrangement
                 initialAgent={destination?.target.kind === 'agent' && destination.ref.hostId === 'local' && destination.ref.kind !== 'event'
                   ? automationSession(useAppStore.getState().sessions, destination) : undefined}
                 initialHome={destination?.target.kind === 'mote' ? exactHome(homes, destination)?.id : undefined}
-                onSaved={() => { showSaved('Schedule saved.'); open(undefined); refresh() }}
-                onLateSaved={destination => { showSaved('Schedule saved for ' + destination + '.'); refresh() }} />
+                onSaved={() => { showSaved('Message scheduled.'); open(undefined); refresh() }}
+                onLateSaved={destination => { showSaved('Message scheduled for ' + destination + '.'); refresh() }} />
                 : <Original row={editor} homes={homes} onExit={onClose} onOpenHooks={onOpenHooks} />}
             </div>
           </div>
