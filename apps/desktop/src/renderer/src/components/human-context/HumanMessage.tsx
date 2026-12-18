@@ -14,6 +14,7 @@ import { useContextRead } from '../settings/context/useContextRead'
 import { type Message, preview, timeLabel } from './inboxPages'
 import type { MessageThread } from './messageThreads'
 import { MatchText, MessageContent, projectedText, structured } from './MessageContent'
+import { ExpandedMessageGallery } from './MessageAttachments'
 
 const minute = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
@@ -48,11 +49,13 @@ function MessageText({ source, event, revision }: { source: ContextSource; event
   const copy = !shortened && !item.deleted && !item.retained && item.kind !== 'document'
     ? parts?.length ? projectedText(parts) : !original && item.text
     : undefined
+  const content = <MessageContent key={JSON.stringify([revision, event.sequence])} source={source} sequence={event.sequence} text={preview(item)} parts={parts} />
   return <>
     {!original || parts?.length ? <ConversationMessageText dir="auto" data-withheld={!!item.deleted || !!item.retained}>
       {item.deleted || item.retained || item.kind === 'document' ? preview(item)
         : shortened ? <MatchText text={item.text + '…'} />
-        : <MessageContent key={JSON.stringify([revision, event.sequence])} source={source} sequence={event.sequence} text={preview(item)} parts={parts} />}
+        : full ? <ExpandedMessageGallery source={source} sequence={event.sequence} parts={parts}>{content}</ExpandedMessageGallery>
+        : content}
     </ConversationMessageText> : null}
     {copy && <ContentCopyButton className="hi-copy-text" label="Copy message" title="Copy message" text={copy} identity={item} />}
     {original && <div className="hi-structured" data-projected={!!parts?.length}>
