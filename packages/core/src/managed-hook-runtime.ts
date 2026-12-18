@@ -1,16 +1,24 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, constants } from 'node:fs'
-import { cp, lstat, mkdir, mkdtemp, open, readFile, readdir, readlink, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, open, readFile, readdir, readlink, realpath, rename, rm, rmdir, writeFile, type FileHandle } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { AgentMuxError } from './errors.js'
 import { resolveCoreBinPath } from './runtime-paths.js'
 
-type PublishedInterpreter = { nodePath: string; discardUndispatched?: () => Promise<void> }
-export type ManagedHookRuntime = PublishedInterpreter & { runnerPath: string }
+type HookAdmission = { discardUndispatched?: () => Promise<void> }
+type PublishedInterpreter = HookAdmission & { directory: string }
+export type ManagedHookRuntime = HookAdmission & { nodePath: string; runnerPath: string }
 export type ManagedHookLaunch = { ready: boolean; runtime?: ManagedHookRuntime }
-export type ManagedHookRuntimeUse = { runtimeId: string; operationId: string }
+export type ManagedHookRuntimeUse = { runtimeId: string; operationId: string; nodePath?: string }
+export type ManagedHookReconciliation = {
+  runtimeId: string
+  owners: Iterable<{ agentSessionId: string; operationId: string }>
+  exitedNode(agentSessionId: string, operationId: string): Promise<string | undefined>
+}
 /** Native local publication inputs, never a wire option or a Session routing source. */
 export type ManagedHookRuntimeSource = { executablePath: string; workerPath: string; electron?: boolean }
 type Entry = { path: string; mode: number; kind: 'file'; bytes: number; sha256: string } |
@@ -20,6 +28,7 @@ type Description = { interpreter: Interpreter; worker: Buffer; workerIdentity: s
 const execFileAsync = promisify(execFile)
 const descriptions = new WeakMap<ManagedHookRuntimeSource, Promise<Description>>()
 const publications = new Map<string, Promise<ManagedHookRuntime>>()
+const workerPublications = new Map<string, Promise<string>>()
 const defaultSource: ManagedHookRuntimeSource = { executablePath: process.execPath,
   workerPath: resolve(dirname(resolveCoreBinPath('agentmux-hook.js')), '../dist/agentmux-hook.mjs'),
   electron: typeof process.versions.electron === 'string' }
@@ -146,6 +155,21 @@ async function validateInterpreter(directory: string, interpreter: Interpreter, 
   }
 }
 
+async function claimColdPublication(parent: string, identity: string) {
+  let handle: FileHandle | undefined
+  try {
+    const native = createRequire(import.meta.url)('fs-native-extensions') as { tryLock(fd: number): boolean }
+    const slot = join(dirname(parent), `.interpreter-${identity[0]}.lock`)
+    handle = await open(slot, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600)
+    if (native.tryLock(handle.fd)) return { handle, contended: false }
+    for (let remaining = 1000; remaining > 0; remaining -= 25) {
+      await delay(25)
+      if (native.tryLock(handle.fd)) return { handle, contended: true }
+    }
+  } catch {}
+  await handle?.close().catch(() => {})
+}
+
 async function publishInterpreter(parent: string, interpreter: Interpreter, use?: ManagedHookRuntimeUse): Promise<PublishedInterpreter> {
   await mkdir(parent, { recursive: true, mode: 0o700 })
   const destination = join(parent, use ? `managed-${interpreter.identity}-${randomUUID()}` : interpreter.identity)
@@ -153,11 +177,17 @@ async function publishInterpreter(parent: string, interpreter: Interpreter, use?
     const current = await findManagedInterpreter(parent, interpreter, use)
     if (current) return current
   } else {
-    try { await lstat(destination); await validateInterpreter(destination, interpreter); return { nodePath: join(destination, interpreter.executable) } }
+    try { await lstat(destination); await validateInterpreter(destination, interpreter); return { directory: destination } }
     catch (error) { if (!isAbsent(error)) throw error }
   }
-  const temporary = await mkdtemp(join(parent, '.prepare-'))
+  const claim = use && await claimColdPublication(parent, interpreter.identity)
+  let temporary: string | undefined
   try {
+    if (use && claim?.contended) {
+      const current = await findManagedInterpreter(parent, interpreter, use)
+      if (current) return current
+    }
+    temporary = await mkdtemp(join(parent, '.prepare-'))
     for (const root of interpreter.roots) {
       await mkdir(dirname(join(temporary, root.to)), { recursive: true, mode: 0o700 })
       if (process.platform === 'darwin') {
@@ -174,16 +204,18 @@ async function publishInterpreter(parent: string, interpreter: Interpreter, use?
     if (interpreter.executable !== 'node') {
       await execFileAsync(join(temporary, interpreter.executable), ['-e', 'require("node:sqlite")'], { env: { ELECTRON_RUN_AS_NODE: '1' } })
     }
-    let discardUndispatched: PublishedInterpreter['discardUndispatched']
+    let publication: PublishedInterpreter = { directory: destination }
     if (use) {
-      const current = await findManagedInterpreter(parent, interpreter, use)
-      if (current) return current
       await mkdir(join(temporary, runtimeReferences), { mode: 0o700 })
-      discardUndispatched = await admitInterpreter(temporary, use, destination)
+      publication = await admitInterpreter(temporary, use, destination)
       await syncDirectory(temporary)
     }
     const manifest = await open(join(temporary, 'manifest.json'), 'r')
     try { await manifest.sync() } finally { await manifest.close() }
+    if (use) {
+      const current = await findManagedInterpreter(parent, interpreter, use)
+      if (current) return current
+    }
     try { await rename(temporary, destination) }
     catch (error) {
       if (use || !['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
@@ -191,64 +223,101 @@ async function publishInterpreter(parent: string, interpreter: Interpreter, use?
     }
     await syncDirectory(parent)
     if (use) validatedInterpreters.add(destination)
-    return { nodePath: join(destination, interpreter.executable), ...(discardUndispatched ? { discardUndispatched } : {}) }
-  } finally { await rm(temporary, { recursive: true, force: true }) }
+    return publication
+  } finally {
+    await claim?.handle.close().catch(() => {})
+    if (temporary) await rm(temporary, { recursive: true, force: true })
+  }
 }
 
 function referenceName(use: ManagedHookRuntimeUse): string {
   return sha(JSON.stringify([use.runtimeId, use.operationId]))
 }
 
-async function admitInterpreter(directory: string, use: ManagedHookRuntimeUse, destination = directory): Promise<PublishedInterpreter['discardUndispatched']> {
+async function admitInterpreter(directory: string, use: ManagedHookRuntimeUse, destination = directory): Promise<PublishedInterpreter> {
   const references = join(directory, runtimeReferences)
   const marker = referenceName(use)
   try { await mkdir(join(references, marker), { mode: 0o700 }) }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     await syncDirectory(references)
-    return
+    return { directory: destination }
   }
   await syncDirectory(references)
   // Only the admitting lifecycle reservation can roll back this generation's new marker.
-  return () => releaseInterpreterReferences(destination, [marker])
+  return { directory: destination, discardUndispatched: () => releaseInterpreterReferences(destination, [marker]) }
+}
+
+async function admitExistingInterpreter(directory: string, interpreter: Interpreter, use: ManagedHookRuntimeUse): Promise<PublishedInterpreter | null> {
+  try {
+    if (!validatedInterpreters.has(directory)) {
+      await validateInterpreter(directory, interpreter)
+      validatedInterpreters.add(directory)
+    }
+    return await admitInterpreter(directory, use)
+  } catch (error) {
+    if (isAbsent(error)) return null
+    if ((error as NodeJS.ErrnoException).code === 'EINVAL' &&
+        await lstat(join(directory, runtimeReferences)).then(() => false, isAbsent)) return null
+    throw error
+  }
 }
 
 async function findManagedInterpreter(parent: string, interpreter: Interpreter, use: ManagedHookRuntimeUse): Promise<PublishedInterpreter | null> {
   for (const entry of await readdir(parent, { withFileTypes: true })) {
     if (!entry.isDirectory() || !managedInterpreterName.test(entry.name) || !entry.name.startsWith(`managed-${interpreter.identity}-`)) continue
-    const directory = join(parent, entry.name)
-    try {
-      if (!validatedInterpreters.has(directory)) {
-        await validateInterpreter(directory, interpreter)
-        validatedInterpreters.add(directory)
-      }
-      const discardUndispatched = await admitInterpreter(directory, use)
-      return { nodePath: join(directory, interpreter.executable), ...(discardUndispatched ? { discardUndispatched } : {}) }
-    } catch (error) {
-      // Removing the empty reference directory prevents admissions to this generation.
-      if (isAbsent(error)) continue
-      throw error
-    }
+    const current = await admitExistingInterpreter(join(parent, entry.name), interpreter, use)
+    if (current) return current
   }
   return null
+}
+
+function sharePublication<Result>(active: Map<string, Promise<Result>>, key: string, publish: () => Promise<Result>): Promise<Result> {
+  const current = active.get(key)
+  if (current) return current
+  const pending = publish().finally(() => active.delete(key))
+  active.set(key, pending)
+  return pending
 }
 
 async function publishManagedInterpreter(parent: string, interpreter: Interpreter, use: ManagedHookRuntimeUse): Promise<PublishedInterpreter> {
   const key = join(parent, interpreter.identity)
   while (true) {
     const other = managedPublications.get(key)
-    if (other) { await other.catch(() => {}); continue }
-    const pending = publishInterpreter(parent, interpreter, use)
-    managedPublications.set(key, pending)
-    try { return await pending } finally { managedPublications.delete(key) }
+    if (!other) return sharePublication(managedPublications, key, () => publishInterpreter(parent, interpreter, use))
+    const current = await other.catch(() => undefined)
+    if (!current) continue
+    const admitted = await admitExistingInterpreter(current.directory, interpreter, use)
+    if (admitted) return admitted
   }
+}
+
+function interpreterDirectory(parent: string, node: string): string | undefined {
+  if (resolve(node) !== node) return
+  const [name] = relative(parent, node).split(sep)
+  if (!name || !managedInterpreterName.test(name)) return
+  const directory = join(parent, name)
+  if (node === join(directory, 'node') || dirname(node) === join(directory, 'Contents', 'MacOS')) return directory
 }
 
 /** Retire exact Core references after the original Runtime confirms their terminal facts.
  * The reference directory itself arbitrates concurrent admission and reclamation. */
-export async function reclaimManagedHookInterpreters(stateDirectory: string, uses: readonly ManagedHookRuntimeUse[]): Promise<void> {
+export async function reclaimManagedHookInterpreters(stateDirectory: string, uses: readonly ManagedHookRuntimeUse[],
+  reconcile?: () => ManagedHookReconciliation | undefined): Promise<void> {
   const parent = join(resolve(stateDirectory), 'hook-runtime', 'interpreters')
-  const retired = new Set(uses.map(referenceName))
+  const retired = new Set<string>()
+  for (const use of uses) {
+    const marker = referenceName(use)
+    if (!use.nodePath) { retired.add(marker); continue }
+    const directory = interpreterDirectory(parent, use.nodePath)
+    if (!directory) continue
+    try {
+      if ((await lstat(directory)).isDirectory() && (await lstat(join(directory, runtimeReferences))).isDirectory())
+        await releaseInterpreterReferences(directory, [marker])
+    } catch (error) { if (!isAbsent(error)) throw error }
+  }
+  if (uses.length && !retired.size && !reconcile) return
+  const unresolved = new Map<string, string[]>()
   let entries
   try { entries = await readdir(parent, { withFileTypes: true }) }
   catch (error) { if (isAbsent(error)) return; throw error }
@@ -258,8 +327,29 @@ export async function reclaimManagedHookInterpreters(stateDirectory: string, use
     let markers: string[]
     try { markers = await readdir(references) }
     catch (error) { if (!isAbsent(error)) throw error; markers = [] }
-    await releaseInterpreterReferences(directory, markers.filter(marker => retired.has(marker)))
+    const ended = markers.filter(marker => retired.has(marker))
+    if (!markers.length || ended.length) await releaseInterpreterReferences(directory, ended)
+    if (reconcile) for (const marker of markers) {
+      if (retired.has(marker) || !/^[a-f0-9]{64}$/u.test(marker)) continue
+      const paths = unresolved.get(marker)
+      if (paths) paths.push(directory)
+      else unresolved.set(marker, [directory])
+    }
   }
+  const review = unresolved.size ? reconcile?.() : undefined
+  if (!review) return
+  let issue: unknown
+  for (const { agentSessionId, operationId } of review.owners) {
+    const marker = referenceName({ runtimeId: review.runtimeId, operationId })
+    const paths = unresolved.get(marker)
+    if (!paths) continue
+    try {
+      const node = await review.exitedNode(agentSessionId, operationId)
+      const directory = node && interpreterDirectory(parent, node)
+      if (directory && paths.includes(directory)) await releaseInterpreterReferences(directory, [marker])
+    } catch (error) { issue ??= error }
+  }
+  if (issue) throw issue
 }
 
 async function releaseInterpreterReferences(directory: string, markers: readonly string[]): Promise<void> {
@@ -312,15 +402,12 @@ export async function prepareManagedHookRuntime(stateDirectory: string, source =
   const value = await description
   const root = join(resolve(stateDirectory), 'hook-runtime')
   const key = JSON.stringify([root, value.interpreter.identity, value.workerIdentity, use ? referenceName(use) : null])
-  const existing = publications.get(key)
-  if (existing) return existing
-  const pending = (async () => {
-    const runnerPath = await publishWorker(join(root, 'workers'), value)
-    const interpreter = use
+  return sharePublication(publications, key, async () => {
+    const workers = join(root, 'workers')
+    const runnerPath = await sharePublication(workerPublications, join(workers, value.workerIdentity), () => publishWorker(workers, value))
+    const { directory, ...admission } = use
       ? await publishManagedInterpreter(join(root, 'interpreters'), value.interpreter, use)
       : await publishInterpreter(join(root, 'interpreters'), value.interpreter)
-    return { ...interpreter, runnerPath }
-  })()
-  publications.set(key, pending)
-  try { return await pending } finally { if (publications.get(key) === pending) publications.delete(key) }
+    return { ...admission, nodePath: join(directory, value.interpreter.executable), runnerPath }
+  })
 }
