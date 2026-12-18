@@ -105,8 +105,12 @@ export async function listComposerDirectory(workspace: WorkspaceRecord, path: st
 
 /** One bounded name search per open query, using the same project owner as the folder list. */
 export async function listComposerFileNames(workspace: WorkspaceRecord, mount?: SpaceMountRecord | null,
-  signal?: AbortSignal): Promise<FileNameListing> {
-  if (mount === undefined) return api.files.list(workspace.id)
+  signal?: AbortSignal, directory?: string): Promise<FileNameListing> {
+  if (mount === undefined) {
+    if (!directory) return api.files.list(workspace.id)
+    const result = await api.files.list(workspace.id, directory)
+    return { ...result, files: result.files.map(path => directory + '/' + path) }
+  }
   const result = await mountedComposerListing(workspace, '', mount, undefined, signal)
   if (result.status !== 'listed') throw sourceUnavailable()
   return result

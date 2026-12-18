@@ -51,7 +51,7 @@ export function useComposerMaterials(context: ComposerMaterialContext, query: st
   })
   const searchKey = filesQuery && !filesQuery.includes('/') ? key : null
   const names = useComposerDirectory(searchKey, async signal => {
-    const result = await listComposerFileNames(workspace!, projectMount, signal)
+    const result = await listComposerFileNames(workspace!, projectMount, signal, resourceDirectory)
     return { rows: result.files, issue: result.complete ? undefined : 'Partial search (' + result.partialReason + ')' }
   })
   const entries = children.result?.rows

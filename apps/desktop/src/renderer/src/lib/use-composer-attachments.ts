@@ -42,6 +42,25 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
   }, [target, disabled])
   const [images, setImages] = useState<{ target: typeof target; pending: number } | null>(null)
   const isCurrent = () => latest.current === target && !target.disabled && feedback.isCurrent()
+  function beginImageInsertion() {
+    const editor = insertion.current
+    const prior = target.imageInsertions
+    let release!: () => void
+    target.imageInsertions = new Promise<void>(resolve => { release = resolve })
+    setImages(current => ({ target, pending: current?.target === target ? current.pending + 1 : 1 }))
+    return {
+      async ready() {
+        await prior
+        const composition = editor?.compositionEnd?.()
+        if (composition) await composition
+      },
+      async finish() {
+        await prior
+        release()
+        setImages(current => current?.target !== target ? current : current.pending === 1 ? null : { target, pending: current.pending - 1 })
+      }
+    }
+  }
   const files = fileResource === undefined ? { hostId, workspacePath } : fileResource
   function requireFileResource() {
     if (!files) throw new Error('The original project file Workspace is unconfirmed. Your draft and Agent are kept; restore its registered project to use Files.')
@@ -135,13 +154,7 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
       })
       return image
     })
-    const originalEditor = insertion.current
-    const prior = target.imageInsertions
-    let finish: (() => void) | undefined
-    if (images.length) {
-      target.imageInsertions = new Promise<void>(resolve => { finish = resolve })
-      setImages(current => ({ target, pending: current?.target === target ? current.pending + 1 : 1 }))
-    }
+    const preparation = images.length ? beginImageInsertion() : undefined
     try {
       await insertResolved(async () => {
         // A pair of readers can make independent progress without allocating the entire batch at once.
@@ -155,12 +168,7 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
           try { return fileReference(reference) }
           catch (error) { recordFailure(reference, error); return null }
         }))
-        if (images.length) {
-          await prior
-          // Defer only this receipt. Recheck cancellations after the original IME edit lands.
-          const composition = originalEditor?.compositionEnd?.()
-          if (composition) await composition
-        }
+        if (preparation) await preparation.ready()
         return results.filter((value, index) => {
           const reference = references[index]!
           return value && (!('cancel' in reference) || !reference.cancel.signal.aborted)
@@ -176,11 +184,7 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
         target.images.delete(image.cancel)
         image.cancel.abort()
       }
-      if (finish) {
-        await prior
-        finish()
-        setImages(current => current?.target !== target ? current : current.pending === 1 ? null : { target, pending: current.pending - 1 })
-      }
+      if (preparation) await preparation.finish()
     }
   }
   const pasteImage = (file: File, insert: ComposerInsert) => {
@@ -205,27 +209,36 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
   const shortcutKey = JSON.stringify([scope, document?.windowId, document?.documentGeneration])
   const shortcutFocus = useRef<{ key: string; element: HTMLElement; editor: ComposerInsertionHandle | null } | null>(null)
   async function attachCapture(resolve: () => Promise<string | null>, documentKey?: string): Promise<void> {
+    if (!isCurrent()) return
     const originalEditor = insertion.current
+    const preparation = beginImageInsertion()
+    const assertTarget = () => {
+      if (!isCurrent() || insertion.current !== originalEditor || documentKey !== undefined && shortcut.current.key !== documentKey)
+        throw new Error('The original message editor changed; your drafts were not replaced.')
+    }
     let savedPath: string | null = null
     try {
       await insertResolved(async () => {
         if (!retainImage) requireLocal()
         savedPath = await resolve()
-        if (savedPath && (!isCurrent() || insertion.current !== originalEditor || documentKey !== undefined && shortcut.current.key !== documentKey)) {
-          throw new Error('The original message editor changed; your drafts were not replaced.')
-        }
         if (!savedPath) return null
-        const text = '@' + savedPath
-        if (!sessionControl && !retainImage) return text
-        const data = await api.ui.readPastedImage(savedPath)
-        const match = data?.dataUrl.match(/^data:(image\/[^;]+);base64,(.+)$/u)
-        if (!match && retainImage) throw new Error('The original captured image bytes are unavailable for upload. No remote reference was inserted.')
-        return match ? await selectedImage(savedPath, Uint8Array.from(atob(match[2]!), char => char.charCodeAt(0)), match[1]!) : text
+        assertTarget()
+        let text = '@' + savedPath
+        if (sessionControl || retainImage) {
+          const data = await api.ui.readPastedImage(savedPath)
+          assertTarget()
+          const match = data?.dataUrl.match(/^data:(image\/[^;]+);base64,(.+)$/u)
+          if (!match && retainImage) throw new Error('The original captured image bytes are unavailable for upload. No remote reference was inserted.')
+          if (match) text = await selectedImage(savedPath, Uint8Array.from(atob(match[2]!), char => char.charCodeAt(0)), match[1]!)
+        }
+        await preparation.ready()
+        assertTarget()
+        return text
       })
     } catch (cause) {
       if (savedPath) throw new Error(`Screenshot insertion into the original draft was not confirmed. The image is saved at ${savedPath}. ${presentError(cause)} Check the original draft and reference this image there if needed.`, { cause })
       throw cause
-    }
+    } finally { await preparation.finish() }
   }
   const capture = (mode?: import('../../../shared/screenshot-source').ScreenshotCaptureMode, options?: import('../../../shared/screenshot-source').ScreenshotCaptureOptions) =>
     attachCapture(() => api.ui.captureScreenshot(mode, options), shortcutKey)
