@@ -89,14 +89,20 @@ export function GlobalBoardSurface() {
   }))
   const assigneeIds = assigneeEntries.filter((_value, index) => index % 2 === 0)
   const assigneeName = (id: string) => { const index = assigneeIds.indexOf(id); return index < 0 ? `${id} · Unavailable` : assigneeEntries[index * 2 + 1]! }
-  const [historyLimit, setHistoryLimit] = useState(() => resolveGoalsPreferences(config?.goals).showFinished ? historyPageSize : 0)
-  const [matchLimit, setMatchLimit] = useState(historyPageSize)
+  const normalizedQuery = query.trim().toLocaleLowerCase()
+  const defaultLimit = resolveGoalsPreferences(config?.goals).showFinished ? historyPageSize : 0
+  const [historyLimit, setHistoryLimit] = useState(defaultLimit)
+  const historyScope = useMemo(() => {
+    if (!normalizedQuery && !stageFilter && statusFilter === 'all' && projectFilter === 'all' && routingFilter === 'all' && assigneeFilter === 'all') return null
+    const showMatches = stageFilter === 'finished' || statusFilter === 'done' || statusFilter === 'cancelled' || Boolean(normalizedQuery)
+    return { initialLimit: showMatches ? historyPageSize : defaultLimit }
+  }, [normalizedQuery, stageFilter, statusFilter, projectFilter, routingFilter, assigneeFilter, defaultLimit])
+  const [matchPage, setMatchPage] = useState<{ scope: NonNullable<typeof historyScope>; limit: number } | null>(null)
   const collectionRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    setMatchLimit(historyPageSize)
     // A shorter result can clamp the old scroll position to its bottom and immediately load another page.
     if (collectionRef.current) collectionRef.current.scrollTop = 0
-  }, [query, stageFilter, statusFilter, projectFilter, routingFilter, assigneeFilter])
+  }, [historyScope])
   const [moteErrors, setMoteErrors] = useState<Record<string, { message: string; mode: 'open' | Exclude<GoalDiscussionTaskMode, 'grounding'> }>>({})
   const [motePending, setMotePending] = useState<Record<string, 'open' | GoalDiscussionTaskMode>>({})
   const selectedMotePending = selectedDemandId ? motePending[selectedDemandId] : undefined
@@ -117,13 +123,12 @@ export function GlobalBoardSurface() {
   const selectedDemand = projectedDemands.find((demand) => demand.id === selectedDemandId) ?? null
   const projects = useMemo(() => projectWorkspaces((config?.workspaces ?? []).filter((workspace) => workspace.id !== SCRATCH_WORKSPACE_ID)), [config?.workspaces])
   const scopedDemands = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase()
     return projectedDemands.filter(demand => {
-      const matchesQuery = !normalized || `${demand.title} ${demand.description} ${demand.projectName ?? ''}`.toLocaleLowerCase().includes(normalized)
+      const matchesQuery = !normalizedQuery || `${demand.title} ${demand.description} ${demand.projectName ?? ''}`.toLocaleLowerCase().includes(normalizedQuery)
       const matchesRouting = routingFilter === 'all' || (routingFilter === 'unassigned' ? !demand.projectId || !demand.assigneeSessionIds?.length : Boolean(demand.projectId && demand.assigneeSessionIds?.length))
       return matchesQuery && (statusFilter === 'all' || demand.status === statusFilter) && (projectFilter === 'all' || demand.projectId === projectFilter) && matchesRouting && (assigneeFilter === 'all' || demand.assigneeSessionIds?.some(ref => demandAgentReferenceKey(ref) === assigneeFilter))
     })
-  }, [assigneeFilter, projectFilter, query, routingFilter, statusFilter, projectedDemands])
+  }, [assigneeFilter, projectFilter, normalizedQuery, routingFilter, statusFilter, projectedDemands])
   const acknowledgementFailed = (id: string) => Boolean(acknowledgementFeedback[id]?.failure)
   const filteredDemands = useMemo(() => scopedDemands.filter(demand => freshness.get(demand.id)?.stage !== 'history'), [scopedDemands, freshness])
   const allGroups = useMemo(() => groupGoals(scopedDemands, id => Boolean(acknowledgementFeedback[id]?.failure), id => retainedStarts[id]), [scopedDemands, acknowledgementFeedback, retainedStarts])
@@ -138,13 +143,12 @@ export function GlobalBoardSurface() {
   const visibleDemands = useMemo(() => groups.flatMap(group => group.goals), [groups])
   const history = useMemo(() => (stageFilter ? allGroups.find(group => group.stage === stageFilter)?.goals ?? [] : scopedDemands)
     .filter(goal => freshness.get(goal.id)?.stage === 'history'), [allGroups, freshness, scopedDemands, stageFilter])
-  // Automatic history matches have their own page so they never expand the unfiltered view.
-  const showMatches = stageFilter === 'finished' || statusFilter === 'done' || statusFilter === 'cancelled' || Boolean(query.trim())
-  const pageLimit = showMatches ? matchLimit : historyLimit
+  const pageLimit = matchPage?.scope === historyScope ? matchPage.limit : historyScope?.initialLimit ?? historyLimit
   const shownHistory = useMemo(() => history.slice(0, pageLimit), [history, pageLimit])
   function loadHistory() {
-    const setLimit = showMatches ? setMatchLimit : setHistoryLimit
-    setLimit(limit => Math.min(history.length, limit + historyPageSize))
+    const more = (limit: number) => Math.min(history.length, limit + historyPageSize)
+    if (historyScope) setMatchPage(current => ({ scope: historyScope, limit: more(current?.scope === historyScope ? current.limit : historyScope.initialLimit) }))
+    else setHistoryLimit(more)
   }
   function loadHistoryFromButton() {
     const first = history[shownHistory.length]
