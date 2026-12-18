@@ -57,7 +57,9 @@ export function watchOutputRoot(provider: OutputProvider, configuredRoot: string
   let hot: string[] = []
   let scan: ReturnType<typeof catalogue> | undefined
   let startedAt = -Infinity, coveredAt = -Infinity, omittedAt = -Infinity
-  let missed = false
+  // A lost event warrants reconciliation. A failed scan waits for the next
+  // scheduled sweep so one inaccessible subtree cannot force a hot loop.
+  let missed = false, failed = false
 
   function release() {
     for (const watcher of watchers.values()) watcher.close()
@@ -66,7 +68,7 @@ export function watchOutputRoot(provider: OutputProvider, configuredRoot: string
     hot = []
     identity = undefined
     startedAt = coveredAt = omittedAt = -Infinity
-    missed = false
+    missed = failed = false
     // A page can end in the middle of a directory. Unwind its for-await lease.
     void scan?.return([]).catch(() => {})
     scan = undefined
@@ -85,7 +87,12 @@ export function watchOutputRoot(provider: OutputProvider, configuredRoot: string
       changes.add(path)
     })
     watchers.set(directory, watcher)
-    watcher.on('error', () => { missed = true; watcher.close() })
+    watcher.on('error', () => {
+      if (watchers.get(directory) !== watcher) return
+      watchers.delete(directory)
+      failed = true
+      watcher.close()
+    })
     watcher.on('close', () => {
       if (watchers.get(directory) !== watcher) return
       watchers.delete(directory)
@@ -114,7 +121,7 @@ export function watchOutputRoot(provider: OutputProvider, configuredRoot: string
         while (children.length) yield* visit(children.pop()!)
       }
       try {
-        try { observe(path) } catch { missed = true }
+        try { observe(path) } catch { failed = true }
         for await (const entry of await opendir(path)) {
           if (entries === MAX_ENTRIES) yield take()
           signal.throwIfAborted()
@@ -126,7 +133,7 @@ export function watchOutputRoot(provider: OutputProvider, configuredRoot: string
         }
       } catch (error) {
         signal.throwIfAborted()
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') missed = true
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failed = true
       }
       yield* descend()
     }
@@ -167,8 +174,8 @@ export function watchOutputRoot(provider: OutputProvider, configuredRoot: string
     const now = since + OUTPUT_WINDOW_MS
     if (!scan && (missed || now - startedAt >= OUTPUT_WINDOW_MS / 2)) {
       signal.throwIfAborted()
-      if (missed) coveredAt = -Infinity
-      missed = false
+      if (missed || failed) coveredAt = -Infinity
+      missed = failed = false
       scan = catalogue()
       startedAt = now
     }
@@ -176,7 +183,7 @@ export function watchOutputRoot(provider: OutputProvider, configuredRoot: string
       const page = await scan.next()
       if (page.done) {
         scan = undefined
-        if (!missed) coveredAt = startedAt
+        if (!missed && !failed) coveredAt = startedAt
       }
       for (const path of page.value) paths.add(path)
     }
@@ -221,6 +228,6 @@ export function watchOutputRoot(provider: OutputProvider, configuredRoot: string
       files.length = MAX_OUTPUT_FILES
     }
     hot = files.map(file => file.path)
-    return { files, partial: partial || missed || omittedAt > since }
+    return { files, partial: partial || missed || failed || omittedAt > since }
   }
 }
