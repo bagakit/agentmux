@@ -1836,13 +1836,15 @@ export class DemandStore {
   /** Freeze this exact later PMO input in its original Goal before crossing Core. */
   async prepareDiscussionInput(id: string, input: DemandDiscussionInput): Promise<DemandReceipt> {
     const intent = parseDemandDiscussionInput(input)
+    if (intent.grounding && intent.grounding.state !== 'prepared')
+      throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'A new verification input must start with its original preparation.')
     return this.mutate('discussion-input-prepare', snapshot => {
       const demand = findDemand(snapshot, id, this.storePath), original = demand.discussionInputs?.find(item => item.operationId === intent.operationId)
       if (original) {
         if (JSON.stringify(original) !== JSON.stringify(intent)) throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original discussion input is frozen.')
         return { unchanged: demand }
       }
-      if (intent.verification && demand.discussionIntent?.requestOperationId === intent.operationId ||
+      if ((intent.verification || intent.grounding) && demand.discussionIntent?.requestOperationId === intent.operationId ||
           demand.verificationCreations?.some(item => item.intent.requestOperationId === intent.operationId))
         throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'This operation already belongs to the original discussion.')
       if (intent.closeout) {
@@ -1856,6 +1858,28 @@ export class DemandStore {
       demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
       return demand
     }, undefined, intent.operationId)
+  }
+
+  async transitionGroundingInput(id: string, previous: DemandDiscussionInput,
+    next: { state: 'attempted'; afterSubmissionId: string | null } | { state: 'not-applied' }): Promise<DemandReceipt> {
+    const expected = parseDemandDiscussionInput(previous), operationId = expected.operationId
+    const state = next.state, afterSubmissionId = next.state === 'attempted' ? next.afterSubmissionId : expected.afterSubmissionId
+    return this.mutate('discussion-input-continue', snapshot => {
+      const demand = findDemand(snapshot, id, this.storePath), input = demand.discussionInputs?.find(item => item.operationId === operationId)
+      const original = input?.grounding?.state
+      const attempting = state === 'attempted' && afterSubmissionId !== operationId &&
+        (original === 'not-applied' || original === 'prepared' && afterSubmissionId === input?.afterSubmissionId)
+      const refused = state === 'not-applied' && original === 'attempted' && input?.callerAgentSessionId === undefined
+      if (!input?.grounding || !isDeepStrictEqual(input, expected) || !attempting && !refused ||
+          demand.participations.some(source => source.kind === 'discussion' && source.operationId === operationId))
+        throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Check the original verification delivery before continuing this exact request.')
+      const updated = parseDemandDiscussionInput({ ...input, grounding: { ...input.grounding, state }, afterSubmissionId,
+        ...(afterSubmissionId !== input.afterSubmissionId
+          ? { unsubmittedBindings: [...input.unsubmittedBindings ?? [], discussionInputBinding(input)] } : {}) })
+      demand.discussionInputs = demand.discussionInputs!.map(item => item === input ? updated : item)
+      demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
+      return demand
+    }, undefined, operationId)
   }
 
   /** The Host has compared the frozen input with a confirmed original Core that cannot submit it. */

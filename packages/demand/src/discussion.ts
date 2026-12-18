@@ -144,6 +144,10 @@ export function parseVerificationCreations(value: unknown): GoalVerificationCrea
 }
 
 type GoalVerification = { target: Extract<GoalVerificationTarget, { kind: 'agent' }>; authorizedBy: GoalPerson; runtimeId: string }
+type GoalGroundingDelivery = {
+  state: 'prepared' | 'attempted' | 'not-applied'
+  discussion?: { tabId: string; regionId: string; runtimeId: string; authorizedBy: GoalPerson | { kind: 'agent'; id: string; runId: string } }
+}
 function parseVerification(value: unknown, input: Record<string, unknown>): GoalVerification {
   const p = object(value, ['target', 'authorizedBy', 'runtimeId'])
   const target = parseGoalVerificationTarget(p.target)
@@ -153,9 +157,24 @@ function parseVerification(value: unknown, input: Record<string, unknown>): Goal
   return { target, authorizedBy: parseGoalPerson(p.authorizedBy), runtimeId: identity(p.runtimeId) }
 }
 
+function parseGroundingDelivery(value: unknown, input: Record<string, unknown>): GoalGroundingDelivery {
+  const { state, discussion } = object(value, ['state'], ['discussion'])
+  if (input.mode !== 'grounding' || state !== 'prepared' && state !== 'attempted' && state !== 'not-applied' ||
+      (discussion === undefined) !== (input.verification !== undefined) || state === 'not-applied' && input.callerAgentSessionId !== undefined)
+    throw new Error('Invalid original verification delivery.')
+  if (discussion === undefined) return { state }
+  const source = object(discussion, ['tabId', 'regionId', 'runtimeId', 'authorizedBy'])
+  const address = { tabId: identity(source.tabId), regionId: identity(source.regionId), runtimeId: identity(source.runtimeId) }
+  if (input.callerAgentSessionId === undefined)
+    return { state, discussion: { ...address, authorizedBy: parseGoalPerson(source.authorizedBy) } }
+  const actor = object(source.authorizedBy, ['kind', 'id', 'runId'])
+  if (actor.kind !== 'agent' || actor.id !== input.callerAgentSessionId) throw new Error('The original verification sender changed.')
+  return { state, discussion: { ...address, authorizedBy: { kind: 'agent', id: identity(actor.id), runId: identity(actor.runId) } } }
+}
+
 /** A later explicit request has its own immutable input, separate from PMO creation. */
 export type DemandDiscussionInput = DiscussionInputBinding & { operationId: string; mode: 'grill' | 'grounding' | 'closeout'; hostId: string; agentSessionId: string;
-  prompt: string; agentMuxNote: string; callerAgentSessionId?: string; verification?: GoalVerification; closeout?: GoalCloseoutGrant; unsubmittedBindings?: DiscussionInputBinding[] }
+  prompt: string; agentMuxNote: string; callerAgentSessionId?: string; verification?: GoalVerification; grounding?: GoalGroundingDelivery; closeout?: GoalCloseoutGrant; unsubmittedBindings?: DiscussionInputBinding[] }
 
 export function discussionInputBinding({ runId, afterSubmissionId, inputEpoch }: DiscussionInputBinding): DiscussionInputBinding {
   return { runId, afterSubmissionId, ...optionalDemandInputEpoch(inputEpoch) }
@@ -168,18 +187,24 @@ function parseUnsubmittedBinding(value: unknown): DiscussionInputBinding {
 export function parseDemandDiscussionInput(value: unknown): DemandDiscussionInput {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('The original discussion input is invalid.')
   const p = value as Record<string, unknown>
-  if (Object.keys(p).some(key => !['operationId','mode','hostId','agentSessionId','runId','prompt','agentMuxNote','afterSubmissionId','inputEpoch','callerAgentSessionId','verification','closeout','unsubmittedBindings'].includes(key)) ||
+  if (Object.keys(p).some(key => !['operationId','mode','hostId','agentSessionId','runId','prompt','agentMuxNote','afterSubmissionId','inputEpoch','callerAgentSessionId','verification','grounding','closeout','unsubmittedBindings'].includes(key)) ||
       !['operationId','hostId','agentSessionId','runId','prompt','agentMuxNote'].every(key => typeof p[key] === 'string' && (p[key] as string).trim() && !/[\0\r]/u.test(p[key] as string)) ||
       p.mode !== 'grill' && p.mode !== 'grounding' && p.mode !== 'closeout' || p.afterSubmissionId !== null && (typeof p.afterSubmissionId !== 'string' || !p.afterSubmissionId.trim()) ||
       p.callerAgentSessionId !== undefined && (typeof p.callerAgentSessionId !== 'string' || !p.callerAgentSessionId.trim())) throw new Error('The original discussion input is invalid.')
   if ((p.mode === 'closeout') !== (p.closeout !== undefined) || p.mode === 'closeout' && p.callerAgentSessionId !== undefined)
     throw new Error('Closeout requires the original person’s authorization.')
-  if (p.unsubmittedBindings !== undefined && (p.mode !== 'closeout' || !Array.isArray(p.unsubmittedBindings) || p.unsubmittedBindings.length === 0))
-    throw new Error('Only an original closeout keeps superseded input bindings.')
+  const grounding = p.grounding === undefined ? undefined : parseGroundingDelivery(p.grounding, p)
+  if (p.unsubmittedBindings !== undefined && (!Array.isArray(p.unsubmittedBindings) || p.unsubmittedBindings.length === 0 ||
+      p.mode !== 'closeout' && (!grounding || grounding.state === 'prepared' || p.callerAgentSessionId !== undefined)))
+    throw new Error('Invalid superseded discussion input bindings.')
+  const unsubmittedBindings = p.unsubmittedBindings?.map(parseUnsubmittedBinding)
+  if (grounding && unsubmittedBindings?.some(binding => binding.runId !== p.runId || binding.inputEpoch !== p.inputEpoch))
+    throw new Error('The original verification Run or input epoch changed.')
   return { ...structuredClone(p) as DemandDiscussionInput, ...optionalDemandInputEpoch(p.inputEpoch),
     ...(p.verification === undefined ? {} : { verification: parseVerification(p.verification, p) }),
+    ...(grounding ? { grounding } : {}),
     ...(p.closeout === undefined ? {} : { closeout: parseCloseoutGrant(p.closeout) }),
-    ...(p.unsubmittedBindings === undefined ? {} : { unsubmittedBindings: p.unsubmittedBindings.map(parseUnsubmittedBinding) }) }
+    ...(unsubmittedBindings ? { unsubmittedBindings } : {}) }
 }
 export function parseDemandDiscussionInputs(value: unknown): DemandDiscussionInput[] {
   if (!Array.isArray(value)) throw new Error('Original discussion inputs require an array.')
