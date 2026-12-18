@@ -13,7 +13,7 @@ export type FeishuProjection = {
   markdown(value: string, style?: FeishuStyle): void
   code(value: string, style?: FeishuStyle): void
   media(id: unknown, kind: MediaKind, name?: string): boolean
-  table(header: string[], rows: string[][]): void
+  table(header: string[], rows: string[][], markdownColumns: number[]): void
 }
 
 export function object(value: unknown): value is FeishuNode {

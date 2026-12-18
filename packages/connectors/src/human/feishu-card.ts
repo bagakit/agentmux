@@ -29,12 +29,17 @@ function cell(value: unknown, depth = 0): string {
 
 function table(node: Node, out: FeishuProjection) {
   if (out.collecting || !array(node.columns) || !Array.isArray(node.rows)) return
-  const headers = new Map<string, string>()
-  for (const field of node.columns) if (object(field) && nonblank(field.name))
-    headers.set(field.name, line(label(field.display_name ?? field.displayName)) || line(field.name))
-  if (!headers.size || headers.size * (node.rows.length + 1) > 2048) return
-  const keys = [...headers.keys()]
-  out.table([...headers.values()], node.rows.filter(object).map(row => keys.map(key => cell(row[key]))))
+  const columns = new Map<string, Node>()
+  for (const field of node.columns) if (object(field) && nonblank(field.name)) columns.set(field.name, field)
+  if (!columns.size || columns.size * (node.rows.length + 1) > 2048) return
+  const keys = [...columns.keys()]
+  const markdownColumns: number[] = []
+  const header = keys.map((key, index) => {
+    const field = columns.get(key)!
+    if (out.rich === 'styled' && field.data_type === 'lark_md') markdownColumns.push(index)
+    return line(label(field.display_name ?? field.displayName)) || line(key)
+  })
+  out.table(header, node.rows.filter(object).map(row => keys.map(key => cell(row[key]))), markdownColumns)
 }
 
 function styleOf(node: Node, parent?: FeishuStyle): FeishuStyle | undefined {

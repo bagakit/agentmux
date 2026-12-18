@@ -244,9 +244,9 @@ export function feishuMessageParts(event: ContextSignal, rich: boolean | 'styled
       parts.push({ kind, resourceId: id, ...(label && { name: label }) })
       return true
     },
-    table(header, rows) {
+    table(header, rows, markdownColumns) {
       if (!header.length || header.length * (rows.length + 1) > 2048) return
-      const table = { kind: 'table' as const, header, rows }
+      const table = { kind: 'table' as const, header, rows, ...(markdownColumns.length && { markdownColumns }) }
       const value = contextTableText(table)
       if (value.trim() && value.length <= 65536) parts.push(table)
     }
