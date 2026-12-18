@@ -177,7 +177,7 @@ const sourceKey = (source: RoomBinding['sourceCheckpoints'][number]['source']) =
 const scopeKey = (boundary: Pick<PublicationBoundary, 'bindingId' | 'revision'>) => [boundary.bindingId, boundary.revision] as const
 const ref = (boundary: PublicationBoundary): ConversationRef => ({ hostId: boundary.executionHostId, agentSessionId: boundary.agentSessionId })
 const same = (a: unknown, b: unknown) => encode(a) === encode(b)
-/** A neighboring observation revision does not replace an unchanged original image effect. */
+/** A neighboring observation revision does not replace an unchanged original media effect. */
 function sameMediaEffect(left: PublicationPayload, right: PublicationPayload): boolean {
   const effect = ({ part, relay, ...body }: ImagePublicationPayload | FilePublicationPayload) => ({
     part: { record: part.record, selector: part.selector }, ...body,
@@ -1391,6 +1391,27 @@ export class PublicationStore {
       .all(projectionId).map(row => this.read(row)!).filter(operation => operation.effect === 'upsert' &&
         (operation.state !== 'not-applied' || operation.uploads?.at(-1)?.state !== 'unknown' || this.currentMedia(operation)))
   }
+  private frozenUpserts(operation: PublicationOperation): PublicationOperation[] {
+    const frozen = this.database.prepare(`SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (
+      SELECT (SELECT original.ordinal FROM connector_publication_operation original
+        WHERE original.projection_id=? AND original.fragment_ordinal=slots.fragment_ordinal AND original.source_revision=?
+          AND json_extract(original.operation_json,'$.effect')='upsert' ORDER BY original.ordinal DESC LIMIT 1)
+      FROM (SELECT DISTINCT fragment_ordinal FROM connector_publication_operation WHERE projection_id=?) slots
+    ) ORDER BY fragment_ordinal`).all(operation.projectionId, operation.sourceRevision, operation.projectionId).map(row => this.read(row)!)
+    // A growing media sequence only inserts its new suffix. Recover the omitted slots
+    // as they stood before that insertion, even if a neighbor has since been replaced.
+    const missing = operation.fragment.count - frozen.length
+    if (missing <= 0 || missing > operation.fragment.ordinal || frozen[0]?.fragment.ordinal !== missing ||
+      !frozen.every(value => value.payload.kind === 'image' || value.payload.kind === 'file')) return frozen
+    const prefix = this.database.prepare(`SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (
+      SELECT MAX(ordinal) FROM connector_publication_operation WHERE projection_id=? AND fragment_ordinal<?
+        AND ordinal < (SELECT ordinal FROM connector_publication_operation WHERE operation_id=?)
+      GROUP BY fragment_ordinal
+    ) ORDER BY fragment_ordinal`).all(operation.projectionId, missing, operation.operationId).map(row => this.read(row)!)
+    if (prefix.length !== missing || !prefix.every((value, index) => value.fragment.ordinal === index && value.effect === 'upsert' &&
+      (value.payload.kind === 'image' || value.payload.kind === 'file') && sameMediaSource(value, operation))) return frozen
+    return [...prefix, ...frozen]
+  }
   /** A late snapshot changes only an already confirmed editable original card. */
   private refreshReplyMetadata(boundary: Pick<PublicationBoundary, 'bindingId' | 'revision'>, projectionId: string, fragmentText?: PublicationPageOptions['fragmentText']): void {
     const projection = this.replyProjection(boundary, projectionId)
@@ -1470,8 +1491,7 @@ export class PublicationStore {
       const prior = previous.get(ordinal), body = parts[ordinal]
       if (prior?.state === 'pending' && prior.fragment.count < parts.length && ordinal < unchangedMedia && prior.fragment.count <= unchangedMedia) continue
       let retainedUploads: PublicationOperation['uploads']
-      if (body && prior?.effect === 'upsert' && (same(prior.payload, body) ||
-        (body.kind === 'image' || prior.uploads?.length && prior.attempt === undefined) && sameMediaEffect(prior.payload, body))) {
+      if (body && prior?.effect === 'upsert' && (same(prior.payload, body) || sameMediaEffect(prior.payload, body))) {
         const retired = prior.state === 'cancelled' || prior.state === 'superseded'
         const last = prior.uploads?.at(-1)
         if (prior.attempt !== undefined || last?.state === 'dispatching' || last?.state === 'unknown') continue
@@ -1769,7 +1789,7 @@ export class PublicationStore {
         const latest = this.currentUpserts(operation.projectionId)
         const latestSpeech = latest.find(value => value.payload.kind === 'speech')?.payload
         const payload = representation(rows.map(row => row.value), content.phase, content.relay, '\n\n', latestSpeech?.kind === 'speech' ? latestSpeech.inputSubmission : undefined)
-        const assemble = (operations: PublicationOperation[], currentImages = false) => {
+        const assemble = (operations: PublicationOperation[], currentMedia = false) => {
           // Media has no input observation. Each whole version uses its own speech
           // metadata, including absence, even when an unchanged image spans versions.
           const speeches = operations.flatMap(value => value.payload.kind === 'speech' ? [value.payload] : [])
@@ -1787,8 +1807,8 @@ export class PublicationStore {
           const questions = operations.filter(value => value.payload.kind === 'question')
           if (questions.length > 1 || questions.length && operations.at(-1) !== questions[0]) return
           // Qualification above still owns every accepted part. Compare its current observation
-          // with a retained identical image without rewriting that image's original effect.
-          const currentPart = (media: ImagePublicationPayload | FilePublicationPayload) => currentImages && payload.kind === 'sequence'
+          // with identical retained media without rewriting that image's original effect.
+          const currentPart = (media: ImagePublicationPayload | FilePublicationPayload) => currentMedia && payload.kind === 'sequence'
             ? payload.parts.find((part): part is ImagePublicationPayload | FilePublicationPayload => sameMediaEffect(part, media))?.part ?? media.part : media.part
           const body = representation(operations.filter(value => value.payload.kind !== 'question').map(value => value.payload.kind === 'image' ? { text: '', part: currentPart(value.payload), image: value.payload.image }
             : value.payload.kind === 'file' ? { text: '', part: currentPart(value.payload), file: value.payload.file }
@@ -1815,12 +1835,7 @@ export class PublicationStore {
           }
         }
         if (matches || question) {
-          const frozen = this.database.prepare(`SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (
-            SELECT (SELECT original.ordinal FROM connector_publication_operation original
-              WHERE original.projection_id=? AND original.fragment_ordinal=slots.fragment_ordinal AND original.source_revision=?
-                AND json_extract(original.operation_json,'$.effect')='upsert' ORDER BY original.ordinal DESC LIMIT 1)
-            FROM (SELECT DISTINCT fragment_ordinal FROM connector_publication_operation WHERE projection_id=?) slots
-          ) ORDER BY fragment_ordinal`).all(operation.projectionId, operation.sourceRevision, operation.projectionId).map(row => this.read(row)!)
+          const frozen = this.frozenUpserts(operation)
           if (question && frozen.length === 1 && same(frozen[0]!.payload, operation.payload)) return 'qualified'
           const prior = matches && frozen.length === operation.fragment.count && assemble(frozen)
           if (prior && digest(prior.whole) === operation.sourceRevision) return 'qualified'
