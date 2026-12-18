@@ -54,5 +54,9 @@
   .recent-focus__controls select { field-sizing: content; min-width: 41px; max-width: 55px; padding-inline: 1px; }
   .recent-focus__controls .icon-button { width: 21px; }
 }
+@container recent-focus (width < 480px) {
+  .recent-focus:not([data-mode='collapsed']) .recent-focus__controls { flex-wrap: wrap; row-gap: var(--sp-1); }
+  .recent-focus__controls .recent-focus__date { flex: 1 0 calc(100% - 84px); }
+}
 .recent-focus__now { cursor: pointer; }
 .recent-focus__now[aria-pressed='true'] { color: var(--green); }

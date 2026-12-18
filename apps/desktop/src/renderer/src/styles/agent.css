@@ -185,6 +185,20 @@
   .window-status-bar .surface-navigation__focus { width: auto; flex-basis: auto; gap: 3px; padding: 0 var(--sp-2); }
   .surface-navigation__slot--launcher { left: var(--sp-2); }
 }
+@media (max-width: 380px) {
+  .window-status-bar { --compact-action-width: clamp(19px, 6vw, 22px); padding-inline: var(--sp-1); }
+  .window-status-bar .surface-navigation, .window-status-bar .surface-navigation__utilities,
+  .window-status-bar .surface-navigation__settings, .window-status-bar .toolkit-statusbar { gap: 0; }
+  .surface-navigation__utilities::before, .surface-navigation__settings::before { margin-right: 0; }
+  .window-status-bar .surface-navigation__slot:not(.surface-navigation__slot--launcher),
+  .window-status-bar__help-tools .window-status-bar__utility-button,
+  .window-status-bar__toolkits .toolkit-statusbar > .performance-trigger:not(:has(> span)) {
+    width: var(--compact-action-width);
+    flex-basis: var(--compact-action-width);
+  }
+  .window-status-bar .surface-navigation__focus { padding-inline: 0; }
+  .window-status-bar__toolkits:has(button) { padding-inline-start: var(--sp-1); }
+}
 @media (prefers-reduced-motion: reduce) {
   .surface-navigation__icon,
   .surface-navigation__tooltip,
