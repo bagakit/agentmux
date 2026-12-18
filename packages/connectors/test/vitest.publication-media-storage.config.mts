@@ -15,12 +15,13 @@ const mutations = {
   prefix: ['prior.fragment.count <= unchangedMedia', 'false'],
   proof: ["digest({ kind: 'sequence', parts: prefix.map(value => value.payload) }) === operation.sourceRevision", 'false'],
   retained: ['retainedUploads = prior.uploads', 'retainedUploads = undefined'],
+  replay: ['return [...prefix, ...frozen]', 'return frozen'],
   frozen: [`const frozen = this.database.prepare(\`SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (
-            SELECT (SELECT original.ordinal FROM connector_publication_operation original
-              WHERE original.projection_id=? AND original.fragment_ordinal=slots.fragment_ordinal AND original.source_revision=?
-                AND json_extract(original.operation_json,'$.effect')='upsert' ORDER BY original.ordinal DESC LIMIT 1)
-            FROM (SELECT DISTINCT fragment_ordinal FROM connector_publication_operation WHERE projection_id=?) slots
-          ) ORDER BY fragment_ordinal\`).all(operation.projectionId, operation.sourceRevision, operation.projectionId).map(row => this.read(row)!)`,
+      SELECT (SELECT original.ordinal FROM connector_publication_operation original
+        WHERE original.projection_id=? AND original.fragment_ordinal=slots.fragment_ordinal AND original.source_revision=?
+          AND json_extract(original.operation_json,'$.effect')='upsert' ORDER BY original.ordinal DESC LIMIT 1)
+      FROM (SELECT DISTINCT fragment_ordinal FROM connector_publication_operation WHERE projection_id=?) slots
+    ) ORDER BY fragment_ordinal\`).all(operation.projectionId, operation.sourceRevision, operation.projectionId).map(row => this.read(row)!)`,
     `const history = this.database.prepare("SELECT operation_json,state FROM connector_publication_operation WHERE projection_id=? AND source_revision=? ORDER BY fragment_ordinal,ordinal")
             .all(operation.projectionId, operation.sourceRevision).map(row => this.read(row)!).filter(value => value.effect === 'upsert')
           const frozen = [...new Map(history.map(value => [value.fragment.ordinal, value])).values()]`],

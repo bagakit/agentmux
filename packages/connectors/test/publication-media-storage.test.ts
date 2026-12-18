@@ -115,6 +115,61 @@ for (const kind of ['image', 'file'] as const) {
     console.info({ kind, recoveredParts: count, retained: retained(store) })
   })
 
+  it.each(['caption', 'replacement'] as const)(`${kind} keeps the second recovered upload across a %s`, change => {
+    const { store, qualify, upload } = fixture(kind)
+    const media = [Buffer.from('A'), Buffer.from('B')]
+    const observe = (updated: boolean) => {
+      const caption = updated && change === 'caption'
+      const resources = updated && change === 'replacement' ? [Buffer.from('C'), media[1]!] : media
+      const page = publicationPage(boundary, { ...native, cursor: caption ? 'caption' : 'media' }, [{
+        id: 'reply', kind: 'assistant-message', messagePhase: 'final',
+        contentParts: [...resources.map(bytes => ({ kind: 'resource' as const, resourceType: kind,
+          reference: `original-${bytes.toString()}`, contentEligibility: 'public' as const })),
+          ...(caption ? [{ kind: 'text' as const, text: 'caption', contentEligibility: 'public' as const }] : [])],
+      }])
+      const unit = page.units[0]!
+      for (const [index, bytes] of resources.entries()) {
+        const key = publicationPartKey({ record: unit.records[0]!.reference!, selector: unit.event.content[index]!.selector })
+        page.resolvedText.set(key, updated ? resource(kind, bytes) : { kind: `${kind}-unavailable` })
+      }
+      store.commitPage(boundary, store.checkpoint(boundary, 'local'), page.page, allow, page)
+      return page
+    }
+    const page = observe(false)
+    for (const bytes of media) {
+      const gap = store.recoverableGaps(boundary, 0)[0]!.gap
+      const parts = new Map(page.resolvedText).set(publicationPartKey(gap.part!), resource(kind, bytes))
+      expect(store.recoverPart(boundary, gap, page.units[0]!, parts, allow, 4096)).toBe(true)
+    }
+    for (const index of [0, 1]) {
+      const next = store.next(boundary)!
+      expect(qualify(store, next)).toBe('qualified')
+      store.claimResourceUpload(next.operationId, allow)
+      if (index === 1 && change === 'replacement') {
+        store.settleResourceUpload(next.operationId, 1, { state: 'unknown' })
+        observe(true)
+        const request = { operationId: next.operationId, source: { kind: 'content-upload' as const, attempt: 1 } }
+        const retry = store.retry(request, allow)
+        expect(retry.accepted).toBe(true)
+        expect(qualify(store, retry.operation), 'replacement preserves the original upload retry').toBe('qualified')
+        expect(store.retry(request, allow).accepted).toBe(false)
+        expect(store.recoverableGaps(boundary, 0)).toEqual([])
+        return
+      }
+      const uploaded = store.settleResourceUpload(next.operationId, 1, upload)
+      if (index === 1) {
+        observe(true)
+        expect(qualify(store, uploaded), 'an appended caption preserves the frozen media prefix').toBe('qualified')
+      }
+      expect(store.claimNext(boundary, next.operationId, allow, adapter)?.operationId).toBe(next.operationId)
+      store.settle(next.operationId, 1, { state: 'confirmed', mapping: { messageId: next.operationId } })
+    }
+    const caption = store.next(boundary)!
+    expect(caption.payload).toMatchObject({ kind: 'speech', text: 'caption' })
+    expect(qualify(store, caption)).toBe('qualified')
+    expect(store.recoverableGaps(boundary, 0)).toEqual([])
+  })
+
   it(`${kind} authorization withdrawal retains the unknown attempt without granting a retry`, () => {
     const { store, commit, bytes } = fixture(kind)
     commit(store, bytes)
