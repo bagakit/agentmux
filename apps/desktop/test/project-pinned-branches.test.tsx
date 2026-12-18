@@ -3,8 +3,9 @@ import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { act, Profiler } from 'react'
 import { expect, it, vi } from 'vitest'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
+import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { ProjectHomeSurface } from '../src/renderer/src/components/ProjectHomeSurface'
-import { ProjectPinnedBranches } from '../src/renderer/src/components/ProjectPinnedBranches'
+import { PinnedBranchRows, ProjectPinnedBranches } from '../src/renderer/src/components/ProjectPinnedBranches'
 import { WindowSidebarLayoutContext } from '../src/renderer/src/components/TopRowChrome'
 import { api } from '../src/renderer/src/lib/api'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
@@ -26,9 +27,11 @@ const foreign = { ...repo, id: 'other', path: fixturePath('other/product'), bran
 const card = '[aria-label="Pinned branches"]'
 const button = (branch: string) => `${card} button[aria-label="Open pinned branch · ${branch}"]`
 
-async function mount(branches: string[]) {
+async function mount(branches: string[], observed?: Awaited<ReturnType<typeof api.workspaces.listBranches>>) {
   vi.spyOn(api.spaceObjects, 'appearance').mockResolvedValue({ local: true, icon: null })
-  vi.spyOn(api.workspaces, 'listBranches').mockRejectedValue(new Error('Git observation unavailable'))
+  const read = vi.spyOn(api.workspaces, 'listBranches')
+  if (observed) read.mockResolvedValue(observed)
+  else read.mockRejectedValue(new Error('Git observation unavailable'))
   const select = vi.spyOn(useAppStore.getState(), 'selectWorkspace')
   const revealTools = vi.fn()
   useAppStore.setState({
@@ -89,6 +92,49 @@ it('shows only this project’s pins in saved order and opens its exact worktree
   expect(useAppStore.getState().activeWorkspaceId).toBe(unique.id)
   expect(useAppStore.getState().pinnedItems[project.spaceId]).toEqual(branches)
   expect(revealTools).not.toHaveBeenCalled()
+})
+
+it('uses the original project branch observation when the inventory cannot be read', async () => {
+  vi.spyOn(api.git, 'worktrees').mockRejectedValue(new Error('Inventory offline'))
+  const { select } = await mount([unique.branch, 'review'], { kind: 'git-repository', repoPath: repo.path, hostId: repo.hostId,
+    branches: [
+      { name: unique.branch, worktreePath: second.path, workspaceId: second.id, isCurrent: false },
+      { name: 'review', worktreePath: null, workspaceId: null, isCurrent: false }
+    ] })
+  await dom.click(button(unique.branch))
+  expect(select).toHaveBeenCalledExactlyOnceWith(second.id)
+  expect(dom.container.querySelector(button('review'))?.getAttribute('aria-haspopup')).toBe('menu')
+})
+
+it('keeps duplicate observed checkouts explicitly selectable', async () => {
+  const read = vi.spyOn(api.git, 'worktrees').mockResolvedValue({
+    kind: 'ready', workspacePath: repo.path, repoPath: repo.path, hostId: repo.hostId, checkedAt: fixtureEpoch(0, 0, 1), warnings: [], directories: [],
+    worktrees: [repo, unique, first].map(item => ({ kind: item === repo ? 'main' : 'linked', path: item.path,
+      aliases: [], detached: false, branch: item === repo ? 'main' : 'review' }))
+  })
+  const { select } = await mount(['review'])
+  const menu = await choices('review', 'Enter')
+  expect(menu.map(item => item.textContent)).toEqual(['~/first', '~/implementation', 'Open Branches in Product'])
+  await act(async () => menu[1]!.click())
+  expect(select).toHaveBeenCalledExactlyOnceWith(unique.id)
+  expect(read).toHaveBeenCalledOnce()
+})
+
+it('avoids reads for hidden pins and drops an old inventory after a same-ID path change', async () => {
+  const old = Promise.withResolvers<Awaited<ReturnType<typeof api.git.worktrees>>>()
+  const read = vi.spyOn(api.git, 'worktrees').mockReturnValueOnce(old.promise).mockRejectedValue(new Error('Offline'))
+  const renderRail = (visible: boolean, path: string) => dom.render(<PinnedBranchRows surface="sidebar" visible={visible}
+    project={projectWorkspaces([{ ...repo, path }])[0]!} branches={['main', 'feature']} depth={1} />)
+  await renderRail(false, repo.path)
+  expect(read).not.toHaveBeenCalled()
+  await renderRail(true, repo.path)
+  const next = fixturePath('another-root')
+  await renderRail(true, next)
+  await act(async () => old.resolve({ kind: 'ready', workspacePath: repo.path, repoPath: repo.path, hostId: repo.hostId,
+    checkedAt: fixtureEpoch(0, 0, 1), warnings: [], directories: [], worktrees: [{ kind: 'main', path: repo.path, aliases: [], detached: false, branch: 'feature' }] }))
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(dom.container.querySelector('[aria-label="main"]')?.getAttribute('aria-description')).toContain(next)
+  expect(dom.container.querySelector('[aria-label="feature"]')?.getAttribute('aria-haspopup')).toBe('menu')
 })
 
 it('waits for an explicit worktree choice on a shared branch and honors the second selection', async () => {

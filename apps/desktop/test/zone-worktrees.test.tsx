@@ -22,6 +22,8 @@ import type { AppConfig, WorkspaceRecord } from '../src/shared/contracts'
 import type { GitWorktreesResult } from '../src/shared/git-contracts'
 import { GIT_NONINTERACTIVE_ENV } from '@agentmux/git'
 import { WorkspaceZonesPanel } from '../src/renderer/src/components/WorkspaceZonesPanel'
+import { PinnedBranchRows, ProjectPinnedBranches } from '../src/renderer/src/components/ProjectPinnedBranches'
+import { projectWorkspaces } from '../src/renderer/src/lib/workspace-projects'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -273,6 +275,64 @@ it('shares one Space read across exact Zone rows, refreshes native branch/detach
   expect(useAppStore.getState().tabs).toBe(before.tabs)
   expect(useAppStore.getState().layouts).toBe(before.layouts)
   expect(useAppStore.getState().sessions).toBe(before.sessions)
+})
+
+it('shares one native inventory between Zones and both pin surfaces across switches, detach and removal', async () => {
+  const alias = join(root, 'saved-lane')
+  await symlink(lane, alias)
+  const folder = { id: workspace.id, name: 'Project', hostId: 'local', kind: 'folder' as const, path: repo }
+  const checkout = { ...folder, id: 'linked', name: 'Registered', path: alias, repoPath: repo, kind: 'worktree' as const, branch: 'obsolete' }
+  config = { ...config, workspaces: [folder, checkout] }
+  const project = projectWorkspaces(config.workspaces)[0]!
+  const pins = ['main', 'obsolete', 'original-lane', 'changed-lane']
+  useAppStore.setState({ config, activeWorkspaceId: folder.id, pinnedItems: { [project.id]: pins },
+    layouts: { [folder.id]: createWorkspaceLayout('root-group'), [checkout.id]: createWorkspaceLayout('linked-group') },
+    tabs: {}, spaceZoneBindings: {}, workbenchSpaceSelection: null, topicCategories: [], projectGroups: [] })
+  const read = vi.spyOn(api.git, 'worktrees').mockImplementation(input => owner.call('git.worktrees', input))
+  const register = vi.spyOn(api.workspaces, 'openBranch')
+  await dom.render(<>
+    <WorkspaceZonesPanel workspace={folder} onManageWorktrees={vi.fn()} />
+    <PinnedBranchRows project={project} surface="sidebar" branches={pins} depth={1} />
+    <ProjectPinnedBranches project={project} />
+  </>)
+  const home = (name: string) => `[aria-label="Open pinned branch · ${name}"]`
+  const side = (name: string) => `[data-space-pin-owner][aria-label="${name}"]`
+  function check(name: string, path: string | null) {
+    for (const selector of [home(name), side(name)]) {
+      const row = dom.container.querySelector<HTMLButtonElement>(selector)!
+      if (path) expect(row.getAttribute('aria-description')).toContain(path)
+      else expect(row.getAttribute('aria-haspopup')).toBe('menu')
+    }
+  }
+  async function refresh() {
+    await dom.click('[aria-label="Refresh Zone Git metadata"]')
+    await act(async () => { await read.mock.results.at(-1)!.value })
+  }
+  await act(async () => { await read.mock.results[0]!.value })
+  expect(read).toHaveBeenCalledTimes(1)
+  check('main', repo)
+  check('obsolete', null)
+  check('original-lane', alias)
+  await dom.click(side('original-lane'))
+  expect(useAppStore.getState().activeWorkspaceId).toBe(checkout.id)
+  const switchResult = await host.run('git', ['-C', lane, 'switch', '-c', 'changed-lane'], runOptions)
+  expect(switchResult.exitCode).toBe(0)
+  await refresh()
+  check('original-lane', null)
+  check('changed-lane', alias)
+  await dom.click(home('main'))
+  expect(useAppStore.getState().activeWorkspaceId).toBe(folder.id)
+  expect((await host.run('git', ['-C', lane, 'checkout', '--detach'], runOptions)).exitCode).toBe(0)
+  await refresh()
+  check('changed-lane', null)
+  check('obsolete', null)
+  await git('worktree', 'remove', lane)
+  await refresh()
+  check('original-lane', null)
+  check('obsolete', null)
+  expect(read).toHaveBeenCalledTimes(4)
+  expect(register).not.toHaveBeenCalled()
+  expect(useAppStore.getState().pinnedItems[project.id]).toEqual(pins)
 })
 
 it('discards a delayed old target after path rebind and keeps healthy non-Git Folder navigation available', async () => {
