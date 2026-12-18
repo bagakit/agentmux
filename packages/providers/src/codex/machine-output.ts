@@ -24,9 +24,10 @@ export const codexOutput: OutputProvider = {
     } finally { db.close() }
   },
   markers: ['token_count', 'token_usage_record'],
-  async open(_path, first) {
+  async open(_path, first, nativeSessionId) {
     const header = await first(), meta = header?.payload as OutputRecord | undefined
     if (header?.type !== 'session_meta' || typeof meta?.id !== 'string' || !meta.id.trim()) return
+    if (nativeSessionId !== undefined && meta.id !== nativeSessionId) return
     const rollout = { nativeSessionId: meta.id, usage: usageScope(meta) }
     if (!rollout.usage) return
     return { id: meta.id, project(record) {

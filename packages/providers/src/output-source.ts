@@ -14,7 +14,8 @@ export type OutputProvider = {
   recentPaths?(root: string, since: number, limit: number): Promise<string[]>
   /** Necessary ASCII tokens for candidate selection only. The projector verifies the actual record. */
   markers: readonly string[]
-  open(path: string, first: () => Promise<OutputRecord | null>): Promise<OutputSource | undefined>
+  /** A pinned history can be a renamed copy. Only discovery uses file layout to infer ownership. */
+  open(path: string, first: () => Promise<OutputRecord | null>, nativeSessionId?: string): Promise<OutputSource | undefined>
 }
 
 export const isTokenCount = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0

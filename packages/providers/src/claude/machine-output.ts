@@ -6,10 +6,10 @@ import { claudeResponseUsage, isClaudeGeneratedRecord } from './usage.js'
 export const claudeOutput: OutputProvider = {
   id: 'claude', roots: env => [claudeTranscriptRoot(env)], accepts: name => name.endsWith('.jsonl'),
   markers: ['usage'],
-  async open(path) {
+  async open(path, _first, nativeSessionId) {
     const dir = dirname(path), file = basename(path, '.jsonl')
-    const child = basename(dir) === 'subagents'
-    const session = child ? basename(dirname(dir)) : file
+    const child = nativeSessionId === undefined && basename(dir) === 'subagents'
+    const session = nativeSessionId ?? (child ? basename(dirname(dir)) : file)
     const agent = child ? file.replace(/^agent-/u, '') : undefined
     return { id: JSON.stringify([session, agent]), project(record) {
       if (record.type !== 'assistant' || isClaudeGeneratedRecord(record)) return

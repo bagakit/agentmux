@@ -27,7 +27,7 @@ export async function earlierUsageResponses(context: AgentProviderSessionHistory
     const reader = await NativeJsonlHistoryReader.open({ ...context, cursor: page.nextCursor },
       { startedAt: Date.now(), bytesRead: 0, maxBytes: MAX_USAGE_SCAN_BYTES + SESSION_HISTORY_MAX_PAGE_BYTES })
     try {
-      const source = await provider.open(context.transcriptPath, () => reader.readFirst())
+      const source = await provider.open(context.transcriptPath, () => reader.readFirst(), context.source.nativeSessionId)
       if (!source) return earlier
       for await (const record of reader.recentBefore(provider.markers, MAX_USAGE_SCAN_BYTES)) {
         const fact = record && source.project(record)
