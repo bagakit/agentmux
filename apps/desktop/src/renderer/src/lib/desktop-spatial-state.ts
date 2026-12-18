@@ -148,8 +148,10 @@ export function desktopSpatialGraph(state: SpatialWorkbench, topics: readonly Sc
   for (const zone of facts.zones) {
     const id = zone.zoneId;
     const projected = state.spaceZoneBindings[id];
-    if (projected && originalTopicDescriptor in projected) {
-      const descriptor = previous ? previous.resources[zoneKey(id)] : projected[originalTopicDescriptor];
+    const saved = previous?.resources[zoneKey(id)];
+    const savedHome = saved && typeof saved === 'object' && !Array.isArray(saved) && saved.contentKind === 'topic';
+    if (savedHome || projected && originalTopicDescriptor in projected) {
+      const descriptor = previous ? saved : projected?.[originalTopicDescriptor];
       if (descriptor !== undefined) resources[zoneKey(id)] = descriptor;
       continue;
     }
@@ -158,7 +160,6 @@ export function desktopSpatialGraph(state: SpatialWorkbench, topics: readonly Sc
     if (!binding)
       continue;
     const { relations: _, resource: _resource, workspacePath: _workspacePath, ...origin } = binding;
-    const saved = previous?.resources[zoneKey(id)];
     const workspace = state.config?.workspaces.find(workspace => workspace.id === zone.workspaceId);
     const followsWorkspace = binding.directoryPath === undefined && zone.kind !== 'home' && zone.kind !== 'unknown' &&
       workspace?.hostId === zone.hostId && workspace.path === zone.directoryPath;
