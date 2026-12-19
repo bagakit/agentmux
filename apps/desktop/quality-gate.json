@@ -1090,6 +1090,7 @@
     "surface-signals": "apps/desktop/test/surface-selection-contract.test.ts",
     "focus-name-width-preservation": "apps/desktop/scripts/capture-focus-timeline-name-width.mjs",
     "executor-launch-profiles": "apps/desktop/test/executor-launch-profiles.test.tsx",
+    "executor-removal": "apps/desktop/test/executor-launch.test.tsx",
     "executor-restart": "apps/desktop/scripts/verify-typed-native-restart.mjs",
     "executor-fork-route": "apps/desktop/test/space-agent-control.test.ts",
     "launcher-availability-recovery": "apps/desktop/test/launcher-availability-recovery.test.tsx"
@@ -1726,6 +1727,7 @@
       "surface-signals",
       "focus-name-width-preservation",
       "executor-launch-profiles",
+      "executor-removal",
       "executor-restart",
       "launcher-availability-recovery"
     ],
@@ -1797,5 +1799,5 @@
       "machine-output-lease"
     ]
   },
-  "revision": "4228b9673d5af0e24ee726e5202a35cfa68d849c21b018dd530cb7bdd2578651"
+  "revision": "ba4bf14367b124f115685675060b1e3509d3b205fda090b2ab52cc6f9025732f"
 }
