@@ -3781,3 +3781,92 @@ it('ignores review and unrelated collection while reading an explicit approval p
     expect(reads().slice(before.length)).toEqual([['context.read', { subscriptionId: 'second', sequence: 19 }]])
   } finally { vi.useRealTimers() }
 })
+
+it.each(['unknown', 'revoked'] as const)('retains %s when an approval reply arrives after inspecting the operation', async status => {
+  await render(<Access {...props} />)
+  await click('Message approval')
+  await enterDraft()
+  const response = deferred<UserContextResultMap['context.approve']>()
+  const bridge = vi.mocked(api.userContext.call)
+  bridge.mockReturnValueOnce(response.promise)
+  await click('Approve this message')
+  const request = bridge.mock.calls.at(-1)![1] as UserContextParamsMap['context.approve']
+  await dom.click('.context-lookup summary')
+  bridge.mockResolvedValueOnce({ ...request, status, messageId: null })
+  await click('Look up receipt')
+  await act(async () => response.resolve({ ...request, status: 'approved', messageId: null }))
+  const form = dom.container.querySelector('.context-approval')!
+  expect(form.textContent).toContain(status === 'unknown' ? 'Delivery unknown' : 'Permission revoked')
+  expect(dom.container.textContent).not.toMatch(/Approved for one send|Approve this message/)
+  if (status === 'unknown') {
+    expect([...form.querySelectorAll('button')].some(button => button.textContent === 'New message')).toBe(false)
+    bridge.mockResolvedValueOnce({ ...request, status: 'sent', messageId: 'confirmed' })
+    await click('Check receipt', form)
+    expect(form.textContent).toContain('confirmed')
+    expect(dom.container.querySelector('.context-lookup')?.textContent).toContain('confirmed')
+  }
+  await click('New message', form)
+  expect(form.querySelector('textarea')?.value).toBe('')
+  expect(bridge.mock.calls.filter(([name]) => name === 'context.approve')).toEqual([['context.approve', request]])
+})
+
+it.each(['before', 'after'])('preserves an approval error when disclosure is reconfirmed %s the write fails', async order => {
+  await withApprovalDraft(async ({ form, requests }) => {
+    await click('Allow disclosure', form())
+    const request = requests('context.disclose')[0] as UserContextParamsMap['context.disclose']
+    const lookup = deferred<UserContextResultMap['context.inspect']>()
+    const approval = deferred<UserContextResultMap['context.approve']>()
+    const bridge = vi.mocked(api.userContext.call)
+    await dom.click('.context-lookup summary')
+    bridge.mockReturnValueOnce(lookup.promise)
+    await click('Look up receipt')
+    bridge.mockReturnValueOnce(approval.promise)
+    await click('Approve this message', form())
+    const checked = () => act(async () => lookup.resolve({ ...request, status: 'disclosed', messageId: null }))
+    if (order === 'before') await checked()
+    await act(async () => approval.reject(new Error('Approval offline')))
+    if (order === 'after') await checked()
+    expect(form().textContent).toContain('Approval offline')
+    expect(form().textContent).toContain('Disclosure allowed')
+    bridge.mockRejectedValueOnce(new Error('Lookup offline'))
+    await click('Check receipt', form())
+    expect(form().textContent).toContain('Lookup offline')
+    expect(form().textContent).toContain('Approval offline')
+    await click('Look up receipt')
+    expect(form().textContent).not.toContain('Lookup offline')
+    expect(form().textContent).toContain('Approval offline')
+    await click('Approve this message', form())
+    expect(form().textContent).not.toContain('Approval offline')
+    expect(form().textContent).toContain('Approved for one send')
+    expect(requests('context.approve')).toEqual([request, request])
+  })
+})
+
+it.each(['new message', 'discard'] as const)('keeps an in-flight lookup on its original receipt after %s', async action => {
+  await withApprovalDraft(async ({ form, requests }) => {
+    await click('Allow disclosure', form())
+    const request = requests('context.disclose')[0] as UserContextParamsMap['context.disclose']
+    const lookup = deferred<UserContextResultMap['context.inspect']>()
+    const bridge = vi.mocked(api.userContext.call)
+    await dom.click('.context-lookup summary')
+    bridge.mockReturnValueOnce(lookup.promise)
+    await click('Look up receipt')
+    if (action === 'new message') {
+      await click('Approve this message', form())
+      await click('New message', form())
+    } else {
+      await click('Discard draft…', form())
+      await click('Discard local draft', form())
+    }
+    await type('Another request', form().querySelector('textarea')!)
+    await act(async () => lookup.resolve({ ...request, status: 'disclosed', messageId: null }))
+    const footer = accessPanel().querySelector('.context-lookup')!
+    expect(footer.querySelector('.context-exact-message')?.textContent).toBe(exact)
+    expect(footer.textContent).toContain(request.operationId)
+    expect(footer.textContent).toContain(action === 'new message' ? 'Approved for one send' : 'Disclosure allowed')
+    expect(form().querySelector('textarea')?.value).toBe('Another request')
+    expect(form().textContent).not.toContain(request.operationId)
+    expect(requests('context.approve')).toEqual(action === 'new message' ? [request] : [])
+    expect(requests('context.inspect')).toEqual([{ subscriptionId: 'destination', operationId: request.operationId }])
+  })
+})
