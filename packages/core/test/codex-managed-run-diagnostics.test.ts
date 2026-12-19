@@ -1,4 +1,6 @@
 import { fixturePath as _tailFixturePath } from "../../../test/fixture-values.mjs"
+import { outputProviders } from '@agentmux/providers/machine-output'
+import { fixtureEpoch } from './helpers/fixture-values.js'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -138,11 +140,11 @@ it('keeps complete preparation diagnostics before TUI start and drains later bac
 it('keeps server timing out of preparation and observes it on the original backend while the TUI is detached', async () => {
   const endpoint = Promise.withResolvers<Array<{ endpoint: string }>>()
   boundary.listeners.mockReturnValueOnce(endpoint.promise)
-  const line = (warmup: boolean) => JSON.stringify({
+  const line = (warmup: boolean, thread = 'original-native', ms = 51.5) => JSON.stringify({
     level: 'TRACE', target: 'codex_api::responses_websocket_timing',
-    fields: { message: 'responses websocket timing', thread_id: 'original-native', turn_id: 'turn', warmup,
+    fields: { message: 'responses websocket timing', thread_id: thread, turn_id: 'turn', warmup,
       payload: JSON.stringify({ type: 'responsesapi.websocket_timing', timing_metrics: { response_id: 'response', critical_path: {
-        scope: 'response', num_engine_calls: 1, engine_iapi_total_ms: 76, sampling_and_stream_total_ms: 51.5
+        scope: 'response', num_engine_calls: 1, engine_iapi_total_ms: 76, sampling_and_stream_total_ms: ms
       } } }) }
   }) + '\n'
   pending = runCodexManaged({ command: 'private-provider', create: {}, serverConfig: [], frontendArgs: [], timing: true })
@@ -158,6 +160,19 @@ it('keeps server timing out of preparation and observes it on the original backe
     children[0]!.stderr.write(line(false))
     expect(current().state).toBe('detached')
     expect(boundary.timing).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^[a-f0-9]{64}$/u), 51.5)
+    // A spawned thread shares its parent's backend and Session but owns its engine clock.
+    const child = await outputProviders.find(provider => provider.id === 'codex')!.open('rollout.jsonl', async () => ({
+      type: 'session_meta', payload: { id: 'child', session_id: 'original-session', subagent_history_start_ordinal: 1 }
+    }))
+    const receipt = child!.project({
+      type: 'token_usage_record', ordinal: 1, timestamp: new Date(fixtureEpoch(0, 0, 1)).toISOString(),
+      payload: { thread_id: 'child', session_id: 'original-session', turn_id: 'turn', response_id: 'response', usage: { output_tokens: 11 } }
+    })
+    expect(receipt?.outputTokens).toBe(11)
+    expect(receipt?.timingKey).toBeTruthy()
+    expect(boundary.timing.mock.calls[0]![0]).not.toBe(receipt!.timingKey)
+    children[0]!.stderr.write(line(false, 'child', 36))
+    expect(boundary.timing).toHaveBeenNthCalledWith(2, receipt!.timingKey, 36)
     expect(Buffer.concat(originalBytes).toString()).toBe('prepare [redacted]\n{partial')
   } finally { endpoint.resolve([{ endpoint: 'ws://127.0.0.1:12345' }]) }
 })
