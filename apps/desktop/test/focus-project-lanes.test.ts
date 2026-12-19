@@ -1,9 +1,55 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { expect, it } from 'vitest'
-import { deriveFocusProjectLanes, retainedWorktreeFacts } from '../src/renderer/src/lib/focus-project-lanes'
+import { folderSpaceFacts } from '@agentmux/core/space-folder'
+import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
+import { homeZoneId } from '../src/shared/space-addresses'
+import { deriveFocusCollectionLanes, focusScanProjectFilters } from '../src/renderer/src/lib/focus-collection-lanes'
+import { deriveFocusProjectLanes, focusProjectKey, retainedWorktreeFacts } from '../src/renderer/src/lib/focus-project-lanes'
 import type { FocusContext } from '../src/renderer/src/lib/focus-context'
 import type { AppConfig, WorkspaceRecord } from '../src/shared/contracts'
 import type { WorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+
+it('keeps shared Topic filters on the registered roots before, during and after directory membership', () => {
+  const root = { id: 'root', hostId: 'local', name: 'Same', path: _hygiene_fixturePath('root'), kind: 'folder' as const }
+  const other = { ...root, id: 'other', path: _hygiene_fixturePath('other') }
+  const remote = { ...root, hostId: 'remote' }
+  const workspaces = [root, other, remote]
+  const folders = workspaces.map(folderSpaceFacts)
+  const home = (hostId: string) => ({ zoneId: homeZoneId(hostId), workspaceId: 'topics', kind: 'home' as const,
+    hostId, directoryPath: _hygiene_fixturePath('topics'), branch: null })
+  const homes = [home(root.hostId), home(remote.hostId)]
+  const projects = (hostId: string) => folders.filter(({ space }) => space.hostId === hostId).map(({ space }) => space.spaceId)
+  const catalog: AgentMuxSpaceCatalog = {
+    spaces: folders.map(({ space }) => space), zones: [...homes, ...folders.map(({ zone }) => zone)],
+    bindings: [...folders.map(({ space, zone }) => ({ spaceId: space.spaceId, zoneId: zone.zoneId })),
+      ...homes.flatMap(zone => projects(zone.hostId).map(spaceId => ({ spaceId, zoneId: zone.zoneId })))],
+    locations: [], regions: [], tabs: []
+  }
+  const bindings = Object.fromEntries(homes.map(zone => [zone.zoneId, { spaceId: zone.hostId, workspaceId: zone.workspaceId,
+    topicId: 'shared', relations: Object.fromEntries(projects(zone.hostId).map(id => [id, true])) }]))
+  const topics = deriveFocusProjectLanes(homes.map(zone => ({ id: 'member', hostId: zone.hostId, workspaceId: zone.workspaceId,
+    workspaceName: 'Topics', workspacePath: zone.directoryPath, topicId: 'shared' } as FocusContext)))
+    .map(lane => ({ ...lane, objectKind: 'topic' as const }))
+  const directories = deriveFocusProjectLanes(workspaces.map(workspace => ({ id: workspace.id, hostId: workspace.hostId,
+    workspace, workspaceId: workspace.id, workspacePath: workspace.path } as FocusContext)), { workspaces })
+  for (const lanes of [topics, [...directories, ...topics], [...topics, ...directories], topics]) {
+    const groups = deriveFocusCollectionLanes(lanes, catalog, { bindings, categories: [] })
+    const { byLane, options } = focusScanProjectFilters(groups)
+    expect([...options.keys()].sort()).toEqual(workspaces.map(workspace => focusProjectKey(workspace.hostId, workspace.id)).sort())
+    for (const topic of topics) {
+      const ids = workspaces.filter(workspace => workspace.hostId === topic.hostId).map(workspace => focusProjectKey(topic.hostId, workspace.id))
+      expect([...byLane.get(topic.id)!].sort()).toEqual(ids.sort())
+    }
+  }
+  const [first] = folders
+  const duplicate = folderSpaceFacts({ ...root, id: 'duplicate' })
+  const ambiguous = { ...catalog, zones: [...catalog.zones, duplicate.zone],
+    bindings: [...catalog.bindings, { zoneId: duplicate.zone.zoneId, spaceId: first!.space.spaceId }] }
+  const options = focusScanProjectFilters(deriveFocusCollectionLanes(topics, ambiguous, { bindings, categories: [] })).options
+  expect(options.has(focusProjectKey(root.hostId, first!.space.spaceId))).toBe(true)
+  expect(options.has(focusProjectKey(remote.hostId, remote.id))).toBe(true)
+})
+
 it('retains completed and terminal-only projects while distinguishing live Agent Run counts', () => {
   const rows = [{ id: 'a', hostId: 'local', workspaceId: 'alpha', workspaceName: 'Alpha', workspacePath: _hygiene_fixturePath("alpha"), liveAgent: true }, { id: 'done', hostId: 'local', workspaceId: 'alpha', workspaceName: 'Alpha', workspacePath: _hygiene_fixturePath("alpha"), liveAgent: false }, { id: 'terminal', hostId: 'local', workspaceId: 'beta', workspaceName: 'Beta', workspacePath: _hygiene_fixturePath("beta"), liveAgent: false }] as FocusContext[]
   const lanes = deriveFocusProjectLanes(rows)
