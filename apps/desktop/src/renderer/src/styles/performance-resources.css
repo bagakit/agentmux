@@ -55,9 +55,9 @@ summary .performance-process-name > small { color:var(--text-3); }
 .performance-heap-summary small { color:var(--text-2); font-size:var(--fs-meta); }
 .performance-heap-summary strong { font-size:var(--fs-title); font-weight:550; font-variant-numeric:tabular-nums; }
 .performance-heap-summary meter { grid-column:1 / -1; width:100%; --resource-meter-color:var(--blue); }
-:is(.performance-heap-summary,[data-run-totals]) meter { display:block; height:6px; appearance:none; background:var(--wash-3); border-radius:var(--radius-sm); overflow:hidden; }
-:is(.performance-heap-summary,[data-run-totals]) meter::-webkit-meter-bar { height:100%; border:none; background:transparent; }
-:is(.performance-heap-summary,[data-run-totals]) meter::-webkit-meter-optimum-value { background:var(--resource-meter-color,var(--green)); }
+:is(.performance-heap-summary,.performance-run-summary) meter { display:block; height:6px; appearance:none; background:var(--wash-3); border-radius:var(--radius-sm); overflow:hidden; }
+:is(.performance-heap-summary,.performance-run-summary) meter::-webkit-meter-bar { height:100%; border:none; background:transparent; }
+:is(.performance-heap-summary,.performance-run-summary) meter::-webkit-meter-optimum-value { background:var(--resource-meter-color,var(--green)); }
 .performance-work-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:var(--sp-3); }
 .performance-work-cell { min-width:0; display:grid; align-content:start; gap:var(--sp-2); padding:var(--sp-3); border-top:1px solid var(--line-soft); }
 .performance-work-cell strong { font-size:var(--fs-meta); font-weight:550; }
@@ -72,7 +72,7 @@ summary .performance-process-name > small { color:var(--text-3); }
 [data-run-totals] strong,[data-run-totals] small { display:flex; align-items:center; gap:var(--sp-2); }
 [data-run-totals] strong { font-weight:570; color:var(--text); }
 [data-run-totals] meter { width:clamp(44px,13cqi,106px); }
-[data-run-totals] small[data-partial=true] { --resource-meter-color:var(--amber); color:var(--amber-text); }
+.performance-run-summary small[data-partial=true] { --resource-meter-color:var(--amber); color:var(--amber-text); }
 [data-run-total-values].performance-metrics {
   display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
   margin:0 0 var(--sp-3); padding:var(--sp-4) 0; border-block:1px solid var(--line-soft);
