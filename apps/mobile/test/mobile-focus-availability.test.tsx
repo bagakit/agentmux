@@ -94,7 +94,7 @@ it('retains same-client confirmed rows and DOM through omitted and failed reads,
   const original = opens(view.element)[0]!
   f.setRead(() => ({ catalog: catalog() }))
   await click(button(focus(view.element), '刷新空间目录'))
-  await settled(() => expect(focus(view.element).textContent).toContain('以下是上次读取的内容'))
+  await settled(() => expect(focus(view.element).textContent).toContain('当前显示上次读取的内容'))
   expect(opens(view.element)[0]).toBe(original)
   expect(exposed(original)).toBe(true)
   expect(focus(view.element).querySelectorAll('.mobile-focus-available .mobile-agent-row__open')).toHaveLength(2)
@@ -224,6 +224,9 @@ it.each(['space', 'focus'] as const)('keeps the %s title and route when full row
   expect(original?.textContent).toContain('核对上线清单')
   await act(async () => f.full())
   expect(opens(view.element)[0]).toBe(original)
+  expect(focus(view.element).querySelector('h1 [role="status"]')?.textContent).toBe('待核对')
+  const retry = button(focus(view.element), '重新读取 Focus')
+  expect(original.compareDocumentPosition(retry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   await click(original)
   expect(f.open.mock.calls[0]![1].member.issue).toContain('未改用本机')
   await click(button(focus(view.element), '重新读取 Focus'))
