@@ -1,5 +1,5 @@
 import type { AgentFocusHistoryEntry } from './agent-focus'
-import { timelineCompression, timePosition, type TimeWindow } from './timeline-scale'
+import { timelineCompression, timeAtPosition, timePosition, type TimeWindow } from './timeline-scale'
 
 export const FOCUS_WINDOW_HOURS = [0.5, 1, 2, 4, 6, 8, 12, 18, 24, 36, 48] as const
 export type FocusTimelineWindow = Readonly<{ hours: number; anchor: number | null }>
@@ -33,6 +33,30 @@ export function focusTimeWindow(anchor: number, hours: number, scale = 1): Focus
     end: anchor + hours * HOUR_MS / 4, anchor, compression
   }
   return { start: anchor - hours * HOUR_MS * 3 / 4, end: anchor + hours * HOUR_MS / 4 }
+}
+
+/** Pick the closest preset that fits the original interval. The temporal
+ * midpoint is not the visual midpoint on a compressed ruler. */
+export function focusIntervalWindow(start: number, through: number, compression: number): FocusTimelineWindow {
+  const duration = through - start
+  for (const hours of FOCUS_WINDOW_HOURS) {
+    const ruler = focusTimeWindow(0, hours, compression)
+    const room = (margin: number) => timeAtPosition(100 - margin, ruler) - timeAtPosition(margin, ruler)
+    const marginFits = room(6) >= duration
+    if (!marginFits && (hours !== FOCUS_WINDOW_HOURS.at(-1) || room(0) < duration)) continue
+    // The two margins grow monotonically. Subpixel precision only matters
+    // on this explicit action, never on a pointer move or animation frame.
+    let low = marginFits ? 6 : 0, high = 50
+    for (let i = 0; i < 24; i++) {
+      const margin = (low + high) / 2
+      if (room(margin) >= duration) low = margin
+      else high = margin
+    }
+    return { hours, anchor: Math.round(start - timeAtPosition(low, ruler)) }
+  }
+  // A very long observation may exceed even the largest preset.
+  const hours = FOCUS_WINDOW_HOURS.at(-1)!
+  return { hours, anchor: Math.round(start - timeAtPosition(6, focusTimeWindow(0, hours, compression))) }
 }
 
 /** Native horizontal wheel distance in the actual time ruler, excluding its identity gutter. */

@@ -47,11 +47,11 @@
   .recent-focus__controls { justify-content: safe flex-end; flex: 1 1 auto; }
   .recent-focus__range { margin-left: auto; }
 }
-@container recent-focus (max-width: 590px) {
+@container recent-focus (max-width: 640px) {
   .recent-focus__controls .recent-focus__coverage-button span { display: none; }
   .recent-focus__controls .recent-focus__date { width: 150px; }
   .recent-focus__controls { gap: 1px; }
-  .recent-focus__controls select { field-sizing: content; min-width: 41px; max-width: 55px; padding-inline: 1px; }
+  .recent-focus__controls select { field-sizing: content; min-width: 64px; max-width: 72px; padding-inline: 1px; }
   .recent-focus__controls .icon-button { width: 21px; }
 }
 @container recent-focus (width < 480px) {

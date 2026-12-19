@@ -1,3 +1,4 @@
+import { useFocusTimeNavigation } from '../lib/use-focus-time-navigation'
 import { projectActivity, type ProjectWork } from '../lib/focus-project-activity'
 import { FocusCreationBranch, focusCreationRowAttributes } from './FocusCreationBranch'
 import type { FocusAgentCreations, FocusCreationRow } from '../lib/focus-agent-creations'
@@ -88,6 +89,7 @@ const ThemeActionHelpIcon = semanticIconComponent('action.help')
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
 const ThemeObjectConversationIcon = semanticIconComponent('object.conversation')
 const ThemeNavigationPreviousIcon = semanticIconComponent('navigation.previous')
+const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 const ThemeActionZoomOutIcon = semanticIconComponent('action.zoom-out')
 const ThemeActionZoomInIcon = semanticIconComponent('action.zoom-in')
 const ThemeNavigationUpIcon = semanticIconComponent('navigation.up')
@@ -371,6 +373,9 @@ function ProjectBand({ band, now }: { band: ReturnType<typeof projectActivityBan
   </TimelineBand>
 }
 
+// A semantic working state can be observed before the first journal item.
+type ObservedWork = Omit<FocusWorkInterval, 'run'> & { run?: FocusWorkInterval['run'] }
+
 type FocusTimeTrackProps = {
   branch: FocusCreationRow | undefined
   band: ReturnType<typeof projectActivityBand>
@@ -387,7 +392,7 @@ type FocusTimeTrackProps = {
   lanePath?: string | undefined; laneProject?: string | undefined; laneSummary?: string | null | undefined
   time: FocusTimeFormatters
   onSelect(id: string, context?: FocusContext): void; onPreview: InspectTimelineMessage; onDismiss(messageId: string, exit?: React.MouseEvent<HTMLElement>): void
-  onInspect(segment: FocusVisit, anchor: HTMLElement): void; onInspectWork(segment: FocusWorkInterval, track: FocusTimelineTrack, anchor: HTMLElement): void; onPresence(key: string, present: boolean): void
+  onInspect(segment: FocusVisit, anchor: HTMLElement): void; onInspectWork(segment: ObservedWork, track: FocusTimelineTrack, anchor: HTMLElement): void; onPresence(key: string, present: boolean): void
 }
 
 // Keep the avatar and its disclosure independent of the moving playhead.
@@ -479,7 +484,7 @@ const FocusHistoryClip = memo(function FocusHistoryClip({
   const description = !caption ? ', no matching summary or image' : !cue && caption !== name && caption === workIdentity?.name?.trim() ? `, recorded Context ${caption}` : clipDescription(cue)
   return <button data-timeline-clip={clipFinish(cue, caption)} data-clip-source={cue?.source} type="button"
     className={`recent-focus__working recent-focus__working--history${segment.end === 'current' ? ' is-current' : ''}${!segment.startKnown ? ' has-unknown-start' : ''}${segment.end === 'unknown' || segment.end === 'observation-gap' ? ' has-unknown-end' : ''}`}
-    data-timeline-start={start} data-work-end={segment.end} data-working-entered-at={segment.startAt} data-working-through={through} data-run-id={segment.run.runId}
+    aria-keyshortcuts="F" data-timeline-start={start} data-work-end={segment.end} data-working-entered-at={segment.startAt} data-working-through={through} data-run-id={segment.run.runId}
     style={{ left, width, gridColumn }}
     aria-label={`${context ? 'Return to' : 'Inspect'} ${name} work observation, ${segment.startKnown ? 'started' : 'observed'} ${dateClock(segment.startAt)}, ${segment.endAt === null ? 'end not recorded' : segment.end === 'current' ? 'currently working' : `through ${dateClock(segment.endAt)}`}${description}`}
     {...hoverEvent(`work:${track.key}:${segment.run.runId}:${segment.startAt}`, () => focusWorkingFacts(segment, time, workIdentity, context ? { name, ...(segment.end === 'current' ? { project } : {}) } : undefined, now, cue))}
@@ -803,10 +808,15 @@ const TrackSurface = memo(function TrackSurface({ row, source, window, position,
         onSelect={onSelect} onInspect={onInspect} />
       <div className="recent-focus__lane" style={{ '--timeline-marker-size': `${TIMELINE_MARKER_SIZE}px`, '--timeline-marker-radius': `${TIMELINE_MARKER_RADIUS}px`, '--timeline-marker-height': `${TIMELINE_MARKER_HEIGHT}px` } as React.CSSProperties}>
         {position >= 0 && position <= 100 ? <span className="recent-focus__playhead" data-now={now} style={{ left: `${position}%` }} aria-hidden="true" /> : null}
-        {work && context ? <button type="button" className="recent-focus__working is-current" data-timeline-clip={clipFinish(currentCue, currentCaption)} data-clip-source={currentCue?.source} data-timeline-start={Math.max(window.start, work.enteredAt)} data-working-entered-at={work.enteredAt} data-working-through={Math.min(now, window.end)} data-run-id={context.runId}
+        {work && context ? <button type="button" aria-keyshortcuts="F" className="recent-focus__working is-current" data-timeline-clip={clipFinish(currentCue, currentCaption)} data-clip-source={currentCue?.source} data-timeline-start={Math.max(window.start, work.enteredAt)} data-working-entered-at={work.enteredAt} data-working-through={Math.min(now, window.end)} data-run-id={context.runId}
           style={{ left: `${work.left}%`, width: `${work.width}%` }}
           aria-label={`Return to ${name}, working since ${dateClock(work.enteredAt)}, Run start unknown${clipDescription(currentCue)}`}
           {...hoverEvent(`work:${track.key}:${work.enteredAt}`, () => focusWorkingFacts({ startAt: work.enteredAt, startKnown: true, endAt: now, end: 'current' }, time, undefined, { name, project }, now, currentCue))}
+          onContextMenu={event => {
+            event.preventDefault()
+            onInspectWork({ startAt: work.enteredAt, startKnown: true, end: 'current', endAt: null,
+              ...(context.runId && { run: { runId: context.runId } }) }, track, event.currentTarget)
+          }}
           onClick={() => onSelect(context.id, context)}>
           <FocusWorkLabel fit={captionFit(work.width, scaleWidth, currentInsets)} insets={currentInsets} text={currentCaption} cue={currentCue} />
         </button> : null}
@@ -965,7 +975,7 @@ const FocusTimeProject = memo(function FocusTimeProject({ project, creation, reg
   time: FocusTimeFormatters
   onSelect(id: string, context?: FocusContext): void; onPreview: InspectTimelineMessage
   onDismiss(id: string, exit?: React.MouseEvent<HTMLElement>): void; onInspect(segment: FocusVisit, anchor: HTMLElement): void
-  onInspectWork(segment: FocusWorkInterval, track: FocusTimelineTrack, anchor: HTMLElement): void
+  onInspectWork(segment: ObservedWork, track: FocusTimelineTrack, anchor: HTMLElement): void
 }) {
   const [collapsed, setCollapsed] = useState(false)
   const band = useMemo(projectActivityBand, [])
@@ -1055,24 +1065,39 @@ function FocusHistoryObservation({ segment, anchor, time, onClose }: { segment: 
     </Dialog.Content>
   </DocumentOverlayPortal></Dialog.Root>
 }
-function FocusWorkingObservation({ segment, track, anchor, time, onClose }: {
-  segment: FocusWorkInterval; track: FocusTimelineTrack; anchor: HTMLElement; time: FocusTimeFormatters; onClose(): void
+function intervalZoomKey(event: React.KeyboardEvent) {
+  return event.key === 'f' && !event.repeat && !event.defaultPrevented && !event.nativeEvent.isComposing &&
+    !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey
+}
+
+function FocusWorkingObservation({ segment, track, anchor, time, onZoom, onClose }: {
+  segment: ObservedWork; track: FocusTimelineTrack; anchor: HTMLElement; time: FocusTimeFormatters; onZoom(): void; onClose(): void
 }) {
-  const endings = { 'state-change': 'Another semantic state was observed', 'run-ended': 'Run ended or was interrupted', 'observation-gap': 'Observation became unavailable', unknown: 'No subsequent observation recorded', current: 'Still working in the current confirmed Run' }
+  const endings = { 'state-change': 'Another semantic state was observed', 'run-ended': 'Run ended or was interrupted', 'observation-gap': 'Observation became unavailable', unknown: 'No subsequent observation recorded', current: 'Working at the time of observation' }
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}><DocumentOverlayPortal component={Dialog.Portal}>
     <Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" />
-    <Dialog.Content className="confirmation-dialog dialog-surface recent-focus__observation" onCloseAutoFocus={event => {
+    <Dialog.Content className="confirmation-dialog dialog-surface recent-focus__observation" onKeyDown={event => {
+      if (!intervalZoomKey(event)) return
+      event.preventDefault()
+      event.stopPropagation()
+      onZoom()
+    }} onCloseAutoFocus={event => {
       event.preventDefault()
       if (anchor.isConnected && !anchor.closest('[inert]') && anchor.ownerDocument.activeElement === anchor.ownerDocument.body) anchor.focus()
     }}>
       <Dialog.Title className="confirmation-dialog__title">{track.current?.name ?? track.identity?.name ?? track.sessionId}</Dialog.Title>
       <Dialog.Description className="confirmation-dialog__description">Recorded working state. Reading this observation does not restore a Session or start a Run.</Dialog.Description>
       <dl><dt>{segment.startKnown ? 'Started' : 'Observed'}</dt><dd>{time.detailed(segment.startAt)}{segment.startKnown ? '' : ' · Start not recorded'}</dd>
-        <dt>End</dt><dd>{segment.endAt === null ? 'Not recorded' : segment.end === 'current' ? 'Current confirmed state' : time.detailed(segment.endAt)}</dd>
-        <dt>Boundary</dt><dd>{endings[segment.end]}</dd><dt>Run</dt><dd>{segment.run.runId}</dd><dt>Session</dt><dd>{track.sessionId}</dd>
+        <dt>{segment.end === 'current' ? 'Observed through' : 'End'}</dt><dd>{segment.endAt === null ? 'Not recorded' : time.detailed(segment.endAt)}</dd>
+        <dt>Boundary</dt><dd>{endings[segment.end]}</dd><dt>Run</dt><dd>{segment.run?.runId ?? 'Not recorded'}</dd><dt>Session</dt><dd>{track.sessionId}</dd>
         <dt>Project</dt><dd>{track.identity?.project?.name ?? 'Not recorded'} · Observed Context identity</dd></dl>
       <p>State observations do not measure CPU execution or prove task success. Older history or missing transitions may remain unknown.</p>
-      <footer><Dialog.Close asChild><Button type="button">Close</Button></Dialog.Close></footer>
+      <footer>
+        <Dialog.Close asChild><Button type="button">Close</Button></Dialog.Close>
+        <Button type="button" aria-label="Zoom to work interval" aria-keyshortcuts="F" onClick={onZoom}>
+          <ThemeActionZoomInIcon size={14} /> Zoom to interval <kbd>F</kbd>
+        </Button>
+      </footer>
     </Dialog.Content>
   </DocumentOverlayPortal></Dialog.Root>
 }
@@ -1099,39 +1124,8 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     else onSelect(id)
   }, [onSelect, onSelectContext])
   const [mode, setMode] = useState<'compact' | 'expanded' | 'collapsed'>('compact')
-  const windowChoice = useAppStore(state => state.focusTimelineWindow)
-  const saveWindow = useAppStore(state => state.setFocusTimelineWindow)
-  // A single gesture can interleave pan and zoom. Project every input now,
-  // then publish its final anchor and duration together, including on teardown.
-  const [gesture, setGesture] = useState<typeof windowChoice | null>(null)
-  const { hours, anchor } = gesture ?? windowChoice
   const [compression, setCompression] = useTimelineCompression('focus')
-  const pageHours = hours * (3 * compression + 1) / 4
-  const pending = useRef<{ choice: typeof windowChoice; timer: ReturnType<typeof setTimeout> } | null>(null)
-  const settleWindow = useCallback(() => {
-    const last = pending.current
-    if (!last) return
-    clearTimeout(last.timer)
-    pending.current = null
-    saveWindow(last.choice)
-    setGesture(null)
-  }, [saveWindow])
-  const stageWindow = useCallback((choice: typeof windowChoice) => {
-    if (pending.current) clearTimeout(pending.current.timer)
-    pending.current = { choice, timer: setTimeout(settleWindow, 180) }
-    setGesture(choice)
-  }, [settleWindow])
-  useEffect(() => {
-    window.addEventListener('pagehide', settleWindow)
-    return () => { window.removeEventListener('pagehide', settleWindow); settleWindow() }
-  }, [settleWindow])
-  const setHours = (value: number) => stageWindow({ hours: value, anchor: pending.current?.choice.anchor ?? anchor })
-  const setAnchor = (at: number | null) => {
-    if (pending.current) clearTimeout(pending.current.timer)
-    pending.current = null
-    setGesture(null)
-    saveWindow({ hours, anchor: at })
-  }
+  const { hours, anchor, pageHours, setHours, panBy, zoomTo, goBack, canGoBack, setAnchor } = useFocusTimeNavigation(compression, setCompression)
   const [dateDraft, setDateDraft] = useState<string | null>(null)
   const [dateError, setDateError] = useState<string | null>(null)
   const [dateChoice, setDateChoice] = useState<FocusDateChoice | null>(null)
@@ -1163,8 +1157,11 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const previewRef = useRef(preview); previewRef.current = preview
   const [previewTransit] = useState(createFocusPreviewTransit)
   const cancelPreviewIntent = previewTransit.cancel
-  const [workObservation, setWorkObservation] = useState<{ segment: FocusWorkInterval; track: FocusTimelineTrack; anchor: HTMLElement } | null>(null)
-  const inspectWorkObservation = useCallback((segment: FocusWorkInterval, track: FocusTimelineTrack, anchor: HTMLElement) => setWorkObservation({ segment, track, anchor }), [])
+  const [workObservation, setWorkObservation] = useState<{ segment: ObservedWork; track: FocusTimelineTrack; anchor: HTMLElement } | null>(null)
+  const inspectWorkObservation = useCallback((segment: ObservedWork, track: FocusTimelineTrack, anchor: HTMLElement) => {
+    // A pinned reading must not extend a Run that ended while it was open.
+    setWorkObservation({ segment: segment.end === 'current' ? { ...segment, endAt: now } : segment, track, anchor })
+  }, [now])
   const [observation, setObservation] = useState<{ segment: FocusVisit; anchor: HTMLElement } | null>(null)
   const inspectObservation = useCallback((segment: FocusVisit, anchor: HTMLElement) => setObservation({ segment, anchor }), [])
   useEffect(() => {
@@ -1252,13 +1249,12 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
       const movement = focusWheelTimeDelta(event, width, event.deltaMode === 2 ? viewportIntent.current.pageHours : viewportIntent.current.hours)
       if (!movement) return
       event.preventDefault()
-      const at = (pending.current?.choice.anchor ?? viewportIntent.current.anchor ?? viewportIntent.current.now) + movement
-      stageWindow({ hours: viewportIntent.current.hours, anchor: at })
+      panBy(viewportIntent.current, movement)
       setObservation(null)
     }
     viewport.addEventListener('wheel', wheel, { passive: false })
     return () => viewport.removeEventListener('wheel', wheel)
-  }, [mode, stageWindow])
+  }, [mode, panBy])
   const locateCurrentTrack = () => {
     const viewport = viewportRef.current
     const track = viewport?.querySelector<HTMLElement>('[data-focus-current="true"]')
@@ -1528,7 +1524,22 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const selfLabel = useConversationSelfLabel()
   const describeRecorded = useMemo(() => focusSpeakerResolver(selfLabel), [selfLabel])
   const describePreviewSpeaker = localPreview ? describeLocal : describeRecorded
-  const inspectWindow = (next: number | null) => { setAnchor(next); setObservation(null); setDateDraft(null); setDateError(null); setDateChoice(null) }
+  const resetInspector = () => {
+    setObservation(null); setWorkObservation(null); setDateDraft(null); setDateError(null); setDateChoice(null)
+  }
+  const inspectWindow = (next: number | null) => { setAnchor(next); resetInspector() }
+  const zoomToWork = (start: number, through: number) => {
+    resetInspector()
+    zoomTo(start, through)
+  }
+  const intervalShortcut = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!intervalZoomKey(event)) return
+    const clip = event.target
+    if (!(clip instanceof HTMLButtonElement) || !clip.matches('.recent-focus__working[data-working-entered-at]')) return
+    event.preventDefault()
+    event.stopPropagation()
+    zoomToWork(Number(clip.dataset.workingEnteredAt), clip.dataset.workEnd ? Number(clip.dataset.workingThrough) : now)
+  }
   const inspectDate = (value: string) => {
     setDateDraft(value); setDateChoice(null)
     const candidates = focusDateCandidates(value, time.zone)
@@ -1578,6 +1589,8 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
         <select data-focus-window-control aria-label="Focus window size" value={hours} onChange={event => setHours(Number(event.target.value))}>{FOCUS_WINDOW_HOURS.map(size => <option key={size} value={size}>{focusWindowLabel(size * (3 * compression + 1) / 4)}</option>)}</select>
         <IconButton data-focus-window-control type="button" aria-label="Zoom in Focus timeline" title="Zoom in · narrower time window" disabled={zoomIndex === 0} onClick={() => setHours(FOCUS_WINDOW_HOURS[zoomIndex - 1]!)}><ThemeActionZoomInIcon size={12} /></IconButton>
         <button data-focus-window-control type="button" className="icon-button" aria-label="Next focus window" onClick={() => inspectWindow((anchor ?? now) + pageHours * HOUR_MS)}><ThemeNavigationNextIcon size={12} /></button>
+        {canGoBack && <IconButton data-focus-window-control type="button" aria-label="Return to previous timeline view"
+          title="Return to previous timeline view" onClick={() => { resetInspector(); goBack() }}><ThemeNavigationBackIcon size={13} /></IconButton>}
         <button data-focus-window-control type="button" className="recent-focus__now" aria-label="Return to current focus window" aria-pressed={anchor === null} onClick={() => { setNow(Date.now()); inspectWindow(null) }}>Now</button></> : null}
         {mode !== 'collapsed' && <MemoKeyframeSettings />}
         {mode !== 'collapsed' ? <FocusTimelineRulerSettings active={documentVisible} preferences={ruler} onChange={saveRuler} dateChoice={dateChoice} onSelectDate={inspectWindow} onCancelDate={() => setDateChoice(null)} /> : null}
@@ -1586,7 +1599,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
       </span>
     </header>
     {dateError ? <p className="recent-focus__date-error" role="status">{dateError}</p> : null}
-    {mode !== 'collapsed' ? <div ref={viewportRef} className="recent-focus__viewport">
+    {mode !== 'collapsed' ? <div ref={viewportRef} className="recent-focus__viewport" onKeyDown={intervalShortcut}>
       <div className="recent-focus__canvas">
         {position >= 0 && position < 100 && <div aria-hidden="true" className="recent-focus__future">
           <span style={{ left: `${position}%` }} />
@@ -1613,7 +1626,9 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
         </div>
       </div>
     </div> : null}
-    {documentVisible && workObservation ? <FocusWorkingObservation {...workObservation} time={time} onClose={() => setWorkObservation(null)} /> : null}
+    {documentVisible && workObservation ? <FocusWorkingObservation {...workObservation} time={time}
+      onZoom={() => zoomToWork(workObservation.segment.startAt, workObservation.segment.endAt ?? workObservation.segment.startAt)}
+      onClose={() => setWorkObservation(null)} /> : null}
     {documentVisible && observation ? <FocusHistoryObservation segment={observation.segment} anchor={observation.anchor} time={time} onClose={() => setObservation(null)} /> : null}
     {documentVisible && preview?.event ? <FocusTimelineEventPreview facts={preview.event} anchor={preview.anchor} onClose={closePreview}
       onMouseEnter={cancelPreviewIntent} onMouseLeave={() => { if (preview.eventKey) dismissMessage(preview.eventKey) }} /> : (documentVisible || preview?.interactive) && preview ? <FocusMessagePreview nearby={preview.nearby} headerRef={headerRef} initialBounds={preview.initialBounds} active={documentVisible} autoFocus={previewFocusIntent.current} describeSpeaker={describePreviewSpeaker} timeFormatters={time} message={preview.message} originalSource={!localPreview} recipient={previewContext} recipientName={preview.message ? previewContext?.name : inputName} workspaceRoot={previewContext?.workspacePath} sender={sender} lane={senderLane} hierarchy={hierarchy} interactive={preview.interactive} anchor={preview.anchor} onSelect={onSelect} onReveal={localPreview ? onReveal : previewContext?.access?.reveal} onClose={closePreview} onMouseEnter={cancelPreviewIntent} onMouseLeave={() => { if (preview.message) dismissMessage(preview.message.id) }}
