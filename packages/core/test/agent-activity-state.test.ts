@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { projectAgentTimelineTimes } from '../src/agent-time.js'
+import { decideContinuousProgress } from '../src/continuous-progress.js'
 import { nativeTurnEndFixture } from './fixtures/native-turn-end.js'
 import type { AgentMuxAgentSession } from '../src/types.js'
 
@@ -22,7 +23,14 @@ async function activityFixture() {
   const stored = async () => (await fixture.store.readMetadata(agentSessionId))!
   const directory = async () => (await fixture.client.sessionDirectory('local')).find(entry => entry.agentSessionId === agentSessionId)!
   const timeline = () => fixture.client.sessionTimeline(agentSessionId)
-  return { ...fixture, read, stored, directory, timeline, sessions }
+  const reconnect = async () => {
+    const count = fixture.observers.length
+    fixture.client.disconnect()
+    await fixture.client.connectRuntime()
+    await fixture.client.statusAgent(agentSessionId)
+    await expect.poll(() => fixture.observers.length).toBeGreaterThan(count)
+  }
+  return { ...fixture, read, stored, directory, timeline, sessions, reconnect }
 }
 
 it.each([true, false])('keeps the native event time distinct from observation with initial snapshot %s', async initial => {
@@ -145,6 +153,93 @@ it('retains a delayed original end without replacing the newer turn or its live 
   expect(fixture.read().nativeTurnModel).toEqual(current.nativeTurnModel)
   expect(fixture.read().semanticStatus).toEqual(current.semanticStatus)
   expect((await fixture.directory()).retainedTaskCompletedAt).toBeUndefined()
+})
+
+it('reports live work after a clock reversal without reusing the prior idle for automatic input', async () => {
+  const fixture = await activityFixture()
+  const at = Date.now() - 1_000
+  const previous = { state: 'done' as const, recordId: 'first-end', nativeTurnId: 'first', nativeObservedAt: at }
+  await fixture.observe(previous)
+  await fixture.observe({ state: 'working', recordId: 'second-start', nativeTurnId: 'second', nativeObservedAt: at - 1, turnModelId: 'current' })
+  const { session, observation, run } = await fixture.client.statusAgent(agentSessionId)
+  expect(decideContinuousProgress({ session, observation, inputByte: run.acceptedInputBytes, tickId: 'next', now: Date.now() }))
+    .toEqual({ kind: 'skip', reason: 'working' })
+  expect(observation.semantic).toBe('active')
+  expect(session).toMatchObject({ semanticStatus: { state: 'working', nativeTurnId: 'second' },
+    nativeTurnModel: { id: 'current' }, retainedTaskCompletedAt: at })
+  expect(session.retainedTaskIdle).toBeUndefined()
+  await fixture.observe(previous)
+  expect(fixture.read().semanticStatus).toEqual(session.semanticStatus)
+  await fixture.observe({ state: 'done', recordId: 'second-end', nativeTurnId: 'second', nativeObservedAt: at + 1 })
+  expect(fixture.read()).toMatchObject({ retainedTaskIdle: true, retainedTaskCompletedAt: at + 1 })
+})
+
+it('does not reconfirm idle from an unseen end ordered only by its clock', async () => {
+  const fixture = await activityFixture()
+  const at = Date.now() - 1
+  await fixture.observe({ state: 'done', recordId: 'first-end', nativeTurnId: 'first', nativeObservedAt: at })
+  await fixture.observe({ state: 'done', recordId: 'other-end', nativeTurnId: 'other', nativeObservedAt: at - 1 })
+  expect((await fixture.stored()).nativeTurnEnds?.turns.other?.recordId).toBe('other-end')
+  expect((await fixture.client.statusAgent(agentSessionId)).observation.semantic).toBe('unknown')
+  expect(fixture.sessions.at(-1)?.semanticStatus?.state).toBe('running')
+  await fixture.observe({ state: 'working', recordId: 'next-start', nativeTurnId: 'next', nativeObservedAt: at })
+  expect(fixture.read().semanticStatus).toMatchObject({ state: 'working', nativeTurnId: 'next' })
+})
+
+it.each([true, false])('adopts the exact newer sequenced end on reconnect with original time known %s', async timed => {
+  const fixture = await activityFixture()
+  const at = Date.now() - 1_000
+  const first = { state: 'done' as const, recordId: 'first-end', nativeTurnId: 'first', nativeObservedAt: at, sequence: 1 }
+  const second = { state: 'done' as const, recordId: 'second-end', nativeTurnId: 'second', sequence: 2,
+    ...(timed ? { nativeObservedAt: at + 1 } : {}) }
+  await fixture.observe(first)
+  await fixture.change(current => ({ ...current, nativeSourceObservation: {
+    state: 'unknown', run: current.run, observedAt: current.updatedAt, reason: 'current-main-unconfirmed' } }))
+  await fixture.observe(second)
+  const retained = await fixture.stored()
+  expect(retained.nativeTurnEnds?.turns.second).toMatchObject({ recordId: second.recordId, sequence: second.sequence })
+  expect(retained.semanticStatus?.nativeTurnId).toBe(first.nativeTurnId)
+  await fixture.change(({ nativeSourceObservation: _unconfirmed, ...current }) => current)
+  await fixture.reconnect()
+  await fixture.observe({ ...second, nativeObservedAt: at + 1, initialSnapshot: true })
+  const saved = await fixture.stored()
+  expect(saved.semanticStatus).toMatchObject({ state: 'done', nativeTurnId: second.nativeTurnId })
+  expect(saved.semanticStatus?.stateEnteredAt).toBe(second.nativeObservedAt)
+  expect(saved.nativeTurnEnds).toEqual(retained.nativeTurnEnds)
+  expect(fixture.read().semanticStatus).toEqual(saved.semanticStatus)
+  expect((await fixture.directory()).retainedTaskCompletedAt).toBe(second.nativeObservedAt ?? at)
+  await fixture.reconnect()
+  await fixture.observe({ ...first, initialSnapshot: true })
+  expect((await fixture.stored()).semanticStatus).toEqual(saved.semanticStatus)
+  expect(fixture.read().semanticStatus?.state).toBe('running')
+  await fixture.observe(second)
+  expect(fixture.read().semanticStatus).toEqual(saved.semanticStatus)
+  expect((await fixture.timeline()).items.filter(item => item.activityState)).toHaveLength(2)
+})
+
+it('rejects an older snapshot and a renumbered replay while retaining the exact original ends', async () => {
+  const fixture = await activityFixture()
+  const at = Date.now() - 1_000
+  const first = { state: 'done' as const, recordId: 'first-end', nativeTurnId: 'first', nativeObservedAt: at, sequence: 1 }
+  const current = { ...first, recordId: 'current-end', nativeTurnId: 'current', nativeObservedAt: at + 1, sequence: 3 }
+  await fixture.observe(first)
+  await fixture.observe(current)
+  const confirmed = await fixture.stored()
+  await fixture.reconnect()
+  await fixture.observe({ ...first, recordId: 'missed-end', nativeTurnId: 'missed', nativeObservedAt: at + 2, sequence: 2, initialSnapshot: true })
+  const saved = await fixture.stored()
+  expect(saved.nativeTurnEnds?.turns.missed).toMatchObject({ recordId: 'missed-end', sequence: 2 })
+  expect(saved.semanticStatus).toEqual(confirmed.semanticStatus)
+  expect(fixture.read().semanticStatus?.state).toBe('running')
+  await fixture.observe(current)
+  expect(fixture.read().semanticStatus).toEqual(confirmed.semanticStatus)
+  await fixture.observe({ ...first, recordId: 'another-receipt', nativeObservedAt: at + 3, sequence: 4 })
+  expect((await fixture.stored()).nativeTurnEnds).toEqual(saved.nativeTurnEnds)
+  expect((await fixture.stored()).semanticStatus).toEqual(confirmed.semanticStatus)
+  expect((await fixture.client.statusAgent(agentSessionId)).observation.semantic).toBe('unknown')
+  await fixture.reconnect()
+  await fixture.observe({ state: 'working', recordId: 'next-start', nativeTurnId: 'next', nativeObservedAt: at, sequence: 5, initialSnapshot: true })
+  expect(fixture.read().semanticStatus).toMatchObject({ state: 'working', nativeTurnId: 'next', observedAt: at })
 })
 
 it('projects the previous completion through new work, reads and events without loading history', async () => {
