@@ -86,7 +86,7 @@ it('shows Mote consistently in the real Space tree, creation menu and fixed navi
   await act(async () => { menuItems[3]!.click(); await Promise.resolve() })
   expect(create).toHaveBeenCalledExactlyOnceWith('mote')
   expect(DEFAULT_MOTE_SOUL).toContain('this Mote')
-  expect(MOTE_COORDINATION_ROLE).toContain('For Project/Goal coordination use amux mote playbook pmo')
+  expect(MOTE_COORDINATION_ROLE).toContain('mote --skill')
   expect(DEFAULT_PMO_TEAMS_TOPIC_WIKI).toContain('# Mote Guide')
 })
 

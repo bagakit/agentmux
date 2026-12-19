@@ -254,14 +254,13 @@ it.each([
       expect(system).toContain('This identity is independent of the current execution Session and selected Folder or Topic.')
       expect(system).toContain('Saved context, when included, applies only to this new Session. Recovery retains the Session\'s existing context; editing the file does not hot-update a running Session.')
       expect(system).toContain(memory)
-      expect(system).toContain('mote playbook pmo')
       expect(system).toContain('Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope')
       expect(system).toContain('Check the original and later decisions. Skip withdrawn methods. Hold conflicts.')
       if (!custom) expect(system.split('mote --skill')).toHaveLength(2)
       expect(system).not.toContain('"$AGENTMUX_CLI" topic --skill')
     } else {
       expect(system).not.toContain('Knowledge for Mote')
-      expect(system).not.toContain('mote playbook pmo')
+      expect(system).not.toContain('"$AGENTMUX_CLI" mote --skill')
     }
     if (custom) {
       expect(system).toContain('Topic Wiki injection is disabled')
@@ -481,7 +480,6 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
       expect(blank.system).toContain(DEFAULT_MOTE_AGENT_INSTRUCTIONS)
       expect(blank.system).toContain('decision and its scope to the current note')
       expect(blank.system).toContain('Check the relevant originals even if this index is empty.')
-      expect(blank.system).toContain('mote --skill'); expect(blank.system).toContain('mote playbook pmo')
       expect(blank.system).toContain('Capture confirmed decisions, preferences, corrections and withdrawals in their actual scope')
       expect(blank.system).toContain('Check the original and later decisions. Skip withdrawn methods. Hold conflicts.')
       expect(blank.system.split('mote --skill')).toHaveLength(2)
@@ -563,7 +561,7 @@ it('starts with blank Mote defaults, then carries public Files corrections acros
       expect(foreign.system).toContain(DEFAULT_MOTE_AGENT_INSTRUCTIONS)
       expect(ordinary.system).toContain(DEFAULT_TOPIC_AGENT_INSTRUCTIONS)
       expect(ordinary.system).not.toContain('Knowledge for Mote')
-      expect(ordinary.system).not.toContain('mote playbook pmo')
+      expect(ordinary.system).not.toContain('"$AGENTMUX_CLI" mote --skill')
       expect([foreign.system, ordinary.system]).toHaveLength(2)
       for (const system of [foreign.system, ordinary.system]) {
         expect(system).not.toContain(preference); expect(system).not.toContain(correction)

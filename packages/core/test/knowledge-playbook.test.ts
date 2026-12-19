@@ -19,11 +19,12 @@ const steps = {
     'remove the recall text within scope', 'Save and read back the original note before changing navigation',
     'Correct stale summaries and scope even if the path stays the same',
     'Report a partial save if only one change succeeded'],
+  cooling: ['Never cool a live rule', 'In review use mode check only'],
   verify: ['Verify each saved version on the exact resource', 'Memory and correct already read back their writes']
 }
 const stages: Record<string, string[]> = {
   consolidate: Object.keys(steps), extract: ['extract', 'compare', 'method'],
-  learn: ['compare', 'integrate', 'verify'], dream: ['extract', 'compare', 'method', 'verify']
+  learn: ['compare', 'integrate', 'verify'], dream: ['extract', 'compare', 'method', 'cooling', 'verify']
 }
 
 it('discovers only the requested knowledge procedure and returns its exact ordered stages offline', async () => {
@@ -63,6 +64,7 @@ it('discovers only the requested knowledge procedure and returns its exact order
     }
     expect(document.includes('Approval of an older draft cannot reverse a withdrawal')).toBe(name === 'learn')
     expect(document.includes('Never change live notes for a trial')).toBe(name === 'dream')
+    expect(document.includes('Copy the exact list lines to sibling HISTORY.md')).toBe(name === 'consolidate')
     if (name === 'dream') {
       expect(document).toContain('first delivery')
       expect(document).toContain('a nearby exception and a later correction under both methods')

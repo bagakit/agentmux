@@ -33,7 +33,6 @@ it('delivers new primary defaults and exactly one app-owned role through the act
   expect(preparedContext(prepared)).toContain("Start from the user's real question.")
   expect(preparedContext(prepared)).toContain('without requiring a personality, knowledge-base setup or introductory interview')
   expect(preparedContext(prepared)).toContain('mote --skill')
-  expect(preparedContext(prepared)).toContain('mote playbook pmo')
   expect(preparedContext(prepared)).toContain('without claiming unseen conversations or running tools')
   expect(preparedContext(prepared).split(MOTE_COORDINATION_ROLE)).toHaveLength(2)
   expect(prepared.absolutePath).toBe(primary.physicalDirectoryPath!)
