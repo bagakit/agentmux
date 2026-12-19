@@ -1,5 +1,5 @@
 import { Button } from '@agentmux/client-ui/components/Button'
-import type { ExecutorChoice } from '../lib/executors'
+import { executorNeedsAvailabilityRetry, type ExecutorChoice } from '../lib/executors'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 
 export function LauncherAvailabilityNotice({ executor, checking, retrying, onCheck }: {
@@ -8,12 +8,13 @@ export function LauncherAvailabilityNotice({ executor, checking, retrying, onChe
   retrying: boolean
   onCheck(): void
 }) {
-  const detection = executor?.detection
-  if (!executor || detection?.state === 'ready' || detection?.state === 'missing') return null
+  if (!executor) return null
+  const { detection } = executor
   if (detection?.state === 'base-missing') return <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
     step: 'Base executable unavailable', mode: `${executor.label} has launch profiles. The base check does not cover their overrides.`,
     restore: 'You can still launch or check the base command again.'
   } }} actions={<Button onClick={onCheck}>Check again</Button>} />
+  if (!executorNeedsAvailabilityRetry(executor)) return null
   const failed = detection?.state === 'error' || Boolean(detection?.detail)
   const step = checking ? 'Checking Agent availability' : failed ? 'Agent check needs attention' : 'Agent availability has not been checked'
   const mode = `${executor.label} remains available to launch.${detection?.detail ? ` ${detection.detail}` : ''}`

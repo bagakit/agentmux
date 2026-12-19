@@ -17,10 +17,15 @@ export function hostExecutorInventoryMatches(inventory: HostExecutorInventorySta
   return Boolean(inventory && sameHostConnectionConfiguration(inventory.input, host))
 }
 
+/** The Host resolves command and PATH overrides after selecting a profile at launch. */
+export function hostChecksExecutorAtLaunch(item: AgentMuxHostExecutorDescriptor): boolean {
+  return !!item.rotation && item.availability === 'unknown' && !item.cause
+}
+
 export function hostExecutorChoice(item: AgentMuxHostExecutorDescriptor): ExecutorChoice {
   const { executorId: id, label, providerId, command, configRevision: executorRevision, source, terminalOnly, availability, cause } = item
   return { id, label, providerId, command, source, executorRevision, ...(terminalOnly ? { terminalOnly } : {}),
-    ...(item.rotation && availability === 'unknown' && !cause ? { checkAtLaunch: true as const } : {}),
+    ...(hostChecksExecutorAtLaunch(item) ? { checkAtLaunch: true as const } : {}),
     detection: launchDetection({ state: availability === 'available' ? 'ready' : availability === 'missing' ? 'missing' : availability === 'check-failed' ? 'error' : 'idle',
       ...(cause ? { cause, detail: `${cause.code}: ${cause.message}` } : {}) }, !!item.rotation) }
 }

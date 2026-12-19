@@ -843,6 +843,16 @@ export function NewTabSurface({
 
         {checkedExecutor && !sourceSupportIssue ? <SourceAvailability executor={checkedExecutor} device={deviceName}
           checking={sourceLauncher.checking} alternatives={sourceLauncher.hasAlternative} onCheck={sourceLauncher.checkAgain} /> : null}
+      </> : null}
+      {sourceMode ? null : emptyHostInventoryUnconfirmed && sections.agents !== 'hidden' ? sections.agents === 'expanded' ? null : unconfirmedConfigurations : (splitExecution || agentHost?.kind === 'ssh') && inventory && inventory.state !== 'ready' && sections.agents !== 'hidden' ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
+        step: inventory.state === 'checking' ? 'Checking agents on this host' : 'Host Executor discovery failed', mode: `${agentHost?.label ?? agentWorkspace?.hostId}: ${inventory.detail ?? 'Current inventory is unknown.'} Previously read configurations remain selectable.`,
+        restore: inventory.state === 'checking' ? 'Checking this host. Existing configurations remain selectable.'
+          : retryingAvailability ? 'Rechecking automatically. You can keep writing or check again now.'
+            : 'Check again to refresh this host. Existing configurations and your draft are kept.'
+      } }} actions={<Button type="button" disabled={inventory.state === 'checking'}
+        onClick={() => { if (agentHostId) void checkAgents(agentHostId) }}>{inventory.state === 'checking' ? 'Checking…' : 'Check again'}</Button>} /> : !pendingProject && sections.agents !== 'hidden' ? <LauncherAvailabilityNotice executor={selectedExecutor}
+        checking={selectedExecutor?.detection?.state === 'checking'} retrying={retryingAvailability} onCheck={() => { if (agentWorkspace) void checkAgents(agentWorkspace.hostId) }} /> : null}
+      {sections.agents === 'expanded' ? <>
         <div className="launcher-composer composer" onFocusCapture={attachments.claimScreenshotTarget}><ComposerCompletionEditor completionFooter={launcherActions} onChoiceBlockedChange={setChoosing} completionScope={completion.scope} completionConfig={completion.completionConfig} commands={completion.commands} skills={completion.skills}
           collapseLongPastes={config?.messageToolCollapseLongPastes !== false}
           references={completion.references} materials={completion.materials} promptKeywords={completion.promptKeywords} onCompletionQuery={onCompletionQuery}
@@ -879,14 +889,6 @@ export function NewTabSurface({
           <button className="primary-button launcher-launch-button" title={`${launchLabel} · ${isMacPlatform() ? '⌘' : 'Ctrl+'}Enter`} disabled={!canLaunchDraft} onClick={launchFromLauncher}>{busyKind === 'agent' ? <ThemeStatusLoadingIcon size={15} animation="spin" /> : <ThemeActionStartIcon size={15} />}{busyKind === 'agent' ? 'Launching…' : executionPreparing ? 'Review arrangement…' : !launchInputReady && !persistenceIssue ? 'Reading saved input…' : launchLabel}</button>
         </div>
       </div> : null}
-      {sourceMode ? null : emptyHostInventoryUnconfirmed && sections.agents !== 'hidden' ? sections.agents === 'expanded' ? null : unconfirmedConfigurations : (splitExecution || agentHost?.kind === 'ssh') && inventory && inventory.state !== 'ready' && sections.agents !== 'hidden' ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
-        step: inventory.state === 'checking' ? 'Checking agents on this host' : 'Host Executor discovery failed', mode: `${agentHost?.label ?? agentWorkspace?.hostId}: ${inventory.detail ?? 'Current inventory is unknown.'} Previously read configurations remain selectable.`,
-        restore: inventory.state === 'checking' ? 'Checking this host. Existing configurations remain selectable.'
-          : retryingAvailability ? 'Rechecking automatically. You can keep writing or check again now.'
-            : 'Check again to refresh this host. Existing configurations and your draft are kept.'
-      } }} actions={<Button type="button" disabled={inventory.state === 'checking'}
-        onClick={() => { if (agentHostId) void checkAgents(agentHostId) }}>{inventory.state === 'checking' ? 'Checking…' : 'Check again'}</Button>} /> : !pendingProject && sections.agents !== 'hidden' ? <LauncherAvailabilityNotice executor={selectedExecutor}
-        checking={selectedExecutor?.detection?.state === 'checking'} retrying={retryingAvailability} onCheck={() => { if (agentWorkspace) void checkAgents(agentWorkspace.hostId) }} /> : null}
       {fileReferencesScope === resourceScope && workspace && motionActive ? <ComposerFileReferences key={resourceScope} workspace={workspace} initialDirectory={executionTopicDirectory} mount={projectMount} hostLabel={projectDeviceName ?? host?.label}
         onSelect={path => { void attachments.referencePaths([path]) }} onClose={() => setFileReferencesScope(null)} /> : null}
       {regionId ? <AgentLifecycleFeedback owner={{ regionId }} visible={visible} busy={busyKind !== null} retry={launchFromLauncher} /> : null}

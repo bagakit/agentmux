@@ -1,6 +1,7 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import type { AgentMuxHostExecutorDescriptor } from '@agentmux/core/executor-contract'
+import { hostChecksExecutorAtLaunch } from '../lib/executors'
 
 export function SourceAvailability({ executor, device, checking, alternatives, onCheck }: {
   executor: AgentMuxHostExecutorDescriptor
@@ -10,7 +11,7 @@ export function SourceAvailability({ executor, device, checking, alternatives, o
   onCheck(): void
 }) {
   const { label, availability, cause } = executor
-  if (availability === 'available' && !checking) return null
+  if (!checking && (availability === 'available' || hostChecksExecutorAtLaunch(executor))) return null
   const where = device || 'the Agent device'
   const missing = availability === 'missing' && !executor.rotation
   const message = missing
