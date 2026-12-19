@@ -206,6 +206,7 @@ it.each([0, 1])('maps shared image bookmarks through typing at distinct position
   await paste(1, { from: 7, to: 9 })
   await act(async () => fields[0]!.editor.commands.insertContentAt(8, 'X'))
   await finish(first)
+  expect(draft().inputImages.map(item => item.upload)).toEqual([uploads[first]])
   await finish(1 - first)
   expect(draft().text).toBe(`Alpha @${path(uploads[1]!.name)} oXmega @${path(uploads[0]!.name)} `)
   expect(draft().inputImages.map(item => item.upload)).toEqual([...uploads].reverse())
@@ -233,6 +234,60 @@ it.each([0, 1])('keeps both pastes started on a shared history preview when uplo
   expect(draft().inputImages.map(item => item.upload)).toEqual([uploads[first]])
   await act(async () => fields[first]!.editor.commands.undo())
   expect(draft().text).toBe('Past input')
+})
+
+it.each([
+  { preview: false, first: 0 }, { preview: false, first: 1 },
+  { preview: true, first: 0 }, { preview: true, first: 1 }
+])('resolves a shared paste inside a pending replacement in gesture order, preview=$preview, first=$first', async ({ preview, first }) => {
+  const { fields, paste, finish, retain, uploads, draft } = await sharedImages()
+  if (preview) {
+    await act(async () => useAppStore.getState().recordAgentComposerHistory('agent-1', 'Past input'))
+    await dom.press('ArrowUp')
+  }
+  const start = preview ? 6 : 7
+  const before = preview ? 'Past ' : 'Alpha '
+  const after = preview ? 'put' : 'ega'
+  await paste(0, { from: start, to: start + 2 })
+  await paste(1, start + 1)
+  expect(retain).toHaveBeenCalledTimes(2)
+  await finish(first)
+  if (first === 1) expect(draft().text).toBe('Alpha omega')
+  await finish(1 - first)
+  expect(draft().text).toBe(`${before}@${path(uploads[0]!.name)} @${path(uploads[1]!.name)} ${after}`)
+  expect(draft().inputImages.map(item => item.upload)).toEqual(uploads)
+  for (const field of fields) expect(projectComposerDocument(field.editor.state.doc).text).toBe(dom.draft())
+  await act(async () => fields[1]!.editor.commands.undo())
+  expect(draft().text).toBe(`${before}@${path(uploads[0]!.name)} ${after}`)
+  await act(async () => fields[0]!.editor.commands.undo())
+  expect(draft().text).toBe(preview ? 'Past input' : 'Alpha omega')
+})
+
+it.each([0, 1])('cancels overlapping paste %i after the inner paste is ready', async cancelled => {
+  const { paste, finish, uploads, draft } = await sharedImages()
+  await paste(0, { from: 7, to: 9 })
+  await paste(1, 8)
+  await finish(1)
+  expect(draft().text).toBe('Alpha omega')
+  await dom.click(`button[aria-label="Cancel ${uploads[cancelled]!.name}"]`)
+  const progress = dom.container.querySelectorAll('.composer-paste-progress')
+  expect(progress[cancelled]?.textContent).toBe('')
+  await finish(0)
+  expect(draft().inputImages.map(item => item.upload)).toEqual([uploads[1 - cancelled]])
+  expect(draft().text).toBe(cancelled === 0 ? `Alpha o @${path(uploads[1]!.name)} mega` : `Alpha @${path(uploads[0]!.name)} ega`)
+})
+
+it('keeps a typed edit inside overlapping pastes when the inner paste is ready', async () => {
+  const { fields, paste, finish, uploads, draft } = await sharedImages()
+  await paste(0, { from: 7, to: 9 })
+  await paste(1, 8)
+  await finish(1)
+  await act(async () => fields[0]!.editor.commands.insertContentAt(8, 'X'))
+  await finish(0)
+  expect(draft().text).toBe(`Alpha @${path(uploads[0]!.name)} o @${path(uploads[1]!.name)} Xmega`)
+  await act(async () => fields[1]!.editor.commands.undo())
+  await act(async () => fields[0]!.editor.commands.undo())
+  expect(draft().text).toBe('Alpha oXmega')
 })
 
 it('separates a parked paste from a shared history preview with identical text', async () => {
