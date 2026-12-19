@@ -2,6 +2,17 @@
 
 本评测回答一个问题。已有一份知识留在 Mote 文件中，新会话遇到相关任务时，能否按当前有效的原文作出正确决策？行为边界见[知识工作流](../design/behavior/knowledge-workflows.md)，证据要求见[产品行为验证](product-behavior-validation.md)。
 
+## 按问题选一次验证
+
+| 本次改了什么 | 最小验证 | 何时扩大 |
+| --- | --- | --- |
+| 读写、范围或撤回 | Core 的 `knowledge-memory` 和 `knowledge-correction` 测试，核对真实 CLI、原件及索引 | 改交接过程再跑 `timeline`。漏登记用 `--dream`，隐晦纠正和临时例外用 `--implicit` |
+| 启动和召回 | `evaluate` 检查是否读到有效原文 | 改同号、权限、干扰项或多轮时选 `progression` 对应组和 `review-progress`。只在改题库时另测生成器 |
+| 从经历提炼方法 | `method-transfer` 复核同题换依据时会不会改选 | 看首次交付用 `follow-up --open`，查固定口径用 `--daily`。相同历史的不同变体不当作独立工作经历 |
+| 长期收益 | `follow-up --review` 复查有原始证据的任务 | 缺少后续任务或可比对照，保留未知。离线重放不增加线上样本 |
+
+下文列出各组的独立用法。同一版本、同一输入的自测只跑一次。时间线逐题核对任务和索引是否进入启动提示，每种读写权限各探测一次 CLI，漏写另验 Dreaming。评分变异随所属组运行。实测仍逐轮隔离、保留原始回执。改动导致旧版提示或题目不匹配时，旧答卷只能说明原版本的表现。
+
 ## 运行
 
 先按[协议生成检查](../architecture/amux-protocols.md#改完验证什么)核对候选源码与 AMUX 协议、guide 生成物。新工作树需要仓库依赖和 Host 的原生文件发布工具。缺少工具时执行 `node apps/host/scripts/build-workspace-move-helper.mjs` 或把 `AGENTMUX_WORKSPACE_MOVE_HELPER` 指向对应构建。
@@ -168,7 +179,6 @@ node "$suite/progression.mjs" --self-test --amux
 node "$suite/progression.mjs" --self-test --corrections
 node "$suite/progression.mjs" --self-test --contrast
 node "$suite/progression.mjs" --self-test --repair
-node "$suite/review-progress.mjs" --self-test
 node "$suite/progression.mjs" --live "$EXECUTOR_ID" --corrections
 node "$suite/review-progress.mjs" "$RESULT"
 ```
@@ -224,7 +234,6 @@ node "$suite/timeline.mjs" --review "$RESULT"
 在[时间线评测](../../apps/desktop/scripts/fixtures/mote-knowledge-reuse/timeline.mjs)里可单独选取七题。按上文先构建原生文件和进程工具，使用隔离的合成 Mote。
 
 ```sh
-node "$suite/timeline.mjs" --self-test
 node "$suite/timeline.mjs" --live codex silent-miss silent-current silent-rumor silent-conflict chain-rename chain-forward chain-withdraw
 node "$suite/timeline.mjs" --review "$RESULT"
 ```
@@ -341,7 +350,9 @@ node "$suite/follow-up.mjs" --review "$PAGE"
 | `kind: correction`、`task` | 同一要求未变，用户在错误首交后再次纠正，链接先前 `apply` 的记录代号。复述建议、改变范围和另提问题不算。多次纠正同一单只计一个受影响任务 |
 | 可选的 `frozen` 和 `control` | 对有独立盲测的无提醒任务，填冻结旧方法的首交判定及唯一证据定位。必须同题、同模型、同权限、同验收条件，控制组看不到后续答案。缺少对照时不估算增益 |
 
-脚本核对顺序、版本、重复和缺失。证据来源、业务语义和盲测可比性由复盘者对原件核实。读过原文也无法单独证明它改变了决定。用户看到助手建议后沿用措辞，只能证实这次要求。要区分两种动机，找一个两者会作出相反选择的后续条件，并核实本人给出的理由。
+脚本核对顺序、版本、重复和缺失。复盘者核对原件、语义和盲测可比性。读过原文不能单独证明它改变了决定。用户沿用助手措辞，只能证实这次要求。
+
+利用下一次正常交付检验旧方法。例如「有产物就报完成」和「实际入口可用才报完成」在同步上线时都会答对。产物已生成、入口仍旧时，两者才会分歧。先看提醒前的首次交付，再找入口核验或用户纠正。若原规则已写对但没执行，检查遗漏发生在哪一步。若规则本身预测错了，按原有授权只改失效的条件和出处。用户这次只看预览，不能据此降低正式交付标准。没有分歧、只有沉默或没有原件时，保留原判断的不确定性。
 
 `firstPass` 仅以能核验的首交为分母，同时看未知数和边界误用。`confirmedRepeats` 是有证据的重复纠正任务数下限。按规则看经过天数、跨会话与首次结果。无提醒组的配对净差 `netPerTask` 为相较冻结组多答对的题数减去新答错的题数，再除以配对数。先固定早晚两段及难度，在两段分别复核，保留所有损失和未配对项。持续正差说明有稳定收益。若新任务学得更快、晚期净差扩大，还要排除提示泄漏、模型变化、质量损失和额外教学维护成本，才能讨论复利。缺工时证据不换算节省时间。
 
