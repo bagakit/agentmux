@@ -97,6 +97,7 @@ it('actual Mobile App welcome is editable before any Main exists and one send re
   expect(new Map(f.owner.snapshot().record.conversation.drafts).get(f.key)).toBe('')
   const setup = await f.host.setup(packet.operationId, false)
   expect(setup.binding).toBe('confirmed'); expect(setup.deferredInput?.record).toBeTruthy()
+  expect(f.rpc.mock.calls.filter(([method]) => method.startsWith('space.mote.dialogue.recovery.'))).toEqual([])
   expect(f.rpc.mock.calls.filter(([method]) => method === 'agent.open')).toHaveLength(1)
 })
 
@@ -128,6 +129,7 @@ it.each([false, true])('actual Mobile original early input receipt waits for nat
   expect(editor(f.scene())).toBe(originalEditor)
   expect(f.rpc.mock.calls.filter(([method]) => method === 'agent.open')).toHaveLength(1)
   expect(f.rpc.mock.calls.filter(([method]) => method === 'space.mote.dialogue.setup.advance')).toHaveLength(1)
+  expect(f.rpc.mock.calls.filter(([method]) => method.startsWith('space.mote.dialogue.recovery.'))).toEqual([])
   expect(f.host.h.inner.kernel.input.mock.calls.filter((call: any[]) => String(call[1]?.data).includes(query))).toHaveLength(1)
 })
 
