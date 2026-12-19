@@ -354,14 +354,16 @@ it('renders a failed date page once, retries the same cursor and shows recovered
     .mockResolvedValueOnce({ source:first, next:null, events:[limited.latest] })
     .mockResolvedValueOnce({ source:first, next:null, events:[latest] })
   configure.mockResolvedValue({ ...base, source:first, revision:'full' })
-  collect.mockResolvedValueOnce({ ...base, source:first, revision:'pending', coverage:'partial', issue:'Page not confirmed.',
-    range:{from:123,to:456} })
+  const pending = { ...base, source:first, revision:'pending', coverage:'partial' as const, issue:'Page not confirmed.',
+    range:{from:123,to:456} }
+  collect.mockResolvedValueOnce(pending)
     .mockResolvedValueOnce({ ...base, source:first, revision:'done', page:{received:1,written:1} })
   await dom.render(<HumanInbox />)
   expect(rail()[0]?.querySelector('img.hi-avatar')?.getAttribute('src')).toBe(avatarDataUrl)
   expect(rail()[0]?.textContent).toContain('Text not saved')
   await act(async () => rail()[0]!.click())
   await click('Import text…')
+  directory.mockResolvedValueOnce({ sources: [pending], next: null })
   await click('Enable full messages and import')
   expect(dom.container.querySelectorAll('.hi-receipt')).toHaveLength(1)
   expect(dom.container.querySelector('.hi-receipt[role=alert]')?.textContent).toBe('Saving message text is on. History import incomplete. Page not confirmed.')
@@ -933,6 +935,29 @@ it.each(['failed activity', 'failed reconnect', 'saved', 'paused', 'before the t
       expect(configure).not.toHaveBeenCalled()
     } finally { vi.useRealTimers() }
   })
+
+it('rechecks only the source disabled during collection after a lookup failure and keeps the receipt', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const local = Promise.withResolvers<UserContextResultMap['context.collect']>()
+  collect.mockReturnValueOnce(local.promise)
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[0]!.click())
+  await click('Collect now')
+  watch.mock.calls[0]![0]({ kind: 'source', source: first })
+  directory.mockRejectedValueOnce(Error('Source lookup timed out'))
+    .mockResolvedValueOnce({ sources: [{ ...base, source: first, enabled: false, revision: 'peer' }], next: null })
+  await act(async () => local.resolve({ ...base, source: first, revision: 'saved', page: { received: 3, written: 2 } }))
+  expect(log()).toContain('3 received · 2 new or updated')
+  expect(log()).toContain('Could not refresh this conversation’s settings')
+  await dom.click('.hi-receipt[role="alert"] button')
+  expect(log()).toContain('Collection off')
+  expect(log()).not.toContain('Collect now')
+  expect(log()).not.toContain('Could not refresh')
+  expect(log()).toContain('3 received · 2 new or updated')
+  expect(directory.mock.calls.map(([query]) => query.source)).toEqual([undefined, first, first])
+  expect(collect).toHaveBeenCalledOnce()
+  expect(configure).not.toHaveBeenCalled()
+})
 
 it('never spends a pending collection update on a different account with the same channel', async () => {
   const watch = vi.spyOn(api.userContext, 'onChange')
