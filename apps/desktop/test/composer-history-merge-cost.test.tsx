@@ -218,6 +218,77 @@ it('recalls current captured entries immediately and queries only beyond their o
   }
 })
 
+it.each(['closed', 'search'] as const)('continues keyboard recall across original pages with the mailbox %s', async mode => {
+  const history = Array.from({ length: 33 }, (_, index) => ({
+    ...queryMessage(`item-${index}`, `Original item ${index}`), recordedAt: 100 - index
+  }))
+  const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
+    if (input.source !== 'captured') return page(reference, input.source)
+    if (input.query) return page(reference, input.source, [queryMessage('match', 'Mercury match')])
+    if (input.cursor === 'last') return page(reference, input.source, history.slice(32))
+    const messages = input.cursor === 'middle' ? history.slice(30, 32) : history.slice(0, 30)
+    return { ...page(reference, input.source, messages), scan: { examined: messages.length, complete: false },
+      nextCursor: input.cursor ? 'last' : 'middle' }
+  })
+  useAppStore.setState({ timelines: {} })
+  await render(0, true)
+  if (mode === 'search') {
+    await openInputs()
+    await search('Mercury')
+    reads.mockClear()
+  }
+  await act(async () => { editor().focus() })
+  for (const [index, record] of history.entries()) {
+    await arrow('ArrowUp')
+    await settle()
+    expect(dom.editorText()).toBe(record.content)
+    expect(reads).toHaveBeenCalledTimes(index < 30 ? 2 : index < 32 ? 3 : 4)
+  }
+  await arrow('ArrowUp')
+  expect(dom.editorText()).toBe(history.at(-1)!.content)
+  expect(reads.mock.calls.map(([, input]) => [input.source, input.query, input.cursor])).toEqual([
+    ['captured', '', undefined], ['native', '', undefined], ['captured', '', 'middle'], ['captured', '', 'last']
+  ])
+  for (const text of [...history.slice(0, -1).reverse().map(record => record.content), draft]) {
+    await arrow('ArrowDown')
+    expect(dom.editorText()).toBe(text)
+  }
+  expect(dom.draft(sid)).toBe(draft)
+  if (mode === 'search') {
+    expect(panel().textContent).toContain('Mercury match')
+    expect(panel().textContent).not.toContain('Original item')
+  }
+})
+
+it.each(['accept', 'edit', 'blur', 'down'] as const)('continues keyboard recall past empty scans and handles %s during the older read', async action => {
+  const gate = Promise.withResolvers<void>()
+  const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
+    if (input.source !== 'captured') return page(reference, input.source)
+    if (input.cursor === 'earlier') {
+      await gate.promise
+      return page(reference, input.source, [queryMessage('earlier', 'Earlier input')])
+    }
+    return { ...page(reference, input.source), scan: { examined: 200, complete: false },
+      nextCursor: input.cursor ? 'earlier' : 'empty' }
+  })
+  useAppStore.setState({ timelines: {} })
+  await render(0, true)
+  await act(async () => { editor().focus() })
+  await arrow('ArrowUp')
+  await arrow('ArrowUp', { repeat: true })
+  expect(reads.mock.calls.map(([, input]) => input.cursor)).toEqual([undefined, undefined, 'empty', 'earlier'])
+  expect(dom.editorText()).toBe(draft)
+  if (action === 'edit') await act(async () => { editor().editor.commands.insertContent('!') })
+  if (action === 'blur') await act(async () => { editor().blur() })
+  if (action === 'down') await arrow('ArrowDown')
+  const saved = dom.draft(sid)
+  expect(reads.mock.calls.at(-1)![2]?.signal?.aborted).toBe(action !== 'accept')
+  await act(async () => gate.resolve())
+  await settle()
+  expect(dom.editorText()).toBe(action === 'accept' ? 'Earlier input' : saved)
+  expect(dom.draft(sid)).toBe(saved)
+})
+
 it('recalls unfiltered original inputs after a closed search with no matches', async () => {
   useAppStore.setState({ timelines: {} })
   const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (ref, input) => page(ref, input.source,
