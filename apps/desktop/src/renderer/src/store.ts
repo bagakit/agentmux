@@ -107,7 +107,7 @@ import type { ConnectorServiceObservations } from './lib/connector-service-obser
 import { restoredMoteConnectionSaveIntents, type MoteConnectionSaveIntent } from './lib/mote-connection-save-intent'
 import { moteChatHostingKey, restoredMoteChatHosting, restoredMoteChatIntents, type MoteChatIntent } from './lib/mote-chat-intent'
 import { defaultNoteCanvasLayout, mergeNoteCanvasLayout, noteCanvasScopeKey, restoreNoteCanvasLayouts, type NoteCanvasLayout, type NoteCanvasScope } from './lib/note-canvas-state'
-import { moteThreadLaunchReceipt } from '@agentmux/core/mote-dialogue'
+import { agentPromptSubmissionOutcome, moteThreadLaunchReceipt } from '@agentmux/core/mote-dialogue'
 import { pendingMainInputMessage } from '@agentmux/client-ui/message-delivery-presentation'
 import { needsInputReceipt, noteRecipientAdmission, observeInputReceipts } from './lib/owned-input-wait'
 import { canWakeOwnedInput, isOriginalInputWaitStopped, originalInputAcceptance, originalInputCanRejoin, originalInputDeliveryConfirmed, originalInputIsInspectionOnly, originalInputUnavailableImage, projectInputReceipt as retainInputReceipt, sameOriginalInputWait } from '@agentmux/core/input-receipt-projection'
@@ -1194,9 +1194,11 @@ function manualComposerBinding(sessionId: string, text: string, origin?: 'manual
 }
 
 function directSteerInputKey(sessionId: string, entry: AgentSteerQueueEntry) {
-  const binding = entry.directInputBinding
-  if (!binding) return
   const member = entry.originalMember?.target, control = entry.directInputControl
+  const binding = entry.directInputBinding ?? (member ? entry.promptCondition : undefined)
+  if (!binding || !entry.directInputBinding && member &&
+      (sessionId !== originalSourceInputOwnerKey(member.runtimeId, member.agentSessionId) ||
+        entry.runId !== member.expectedRun.runId || entry.inputEpoch !== binding.inputEpoch)) return
   const agentSessionId = member ? member.agentSessionId : control?.agentSessionId
   if (!agentSessionId || (member ? member.expectedRun : control?.run)?.runId !== binding.expectedRun.runId) return
   // A restored queue can retain its original presentation key. Only the exact
@@ -1268,7 +1270,7 @@ type MemberQueueReader = {
 const memberQueueReaders = new Map<string, Set<MemberQueueReader>>()
 
 export function memberQueueNeedsObservation(queue: readonly AgentSteerQueueEntry[] | undefined, member: SpaceMountMemberTarget) {
-  return Boolean(queue?.some(entry => !entry.archived && !entry.awaitingExplicitSend &&
+  return Boolean(queue?.some(entry => !entry.archived && (!entry.awaitingExplicitSend || entry.promptCondition) &&
     !entry.directInputBinding && !entry.recoveredSourceInput && entry.runId === member.target.expectedRun.runId &&
     dequal(entry.originalMember, member)))
 }
@@ -1479,6 +1481,7 @@ function observeOriginalInput(sessionId: string, original: AgentSteerQueueEntry,
 type InputReceiptSource = { hostId: string } | { member: SpaceMountMemberTarget }
 function matchesInputSource(entry: AgentSteerQueueEntry, key: AgentInputSubmissionReceipt['key'], source: InputReceiptSource): boolean {
   if ('member' in source) return !!entry.originalMember && configValuesEqual(entry.originalMember, source.member)
+  if (entry.originalMember) return false
   const control = entry.directInputControl
   return control?.hostId === source.hostId && control.agentSessionId === key.agentSessionId && control.run.runId === key.expectedRun.runId
 }
@@ -1489,7 +1492,9 @@ function projectInputReceipt(state: AppState, sessionId: string, receipt: AgentI
   const key = receipt.key
   const next = projectSteer(queue, key.submissionId, entry => {
     if (source && !matchesInputSource(entry, key, source) ||
-        entry.directInputBinding?.expectedRun.runId !== key.expectedRun.runId ||
+        (entry.originalMember ? !source || !('member' in source) || !dequal(directSteerInputKey(sessionId, entry), key) ||
+          !dequal(receipt.ref.key, key) || !dequal(receipt.control.ref, receipt.ref)
+          : entry.directInputBinding?.expectedRun.runId !== key.expectedRun.runId) ||
         (entry.originalMember?.target.agentSessionId ?? entry.directInputControl?.agentSessionId) !== key.agentSessionId ||
         entry.inputReceipt && entry.inputReceipt.ref.waitGeneration > receipt.ref.waitGeneration) return entry
     const projected = retainInputReceipt(entry.inputReceipt, receipt)
@@ -1504,6 +1509,7 @@ function projectInputReceipt(state: AppState, sessionId: string, receipt: AgentI
     if (dequal(projected, entry.inputReceipt)) return entry
     const { preparationWait: _wait, awaitingExplicitSend: _paused, inputIntakeStopped: _stopped, error: _error, errorCode: _code, ...original } = entry
     return { ...original, inputReceipt: projected, status: 'deferred' as const,
+      ...(entry.originalMember && !entry.directInputBinding && !originalInputDeliveryConfirmed(projected) ? { awaitingExplicitSend: true as const } : {}),
       ...(originalInputDeliveryConfirmed(projected) ? { archived: true as const } : {}) }
   })
   return next !== queue ? { agentSteerQueues: { ...state.agentSteerQueues, [sessionId]: next } } : state
@@ -1559,29 +1565,71 @@ export function observeVisibleInputReceipts(owner: string, hostId: string, sessi
 /** The exact member reader supplies provenance; a raw SID never selects a foreign queue. */
 export function consumeOriginalMemberInputReceipt(target: SpaceMountMemberTarget, receipt: AgentInputSubmissionReceipt): void {
   const key = receipt.key
-  if (key.kind !== 'prompt' || key.agentSessionId !== target.target.agentSessionId ||
-      key.expectedRun.runId !== target.target.expectedRun.runId) return
+  if (key.kind !== 'prompt' || key.agentSessionId !== target.target.agentSessionId) return
   const owner = originalSourceInputOwnerKey(target.target.runtimeId, target.target.agentSessionId)
-  consumeInputReceipt(owner, receipt, { member: target })
+  const original = findSteer(useAppStore.getState().agentSteerQueues[owner], key.submissionId)?.originalMember
+  if (!original || original.target.expectedRun.runId !== key.expectedRun.runId || !sameMemberAdmission(original, target)) return
+  consumeInputReceipt(owner, receipt, { member: original })
+}
+
+async function inspectMemberSubmission(owner: string, entry: AgentSteerQueueEntry, signal?: AbortSignal): Promise<boolean> {
+  const key = directSteerInputKey(owner, entry)
+  if (!entry.originalMember || entry.directInputBinding || !entry.promptCondition || !key) return false
+  const route = originalInputRoute(entry)
+  const record = await api.sessions.inspectSubmission(route, key)
+  if (signal?.aborted) return false
+  if (!record) {
+    const receipt = await api.sessions.inspectInput(route, key)
+    if (signal?.aborted || !receipt || !observeOriginalInput(owner, entry, key, receipt)) return false
+    return originalInputDeliveryConfirmed(findSteer(useAppStore.getState().agentSteerQueues[owner], entry.operationId)?.inputReceipt)
+  }
+  const claim = record.admission, admission = claim?.intent?.admissionIntent
+  if (record.agentSessionId !== key.agentSessionId || !dequal(record.run, key.expectedRun) ||
+      !dequal(claim?.inputKey, key) || claim?.submissionId !== key.submissionId ||
+      admission?.kind !== 'exact-condition' || !dequal(admission.condition, entry.promptCondition))
+    throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The submission belongs to another original input. The queued message is kept.')
+  const outcome = agentPromptSubmissionOutcome(record)
+  if (outcome !== 'admitted' && outcome !== 'terminal-confirmed') return false
+  let matched = false
+  publishRuntimeObservation(state => {
+    const queue = state.agentSteerQueues[owner]
+    const current = findSteer(queue, entry.operationId)
+    if (!queue || !current || !sameSteerIntent(current, entry) || !dequal(current.promptCondition, entry.promptCondition) ||
+        !dequal(directSteerInputKey(owner, current), key)) return state
+    matched = true
+    if (state.agentSteerInFlight[owner] === entry.operationId) agentSteerDrains.get(owner)?.submitted.add(entry.operationId)
+    return { agentSteerQueues: { ...state.agentSteerQueues, [owner]: filterSteers(queue, item => item !== current) } }
+  })
+  return matched
 }
 
 /** A member stream has no backlog of input decisions. After it opens, inspect
  * only unsettled original keys. Never enter the queue drain or rejoin a wait. */
-export async function inspectOriginalMemberReceipts(target: SpaceMountMemberTarget, signal: AbortSignal): Promise<void> {
+export async function inspectOriginalMemberReceipts(target: SpaceMountMemberTarget, signal: AbortSignal,
+  changedKey?: AgentInputSubmissionReceipt['key']): Promise<void> {
   const owner = originalSourceInputOwnerKey(target.target.runtimeId, target.target.agentSessionId)
+  const queue = useAppStore.getState().agentSteerQueues[owner]
+  if (!queue || changedKey && changedKey.kind !== 'prompt') return
+  const changed = changedKey && findSteer(queue, changedKey.submissionId)
+  if (changedKey && !changed) return
   let failure: unknown
-  for (const entry of useAppStore.getState().agentSteerQueues[owner] ?? []) {
+  for (const entry of changed ? [changed] : queue) {
     if (signal.aborted) return
     const saved = entry.inputReceipt
-    if (entry.archived || !saved || !entry.originalMember || !configValuesEqual(entry.originalMember, target) ||
-        saved.status !== 'waiting' && saved.status !== 'unknown' && saved.persistence === 'confirmed') continue
+    if (entry.archived || !entry.originalMember || !sameMemberAdmission(entry.originalMember, target) ||
+        saved && saved.status !== 'waiting' && saved.status !== 'unknown' && saved.persistence === 'confirmed') continue
     const key = directSteerInputKey(owner, entry)
-    if (!key || !dequal(key, saved.key)) continue
+    if (!key || saved && !dequal(key, saved.key) || changedKey && !dequal(key, changedKey)) continue
     try {
+      if (!entry.directInputBinding) {
+        await inspectMemberSubmission(owner, entry, signal)
+        continue
+      }
+      if (changedKey || !saved && !entry.inputIntakeStarted) continue
       const receipt = await api.sessions.inspectInput(originalInputRoute(entry), key)
       if (!receipt || !dequal(key, receipt.key) || !dequal(key, receipt.ref.key))
         throw new Error('The original message receipt could not be verified. The message was kept.')
-      if (!signal.aborted) consumeOriginalMemberInputReceipt(target, receipt)
+      if (!signal.aborted) observeOriginalInput(owner, entry, key, receipt)
     } catch (cause) { failure ??= cause }
   }
   if (!signal.aborted && failure) throw failure
@@ -16534,11 +16582,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   async sendQueuedAgentSteer(sessionId, operationId) {
     let entry = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)
-    let session = steerSession(get(), sessionId, entry)
-    if (entry?.resumeInputIntent && !entry.archived && !entry.resumeInputReceipt && session?.kind === 'agent') {
-      const delivery = originalResumeInputDelivery(originalResumeInputOperation(session.control, session.continuityOperations, entry))
+    const originalSession = steerSession(get(), sessionId, entry)
+    if (entry?.resumeInputIntent && !entry.archived && !entry.resumeInputReceipt && originalSession?.kind === 'agent') {
+      const delivery = originalResumeInputDelivery(originalResumeInputOperation(originalSession.control, originalSession.continuityOperations, entry))
       if (delivery) {
-        set(current => reconcileResumeInputReceipts(current, session) ?? current)
+        set(current => reconcileResumeInputReceipts(current, originalSession) ?? current)
         return delivery.runId === null ? 'unconfirmed' : 'submitted'
       }
     }
@@ -16552,6 +16600,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (current && entry.directInputBinding && !entry.archived && !entry.inputReceipt) current.wakeRequested = true
       return confirmedResumeInputDelivery(entry.resumeInputReceipt) ? 'submitted' : 'unconfirmed'
     }
+    if (entry?.originalMember && !entry.archived && !entry.directInputBinding && entry.promptCondition)
+      return await inspectMemberSubmission(sessionId, entry) ? 'submitted' : 'unconfirmed'
+    let session = originalSession
     if (entry?.originalMember && entry.origin === 'manual' && entry.freshComposerIntent && !entry.archived &&
         !entry.mainThread && !entry.resumeInputIntent && !entry.recoveredSourceInput && !entry.reaction &&
         !entry.browserRecipient && !entry.browserInput && !entry.directInputBinding && !entry.inputIntakeStarted &&
@@ -17087,7 +17138,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               if (observed) assertOriginal(observed)
               const liveInput = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
               if (!liveInput || !matchesAttempt(liveInput) || !dequal(liveInput.inputReceipt?.ref, saved?.ref)) return
-              if (!observed && entry.recoveredSourceInput !== undefined && entry.inputIntakeStarted) throw controlFailure(
+              if (!observed && entry.inputIntakeStarted && (entry.recoveredSourceInput !== undefined || entry.originalMember && !saved)) throw controlFailure(
                 'AGENT_PROMPT_INPUT_UNCONFIRMED', 'The original saved request may already have been submitted. Its receipt is still unconfirmed; no input was sent again. Keep this request and check its original Core.')
               // An observation attempt is not intake. Freeze effect custody only after
               // the read, immediately before the original submit/rejoin or known receipt.
@@ -17357,6 +17408,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             const receipt = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)?.resumeInputReceipt
             if (confirmedResumeInputDelivery(receipt) || drain.submitted.has(entry.operationId)) {
               drain.submitted.add(entry.operationId)
+              if (entry.originalMember && !hasNextSelection()) return
               continue
             }
             if (entry.freshComposerIntent && entry.directInputBinding && !entry.originalMember && !entry.recoveredSourceInput &&

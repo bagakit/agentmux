@@ -209,7 +209,15 @@ export function SpaceMemberWorkface({
         if (event.event.type === 'core') {
           const fact = event.event.event
           if (fact.type === 'agent-input') consumeOriginalMemberInputReceipt(target, fact.receipt)
-          if (fact.type === 'connection-state' && fact.state === 'restored') recovery.ownerRestored()
+          if (fact.type === 'agent-session') {
+            const claim = fact.session.promptCompletionAdmission
+            if (claim?.acknowledged && claim.inputKey) void inspectOriginalMemberReceipts(target, controller.signal, claim.inputKey)
+              .catch(cause => { if (current()) setRead(prior => ({ ...prior, key, receiptIssue: cause instanceof Error ? cause.message : String(cause) })) })
+          }
+          if (fact.type === 'connection-state' && fact.state === 'restored') {
+            recovery.ownerRestored()
+            void inspect()
+          }
           if (fact.type === 'session-observation-state' && fact.observation.state === 'ready') {
             void inspect()
             setRead(prior => prior.key === key && prior.watchIssue ? { ...prior, watchIssue: undefined } : prior)
