@@ -250,22 +250,22 @@ function Draft({ destination, home, remember, session, source }: DraftProps & {
   </fieldset>
 }
 
-type MessageProps = DraftProps & { page: Grants; after: string | null; focused: boolean; stale: boolean; review: number }
+type MessageProps = DraftProps & { inventory: { page: Grants | undefined; error: string | undefined }; after: string | null; focused: boolean; review: number }
 
 export function MessageApproval(props: MessageProps) {
   return <MessageEditor key={destinationKey(props.destination)} {...props} />
 }
 
-function MessageEditor({ destination, home, page, after, focused, stale, review, remember }: MessageProps) {
+function MessageEditor({ destination, home, inventory, after, focused, review, remember }: MessageProps) {
   const session = useApprovals(destination)
   const { source: origin, current } = session
   const [cursor, move] = useState(focused ? null : after)
   const other = useDeliveryPage(focused || cursor !== after, 'context.ls', { target: home.target, ...(cursor && { after: cursor }) }, review)
-  const grants = focused || cursor !== after ? other.page : stale ? undefined : page
+  const { page: grants, error } = focused || cursor !== after ? other : inventory
   const options = grants?.subscriptions.filter(item =>
     item.active && item.subscriptionId !== destination.subscriptionId && (!item.scope || item.scope.read === 'full'))
   const listed = options?.find(item => item.subscriptionId === origin)
-  const needsCheck = !!origin && (stale || !listed)
+  const needsCheck = !!origin && !listed && !!(grants || error)
   const exact = useDeliveryPage(needsCheck, 'context.ls', { target: home.target, subscriptionId: origin }, review)
   const candidate = needsCheck ? exact.page?.subscriptions.find(item => item.subscriptionId === origin &&
     item.active && (!item.scope || item.scope.read === 'full')) : listed

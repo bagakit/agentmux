@@ -261,9 +261,10 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
   const [after, move] = useState<string | null>(null)
   const [cleared, clear] = useState<SettingsPaneProps['navigationRequest']>()
   const focus = cleared === navigationRequest ? undefined : selectedSubscription(navigationRequest?.field, home.target)
-  const { page, displayPage, refreshing, key: pageKey, error, reload, change } = useDeliveryPage(active, 'context.ls', {
+  const inventory = useDeliveryPage(active, 'context.ls', {
     target: home.target, ...(focus ? { subscriptionId: focus } : after && { after })
   })
+  const { page, displayPage, refreshing, key: pageKey, error, reload, change } = inventory
   const discovery = useHumanConnectors(active && access && !home.archived)
   const operations = useSubscriptionOperations(writes)
   const [selected, setSelected] = useState<{ id: string; tool: 'approve' | 'revoke' }>()
@@ -393,7 +394,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
                 if (receipt === id) setReceipt(undefined)
                 void writes.update(item, 'context.revoke')
               }} />}
-            {active && tool === 'approve' && canSend && <MessageApproval destination={item} home={home} page={displayPage} review={revision} stale={!!error}
+            {active && tool === 'approve' && canSend && <MessageApproval destination={item} home={home} inventory={inventory} review={revision}
               after={after} focused={!!focus} remember={remember} />}
           </li>
         })}</ul>}
