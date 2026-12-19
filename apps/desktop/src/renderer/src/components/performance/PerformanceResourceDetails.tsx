@@ -4,7 +4,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { RunTools, ToolReview } from './PerformanceRunTools'
 import type { RunUsage, ToolkitAgentCard as AgentCard, ToolkitAgentCardField } from '@agentmux/core/control'
 import type { ToolkitMetricsSnapshot } from '../../../../shared/toolkit'
-import { PerformanceAttribution, cpuCoreLabel } from './PerformanceAttribution'
+import { PerformanceAttribution, ResourceCells, cpuCoreLabel } from './PerformanceAttribution'
 import { PerformanceMetric as Metric } from './PerformanceMetric'
 import { usePerformanceAppTrend } from './use-performance-app-trend'
 import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
@@ -21,8 +21,8 @@ const runKey = (run: Pick<RunUsage, 'hostId' | 'runId'>) => JSON.stringify([run.
 
 
 function Facts({ children }: { children: React.ReactNode }) { return <dl className="performance-facts">{children}</dl> }
-function RunRow({ run, facts, onToggle, onNavigate, navigationError, basis, active, current }: {
-  run: RunUsage; facts: ToolkitAgentCardFacts | undefined; active: boolean; current: boolean
+function RunRow({ run, facts, onToggle, onNavigate, navigationError, basis, active, current, maximumRss }: {
+  run: RunUsage; facts: ToolkitAgentCardFacts | undefined; active: boolean; current: boolean; maximumRss: number
   onToggle(key: string, open: boolean): void; onNavigate(run: RunUsage, facts: ToolkitAgentCardFacts): void
   navigationError?: string | undefined; basis: string | undefined
 }) {
@@ -36,7 +36,9 @@ function RunRow({ run, facts, onToggle, onNavigate, navigationError, basis, acti
       <span className="performance-run-card"><ToolkitAgentCard card={card} fields={RUN_FIELDS} resolvedFacts={facts} />
         {facts?.state === 'resolved' && facts.clientSessionId ? <button type="button" className="performance-run-open" aria-label={`Open Agent ${facts.name ?? ''}`} data-performance-open-run onClick={event => { event.preventDefault(); event.stopPropagation(); onNavigate(run, facts) }}>Open Agent ↗</button> : null}
         {navigationError ? <small className="performance-state" role="status">{navigationError}</small> : null}
-      </span></span><span>{cpu(run.cpuPercent)}<small className="performance-core-equivalent">{cpuCoreLabel(run.cpuPercent, basis)}</small></span><span>{memory(run.rssKib)}</span></summary>
+      </span></span>
+      <ResourceCells cpu={run.cpuPercent} rss={run.rssKib} maximumRss={maximumRss} basis={basis} available={current} memory={memory} />
+    </summary>
     <Facts><dt>Run</dt><dd>{run.runId}</dd><dt>Host</dt><dd>{run.hostId}</dd><dt>Processes</dt><dd>{run.processCount ?? '—'}</dd>
       <dt>Root · PID {run.rootPid}</dt><dd>{memory(run.rootRssKib)}</dd><dt>Descendants · {run.descendantProcessCount ?? '—'} processes</dt><dd>{memory(run.descendantsRssKib)}</dd></Facts>
     {active && open ? <RunTools tools={run.tools} current={current} /> : null}
@@ -94,7 +96,9 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
     }
     setNavigationError(null); onNavigate?.()
   }
-  const totals = observation?.runTotals
+  const totals = observation?.runTotals, coverage = totals?.coverage
+  const coverageLabel = coverage ? `${coverage.observedRoots} / ${coverage.trackedRuns} roots observed` : 'Coverage unavailable'
+  const maximumRss = useMemo(() => runs.reduce((largest, run) => Math.max(largest, run.rssKib ?? 0), 0), [runs])
   const observing = !paused && !waiting && snapshot?.state === 'observing'
   const current = observing && observation?.process.state === 'available'
   const source = scope === 'app' ? observation?.app : scope === 'runs' ? observation?.process : observation?.runtime
@@ -138,54 +142,65 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
     <PerformanceSourceNote source={observation?.runtime} />
     {observation?.runtime.data?.length === 0 ? <p className="performance-empty">No connected Runtime</p> : null}
     {observation?.runtime.data?.map(runtime => <section className="performance-runtime" key={runtime.hostId}>
-      <div className="performance-section-heading"><strong>ctxmux</strong><span title={runtime.hostId}>{runtime.hostId}</span></div>
-      <div className="performance-runtime__overview"><div><small>Retained output</small><strong>{bytes(runtime.resources?.retainedOutputBytes)}</strong></div>
-        <div><small>Runs</small><strong>{runtime.resources?.runCount ?? '—'}<em>{runtime.resources ? ` · ${runtime.resources.runningRuns} running` : ''}</em></strong></div></div>
+      <div className="performance-section-heading"><strong>ctxmux</strong><span>{runtime.hostId}</span></div>
+      <dl className="performance-runtime__overview">
+        <div><dt>Retained output</dt><dd>{bytes(runtime.resources?.retainedOutputBytes)}</dd></div>
+        <div><dt>Running / total</dt><dd>{runtime.resources ? `${runtime.resources.runningRuns} / ${runtime.resources.runCount}` : '—'}</dd></div>
+        <div><dt>Attachments</dt><dd>{runtime.resources?.attachments ?? '—'}</dd></div>
+      </dl>
       {runtime.unavailable ? <p className="performance-state" data-tone="warning">{runtime.unavailable}</p> : null}
       <p className="performance-note">CPU / RSS unavailable · {readingTime(runtime.resources?.observedAt ?? observation.runtime.lastSuccessAt, snapshot?.observedAt)}</p>
       <details className="performance-disclosure"><summary>Runtime details <ThemeNavigationDownIcon size={12} /></summary><Facts>
-        <dt>Host</dt><dd>{runtime.hostId}</dd><dt>Attachments</dt><dd>{runtime.resources?.attachments ?? '—'}</dd>
+        <dt>Host</dt><dd>{runtime.hostId}</dd>
         <dt>Ended / unattached</dt><dd>{runtime.resources ? `${runtime.resources.terminatedRuns} / ${runtime.resources.terminatedUnattachedRuns}` : '—'}</dd>
         <dt>Storage · disk</dt><dd>{bytes(runtime.runtimeStorage?.bytes)}</dd>
         <dt>Storage observed</dt><dd>{readingTime(runtime.runtimeStorageObservedAt, snapshot?.observedAt)}</dd>
         <dt>Storage path</dt><dd>{runtime.runtimeStorage?.path ? displayPath(runtime.runtimeStorage.path, runtime.hostId) : runtime.runtimeStorageUnavailable ?? 'Unavailable'}</dd>
         <dt>Process source</dt><dd>{runtime.process.unavailable}</dd>
-      </Facts><p className="performance-note">Retention is an observation, not a leak verdict.</p></details>
+      </Facts><p className="performance-note">Retained output alone cannot establish a leak.</p></details>
     </section>)}
   </>
   return <>
-    <span className="performance-reading-time">{readingTime(source?.lastSuccessAt, snapshot?.observedAt)}</span>
-    <div className="performance-scopes" role="group" aria-label="Resource scope" data-paused={paused}>
-      <LiquidSelectionSurface selected={scope} active={!paused} targetAttribute="data-settings-target" />
-      {([['app', 'App'], ['runs', 'Runs'], ['runtime', 'Runtime']] as const).map(([id, label]) => <button key={id} type="button" data-settings-target={id} aria-pressed={scope === id} onClick={() => selectScope(id)}>{label}</button>)}
+    <div className="performance-resource-toolbar">
+      <div className="performance-scopes" role="group" aria-label="Resource scope" data-paused={paused}>
+        <LiquidSelectionSurface selected={scope} active={!paused} targetAttribute="data-settings-target" />
+        {([['app', 'App'], ['runs', 'Runs'], ['runtime', 'Runtime']] as const).map(([id, label]) => <button key={id} type="button" data-settings-target={id} aria-pressed={scope === id} onClick={() => selectScope(id)}>{label}</button>)}
+      </div>
+      <span className="performance-reading-time">{!observing && source?.lastSuccessAt != null ? 'Previous · ' : ''}{readingTime(source?.lastSuccessAt, snapshot?.observedAt)}</span>
     </div>
       {scope !== 'runtime' ? <>
         {scope === 'app' ? <div className="performance-metrics"><Metric label="CPU" value={cpu(app?.cpuPercent)} hint={`${cpuCoreLabel(app?.cpuPercent, observation?.units.cpuBasis)} · 10s reading peak`} points={trend.map(p => ({ id: JSON.stringify(p), at: p.observedAt, value: p.appCpuPercent }))} sourceKey={observationKey} color="var(--green)" />
           <Metric label="Resident memory" value={memory(app?.rssKib)} hint="Latest · RSS" points={trend.map(p => ({ id: JSON.stringify(p), at: p.observedAt, value: p.appRssKib }))} sourceKey={observationKey} unit="KiB" color="var(--blue)" /></div>
-          : <><div className="performance-run-summary" data-run-totals><ThemeObjectRunsIcon size={14} /><span>All tracked Runs</span>
-            <small>{totals ? `${totals.coverage.observedRoots} / ${totals.coverage.trackedRuns} roots observed` : 'Coverage unavailable'}</small></div>
-            <div className="performance-metrics" data-run-total-values><Metric label="Total CPU" value={cpu(totals?.cpuPercent)} hint={`${cpuCoreLabel(totals?.cpuPercent, observation?.units.cpuBasis)} · 10s peak of batch sums`} color="var(--green)" />
+          : <><div className="performance-run-summary" data-run-totals>
+            <strong><ThemeObjectRunsIcon size={14} aria-hidden="true" />All tracked Runs</strong>
+            <small data-partial={coverage && coverage.missingRoots > 0}>
+              {coverage && coverage.trackedRuns > 0 && current && <meter aria-label="Observed Run roots" aria-valuetext={coverageLabel}
+                min={0} max={coverage.trackedRuns} value={coverage.observedRoots} />}
+              {coverageLabel}
+            </small>
+          </div>
+            <div className="performance-metrics" data-run-total-values data-current={current}><Metric label="Total CPU" value={cpu(totals?.cpuPercent)} hint={`${cpuCoreLabel(totals?.cpuPercent, observation?.units.cpuBasis)} · 10s peak of batch sums`} color="var(--green)" />
               <Metric label="Total resident memory" value={memory(totals?.rssKib)} hint="Latest · unique sampled PIDs" color="var(--blue)" /></div>
             <PerformanceSourceNote source={source} />
             {observation?.process.data ? <ToolReview active={active} runs={runs} detached={totals?.detachedTools} current={current} /> : null}
-            <p className="performance-note">Observed local Run processes · RSS includes shared pages. Each CPU batch is summed before its 10s peak; row peaks can occur at different times.</p>
             {totals && totals.coverage.missingRoots > 0 ? <p className="performance-state" data-tone="warning">{totals.coverage.missingRoots} tracked roots missing · complete totals unavailable</p> : null}
             {activeRun ? <><div className="performance-run-summary"><span title={activeRun.runId}>Selected Run · {activeRun.runId}</span></div>
               <div className="performance-metrics performance-metrics--run"><Metric label="Selected CPU" value={cpu(activeRun.cpuPercent)} hint={`${cpuCoreLabel(activeRun.cpuPercent, observation?.units.cpuBasis)} · 10s reading peak`} points={selectedTrend.map(point => ({ id: JSON.stringify(point), at: point.at, value: point.cpu }))} sourceKey={runSourceKey} color="var(--green)" />
               <Metric label="Selected resident memory" value={memory(activeRun.rssKib)} hint="Latest · root + descendants" points={selectedTrend.map(point => ({ id: JSON.stringify(point), at: point.at, value: point.rss }))} sourceKey={runSourceKey} unit="KiB" color="var(--blue)" /></div></> : null}</>}
         {scope === 'app' ? <PerformanceSourceNote source={source} /> : null}
         {scope === 'app' && app && app.cpuPercent === null ? <p className="performance-state">CPU unavailable · waiting for a valid interval</p> : null}
-        {scope === 'app' ? <><PerformanceAttribution observation={observation} paused={!observing} /></> : <>
+        {scope === 'app' ? <PerformanceAttribution observation={observation} paused={!observing} /> : <>
           <div className="performance-section-heading"><strong>Run processes</strong><div className="performance-sort" role="group" aria-label="Sort contributors">
             <button type="button" aria-pressed={sort === 'cpu'} onClick={() => setSort('cpu')}>CPU</button><button type="button" aria-pressed={sort === 'rss'} onClick={() => setSort('rss')}>RSS</button></div></div>
-          <div className="performance-table-head"><span>Run</span><span>CPU</span><span>RSS</span></div>
+          <div className="performance-table-head"><span>Run + children</span><span>CPU · 10s peak</span><span>Latest RSS</span></div>
           <div ref={list} className="performance-run-list" onFocusCapture={lock} onBlurCapture={event => unlockIfIdle(event.relatedTarget)}>
-            {rows.map(run => <RunRow key={runKey(run)} run={run} active={active} current={current}
+            {rows.map(run => <RunRow key={runKey(run)} run={run} active={active} current={current} maximumRss={maximumRss}
               facts={cardFacts.get(toolkitAgentCardKey({ kind: 'run', hostId: run.hostId, runId: run.runId }))} onToggle={toggleRun} onNavigate={navigate}
               navigationError={navigationError?.key === runKey(run) ? navigationError.message : undefined} basis={observation?.units.cpuBasis} />)}</div>
           {cardDocument?.omittedItems ? <p className="performance-note">{cardDocument.omittedItems} public result cards omitted. Local identities and Run readings are resolved independently.</p> : null}
           {!runs.length ? <p className="performance-empty">{source?.state === 'available' ? 'No observed Runs' : 'Waiting for Run readings'}</p> : null}
           {ranked.length > 5 ? <button type="button" className="performance-show-all" onClick={() => setAll(!all)}>{all ? 'Show top five' : `View all ${ranked.length} Runs`}<ThemeNavigationDownIcon size={12} /></button> : null}
+          <p className="performance-note performance-scale-note">Local ps readings · {observation?.units.cpuBasis === 'one-logical-core' ? 'CPU bars fill at one core' : 'CPU basis unknown'}. The total uses the highest batch sum. Individual row peaks can occur at different times. RSS includes shared pages. Bars compare with the largest observed Run.</p>
         </>}
         <details className="performance-disclosure"><summary>Resource owners <span>Main & this window</span><ThemeNavigationDownIcon size={12} /></summary><Facts>
           <dt>Main reading</dt><dd>{observation?.main.state ?? 'pending'} · {readingTime(observation?.main.lastSuccessAt, snapshot?.observedAt)}{observation?.main.reason ? ` · ${observation.main.reason}` : ''}</dd>
