@@ -74,12 +74,13 @@ export async function openHostGoalDiscussionFixture(config: AppConfig) {
   })
   opening.defer(stopEvents)
   const prepared = useAppStore.getState()
-  opening.defer(await prepared.initialize())
+  const stopObserving = await prepared.initialize()
+  opening.defer(stopObserving)
   opening.defer(() => prepareRendererUpdate())
   // The test starts after bootstrap; preserve the exact pre-operation presentation objects.
   useAppStore.setState({ config: prepared.config, tabs: prepared.tabs, layouts: prepared.layouts, sessions: prepared.sessions,
     demands: prepared.demands, selectedDemandId: prepared.selectedDemandId, mainSurface: prepared.mainSurface,
     agentFocus: prepared.agentFocus, activeWorkspaceId: prepared.activeWorkspaceId, scratchTopicSnapshots: prepared.scratchTopicSnapshots })
   const cleanup = opening.move()
-  return { host, core, topic, primary, dispose: () => cleanup.disposeAsync() }
+  return { host, core, topic, primary, stopObserving, dispose: () => cleanup.disposeAsync() }
 }

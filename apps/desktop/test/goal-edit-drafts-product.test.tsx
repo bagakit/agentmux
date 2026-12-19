@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
 import type { AppConfig } from '../src/shared/contracts'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
@@ -44,10 +45,7 @@ async function startCase() {
   cleanup.defer(() => rm(directory, { recursive: true, force: true }))
   user = new WorkbenchUserStateStore(join(directory, 'workbench-user-state.json'))
   await user.write(JSON.stringify({ state: {}, version: 1 }))
-  vi.spyOn(api.ui, 'readWorkbenchState').mockImplementation(() => user.read())
-  vi.spyOn(api.ui, 'importWorkbenchState').mockImplementation(value => user.importIfAbsent(value))
-  vi.spyOn(api.ui, 'writeWorkbenchState').mockImplementation(value => user.write(value))
-  vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
+  connectWorkbenchDocument()
   store.useAppStore.setState({ config, demands: {}, selectedDemandId: null, sessions: [], tabs: {}, layouts: {}, mainSurface: 'board' })
   fixture = await openHostGoalDiscussionFixture(config)
   cleanup.defer(fixture.dispose)
@@ -59,6 +57,43 @@ async function startCase() {
   document.body.append(container)
   root = cleanup.adopt(createRoot(container), async mounted => { await act(async () => mounted.unmount()) })
   await mount()
+}
+function connectWorkbenchDocument() {
+  vi.spyOn(api.ui, 'readWorkbenchState').mockImplementation(() => user.read())
+  vi.spyOn(api.ui, 'importWorkbenchState').mockImplementation(value => user.importIfAbsent(value))
+  vi.spyOn(api.ui, 'writeWorkbenchState').mockImplementation(value => user.write(value))
+  vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
+}
+async function restartWithHeldGoalList() {
+  await act(async () => root.render(null))
+  await store.prepareRendererUpdate()
+  fixture.stopObserving()
+  const previous = store.useAppStore, hostApi = api
+  const fresh = await loadWorkbench()
+  api = fresh.api
+  store = fresh.store
+  Board = fresh.Board
+  expect(store.useAppStore).not.toBe(previous)
+  connectWorkbenchDocument()
+  vi.spyOn(api.config, 'get').mockResolvedValue(previous.getState().config!)
+  vi.spyOn(api.goals, 'execute').mockImplementation(hostApi.goals.execute)
+  const release = Promise.withResolvers<void>()
+  cleanup.defer(release.resolve)
+  const list = vi.spyOn(api.demands, 'list').mockImplementation(async () => {
+    const goals = await hostApi.demands.list()
+    await release.promise
+    return goals
+  })
+  cleanup.defer(await state().initialize())
+  expect(list).toHaveBeenCalledTimes(1)
+  await fixture.host.settle()
+  expect(state().demands.original).toBeUndefined()
+  return async () => {
+    await act(async () => {
+      release.resolve()
+      await list.mock.results[0]!.value
+    })
+  }
 }
 afterEach(async () => {
   await starting.catch(() => {})
@@ -292,6 +327,196 @@ it('does not submit deletion to a replacement owner while confirmation is open',
   expect(deletion()).toContain('The selected goal changed')
 })
 
+it.each(['refresh', 'control', 'initial'])('never republishes a deleted goal from a late %s read', async source => {
+  await settle()
+  if (source === 'initial') {
+    await leaveGoals()
+    store.useAppStore.setState({ demands: {} })
+  }
+  const read = fixture.host.once('demand.show', { kind: 'hold-receipt' })
+  cleanup.defer(read.release)
+  const pending = source !== 'control' ? state().refreshDemand('original') : state().executeControl({
+    schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.show', requestId: 'read-before-delete', demandId: 'original'
+  })
+  expect(await read.committed).toMatchObject({ demand: { title: 'Saved title' } })
+  if (source === 'initial') {
+    await state().refreshDemand('original')
+    await returnToGoals()
+  }
+  await confirmDelete()
+  await act(async () => vi.waitFor(() => expect(state().demands.original).toBeUndefined()))
+  expect(await fixture.host.demands.get('original')).toBeNull()
+  const restored = vi.fn()
+  cleanup.defer(store.useAppStore.subscribe(next => { if (next.demands.original) restored(next.demands.original.title) }))
+  await act(async () => { read.release(); await pending; await fixture.host.settle() })
+  expect(restored, 'Even an intervening publication would restore the deleted goal').not.toHaveBeenCalled()
+  expect(state().demands.original).toBeUndefined()
+  expect(container.querySelector('[data-demand-id="original"]')).toBeNull()
+  await addOtherGoal('Created after the deletion')
+})
+
+it('publishes a full activity read that finishes after a rejected deletion', async () => {
+  await act(async () => root.render(null))
+  for (const message of ['First board event', 'Last board event'])
+    await fixture.host.demands.addActivity('original', { kind: 'board', actorId: null, message })
+  const releaseList = await restartWithHeldGoalList()
+  await state().refreshDemand('original', 'latest')
+  await releaseList()
+  expect(state().demands.original?.activityScope).toBe('latest')
+  expect(state().demands.original?.activities?.map(item => item.message)).toEqual(['Last board event'])
+  fixture.host.clear()
+  const control = vi.spyOn(state(), 'executeControl')
+  const inspection = fixture.host.once('demand.show', { kind: 'reject', error: new Error('Progress inspection unavailable') },
+    request => control.mock.calls.some(([input]) => input.requestId === request.requestId))
+  const full = fixture.host.once('demand.show', { kind: 'hold-receipt' }, request => !request.activity)
+  cleanup.defer(full.release)
+  await returnToGoals()
+  await inspection.reached
+  expect(await full.committed).toMatchObject({ demand: { activities: [{ message: 'First board event' }, { message: 'Last board event' }] } })
+  const before = fixture.host.executed('demand.show').length
+  expect(originalDetail()?.textContent).toContain('Reading original activity')
+  fixture.host.once('demand.delete', { kind: 'reject', error: Object.assign(new Error('Deletion refused'),
+    { controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } }) })
+  await confirmDelete()
+  expect(deletion()).toContain('Deletion refused')
+  await act(async () => { full.release(); await fixture.host.settle() })
+  expect(fixture.host.executed('demand.show')).toHaveLength(before)
+  expect(originalDetail()?.textContent, 'The complete read must finish even when deletion is refused').toContain('First board event')
+  expect(originalDetail()?.textContent).not.toContain('Reading original activity')
+  expect(deletion()).toContain('Deletion refused')
+  expect(state().demands.original?.activityScope).toBeUndefined()
+})
+
+it('keeps a late startup list from republishing a goal opened and deleted since startup', async () => {
+  await addOtherGoal('Unaffected startup goal')
+  const releaseList = await restartWithHeldGoalList()
+  await state().refreshDemand('original')
+  await returnToGoals()
+  await confirmDelete()
+  await settle()
+  expect(await fixture.host.demands.get('original')).toBeNull()
+  expect(state().demands.original).toBeUndefined()
+  await releaseList()
+  expect(state().demands.other?.title).toBe('Unaffected startup goal')
+  expect(state().demands.original, 'The stale startup row must stay removed without a watch event').toBeUndefined()
+  expect(container.querySelector('[data-demand-id="original"]')).toBeNull()
+})
+
+it('does not settle a later deletion with an earlier absence read', async () => {
+  const releaseList = await restartWithHeldGoalList()
+  await releaseList()
+  await returnToGoals()
+  await settle()
+  await fill('Goal title', 'Keep on missing receipt')
+  await fixture.host.demands.delete('original')
+  const absence = fixture.host.once('demand.show', { kind: 'hold-receipt' })
+  cleanup.defer(absence.release)
+  const pending = state().refreshDemand('original').catch(error => error)
+  expect(await absence.committed).toMatchObject({ demand: null })
+  fixture.host.once('demand.delete', { kind: 'reject' })
+  await confirmDelete()
+  await act(async () => { absence.release(); await pending; await fixture.host.settle() })
+  expect(deletion() ?? '', 'An older absence cannot clear the later request').toContain('Check deletion')
+  await click('Check deletion')
+  await settle()
+  expect(state().demands.original).toBeUndefined()
+  expect(state().goalEditDrafts.original?.title?.value).toBe('Keep on missing receipt')
+  expect(fixture.host.executed('demand.delete')).toHaveLength(1)
+})
+
+it.each(['list', 'show'])('restores an unaddressed deletion before the first addressed %s after cold hydration', async source => {
+  await settle()
+  const execute = fixture.host.execute.getMockImplementation()!
+  fixture.host.execute.mockImplementation(async request => {
+    const result = await execute(request)
+    if (result.operation !== 'demand.show' || !result.demand) return result
+    const { address: _address, ...demand } = result.demand
+    return { ...result, demand: { ...demand, addressIssue: 'Link unavailable' } }
+  })
+  await act(async () => state().refreshDemand('original'))
+  expect(state().demands.original?.address).toBeUndefined()
+  await fill('Goal title', 'Unsent before cold hydration')
+  fixture.host.once('demand.delete', { kind: 'reject' })
+  await confirmDelete()
+  await settle()
+  expect(deletion()).toContain('Check deletion')
+  const requestId = fixture.host.executed('demand.delete')[0]!.requestId
+  const key = store.goalDeletionKey(state().demands.original!)
+  fixture.host.execute.mockImplementation(execute)
+  const releaseList = await restartWithHeldGoalList()
+  expect(state().goalDeletions[key]).toEqual({ requestId, phase: 'unknown' })
+  if (source === 'show') await state().refreshDemand('original')
+  await releaseList()
+  const target = state().demands.original!
+  expect(target.address).toBeDefined()
+  expect(state().goalDeletions[key]).toEqual({ requestId, phase: 'unknown' })
+  await returnToGoals()
+  expect(deletion() ?? '', 'The original request still needs a check after address discovery').toContain('Check deletion')
+  expect(field('Goal title').value).toBe('Unsent before cold hydration')
+  await act(async () => { expect(await state().deleteDemand('original', target)).toBe(false) })
+  const { runtimeId, namespace } = target.address!
+  await click('Check deletion')
+  await settle()
+  expect(fixture.host.executed('demand.show').at(-1)).toMatchObject({ demandId: 'original', expectedOwner: { runtimeId, namespace } })
+  expect(deletion()).toContain('This goal still exists')
+  expect(fixture.host.executed('demand.delete')).toHaveLength(1)
+  await store.prepareRendererUpdate()
+  expect(JSON.parse((await user.read())!).state.goalDeletions).toEqual({})
+})
+
+it.each(['missing', 'changed'] as const)('keeps the original deletion check through a %s address', async change => {
+  await fill('Goal title', 'Unsent name')
+  fixture.host.once('demand.delete', { kind: 'reject' })
+  await confirmDelete()
+  await settle()
+  const original = state().demands.original!, key = store.goalDeletionKey(original)
+  const requestId = fixture.host.executed('demand.delete')[0]!.requestId
+  const execute = fixture.host.execute.getMockImplementation()!
+  fixture.host.execute.mockImplementation(async request => {
+    const result = await execute(request)
+    if (result.operation !== 'demand.show' || !result.demand) return result
+    const { address, ...record } = result.demand
+    return { ...result, demand: change === 'missing' ? { ...record, addressIssue: 'Address not available' }
+      : { ...record, address: { ...address!, namespace: 'different' }, title: 'Different library' } }
+  })
+  await click('Check deletion')
+  await settle()
+  expect(deletion() ?? '', 'A different or incomplete identity cannot hide the original check').toContain('Check deletion')
+  expect(state().demands.original?.address).toEqual(original.address)
+  expect(field('Goal title').value).toBe('Unsent name')
+  await store.prepareRendererUpdate()
+  expect(JSON.parse((await user.read())!).state.goalDeletions).toEqual({ [key]: { requestId } })
+  fixture.host.execute.mockImplementation(execute)
+  await click('Check deletion')
+  await settle()
+  expect(deletion()).toContain('This goal still exists')
+  expect(fixture.host.executed('demand.delete')).toHaveLength(1)
+})
+
+it('keeps deletion usable when the original projection has no address handshake', async () => {
+  const resumeReads = fixture.host.failAll('demand.show', new Error('Auxiliary observation unavailable'))
+  cleanup.defer(resumeReads)
+  await settle()
+  const { address: _address, ...original } = state().demands.original!
+  await act(async () => store.useAppStore.setState({ demands: { original } }))
+  fixture.host.once('demand.delete', { kind: 'reject' })
+  await confirmDelete()
+  await settle()
+  expect(fixture.host.executed('demand.delete')).toHaveLength(1)
+  expect(fixture.host.executed('demand.delete')[0]).not.toHaveProperty('expectedOwner')
+  expect(deletion()).toContain('Check deletion')
+  resumeReads()
+  await click('Check deletion')
+  await settle()
+  expect(deletion()).toContain('This goal still exists')
+  expect(state().demands.original?.address).toBeDefined()
+  await confirmDelete()
+  await settle()
+  expect(fixture.host.executed('demand.delete')).toHaveLength(2)
+  expect(await fixture.host.demands.get('original')).toBeNull()
+  expect(state().demands.original).toBeUndefined()
+})
+
 it('does not settle a newer deletion reference with an older receipt for the same goal', async () => {
   await fill('Goal title', 'Do not discard with the old receipt')
   cleanup.defer(fixture.host.failAll('demand.show', new Error('Goal observation unavailable')))
@@ -436,6 +661,7 @@ it.each(['receipt', 'goal', 'owner'] as const)('retains the original detail on a
 
 it.each(['lost', 'confirmed'])('only a matching confirmed deletion clears its original drafts with a %s receipt', async receipt => {
   const { editGoalDraft } = await import('../src/renderer/src/lib/goal-edit-drafts')
+  const { runtimeId, namespace } = state().demands.original!.address!
   await act(async () => { editGoalDraft('original', 'title', 'Original edit'); editGoalDraft('other', 'tags', 'Other original text') })
   const resumeReads = fixture.host.failAll('demand.show', new Error('Owner read unavailable'))
   cleanup.defer(resumeReads)
@@ -461,7 +687,9 @@ it.each(['lost', 'confirmed'])('only a matching confirmed deletion clears its or
     await click('Check deletion')
     await settle()
     expect(fixture.host.executed('demand.delete'), 'Checking a lost receipt never repeats deletion').toHaveLength(1)
-    expect(fixture.host.bodies('demand.show').slice(before), 'Check deletion reads only the original goal').toEqual([{ operation: 'demand.show', demandId: 'original' }])
+    expect(fixture.host.bodies('demand.show').slice(before), 'Check deletion reads only the original goal').toEqual([
+      { operation: 'demand.show', demandId: 'original', expectedOwner: { runtimeId, namespace } }
+    ])
     expect(state().goalEditDrafts.original?.title?.value).toBe('Original edit')
   } else expect(state().goalEditDrafts.original).toBeUndefined()
   expect(state().selectedDemandId).toBeNull()
