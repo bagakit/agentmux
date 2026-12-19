@@ -166,6 +166,7 @@ afterEach(async () => {
 })
 
 const reserve = 64n * 1024n * 1024n
+const backgroundReserve = 512n * 1024n * 1024n
 function walOriginal(path: string) {
   const writer = new DatabaseSync(path)
   writer.exec('PRAGMA journal_mode = WAL; CREATE TABLE original (id INTEGER PRIMARY KEY, value INTEGER, payload BLOB)')
@@ -1219,6 +1220,18 @@ it('joins staggered dirty cuts without repeating large reads or pulling retries 
     scheduler.changed()
     vi.advanceTimersByTime(108_000)
     expect(cuts.splice(0)).toEqual([[session, history]])
+    // A 300 s peer's second interval would overlap a 570 s digest deadline.
+    // Align at the latter, never at 300 s merely because both are dirty.
+    costs.set(session, { elapsedMs: 1, hashedBytes: 300 * 1024 ** 2 })
+    costs.set(history, { elapsedMs: 1, hashedBytes: 2280 * 1024 ** 2 })
+    scheduler.published(undefined, [], costs)
+    for (let i = 0; i < 2; i++) {
+      scheduler.changed()
+      vi.advanceTimersByTime(569_999)
+      expect(cuts).toEqual([])
+      vi.advanceTimersByTime(1)
+      expect(cuts.splice(0)).toEqual([[session, history]])
+    }
     expect(vi.getTimerCount()).toBe(0)
   } finally { scheduler.dispose(); vi.useRealTimers() }
 })
@@ -1288,6 +1301,106 @@ it('limits native digest deferral without pacing unrelated sources or scheduling
     expect(trigger).toHaveBeenCalledTimes(3)
     expect(scheduler.begin(true, true)).toEqual(new Set([native, sessions]))
   } finally { scheduler.dispose(); vi.useRealTimers() }
+})
+
+it('paces multi-GiB cuts across sustained writes and converges without deferring drafts or a retry', ({ task }) => {
+  const session = 'core.sessions', native = 'provider.native', journal = 'core.message-intents'
+  const ids = [session, native, journal, 'draft']
+  const work = new Map(ids.map((id, i) => [id, { elapsedMs: 1, hashedBytes: [8, 6, 2, 8][i]! * 1024 ** 3 }]))
+  const cuts: string[][] = []
+  let failed = true
+  const scheduler = new BackupScheduler(new Map(ids.map(id => [id, fileSource(id, id)])), () => {
+    const selected = scheduler.begin(true, true)!
+    cuts.push([...selected].sort())
+    scheduler.published(selected, failed ? [{ sourceId: journal, code: 'RECOVERY_SPACE_UNAVAILABLE' }] : [], work)
+    failed = false
+    scheduler.finish()
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    scheduler.published(undefined, [], work)
+    scheduler.changed(session)
+    scheduler.changed(native)
+    scheduler.changed(journal)
+    vi.advanceTimersByTime(511_999)
+    expect(cuts).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(cuts.splice(0)).toEqual([[journal]])
+    vi.advanceTimersByTime(511_999)
+    expect(cuts).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(cuts.splice(0)).toEqual([[journal]])
+    scheduler.changed('draft')
+    vi.advanceTimersByTime(30_000)
+    expect(cuts.splice(0)).toEqual([['draft']])
+    // An hour of changes, including writes immediately before each deadline.
+    for (let second = 1055; second <= 3600; second++) {
+      scheduler.changed(session)
+      scheduler.changed(native)
+      vi.advanceTimersByTime(1000)
+      if (second === 1799 || second === 3599) expect(scheduler.pending).toBe(true)
+    }
+    expect(cuts).toEqual([[session, native], [session, native]])
+    expect(scheduler.pending).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+    Object.assign(task.meta, { benchmark: { largeBackupSchedule: {
+      sessionBytesPerCut: work.get(session)!.hashedBytes, nativeBytesPerCut: work.get(native)!.hashedBytes,
+      jointCuts: cuts.length, elapsedMs: performance.now()
+    } } })
+  } finally { scheduler.dispose(); vi.useRealTimers() }
+})
+
+it('keeps paid multi-GiB reads out of cheap publication retries', () => {
+  const session = 'core.sessions', ids = [session, 'draft']
+  const cuts: string[][] = []
+  const work = new Map([[session, { elapsedMs: 1, hashedBytes: 8 * 1024 ** 3 }]])
+  const scheduler = new BackupScheduler(new Map(ids.map(id => [id, fileSource(id, id)])), () => {
+    const selected = scheduler.begin(true, true)!
+    cuts.push([...selected])
+    scheduler.published(selected, [], new Map())
+    scheduler.finish()
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    scheduler.failed(undefined, work, true)
+    scheduler.finish()
+    vi.advanceTimersByTime(30_000)
+    expect(cuts.splice(0)).toEqual([['draft']])
+    vi.advanceTimersByTime(1_769_999)
+    expect(cuts).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(cuts.splice(0)).toEqual([[session]])
+    // A failure before the first digest keeps the ordinary retry interval.
+    scheduler.failed(new Set([session]), new Map(), true)
+    scheduler.finish()
+    vi.advanceTimersByTime(30_000)
+    expect(cuts).toEqual([[session]])
+  } finally { scheduler.dispose(); vi.useRealTimers() }
+})
+
+it('charges completed reads when generation publication loses its directory receipt', async () => {
+  const path = await root(), file = join(path, 'history'), source = fileSource('provider.native', file)
+  const recovery = owner(path, [source])
+  await writeFile(file, 'history')
+  await truncate(file, 32 * 1024 * 1024)
+  let hashed = 0
+  control.hashed = bytes => { hashed += bytes }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    control.directoryFailure = join(recovery.directory, 'generations')
+    recovery.changed()
+    vi.advanceTimersByTime(30_000)
+    await expect(recovery.capture({ changedOnly: true })).rejects.toBeDefined()
+    expect(hashed).toBeGreaterThanOrEqual(32 * 1024 * 1024)
+    expect(recovery.status()).toMatchObject({ state: 'unavailable', pending: true })
+    control.directoryFailure = ''
+    vi.advanceTimersByTime(hashed * 1000 / 1024 ** 2 - 1)
+    expect(recovery.status().state).toBe('unavailable')
+    vi.advanceTimersByTime(1)
+    expect(recovery.status().state).toBe('capturing')
+    expect((await recovery.capture({ changedOnly: true })).gaps).toEqual([])
+    expect(recovery.status().pending).toBe(false)
+  } finally { vi.useRealTimers() }
 })
 
 it('keeps the same native revision when only capture time changes', async () => {
@@ -2389,6 +2502,41 @@ it('reclaims stale staging before backup yields to low headroom and resumes on i
   } finally { vi.useRealTimers() }
 })
 
+it('rechecks space after SQLite verification before digesting the Session copy', async () => {
+  const path = await root(), store = new AgentMuxFileAgentSessionStore(join(path, 'sessions.sqlite'))
+  await store.loadMetadata()
+  const session = sessionRecoverySource(store), recovery = owner(path, [session])
+  const first = await recovery.capture()
+  const db = new DatabaseSync(store.path)
+  try { db.exec('CREATE TABLE cost_probe AS SELECT zeroblob(8388608) AS data') } finally { db.close() }
+  let hashed = 0
+  control.hashed = bytes => { hashed += bytes }
+  control.holdCheck = worker => {
+    control.availableBytes = 167n * 1024n * 1024n
+    worker.postMessage('continue')
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    recovery.changed(session.id)
+    vi.advanceTimersByTime(30_000)
+    const receipt = await recovery.capture({ changedOnly: true })
+    expect(receipt.gaps).toContainEqual({ sourceId: session.id, code: 'RECOVERY_SPACE_UNAVAILABLE' })
+    expect(hashed).toBe(0)
+    expect(await readdir(join(recovery.directory, 'pending'))).toEqual([])
+    await expect(recovery.inspect(first.generationId)).resolves.toMatchObject({ manifestHash: first.manifestHash })
+    // The automatic retry must yield before another snapshot. Explicit
+    // capture and original data inspection remain available at the same size.
+    control.holdCheck = undefined
+    const checks = control.checks.length
+    vi.advanceTimersByTime(30_000)
+    const automatic = recovery.capture({ changedOnly: true }), manual = recovery.capture()
+    await expect(automatic).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
+    expect(await manual.catch(error => ({ issue: error.code }))).toMatchObject({ gaps: [] })
+    expect(control.checks.slice(checks).filter(check => check.automatic)).toEqual([])
+    expect(hashed).toBeGreaterThanOrEqual(8388608)
+  } finally { vi.useRealTimers() }
+})
+
 it('releases one source staging cut before starting the next and verifies the published object', async () => {
   const path = await root(), file = join(path, 'first')
   await writeFile(file, 'first-original')
@@ -2716,10 +2864,17 @@ it('reclaims abandoned preparations on the affected SQLite retry while unrelated
     recovery.changed('sqlite')
     const first = await recovery.capture()
     expect(first.gaps).toEqual([{ sourceId: 'sqlite', code: 'RECOVERY_SPACE_UNAVAILABLE' }])
+    // In the automatic retry the copy initially fits, then foreground
+    // activity consumes the background reserve while SQLite is copying.
+    let batches = 0
+    control.availableBytes = backgroundReserve + 8n * 1024n * 1024n
+    control.backupProgress = () => { batches++; control.availableBytes = backgroundReserve - 1n }
     expect((await next()).gaps).toEqual(first.gaps)
+    expect(batches).toBe(1)
+    control.backupProgress = undefined
 
     const abandoned = await abandonedPreparation(recovery, 'sqlite')
-    control.availableBytes = () => existsSync(abandoned) ? reserve + 4096n : reserve * 2n
+    control.availableBytes = () => existsSync(abandoned) ? backgroundReserve + 4096n : backgroundReserve + reserve
     await writeFile(draft, 'second')
     recovery.changed('draft')
     const interim = await next()
