@@ -230,7 +230,12 @@ it.each(['agentSessionId', 'hostId'] as const)('preserves the original control w
   expect(reader.querySelector('.agent-information-details [role="status"]')?.textContent).toContain('Try Open Agent again')
   expect(reader.querySelector('.agent-locations')).toBeNull()
   expect(heldState.agentComposerDrafts[second]).toBe('Original unsent draft')
-  await act(async () => useAppStore.setState({ sessions: field === 'hostId' ? [original, { ...original }] : [original] }))
+  await act(async () => useAppStore.setState({ sessions: [original, { ...original }] }))
+  await act(async () => open())
+  expect(navigate).not.toHaveBeenCalled()
+  expect(preview()).toBe(reader)
+  expect(reader.querySelector('.agent-locations')).toBeNull()
+  await act(async () => useAppStore.setState({ sessions: [original] }))
   expect(preview()).toBe(reader)
   expect(reader.querySelector('.agent-locations')).not.toBeNull()
   await act(async () => open())
@@ -241,6 +246,172 @@ it.each(['agentSessionId', 'hostId'] as const)('preserves the original control w
   expect(opened.tabs[target.tabId!]!.regions[target.regionId!]).toMatchObject({ sessionId: second })
   expect(opened.agentComposerDrafts[second]).toBe('Original unsent draft')
   expect(preview()).toBeNull()
+})
+
+async function appendReply(id: string, content: string) {
+  await act(async () => useAppStore.setState(state => {
+    const timeline = state.timelines[id]!, previous = timeline.items.at(-1)!
+    const revision = timeline.revision + 1, createdAt = previous.createdAt + 1
+    const reply = { ...previous, id: `${id}-reply-${revision}`, content, createdAt, updatedAt: createdAt }
+    return { timelines: { ...state.timelines, [id]: { ...timeline, revision, items: [...timeline.items, reply] } } }
+  }))
+}
+
+it.each([second, first])('keeps the original temporary reading and selection after a later reply on %s', async subject => {
+  const read = vi.spyOn(api.conversation, 'readAgentConversation')
+  const pressSpace = () => act(async () => {
+    card().dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }))
+  })
+  await act(async () => card().focus())
+  await pressSpace()
+  const panel = preview()!, reading = panel.querySelector<HTMLElement>('.agent-information-reader__reading')!
+  const recap = panel.querySelector('.focus-context-hover__recap')!, range = document.createRange()
+  expect(document.activeElement).toBe(reading)
+  reading.scrollTop = 43
+  const selection = document.getSelection()!
+  range.selectNodeContents(recap)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  const selected = selection.toString()
+  expect(selected).toContain(response)
+  const later = 'New delivery from the updated card'
+  await appendReply(subject, later)
+  expect(card(subject).querySelector('.focus-context__recap')?.textContent).toContain(later)
+  expect(panel.isConnected).toBe(true)
+  expect(preview()).toBe(panel)
+  expect(panel.querySelector('.focus-context-hover__recap')).toBe(recap)
+  expect(recap.textContent).toContain(response)
+  expect(recap.textContent).not.toContain(later)
+  expect(selection.toString()).toBe(selected)
+  expect(document.activeElement).toBe(reading)
+  expect(reading.scrollTop).toBe(43)
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(select).not.toHaveBeenCalled()
+  selection.removeAllRanges()
+  await act(async () => reading.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  expect(preview()).toBeNull()
+  expect(document.activeElement).toBe(card())
+  await pressSpace()
+  expect(preview()?.querySelector('.focus-context-hover__recap')?.textContent).toContain(subject === second ? later : response)
+})
+
+it('cancels a pending peek on new content and still dismisses after pointer departure', async () => {
+  const read = vi.spyOn(api.conversation, 'readAgentConversation')
+  await pointer(card(), 'pointerover')
+  await appendReply(second, 'Before opening')
+  await advance(200)
+  expect(preview()).toBeNull()
+  expect(read).not.toHaveBeenCalled()
+  await pointer(card(), 'pointerout', destination)
+  await pointer(card(), 'pointerover')
+  await advance(200)
+  const panel = preview()!
+  expect(panel.textContent).toContain('Before opening')
+  await pointer(card(), 'pointerout', destination)
+  await appendReply(second, 'After leaving')
+  expect(panel.isConnected).toBe(true)
+  await advance(200)
+  expect(preview()).toBeNull()
+  expect(read).toHaveBeenCalledTimes(1)
+})
+
+it('pins the held reading after a delivery and follows the new reply only on request while scrolled', async () => {
+  await act(async () => card().focus())
+  const panel = preview()!, reading = panel.querySelector<HTMLElement>('.agent-information-reader__reading')!
+  reading.scrollTop = 43
+  await appendReply(second, 'Ready for review')
+  await act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__pin')!.click())
+  try {
+    expect(agentBookmarks.get().bookmarks.map(item => item.agentSessionId)).toEqual([second])
+    expect(preview()).toBe(panel)
+    expect(panel.querySelector('.agent-information-reader__reading')).toBe(reading)
+    expect(reading.scrollTop).toBe(43)
+    expect(reading.textContent).toContain(response)
+    expect(reading.textContent).not.toContain('Ready for review')
+    await act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__update button')!.click())
+    expect(reading.textContent).toContain('Ready for review')
+    expect(select).not.toHaveBeenCalled()
+  } finally {
+    await act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__close')?.click())
+  }
+})
+
+it.each(['Run', 'native source'] as const)('keeps the original text without reading or opening a replacement %s', async field => {
+  const read = vi.spyOn(api.conversation, 'readAgentConversation')
+  await act(async () => card().focus())
+  const panel = preview()!, original = agentInformationPreview.get()!
+  const sessions = useAppStore.getState().sessions
+  const replacement = structuredClone(sessions)
+  const next = replacement.filter(item => item.kind === 'agent').find(item => item.id === second)!
+  if (field === 'Run') next.control.run.runId = 'replacement-run'
+  else next.nativeHandle = { kind: 'provider', providerId: next.providerId, sessionId: 'replacement-source' }
+  await act(async () => useAppStore.setState({ sessions: replacement }))
+  await appendReply(second, 'Replacement content')
+  expect(panel.isConnected).toBe(true)
+  expect(panel.querySelector('.agent-information-reader__service[role="status"]')?.textContent).toContain('Run or source has changed')
+  expect(panel.textContent).toContain(response)
+  expect(panel.textContent).not.toContain('Replacement content')
+  expect(agentInformationPreview.get()?.control).toBe(original.control)
+  expect(read).toHaveBeenCalledTimes(1)
+  const open = () => act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__open')!.click())
+  await open()
+  expect(select).not.toHaveBeenCalled()
+  expect(preview()).toBe(panel)
+  await act(async () => useAppStore.setState({ sessions }))
+  expect(panel.querySelector('.agent-information-reader__service[role="status"]')).toBeNull()
+  await open()
+  expect(select).toHaveBeenCalledExactlyOnceWith(second)
+  expect(preview()).toBeNull()
+})
+
+it('keeps the original Source reading through observation loss without adopting a different Run or Runtime', async () => {
+  const state = useAppStore.getState()
+  const { control, ...context } = createFocusProjectionSelector()(state).contexts.find(item => item.id === second)!
+  const session = state.sessions.find(item => item.id === second)!
+  const access = { identity: { runtimeId: 'source-runtime', agentSessionId: control!.agentSessionId }, locations: [],
+    open: vi.fn(), select: vi.fn(), refresh: vi.fn(), session, observation: 'current' as const, isCurrent: () => true }
+  const render = (current: typeof context) => act(async () => root.render(<FocusContextRow context={current} selected={false} onSelect={select} />))
+  await render({ ...context, access })
+  await act(async () => card().focus())
+  const panel = preview()!
+  const notice = () => panel.querySelector('.agent-information-reader__service[role="status"]')?.textContent
+  expect(notice()).toBeUndefined()
+  const { session: retainedSession, ...route } = access
+  await render({ ...context, runId: '', access: { ...route, retainedSession, observation: 'unavailable', isCurrent: () => false } })
+  expect(notice()).toContain('observation is currently unavailable')
+  expect(agentInformationPreview.get()?.context.access?.session).toBeUndefined()
+  expect(agentInformationPreview.get()?.context.access?.retainedSession).toBe(session)
+  const replacement = structuredClone(session)
+  replacement.control.run.runId = 'other-source-run'
+  await render({ ...context, runId: replacement.control.run.runId, access: { ...access, session: replacement },
+    recap: { ...context.recap!, reading: { text: 'Other Source content', truncated: false } } })
+  expect(notice()).toContain('Run or source has changed')
+  expect(agentInformationPreview.get()?.context.access?.session).toBeUndefined()
+  expect(panel.textContent).toContain(response)
+  expect(panel.textContent).not.toContain('Other Source content')
+  await render({ ...context, access })
+  expect(preview()).toBe(panel)
+  expect(notice()).toBeUndefined()
+  expect(agentInformationPreview.get()?.context.access?.session).toBe(session)
+  await render({ ...context, access: { ...access, identity: { ...access.identity, runtimeId: 'another-runtime' } } })
+  expect(preview()).toBeNull()
+  expect(access.open).not.toHaveBeenCalled()
+  expect(access.select).not.toHaveBeenCalled()
+})
+
+it.each(['host', 'control'] as const)('dismisses the temporary reading when its card is reused for a different %s', async field => {
+  const context = createFocusProjectionSelector()(useAppStore.getState()).contexts.find(item => item.id === second)!
+  const render = (current: typeof context) => act(async () => root.render(<FocusContextRow context={current} selected={false} onSelect={select} />))
+  await render(context)
+  const anchor = card()
+  await act(async () => anchor.focus())
+  expect(preview()?.textContent).toContain(response)
+  await render(field === 'host' ? { ...context, hostId: 'other-host' }
+    : { ...context, control: { ...context.control!, agentSessionId: 'other-owner' } })
+  expect(card()).toBe(anchor)
+  expect(preview()).toBeNull()
+  expect(anchor.hasAttribute('aria-describedby')).toBe(false)
+  expect(select).not.toHaveBeenCalled()
 })
 
 it('cancels pending intent on preference changes and preserves the original pinned reading through another preview', async () => {
