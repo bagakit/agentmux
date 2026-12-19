@@ -3,6 +3,8 @@ import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
 import { AgentMuxError, type ContextResolution, type ContextSignal, type UserContextCaller, type UserContextChannel,
   type UserContextMethod, type UserContextParamsMap } from '@agentmux/core'
+import { prepareReplyIndexes } from '../src/context/human/signals.js'
+import { sourceKey } from '../src/context/human/sources.js'
 import { contextPreview } from '../src/context/mote/resolve.js'
 import { fixture, identity, other, person, ref, source, target } from './helpers/context-heartbeat.js'
 
@@ -364,7 +366,48 @@ it('keeps an unreadable card separate from real empty text, retained metadata an
   expect(messageParts.mock.calls.map(([event]) => event.id)).toEqual(['card', 'empty'])
 })
 
-it('keeps the original archive readable if the optional reply indexes fail to install', async () => {
+it('only prepares indexes for active full grants and rolls back optional pages beyond quota', async () => {
+  const { sample, call, append, resolve } = setup()
+  await call('context.subscribe', { ...grant, scope: { read: 'summary' } })
+  await call('context.subscribe', { ...grant, ...archive, target: other, receiving: false, scope: { read: 'full', range } })
+  await append([message('center', 150), message('reply', 152, { parentId: 'center', threadId: 'elsewhere' })])
+  const database = new DatabaseSync(sample.path)
+  const indexes = () => database.prepare(`SELECT name FROM sqlite_master WHERE type='index'
+    AND name IN ('by_channel_parent','by_personal_parent') ORDER BY name`).all().map(row => row.name)
+  const key = sourceKey(source)
+  try {
+    prepareReplyIndexes(database, key, () => true)
+    expect(indexes()).toEqual([])
+    await call('context.delivery', { ...archive, target: other, receiving: true, expectedRevision: 0 })
+    database.exec('DROP INDEX IF EXISTS by_channel_parent; DROP INDEX IF EXISTS by_personal_parent; VACUUM')
+    const pageSize = Number(database.prepare('PRAGMA page_size').get()!.page_size)
+    const size = () => Number(database.prepare('PRAGMA page_count').get()!.page_count) * pageSize
+    const quota = size()
+    const samples: number[] = []
+    prepareReplyIndexes(database, key, () => {
+      samples.push(size())
+      return samples.at(-1)! <= quota
+    })
+    expect(Math.max(...samples)).toBeGreaterThan(quota)
+    expect(database.isTransaction).toBe(false)
+    expect(size()).toBe(quota)
+    expect(indexes()).toEqual([])
+    const version = database.prepare('PRAGMA data_version').get()
+    const limited = await resolve(1, archive)
+    expect(limited.items.map(item => item.sequence)).toEqual([1, 2])
+    expect(limited).not.toHaveProperty('incomplete')
+    expect(database.prepare('PRAGMA data_version').get()).toEqual(version)
+    prepareReplyIndexes(database, key, () => true)
+    expect(indexes()).toEqual(['by_channel_parent', 'by_personal_parent'])
+    const indexBytes = size() - quota
+    prepareReplyIndexes(database, key, () => true)
+    expect(size() - quota).toBe(indexBytes)
+    expect(await resolve(1, archive)).toEqual(limited)
+    console.log(JSON.stringify({ probe: 'mote-reply-index', indexBytes, rolledBackBytes: Math.max(...samples) - quota }))
+  } finally { database.close() }
+})
+
+it('retries missing reply indexes on the next authorized write without reopening or rebuilding on reads', async () => {
   const { sample, call, append, resolve } = setup()
   await sample.grant()
   await call('context.source', { source, enabled: true, retention: 'full' })
@@ -380,31 +423,121 @@ it('keeps the original archive readable if the optional reply indexes fail to in
     database.exec('DROP INDEX IF EXISTS by_channel_parent; DROP INDEX IF EXISTS by_personal_parent')
     const execute = DatabaseSync.prototype.exec
     const attempts: string[] = []
+    let blocked = true
     const fault = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function(this: DatabaseSync, sql: string) {
       const index = /CREATE INDEX IF NOT EXISTS by_(channel|personal)_parent/u.exec(sql)
       if (index) {
         attempts.push(index[1]!)
-        throw new Error('Index creation failed')
+        if (blocked) throw new Error('Index creation failed')
       }
       execute.call(this, sql)
     })
     try {
       sample.reopen()
+      const version = database.prepare('PRAGMA data_version').get()
       expect((await call('context.events', ref, main)).events).toHaveLength(3)
       await expect(resolve(404)).rejects.toMatchObject(denied)
       for (const subscriptionId of ['metadata', 'summary']) expect((await resolve(1, { subscriptionId })).items).toHaveLength(1)
-      expect(attempts).toEqual([])
       expect((await resolve(1)).items.map(item => item.sequence)).toEqual([1, 3])
-      expect(attempts).toEqual(['channel'])
       expect((await resolve(1, archive)).items.map(item => item.sequence)).toEqual([1, 4, 3])
       expect((await call('context.events', { ...archive, withContext: true }, main)).contexts).toHaveLength(4)
+      expect(attempts).toEqual([])
+      expect(database.prepare('PRAGMA data_version').get()).toEqual(version)
+      await append([message('new', 152, reply)])
+      expect(attempts).toContain('channel')
+      expect((await resolve(1, archive)).items.map(item => item.sequence)).toEqual([1, 6, 4, 3])
+      blocked = false
+      attempts.length = 0
+      await append([message('next', 153, reply)], 'personal')
+      expect(attempts).toEqual(['channel', 'personal'])
+      await append([message('unrelated-2', 149)])
       expect(attempts).toEqual(['channel', 'personal'])
     } finally { fault.mockRestore() }
-    sample.reopen()
-    expect((await resolve(1, archive)).items.map(item => item.sequence)).toEqual([1, 4, 3])
+    expect((await resolve(1, archive)).items.map(item => item.sequence)).toEqual([1, 6, 7, 4, 3])
     const indexes = database.prepare(`SELECT name FROM sqlite_master WHERE type='index'
       AND name IN ('by_channel_parent','by_personal_parent') ORDER BY name`).all()
     expect(indexes.map(row => row.name)).toEqual(['by_channel_parent', 'by_personal_parent'])
+  } finally { database.close() }
+})
+
+function traceReads() {
+  const queries: string[] = []
+  function track(method: 'get' | 'all') {
+    const read = StatementSync.prototype[method]
+    return vi.spyOn(StatementSync.prototype, method).mockImplementation(function(this: StatementSync, ...args: unknown[]) {
+      const result = Reflect.apply(read, this, args)
+      if (/^(?:SELECT|PRAGMA index_list)\b.*\b(?:personal_)?signals\b/su.test(this.sourceSQL)) queries.push(this.expandedSQL)
+      return result
+    })
+  }
+  const get = track('get')
+  const all = track('all')
+  function steps(path: string) {
+    expect(queries.length).toBeGreaterThan(0)
+    const stats = execFileSync('sqlite3', ['-batch', '-bail', '-readonly', path], {
+      input: '.mode off\n.stats vmstep\n' + queries.join(';\n') + ';\n', encoding: 'utf8'
+    })
+    const counts = Array.from(stats.matchAll(/^VM-steps:\s+(\d+)/gm), match => Number(match[1]))
+    expect(counts).toHaveLength(queries.length)
+    queries.length = 0
+    return counts.reduce((sum, count) => sum + count, 0)
+  }
+  return { get, all, steps, stop() { get.mockRestore(); all.mockRestore() } }
+}
+
+it('bounds missing-index reads, reports a gap instead of neighbors and keeps indexed replies from the other table', async () => {
+  const { sample, call, append, resolve, messageParts } = setup()
+  await sample.grant()
+  await call('context.source', { source, enabled: true, retention: 'full' })
+  await call('context.subscribe', { ...grant, ...archive, target: other, scope: { read: 'full', range } })
+  const links = { parentId: 'center', threadId: 'other-thread' }
+  await append([message('center', 150), message('shared', 190, links)])
+  await append([message('personal', 110, links), message('outside', range.to, links)], 'personal')
+  const database = new DatabaseSync(sample.path)
+  function grow(first: number, last: number) {
+    for (const [offset, table] of ['signals', 'personal_signals'].entries()) {
+      database.prepare(`WITH RECURSIVE noise(seq) AS (VALUES(?) UNION ALL SELECT seq+2 FROM noise WHERE seq+2<=?)
+        INSERT INTO ${table}(seq,source,native,data)
+        SELECT seq,?,'noise-'||seq,json_object('id','noise-'||seq,'senderId','author','kind','text',
+          'at',149+seq%3,'threadId','noise','parentId','unrelated','text','noise') FROM noise`)
+        .run(first + offset, last, JSON.stringify(source))
+    }
+  }
+  async function measure() {
+    const version = database.prepare('PRAGMA data_version').get()
+    messageParts.mockClear()
+    const trace = traceReads()
+    try {
+      const shared = await resolve(1)
+      const liveSteps = trace.steps(sample.path)
+      const dated = await resolve(1, archive)
+      const rangeSteps = trace.steps(sample.path)
+      for (const result of [shared, dated]) {
+        expect(result.incomplete).toBe(true)
+        expect(result.items.map(item => item.sequence)).toEqual([1])
+      }
+      expect(messageParts.mock.calls.map(([event]) => event.id)).toEqual(['center', 'center'])
+      expect(database.prepare('PRAGMA data_version').get()).toEqual(version)
+      return { liveSteps, rangeSteps }
+    } finally { trace.stop() }
+  }
+  try {
+    grow(5, 260)
+    database.exec('DROP INDEX by_personal_parent')
+    const partial = await resolve(1, archive)
+    expect(partial.incomplete).toBe(true)
+    expect(partial.items.map(item => item.sequence)).toEqual([1, 2])
+    database.exec('DROP INDEX by_channel_parent')
+    const small = await measure()
+    grow(261, 2052)
+    const large = await measure()
+    console.log(JSON.stringify({ probe: 'mote-context-unindexed', small, large }))
+    expect.soft(large.liveSteps).toBeLessThanOrEqual(small.liveSteps * 2)
+    expect.soft(large.rangeSteps).toBeLessThanOrEqual(small.rangeSteps * 2)
+    await append([message('resume', 150)])
+    const recovered = await resolve(1, archive)
+    expect(recovered).not.toHaveProperty('incomplete')
+    expect(recovered.items.map(item => item.sequence)).toEqual([1, 3, 2])
   } finally { database.close() }
 })
 
@@ -433,30 +566,14 @@ it('bounds indexed reads and projections as unrelated history grows in both arch
   async function observe() {
     const version = database.prepare('PRAGMA data_version').get()
     messageParts.mockClear()
-    const queries: string[] = []
-    function track(method: 'get' | 'all') {
-      const read = StatementSync.prototype[method]
-      return vi.spyOn(StatementSync.prototype, method).mockImplementation(function(this: StatementSync, ...args: unknown[]) {
-        const result = Reflect.apply(read, this, args)
-        if (/^SELECT\b.*\b(?:personal_)?signals\b/su.test(this.sourceSQL)) queries.push(this.expandedSQL)
-        return result
-      })
-    }
-    const get = track('get')
-    const all = track('all')
+    const trace = traceReads()
+    const { get, all } = trace
     try {
       const steps: number[] = []
       for (const subscription of [ref, archive]) {
         expect((await resolve(2, subscription)).items.map(item => item.sequence)).toEqual([2, 1, 3, 4, 5])
         expect((await resolve(6, subscription)).items.map(item => item.sequence)).toEqual([6, 7, 8, 9, 10])
-        expect(queries.length).toBeGreaterThan(0)
-        const stats = execFileSync('sqlite3', ['-batch', '-bail', '-readonly', sample.path], {
-          input: '.mode off\n.stats vmstep\n' + queries.join(';\n') + ';\n', encoding: 'utf8'
-        })
-        const counts = Array.from(stats.matchAll(/^VM-steps:\s+(\d+)/gm), match => Number(match[1]))
-        expect(counts).toHaveLength(queries.length)
-        steps.push(counts.reduce((sum, count) => sum + count, 0))
-        queries.length = 0
+        steps.push(trace.steps(sample.path))
       }
       const reads = [...get.mock.results, ...all.mock.results].flatMap(result => result.value ?? [])
       const statements = [...get.mock.contexts, ...all.mock.contexts] as StatementSync[]
@@ -469,24 +586,19 @@ it('bounds indexed reads and projections as unrelated history grows in both arch
       expect(bodies).toHaveLength(20)
       return { rows: reads.length, bytes: Buffer.byteLength(JSON.stringify(reads)), projections: messageParts.mock.calls.length,
         liveSteps: steps[0]!, rangeSteps: steps[1]! }
-    } finally {
-      get.mockRestore()
-      all.mockRestore()
-    }
+    } finally { trace.stop() }
   }
   try {
     grow(10001, 10048)
-    const allocated = () => Number(database.prepare('PRAGMA page_count').get()!.page_count) -
-      Number(database.prepare('PRAGMA freelist_count').get()!.freelist_count)
-    const before = allocated()
+    const version = database.prepare('PRAGMA data_version').get()
     expect((await resolve(2, archive)).items.map(item => item.sequence)).toEqual([2, 1, 3, 4, 5])
-    const indexBytes = (allocated() - before) * Number(database.prepare('PRAGMA page_size').get()!.page_size)
+    expect(database.prepare('PRAGMA data_version').get()).toEqual(version)
     sample.reopen()
     expect((await call('context.ls', { ...archive, target: other }, main)).subscriptions).toMatchObject([{ reviewed: 2, pending: true }])
     const small = await observe()
     grow(10049, 12048)
     const large = await observe()
-    console.log(JSON.stringify({ probe: 'mote-context-read', indexBytes, small, large }))
+    console.log(JSON.stringify({ probe: 'mote-context-read', small, large }))
     expect.soft(large.liveSteps).toBeLessThanOrEqual(small.liveSteps * 2)
     expect.soft(large.rangeSteps).toBeLessThanOrEqual(small.rangeSteps * 2)
     expect(large).toEqual({ ...small, liveSteps: large.liveSteps, rangeSteps: large.rangeSteps })
