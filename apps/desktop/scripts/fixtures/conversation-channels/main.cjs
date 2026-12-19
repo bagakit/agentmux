@@ -527,7 +527,7 @@ app.whenReady().then(async () => {
           await click('.context-lookup summary')
           await click(button(page, 'Revoke…'))
           await read('document.querySelector("[data-subscription]").scrollIntoView({block:"center"})')
-          await capture('context-revoke-' + suffix)
+          await bothThemes('context-revoke', '.grant-confirm')
           await click(button(page, 'Cancel'))
         }
         if (page === 'context-sharing') {
