@@ -46,7 +46,9 @@ Keep MEMORY.md a short current index. Map decisions and open work in topic.md. L
 
 ## Remember at useful moments
 
-Fix the current task first. Record only what future work can use. Cite source, date and evidence links. With permission record a confirmed preference for its actual author even when no method changed. A quote alone proves no preference. Keep the condition that changes the decision.
+Fix the current task first. With permission record a confirmed preference for its actual author even when no method changed. A quote alone proves no preference.
+
+[Maintain current knowledge](../../protocols/knowledge-consolidation.amux.prompt.md#maintain "amux:include")
 
 Use [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref code") unless a specific stage applies. Follow that stage and its narrower authority. For lasting changes use amux knowledge memory --help. Use the original revision. Check the saved version in the receipt or read back manual edits. On conflict preserve the draft and inspect the receipt before retrying.
 

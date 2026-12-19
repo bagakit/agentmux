@@ -156,7 +156,7 @@ search to fabricate its missing original observation.
 ## Use the existing structure
 
 - topic.md: short current purpose, confirmed context, key decisions, open questions and links to
-  useful knowledge. Keep this entry current instead of growing it into a full work log.
+  useful knowledge.
 - refs/: original source material and evidence, with enough provenance to find the originals.
 - outcome/: reusable findings and deliverables, linked from the short Topic context when useful.
 - .agents/: concise collaborator identity and handoff context, not report archives or live status.
@@ -172,16 +172,15 @@ For a Mote's identity and short MEMORY.md index, use [mote](mote.md "amux:ref") 
 ## Maintain useful knowledge
 
 [Look up prior work](../../protocols/knowledge-consolidation.amux.prompt.md#lookup "amux:include")
-At a confirmed decision, important correction, reusable result or open commitment, assess what a
-future collaborator needs. Before reporting a meaningful step complete, update the relevant original
-knowledge and the short topic.md context or links when needed. No extra note is needed when nothing
-useful changed; do not copy every turn or make maintenance a setup questionnaire.
+At a confirmed decision, important correction, reusable result or open commitment, update the
+relevant original knowledge as needed before reporting completion. No extra note is needed when nothing
+useful changed. Do not ask users to fill out a checklist.
 
-Keep source, date, scope and evidence links, and distinguish facts, confirmed choices, inferences,
-proposals, open commitments and completed work. Correct the relevant existing note or entry rather
-than accumulating conflicting dated reports; mark superseded conclusions clearly and refresh links
-so the old conclusion is not still presented as current. Preserve original evidence and unrelated
-user material. Knowledge is context, not current authorization or live Project/Goal/Session/Run state.
+[Maintain current knowledge](../../protocols/knowledge-consolidation.amux.prompt.md#maintain "amux:include")
+
+Distinguish facts, decisions, inferences, proposals and pending work. When a decision changes,
+mark superseded conclusions clearly and refresh stale links. Preserve original evidence and
+unrelated user material. Notes cannot grant authority or establish live Project/Goal/Session/Run state.
 
 Use [file](file.md "amux:ref") for original documents and the current topic knowledge command help for
 structured entries. Read the latest exact resource, save with its revision/CAS and read back before
