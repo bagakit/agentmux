@@ -1,11 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { mkdtemp, mkdir, readFile, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { recoveryDigest, spaceCloseDecisions, type RecoveryRestoreMember } from '@agentmux/core'
+import { AgentMuxFileAgentSessionStore, AgentMuxStorageRecovery, connectAgentMuxRpc, recoveryDigest, spaceCloseDecisions, type RecoveryRestoreMember } from '@agentmux/core'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { WorkbenchWindowStore } from '../src/main/workbench-window-store'
 import { WorkbenchCloseOwner, type WorkbenchClosePorts } from '../src/main/workbench-close-owner'
 import { DesktopStorageRecoveryExports } from '../src/main/storage-recovery-exports'
+import { createDesktopStorageRecoverySource } from '../../host/src/desktop-storage-recovery'
+import { recoveryFileSource, sessionRecoverySource } from '../../../packages/core/src/storage-recovery-sources'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
 import { runDesktopStorageHostProbe } from './helpers/storage-recovery-host-probe'
 
@@ -216,4 +218,59 @@ it('the original Main restores a SQLite cut including cold archive rows through 
       .toEqual([{ ownerKey: 'original', entry: { ...archived, awaitingExplicitSend: true } }])
     expect(await readFile(selected.file)).toEqual(original)
   } finally { await server.stop(); exports.dispose() }
+}, 40_000)
+
+it.each(['Desktop', 'Host'])('retains the whole workbench without an unrelated Session database through %s', async transport => {
+  const root = await fixture(), socket = join(root, 'desktop.sock'), namespace = 'workbench-runtime'
+  const users = new WorkbenchUserStateStore(join(root, 'user.json')), windows = new WorkbenchWindowStore(join(root, 'windows.json'))
+  await new WorkbenchUserStateStore(users.path).write(document())
+  await new WorkbenchWindowStore(windows.path).save({ mainWindowId: 'original-main-window', windows: [] })
+  const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.sqlite'))
+  await store.initializeRuntimeAddress(async () => ({ runtimeId: namespace, signerPublicKey: null }))
+  let available = true
+  const exports = new DesktopStorageRecoveryExports(join(root, 'exports'), () => {
+    if (!available) throw Object.assign(new Error('Workbench temporarily offline'), { code: 'RECOVERY_DESKTOP_UNAVAILABLE' })
+    return [users.recoverySource(), windows.recoverySource()]
+  })
+  const server = new AgentMuxControlServer({ socketPath: socket, storageRecoveryExports: exports })
+  const desktop = transport === 'Desktop' ? exports.recoverySource() : createDesktopStorageRecoverySource(
+    () => connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socket } }))
+  // A separate missing source keeps the first capture outside the last fully complete guarantee.
+  const late = join(root, 'late.txt')
+  const open = () => new AgentMuxStorageRecovery(join(root, 'recovery'), namespace,
+    [sessionRecoverySource(store), desktop, recoveryFileSource('late', late)], 1)
+  const writer = open()
+  try {
+    if (transport === 'Host') await server.start()
+    const first = await writer.capture()
+    expect(first.gaps).toEqual([expect.objectContaining({ sourceId: 'late' })])
+    const { manifest } = await writer.readManifest(first.generationId)
+    const database = manifest.sources.find(source => source.id === 'core.sessions')!.members.find(member => member.id === 'database')!
+    const workbench = manifest.sources.find(source => source.id === desktop.id)!
+    expect(workbench.members.map(member => member.id)).toEqual(['desktop.user-state/document', 'desktop.windows/document'])
+    await store.compareAndSwap(null, { kind: 'agent', agentSessionId: 'newer', run: { runId: 'run' }, providerId: 'codex', executorId: 'codex',
+      hostId: 'local', workspacePath: root, retiredRuns: [], hookBindingId: 'hook', hookToken: 'fixture', createdAt: 1, updatedAt: 1 })
+    await writeFile(late, 'available', { mode: 0o600 })
+    available = false
+    const second = await writer.capture()
+    expect(second.gaps).toEqual([expect.objectContaining({ sourceId: desktop.id })])
+    await writer.dispose()
+    available = true
+    const reader = open()
+    try {
+      const points = await reader.list()
+      expect(points).toHaveLength(2)
+      const extra = points.find(point => point.generationId !== second.generationId)!
+      expect((await reader.readManifest(extra.generationId)).manifest.sources).toEqual([workbench])
+      await expect(readFile(reader.blobPath(database.sha256))).rejects.toMatchObject({ code: 'ENOENT' })
+      await unlink(users.databasePath)
+      await unlink(windows.path)
+      const request = { operationId: 'workbench-repair', generationId: extra.generationId, manifestHash: extra.manifestHash }
+      expect((await reader.restorePreflight(request)).state).toBe('prepared')
+      expect((await reader.restoreApply(request.operationId)).state).toBe('complete')
+      expect(JSON.parse((await users.read())!).state).toMatchObject({ agentComposerDrafts: { region: 'Original private unsent input' },
+        agentSteerQueues: { original: [{ operationId: 'original-input', awaitingExplicitSend: true }] } })
+      expect((await windows.load()).state.mainWindowId).toBe('original-main-window')
+    } finally { await reader.dispose() }
+  } finally { await writer.dispose(); if (transport === 'Host') await server.stop(); exports.dispose() }
 }, 40_000)

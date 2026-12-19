@@ -175,6 +175,13 @@ try {
       ['skip-history-sharing', 'shares a reused original on APFS', coverage],
       ['trust-cached-history-path', 'without reopening a previously reused Provider path', coverage],
       ['leave-history-backlog', 'drains retained objects without new captures', coverage])
+    variants.push(['no-independent-coverage', 'keeps a whole independent source', 'storage-recovery-retention.config.mts'],
+      ['split-coupled-source', 'keeps a whole independent source', 'storage-recovery-retention.config.mts'],
+      ['rehash-cold-inventory', 'limits cold automatic retirement', coverage],
+      ['trust-cold-replacement', 'limits cold automatic retirement', coverage],
+      ['trust-joint-coverage', 'limits cold automatic retirement', coverage],
+      ['drop-legacy-selection', 'requires an explicit legacy selection', coverage],
+      ['ignore-legacy-intent', 'through Unix retention with a missing or mismatched Session database.*missing-proof', coverage])
     variants.push(['latest-point-gaps-only', 'across an offline Session import|source gap through omissions', 'storage-recovery-retention.config.mts'])
     variants.push(['retain-covered-peer', 'narrows a published supplement', coverage],
       ['drop-native-binding-proof', 'original native bindings through Unix.*match\\)', coverage],

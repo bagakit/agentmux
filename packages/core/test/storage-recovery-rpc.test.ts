@@ -1,3 +1,4 @@
+/// <reference lib="es2024.promise" />
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -169,8 +170,30 @@ it('preserves an optional original file revision without manufacturing it or acc
     { ...plain, members: [{ ...member, [field]: 'untrusted-self-claim' }] }, key)).toThrow()
 })
 
-it('rejects a malformed retention confirmation, alternate count or contradictory preview', () => {
+it('rejects a malformed retention confirmation, alternate count or contradictory preview', async () => {
   const request = { ordinaryGenerations: retentionPlan.ordinaryGenerations, planHash: retentionPlan.planHash }
+  const owner = port(), service = new AgentMuxRpcService({ storageRecovery: owner })
+  for (const method of ['storage.retention.preview', 'storage.retention.apply'] as const) {
+    const applying = method === 'storage.retention.apply'
+    const args = [...method.split('.'), '--keep', '3', ...(applying ? ['--confirm-plan', request.planHash] : []), '--compact-unbound-generations']
+    const target = applying ? owner.retentionApply : owner.retentionPreview
+    const base = applying ? request : { ordinaryGenerations: request.ordinaryGenerations }
+    for (const ids of ['', 'first,', ',second', 'a,,b', 'a,a', 'a, b', '../x', '*'])
+      await expect(parseAgentMuxCliInvocation([...args, ids])).rejects.toThrow()
+    for (const ids of [[], null, 'first', [1], ['a', 'a'], ['a', '../b'], ['a', ''], ['a'.repeat(101)]])
+      await expect(service.call(method, { ...base, compactUnboundGenerations: ids } as never, localUser))
+        .rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+    expect(target).not.toHaveBeenCalled()
+    const selected = ['first-ID', 'second_ID']
+    const invocation = await parseAgentMuxCliInvocation([...args, selected.join(',')])
+    const parsed = parseStorageRecoveryParams(method, invocation.params)
+    expect(parsed).toEqual({ ...base, compactUnboundGenerations: selected })
+    await expect(service.call(method, parsed, { ...localUser, caller: { agentSessionId: 'other', capability: 'synthetic-only' } }))
+      .rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    await service.call(method, parsed, localUser)
+    expect(target).toHaveBeenCalledExactlyOnceWith({ ...base, compactUnboundGenerations: selected })
+    expect(agentMuxCommandHelp(method)).toContain('--compact-unbound-generations')
+  }
   for (const ordinaryGenerations of [0, -5, 1.5, '3', Number.MAX_SAFE_INTEGER + 1])
     expect(() => parseStorageRecoveryParams('storage.retention.apply', { ...request, ordinaryGenerations })).toThrow()
   expect(() => parseStorageRecoveryParams('storage.retention.apply', { ordinaryGenerations: 3 })).toThrow()

@@ -325,3 +325,67 @@ it('keeps capture and restore inspection available while an unreadable retention
   expect(await readFile(f.policyPath, 'utf8')).toBe(corrupt)
   expect((await f.owner.inspect(original.generationId)).manifestHash).toBe(original.manifestHash)
 })
+
+it.each(['independent', 'coupled', 'pinned', 'complete'] as const)(
+  'keeps a whole independent source without its unrelated database across a cold sweep (%s)', async mode => {
+    const f = await fixture(), document = f.original, ledger = join(f.root, 'ledger'), target = join(f.root, 'database')
+    const files = recoveryDirectorySource('files', f.root, {
+      restoreInertFiles: true, exclude: path => path !== f.root && path !== document && path !== ledger
+    })
+    const independent: RecoverySource = { id: files.id, restoreMissing: files.restoreMissing!, ...(mode !== 'coupled' && { independentCoverage: true as const }),
+      async capture(output) {
+        const cut = await files.capture(output)
+        if (mode !== 'complete' || cut.members.length === 1) cut.gaps.push({ sourceId: files.id, code: 'ENOENT' })
+        return cut
+      } }
+    const database: RecoverySource = { id: 'core.sessions', async capture(output) {
+      const file = join(output, 'database')
+      await writeFile(file, await readFile(target), { mode: 0o600 })
+      return { revision: 'snapshot', gaps: [], members: [{ id: 'database', file, target, kind: 'session-database', capturedAt: Date.now() }] }
+    } }
+    const sources = [database, independent]
+    const owner = open(f.directory, sources, 5)
+    await writeFile(target, 'old database', { mode: 0o600 })
+    await writeFile(ledger, 'matching ledger', { mode: 0o600 })
+    const old = await f.capture('saved document', owner)
+    const { manifest } = await owner.readManifest(old.generationId)
+    const group = manifest.sources.find(source => source.id === files.id)!
+    expect(group.members).toHaveLength(2)
+    await unlink(document)
+    if (mode === 'pinned') await owner.restorePreflight({ operationId: 'pin', generationId: old.generationId,
+      manifestHash: old.manifestHash, selectors: [{ sourceId: files.id, memberId: group.members.find(m => m.target === document)!.id }] })
+    await writeFile(target, 'new database')
+    await writeFile(ledger, 'newer ledger')
+    const current = await owner.capture()
+    const plan = await owner.retentionPreview({ ordinaryGenerations: 1 })
+    const blob = owner.blobPath(recoveryDigest('old database'))
+    expect(await readFile(blob, 'utf8')).toBe('old database')
+    if (mode !== 'independent') {
+      expect(plan.removeGenerations).toEqual([])
+      await owner.retentionApply(plan)
+      expect((await owner.inspect(old.generationId)).manifestHash).toBe(old.manifestHash)
+      return
+    }
+    const [extra] = plan.extraRetainedGenerations
+    expect(extra).toMatchObject({ proposed: true, createdAt: old.createdAt,
+      sources: [{ sourceId: files.id, latestComplete: false, memberCount: 1 }] })
+    expect((await owner.retentionApply(plan)).reclaimedBytes).toBe(Buffer.byteLength('old database'))
+    await expect(readFile(blob)).rejects.toMatchObject({ code: 'ENOENT' })
+    await owner.dispose()
+    const cold = open(f.directory, sources)
+    const preview = await cold.retentionPreview({ ordinaryGenerations: 1 })
+    expect(preview.removeGenerations).toEqual([])
+    expect(preview.extraRetainedGenerations.map(point => point.generationId)).toEqual([extra!.generationId])
+    expect((await cold.inspect(current.generationId)).manifestHash).toBe(current.manifestHash)
+    const saved = await cold.readManifest(extra!.generationId, true)
+    expect(saved.manifest.sources).toEqual([group])
+    expect(saved.manifest.gaps).toEqual(old.gaps)
+    expect(saved.manifest.retainedSourceCoverage).toEqual({ generationId: old.generationId, manifestHash: old.manifestHash })
+    await unlink(ledger)
+    const request = { operationId: 'restore-independent', generationId: extra!.generationId, manifestHash: saved.hash }
+    expect((await cold.restorePreflight(request)).state).toBe('prepared')
+    expect((await cold.restoreApply(request.operationId)).state).toBe('complete')
+    expect(await readFile(document, 'utf8')).toBe('saved document')
+    expect(await readFile(ledger, 'utf8')).toBe('matching ledger')
+    expect(await readFile(target, 'utf8')).toBe('new database')
+  })

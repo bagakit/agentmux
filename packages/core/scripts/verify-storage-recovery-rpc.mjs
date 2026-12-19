@@ -56,9 +56,11 @@ async function tests(label, pattern, mutant) {
     runtimeErrors: parsed.numRuntimeErrorTestSuites ?? 0, failures: failures.map(value => ({ name: value.fullName, messages: value.failureMessages })),
     results, loads }
 }
-function green(result) { if (result.code !== 0 || result.total !== 54 || result.passed !== 54 || result.failed !== 0 || result.runtimeErrors) throw Error('Public storage gate was not a nonempty 54/54 pass: ' + JSON.stringify(result)) }
+function green(result) { if (result.code !== 0 || result.total !== 73 || result.passed !== 73 || result.failed !== 0 || result.runtimeErrors) throw Error('Public storage gate was not a nonempty 73/73 pass: ' + JSON.stringify(result)) }
 function replace(source, from, to) { if (source.split(from).length !== 2) throw Error('Mutation anchor changed: ' + from); return source.replace(from, to) }
 const mutations = [
+  { id: 'lose-unbound-selection', path: codec, pattern: 'rejects a malformed retention confirmation', edit: source => replace(source,
+    "input.compactUnboundGenerations = Array.from(ids, id => identifier(id, 'INVALID_CONTROL_REQUEST'))", '') },
   { id: 'accept-remote-transport', path: service, pattern: 'refuses http-user', edit: source => replace(source, "if (context.transport !== 'unix' || context.principal?.kind !== 'user'", "if (context.principal?.kind !== 'user'") },
   { id: 'accept-managed-caller', path: service, pattern: 'refuses agent-caller', edit: source => replace(source, ' || context.caller !== undefined || context.routeDelegation !== undefined)\n        throw new AgentMuxError(\'Storage recovery', ' || context.routeDelegation !== undefined)\n        throw new AgentMuxError(\'Storage recovery') },
   { id: 'accept-arbitrary-source-fields', path: codec, pattern: 'rejects additional authority', edit: source => replace(source,
@@ -82,7 +84,7 @@ try {
   if (types.code !== 0) throw Error('Narrow storage RPC type check failed.')
   const guides = await run('guides', ['packages/core/scripts/generate-guides.mjs', '--check'])
   if (guides.code !== 0) throw Error('Owned storage CLI guidance is not generated from its source.')
-  const baseline = await tests('baseline'); green(baseline); receipt.tests.push(baseline); console.log('baseline: 54/54 source-bound public storage tests passed')
+  const baseline = await tests('baseline'); green(baseline); receipt.tests.push(baseline); console.log('baseline: 73/73 source-bound public storage tests passed')
   for (const mutation of mutations) {
     const path = join(root, mutation.path), original = sources.get(mutation.path)
     if (await readFile(path, 'utf8') !== original) throw Error('Candidate changed before mutation: ' + path)
@@ -96,7 +98,7 @@ try {
   }
   const restored = await tests('restored'); green(restored); receipt.tests.push(restored)
   for (const [path, source] of sources) if (await readFile(join(root, path), 'utf8') !== source) throw Error('Source was not restored: ' + path)
-  receipt.verdict = 'pass'; console.log('restored: 54/54; ' + receipt.mutations.length + '/' + mutations.length + ' causal mutations rejected')
+  receipt.verdict = 'pass'; console.log('restored: 73/73; ' + receipt.mutations.length + '/' + mutations.length + ' causal mutations rejected')
 } catch (error) { receipt.verdict = 'fail'; receipt.failure = error.stack ?? String(error); process.exitCode = 1; console.error(receipt.failure) }
 finally {
   if (previousAsset) await writeFile(asset, previousAsset); else await rm(asset, { force: true })

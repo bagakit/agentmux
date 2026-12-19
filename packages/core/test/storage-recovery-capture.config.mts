@@ -6,6 +6,13 @@ import { resolve } from 'node:path'
 const core = resolve(import.meta.dirname, '..'), mutation = process.env.AGENTMUX_BACKUP_MUTATION ?? ''
 type Edits = { file: string; edits: [string, string][] }
 const changes: Record<string, Edits | Edits[]> = {
+  'trust-joint-coverage': { file: 'storage-recovery.ts', edits: [['if (complete && fullCuts.some', 'if (false && fullCuts.some']] },
+  'drop-legacy-selection': { file: 'storage-recovery-coverage.ts', edits: [['const legacy = unbound.has(manifest.generationId)', 'const legacy = false']] },
+  'ignore-legacy-intent': { file: 'storage-recovery-coverage.ts', edits: [['const legacy = unbound.has(manifest.generationId)', 'const legacy = true']] },
+  'no-independent-coverage': { file: 'storage-recovery-coverage.ts', edits: [['&& independent.has(id)', '&& false']] },
+  'split-coupled-source': { file: 'storage-recovery-coverage.ts', edits: [['&& independent.has(id)', '']] },
+  'rehash-cold-inventory': { file: 'storage-recovery.ts', edits: [['automatic && !this.objectChecks.has(member.sha256)', 'false']] },
+  'trust-cold-replacement': { file: 'storage-recovery.ts', edits: [['if (!contribution ||', 'if (true ||']] },
   'lose-cold-history': { file: 'storage-recovery.ts', edits: [['if (archives) collectArchive(archives, source.id, member)', '']] },
   'ignore-older-database': { file: 'storage-recovery.ts', edits: [['if (history || olderDatabase)', 'if (history)']] },
   'starve-history': { file: 'storage-backup-scheduler.ts', edits: [['captureDelay / 2', 'captureDelay']] },

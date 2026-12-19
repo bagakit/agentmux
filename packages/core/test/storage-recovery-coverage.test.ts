@@ -42,6 +42,18 @@ afterEach(async () => {
 
 const fileFlags = (path: string) => execFileSync('/usr/bin/stat', ['-f', '%Sf', path], { encoding: 'utf8' }).trim()
 
+// Check the scheduled start against the virtual clock, then join the real
+// filesystem operation without repeatedly spawning stat while ditto is running.
+async function expectScheduledCompression(path: string, advance: number) {
+  const attempt = vi.spyOn(await import('../src/storage-recovery-compression.js'), 'compactRecoveryObject')
+  try {
+    await vi.advanceTimersByTimeAsync(advance)
+    await vi.waitFor(() => expect(attempt.mock.calls[0]?.[0]).toBe(path))
+    await attempt.mock.results[0]!.value
+    expect(fileFlags(path)).toContain('compressed')
+  } finally { attempt.mockRestore() }
+}
+
 async function flagFixture() {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-clone-flags-')))
   const original = join(root, 'original'), output = join(root, 'private'), candidate = join(output, 'candidate')
@@ -409,8 +421,7 @@ describe.runIf(process.platform === 'darwin')('automatic Provider storage', () =
     const point = await f.publish('retire')
     f.owner.changed('provider.native')
     const due = Date.now() + 30_000
-    await vi.advanceTimersByTimeAsync(20_000)
-    await vi.waitFor(() => expect(fileFlags(f.objects[1]!.path)).toContain('compressed'))
+    await expectScheduledCompression(f.objects[1]!.path, 20_000)
     await vi.waitFor(async () => expect(await readdir(join(f.owner.directory, 'pending'))).toEqual([]))
     expect(f.owner.status().pending).toBe(true)
     vi.advanceTimersByTime(due - Date.now())
@@ -449,8 +460,7 @@ describe.runIf(process.platform === 'darwin')('automatic Provider storage', () =
     const changed = new DatabaseSync(target)
     try { changed.exec('UPDATE saved SET id=2') } finally { changed.close() }
     const second = await cut()
-    await vi.advanceTimersByTimeAsync(30_000)
-    await vi.waitFor(() => expect(fileFlags(first.path)).toContain('compressed'))
+    await expectScheduledCompression(first.path, 30_000)
     await vi.waitFor(async () => expect(await readdir(join(owner.directory, 'pending'))).toEqual([]))
     expect(fileFlags(second.path)).not.toContain('compressed')
     await owner.dispose()

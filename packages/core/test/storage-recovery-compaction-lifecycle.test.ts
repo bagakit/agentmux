@@ -108,3 +108,64 @@ it('keeps an expired maintenance deadline across a busy capture and charges the 
   vi.advanceTimersByTime(1)
   expect(work).toHaveBeenCalledTimes(2)
 })
+
+it.each(['healthy', 'damaged witness', 'damaged complete cut'] as const)(
+  'limits cold automatic retirement to the sources replacing expired history (%s)', async mode => {
+    const { owner, target, root } = await fixture()
+    let firstCut = true
+    const source: snapshot.RecoverySource = {
+      id: 'notes', async capture(directory) {
+        const file = join(directory, 'note')
+        await snapshot.snapshotRecoveryFile(target, file)
+        const gaps = firstCut && mode === 'damaged witness' ? [{ sourceId: 'notes', code: 'EIO' }] : []
+        return { revision: 'saved', members: [{ id: 'note', file, target, kind: 'file', capturedAt: Date.now() }], gaps }
+      }
+    }
+    const coupled = mode === 'damaged complete cut'
+    const ledger: snapshot.RecoverySource = { id: 'ledger', async capture(directory) {
+      const file = join(directory, 'ledger')
+      await writeFile(file, 'ledger', { mode: 0o600 })
+      return { revision: 'ledger', gaps: [], members: [{ id: 'ledger', file, target: join(root, 'ledger'), kind: 'file', capturedAt: Date.now() }] }
+    } }
+    const writer = new AgentMuxStorageRecovery(owner.directory, owner.namespace, coupled ? [source, ledger] : [source])
+    const first = await writer.capture()
+    firstCut = false
+    await writeFile(target, 'second')
+    const witness = await writer.capture()
+    await writer.dispose()
+    const old = owner.blobPath(recoveryDigest('saved')), recent = owner.blobPath(recoveryDigest('second'))
+    const damaged = mode !== 'healthy'
+    if (damaged) await writeFile(recent, 'broken')
+    await writeFile(target, 'third')
+    const unavailable = coupled ? ledger : source
+    const current = damaged ? { ...unavailable, async capture() {
+      return { revision: 'unavailable', members: [], gaps: [{ sourceId: unavailable.id, code: 'EIO' }] }
+    } } : source
+    const cold = new AgentMuxStorageRecovery(join(root, 'recovery'), owner.namespace, coupled ? [source, current] : [current])
+    onTestFinished(() => cold.dispose())
+    const hash = snapshot.hashRecoveryFile, reads: string[] = []
+    vi.spyOn(snapshot, 'hashRecoveryFile').mockImplementation(async path => {
+      if (path === old || path === recent) reads.push(path)
+      return hash(path)
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    cold.changed(source.id)
+    vi.advanceTimersByTime(30_001)
+    expect(cold.status().state).toBe('capturing')
+    await cold.capture({ changedOnly: true })
+    vi.useRealTimers()
+    const points = (await cold.list()).map(point => point.generationId)
+    expect(points).toContain(witness.generationId)
+    if (damaged) {
+      expect(reads).toEqual([recent])
+      expect(points).toContain(first.generationId)
+      await expect(cold.inspect(first.generationId)).resolves.toMatchObject({ manifestHash: first.manifestHash })
+      await expect(cold.retentionPreview({ ordinaryGenerations: 2 })).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
+    } else {
+      expect(reads).toEqual([])
+      expect(points).not.toContain(first.generationId)
+      await expect(lstat(old)).rejects.toMatchObject({ code: 'ENOENT' })
+      await cold.inspect(witness.generationId)
+      expect(reads).toEqual([recent])
+    }
+  })

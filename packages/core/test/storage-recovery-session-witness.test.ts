@@ -251,6 +251,23 @@ it.each(['match', 'default', 'missing-proof', 'original', 'witness', 'live', 'be
       expect(retained).toBeDefined()
       if (mode === 'newer-native') expect(retained!.sources).toEqual([{ sourceId: native.id, latestComplete: false, memberCount: 4 }])
       await expect(owner.inspect(old.generationId)).resolves.toMatchObject({ memberCount: old.memberCount, manifestHash: old.manifestHash })
+      const selected = { ...policy, compactUnboundGenerations: [old.generationId] }
+      const preview = (await rpc.call('storage.retention.preview', selected)).plan
+      if (mode !== 'missing-proof') {
+        expect(preview.removeGenerations).toEqual([])
+        return
+      }
+      expect(preview.removeGenerations.map(cut => cut.generationId)).toEqual([old.generationId])
+      expect(preview.reclaimableBytes).toBe(replaced.bytes)
+      await expect(rpc.call('storage.retention.apply', { ...policy, planHash: preview.planHash }))
+        .rejects.toMatchObject({ code: 'RECOVERY_RETENTION_PLAN_STALE' })
+      const scoped = (await rpc.call('storage.retention.apply', { ...selected, planHash: preview.planHash })).receipt
+      expect(scoped.removedGenerationIds).toEqual([old.generationId])
+      await expect(lstat(owner.blobPath(replaced.sha256))).rejects.toMatchObject({ code: 'ENOENT' })
+      const extra = preview.extraRetainedGenerations.find(value => value.proposed)!
+      const saved = (await owner.readManifest(extra.generationId, true)).manifest
+      expect(saved.sources).toEqual([{ ...original, members: remaining }])
+      expect(saved.gaps).toEqual(expect.arrayContaining(old.gaps))
       return
     }
     expect(receipt.removedGenerationIds).toEqual([old.generationId])
@@ -452,4 +469,40 @@ it.for([16, 1024])('bounds native retention after a failed Session backup with %
       coveredSessions: peers, retainedFiles: group!.members.length, proofBytes: Buffer.byteLength(JSON.stringify(group!.bindingDigests))
     } } })
   }
+})
+
+
+it.each(['failed', 'pending'] as const)('keeps a %s observation tied with a complete source in either ID order', async reason => {
+  const { cut, file, entry } = coverageCuts()
+  const old = cut(1, [file('wanted')])
+  const complete = { ...cut(2, [file('other')]).manifest, gaps: [] }
+  const gap = { ...cut(2, []).manifest, generationId: 'gap', gaps: [
+    { sourceId: 'provider.native', code: reason === 'failed' ? 'EIO' : 'RECOVERY_CAPTURE_PENDING' }
+  ] }
+  for (const pair of [[entry(complete), entry(gap)], [entry(gap), entry(complete)]]) {
+    const retained = new Set(pair.map(item => item.manifest.generationId))
+    await planRecoveryCoverage([...pair, old], retained)
+    expect(retained).toContain(old.manifest.generationId)
+  }
+})
+
+it('requires an explicit legacy selection and a single newer cut with every original target', async () => {
+  const { file, cut, entry } = coverageCuts()
+  const missing = file('missing'), other = file('other')
+  const summary = { ...missing, id: JSON.stringify(['missing', 'summary']), target: 'summary' }
+  const original = cut(1, [other, missing, summary]).manifest
+  original.sources.shift()
+  original.gaps.push({ sourceId: 'core.sessions', code: 'RECOVERY_SQLITE_STALLED' })
+  const second = cut(2, [missing, other]), third = cut(3, [{ ...missing, target: 'changed' }, summary])
+  const selection = new Set([original.generationId])
+  const plan = (manifest: RecoveryManifest, selected = selection, pinned = false) => planRecoveryCoverage(
+    [third, second, entry(manifest)], new Set([third.manifest.generationId, second.manifest.generationId,
+      ...(pinned ? [manifest.generationId] : [])]), undefined, undefined, selected)
+  expect((await plan(original, new Set(['unrelated']))).publications).toEqual([])
+  expect((await plan(original, selection, true)).publications).toEqual([])
+  const pending = { ...original, gaps: [...original.gaps.slice(0, 1), { sourceId: 'core.sessions', code: 'RECOVERY_CAPTURE_PENDING' }] }
+  expect((await plan(pending)).publications).toEqual([])
+  const { publications } = await plan(original)
+  expect(publications).toHaveLength(1)
+  expect(publications[0]!.sources[0]!.members).toEqual([missing, summary])
 })
