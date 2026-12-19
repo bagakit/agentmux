@@ -1041,3 +1041,103 @@ it('finishes an authorized collection while away and shows its receipt with a si
   expect(collect).toHaveBeenCalledOnce()
   expect(configure).not.toHaveBeenCalled()
 })
+
+it('opens the directory once on first activation', async () => {
+  await dom.render(<HumanInbox active={false} />)
+  expect(directory).not.toHaveBeenCalled()
+  await dom.render(<HumanInbox />)
+  expect(directory).toHaveBeenCalledOnce()
+  expect(rail()).toHaveLength(rows.length)
+})
+
+it.each(['Work', 'Find'])('retires an in-flight directory check behind %s and resumes only the needed window', async surface => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const slow = Promise.withResolvers<UserContextResultMap['context.sources']>()
+  const third = { ...second, channelId: 'another' }
+  let displayName = 'Initial name'
+  directory.mockImplementation(async ({ after }) => !after
+    ? { sources: [{ ...base, source: first, displayName }], next: first }
+    : after.accountId === first.accountId
+      ? { sources: [{ ...base, source: second }], next: second }
+      : { sources: [{ ...base, source: third }], next: null })
+  await dom.render(<HumanInbox />)
+  await click('Load more conversations')
+  await click('Load more conversations')
+  expect(rail()).toHaveLength(3)
+  directory.mockReturnValueOnce(slow.promise)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const notify = watch.mock.calls[0]![0]
+    const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    notify({ kind: 'source', source: first })
+    await tick()
+    expect(directory).toHaveBeenCalledTimes(4)
+    if (surface === 'Work') await dom.render(<HumanInbox active={false} />)
+    else await click('Find a conversation')
+    await act(async () => slow.resolve({ sources: [{ ...base, source: first, displayName: 'Stale' }], next: first }))
+    notify({ kind: 'collection', source: second })
+    await tick()
+    expect(directory).toHaveBeenCalledTimes(4)
+    displayName = 'New name'
+    if (surface === 'Work') await dom.render(<HumanInbox />)
+    else await click('Back to messages')
+    expect(directory.mock.calls.slice(4).map(([query]) => query.after))
+      .toEqual(surface === 'Work' ? [undefined] : [undefined, first, second])
+    expect(rail()[0]?.textContent).toContain(displayName)
+    expect(history).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
+it.each(['initial read', 'background check'])('replaces a suspended chat %s once on return from Work', async phase => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const slow = Promise.withResolvers<UserContextResultMap['context.history']>()
+  if (phase === 'background check') history.mockResolvedValueOnce({ source: first, events: [latest], next: null })
+  history.mockReturnValueOnce(slow.promise)
+    .mockResolvedValue({ source: first, events: [{ ...latest, text: 'Refreshed message' }], next: null })
+  await dom.render(<HumanInbox />)
+  await dom.click('.hi-row')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    if (phase === 'background check') {
+      watch.mock.calls[0]![0]({ kind: 'activity', source: first, scopeId: 'home', subscriptionId: 'original' })
+      await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    }
+    const count = phase === 'background check' ? 2 : 1
+    expect(history).toHaveBeenCalledTimes(count)
+    await dom.render(<HumanInbox active={false} />)
+    await dom.render(<HumanInbox />)
+    await act(async () => slow.resolve({ source: first, events: [], next: null }))
+    expect(history).toHaveBeenCalledTimes(count + 1)
+    expect(log()).toContain('Refreshed message')
+  } finally { vi.useRealTimers() }
+})
+
+it('keeps both read pages and the collection receipt when a later rename arrives after the history check', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const slow = Promise.withResolvers<UserContextResultMap['context.sources']>()
+  const saved = { ...base, source: first, latest, revision: 'saved' }
+  const older = { ...latest, id: 'older', sequence: 13, text: 'Older record' }
+  history.mockImplementation(async ({ source, after }) => after === undefined
+    ? { source, events: [latest], next: latest.sequence }
+    : { source, events: [older], next: null })
+  await dom.render(<HumanInbox />)
+  await dom.click('.hi-row')
+  collect.mockResolvedValueOnce({ ...saved, page: { received: 3, written: 2 } })
+  directory.mockResolvedValueOnce({ sources: [saved], next: null }).mockReturnValueOnce(slow.promise)
+  await click('Collect now')
+  await click('Earlier messages')
+  expect(log()).toContain(older.text)
+  const reads = history.mock.calls.length
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    watch.mock.calls[0]![0]({ kind: 'source', source: first })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(history.mock.calls.slice(reads).map(([query]) => query.after)).toEqual([undefined, latest.sequence])
+    await act(async () => slow.resolve({ sources: [{ ...saved, displayName: 'Peer rename', revision: 'renamed' }], next: null }))
+    expect(log()).toContain('Peer rename')
+    expect(log()).toContain('3 received · 2 new or updated')
+    expect(log()).toContain(older.text)
+    expect(history).toHaveBeenCalledTimes(reads + 2)
+    expect(collect).toHaveBeenCalledOnce()
+  } finally { vi.useRealTimers() }
+})
