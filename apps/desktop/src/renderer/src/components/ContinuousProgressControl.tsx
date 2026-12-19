@@ -17,7 +17,7 @@ import { useAppStore } from '../store'
 import { resolveAutomationPreferences } from '../../../shared/automation-preferences'
 import type { AgentProgressResults } from '@agentmux/core'
 import type { ProgressUpdateRequest, ProgressRequest, OriginalContinuousProgressControl } from '../../../shared/continuous-progress'
-import { useLauncherState, checkpointLauncherState, initializeLauncherState, type ProgressDraft } from '../lib/launcher-state'
+import { useLauncherState, checkpointLauncherState, initializeLauncherState, observeProgressReceipts, type ProgressDraft } from '../lib/launcher-state'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 
 function ProgressWorkspace({ path, hostId }: { path: string; hostId: string }) {
@@ -76,10 +76,10 @@ export function ContinuousProgressControl({ session, original, targetName, selec
   if (form.current.target !== target) form.current = { target, defaults: resolveAutomationPreferences(useAppStore.getState().config?.automation) }
   const [loops, setLoops] = useState<ContinuousProgressLoop[]>([])
   const [observedTarget, setObservedTarget] = useState<typeof target>()
-  const [error, setError] = useState<string>()
+  const [failureNotice, setFailureNotice] = useState<{ operationId: string; message: string }>()
   const [observationError, setObservationError] = useState<string>()
   const [actionNotice, setActionNotice] = useState<string>()
-  const [busy, setBusy] = useState(false)
+  const [busyOperation, setBusyOperation] = useState<string>()
   const [calendarStatus, setCalendarStatus] = useState<ContinuousProgressStatus>('checking')
   const [baseInterval, setInterval] = useState(() => String(initialDefaults.progressIntervalMs / 60_000))
   const [basePrompt, setPrompt] = useState(initialDefaults.progressPrompt)
@@ -97,6 +97,9 @@ export function ContinuousProgressControl({ session, original, targetName, selec
   const requestAction = useRef<HTMLButtonElement>(null)
   const requestFocus = useRef<string | undefined>(undefined)
   const pendingOperationId = pendingRequest?.input.operationId
+  const pending = (id: string) => pendingOperationId === id || pendingUpdate?.operationId === id
+  const busy = !!busyOperation && pending(busyOperation)
+  const error = failureNotice && pending(failureNotice.operationId) ? failureNotice.message : undefined
   useLayoutEffect(() => {
     if (!pendingOperationId || requestFocus.current !== pendingOperationId) return
     requestFocus.current = undefined
@@ -109,9 +112,22 @@ export function ContinuousProgressControl({ session, original, targetName, selec
   useEffect(() => {
     updates.current++
     hadLoop.current = false; editBasis.current = undefined
-    setLoops([]); setError(undefined); setObservationError(undefined); setActionNotice(undefined); setBusy(false); setSaveNotice(undefined); setConflict(false)
+    setLoops([]); setFailureNotice(undefined); setObservationError(undefined); setActionNotice(undefined); setBusyOperation(undefined); setSaveNotice(undefined); setConflict(false)
     setPrompt(form.current.defaults.progressPrompt); setInterval(String(form.current.defaults.progressIntervalMs / 60_000))
   }, [target])
+  useLayoutEffect(() => observeProgressReceipts(draftKey, (kind, saved) => {
+    if (selectedRule && (saved.loopId !== selectedRule.loopId || saved.targetAgentId !== selectedRule.agentId)) return
+    updates.current++
+    setLoops(previous => [...previous.filter(item => item.loopId !== saved.loopId), saved])
+    setObservedTarget(target)
+    if (kind === 'action') return
+    editBasis.current = saved
+    setPrompt(saved.prompt)
+    setInterval(String(saved.intervalMs / 60_000))
+    setConflict(false)
+    setSaveNotice(kind === 'create' ? undefined : 'Changes saved. ' + (saved.status === 'paused'
+      ? 'Continuous progress remains paused.' : 'The current check keeps its original settings.'))
+  }), [draftKey, target, selectedRule?.agentId, selectedRule?.loopId])
   useEffect(() => {
     if (!visible) return
     let alive = true, reading = false, reread = false
@@ -141,20 +157,22 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     document.addEventListener('visibilitychange', visibility)
     return () => { alive = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', visibility) }
   }, [target, targetKey, visible, progressApi])
-  async function run(action: () => Promise<ContinuousProgressLoop | undefined>, onFailure?: (error: unknown) => void) {
+  async function run(operationId: string, action: () => Promise<ContinuousProgressLoop | undefined>, onFailure?: (error: unknown) => void) {
     if (busy) return
-    const captured = target, before = ++updates.current
-    setBusy(true); setError(undefined)
+    updates.current++
+    setBusyOperation(operationId)
+    setFailureNotice(undefined)
     try {
-      const result = await action()
-      if (result && current.current === captured && updates.current === before) {
+      return await action()
+    } catch (failure) {
+      const held = useLauncherState.getState().drafts[draftKey]
+      if (held?.progressRequest?.input.operationId !== operationId && held?.progressUpdate?.operationId !== operationId) return
+      onFailure?.(failure)
+      if (current.current === target) {
         updates.current++
-        setLoops(previous => [...previous.filter(loop => loop.loopId !== result.loopId), result]); setObservedTarget(target)
+        setFailureNotice({ operationId, message: presentError(failure) })
       }
-      if (current.current === captured) setError(undefined)
-      return result
-    } catch (failure) { onFailure?.(failure); if (current.current === captured) { updates.current++; setError(presentError(failure)) } }
-    finally { if (current.current === captured) setBusy(false) }
+    } finally { setBusyOperation(active => active === operationId ? undefined : active) }
   }
   const scopedLoops = observedTarget !== target ? [] : !selectedRule ? loops : loops.filter(item =>
     item.loopId === selectedRule.loopId && item.targetAgentId === selectedRule.agentId && item.taskSource?.kind !== 'goal')
@@ -193,7 +211,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
   async function performRequest(request: ProgressRequest, releasePreparation?: () => void) {
     const captured = target
     try { await initializeLauncherState() }
-    catch (failure) { setSaveNotice(presentError(failure)); return }
+    catch (failure) { if (current.current === captured) setSaveNotice(presentError(failure)); return }
     if (current.current !== captured) return
     const held = useLauncherState.getState().drafts[draftKey]?.progressRequest
     const submit = submitButton.current
@@ -209,19 +227,21 @@ export function ContinuousProgressControl({ session, original, targetName, selec
       await checkpointLauncherState()
     } catch (failure) {
       useLauncherState.getState().setProgressRequestDispatch(draftKey, request.input.operationId, 'prepared')
-      setSaveNotice('The original request could not be retained. No action was dispatched. ' + presentError(failure)); return
+      if (current.current === captured) setSaveNotice('The original request could not be retained. No action was dispatched. ' + presentError(failure))
+      return
     }
     releasePreparation?.()
     if (useLauncherState.getState().drafts[draftKey]?.progressRequest?.input.operationId !== request.input.operationId) return
-    return run(async () => {
+    return run(request.input.operationId, async () => {
       const result = await (request.kind === 'create' ? progressApi.create(request.input) : progressApi.action(request.input.target,
         request.input.loopId, request.input.action, request.input.expectedLoop, request.input.operationId))
+      if (useLauncherState.getState().drafts[draftKey]?.progressRequest?.input.operationId !== request.input.operationId) return
       if (!recordedProgressRequest(request, result)) {
         if (current.current === captured) setSaveNotice('The original result remains unconfirmed. Check the original operation before continuing.')
         return
       }
       const local = 'loop' in result && (request.kind === 'action' || sameContinuousProgressTarget(result.loop, captured))
-      if (!useLauncherState.getState().clearProgressRequest(draftKey, request.input.operationId)) return
+      if (!useLauncherState.getState().clearProgressRequest(draftKey, request.input.operationId, local ? result.loop : undefined)) return
       if (!local && current.current === captured) setSaveNotice('The Host confirmed the original creation. Current control of this automation is unconfirmed.')
       try { await checkpointLauncherState() }
       catch (failure) { if (current.current === captured) setSaveNotice(presentError(failure)) }
@@ -233,7 +253,6 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     if (busy || !request) return
     const captured = target
     useLauncherState.getState().retainProgressRequest(draftKey, request.input.operationId)
-    setError(undefined)
     try { await checkpointLauncherState(); if (current.current === captured) setSaveNotice(request.dispatch === 'prepared' ? 'The original request was not dispatched and is kept below. Edit, then explicitly save a new request.' : 'The original request remains unconfirmed and is kept below. Edit, then explicitly save a new independent request.') }
     catch (failure) { if (current.current === captured) setSaveNotice(presentError(failure)) }
   }
@@ -241,7 +260,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     const request = useLauncherState.getState().drafts[draftKey]?.progressRequest
     if (!request || busy) return
     const captured = target, before = ++updates.current
-    setBusy(true)
+    setBusyOperation(request.input.operationId)
     // A live observation can update controls, but cannot qualify or delay a stored receipt.
     const refreshCurrent = async () => {
       try {
@@ -263,14 +282,17 @@ export function ContinuousProgressControl({ session, original, targetName, selec
       if (current.current !== captured || useLauncherState.getState().drafts[draftKey]?.progressRequest?.input.operationId !== request.input.operationId) return
       if (confirmed) {
         useLauncherState.getState().clearProgressRequest(draftKey, request.input.operationId)
-        setSaveNotice('The original operation was found in Host storage. This is a recovered observation; no action was repeated.'); setError(undefined)
+        setSaveNotice('The original operation was found in Host storage. This is a recovered observation; no action was repeated.')
       } else if (currentLoop) {
         useLauncherState.getState().retainProgressRequest(draftKey, request.input.operationId)
-        setSaveNotice('The original loop is shown. The previous action remains unconfirmed below; it was not repeated.'); setError(undefined)
+        setSaveNotice('The original loop is shown. The previous action remains unconfirmed below; it was not repeated.')
       } else setSaveNotice('The original operation remains unconfirmed. Missing records do not prove it was not applied. No action was repeated.')
-      await checkpointLauncherState()
-    } catch (failure) { if (current.current === captured) setSaveNotice(presentError(failure)) }
-    finally { if (current.current === captured) setBusy(false) }
+      await checkpointLauncherState().catch(failure => {
+        if (current.current === captured) setSaveNotice(presentError(failure))
+      })
+    } catch (failure) {
+      if (current.current === captured && useLauncherState.getState().drafts[draftKey]?.progressRequest?.input.operationId === request.input.operationId) setSaveNotice(presentError(failure))
+    } finally { setBusyOperation(active => active === request.input.operationId ? undefined : active) }
   }
   async function action(kind: 'pause' | 'resume' | 'stop' | 'check') {
     if (!loop || busy) return
@@ -291,9 +313,9 @@ export function ContinuousProgressControl({ session, original, targetName, selec
   function editConfiguration(patch: ProgressDraft) {
     useLauncherState.getState().setProgressDraft(draftKey, patch, editBasis.current)
   }
-  const configurationSave = useRef<string | undefined>(undefined)
+  const configurationSave = useRef<{ key: string } | undefined>(undefined)
   async function saveConfiguration() {
-    if (busy || configurationSave.current === draftKey) return
+    if (busy || configurationSave.current?.key === draftKey) return
     if (useLauncherState.getState().drafts[draftKey]?.progressRequest) { if (pendingRequest?.dispatch === 'prepared') await returnToEditing(); else await checkOriginalRequest(); return }
     if (incomplete) return
     const creating = !loop && !pendingUpdate
@@ -302,11 +324,16 @@ export function ContinuousProgressControl({ session, original, targetName, selec
       setSaveNotice('Another view started saving this draft. Your edits are kept.')
       return
     }
-    configurationSave.current = draftKey
+    const preparation = { key: draftKey }
+    configurationSave.current = preparation
+    const prepared = () => {
+      release?.()
+      if (configurationSave.current === preparation) configurationSave.current = undefined
+    }
     try {
     setSaveNotice(undefined)
     try { await initializeLauncherState() }
-    catch (error) { setSaveNotice(presentError(error)); return }
+    catch (error) { if (current.current === target) setSaveNotice(presentError(error)); return }
     if (current.current !== target) return
     const restored = useLauncherState.getState().drafts[draftKey]
     const restoredPending = restored?.progressUpdate
@@ -327,12 +354,8 @@ export function ContinuousProgressControl({ session, original, targetName, selec
       let inputEpoch:string|undefined
       try{inputEpoch=await (original ? original.readInputEpoch() : api.sessions.readInputEpoch(target.hostId))??undefined}catch{/* Preserve the original request without guessing a storage cut. The final owner decides input. */}
       if(current.current!==captured)return
-      const created = await performRequest({ kind: 'create', input: { target, intervalMs, prompt, operationId: mintObjectId(),
-        ...(bindSource ? { taskSource: { root: sourceRoot, ownerId: sourceId, readerPath } } : {}), ...(inputEpoch ? { inputEpoch } : {}) } }, release)
-      if (created && current.current === captured) {
-        editBasis.current = created
-        setPrompt(created.prompt); setInterval(String(created.intervalMs / 60_000))
-      }
+      await performRequest({ kind: 'create', input: { target, intervalMs, prompt, operationId: mintObjectId(),
+        ...(bindSource ? { taskSource: { root: sourceRoot, ownerId: sourceId, readerPath } } : {}), ...(inputEpoch ? { inputEpoch } : {}) } }, prepared)
       return
     }
     const retained = useLauncherState.getState().setProgressUpdate(draftKey, request, draft, restoredPending)
@@ -342,6 +365,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     }
     try { await checkpointLauncherState() }
     catch {
+      if (useLauncherState.getState().drafts[draftKey]?.progressUpdate !== request) return
       if (!restoredPending) useLauncherState.getState().retainProgressUpdate(draftKey, request, true)
       if (current.current === captured) setSaveNotice(restoredPending
         ? 'The retry could not be saved on this device. The original result is still unconfirmed. Retry when storage is available.'
@@ -349,25 +373,21 @@ export function ContinuousProgressControl({ session, original, targetName, selec
       return
     }
     if (useLauncherState.getState().drafts[draftKey]?.progressUpdate !== request) return
-    const saved = await run(async () => {
+    prepared()
+    await run(request.operationId, async () => {
       const result = await progressApi.update(request)
       if (useLauncherState.getState().finishProgressUpdate(draftKey, request, result.loop)) return result.loop
     }, failure => {
       const code = (failure as { code?: string })?.code
       // Only an explicit first-attempt rejection proves this request was not applied.
       if (!restoredPending && ['CONTROL_REQUEST_CONFLICT', 'INVALID_CONTROL_REQUEST', 'CONTROL_PERMISSION_DENIED'].includes(code ?? '')) {
-        if (useLauncherState.getState().finishProgressUpdate(draftKey, request) && current.current === captured) setConflict(code === 'CONTROL_REQUEST_CONFLICT')
+        if (useLauncherState.getState().finishProgressUpdate(draftKey, request) && current.current === captured) {
+          setConflict(code === 'CONTROL_REQUEST_CONFLICT')
+          setSaveNotice(presentError(failure))
+        }
       }
-      if (current.current === captured) setSaveNotice(presentError(failure))
     })
-    if (!saved || current.current !== captured) return
-    editBasis.current = saved; setConflict(false)
-    setPrompt(saved.prompt); setInterval(String(saved.intervalMs / 60_000))
-    setSaveNotice('Changes saved. ' + (saved.status === 'paused' ? 'Continuous progress remains paused.' : 'The current check keeps its original settings.'))
-    } finally {
-      release?.()
-      if (configurationSave.current === draftKey) configurationSave.current = undefined
-    }
+    } finally { prepared() }
   }
   async function reviewLatest() {
     const captured = target
@@ -381,7 +401,9 @@ export function ContinuousProgressControl({ session, original, targetName, selec
       const held = useLauncherState.getState().drafts[draftKey]?.progressDraft
       useLauncherState.getState().setProgressDraft(draftKey, { interval, prompt, ...held, expectedLoop: editBasis.current })
       setConflict(false); setSaveNotice('Latest saved settings are available in the automation details. Your draft is kept; save again to apply it.' + (pendingUpdate ? ' The previous save remains unconfirmed below.' : ''))
-    } catch (failure) { if (current.current === captured) setSaveNotice(presentError(failure)) }
+    } catch (failure) {
+      if (current.current === captured && useLauncherState.getState().drafts[draftKey]?.progressUpdate === pendingUpdate) setSaveNotice(presentError(failure))
+    }
   }
   const progress = status === 'checking' ? <p className="continuous-progress-control__help" role="status">Checking continuous progress…</p>
     : displayed || status === 'unconfirmed' ? <>

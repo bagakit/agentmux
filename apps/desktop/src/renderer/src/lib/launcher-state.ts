@@ -39,6 +39,20 @@ export type ProgressDraft = {
 function unsubmittedProgressSource(draft: ProgressDraft | undefined): ProgressDraft | undefined {
   return draft?.source ? { source: draft.source } : undefined
 }
+
+type ProgressReceiptListener = (kind: ProgressRequest['kind'] | 'update', loop: ContinuousProgressLoop) => void
+const progressListeners = new Map<string, Set<ProgressReceiptListener>>()
+
+export function observeProgressReceipts(launcherId: string, listener: ProgressReceiptListener) {
+  const listeners = progressListeners.get(launcherId) ?? new Set<ProgressReceiptListener>()
+  listeners.add(listener)
+  progressListeners.set(launcherId, listeners)
+  return () => {
+    listeners.delete(listener)
+    if (!listeners.size) progressListeners.delete(launcherId)
+  }
+}
+
 export type LauncherDraft = { topicRequest?: string | undefined; browser: string; note: string; noteCreation?: NoteCreationReceipt; moteIdea?: MoteIdeaDraft; schedule?: ScheduleDraft;
   moteProfile?: MoteProfileDraft | undefined;
   moteQuick?: MoteQuickDraft | undefined;
@@ -125,7 +139,7 @@ type LauncherState = {
   finishProgressUpdate(launcherId: string, attempt: ProgressUpdateRequest, saved?: ContinuousProgressLoop): boolean
   setProgressRequest(launcherId: string, request: ProgressRequest, submitted?: LauncherDraft['progressDraft']): boolean
   setProgressRequestDispatch(launcherId: string, operationId: string, dispatch: 'prepared' | 'started'): boolean
-  clearProgressRequest(launcherId: string, operationId: string): boolean
+  clearProgressRequest(launcherId: string, operationId: string, saved?: ContinuousProgressLoop): boolean
   retainProgressRequest(launcherId: string, operationId: string): boolean
   setProgressDraft(launcherId: string, patch: ProgressDraft, basis?: ContinuousProgressLoop): boolean
   retainProgressUpdate(launcherId: string, request: ProgressUpdateRequest, notDispatched?: boolean): boolean
@@ -242,18 +256,19 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
     }); return matched }
     catch { reportStorageIssue('The original progress dispatch could not be retained. Its request is kept.'); return false }
   },
-  clearProgressRequest(launcherId, operationId) {
-    let matched = false
+  clearProgressRequest(launcherId, operationId, saved) {
+    const request = get().drafts[launcherId]?.progressRequest
+    if (request?.input.operationId !== operationId) return false
     try { set(state => {
       const draft = state.drafts[launcherId]
       if (draft?.progressRequest?.input.operationId !== operationId) return state
-      matched = true
       return { drafts: { ...state.drafts, [launcherId]: { ...draft, progressRequest: undefined,
-        ...(draft.progressRequest.kind === 'create' && draft.progressDraftOperationId === operationId &&
-          { progressDraft: draft.progressRequest.input.taskSource ? undefined : unsubmittedProgressSource(draft.progressDraft),
+        ...(request.kind === 'create' && draft.progressDraftOperationId === operationId &&
+          { progressDraft: request.input.taskSource ? undefined : unsubmittedProgressSource(draft.progressDraft),
             progressDraftOperationId: undefined }) } } }
-    }); return matched }
-    catch { reportStorageIssue('The original progress result could not be saved on this device.'); return matched }
+    }) } catch { reportStorageIssue('The original progress result could not be saved on this device.') }
+    if (saved) progressListeners.get(launcherId)?.forEach(listener => listener(request.kind, saved))
+    return true
   },
   retainProgressRequest(launcherId, operationId) {
     try { set(state => {
@@ -278,20 +293,20 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
     catch { reportStorageIssue('The original configuration request could not be saved. Your current input is kept.'); return false }
   },
   finishProgressUpdate(launcherId, attempt, saved) {
-    let matched = false
+    const pending = get().drafts[launcherId]?.progressUpdate
+    if (pending?.operationId !== attempt.operationId || (!saved && pending !== attempt)) return false
     try { set(state => {
       const draft = state.drafts[launcherId]
-      if (draft?.progressUpdate?.operationId !== attempt.operationId) return state
-      if (!saved && draft.progressUpdate !== attempt) return state
-      matched = true
+      if (draft?.progressUpdate?.operationId !== attempt.operationId || (!saved && draft.progressUpdate !== attempt)) return state
       let progressDraft = draft.progressDraft
       if (saved && draft.progressDraftOperationId === attempt.operationId) progressDraft = unsubmittedProgressSource(progressDraft)
       else if (saved && progressDraft?.expectedLoop?.loopId === attempt.loopId && progressDraft.expectedLoop.revision === attempt.expectedLoop.revision) {
         progressDraft = { ...progressDraft, expectedLoop: saved }
       }
       return { drafts: { ...state.drafts, [launcherId]: { ...draft, progressUpdate: undefined, progressDraft, progressDraftOperationId: undefined } } }
-    }); return matched }
-    catch { reportStorageIssue('The original configuration result could not be saved on this device.'); return matched }
+    }) } catch { reportStorageIssue('The original configuration result could not be saved on this device.') }
+    if (saved) progressListeners.get(launcherId)?.forEach(listener => listener('update', saved))
+    return true
   },
   setProgressDraft(launcherId, patch, basis) {
     try { set(state => {
