@@ -12,9 +12,20 @@ connector authenticates the original account. AMUX grants a specific Mote access
 subscription. Mote Context keeps that Mote's own work, conversations and review position.
 For the Mote's Agent identity (Bot), use [connection](connection.md "amux:ref code").
 Neither identity grants access to the other.
-Every command here accepts JSON via `--input FILE|-`.
+Use `--input FILE|-` for JSON requests. The local watch takes flags directly.
 
 To watch future arrivals and give private advice, use [mote-watch](../actions/mote-watch.md "amux:ref code").
+
+## Watch local changes
+
+<!-- amux:generated command:context.watch -->
+
+Open the watch as the original local user. After the opening frame, read the
+current page. Read it again on matching changes and after reconnecting.
+By default, both grant changes and review progress produce a `subscription`
+hint. With `--review`, a separate `review` hint lets a reader update unread
+counts without rechecking permissions. Only the original query confirms the
+current state. Closing the watch leaves collection and subscriptions intact.
 
 ## Manage personal sources as the local user
 
