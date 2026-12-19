@@ -114,6 +114,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     hadLoop.current = false; editBasis.current = undefined
     setLoops([]); setFailureNotice(undefined); setObservationError(undefined); setActionNotice(undefined); setBusyOperation(undefined); setSaveNotice(undefined); setConflict(false)
     setPrompt(form.current.defaults.progressPrompt); setInterval(String(form.current.defaults.progressIntervalMs / 60_000))
+    return () => { updates.current++ }
   }, [target])
   useLayoutEffect(() => observeProgressReceipts(draftKey, (kind, saved) => {
     if (selectedRule && (saved.loopId !== selectedRule.loopId || saved.targetAgentId !== selectedRule.agentId)) return
@@ -390,19 +391,21 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     } finally { prepared() }
   }
   async function reviewLatest() {
-    const captured = target
+    const before = ++updates.current
+    const isCurrent = () => current.current === target && updates.current === before &&
+      useLauncherState.getState().drafts[draftKey]?.progressUpdate === pendingUpdate
     try {
       const latest = currentLoops(await progressApi.list(target), target)
-      if (current.current !== captured) return
+      if (!isCurrent()) return
       const state = useLauncherState.getState()
-      if (state.drafts[draftKey]?.progressUpdate !== pendingUpdate || (pendingUpdate && !state.retainProgressUpdate(draftKey, pendingUpdate))) return
+      if (pendingUpdate && !state.retainProgressUpdate(draftKey, pendingUpdate)) return
       updates.current++; setLoops(latest); setObservedTarget(target)
       editBasis.current = latest.find(value => value.loopId === loop?.loopId)
       const held = useLauncherState.getState().drafts[draftKey]?.progressDraft
       useLauncherState.getState().setProgressDraft(draftKey, { interval, prompt, ...held, expectedLoop: editBasis.current })
       setConflict(false); setSaveNotice('Latest saved settings are available in the automation details. Your draft is kept; save again to apply it.' + (pendingUpdate ? ' The previous save remains unconfirmed below.' : ''))
     } catch (failure) {
-      if (current.current === captured && useLauncherState.getState().drafts[draftKey]?.progressUpdate === pendingUpdate) setSaveNotice(presentError(failure))
+      if (isCurrent()) setSaveNotice(presentError(failure))
     }
   }
   const progress = status === 'checking' ? <p className="continuous-progress-control__help" role="status">Checking continuous progress…</p>
