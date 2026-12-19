@@ -30,7 +30,7 @@ export function projectedText(parts: readonly ContextMessagePart[]) {
 export function MessageContent({ source, sequence, text, parts }: MessageRef & { text: string; parts: ContextMessagePart[] | undefined }) {
   const term = useContext(MatchTerm)
   const reading = useMemo(() => readParts(parts?.length ? parts : [{ kind: 'text', text }]), [text, parts])
-  return <ConversationParts reading={reading} term={term} openLink={openLink} renderResource={part =>
-    <MessageResource source={source} sequence={sequence} part={part}><MatchText text={attachmentName(part)} /></MessageResource>
+  return <ConversationParts reading={reading} term={term} openLink={openLink} renderResource={(part, label) =>
+    <MessageResource source={source} sequence={sequence} part={part}>{label}</MessageResource>
   } />
 }

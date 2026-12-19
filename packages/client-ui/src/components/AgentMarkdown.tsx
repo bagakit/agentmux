@@ -770,7 +770,10 @@ export const ConversationFormattedText = memo(function ConversationFormattedText
 
 type MessageResource = Extract<ContextMessagePart, { resourceId: string }>
 type AuthoredLink = Extract<ContextMessagePart, { kind: 'link' }>
-type MessageSegment = ContextMessagePart | MessageProse
+type MessageTitle = Extract<ContextMessagePart, { kind: 'text' }>
+type MessageSection = { kind: 'section'; title: MessageTitle; body: MessageSegment[] }
+type AttachmentLabel = { kind: 'attachment'; part: MessageResource; text: string }
+type MessageSegment = Exclude<ContextMessagePart, MessageResource> | MessageProse | MessageSection | AttachmentLabel
 type ConversationReading = ReadingText & { links: AuthoredLink[]; segments: MessageSegment[] }
 
 export function createConversationReader(httpLinkText: (token: string) => string | null, resourceLabel: (part: MessageResource) => string) {
@@ -779,15 +782,30 @@ export function createConversationReader(httpLinkText: (token: string) => string
     const known = cache.get(parts)
     if (known) return known
     const segments: MessageSegment[] = []
+    const parents: { end: number; body: MessageSegment[] }[] = []
+    let body = segments
     const links: AuthoredLink[] = []
     const pieces: ReadingPiece[] = []
-    let prose: Extract<ContextMessagePart, { kind: 'text' }>[] = []
+    let prose: MessageTitle[] = []
     function flush() {
       if (!prose.length) return
-      segments.push(readProse(prose, httpLinkText, links, pieces))
+      body.push(readProse(prose, httpLinkText, links, pieces))
       prose = []
     }
     for (const [index, part] of parts.entries()) {
+      while (parents.at(-1)?.end === index) {
+        flush()
+        body = parents.pop()!.body
+      }
+      if (part.kind === 'text' && part.disclosure) {
+        flush()
+        const section: MessageSection = { kind:'section', title:part, body:[] }
+        body.push(section)
+        pieces.push({ node:part, text:part.text })
+        parents.push({ end:index + 1 + part.disclosure.size, body })
+        body = section.body
+        continue
+      }
       if (part.kind === 'text' && !part.format && part.text === '\n' &&
           (parts[index - 1]?.kind === 'table' || parts[index + 1]?.kind === 'table')) {
         flush()
@@ -802,7 +820,13 @@ export function createConversationReader(httpLinkText: (token: string) => string
         continue
       }
       flush()
-      segments.push(part)
+      if ('resourceId' in part) {
+        const label: AttachmentLabel = {kind:'attachment', part, text:part.name ? resourceLabel(part) : `[${part.kind}]`}
+        body.push(label)
+        pieces.push({ node:label, text:label.text })
+        continue
+      }
+      body.push(part)
       if (part.kind === 'table' || part.kind === 'text' && part.format === 'markdown') {
         const reading = part.kind === 'table' ? messageTable(part) : messageDocument(part)
         pieces.push(reading)
@@ -810,8 +834,7 @@ export function createConversationReader(httpLinkText: (token: string) => string
       } else if (part.kind === 'link') {
         pieces.push({ node: part, text: part.text || part.href })
         if (conversationLinkTarget(part.href)) links.push(part)
-      } else if (part.kind === 'text') pieces.push({ node: part, text: part.text })
-      else pieces.push(part.name ? resourceLabel(part) : '[' + part.kind + ']')
+      } else pieces.push({ node: part, text: part.text })
     }
     flush()
     const reading = { ...joinReading(pieces), links, segments }
@@ -820,14 +843,33 @@ export function createConversationReader(httpLinkText: (token: string) => string
   }
 }
 
+function ConversationSection({ title, highlighted, children }: {
+  title: MessageTitle; highlighted: ReadonlyMap<object, ReactNode> | undefined; children: ReactNode
+}) {
+  const disclosure = useRef<HTMLDetailsElement>(null)
+  useLayoutEffect(() => {
+    const element = disclosure.current
+    if (!highlighted || !element || element.open || !element.querySelector('mark')) return
+    element.open = true
+    return () => { element.open = false }
+  }, [highlighted])
+  return <details ref={disclosure} className="conversation-section" open={title.disclosure?.expanded}>
+    <summary>{styledWords(highlighted?.get(title) ?? title.text, title.style?.marks)}</summary>
+    {children}
+  </details>
+}
+
 export function ConversationParts({ reading, term = '', openLink, renderResource }: {
   reading: ConversationReading
   term?: string
   openLink(url: string): Promise<void>
-  renderResource(part: MessageResource): ReactNode
+  renderResource(part: MessageResource, label: ReactNode): ReactNode
 }) {
   const highlighted = useMemo(() => highlightWords(reading, term), [reading, term])
-  return reading.segments.map((part, index) => {
+  function render(part: MessageSegment, index: number): ReactNode {
+    if (part.kind === 'section') return <ConversationSection key={index} title={part.title} highlighted={highlighted}>
+      {part.body.map(render)}
+    </ConversationSection>
     if (part.kind === 'prose') return <ConversationWords key={index} prose={part} highlighted={highlighted} openLink={openLink} />
     if (part.kind === 'table' || part.kind === 'text') return <ConversationFormattedText key={index} part={part} highlighted={highlighted} openLink={openLink} />
     if (part.kind === 'link') {
@@ -838,6 +880,7 @@ export function ConversationParts({ reading, term = '', openLink, renderResource
         </ConversationLink>, part.style)}
       </Fragment>
     }
-    return <Fragment key={index + ':' + part.resourceId}>{renderResource(part)}</Fragment>
-  })
+    return <Fragment key={index + ':' + part.part.resourceId}>{renderResource(part.part, highlighted?.get(part) ?? part.text)}</Fragment>
+  }
+  return reading.segments.map(render)
 }
