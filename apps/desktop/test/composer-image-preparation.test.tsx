@@ -263,6 +263,20 @@ it.each([
   expect(draft().text).toBe(preview ? 'Past input' : 'Alpha omega')
 })
 
+it('reports a failed overlapping paste and lets a separate retry finish before the peer upload', async () => {
+  const { paste, finish, uploads, draft } = await sharedImages()
+  await paste(0, { from: 7, to: 9 })
+  vi.mocked(api.ui.savePastedImage).mockRejectedValueOnce(new Error('Image save failed'))
+  await paste(1, 8)
+  expect(document.querySelector('.composer-feedback')?.textContent).toContain('Image save failed')
+  expect(dom.container.querySelectorAll('.composer-paste-progress')[1]?.textContent).toBe('')
+  await paste(1, 12)
+  await finish(1)
+  expect(draft().inputImages.map(item => item.upload)).toEqual([uploads[1]])
+  await finish(0)
+  expect(draft().inputImages.map(item => item.upload)).toEqual(uploads)
+})
+
 it.each([0, 1])('cancels overlapping paste %i after the inner paste is ready', async cancelled => {
   const { paste, finish, uploads, draft } = await sharedImages()
   await paste(0, { from: 7, to: 9 })
