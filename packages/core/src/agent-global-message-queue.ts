@@ -2799,9 +2799,11 @@ export class DurableAgentMuxMessageQueue {
         json_extract(event.json, '$.eventKind') AS event_kind,
         (SELECT json_group_array(json_object('messageId', m.message_id,
           'senderSessionId', json_extract(original.json, '$.envelope.senderSessionId'),
+          'senderRunId', json_extract(original.json, '$.envelope.senderRunId'),
           'senderRuntimeId', json_extract(original.json, '$.envelope.senderRuntimeId'),
           'recipientRuntimeId', json_extract(original.json, '$.envelope.recipientRuntimeId'),
           'recipientSessionId', json_extract(original.json, '$.envelope.recipientSessionId'),
+          'recipientRunId', json_extract(original.json, '$.envelope.recipientRunId'),
           'threadId', json_extract(original.json, '$.envelope.threadId'), 'replyTo', json_extract(original.json, '$.envelope.replyTo'),
           'broadcast', CASE WHEN batch.original_sequence IS NULL THEN NULL ELSE json_object('operationId', batch.operation_id, 'sequence', batch.original_sequence) END))
           FROM message_event_positions position JOIN messages m ON m.message_id=position.message_id
@@ -2815,7 +2817,9 @@ export class DurableAgentMuxMessageQueue {
       if (backward) selected.reverse()
       const events = selected.map(row => ({ sequence: Number(row.sequence), kind: row.kind, at: row.at === null ? null : Number(row.at),
         messages: (JSON.parse(String(row.references_json)) as Array<import('./agent-message-events.js').AgentMuxMessageEventReference & { broadcast: unknown }>).map(ref => {
-          return Object.fromEntries(Object.entries(ref).filter(([key, value]) => value !== null || !['broadcast', 'senderRuntimeId', 'recipientRuntimeId'].includes(key))) as import('./agent-message-events.js').AgentMuxMessageEventReference
+          return Object.fromEntries(Object.entries(ref).filter(([key, value]) =>
+            value !== null || !['broadcast', 'senderRuntimeId', 'recipientRuntimeId', 'senderRunId', 'recipientRunId'].includes(key)
+          )) as import('./agent-message-events.js').AgentMuxMessageEventReference
         }),
         ...(row.notification_id === null ? {} : { notificationId: String(row.notification_id) }),
         ...(row.state === null ? {} : { state: String(row.state) }), ...(row.reason === null ? {} : { reason: String(row.reason) }),

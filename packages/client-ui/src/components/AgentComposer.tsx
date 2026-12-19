@@ -21,6 +21,7 @@ export type AgentComposerProps = Omit<ComposerCompletionProps, 'onChoiceBlockedC
   /** The host may own selected content that becomes text when explicitly submitted. */
   hasPendingContent?: boolean
   readPastedImage?: ReadPastedImage
+  localImageSessionId?: string | undefined
   disabled: boolean
   editorLabel?: string
   placeholder: string
@@ -65,6 +66,7 @@ export function AgentComposer({
   value: draft,
   hasPendingContent = false,
   readPastedImage,
+  localImageSessionId,
   disabled,
   editorLabel = 'Message Agent',
   placeholder,
@@ -152,6 +154,7 @@ export function AgentComposer({
     <div ref={surfaceRef} onFocusCapture={onFocusCapture} onBlurCapture={onBlurCapture} className="composer" data-agent-composer="true" data-has-content={hasContent || undefined} title={submitHint}>
       {/* The maintained editor owns composition, selection and undo; the host owns the draft. */}
       <ComposerCompletionEditor onChoiceBlockedChange={setChoosing}
+        localImageSessionId={localImageSessionId}
         collapseLongPastes={collapseLongPastes}
         active={active}
         aria-label={editorLabel}

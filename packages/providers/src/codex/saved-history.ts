@@ -268,17 +268,20 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
   const validActor = (value: unknown): value is string => typeof value === 'string' && value.length > 0 &&
     value.length <= 16_384 && !/[\u0000-\u001f\u007f]/u.test(value)
 
-  // Codex multi_agent_v1 delivers this tool result on the user carrier. Only
-  // the original, aligned per-part provenance qualifies it, never pasted XML.
-  function isSubagentNotification(record: Record<string, unknown>, payload: Record<string, unknown>, nativeSessionId: string) {
-    if (payload.role !== 'user' || !sameSource(payload, nativeSessionId) || object(record.metadata).client_authored !== false ||
-      !Array.isArray(payload.content) || payload.content.length !== 1 || object(payload.content[0]).type !== 'input_text') return false
+  // Only aligned native provenance identifies an injected message. The same
+  // text can be quoted by a user, an instruction or a hook.
+  function injectedMessage(record: Record<string, unknown>, payload: Record<string, unknown>, nativeSessionId: string) {
+    if ((payload.role !== 'user' && payload.role !== 'developer') || !sameSource(payload, nativeSessionId) ||
+      object(record.metadata).client_authored !== false || !Array.isArray(payload.content) ||
+      payload.content.length !== 1 || object(payload.content[0]).type !== 'input_text') return
     const metadata = object(payload.internal_chat_message_metadata_passthrough)
     const kinds = metadata.content_item_kinds, entries = metadata.content_item_metadata
-    if (!Array.isArray(kinds) || kinds.length !== 1 || kinds[0] !== 'multi_agent.subagent_notification' ||
-      !Array.isArray(entries) || entries.length !== 1) return false
+    if (!Array.isArray(kinds) || kinds.length !== 1 || !Array.isArray(entries) || entries.length !== 1) return
     const origin = object(object(entries[0]).provenance)
-    return origin.type === 'tool' && origin.namespace === 'multi_agent_v1'
+    if (payload.role === 'user' && kinds[0] === 'multi_agent.subagent_notification' &&
+      origin.type === 'tool' && origin.namespace === 'multi_agent_v1') return 'subagent-notification'
+    if (payload.role === 'developer' && kinds[0] === 'exec.command_sessions' && origin.type === 'harness' &&
+      origin.hook === false && isNativeText(object(payload.content[0]).text)) return 'command-sessions'
   }
 
   // The recorded v1 envelope has a fixed field order. Preserve the wire for
@@ -375,6 +378,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
         questionDiagnostic = { code: error.code, message: error.message }
       }
     }
+    const injected = record.type === 'response_item' && type === 'message' ? injectedMessage(record, payload, nativeSessionId) : undefined
     let kind: SavedNativeItem<Text>['kind'] = 'activity', parts: NativeHistoryPart<Text>[], title: string | undefined
     let collaboration: SavedNativeItem<Text>['collaboration'], conversationDiagnostic: SavedNativeItem<Text>['conversationDiagnostic']
     let contentEligibility: MaterializedItem['contentParts'][number]['contentEligibility'] = 'unconfirmed'
@@ -413,7 +417,11 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
         // bounded content/resource materializer rather than serializing metadata eagerly.
         parts.push({ kind: 'text', text: nativeJsonStringify({ author: payload.author, recipient: payload.recipient }), contentEligibility: 'unconfirmed' })
       }
-    } else if (record.type === 'response_item' && type === 'message' && isSubagentNotification(record, payload, nativeSessionId)) {
+    } else if (injected === 'command-sessions') {
+      contentEligibility = 'private'
+      title = 'Command sessions'
+      parts = contentParts(payload.content)
+    } else if (injected === 'subagent-notification') {
       contentEligibility = 'private'
       parts = contentParts(payload.content)
       const part = parts[0]
@@ -483,6 +491,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     const phase = asyncMessage ? nativeItem.phase : payload.phase
     return { id, kind, contentParts: parts.map(part => ({ ...part, contentEligibility: mcpParts ? part.contentEligibility ?? 'unconfirmed'
         : contentEligibility === 'public' ? part.contentEligibility ?? 'public' : contentEligibility })),
+      ...(injected === 'command-sessions' ? { recordPurpose: 'system-event' as const } : {}),
       ...(record.type === 'token_usage_record' || record.type === 'event_msg' &&
         (type === 'task_started' || type === 'task_complete' || type === 'turn_aborted')
         ? { recordPurpose: 'system-event' as const, ...metrics(record, payload, rollout) } : {}),

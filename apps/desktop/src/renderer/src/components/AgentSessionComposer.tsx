@@ -825,6 +825,7 @@ export function AgentSessionComposer({
         {followUps ? <ComposerFollowUps key={followUps.scope} source={followUps} draft={draft} surface={composerRef} onSurface={setFollowUpSurface} /> : null}
       </>} mailbox={mailbox}
       readPastedImage={api.ui.readPastedImage}
+      localImageSessionId={!source && control?.hostId === 'local' ? control.agentSessionId : undefined}
       preparingImage={attachments.preparingImage}
       insertionRef={insertionRef}
       identity={session?.kind === 'agent' && displayName ? <AgentIdentity session={session} name={displayName}

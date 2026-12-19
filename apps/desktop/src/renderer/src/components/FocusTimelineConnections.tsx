@@ -1,10 +1,11 @@
 import { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { FocusRelations } from './FocusCardRelations'
 import { FocusConnectionDrawing, hasReturnArrow, sameEndpoints, type Connection, type FocusCardConnection } from './FocusConnectionDrawing'
-import { createTimelineIntervalIndex, timePosition, type TimeWindow } from '../lib/timeline-scale'
+import { timePosition, type TimeWindow } from '../lib/timeline-scale'
 import { relationPathData, relationTerminal, type RelationPoint, type RelationSegment } from '../lib/relation-curve'
 import { TIMELINE_MARKER_RADIUS, TIMELINE_MARKER_SIZE } from '../lib/timeline-marker-layout'
-import { projectTimelineMessages, type TimelineMessage } from '../lib/focus-timeline-messages'
+import { indexAnchors } from '../lib/focus-timeline-anchors'
+import { projectTimelineMessages } from '../lib/focus-timeline-messages'
 import { timelineClipRouter, type TimelineObstacle } from '../lib/focus-timeline-route'
 import { FOCUS_RELATION_ARROW_LENGTH } from '../lib/focus-card-link-path'
 
@@ -27,48 +28,6 @@ function route(edge: FocusCardConnection, from: number, to: number): Connection 
     terminals: message ? terminal(false) + (hasReturnArrow(edge) ? ' ' + terminal(true) : '') : '',
     length: Math.abs(from - to) + 2 * (rail - x),
     bounds: { x: x - 5, y: Math.min(outgoing.y, incoming.y) - 5, width: rail + 10, height: Math.abs(from - to) + 10 } }
-}
-
-// Index each participating track once per observation revision. A captured
-// direct message identifies only the recipient; a notification, record ID
-// or coincident wall clock does not establish that association.
-function indexAnchors(track: HTMLElement) {
-  const spans: { node: HTMLElement; start: number; end: number; group: boolean }[] = []
-  const direct = new Map<string, HTMLElement | null>()
-  for (const element of track.querySelectorAll('.recent-focus__message--group, [data-direct-message-id]')) {
-    const node = element as HTMLElement
-    const { messageAt, messageThrough, directMessageId } = node.dataset
-    if (node.classList.contains('recent-focus__message--group')) {
-      spans.push({ node, start: Number(messageAt), end: Number(messageThrough), group: true })
-    } else if (directMessageId) direct.set(directMessageId, direct.has(directMessageId) ? null : node)
-  }
-  for (const element of track.getElementsByClassName('recent-focus__working')) {
-    const node = element as HTMLElement
-    spans.push({ node, start: Number(node.dataset.workingEnteredAt), end: Number(node.dataset.workingThrough), group: false })
-  }
-  const index = createTimelineIntervalIndex(spans.filter(s => Number.isFinite(s.start) && Number.isFinite(s.end) && s.end >= s.start),
-    s => s.start, s => s.end)
-  return (at: number, message?: TimelineMessage, approachFromAbove = false) => {
-    let work: HTMLElement | undefined
-    for (const { node, end, group } of index.query({ start: at, end: at })) {
-      if (group) return
-      const { workEnd, runId } = node.dataset
-      const current = workEnd === 'current' || !workEnd && node.classList.contains('is-current')
-      if (at === end && !current) continue
-      if (work || !runId || node.classList.contains('has-unknown-start') ||
-          !current && workEnd !== 'state-change' && workEnd !== 'run-ended') return
-      work = node
-    }
-    if (!message || !direct.has(message.messageId)) return work
-    const marker = direct.get(message.messageId)
-    if (!marker) return
-    const { directSender, directRecipient, directRun, messageAt, messageThrough } = marker.dataset
-    if (directSender !== message.senderSessionId || directRecipient !== message.recipientSessionId ||
-        !directRun || work && work.dataset.runId !== directRun) return
-    // From below, use the enclosing clip edge to avoid crossing its recap.
-    if (Number(messageAt) === at && Number(messageThrough) === at && (!work || approachFromAbove)) return marker
-    return work
-  }
 }
 
 // Work timestamps and displayed message positions already belong to the
@@ -104,6 +63,16 @@ function laneObstacles(lane: Element, range: TimeWindow, left: number, width: nu
       x + TIMELINE_MARKER_SIZE / 2 + (label?.dataset.side === 'right' ? extra : 0))
   }
   return spans
+}
+
+// Follow the rounded silhouette, including a first-work start at x=left.
+// Half a pixel inside the curve keeps the terminal on the clickable face.
+function clipInset(box: DOMRect, x: number, radius = 4) {
+  radius = Math.min(radius, box.height / 2, box.width / 2)
+  const edge = Math.min(x - box.left, box.right - x)
+  if (edge >= radius) return .5
+  const dx = radius - Math.max(0, edge)
+  return .5 + radius - Math.sqrt(radius * radius - dx * dx)
 }
 
 type Track = { node: HTMLElement; index: number; top: number; center: number; anchors?: ReturnType<typeof indexAnchors> }
@@ -153,33 +122,28 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
     lastCrossing = { low, high, router }
     return router
   }
-  const project = (edge: FocusCardConnection, from: Track, to: Track, nextGap?: number) => {
+  const project = (edge: FocusCardConnection, from: Track, to: Track) => {
     if (edge.kind === 'path' || !edge.origin || scale.width <= 0 || viewport.height <= 0) return
     const { at } = edge.origin
     if (at < range.start || at > range.end) return
     const down = from.center < to.center
-    const a = (from.anchors ??= indexAnchors(from.node))(at)
-    if (!a || edge.kind !== 'communication' && a.dataset.runId !== edge.origin.parentRunId) return
-    const b = (to.anchors ??= indexAnchors(to.node))(at, edge.kind === 'communication' ? edge.origin.message : undefined, down)
-    if (!b) return
+    const a = (from.anchors ??= indexAnchors(from.node)).work(at)
+    const sourceRun = edge.kind === 'communication' ? edge.origin.message?.senderRunId : edge.origin.parentRunId
+    if (!a || sourceRun && a.dataset.runId !== sourceRun) return
+    const anchors = to.anchors ??= indexAnchors(to.node)
+    const destination = edge.kind === 'communication'
+      ? edge.origin.message && anchors.recipient(edge.origin.message) : anchors.child(at, edge.origin.childRunId)
+    if (!destination) return
+    const { node: b, target } = destination
+    if (target.at < range.start || target.at > range.end) return
     const first = measure(a), last = measure(b)
     const x = scale.left + timePosition(at, range) * scale.width / 100
+    const toX = target.at === at ? x : scale.left + timePosition(target.at, range) * scale.width / 100
     // DOMRect rounding can differ from the ruler by a fraction of a pixel.
-    if (!first.width || !last.width || !first.height || !last.height || x < viewport.left || x > viewport.right ||
-        x < Math.max(first.left, last.left) - .5 || x > Math.min(first.right, last.right) + .5) return
-    // Half a pixel inside the box keeps the tip on the clickable side of
-    // the half-open DOM boundary without running the shaft over the label.
-    const start = down ? first.bottom - .5 : first.top + .5
-    // A displaced marker can meet the event's x in a rounded corner. Follow
-    // that corner vertically without changing the time or reading CSS.
-    let inset = .5
-    if (b.dataset.directMessageId) {
-      const radius = TIMELINE_MARKER_RADIUS
-      const edge = Math.min(x - last.left, last.right - x)
-      if (edge < 0) return
-      const dx = Math.max(0, radius - edge)
-      inset += radius - Math.sqrt(radius * radius - dx * dx)
-    }
+    if (!first.width || !last.width || !first.height || !last.height || x < viewport.left || toX > viewport.right ||
+        x < first.left - .5 || x > first.right + .5 || toX < last.left - .5 || toX > last.right + .5) return
+    const start = down ? first.bottom - clipInset(first, x) : first.top + clipInset(first, x)
+    const inset = clipInset(last, toX, b.dataset.directMessageId ? TIMELINE_MARKER_RADIUS : 4)
     const end = down ? last.top + inset : last.bottom - inset
     const min = offset + Math.max(start, end) - viewport.bottom + 4, max = offset + Math.min(start, end) - top - 4
     const visible = offset >= min && offset <= max
@@ -189,12 +153,14 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
     // for passive hit testing in its empty seam, even while scrolling.
     // Index the hit surface itself. Its containing track can have an
     // intermediate paint boundary, and pointer movement needs no DOM walk.
-    const source = a.closest('.recent-focus__lane'), target = b.closest('.recent-focus__lane')
+    const source = a.closest('.recent-focus__lane'), targetLane = b.closest('.recent-focus__lane')
     if (source) lanes.set(source, { x: scale.left - layer.left, y: from.top })
-    if (target) lanes.set(target, { x: scale.left - layer.left, y: to.top })
-    return { ...edge, timelineAt: at, clips: { from: a, to: b, height: Math.max(first.height, last.height) },
-      ...between(from.index, to.index)(x - layer.left, start - layer.top, end - layer.top, edge.kind === 'communication',
-        b.dataset.directMessageId && !down ? 2 * to.center - to.top - 1 : undefined, nextGap) }
+    if (targetLane) lanes.set(targetLane, { x: scale.left - layer.left, y: to.top })
+    return { from: a, to: b, target, draw: (link: FocusCardConnection, nextGap?: number): Connection => ({
+      ...link, timelineAt: at, timelineToAt: target.at, clips: { from: a, to: b, height: Math.max(first.height, last.height) },
+      ...between(from.index, to.index)(x - layer.left, start - layer.top, end - layer.top, link.kind === 'communication',
+        b.dataset.directMessageId && !down ? 2 * to.center - to.top - 1 : undefined, nextGap, toX - layer.left, hasReturnArrow(link))
+    }) }
   }
   return { project, checks, width: scale.width }
 }
@@ -236,15 +202,15 @@ function TrackLinks({ edges, range, formatEventTime }: TimelineScope & { edges: 
         if (!from || !to || !Number.isFinite(from.center) || !Number.isFinite(to.center) || from.center === to.center) return []
         if (edge.kind === 'communication' && edge.messages?.length && clips && clips.width > 0) {
           return projectTimelineMessages<Connection>(edge, currentRange.current, clips.width,
-            (message, gap) => message.from === edge.from ? clips.project(message, from, to, gap) : clips.project(message, to, from, gap),
+            message => message.from === edge.from ? clips.project(message, from, to) : clips.project(message, to, from),
             rest => rest.from === edge.from ? route(rest, from.center, to.center) : route(rest, to.center, from.center))
         }
-        return [clips?.project(edge, from, to) ?? route(edge, from.center, to.center)]
+        return [clips?.project(edge, from, to)?.draw(edge) ?? route(edge, from.center, to.center)]
       })
       checks = clips?.checks ?? []
       if (previous && previous.length === next.length && previous.every((path, i) => {
         const candidate = next[i]!
-        return path.path === candidate.path && sameEndpoints(path, candidate) &&
+        return path.path === candidate.path && path.timelineToAt === candidate.timelineToAt && sameEndpoints(path, candidate) &&
           (path.kind !== 'communication' || candidate.kind === 'communication' && path.sent === candidate.sent && path.received === candidate.received) &&
           path.clips?.from === candidate.clips?.from && path.clips?.to === candidate.clips?.to && path.clips?.height === candidate.clips?.height
       })) return
@@ -286,7 +252,7 @@ function TrackLinks({ edges, range, formatEventTime }: TimelineScope & { edges: 
         if (!key || !keys.has(key)) continue
         rows.set(key, rows.has(key) ? null : { node, index, top: NaN, center: NaN })
         if (timed) clips.observe(node, { childList: true, subtree: true, attributes: true,
-          attributeFilter: ['data-clips-deferred', 'data-display-fraction', 'data-working-entered-at', 'data-working-through', 'data-work-end', 'data-run-id', 'data-message-at', 'data-message-through', 'data-record-count', 'data-direct-message-id', 'data-direct-sender', 'data-direct-recipient', 'data-direct-run', 'class'] })
+          attributeFilter: ['data-direct-inputs', 'data-first-work-at', 'data-clips-deferred', 'data-display-fraction', 'data-working-entered-at', 'data-working-through', 'data-work-end', 'data-run-id', 'data-message-at', 'data-message-through', 'data-record-count', 'data-direct-message-id', 'data-direct-sender', 'data-direct-recipient', 'data-direct-run', 'class'] })
       }
     }
     index()

@@ -68,3 +68,9 @@
   .recent-focus__connections .focus-creation-pulse { display: none; animation: none; }
   .recent-focus__tracks [data-link-preview] { outline-color: Highlight; }
 }
+
+.recent-focus__connections:not([data-preview]) .focus-creation-edge:not([data-clip-link]) { opacity: .57; }
+.recent-focus__connection-count rect { fill: var(--surface-1); stroke: currentColor; }
+.recent-focus__connection-count text { fill: currentColor; font-size: var(--fs-micro); font-weight: 600; }
+
+.recent-focus__connections[data-preview] .focus-creation-edge:not([data-preview]) .recent-focus__connection-count { visibility: hidden; }

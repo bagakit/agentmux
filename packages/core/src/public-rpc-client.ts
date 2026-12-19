@@ -400,20 +400,23 @@ class RpcClient implements AgentMuxRpcClient {
     }
   }
   private async exchange<M extends AgentMuxRpcMethod>(method: M, params: AgentMuxRpcParams<M>,
-    handlers?: AgentMuxRpcSubscriptionOptions<AgentMuxRpcStreamMethod>, signal?: AbortSignal, options: AgentMuxRpcCallOptions & PromptOpening = {}, route = this.route, legacySnapshot = false): Promise<{ response: JSONRPCResponse; reader: Reader; subscriptionId?: string }> {
+    handlers?: AgentMuxRpcSubscriptionOptions<AgentMuxRpcStreamMethod>, signal?: AbortSignal, options: AgentMuxRpcCallOptions & PromptOpening = {}, route = this.route, legacyReply = false): Promise<{ response: JSONRPCResponse; reader: Reader; subscriptionId?: string }> {
     if (this.closed) throw new AgentMuxError('RPC client is disposed.', 'CONTROL_CANCELLED')
     const endpoint = route.endpoint
     const body = rpcRecord(params)
     if ((method === 'connection.credential.store' || method === 'connection.credential.identify' || method === 'connection.credential.enroll') && route.endpoint.transport === 'http') throw new AgentMuxError('Credential entry requires the original protected Unix, SSH-to-Unix or end-to-end relay transport.', 'CONTROL_PERMISSION_DENIED')
     if (Object.hasOwn(body, 'acceptSnapshotEncoding')) throw new AgentMuxError('Terminal encoding is a transport option.', 'INVALID_CONTROL_REQUEST')
+    if (Object.hasOwn(body, 'acceptMessageRunIds')) throw new AgentMuxError('Message Run references are a transport option.', 'INVALID_CONTROL_REQUEST')
     if (Object.hasOwn(body, 'caller') || Object.hasOwn(body, 'runtimeFence')) throw new AgentMuxError('RPC caller is a connection credential, not business input.', 'INVALID_CONTROL_REQUEST')
-    const gzip = !legacySnapshot && handlers && route.endpoint.transport === 'relay' &&
+    const gzip = !legacyReply && handlers && route.endpoint.transport === 'relay' &&
       !(options.forwarding ?? this.forwarding) && terminalSnapshotStream(method, body)
-    let refusedEncoding = false
+    const messageRuns = !legacyReply && method === 'message.events'
+    let refusedOffer = false
     const credentials = options.credentials ?? this.credentials, runtimeFence = options.runtimeFence ?? this.runtimeFence
     if (credentials) { rpcRecord(credentials, ['agentSessionId', 'capability']); rpcString(credentials.agentSessionId, 'Caller Session ID'); rpcString(credentials.capability, 'Caller capability') }
     const request: JSONRPCRequest = { jsonrpc: '2.0', id: mintObjectId(), method,
-      params: { ...body, ...(gzip ? { acceptSnapshotEncoding: 'gzip' } : {}), ...(credentials ? { caller: credentials } : {}), ...(runtimeFence ? { runtimeFence } : {}) } }
+      params: { ...body, ...(gzip ? { acceptSnapshotEncoding: 'gzip' } : {}), ...(messageRuns ? { acceptMessageRunIds: true } : {}),
+        ...(credentials ? { caller: credentials } : {}), ...(runtimeFence ? { runtimeFence } : {}) } }
     const controller = new AbortController()
     let opened = false, responseSeen = false, responseDelivered = false, subscriptionId: string | undefined, sequence = 0
     let appearancePrevious: Pick<import('./public-rpc-settings-observation.js').AgentMuxAppearanceObservation, 'sourceId' | 'revision'> | undefined
@@ -485,8 +488,10 @@ class RpcClient implements AgentMuxRpcClient {
           } else {
             // Legacy dispatchers reject unknown fields before admitting a
             // reader. Keep this negotiation out of the consumer's frame stream.
-            refusedEncoding = !!gzip && rpcResponseError(response)?.code === 'INVALID_CONTROL_REQUEST'
-            if (!refusedEncoding) handlers?.onFrame?.(response)
+            const refusal = (gzip || messageRuns) && response.error ? rpcResponseError(response) : null
+            refusedOffer = refusal?.code === 'INVALID_CONTROL_REQUEST' &&
+              (!!gzip || messageRuns && response.error?.code === -32602 && !refusal.controlFailure)
+            if (!refusedOffer) handlers?.onFrame?.(response)
             if (finished) return
             responseDelivered = true; rpc.receive(response) }
         } else {
@@ -592,7 +597,7 @@ class RpcClient implements AgentMuxRpcClient {
       const error = rpcResponseError(response); if (error) throw unavailableTransport ?? error
     } catch (error) {
       end(transportError(error))
-      if (refusedEncoding && !signal?.aborted && this.route === route && !this.closed) {
+      if (refusedOffer && !signal?.aborted && this.route === route && !this.closed) {
         return this.exchange(method, params, handlers, signal, options, route, true)
       }
       // A wire error cannot certify a request unwritten. A shared carrier may

@@ -20,9 +20,13 @@ export type AgentMuxMessageEventsQuery = {
 export type AgentMuxMessageEventReference = {
   messageId: string
   senderSessionId: string
+  /** Sender Run recorded by the original envelope at send time, when known. */
+  senderRunId?: string
   senderRuntimeId?: string
   recipientRuntimeId?: string
   recipientSessionId: string
+  /** Original target Run. A later notification or delivery can use another Run. */
+  recipientRunId?: string
   threadId: string
   replyTo: string | null
   broadcast?: { operationId: string; sequence: number }
@@ -101,11 +105,14 @@ export function parseMessageEventsPage(value: unknown, input: AgentMuxMessageEve
     previous = event.sequence as number
     const seen = new Set<string>()
     for (const value of event.messages) {
-      const ref = object(value, ['messageId', 'senderSessionId', 'recipientSessionId', 'senderRuntimeId', 'recipientRuntimeId', 'threadId', 'replyTo', 'broadcast'])
+      const ref = object(value, ['messageId', 'senderSessionId', 'recipientSessionId', 'senderRuntimeId', 'recipientRuntimeId',
+        'senderRunId', 'recipientRunId', 'threadId', 'replyTo', 'broadcast'])
       if (!id(ref.messageId) || !id(ref.senderSessionId) || !id(ref.recipientSessionId) || !id(ref.threadId) ||
           ref.replyTo !== null && !id(ref.replyTo) || seen.has(ref.messageId) ||
           ref.senderSessionId !== input.participantSessionId && ref.recipientSessionId !== input.participantSessionId) return fail()
-      if (ref.senderRuntimeId !== undefined && !id(ref.senderRuntimeId) || ref.recipientRuntimeId !== undefined && !id(ref.recipientRuntimeId)) return fail()
+      for (const key of ['senderRuntimeId', 'recipientRuntimeId', 'senderRunId', 'recipientRunId']) {
+        if (ref[key] !== undefined && !id(ref[key])) return fail()
+      }
       if (ref.broadcast !== undefined) {
         const batch = object(ref.broadcast, ['operationId', 'sequence'])
         if (!id(batch.operationId) || !Number.isSafeInteger(batch.sequence) || (batch.sequence as number) < 1 || (batch.sequence as number) >= (event.sequence as number)) return fail()

@@ -1,3 +1,4 @@
+import { capturedDirectMessage } from '@agentmux/client-ui/conversation-records'
 import { focusClipCues, EMPTY_CLIP_CUES, type FocusClipCue, type FocusFrameSource } from './focus-work-clips'
 import { agentStatusRefreshAt } from './agent-status-decay'
 import { changedTimelineIds } from './session-timeline-patch'
@@ -288,17 +289,24 @@ function focusSummaryRecords(timeline: AgentTimelineSnapshot) {
 // Track changes are local. Unrelated directory and preview reads pay no clip cost.
 export function createFocusClipSelector(framesFor?: FocusFrameSource) {
   let stamp: FocusTimelineStamp | undefined
-  let previous: readonly FocusClipCue[] = EMPTY_CLIP_CUES
+  let previous: { cues: readonly FocusClipCue[]; inputs?: string } = { cues: EMPTY_CLIP_CUES }
   return (timeline: AgentTimelineSnapshot | undefined) => {
     if (sameTimelineStamp(stamp, timeline)) return previous
     stamp = focusTimelineStamp(timeline)
     const next = timeline && timeline.items.some(item => item.kind === 'user_message' || item.kind === 'assistant_message')
       ? focusClipCues(focusSummaryRecords(timeline), timeline.agentSessionId, framesFor) : EMPTY_CLIP_CUES
-    if (previous.length !== next.length || next.some((cue, index) => {
-      const old = previous[index]!
+    // This track can have confirmed inbox records before its full reader
+    // opens. Reuse the same bounded snapshot and revision as the captions.
+    const arrivals = timeline?.items.flatMap(item => {
+      const direct = item.inputRef?.kind === 'message' && capturedDirectMessage(item, timeline.agentSessionId)
+      return direct ? [{ ...direct, recipientSessionId: timeline.agentSessionId, at: item.createdAt }] : []
+    })
+    const inputs = arrivals?.length ? JSON.stringify(arrivals) : undefined
+    if (previous.inputs !== inputs || previous.cues.length !== next.length || next.some((cue, index) => {
+      const old = previous.cues[index]!
       return cue.recordId !== old.recordId || cue.at !== old.at || cue.runId !== old.runId || cue.source !== old.source || cue.text !== old.text || cue.image !== old.image ||
         cue.frames?.length !== old.frames?.length || cue.frames?.some((frame, i) => frame.key !== old.frames?.[i]?.key)
-    })) previous = next
+    })) previous = { cues: next, ...(inputs && { inputs }) }
     return previous
   }
 }

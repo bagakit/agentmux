@@ -9,6 +9,7 @@ import StarterKit from '@tiptap/starter-kit'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import type { ReadPastedImage } from './ConversationImage.js'
 import { ComposerReferenceProvider, composerReferenceNodes } from './ComposerReferenceNodes.js'
+import { composerClipboardText, copyComposerImages, pastedComposerDraft } from '../lib/composer-image-clipboard.js'
 import { ComposerPreedit } from '../lib/composer-preedit.js'
 import { draftDocument, documentDraft, projectComposerDocument } from '../lib/composer-document.js'
 import { composerMarkdownExtension, keywordUnderlineExtension } from '../lib/composer-decorations.js'
@@ -47,6 +48,7 @@ export type InlineComposerProps = {
   /** A host may decide after its sibling controls have committed their presentation. */
   autoFocus?: boolean | ((input: HTMLElement) => boolean)
   readPastedImage?: ReadPastedImage
+  localImageSessionId?: string | undefined
   value: string
   historyNavigation?: 'browsing' | 'restored'
   onHistoryDraftChange?: (previous: string, next: string) => boolean
@@ -170,6 +172,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
       return event.defaultPrevented
     },
     handleDOMEvents: {
+      copy: copyComposerImages, cut: copyComposerImages,
       paste: (view: Editor['view'], event: ClipboardEvent) => {
         const editor = editorRef.current
         const { active, disabled, onPasteImage, onDropFiles } = latest.current
@@ -254,7 +257,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     handlePaste: (_view, event: ClipboardEvent, slice) => {
       const editor = editorRef.current
       if (!editor || latest.current.disabled) return false
-      const text = event.clipboardData?.getData('text/plain')
+      const text = event.clipboardData && pastedComposerDraft(event.clipboardData, latest.current.localImageSessionId)
       if (text) {
         event.preventDefault()
         pasteComposerText(editor, text, event.clipboardData?.types?.includes('text/html') ? slice : undefined)
@@ -275,7 +278,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
       latest.current.onDropFiles(files, (resolve, options) => insertComposerContent(editor, resolve, draftDocument, options, history))
       return true
     },
-    clipboardTextSerializer: (slice) => documentDraft({ type: 'doc', content: slice.content.toJSON() })
+    clipboardTextSerializer: composerClipboardText
   }), [props.placeholder, props['aria-label'], props['aria-description']])
   const onUpdate = useMemo(() => ({ editor }: { editor: Editor }) => {
     const value = projectComposerDocument(editor.state.doc).text

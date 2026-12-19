@@ -28,7 +28,7 @@ export function timelineClipRouter(left: number, right: number, occupied: Timeli
   }
   const uses = new Map<number, number>()
   let previousRight = -Infinity
-  return (x: number, from: number, to: number, message: boolean, targetSeam?: number, nextGap = Infinity) => {
+  return (x: number, from: number, to: number, message: boolean, targetSeam?: number, nextGap = Infinity, targetX = x, reverse = false) => {
     // Leave a full hit stroke between the facing bends of nearby events.
     // For a shared detour, fan the stems out in the same gap and stagger
     // the two horizontal runs within the empty seam.
@@ -47,9 +47,13 @@ export function timelineClipRouter(left: number, right: number, occupied: Timeli
       const parallel = base + side * lane * TIMELINE_LINK_HIT_WIDTH
       const start = blocked[index - 1]?.right ?? left - radius
       const end = blocked[wall ? index + 1 : index]?.left ?? right + radius
-      const stem = parallel >= start && parallel <= end ? parallel : base
+      const fits = parallel >= start && parallel <= end
+      const stem = fits ? parallel : base
       const crowded = side < 0 ? previousRight + TIMELINE_LINK_HIT_WIDTH > stem : stem + reach + TIMELINE_LINK_HIT_WIDTH > x + nextGap
-      const cost = Math.abs(stem - x) + (crowded ? reach : 0) + (count ? reach : 0)
+      // A narrow empty slot can fit one stem but not two. Charge the
+      // occupied side so the second line can take a clear outside bend.
+      const overlap = count && (stem === base && lane !== 0 || second && lane === 0 && base - start < TIMELINE_LINK_HIT_WIDTH)
+      const cost = (overlap ? right - left : 0) + (Math.abs(stem - x) + Math.abs(stem - targetX)) / 2 + (crowded ? reach : 0) + (count ? reach : 0)
       return { base, count, stem, cost, inset: paired && lane % 2 === 0 ? 6 : 3.5 }
     }
     const before = choice(-1), after = choice(1)
@@ -58,41 +62,54 @@ export function timelineClipRouter(left: number, right: number, occupied: Timeli
       : (Math.abs(difference) < 1 ? message : difference < 0) ? after : before
     previousRight = Math.max(previousRight, x, turn.stem)
     uses.set(turn.base, turn.count + 1)
-    return timelineClipRoute(x, from, to, turn.stem, message, turn.inset, targetSeam)
+    return timelineClipRoute(x, from, to, turn.stem, message, turn.inset, targetSeam, targetX, reverse)
   }
 }
 
-// Only the stem moves. Both tips remain at the event time. Approach the
+// Each tip stays at its own fact time. Approach the
 // receiving clip at an angle so the arrow points into it, not along its edge.
 function timelineClipRoute(x: number, from: number, to: number, stem: number,
-  message: boolean, offset: number, targetSeam?: number) {
-  const outgoing = { x, y: from }, incoming = { x, y: to }
+  message: boolean, offset: number, targetSeam: number | undefined, targetX: number, reverse: boolean) {
+  const outgoing = { x, y: from }, incoming = { x: targetX, y: to }
   const dy = Math.sign(to - from), height = Math.abs(to - from)
   const side = Math.sign(stem - x)
   const join = x + side * shoulder, inset = dy * Math.min(offset, height / 3)
   // A receipt can sit above the captions of its neighbours. Finish the
   // horizontal run in the seam, then turn toward that receipt alone.
-  const head = { x: join, y: targetSeam ?? to - inset }
+  const approach = Math.sign(stem - targetX) || side
+  const run = Math.abs(stem - targetX)
+  const head = { x: targetX + approach * Math.min(shoulder, run * shoulder / reach), y: targetSeam ?? to - inset }
   const segments: RelationSegment[] = []
-  if (Math.abs(head.y - from) < 2 * radius + Math.abs(inset)) {
+  const shallow = Math.abs(head.y - from) < 2 * radius + Math.abs(inset)
+  const across = shallow && Math.abs(targetX - x) >= 2 * reach
+  if (across) {
+    const travel = Math.sign(targetX - x)
+    segments.push({ end: { x: x + travel * shoulder, y: from + inset } },
+      { end: { x: targetX - travel * shoulder, y: head.y } })
+  } else if (shallow) {
     segments.push({ end: head, controls: [{ x: x + side * 17, y: from }, { x: x + side * 17, y: head.y - dy * 2 }] })
   } else {
     const corner = stem - side * radius
+    const turn = Math.min(radius, Math.abs(stem - head.x))
+    const exit = stem - approach * turn
     const first = from + inset, last = head.y
     const step = dy * radius
     segments.push({ end: { x: join, y: first } })
     if (corner !== join) segments.push({ end: { x: corner, y: first } })
     segments.push(
       { end: { x: stem, y: first + step }, controls: [{ x: stem - side * 2, y: first }, { x: stem, y: first + dy * 2 }] },
-      { end: { x: stem, y: last - step } },
-      { end: { x: corner, y: last }, controls: [{ x: stem, y: last - dy * 2 }, { x: stem - side * 2, y: last }] })
-    if (corner !== join) segments.push({ end: head })
+      { end: { x: stem, y: last - dy * turn } },
+      { end: { x: exit, y: last }, controls: [{ x: stem, y: last - dy * turn * .4 }, { x: stem - approach * turn * .4, y: last }] })
+    if (exit !== head.x) segments.push({ end: head })
   }
   segments.push({ end: incoming })
+  const left = Math.min(stem, x, targetX), right = Math.max(stem, x, targetX)
+  const terminal = (start: boolean) => relationTerminal(outgoing, segments, shoulder, start)
   return {
+    badge: { x: across ? (x + targetX) / 2 : stem, y: (from + (targetSeam ?? to)) / 2 },
     outgoing, incoming, path: relationPathData(outgoing, segments),
-    terminals: message ? relationTerminal(outgoing, segments, shoulder, false) : '',
-    length: height + 2 * Math.abs(stem - x),
-    bounds: { x: Math.min(stem, x) - 5, y: Math.min(from, to) - 5, width: Math.abs(stem - x) + 10, height: height + 10 }
+    terminals: message ? terminal(false) + (reverse ? ' ' + terminal(true) : '') : '',
+    length: height + Math.abs(stem - x) + Math.abs(stem - targetX),
+    bounds: { x: left - 5, y: Math.min(from, to) - 5, width: right - left + 10, height: height + 10 }
   }
 }

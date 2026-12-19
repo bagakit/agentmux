@@ -196,7 +196,7 @@ export function composerReferenceNodes(onActivate: ((reference: ComposerSemantic
   }), Node.create({
     name: 'pastedImage', group: 'inline', inline: true, atom: true, selectable: true,
     addAttributes() { return { text: { default: '' }, path: { default: '' } } },
-    renderHTML({ node }) { return ['span', { 'data-pasted-image': node.attrs.path }, node.attrs.text] },
+    renderHTML({ node }) { return ['span', { 'data-pasted-image': node.attrs.path }, expandSemanticReferences(node.attrs.text)] },
     renderText({ node }) { return node.attrs.text },
     addNodeView() {
       return ReactNodeViewRenderer(props => <ComposerImage {...props} readImage={readPastedImage} />)

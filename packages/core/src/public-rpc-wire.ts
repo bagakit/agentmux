@@ -42,9 +42,11 @@ export class AgentMuxRpcDispatcher {
     for (const method of [...Object.keys(AGENTMUX_RPC_CONTROL_METHODS), ...Object.keys(AGENTMUX_RPC_NATIVE_METHODS)] as AgentMuxRpcMethod[]) {
       this.server.addMethodAdvanced(method, async (request, channel) => {
         try {
-          const { caller, runtimeFence, acceptSnapshotEncoding, ...params } = rpcRecord(request.params ?? {})
+          const { caller, runtimeFence, acceptSnapshotEncoding, acceptMessageRunIds, ...params } = rpcRecord(request.params ?? {})
           if (acceptSnapshotEncoding !== undefined && (acceptSnapshotEncoding !== 'gzip' || !terminalSnapshotStream(method, params)))
             throw new AgentMuxError('Snapshot encoding requires a terminal subscription.', 'INVALID_CONTROL_REQUEST')
+          if (acceptMessageRunIds !== undefined && (acceptMessageRunIds !== true || method !== 'message.events'))
+            throw new AgentMuxError('Message Run references require a message event reader.', 'INVALID_CONTROL_REQUEST')
           const context: AgentMuxRpcCallContext = { signal: channel.signal, afterResponse: channel.afterResponse, responseId: request.id ?? null,
             ...(channel.openingSignal ? { openingSignal: channel.openingSignal } : {}),
             ...(channel.assertCurrent ? { assertCurrent: channel.assertCurrent } : {}),
@@ -124,6 +126,12 @@ export class AgentMuxRpcDispatcher {
               await drain()
               if (!pendingFailure && !channel.signal.aborted) await sub.start?.()
             })
+          } else if (method === 'message.events' && !acceptMessageRunIds) {
+            // Strict older peers reject unfamiliar reference keys. Keep this projection
+            // at the wire edge so the owner and current readers share one journal read.
+            const page = await this.service.call(method, params as AgentMuxRpcParams<typeof method>, context)
+            result = { ...page, events: page.events.map(event => ({ ...event,
+              messages: event.messages.map(({ senderRunId: _sender, recipientRunId: _recipient, ...original }) => original) })) }
           } else result = await this.service.call(method, params as AgentMuxRpcParams<typeof method>, context)
           const response = Object.hasOwn(request, 'id') ? { jsonrpc: '2.0' as const, id: request.id!, result } : null
           if (response) rpcEncode(response)

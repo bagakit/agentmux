@@ -636,13 +636,24 @@ function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source
     ? (record: ConversationRecord) => focusFilmFrames(record, trackHost, originalSource) : undefined,
   [trackHost, observing, originalSource])
   const selectCues = useMemo(() => createFocusClipSelector(framesFor), [sessionId, framesFor])
-  const compactCues = useObservedAppStore('timeTrack', observing, scope, state =>
+  const compact = useObservedAppStore('timeTrack', observing, scope, state =>
     needsCues && !nativeMessages && context && localIdentity && canonicalSessionId
-      ? selectCues(focusTimelineForSession(state.timelines[sessionId], canonicalSessionId)) : EMPTY_CLIP_CUES)
+      ? selectCues(focusTimelineForSession(state.timelines[sessionId], canonicalSessionId)) : undefined)
+  const localClips = useMemo(() => needsCues && !nativeMessages
+    ? context?.access ? selectCues(focusTimelineForSession(timeline, canonicalSessionId)) : compact
+    : undefined, [needsCues, nativeMessages, context?.access, selectCues, timeline, timeline?.revision, timeline?.items, timeline?.stream, canonicalSessionId, compact])
+  const directInputs = useMemo(() => {
+    if (!nativeMessages) return localClips?.inputs
+    const inputs = trackRecords.flatMap(record => {
+      const direct = conversationMessageEvidence(record).directMessage
+      return direct && record.recordedAt != null ? [{ ...direct, recipientSessionId: record.agentSessionId, at: record.recordedAt }] : []
+    })
+    return inputs.length ? JSON.stringify(inputs) : undefined
+  }, [nativeMessages, trackRecords, localClips])
   const cues = useMemo(() => nativeMessages
     ? focusClipCues(trackRecords, canonicalSessionId ?? sessionId, framesFor)
-    : !needsCues ? EMPTY_CLIP_CUES : context?.access ? selectCues(focusTimelineForSession(timeline, canonicalSessionId)) : compactCues,
-  [needsCues, nativeMessages, trackRecords, canonicalSessionId, sessionId, context?.access, selectCues, timeline, timeline?.revision, timeline?.items, timeline?.stream, compactCues, framesFor])
+    : localClips?.cues ?? EMPTY_CLIP_CUES,
+  [nativeMessages, trackRecords, canonicalSessionId, sessionId, framesFor, localClips])
   const messagesById = useMemo(() => nativeMessages && focusMessageCues(cues), [cues, nativeMessages])
   const keyframes = useKeyframes(needsCues && !originalSource && observing && trackHost === 'local' && canonicalSessionId
     ? 'terminal:' + canonicalSessionId : undefined)
@@ -744,7 +755,9 @@ function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source
   const liveLabel = working && !work && !workIntervals.some(item => item.segment.end === 'current')
     ? `${currentStateLabel} · Work start unknown` : currentStateLabel
   const currentFact = `Run alive · ${liveLabel} · Run start unknown`
-  return <div className="recent-focus__track" data-branch-depth={row.branch?.depth} data-clips-deferred={skipped || undefined} data-focus-timeline-id={sessionId} data-focus-timeline-key={context ? focusContextIdentityKey(context.hostId, sessionId) : undefined} data-focus-current={selected || undefined} data-history-only={!context ? 'true' : undefined}>
+  const firstWorkAt = workHistory.coverage.gaps || workHistory.coverage.truncated || retainedWork?.trimmed
+    ? undefined : workHistory.segments[0]?.startAt ?? entered
+  return <div className="recent-focus__track" data-direct-inputs={directInputs} data-first-work-at={firstWorkAt} data-branch-depth={row.branch?.depth} data-clips-deferred={skipped || undefined} data-focus-timeline-id={sessionId} data-focus-timeline-key={context ? focusContextIdentityKey(context.hostId, sessionId) : undefined} data-focus-current={selected || undefined} data-history-only={!context ? 'true' : undefined}>
     {(segments.length > 0 || messageGroups.length > 0 || gapPosition !== undefined) && <TimelineBand>
       {segments.length > 0 && <path data-band="visits" d={segments.map(({ left, width }) =>
         width ? `M${left} 14h${width}` : `M${left} 12v4`).join('')} />}

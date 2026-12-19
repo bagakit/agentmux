@@ -16,7 +16,8 @@ type RingCenter = { x: number; y: number }
 export type { FocusMessageConnection }
 export type FocusCardConnection = FocusCreationEdge | FocusMessageConnection
 export type Connection = FocusCardConnection & Pick<FocusCardLink, 'path' | 'length' | 'terminals' | 'bounds'> & {
-  outgoing: RingCenter; incoming: RingCenter; timelineAt?: number; clips?: { from: HTMLElement; to: HTMLElement; height: number }
+  outgoing: RingCenter; incoming: RingCenter; timelineAt?: number; timelineToAt?: number; badge?: RingCenter
+  clips?: { from: HTMLElement; to: HTMLElement; height: number }
 }
 type ConnectionPreview = { edge: Connection; x: number; y: number; placement: 'right-start' | 'top' }
 
@@ -73,7 +74,22 @@ function CreationDistance({ path, hops }: { path: string; hops: number }) {
   return <text ref={label} aria-hidden="true" className="focus-creation-hops">{hops} 跳</text>
 }
 
-function CardConnectionHint({ edge, x, y, placement, eventTime }: ConnectionPreview & { eventTime?: string | undefined }) {
+type FormatTime = (at: number) => string
+
+function timelineDetails(edge: FocusMessageConnection, time: FormatTime) {
+  const lines = messageDirections(edge)
+  const members = edge.members ?? []
+  for (const { message, target } of members.slice(0, 6)) {
+    if (members.length === 1 && target.kind === 'concurrent') continue
+    const label = { input: 'Input', delivered: 'Delivered', submitted: 'Notification submitted', concurrent: 'Working' }[target.kind]
+    const sender = message.from === edge.from ? edge.sender : edge.recipient
+    lines.push(`${sender} · ${time(message.at)} → ${label} ${time(target.at)}`)
+  }
+  if (members.length > 6) lines.push(`+${members.length - 6} more · Zoom in for individual arrows`)
+  return [...lines, edge.coverage].join('\n')
+}
+
+function CardConnectionHint({ edge, x, y, placement, formatEventTime }: ConnectionPreview & { formatEventTime?: FormatTime | undefined }) {
   // A stem can be several minutes away from the event under the pointer.
   // Leave the two captions visible and let the hint flip below both lanes.
   if (edge.clips) placement = 'top'
@@ -87,8 +103,11 @@ function CardConnectionHint({ edge, x, y, placement, eventTime }: ConnectionPrev
   const anchorY = outside && placement === 'top' ? top : y
   const anchorWidth = outside && placement === 'right-start' ? right - left : 1
   const anchorHeight = outside && placement === 'top' ? bottom - top : 1
-  const detail = edge.kind === 'communication' ? [...messageDirections(edge), edge.coverage].join('\n')
-    : edge.kind === 'path' ? focusPathDetail(edge.via) : connectionLabel(edge)
+  const time = formatEventTime ?? String
+  const eventTime = edge.timelineAt !== undefined && formatEventTime ? formatEventTime(edge.timelineAt) : undefined
+  const detail = edge.kind === 'communication' ? timelineDetails(edge, time)
+    : edge.kind === 'path' ? focusPathDetail(edge.via) : edge.timelineToAt !== undefined && edge.timelineAt !== edge.timelineToAt
+      ? connectionLabel(edge) + '\nFirst work · ' + time(edge.timelineToAt) : connectionLabel(edge)
   const title = edge.kind === 'path' ? collaborationPathTitle(edge.via.hops) : COLLABORATION_LABELS[edge.kind]
   const tooltip = useWorkbenchNameTooltip(eventTime ? title + ' · ' + eventTime : title, detail, false, { placement, pointerPassThrough: true })
   const show = useRef(tooltip.showFor)
@@ -239,6 +258,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
     {paths.map(edge => {
       const { from, to, path } = edge
       const message = edge.kind === 'communication'
+      const count = message && edge.members && edge.members.length > 1 ? edge.members.length : undefined
       const arrow = `${markerId}-${edge.kind}`
       const usableLength = edge.length - (hasReturnArrow(edge) ? FOCUS_RELATION_ARROW_LENGTH + 2 : 0)
       const { stroke, strokeDasharray } = focusRelationStroke(edge.kind, usableLength)
@@ -253,6 +273,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
         <path className="focus-creation-hit" d={path} />
         <path data-relation-line={edge.kind} {...(timeline
           ? { 'data-timeline-relation': edge.kind, 'data-timeline-from': from, 'data-timeline-to': to, 'data-timeline-at': edge.timelineAt,
+            'data-timeline-to-at': edge.timelineToAt, 'data-timeline-count': count,
             'data-timeline-message-id': message ? edge.origin?.message?.messageId : undefined }
           : message ? { 'data-focus-message-from': from, 'data-focus-message-to': to }
             : { 'data-focus-creation-from': from, 'data-focus-creation-to': to })}
@@ -261,6 +282,10 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
         {!timeline && edge.kind === 'path' ? <CreationDistance path={path} hops={edge.via.hops} /> : null}
         {edge.terminals ? <path className="focus-message-terminal" d={edge.terminals} aria-hidden="true" /> : null}
         {edge.timelineAt !== undefined && <circle className="recent-focus__connection-source" cx={edge.outgoing.x} cy={edge.outgoing.y} r={2.4} aria-hidden="true" />}
+        {count && edge.badge && <g className="recent-focus__connection-count" aria-hidden="true" transform={`translate(${edge.badge.x} ${edge.badge.y})`}>
+          <rect x={count > 9 ? -11 : -7} y={-6} width={count > 9 ? 22 : 14} height={12} rx={5} />
+          <text textAnchor="middle" dy=".34em">{count}</text>
+        </g>}
         {active === edge && (!message || edge.timelineAt !== undefined) ? <path className="focus-creation-pulse" d={path} pathLength="100" /> : null}
       </g>
     })}
@@ -272,7 +297,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
         cx={center.x} cy={center.y} r={ringRadius(message)} aria-hidden="true" />
     })}
     {active && preview ? <CardConnectionHint key={relationKey(active)} edge={active}
-      eventTime={active.timelineAt !== undefined ? formatEventTime?.(active.timelineAt) : undefined}
+      formatEventTime={formatEventTime}
       x={preview.x} y={preview.y} placement={preview.placement} /> : null}
   </svg>
 }

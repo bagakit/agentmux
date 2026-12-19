@@ -96,7 +96,7 @@ export function FocusRelationScope({ creations, contexts, selected, cards, runti
           : originalCards.runtimes.get(JSON.stringify([runtimeId, id]))
         if (!peer) continue
         const counts: Counts = peers.get(peer) ?? { incoming: 0, outgoing: 0, messages: [] }
-        // Delivery, notification and replay never date a link. Keep the
+        // Only an original message can date the sending clip. Keep the
         // original identity even when several messages share a card pair.
         const originals = evidence.events.filter(event => event.kind === 'message')
         const event = originals.length === 1 ? originals[0] : undefined
@@ -104,7 +104,19 @@ export function FocusRelationScope({ creations, contexts, selected, cards, runti
         if (event?.at != null && Number.isFinite(event.at) && ref?.messageId === evidence.message.messageId &&
             ref.senderSessionId === senderSessionId && ref.recipientSessionId === recipientSessionId &&
             ref.senderRuntimeId === senderRuntimeId && ref.recipientRuntimeId === recipientRuntimeId) {
-          counts.messages.push({ key: evidence.id, messageId: ref.messageId, at: event.at, senderSessionId, recipientSessionId,
+          // A submission dates the notification, not consumption. Never use a
+          // delivery alone, a failed attempt or an unrelated batch member.
+          const receipts = evidence.events.filter(e => e.sequence > event.sequence && e.at != null && Number.isFinite(e.at) &&
+            e.at >= event.at! && (e.kind === 'a2a-notification-result' && e.state === 'submitted' ||
+              e.kind === 'delivery' && e.state === 'delivered') && e.messages.some(m => m.messageId === ref.messageId &&
+              m.senderSessionId === senderSessionId && m.recipientSessionId === recipientSessionId &&
+              m.senderRuntimeId === senderRuntimeId && m.recipientRuntimeId === recipientRuntimeId))
+          const submitted = receipts.filter(e => e.kind === 'a2a-notification-result')
+          const candidates = submitted.length ? submitted : receipts
+          const arrival = candidates.length === 1 ? candidates[0] : undefined
+          counts.messages.push({ ...(arrival && { arrival: { at: arrival.at!, kind: submitted.length ? 'submitted' : 'delivered' } }),
+            ...(ref.senderRunId && { senderRunId: ref.senderRunId }), ...(ref.recipientRunId && { recipientRunId: ref.recipientRunId }),
+            key: evidence.id, messageId: ref.messageId, at: event.at, senderSessionId, recipientSessionId,
             from: outgoing ? ownCard : focusContextIdentityKey(peer.hostId, peer.id) })
         }
         counts[outgoing ? 'outgoing' : 'incoming']++
