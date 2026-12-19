@@ -149,7 +149,7 @@ export function MobileGoalAlignment({ client, goal, updated, openDiscussion, beg
   const unresolved = discussions.filter(item => !owner.goalIntentRunning(item.operationId))
   return <section className="mobile-goal-alignment" aria-label="目标确认与讨论">
     {needsRead && <Button type="button" disabled={pending.includes('read')} onClick={() => void readCurrent()}>读取当前提案与报告</Button>}
-    {!conclusion.closed && !alignment?.confirmedAt && alignment && !confirmIssue && acknowledgementAvailable && <Button type="button" variant="primary" className="mobile-goal-decision" onClick={() => void invoke('goal.confirm', { goalId: goal.id, expectedRevision: alignment.revision })}>确认当前目标</Button>}
+    {!conclusion.closed && !alignment?.confirmedAt && alignment && !confirmIssue && acknowledgementAvailable && <Button type="button" {...(!deciding ? { variant: 'primary' as const, className: 'mobile-goal-decision' } : {})} onClick={() => void invoke('goal.confirm', { goalId: goal.id, expectedRevision: alignment.revision })}>确认当前目标</Button>}
     {!conclusion.closed && confirmIssue && alignment && <p>目标待明确：{confirmIssue}</p>}
     {unresolved.map(item => <details key={item.operationId}><summary>{discussionLabels[item.mode]}尚未确认</summary>
       <p>继续时会核对同一次请求。若之前没有发出，Mac 可能会提交这次请求。</p><pre>{JSON.stringify(item, null, 2)}</pre>
@@ -158,7 +158,7 @@ export function MobileGoalAlignment({ client, goal, updated, openDiscussion, beg
     {verifyFirst && <><p>工单已通过，建议先在目标讨论中核对整体结果。</p>
       {discussionButton('grounding', '请求核对整体结果', acknowledgementAvailable)}</>}
     {alignment && grounding && gapIssue === null && !conclusion.closed && goal.status !== 'done' && acknowledgementAvailable && <Button type="button" {...(!verifyFirst && !handoff && !deciding ? { variant: 'primary' as const, className: 'mobile-goal-decision' } : {})} onClick={() => void invoke('goal.accept', { goalId: goal.id, expectedAlignmentRevision: alignment.revision, expectedSubmissionId: grounding.submissionId, acceptGaps: grounding.checks.some(check => check.outcome === 'gap'), finish: true, expectedWorkRound: goal.workRound ?? 0 })}>{accepted ? '结束目标' : grounding.checks.some(check => check.outcome === 'gap') ? '接受差距并结束目标' : '接受并结束目标'}</Button>}
-    {accepted && <p>{grounding?.unknownDecision ? '已结案，仍有未核实结果。' : goal.status === 'done' ? '已验收，目标已结束。' : '已验收，目标仍开放。'}</p>}
+    {accepted && conclusion.kind !== 'accepted-open' && <p>{grounding?.unknownDecision ? '已结案，仍有未核实结果。' : '已验收，目标已结束。'}</p>}
     {!accepted && alignment && grounding && !acceptIssue && acknowledgementAvailable && <Button type="button" onClick={() => void invoke('goal.accept', { goalId: goal.id, expectedAlignmentRevision: alignment.revision, expectedSubmissionId: grounding.submissionId, acceptGaps: false })}>接受当前结果</Button>}
     {!accepted && alignment && grounding && acceptIssue && gapIssue === null && acknowledgementAvailable && <Button type="button" onClick={() => void invoke('goal.accept', { goalId: goal.id, expectedAlignmentRevision: alignment.revision, expectedSubmissionId: grounding.submissionId, acceptGaps: true })}>接受结果并保留差距</Button>}
     {acceptIssue && grounding && !accepted && <><p>结果待核对：{acceptanceSummary}</p><details><summary>查看核对原因</summary><p>{acceptIssue}</p></details></>}

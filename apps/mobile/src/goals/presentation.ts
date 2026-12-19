@@ -13,7 +13,7 @@ const reviewLabels = {
   'mote-verifying': '已交给 Mote 核验', 'handoff-unconfirmed': '交给 Mote 的请求待确认',
   'awaiting-report': '待出结果报告', 'awaiting-evidence': '结果待核验', 'awaiting-acceptance': '结果待接受', accepted: '结果已接受' }
 type ReviewGoal = Pick<AgentMuxRpcGoal, 'alignment' | 'grounding' | 'status' | 'closures' | 'resultScope' | 'closeoutHandoff' | 'decisionRequests'>
-export function mobileGoalConclusion(goal: ReviewGoal): string {
+export function mobileGoalResult(goal: ReviewGoal): string {
   const conclusion = goalConclusion(goal)
   if (conclusion.kind === 'closed') return '已结案'
   if (conclusion.kind === 'accepted-open') return '结果已接受，Goal 仍开放'
@@ -21,9 +21,26 @@ export function mobileGoalConclusion(goal: ReviewGoal): string {
   if (conclusion.kind === 'finished-unverified') return mobileGoalClosedUnverified
   if (conclusion.kind === 'finished-with-gaps') return '已验收完成，保留差距'
   if (conclusion.closed) return mobileGoalStatus[goal.status]
-  if (pendingGoalDecision(goal)) return '待你决定'
-  const { step } = goalReviewFacts(goal)
-  return step ? reviewLabels[step] : mobileGoalStatus[goal.status]
+  const { step, planReview } = goalReviewFacts(goal)
+  const result = step === 'awaiting-decision' ? planReview : step
+  return result ? reviewLabels[result] : mobileGoalStatus[goal.status]
+}
+export function mobileGoalDecisionState(operationId?: string, checked?: string) {
+  const retry = operationId !== undefined && operationId === checked
+  return { retry, heading: retry ? '可重试提交' : operationId ? '决定待核对' : reviewLabels['awaiting-decision'] }
+}
+export function mobileGoalQuestion(goal: ReviewGoal & Pick<AgentMuxRpcGoal, 'id'>,
+  submissions?: ReadonlyMap<string, { goalId: string; operationId: string }>, checked?: string): string | undefined {
+  const request = pendingGoalDecision(goal)
+  if (!request) return
+  const intent = submissions?.get(request.id)
+  const { heading } = mobileGoalDecisionState(intent?.goalId === goal.id ? intent.operationId : undefined, checked)
+  return `${heading} · ${request.question}`
+}
+export function mobileGoalConclusion(goal: ReviewGoal & Pick<AgentMuxRpcGoal, 'id'>): string {
+  const question = mobileGoalQuestion(goal)
+  const result = mobileGoalResult(goal)
+  return question ? `${question}（在 Goals 中查看选项） · ${result}` : result
 }
 export const mobileGoalOutcome = { met: 'Agent 报告已达成', gap: '仍有差距', unknown: '结果未知' }
 
@@ -38,7 +55,7 @@ export function mobileGoalReport(goal: ReviewGoal) {
     : grounding.acceptedAt !== null ? '已验收'
     : goalConclusion(goal).closed ? '结果未验收'
     : alignment.confirmedAt === null ? '目标待确认'
-    : step === 'verify-scope' || step === 'awaiting-decision' || step === 'mote-verifying' || step === 'handoff-unconfirmed' ? reviewLabels[step]
+    : step === 'verify-scope' || step === 'mote-verifying' || step === 'handoff-unconfirmed' ? reviewLabels[step]
     : ready ? '结果可供验收' : '结果待核验'
   return { status, outcome: (check: NonNullable<typeof grounding>['checks'][number]) =>
     tickets.has(check.criterionId) ? '仅有工单证据' : mobileGoalOutcome[check.outcome] }

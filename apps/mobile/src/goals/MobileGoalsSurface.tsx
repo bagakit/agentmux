@@ -1,9 +1,9 @@
-import { goalConclusion } from '@agentmux/demand/goals'
+import { goalConclusion, pendingGoalDecision } from '@agentmux/demand/goals'
 import { demandAgentReferenceLabel } from '@agentmux/demand/relations'
-import { MobileAvatarNoticeOutlet, MobileNotice, MobileNoticeScope } from '../notices/MobileNotice'
+import { MobileAvatarNoticeOutlet, MobileNotice, MobileNoticeScope, useMobileNotices } from '../notices/MobileNotice'
 import { formatMobileTime, withMobileTime } from '../presentation/time'
-import { mobileGoalStatus as statuses, mobileGoalConclusion, mobileGoalReport } from './presentation'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { mobileGoalStatus as statuses, mobileGoalQuestion, mobileGoalResult, mobileGoalReport } from './presentation'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import goalsCompanions from '@agentmux/client-ui/brand/illustrations/goals/goals-companions-header.png'
@@ -21,6 +21,7 @@ import { MobileGoalActions } from './MobileGoalActions'
 import { MobileGoalLinks } from './MobileGoalLinks'
 import { MobileGoalSessions } from './MobileGoalSessions'
 import { MobileGoalAlignment } from './MobileGoalAlignment'
+import { MobileGoalDecision, reconcileGoalAnswers, type MobileGoalDecisionCheck } from './MobileGoalDecision'
 import { MobileGoalEvidence } from './MobileGoalEvidence'
 import type { MobileObjectIdentity } from '../navigation/MobileIdentity'
 import { getDeviceWorkface } from '../recovery/device-workface'
@@ -49,6 +50,9 @@ type Decisions = AgentMuxRpcResult<'goal.decisions'>['decisions']
 
 /** The original Goal owner supplies all facts and validates all mutations. */
 export function MobileGoalsSurface({ client, connected, visible, wide = false, openSession, onBackChange, initialContext, context: presentedContext, onContextChange, copyText }: MobileGoalsSurfaceProps) {
+  const notices = useMobileNotices()
+  const owner = getDeviceWorkface()
+  useSyncExternalStore(owner.subscribeGoalIntents, owner.goalIntentRevision)
   const [createOpen, setCreateOpen] = useState(false)
   const [goals, setGoals] = useState<AgentMuxRpcGoal[] | null>(null)
   const [listStatus, setListStatus] = useState<string | null>(null)
@@ -76,6 +80,11 @@ export function MobileGoalsSurface({ client, connected, visible, wide = false, o
   const [details, setDetails] = useState<Record<string, AgentMuxRpcGoal>>({})
   const [detailScopes, setDetailScopes] = useState<Record<string, MobileGoalDraftScope | null>>({})
   const listScope = useRef<MobileGoalDraftScope | null>(null)
+  const submissions = new Map(listScope.current ? owner.snapshotGoalAnswers(listScope.current).map(intent => [intent.decisionId, intent]) : [])
+  const [checkedAnswers, setCheckedAnswers] = useState<Record<string, string | undefined>>({})
+  const onChecked = useCallback((goalId: string, operationId?: string) => {
+    setCheckedAnswers(previous => previous[goalId] === operationId ? previous : { ...previous, [goalId]: operationId })
+  }, [])
   const source = () => mobileGoalDraftSource(client, getDeviceWorkface())
   const readScope = (before: ReturnType<typeof source>) => {
     const after = source()
@@ -128,11 +137,22 @@ export function MobileGoalsSurface({ client, connected, visible, wide = false, o
       const epoch = factEpoch.current.goals[selected] ?? 0
       try {
         const before = source()
+        const recordId = owner.recordIdentity()
         const result = await client.forwardRpc!('goal.inspect', { goalId: selected })
         if (!live || epoch !== (factEpoch.current.goals[selected] ?? 0)) return
-        if (result.goal) { const scope = readScope(before); setDetails(values => ({ ...values, [result.goal!.id]: result.goal! })); setDetailScopes(values => ({ ...values, [result.goal!.id]: scope })); setDetailIssue('') }
+        const goal = result.goal
+        if (owner.recordIdentity() !== recordId) throw new Error('读取期间设备工作面已变化')
+        if (goal && goal.id === selected) {
+          const scope = readScope(before)
+          setDetails(values => ({ ...values, [selected]: goal }))
+          setDetailScopes(values => ({ ...values, [selected]: scope }))
+          setDetailIssue('')
+          if (scope) void reconcileGoalAnswers(goal, scope, recordId).catch(error => {
+            if (live && epoch === (factEpoch.current.goals[selected] ?? 0)) setDetailIssue(`核对本机决定失败：${message(error)}`)
+          })
+        }
         else setDetailIssue('Mac 上没有找到这个目标，可以刷新核对。')
-      } catch (error) { if (live) setDetailIssue(`读取详情失败：${message(error)}。已读正文与草稿保留，可刷新重试。`) }
+      } catch (error) { if (live) setDetailIssue(`读取详情失败：${message(error).replace(/。+$/, '')}。已读正文与草稿保留，可刷新重试。`) }
       finally { pending = false }
     }
     void read()
@@ -141,9 +161,9 @@ export function MobileGoalsSurface({ client, connected, visible, wide = false, o
     document.addEventListener('visibilitychange', foreground)
     void client.forwardRpc('goal.decisions', { goalId: selected }).then(result => {
       if (live) { setDecisions(values => ({ ...values, [selected]: result.decisions })); setDecisionIssue('') }
-    }).catch(error => { if (live) setDecisionIssue(`读取决策记录失败：${message(error)}。可刷新重试。`) })
+    }).catch(error => { if (live) setDecisionIssue(`读取决策记录失败：${message(error).replace(/。+$/, '')}。可刷新重试。`) })
     return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', foreground) }
-  }, [client, connected, detailVisible, selected, revision])
+  }, [client, connected, detailVisible, selected, revision, owner])
   const choose = (goal: AgentMuxRpcGoal, scope = listScope.current) => { select(goal.id); setDetails(values => ({ ...values, [goal.id]: goal })); setDetailScopes(values => ({ ...values, [goal.id]: scope })); setDetailIssue(''); setDecisionIssue('') }
   const updated = (goal: AgentMuxRpcGoal, fields: Array<keyof AgentMuxRpcGoal>) => {
     factEpoch.current.list += 1
@@ -177,8 +197,8 @@ export function MobileGoalsSurface({ client, connected, visible, wide = false, o
           else setLookupIssue('没有找到这个 Goal ID。')
         }).catch(error => { if (sequence === lookupRead.current && epoch === (factEpoch.current.goals[goalId] ?? 0)) setLookupIssue(`读取目标失败：${message(error)}。可以重试。`) })
       }}><label>Goal ID<TextInput aria-label="打开 Goal ID" value={lookup} onChange={event => setLookup(event.target.value)} required /></label><button>打开指定目标</button></form>{lookupIssue && <MobileNotice identity={[lookup,lookupIssue]} role="status">{lookupIssue}</MobileNotice>}</div></details></>}{visible && <MobileAvatarNoticeOutlet header />}<button className="mobile-icon-button mobile-goals-refresh" aria-label="刷新目标" title="刷新目标" onClick={() => refresh(value => value + 1)}><SemanticIcon name="action.refresh" size={18} /><span className="mobile-visually-hidden">刷新目标</span></button></div></header>
-    <div className="mobile-goals-notices">{!connected && <MobileNotice owner={client} identity={[connected]} role="status">连接暂不可用，已读目标与草稿保留；可刷新核对。</MobileNotice>}
-    {!client?.forwardRpc && <MobileNotice owner={client} role="status">Mac 上的目标服务暂不可用，已读目标仍可查看。</MobileNotice>}
+    <div className="mobile-goals-notices">{!connected && !notices && <MobileNotice owner={client} identity={[connected]} role="status">连接暂不可用，已读目标与草稿保留。</MobileNotice>}
+    {connected && !client?.forwardRpc && <MobileNotice owner={client} role="status">Mac 上的目标服务暂不可用，已读目标仍可查看。</MobileNotice>}
     {issue && <MobileNotice identity={[issue]} role="status">{issue}</MobileNotice>}
     {goals?.length === 1000 && <MobileNotice identity={[goals?.length]} role="status">目录只读到前 1000 个目标，搜索只覆盖这些；其他目标可按 Goal ID 打开。</MobileNotice>}</div>
     {!selected && !discussionTab && <section className={`mobile-goals-start ${confirmedEmpty ? 'mobile-goals-start--empty' : 'mobile-goals-start--compact'}`} aria-label="目标工坊">
@@ -205,9 +225,21 @@ export function MobileGoalsSurface({ client, connected, visible, wide = false, o
       <div className="mobile-goals-filters"><TextInput aria-label="搜索目标" placeholder="搜索目标或项目" value={query} onChange={event => setQuery(event.target.value)} />
         <select aria-label="筛选工作状态" value={status} onChange={event => setStatus(event.target.value)}><option value="">全部状态</option>{AGENTMUX_DEMAND_STATUSES.map(value => <option key={value} value={value}>{statuses[value]}</option>)}</select></div>
       {goals === null ? <p>目标列表尚未确认。</p> : <>
-        <ul className="mobile-goals-list">{(visibleGoals ?? []).map(goal => <li key={goal.id}>
-          <button aria-current={selected === goal.id ? 'true' : undefined} onClick={() => choose(goal)}><SemanticIcon name="object.goal" size={24} /><div className="mobile-goal-row-copy"><strong>{goal.title || '待定义目标'}</strong><span>{goal.projectName ?? goal.projectId ?? '未分配项目'} · {mobileGoalConclusion(goal)}</span><small>{goal.description}</small></div><SemanticIcon name="navigation.submenu" size={16} /></button>
-        </li>)}</ul>
+        <ul className="mobile-goals-list">{(visibleGoals ?? []).map(goal => {
+          const question = mobileGoalQuestion(goal, submissions, checkedAnswers[goal.id])
+          return <li key={goal.id}>
+            <button aria-current={selected === goal.id ? 'true' : undefined} onClick={() => choose(goal)}>
+              <SemanticIcon name="object.goal" size={24} />
+              <div className="mobile-goal-row-copy">
+                <strong>{goal.title || '待定义目标'}</strong>
+                <span className="mobile-goal-row-meta"><bdi>{goal.projectName ?? goal.projectId ?? '未分配项目'}</bdi> · {mobileGoalResult(goal)}</span>
+                {question && <span className="mobile-goal-row-question" dir="auto">{question}</span>}
+                <small>{goal.description}</small>
+              </div>
+              <SemanticIcon name="navigation.submenu" size={16} />
+            </button>
+          </li>
+        })}</ul>
         {!goals.length && !confirmedEmpty && <p>{status || query ? '已读列表中没有匹配的目标。可清除搜索或筛选。' : listStatus ? '上次筛选没有匹配的目标，当前列表尚未确认。' : '上次读取没有目标，可刷新核对。'}</p>}
         {!!goals.length && !visibleGoals?.length && <p>已读列表中没有匹配的目标。可清除搜索或筛选。</p>}
       </>}
@@ -215,8 +247,14 @@ export function MobileGoalsSurface({ client, connected, visible, wide = false, o
     </div>
     </MobileWorkfacePane>
     <MobileWorkfacePane className="mobile-goals-work" ref={workPane} pane="content" presentation={panes.content} tabIndex={-1} role="region" aria-label="目标工作面">
-    {[...new Set([...Object.keys(details), ...(selected ? [selected] : [])])].map(id => { const detail = details[id]; return <div className="mobile-workface-readable" key={id} hidden={selected !== id || !!discussionTab}>{selected === id && [detailIssue, decisionIssue].filter(Boolean).map((value, index) => <MobileNotice identity={[id,value]} key={index} role="status">{value}</MobileNotice>)}
-      <GoalDetail key={id} goalId={id} goal={detail ?? null} factScope={detailScopes[id] ?? null} presented={panes.content.presented && selected === id && !discussionTab} editing={context.mode === 'edit' && selected === id} edit={editing => setContext(value => ({ ...value, mode: editing ? 'edit' : 'detail' }))} decisions={decisions[id] ?? null} client={client} connected={connected} updated={updated} refresh={() => refresh(value => value + 1)} copyText={copyText}>
+    {[...new Set([...Object.keys(details), ...(selected ? [selected] : [])])].map(id => { const detail = details[id]; return <div className="mobile-workface-readable" key={id} hidden={selected !== id || !!discussionTab}>
+      {selected === id && (!connected && (detailIssue || decisionIssue)
+        ? <details><summary>{[detailIssue && '目标详情', decisionIssue && '决策记录'].filter(Boolean).join('、')}未更新</summary>
+          {detailIssue && <p>{detailIssue}</p>}{decisionIssue && <p>{decisionIssue}</p>}
+        </details>
+        : [detailIssue, decisionIssue].filter(Boolean).map((value, index) => <MobileNotice identity={[id,value]} key={index} role="status">{value}</MobileNotice>))}
+      <GoalDetail key={id} goalId={id} goal={detail ?? null} checked={checkedAnswers[id]} onChecked={onChecked}
+        factScope={detailScopes[id] ?? null} presented={panes.content.presented && selected === id && !discussionTab} editing={context.mode === 'edit' && selected === id} edit={editing => setContext(value => ({ ...value, mode: editing ? 'edit' : 'detail' }))} decisions={decisions[id] ?? null} client={client} connected={connected} updated={updated} refresh={() => refresh(value => value + 1)} copyText={copyText}>
         {detail && <>
         <MobileGoalAlignment visible={panes.content.presented && selected === id && !discussionTab} client={client} goal={detail} updated={updated} openDiscussion={openDiscussion} beginPresentation={beginPresentation} />
         </>}
@@ -238,7 +276,7 @@ export function MobileGoalsSurface({ client, connected, visible, wide = false, o
   </section></MobileNoticeScope>
 }
 
-function GoalDetail({ goalId, goal, factScope, presented, decisions, client, connected, updated, refresh, children, editing, edit, copyText }: {
+function GoalDetail({ goalId, goal, factScope, presented, decisions, checked, onChecked, client, connected, updated, refresh, children, editing, edit, copyText }: MobileGoalDecisionCheck & {
   goalId: string; goal: AgentMuxRpcGoal | null; factScope: MobileGoalDraftScope | null; presented: boolean; decisions: Decisions | null; client: AgentMuxHostedClient | null; connected: boolean
   updated(goal: AgentMuxRpcGoal, fields: Array<keyof AgentMuxRpcGoal>): void; refresh(): void; children: ReactNode
   editing: boolean; edit(editing: boolean): void; copyText?: ClientUiPlatform['copyText'] | undefined
@@ -249,17 +287,35 @@ function GoalDetail({ goalId, goal, factScope, presented, decisions, client, con
   const { saving, save } = model
   const alignment = goal.alignment, grounding = goal.grounding
   const conclusion = goalConclusion(goal)
+  const request = pendingGoalDecision(goal)
+  const owner = getDeviceWorkface()
+  const device = request && owner.snapshotIdentity()
+  const retained = request && factScope ? owner.snapshotGoalAnswers(factScope, goal.id).find(intent => intent.decisionId === request.id) : undefined
+  const latest = goal.decisionRequests?.at(-1)
+  const answer = latest?.resolution
+  const saved = answer?.kind === 'answer' && answer.supersededAt === undefined
+    ? latest?.options.find(option => option.id === answer.optionId) : undefined
   const report = mobileGoalReport(goal)
   const agentConfirmer = alignment?.confirmedAt != null && alignment.confirmedBy?.kind === 'agent' ? alignment.confirmedBy : null
   const currentReport = !!alignment && grounding?.alignmentRevision === alignment.revision
   const closingReasons = new Map(grounding?.unknownDecision?.checks.map(check => [check.criterionId, check.reason]))
   return <article aria-label="目标详情" hidden={!presented}>
-    {!editing && <><h2>{goal.title || '待定义目标'}</h2><p className="mobile-goals-body">{goal.description || '还没有目标说明。'}</p></>}
+    {!editing && <h2>{goal.title || '待定义目标'}</h2>}
+    {conclusion.kind === 'accepted-open' && <p className="mobile-goal-accepted">已验收，目标仍开放。</p>}
+    {request && <MobileGoalDecision key={JSON.stringify([factScope, device?.recordId, device?.host?.deviceKeyFingerprint, request.id])} goalId={goal.id} request={request} retained={retained}
+      checked={checked} onChecked={onChecked} client={client} connected={connected} factScope={factScope} updated={updated} refresh={refresh} />}
+    {latest && (saved || answer?.kind === 'withdraw') && <details className="mobile-goal-answer" key={latest.id}>
+      <summary>{saved ? `已记录选择 · ${saved.label}` : '主管已撤回问题'}</summary>
+      <p dir="auto">{latest.question}</p>
+      {saved && <><p dir="auto">{saved.consequence}</p><p>可在 Mac 上核对主管是否收到通知。</p></>}
+      <p>提问的主管 · <bdi>{latest.askedBy.agentSessionId}</bdi> · Host <bdi>{latest.askedBy.hostId}</bdi></p>
+    </details>}
+    {!editing && <p className="mobile-goals-body">{goal.description || '还没有目标说明。'}</p>}
     {editor}
     <section aria-label="目标与成功标准"><h3>目标与成功标准</h3>
       {alignment ? <><p className="mobile-goals-body">{alignment.summary}</p><ul>{alignment.criteria.map(criterion => <li key={criterion.id}>{criterion.text}</li>)}</ul>
         {!alignment.criteria.length && <p>尚无成功标准。</p>}
-        {!!alignment.openQuestions.length && <><h4>待决定事项</h4><ul>{alignment.openQuestions.map((question, index) => <li key={index}>{question}</li>)}</ul></>}
+        {!!alignment.openQuestions.length && <><h4>提案中的问题</h4><ul>{alignment.openQuestions.map((question, index) => <li key={index}>{question}</li>)}</ul></>}
         <p>{alignment.confirmedAt === null ? '目标尚未确认。' : withMobileTime(agentConfirmer ? `由 Agent ${agentConfirmer.id} 确认` : '目标已确认', alignment.confirmedAt)}</p>
         {agentConfirmer && <details><summary>确认者信息</summary><dl>
           <dt>Host</dt><dd>{agentConfirmer.hostId}</dd><dt>Runtime</dt><dd>{agentConfirmer.runtimeId}</dd>
