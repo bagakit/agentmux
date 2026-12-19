@@ -23,6 +23,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { calendarDayWindow, calendarHourWindows } from '../src/renderer/src/lib/calendar-windows'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
+import { observeScheduleChanges } from '../src/renderer/src/lib/schedule-controller'
 import { scheduleDefinitionKey, scheduleDraftFor } from '../src/renderer/src/lib/schedule-draft'
 import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
 import { deferred } from './helpers/deferred'
@@ -1106,10 +1107,13 @@ describe('Mote calendar original schedule consumer', () => {
     } finally { held.resolve() }
   })
 
-  it('inspects an older subscription without locking or reporting into the independent request', async () => {
+  it.each([false, true])('inspects an older subscription without locking or reporting into the independent request, saved=%s', async saved => {
     await owner([])
     const subscribe = vi.mocked(api.schedule.subscribe)
-    subscribe.mockRejectedValueOnce(Error('Original save unknown')).mockRejectedValueOnce(Error('Independent save unknown'))
+    subscribe.mockImplementationOnce(async params => {
+      if (saved) await fixture!.rpc.call('schedule.subscribe', params)
+      throw Error('Original save unknown')
+    }).mockRejectedValueOnce(Error('Independent save unknown'))
     const waiting = deferred<void>()
     const inspect = vi.mocked(api.schedule.inspect)
     const read = inspect.getMockImplementation()!
@@ -1124,6 +1128,8 @@ describe('Mote calendar original schedule consumer', () => {
     await vi.waitFor(() => expect(control('Keep original and subscribe separately')).toBeTruthy())
     const original = subscribe.mock.calls[0]![0]
     await act(async () => control('Keep original and subscribe separately')!.click())
+    const changed = vi.fn()
+    const stop = observeScheduleChanges(changed)
     try {
       await act(async () => control('Check saved request')!.click())
       expect(inspect).toHaveBeenCalledExactlyOnceWith({ operationId: original.operationId })
@@ -1132,9 +1138,10 @@ describe('Mote calendar original schedule consumer', () => {
       await vi.waitFor(() => expect(dialog().textContent).toContain('Independent save unknown'))
       await act(async () => { waiting.resolve(); await inspect.mock.results[0]!.value })
       expect(dialog().textContent).toContain('Independent save unknown')
-      expect(control('Check saved request')!.parentElement?.textContent).toContain('still unconfirmed')
+      expect(control('Check saved request')!.parentElement?.textContent).toContain(saved ? 'matching arrangement' : 'still unconfirmed')
+      expect(changed).toHaveBeenCalledTimes(saved ? 1 : 0)
       expect(subscribe).toHaveBeenCalledTimes(2)
-    } finally { waiting.resolve() }
+    } finally { stop(); waiting.resolve() }
   })
 
   it('keeps an uncertain subscription for inspection while independently subscribing to the same definition', async () => {
