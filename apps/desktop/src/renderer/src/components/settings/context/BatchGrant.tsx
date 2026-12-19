@@ -1,12 +1,10 @@
-import { readContext } from '../../../lib/context-observation'
-import { sourceKey } from '../../../lib/context-source'
 import { useLayoutEffect, useMemo, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ContextSubscription, HumanSource } from '@agentmux/core'
 import { BatchHooks } from '../automation/BatchHooks'
 import { acceptRetention, grantSelection, type GrantWrites } from './grantReview'
-import { forSelected, readSavedSource } from './selected-sources'
+import { forSelected, readSavedSource, readSelected } from './selected-sources'
 import { deliveryStatus, GrantAction, GrantEffect, GrantLimits, GrantPolicy, grantSubject, ReadingScope, SourceRetention } from './GrantControls'
 import { grantDecision, levels } from './grantPolicy'
 import { grantRequest } from './grantRequest'
@@ -97,8 +95,8 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
     if (pending) return
     update(new Map())
     const selected = new Set(entries.map(entry => entry.key))
-    return readContext(change => change.kind === 'source' && selected.has(sourceKey(change.source)), current =>
-      forSelected(entries, async ({ key, saved }) => {
+    return readSelected(selected, false, (current, changed) =>
+      forSelected(changed ? entries.filter(entry => changed.has(entry.key)) : entries, async ({ key, saved }) => {
         if (!current()) return
         let check: Check
         try {
