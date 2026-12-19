@@ -171,13 +171,14 @@ function referenceRows(db: DatabaseSync, key: string, sequence: number) {
     SELECT json_extract(data,'$.parentId') AS parent,json_extract(data,'$.threadId') AS root FROM current
     WHERE json_extract(data,'$.deleted') IS NULL AND json_extract(data,'$.retained') IS NULL
       AND json_extract(data,'$.kind')!='document'
+  ), related AS MATERIALIZED (
+    SELECT seq,data,at FROM current
+    UNION ALL
+    SELECT seq,data,${savedTime} AS at FROM ${allSignals}
+      WHERE source=? AND native IN (SELECT parent FROM links UNION ALL SELECT root FROM links)
+      AND seq!=? AND (native=(SELECT parent FROM links) OR coalesce(json_extract(data,'$.threadId'),native)=native)
   )
-  SELECT seq,data,at FROM current
-  UNION ALL
-  SELECT seq,data,${savedTime} AS at FROM ${allSignals}
-    WHERE source=? AND native IN (SELECT parent FROM links UNION ALL SELECT root FROM links)
-    AND seq!=? AND (native=(SELECT parent FROM links) OR coalesce(json_extract(data,'$.threadId'),native)=native)
-  ORDER BY at DESC,seq DESC`).all(key,sequence,key,sequence)
+  SELECT seq,data,at FROM related ORDER BY at DESC,seq DESC`).all(key,sequence,key,sequence)
   if (!rows.length) throw new AgentMuxError('This version is no longer in the chat. Refresh messages.', 'INVALID_CONTROL_REQUEST')
   return rows
 }
