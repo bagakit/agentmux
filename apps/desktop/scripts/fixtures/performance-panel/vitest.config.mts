@@ -38,7 +38,7 @@ export default defineConfig({ ...original, root, resolve:{...original.resolve,co
     const observeOne = (anchor: string, replacement: string) => { assert.equal(code.split(anchor).length - 1, 1, '唯一实际计量承重点: ' + path); code = code.replace(anchor, replacement) }
     if (path.endsWith('/renderer/src/App.tsx')) observeOne('function DesktopApp() {', "function DesktopApp() { globalThis.__performanceUIRecord?.('app-render')")
     if (path.endsWith('/performance/PerformancePanel.tsx')) {
-      observeOne('memo(function PerformancePanel(selection: ToolkitPopoverSelection) {', "memo(function PerformancePanel(selection: ToolkitPopoverSelection) { globalThis.__performanceUIRecord?.('panel-render')")
+      observeOne('  const savedPreferences = useAppStore(', "  globalThis.__performanceUIRecord?.('panel-render')\n  const savedPreferences = useAppStore(")
     }
     if (path.endsWith('/performance/PerformanceResourceDetails.tsx')) {
       observeOne("  const [scope, setScope] = useState<'app' | 'runs' | 'runtime'>('app')", "  globalThis.__performanceUIRecord?.('overview-render')\n  const [scope, setScope] = useState<'app' | 'runs' | 'runtime'>('app')")
@@ -50,18 +50,16 @@ export default defineConfig({ ...original, root, resolve:{...original.resolve,co
     const change = changes[mutant]
     if (change?.[0] === path) {
       assert.equal(source.split(change[1]).length - 1, 1, '唯一非空 actual Source 变异锚点: ' + path)
-      code = source.replace(change[1], change[2])
+      code = code.replace(change[1], change[2])
       if (mutant === 'age') {
         const anchor = 'if (lastSourceAt === at) return previous'
         assert.equal(source.split(anchor).length - 1, 1, 'selected Run 独立 source-time 的实际非空锚点')
         code = code.replace(anchor, 'if (last?.at === at) return previous')
-        const pauseAnchor = 'points: previous.points.length ? [...previous.points,'
-        assert.equal(source.split(pauseAnchor).length - 1, 1, '实际 App 暂停断点锚点非空唯一')
-        code = code.replace(pauseAnchor, 'points: false ? [...previous.points,')
-        const watermarkAnchor = 'lastSourceAt, resumePending: false, points: points.slice(-60)'
-        assert.equal(source.split(watermarkAnchor).length - 1, 1, '实际 App 来源 watermark 锚点非空唯一')
-        code = code.replace(watermarkAnchor, 'lastSourceAt: points.at(-1)?.observedAt ?? lastSourceAt, resumePending: false, points: points.slice(-60)')
       }
+    }
+    if (mutant === 'age' && path.endsWith('/performance/use-performance-app-trend.ts')) {
+      observeOne('points: previous.points.length ? [...previous.points,', 'points: false ? [...previous.points,')
+      observeOne('lastSourceAt, resumePending: false, points: points.slice(-60)', 'lastSourceAt: points.at(-1)?.observedAt ?? lastSourceAt, resumePending: false, points: points.slice(-60)')
     }
     const originalBytes = readFileSync(file)
     const output = resolve(evidence, 'source', path); mkdirSync(dirname(output), { recursive: true }); writeFileSync(output, originalBytes)

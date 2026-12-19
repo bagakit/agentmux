@@ -47,7 +47,7 @@ beforeEach(async () => {
     const session = composerSession(`unrelated-${i}`)
     return i < 8 ? { ...session, label: `Observed Agent ${i + 1}`, control: { ...session.control, run: { runId: `preparation-run-${i + 1}` } } } : session
   })
-  useAppStore.setState({ ...initial, config: { ...composerConfig, toolkit: { performance: { enabled: true, statusBar: 'label' } },
+  useAppStore.setState({ ...initial, config: { ...composerConfig, toolkit: { agentObservation: { enabled: false }, performance: { enabled: true, statusBar: 'label' } },
     hosts: [composerConfig.hosts[0]!, ...Array.from({ length: 7 }, (_, i) => ({ id: `configured-${i}`, kind: 'ssh' as const, label: `Configured ${i}`, hostname: `configured-${i}.invalid` }))],
     workspaces: [{ id: 'primary', name: 'primary', hostId: 'local', path: _hygiene_fixturePath("fixture/primary"), kind: 'folder' as const }],
     composerShortcuts: [{ id: 'one', keyword: 'one', label: 'Original prompt', body: 'Keep the draft' }] },
@@ -66,12 +66,29 @@ function node<T extends Element = HTMLElement>(selector: string, parent: ParentN
 }
 async function click(selector: string) { await act(async () => node<HTMLButtonElement>(selector).click()) }
 async function mountApp() { await act(async () => root.render(<App />)) }
-async function hover() { await act(async () => { node('.performance-trigger').dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); await new Promise(resolve => setTimeout(resolve, 140)) }) }
+async function hover() { await act(async () => { node('[data-toolkit-id="performance"]').dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); await new Promise(resolve => setTimeout(resolve, 140)) }) }
 function draft() { return node<HTMLTextAreaElement>('[data-prompt-editor] textarea') }
+
+function cpuHistory(label: 'CPU' | 'Selected CPU') {
+  return node<SVGSVGElement>(`[data-performance-section="resources"] svg[aria-label="${label} history"]`)
+}
+
+function lineSegments(chart: SVGSVGElement) {
+  return Array.from(chart.querySelectorAll('.performance-trend__series .performance-trend__line'), path => path.getAttribute('d')!)
+}
+
+// An isolated fresh point is inspectable before a second point makes a drawable line.
+async function expectFreshReadingAfterGap(chart: SVGSVGElement, value: string) {
+  const detail = document.getElementById(chart.getAttribute('aria-describedby')!)!
+  for (const [key, expected] of [['End', value], ['ArrowLeft', 'Unavailable']] as const) {
+    await act(async () => { chart.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })) })
+    expect.soft(node('span', detail).textContent).toBe(expected)
+  }
+}
 
 it('renders the public amux metrics command through the actual App script source reader', async () => {
   await mountApp()
-  await click('.performance-trigger')
+  await click('[data-toolkit-id="performance"]')
   await clickToolkitMenu('View script')
   expect(api.toolkit.script).toHaveBeenCalledTimes(1)
   const source = node<HTMLTextAreaElement>('[aria-label="Official Performance script source"]')
@@ -83,7 +100,7 @@ it('renders the public amux metrics command through the actual App script source
 it('通过 actual App Settings 左侧入口与右侧 Toolkit，并让 script、Pause/Resume 与原 Toolkit 配置可达', async () => {
   await mountApp()
   expect(vi.mocked(api.toolkit.observe).mock.calls).toHaveLength(0)
-  const trigger = node('.performance-trigger'), settings = node('[aria-label="Settings"]')
+  const trigger = node('[data-toolkit-id="performance"]'), settings = node('[aria-label="Settings"]')
   expect(document.querySelectorAll('[aria-label="Settings"]')).toHaveLength(1)
   expect(settings.closest('.surface-navigation'), 'Settings remains in the left navigation').toBe(node('.surface-navigation'))
   expect(settings.parentElement).toBe(node('.surface-navigation__settings'))
@@ -93,7 +110,7 @@ it('通过 actual App Settings 左侧入口与右侧 Toolkit，并让 script、P
   expect(trigger.closest('.window-status-bar__toolkits')).not.toBeNull()
   expect(node('.surface-navigation__surfaces').querySelector('[aria-label="Settings"], .performance-trigger')).toBeNull()
   expect(trigger.textContent).toContain('Performance')
-  await click('.performance-trigger')
+  await click('[data-toolkit-id="performance"]')
   expect(vi.mocked(api.toolkit.observe).mock.calls, '实际 Toolkit 观察 consumer 非空').toHaveLength(1)
   expect(node('[role="dialog"][aria-label="Performance"]').textContent).toContain('18.4%')
   await click('[data-performance-observation-toggle]')
@@ -107,7 +124,7 @@ it('通过 actual App Settings 左侧入口与右侧 Toolkit，并让 script、P
   expect(source.readOnly).toBe(true); expect(source.value).toBe('exec amux metrics watch\n')
   await click('[aria-label="Back to Performance"]')
   await clickToolkitMenu('Configure')
-  expect(node('.settings-page').dataset.settingsPage).toBe('toolkit')
+  expect(node('.settings-page').dataset.settingsPage).toBe('toolkit-performance')
   expect(document.querySelector('.performance-popover')).toBeNull()
   expect(api.toolkit.run).not.toHaveBeenCalled(); expect(api.toolkit.stop).not.toHaveBeenCalled()
   expect(api.config.save).not.toHaveBeenCalled()
@@ -136,7 +153,7 @@ it('实际 Prompt textarea 的 hover 焦点、同节点、exact draft 与组字�
 
 it('同步跨桥 handle 在 observe 建立期间关闭即可释放，迟到帧不能重新打开', async () => {
   vi.mocked(api.toolkit.observe).mockImplementation((_toolId, callback) => { publish = callback; return { dispose: release } })
-  await mountApp(); await click('.performance-trigger'); await click('[data-toolkit-close]')
+  await mountApp(); await click('[data-toolkit-id="performance"]'); await click('[data-toolkit-close]')
   expect(document.querySelector('.performance-popover')).toBeNull()
   expect(release, 'Opening observation handle is immediately disposed after close').toHaveBeenCalledTimes(1)
   await act(async () => publish(observation))
@@ -147,9 +164,10 @@ it('source 自身年龄不被新 envelope 时间刷新，展开行在真实新�
   const render = async () => act(async () => root.render(<PerformanceOverview snapshot={observation} close={() => {}} onConfigure={() => {}} onViewScript={() => {}} />))
   observation.observedAt! += 30000; observation.observation!.observedAt += 30000; observation.observation!.app.state = 'stale'; observation.observation!.app.reason = 'Application readings could not be refreshed.'
   await render()
-  expect.soft(node('.performance-reading-time').textContent, 'Source age uses its last successful reading').toContain('30s old')
   expect(node('.performance-body').textContent).toContain('Previous reading')
-  await click('[data-performance-section-tab="resources"]'); await click('[data-settings-target="runs"]')
+  await click('[data-performance-section-tab="resources"]')
+  expect.soft(node('[data-performance-section="resources"] .performance-reading-time').textContent, 'Source age uses its last successful reading').toContain('30s old')
+  await click('[data-settings-target="runs"]')
   const row = node<HTMLDetailsElement>('[data-run-id="preparation-run-1"]')
   await act(async () => { row.open = true; row.querySelector('summary')!.focus(); row.dispatchEvent(new Event('toggle')) })
   const originalRows = Array.from(document.querySelectorAll<HTMLElement>('.performance-contributor')).map(item => item.dataset.runId)
@@ -166,21 +184,23 @@ it('source 自身年龄不被新 envelope 时间刷新，展开行在真实新�
   // 原独立 mounted 反例纳入同一 actual owning 场景：其他消费者不能填回此 UI 的暂停期。
   const appRender = async (key: string, paused = false) => { await act(async () => root.render(<PerformanceOverview key={key} snapshot={observation}
     paused={paused} close={() => {}} onConfigure={() => {}} onViewScript={() => {}} />)); await click('[data-performance-section-tab="resources"]') }
-  const path = () => node<SVGPathElement>('.performance-metrics svg > path:last-child').getAttribute('d')!
+  const cpuSegments = () => lineSegments(cpuHistory('CPU')).map(line => line.match(/[ML]/g)?.length)
   observation = structuredClone(performanceSnapshot)
   await appRender('pause')
-  expect(path(), '实际 App 暂停前数值轨迹非空').toContain('L')
+  const priorCount = observation.trend.length
+  expect(cpuSegments()).toEqual([priorCount])
   await appRender('pause', true)
   observation = structuredClone(observation); observation.observedAt! += 2000; observation.observation!.observedAt += 2000
   observation.observation!.app.observedAt! += 2000; observation.observation!.app.lastSuccessAt! += 2000
   observation.trend.push({ observedAt: observation.observedAt!, appCpuPercent: 44, appRssKib: 655360 })
   await appRender('pause')
-  expect.soft(path().match(/M/g), 'Pausing this UI leaves an App gap even while another consumer continues').toHaveLength(2)
+  expect.soft(cpuSegments(), 'Pause must break the line even while another consumer continues').toEqual([priorCount])
+  await expectFreshReadingAfterGap(cpuHistory('CPU'), '44%')
 
   observation = structuredClone(performanceSnapshot)
   const sourceAt = observation.observation!.app.observedAt!
   await appRender('source-gap')
-  expect(path(), '实际 App 缺测前数值轨迹非空').toContain('L')
+  expect(cpuSegments()).toEqual([priorCount])
   observation = structuredClone(observation); observation.observedAt! += 5000; observation.observation!.observedAt += 5000
   observation.observation!.app.state = 'stale'; observation.observation!.app.reason = 'Application readings could not be refreshed.'
   observation.trend.push({ observedAt: observation.observedAt!, appCpuPercent: null, appRssKib: null })
@@ -193,8 +213,8 @@ it('source 自身年龄不被新 envelope 时间刷新，展开行在真实新�
   observation.trend.push({ observedAt: sourceAt + 1000, appCpuPercent: 44, appRssKib: 655360 })
   expect(parseMetricsObservation(observation.observation).app.data!.cpuPercent).toBe(44)
   await appRender('source-gap')
-  expect(path(), '实际 App 缺测恢复数值轨迹非空').toContain('L')
-  expect.soft(path().match(/M/g), 'App source watermark must remain independent from the envelope gap time').toHaveLength(2)
+  expect.soft(cpuSegments(), 'A missing sample must break the App line').toEqual([priorCount])
+  await expectFreshReadingAfterGap(cpuHistory('CPU'), '44%')
 })
 
 it('selected Run 来源时间独立于 gap marker；cached available 不追加旧点，fresh 才开始新段', async () => {
@@ -208,21 +228,24 @@ it('selected Run 来源时间独立于 gap marker；cached available 不追加�
   observation = structuredClone(observation); observation.observedAt! += 1000; observation.observation!.observedAt += 1000
   observation.observation!.process.state = 'stale'; observation.observation!.process.reason = 'Process observations could not be refreshed.'
   await render()
-  const afterGap = node<SVGPathElement>('.performance-metrics--run svg > path:last-child').getAttribute('d')!
-  expect(afterGap, '非空实际 Run gap 前数值轨迹').not.toBe('')
+  const segments = () => lineSegments(cpuHistory('Selected CPU'))
+  const afterGap = segments()
+  expect(afterGap).toEqual([expect.stringContaining('L')])
   observation = structuredClone(observation); observation.observedAt! += 1000; observation.observation!.observedAt += 1000
   observation.observation!.process.state = 'available'; observation.observation!.process.reason = null
   // available 的缓存来源时间仍是 gap 前的旧值；新的 envelope 不能把旧读数当新点。
   await render()
-  expect(node<SVGPathElement>('.performance-metrics--run svg > path:last-child').getAttribute('d'), 'Cached available source must not append a duplicate point after the gap').toBe(afterGap)
+  expect(segments(), 'Cached available source must not append a duplicate point after the gap').toEqual(afterGap)
   observation = structuredClone(observation); observation.observedAt! += 1000; observation.observation!.observedAt += 1000
   observation.observation!.process.state = 'available'; observation.observation!.process.reason = null
   observation.observation!.process.observedAt = observation.observedAt; observation.observation!.process.lastSuccessAt = observation.observedAt
+  observation.observation!.process.data![0]!.cpuPercent = 44
   await render()
-  const segments = node<SVGPathElement>('.performance-metrics--run svg > path:last-child').getAttribute('d')!
-  expect(segments, '非空已实际绘制的 Run 轨迹').not.toBe('')
-  expect(segments.match(/M/g), 'A stale gap starts a new segment instead of a false connecting line').toHaveLength(2)
-  expect(segments.match(/[ML]/g), 'Only actual fresh source readings create numeric points').toHaveLength(3)
+  await expectFreshReadingAfterGap(cpuHistory('Selected CPU'), '44%')
+  observation = structuredClone(observation); observation.observedAt! += 1000; observation.observation!.observedAt += 1000
+  observation.observation!.process.observedAt = observation.observedAt; observation.observation!.process.lastSuccessAt = observation.observedAt
+  await render()
+  expect(segments().map(line => line.match(/[ML]/g)?.length), 'Two fresh readings on each side of the missing sample').toEqual([2, 2])
 })
 
 it('128 Session/8 Host 中 unrelated Store 更新不扫描身份；真实新 Session 数组只 join 一次并有相关身份正控', async () => {
@@ -243,7 +266,7 @@ it('128 Session/8 Host 中 unrelated Store 更新不扫描身份；真实新 Ses
   const closed = baselineCost(); await updateBackground(); const closedDelta = delta(closed)
   expect(closedDelta.panel).toBe(0); expect(closedDelta.visits).toBe(0); expect(vi.mocked(api.toolkit.observe).mock.calls).toHaveLength(0)
   expect(closedDelta.app, 'Unrelated writes do not render the App selector consumer').toBe(0)
-  await click('.performance-trigger'); await click('[data-performance-section-tab="resources"]'); await click('[data-settings-target="runs"]')
+  await click('[data-toolkit-id="performance"]'); await click('[data-performance-section-tab="resources"]'); await click('[data-settings-target="runs"]')
   expect(node('[data-run-id="preparation-run-1"]').textContent).toContain('Observed Agent 1')
   expect(cost.visits, '非空 actual Session join 正控').toBeGreaterThanOrEqual(128)
   const open = baselineCost(); await updateBackground(); const openDelta = delta(open)
