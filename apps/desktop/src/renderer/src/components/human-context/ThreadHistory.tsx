@@ -41,16 +41,35 @@ function ImportReplies({ item, row, reload }: {item: HumanSource;row:Message;rel
   </>
 }
 
-export function ThreadHistory({ item, lookup, selected, canBrowse, stop }: {
-  item:HumanSource;lookup:Topic;selected:string | undefined;canBrowse:boolean;stop():void
+function ParentHistory({ lookup, selected, refresh }: { lookup: Topic; selected: string | undefined; refresh(): void }) {
+  const reply = selected && lookup.timeline.byId.get(selected)
+  if (!reply || !reply.parentId) return null
+  const parent = lookup.parent(reply)
+  if (reply.deleted) return <p className="hi-info" role="status">This reply was deleted.</p>
+  if (parent?.deleted) return <p className="hi-info" role="status">The parent message was deleted.</p>
+  if (parent?.retained) return <p className="hi-info" role="status">Only the parent message details were saved.</p>
+  const { references } = lookup
+  if (parent || !references) return null
+  if (references.busy) return <p className="hi-info" role="status">Reading saved parent message…</p>
+  return <p className="hi-info" role={references.error ? 'alert' : 'status'}>
+    {references.error || 'Parent message not found in saved history.'}
+    <button className="hi-link" onClick={references.invalid ? refresh : references.retry}>
+      {references.invalid ? 'Refresh messages' : 'Retry parent'}
+    </button>
+  </p>
+}
+
+export function ThreadHistory({ item, lookup, selected, canBrowse, stop, refresh }: {
+  item:HumanSource;lookup:Topic;selected:string | undefined;canBrowse:boolean;stop():void;refresh():void
 }) {
-  const { topic, current, topicId, read, reload } = lookup
-  if (!topicId || !topic) return null
+  const { pageTopic: topic, current, topicId, read, reload } = lookup
+  const parent = item.canReadRichHistory === 'styled' && <ParentHistory lookup={lookup} selected={selected} refresh={refresh} />
+  if (!topicId || !topic) return parent
   const anchor = topic.rows.find(row=>row.id === selected && row.threadId === topicId) ??
     topic.rows.find(row=>row.threadId === topicId && !row.deleted)
   const canImport = item.enabled && item.retention === 'full' && item.canCollectTopic && anchor && !anchor.deleted
-  if (!canBrowse && !canImport && !current) return null
-  return <div className="hi-topic-lookup">
+  if (!canBrowse && !canImport && !current) return parent
+  return <><div className="hi-topic-lookup">
     {current?.error && <span role="alert">{current.error}</span>}
     {(current || canBrowse) && (!current || current.cursor || current.error || current.busy ?
       <button className="hi-link" disabled={current?.busy} onClick={() => {stop();read()}}>
@@ -58,5 +77,5 @@ export function ThreadHistory({ item, lookup, selected, canBrowse, stop }: {
           current ? 'Earlier thread messages' : 'Browse saved thread'}
       </button> : <span>End of saved thread</span>)}
     {canImport && anchor && <ImportReplies key={anchor.sequence} item={item} row={anchor} reload={reload}/>}
-  </div>
+  </div>{parent}</>
 }

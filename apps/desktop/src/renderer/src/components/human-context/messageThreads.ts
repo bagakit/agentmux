@@ -7,10 +7,43 @@ export type MessageThread = {
   replies?: number
 }
 
+function sentOrder(left: Message, right: Message) {
+  return left.at - right.at || left.sequence - right.sequence
+}
+
+function describeThread(thread: MessageThread, contains: (id: string) => boolean) {
+  if (!thread.root) {
+    const heads = thread.rows.filter(row => !row.parentId)
+    const head = heads[0]
+    if (head && heads.length === 1 && thread.rows.some(row => row.parentId === head.id) &&
+      thread.rows.every(row => !row.parentId || contains(row.parentId))) {
+      thread.root = head
+    }
+  }
+  if (thread.root) thread.replies = thread.rows.length - 1
+  else if (thread.rows.every(row => row.parentId)) thread.replies = thread.rows.length
+  return thread
+}
+
+export function newerMessage(known: Message | undefined, incoming: Message) {
+  if (!known || incoming.sequence > known.sequence) return incoming
+  if (incoming.sequence === known.sequence && !incoming.truncated) return incoming
+  return known
+}
+
+export function withReferences(thread: MessageThread, reply: Message, events: Message[]) {
+  const messages = new Map(thread.rows.map(row => [row.id, row]))
+  for (const row of events) messages.set(row.id, newerMessage(messages.get(row.id), row))
+  const result: MessageThread = { rows: [...messages.values()].sort(sentOrder) }
+  const root = reply.threadId && messages.get(reply.threadId)
+  if (root && (!root.threadId || root.threadId === root.id)) result.root = root
+  return describeThread(result, id => messages.has(id))
+}
+
 /** One saved source. Local sequence paginates changes, including edits and
  * backfills. Native IDs connect messages, and send time orders them. */
 export function messageTimeline(items: Message[]) {
-  const rows = [...items].sort((a, b) => a.at - b.at || a.sequence - b.sequence)
+  const rows = [...items].sort(sentOrder)
   const byId = new Map(rows.map(row => [row.id, row]))
   const byMessage = new Map<string, MessageThread>()
   const native = new Map<string, MessageThread>()
@@ -53,18 +86,7 @@ export function messageTimeline(items: Message[]) {
   }
   for (const row of rows) byMessage.get(row.id)?.rows.push(row)
   for (const thread of new Set(byMessage.values())) {
-    // An independent handle supplies no root by itself. Use a single
-    // referenced parent only when the loaded chain has no missing links.
-    if (!thread.root) {
-      const heads = thread.rows.filter(row => !row.parentId)
-      const head = heads[0]
-      if (head && heads.length === 1 && thread.rows.some(row => row.parentId === head.id) &&
-        thread.rows.every(row => !row.parentId || byId.has(row.parentId) && byMessage.get(row.parentId) === thread)) {
-        thread.root = head
-      }
-    }
-    if (thread.root) thread.replies = thread.rows.length - 1
-    else if (thread.rows.every(row => row.parentId)) thread.replies = thread.rows.length
+    describeThread(thread, id => byId.has(id) && byMessage.get(id) === thread)
   }
   return { rows, byId, byMessage }
 }

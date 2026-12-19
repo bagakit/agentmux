@@ -127,17 +127,19 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
     [adapterId, accountId, channelId, anchor, item.canReadRichHistory])
   const page = useInboxPages(load)
   const { refresh } = page
-  const previous = useRef({ collected, refreshKey, progressKey })
+  const previous = useRef({ collected, refreshKey, progressKey, refreshing: false })
+  const requested = collected && !previous.current.collected || refreshKey !== previous.current.refreshKey ||
+    progressKey !== undefined && progressKey !== previous.current.progressKey
+  const refreshing = requested || previous.current.refreshing && page.busy
   useEffect(() => {
-    if ((collected && !previous.current.collected) || refreshKey !== previous.current.refreshKey ||
-      progressKey !== undefined && progressKey !== previous.current.progressKey) refresh()
-    previous.current = { collected, refreshKey, progressKey }
-  }, [collected, refreshKey, progressKey, refresh])
+    if (requested) refresh()
+    previous.current = { collected, refreshKey, progressKey, refreshing }
+  }, [collected, refreshKey, progressKey, requested, refreshing, refresh])
   const [expanded, expand] = useState(saved?.expanded ?? false)
   const [selected, select] = useState(saved?.selected)
   const back = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const savedTopic = useSavedTopic(item, page.items, page.next !== null, !!anchor, selected, refreshKey)
+  const savedTopic = useSavedTopic(item, page.items, page.next !== null, !!anchor, selected, refreshKey, refreshing)
   const { rows, byMessage, byId } = savedTopic.timeline
   const search = useMessageSearch(rows, saved)
   const { query, hooks, term, filtering, inResults, messages, landing } = search
@@ -149,13 +151,12 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   const pendingImport = item.more || item.coverage === 'partial' && !!item.range
   const allMissing = unavailable.length > 0 && unavailable.length === rows.length
   const folded = allMissing && !expanded && !active && !anchor
-  const parent = (event: Message) => event.parentId ? byId.get(event.parentId) : undefined
 
   const exact = useMemo(() => anchor && { id:anchor.id,offset:80 },[anchor])
   const stream = useReadingPosition(folded ? emptyRows : messages, search.scope, saved?.stream ?? exact, false, landing)
   // A neighborhood scan borrows the stream cursor. Indexed thread reads own a separate one.
-  const scan = useEarlierPages(page, active
-    ? { scope: 'thread:' + selected, count: active.rows.length, limit: threadPageLimit }
+  const scan = useEarlierPages(page, savedTopic.pageTopic
+    ? { scope: 'thread:' + selected, count: savedTopic.pageTopic.rows.length, limit: threadPageLimit }
     : search.earlier)
   const findSender = browse && ((id: string, label: string) => {
     scan.stop()
@@ -192,16 +193,19 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   const [paused, pause] = useState(false)
   useEffect(() => {
     if (page.busy || page.error || scan.running) return
+    const target = savedTopic.referenceTarget
+    const reference = target && threadAnchor.current && (threadAnchor.current.id === target.parentId ||
+      threadAnchor.current.id === target.threadId)
     const pending = mainAnchor.current && !byId.has(mainAnchor.current.id) ||
       filteredHit.current && !byId.has(filteredHit.current) ||
-      selected && (!active || threadAnchor.current && !active.rows.some(row => row.id === threadAnchor.current?.id))
+      selected && (!active || !reference && threadAnchor.current && !active.rows.some(row => row.id === threadAnchor.current?.id))
     if (!pending || page.next === null) {
       filteredHit.current = undefined
       seek.current = undefined
       pause(false)
       if (selected && !active) select(undefined)
       if (mainAnchor.current && !messages.some(row => row.id === mainAnchor.current?.id)) stream.latest()
-      if (threadAnchor.current && !active?.rows.some(row => row.id === threadAnchor.current?.id)) thread.latest()
+      if (!reference && threadAnchor.current && !active?.rows.some(row => row.id === threadAnchor.current?.id)) thread.latest()
       return
     }
     const last = seek.current
@@ -210,7 +214,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
     if (pages && last?.after === page.next) return
     seek.current = { first: page.items[0], after: page.next, pages: pages + 1 }
     page.more()
-  }, [page.items, page.next, page.busy, page.error, selected, active, byId, messages, scan.running])
+  }, [page.items, page.next, page.busy, page.error, selected, active, byId, messages, scan.running, savedTopic.referenceTarget])
 
   useLayoutEffect(() => {
     if (selected && trigger.current) back.current?.focus({ preventScroll: true })
@@ -265,11 +269,12 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
             collecting={collecting} folded={folded}
             toggle={allMissing ? () => { select(undefined); expand(folded) } : undefined} />}
           <MatchTerm.Provider value={term}><div ref={stream.entries} style={stream.window.style}>{!folded && stream.window.map((event, index, layout) => {
-            const thread = byMessage.get(event.id)
+            const savedThread = byMessage.get(event.id)
+            const thread = savedThread === savedTopic.pageTopic ? active : savedThread
             const prior = messages[index - 1]
             return <div key={event.sequence} {...layout} data-selected={event.id === (selected ?? landing?.id ?? anchor?.id)} data-message-id={event.id}>
               {dateBreak(event, prior)}
-              <HumanMessage findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event} parent={parent(event)}
+              <HumanMessage findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event} parent={savedTopic.parent(event)}
                 showInChat={inResults ? button => {
                   scan.stop()
                   select(undefined)
@@ -297,8 +302,8 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
         onScroll={({ currentTarget }) => thread.scroll(currentTarget)}>
         <div>
           {!page.legacy && <ThreadHistory item={item} lookup={savedTopic} selected={selected}
-            stop={scan.stop} canBrowse={page.next !== null || !!anchor} />}
-          {(!savedTopic.current || !active.root) && <EarlierReplies page={page} scan={scan} />}
+            stop={scan.stop} refresh={() => { scan.stop(); refresh() }} canBrowse={page.next !== null || !!anchor} />}
+          {(!savedTopic.current || savedTopic.current.error || !active.root) && <EarlierReplies page={page} scan={scan} />}
           {!active.root && <p className="hi-info">Thread root not identified in loaded messages.</p>}
           <MessageMediaScope previewRevision={item.revision} autoImages={!anchor && autoImages(item)} source={item.source} revision={mediaRevision(item)} rows={active.rows}>
           <div ref={thread.entries} style={thread.window.style}>{thread.window.map((event, index, layout) => <div key={event.sequence} {...layout} data-reply={event !== active.root}
