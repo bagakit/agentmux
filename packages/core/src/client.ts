@@ -275,7 +275,7 @@ import {
 import { agentTimelineMutationFromAcpEvent } from './session-timeline.js'
 import { acceptsAgentActivityState, advanceAgentActivityCommit, agentActivityTimelineItem, supersededHookCompletion } from './agent-activity-state.js'
 import { isKnownAgentTime } from './agent-time.js'
-import { retainedTime } from './session-directory-time.js'
+import { retainedTime, taskHistoryRunId } from './session-directory-time.js'
 import type { AgentActivityObservation, AgentSemanticState, AgentActivityState, AgentCapabilitySnapshot, AgentCatalogEntry, AgentExecutorId, AgentProviderId, AgentMuxAgentPasteInput, AgentMuxAgentWriteInput, AgentMuxAgentSession, AgentMuxAgentCreationInspection, AgentNativeActivityEvent, AgentCurrentActivity, AgentMuxNativeSessionConfirmationInput, AgentMuxNativeSessionConfirmation, AgentPromptMessageContent, AgentMuxClientEvent, AgentMuxClientEventListener, AgentMuxClientEventListenerOptions, AgentMuxObservationOrigin, AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxInteractionOperationReceipt, AgentMuxRun, AgentMuxRunAppliedSize, AgentMuxRunAttachment, AgentMuxRunAttachmentRequest, AgentMuxRunDataEvent, AgentMuxRunInputAck, AgentMuxRunInputData, AgentMuxRunInputOperation, AgentMuxRunRef, AgentMuxStoredAgentSession, AgentMuxRuntimeDiagnostics, AgentMuxRuntimeIdentity, AgentMuxRuntimeResourceSnapshot, AgentNativeSessionHandle, AgentNativeResumeSource, AgentNativeSessionCatalog, AgentNativeSessionCandidate, AgentNativeHistoryReadOptions, AgentProviderSessionHistoryPage, AgentNativeHistoryResourceReadOptions, AgentProviderSessionHistoryResourceReadResult, AgentSessionHistoryMetadata, AgentSessionHistoryPage, AgentSessionHistoryPageOptions, AgentSessionHistoryResourceReadOptions, AgentSessionHistoryResourceReadResult, AgentSessionQuestionReplyReceipt, AgentSessionHistorySource, AgentSessionHistoryDescriptor, AgentSessionHistoryObservation, AgentSessionHistoryObservationOptions, AgentSessionHistoryObservationHandle, AgentTerminalCapabilityState, AgentTerminalOutputChannelState, AgentTimelineItem, AgentTimelineMutation, AgentTimelinePreview, AgentTimelineSnapshot, AgentStatus, NativeHookEnvelope } from './types.js';
 import { normalizeSessionHistoryPage, SESSION_HISTORY_TIMEOUT_MS, watchSessionHistoryProgress } from './session-history.js'
 import type { GoalTicketSigner } from '@agentmux/demand/types'
@@ -12366,6 +12366,8 @@ export class AgentMuxClient {
     const projected = cloneSession(session)
     const now = Date.now()
     Object.assign(projected, retainedTime(session, now))
+    const historyRun = taskHistoryRunId(session)
+    if (historyRun !== undefined) projected.taskHistoryRunId = historyRun
     const provider = this.providers.find(session.providerId)
     if (session.nativeActor && provider?.managedStructured?.protocolId === session.nativeActor.protocolId &&
         provider.managedStructured.prepareInput && !this.endedRuns.has(session.run.runId) &&

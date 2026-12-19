@@ -1371,6 +1371,7 @@ export type AgentMuxAgentSession = {
   semanticStatus?: AgentStatus
   retainedTaskActivityAt?: number
   retainedTaskCompletedAt?: number
+  taskHistoryRunId?: string
   /** An unconsumed, previously confirmed idle task fact. It grants no live status or input. */
   retainedTaskIdle?: true
   /** Original-Run native child facts; main status remains independent. */
@@ -1701,7 +1702,7 @@ export type AgentHookDeliveryObservation = {
  * PTY, process, replay, terminal snapshot, terminal output bytes or ephemeral Hook observation. */
 export type AgentMuxNativeCreationKeys = { keys: readonly string[]; coverage: 'complete' | 'partial' }
 
-export type AgentMuxStoredAgentSession = Omit<AgentMuxAgentSession, 'hookIngressObservation' | 'hookDeliveryObservation' | 'nativeHandlePersistence' | 'currentActivity' | 'mainSessionActivity' | 'terminalFrontend' | 'contextWindowUsage' | 'nativeInformation' | 'nativeTurnModel' | 'nativeMemberActivity' | 'retainedTaskActivityAt' | 'retainedTaskCompletedAt'> & {
+export type AgentMuxStoredAgentSession = Omit<AgentMuxAgentSession, 'hookIngressObservation' | 'hookDeliveryObservation' | 'nativeHandlePersistence' | 'currentActivity' | 'mainSessionActivity' | 'terminalFrontend' | 'contextWindowUsage' | 'nativeInformation' | 'nativeTurnModel' | 'nativeMemberActivity' | 'retainedTaskActivityAt' | 'retainedTaskCompletedAt' | 'taskHistoryRunId'> & {
   /** Private coverage of the original child status stream, never a liveness claim. */
   nativeChildCheckpoint?: import('./agent-subagent-state.js').NativeChildCheckpoint & { run: AgentMuxRunRef; nativeSessionId: string }
   /** Most recent source-qualified native input observation for read-only suggestions. */

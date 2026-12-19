@@ -1173,6 +1173,16 @@ export function parseRpcAgentSession(value: unknown): ReturnType<typeof normaliz
       if (source.retainedTaskIdle !== true) fail()
       session.retainedTaskIdle = true
     }
+    for (const field of ['retainedTaskActivityAt', 'retainedTaskCompletedAt'] as const) {
+      const time = source[field]
+      if (time === undefined) continue
+      if (typeof time !== 'number' || !Number.isSafeInteger(time) || time <= 0) return fail()
+      session[field] = time
+    }
+    if (source.taskHistoryRunId !== undefined) {
+      if (source.taskHistoryRunId !== session.run.runId) fail()
+      session.taskHistoryRunId = session.run.runId
+    }
     if (source.nativeConfiguration !== undefined) session.nativeConfiguration = parseAgentConfigurationSnapshot(source.nativeConfiguration)
     if (source.nativeMemberActivity !== undefined) {
       const work = record(source.nativeMemberActivity, ['nativeSessionId', 'nativeTurnId', 'observedAt'])

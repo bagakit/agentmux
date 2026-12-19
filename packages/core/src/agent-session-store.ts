@@ -1122,8 +1122,10 @@ function activityCommit(value: unknown, agentSessionId: string, sourceConflicted
   }
   if (typeof source.legacyPredecessorId === 'string' && source.legacyPredecessorId.trim())
     commit.legacyPredecessorId = source.legacyPredecessorId
-  if (Array.isArray(source.retiredTaskKeys) && source.retiredTaskKeys.length <= 2 && source.retiredTaskKeys.every(key => typeof key === 'string'))
-    commit.retiredTaskKeys = [...source.retiredTaskKeys]
+  const retired = source.retiredTasks
+  if (retired && typeof retired === 'object' && 'restricted' in retired && typeof retired.restricted === 'boolean' &&
+      'keys' in retired && Array.isArray(retired.keys) && retired.keys.length <= 2 && retired.keys.every(key => typeof key === 'string'))
+    commit.retiredTasks = { restricted: retired.restricted, keys: [...retired.keys] }
   return commit
 }
 
