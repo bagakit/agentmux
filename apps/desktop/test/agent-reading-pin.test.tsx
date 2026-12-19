@@ -8,6 +8,9 @@ import { api } from '../src/renderer/src/lib/api'
 import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
 import { agentCardConversationFixture, waitForAgentCardReading } from './helpers/agent-card-conversation-fixture'
 import { agentBookmarks } from '../src/renderer/src/lib/agent-bookmarks'
+import { agentInformationPreview } from '../src/renderer/src/lib/agent-information-preview'
+import type { SourceConversationPort } from '../src/renderer/src/lib/focus-source-conversation'
+import { focusSourceContextId, focusSourceHostId } from '../src/renderer/src/lib/focus-source-model'
 import { FocusContextRow } from '../src/renderer/src/components/FocusContextRow'
 import { WorkspaceAgentRow } from '../src/renderer/src/components/WorkspaceAgentRow'
 import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
@@ -90,6 +93,63 @@ it.each(['source', 'run', 'control-host', 'removed'] as const)('retains original
   expect(original.querySelector('[data-hover-input-id]')).toBe(input); expect(input.textContent).toContain('Original observed input')
   expect(original.querySelector('.focus-context-hover__recap p')).toBe(reply); expect(reply.textContent).toContain('Original reply')
   expect(api.sessions.historyPage).toHaveBeenCalledTimes(before); expect(onOpen).not.toHaveBeenCalled()
+})
+
+it('unpins the original Source without replacing its Run, input or reading position', async () => {
+  const prompt = { ...timeline.items[0]!, id: 'source-input', kind: 'user_message' as const, source: 'user' as const, content: 'Original Source input' }
+  await act(async () => useAppStore.setState({ timelines: { [agent.id]: { ...timeline, revision: 2, items: [prompt, ...timeline.items] } } }))
+  vi.mocked(api.sessions.historyPage).mockResolvedValue({ ...native(), items: [] })
+  const identity = { runtimeId: 'source-runtime', agentSessionId: agent.id }
+  const id = focusSourceContextId(identity.runtimeId, agent.id)
+  const views = new Map<string, string>()
+  const port: SourceConversationPort = {
+    resource: vi.fn(), observeConversation: api.conversation.observeConversation, readConversationChanges: api.conversation.readConversationChanges,
+    async readAgentConversation(...args) {
+      const page = await api.conversation.readAgentConversation(...args)
+      views.set(page.window.id, page.window.view ?? page.window.replay)
+      return page
+    },
+    async returnConversationWindow({ hostId, agentSessionId, viewId }) {
+      await api.conversation.releaseConversationView({ hostId, agentSessionId, view: views.get(viewId)! })
+    }
+  }
+  const replacementRead = vi.fn(port.readAgentConversation)
+  const originalRead = vi.spyOn(port, 'readAgentConversation')
+  const render = (session: typeof agent, conversationPort: SourceConversationPort) => {
+    const { control: _control, ...original } = context(session)
+    return dom.render(<FocusContextRow context={{ ...original, id, hostId: focusSourceHostId(identity.runtimeId),
+      access: { identity, session, locations: [], open: onOpen, select: onOpen, refresh: vi.fn(), observation: 'current', isCurrent: () => true,
+        conversationReference: { hostId: 'local', agentSessionId: agent.id }, conversationPort } }} selected={false} onSelect={onOpen} />)
+  }
+  await render(agent, port)
+  await act(async () => dom.container.querySelector<HTMLButtonElement>('button.focus-context')!.focus())
+  await waitForAgentCardReading(() => expect(panel().textContent).toContain(prompt.content))
+  await pin()
+  const original = panel()
+  await act(async () => original.querySelector<HTMLElement>('.agent-input-recall__entry')!.click())
+  const input = original.querySelector<HTMLElement>('[data-agent-input-reading]')!
+  expect(input.textContent).toContain(prompt.content)
+  input.scrollTop = 47
+  const beforeReplacement = originalRead.mock.calls.length
+  expect(beforeReplacement).toBeGreaterThan(0)
+  await render({ ...agent, control: { ...agent.control, run: { runId: 'replacement-run' } } }, { ...port, readAgentConversation: replacementRead })
+  expect(original.textContent).toContain('Reading an earlier Run')
+  await pin()
+  expect(panel()).toBe(original)
+  expect(original.textContent).toContain('Run or source has changed')
+  expect(original.textContent).not.toContain('Card content changed')
+  expect(original.querySelector('[data-agent-input-reading]')).toBe(input)
+  expect(input.scrollTop).toBe(47)
+  const access = agentInformationPreview.get()?.context.access
+  expect(access?.isCurrent?.()).toBe(false)
+  expect(access?.session).toBeUndefined()
+  expect(access?.retainedSession).toBe(agent)
+  await act(async () => original.querySelector<HTMLButtonElement>('.agent-information-reader__status')!.click())
+  const source = original.querySelector('.agent-information-reader__source')!
+  expect(source.textContent).toContain(agent.control.run.runId)
+  expect(source.textContent).not.toContain('replacement-run')
+  expect(replacementRead).not.toHaveBeenCalled()
+  expect(originalRead).toHaveBeenCalledTimes(beforeReplacement)
 })
 
 it('keeps selected bookmark inputs when the original in-flight native frame completes alongside later captured requests', async () => {
