@@ -51,12 +51,12 @@ function saveSignatures(db: DatabaseSync, account: string, page: People) {
   })
 }
 
-function directoryRows(db: DatabaseSync, account: string, ids: string[], details: boolean, styled: boolean) {
+function directoryRows(db: DatabaseSync, account: string, ids: string[], hasDetailsTable: boolean, includeDetails: boolean) {
   const scope = `WHERE account=? AND sender IN (${ids.map(() => '?').join(',')})`
   const columns = 'sender,name,observed,image'
-  if (details) {
+  if (hasDetailsTable) {
     try {
-      return db.prepare(`SELECT ${columns},named${styled ? ',alternate_name,job_title' : ''} FROM personal_people
+      return db.prepare(`SELECT ${columns},named${includeDetails ? ',alternate_name,job_title' : ''} FROM personal_people
         LEFT JOIN personal_people_details USING(account,sender,observed) ${scope}`).all(account, ...ids)
     } catch {}
   }
@@ -112,7 +112,7 @@ export class PersonalPeople {
         } catch {}
       }
       if (!tables.has('personal_people')) return [...people.values()]
-      const rows = directoryRows(this.db, account, ids, tables.has('personal_people_details'), rich === 'styled')
+      const rows = directoryRows(this.db, account, ids, tables.has('personal_people_details'), rich === 'detailed')
       let budget = 256 * 1024
       for (const row of rows) {
         const senderId = String(row.sender)
