@@ -131,7 +131,7 @@ app.whenReady().then(async () => {
       await picture('320-dark-custom-result.png', 320, 'dark', 'controlled-result-custom-identity')
       await button('Configure'); await until(`document.querySelector('[data-tool-editor]')?.dataset.toolEditor===${JSON.stringify(id)}`)
       assert.deepEqual(await read('window.identityScene.configureTargets'), [id])
-      await read('window.identityScene.navigate("performance")'); await until('document.querySelector(".toolkit-settings__identity")?.checkVisibility()')
+      await read('window.identityScene.showPerformance()'); await until('document.querySelector(".toolkit-settings__identity")?.checkVisibility()')
       assert.deepEqual(await read('window.identityScene.models()'), [])
       await picture('640-light-builtin.png', 640, 'light', 'official-performance-readonly')
       assert.deepEqual(await read('window.identityScene.executionCalls'), [])

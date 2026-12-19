@@ -1,8 +1,10 @@
 import { createRoot } from 'react-dom/client'
 import { useState } from 'react'
 import type { AppConfig } from '../../../src/shared/contracts'
+import { resolvePerformancePreferences } from '../../../src/shared/toolkit-preferences'
 import type { ToolkitToolDefinition, ToolkitScriptSnapshot } from '@agentmux/core/control'
-import { ToolkitSettingsPane } from '../../../src/renderer/src/components/settings/ToolkitSettingsPane'
+import { BuiltinPerformanceSettings } from '../../../src/renderer/src/components/settings/BuiltinPerformanceSettings'
+import { CustomToolkitSettingsPane } from '../../../src/renderer/src/components/settings/CustomToolkitSettingsPane'
 import { UserToolkitResult } from '../../../src/renderer/src/components/toolkit/UserToolkitResult'
 import { SettingsNavigation } from '../../../src/renderer/src/components/SettingsNavigation'
 import { api } from '../../../src/renderer/src/lib/api'
@@ -31,23 +33,26 @@ api.toolkit = {
   async stop() { executionCalls.push('stop'); throw Error('This identity fixture never controls Run lifecycle') }
 }
 let showResult!: (tool: ToolkitToolDefinition | null) => void, setTheme!: (theme: 'light' | 'dark') => void
-let navigate!: (id: string | undefined) => void, setActive!: (active: boolean) => void
+let showPerformance!: () => void, setActive!: (active: boolean) => void
 function App() {
   const [config, setConfig] = useState(current), [tool, setTool] = useState<ToolkitToolDefinition | null>(null)
   const [active, activeState] = useState(true), [target, setTarget] = useState<string | undefined>(), [request, setRequest] = useState(0)
   showResult = setTool; setActive = activeState
   setTheme = value => { disposeAppearance(); disposeAppearance = applyAppAppearance(value); useAppStore.setState({ config: { ...current, appearance: { ...current.appearance, appAppearance: value } } }) }
-  navigate = id => { setTarget(id); setRequest(value => value + 1) }
+  const [page, setPage] = useState<'toolkit-custom' | 'toolkit-performance'>('toolkit-custom')
+  showPerformance = () => setPage('toolkit-performance')
   w.identityPublish = (next: AppConfig) => { current = next; setConfig(next) }
-  return <SettingsNavigation.Provider value={{ open() {}, openToolkit(id) { configureTargets.push(id); setTool(null); navigate(id); activeState(true) } }}>
+  return <SettingsNavigation.Provider value={{ open() {}, openToolkit(id) { configureTargets.push(id); setTool(null); setPage('toolkit-custom'); setTarget(id); setRequest(value => value + 1); activeState(true) } }}>
     <div data-identity-viewport style={{ height: '100vh', overflow: 'auto', background: 'var(--surface-0)', color: 'var(--text)' }}>
-      {tool ? <section className="performance-popover" style={{ position: 'relative', width: 'min(480px, calc(100% - 24px))', margin: '36px auto' }}><UserToolkitResult definition={tool} active close={() => setTool(null)} /></section> : <main data-settings-page="toolkit" className="settings-content" style={{ maxWidth: 1100, margin: '0 auto', width: '100%' }}>
-        <header className="settings-content__header"><div className="settings-content__title"><div><div className="settings-content__breadcrumb"><span>Preferences</span></div><h2>Toolkit</h2><p>Local tools and results, right where you work.</p></div></div></header>
-        <div className="settings-content__scroll" data-settings-pane="toolkit" style={{ overflow: 'visible' }}>
-          <ToolkitSettingsPane performance={config.toolkit?.performance ?? { enabled: true, statusBar: 'icon' }} tools={config.toolkit?.tools ?? []} toolId={target}
-            navigationRequest={{ section: 'toolkit', toolId: target, executorId: String(request) }} active={active}
-            writer={{ add: bridge.add, update: bridge.update }} onRemoveTool={bridge.remove} onSave={bridge.savePerformance}
-            onRunTool={async () => { executionCalls.push('editor-run'); throw Error('Identity proof never executes scripts') }} />
+      {tool ? <section className="performance-popover" style={{ position: 'relative', width: 'min(480px, calc(100% - 24px))', margin: '36px auto' }}><UserToolkitResult definition={tool} active close={() => setTool(null)} /></section> : <main data-settings-page={page} className="settings-content" style={{ maxWidth: 1100, margin: '0 auto', width: '100%' }}>
+        <header className="settings-content__header"><div className="settings-content__title"><div><div className="settings-content__breadcrumb"><span>User Interface / Toolkit</span></div><h2>{page === 'toolkit-custom' ? 'Custom' : 'Performance'}</h2></div></div></header>
+        <div className="settings-content__scroll" data-settings-pane={page} style={{ overflow: 'visible' }}>
+          {page === 'toolkit-performance' ?
+            <BuiltinPerformanceSettings active={active} performance={resolvePerformancePreferences(config)} onSave={bridge.savePerformance} /> :
+            <CustomToolkitSettingsPane tools={config.toolkit?.tools ?? []} toolId={target}
+              navigationRequest={{ section: 'toolkit-custom', toolId: target, executorId: String(request) }} active={active}
+              writer={{ add: bridge.add, update: bridge.update }} onRemoveTool={bridge.remove}
+              onRunTool={async () => { executionCalls.push('editor-run'); throw Error('Identity proof never executes scripts') }} />}
         </div>
       </main>}
     </div>
@@ -58,7 +63,7 @@ useAppStore.setState({ config: { ...current, appearance: { ...current.appearance
 createRoot(document.getElementById('root')!).render(<App />)
 w.identityScene = {
   ready: true, events, executionCalls, resultReads, configureTargets,
-  configuration: () => current, navigate: (id: string | undefined) => navigate(id), theme: (theme: 'light' | 'dark') => setTheme(theme), active: (value: boolean) => setActive(value),
+  configuration: () => current, showPerformance: () => showPerformance(), theme: (theme: 'light' | 'dark') => setTheme(theme), active: (value: boolean) => setActive(value),
   result: (definition: ToolkitToolDefinition) => {
     result = { schema: 'agentmux.toolkit.v1', kind: 'script', toolId: definition.id, definition, state: 'succeeded', reason: null, admission: null, consumerCount: 1, sequence: 1,
       latestConfirmed: { executionId: 'synthetic-identity-only', invocationId: 'synthetic-identity-only', definition, expectedLatestExecutionId: null,

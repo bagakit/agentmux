@@ -80,9 +80,10 @@ module.exports = ({ read, click, button, text, settle, win, raw, until, hover })
       const value = await facts('.toolkit-icon-picker > summary'); record(theme + ':custom-icon', value)
       specific('palette', () => assert.equal(value.color, value.green, 'Custom icon is brand green'))
     }
-    const lock = await facts('.toolkit-library__official'); record(theme + ':official-lock', lock)
-    specific('palette', () => assert.equal(lock.color, lock.neutral, 'Official lock remains neutral, distinct from selection'))
-    if (await read('!!document.querySelector(".toolkit-library__selected")')) {
+    if (kind === 'builtin') {
+      const lock = await facts('.toolkit-settings__locked svg'); record(theme + ':official-lock', lock)
+      specific('palette', () => assert.equal(lock.color, lock.neutral, 'Official lock remains neutral, distinct from selection'))
+    } else {
       const check = await facts('.toolkit-library__selected'); record(theme + ':selection-check', check)
       specific('palette', () => assert.equal(check.color, check.green, 'Selected Custom check is brand green'))
       assert.equal(await read('document.querySelector(".toolkit-library__selected").closest("button").getAttribute("aria-pressed")'), 'true', 'Selection has a non-color marker and pressed state')
@@ -107,7 +108,7 @@ module.exports = ({ read, click, button, text, settle, win, raw, until, hover })
     await text('.toolkit-library__search input', 'Workspace summary')
     await click('.toolkit-library__search button')
     assert.equal(await read('document.activeElement===document.querySelector(".toolkit-library__search input") && document.activeElement.value===""'), true, 'Clear search is reachable and returns exact input focus')
-    await read('window.identityScene.navigate("performance")'); await until('document.querySelector(".toolkit-settings__identity")?.checkVisibility()')
+    await read('window.identityScene.showPerformance()'); await until('document.querySelector(".toolkit-settings__identity")?.checkVisibility()')
     assert.deepEqual(await read('window.identityScene.models()'), [])
     for (const theme of ['light', 'dark']) if (target === 'all' || target === 'palette') await palette('builtin', theme)
     if (target === 'all') {
