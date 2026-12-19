@@ -1565,8 +1565,56 @@ export function goalDeletionKey(goal: GoalDeletionTarget): string {
   return JSON.stringify([goal.id, goal.createdAt, goal.address?.runtimeId, goal.address?.namespace])
 }
 
+export function selectGoalDeletionKey(goal: GoalDeletionTarget) {
+  const key = goalDeletionKey(goal)
+  const original = goal.address && goalDeletionKey({ id: goal.id, createdAt: goal.createdAt })
+  return (deletions: GoalDeletions) => original && pendingGoalDeletion(deletions[original]) && !pendingGoalDeletion(deletions[key]) ? original : key
+}
+
 export function pendingGoalDeletion(deletion: GoalDeletion | undefined): boolean {
   return deletion?.phase === 'deleting' || deletion?.phase === 'checking' || deletion?.phase === 'unknown'
+}
+
+function expectedGoalOwner(address: DemandRecord['address']) {
+  return address ? { expectedOwner: { runtimeId: address.runtimeId, namespace: address.namespace } } : {}
+}
+
+function matchesGoalDeletionTarget(original: GoalDeletionTarget, next: GoalDeletionTarget) {
+  return original.id === next.id && original.createdAt === next.createdAt &&
+    (!original.address || !!next.address && sameGoalOwner(original.address, next.address))
+}
+
+function canPublishGoal(state: AppState, next: GoalDeletionTarget & Pick<DemandRecord, 'updatedAt' | 'activityScope'>) {
+  const current = state.demands[next.id]
+  if (!current) return true
+  if (current.updatedAt > next.updatedAt || current.updatedAt === next.updatedAt && !current.activityScope && next.activityScope) return false
+  return matchesGoalDeletionTarget(current, next) || !pendingGoalDeletion(state.goalDeletions[selectGoalDeletionKey(current)(state.goalDeletions)])
+}
+
+type GoalRead = { invalidate(id: string): void }
+const activeGoalReads = new Map<string | undefined, Set<GoalRead>>()
+function trackGoalRead(id?: string) {
+  const readers = activeGoalReads.get(id) ?? new Set<GoalRead>()
+  let invalidated: Set<string> | undefined
+  const read = {
+    invalidate(goalId: string) {
+      if (readers.has(read)) (invalidated ??= new Set()).add(goalId)
+    },
+    stale(goalId: string) { return invalidated?.has(goalId) === true },
+    [Symbol.dispose]() {
+      if (readers.delete(read) && !readers.size) activeGoalReads.delete(id)
+      invalidated = undefined
+    }
+  }
+  readers.add(read)
+  activeGoalReads.set(id, readers)
+  return read
+}
+
+function invalidateGoalReads(id: string) {
+  for (const reads of [activeGoalReads.get(id), activeGoalReads.get(undefined)]) {
+    if (reads) for (const read of reads) read.invalidate(id)
+  }
 }
 
 const retainedGoalDeletions = new WeakMap<GoalDeletions, Record<string, Pick<GoalDeletion, 'requestId'>>>()
@@ -9132,8 +9180,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const disposeMoteStartupRecovery = beginMoteStartupRecovery()
     const disposeRunServiceProjection = initializeRunServiceProjection()
     const disposeInputOccupation = initializeAgentInputOccupation()
-    let startupGoalInvalidations: Set<string> | null = new Set()
-    const disposeGoalResponsibilities = initializeGoalResponsibilityObservation(ids => { for (const id of ids) startupGoalInvalidations?.add(id) })
+    const startupGoals = trackGoalRead()
+    const disposeGoalResponsibilities = initializeGoalResponsibilityObservation(ids => { for (const id of ids) startupGoals.invalidate(id) })
     let disposeTimelineBodyDemand = () => {}
     const pendingSessionEvents = sessionMembershipEventBuffer()
     const pendingBrowserEvents = createBrowserProjectionEventQueue()
@@ -9261,6 +9309,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       disposeMoteStartupRecovery()
       disposeRunServiceProjection()
       disposeInputOccupation()
+      startupGoals[Symbol.dispose]()
       disposeGoalResponsibilities()
       disposeTimelineBodyDemand()
       disposeSessions()
@@ -9544,14 +9593,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         if (result.status === 'rejected') get().reportError(new Error(startupWorkflowWarning('Demand filesystem snapshot', result.reason,
           'The saved Board Demand projection remains visible; retry the Demand store when the filesystem is available.')))
         else {
-          set(state => ({ demands: { ...state.demands, ...Object.fromEntries(result.value
-            .filter(demand => !startupGoalInvalidations?.has(demand.id) && state.demands[demand.id] === demandsBeforeRead[demand.id] &&
-              !(demand.activityScope === 'latest' && state.demands[demand.id] && !state.demands[demand.id]?.activityScope && state.demands[demand.id]!.updatedAt >= demand.updatedAt))
-            .map(demand => [demand.id, demandRecordFromFilesystem(demand, state.demands[demand.id])])) } }))
-          refreshKnownGoalResponsibilities(result.value.map(goal => goal.id))
+          const state = get()
+          const goals = result.value.filter(goal => !startupGoals.stale(goal.id) &&
+            state.demands[goal.id] === demandsBeforeRead[goal.id] && canPublishGoal(state, goal))
+          if (goals.length) set({ demands: { ...state.demands, ...Object.fromEntries(goals
+            .map(goal => [goal.id, demandRecordFromFilesystem(goal, state.demands[goal.id])])) } })
+          refreshKnownGoalResponsibilities(goals.map(goal => goal.id))
         }
-        startupGoalInvalidations = null
-      })
+      }).finally(() => startupGoals[Symbol.dispose]())
       // Keep observing and saving through the original Core spatial owner. A failed first
       // read retains the original preference projection until Core can confirm its document.
       observeOwnedSpatial()
@@ -10561,16 +10610,23 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return { ...record, assigneeSessionIds: [...(record.assigneeSessionIds ?? [])], supervisorSessionId: record.supervisorSessionId ?? null, participations: record.participations ?? [] }
     }
     if (isGoalBusinessRequest(request)) {
+      using read = request.operation === 'demand.show' ? trackGoalRead(request.demandId)
+        : request.operation === 'demand.list' ? trackGoalRead() : null
       const result = await api.goals.execute(request)
+      if (result.operation === 'demand.delete') {
+        invalidateGoalReads(result.demand.id)
+        set(state => { const { [result.demand.id]: _removed, ...demands } = state.demands; return { demands } })
+        return result
+      }
       const records = result.operation === 'demand.list' ? result.demands : 'demand' in result && result.demand ? [result.demand] : []
       // A read admitted before a later write may return after that write's receipt was published.
       // The Renderer keeps the newer owner record, as refreshDemand does.
-      if (records.length) set(state => ({ demands: { ...state.demands, ...Object.fromEntries(records.flatMap(goal => {
-        const current = state.demands[goal.id], next = hostGoalRecord(goal)
-        return current && current.updatedAt > next.updatedAt ? [] : [[goal.id, demandRecordFromFilesystem(next, current)]]
-      })) } }))
-      if (result.operation === 'demand.delete') set(state => { const { [result.demand.id]: _removed, ...demands } = state.demands; return { demands } })
-      refreshKnownGoalResponsibilities(records.map(goal => goal.id))
+      const updates = records.flatMap(goal => {
+        if (read?.stale(goal.id) || !canPublishGoal(get(), goal)) return []
+        return [[goal.id, demandRecordFromFilesystem(hostGoalRecord(goal), get().demands[goal.id])] as const]
+      })
+      if (updates.length) set(state => ({ demands: { ...state.demands, ...Object.fromEntries(updates) } }))
+      refreshKnownGoalResponsibilities(updates.map(([id]) => id))
       return result
     }
     if (request.operation === 'focus') {
@@ -10597,12 +10653,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       try {
         if (needsGoalOwner) try {
+          using observation = trackGoalRead(goalTarget.goalId)
           const read = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: mintObjectId(), operation: 'demand.show', demandId: goalTarget.goalId })
           const demand = read.operation === 'demand.show' ? read.demand : null
           const address = demand?.address
           const exact = address && (goalTarget.runtimeId !== undefined ? address.runtimeId === goalTarget.runtimeId && address.namespace === goalTarget.namespace
             : hasOriginalGoalBinding(goalTarget.goalId, address))
-          if (demand?.id !== goalTarget.goalId || !exact)
+          if (demand?.id !== goalTarget.goalId || !exact || observation.stale(goalTarget.goalId))
             throw new DesktopFocusFailure({ step: 'target', code: 'GOAL_SOURCE_UNCONFIRMED', message: 'The source could not confirm the original Goal binding.',
               recovery: 'Keep the exact link and current workface. Read the original Goal source.' })
           if (nodeId !== undefined) {
@@ -12518,27 +12575,33 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     refreshKnownGoalResponsibilities([id])
   },
   async refreshDemand(id, activity) {
-    const before = get().demands[id], deletionsAtRead = get().goalDeletions, request = beginGoalDelegationRead()
+    using read = trackGoalRead(id)
+    const before = get().demands[id], request = beginGoalDelegationRead()
+    const selectKey = before && selectGoalDeletionKey(before)
+    const deletionAtRead = selectKey && get().goalDeletions[selectKey(get().goalDeletions)]
     const result = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.show', requestId: mintObjectId(), demandId: id,
+      ...expectedGoalOwner(pendingGoalDeletion(deletionAtRead) ? before?.address : undefined),
       ...(activity ? { activity } : {}) })
+    if (read.stale(id)) return
     if (result.operation !== 'demand.show') throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The original Goal read returned another operation. Its saved view is retained.')
     const demand = result.demand ? hostGoalRecord(result.demand) : null
+    if (demand && (demand.id !== id || before && pendingGoalDeletion(deletionAtRead) && !matchesGoalDeletionTarget(before, demand)))
+      throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The original goal could not be verified. Its deletion request is retained.')
     set(state => {
       const current = state.demands[id]
-      if (!demand) {
-        if (!current || current !== before) return state
-        const key = goalDeletionKey(current), deletion = state.goalDeletions[key]
-        if (deletion && deletion.requestId !== deletionsAtRead[key]?.requestId) return state
-        const { [id]: _removed, ...demands } = state.demands
-        const removed = { demands, ...(state.selectedDemandId === id ? { selectedDemandId: null, goalReadingEntry: null } : {}) }
-        if (!deletion) return removed
-        const goalDeletions = { ...state.goalDeletions }
-        if (deletion.phase === 'deleting') goalDeletions[key] = { requestId: deletion.requestId, phase: 'absent' }
-        else delete goalDeletions[key]
-        return { ...removed, goalDeletions }
-      }
-      if (current && (current.updatedAt > demand.updatedAt || current.updatedAt === demand.updatedAt && !current.activityScope && demand.activityScope)) return state
-      return { demands: { ...state.demands, [id]: demandRecordFromFilesystem(demand, current) } }
+      if (demand) return canPublishGoal(state, demand)
+        ? { demands: { ...state.demands, [id]: demandRecordFromFilesystem(demand, current) } } : state
+      if (!current || current !== before || !selectKey) return state
+      const key = selectKey(state.goalDeletions), deletion = state.goalDeletions[key]
+      if (deletion && deletion.requestId !== deletionAtRead?.requestId) return state
+      invalidateGoalReads(id)
+      const { [id]: _removed, ...demands } = state.demands
+      const removed = { demands, ...(state.selectedDemandId === id ? { selectedDemandId: null, goalReadingEntry: null } : {}) }
+      if (!deletion) return removed
+      const goalDeletions = { ...state.goalDeletions }
+      if (deletion.phase === 'deleting') goalDeletions[key] = { requestId: deletion.requestId, phase: 'absent' }
+      else delete goalDeletions[key]
+      return { ...removed, goalDeletions }
     })
     if (!demand) throw Object.assign(new Error('The original Goal owner found no Goal with this ID.'), { code: 'GOAL_OWNER_NOT_FOUND' })
     refreshKnownGoalResponsibilities([id], request)
@@ -12546,7 +12609,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   async deleteDemand(id, expected) {
     const target = get().demands[id], capturedDrafts = get().goalEditDrafts[id]
     if (!target || get().selectedDemandId !== id) return false
-    const key = goalDeletionKey(target)
+    const key = selectGoalDeletionKey(target)(get().goalDeletions)
     if (pendingGoalDeletion(get().goalDeletions[key])) return false
     const requestId = mintObjectId()
     if (target.id !== id || key !== goalDeletionKey(expected)) {
@@ -12555,14 +12618,15 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     setAuthoredWorkbench(state => ({ goalDeletions: { ...state.goalDeletions, [key]: { requestId, phase: 'deleting' } } }))
     try {
-      const result = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.delete', requestId, demandId: id, confirmation: 'delete' })
+      const result = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.delete', requestId, demandId: id,
+        ...expectedGoalOwner(target.address), confirmation: 'delete' })
       if (get().goalDeletions[key]?.requestId !== requestId) return false
       const current = get().demands[id]
-      if (result.operation !== 'demand.delete' || result.receipt.demandId !== id || result.demand.id !== id ||
-          !Number.isFinite(result.receipt.deletedAt) || result.demand.createdAt !== target.createdAt || !sameGoalOwner(target.address, result.demand.address) ||
-          current && (current.createdAt !== target.createdAt || !sameGoalOwner(current.address, target.address) || !sameGoalOwner(current.address, result.demand.address)))
+      if (result.operation !== 'demand.delete' || result.receipt.demandId !== id || !Number.isFinite(result.receipt.deletedAt) ||
+          !matchesGoalDeletionTarget(target, result.demand) || current && !matchesGoalDeletionTarget(current, result.demand))
         throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The deletion receipt does not match this goal.')
       const closeDetail = get().selectedDemandId === id
+      invalidateGoalReads(id)
       setAuthoredWorkbench(state => {
         const { [id]: _removed, ...demands } = state.demands
         const { [key]: _settled, ...goalDeletions } = state.goalDeletions
@@ -12593,15 +12657,19 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   async checkGoalDeletion(id, requestId) {
     const target = get().demands[id]
     if (!target) return
-    const key = goalDeletionKey(target), pending = get().goalDeletions[key]
+    const key = selectGoalDeletionKey(target)(get().goalDeletions), pending = get().goalDeletions[key]
     if (pending?.requestId !== requestId || pending.phase !== 'unknown') return
     set(state => ({ goalDeletions: { ...state.goalDeletions, [key]: { requestId, phase: 'checking' } } }))
     try {
       await get().refreshDemand(id)
+      if (get().goalDeletions[key]?.requestId !== requestId) return
       const current = get().demands[id]
-      if (!current || goalDeletionKey(current) !== key) throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The original goal could not be verified.')
-      setAuthoredWorkbench(state => state.goalDeletions[key]?.requestId !== requestId ? state : {
-        goalDeletions: { ...state.goalDeletions, [key]: { requestId, phase: 'present' } }
+      if (!current || !matchesGoalDeletionTarget(target, current) || selectGoalDeletionKey(current)(get().goalDeletions) !== key)
+        throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The original goal could not be verified.')
+      setAuthoredWorkbench(state => {
+        const { [key]: checked, ...goalDeletions } = state.goalDeletions
+        if (checked?.requestId !== requestId) return state
+        return { goalDeletions: { ...goalDeletions, [goalDeletionKey(current)]: { requestId, phase: 'present' } } }
       })
     } catch (error) {
       set(state => state.goalDeletions[key]?.requestId !== requestId ? state : {

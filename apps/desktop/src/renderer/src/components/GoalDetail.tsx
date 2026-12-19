@@ -13,7 +13,7 @@ import { GoalReadingOutline, type GoalReadingSection } from './GoalReadingOutlin
 import * as Menu from './DropdownMenu'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { goalDeletionKey, pendingGoalDeletion, useAppStore } from '../store'
+import { pendingGoalDeletion, selectGoalDeletionKey, useAppStore } from '../store'
 import { goalNeedsCloseout, type DemandProjection } from '../lib/global-demand-board'
 import { ComposerTextarea } from '@agentmux/client-ui/input'
 import { GoalCommonProperties, GoalProperties } from './GoalProperties'
@@ -66,8 +66,8 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   const failedPatch = useRef<Parameters<typeof updateDemand>[1]>({})
   const [saveError, setSaveError] = useState<string | null>(null)
   const [deleteRequested, setDeleteRequested] = useState<DemandProjection | null>(null)
-  const deletionKey = goalDeletionKey(demand)
-  const deletion = useAppStore(state => state.goalDeletions[deletionKey])
+  const deletionKey = selectGoalDeletionKey(demand)
+  const deletion = useAppStore(state => state.goalDeletions[deletionKey(state.goalDeletions)])
   const deletionUnresolved = pendingGoalDeletion(deletion)
   const discarded = deleteRequested ? (['title', 'description', 'tags'] as const).filter(field => draft[field]) : []
   const actionsRef = useRef<HTMLButtonElement>(null)
