@@ -23,7 +23,7 @@
     "verify:settings-module-icons": "node scripts/verify-settings-module-icons.mjs",
     "capture:visual": "node scripts/verify-agent-region-identity-menu.mjs --visual-only",
     "typecheck": "tsc --noEmit -p tsconfig.json && node scripts/typecheck-activity-tests.mjs",
-    "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
+    "typecheck:test": "node ../../scripts/typecheck-tests.mjs tsconfig.test.json",
     "measure:desktop": "pnpm build && node scripts/measure-desktop-resources.mjs",
     "icons:dev": "node scripts/icon-review/dev.mjs",
     "icons:build": "node scripts/icon-review/build.mjs",
