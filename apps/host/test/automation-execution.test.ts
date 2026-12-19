@@ -135,18 +135,24 @@ it.each(['live','sync','personal'])('does not fire a native message twice when %
   expect(threads.dispatch).toHaveBeenCalledTimes(3)
 })
 
-it('retains the mention restriction when the same native version regains its body but releases a plain edit', async()=>{
+it.each(['group','mention'] as const)('retains the %s batch mention restriction on restore but releases a plain edit', async event=>{
   const {f:sample,edit,advance,message,page,poll}=live()
   const main={...person,agent:{hostId:'local',agentSessionId:'private'}}
   await sample.host.owner.call('context.source',{source,enabled:true,retention:'metadata'},person)
   await sample.host.owner.call('context.subscribe',{...ref,source,target,userId:'local',scope:{read:'summary'}},person)
-  await edit({...group,event:'mention'})
+  await edit({...group,event})
   advance(10)
   const original=message('restored',{automationEvent:'mention'})
   page([original])
   await poll()
   const seen=await sample.host.owner.call('context.events',ref,main)
   expect(seen.events[0]).toMatchObject({sequence:1,retained:'metadata',text:''})
+  expect((await sample.history()).events[0]?.execution).toMatchObject({event,count:1})
+  if (event==='mention') {
+    const legacy=new DatabaseSync(sample.path)
+    try { legacy.exec('DROP TABLE IF EXISTS signal_summary_limits') } finally { legacy.close() }
+  }
+  sample.reopen()
   await sample.host.owner.call('context.source',{source,enabled:true,retention:'full'},person)
   const plain={...original}
   delete plain.automationEvent
@@ -155,10 +161,60 @@ it('retains the mention restriction when the same native version regains its bod
   sample.reopen()
   const restored=await sample.host.owner.call('context.events',ref,main)
   expect.soft(restored.events[0]).toMatchObject({sequence:2,text:''})
-  expect((await sample.host.owner.call('context.item',{source,sequence:2},person)).event.text).toBe(original.text)
+  expect.soft((await sample.host.owner.call('context.item',{source,sequence:2},person)).event).toEqual(plain)
   page([{...plain,text:'edited',edited:true,updatedAt:original.at+1}])
   await sample.sync()
   expect((await sample.host.owner.call('context.events',ref,main)).events).toMatchObject([{sequence:3,text:'edited'}])
+})
+
+it('keeps existing originals when a metadata group check confirms mentions on both archives',async()=>{
+  const {f:sample,edit,advance,page,poll}=live()
+  await sample.host.owner.call('context.source',{source,enabled:true,retention:'full'},person)
+  await sample.host.owner.call('context.subscribe',{...ref,source,target,userId:'local',scope:{read:'summary'}},person)
+  await edit()
+  advance(10)
+  const shared={id:'shared',at:Date.now(),kind:'text' as const,senderId:'writer',text:'shared text'}
+  const personal={...shared,id:'personal',text:'personal text'}
+  page([shared])
+  await sample.sync()
+  page([personal])
+  await sample.host.owner.call('context.collect',{source},person)
+  await sample.host.owner.call('context.source',{source,enabled:true,retention:'metadata'},person)
+  page([{...shared,automationEvent:'mention',mentions:[source.accountId]},{...personal,automationEvent:'mention'}])
+  await poll()
+  const receipt=(await sample.history()).events[0]!
+  expect(receipt.execution).toMatchObject({event:'group',count:2})
+  sample.reopen()
+  const events=await sample.host.owner.call('context.events',ref,person)
+  expect.soft(events.events.map(row=>[row.sequence,row.text])).toEqual([[1,''],[3,'']])
+  const hits=await sample.host.automationHooks.call('automation.hits',{target,receiptId:receipt.id},person)
+  expect.soft(hits.items.map(hit=>hit.issue)).toEqual([expect.stringMatching(/withheld/i),expect.stringMatching(/withheld/i)])
+  for (const [sequence,original] of [[1,shared],[3,personal]] as const)
+    expect((await sample.host.owner.call('context.item',{source,sequence},person)).event).toEqual(original)
+})
+
+it('keeps a full-budget original and a same-page withdrawal when a private mention becomes shared',async()=>{
+  const sample=fixture()
+  await sample.host.owner.call('context.source',{source,enabled:true,retention:'full'},person)
+  await sample.host.owner.call('context.subscribe',{...ref,source,target,userId:'local',scope:{read:'summary'}},person)
+  const original={id:'large',at:10,kind:'text' as const,senderId:'writer',text:''}
+  const restored={...original,senderName:'A'.repeat(100)}
+  const remaining=131072-JSON.stringify(restored).length
+  restored.text='"'.repeat(Math.floor(remaining/2))+'x'.repeat(remaining%2)
+  expect(JSON.stringify(restored)).toHaveLength(131072)
+  const prior={...original,text:restored.text,mentions:[source.accountId]}
+  const removed={...original,id:'withdrawn',text:'previous'}
+  sample.collect.mockResolvedValueOnce({cursor:'personal',more:false,events:[prior]})
+  await sample.host.owner.call('context.collect',{source},person)
+  sample.collect.mockResolvedValueOnce({cursor:'shared',more:false,events:[removed]})
+  await sample.sync()
+  sample.collect.mockResolvedValueOnce({cursor:'restored',more:false,events:[{...removed,text:'',deleted:true},restored]})
+  await sample.sync()
+  sample.reopen()
+  const page=await sample.host.owner.call('context.events',ref,person)
+  expect(page.events).toMatchObject([{id:removed.id,sequence:3,deleted:true,text:''},{id:original.id,sequence:4,text:'',truncated:false}])
+  expect((await sample.host.owner.call('context.item',{source,sequence:4},person)).event).toEqual(restored)
+  await expect(sample.host.owner.call('context.item',{source,sequence:2},person)).rejects.toMatchObject({code:'INVALID_CONTROL_REQUEST'})
 })
 
 it('checks retired versions by native identity even after unrelated history grows', async()=>{

@@ -558,9 +558,18 @@ it('keeps native mentions out of group summaries on first capture and same-versi
   for (const sequence of [1,2]) {
     const {event}=await sample.host.owner.call('context.read',{...full,sequence},person)
     expect(event.text).toBe(sequence===1 ? 'existing body' : 'new body')
-    expect(event.mentions ?? []).toEqual([])
+    expect.soft(event).not.toHaveProperty('mentions')
     expect(event).not.toHaveProperty('automationEvent')
   }
+  await sample.host.owner.call('context.source',{source,enabled:true,retention:'full'},person)
+  const resolved={...original,mentions:[source.accountId]}
+  sample.collect.mockResolvedValueOnce({cursor:'resolved',more:false,events:[resolved]})
+  await sample.sync()
+  sample.reopen()
+  const matches=await sample.host.owner.call('context.query',{sources:[source],read:'full',mention:source.accountId},person)
+  expect(matches.items).toEqual([{ref:{source,sequence:1},event:resolved,truncated:false}])
+  expect((await sample.host.owner.call('context.events',ref,main)).events.map(item=>item.text)).toEqual(['','','ordinary'])
+  expect((await sample.history()).events).toHaveLength(1)
   expect(threads.dispatch).not.toHaveBeenCalled()
 })
 
@@ -571,6 +580,7 @@ it('protects legacy batch-only mentions in Main and dated summaries after the or
   const database=new DatabaseSync(sample.path)
   try {
     database.prepare('UPDATE signals SET data=? WHERE seq=?').run(JSON.stringify({at,id,text,kind,senderId}),hit.sequence)
+    database.exec('DROP TABLE IF EXISTS signal_summary_limits')
   } finally { database.close() }
   sample.reopen()
   start()
