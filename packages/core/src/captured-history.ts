@@ -1,5 +1,5 @@
 import { configureSessionDatabase } from './agent-session-database.js'
-import { capturedBodyBytes, encodeCapturedBody, indexCapturedFrame, parseCapturedBody, retireCapturedFrame } from './captured-body.js'
+import { capturedBodyBytes, encodeCapturedBody, capturedFrameWriter, parseCapturedBody, retireCapturedFrame } from './captured-body.js'
 import { encodeCapturedDirectoryItem } from './session-directory-store.js'
 import { mintObjectId } from './object-id.js'
 import type { DatabaseSync } from 'node:sqlite';
@@ -96,7 +96,7 @@ function updateProcessHeader(db: DatabaseSync, { id, stream, version, retired }:
 // The original commit is already durable. Share one derived journal and sync,
 // but roll a statement failure back to its own projection before continuing.
 export function maintainCapturedProjections(db: DatabaseSync, work: CapturedMaintenance,
-  withProjection: (write: (projection: DatabaseSync) => void) => void): void {
+  withProjection: (write: (projection: DatabaseSync) => void) => void, pack?: (db: DatabaseSync) => void): void {
   const { id, stream, version, retired } = work
   const headerUnavailable = 'AGENT_CONVERSATION_PROCESS_HEADER_UNAVAILABLE'
   function warn(cause: unknown, code: string) {
@@ -125,6 +125,9 @@ export function maintainCapturedProjections(db: DatabaseSync, work: CapturedMain
           return false
         }
       }
+      // Share this existing post-commit journal. Run first so even a whole-transaction
+      // rollback during optional packing cannot undo either projection.
+      if (pack) apply('pack_captured_frames', pack, 'AGENT_CAPTURE_COMPRESSION_FAILED')
       const ordered = order && apply('advance_captured_order', order, CAPTURE_ORDER_UNAVAILABLE) ? order : undefined
       if (header) {
         apply('write_process_header', db => updateProcessHeader(db, work, eligible), headerUnavailable)
@@ -247,7 +250,7 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   }
   db.prepare('INSERT INTO captured_record_versions VALUES (?,?,?,?,?,?,?)')
     .run(id, stream.epoch, sequence, recordId, itemRevision, revision, body);
-  if (typeof body !== 'string') indexCapturedFrame(db, id, stream.epoch, sequence, Buffer.byteLength(itemJson), item.createdAt)
+  if (typeof body !== 'string') capturedFrameWriter(db)(id, stream.epoch, sequence, Buffer.byteLength(itemJson), item.createdAt)
   // Updating unchanged index columns still journals captured_recent on tool completion.
   const activity = Number(item.activityState !== undefined)
   const reclassify = head?.kind === item.kind && head.activity === activity ? '' : ',kind=excluded.kind,activity=excluded.activity'

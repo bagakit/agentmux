@@ -7,7 +7,7 @@ import type { AgentTimelineItem } from './types.js'
 // activity evidence and input ordering facts directly readable as JSON.
 // The frame format is bounded independently of future mutation limits. Larger
 // merged records remain ordinary JSON and are accepted on the same write path.
-const maxFrameBytes = 128 * 1024
+export const maxFrameBytes = 128 * 1024
 const frameOptions = { params: { [constants.ZSTD_c_compressionLevel]: 1 } }
 
 // Only ordinary replies and system context qualify. A notification, input
@@ -44,35 +44,47 @@ export function encodeCapturedBody(item: AgentTimelineItem, json: string, revisi
   }
 }
 
-export function parseCapturedBody(row: Record<string, unknown>): AgentTimelineItem {
-  const body = row.item_json
-  if (typeof body === 'string') return JSON.parse(body)
+export function decodeCapturedFrame(body: Uint8Array, revision: string): Buffer {
   try {
-    if (body instanceof Uint8Array && typeof row.revision === 'string') {
-      const frame = Buffer.from(body.buffer, body.byteOffset, body.byteLength)
-      const payload = frame.subarray(4)
-      if (frame.readUInt32LE() === checksum(payload, row.revision))
-        return JSON.parse(zstdDecompressSync(payload, { maxOutputLength: maxFrameBytes }).toString('utf8'))
-    }
+    const frame = Buffer.from(body.buffer, body.byteOffset, body.byteLength)
+    const payload = frame.subarray(4)
+    if (frame.readUInt32LE() === checksum(payload, revision))
+      return zstdDecompressSync(payload, { maxOutputLength: maxFrameBytes })
   } catch (cause) {
     throw new AgentMuxError('Cannot decode the selected captured version.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE', String(cause))
   }
   throw new AgentMuxError('The selected captured version does not match its frame.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')
 }
 
+export function parseCapturedBody(row: Record<string, unknown>): AgentTimelineItem {
+  const body = row.item_json
+  if (typeof body === 'string') return JSON.parse(body)
+  if (!(body instanceof Uint8Array) || typeof row.revision !== 'string')
+    throw new AgentMuxError('The selected captured version does not match its frame.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')
+  const bytes = decodeCapturedFrame(body, row.revision)
+  try { return JSON.parse(bytes.toString('utf8')) }
+  catch (cause) {
+    throw new AgentMuxError('Cannot decode the selected captured version.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE', String(cause))
+  }
+}
+
 // Keep size and order queries off overflow pages, even before a conversation
 // projection exists. The original version owns this small covering index.
-export function indexCapturedFrame(db: DatabaseSync, id: string, epoch: string, sequence: number, bytes: number, createdAt: number) {
+export function capturedFrameWriter(db: DatabaseSync) {
   db.exec(`CREATE TABLE IF NOT EXISTS captured_tool_frames (
     session_id TEXT NOT NULL, epoch TEXT NOT NULL, sequence INTEGER NOT NULL,
     raw_bytes INTEGER NOT NULL CHECK(raw_bytes BETWEEN 1 AND ${maxFrameBytes}), created_at REAL NOT NULL,
     PRIMARY KEY(session_id,epoch,sequence),
     FOREIGN KEY(session_id,epoch,sequence) REFERENCES captured_record_versions(session_id,epoch,sequence) ON DELETE CASCADE
   ) WITHOUT ROWID`)
-  db.prepare('INSERT INTO captured_tool_frames VALUES (?,?,?,?,?)').run(id, epoch, sequence, bytes, createdAt)
+  const insert = db.prepare('INSERT INTO captured_tool_frames VALUES (?,?,?,?,?)')
+  return (id: string, epoch: string, sequence: number, bytes: number, createdAt: number) => {
+    if (insert.run(id, epoch, sequence, bytes, createdAt).changes !== 1)
+      throw new Error('Cannot confirm the captured frame index.')
+  }
 }
 
-function hasCapturedFrames(db: DatabaseSync) {
+export function hasCapturedFrames(db: DatabaseSync) {
   return !!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_tool_frames'").get()
 }
 

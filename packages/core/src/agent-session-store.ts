@@ -3,6 +3,7 @@ import { assertExecutorTurnIntent, assignExecutorTurn, executorActivityReader, e
 import { activityLookup, retainLegacyTasks } from './session-directory-time.js'
 import { readDirectoryRows, projectDirectoryRows, directoryPromptTitle } from './session-directory-store.js'
 import type { AgentSessionDirectoryEntry } from './session-directory.js'
+import { CapturedFrameMaintenance } from './captured-frame-maintenance.js'
 import { parseRecoveryInformation } from './agent-information.js'
 import { parseAgentCreationCancellation, parseAgentCreationCancellationRecord, type AgentCreationCancellation } from './agent-creation-cancellation.js'
 import { parseManagedLaunchRelease, MAX_ID_BYTES, MAX_PATH_BYTES, record, string, timestamp, positiveInteger, runRef, normalizeSessionHistoryMetadata, launchOptionSelection, nativeHandle, nativeConfirmation, nativeConfirmationMatchesSession, parseAgentCreationFact, decodeAgentSession, normalizeInteractionOperationReceipt } from './agent-session-codec.js'
@@ -3749,6 +3750,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   private readonly reportedSalvages = new Set<string>()
 
   private database: DatabaseSync | undefined
+  private readonly capturedFrames = new CapturedFrameMaintenance()
   private readonly startupHistory = new StartupObservationHistory()
   private dirty = false
 
@@ -5862,6 +5864,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     signal?: AbortSignal, sessionId?: string | typeof CROSS_SESSION_WRITE,
     settlement?: MetadataTimelineSettlement, initializeCreationSchema = true, capturedTimelineWrite?: Promise<void>): Promise<void> {
     const precedingCrossSession = this.crossSessionWriteTail
+    let toolChanged = false
     const current: Promise<void> = this.tail.then(async () => {
       signal?.throwIfAborted()
       // A failed derived connection can hold a SQLite lock after the writer lease
@@ -5877,6 +5880,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         await this.pendingLockRelease()
         this.pendingLockRelease = null
       }
+      const rechecked = capturedTimelineWrite || settlement ? this.capturedFrames.recheck(this.path) : undefined
       const release = await this.acquireLock(signal)
       let committed = false, began = false, commitAttempted = false
       let failure: unknown
@@ -5913,7 +5917,9 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
           this.startupHistory.afterCommit(this.db)
           if (maintenance) {
             const withProjection = (write: (db: DatabaseSync) => void) => this.withCapturedProjection(write)
-            maintainCapturedProjections(this.db, maintenance, withProjection)
+            const item = maintenance.version.item
+            toolChanged = !!maintenance.change && item.kind === 'tool_call' && !item.inputOrigin
+            maintainCapturedProjections(this.db, maintenance, withProjection, toolChanged ? this.capturedFrames.take(rechecked) : undefined)
           }
           for (const changed of this.durableChangeObservers) queueMicrotask(() => { try { changed() } catch { /* Maintenance cannot revoke the original commit. */ } })
           // Existing stores can build this read accelerator after the original write is durable.
@@ -5971,6 +5977,13 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       })
     }
     await current
+    if (toolChanged) {
+      const idle = () => this.tail === settled && !this.pendingLockRelease
+      void this.capturedFrames.prepare(this.path, idle).catch(cause => {
+        if (idle() && !sqliteBusy(cause) && (cause as NodeJS.ErrnoException)?.code !== 'ENOENT')
+          process.emitWarning('Captured frame preparation failed: ' + String(cause), { code: 'AGENT_CAPTURE_COMPRESSION_FAILED' })
+      })
+    }
   }
 
   private async commit(signal?: AbortSignal, onAttempt?: () => void): Promise<void> {
