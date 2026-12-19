@@ -93,7 +93,11 @@ export const PerformanceResourceDetails = memo(function PerformanceResourceDetai
   const source = scope === 'app' ? observation?.app : scope === 'runs' ? observation?.process : observation?.runtime
   const trend = usePerformanceAppTrend(snapshot, paused, observationKey)
   const selectScope = (next: typeof scope) => { setScope(next); setAll(false) }
-  const lock = () => setLockedOrder(previous => previous ?? ranked.map(runKey))
+  const lock = () => {
+    // A new Run can join the visible rows while another row is still expanded.
+    const keys = rows.map(runKey)
+    if (!lockedOrder || lockedOrder.length !== keys.length || keys.some((key, index) => key !== lockedOrder[index])) setLockedOrder(keys)
+  }
   const unlockIfIdle = (focus: Node | null = list.current?.ownerDocument.activeElement ?? null) => {
     if (!list.current?.contains(focus) && !list.current?.querySelector('[data-run-id][open]')) setLockedOrder(null)
   }
