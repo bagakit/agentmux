@@ -80,8 +80,7 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
   const [notice, setNotice] = useState<string>()
   const [savedArrangement, setSavedArrangement] = useState<{ key: string; record: ContinuousProgressLoop }>()
   const update = (patch: Partial<ScheduleFormDraft>) => {
-    const held = useLauncherState.getState().drafts[draftKey]?.schedule?.form ?? fallback
-    useLauncherState.getState().setScheduleDraft(draftKey, { form: { ...held, ...patch } })
+    useLauncherState.getState().setScheduleDraft(draftKey, current => ({ form: { ...(current?.form ?? fallback), ...patch } }))
     if (patch.prompt !== undefined) onMessageChange?.(patch.prompt)
   }
   const chooseTiming = (choice: Pick<ScheduleFormDraft, 'timing'> | Pick<ScheduleFormDraft, 'kind'>) => {
@@ -128,7 +127,9 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
     const next: ScheduleFormDraft = { ...held, open: true,
       ...(pristine ? { timing: 'calendar', kind: 'once', date: openRequest.date, timezone: openRequest.timezone, ...(openRequest.time ? { time: openRequest.time } : {}), target } : {}) }
     if (pristine) untouched.current = next
-    useLauncherState.getState().setScheduleDraft(draftKey, { form: next })
+    useLauncherState.getState().setScheduleDraft(draftKey, current => ({
+      form: current?.form && current.form !== held ? { ...current.form, open: true } : next
+    }))
     setKeptDraft(!pristine)
     if (!draft?.pending) setNotice(undefined)
   }, [openRequest, draftKey])
@@ -164,7 +165,9 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
       const params = parseScheduleRpcParams('schedule.create', { ...destination, ...timing, ...(displayTitle && { displayTitle }),
         prompt: form.context ? form.prompt + '\n\n' + form.context : form.prompt, operationId: 'schedule-' + mintObjectId() })
       const submitted = !mote && !form.target ? { ...form, target: exact } : form
-      if (submitted !== saved) useLauncherState.getState().setScheduleDraft(draftKey, { form: submitted })
+      if (submitted !== saved) useLauncherState.getState().setScheduleDraft(draftKey, current => ({
+        form: current?.form && current.form !== saved ? current.form : submitted
+      }))
       void operation.perform({ action: 'create', params })
     } catch (error) { setNotice(error instanceof Error ? error.message : String(error)) }
   }
@@ -290,7 +293,9 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
           timezone: automationCalendarTimezone(fresh), checkIn: false, checkInPolicy: automationCheckInPolicy(fresh),
           ...(initialDate ? { date: initialDate } : {}) } : {}) }
       if (pristine) untouched.current = { ...form, ...patch }
-      update(patch)
+      useLauncherState.getState().setScheduleDraft(draftKey, current => ({
+        form: current?.form && current.form !== form ? { ...current.form, open: patch.open } : { ...form, ...patch }
+      }))
     }
   }}>
     <summary>{embedded ? 'Scheduled message' : 'New arrangement'}</summary>

@@ -146,7 +146,7 @@ type LauncherState = {
   stageUnreadMoteQuickEdits(launcherId: string, value: Omit<MoteQuickDraft, 'pending' | 'resume'>): void
   setMoteChatDraft(launcherId: string, value: MoteChatDraft | undefined, expectedVersion?: string): boolean
   setMoteHandsonDraft(launcherId: string, value: MoteHandsonDraft | undefined, expected: MoteHandsonDraft | undefined): boolean
-  setScheduleDraft(launcherId: string, patch: Partial<ScheduleDraft>, entryKey?: string): boolean
+  setScheduleDraft(launcherId: string, patch: Partial<ScheduleDraft> | ((draft: ScheduleDraft | undefined) => Partial<ScheduleDraft>), entryKey?: string): boolean
   setProgressUpdate(launcherId: string, request: ProgressUpdateRequest, submitted?: LauncherDraft['progressDraft'], retryOf?: ProgressUpdateRequest): boolean
   finishProgressUpdate(launcherId: string, attempt: ProgressUpdateRequest, saved?: ContinuousProgressLoop): boolean
   setProgressRequest(launcherId: string, request: ProgressRequest, submitted?: LauncherDraft['progressDraft']): boolean
@@ -349,8 +349,12 @@ export const useLauncherState = create<LauncherState>()(persist((save, get) => {
     catch { reportStorageIssue('The original unconfirmed save remains available; its local persistence is unconfirmed.'); return false }
   },
   setScheduleDraft(launcherId, patch, entryKey) {
-    try { set(state => ({ persistenceIssue: null, drafts: { ...state.drafts, [launcherId]: { ...(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT),
-      schedule: patchScheduleDraft(state.drafts[launcherId]?.schedule, patch, entryKey) } } })); return true }
+    try { set(state => {
+      const draft = state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT
+      const changes = typeof patch === 'function' ? patch(draft.schedule) : patch
+      const schedule = patchScheduleDraft(draft.schedule, changes, entryKey)
+      return { persistenceIssue: null, drafts: { ...state.drafts, [launcherId]: { ...draft, schedule } } }
+    }); return true }
     catch { reportStorageIssue('Arrangement input could not be saved. Current input and original request remain available.'); return false }
   },
   setSection(workspaceId, section, mode) {

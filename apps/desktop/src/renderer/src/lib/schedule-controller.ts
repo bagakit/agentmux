@@ -236,9 +236,14 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
       const submitted = request.action === 'create' ? useLauncherState.getState().drafts[draftKey]?.schedule?.form : undefined
       await initializeLauncherState()
       if (!isCurrent() || flight.current !== token) return null
-      const original = scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)?.pending
+      const hydrated = useLauncherState.getState().drafts[draftKey]?.schedule
+      const original = scheduleDraftFor(hydrated, entryKey)?.pending
       if (pending && !sameRequest(original, pending)) return null
       if (original && !sameRequest(original, request)) { setError('An original arrangement request remains unconfirmed. Inspect that request before submitting another.'); return null }
+      if (!original && submitted && submitted !== hydrated?.form) {
+        setError('The saved arrangement draft was restored. Review its contents before saving.')
+        return null
+      }
       if (original) request = original
       if (!original && (request.action === 'create' || request.action === 'subscribe') && request.params.target && request.params.inputEpoch === undefined) {
         let inputEpoch: string | undefined
