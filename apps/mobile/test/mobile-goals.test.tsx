@@ -2,8 +2,10 @@ import './mobile-lan-crypto.setup'
 import { act, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { getDeviceWorkface, emptyDeviceWorkface } from '../src/recovery/device-workface'
+import { getDeviceWorkface, emptyDeviceWorkface, DeviceWorkfaceStore } from '../src/recovery/device-workface'
 import { MobileGoalsSurface } from '../src/goals/MobileGoalsSurface'
+import { mobileGoalDraftSource } from '../src/goals/useGoalDraft'
+import { formatGoalAddress } from '@agentmux/core/sharing'
 import type { AgentMuxRpcGoal, AgentMuxRpcParams, AgentMuxRpcResult } from '@agentmux/core'
 
 ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
@@ -18,9 +20,23 @@ const original: AgentMuxRpcGoal = {
   alignment: { summary: '当前提案', criteria: [{ id: 'criterion-original', text: '真实成功标准' }, { id: 'missing', text: '未核对标准' }], openQuestions: ['重要未决问题'], revision: 3, confirmedAt: null },
   grounding: { alignmentRevision: 2, summary: '原结果报告', checks: [{ criterionId: 'criterion-original', outcome: 'unknown', evidence: ['src/result.ts:42'], note: '尚未查证' }], submissionId: 'report-original', acceptedAt: null }
 }
-async function mount(initial = [original], onBackChange?: (back: (() => void) | null) => void) {
+const question = { id: 'original-question', question: '保留哪份结果？', context: '两份结果均可用。', basis: 'basis', askedAt: 5,
+  askedBy: { agentSessionId: 'session-exact', hostId: 'local', runtimeId: goalOwner.runtimeId },
+  options: [{ id: 'draft', label: '原稿', consequence: '能继续修改。' }, { id: 'copy', label: '副本', consequence: '保留批注。' }], recommendedId: 'copy' }
+const expectedOwner = { runtimeId: goalOwner.runtimeId, namespace: 'first-store' }
+const pending: AgentMuxRpcGoal = { ...original, status: 'in_progress', updatedAt: 5, decisionRequests: [question],
+  address: formatGoalAddress(original.id, goalOwner.runtimeId, expectedOwner.namespace) }
+const otherStore = formatGoalAddress(original.id, goalOwner.runtimeId, 'other-store')
+const resolvedGoal = (kind: 'answer' | 'withdraw', operationId = 'other-operation'): AgentMuxRpcGoal => ({
+  ...pending, updatedAt: 6, decisionRequests: [{ ...question, resolution: kind === 'answer'
+    ? { kind, operationId, optionId: 'draft', at: 6, by: { kind: 'device', id: 'phone' } }
+    : { kind, at: 6, operationId } }]
+})
+async function mount(initial = [original], onBackChange?: (back: (() => void) | null) => void, initialGoal?: string) {
   let goals = structuredClone(initial)
+  const decide = vi.fn<(params: AgentMuxRpcParams<'goal.decision'>) => Promise<AgentMuxRpcResult<'goal.decision'>>>()
   const forwardRpc = vi.fn(async (method: string, params: any) => {
+    if (method === 'goal.decision') return decide(params)
     if (method === 'goal.ls') return { goals: goals.filter(goal => !params.status || goal.status === params.status).slice(0, params.limit ?? 100) }
     if (method === 'space.ls') return { catalog: { agentPresentation: [{ agentSessionId: 'session-exact', name: '原 Agent 名称', project: '原 Agent 项目', recap: { text: '原 recap', source: '原来源' }, state: 'working', detail: '原 detail', providerId: 'codex', group: 'working' }] } }
     if (method === 'goal.inspect') return { goal: goals.find(goal => params.creationOperationId ? (goal as any).creationOrigin?.operationId === params.creationOperationId : goal.id === params.goalId) ?? null }
@@ -45,7 +61,8 @@ async function mount(initial = [original], onBackChange?: (back: (() => void) | 
   const element = document.createElement('div'); document.body.append(element)
   const root = createRoot(element); mounts.push({ root, element })
   const openSession = vi.fn(), client = { forwardRpc, runtimeOwnerIdentity: () => ({ ...goalOwner, availability: 'connected' }) } as any
-  const render = async (visible = true, connected = true) => { await act(async () => root.render(<MobileGoalsSurface client={client} connected={connected} visible={visible} openSession={openSession} {...(onBackChange ? { onBackChange } : {})} />)) }
+  const render = async (visible = true, connected = true, wide = false) => { await act(async () => root.render(<MobileGoalsSurface client={client} connected={connected} visible={visible} wide={wide} openSession={openSession}
+    {...(initialGoal ? { initialContext: { goalId: initialGoal, mode: 'detail', discussion: null } } : {})} {...(onBackChange ? { onBackChange } : {})} />)) }
   await render()
   const openGoal = async (name = original.title) => {
     const row = [...element.querySelectorAll('.mobile-goals-list button')].find(node => node.querySelector('strong')?.textContent === name && !node.closest('[hidden]'))
@@ -55,10 +72,246 @@ async function mount(initial = [original], onBackChange?: (back: (() => void) | 
   const click = async (text: string) => { const button = [...element.querySelectorAll('button')].find(button => (button.getAttribute('aria-label') ?? button.textContent) === text && !button.closest('[hidden]')); expect(button).toBeDefined(); await act(async () => button!.click()) }
   const text = async (input: HTMLInputElement | HTMLTextAreaElement, value: string) => { await act(async () => { Object.getOwnPropertyDescriptor(input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) }) }
   const change = async (label: string, value: string) => { const input = [...element.querySelectorAll(`[aria-label="${label}"]`)].find(node => !node.closest('[hidden]')) as HTMLSelectElement; await act(async () => { input.value = value; input.dispatchEvent(new Event('change', { bubbles: true })) }) }
-  return { element, root, client, forwardRpc, openSession, openGoal, click, change, render, text }
+  return { element, root, client, forwardRpc, decide, openSession, openGoal, click, change, render, text }
 }
 
 describe('Mobile Goals original owner slice', () => {
+  async function retainOriginalAnswer() {
+    const device = getDeviceWorkface()
+    const intent = { kind: 'answer' as const, phase: 'unknown' as const, ...expectedOwner, goalId: pending.id, decisionId: question.id,
+      optionId: 'copy', operationId: 'keep-original', deviceHostId: null, deviceKeyFingerprint: null, deviceRecordId: device.recordIdentity()!, origin: location.origin }
+    await device.retainGoalIntent(intent)
+    device.releaseGoalIntent(intent)
+    return intent
+  }
+  const savedAnswers = () => new DeviceWorkfaceStore(() => localStorage).snapshot().record.goalIntents
+  it.each(['legacy', 'legacy-no-address', 'unaddressed', 'changed-instance'] as const)('keeps an unresolved %s decision read-only without creating another operation', async kind => {
+    const device = getDeviceWorkface()
+    const intent = { kind: 'answer' as const, phase: 'unknown' as const, runtimeId: goalOwner.runtimeId, goalId: pending.id, decisionId: question.id,
+      optionId: 'copy', operationId: 'unresolved', deviceHostId: null, deviceKeyFingerprint: null, deviceRecordId: device.recordIdentity()!, origin: location.origin,
+      ...(kind.startsWith('legacy') ? {} : { ownerInstanceId: kind === 'unaddressed' ? goalOwner.ownerInstanceId : 'past-process' }) }
+    await device.retainGoalIntent(intent)
+    device.releaseGoalIntent(intent)
+    const { address: _missing, ...unaddressed } = pending
+    const view = await mount([kind === 'changed-instance' || kind === 'legacy-no-address' ? unaddressed : pending])
+    await view.openGoal()
+    expect(view.element.querySelector<HTMLInputElement>('input[value="draft"]')?.disabled).toBe(true)
+    expect(view.element.querySelector('input[type=radio]:checked')).toBeNull()
+    await view.click('重新读取目标')
+    expect(view.element.querySelector('.mobile-goal-question')?.textContent).not.toContain('重试提交决定')
+    expect(view.decide).not.toHaveBeenCalled()
+    expect(savedAnswers()).toEqual([intent])
+    const { ownerInstanceId: _originalInstance, ...identity } = intent
+    await expect(Promise.resolve().then(() => device.retainGoalIntent({ ...identity, ...expectedOwner,
+      operationId: 'replacement', optionId: 'draft' }))).rejects.toThrow('还没确认')
+    expect(savedAnswers()).toEqual([intent])
+  })
+  it('does not reuse a durable answer for the same operation with a different choice', async () => {
+    const intent = await retainOriginalAnswer()
+    const peer = new DeviceWorkfaceStore(() => localStorage)
+    const write = vi.spyOn(localStorage, 'setItem')
+    await expect(peer.retainGoalIntent({ ...intent, optionId: 'draft' })).rejects.toThrow('还没确认')
+    peer.releaseGoalIntent(intent)
+    expect(write).not.toHaveBeenCalled()
+    expect(savedAnswers()).toEqual([intent])
+  })
+  it('keeps the durable original answer reusable after a failed receipt write', async () => {
+    const intent = await retainOriginalAnswer()
+    const device = getDeviceWorkface()
+    const writes = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Storage unavailable') })
+    await device.settleGoalIntent(intent, 'unknown', device.recordIdentity(), intent)
+    expect(writes).toHaveBeenCalledTimes(1)
+    const issue = device.snapshotIssue()
+    expect(issue).toBeTruthy()
+    await device.retainGoalIntent(intent)
+    device.releaseGoalIntent(intent)
+    expect(device.snapshotIssue()).toBe(issue)
+    expect(writes).toHaveBeenCalledTimes(1)
+    expect(savedAnswers()).toEqual([intent])
+  })
+  it('reuses a durable identical answer without a second device write before explicit dispatch', async () => {
+    const intent = await retainOriginalAnswer()
+    const view = await mount([pending])
+    await view.openGoal()
+    await view.click('核对决定')
+    expect(view.decide).not.toHaveBeenCalled()
+    const writes = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('No space for a second copy') })
+    let attempts = -1
+    view.decide.mockImplementationOnce(async params => {
+      attempts = writes.mock.calls.length
+      writes.mockRestore()
+      return { goal: { ...pending, updatedAt: 6, decisionRequests: [{ ...question, resolution: { kind: 'answer', optionId: intent.optionId, operationId: params.operationId, at: 6, by: { kind: 'device', id: 'phone' } } }] },
+        receipt: { goalId: pending.id, operationId: params.operationId, decisionId: question.id } }
+    })
+    await view.click('重试提交决定')
+    expect(view.decide).toHaveBeenCalledExactlyOnceWith({ goalId: pending.id, operationId: intent.operationId, expectedOwner,
+      action: { kind: 'answer', decisionId: question.id, optionId: intent.optionId } })
+    expect(attempts).toBe(0)
+    expect(savedAnswers()).toEqual([])
+  })
+  it('uses the saved namespace before the first cold inspect and rejects a foreign withdrawal', async () => {
+    const intent = await retainOriginalAnswer()
+    const view = await mount([{ ...resolvedGoal('withdraw'), address: otherStore }], undefined, pending.id)
+    expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.inspect').map(([, params]) => params))
+      .toEqual([{ goalId: pending.id, expectedOwner }])
+    expect(view.element.textContent).not.toContain('主管已撤回问题')
+    expect(savedAnswers()).toEqual([intent])
+    expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.decision')).toHaveLength(0)
+    await view.render(false)
+    view.forwardRpc.mockResolvedValueOnce({ goal: pending })
+    await view.render()
+    expect(view.element.querySelector<HTMLInputElement>('input[value="copy"]')?.checked).toBe(true)
+    expect(view.element.textContent).toContain('核对决定')
+  })
+  it('keeps separate choices for the same decision ID in two Goal stores', async () => {
+    const intent = await retainOriginalAnswer()
+    const alternate = { ...pending, address: otherStore }
+    const view = await mount([alternate])
+    expect(view.element.querySelector('.mobile-goals-list')?.textContent).toContain('待你决定')
+    await view.openGoal()
+    expect(view.element.querySelector('input[type=radio]:checked')).toBeNull()
+    await act(async () => view.element.querySelector<HTMLInputElement>('input[value="draft"]')!.click())
+    view.decide.mockRejectedValueOnce(new Error('Unknown in second store'))
+    await view.click('提交决定')
+    expect(savedAnswers()).toMatchObject([intent, { namespace: otherStore.namespace, optionId: 'draft', phase: 'unknown' }])
+    view.forwardRpc.mockResolvedValueOnce({ goal: { ...resolvedGoal('withdraw'), address: otherStore } })
+    await view.click('核对决定')
+    expect(view.element.textContent).toContain('主管已撤回问题')
+    expect(savedAnswers()).toEqual([intent])
+  })
+  it('does not downgrade a saved decision when the directory temporarily loses its address', async () => {
+    const intent = await retainOriginalAnswer()
+    const { address: _missing, ...unaddressed } = pending
+    const view = await mount([unaddressed])
+    await view.openGoal()
+    expect(view.forwardRpc.mock.calls.find(([method]) => method === 'goal.inspect')?.[1]).toEqual({ goalId: pending.id, expectedOwner })
+    const radio = view.element.querySelector<HTMLInputElement>('input[value="draft"]')!
+    expect(radio.disabled).toBe(true)
+    expect(view.element.querySelector('.mobile-goal-question')?.textContent).toContain('重新读取目标')
+    view.forwardRpc.mockResolvedValueOnce({ goal: pending })
+    await view.click('重新读取目标')
+    expect(view.element.querySelector<HTMLInputElement>('input[value="copy"]')?.checked).toBe(true)
+    expect(view.decide).not.toHaveBeenCalled()
+    expect(savedAnswers()).toEqual([intent])
+  })
+  it('keeps the saved operation when writing the unknown receipt fails, then submits only on explicit retry', async () => {
+    const view = await mount([pending])
+    await view.openGoal()
+    await act(async () => view.element.querySelector<HTMLInputElement>('input[value="draft"]')!.click())
+    view.decide.mockImplementationOnce(async () => {
+      vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+      throw new Error('Transport interrupted')
+    }).mockImplementation(async params => ({
+      goal: resolvedGoal('answer', params.operationId), receipt: { goalId: pending.id, operationId: params.operationId, decisionId: question.id }
+    }))
+    await view.click('提交决定')
+    const request = view.decide.mock.calls[0]![0]
+    expect(savedAnswers()).toMatchObject([{ operationId: request.operationId, phase: 'sending' }])
+    await view.click('核对决定')
+    expect(view.decide).toHaveBeenCalledOnce()
+    await view.click('重试提交决定')
+    expect(view.decide.mock.calls).toEqual([[request], [request]])
+    expect(view.element.textContent).toContain('已记录选择')
+    expect(savedAnswers()).toEqual([])
+  })
+  it('keeps a failed first decision write off the wire and retries the original selection after storage recovers', async () => {
+    const view = await mount([pending]), device = getDeviceWorkface()
+    await view.render(true, true, true)
+    await view.openGoal()
+    const radio = view.element.querySelector<HTMLInputElement>('input[value="draft"]')!
+    await act(async () => radio.click())
+    const retain = vi.spyOn(device, 'retainGoalIntent')
+    view.decide.mockRejectedValueOnce(new Error('Lost reply'))
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+    await view.click('提交决定')
+    expect(write).toHaveBeenCalled()
+    write.mockRestore()
+    expect(view.decide, 'An unconfirmed device write must not release the answer').not.toHaveBeenCalled()
+    const operationId = retain.mock.calls[0]![0].operationId
+    expect(radio.checked).toBe(true)
+    expect(view.element.querySelector('.mobile-goal-question')?.textContent).toContain('没有发送')
+    const row = view.element.querySelector('.mobile-goals-list button')!
+    expect(row.closest('[hidden]')).toBeNull()
+    expect(row.textContent).toContain(question.question)
+    expect(row.textContent).not.toContain('决定待核对')
+    await act(async () => device.updateNavigation({ selectedSessionId: null, hostUrl: '', panel: 'conversation' }))
+    await view.render(false)
+    await view.render()
+    expect(view.decide).not.toHaveBeenCalled()
+    await view.click('重试保存并提交')
+    expect(view.decide).toHaveBeenCalledExactlyOnceWith({ goalId: pending.id, operationId, expectedOwner,
+      action: { kind: 'answer', decisionId: question.id, optionId: 'draft' } })
+    expect(JSON.parse(device.exportBackup()).workface.goalIntents).toMatchObject([{ operationId, namespace: expectedOwner.namespace, phase: 'unknown', optionId: 'draft' }])
+  })
+  it('checks the original decision namespace on reads, retries and receipts', async () => {
+    const view = await mount([pending]), device = getDeviceWorkface()
+    await view.openGoal()
+    await act(async () => view.element.querySelector<HTMLInputElement>('input[value="draft"]')!.click())
+    const forward = view.forwardRpc.getMockImplementation()!
+    let inspected = { ...pending, address: otherStore }
+    view.forwardRpc.mockImplementation(async (method, params) => method === 'goal.inspect' ? { goal: inspected } : forward(method, params))
+    view.decide.mockImplementation(async params => ({ goal: { ...resolvedGoal('answer', params.operationId), address: otherStore },
+      receipt: { goalId: pending.id, operationId: params.operationId, decisionId: question.id } }))
+    await view.click('提交决定')
+    const submission = view.decide.mock.calls[0]![0]
+    const { operationId } = submission
+    expect(view.element.textContent).not.toContain('已记录选择')
+    expect(submission).toMatchObject({ expectedOwner })
+    const retained = () => JSON.parse(device.exportBackup()).workface.goalIntents
+    expect(retained()).toMatchObject([{ operationId, namespace: expectedOwner.namespace }])
+    await view.click('核对决定')
+    expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.inspect').at(-1)?.[1]).toEqual({ goalId: pending.id, expectedOwner })
+    expect(view.element.textContent).not.toContain('重试提交决定')
+    inspected = { ...resolvedGoal('withdraw'), address: otherStore }
+    await view.click('刷新目标')
+    expect(view.element.textContent).not.toContain('主管已撤回问题')
+    expect(retained()).toMatchObject([{ operationId }])
+    inspected = { ...pending, address: pending.address! }
+    await view.click('核对决定')
+    await view.click('重试提交决定')
+    expect(view.decide.mock.calls).toEqual([[submission], [submission]])
+    expect(retained()).toMatchObject([{ operationId, optionId: 'draft' }])
+  })
+  it.each([['answer', true], ['withdraw', true], ['answer', false]] as const)('cannot revive a resolved decision from a late directory after %s (address present %s)', async (kind, addressed) => {
+    const view = await mount([pending])
+    await view.openGoal()
+    const forward = view.forwardRpc.getMockImplementation()!
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    let current = resolvedGoal(kind)
+    view.forwardRpc.mockImplementation(async (method, params) => {
+      if (method === 'goal.ls') {
+        await held
+        const { address: _missing, ...unaddressed } = pending
+        return { goals: [addressed ? pending : unaddressed] }
+      }
+      if (method === 'goal.inspect') return { goal: current }
+      return forward(method, params)
+    })
+    await view.click('刷新目标')
+    const conclusion = kind === 'answer' ? '已记录选择' : '主管已撤回问题'
+    expect(view.element.querySelector('.mobile-goals-work')?.textContent).toContain(conclusion)
+    await view.click('返回目标列表')
+    expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.ls')).toHaveLength(2)
+    await act(async () => release())
+    expect(view.element.querySelector('.mobile-goals-list')?.textContent).not.toContain(question.question)
+    await view.openGoal()
+    expect(view.element.querySelector('.mobile-goals-work')?.textContent).toContain(conclusion)
+    current = { ...pending, updatedAt: 7, decisionRequests: [...current.decisionRequests!, { ...question, id: 'next-question', askedAt: 7, question: '下一步如何分享？' }] }
+    await view.click('刷新目标')
+    expect(view.element.querySelector('.mobile-goal-question')?.textContent).toContain('下一步如何分享？')
+    expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.decision')).toHaveLength(0)
+  })
+  it.each([0, 100])('reads the Goal source without cloning the device beside %i unrelated drafts', async count => {
+    const device = getDeviceWorkface(), record = emptyDeviceWorkface()
+    record.hostUrl = 'https://original.invalid'
+    record.conversation.drafts = Array.from({ length: count }, (_, index) => [`other-${index}`, 'x'.repeat(4096)])
+    await device.replaceBackup(record)
+    const view = await mount([pending])
+    const snapshot = vi.spyOn(device, 'snapshot')
+    expect(mobileGoalDraftSource(view.client, device)?.scope.origin).toBe(record.hostUrl)
+    expect(snapshot).not.toHaveBeenCalled()
+  })
   it('keeps proposal questions and the decision log distinct from the current request, even with a stale or withdrawn question', async () => {
     const previous = { id: 'previous', question: '上次是否要分享？', context: '原有背景', basis: 'original', askedAt: 1,
       askedBy: { agentSessionId: 'session-exact', hostId: 'local', runtimeId: goalOwner.runtimeId },
@@ -75,9 +328,7 @@ describe('Mobile Goals original owner slice', () => {
     expect(view.element.querySelector('[role=radiogroup]')).toBeNull()
   })
   it('retains the original question across disconnects and rejects a different owner and a mismatched answer receipt', async () => {
-    const request = { id: 'original-question', question: '保留哪份结果？', context: '两份结果均可用。', basis: 'basis', askedAt: 5,
-      askedBy: { agentSessionId: 'session-exact', hostId: 'local', runtimeId: goalOwner.runtimeId },
-      options: [{ id: 'draft', label: '原稿', consequence: '能继续修改。' }, { id: 'copy', label: '副本', consequence: '保留批注。' }], recommendedId: 'copy' }
+    const request = question
     const goal = { ...original, status: 'in_progress' as const, decisionRequests: [request] }
     const view = await mount([goal])
     await view.openGoal()
@@ -441,6 +692,38 @@ describe('Mobile Goals original owner slice', () => {
     await view.click('保存交接关系')
     expect(view.forwardRpc).toHaveBeenCalledWith('goal.handoff', { goalId: original.id, assigneeSessionIds: ['session-exact', 'session-explicit'], supervisorSessionId: 'session-exact', expectedUpdatedAt: 4, sessionId: 'session-explicit', operationId: expect.any(String) }, undefined, goalOwner)
     expect(view.element.textContent).toContain('未自动发送新任务')
+  })
+  it.each(['address', 'instance'] as const)('requires fresh delete confirmation when an unaddressed target changes %s', async change => {
+    const view = await mount()
+    await view.openGoal()
+    await view.click('删除目标…')
+    if (change === 'address') {
+      const forward = view.forwardRpc.getMockImplementation()!
+      const replacement = { ...original, updatedAt: 3, title: '新来源目标', address: otherStore }
+      view.forwardRpc.mockImplementation(async (method, params) => method === 'goal.inspect' ? { goal: replacement } : forward(method, params))
+      await view.click('刷新目标')
+      expect(view.element.querySelector('h2')?.textContent).toBe(replacement.title)
+    } else {
+      view.client.runtimeOwnerIdentity = () => ({ ...goalOwner, ownerInstanceId: 'other-process', availability: 'connected' })
+    }
+    await view.click('确认删除此目标')
+    expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.delete')).toHaveLength(0)
+    expect(view.element.textContent).toContain('来源已变化')
+    expect(view.element.textContent).not.toContain('确认删除此目标')
+    expect(view.element.querySelector('h2')).not.toBeNull()
+  })
+  it('sends and retains the original delete namespace and rejects a namesake receipt', async () => {
+    const view = await mount([pending])
+    await view.openGoal()
+    await view.click('删除目标…')
+    view.forwardRpc.mockResolvedValueOnce({ goal: { ...pending, address: otherStore }, receipt: { goalId: pending.id, deletedAt: 9 } })
+    await view.click('确认删除此目标')
+    const request = view.forwardRpc.mock.calls.find(([method]) => method === 'goal.delete')![1]
+    expect(request).toEqual({ goalId: pending.id, confirmation: 'delete', expectedOwner, operationId: expect.any(String) })
+    expect(view.element.querySelector('h2')?.textContent).toBe(pending.title)
+    expect(view.element.textContent).toContain('Mac 还没确认删除')
+    const records = new DeviceWorkfaceStore(() => localStorage).snapshot().record.goalOperationRecords
+    expect(records?.map(item => item.request)).toEqual([request])
   })
   it('requires the explicit deletion step and keeps the original Goal on an unknown deletion receipt', async () => {
     const view = await mount(); await view.openGoal(); await view.click('删除目标…')
