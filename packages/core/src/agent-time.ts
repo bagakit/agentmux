@@ -5,6 +5,8 @@ type TaskState = {
   source: AgentMuxEvidenceSource
   state: AgentDisplayState
   stateEnteredAt?: number | undefined
+  nativeTurnId?: string | undefined
+  observedAt?: number | undefined
   aggregateActivityAt?: number | undefined
 }
 type Timeline = Pick<AgentTimelineSnapshot, 'agentSessionId' | 'sourceHostId' | 'items'>
@@ -24,8 +26,11 @@ export function isKnownAgentTime(at: number | null | undefined, now: number, onF
 export function agentTaskStateTime(activity: TaskState | undefined, now = Date.now(), onFuture?: FutureTime): number | undefined {
   if (!activity || !isAgentActivityStatusSource(activity.source)) return undefined
   const entry = taskStates.has(activity.state) && isKnownAgentTime(activity.stateEnteredAt, now, onFuture) ? activity.stateEnteredAt : 0
+  const progress = activity.state === 'working' && activity.source === 'native-transcript' &&
+    typeof activity.nativeTurnId === 'string' && activity.nativeTurnId.trim() &&
+    isKnownAgentTime(activity.observedAt, now, onFuture) ? activity.observedAt : 0
   const aggregate = isKnownAgentTime(activity.aggregateActivityAt, now, onFuture) ? activity.aggregateActivityAt : 0
-  return Math.max(entry, aggregate) || undefined
+  return Math.max(entry, progress, aggregate) || undefined
 }
 
 /** Only a native task entering done is a delivery. A later aggregate covers activity across tasks. */
@@ -62,7 +67,7 @@ function confirmedHumanInput(item: AgentTimelineItem): boolean {
   return item.status === 'recorded' && (delivery === 'admitted' || delivery === 'terminal-confirmed' || delivery === 'launch-carried')
 }
 
-/** One bounded projection from the original owner's accepted records. Policy never uses updatedAt or observedAt. */
+/** One bounded projection from the original owner's accepted records. */
 export function projectAgentTimelineTimes(target: Target, timeline: Timeline | undefined, activity?: TaskState, now = Date.now(), onFutureActivity?: FutureTime) {
   let lastActivityAt = agentTaskStateTime(activity, now, onFutureActivity) ?? 0
   let lastCompletedAt = agentTaskCompletionTime(activity, now) ?? 0
