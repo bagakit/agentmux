@@ -553,7 +553,7 @@ it('checks a Thread without dispatch and explicitly wakes its owned wait on the 
   expect(editor(view.element).textContent).toBe('Later draft')
 })
 
-it('rechecks a Thread once when stop events arrive before the submit reply', async () => {
+it.each([false, true])('rechecks a Thread once when stop events arrive before the submit reply (visit interrupted=%s)', async hidden => {
   const reply = deferred<void>(), read = deferred<MoteDialogueInputInspection>()
   const { source, submit, inspect, original, view } = await startWaitingThread(successor, reply.promise)
   const stopped = stoppedThread(original), operationId = original.route!.operationId
@@ -563,6 +563,10 @@ it('rechecks a Thread once when stop events arrive before the submit reply', asy
     source.emit({ type: 'agent-input', receipt: stopped.input! })
     source.emit({ type: 'agent-input', receipt: waitingThreadReceipt(operationId, false, main).input! })
   })
+  if (hidden) {
+    await click(button(view.element, 'Threads'))
+    await click(button(view.element, 'Discussion'))
+  }
   expect(inspect).not.toHaveBeenCalled()
   await act(async () => reply.resolve())
   const panel = await openThreadDetails(view.element)
