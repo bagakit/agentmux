@@ -5,11 +5,14 @@ import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { expect, it, vi } from 'vitest'
 import { AgentMuxFileAgentSessionStore, AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
+import { AgentMuxClient } from '../src/client.js'
+import type { AgentMuxAgentSessionRegistry } from '../src/agent-session-registry.js'
 import { beginCapturedStream, capturedHistorySchema, commitCapturedMutation, readyCapturedStream } from '../src/captured-history.js'
 import { readDirectoryRows } from '../src/session-directory-store.js'
 import { advanceAgentActivityCommit, agentActivityTimelineItem } from '../src/agent-activity-state.js'
-import type { AgentActivityCommit, AgentActivityObservation, AgentMuxStoredAgentSession, AgentTimelineItem } from '../src/types.js'
+import type { AgentActivityCommit, AgentActivityObservation, AgentMuxStoredAgentSession, AgentStatus, AgentTimelineItem } from '../src/types.js'
 import { capturedStorageSession } from './helpers/captured-history-fixture.js'
+import { retiredReopenFixture } from './fixtures/retired-reopen.js'
 
 function message(session: AgentMuxStoredAgentSession, id: string, content: string, offset: number,
   kind: AgentTimelineItem['kind'] = 'user_message'): AgentTimelineItem {
@@ -214,6 +217,155 @@ function priorRunSession(root: string) {
   return { session: { ...session, run: { runId: 'replacement' }, retiredRuns: [session.run], updatedAt: at + 100,
     activityCommit: { latest, latestCommitted: true } } satisfies AgentMuxStoredAgentSession, at }
 }
+
+function activityOwner(client: AgentMuxClient) {
+  return client as unknown as {
+    registry: AgentMuxAgentSessionRegistry
+    persistSemanticStatus(id: string, run: AgentMuxStoredAgentSession['run'], status: AgentStatus): Promise<AgentMuxStoredAgentSession>
+  }
+}
+
+it.each(['File', 'Memory'] as const)('%s keeps a newer semantic completion when Working replaces the old commit', async kind => {
+  const root = await mkdtemp(join(tmpdir(), 'amux-directory-semantic-'))
+  const path = join(root, 'sessions.sqlite')
+  const store = kind === 'File' ? new AgentMuxFileAgentSessionStore(path) : new AgentMuxMemoryAgentSessionStore()
+  const client = new AgentMuxClient({ store })
+  try {
+    const { session } = priorRunSession(root)
+    const { agentSessionId, hostId, run } = session
+    const original = session.activityCommit.latest
+    const latest = { ...original, source: 'native-hook' as const, activityState: { ...original.activityState, run } }
+    const completed = latest.createdAt + 1, working = completed + 2
+    await store.compareAndSwap(null, { ...session, activityCommit: { latest, latestCommitted: true },
+      semanticStatus: { source: 'native-hook', state: 'done', stateEnteredAt: completed, observedAt: completed + 1 } })
+    const owner = activityOwner(client)
+    await owner.registry.load(hostId)
+    expect(await client.sessionDirectory(hostId)).toMatchObject([{ retainedTaskCompletedAt: completed }])
+    await owner.persistSemanticStatus(agentSessionId, run, { source: 'acp', state: 'working', observedAt: working })
+    const reader = kind === 'File' ? new AgentMuxFileAgentSessionStore(path) : store
+    expect(await reader.readSessionDirectory(hostId)).toStrictEqual([
+      { ...directoryIdentity(session), state: 'active', retainedTaskActivityAt: working, retainedTaskCompletedAt: completed }
+    ])
+    const saved = owner.registry.get(agentSessionId)
+    expect(saved.activityCommit).toEqual((await reader.readMetadata(agentSessionId))?.activityCommit)
+    expect(saved.activityCommit?.priorTasks).toMatchObject([{ source: 'native-hook', activityState: { run, state: 'done', stateEnteredAt: completed } }])
+    expect((await reader.loadTimeline(agentSessionId)).items.map(item => item.activityState)).toEqual([saved.activityCommit!.latest.activityState])
+  } finally {
+    await client.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it.each(['File', 'Memory'] as const)('%s retains a superseded semantic time through resume without reviving the old state', async kind => {
+  const root = await mkdtemp(join(tmpdir(), 'amux-directory-resume-'))
+  const path = join(root, 'sessions.sqlite')
+  const store = kind === 'File' ? new AgentMuxFileAgentSessionStore(path) : new AgentMuxMemoryAgentSessionStore()
+  const client = new AgentMuxClient({ store })
+  try {
+    const { session, at } = priorRunSession(root)
+    const { agentSessionId, hostId, run } = session
+    const completed = at + 1
+    await store.compareAndSwap(null, { ...session,
+      semanticStatus: { source: 'native-transcript', state: 'done', stateEnteredAt: completed, observedAt: completed + 1 } })
+    const { registry } = activityOwner(client)
+    await registry.load(hostId)
+    const reservation = await registry.reserveExisting('resume', agentSessionId, run, 'resume-original')
+    const resumed = await registry.commitLifecycle(reservation, { ...session, run: { runId: 'new-run' },
+      retiredRuns: [...session.retiredRuns, run], updatedAt: session.updatedAt + 1 })
+    const reader = kind === 'File' ? new AgentMuxFileAgentSessionStore(path) : store
+    expect(resumed?.semanticStatus).toBeUndefined()
+    expect(resumed?.activityCommit).toEqual((await reader.readMetadata(agentSessionId))?.activityCommit)
+    expect(await reader.readSessionDirectory(hostId)).toStrictEqual([
+      { ...directoryIdentity(session), state: 'active', retainedTaskActivityAt: completed, retainedTaskCompletedAt: completed }
+    ])
+    await activityOwner(client).persistSemanticStatus(agentSessionId, resumed!.run, { source: 'acp', state: 'working', observedAt: completed + 2 })
+    expect(await client.sessionDirectory(hostId)).toMatchObject([{ retainedTaskCompletedAt: completed }])
+    const stop = await registry.reserveExisting('stop', agentSessionId, resumed!.run, 'stop-original',
+      { daemonInstance: 'directory-owner', operationKey: 'stop-original', runId: resumed!.run.runId })
+    await registry.commitLifecycle(stop, null)
+    expect(await reader.readSessionDirectory(hostId)).toMatchObject([
+      { state: 'retired', retainedTaskActivityAt: completed + 2, retainedTaskCompletedAt: completed }
+    ])
+  } finally {
+    await client.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('keeps an intermediate Run completion after repeated resume, stop and explicit reopen', async () => {
+  const fixture = await retiredReopenFixture('claude', 1, 'creation-run')
+  const { client, inner, old, storePath } = fixture
+  try {
+    const { agentSessionId, hostId } = old
+    const owner = activityOwner(client)
+    const ended = new Set<string>()
+    const status = inner.kernel.status
+    inner.kernel.status = async (id: string) => ended.has(id) ? fixture.run(id, false) : status(id)
+    const identity = inner.kernel.identity()
+    inner.kernel.creationRuntimeIdentity = () => ({ runtimeId: 'fixture-runtime', instanceId: identity.daemonInstanceId,
+      buildIdentity: identity.buildIdentity, protocolVersion: identity.protocolVersion })
+    inner.kernel.startPrepared = (request: object, operationKey: string) => inner.kernel.start({ ...request, operationKey })
+    const createBinding = inner.hookServer.createBinding
+    inner.hookServer.createBinding = (_id: string, _provider: string, bindingId: string) => ({ ...createBinding(), bindingId })
+    const first = await client.reopenAgent(fixture.input)
+    ended.add(first.run.runId)
+    const middle = await client.resumeAgent({ agentSessionId, operationId: 'middle-resume', prompt: 'Continue the original task' })
+    const completed = Date.now() - 2
+    await owner.persistSemanticStatus(agentSessionId, middle.run, { source: 'native-transcript', state: 'done',
+      stateEnteredAt: completed, observedAt: completed + 1 })
+    ended.add(middle.run.runId)
+    const last = await client.resumeAgent({ agentSessionId, operationId: 'last-resume', prompt: 'Start another task' })
+    const working = Date.now()
+    await owner.persistSemanticStatus(agentSessionId, last.run, { source: 'acp', state: 'working', observedAt: working })
+    const times = { retainedTaskCompletedAt: completed, retainedTaskActivityAt: working }
+    const read = () => new AgentMuxFileAgentSessionStore(storePath).readSessionDirectory(hostId)
+    expect(await read()).toMatchObject([{ agentSessionId, state: 'active', ...times }])
+    ended.add(last.run.runId)
+    await client.stopAgent(agentSessionId, last.run, { operationId: 'close-original' })
+    const retired = (await fixture.store.readRetiredAgentSession(agentSessionId))!
+    expect(await read()).toMatchObject([{ agentSessionId, state: 'retired', ...times }])
+    const reopened = await client.reopenAgent({ agentSessionId, operationId: 'continue-original', expectedRetiredAt: retired.observedAt })
+    expect(reopened).toMatchObject({ agentSessionId, hostId, nativeHandle: old.nativeHandle, reopenedFrom: { run: last.run }, ...times })
+    expect(reopened.semanticStatus).toBeUndefined()
+    expect(reopened.retiredRuns).not.toContainEqual(middle.run)
+    expect(await fixture.store.loadRetiredRuns()).toContainEqual(middle.run)
+    expect(await read()).toMatchObject([{ agentSessionId, state: 'active', ...times }])
+    const saved = owner.registry.get(agentSessionId)
+    expect(saved.activityCommit?.priorTasks).toContainEqual(
+      expect.objectContaining({ activityState: expect.objectContaining({ run: middle.run, stateEnteredAt: completed }) }))
+    for (const change of [{ agentSessionId: 'other-session' }, { hostId: 'other-host' },
+      { reopenedFrom: { ...saved.reopenedFrom!, run: first.run } }]) {
+      const other = new AgentMuxMemoryAgentSessionStore()
+      const copy = { ...capturedStorageSession(fixture.root, agentSessionId), run: reopened.run, retiredRuns: [last.run],
+        activityCommit: saved.activityCommit!, reopenedFrom: saved.reopenedFrom!, ...change }
+      await other.compareAndSwap(null, copy)
+      expect((await other.readSessionDirectory(copy.hostId))[0]?.retainedTaskCompletedAt).toBeUndefined()
+    }
+    await owner.persistSemanticStatus(agentSessionId, reopened.run, { source: 'acp', state: 'working', observedAt: working + 1 })
+    expect(await client.sessionDirectory(hostId)).toMatchObject([{ ...times, retainedTaskActivityAt: working + 1 }])
+  } finally {
+    await fixture.close()
+    vi.restoreAllMocks()
+  }
+})
+
+it('keeps a conflicting source unconfirmed when the original Session is stopped', async () => {
+  const store = new AgentMuxMemoryAgentSessionStore()
+  const { session, at } = priorRunSession(tmpdir())
+  const { agentSessionId, hostId, run } = session
+  const latest = { ...session.activityCommit.latest, activityState: { ...session.activityCommit.latest.activityState, run } }
+  await store.compareAndSwap(null, { ...session, activityCommit: { latest, latestCommitted: true },
+    nativeSourceObservation: { state: 'ambiguous', run, reason: 'multiple native sources', observedAt: at } })
+  const row = directoryIdentity(session)
+  expect(await store.readSessionDirectory(hostId)).toStrictEqual([{ ...row, state: 'active' }])
+  const reservation = { kind: 'stop' as const, agentSessionId, expectedRun: run, reservationId: 'stop-conflict',
+    ownerId: 'directory-owner', ownerPid: process.pid, expiresAt: Date.now() + 60_000, operationId: 'stop-conflict',
+    stopOperation: { daemonInstance: 'directory-owner', operationKey: 'stop-conflict', runId: run.runId } }
+  await store.reserveLifecycle(reservation)
+  await store.commitLifecycle(reservation, null)
+  expect(await store.readSessionDirectory(hostId)).toStrictEqual([{ ...row, state: 'retired' }])
+  expect((await store.readRetiredAgentSession(agentSessionId))?.activityCommit?.latest).toEqual(latest)
+})
 
 it.each(['File', 'Memory'] as const)('%s reopens with original task times from the same Session and its retired Run, without claiming a current result', async kind => {
   const root = await mkdtemp(join(tmpdir(), 'amux-directory-clock-'))
