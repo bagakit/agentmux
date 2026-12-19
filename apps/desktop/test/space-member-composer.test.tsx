@@ -14,12 +14,12 @@ import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { spaceMountTransport } from './helpers/space-mount-fixture'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { api } from '../src/renderer/src/lib/api'
-import { handoffOriginalMemberComposerInput, useAppStore } from '../src/renderer/src/store'
+import { consumeOriginalMemberInputReceipt, handoffOriginalMemberComposerInput, inspectOriginalMemberReceipts, useAppStore } from '../src/renderer/src/store'
 import { spaceMountKey, type SpaceMountMemberTarget } from '../src/shared/space-mount'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { originalSourceInputOwnerKey } from '../src/renderer/src/lib/original-space-navigation'
 import { RuntimeController } from '../src/main/runtime-controller'
-import { promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
+import { promptCarrierTerminal, promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
 import { SourceComposerRecovery } from '../src/renderer/src/components/SourceComposerRecovery'
 import { WORKBENCH_USER_STATE_KEY } from '../src/renderer/src/lib/workbench-user-storage'
 
@@ -84,10 +84,153 @@ async function mountedComposer(text: string) {
     expect(submit).not.toHaveBeenCalled()
     return entry
   }
-  return { ...instance, surface, refresh, original, member, owner, submit, render, enter, queue, observer, delivery }
+  async function replaceRun(admission?: string) {
+    const replacement = await d.put(local.id, 2, 'next-member-run')
+    const next = { ...member, target: { ...member.target, expectedRun: replacement.run } }
+    const reader = await main.api.member(next, () => {})
+    cleanup.push(() => reader.dispose())
+    const session = await reader.call('read', {})
+    const shown = admission ? { ...next, target: { ...next.target, expectedAdmission: { kind: 'creation' as const, operationId: admission } } } : next
+    await dom.render(<AgentSessionComposer sessionId={owner} visible source={{ target: shown, session, refresh: () => reader.call('read', {}) }}
+      pendingLayout={{ boundaryRef: { current: null }, readOverlapTop: () => undefined, subscribe: () => () => {} }} />)
+    return next
+  }
+  return { ...instance, surface, refresh, original, member, owner, submit, render, enter, queue, observer, delivery, replaceRun }
 }
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64')
+
+it('member review retains a fresh completion arriving while the previous submission is in flight', async () => {
+  const { enter, owner, render, queue, submit, member, original } = await mountedComposer('Head in flight')
+  const first = await enter()
+  expect(useAppStore.getState().enqueueAgentSteer(owner, 'Queued tail', undefined, 'queued-tail', 'manual', undefined,
+    { originalMember: member, originalSession: original })).toBe(true)
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
+  submit.mockImplementationOnce(() => delayed).mockResolvedValue(undefined)
+  try {
+    await render('done')
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
+    await render('working')
+    await render('done')
+    expect(submit).toHaveBeenCalledOnce()
+  } finally { release() }
+  await vi.waitFor(() => expect(useAppStore.getState().agentSteerInFlight[owner]).toBeUndefined())
+  expect(submit.mock.calls.map(call => call[2])).toEqual([first.operationId, 'queued-tail'])
+  expect(queue()).toHaveLength(0)
+})
+
+it('member review allows only an explicit fresh selection to follow a new Run of the same admission', async () => {
+  const { enter, owner, submit, queue, member, replaceRun, observer, delivery } = await mountedComposer('Send after reattach')
+  const entry = await enter()
+  await replaceRun('unrelated-admission')
+  await act(async () => { await expect(useAppStore.getState().sendQueuedAgentSteer(owner, entry.operationId)).rejects.toThrow() })
+  expect(queue()[0]?.originalMember).toEqual(member)
+  expect(submit).not.toHaveBeenCalled()
+  const next = await replaceRun()
+  await useAppStore.getState().flushAgentSteerQueue(owner)
+  expect(submit).not.toHaveBeenCalled()
+  expect(queue()[0]?.originalMember).toEqual(member)
+  await act(async () => { await useAppStore.getState().sendQueuedAgentSteer(owner, entry.operationId) })
+  expect(submit).toHaveBeenCalledOnce()
+  expect(submit.mock.calls[0]![0]).toEqual({ kind: 'space-member-target', target: next })
+  expect(delivery.mock.calls[0]![0]).toMatchObject({ expectedRun: next.target.expectedRun, operationId: entry.operationId, prompt: entry.text })
+  expect(queue()[0]?.inputReceipt?.key.expectedRun).toEqual(next.target.expectedRun)
+  expect(observer).not.toHaveBeenCalled()
+})
+
+it.each(['push', 'reconnect', 'manual'] as const)('member review settles a lost conditional submission only by its frozen key on %s', async mode => {
+  const { enter, owner, render, queue, submit, member, replaceRun, main, d, b } = await mountedComposer('Lost reply ' + mode)
+  const entry = await enter()
+  submit.mockRejectedValue(new Error('Lost original conditional response'))
+  const inspect = vi.spyOn(api.sessions, 'inspectSubmission').mockImplementation((route, key) => main.runtime.inspectSubmission(route, key))
+  const recordRead = vi.spyOn(d.core, 'inspectAgentPromptSubmission').mockResolvedValue(null)
+  const localRead = vi.spyOn(b.core, 'inspectAgentPromptSubmission')
+  await render('done')
+  await vi.waitFor(() => expect(queue()[0]?.awaitingExplicitSend).toBe(true))
+  const receipt = promptCarrierTerminal(member.target.agentSessionId, member.target.expectedRun.runId, entry.operationId, entry.text)
+  const frozen = queue()[0]!.promptCondition!
+  expect(frozen.expectedRun).toEqual(member.target.expectedRun)
+  expect(queue()[0]?.directInputBinding).toBeUndefined()
+  const other = { ...member, target: { ...member.target, expectedAdmission: { kind: 'creation' as const, operationId: 'other-creation' } } }
+  consumeOriginalMemberInputReceipt(other, receipt)
+  await inspectOriginalMemberReceipts(other, new AbortController().signal)
+  expect(queue()[0]?.archived).toBeUndefined()
+  expect(inspect).not.toHaveBeenCalled()
+  const record = receipt.admission!
+  if (record.admission?.intent) record.admission.intent.admissionIntent = { kind: 'exact-condition', condition: frozen }
+  if (mode === 'push') {
+    const current = await replaceRun()
+    await act(async () => consumeOriginalMemberInputReceipt(current, receipt))
+    expect(queue()[0]).toMatchObject({ archived: true, inputReceipt: { key: receipt.key } })
+  } else {
+    const target = await replaceRun()
+    const retry = () => useAppStore.getState().sendQueuedAgentSteer(owner, entry.operationId)
+    await act(async () => { await expect(retry()).resolves.toBe('unconfirmed') })
+    expect(queue()[0]).toMatchObject({ originalMember: member, promptCondition: frozen })
+    inspect.mockResolvedValueOnce({ ...record, run: target.target.expectedRun })
+    await act(async () => { await expect(retry()).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' }) })
+    expect(queue()[0]?.originalMember).toEqual(member)
+    recordRead.mockResolvedValue(record)
+    await act(async () => {
+      if (mode === 'manual') await expect(retry()).resolves.toBe('submitted')
+      else await inspectOriginalMemberReceipts(target, new AbortController().signal)
+    })
+    expect(inspect).toHaveBeenLastCalledWith({ kind: 'space-member-target', target: member }, receipt.key)
+    expect(recordRead).toHaveBeenCalledWith(receipt.key)
+  }
+  expect(localRead).not.toHaveBeenCalled()
+  expect(queue().filter(item => !item.archived)).toHaveLength(0)
+  expect(submit).toHaveBeenCalledOnce()
+})
+
+it('member review moves a saved image to the exact draft only after the original generation stopped', async () => {
+  const { owner, original, member, replaceRun, queue, submit } = await mountedComposer('Keep my draft')
+  const upload = { hostId: 'local', agentSessionId: member.target.agentSessionId, expectedRun: original.control.run,
+    operationId: 'recover-original-selection', name: 'image', mimeType: 'image/png', byteLength: png.length, revision: fileUploadRevision(png) }
+  const draft = 'Before ' + encodeSelectedImageReference('[Selected image]', upload) + ' after'
+  const { text, inputImages } = expandComposerInput(draft)
+  const operationId = 'image-recovery'
+  const waiting = promptCarrierWaiting(upload.agentSessionId, original.control.run.runId, operationId)
+  const { ref } = waiting
+  useAppStore.setState({ agentSteerQueues: { [owner]: [{ operationId, text, inputImages, originalMember: member, origin: 'manual',
+    runId: ref.key.expectedRun.runId, status: 'deferred', promptCondition: null, inputIntakeStarted: true, directInputControl: original.control,
+    directInputBinding: { expectedRun: original.control.run, admissionIntent: { kind: 'session-conversation' } },
+    inputReceipt: { ...waiting, observation: 'rejoin-needed', control: { ref, state: 'enabled', at: 1,
+      waiting: { phase: 'input-environment', reason: 'original-input-unconfirmed', wake: 'explicit-rejoin',
+        failure: { name: 'AgentMuxError', code: 'AGENT_PROMPT_IMAGE_UNAVAILABLE', message: 'Unavailable image', detail: '1',
+          controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } } } } } }] } })
+  const next = await replaceRun()
+  const move = () => useAppStore.getState().moveQueuedAgentSteerToDraft(owner, operationId, text, next.target.expectedRun.runId, undefined, ref)
+  const stop = vi.spyOn(api.sessions, 'stopInputWaiting').mockRejectedValueOnce(Error('Missing stop acknowledgement'))
+    .mockImplementation(async (_route, selected, cancelOperationId) => {
+      useAppStore.getState().setAgentComposerDraft(owner, 'Latest draft')
+      return { ref: selected, cancelOperationId, outcome: 'stopped-before-dispatch', at: 2 }
+    })
+  vi.mocked(api.sessions.inspectInput).mockResolvedValue({ ...waiting, status: 'stopped', observation: 'closed',
+    control: { ref, state: 'stopped-before-dispatch', at: 2 } })
+  await expect(useAppStore.getState().moveQueuedAgentSteerToDraft(owner, operationId, text, next.target.expectedRun.runId,
+    undefined, { ...ref, waitGeneration: ref.waitGeneration + 1 })).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
+  expect(stop).not.toHaveBeenCalled()
+  const card = document.querySelector('.composer-pending__card')!
+  await act(async () => card.querySelector<HTMLButtonElement>('.composer-pending__disclosure')!.click())
+  const recover = card.querySelector<HTMLButtonElement>('.composer-pending__recover')
+  expect(recover).not.toBeNull()
+  await act(async () => recover!.click())
+  expect(dom.draft(owner)).toBe('Keep my draft')
+  expect(queue()[0]?.archived).toBeUndefined()
+  await act(async () => { await move(); await move() })
+  expect(stop).toHaveBeenCalledTimes(2)
+  expect(stop.mock.calls[0]).toEqual([{ kind: 'space-member-target', target: member }, ref, expect.any(String)])
+  expect(stop.mock.calls[1]).toEqual(stop.mock.calls[0])
+  expect(queue()[0]).toMatchObject({ archived: true, movedToDraft: true, originalMember: member })
+  const restored = expandComposerInput(dom.draft(owner)!)
+  expect(restored.text).toBe('Latest draft\n\n' + text)
+  expect(restored.inputImages[0]?.upload).toEqual(upload)
+  expect(restored.inputImages[0]?.start).toBe('Latest draft\n\nBefore '.length)
+  expect(dom.draft(upload.agentSessionId)).toBe('Local namesake draft')
+  expect(submit).not.toHaveBeenCalled()
+})
 
 it.each(['check', 'stop', 'rejoin'] as const)('routes a journal-only %s to the original member wait, including its prior Run', async action => {
   const { member, owner, original, main, d, b, queue, submit } = await mountedComposer('Leave this member draft alone')
