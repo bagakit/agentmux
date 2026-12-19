@@ -1,0 +1,8 @@
+{
+  "extends": "./apps/desktop/tsconfig.test.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "files": ["apps/desktop/node_modules/vite/client.d.ts"],
+  "include": ["packages/core/test/**/*.ts", "apps/desktop/src/**/*.d.ts"]
+}
