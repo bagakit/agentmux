@@ -474,6 +474,7 @@
     "project-template-contract": "packages/core/test/project-template.test.ts",
     "captured-storage-cost": "packages/core/test/captured-storage-cost.test.ts",
     "captured-frame-integrity": "packages/core/test/captured-body.test.ts",
+    "captured-frame-maintenance": "packages/core/test/captured-frame-maintenance.test.ts",
     "message-journal-recovery": "packages/core/scripts/verify-message-journal-recovery.mjs",
     "message-adapters": "packages/message-engine/test/adapters.node-test.mjs",
     "message-launch": "packages/core/test/session-continuity-message-input.test.ts",
@@ -599,6 +600,7 @@
       "launch-context",
       "live-session-diagnostics",
       "captured-storage-cost",
+      "captured-frame-maintenance",
       "message-journal-recovery",
       "message-field-cost",
       "message-position-cost",
@@ -727,6 +729,7 @@
       "project-catalog",
       "project-link-commit",
       "captured-storage-cost",
+      "captured-frame-maintenance",
       "captured-frame-integrity",
       "message-journal-recovery",
       "message-field-cost",
@@ -770,5 +773,5 @@
       "executor-rotation"
     ]
   },
-  "revision": "ebfa08454c2015be9ce741841f1cae9d76d6f6712c1020e0e14be2ce6ee6df1a"
+  "revision": "569cd49c8f4da4cf9d20b1edfcd1d561afe940fda7c2b36f488be85a4762ad70"
 }
