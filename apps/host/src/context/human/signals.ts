@@ -133,10 +133,29 @@ export function visibility(scope?: ContextReadScope, personal = false) {
 
 type PersonalHistory = UserContextParamsMap['context.history']
 
+function referenceRows(db: DatabaseSync, key: string, sequence: number) {
+  const rows = db.prepare(`WITH current AS MATERIALIZED (
+    SELECT seq,data,${savedTime} AS at FROM ${allSignals} WHERE source=? AND seq=?
+  ), links AS (
+    SELECT json_extract(data,'$.parentId') AS parent,json_extract(data,'$.threadId') AS root FROM current
+    WHERE json_extract(data,'$.deleted') IS NULL AND json_extract(data,'$.retained') IS NULL
+      AND json_extract(data,'$.kind')!='document'
+  )
+  SELECT seq,data,at FROM current
+  UNION ALL
+  SELECT seq,data,${savedTime} AS at FROM ${allSignals}
+    WHERE source=? AND native IN (SELECT parent FROM links UNION ALL SELECT root FROM links)
+    AND seq!=? AND (native=(SELECT parent FROM links) OR coalesce(json_extract(data,'$.threadId'),native)=native)
+  ORDER BY at DESC,seq DESC`).all(key,sequence,key,sequence)
+  if (!rows.length) throw new AgentMuxError('This version is no longer in the chat. Refresh messages.', 'INVALID_CONTROL_REQUEST')
+  return rows
+}
+
 // seq is the rowid suffix of both (source, savedTime) indexes. SQLite does not
 // seek a tuple bound on an expression index. Seek the remaining ties by rowid
 // first, then seek earlier times only if the page still needs more records.
-function sentRows(db: DatabaseSync, key: string, { after, beforeAt, range, topicId, anchor }: PersonalHistory, count: number) {
+function sentRows(db: DatabaseSync, key: string, { after, beforeAt, range, topicId, anchor, referencesOf }: PersonalHistory, count: number) {
+  if (referencesOf !== undefined) return referenceRows(db,key,referencesOf)
   function read(where: string, values: number[], take: number, ties = false, order: 'ASC' | 'DESC' = 'DESC') {
     const select = ['signals','personal_signals'].flatMap(table => {
       const base = `SELECT seq,data,${savedTime} AS at FROM ${table} WHERE source=?`
