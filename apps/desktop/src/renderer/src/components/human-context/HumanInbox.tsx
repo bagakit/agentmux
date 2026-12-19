@@ -359,8 +359,11 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           </Button>}
         </div>}
       </div>
-      {stale === current && <p className="hi-receipt" role="alert">
-        Could not refresh this conversation’s settings. <Button onClick={refreshLocal}>Retry</Button>
+      {(stale === current || status?.refreshed === null) && <p className="hi-receipt" role="alert">
+        Could not refresh this conversation’s settings. <Button onClick={() => {
+          if (status?.item) remember({ ...status, item: status.item })
+          else refreshLocal()
+        }}>Retry</Button>
       </p>}
       {collecting ? <p className="hi-receipt" role="status">Collecting… {status.message}</p> : <>
         {status?.message && status.state !== 'failed' &&

@@ -10,7 +10,7 @@ type Receipt = {
   message: string
   state: 'collecting' | 'failed' | 'saved' | 'opened'
   policyConfirmed?: boolean
-  refreshed?: Conversation
+  refreshed?: Conversation | null
   progressKey?: number | undefined
 }
 
@@ -22,9 +22,10 @@ export function useConversationCollection() {
     const key = sourceKey(receipt.item.source)
     report(last => new Map(last).set(key, receipt))
     if (receipt.state === 'collecting') return
-    void readConversation(receipt.item.source).then(item => {
-      if (item) report(last => last.get(key) === receipt ? new Map(last).set(key, { ...receipt, refreshed: item }) : last)
-    }, () => { /* The original receipt remains valid even if the optional preview cannot refresh. */ })
+    // The receipt confirms the operation. A failed or empty lookup leaves the current settings unconfirmed.
+    void readConversation(receipt.item.source).catch(() => null).then(item => {
+      report(last => last.get(key) === receipt ? new Map(last).set(key, { ...receipt, refreshed: item ?? null }) : last)
+    })
   }
 
   const imports = useRef(new Map<string, AbortController>())
