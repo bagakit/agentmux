@@ -810,6 +810,7 @@ export function AgentSessionComposer({
     {fileReferencesOpen && workspace && visible ? <ComposerFileReferences key={attachmentScope} workspace={workspace} initialDirectory={resourceDirectory}
       onClose={() => setFileReferencesOpen(false)} onSelect={path => { void attachments.referencePaths([path]) }} /> : null}
     <SessionComposerSurface source={sourceProps} inputOwner={inputOwner} surfaceRef={composerRef} key={sessionId}
+      draftOwner={draftOwner}
       onSelectionChange={inputHistory.onSelectionChange}
       {...(!source && !moteComposer && control ? { onCompositionActivity: (active, interrupted) => {
         observeAgentInputComposition(compositionOwner.current, active ? control : null)

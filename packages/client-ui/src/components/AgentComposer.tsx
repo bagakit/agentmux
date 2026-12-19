@@ -2,6 +2,7 @@ import type { ComposerInsertionHandle, ComposerPasteImage, ComposerDropFiles } f
 import { type ReactNode, type Ref, type FocusEventHandler, useMemo, useState } from 'react'
 import { SemanticIcon } from '../theme/icons.js'
 import { matchComposerShortcut } from '../lib/composer-keyboard.js'
+import { useDraftPreparation } from '../lib/use-draft-preparation.js'
 import { ComposerCompletionEditor, type ComposerCompletionProps } from './ComposerCompletionEditor.js'
 export type { ComposerSuggestion } from '../lib/composer-completion.js'
 import { ComposerReferenceTool } from './ComposerReferenceTool.js'
@@ -17,6 +18,7 @@ export type AgentComposerProps = Omit<ComposerCompletionProps, 'onChoiceBlockedC
   onCompositionActivity?: import('./InlineComposer.js').InlineComposerProps['onCompositionActivity']
   onSelectionChange?: import('./InlineComposer.js').InlineComposerProps['onSelectionChange']
   active?: boolean
+  draftOwner?: string
   value: string
   /** The host may own selected content that becomes text when explicitly submitted. */
   hasPendingContent?: boolean
@@ -63,6 +65,7 @@ export function AgentComposer({
   onCompositionActivity,
   onSelectionChange,
   active = true,
+  draftOwner,
   value: draft,
   hasPendingContent = false,
   readPastedImage,
@@ -113,7 +116,8 @@ export function AgentComposer({
   const hasContent = Boolean(value.trim()) || hasPendingContent
   const [choosing, setChoosing] = useState(false)
   const [hint, setHint] = useState<{ value: string; scope: typeof completionScope; message: string }>()
-  const blocked = disabled || choosing || preparingImage
+  const preparing = useDraftPreparation(draftOwner, choosing || preparingImage)
+  const blocked = disabled || preparing
   const canSubmit = !blocked && !!onSubmit && hasContent
   const deliveryAction = !hasContent ? null : typeof draftAction === 'function'
     ? draftAction({ value, disabled: blocked, explain: message => setHint({ value, scope: completionScope, message }) })
