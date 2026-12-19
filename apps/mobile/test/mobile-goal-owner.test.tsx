@@ -915,6 +915,204 @@ it('mobile Goal decision submits only the selected original option with device a
   expect(detail.querySelector('input[type=radio]')).toBeNull()
 })
 
+it('mobile Goal decision restores only the original choice, reads first and explicitly retries the identical operation', async () => {
+  const { goalId, ask, reopen } = await acceptedGoalWithSupervisor()
+  await ask('recovered-question', '保留还是分享？')
+  const context = { goalId, mode: 'detail' as const, discussion: null }
+  const view = await mount(context, true)
+  await view.wait('保留还是分享？')
+  await act(async () => view.element.querySelector<HTMLInputElement>('input[value="shared"]')!.click())
+  const forward = view.forwardRpc.getMockImplementation()!
+  let savedAtSend: ReturnType<typeof savedGoalIntents> = []
+  view.forwardRpc.mockImplementation(async (method, params) => {
+    if (method !== 'goal.decision') return forward(method, params)
+    savedAtSend = savedGoalIntents()
+    throw new Error('Decision transport interrupted')
+  })
+  await view.click('提交决定')
+  await view.wait('Decision transport interrupted')
+  const request = view.forwardRpc.mock.calls.find(([method]) => method === 'goal.decision')![1]
+  const original = { kind: 'answer', goalId, decisionId: 'recovered-question', optionId: 'shared', operationId: request.operationId,
+    origin: location.origin, runtimeId: creationRuntime, deviceHostId: null, deviceKeyFingerprint: null, deviceRecordId: getDeviceWorkface().recordIdentity() }
+  expect(savedAtSend).toEqual([{ ...original, phase: 'sending' }])
+  expect(savedGoalIntents()).toEqual([{ ...original, phase: 'unknown' }])
+  await unmount(view)
+  await goalWidth(844)
+  const restored = await mount(context, true)
+  await restored.wait('决定待核对')
+  const question = () => restored.element.querySelector<HTMLElement>('article:not([hidden]) .mobile-goal-question')!
+  const row = () => restored.element.querySelector<HTMLButtonElement>('.mobile-goals-list button[aria-current="true"]')!
+  await vi.waitFor(() => expect(row()?.textContent).toContain('决定待核对'))
+  expect(question().getAttribute('aria-label')).toBe('决定待核对')
+  expect(question().textContent).toContain('核对不会重复提交')
+  const choices = [...restored.element.querySelectorAll<HTMLInputElement>('input[type=radio]')]
+  expect(choices.map(input => [input.value, input.checked, input.disabled])).toEqual([['shared', true, true], ['local', false, true]])
+  const writes = () => restored.forwardRpc.mock.calls.filter(([method]) => method === 'goal.decision')
+  expect(writes()).toEqual([])
+  expect(restored.buttons('重试提交决定')).toHaveLength(0)
+  await restored.click('核对决定')
+  await restored.wait('重试提交决定')
+  expect(question().querySelector('strong')?.textContent).toBe('可重试提交')
+  expect(question().getAttribute('aria-label')).toBe('可重试提交')
+  expect(row().textContent).toContain('可重试提交')
+  expect(row().textContent).not.toContain('决定待核对')
+  expect(question().textContent).not.toContain('核对不会重复提交')
+  const retry = restored.buttons('重试提交决定')[0]!
+  expect(retry.disabled).toBe(false)
+  expect(document.getElementById(retry.getAttribute('aria-describedby') ?? '')?.textContent ?? '').toContain('重试会提交原选择')
+  expect(choices.map(input => [input.checked, input.disabled])).toEqual([[true, true], [false, true]])
+  expect(writes()).toEqual([])
+  expect(savedGoalIntents()).toEqual([{ ...original, phase: 'unknown' }])
+  await restored.click('重试提交决定')
+  await vi.waitFor(() => expect(writes()).toHaveLength(1))
+  expect(writes().map(([, params]) => params)).toEqual([request])
+  await restored.wait('已记录选择')
+  expect(row().textContent).not.toContain('可重试提交')
+  expect(row().textContent).toContain('结果已接受')
+  expect((await reopen()).decisionRequests?.at(-1)?.resolution).toMatchObject({ operationId: request.operationId, optionId: 'shared' })
+  expect(savedGoalIntents()).toEqual([])
+})
+
+it.each(['answer', 'withdraw'] as const)('mobile Goal decision releases only the resolved original on a fresh inspect after %s', async resolution => {
+  const { goalId, ask, withdraw, reopen } = await acceptedGoalWithSupervisor()
+  await ask('earlier-question', '本轮要发给谁？')
+  const device = getDeviceWorkface()
+  const intent = { kind: 'answer' as const, phase: 'sending' as const, goalId, decisionId: 'earlier-question', optionId: 'shared',
+    operationId: 'lost-operation', runtimeId: creationRuntime, deviceHostId: null, deviceKeyFingerprint: null, deviceRecordId: device.recordIdentity()!, origin: location.origin }
+  await device.retainGoalIntent(intent)
+  device.releaseGoalIntent(intent)
+  if (resolution === 'answer') await owner.decideGoal(goalId, intent.operationId, { kind: 'answer', decisionId: intent.decisionId,
+    optionId: intent.optionId }, { kind: 'device', id: 'approved-phone' }, (await reopen()).updatedAt)
+  else await withdraw(intent.decisionId)
+  await ask('later-question', '下一轮还要分享吗？')
+  const restored = await mount({ goalId, mode: 'detail', discussion: null }, true)
+  await restored.wait('下一轮还要分享吗？')
+  expect(savedGoalIntents()).toEqual([])
+  expect(restored.forwardRpc.mock.calls.filter(([method]) => method === 'goal.decision')).toEqual([])
+  expect(restored.element.querySelector('input[type=radio]:checked')).toBeNull()
+  expect(restored.buttons('提交决定')[0]?.disabled).toBe(true)
+})
+
+it('mobile Goal decision never reuses or settles a different device, origin, Runtime, Host, Goal or question', async () => {
+  const { goalId, ask, reopen } = await acceptedGoalWithSupervisor()
+  await ask('same-question', '确认实验范围？')
+  const device = getDeviceWorkface()
+  const host = { hostId: 'phone-host', runtimeId: creationRuntime, origin: location.origin, deviceKeyFingerprint: 'sha256:' + 'a'.repeat(64) }
+  const original = { kind: 'answer' as const, phase: 'unknown' as const, goalId, decisionId: 'same-question', optionId: 'local',
+    origin: host.origin, runtimeId: host.runtimeId, deviceHostId: host.hostId, deviceKeyFingerprint: host.deviceKeyFingerprint }
+  const foreign = [
+    { ...original, operationId: 'different-device', deviceKeyFingerprint: 'sha256:' + 'b'.repeat(64) },
+    { ...original, operationId: 'different-host', deviceHostId: 'other-host' },
+    { ...original, operationId: 'different-runtime', runtimeId: 'other-runtime' },
+    { ...original, operationId: 'different-origin', origin: 'https://example.invalid' },
+    { ...original, operationId: 'different-goal', goalId: 'other-goal' },
+    { ...original, operationId: 'different-question', decisionId: 'other-question' },
+    { kind: 'confirm' as const, phase: 'unknown' as const, goalId, runtimeId: creationRuntime, deviceHostId: host.hostId,
+      operationId: 'independent-confirmation', expectedRevision: 1 }
+  ]
+  await device.replaceBackup({ ...device.snapshot().record, host, goalIntents: foreign })
+  const view = await mount({ goalId, mode: 'detail', discussion: null }, true)
+  await view.wait('确认实验范围？')
+  expect(view.buttons('核对决定')).toEqual([])
+  expect(view.element.querySelector('input[type=radio]:checked')).toBeNull()
+  expect(view.buttons('提交决定')[0]?.disabled).toBe(true)
+  await act(async () => view.element.querySelector<HTMLInputElement>('input[value="shared"]')!.click())
+  await view.click('提交决定')
+  await view.wait('已记录选择')
+  const answer = (await reopen()).decisionRequests?.at(-1)?.resolution
+  expect(answer).toMatchObject({ kind: 'answer', optionId: 'shared' })
+  expect(foreign.map(intent => intent.operationId)).not.toContain(answer?.kind === 'answer' && answer.operationId)
+  await unmount(view)
+  const restored = await mount({ goalId, mode: 'detail', discussion: null }, true)
+  await restored.wait('已记录选择')
+  expect(restored.forwardRpc.mock.calls.filter(([method]) => method === 'goal.decision')).toEqual([])
+  expect(savedGoalIntents()).toEqual(foreign)
+})
+
+it('mobile Goal decision recovers an in-flight operation read-only, even after a missing original record', async () => {
+  const { goalId, ask, reopen } = await acceptedGoalWithSupervisor()
+  await ask('original-question', '只保留项目原稿吗？')
+  const device = getDeviceWorkface()
+  const intent = { kind: 'answer' as const, phase: 'sending' as const, goalId, decisionId: 'original-question', optionId: 'local',
+    operationId: 'in-flight-operation', runtimeId: creationRuntime, deviceHostId: null, deviceKeyFingerprint: null, deviceRecordId: device.recordIdentity()!, origin: location.origin }
+  await device.retainGoalIntent(intent)
+  device.releaseGoalIntent(intent)
+  const view = await mount({ goalId, mode: 'detail', discussion: null }, true)
+  await view.wait('决定待核对')
+  const current = projectHostGoal(await reopen())
+  view.forwardRpc.mockResolvedValueOnce({ goal: { ...current, decisionRequests: [] }, goalContinuations: [] })
+  await view.click('核对决定')
+  await view.wait('没有读到原问题和选择')
+  expect(view.element.querySelector<HTMLInputElement>('input[value="local"]')?.checked).toBe(true)
+  expect(view.buttons('重试提交决定')).toEqual([])
+  expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.decision')).toEqual([])
+  expect(savedGoalIntents()).toEqual([intent])
+  await unmount(view)
+  await device.replaceBackup(device.parseBackup(device.exportBackup()))
+  const imported = await mount({ goalId, mode: 'detail', discussion: null }, true)
+  await imported.wait('只保留项目原稿吗？')
+  expect(imported.element.querySelector('input[type=radio]:checked')).toBeNull()
+  expect(imported.buttons('核对决定')).toHaveLength(0)
+  expect(savedGoalIntents()).toEqual([intent])
+})
+
+it('mobile Goal decision keeps the original intent if the Runtime changes between device save and dispatch', async () => {
+  const { goalId, ask, reopen } = await acceptedGoalWithSupervisor()
+  await ask('changing-source', '本轮是否分享？')
+  const context = { goalId, mode: 'detail' as const, discussion: null }
+  const view = await mount(context, true)
+  await view.wait('本轮是否分享？')
+  const device = getDeviceWorkface(), retain = device.retainGoalIntent.bind(device)
+  let resume!: () => void
+  const gate = new Promise<void>(resolve => { resume = resolve })
+  vi.spyOn(device, 'retainGoalIntent').mockImplementationOnce(async (intent, recordId) => {
+    await retain(intent, recordId)
+    await gate
+  })
+  await act(async () => view.element.querySelector<HTMLInputElement>('input[value="shared"]')!.click())
+  await view.click('提交决定')
+  await vi.waitFor(() => expect(savedGoalIntents()).toMatchObject([{ phase: 'sending', optionId: 'shared' }]))
+  const [saved] = savedGoalIntents()
+  const identity = view.client.runtimeOwnerIdentity()
+  view.client.runtimeOwnerIdentity = () => ({ ...identity, runtimeId: 'unrelated-mac' })
+  await act(async () => resume())
+  await vi.waitFor(() => expect(savedGoalIntents()).toEqual([{ ...saved, phase: 'unknown' }]))
+  expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.decision')).toEqual([])
+  expect((await reopen()).decisionRequests?.at(-1)?.resolution).toBeUndefined()
+  await unmount(view)
+  const restored = await mount(context, true)
+  await restored.wait('决定待核对')
+  expect(restored.element.querySelector<HTMLInputElement>('input[value="shared"]')?.checked).toBe(true)
+  expect(restored.forwardRpc.mock.calls.filter(([method]) => method === 'goal.decision')).toEqual([])
+})
+
+it('mobile Goal decision releases a transport refusal and permits a different choice after authorization returns', async () => {
+  const { goalId, ask, reopen } = await acceptedGoalWithSupervisor()
+  await ask('unapproved-question', '是否保留原稿？')
+  const original = await reopen()
+  const view = await mount({ goalId, mode: 'detail', discussion: null }, true)
+  await view.wait('是否保留原稿？')
+  await act(async () => view.element.querySelector<HTMLInputElement>('input[type=radio][value="local"]')!.click())
+  view.forwardRpc.mockImplementationOnce((method, params) => view.service.call(method, params))
+  await view.click('提交决定')
+  await view.wait('当前设备未获准提交决定')
+  expect(view.element.textContent).not.toContain('决定是否已保存还未确认')
+  expect(await reopen()).toEqual(original)
+  expect(view.element.textContent).toContain('是否保留原稿？')
+  const writes = () => view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.decision')
+  expect(savedGoalIntents()).toEqual([])
+  expect(writes()).toHaveLength(1)
+  const alternate = view.element.querySelector<HTMLInputElement>('input[value="shared"]')!
+  expect(alternate.disabled).toBe(false)
+  await act(async () => alternate.click())
+  await view.click('提交决定')
+  await view.wait('已记录选择')
+  expect(writes()).toHaveLength(2)
+  expect(writes()[1]![1].operationId).not.toBe(writes()[0]![1].operationId)
+  expect((await reopen()).decisionRequests?.at(-1)?.resolution).toMatchObject({ kind: 'answer', optionId: 'shared' })
+  expect(savedGoalIntents()).toEqual([])
+})
+
 it('actual gap acceptance keeps the exact submission and reported difference', async () => {
   await seedStoredDemand(owner, { id: 'original-goal', title: 'Actual goal' }); await owner.update('original-goal', { alignment: proposal }); await owner.confirmAlignment('original-goal', 1)
   await owner.update('original-goal', { grounding: { alignmentRevision: 1, summary: 'Checked result with gap', checks: [{ criterionId: 'c', outcome: 'gap', evidence: ['actual.log'], note: 'A real difference remains' }] } })
