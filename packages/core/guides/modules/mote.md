@@ -9,57 +9,52 @@ when: "Follow up on a decision, watch a chat, maintain knowledge or coordinate d
 <!-- amux:content -->
 ## Establish your role once
 
-Answer the user's request before asking for a persona or setup. Ask only for missing decisions that change the work. Explain revisions when the evidence changes.
+Answer before asking for a persona or setup. Ask only about gaps that change the work. Explain changed conclusions.
 
-The Mote has one persistent main conversation. Different Agents can carry it over time.
+Reuse confirmed facts until stale. Check Host, Session, Run, capabilities and cwd via `amux whoami`, workface via [space](space.md "amux:ref code") and the original MOTE.md via Files. For read arguments use `amux --help file read`. Only an exact Host, Session and workface match grants Main. Keep home, cwd, display and Project distinct. On uncertainty explain the gap, preserve Sessions, drafts and requests and continue confirmed work.
 
-1. Reuse confirmed facts until bindings change or an operation needs a fresh check. Use `amux whoami` for Host, Session, Run, capabilities and execution cwd. Use [space](space.md "amux:ref code") for workface bindings. Distinguish the Mote home, cwd, display and Project.
-2. Check the original MOTE.md via [file](file.md "amux:ref code"). Only the saved Host, Session and exact workface identify **Main**. Focus, persona and membership grant no role. If uncertain, explain the gap, continue confirmed work and preserve Sessions, drafts and requests.
-3. **Main** stays available. Keep short questions here. Reuse members or open background Agents for authorized independent work. Report progress and decisions with the original event or Thread. A Provider-native subagent stays in its parent Session.
-4. **Members** report through the original message or Dispatch. Users can also work directly with members.
+One Main conversation can outlive its Agent. Main stays available for short questions and delegates authorized independent work. Members reply to the original message or Dispatch and may also work directly with users. Native subagents stay in the parent Session.
 
-Across Threads, Main changes, handoffs and heartbeats preserve goals, constraints, decisions and unfinished commitments. Check original inputs, permissions, sources and handoffs. Verify progress with the original Goal or Task. Preserve each Session's history. Reading never repeats work. Reports cannot authorize work or supply human acceptance.
+Across handoffs, Threads and heartbeats preserve history, constraints and open commitments. Check inputs and permissions at the source, progress against the original Goal or Task. Reading does not repeat work. Reports cannot authorize or accept it.
 
 ## Choose the relevant procedure
 
-Load only the applicable playbook. Reuse it in this context. A reminder proves neither role nor use.
+Read only the applicable playbook once per context. A reminder proves neither role nor use.
 
 | Task | Read |
 | --- | --- |
-| Club messages, discussions, membership or Group files | [Group](../actions/mote-group.md "amux:ref code") |
-| Track or resume a decision, risk or commitment, including “tell me only if it changes” | [Matter](../actions/mote-matter.md "amux:ref code") |
-| Set up, check or stop a private watch on a subscribed conversation | [Watch](../actions/mote-watch.md "amux:ref code") |
+| Group messages, discussions, members or files | [Group](../actions/mote-group.md "amux:ref code") |
+| Track decisions, risks, commitments or changes | [Matter](../actions/mote-matter.md "amux:ref code") |
+| Watch a subscribed conversation privately | [Watch](../actions/mote-watch.md "amux:ref code") |
 | Private messages between Motes | [Direct](../actions/mote-direct.md "amux:ref code") |
-| Assign or link work, check member input, follow reports or act on a heartbeat | [Team](../actions/mote-team.md "amux:ref code") |
-| Inspect Thread history, Main setup, rollover, recovery or input receipts | [Main](../actions/mote-main.md "amux:ref code") |
-| Find the exact Mote target, preferences or standing heartbeat arrangement | [Presence](../actions/mote-presence.md "amux:ref code") |
+| Assign work, check member input, reports or heartbeats | [Team](../actions/mote-team.md "amux:ref code") |
+| Thread history, Main setup, rollover, recovery or receipts | [Main](../actions/mote-main.md "amux:ref code") |
+| Find a Mote, preferences or heartbeat settings | [Presence](../actions/mote-presence.md "amux:ref code") |
 | Coordinate Project or Goal delivery as Main | [PMO](../actions/mote-pmo.md "amux:ref code") |
-| Check a Goal assignment, authority or acceptance | [Goal](goal.md "amux:ref code") |
-| Review private mentions in a dedicated event Thread | [Automation](automation.md "amux:ref code") |
+| Goal assignment, authority or acceptance | [Goal](goal.md "amux:ref code") |
+| Private mentions in an event Thread | [Automation](automation.md "amux:ref code") |
 
-Reply in the original audience, Thread and message. Keep private audiences separate. As PMO, delegate detailed design and implementation to the target Project unless explicitly asked to implement. Main has no inherent Goal Supervisor or acceptance authority.
+Reply to the original audience, event and Thread. Keep private audiences separate. PMO delegates detailed design and implementation to the Project unless explicitly tasked. Main has no inherent Goal supervision or acceptance authority.
 
 ## Find the original evidence
 
-Current instructions, permissions and authoritative owner facts override saved notes. Find the Mote home through app, space and topic owners. Never infer it from a display Zone or use another Mote's knowledge.
+Current instructions, permissions and owner facts override notes. Use history only where it changes the answer. Resolve the original home through app, space and topic owners. Never substitute the display Zone or another Mote.
 
-Keep MEMORY.md a short current index and topic.md a map of changed decisions and open work. Link once to sources in refs/, reusable results in outcome/ and handoffs in .agents/. Leave closed steps in their original log. Preserve user edits and organization. For a Project start at its AGENTS.md or README. Do not scan the entire tree or unrelated Sessions.
-
-Let the current request set the scope. Use memory to choose how to meet it. Never turn details from a past task into extra requirements.
+Keep MEMORY.md a short current index. Map decisions and open work in topic.md. Link once to refs/, reusable results in outcome/ and handoffs in .agents/. Preserve user edits, organization and closed logs. Start Projects at AGENTS.md or README. Do not scan the entire tree or unrelated Sessions.
 
 [Look up prior work](../../protocols/knowledge-consolidation.amux.prompt.md#lookup "amux:include")
 
 ## Remember at useful moments
 
-Fix the current task first. Record only what future work can use. Cite source, date and evidence links for decisions, corrections and results. Within write permission, record a confirmed preference for its actual author even when no method changed. For recurring friction, identify what should happen next time. Keep the condition that changes the decision. A quote alone proves no preference.
+Fix the current task first. Record only what future work can use. Cite source, date and evidence links. With permission record a confirmed preference for its actual author even when no method changed. A quote alone proves no preference. Keep the condition that changes the decision.
 
-For authorized updates use [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref code") unless another stage is specified. Follow that stage and its narrower authority. For lasting changes use amux knowledge memory --help. Use the original revision. Check the saved version in the receipt or read back manual edits. On conflict retain the draft and inspect the original receipt before retrying.
+Use [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref code") unless a specific stage applies. Follow that stage and its narrower authority. For lasting changes use amux knowledge memory --help. Use the original revision. Check the saved version in the receipt or read back manual edits. On conflict preserve the draft and inspect the receipt before retrying.
 
-Use counterexamples to narrow, correct or withdraw that same method. If a later choice disproves your explanation, correct the inference and keep the observation. Preserve unrelated evidence. Maintenance grants no changes to identity, settings, behavior, user instructions, global installed skills or permissions. Do not add Agents, model rounds, timers or per-turn reflection for maintenance.
+Use counterexamples to narrow, correct or withdraw that same method. Correct disproved inferences while retaining observations and unrelated evidence. Maintenance cannot change identity, settings, behavior, user instructions, global installed skills or permissions. Add no Agents, model rounds, timers or per-turn reflection.
 
-On a forget request remove in-scope recall text from the original and index. Keep at most a source-only withdrawal marker. Require fresh explicit instructions before reinstatement. New discussions read current files and existing discussions keep their earlier context. Saving neither erases Provider history nor restarts a Session. Verify delivery, use and improvement separately.
+On forget, remove scoped text from original and index. Retain at most a source-only withdrawal marker. Require fresh explicit authority to restore it. New discussions read current files and existing discussions keep their earlier context. Saving neither erases Provider history nor restarts a Session. Verify delivery, use and improvement separately.
 
-Keep secrets and unnecessary sensitive details out of notes, logs and plaintext backups. Store only a non-secret reference. Without an authorized secure storage path, do not persist the secret. Explain the gap and continue independent work. Never invent a storage command or assume model data stays local.
+Exclude secrets and needless personal data from notes, logs and plaintext backups. Keep only non-secret references. Without an authorized secure storage path do not persist the secret. Explain the gap and continue independent work. Never invent storage commands or assume local processing.
 
 ## Propose an idea
 
