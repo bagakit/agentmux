@@ -22,9 +22,13 @@ const actions: Record<string, AgentMuxControlSettingsResourceFields> = {
   review: { label: 'Review this work', base: 'new-agent', instruction: 'Review the changes and list concrete bugs.', executorId: 'codex' },
   retry: { label: 'Try another approach', base: 'fork', instruction: 'Try a different design.' },
   ask: { label: 'Explain', base: 'new-agent', instruction: 'Explain the work in plain words.' },
+  quotes: { label: 'Quote', base: 'new-agent', instruction: 'Cite the answer.', executorId: 'codex', skipDerivePage: true,
+    inputConditions: { scope: 'excerpts', citations: true } },
+  minimum: { label: 'Compare', base: 'new-agent', instruction: 'Compare two inputs.', executorId: 'codex', sourceCount: 'both',
+    inputConditions: { scope: 'references', minItems: 2 } },
   combine: { label: 'Combine results', base: 'new-agent', instruction: 'Combine the results.', executorId: 'codex', sourceCount: 'multiple' },
   summarize: { label: 'Summarize results', base: 'new-agent', instruction: 'Summarize the results.', executorId: 'codex', sourceCount: 'both',
-    allowedExecutorIds: ['codex'], skipDerivePage: true }
+    allowedExecutorIds: ['codex'], skipDerivePage: true, inputConditions: { scope: 'mixed', maxItems: 2 } }
 }
 const destination = ['--space', 'space', '--zone', 'zone', '--new-tab']
 const created = { agentSessionId: 'derived-session', run: { runId: 'derived-run' }, providerId: 'codex', executorId: 'codex', workspacePath: source.workspacePath }
@@ -91,12 +95,18 @@ describe('agent open --derive', () => {
     expect(agentMuxCommandHelp('agent.open')).toContain('--derive ACTION --from-session')
     expect(agentMuxCommandHelp('agent.open', 'full')).toContain('Multiple-only actions require an explicit selection of several source Agents. This command accepts one source.')
     expect(agentMuxCommandHelp('settings.derived-actions.create')).toContain('sourceCount?: single|multiple|both')
+    expect(agentMuxCommandHelp('settings.derived-actions.create')).toContain('inputConditions')
+    expect(agentMuxCommandHelp('agent.open', 'full')).toContain('one conversation reference')
   })
 
   it('rejects a multiple-only action at the single-source public entry before dispatch, while both remains available', async () => {
     const h = await harness()
     try {
-      await expect(h.open('--derive', 'combine', '--from-session', source.agentSessionId)).rejects.toMatchObject({ code: 'INVALID_DERIVED_ACTION' })
+      for (const name of ['combine', 'quotes', 'minimum']) {
+        await expect(h.open('--derive', name, '--from-session', source.agentSessionId)).rejects.toMatchObject({ code: 'INVALID_DERIVED_ACTION' })
+      }
+      await expect(h.openManaged('--derive', 'quotes', '--from-session', source.agentSessionId, '--executor', 'codex'))
+        .rejects.toMatchObject({ code: 'INVALID_DERIVED_ACTION' })
       expect(h.opened).toHaveLength(0)
       await h.open('--derive', 'summarize', '--from-session', source.agentSessionId, '--operation-id', 'derive-summarize')
       expect(h.opened).toHaveLength(1)
@@ -125,9 +135,17 @@ describe('agent open --derive', () => {
       await build({ entryPoints: [join(core, 'src/agentmux.ts')], outfile: cli, bundle: true, packages: 'external', format: 'esm', platform: 'node' })
       const { AGENTMUX_AGENT_SESSION_ID: _session, AGENTMUX_AGENT_CAPABILITY: _capability, ...env } = process.env
       const run = (...args: string[]) => promisify(execFile)(process.execPath, [cli, '--endpoint', 'unix:' + h.endpoint, ...args], { env })
+      const guide = await run('--help', '--full', 'agent', 'open')
+      expect(guide.stdout).toContain('settings derived-actions inspect ACTION')
       const help = await run('settings', 'derived-actions', 'update', '--help')
       expect(help.stdout).toContain('Use [] to clear handoffDefaults.')
       expect(help.stdout).toContain('Set sourceCount to single, multiple or both.')
+      expect(help.stdout).toContain('inputConditions')
+      const quotes = await run('settings', 'derived-actions', 'inspect', 'quotes')
+      expect(JSON.parse(quotes.stdout)).toMatchObject({ ok: true, result: { item: { value: { inputConditions: { scope: 'excerpts', citations: true } } } } })
+      const blocked = await run('agent', 'open', '--derive', 'quotes', '--from-session', source.agentSessionId, ...destination).catch(error => error)
+      expect(blocked.code).toBe(1)
+      expect(JSON.parse(blocked.stderr)).toMatchObject({ ok: false, error: { code: 'INVALID_DERIVED_ACTION' } })
       const inspect = await run('settings', 'derived-actions', 'inspect', 'combine')
       expect(JSON.parse(inspect.stdout)).toMatchObject({ ok: true, result: { item: { id: 'combine', value: { sourceCount: 'multiple' } } } })
       const refusal = await run('agent', 'open', '--derive', 'combine', '--from-session', source.agentSessionId, ...destination).catch(error => error)

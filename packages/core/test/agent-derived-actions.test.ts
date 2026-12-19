@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { agentTakeoverInput, type AgentTakeoverContextSource } from '../src/agent-takeover-context.js'
 import {
+  AGENT_MATERIAL_PRESETS, evaluateAgentDeriveCounts, evaluateAgentDeriveInputs, prepareAgentDeriveInputs, type AgentDeriveInput,
   composeAgentDerivedAction, parseAgentDerivedActionFields, parseAgentDerivedActionId, parseAgentDerivedActionsConfig,
   agentDeriveDefinition, agentDeriveRoutes, agentDeriveHandoffChoices, resolveAgentDeriveCatalog, AGENT_TASK_PRESETS,
   agentDeriveTargets, resolveAgentDerivedActions, supportsAgentDerivedActionSources, AGENT_BUILT_IN_DERIVED_ACTIONS
@@ -195,4 +196,110 @@ it('addresses the source relative to the recipient and never exports a local ali
     expect(other).toContain('Original Host: ' + hostId + '. Original source: original.')
     expect(other).toContain(task.instruction)
   }
+})
+
+const excerpt: AgentDeriveInput = { id: 'answer', kind: 'excerpt', revision: 'r1', source: { hostId: 'local', agentSessionId: 'one', runtimeId: 'runtime' } }
+const updated = { ...excerpt, revision: 'r2' }
+const other = { ...excerpt, source: { ...excerpt.source, runtimeId: 'second' } }
+const reference = { ...excerpt, kind: 'reference' as const }
+const evidenceTask = { label: 'Read evidence', base: 'new-agent', instruction: 'Report conflicts.', sourceCount: 'both' } as const
+
+it('checks conditions on write and explains invalid draft counts without treating them as unrestricted', () => {
+  const inputConditions = { scope: 'excerpts' as const, minItems: 2, maxItems: 4, citations: true }
+  const action = { ...evidenceTask, id: 'evidence', inputConditions }
+  const parsed = parseAgentDerivedActionsConfig({ actions: [action] })
+  const catalog = agentDeriveDefinition(action)
+  expect(parsed.actions).toEqual([action])
+  inputConditions.minItems = 1
+  expect(parsed.actions![0]!.inputConditions?.minItems).toBe(2)
+  expect(catalog).toMatchObject({ inputConditions: { minItems: 2 }, action: { inputConditions: { minItems: 2 } } })
+  const invalid = expect.objectContaining({ code: 'INVALID_DERIVED_ACTION' })
+  for (const conditions of [undefined, null, [], {}, { scope: 'all' }, { scope: 'excerpts', extra: 1 }, { scope: 'mixed', citations: true },
+    { scope: 'references', citations: false }, { scope: 'excerpts', citations: 'true' }, { scope: 'mixed', minItems: '2' },
+    { scope: 'mixed', maxItems: undefined }, { scope: 'mixed', maxItems: null }]) {
+    expect(() => parseAgentDerivedActionFields({ ...evidenceTask, inputConditions: conditions })).toThrow(invalid)
+  }
+  expect(() => parseAgentDerivedActionFields({ ...evidenceTask, sourceCount: 'single', base: 'fork', inputConditions })).toThrow(invalid)
+  expect(() => parseAgentDerivedActionFields({ ...evidenceTask, sourceCount: 'multiple', inputConditions: { scope: 'mixed', maxItems: 1 } })).toThrow(invalid)
+  for (const range of [{ minItems: 0 }, { minItems: 1.2 }, { maxItems: -1 }, { maxItems: NaN }, { maxItems: Infinity },
+    { maxItems: Number.MAX_SAFE_INTEGER + 1 }, { minItems: 2, maxItems: 1 }]) {
+    const draft = { ...evidenceTask, inputConditions: { scope: 'mixed' as const, ...range } }
+    expect(() => parseAgentDerivedActionFields(draft)).toThrow(invalid)
+    expect(evaluateAgentDeriveCounts(draft, { sourceCount: 1, itemCount: 2, kind: 'excerpt' }))
+      .toMatchObject({ eligible: false, routes: [], reason: expect.any(String) })
+  }
+})
+
+it('allows one reference per source, independently of excerpt and source counts', () => {
+  const inputConditions = { scope: 'references' as const, minItems: 2 }
+  const single = { base: 'new-agent' as const, label: 'Review', instruction: 'Read both sources.', inputConditions }
+  for (const task of [single, { ...single, sourceCount: 'single' as const }]) {
+    expect(() => parseAgentDerivedActionFields(task)).toThrow(/only one conversation reference/)
+    expect(evaluateAgentDeriveCounts(task, { kind: 'reference', itemCount: 1, sourceCount: 1 }))
+      .toMatchObject({ eligible: false, reason: expect.stringContaining('only one conversation reference') })
+  }
+  const both = { ...evidenceTask, inputConditions }
+  expect(parseAgentDerivedActionFields(both)).toEqual(both)
+  expect(evaluateAgentDeriveInputs(both, [reference, { ...reference, source: other.source }])).toMatchObject({ eligible: true, sourceCount: 2 })
+  const repeated = { ...reference, revision: 'r2' }
+  expect(evaluateAgentDeriveCounts(both, { kind: 'reference', itemCount: 2, sourceCount: 1 })).toMatchObject({ eligible: false, routes: [] })
+  expect(evaluateAgentDeriveInputs(both, [reference, repeated])).toMatchObject({ eligible: false, routes: [] })
+  const mixed = { ...single, inputConditions: { scope: 'mixed' as const, minItems: 2 } }
+  expect(parseAgentDerivedActionFields(mixed)).toEqual(mixed)
+  expect(evaluateAgentDeriveInputs(mixed, [reference, reference, excerpt])).toMatchObject({ eligible: true, itemCount: 2, sourceCount: 1 })
+  expect(evaluateAgentDeriveInputs(mixed, [reference, excerpt, repeated])).toMatchObject({ eligible: false, routes: [] })
+})
+
+it('deduplicates exact originals, retaining versions, records, kinds, source authority and first occurrence order', () => {
+  const alias = { ...excerpt, source: { ...excerpt.source, hostId: 'alias' } }
+  const record = { ...excerpt, id: 'answer-2' }
+  const fallback = { ...excerpt, source: { hostId: 'runtime', agentSessionId: 'one' } }
+  const more = { ...fallback, source: { hostId: 'other-host', agentSessionId: 'one' } }
+  const authored = { ...excerpt, source: { ...excerpt.source, agentSessionId: 'another' } }
+  const selection = [excerpt, updated, reference, other, record, fallback, more, authored]
+  const inputs = prepareAgentDeriveInputs([excerpt, alias, ...selection, updated, alias])
+  expect(inputs).toEqual({ items: selection, sources: [excerpt.source, other.source, fallback.source, more.source, authored.source],
+    sourceCount: 5, itemCount: 8 })
+  expect(inputs.items[0]!.source).not.toBe(excerpt.source)
+  for (const invalid of [{ id: '' }, { revision: '  ' }, { source: { ...excerpt.source, runtimeId: '' } }, { source: { hostId: '', agentSessionId: 'one' } }]) {
+    expect(() => prepareAgentDeriveInputs([{ ...excerpt, ...invalid }])).toThrow(expect.objectContaining({ code: 'INVALID_DERIVED_ACTION' }))
+  }
+})
+
+it('returns results to the requester using only a receipt-bearing route and separates one source from two versions', () => {
+  const [summary, compare, review] = AGENT_MATERIAL_PRESETS
+  const reply = [{ target: 'existing-agent', trigger: 'send-task' }]
+  expect(evaluateAgentDeriveInputs(summary, [])).toMatchObject({ eligible: false, routes: [] })
+  expect(evaluateAgentDeriveInputs(summary, [excerpt])).toEqual({ eligible: true, sourceCount: 1, itemCount: 1, routes: reply })
+  expect(evaluateAgentDeriveInputs(compare, [excerpt, excerpt])).toMatchObject({ eligible: false, itemCount: 1 })
+  expect(evaluateAgentDeriveInputs(compare, [excerpt, updated])).toEqual({ eligible: true, sourceCount: 1, itemCount: 2, routes: reply })
+  expect(evaluateAgentDeriveInputs(compare, [excerpt, updated, { ...updated, revision: 'r3' }])).toMatchObject({ eligible: false, routes: [] })
+  expect(evaluateAgentDeriveInputs(compare, [excerpt, other])).toMatchObject({ eligible: false, routes: [] })
+  expect(evaluateAgentDeriveInputs(review, [excerpt, updated])).toMatchObject({ eligible: false, routes: [] })
+  expect(evaluateAgentDeriveInputs(review, [excerpt, other])).toEqual({ eligible: true, sourceCount: 2, itemCount: 2, routes: reply })
+  expect(evaluateAgentDeriveInputs(review, [excerpt, other, reference])).toMatchObject({ eligible: false, routes: [] })
+  expect(evaluateAgentDeriveInputs({ base: 'fork' }, [excerpt])).toMatchObject({ eligible: false, routes: [] })
+  expect(evaluateAgentDeriveInputs(evidenceTask, [excerpt])).toMatchObject({ eligible: false, routes: [] })
+  expect(evaluateAgentDeriveInputs(evidenceTask, [reference])).toMatchObject({ eligible: true, routes: reply })
+  expect(evaluateAgentDeriveInputs({ ...evidenceTask, inputConditions: { scope: 'mixed' } }, [excerpt, other, reference]))
+    .toEqual({ eligible: true, sourceCount: 2, itemCount: 3, routes: reply })
+})
+
+it('never exposes an incompatible Agent route, including direct launches, task menus and group entries', () => {
+  const action = { ...evidenceTask, id: 'evidence', executorId: 'ready', skipDerivePage: true }
+  const excerpts = { ...action, inputConditions: { scope: 'excerpts' as const } }
+  const definition = agentDeriveDefinition(excerpts)
+  expect(definition).toMatchObject({ single: [], multiple: [] })
+  for (const count of [1, 2, 3]) {
+    expect(agentDeriveTargets(excerpts, count)).toEqual([])
+    expect(supportsAgentDerivedActionSources(excerpts, count)).toBe(false)
+    expect(agentDeriveRoutes(definition, count, 'material')).toEqual([])
+  }
+  const bounded = { ...action, inputConditions: { scope: 'mixed' as const, minItems: 3, maxItems: 4 } }
+  expect(agentDeriveDefinition(bounded).single).toEqual([])
+  expect([1, 2, 3, 4, 5].filter(count => supportsAgentDerivedActionSources(bounded, count))).toEqual([3, 4])
+  expect(agentDeriveTargets(bounded, 3)).toEqual(['new-agent', 'existing-agent', 'mote'])
+  const one = { ...action, inputConditions: { scope: 'references' as const, maxItems: 1 } }
+  expect(agentDeriveDefinition(one).multiple).toEqual([])
+  expect(agentDeriveRoutes(agentDeriveDefinition(one), 1)[0]?.trigger).toBe('launch-if-ready')
 })
