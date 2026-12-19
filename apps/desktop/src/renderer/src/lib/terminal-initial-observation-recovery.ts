@@ -4,7 +4,8 @@ const RETRY_DELAYS_MS = [500, 1000, 2000] as const
 
 export function recoverableInitialTerminalObservation(error: unknown): boolean {
   const code = terminalObservationErrorCode(error)
-  return code === 'CONTROL_UNAVAILABLE' || code === 'CONTROL_CONNECTION_FAILED' || code === 'CTXMUX_DISCONNECTED'
+  return code === 'CONTROL_UNAVAILABLE' || code === 'CONTROL_CONNECTION_FAILED' ||
+    code === 'CONTROL_TIMEOUT' || code === 'CTXMUX_DISCONNECTED'
 }
 
 /** One finite wake window for a visible consumer that has not received its first lease. */

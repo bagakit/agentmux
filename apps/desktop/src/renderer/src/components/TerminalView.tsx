@@ -97,6 +97,7 @@ import { TerminalLiveDelivery, type TerminalLiveChange } from '../lib/terminal-l
 import { planTerminalRepair, terminalRepairCut } from '../lib/terminal-repair'
 import { terminalStartupPhase } from '../lib/terminal-startup'
 import { isVanishedAgentRunError } from '../lib/terminal-attach-recovery'
+import { backgroundTerminalOpening } from '../lib/terminal-opening'
 import { TerminalInitialObservationRecovery } from '../lib/terminal-initial-observation-recovery'
 import {
   TERMINAL_REVEAL_DEADLINE_MS,
@@ -2385,25 +2386,32 @@ function TerminalViewOwner({
       // still prevents a second DOM transition, while this state update removes a stale warning.
       if (clearNotice) setRevealOverdue(forced)
     }
-    const revealStartedAtMs = Date.now()
-    let releaseReadingWait!: () => void
-    const readingDeadline = new Promise<undefined>(resolve => { releaseReadingWait = () => resolve(undefined) })
-    const revealDeadline = setTimeout(() => {
-      releaseReadingWait()
-      if (disposed) return
-      const decision = terminalRevealDecision({
-        revealed,
-        startedAtMs: revealStartedAtMs,
-        nowMs: Date.now(),
-        deadlineMs: TERMINAL_REVEAL_DEADLINE_MS
-      })
-      if (!decision.reveal) return
-      attachDeadlineOccurrence = incidents?.capture('terminal-reveal-deadline', 'reveal-deadline') ?? null
-      // 强制揭示绝不静默：先记账，再揭示。
-      reveal(decision.overdue)
-    }, TERMINAL_REVEAL_DEADLINE_MS)
+    // Dedicated sources may already hold a lease. Only schedule this window's
+    // own first read, before starting the Region preference and reveal clocks.
+    const opening = !visibleRef.current && !sessionSource ? backgroundTerminalOpening(session.control.hostId) : undefined
+    let revealDeadline: ReturnType<typeof setTimeout> | undefined
+    const startRevealDeadline = () => new Promise<undefined>(releaseReadingWait => {
+      const revealStartedAtMs = Date.now()
+      revealDeadline = setTimeout(() => {
+        releaseReadingWait(undefined)
+        if (disposed) return
+        const decision = terminalRevealDecision({
+          revealed,
+          startedAtMs: revealStartedAtMs,
+          nowMs: Date.now(),
+          deadlineMs: TERMINAL_REVEAL_DEADLINE_MS
+        })
+        if (!decision.reveal) return
+        attachDeadlineOccurrence = incidents?.capture('terminal-reveal-deadline', 'reveal-deadline') ?? null
+        // 强制揭示绝不静默：先记账，再揭示。
+        reveal(decision.overdue)
+      }, TERMINAL_REVEAL_DEADLINE_MS)
+    })
 
     const attach = async (refresh = false, automatic = false): Promise<void> => {
+      if (!refresh && opening) await opening.ready
+      if (disposed) return
+      const readingDeadline = refresh ? undefined : startRevealDeadline()
       incidents?.begin(refresh ? 'refresh-requested' : 'attach-requested')
       // Freeze the old state before refreshSession or any output connection replacement runs.
       const refreshOccurrence = refresh ? incidents?.capture('terminal-refresh', 'refresh-requested', undefined,
@@ -2451,6 +2459,7 @@ function TerminalViewOwner({
         let readingUnavailable = false
         phase = 'attach'
         const result = await attachTerminalReading(readingRequest, observeAttachment, () => disposed, () => { readingUnavailable = true })
+        opening?.release()
         phase = 'present'
         if (disposed) {
           if (attachmentId === null) await sessions.detach(result.attachmentId)
@@ -2621,6 +2630,7 @@ function TerminalViewOwner({
     }
     let operation: Promise<void> | null = null
     const refreshObservation = (automatic = false): Promise<void> => {
+      opening?.promote()
       if (operation) return operation
       initialRecovery?.pause()
       setRefreshingObservation(true)
@@ -2648,10 +2658,12 @@ function TerminalViewOwner({
       delivery.flush()
       workVisibility?.abort()
       workVisibility = undefined
+      if (shown) opening?.promote()
       initialRecovery?.setVisible(shown)
     }
     initialObservationVisibilityRef.current = observeInitialVisibility
     const initial = attach().finally(() => {
+      opening?.release()
       if (operation === initial) operation = null
       initialRecovery?.settled()
     })
@@ -2685,6 +2697,7 @@ function TerminalViewOwner({
       // Pending requests retain this marker; an Error created here would also retain its old effect stack.
       historyAction.current = null
       followLatestRef.current = null
+      opening?.release()
       observationLifetime.abort(Symbol('retired-terminal-observation'))
       workVisibility?.abort()
       let disposalFailure: { error: unknown } | undefined
