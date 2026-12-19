@@ -80,7 +80,11 @@ function orderStorage(path: string) {
     expect(nodes.invalid, 'stored AVL heights and balance').toBe(0)
     const tree = db.prepare(`SELECT sum(pgsize) AS bytes FROM dbstat
       WHERE name IN ('captured_order_tree_nodes','captured_order_tree_session')`).get()!
-    return { nodes: Number(nodes.total), treeBytes: Number(tree.bytes) }
+    const payload = db.prepare(`SELECT name,sum(payload) AS bytes FROM dbstat
+      WHERE name IN ('captured_order_tree_session','captured_record_version','captured_exact_version') GROUP BY name`).all()
+    const indexBytes = Object.fromEntries(payload.map(row => [String(row.name), Number(row.bytes)]))
+    return { nodes: Number(nodes.total), treeBytes: Number(tree.bytes), orderIndexBytes: indexBytes.captured_order_tree_session!,
+      versionIndexBytes: indexBytes.captured_record_version!, exactIndexBytes: indexBytes.captured_exact_version! }
   } finally { db.close() }
 }
 
@@ -141,6 +145,13 @@ it('bounds sequential order growth and reopens every root after reverse journal 
   expect(read.readBytes).toBeGreaterThan(0)
   Object.assign(task.meta, { orderCost: { ...growth, usedPageBytes, initialBytes, retainedBytes, appendReadBytes: written.readBytes,
     writeBytes: written.writeBytes, syncs: written.syncs, replayWriteBytes: replayed.writeBytes, historyReadBytes: read.readBytes } })
+  // Index payload avoids page rounding. At this scale Session + rowid needs at
+  // most five extra bytes (header and rowid). Version keys also have a sequence,
+  // long record ID and, for exact reads, the 64-byte revision.
+  const keys = tools.slice(0, sequential).reduce((sum, item) => sum + Buffer.byteLength(id) + Buffer.byteLength(item.id), 0)
+  expect(growth.orderIndexBytes, 'one node ID per ordering index entry').toBeLessThanOrEqual(growth.nodes * (Buffer.byteLength(id) + 5))
+  expect(growth.versionIndexBytes, 'version index payload').toBeLessThanOrEqual(keys + sequential * 12)
+  expect(growth.exactIndexBytes, 'exact index payload').toBeLessThanOrEqual(keys + sequential * (64 + 12))
   expect(growth.nodes, 'path copies for sequential appends').toBeLessThanOrEqual(sequential * 5.5)
   expect(growth.treeBytes).toBeLessThanOrEqual(200 * 1024)
   expect(written.writeBytes).toBeLessThan(25 * 1024 * 1024)

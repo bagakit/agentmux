@@ -55,10 +55,12 @@ it('exact captured versions preserve original cut, recurrence and subject bounda
   expect((await exact(b.stream.sequence)).records.map(record => record.sequence)).toEqual([f.first.sequence])
   expect((await exact(again.stream.sequence)).records.map(record => record.sequence)).toEqual([again.position.sequence])
   expect((await exact(again.stream.sequence, '0'.repeat(64))).records).toEqual([])
-  const anotherRecord = commitCapturedMutation(f.db, { type: 'append', agentSessionId: sid, item: { ...f.item, id: 'other-record', content: 'Other record' } })
+  const anotherRecord = commitCapturedMutation(f.db, { type: 'append', agentSessionId: sid, item: { ...f.item, id: 'other-record' } })
+  expect(anotherRecord.position.revision).not.toBe(f.first.revision)
   expect((await exact(anotherRecord.stream.sequence, anotherRecord.position.revision)).records).toEqual([])
   const other = 'other-session'; beginCapturedStream(f.db, other, null); readyCapturedStream(f.db, other, null, 0, [])
-  const foreign = commitCapturedMutation(f.db, { type: 'append', agentSessionId: other, item: { ...f.item, agentSessionId: other, content: 'Other Session' } })
+  const foreign = commitCapturedMutation(f.db, { type: 'append', agentSessionId: other, item: { ...f.item, agentSessionId: other } })
+  expect(foreign.position.revision).not.toBe(f.first.revision)
   expect((await exact(anotherRecord.stream.sequence, foreign.position.revision)).records).toEqual([])
   await expect(f.store.readCapturedHistory(sid, { epoch: 'other-epoch', recordId: f.item.id, recordRevision: f.first.revision })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
   await expect(exact(anotherRecord.stream.sequence + 1)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
@@ -98,19 +100,33 @@ it('public conversation anchors seek exact captured versions with bounded work a
     const record = read.snapshot.units.flatMap(unit => unit.records).find(record => record.reference?.source.recordId === f.item.id)!
     expect(record).toMatchObject({ reference: original.reference, revision: original.revision, original: original.original })
   }
+  // A wrong anchor can pair another existing record with a valid revision
+  // that recurs thousands of times. Keep the original A unique throughout.
+  const other = commitCapturedMutation(f.db, { type: 'append', agentSessionId: sid, item: { ...f.item, id: 'other-record' } })
+  const recurring = f.mutate('Recurring').position.revision
   for (const grow of [0, 256, 1792]) {
     f.db.exec('BEGIN')
-    for (let n = 0; n < grow; n++) f.mutate('Later original revision ' + ++laterRevisions)
+    for (let n = 0; n < grow; n++) {
+      laterRevisions++
+      f.mutate(n % 2 ? 'Recurring' : 'Later original revision ' + laterRevisions)
+    }
     f.db.exec('COMMIT')
+    const before = queries.length
+    await expect(f.store.readCapturedHistory(sid, { epoch: 'other-epoch', recordId: f.item.id, recordRevision: recurring }))
+      .rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+    expect(queries.length, 'wrong epoch must be rejected before version lookup').toBe(before)
+    expect((await f.store.readCapturedHistory(sid, { recordId: other.position.id, recordRevision: recurring })).records).toEqual([])
     const frontier = (await f.client.conversationCheckpoint(f.reference)).checkpoint
     finalInput = { ...f.reference, anchor: { record: original.reference!, revision: original.revision, frontier } }
+    queries.length = 0
     assertOriginal(await f.client.readAgentConversation(finalInput))
     const read = queries.at(-1); expect(read, 'The actual Core anchor reader must execute the captured exact query').toBeDefined()
     const result = JSON.parse(execFileSync('python3', ['-c', `import json,sqlite3,sys
 x=json.load(sys.stdin)
 c=sqlite3.connect('file:'+x['file']+'?mode=ro',uri=True)
 results=[]
-for name,params in [('original',x['parameters']),('missing',x['parameters'][:3]+['0'*64]+x['parameters'][4:])]:
+p=x['parameters']
+for name,params in [('original',p),('missing',p[:3]+['0'*64]+p[4:]),('wrong-record',p[:2]+[x['other'],x['recurring']]+p[4:])]:
  steps=[0]
  def tick():
   steps[0]+=1
@@ -120,10 +136,10 @@ for name,params in [('original',x['parameters']),('missing',x['parameters'][:3]+
  c.set_progress_handler(None,0)
  results.append({'name':name,'steps':steps[0],'rows':len(rows)})
 print(json.dumps({'cases':results,'sqliteVersion':sqlite3.sqlite_version}))
-c.close()`], { input: JSON.stringify({ file: f.store.path, ...read }), encoding: 'utf8' }))
+c.close()`], { input: JSON.stringify({ file: f.store.path, ...read, other: other.position.id, recurring }), encoding: 'utf8' }))
     costs.push({ laterRevisions, ...result })
   }
-  for (const name of ['original', 'missing']) {
+  for (const name of ['original', 'missing', 'wrong-record']) {
     const values = costs.map(cost => cost.cases.find(value => value.name === name)!)
     expect(values.every(value => value.rows === (name === 'original' ? 1 : 0))).toBe(true)
     expect(values.at(-1)!.steps, name + ' lookup must not scan later unrelated revisions').toBeLessThan(values[0]!.steps * 1.2)
