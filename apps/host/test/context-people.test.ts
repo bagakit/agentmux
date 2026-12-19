@@ -213,6 +213,53 @@ it('keeps learning local signatures when the directory confirms only an alias or
   expect(senderProfiles).toHaveBeenCalledOnce()
 })
 
+it.each([{ alternateName: 'Al' }, { jobTitle: 'Editor' }, { avatarDataUrl }])(
+  'orders signatures by message time across a partial directory observation %o', async fields => {
+    const events = [{ ...message(100), senderName: 'Old' }]
+    const { owner, senderProfiles, store, close, open } = fixture(events)
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+    senderProfiles.mockResolvedValueOnce([{ senderId: 'same', ...fields }])
+    await owner.call('context.collect', { source }, caller)
+    expect((await owner.call('context.history', styled, caller)).people?.[0]).toMatchObject({ name: 'Old', ...fields })
+
+    events[0] = { ...message(200), senderName: 'New' }
+    await owner.call('context.collect', { source }, caller)
+    const page = await owner.call('context.history', styled, caller)
+    expect(page.people?.[0]).toMatchObject({ name: 'New', ...fields })
+    expect(page.events.map(event => event.senderName)).toEqual(['New', 'Old'])
+
+    const chat = { ...source, channelId: 'second' }
+    store.sources.configure({ source: chat, enabled: true, retention: 'full' })
+    events[0] = { ...message(150), senderName: 'Backfill' }
+    await owner.call('context.collect', { source: chat }, caller)
+    close()
+    const restored = open().owner
+    expect((await restored.call('context.history', { ...styled, source: chat }, caller)).people).toEqual(page.people)
+    expect((await restored.call('context.history', { ...read, source: chat }, caller)).people?.[0]?.name).toBe('New')
+    expect(senderProfiles).toHaveBeenCalledOnce()
+  }
+)
+
+it('keeps a directory observation intact when learning a signature without writable details', async () => {
+  const events = [{ ...message(100), senderName: 'Old' }]
+  const { owner, senderProfiles, path } = fixture(events)
+  const now = Date.now()
+  vi.spyOn(Date, 'now').mockReturnValue(now)
+  const profile = { senderId: 'same', alternateName: 'Al', jobTitle: 'Editor' }
+  senderProfiles.mockResolvedValueOnce([profile])
+  await owner.call('context.collect', { source }, caller)
+  const db = new DatabaseSync(path)
+  try {
+    db.exec(`CREATE TRIGGER reject_detail BEFORE UPDATE ON personal_people_details
+      BEGIN SELECT RAISE(ABORT,'unavailable'); END`)
+    events[0] = { ...message(now + 1), senderName: 'New' }
+    await owner.call('context.collect', { source }, caller)
+    expect((await owner.call('context.history', styled, caller)).people)
+      .toEqual([{ ...profile, name: 'New', observedAt: now + 1 }])
+    expect(senderProfiles).toHaveBeenCalledOnce()
+  } finally { db.close() }
+})
+
 it('does not attach a superseded response or join details to another base observation', async () => {
   const { owner, senderProfiles, path } = fixture([message(1)])
   let release!: () => void
