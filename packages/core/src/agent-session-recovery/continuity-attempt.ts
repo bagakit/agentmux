@@ -7,7 +7,7 @@ import { clearSettledInputAuthorizationError, type AgentSessionRecoveryReconcile
 import { parseTerminalFrontendObservation } from '../agent-terminal-frontend.js'
 import { completedRecoveryOnRun, isAutomaticStartupBackend, recoveryAttemptId, startupBackgroundReceipt, startupStartDependency, startupStartFeedback, type AgentSessionContinuitySupervisor, type StartupRecoveryObservation } from './supervisor.js'
 import { inspectAgentSessionInterruption } from './interruption.js'
-import { assertContinuityInputAuthor, bindContinuityLaunchInput, checkContinuityInputIntake, prepareContinuityLaunchInput, sameContinuityInput, type ContinuityAttemptAuthor } from './input.js'
+import { assertContinuityInputAuthor, bindContinuityLaunchInput, checkContinuityInputIntake, prepareContinuityLaunchInput, preservesScheduledRecovery, sameContinuityInput, type ContinuityAttemptAuthor } from './input.js'
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
 import { matchesProviderNativeSessionTarget } from '../agent-native-locator.js'
@@ -622,7 +622,8 @@ export async function performAgentContinuity(
             ...(launchInput ? { launchInput } : {}), ...(messageInput ? { messageInput } : {}),
             ...(supervision ? { supervision } : {}) }
           clearSettledInputAuthorizationError(next)
-          return { ...retainExecutor(value), ...(supersededInput ? {} : { continuity: next }),
+          const keepCurrent = supersededInput || preservesScheduledRecovery(value.continuity, next)
+          return { ...retainExecutor(value), ...(keepCurrent ? {} : { continuity: next }),
             continuityOperations: { ...value.continuityOperations, [receipt.operationId]: next } }
         })
         const saved = current.continuityOperations?.[receipt.operationId]
@@ -1159,7 +1160,7 @@ export async function performAgentContinuity(
         continuityOperations[root.operationId] = { ...root, supervision: { ...observedRoot, reason: 'attempt-admitted',
           attemptCount: observedRoot.attemptCount + 1, observedAt: Date.now() } }
       }
-      return { ...retainExecutor(value), continuity: original, continuityOperations }
+      return { ...retainExecutor(value), ...(preservesScheduledRecovery(value.continuity, original) ? {} : { continuity: original }), continuityOperations }
     }, standing?.intentId)
     try {
       current = await admitStart()

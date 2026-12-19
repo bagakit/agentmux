@@ -50,6 +50,11 @@ export function sameContinuityDevice(original: AgentMuxContinuityInputRequest['s
   return original === current || !!original && !!current && original.hostId === current.hostId && original.deviceId === current.deviceId
 }
 
+export function preservesScheduledRecovery(current: AgentMuxContinuityOperation | undefined, next: AgentMuxContinuityOperation): boolean {
+  return current?.nextActionAt !== undefined && current.operationId !== next.operationId &&
+    next.kind === 'pending' && next.reason === 'input-before-start'
+}
+
 export function sameContinuityInput(original: AgentMuxContinuityInputRequest, current: AgentMuxContinuityInputRequest): boolean {
   const { sourceDevice: originalDevice, ...originalRequest } = original
   const { sourceDevice: currentDevice, ...currentRequest } = current

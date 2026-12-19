@@ -10,7 +10,7 @@ import { lifecycleObserved } from '../lifecycle-diagnostic.js'
 import type { AgentSessionRecoveryReconciler } from './reconciliation.js'
 import { parseAgentRestartInput, type AgentMuxAgentRestartIdentity, type AgentMuxAgentRestartInput, type AgentMuxAgentRestartInspection } from './restart-contract.js'
 import type { AgentSessionContinuitySupervisor } from './supervisor.js'
-import { assertContinuityInputAuthor, checkContinuityInputIntake, createContinuityInputDelivery, prepareContinuityLaunchInput, bindContinuityLaunchInput, sameContinuityDevice, type ContinuityInputAuthor } from './input.js'
+import { assertContinuityInputAuthor, checkContinuityInputIntake, createContinuityInputDelivery, prepareContinuityLaunchInput, bindContinuityLaunchInput, preservesScheduledRecovery, sameContinuityDevice, type ContinuityInputAuthor } from './input.js'
 import { executorUnavailableError } from '../executable-probe.js'
 import { unconfirmedExecutableObservation } from '../executable-observation.js'
 import { isDeepStrictEqual } from 'node:util'
@@ -1015,8 +1015,7 @@ export class AgentSessionRunLifecycle {
         const saved = await this.ports.sessions.updateExactAgentSession(original.agentSessionId, original.previousRun, value => {
           if (!isDeepStrictEqual(value.continuityOperations?.[original.operationId], previous?.continuityOperations?.[original.operationId])) return value
           const current = value.continuity
-          const publish = current?.operationId === previous?.continuity?.operationId &&
-            (current?.nextActionAt === undefined || current.operationId === original.operationId)
+          const publish = current?.operationId === previous?.continuity?.operationId && !preservesScheduledRecovery(current, pending)
           return { ...value, ...(publish ? { continuity: pending } : {}),
             continuityOperations: { ...value.continuityOperations, [original.operationId]: pending }, updatedAt: Math.max(value.updatedAt + 1, pending.observedAt) }
         })
