@@ -85,7 +85,8 @@ export function createConversationReader(httpLinkText: (token: string) => string
       return body
     }
     const segments = group(0, parts.length)
-    const reading = { ...joinReading(pieces), links, segments, ...(hasSections && {sectionPieces:pieces}) }
+    const reading: ConversationReading = { ...joinReading(pieces), links, segments }
+    if (hasSections) reading.sectionPieces = pieces
     cache.set(parts, reading)
     return reading
   }
