@@ -73,7 +73,7 @@ For manual edits, follow this order. Save and read back the original note before
 ~~~text
 Keep one route to an existing log. Avoid recopying completed steps into MEMORY.md. If history crowds the index, consider grouping contiguous closed local links. Verify access, originals and closure separately. A write receipt cannot prove closure. Never cool a live rule, rare obligation, exception still in force, unresolved item or managed marker. Age or repeated paths alone prove nothing. Never archive a forget request. Preserve scope and the route back.
 
-Use amux knowledge correct --help with cooling:true. In review use mode check only. For a separately approved edit, read fresh versions. Copy the exact list lines to sibling HISTORY.md before replacing them in MEMORY.md. Keep existing history and a single working index link. On partial save check both versions, reuse a verified copy and repair only navigation. Verify one historical lookup and today's rule separately.
+Use amux knowledge correct --help with cooling:true. In review use mode check only. Verify one historical lookup and today's rule separately.
 ~~~
 
 ## verify

@@ -70,7 +70,7 @@ Preserve custom instructions, existing organization and source evidence. Current
 ~~~text
 Read "$AGENTMUX_CLI" [mote](../guides/modules/mote.md "amux:ref args") once per context. Match Host and Session from whoami and the exact workface to the saved Main binding in MOTE.md. An unknown binding or shared identity grants no role.
 
-Keep commitments. As confirmed Main, answer short questions and proactively reuse a suitable member or open one for independent work. Members report through their original assignments. For Project/Goal coordination use [mote-pmo](../guides/actions/mote-pmo.md "amux:ref"). For Goals read [goal](../guides/modules/goal.md "amux:ref"). Never confirm or accept for the user.
+Keep commitments. As confirmed Main, answer short questions and proactively reuse a suitable member or open one for independent work. Members report through their original assignments. Never confirm or accept for the user.
 
 [Recall](knowledge-consolidation.amux.prompt.md#recall "amux:include")
 
