@@ -187,6 +187,18 @@ export function observeScheduleChanges(listener: () => void) {
   return () => { scheduleChanges.delete(listener) }
 }
 
+function notifyScheduleChange() {
+  for (const changed of scheduleChanges) changed()
+}
+
+/** A manual or conflict read can discover another client's change on the connected Host. */
+export async function inspectOriginalSchedule(scheduleId: string) {
+  const { schedule } = await api.schedule.inspect({ scheduleId })
+  if (schedule?.loopId !== scheduleId) return
+  notifyScheduleChange()
+  return schedule
+}
+
 /** One original UI operation per arrangement/form. Unknown work never blocks other rows. */
 export function useScheduleOperation(draftKey: string, accept: (record: ContinuousProgressLoop) => void,
   onConfirmed?: (record: ContinuousProgressLoop, request: ScheduleRequest, current: boolean) => void, entryKey?: string, showPersistenceIssue = true) {
@@ -315,8 +327,8 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
           setError(presentError(failure), request.action === 'editOccurrence' ? request.params : undefined)
           if (code === 'SCHEDULE_REVISION_CONFLICT' && 'scheduleId' in request.params && isCurrent()) {
             try {
-              const result = await api.schedule.inspect({ scheduleId: request.params.scheduleId })
-              if (isCurrent() && result.schedule?.loopId === request.params.scheduleId) accept(result.schedule)
+              const schedule = await inspectOriginalSchedule(request.params.scheduleId)
+              if (isCurrent() && schedule) accept(schedule)
             } catch { /* Keep the refusal visible. A subsequent refresh can recover the arrangement. */ }
           }
           return null
@@ -343,7 +355,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
         }
         if (!finish(request)) return receipt.schedule
       }
-      for (const changed of scheduleChanges) changed()
+      notifyScheduleChange()
       return receipt.schedule
     } catch (failure) {
       if (flight.current === token && (!token.operationId || sameRequest(currentPending(), request))) setError(presentError(failure))
@@ -402,7 +414,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
           : receipt.schedule.loopId === request.params.scheduleId)
       const matched = sameIdentity && (request.action === 'editOccurrence'
         ? scheduleMatchesOccurrenceEdit(receipt.occurrenceEdit, request.params) : requestMatches(request, receipt.schedule!))
-      if (matched) for (const changed of scheduleChanges) changed()
+      if (matched) notifyScheduleChange()
       if (sameIdentity && isCurrent()) accept(receipt.schedule!)
       if (matched && request.action === 'editOccurrence') {
         setError('The original edit was recorded. The current arrangement is shown. Retry to confirm the original save.')

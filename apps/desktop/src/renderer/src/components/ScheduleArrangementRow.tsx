@@ -10,7 +10,7 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { api } from '../lib/api'
 import { deliveryLabel, turnLabel } from '../lib/mote-calendar-range'
-import { useScheduleOperation } from '../lib/schedule-controller'
+import { inspectOriginalSchedule, useScheduleOperation } from '../lib/schedule-controller'
 import { ScheduleOccurrenceRecovery, ScheduleOperationNotice } from './ScheduleOperationNotice'
 import { ScheduleResultPanel } from './ScheduleResultPanel'
 import { describeContinuousProgressDecision } from './ContinuousProgressPanel'
@@ -133,10 +133,10 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
     params: { scheduleId: schedule.loopId, expectedRevision: schedule.revision!, operationId: mintObjectId() } })
   async function inspectSaved() {
     try {
-      const result = await api.schedule.inspect({ scheduleId: schedule.loopId })
+      const original = await inspectOriginalSchedule(schedule.loopId)
       if (!alive.current) return
-      if (!result.schedule || result.schedule.loopId !== schedule.loopId) { setInspection('The original arrangement is unconfirmed. Its record is kept.'); return }
-      onReceipt(result.schedule); setInspection('Original arrangement checked. Input acceptance and completed work are separate.')
+      if (!original) { setInspection('The original arrangement is unconfirmed. Its record is kept.'); return }
+      onReceipt(original); setInspection('Original arrangement checked. Input acceptance and completed work are separate.')
     } catch (error) { if (alive.current) setInspection(error instanceof Error ? error.message : String(error)) }
   }
   return <li className="schedule-arrangement" data-compact={quickActions || undefined} data-calendar-summary={calendarSummary || undefined} data-heartbeat={heartbeat || undefined} data-schedule-id={schedule.loopId}>
