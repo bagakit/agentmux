@@ -30,13 +30,13 @@ function AutomaticStart({ state, query, begin }: { state: MobileMoteMainStartSta
 }
 
 /** Welcome is a view over the existing Device draft and Core setup intent, never a new input queue. */
-export function MobileMoteConversationStart({ client, target, identity, platform, visible, appIcon, mode = 'start', dialogue, onConfigure, onBound, onOpenMain, onOpenPeriod, automatic, onAutomaticConsumed, memberName }: {
+export function MobileMoteConversationStart({ client, target, identity, platform, visible, appIcon, mode = 'start', dialogue, onConfigure, onBound, onOpenMain, onDeliveredMain, onOpenPeriod, automatic, onAutomaticConsumed, memberName }: {
   client: AgentMuxHostedClient | null; target: MotePreferencesTarget; identity: MobileObjectIdentity; platform: ClientUiPlatform; visible: boolean
   appIcon?: AppIconId | undefined
   memberName?: ((reference: MoteDefaultConversation) => string | undefined) | undefined
   automatic?: AutomaticQuery | undefined; onAutomaticConsumed?(operationId: string): void
   mode?: 'start' | 'new'; dialogue: MobileMoteDialogue; onConfigure(): void; onBound(): void
-  onOpenMain(reference: MoteDefaultConversation): void; onOpenPeriod(source: Source): void
+  onOpenMain(reference: MoteDefaultConversation): void; onDeliveredMain(reference: MoteDefaultConversation): void; onOpenPeriod(source: Source): void
 }) {
   const composer = useMobileMoteComposer(), pageLocal = useMobileLocalDrafts(), local = composer?.text.local ?? pageLocal
   const [, redrawLocal] = useState(0), [notice, setNotice] = useState(''), [starting, setStarting] = useState(false), submitting = useRef(false)
@@ -67,7 +67,7 @@ export function MobileMoteConversationStart({ client, target, identity, platform
     // Delivery is confirmed: the person lands in the Main now. Clearing the sent draft is a separate device
     // write; if it is unconfirmed the original text comes back here with a notice, but it never holds the landing.
     local.drafts.set(original.source.key, ''); redraw(value => value + 1); original.landed = true
-    onOpenMain(result.reference)
+    onDeliveredMain(result.reference)
     const saved = await local.save()
     if (!saved) {
       if (local.drafts.get(original.source.key) === '') { local.drafts.set(original.source.key, original.raw); redraw(value => value + 1) }

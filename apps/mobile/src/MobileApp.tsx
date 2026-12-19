@@ -893,6 +893,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           onAutomaticConsumed={id => setMoteStart(current => current?.automatic?.decision.queryOperationId === id ? { spaceId: current.spaceId, mode: current.mode } : current)}
           memberName={reference => { const member = team?.members.find(member => member.hostId === reference.hostId && member.sessionId === reference.sessionId); return member && member.name !== member.sessionId ? member.name : undefined }}
           onConfigure={() => openProfile(objectIdentity)} onBound={() => { teamReading.refresh(); moteDialogue.refresh() }}
+          onDeliveredMain={reference => openMainAgent(reference.sessionId, objectIdentity, reference.hostId, { reference, panel: 'conversation' })}
           onOpenMain={reference => openMainAgent(reference.sessionId, objectIdentity, reference.hostId, { reference })} onOpenPeriod={source => { navigationRevision.current++; setMoteHistory(source) }} />}
         {historyVisible && moteHistory && <section className="mobile-mote-period-view" data-workbench-reading-scroll aria-label="主对话历史"><button type="button" onClick={() => setMoteHistory(null)}>返回本次对话</button>
           <MotePeriodConversation source={moteHistory} client={client} visible={exposed && conversationVisible}
