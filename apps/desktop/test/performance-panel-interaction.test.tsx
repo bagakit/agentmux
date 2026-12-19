@@ -217,6 +217,61 @@ it('source 自身年龄不被新 envelope 时间刷新，展开行在真实新�
   await expectFreshReadingAfterGap(cpuHistory('CPU'), '44%')
 })
 
+function firstRun() { return node<HTMLDetailsElement>('.performance-run-list [data-run-id]') }
+async function renderOverview() {
+  await act(async () => root.render(<PerformanceOverview snapshot={observation} close={() => {}} onConfigure={() => {}} onViewScript={() => {}} />))
+}
+
+it('releases the Run order after Processes unmounts the expanded rows, but keeps focused rows stable', async () => {
+  await renderOverview()
+  await click('.performance-overview-runs')
+  const row = firstRun()
+  expect(row.dataset.runId).toBe('preparation-run-1')
+  await click('[data-run-id="preparation-run-1"] > summary')
+  expect(row.open).toBe(true)
+  observation = structuredClone(observation)
+  observation.observation!.process.data![1]!.cpuPercent = 58.6
+  await renderOverview()
+  expect(firstRun()).toBe(row)
+  await click('[data-performance-section-tab="overview"]')
+  await click('.performance-live__heading .performance-inline-action')
+  expect(row.isConnected).toBe(false)
+  await click('[data-performance-section-tab="overview"]')
+  await click('.performance-overview-runs')
+  expect(firstRun().open).toBe(false)
+  expect(firstRun().dataset.runId).toBe('preparation-run-2')
+  const summary = node('summary', firstRun())
+  await act(async () => summary.focus())
+  observation = structuredClone(observation)
+  observation.observation!.process.data![2]!.cpuPercent = 78.1
+  await renderOverview()
+  expect(node('summary', firstRun())).toBe(summary)
+  expect(document.activeElement).toBe(summary)
+  await act(async () => summary.blur())
+  expect(firstRun().dataset.runId).toBe('preparation-run-3')
+  await click('.performance-sort button:last-child')
+  expect(firstRun().dataset.runId).toBe('preparation-run-1')
+})
+
+it('resumes current ranking only after the last expanded Run leaves the observed list', async () => {
+  await renderOverview()
+  await click('.performance-overview-runs')
+  await click('[data-run-id="preparation-run-1"] > summary')
+  await click('[data-run-id="preparation-run-2"] > summary')
+  const second = node<HTMLDetailsElement>('[data-run-id="preparation-run-2"]')
+  observation = structuredClone(observation)
+  observation.observation!.process.data![3]!.cpuPercent = 74
+  observation.observation!.process.data!.shift()
+  await renderOverview()
+  expect(firstRun()).toBe(second)
+  expect(second.open).toBe(true)
+  observation = structuredClone(observation)
+  observation.observation!.process.data!.shift()
+  await renderOverview()
+  expect(second.isConnected).toBe(false)
+  expect(firstRun().dataset.runId).toBe('preparation-run-4')
+})
+
 it('selected Run 来源时间独立于 gap marker；cached available 不追加旧点，fresh 才开始新段', async () => {
   const render = async () => act(async () => root.render(<PerformanceOverview snapshot={observation} close={() => {}} onConfigure={() => {}} onViewScript={() => {}} />))
   await render(); await click('[data-performance-section-tab="resources"]'); await click('[data-settings-target="runs"]')
