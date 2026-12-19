@@ -121,7 +121,7 @@ Core 经 [`SessionHistoryObservationPool`](../../packages/core/src/session-histo
 captured 历史由 Session Store 持有，当前或近期窗口只是查询，不是保留上限。Session 的 SQLite 数据库保存 captured 流身份、版本头与最新记录／顺序指针，原生历史不复制进来（[captured-history.ts](../../packages/core/src/captured-history.ts)）：
 
 - 近期 Timeline 先沿原 Session、epoch 和记录种类的索引选择有界记录头，组成输入、活动状态和其他活动三组窗口。只对入选头读取最新版本正文，返回记录按首次提交顺序排列。
-- 新增版本只保存一份正文。[captured-body.ts](../../packages/core/src/captured-body.ts) 按版本独立编码非输入类工具记录及符合条件的普通助手回复和系统正文。带输入关联、权限、通知或未知结构的消息保留 JSON。整条记录小于 2 KiB、超过 128 KiB 或压缩后节省不超过 512 字节时，也直接保存 JSON。采用 Zstd 的记录将绑定 revision 的校验值和压缩帧存入原列，原文长度及排序时间随版本写入窄表 `captured_tool_frames`。计量与选页按原文字节，读取正文只解码选中版本。帧损坏时保留该版本的缺口，不用最新版本代替。
+- 新增版本只保存一份正文。[captured-body.ts](../../packages/core/src/captured-body.ts) 按版本独立编码非输入类工具记录及符合条件的普通助手回复和系统正文。带输入关联、权限、通知或未知结构的消息保留 JSON。整条记录小于 2 KiB、超过 128 KiB 或 Zstd 负载比原文少不超过 512 字节（未计 4 字节校验值）时，也直接保存 JSON。采用 Zstd 的记录将绑定 revision 的校验值和压缩帧存入原列，原文长度及排序时间随版本写入窄表 `captured_tool_frames`。计量与选页按原文字节，读取正文只解码选中版本。帧损坏时保留该版本的缺口，不用最新版本代替。
 - 启用压缩写入前，同库所有读写端及恢复、回切候选均须支持这种帧。已有 JSON 和原生历史保持原样，启动时不批量转换。用 `packages/core:captured-storage-cost` [分阶段验证](../../packages/core/test/captured-storage-cost.test.ts)追加、重放、替换、完整页读取和备份还原，计量口径见[持久化合同](../design/behavior/persistence.md)。
 - 每个流有一个私有、耐久、排他的退休切点（`captured_retirement_cuts`），由该规则下第一次改动内容的普通写入，从写入前的序号原子建立。切点及之前的正文保持原样，直到用户确认的显式回收；新写入首次替代规则之前的头版本时，该头版本同样受保护。打开、读取、内容不变的写入与旧格式接管都不建立或移动切点；接管来的原件在之后第一次普通写入前已受保护。
 - 退休沿用 SQLite 原列中的 TEXT `'null'` 标记，保留版本头、内容 revision、序号和 epoch。正文在替代版本的同一事务内、插入新正文之前退休，继续复用溢出页。压缩版本同时移除对应的窄表项。
