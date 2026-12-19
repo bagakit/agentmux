@@ -196,8 +196,8 @@ export function retainedTime(session: ActivityEvidence, now: number, lookup?: Ac
   }
   const status = session.semanticStatus
   if (status && Number.isSafeInteger(status.observedAt) && status.observedAt >= 0) {
-    const { source, state, stateEnteredAt } = status
-    include({ source, state, stateEnteredAt })
+    const { source, state, stateEnteredAt, nativeTurnId, observedAt } = status
+    include({ source, state, stateEnteredAt, nativeTurnId, observedAt })
   }
   const commit = session.activityCommit
   if (typeof commit?.latestCommitted === 'boolean' && commit.latest && commit.pending?.id !== commit.latest.id) {
