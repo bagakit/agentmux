@@ -30,7 +30,12 @@ export async function agentCardConversationFixture(sourceFor: (control: AgentSes
     if (owner) return owner
     const store = new AgentMuxFileAgentSessionStore(join(root, `sessions-${hosts.size}.json`))
     const client = new AgentMuxClient({ store })
-    vi.spyOn(client, 'sessionHistoryPage').mockImplementation(async (id, options) => ({
+    // Conversation reads share the native readers below the public history methods.
+    const native = client as unknown as {
+      readSessionHistoryPage: typeof client['readSessionHistoryPage']
+      nativeHistoryChangesPage: typeof client['nativeHistoryChangesPage']
+    }
+    vi.spyOn(native, 'readSessionHistoryPage').mockImplementation(async (id, options) => ({
       ...await api.sessions.historyPage(controlFor(hostId, id), options), changesCursor: 'original-card-source-cut'
     }))
     vi.spyOn(client, 'sessionHistoryCheckpoint').mockImplementation(async id => ({ agentSessionId: id,
@@ -38,6 +43,11 @@ export async function agentCardConversationFixture(sourceFor: (control: AgentSes
     vi.spyOn(client, 'readSessionHistoryChanges').mockImplementation(async id => ({ hostId, agentSessionId: id,
       source: sourceFor(controlFor(hostId, id)), items: [], checkpoint: { agentSessionId: id,
         source: sourceFor(controlFor(hostId, id)), cursor: 'original-card-source-cut' }, more: false }))
+    vi.spyOn(native, 'nativeHistoryChangesPage').mockImplementation(async (id, options) => {
+      if (options.checkpoint) return client.readSessionHistoryChanges(id, { ...options, checkpoint: options.checkpoint })
+      const checkpoint = await client.sessionHistoryCheckpoint(id)
+      return { hostId, agentSessionId: id, source: checkpoint.source, items: [], checkpoint, more: false }
+    })
     vi.spyOn(client, 'observeSessionHistory').mockImplementation((id, listener, options) => api.sessions.observeHistory(controlFor(hostId, id), listener, options))
     owner = { client, store }; hosts.set(hostId, owner); return owner
   }

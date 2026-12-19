@@ -57,7 +57,8 @@ it('keeps the same pinned reader through origin removal while neighbor hover and
   expect(panel().querySelectorAll('.agent-information-reader__footer')).toHaveLength(1)
   await scene(false, false); expect(row(agent.id)).toBeNull(); expect(panel()).toBe(original)
   await act(async () => row(neighbor.id).focus()); expect(panel()).toBe(original)
-  await act(async () => row(neighbor.id).click()); expect(onOpen).toHaveBeenCalledExactlyOnceWith(neighbor.id)
+  await act(async () => row(neighbor.id).click())
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(neighbor.id, expect.objectContaining({ start: expect.any(Number) }))
   expect(panel()).toBe(original); expect(reading.scrollTop).toBe(97); expect(panel().querySelector('.focus-context-hover__recap p')).toBe(reply)
   expect(window.getSelection()!.toString()).toBe(selected); expect(api.sessions.historyPage).toHaveBeenCalledTimes(1)
   await act(async () => panel().querySelector<HTMLButtonElement>('.agent-information-reader__close')!.click())
@@ -89,7 +90,9 @@ it.each(['source', 'run', 'control-host', 'removed'] as const)('retains original
       : { ...agent, nativeHandle: { kind: 'provider' as const, providerId: 'codex', sessionId: 'new-source' } }
   const before = vi.mocked(api.sessions.historyPage).mock.calls.length
   await act(async () => useAppStore.setState({ sessions: change === 'removed' ? [neighbor] : [replacement, neighbor] }))
-  expect(panel()).toBe(original); expect(original.textContent).toContain(change === 'source' || change === 'run' ? 'Reading an earlier Run or source' : 'Original Run or source is no longer confirmed')
+  expect(panel()).toBe(original)
+  expect(original.textContent).toContain(change === 'source' || change === 'run' ? 'Reading an earlier Run or source'
+    : change === 'removed' ? 'The original Run observation is currently unavailable' : 'The original Run or source has changed')
   expect(original.querySelector('[data-hover-input-id]')).toBe(input); expect(input.textContent).toContain('Original observed input')
   expect(original.querySelector('.focus-context-hover__recap p')).toBe(reply); expect(reply.textContent).toContain('Original reply')
   expect(api.sessions.historyPage).toHaveBeenCalledTimes(before); expect(onOpen).not.toHaveBeenCalled()
@@ -172,9 +175,13 @@ it('keeps selected bookmark inputs when the original in-flight native frame comp
   expect(window.getSelection()!.toString()).toBe(selected); expect(panel().textContent).not.toContain('LATER CAPTURED REQUEST')
   await act(async () => resolve({ hostId: 'local', agentSessionId: agent.id, source: native().source, items: native().items,
     checkpoint: { agentSessionId: agent.id, source: native().source, cursor: 'original-card-source-next-cut' }, more: false }))
-  await waitForAgentCardReading(() => expect(vi.mocked(api.conversation.readConversationChanges).mock.settledResults[0]?.type).toBe('fulfilled'))
-  const completed = await vi.mocked(api.conversation.readConversationChanges).mock.results[0]!.value
-  expect(JSON.stringify(completed.items)).toContain('Original observed input')
+  // Captured changes can arrive first. Require the original native input through the public reader.
+  await waitForAgentCardReading(() => {
+    const completed = vi.mocked(api.conversation.readConversationChanges).mock.settledResults.find(result =>
+      result.type === 'fulfilled' && result.value.items.some(row => row.kind === 'item' &&
+        row.item.event.reference?.source.kind === 'native' && row.item.event.reference.source.recordId === 'original-input'))
+    expect(completed?.type === 'fulfilled' && JSON.stringify(completed.value.items)).toContain('Original observed input')
+  })
   expect([...panel().querySelectorAll('[data-hover-input-id]')]).toEqual(inputs)
   for (const input of inputs) expect(input.isConnected).toBe(true)
   expect(panel().textContent).not.toContain('LATER CAPTURED REQUEST')
