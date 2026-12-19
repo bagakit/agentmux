@@ -45,7 +45,7 @@ function retainedRunEnd(session: AgentMuxStoredAgentSession | undefined): Extrac
 }
 
 export class ContinuityInputBeforeStart extends Error {
-  constructor(readonly failure: unknown) { super(failure instanceof Error ? failure.message : String(failure), { cause: failure }) }
+  constructor(readonly failure: unknown, readonly reservationBusy = false) { super(failure instanceof Error ? failure.message : String(failure), { cause: failure }) }
 }
 
 /** Executes original lifecycle reservations; shares the supervisor's single Session serializer. */
@@ -460,7 +460,7 @@ export class AgentSessionRunLifecycle {
       ? await this.ports.sessions.registry.reserveReopen(input.agentSessionId, reopening.expectedRetiredAt, lifecycleOperationId, input.operationId)
       : await this.ports.sessions.registry.reserveExisting('resume', previous!.agentSessionId, previous!.run, lifecycleOperationId).catch(error => {
           if (frozenInput && error instanceof AgentMuxError && ['AGENT_SESSION_BUSY', 'STALE_AGENT_SESSION'].includes(error.code))
-            throw new ContinuityInputBeforeStart(error)
+            throw new ContinuityInputBeforeStart(error, error.code === 'AGENT_SESSION_BUSY')
           throw error
         }))
     if (continuity?.launchInput && continuity.reason === 'input-before-start') {

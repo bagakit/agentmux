@@ -1190,6 +1190,13 @@ export async function performAgentContinuity(
       if (error instanceof ContinuityInputBeforeStart) {
         if (await supersededBeforeStart(error.failure)) return performAgentContinuity(context, input, intentOperationId, inputContextSource, captured)
         recordFailure(error.failure)
+        // Only a refused reservation can carry an existing observation budget forward.
+        // A failed author check or an unconfirmed Start must never schedule another launch.
+        if (error.reservationBusy && prior?.nextActionAt !== undefined && beforeRecoveryStart(prior)) {
+          receipt.rechecks++
+          return pending('input-before-start', evidence,
+            receipt.rechecks < policy.recheckMaxAttempts ? Date.now() + policy.recheckIntervalMs : undefined)
+        }
         return pending('input-before-start', evidence)
       }
       if (error instanceof AgentMuxError && error.code === 'HOOK_INGRESS_BUSY') return record({ kind: 'conflict', agentSessionId: input.agentSessionId,
