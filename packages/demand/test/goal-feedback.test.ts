@@ -190,7 +190,10 @@ it('requires a new independent submission after reopening even for the same crit
   const { root, store, pass, project, id } = await fixture([node('signed'), node('unused')])
   await pass('signed')
   const proposal = observed('Checked the original paragraph')
-  const before = (await store.proposeGrounding('goal', proposal)).demand
+  const submit = (operationId: string) => openDemandStore({ root }).update('goal', { grounding: proposal }, { operationId })
+  const before = (await submit('original-report')).demand
+  const alias = await submit('same-body')
+  expect(alias.demand.grounding).toEqual(before.grounding)
   const read = async () => (await openDemandStore({ root }).get('goal'))!
   const original = { submissionId: before.grounding!.submissionId, workRound: 0, nodeIds: [id('unused')] }
   const revise = (retire: typeof original, expectedRevision: number) => store.revisePlan('goal',
@@ -207,13 +210,16 @@ it('requires a new independent submission after reopening even for the same crit
   const renewed = { ...original, workRound: reopened.workRound!, nodeIds: reopened.plan!.nodes.slice(1).map(ticket => ticket.id) }
   const forged = { groundingWorkRound: reopened.workRound, grounding: proposal }
   await expect(store.update('goal', forged)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  for (const operation of ['original-report', 'same-body'])
+    await expect(submit(operation)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
   await expect(revise(renewed, reopened.plan!.revision)).rejects.toThrow(/unused Tickets/)
   expect(await read()).toEqual(reopened)
   expect(goalScopeReview(reopened, await project())).toBeUndefined()
   const next = async () => (await openDemandStore({ root }).readActivePlans({ goalId: 'goal' }))[0]!.nodes.map(ticket => ticket.next)
   expect(await next()).toEqual(['dispatch', 'dispatch'])
-  const fresh = (await store.proposeGrounding('goal', proposal)).demand.grounding!
+  const fresh = (await submit('new-report')).demand.grounding!
   expect(fresh.submissionId).not.toBe(original.submissionId)
+  await expect(submit('original-report')).rejects.toMatchObject({ code: 'INVALID_INPUT' })
   expect((await openDemandStore({ root }).proposeGrounding('goal', proposal)).demand.grounding).toEqual(fresh)
   expect(await next()).toEqual(['review-scope', 'review-scope'])
   await expect(revise(renewed, 2)).rejects.toThrow(/unused Tickets/)
@@ -224,6 +230,24 @@ it('requires a new independent submission after reopening even for the same crit
   expect(saved.delegations).toEqual(before.delegations)
   expect(saved.plan!.history.at(-1)?.retiredFor).toEqual({ submissionId: fresh.submissionId, workRound: 1 })
   expect((await project()).nodes.map(ticket => ticket.state)).toEqual(['done', 'cancelled', 'cancelled'])
+})
+
+it('replays the exact original report without rolling back later evidence, edits or acceptance', async () => {
+  const { root, store, pass, read } = await fixture([node('signed')])
+  await pass('signed')
+  const first = { grounding: observed('Original evidence'), priority: 'high' as const }
+  const submit = (patch = first) => openDemandStore({ root }).update('goal', patch, { operationId: 'original-report' })
+  const original = await submit()
+  await expect(submit()).resolves.toMatchObject({ replayed: true, revision: original.revision })
+  const updated = (await store.update('goal', { grounding: observed('New evidence'), priority: 'low' })).demand
+  const accepted = await store.acceptGrounding('goal', 1, currentGoalGrounding(updated)!.submissionId)
+  await expect(submit({ ...first, grounding: observed('Different evidence') })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  await expect(submit()).resolves.toMatchObject({ replayed: true, revision: accepted.revision })
+  expect(await read()).toEqual(accepted.demand)
+  await store.update('goal', { status: 'done' })
+  const next = await store.update('goal', { status: 'in_progress' })
+  await expect(submit()).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  expect(await read()).toEqual(next.demand)
 })
 
 it('keeps an accepted independent source in its own round when the same report is submitted again', async () => {
