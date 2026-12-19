@@ -13,6 +13,9 @@ import { performanceSnapshot } from '../scripts/fixtures/performance-panel/data'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import type { ToolkitSnapshot } from '../src/shared/toolkit'
 
+const trigger = '[data-toolkit-id="performance"]'
+const resourcesTab = '[data-performance-section-tab="resources"]'
+const resources = '[data-performance-section="resources"]:not([hidden])'
 let container: HTMLDivElement, root: ReturnType<typeof createClientUiRoot>, initial: ReturnType<typeof useAppStore.getState>
 let snapshot = structuredClone(performanceSnapshot), publish: (value: ToolkitSnapshot) => void
 let release: ReturnType<typeof vi.fn>
@@ -23,11 +26,14 @@ beforeEach(async () => {
   release = vi.fn(); publish = () => {}
   vi.spyOn(api.toolkit, 'observe').mockImplementation((_toolId, listener) => { publish = listener; listener(snapshot); return { dispose: release } })
   vi.spyOn(api.toolkit, 'run'); vi.spyOn(api.toolkit, 'stop'); vi.spyOn(api.config, 'save')
-  useAppStore.setState({ ...initial, config: { ...composerConfig, toolkit: { performance: { enabled: true, statusBar: 'label' } } },
+  useAppStore.setState({ ...initial, config: { ...composerConfig, toolkit: { agentObservation: { enabled: false }, performance: { enabled: true, statusBar: 'label' } } },
     loading: false, initialize: async () => () => {}, detectExecutors: vi.fn(async () => {}), checkHost: vi.fn(async () => {}),
     sessions: [composerSession('sample-reader')], hostChecks: {}, error: null, tabs: {}, layouts: {},
     mainSurface: 'workbench', toolsOpen: false, providerCatalog: await api.providers.list() }, true)
-  await act(async () => root.render(<App />)); await click('.performance-trigger')
+  await act(async () => root.render(<App />))
+  await click(trigger)
+  await click(resourcesTab)
+  expect(vi.mocked(api.toolkit.observe).mock.calls.map(([id]) => id)).toEqual(['performance'])
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 function node<T extends Element = HTMLElement>(selector: string): T {
@@ -35,8 +41,8 @@ function node<T extends Element = HTMLElement>(selector: string): T {
   expect(value, `Original product node is present: ${selector}`).not.toBeNull(); expect(value!.isConnected).toBe(true)
   return value!
 }
-const chart = (label = 'CPU') => node<SVGSVGElement>(`[aria-label="${label} history"]`)
-const detail = (label = 'CPU') => node(`[aria-label="${label} history"]`).parentElement!.querySelector<HTMLElement>('.performance-trend-detail')!
+const chart = (label = 'CPU') => node<SVGSVGElement>(`${resources} svg[aria-label="${label} history"]`)
+const detail = (label = 'CPU') => chart(label).parentElement!.querySelector<HTMLElement>('.performance-trend-detail')!
 async function click(selector: string) { await act(async () => node<HTMLButtonElement>(selector).click()) }
 async function key(key: string, label = 'CPU', composing = false) {
   const target = chart(label); let event!: KeyboardEvent
@@ -64,7 +70,7 @@ it('reads exact retained values, units and original sample time through App → 
   expect(detail().dataset.sampleState).toBe('selected')
   await key('Home', 'Resident memory')
   expect(detail('Resident memory').querySelector('span')!.textContent).toBe(`${first.appRssKib} KiB`)
-  expect(node('.performance-body').textContent).toContain('10s reading peak')
+  expect(node(resources).textContent).toContain('10s reading peak')
   await act(async () => useAppStore.setState({ sessions: [...useAppStore.getState().sessions, composerSession('unrelated')] }))
   expect(detail('Resident memory').dataset.sampleState).toBe('selected')
   expect(api.toolkit.observe).toHaveBeenCalledTimes(1); expect(api.toolkit.run).not.toHaveBeenCalled(); expect(api.toolkit.stop).not.toHaveBeenCalled(); expect(api.config.save).not.toHaveBeenCalled()
@@ -102,11 +108,16 @@ it('resets local selection on execution, official HostRun and observed Host chan
 
 it('exposes original null samples without zero filling or joining the source gap; Pause/Resume preserves selected identity', async () => {
   const at = snapshot.trend.at(-1)!.observedAt
+  const beforeGap = snapshot.trend.length
   await update(value => { value.trend.push({ observedAt: at + 1000, appCpuPercent: null, appRssKib: null }); value.trend.push({ observedAt: at + 2000, appCpuPercent: 12.3456, appRssKib: 765432 }) })
-  await key('End'); await key('ArrowLeft')
+  const segments = () => Array.from(chart().querySelectorAll('.performance-trend__line'), path => path.getAttribute('d')!.match(/[ML]/g)?.length)
+  await key('End')
+  expect(detail().querySelector('span')!.textContent).toBe('12.3456%')
+  expect(segments()).toEqual([beforeGap])
+  await key('ArrowLeft')
   expect(detail().querySelector('span')!.textContent).toBe('Unavailable')
-  const path = chart().querySelector<SVGPathElement>('path:last-of-type')!.getAttribute('d')!
-  expect(path.match(/M/g)).toHaveLength(2)
+  await update(value => { value.trend.push({ observedAt: at + 3000, appCpuPercent: 15, appRssKib: 765433 }) })
+  expect(segments()).toEqual([beforeGap, 2])
   await key('Home'); const selected = detail().textContent
   await click('[data-performance-observation-toggle]')
   expect(release).toHaveBeenCalledTimes(1); expect(detail().textContent).toBe(selected)
@@ -124,7 +135,7 @@ it('lets the focused chart consume one Escape, leaves IME untouched, then closes
   expect(node('.performance-popover')).toBeTruthy()
   const second = await key('Escape')
   expect(second.defaultPrevented).toBe(true); expect(document.querySelector('.performance-popover')).toBeNull()
-  expect(release).toHaveBeenCalledTimes(1); expect(document.activeElement).toBe(node('.performance-trigger'))
+  expect(release).toHaveBeenCalledTimes(1); expect(document.activeElement).toBe(node(trigger))
 })
 
 it('reads selected Run samples from that exact HostRun and resets when selecting another Run', async () => {
@@ -153,6 +164,7 @@ it('releases the original hidden consumer and discards its local sample selectio
   expect(release).toHaveBeenCalledTimes(1)
   hidden.mockReturnValue(false)
   await act(async () => document.dispatchEvent(new Event('visibilitychange')))
+  await click(resourcesTab)
   expect(chart()).not.toBe(original); expect(detail().dataset.sampleState).toBe('idle')
   expect(api.toolkit.observe).toHaveBeenCalledTimes(2)
   expect(api.toolkit.run).not.toHaveBeenCalled(); expect(api.toolkit.stop).not.toHaveBeenCalled()
@@ -167,6 +179,6 @@ it('returns keyboard Clear focus to the same original chart, then lets Escape cl
   expect(detail().dataset.sampleState).toBe('idle')
   await key('Escape')
   expect(document.querySelector('.performance-popover')).toBeNull()
-  expect(document.activeElement).toBe(node('.performance-trigger'))
+  expect(document.activeElement).toBe(node(trigger))
   expect(release).toHaveBeenCalledTimes(1)
 })
