@@ -381,6 +381,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
   function saveTextEdits(edits: { bucket: TextBucket; key: string; expected: string | undefined; next: string | undefined }[], requirement?: 'durable') {
     const revision = ++saveRevision, expectedRecordId = recordId, token = {}
     for (const edit of edits) {
+      baseline = withText(baseline, edit.bucket, edit.key, edit.next)
       const address = edit.bucket + ':' + edit.key, previous = textEdits.get(address)
       if (previous) previous.intent = token
       else textEdits.set(address, { bucket: edit.bucket, key: edit.key, intent: token, acknowledged: 0 })
@@ -394,9 +395,9 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
         if (text.acknowledged > revision) continue
         const value = saved[edit.bucket]?.find(([key]) => key === edit.key)?.[1]
         text.acknowledged = revision
-        baseline = withText(baseline, edit.bucket, edit.key, value)
         durableBaseline = withText(durableBaseline, edit.bucket, edit.key, value)
         if (text.intent !== token || values.get(edit.key) !== edit.next) continue
+        baseline = withText(baseline, edit.bucket, edit.key, value)
         if (value === undefined) values.delete(edit.key); else values.set(edit.key, value)
       }
       // Only the acknowledged text fields advance; other input intents still
