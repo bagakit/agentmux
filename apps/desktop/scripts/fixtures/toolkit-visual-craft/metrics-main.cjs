@@ -56,9 +56,12 @@ app.whenReady().then(async () => {
         await waitUntil(`(() => {
           const panel = document.querySelector('.performance-popover')
           const lines = [...panel.querySelectorAll('.performance-live .performance-trend__line')]
-          return lines.length === 2 && lines.every(line => parseFloat(getComputedStyle(line).strokeDashoffset) === 0)
+          return lines.length === 2
             && !panel.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect.getComputedTiming().endTime < Infinity)
         })()`)
+        assert.equal(await read(`[...document.querySelectorAll('.performance-live .performance-trend__line')].every(line =>
+          [.6, .8, .98].every(part => line.isPointInStroke(line.getPointAtLength(line.getTotalLength() * part))))`),
+          true, 'CPU and memory strokes reach their latest readings after resize')
       }
       assert.equal(await read(bounds), true, 'Original workface and toolkit controls do not overlap or leave the window')
       const readings = await read(`Array.from(document.querySelectorAll('button .toolkit-status-metric')).map(node => node.textContent)`)
