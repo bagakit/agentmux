@@ -111,7 +111,7 @@ try {
       event('before-submit')
       await waitFor(join(root!, 'release-before-submit'))
     } : undefined
-    const result = await owner.dispatch(work, 'Concurrent dispatch', { scheduleId: 'clock', occurrenceAt: 10, operationId },
+    const result = await owner.dispatch(work, 'Concurrent dispatch', { scheduleId: 'clock', occurrenceAt: 10, operationId, inputEpoch: 'epoch-original' },
       async () => {}, false, root!, undefined, undefined, undefined, undefined, beforeSubmit)
     process.stdout.write(JSON.stringify(result))
   }

@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
-import { moteScheduleInputOperationId, type MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
+import { moteScheduleInputOperationId, validateScheduleRpcResult, type MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { AgentMuxHostExecutorOwner } from '../../../packages/core/src/executor-owner.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
@@ -173,6 +173,65 @@ it('creates shared work through the public CLI and keeps rule receipts separate 
     await f.close()
   }
 }, 30_000)
+
+it.each(['create', 'subscribe'] as const)('freezes Mote schedule %s authority before a Thread exists and preserves retries', async action => {
+  const instance = await fixture()
+  const store = new ContinuousProgressLoopStore(join(instance.root, 'loops.json'))
+  const unexpected = async (): Promise<never> => { throw Error('Unexpected direct input') }
+  const manager = new ContinuousProgressLoopManager(store, unexpected, () => 1, unexpected)
+  manager.setMoteScheduleThreads(instance.open())
+  const server = new AgentMuxControlServer({ socketPath: join(instance.root, 'mote.sock'), schedules: manager, coreClients: instance.coreClients })
+  let rpc: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+  try {
+    await manager.start()
+    await server.start()
+    const connection = rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    const definition = (await connection.call('schedule.catalog', {})).definitions.find(entry => !entry.management)!.reference
+    const mote = { target: instance.shared.mote, thread: 'shared' as const }
+    const create = async (operationId: string, inputEpoch?: string) => {
+      const common = { mote, operationId, ...(inputEpoch && { inputEpoch }) }
+      const method = `schedule.${action}` as const
+      const request = action === 'create' ? { ...common, prompt: 'Check changes', everyMs: 60_000 }
+        : { ...common, definition, timing: { everyMs: 60_000 } }
+      const result = await connection.call(method, request)
+      expect(() => validateScheduleRpcResult(method, { ...result, schedule: { ...result.schedule, inputEpoch: 'wrong' } }, request)).toThrow()
+      return result.schedule
+    }
+    const cut = async (operationId: string) => {
+      const result = await instance.store.admitRecoveryInputCut({ operationId, sourceSHA256: 'a'.repeat(64) })
+      if (result.state !== 'admitted') throw Error('Expected admitted recovery')
+      await instance.inner.registry.load('local')
+      return (await connection.call('agent.input.epoch', { hostId: 'local' })).inputEpoch!
+    }
+    const submit = vi.spyOn(instance.client, 'submitAgentPrompt')
+    const before = await create('before-cut')
+    const first = await cut('first')
+    await manager.check(before.nextCheckAt, before.loopId)
+    expect(instance.launch).not.toHaveBeenCalled()
+    expect(submit).not.toHaveBeenCalled()
+    expect(manager.inspectLoop(before.loopId)).toMatchObject({ lastOutcome: 'unknown', lastDecision: expect.stringMatching(/epoch/) })
+    await expect(create('stale')).rejects.toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+    expect((await create('before-cut')).loopId).toBe(before.loopId)
+    const retained = await create('first', first)
+    const next = await cut('next')
+    await expect(create('first', next)).rejects.toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })
+    expect((await create('first', first)).inputEpoch).toBe(first)
+    const fresh = await create('next', next)
+    const cli = await runSourceObjectCli(['--endpoint', 'unix:' + server.path, 'schedule', action, '--data', '-'],
+      objectCliEnvironment(instance.root), JSON.stringify({ mote, operationId: 'next', inputEpoch: next,
+        ...(action === 'create' ? { prompt: 'Check changes', everyMs: 60_000 } : { definition, timing: { everyMs: 60_000 } }) }))
+    expect(cli.code, cli.stderr).toBe(0)
+    expect(JSON.parse(cli.stdout).result.schedule).toMatchObject({ loopId: fresh.loopId, inputEpoch: next })
+    await manager.check(fresh.nextCheckAt, fresh.loopId)
+    await vi.waitFor(() => expect(instance.inner.kernel.input).toHaveBeenCalledOnce())
+    const resume = vi.spyOn(instance.client, 'ensureAgentContinuity')
+    await manager.check(retained.nextCheckAt, retained.loopId)
+    expect(resume).not.toHaveBeenCalled()
+    expect(instance.launch).toHaveBeenCalledExactlyOnceWith(instance.shared, expect.any(String), 'grok', expect.any(Function), next)
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ inputEpoch: next }), expect.anything())
+    expect((await store.load()).find(loop => loop.loopId === retained.loopId)?.inputEpoch).toBe(first)
+  } finally { rpc?.dispose(); await server.stop(); await manager.stop(); await instance.close() }
+})
 
 it.each(['before-dispatch', 'after-submission-start'] as const)('settles Mote cancellation at the %s boundary', async mode => {
   const f = await fixture()
