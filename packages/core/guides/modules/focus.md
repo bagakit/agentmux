@@ -36,6 +36,9 @@ With `amux focus agents`, add
 `--query TEXT` to find a name, Session ID, Host or project. An exact name or ID
 takes priority, followed by prefixes and other matches. Within each tier,
 pinned Agents appear first, then Agents with the most recent known task activity.
+`lastActivityAt` and `lastCompletedAt` report the original activity and most recent
+confirmed completion separately. A missing time is `null`. An earlier completion
+can remain visible while the Agent is working again.
 Each row includes its Host and Session, display priority, a bounded conversation
 recap when observed, and its shareable reference when qualified. An ambiguous
 Session ID keeps its separate Host rows. Previously observed Focus Sources can
