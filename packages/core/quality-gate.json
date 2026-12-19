@@ -467,6 +467,7 @@
     "launch-context": "packages/core/test/codex-launch-contract.test.ts",
     "live-session-diagnostics": "packages/core/test/public-rpc-session-refresh.test.ts",
     "native-capture-isolation": "packages/core/test/storage-recovery-coverage.test.ts",
+    "restore-member-isolation": "packages/core/test/storage-restore.test.ts",
     "backup-compaction-lifecycle": "packages/core/test/storage-recovery-compaction-lifecycle.test.ts",
     "remote-artifact-cleanup": "packages/core/test/remote-core-artifact-cleanup.test.ts",
     "project-template-contract": "packages/core/test/project-template.test.ts",

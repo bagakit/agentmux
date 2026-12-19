@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { chmod, mkdtemp, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, mkdir, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -31,7 +32,7 @@ vi.mock('node:fs/promises', async original => {
 const roots: string[] = [], stops: Array<() => Promise<unknown>> = []
 const privateWrite = async (path: string, bytes: string) => { await writeFile(path, bytes, { mode: 0o600 }); await chmod(path, 0o600) }
 async function fixture() {
-  const path = await mkdtemp('/tmp/amx-restore-'); roots.push(path)
+  const path = await mkdtemp(join(tmpdir(), 'amx-restore-')); roots.push(path)
   const file = join(path, 'original'), source = recoveryDirectorySource('original-owner', path, { restoreInertFiles: true, exclude: p => p !== path && p !== file })
   await privateWrite(file, 'original-saved-data')
   const owner = new AgentMuxStorageRecovery(join(path, 'recovery'), 'original-runtime', [source]); stops.push(() => owner.dispose())
@@ -82,6 +83,72 @@ it('restores only prepared held bytes and rejects owner target or source substit
   expect(await readFile(f.file, 'utf8')).toBe('old-intent-held')
   await unlink(f.file); f.source.prepareRestore = async members => ({ state: 'prepared', members: [{ ...members[0]!, target: join(f.path, 'another') }] })
   await expect(f.owner.restorePreflight({ ...f.request, operationId: 'different-target' })).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
+})
+
+async function groupedFixture(independent: boolean) {
+  const path = await mkdtemp(join(tmpdir(), 'amx-groups-'))
+  roots.push(path)
+  const folder = join(path, 'files')
+  await mkdir(folder)
+  const files = ['a', 'b', 'c']
+  for (const id of files) await privateWrite(join(folder, id), 'saved-' + id)
+  const source = recoveryDirectorySource('local-files', folder, { restoreInertFiles: true })
+  const owner = new AgentMuxStorageRecovery(join(path, 'recovery'), 'original-runtime', [source])
+  stops.push(() => owner.dispose())
+  const { generationId, manifestHash } = await owner.capture()
+  for (const id of files) await unlink(join(folder, id))
+  if (independent) source.restoreGroup = id => id === 'c' ? 0 : 1
+  const request = { operationId: 'independent-files', generationId, manifestHash }
+  return { owner, source, files, folder, request }
+}
+
+it.each([true, false])('isolates only owner-declared independent restore groups (declared %s)', async independent => {
+  const { owner, source, files, folder, request } = await groupedFixture(independent)
+  const calls: string[][] = []
+  source.prepareRestore = async (members, output) => {
+    calls.push(members.map(item => item.id))
+    if (members.some(item => item.id === 'a'))
+      return { state: 'unavailable', selectors: [{ memberId: 'a', reason: 'RECOVERY_SOURCE_CHANGED' }] }
+    const prepared = []
+    for (const member of members) {
+      const file = join(output, member.id)
+      await snapshotRecoveryFile(member.file, file)
+      prepared.push({ ...member, file })
+    }
+    return { state: 'prepared', members: prepared }
+  }
+  const { operationId } = request
+  const preview = await owner.restorePreflight(request)
+  expect(calls).toEqual(independent ? [['c'], ['a', 'b']] : [files])
+  expect(preview.state).toBe('unavailable')
+  expect(await readdir(folder)).toEqual([])
+  const result = await owner.restoreApply(operationId)
+  expect(result.state).toBe('unavailable')
+  expect(result.items.map(item => [item.memberId, item.state])).toEqual(independent
+    ? [['c', 'restored'], ['a', 'unavailable'], ['b', 'unavailable']]
+    : files.map(id => [id, 'unavailable']))
+  expect(await readdir(folder)).toEqual(independent ? ['c'] : [])
+  if (independent) expect(await readFile(join(folder, 'c'), 'utf8')).toBe('saved-c')
+})
+
+it.each(['a', 'c'])('resumes a lost %s acknowledgment without republishing another finished group', async lost => {
+  const { owner, source, folder, request } = await groupedFixture(true)
+  const publish = source.restoreMissing!
+  const published: string[] = []
+  source.restoreMissing = async member => {
+    const result = await publish(member)
+    published.push(member.id)
+    if (member.id === lost && result === 'restored') throw new Error('Lost publication reply')
+    return result
+  }
+  await owner.restorePreflight(request)
+  expect((await owner.restoreApply(request.operationId)).state).toBe('unknown')
+  expect(published).toEqual(lost === 'c' ? ['c', 'a', 'b'] : ['c', 'a'])
+  const live = join(folder, lost === 'c' ? 'b' : 'c')
+  await privateWrite(live, 'later-write')
+  expect((await owner.restoreApply(request.operationId)).state).toBe('complete')
+  expect(await readFile(live, 'utf8')).toBe('later-write')
+  expect(published).toEqual(lost === 'c' ? ['c', 'a', 'b', 'c'] : ['c', 'a', 'a', 'b'])
 })
 
 it('keeps unsafe intent selectors unavailable and can inspect generations without an active source', async () => {
