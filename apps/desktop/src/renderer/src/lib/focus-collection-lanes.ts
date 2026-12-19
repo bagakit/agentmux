@@ -13,8 +13,7 @@ export type FocusTopicHeading = { id: string; manualIcon?: SpaceIconChoice; name
 export type FocusGroupTime = {
   lastActivityAt: number | null
   interactionAt?: number | undefined
-  /** Omitted outside delivery order. Null means that the original task has no known completion. */
-  completedAt?: number | null
+  delivery?: import('./focus-project-order').FocusDelivery | null
 }
 type FocusProjectCategory = ProjectOverview & { folderProjectId?: string }
 export type FocusScanLane = FocusProjectLane & {
