@@ -104,9 +104,9 @@
   .toolkit-settings__monitor .toolkit-settings__display { grid-template-columns: auto minmax(0, 1fr); padding-block: var(--sp-5); row-gap: var(--sp-4); }
   .toolkit-settings__readout { grid-column: 1 / -1; min-height: 36px; }
   .toolkit-settings__metrics, .toolkit-settings__metrics > div:last-child { grid-template-columns: minmax(0, 1fr); }
-  .toolkit-settings__metrics { gap: var(--sp-3); }
+  .toolkit-settings__metrics { gap: var(--sp-2); }
   .toolkit-settings__metrics label { min-height: 30px; }
-  .toolkit-settings__metric-heading { padding-block: var(--sp-3) var(--sp-1); }
+  .toolkit-settings__metric-heading { padding-block: var(--sp-2) var(--sp-1); }
 }
 @container toolkit-monitor (max-width: 420px) {
   .toolkit-settings__readout::before, .toolkit-settings__readout::after { display: none; }

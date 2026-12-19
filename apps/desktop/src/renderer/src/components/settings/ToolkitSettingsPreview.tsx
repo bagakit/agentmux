@@ -10,7 +10,7 @@ export function ToolkitSettingsPreview({ enabled, label, icon, showName, metrics
   metrics: readonly ToolkitStatusMetric[]
 }) {
   const hint = !enabled ? 'Your display preferences are kept.'
-    : metrics.length ? 'A dash previews a value here. In the status bar it means unavailable.'
+    : metrics.length ? '— previews a value here. In the bar it means unavailable.'
     : 'Select metrics to add readings beside the icon.'
   const summary = !enabled ? 'Hidden' : [
     label + (showName ? ' icon and name' : ' icon'), ...metrics.map(metric => metric.label)
