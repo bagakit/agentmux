@@ -272,6 +272,10 @@ app.whenReady().then(async () => {
     if (id === 'browser-profiles' && await read(`innerWidth <= 560 && !!document.querySelector('[aria-label="Back to All Profiles"]')`)) {
       assert.equal(await title(), 'Default', 'The original selected Profile supplies the detail heading')
       assert.equal(await read(`${node('.settings-section-picker')}.textContent`), entry.title)
+    } else if (id === 'toolkit-custom' && await read(`!!document.querySelector('[aria-label="Back to Custom"]')`)) {
+      assert.equal(await title(),'New tool','The narrow heading follows the original unsaved tool')
+      assert.equal(await read(`${node('.settings-section-picker')}.textContent`),entry.title)
+      assert.ok(await read('window.settingsHomeProbe.toolkitDraft?.id'),'The original editor remains mounted')
     } else assert.equal(await title(),id==='agents'?'Executors':entry.title,'The original navigation reaches its original editor')
   }
   const providerScroll = async () => {
