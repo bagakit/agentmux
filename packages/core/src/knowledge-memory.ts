@@ -1,5 +1,5 @@
 import { AgentMuxError } from './errors.js'
-import { correctKnowledge, observeKnowledgeFile, parseKnowledgeCorrection, publishKnowledgeFile, sameKnowledgeZone,
+import { observeKnowledgeFile, reconcile, uniqueWholeLines, parseKnowledgeCorrection, publishKnowledgeFile, sameKnowledgeZone,
   type KnowledgeEdit, type KnowledgeObservation } from './knowledge-correction.js'
 import { isNoteMarkdownPath } from './note-format-metadata.js'
 import { fileUploadRevision, parseFileReadResource, type FileReadResource } from './public-rpc-files.js'
@@ -9,11 +9,12 @@ import { rpcRecord, rpcString } from './rpc-data.js'
 type Client = Pick<AgentMuxRpcClient, 'call'>
 type Kind = 'replace' | 'withdraw' | 'reinstate'
 type SubjectScope = { kind: 'project' | 'mote' | 'topic' | 'session'; id: string; key: string }
+type Neighbor = { scopeRef: string; text?: string }
 type Address = { index: FileReadResource; scopeRef: string | SubjectScope; spaceId?: string }
 export type MemoryRequest = Address & (
   | { action: 'inspect'; includeContent?: boolean | 'entry' }
   | { action: 'begin'; kind: Kind; sourceRef: string; path: string; indexRevision: string; previousLine: string | null; previousTicket?: string; keepLines?: string[] }
-  | { action: 'finish'; ticket: string; draft: KnowledgeEdit | null; preserve?: { scopeRef: string; text: string }[] }
+  | { action: 'finish'; ticket: string; draft: KnowledgeEdit | null; preserve?: Neighbor[] }
 )
 export type MemoryResult = {
   scopeRef: string; ticket?: string; kind?: Kind; path?: string; indexRevision?: string
@@ -156,9 +157,46 @@ export function parseMemoryRequest(value: unknown): MemoryRequest & { scopeRef: 
     return fail('Preserve only reviewed neighbors when editing an existing note.')
   const preserve = p.preserve.map(item => {
     const { scopeRef, text } = rpcRecord(item, ['scopeRef', 'text'])
-    return { scopeRef: scope(scopeRef), text: rpcString(text, 'Exact neighboring rule') }
+    return { scopeRef: scope(scopeRef), ...(text === undefined ? {} : { text: rpcString(text, 'Exact neighboring rule') }) }
   })
   return { ...base, action, ticket, draft, preserve }
+}
+
+// Only explicit, standalone tags define boundaries. Never infer them from prose.
+function taggedRows(body: string) {
+  return [...body.matchAll(/^- `memory:([^`\r\n]+)`[^\r\n]*/gmu)]
+}
+function isolated(rows: ReturnType<typeof taggedRows>, key: string) {
+  const hits = rows.filter(row => row[1] === key)
+  if (!hits.length) return undefined
+  const tag = '- `memory:' + key + '` '
+  const row = hits[0]!
+  return hits.length === 1 && row[0].startsWith(tag) && row[0].slice(tag.length).trim() ? row : null
+}
+
+function withinScope(previous: Marker, edit: KnowledgeEdit, preserve: Neighbor[],
+  original: string, candidate: string) {
+  const before = taggedRows(original), after = taggedRows(candidate)
+  const key = previous.scope
+  const from = isolated(before, key), to = isolated(after, key)
+  if (from === null || to === null) return false
+  if (from) {
+    // A tagged rule can change in place or be withdrawn as a whole, including on retry.
+    const replacement = previous.kind === 'withdraw' ? edit.after.trim() : to?.[0]
+    if (!replacement?.includes(edit.after.trim())) return false
+    if (original.slice(0, from.index) + replacement + original.slice(from.index + from[0].length) !== candidate) return false
+  } else {
+    // Legacy prose or first registration cannot borrow a match from another rule.
+    const others = (rows: typeof before) => rows.filter(row => row[1] !== key).map(row => row[0])
+    const neighbors = others(after)
+    if (others(before).join('\n') !== neighbors.join('\n')) return false
+    if (original === candidate && neighbors.some(row => row.includes(edit.after.trim()))) return false
+  }
+  return preserve.every(({ scopeRef, text }) => {
+    const row = isolated(before, scopeRef)
+    if (row !== undefined) return row !== null && (text === undefined || text === row[0])
+    return !!text?.trim() && !taggedRows(text).length && uniqueWholeLines(original, text) && uniqueWholeLines(candidate, text)
+  })
 }
 
 const address = (request: Address) => ({ path: 'MEMORY.md', expectedResource: request.index })
@@ -245,14 +283,9 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
         return { ...result, status: 'stale', code: 'INDEX_CHANGED' }
       const current: MemoryResult = { ...result, status: 'current', recall: 'current', entryRevision: doc.revision }
       if (q.includeContent === 'entry') {
-        // An opt-in, self-contained line in the verified original. Never guess a
-        // boundary from prose or expand an ambiguous selection to the whole file.
-        const tag = '- `memory:' + q.scopeRef + '`'
-        const hits = doc.content.split(/\r\n?|\n/u).filter(row => row.startsWith(tag))
-        const row = hits[0]
-        if (hits.length !== 1 || !row?.startsWith(tag + ' ') || !row.slice(tag.length).trim())
-          return { ...current, code: 'ENTRY_NOT_ISOLATED' }
-        return { ...current, content: row }
+        const row = isolated(taggedRows(doc.content), q.scopeRef)
+        if (!row) return { ...current, code: 'ENTRY_NOT_ISOLATED' }
+        return { ...current, content: row[0] }
       }
       return q.includeContent ? { ...current, content: doc.content } : current
     }
@@ -275,20 +308,20 @@ export async function manageKnowledgeMemory(client: Client, input: MemoryRequest
     // A same-file edit changes its revision for everyone. Carry only explicitly
     // reviewed siblings from that exact version through the same guarded write.
     const siblings: Marker[] = []
-    for (const { scopeRef, text } of q.preserve ?? []) {
+    for (const { scopeRef } of q.preserve ?? []) {
       const sibling = entries.get(scopeRef)
       if (!sibling || sibling === previous || sibling.path !== previous.path || sibling.target !== previous.target ||
         !sibling.revision || sibling.revision !== entry.expectedRevision || sibling.kind === 'withdraw' ||
-        !text.trim() || entry.before!.includes(text) || siblings.includes(sibling)) return conflict('UNCONFIRMED_NEIGHBOR')
+        siblings.includes(sibling)) return conflict('UNCONFIRMED_NEIGHBOR')
       siblings.push(sibling)
     }
-    if (siblings.length) entry.keep = [...new Set([...(entry.keep ?? []), ...q.preserve!.map(p => p.text)])]
-    const change = await correctKnowledge(client, { mode: 'apply', sourceRef: previous.ticket, scopeRef: q.scopeRef,
-      ...(q.spaceId ? { spaceId: q.spaceId } : {}), entry })
-    result.entry = change.entry
-    const revision = change.entry.status === 'verified' ? change.entry.savedRevision :
-      change.entry.status === 'current' ? change.entry.observedRevision : null
-    if (!revision) return ['unavailable', 'unconfirmed', 'diverged'].includes(change.entry.status)
+    const change = await reconcile(client, {
+      mode: 'apply', sourceRef: previous.ticket, scopeRef: q.scopeRef, ...(q.spaceId ? { spaceId: q.spaceId } : {}), entry
+    }, entry, (body, candidate) => withinScope(previous, entry, q.preserve ?? [], body, candidate))
+    result.entry = change
+    const revision = change.status === 'verified' ? change.savedRevision :
+      change.status === 'current' ? change.observedRevision : null
+    if (!revision) return ['unavailable', 'unconfirmed', 'diverged'].includes(change.status)
       ? { ...result, code: 'ENTRY_NOT_CONFIRMED' } : conflict('ENTRY_NOT_CONFIRMED')
     result.entryRevision = revision
     const neighbors = new Map(siblings.map(m => [line(m), line({ ...m, revision })]))

@@ -125,6 +125,9 @@ function wholeLines(body: string, part: string) {
   return (at === 0 || body[at - 1] === '\n') &&
     (end === body.length || body.startsWith('\n', end) || body.startsWith('\r\n', end))
 }
+export function uniqueWholeLines(body: string, part: string) {
+  return unique(body, part) && wholeLines(body, part)
+}
 function satisfies(body: string, edit: KnowledgeEdit, out: KnowledgeObservation, request: KnowledgeCorrection): boolean {
   if (request.cooling) {
     if (edit === request.entry) {
@@ -147,7 +150,9 @@ function satisfies(body: string, edit: KnowledgeEdit, out: KnowledgeObservation,
 const initial = (edit: KnowledgeEdit): KnowledgeObservation => ({
   resource: edit.expectedResource, expectedRevision: edit.expectedRevision, write: 'none', status: 'skipped'
 })
-async function reconcile(client: FilesClient, request: KnowledgeCorrection, edit: KnowledgeEdit): Promise<KnowledgeObservation> {
+// Internal. Validate the exact observed and proposed bytes even for an interrupted write already on disk.
+export async function reconcile(client: FilesClient, request: KnowledgeCorrection, edit: KnowledgeEdit,
+  accepts?: (original: string, candidate: string) => boolean): Promise<KnowledgeObservation> {
   const out = initial(edit)
   try {
     const prior = await observeKnowledgeFile(client, edit, request.spaceId)
@@ -159,11 +164,12 @@ async function reconcile(client: FilesClient, request: KnowledgeCorrection, edit
     const copied = request.cooling && edit === request.entry && edit.before === null
     const recognized = matches && (request.mode === 'check' || copied)
     if (!recognized && prior.revision !== edit.expectedRevision) return { ...out, status: 'conflict' }
-    if (matches) return { ...out, status: 'current' }
-    if (edit.before !== null && !unique(prior.content, edit.before)) return { ...out, status: 'ambiguous' }
-    if (request.cooling && edit.before !== null && !wholeLines(prior.content, edit.before))
+    if (!matches && edit.before !== null && !unique(prior.content, edit.before)) return { ...out, status: 'ambiguous' }
+    if (!matches && request.cooling && edit.before !== null && !wholeLines(prior.content, edit.before))
       return { ...out, status: 'guard-failed', code: 'WHOLE_LINES_REQUIRED' }
-    const content = edit.before === null ? edit.after : prior.content.replace(edit.before, () => edit.after)
+    const content = matches ? prior.content : edit.before === null ? edit.after : prior.content.replace(edit.before, () => edit.after)
+    if (accepts && !accepts(prior.content, content)) return { ...out, status: 'guard-failed', code: 'SCOPE_MISMATCH' }
+    if (matches) return { ...out, status: 'current' }
     const missing = (edit.keep ?? []).flatMap((key, i) => unique(prior.content, key) ? [] : [i])
     if (missing.length) return { ...out, status: 'guard-failed', failedKeep: missing }
     const encoded = bytes(content)
