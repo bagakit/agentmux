@@ -69,7 +69,7 @@ export type UserContextCaller = {
 // The signal carries no message, resource path, rule, or authority to act.
 export type UserContextChange =
   | { kind: 'source' | 'collection'; source: ContextSource }
-  | { kind: 'subscription' | 'hook' | 'activity'; source: ContextSource; scopeId: string; subscriptionId: string }
+  | { kind: 'subscription' | 'review' | 'hook' | 'activity'; source: ContextSource; scopeId: string; subscriptionId: string }
 
 export function parseUserContextChange(value: unknown): UserContextChange {
   const row = rpcRecord(value, ['kind', 'source', 'scopeId', 'subscriptionId'], protocol)
@@ -78,7 +78,7 @@ export function parseUserContextChange(value: unknown): UserContextChange {
     if ('scopeId' in row || 'subscriptionId' in row) invalid()
     return { kind, source }
   }
-  if (kind !== 'subscription' && kind !== 'hook' && kind !== 'activity') invalid()
+  if (kind !== 'subscription' && kind !== 'review' && kind !== 'hook' && kind !== 'activity') invalid()
   if (!isObjectId(row.scopeId)) invalid()
   return { kind, source, scopeId: row.scopeId, subscriptionId: id(row.subscriptionId) }
 }

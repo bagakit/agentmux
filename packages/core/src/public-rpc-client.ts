@@ -333,7 +333,12 @@ function streamEvent(method: AgentMuxRpcStreamMethod, value: unknown, initial: u
   if ((method === 'space.snapshot' || method === 'space.watch' || method === 'space.sessions.watch') && event.type === 'snapshot') return { type: 'snapshot', data: parseHostedTransferChunk(event.data) }
   if (method === 'agent.execution.watch' && event.type === 'snapshot') return { type: 'snapshot', data: parseAgentExecutionBindingObservation(event.data, (initial as import('./agent-execution-coordinator.js').AgentExecutionBindingObservation).bindingId) }
   if (method === 'file.mutation.watch' && event.type === 'effect') return { type: 'effect', data: parseFileMutationEffect(event.data, (initial as FileMutationWatchOpening).resource) }
-  if (method === 'context.watch' && event.type === 'change') return { type: 'change', data: parseUserContextChange(event.data) }
+  if (method === 'context.watch' && event.type === 'change') {
+    const data = parseUserContextChange(event.data)
+    if (data.kind === 'review' && params.review !== true)
+      throw new AgentMuxError('Unexpected separate review change.', 'CONTROL_PROTOCOL_ERROR')
+    return { type: 'change', data }
+  }
   if (method === 'goal.watch' && event.type === 'change') return { type: 'change', data: parseGoalChanges(event.data) }
   if (method === 'connection.metadata.watch' && event.type === 'change') return { type: 'change', data: parseChannelMetadataChange(event.data) }
   if (method === 'settings.appearance.watch' && event.type === 'snapshot') {

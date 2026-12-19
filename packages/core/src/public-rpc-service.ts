@@ -544,7 +544,7 @@ const NATIVE_FIELDS = {
   'goal.plan.review-request': ['hostId', 'expectedOwner', 'goalId', 'nodeId', 'delegationOperationId', 'deliveryHash', 'operationId', 'review'],
   'goal.plan.revise': ['goalId', 'revision', 'expectedOwner'], 'goal.plan.review': ['goalId', 'review'],
   'goal.participation.confirm': ['goalId','creationOperationId','hostId','agentSessionId','expectedRun','evidence','operationId'],
-  'context.watch': [],
+  'context.watch': ['review'],
   'goal.watch': [],
   'settings.appearance.watch': [],
   'notebook.scan': ['workspaceId','path','maxFiles','maxDirectories','maxBytes','query','limit'],
@@ -7295,7 +7295,9 @@ export class AgentMuxRpcService {
             ...(caller ? { callerHostId: caller.hostId } : {}), assertCurrent: async () => { await context.assertCurrent?.(); await this.assertRuntimeFence(context) } })
         cleanup = () => sub.dispose(); initial = parseFileMutationWatchOpening(sub.initial, input); start = () => sub.start()
       } else if (method === 'context.watch') {
-        rpcRecord(params, NATIVE_FIELDS['context.watch'])
+        const { review } = rpcRecord(params, NATIVE_FIELDS['context.watch'])
+        if ('review' in params && review !== true)
+          throw new AgentMuxError('Set review to true to distinguish review progress.', 'INVALID_CONTROL_REQUEST')
         if (caller || !isOriginalLocalUser(context))
           throw new AgentMuxError('Only the original local user can watch User Context.', 'CONTROL_PERMISSION_DENIED')
         const owner = this.ports.userContext
@@ -7313,7 +7315,12 @@ export class AgentMuxRpcService {
           void dispose()
         }
         cleanup = owner.watch(change => {
-          void assertCurrent().then(() => emit({ type: 'change', data: parseUserContextChange(change) })).catch(ended)
+          void assertCurrent().then(() => {
+            const data = parseUserContextChange(change)
+            // Existing readers treat every review as a reason to recheck the grant.
+            if (data.kind === 'review' && !review) data.kind = 'subscription'
+            return emit({ type: 'change', data })
+          }).catch(ended)
         }, ended, controller.signal)
         initial = {}
       } else if (method === 'goal.watch') {

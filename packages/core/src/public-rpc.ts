@@ -304,7 +304,8 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   [MOTE_GROUP_THREAD_CALL]: MoteGroupThreadCall
   'system.metrics.host-profile.capture': import('./runtime-v8-profile.js').HostV8ProfileInput
   'goal.participation.confirm': import('./goal-participation.js').GoalParticipationConfirm
-  'context.watch': Record<string, never>
+  /** Distinguish review progress from grant changes. Omit for a combined subscription hint. */
+  'context.watch': { review?: true }
   'goal.watch': Record<string, never>
   'settings.appearance.watch': Record<string, never>
   'notebook.ls': { withLibrary?: true }
