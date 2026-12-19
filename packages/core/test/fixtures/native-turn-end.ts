@@ -1,7 +1,7 @@
 import { expect, vi } from 'vitest'
 import { rpcOwnerFixture } from '../helpers/public-rpc-owner.js'
 import { withInteractionOperation } from './interaction-client.js'
-import type { AgentHookServer } from '../../src/hook-server.js'
+import type { AgentHookBinding, AgentHookServer } from '../../src/hook-server.js'
 import type { AgentMuxStoredAgentSession, AgentNativeSessionHandle, AgentProviderSessionStatus } from '../../src/types.js'
 
 export const originalNativeHandle = { kind: 'provider', providerId: 'codex', sessionId: 'native-original' } as const
@@ -16,8 +16,18 @@ export async function nativeTurnEndFixture() {
   provider.observeSessionStatus = async context => { observers.push(context.onStatus); return { dispose() {} } }
   h.inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), pid: 123 }))
   const server = Reflect.get(h.client, 'hookServer') as AgentHookServer
-  await server.start()
-  const binding = server.createBinding('recipient', 'codex'); await binding.bindRun('run-recipient')
+  Object.defineProperty(server, 'port', { value: 0 })
+  let binding: AgentHookBinding
+  try {
+    await server.start()
+    binding = server.createBinding('recipient', 'codex')
+    await binding.bindRun('run-recipient')
+    await h.client.statusAgent('recipient')
+    await expect.poll(() => observers.length).toBeGreaterThan(0)
+  } catch (error) {
+    await h.close()
+    throw error
+  }
   const read = (id: string) => {
     const pending = h.client.agentSession('recipient').pendingInteraction
     return [pending?.request, ...(pending?.additionalRequests ?? [])].find(request => request?.id === id)
@@ -46,7 +56,6 @@ export async function nativeTurnEndFixture() {
     const current = (await h.store.readMetadata('recipient'))!
     await h.store.compareAndSwapMetadata(current, update(current)); await h.inner.registry.load('local')
   }
-  await h.client.statusAgent('recipient')
   return { ...h, provider, server, binding, observers, read, open, input, observe, settle, change,
     witness: (handle: Extract<AgentNativeSessionHandle, { kind: 'provider' }>) => { witness = handle } }
 }

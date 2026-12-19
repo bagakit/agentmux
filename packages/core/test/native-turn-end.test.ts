@@ -332,6 +332,7 @@ it.each([
       const request = h.read('cross-owner-hook')
       if (committed || request?.kind !== 'permission' || request.permissionHook?.response?.delivery !== 'unknown') return
       await second.statusAgent('recipient')
+      await expect.poll(() => onStatus).toBeDefined()
       if (!onStatus) throw new Error('The other original Core status observer is missing.')
       onStatus({ state: observation.state, nativeTurnId: observation.nativeTurnId, recordId: 'other-owner-end' })
       const watches = Reflect.get(second, 'nativeStatusWatches') as Map<string, { pending: Promise<void> }>
