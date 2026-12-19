@@ -178,7 +178,7 @@ export function focusScanProjectFilters(lanes: readonly FocusScanLane[]) {
   return { options, byLane }
 }
 
-type FocusFrame = { key: string; project: boolean; lanes: FocusScanLane[]; topics?: FocusFrame }
+type FocusFrame = { key: string; project: boolean; lanes: FocusScanLane[]; topics?: FocusFrame; folderKey?: string }
 
 /** A project can have both checkouts and managed Topics. Only the exact original
  * Space on the same Host joins them. Keep each section's own task and pin scope. */
@@ -204,7 +204,13 @@ export function focusProjectFrames(lanes: readonly FocusScanLane[]): FocusFrame[
     const project = topics.categories[0]!
     const original = bySpace.get(focusProjectKey(project.hostId, project.spaceId))
     const parent = original && projects.get(focusLaneProjectKey(original))
-    if (!parent) continue
+    if (!parent) {
+      if (project.directoryWorkspaceId) {
+        const folder = focusProjectKey(project.hostId, project.directoryWorkspaceId)
+        if (!projects.has(folder)) frame.folderKey = folder
+      }
+      continue
+    }
     parent.topics = frame
     parents.set(frame, parent)
   }

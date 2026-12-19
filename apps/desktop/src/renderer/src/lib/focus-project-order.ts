@@ -5,7 +5,7 @@ import { compareFocusWork } from '@agentmux/client-ui/focus-order'
 
 export type FocusProjectOrder = 'priority' | 'activity' | 'delivery' | 'interaction' | 'name'
 export type FocusProjectFilter = (members: readonly FocusScanLane[]) => FocusScanLane[]
-type Rank = { at: number; priority: number; index: number }
+type Rank = { lastActivityAt: number; priority: number; index: number }
 export type FocusPosition = {
   order: FocusProjectOrder
   revision: number
@@ -41,7 +41,7 @@ export function focusOrderGroups(lanes: readonly FocusScanLane[], preferences: r
   const groups = new Map<string, Group>()
   const owner = new Map<string, string>()
   for (const frame of focusProjectFrames(lanes)) {
-    const first = frame.lanes[0]!, key = focusScanOrderKey(first)
+    const first = frame.lanes[0]!, key = frame.folderKey ?? focusScanOrderKey(first)
     const name = first.collection || first.topicId ? first.name : first.labels[0] ?? first.name
     const topics = frame.topics?.lanes ?? []
     const members = [...frame.lanes, ...topics]
@@ -76,23 +76,30 @@ export function focusProjectRoute({ groups, pins }: Groups, order: FocusProjectO
   const at = (group: Group) => group.completedAt !== undefined
     ? group.completedAt ?? 0 : group.interactionAt ?? group.lastActivityAt ?? 0
   const ranks = new Map<string, Rank>()
+  const retained: string[] = [], incoming: string[] = []
   for (const [key, group] of groups) {
     const old = prior?.ranks.get(key)
     const current = at(group)
-    const keep = continuing && old?.at && current && (order !== 'priority' || old.priority === group.priority)
-    ranks.set(key, { at: keep ? old.at : current, priority: group.priority, index: old?.index ?? Infinity })
+    ranks.set(key, { lastActivityAt: current, priority: group.priority, index: old?.index ?? prior?.ranks.size ?? 0 })
+    if (continuing && order !== 'name' && old && !!old.lastActivityAt === !!current &&
+      (order !== 'priority' || old.priority === group.priority)) retained[old.index] = key
+    else incoming.push(key)
   }
-  const compare = (left: string, right: string, live: boolean) => {
+  const compare = (left: string, right: string) => {
     const first = ranks.get(left)!, second = ranks.get(right)!
     if (order === 'name') return groups.get(left)!.name.localeCompare(groups.get(right)!.name, undefined, { numeric: true, sensitivity: 'base' })
-    const firstTime = live ? at(groups.get(left)!) : first.at
-    const secondTime = live ? at(groups.get(right)!) : second.at
-    return order === 'priority'
-      ? compareFocusWork({ priority: first.priority, lastActivityAt: firstTime }, { priority: second.priority, lastActivityAt: secondTime })
-      : secondTime - firstTime
+    return order === 'priority' ? compareFocusWork(first, second) : second.lastActivityAt - first.lastActivityAt
   }
-  const ordered = [...groups.keys()].sort((left, right) =>
-    compare(left, right, false) || ranks.get(left)!.index - ranks.get(right)!.index)
+  const byCurrentFacts = (left: string, right: string) => compare(left, right) || ranks.get(left)!.index - ranks.get(right)!.index
+  incoming.sort(byCurrentFacts)
+  const ordered: string[] = []
+  let cursor = 0
+  for (const key of retained) {
+    if (key === undefined) continue
+    while (cursor < incoming.length && byCurrentFacts(incoming[cursor]!, key) < 0) ordered.push(incoming[cursor++]!)
+    ordered.push(key)
+  }
+  while (cursor < incoming.length) ordered.push(incoming[cursor++]!)
   const pinned = pinnedFirst ? [...pins].filter(key => groups.get(key)!.lanes.length) : []
   const desired: string[] = []
   let refreshable = false
@@ -100,7 +107,7 @@ export function focusProjectRoute({ groups, pins }: Groups, order: FocusProjectO
     ranks.get(key)!.index = index
     if (!groups.get(key)!.lanes.length || pinnedFirst && pins.has(key)) return
     const last = desired.at(-1)
-    if (last !== undefined && !refreshable && order !== 'name') refreshable = compare(last, key, true) > 0
+    if (last !== undefined && !refreshable && order !== 'name') refreshable = compare(last, key) > 0
     desired.push(key)
   })
   const changed = continuing && desired.some((key, index) => key !== prior.visible[pinned.length + index])

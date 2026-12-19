@@ -195,7 +195,7 @@ export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKe
     void saveProjectChange({ kind: 'visibility', key, collapsed: !compact }, preferences ?? [])
   }
   const frames = focusProjectFrames(lanes)
-  const projects = new Set(frames.filter(frame => frame.project).map(frame => frame.key))
+  const projects = new Set(frames.map(frame => frame.project ? frame.key : frame.folderKey))
   const historyByProject = new Map(boardHistory.map(project => [project.key, project]))
   const compactLanes = new Map<string, boolean>()
   for (const lane of lanes) {
@@ -207,9 +207,10 @@ export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKe
     const automaticallyCompact = Boolean(initialQuiet.current.get(lane.id)) && !preference.pinned && !current && !protectedLanes?.has(lane.id)
     compactLanes.set(lane.id, !forceExpanded && !revealedLaneIds?.has(lane.id) && (lane.collection ? collapsed.get(lane.id) ?? automaticallyCompact : preference.collapsed ?? automaticallyCompact))
   }
-  function renderFrame(frame: typeof frames[number], nested = false): ReactNode {
+  function renderFrame(frame: typeof frames[number], parentCollapsed?: boolean): ReactNode {
+    const nested = parentCollapsed !== undefined, folder = frame.folderKey
     const first = frame.lanes[0]!, key = focusLaneProjectKey(first), preferenceKey = focusScanPreferenceKey(first)
-    const history = frame.project ? historyByProject.get(key) : undefined
+    const history = frame.project ? historyByProject.get(key) : folder ? historyByProject.get(folder) : undefined
     const preference = focusProjectPreference(preferenceKey ?? '', resourceMenus ? preferences ?? [] : [])
     const resource = frame.project ? workspaces?.find(workspace => workspace.hostId === first.hostId && workspace.id === first.projectId) : undefined
     const name = resource?.name ?? first.labels[0] ?? first.name
@@ -262,10 +263,12 @@ export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKe
           {first.summary ? <span className="focus-project-lanes__summary" title={first.summary}>{first.summary}</span> : null}
           {first.recovery ? <span className="focus-project-lanes__recovery">{first.recovery === 'removed' ? 'Worktree removed' : 'Workspace unregistered'}</span> : null}</> : null}
       </>
-    return <div key={frame.key} data-focus-order-key={focusScanOrderKey(first)} className={preferenceKey ? 'focus-project-frame' : undefined} data-project-group-key={frame.project ? key : undefined}
+    const drop = preferenceKey && dropTarget?.key === preferenceKey ? dropTarget.after ? 'after' : 'before' : undefined
+    const section = <div key={frame.key} data-focus-order-key={folder ? undefined : focusScanOrderKey(first)} className={preferenceKey ? 'focus-project-frame' : undefined} data-project-group-key={frame.project ? key : undefined}
+      hidden={parentCollapsed} data-focus-project-topics={nested ? '' : undefined}
       data-focus-current={frame.project && currentProject || undefined} data-focus-zone-presentation={resourceMenus || frame.project ? mode : undefined} data-focus-container-key={containerKey ?? undefined}
       data-pinned={preference.pinned || Boolean(pinReason) || undefined} data-focus-project-color={preferenceKey ? preference.color : undefined}
-      data-project-drop-target={preferenceKey && dropTarget?.key === preferenceKey ? dropTarget.after ? 'after' : 'before' : undefined}
+      data-project-drop-target={drop}
       style={preferenceKey ? { '--focus-project-color': focusProjectTint(preference.color) } as CSSProperties : undefined}
       onDragOver={event => { if (nested) event.stopPropagation(); if (preferenceKey && preference.pinned && dragged.current && dragged.current !== preferenceKey) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; const box = event.currentTarget.getBoundingClientRect(); setDropTarget({ key: preferenceKey, after: event.clientY > box.top + box.height / 2 }) } }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget(null) }}
@@ -314,9 +317,14 @@ export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKe
           , compact)}</div>
         </FocusLaneArticle>
       })}
-      {frame.topics ? <div hidden={compact} data-focus-project-topics="">{renderFrame(frame.topics, true)}</div> : null}
-      {history ? <FocusProjectObservation key="history" project={history} projectName={name} revealHistory={revealHistory}
+      {frame.topics ? renderFrame(frame.topics, compact) : null}
+      {history && frame.project ? <FocusProjectObservation key="history" project={history} projectName={name} revealHistory={revealHistory}
         onRead={onRead} /> : null}
+    </div>
+    if (!folder) return section
+    return <div key={folder} data-focus-order-key={focusScanOrderKey(first)} data-project-drop-target={drop}>
+      {section}
+      {history ? <FocusProjectObservation key="history" project={history} recent onRead={onRead} /> : null}
     </div>
   }
   return <section className="focus-project-lanes" aria-label="Focus context scan">
