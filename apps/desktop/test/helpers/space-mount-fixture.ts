@@ -18,6 +18,7 @@ import type { AgentMuxHostedForwardRpc } from '../../../../packages/core/src/hos
 import type { AgentMuxRpcClient } from '../../../../packages/core/src/public-rpc-client'
 import type { IpcMainInvokeEvent, IpcRenderer } from 'electron'
 
+type SpaceMountCarrier = { forwardRpc: AgentMuxHostedForwardRpc; subscribeRpc: AgentMuxRpcClient['subscribe'] }
 
 /** Only the configured carrier and Electron delivery are leaves. Business IO, source
  * pinning, Main methods, trusted IPC, Preload and Renderer adapters are production. */
@@ -41,7 +42,7 @@ export async function spaceMountFixture(cleanup: Array<() => unknown | Promise<u
     cleanup.push(() => server.stop()); await server.start()
     const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
     const forwardRpc: AgentMuxHostedForwardRpc = (method, params, context, fence) => rpc.call(method, params, { ...context, ...(fence ? { runtimeFence: fence } : {}) })
-    const carrier = { forwardRpc,
+    const carrier: SpaceMountCarrier = { forwardRpc,
       subscribeRpc: rpc.subscribe.bind(rpc) }
     cores.push({ id, store, rpc, identity, workspace, carrier, configurationPath: config, hostChoiceReads })
   }
@@ -49,7 +50,7 @@ export async function spaceMountFixture(cleanup: Array<() => unknown | Promise<u
 }
 
 /** Reuse this exact trusted Main/Preload/Renderer consumer with another private original Core fixture. */
-export function spaceMountTransport(cleanup: Array<() => unknown | Promise<unknown>>, configured: Array<{ id: string; carrier: { forwardRpc: AgentMuxHostedForwardRpc; subscribeRpc: AgentMuxRpcClient['subscribe'] } }>, config?: AppConfig, controller?: RuntimeController) {
+export function spaceMountTransport(cleanup: Array<() => unknown | Promise<unknown>>, configured: Array<{ id: string; carrier: SpaceMountCarrier }>, config?: AppConfig, controller?: RuntimeController) {
   const routes = new Map<string, { client: typeof configured[number]['carrier']; historyObservationDisposers?: Set<() => void | Promise<void>> }>(
     configured.map(core => [core.id, { client: core.carrier, historyObservationDisposers: new Set() }]))
   const runtime = Object.assign(controller ?? Object.create(RuntimeController.prototype), { hosts: routes, hostReconfigurationReservations: new Set() }) as RuntimeController
