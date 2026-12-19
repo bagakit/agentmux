@@ -176,13 +176,44 @@ describe('native Hook activation through public scoped Core API', () => {
     await fixture.assertCleanup()
   })
 
+  it('runs one private native check per concurrent launch scope and observes changes on the next check', async () => {
+    const fixture = await nativeFixture()
+    const inspect = () => client.inspectManagedHooks('codex', fixture.options)
+    const reads = [inspect(), inspect(), inspect(), inspect()]
+    const unrelated = client.inspectManagedHooks('codex', { ...fixture.options, env: { ...fixture.options.env, HOOK_MODE: 'wrong-id' } })
+    expect((await Promise.all([...reads, unrelated])).map(result => result.code)).toEqual([
+      ...Array(4).fill('HOOK_NATIVE_CURRENT_AND_TRUSTED'), 'HOOK_ACTIVATION_CHECK_FAILED'
+    ])
+    expect((await fixture.calls()).filter(call => call.method === 'hooks/list')).toHaveLength(2)
+    fixture.hooks[0]!.enabled = false
+    await fixture.update()
+    expect(await inspect()).toMatchObject({ status: 'partial', code: 'HOOK_NATIVE_DISABLED' })
+    expect((await fixture.calls()).filter(call => call.method === 'hooks/list')).toHaveLength(3)
+    await fixture.assertCleanup()
+  })
+
+  it('keeps original launch arguments independent even when the environment matches', async () => {
+    const fixture = await nativeFixture()
+    const inspect = (profile: string) => client.inspectManagedHooks('codex', {
+      ...fixture.options, args: [...fixture.options.args, '--profile', profile]
+    })
+    const results = await Promise.all([inspect('a'), inspect('b'), inspect('a')])
+    expect(results.map(result => result.status)).toEqual(['installed', 'installed', 'installed'])
+    expect((await fixture.calls()).filter(call => call.method === 'hooks/list')).toHaveLength(2)
+    await fixture.assertCleanup()
+  })
+
   it('shares read admission and disconnect cancellation without touching Agent lifecycle',async()=>{
     const fixture=await nativeFixture('pending')
-    const reads=[0,1,2,3].map(()=>client.inspectManagedHooks('codex',fixture.options))
-    await vi.waitFor(async()=>expect((await readFile(join(root,'pids.jsonl'),'utf8')).trim().split('\n').length).toBe(4))
-    expect(await client.inspectManagedHooks('codex',fixture.options)).toMatchObject({status:'error',code:'AGENT_HOOK_READ_BUSY'})
+    const inspect = (scope: string) => client.inspectManagedHooks('codex', {
+      ...fixture.options, env: { ...fixture.options.env, HOOK_SCOPE: scope }
+    })
+    const reads = [inspect('a'), inspect('a'), inspect('b'), inspect('c'), inspect('d')]
+    await vi.waitFor(async () => expect((await fixture.calls()).filter(call => call.method === 'hooks/list')).toHaveLength(4))
+    // A later inspection must not join a check that already read its launch settings.
+    expect(await inspect('a')).toMatchObject({ status: 'error', code: 'AGENT_HOOK_READ_BUSY' })
     client.disconnect()
-    expect((await Promise.all(reads)).map(result=>result.status)).toEqual(['error','error','error','error'])
+    expect((await Promise.all(reads)).map(result => result.code)).toEqual(Array(5).fill('AGENT_HOOK_READ_CANCELLED'))
     await fixture.assertCleanup()
     await client.dispose()
     expect(await client.inspectManagedHooks('codex',fixture.options)).toMatchObject({status:'error',code:'AGENT_HOOK_READ_CANCELLED'})
