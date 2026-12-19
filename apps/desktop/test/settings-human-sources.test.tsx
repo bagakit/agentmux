@@ -1833,3 +1833,23 @@ it('uses both edited local endpoints down to the second instead of a previous pr
   expect(calls.at(-1)).toEqual(['context.collect', { source, expectedRevision: 'initial',
     range: { from: range.from + 17000, to: range.to + 43000 } }])
 })
+
+it.each(['failed', 'late'])('keeps a remote pause when an older personal collection finishes %s', async outcome => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  await render()
+  const read = Promise.withResolvers<UserContextResultMap['context.collect']>()
+  vi.mocked(api.userContext.call).mockReturnValueOnce(read.promise)
+  await click('Collect now')
+  items = [row({ enabled: false, revision: 'paused' })]
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    watch.mock.calls[0]![0]({ kind: 'source', source })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    await act(async () => {
+      if (outcome === 'failed') read.reject(new Error('Collector unavailable'))
+      else read.resolve(row({ revision: 'prior' }))
+    })
+    expect(dom.container.querySelector('.context-source-state')?.textContent).toBe('Off')
+    expect(dom.container.textContent).not.toContain('Collect now')
+  } finally { vi.useRealTimers() }
+})
