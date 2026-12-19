@@ -3,6 +3,7 @@
   display: flex; flex: 1; min-height: 0; min-width: 0;
   border-top: 1px solid var(--line-soft);
 }
+.hi-timeline[data-refreshing] .hi-resource .md-conversation-image { visibility: hidden; }
 .hi-stream, .hi-thread { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .hi-stream { container: hi-stream / inline-size; }
 .hi-toolbar, .hi-thread > header {

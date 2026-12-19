@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { createContext, useContext, useState } from 'react'
 import './HumanMessage.css'
 import type { ContextSource } from '@agentmux/core'
 import '@agentmux/client-ui/styles/avatar-group.css'
@@ -38,10 +38,14 @@ export function editedMessage(event: Message) {
   return !event.deleted && (event.edited || event.updatedAt !== undefined && event.updatedAt > event.at)
 }
 
+export const ReadingVisible = createContext(true)
+
 function MessageText({ source, event, revision }: { source: ContextSource; event: Message; revision: string }) {
   const [expanded, expand] = useState(false)
-  const { page, error, reload } = useContextRead(expanded, 'context.item', { source, sequence: event.sequence, ...(event.rich && { rich: event.rich }) })
-  const full = expanded ? page : undefined
+  const visible = useContext(ReadingVisible)
+  const wantsFull = expanded && event.truncated
+  const { page, error, reload } = useContextRead(visible && wantsFull, 'context.item', { source, sequence: event.sequence, ...(event.rich && { rich: event.rich }) })
+  const full = wantsFull ? page : undefined
   const item = full?.event ?? event
   const shortened = !full && event.truncated
   const parts = full ? full.parts : event.parts
@@ -71,7 +75,7 @@ function MessageText({ source, event, revision }: { source: ContextSource; event
     {event.truncated && <button className="hi-link" aria-expanded={expanded} onClick={() => expand(!expanded)}>
       {expanded ? 'Collapse message' : 'Show full message'}
     </button>}
-    {expanded && !page && <div role={error ? 'alert' : 'status'}>{error || 'Reading full message…'} <Button onClick={reload}>Retry</Button></div>}
+    {wantsFull && !page && <div role={error ? 'alert' : 'status'}>{error || 'Reading full message…'} <Button onClick={reload}>Retry</Button></div>}
     {!!references?.length && <details><summary>{references.length} attachment references</summary>
       {references.map((id, index) => <code key={index}>{id}</code>)}</details>}
   </>

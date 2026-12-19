@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SearchInput, TextInput } from '@agentmux/client-ui/input'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
@@ -16,6 +16,7 @@ const sections = ['Messages','Media','Files','Links','Threads','Hooks'] as const
 type Section = typeof sections[number]
 export type ArchiveSearch = { query: string; hooks: boolean; author?: { id: string; label: string } }
 type Filter = { text: string; sender: string; author?: ArchiveSearch['author']; from: string; until: string; section: Section }
+export type Location = Pick<Message, 'id' | 'sequence'>
 type Cursor = { after: number; beforeAt: number }
 type Results = { pages: number; newest?: number | undefined; matches: Message[]; checked: number; missing: number; cursor?: Cursor | undefined }
 
@@ -65,7 +66,7 @@ const day = new Intl.DateTimeFormat(undefined, { year:'numeric',month:'short',da
 // filter, or create another index of personal text in the renderer.
 function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
   snapshot: string
-  item: HumanSource; filter: Filter; open(row: Message): void; visible: boolean
+  item: HumanSource; filter: Filter; open(row: Location): void; visible: boolean
   findSender(id: string, label: string): void
 }) {
   const [result, publish] = useState(empty)
@@ -91,8 +92,11 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
   }, [visible, invalid, request, snapshot, result])
   useEffect(() => {
     if (!request || invalid) return
+    // Keep the last completed page. Returning never starts a fresh search
+    // budget or repeats an interrupted check against an obsolete snapshot.
     if (!visible) {
-      if ('from' in request) { pause(true); read(undefined) }
+      if ('from' in request) pause(true)
+      read(undefined)
       return
     }
     let current = true
@@ -202,7 +206,7 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
       <MatchTerm.Provider value={filter.text}><div ref={entries} style={window.style}>{window.map((event,index,layout) => <div key={event.sequence} data-message-id={event.id} {...layout}>
         {(!index || timeLabel(event.at, day)!==timeLabel(result.matches[index-1]!.at, day)) && <div className="hi-day">{timeLabel(event.at, day)}</div>}
         <HumanMessage source={source} event={event} revision={revision} self={item.selfSenderId} findSender={findSender}
-          continuation={false} showInChat={() => { read(undefined);open(event) }}>
+          continuation={false} showInChat={() => open({ id: event.id, sequence: event.sequence })}>
           {resultBody(event)}
         </HumanMessage>
       </div>)}</div></MatchTerm.Provider>
@@ -212,18 +216,23 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
 
 export function ArchiveBrowser({ item, initial, open, close, visible, snapshot }: {
   snapshot: string
-  item: HumanSource; initial: ArchiveSearch; open(row: Message):void; close():void; visible:boolean
+  item: HumanSource; initial: ArchiveSearch; open(row: Location):void; close():void; visible:boolean
 }) {
-  const [draft, edit] = useState<Filter>({ text:initial.query, section:initial.hooks ? 'Hooks' : 'Messages',sender:'',author:initial.author,from:'',until:'' })
-  const [filter, apply] = useState(() => ({...draft,text:draft.text.toLowerCase().trim()}))
-  const [run, next] = useState(0)
-  function submit(nextFilter: Filter) {
-    edit(nextFilter)
-    apply({...nextFilter,text:nextFilter.text.trim().toLowerCase(),sender:nextFilter.sender.trim().toLowerCase()})
-    next(value => value+1)
+  const [{ applied, run }, search] = useState<{ applied: Filter; run: number }>({
+    applied: { text: initial.query, section: initial.hooks ? 'Hooks' : 'Messages', sender: '', author: initial.author, from: '', until: '' },
+    run: 0
+  })
+  const [edits, edit] = useState<Filter>()
+  const draft = edits ?? applied
+  const filter = useMemo(() => ({ ...applied, text: applied.text.trim().toLowerCase(), sender: applied.sender.trim().toLowerCase() }), [applied])
+  const changed = draft.text.trim().toLowerCase() !== filter.text || draft.sender.trim().toLowerCase() !== filter.sender ||
+    draft.from !== filter.from || draft.until !== filter.until
+  function submit(applied: Filter) {
+    edit(undefined)
+    search({ applied, run: run + 1 })
   }
   return <section className="hi-archive" aria-label="Search saved history" hidden={!visible}
-    onKeyDown={e => { if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) { e.stopPropagation(); close() } }}>
+    onKeyDown={e => { if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) { e.stopPropagation(); if (changed) edit(undefined); else close() } }}>
     <div className="hi-toolbar">
       <button className="hi-link" onClick={close}><SemanticIcon name="navigation.back" size={15}/>Chat</button>
       <strong>Saved history</strong>
@@ -247,7 +256,13 @@ export function ArchiveBrowser({ item, initial, open, close, visible, snapshot }
         <Button type="submit" variant="primary">Search</Button>
       </div>
     </form>
-    <ResultsList key={run} snapshot={snapshot} item={item} filter={filter} open={open} visible={visible}
-      findSender={(id, label) => submit({ text: '', section: 'Messages', sender: '', author: { id, label }, from: '', until: '' })} />
+    {changed && <div className="hi-search-summary">
+      <span role="status">Search to apply these filters.</span>
+      <button className="hi-link" onClick={() => edit(undefined)}>Restore previous filters</button>
+    </div>}
+    <div className="hi-archive-page" hidden={changed}>
+      <ResultsList key={run} snapshot={snapshot} item={item} filter={filter} open={open} visible={visible && !changed}
+        findSender={(id, label) => submit({ text: '', section: 'Messages', sender: '', author: { id, label }, from: '', until: '' })} />
+    </div>
   </section>
 }

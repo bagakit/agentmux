@@ -1,5 +1,6 @@
 .hi-archive:not([hidden]), .hi-reader:not([hidden]) { display: flex; min-width: 0; min-height: 0; flex: 1; }
 .hi-archive { flex-direction: column; overflow: auto; font-size: var(--fs-body); container: archive / inline-size; }
+.hi-archive-page:not([hidden]) { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .hi-archive .hi-toolbar { justify-content: flex-start; gap: var(--sp-5); }
 .hi-archive .hi-toolbar > button:first-child { display: flex; flex: none; align-items: center; gap: var(--sp-1); }
 .hi-archive .hi-toolbar > span { margin-inline-start:auto; color:var(--hi-muted); }

@@ -5,12 +5,12 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import { MessageSearchBar, useMessageSearch } from './MessageSearch'
 import { sourceKey } from '../../lib/context-source'
-import { HumanMessage, editedMessage, hasSavedText, missingBody, threadCount } from './HumanMessage'
+import { HumanMessage, ReadingVisible, editedMessage, hasSavedText, missingBody, threadCount } from './HumanMessage'
 import { MessageMediaSession, MatchTerm, mediaRevision, MessageMediaScope } from './MessageContent'
 import { type Message, autoImages, readMessages, timeLabel, useInboxPages } from './inboxPages'
 import { useEarlierPages, type HistoryPage } from './earlierPages'
 import { createReadingMemory, useReadingPosition } from './readingPosition'
-import { ArchiveBrowser, type ArchiveSearch } from './ArchiveBrowser'
+import { ArchiveBrowser, type ArchiveSearch, type Location } from './ArchiveBrowser'
 import { ThreadHistory } from './ThreadHistory'
 import { useSavedTopic } from './savedTopic'
 import './MessageTimeline.css'
@@ -69,8 +69,8 @@ function EarlierReplies({ page, scan }: { page: HistoryPage; scan: ReturnType<ty
 
 type TimelineProps = {
   item: HumanSource; collected: boolean; onImport?: (() => void) | undefined; collecting?: boolean | undefined
-  memory?: ReturnType<typeof createReadingMemory>
-  progressKey?: number | undefined
+  memory?: ReturnType<typeof createReadingMemory> | undefined
+  readingRevision?: string | undefined
   liveKey?: number | undefined
   hidden?: boolean | undefined
   refreshKey?: number
@@ -78,18 +78,21 @@ type TimelineProps = {
 }
 
 export function MessageTimeline(props: TimelineProps) {
-  const [archive, browse] = useState<ArchiveSearch>()
-  const [target, jump] = useState<Message>()
+  const [archive, browse] = useState<ArchiveSearch & { target?: Location | 'unavailable' | undefined; check?: number }>()
+  const target = archive?.target
   const [latest, restart] = useState(0)
-  // A location requires the exact saved version. The search owns its
-  // continuation and can reconcile a new snapshot without remounting.
-  const location = JSON.stringify([props.refreshKey, props.item.revision, props.progressKey])
-  const snapshot = JSON.stringify([location, props.liveKey, props.item.selfSenderId, props.item.canReadRichHistory])
+  // Collection advances the source revision on every page. Only the first
+  // write, throttled progress and final receipt should refresh a reader.
+  const snapshot = JSON.stringify([props.refreshKey, props.liveKey, props.readingRevision ?? props.item.revision,
+    props.item.selfSenderId, props.item.canReadRichHistory, archive?.check])
   const archiveButton = useRef<HTMLButtonElement>(null)
   const origin = useRef<HTMLElement | null>(null)
   function backToArchive() {
-    jump(undefined)
-    requestAnimationFrame(()=>origin.current?.focus({preventScroll:true}))
+    if (archive) browse({ ...archive, target: undefined, ...(target === 'unavailable' && { check: (archive.check ?? 0) + 1 }) })
+    requestAnimationFrame(() => {
+      const button = origin.current
+      if (button?.isConnected) button.focus({ preventScroll: true })
+    })
   }
   function close() {
     browse(undefined)
@@ -97,38 +100,44 @@ export function MessageTimeline(props: TimelineProps) {
   }
   return <MessageMediaSession source={props.item.source}>
     <div className="hi-reader" hidden={!!archive}>
-      <Reader key={latest} {...props} hidden={props.hidden || !!archive} fromLatest={latest > 0} browse={browse} archiveButton={archiveButton}/>
+      <Reader key={latest} {...props} hidden={!!archive || !!props.hidden} fromLatest={latest > 0} browse={browse} archiveButton={archiveButton}/>
     </div>
-    {archive && <ArchiveBrowser snapshot={snapshot} item={props.item} initial={archive} visible={!props.hidden && !target}
-      close={close} open={row => { origin.current = document.activeElement as HTMLElement; jump(row) }}/>}
-    {target && <LocatedMessages key={location} item={props.item} collected={props.collected} anchor={target} liveKey={props.liveKey} hidden={props.hidden}
-      back={backToArchive} latest={() => { restart(n => n + 1); jump(undefined); close() }} />}
+    {archive && <ArchiveBrowser snapshot={snapshot} item={props.item} initial={archive} visible={!target && !props.hidden}
+      close={close} open={target => {
+        origin.current = document.activeElement as HTMLElement
+        browse({ ...archive, target })
+      }}/>}
+    {archive && target && <LocatedMessages {...props} memory={undefined} onImport={undefined} anchor={target}
+      onExpired={() => browse({ ...archive, target: 'unavailable' })}
+      back={backToArchive} latest={() => { restart(n => n + 1); close() }} />}
   </MessageMediaSession>
 }
 
 type LocatedPage = Awaited<ReturnType<typeof readMessages>>
-type Location = { initial?: LocatedPage; expectedVersion?: string; hitTerm?: string; onExpired?(): void }
+type LocationOptions = { initial?: LocatedPage; expectedVersion?: string; hitTerm?: string; onExpired?(): void }
 
-export function LocatedMessages({ back, latest, heading, ...props }: TimelineProps & Location & {
-  anchor: Message; back(): void; latest?(): void; heading?: React.ReactNode
+export function LocatedMessages({ back, latest, heading, anchor, ...props }: TimelineProps & LocationOptions & {
+  anchor: Location | 'unavailable'; back(): void; latest?(): void; heading?: React.ReactNode
 }) {
   return <div className="hi-reader hi-context-reader" onKeyDown={event => {
     if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) { event.stopPropagation(); back() }
   }}>
     <div className="hi-search-summary">
       <button className="hi-link" autoFocus onClick={back}>
-        <SemanticIcon name="navigation.back" size={14}/>Back to saved results
+        <SemanticIcon name="navigation.back" size={14}/>{anchor === 'unavailable' ? 'Refresh saved results' : 'Back to saved results'}
       </button>
       {heading}
       {latest && <button className="hi-link" onClick={latest}>Latest</button>}
     </div>
-    <Reader {...props} />
+    {anchor === 'unavailable'
+      ? <p className="hi-info" role="alert">Couldn’t open this version. Refresh saved results to check the original search.</p>
+      : <Reader {...props} anchor={anchor} />}
   </div>
 }
 
-function Reader({ item, collected, onImport, collecting = false, memory, progressKey, liveKey, hidden, refreshKey = 0, anchor,
-  initial, expectedVersion, hitTerm, onExpired, fromLatest, browse, archiveButton, searchAll }: TimelineProps & Location & {
-  anchor?: Message
+function Reader({ item, collected, onImport, collecting = false, memory, readingRevision: published, liveKey, hidden, refreshKey = 0, anchor,
+  initial, expectedVersion, hitTerm, onExpired, fromLatest, browse, archiveButton, searchAll }: TimelineProps & LocationOptions & {
+  anchor?: Location
   fromLatest?: boolean
   archiveButton?: React.RefObject<HTMLButtonElement | null>
   browse?(value: ArchiveSearch): void
@@ -144,31 +153,39 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
     readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy, anchor?.sequence, item.canReadRichHistory,
       initial && current ? () => visible.current && current() : undefined, expectedVersion),
     [adapterId, accountId, channelId, anchor, item.canReadRichHistory, initial, expectedVersion])
-  const page = useInboxPages(load, initial)
+  const { canReadRichHistory } = item
+  const readingRevision = published ?? item.revision
+  const previous = useRef({ hidden, collected, refreshKey, liveKey, readingRevision, canReadRichHistory, refreshing: false })
+  const last = previous.current
+  const progressed = readingRevision !== last.readingRevision
+  const requested = !hidden && (collected && !last.collected || refreshKey !== last.refreshKey ||
+    published !== undefined && progressed)
+  // A live directory may already have replaced the collection receipt while
+  // this reader was hidden. Its new revision still needs a window check.
+  const changed = !hidden && (last.liveKey !== liveKey || last.canReadRichHistory !== canReadRichHistory ||
+    !initial && (!!anchor || !!last.hidden) && progressed)
+  // Schedule a replacement before releasing a suspended first page.
+  const page = useInboxPages(load, hidden || requested && !anchor, initial)
   const { refresh, recheck } = page
-  const lastUpdate = useRef(liveKey)
+  const resuming = !!last.hidden && page.readingFirst
+  const refreshing = requested || !!last.hidden && changed || last.refreshing && (page.busy || page.checking)
   useEffect(() => {
-    if (hidden) return
-    if (lastUpdate.current !== liveKey) recheck()
-    lastUpdate.current = liveKey
-  }, [hidden, liveKey, recheck])
-  const previous = useRef({ collected, refreshKey, progressKey, refreshing: false })
-  const requested = collected && !previous.current.collected || refreshKey !== previous.current.refreshKey ||
-    progressKey !== undefined && progressKey !== previous.current.progressKey
-  const refreshing = requested || previous.current.refreshing && page.busy
-  useEffect(() => {
-    if (requested) refresh()
-    previous.current = { collected, refreshKey, progressKey, refreshing }
-  }, [collected, refreshKey, progressKey, requested, refreshing, refresh])
+    if (hidden) { previous.current.hidden = true; return }
+    if (requested && !anchor) refresh()
+    else if ((changed || requested) && !resuming) recheck()
+    previous.current = { hidden, collected, refreshKey, liveKey, readingRevision, canReadRichHistory, refreshing }
+  }, [hidden, anchor, changed, requested, resuming, collected, refreshKey, liveKey, readingRevision, canReadRichHistory, refreshing, refresh, recheck])
   const [expanded, expand] = useState(saved?.expanded ?? false)
   const [selected, select] = useState(saved?.selected)
   const back = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const savedTopic = useSavedTopic(item, page.items, page.next !== null, !!anchor, selected, refreshKey, refreshing)
+  const savedTopic = useSavedTopic(item, page.items, page.next !== null, !!anchor, selected, refreshKey, refreshing || !!hidden || page.checking)
   const { rows, byMessage, paged } = savedTopic.timeline
   const original = anchor && savedTopic.timeline.byId.get(anchor.id)
-  const expired = !!onExpired && !!anchor && (page.invalid || original?.sequence !== anchor.sequence ||
-    !!original.deleted || !!original.retained || selected === anchor.id && !!savedTopic.references?.invalid)
+  // Archive results may be metadata-only. A cross-chat hit is tied to
+  // verified saved content, including its copy in the opened thread.
+  const expired = !!anchor && (page.invalid || page.items.length > 0 && original?.sequence !== anchor.sequence ||
+    !!initial && (!!original?.deleted || !!original?.retained || selected === anchor.id && !!savedTopic.references?.invalid))
   useLayoutEffect(() => {
     if (expired) onExpired?.()
   }, [expired, onExpired])
@@ -192,7 +209,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   // A neighborhood scan borrows the stream cursor. Indexed thread reads own a separate one.
   const scan = useEarlierPages(page, hidden ? { scope: '', count: 0, limit: 0 } : savedTopic.pageRows
     ? { scope: 'thread:' + selected, count: savedTopic.pageRows.length, limit: threadPageLimit }
-    : search.earlier)
+    : search.earlier, hidden)
   const findSender = browse && ((id: string, label: string) => {
     scan.stop()
     browse({ query: '', hooks: false, author: { id, label } })
@@ -217,6 +234,8 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   })
   const mainAnchor = stream.anchor
   const threadAnchor = thread.anchor
+  const indexed = !!savedTopic.topicId && !!(savedTopic.current || item.canReadRichHistory)
+  const checked = !indexed || !!savedTopic.current && !savedTopic.current.busy && !savedTopic.current.error
   useLayoutEffect(() => () => {
     if (reading.current) memory?.remember(key, { ...reading.current, stream: mainAnchor.current, thread: threadAnchor.current })
   }, [memory, key, mainAnchor, threadAnchor])
@@ -231,16 +250,17 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
     const target = savedTopic.referenceTarget
     const reference = target && threadAnchor.current && (threadAnchor.current.id === target.parentId ||
       threadAnchor.current.id === target.threadId)
+    const missingReply = !reference && threadAnchor.current && !active?.rows.some(row => row.id === threadAnchor.current?.id)
     const pending = mainAnchor.current && !paged.has(mainAnchor.current.id) ||
       filteredHit.current && !paged.has(filteredHit.current) ||
-      selected && (!active || !reference && threadAnchor.current && !active.rows.some(row => row.id === threadAnchor.current?.id))
+      selected && (!active || !indexed && missingReply)
     if (!pending || page.next === null) {
       filteredHit.current = undefined
       seek.current = undefined
       pause(false)
       if (selected && !active) select(undefined)
       if (mainAnchor.current && !messages.some(row => row.id === mainAnchor.current?.id)) stream.latest()
-      if (!reference && threadAnchor.current && !active?.rows.some(row => row.id === threadAnchor.current?.id)) thread.latest()
+      if (missingReply && checked) thread.latest()
       return
     }
     const last = seek.current
@@ -249,7 +269,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
     if (pages && last?.after === page.next) return
     seek.current = { first: page.items[0], after: page.next, pages: pages + 1 }
     page.more()
-  }, [hidden, expired, page.items, page.next, page.busy, page.error, selected, active, paged, messages, scan.running, savedTopic.referenceTarget])
+  }, [hidden, expired, page.items, page.next, page.busy, page.error, selected, active, indexed, checked, paged, messages, scan.running, savedTopic.referenceTarget])
 
   useLayoutEffect(() => {
     if (selected && trigger.current) back.current?.focus({ preventScroll: true })
@@ -270,8 +290,9 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
     if (!hidden && !inResults && !page.busy && !page.error && page.next !== null && !folded && view.scrollTop < 72) page.more()
   }
 
-  const previews = !hidden && !anchor && autoImages(item)
-  return <MessageMediaScope previewRevision={item.revision} autoImages={previews} source={item.source} revision={mediaRevision(item)} rows={rows}><div className="hi-timeline" data-thread={!!active}>
+  const previews = !hidden && !refreshing && !anchor && autoImages(item)
+  return <ReadingVisible.Provider value={!hidden && !refreshing}>
+    <MessageMediaScope previewRevision={item.revision} autoImages={previews} source={item.source} revision={mediaRevision(item)} rows={rows}><div className="hi-timeline" data-thread={!!active} data-refreshing={refreshing || undefined}>
     <div className="hi-stream" onKeyDown={e => {
       if (e.nativeEvent.isComposing || e.defaultPrevented || e.key !== 'Escape' || (!filtering && !active)) return
       e.preventDefault()
@@ -354,4 +375,5 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
       </div>
     </aside>}
   </div></MessageMediaScope>
+  </ReadingVisible.Provider>
 }

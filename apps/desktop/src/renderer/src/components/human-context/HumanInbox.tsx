@@ -67,24 +67,25 @@ function ConversationRow({ row, selected, disambiguate, account, choose, collect
 
 export function HumanInbox({ active = true }: { active?: boolean }) {
   const navigation = useContext(SettingsNavigation)
-  const list = useInboxPages(readSources)
+  const [find, discover] = useState(false)
+  const wasActive = useRef(active)
+  const returning = active && !wasActive.current
+  const hidden = !active || returning || find
+  const list = useInboxPages(readSources, hidden)
   const [filter, search] = useState('')
   const [selected, choose] = useState<Conversation>()
   const key = selected && sourceKey(selected.source)
   const [manage, settings] = useState<string>()
-  const [find, discover] = useState(false)
   const [across, searchChats] = useState<{ query: string; origin: HTMLElement }>()
   const { receipts, remember, collectPage, pause, refresh } = useConversationCollection()
   const [refreshKey, recheck] = useState(0)
-  const [stale, markStale] = useState<Conversation>()
-  const [lookup, check] = useState<Conversation>()
+  const [lookup, check] = useState<{ row: Conversation; failed?: boolean }>()
   const pinned = selected && list.next && !list.items.some(row => sourceKey(row.source) === key) ? selected : undefined
   const pending = useRef<{ previous: Conversation[]; accept(): void } | undefined>(undefined)
-  function refreshLocal() {
-    pending.current = { previous: list.items, accept: () => refresh('manual') }
+  function refreshLocal(mode: 'manual' | 'live') {
+    pending.current = { previous: list.items, accept: () => refresh(mode) }
     // A collection receipt may be newer than the row first selected.
     choose(current)
-    markStale(undefined)
     check(undefined)
     list.refresh()
     recheck(key => key + 1)
@@ -126,9 +127,10 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     })
     return () => { release(); clearTimeout(timer) }
   }, [active])
-  const wasActive = useRef(active)
-  useEffect(() => {
-    if (active && !wasActive.current) refreshLocal()
+  // Resume the visible task after scheduling its single refresh. Returning
+  // to this surface does not dismiss a receipt that arrived while away.
+  useLayoutEffect(() => {
+    if (returning) refreshLocal('live')
     wasActive.current = active
   }, [active])
   useEffect(() => {
@@ -136,20 +138,20 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     if (!request || request.previous === list.items) return
     pending.current = undefined
     request.accept()
-    check(pinned)
+    check(pinned && { row: pinned })
   }, [list.items, pinned])
   // The exact source owns this read. Other pages can finish in parallel
   // without retiring it. A directory row for this source supersedes it.
   useEffect(() => {
-    if (!pinned || lookup !== pinned) return
+    if (hidden || !pinned || lookup?.row !== pinned || lookup.failed) return
     let current = true
-    void readConversation(pinned.source).then(item => {
+    void readConversation(pinned.source).catch(() => undefined).then(item => {
       if (!current) return
       if (item) choose(item)
-      else markStale(pinned)
-    }, () => { if (current) markStale(pinned) })
+      check(item ? undefined : { row: pinned, failed: true })
+    })
     return () => { current = false }
-  }, [lookup, pinned])
+  }, [hidden, lookup, pinned])
   const [memory] = useState(createReadingMemory)
   const drafts = useRef(new Map<string, DateDraft>())
   const rows = useMemo(() => {
@@ -194,8 +196,8 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     return !needle || [displayName, source.accountId, source.channelId, humanConnectorName(source.adapterId),
       previewAuthor(row), latest && preview(latest)].some(value => value?.toLowerCase().includes(needle))
   })
-  const scope = active && (needle || platform) ? JSON.stringify([platform, needle]) : ''
-  const scan = useEarlierPages(list, { scope, count: visible.length, limit: 5 })
+  const scope = needle || platform ? JSON.stringify([platform, needle]) : ''
+  const scan = useEarlierPages(list, { scope, count: visible.length, limit: 5 }, hidden)
   // One automatic walk per settled filter. Paging, retry and stop never rearm it.
   const tried = useRef('')
   const begin = useEffectEvent(() => {
@@ -203,7 +205,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     scan.start()
   })
   useEffect(() => { tried.current = '' }, [scope])
-  const ready = !!scope && !visible.length && !!list.next && !list.busy && !list.error
+  const ready = !hidden && !!scope && !visible.length && !!list.next && !list.busy && !list.error
   useEffect(() => {
     if (!ready || tried.current === scope) return
     const timer = setTimeout(begin, 250)
@@ -212,7 +214,10 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const status = key ? receipts.get(key) : undefined
   const current = rows.find(item => sourceKey(item.source) === key) ?? selected
   const collecting = status?.state === 'collecting'
-  const collected = status?.state === 'saved' || !!status && !collecting && current?.revision !== selected?.revision
+  // A receipt may keep its feedback after the directory takes over the row.
+  const receipt = status?.item
+  const collected = !!receipt && !collecting && (status.state === 'saved' || receipt.revision !== selected?.revision)
+  const readingRevision = collected ? receipt.revision : status?.readingRevision
   useEffect(() => { flushHistory(true) }, [key, collecting])
   const isDocument = current?.source.adapterId === larkDocument.id
   const failedPage = current?.enabled && current.issue
@@ -271,7 +276,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
       <header className="hi-tools hi-titlebar">
         <h2><SemanticIcon name="object.human-context" size={18} aria-hidden="true" />Human Context</h2>
         <button type="button" aria-label="Refresh conversations" title="Refresh local history" className="icon-button"
-          disabled={list.busy} onClick={refreshLocal}>
+          disabled={list.busy} onClick={() => refreshLocal('manual')}>
           <SemanticIcon name="action.refresh" size={15} />
         </button>
       </header>
@@ -321,7 +326,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
         </Button>}
       </div>
     </aside>
-    {across && <SavedChatSearch initial={across.query} conversations={rows} active={active && !find}
+    {across && <SavedChatSearch initial={across.query} conversations={rows} active={!hidden}
       backLabel={current ? 'Back to chat' : 'Back to conversations'} close={() => {
         returnTo.current = across.origin
         searchChats(undefined)
@@ -377,10 +382,10 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           </Button>}
         </div>}
       </div>
-      {(stale === current || status?.refreshed === null) && <p className="hi-receipt" role="alert">
+      {(lookup?.failed && lookup.row === current || status?.refreshed === null) && <p className="hi-receipt" role="alert">
         Could not refresh this conversation’s settings. <Button onClick={() => {
           if (status?.item) remember({ ...status, item: status.item })
-          else refreshLocal()
+          else check({ row: current })
         }}>Retry</Button>
       </p>}
       {collecting ? <p className="hi-receipt" role="status">Collecting… {status.message}</p> : <>
@@ -405,8 +410,8 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           })
         }} />}
       <div className="hi-reading-pane" hidden={manage === key}>
-        <MessageTimeline key={key} memory={memory} item={current} refreshKey={refreshKey} liveKey={liveKey} progressKey={status?.progressKey}
-          hidden={!active || find || !!across || manage === key}
+        <MessageTimeline key={key} memory={memory} item={current} refreshKey={refreshKey} liveKey={liveKey} readingRevision={readingRevision}
+          hidden={hidden || !!across || manage === key}
           searchAll={(query, origin) => searchChats({ query, origin })}
           collected={collected} collecting={collecting}
           onImport={canImport ? () => settings(key) : undefined} />

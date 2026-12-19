@@ -11,7 +11,7 @@ type Receipt = {
   state: 'collecting' | 'failed' | 'saved' | 'opened'
   policyConfirmed?: boolean
   refreshed?: Conversation | null
-  progressKey?: number | undefined
+  readingRevision?: string
 }
 
 export function useConversationCollection() {
@@ -43,7 +43,7 @@ export function useConversationCollection() {
     remember({ item, message: '', state: 'collecting' })
     let confirmed = item
     let received = 0, written = 0, pages = 0
-    let progressKey: number | undefined
+    let published = { revision: item.revision, written: 0 }
     let nextRefresh = 0
     const progress = () => pages ? pages + (pages === 1 ? ' page' : ' pages') + ' · ' + written + ' saved. ' : ''
     const enable = choice.keepText && item.retention === 'metadata'
@@ -91,11 +91,11 @@ export function useConversationCollection() {
         // Show the first confirmed write immediately. The final receipt always
         // refreshes the reader, even when a burst of pages fits between reads.
         const now = performance.now()
-        if (written > (progressKey ?? 0) && now >= nextRefresh) {
-          progressKey = written
+        if (written > published.written && now >= nextRefresh) {
+          published = { revision: updated.revision, written }
           nextRefresh = now + 2000
         }
-        remember({ item: updated, message: pages + (pages === 1 ? ' page · ' : ' pages · ') + counts, state: 'collecting', progressKey })
+        remember({ item: updated, message: pages + (pages === 1 ? ' page · ' : ' pages · ') + counts, state: 'collecting', readingRevision: published.revision })
       }
       // Paused during the policy write. No first page owns the dates yet.
       remember({ item: confirmed, message: 'Import paused before collection started. Your dates are still available.', state: 'opened' })
