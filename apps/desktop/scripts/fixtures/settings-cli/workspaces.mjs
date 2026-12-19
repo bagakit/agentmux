@@ -80,7 +80,7 @@ export function workspaceSettingsProof({ probe, desktopRoot, root, command, conf
       const buttons=slot?.querySelectorAll('.launch-terminal__claim[data-agentmux-session-id]');
       const ids=JSON.parse(localStorage.getItem('agentmux-workbench-v1')).state.unclaimedTerminalSessionIds;
       if(buttons?.length!==1||!Array.isArray(ids))return false;
-      const id=buttons[0].dataset.agentmuxSessionId;return ids.includes(id)?{claimSessionId:id,unclaimedTerminalSessionIds:ids}:false
+      const id=buttons[0].dataset.agentmuxSessionId;return ids.includes(JSON.stringify([${JSON.stringify(record.hostId)},id]))?{claimSessionId:id,unclaimedTerminalSessionIds:ids}:false
     })()`))
     const previewId = observedPreview.claimSessionId
     assert.equal(typeof previewId, 'string'); assert.ok(previewId.length > 0)

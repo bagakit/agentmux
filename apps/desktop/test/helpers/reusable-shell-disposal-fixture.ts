@@ -37,7 +37,8 @@ export async function initializeDisposal(path: string, snapshot?: () => Promise<
   vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
   vi.spyOn(api.sessions, 'snapshot').mockImplementation(snapshot ?? (async () => ({ sessions: [], timelines: {}, recoveryCandidates: [] })))
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
-  vi.spyOn(api.notesStorage, 'inspect').mockResolvedValue({ directory: path + '/notes', catalogPath: path + '/notes/notebooks.json', resourceChanges: [], directoryChanges: [], operation: null })
+  vi.spyOn(api.notesStorage, 'inspect').mockResolvedValue({ directory: path + '/notes', catalogPath: path + '/notes/notebooks.json', resourceChanges: [], directoryChanges: [], operation: null,
+    coverage: { resourceChanges: 'retained-committed-operations', directoryChanges: 'retained-committed-operations', conversionIssues: 'latest-directory-observation' } })
   vi.spyOn(api.spatial, 'read').mockImplementation(() => spatial.read())
   vi.spyOn(api.spatial, 'commit').mockImplementation(input => spatial.commit(input))
   vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => spatial.subscribe(listener))

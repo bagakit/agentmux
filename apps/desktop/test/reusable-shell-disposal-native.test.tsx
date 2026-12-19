@@ -10,6 +10,8 @@ import { headlessFixture, until } from '../../../packages/core/test/helpers/head
 import { bridge, owningBridge } from './helpers/first-execution-ipc-bridge'
 import { initializeDisposal, disposalConfig, disposalTarget, removeOpeningPresentation } from './helpers/reusable-shell-disposal-fixture'
 import { useAppStore } from '../src/renderer/src/store'
+import { terminalExecutionKey } from '../src/renderer/src/lib/session-state'
+import { unwrapSessionStopReply } from '../src/shared/session-stop-result'
 import { warmCandidates } from './helpers/reusable-shell-candidates'
 import { api } from '../src/renderer/src/lib/api'
 import { ScratchTopics } from '../src/main/scratch-topics'
@@ -39,7 +41,7 @@ it('actual initialize dispose preserves original claimed Native Runs and still s
   const client = await scope.client(), config = disposalConfig(scope.root)
   owner = await owningBridge({ client: client as never, store: new AgentMuxFileAgentSessionStore(join(scope.root, 'sessions.json')), config, scratchTopics: new ScratchTopics() })
   vi.spyOn(api.sessions, 'refresh').mockImplementation(async control => await owner!.runtime.refresh(control, config))
-  const stop = vi.spyOn(api.sessions, 'stop').mockImplementation(control => bridge.api!.sessions.stop(control))
+  const stop = vi.spyOn(api.sessions, 'stop').mockImplementation(async (...args) => unwrapSessionStopReply(await bridge.api!.sessions.stop(...args)))
   let delayReply = false, arrived: SessionSnapshot | undefined, release: (() => void) | undefined
   const requests: TerminalLaunchInput[] = [], preserved: { request: { createOperationId: string; workspacePath: string }; runId: string; pid: number }[] = []
   const callbacks: Record<string, unknown>[] = []
@@ -86,7 +88,7 @@ it('actual initialize dispose preserves original claimed Native Runs and still s
       ;(release as (() => void) | undefined)?.(); await held.ready
       await vi.waitFor(() => expect(stop.mock.calls.slice(stopBefore).map(([control]) => control)).toEqual([session.control]))
       const ended = await until(() => client.readRunReplay({ runId: before.runId }), result => result.run.state !== 'running', 'never-claimed real Native Run stopped')
-      await vi.waitFor(() => expect(useAppStore.getState().unclaimedTerminalSessionIds).not.toContain(session.id))
+      await vi.waitFor(() => expect(useAppStore.getState().unclaimedTerminalSessionIds).not.toContain(terminalExecutionKey(session.hostId, session.id)))
       callbacks.push({ phase, actualInitializeDisposeExecuted: true, request, before, afterCallback: ended.run, stopCalls: 1 })
     }
   }

@@ -1,13 +1,19 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ScratchTopics } from '@agentmux/host/mote-resources'
+import { connectTopicOwner } from './helpers/topic-owner'
 import { createWorkspaceLayout } from '@agentmux/layout'
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({ session }: any) => <div data-warm-run={session.id} /> }))
 import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
 import { api } from '../src/renderer/src/lib/api'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../src/renderer/src/store'
+import { terminalExecutionKey } from '../src/renderer/src/lib/session-state'
 import { warmCandidates } from './helpers/reusable-shell-candidates'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
@@ -105,7 +111,7 @@ it.each(['closed', 'replaced'] as const)('late warm success preserves its Run wh
   expect(warmCandidates(_hygiene_fixturePath("repo"))[0]?.session?.id).toBe('original')
   expect(warmCandidates(_hygiene_fixturePath("repo"))[0]?.creation?.request).toEqual(originalRequest)
   expect(warmCandidates(_hygiene_fixturePath("repo"))[0]?.claimToken).toBeUndefined()
-  expect(useAppStore.getState().unclaimedTerminalSessionIds).toContain('original')
+  expect(useAppStore.getState().unclaimedTerminalSessionIds).toContain(terminalExecutionKey('local', 'original'))
   if (mode === 'closed') expect(useAppStore.getState().tabs.first).toBeUndefined()
   else expect(useAppStore.getState().tabs.first?.regions['first-region']).toMatchObject({ sessionId: 'replacement' })
   expect(stop).not.toHaveBeenCalled()
@@ -145,28 +151,30 @@ it('an unavailable exact target refuses this opening without consuming or stoppi
 
 it('the actual ordinary Topic creation opens independently while another Region claims the warm request', async () => {
   const config = useAppStore.getState().config!
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'terminal-topic-')))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const workspace = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', name: 'Topics', path: join(root, '.agentmux/scratch'), kind: 'folder' as const }
+  await mkdir(workspace.path, { recursive: true })
   const first = createWorkbenchTab('first', { regionId: 'first-region', kind: 'launcher', workspaceId: SCRATCH_WORKSPACE_ID })
-  useAppStore.setState({ config: { ...config, workspaces: [{ id: SCRATCH_WORKSPACE_ID, hostId: 'local', name: 'Topics', path: _hygiene_fixturePath("topics"), kind: 'folder' }] },
+  useAppStore.setState({ config: { ...config, workspaces: [workspace] },
     activeWorkspaceId: SCRATCH_WORKSPACE_ID, tabs: { first }, layouts: { [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('group', ['first']) },
     scratchTopicSnapshots: {}, spaceZoneBindings: {}, topicCategories: [], workbenchSpaceSelection: null })
-  // The controlled filesystem port writes the same requested Topic; createScratchTopic,
-  // spatial addressing and its promoteWarmTerminal consumer are production owners.
-  vi.spyOn(api.spatial, 'read').mockResolvedValue({ revision: 1, graph: { spaces: [], zones: [], tabs: [], regions: [], bindings: [], layouts: {}, tabLayouts: {}, resources: {} } } as never)
-  const create = vi.spyOn(api.topics, 'call').mockImplementation(async (_method, input: any) => {
-    await api.scratch.ensureTopic(SCRATCH_WORKSPACE_ID, input.topicId); return {} as never
-  })
+  const owner = new ScratchTopics()
+  const { create } = connectTopicOwner(root, workspace, owner)
+  vi.spyOn(api.scratch, 'readTopic').mockImplementation((_workspace, topicId) => owner.read(workspace, topicId))
   const receipt = pending<any>()
   const launch = vi.spyOn(api.sessions, 'launchTerminal').mockImplementationOnce(() => receipt.promise)
-    .mockResolvedValue({ ...shell('topic-B'), workspacePath: _hygiene_fixturePath("topics") } as never)
+    .mockImplementation(async request => ({ ...shell('topic-B'), workspacePath: request.workspacePath }))
   useAppStore.getState().prewarmTerminal(SCRATCH_WORKSPACE_ID, 'region:first-region')
   const A = useAppStore.getState().promoteWarmTerminal('group', target)
   const topic = await useAppStore.getState().createScratchTopic()
   const tab = Object.values(useAppStore.getState().tabs).find(one => one.topicId === topic.id)!
   expect(create).toHaveBeenCalledOnce()
   expect(Object.values(tab.regions)).toEqual([expect.objectContaining({ sessionId: 'topic-B', phase: 'attached' })])
-  expect(launch.mock.calls[1]![0]).toMatchObject({ hostId: 'local', workspacePath: _hygiene_fixturePath("topics") })
+  expect(topic.physicalDirectoryPath).toBeTruthy()
+  expect(launch.mock.calls[1]![0]).toMatchObject({ hostId: 'local', workspacePath: topic.physicalDirectoryPath })
   expect(launch.mock.calls[1]![0].createOperationId).not.toBe(launch.mock.calls[0]![0].createOperationId)
-  receipt.resolve({ ...shell('A'), workspacePath: _hygiene_fixturePath("topics") }); await A
+  receipt.resolve({ ...shell('A'), workspacePath: workspace.path }); await A
   expect(useAppStore.getState().tabs.first?.regions['first-region']).toMatchObject({ sessionId: 'A', phase: 'attached' })
 })
 
