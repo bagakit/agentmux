@@ -1223,6 +1223,8 @@ it('Focus replies derive a cited summary through an existing Agent and resolve o
   await chooseField(existingField(), JSON.stringify(['local', 'core-second']))
   await editQuery(document.querySelector<HTMLTextAreaElement>('.agent-task-review textarea')!, 'Compare costs and cite every source.')
   await submitTask()
+  await waitReplies(() => expect(useAppStore.getState().agentSteerQueues.second?.length,
+    document.querySelector('.material-form [role=alert]')?.textContent ?? 'waiting for admission').toBe(1))
   const state = useAppStore.getState()
   const entry = state.agentSteerQueues.second?.[0]
   expect(entry?.text).toContain('Compare costs and cite every source.')
@@ -1243,4 +1245,120 @@ it('Focus replies derive a cited summary through an existing Agent and resolve o
     source: { kind: 'native', providerId: 'codex', nativeSessionId: 'native-core-other', recordId: 'answer-core-other' } }, 'local')
   await click('[aria-label="Back to replies"]')
   await click('[aria-label="Close replies"]')
+}, 16000)
+
+async function beginMaterials() {
+  const fixture = await replyFixture()
+  await waitReplies(() => expect(document.querySelector('.focus-replies')?.textContent).toContain('2 of 2 replied'))
+  await click('.focus-replies__actions button:last-child')
+  return fixture
+}
+
+async function materialAction(value: string) {
+  await act(async () => {
+    const select = document.querySelector<HTMLSelectElement>('[aria-label="Derived action"]')!
+    select.value = value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+}
+
+it('Derive inputs freeze numbering per step and reopen the exact parent without forwarding ancestors', async () => {
+  await beginMaterials()
+  await click('[aria-label="Move input 2 up"]')
+  await materialAction('cross-review')
+  await chooseField(existingField(), JSON.stringify(['local', 'core-second']))
+  await submitTask()
+  await waitReplies(() => expect(document.querySelector('[data-derive-again]')).toBeTruthy())
+  const round = () => useAppStore.getState().focusQueryRounds[0]!
+  const previous = round().summary!
+  expect(previous.inputs.map(i => i.agent.sid)).toEqual(['core-other', 'core-first'])
+  expect(previous.actionId).toBe('cross-review')
+  expect(previous.recipient.reply).toBeTruthy()
+  expect(document.querySelector('.citation-missing')?.textContent).toContain('[9]')
+  await click('[data-derive-again]')
+  expect(document.querySelectorAll('.material-form ol li')).toHaveLength(1)
+  expect(document.querySelector('.material-previous .citation-missing')?.textContent).toContain('[9]')
+  expect(document.querySelector<HTMLInputElement>('.material-question input')?.checked).toBe(false)
+  await click('.material-previous .material-add')
+  await waitReplies(() => expect(document.querySelectorAll('.material-form ol li')).toHaveLength(2))
+  await click('[aria-label="Remove input 2"]')
+  await chooseField(existingField(), JSON.stringify(['local', 'core-first']))
+  await submitTask()
+  await waitReplies(() => expect(round().summary?.id).not.toBe(previous.id))
+  const entry = useAppStore.getState().agentSteerQueues.first?.find(row => row.operationId === round().summary?.id)
+  expect(entry?.text).toContain('Check availability [1]')
+  expect(entry?.text).not.toMatch(/Evidence from|Where are the risks/)
+  expect(entry?.focusTask).toBeUndefined()
+  expect(round().history).toEqual([previous])
+  expect(round().summary?.inputs).toMatchObject([{ kind: 'excerpt', resultId: previous.id, location: previous.recipient.reply }])
+  await waitReplies(() => expect(round().summary?.recipient.reply).toBeTruthy())
+  await click('[aria-label="Close replies"]')
+  const persist = useAppStore.persist.getOptions(), state = useAppStore.getState()
+  const saved = JSON.parse(JSON.stringify(persist.partialize!(state)))
+  expect(JSON.stringify(saved.focusQueryRounds)).not.toMatch(/Evidence from|Check availability/)
+  const restored = persist.merge!(saved, { ...state, focusQueryRounds: [] }).focusQueryRounds
+  expect(restored).toEqual(state.focusQueryRounds)
+  saved.focusQueryRounds[0].summary.inputs[0].resultId = round().summary!.id
+  expect(persist.merge!(saved, state).focusQueryRounds[0]?.summary?.id).toBe(previous.id)
+  await act(async () => useAppStore.setState({ focusQueryRounds: restored }))
+  await click('[aria-label="Query history"]')
+  await waitReplies(() => expect(document.querySelector('[data-derive-again]')).toBeTruthy())
+  await click('.result-sources summary')
+  await click('.result-sources button')
+  await waitReplies(() => expect(document.querySelector('.focus-digest strong')?.textContent).toContain('Cross-review'))
+  await waitReplies(() => expect(document.querySelector('[aria-label="View source [1]"]')).toBeTruthy())
+  await click('[aria-label="View source [1]"]')
+  expect(document.querySelector('.focus-replies__compare p')?.textContent).toBe('Evidence from core-other')
+}, 20000)
+
+it('Derive inputs distinguish two replies by one author, preserve drafts and reject a changed original', async () => {
+  const { history } = await beginMaterials()
+  await click('[aria-label="Remove input 2"]')
+  await materialAction('compare-versions')
+  await editQuery(document.querySelector<HTMLTextAreaElement>('.material-form textarea')!, 'My comparison')
+  await click('.material-heading button:last-child')
+  await chooseField(document.querySelector<HTMLButtonElement>('.material-picker .existing-agent-field button')!, JSON.stringify(['local', 'core-first']))
+  await waitReplies(() => expect(document.querySelector('.material-picker')?.textContent).toContain('Unrelated later turn'))
+  const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('.material-picker .material-add'))
+  await act(async () => buttons.find(button => button.textContent?.includes('Unrelated later turn'))!.click())
+  expect(document.querySelector('.material-derive h2 + p')?.textContent).toContain('2 inputs · 1 Agent')
+  await materialAction('cross-review')
+  expect(document.querySelector('.material-form [role=status]')?.textContent).toContain('two different Agents')
+  await materialAction('compare-versions')
+  await chooseField(existingField(), JSON.stringify(['local', 'core-second']))
+  expect(document.querySelector<HTMLTextAreaElement>('.material-form textarea')!.value).toBe('My comparison')
+  const before = history.getMockImplementation()!
+  history.mockImplementation(async (...args) => ({ ...await before(...args), items: [] }))
+  await submitTask()
+  await waitReplies(() => expect(document.querySelector('.material-form [role=alert]')).toBeTruthy())
+  expect(useAppStore.getState().agentSteerQueues.second?.length ?? 0).toBe(0)
+  expect(document.querySelector<HTMLTextAreaElement>('.material-form textarea')!.value).toBe('My comparison')
+  history.mockImplementation(before)
+  await submitTask()
+  await waitReplies(() => expect(useAppStore.getState().focusQueryRounds[0]?.summary?.actionId).toBe('compare-versions'))
+  const output = useAppStore.getState().agentSteerQueues.second?.[0]?.text
+  expect(output).toContain('My comparison')
+  expect(output).toContain('Unrelated later turn')
+  expect(output).not.toContain('Evidence from core-other')
+}, 20000)
+
+it('Derive inputs grant reading only for an explicitly added reference in a mixed action', async () => {
+  await beginMaterials()
+  await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, agentDerivedActions: {
+    actions: [{ id: 'audit', base: 'new-agent', label: 'Audit', instruction: 'Inspect the reference.', sourceCount: 'multiple',
+      inputConditions: { scope: 'mixed', minItems: 2, maxItems: 2 } }] } } })))
+  await click('[aria-label="Remove input 2"]')
+  await materialAction('custom:audit')
+  await click('.material-heading button:last-child')
+  await chooseField(document.querySelector<HTMLButtonElement>('.material-picker .existing-agent-field button')!, JSON.stringify(['local', 'core-other']))
+  await waitReplies(() => expect(document.querySelector<HTMLButtonElement>('.material-picker .material-add')?.disabled).toBe(false))
+  await click('.material-picker .material-add')
+  expect(document.querySelector('.reply-material')?.textContent).toContain('Includes conversation access')
+  await chooseField(existingField(), JSON.stringify(['local', 'core-second']))
+  await submitTask()
+  await waitReplies(() => expect(useAppStore.getState().focusQueryRounds[0]?.summary?.actionId).toBe('custom:audit'))
+  const entry = useAppStore.getState().agentSteerQueues.second?.[0]
+  expect(entry?.text).toContain('Evidence from core-first')
+  expect(entry?.text).not.toContain('Evidence from core-other')
+  expect(entry?.focusTask?.selection).toEqual({ kind: 'members', references: [{ hostId: 'local', contextId: 'other' }] })
 }, 16000)

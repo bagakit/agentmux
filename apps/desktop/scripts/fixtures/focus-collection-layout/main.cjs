@@ -6,6 +6,9 @@ const result={schema:selectionMode?'agentmux.focus-selection-menu-scene-actual.v
 let win
 app.whenReady().then(async()=>{try{
   win=new BrowserWindow({width:1200,height:960,useContentSize:true,show:false,webPreferences:{...(headingMode?{preload:path.join(root,'avatar-preload.cjs')}:{}),contextIsolation:true,sandbox:true,nodeIntegration:false,backgroundThrottling:false}})
+  if (selectionMode) win.webContents.on('console-message', (_event, level, message) => {
+    if (level >= 3) console.error(message)
+  })
   await win.loadFile(html,{query:{proofMode:sceneMode}});win.webContents.debugger.attach('1.3');await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true})
   const read=source=>win.webContents.executeJavaScript(source)
   async function until(label,predicate){const end=Date.now()+12000;do{if(await predicate())return;await new Promise(done=>setTimeout(done,30))}while(Date.now()<end);throw new Error('Private collection scene did not settle: '+label)}
@@ -325,9 +328,17 @@ app.whenReady().then(async()=>{try{
     await until('summary and exact citations',()=>read("document.querySelectorAll('.focus-digest .reply-link').length===2 && !!document.querySelector('.focus-digest [role=status]')"))
     assert.deepEqual(await read("collectionProof.facts().submissions.map(s=>s.id)"),['task1','task5','task2','task3','task6','task4'])
     await shot('cited-summary-dark.png','Two verified citations and one unsupported reference')
+    await click('[data-derive-again]')
+    await until('one previous result selected',()=>read("document.querySelectorAll('.material-form ol li').length===1"))
+    await shot('derive-again-dark.png','Review the earlier result separately from this draft')
+    await escape()
     await resize(360)
     await read("collectionProof.theme('light', 'graphite')")
     await shot('cited-summary-light-360.png','Summary and recipients in a narrow window')
+    await click('[data-derive-again]')
+    await until('narrow new draft',()=>read("!!document.querySelector('.material-previous')"))
+    await shot('derive-again-light-360.png','Inspect collapsed evidence and the single new input')
+    await escape()
     await click('.focus-digest .reply-link')
     await until('citation restores the correct original answer',()=>read("document.querySelector('.focus-replies__compare')?.textContent.includes('登录流程')"))
     await shot('original-reply-light-360.png','Original author, text and conversation link after opening citation 1')
