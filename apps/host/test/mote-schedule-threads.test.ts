@@ -1047,7 +1047,7 @@ it.each(['schedule','hook'] as const)('restores a Core-owned %s wait after Run e
     const submit = vi.spyOn(instance.client,'submitAgentPrompt').mockImplementationOnce((input,context) => {
       const status = vi.mocked(instance.inner.kernel.status as (id:string)=>Promise<ReturnType<typeof instance.run>>)
       status.mockResolvedValueOnce(instance.run(original.run.runId)).mockImplementation(async id => id === original.run.runId
-        ? {...instance.run(id),state:{type:'exited',exitCode:0,signal:null}} : instance.run(id))
+        ? {...instance.run(id),state:{type:'exited',code:0,signal:null}} : instance.run(id))
       return send(input,context)
     })
     await check(0)

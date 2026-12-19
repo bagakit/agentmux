@@ -192,7 +192,7 @@ it('protects existing summaries and withdrawals before a Hook epoch read settles
   const changes = vi.fn()
   const stop = new AbortController()
   sample.host.owner.watch(changes,() => {},stop.signal)
-  const events = [message('new'),{...shared,automationEvent:'mention' as const},
+  const events: ContextSignal[] = [message('new'),{...shared,automationEvent:'mention'},
     {...removed,text:'',deleted:true},{...edited,text:'corrected',edited:true,updatedAt:edited.at+1}]
   page(events)
   const collecting = poll()
