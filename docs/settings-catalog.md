@@ -60,19 +60,31 @@ Page Hosting、Runtime & Isolation 和 Page Library 分别定位同一页的服�
 | --- | --- | --- | --- |
 | Capsule | 独立服务状态与明确启停、新建默认、受管根及页面目录；导入静态／构建／SPA 内容，打开同一 Browser、复制对象链接与修改准确页面。停服务保留内容和草稿；更改默认或新建根不迁移旧页或改其权限。 | 同一 Core 的 `amux capsule runtime inspect`、`amux capsule runtime start`、`amux capsule runtime stop`、`amux capsule config inspect`、`amux capsule config update` 及原页面／操作命令；不新增 AppConfig scalar。 | [设置模块](../apps/desktop/src/renderer/src/components/settings/modules/capsule.tsx)、[服务管理](../apps/desktop/src/renderer/src/components/settings/CapsuleRuntimeSettings.tsx)、[页面编辑](../apps/desktop/src/renderer/src/components/settings/CapsuleSettingsPane.tsx)、[领域合同](design/behavior/local-page-hosting.md#settings-与页面级配置) |
 
-### Extensions
+### Toolkit
 
-在 Toolkit Library 中选择以下工具。
+在 [Toolkit](design/behavior/settings-and-observation.md#toolkit-与官方-performance-工具) 中直接选择 Performance、Mobile shortcut、Agent observation、[Automation](#automation) 或 Custom。底栏工具的 Configure 打开相应页面。
 
-| 页面或 Toolkit Library 内的对象 | 可修改内容 | CLI 范围 | 字段与执行 owner |
+| 页面或 Custom 工具 | 可修改内容 | CLI 范围 | 字段与执行 owner |
 | --- | --- | --- | --- |
-| 官方 Performance | 状态栏显示开关、样式、各资源指标开关与网卡选择；资源结果为只读观测，官方脚本不可编辑。 | `amux settings inspect toolkit.performance`；`amux system metrics get`、`amux system metrics watch` 提供原观测事实，`toolkit` 提供工具读取与操作。 | [UI](../apps/desktop/src/renderer/src/components/settings/BuiltinPerformanceSettings.tsx)、[偏好字段](../apps/desktop/src/shared/toolkit-preferences.ts)、[Main scalar](../apps/desktop/src/main/settings/modules/toolkit.ts)、[执行 owner](../apps/desktop/src/main/toolkit-owner.ts) |
-| 官方 Phone connection | 状态栏显示开关、样式与连接设备数；隐藏工具保留设备接入。官方脚本只读，设备管理转到 Preferences 的 Mobile。 | `amux settings inspect toolkit.mobileConnection`；设备操作见上文 Preferences 表。 | [UI](../apps/desktop/src/renderer/src/components/settings/BuiltinMobileConnectionSettings.tsx)、[偏好字段](../apps/desktop/src/shared/toolkit-preferences.ts)、[Main scalar](../apps/desktop/src/main/settings/modules/toolkit.ts) |
-| 官方 Agent observation | 状态栏开关。读数沿[底栏指标合同](design/behavior/settings-and-observation.md#toolkit-底栏指标)只读呈现。 | `amux settings inspect toolkit.agentObservation.enabled`。原始观察来自 `amux agent history --source native --host ID --session ID`。 | [工具](../apps/desktop/src/renderer/src/components/toolkit/AgentObservationToolkit.tsx)、[Main scalar](../apps/desktop/src/main/settings/modules/toolkit.ts) |
+| Performance | 状态栏显示开关、样式、各资源指标开关与网卡选择；资源结果为只读观测，官方脚本不可编辑。 | `amux settings inspect toolkit.performance`；`amux system metrics get`、`amux system metrics watch` 提供原观测事实，`toolkit` 提供工具读取与操作。 | [UI](../apps/desktop/src/renderer/src/components/settings/BuiltinPerformanceSettings.tsx)、[偏好字段](../apps/desktop/src/shared/toolkit-preferences.ts)、[Main scalar](../apps/desktop/src/main/settings/modules/toolkit.ts)、[执行 owner](../apps/desktop/src/main/toolkit-owner.ts) |
+| Mobile shortcut | 状态栏显示开关、样式与连接设备数；隐藏工具保留设备接入。官方脚本只读，设备管理转到 [Mobile](#mobile)。 | `amux settings inspect toolkit.mobileConnection`；设备操作见 [Mobile](#mobile)。 | [UI](../apps/desktop/src/renderer/src/components/settings/BuiltinMobileConnectionSettings.tsx)、[偏好字段](../apps/desktop/src/shared/toolkit-preferences.ts)、[Main scalar](../apps/desktop/src/main/settings/modules/toolkit.ts) |
+| Agent observation | 状态栏开关。读数沿[底栏指标合同](design/behavior/settings-and-observation.md#toolkit-底栏指标)只读呈现。 | `amux settings inspect toolkit.agentObservation.enabled`。原始观察来自 `amux agent history --source native --host ID --session ID`。 | [工具](../apps/desktop/src/renderer/src/components/toolkit/AgentObservationToolkit.tsx)、[Main scalar](../apps/desktop/src/main/settings/modules/toolkit.ts) |
 | 自定义 inline 工具 | 名称、图标、显示开关、样式与脚本指标、固定执行目录、主脚本及参数、动作按钮名称/脚本/参数；工具结果不作为偏好保存。 | `amux toolkit ls`、`amux toolkit inspect`、`amux toolkit create`、`amux toolkit update`、`amux toolkit delete`、`amux toolkit script`、`amux toolkit run`、`amux toolkit stop`、`amux toolkit action`、`amux toolkit watch`；资源写入支持各自的 expected 合同，不能用 scalar 任意路径修改。 | [工具编辑器](../apps/desktop/src/renderer/src/components/settings/ToolkitToolEditor.tsx)、[公共 Toolkit 类型](../packages/core/src/toolkit.ts)、[自定义执行 owner](../apps/desktop/src/main/toolkit-custom-owner.ts) |
 | 自定义本地扩展包 | 安装本地包目录，配置启用、显示样式、脚本指标、固定执行目录与参数；名称、图标、脚本和动作由可编辑的包文件提供。 | `amux toolkit install <ID> --path <DIRECTORY>`，以及原 Toolkit 查询、更新和执行命令；不是一次性复制脚本。 | [包编辑器](../apps/desktop/src/renderer/src/components/settings/ToolkitPackageEditor.tsx)、[包读取](../apps/desktop/src/main/toolkit-package.ts)、[本地扩展包合同](design/behavior/settings-and-observation.md#toolkit-本地扩展包) |
 
-Toolkit Library 的唯一[设置模块](../apps/desktop/src/renderer/src/components/settings/modules/toolkit.tsx)组合表中的工具入口。Auth 用量工具属于可编辑的本地用户包，业务逻辑在包文件中（用法见[包说明](../apps/desktop/resources/toolkit/auth/README.md)）；AgentMux 提供通用加载、配置、执行与结果能力，不把特定账户业务实现为固定设置。官方工具与自定义工具的边界见[Toolkit 行为合同](design/behavior/settings-and-observation.md#toolkit-与官方-performance-工具)。
+[底栏工具的设置模块](../apps/desktop/src/renderer/src/components/settings/modules/toolkit.tsx)分别注册三个内置工具与 Custom。Auth 用量工具属于可编辑的本地用户包，业务逻辑在包文件中（用法见[包说明](../apps/desktop/resources/toolkit/auth/README.md)）；AgentMux 提供通用加载、配置、执行与结果能力，不把特定账户业务实现为固定设置。官方工具与自定义工具的边界见[Toolkit 行为合同](design/behavior/settings-and-observation.md#toolkit-与官方-performance-工具)。
+
+#### Automation
+
+[分组与保存范围](design/behavior/settings-and-observation.md#automation-设置分组)由[同一个模块目录](../apps/desktop/src/renderer/src/components/settings/modules/automation.tsx)提供给设置导航和搜索。原 `automation` 直达 Schedules，原 `inapp-conversation` 直达 Messages 的 Conversation。每页只保存所编辑的字段。
+
+| 页面 | 可修改内容与管理动作 | CLI 范围 | 原 owner |
+| --- | --- | --- | --- |
+| Schedules | 新安排的默认时区。空值随系统时区。具体安排在 Agent 的 Progress 或 Mote 的 Calendar 管理。新建 Mote 安排时可以选专属 Thread、与其他自动化共用 Thread 或每次新建。 | `amux settings inspect automation`、`amux schedule --skill` | [默认与校验](../apps/desktop/src/shared/automation-preferences.ts)、[Host 调度](../apps/host/src/automation-owner.ts) |
+| Hooks | 按 Mote 和已授权会话分别设置[仅记入日历](design/behavior/motes-and-coordination.md#mote-安排日历)和自动执行。群消息、群中原生 @ 本人和收到私聊可单独启停，分别配置提示词、静默时间、最长等待和共享或专属 Thread。允许 Main 管理的权限独立，关闭会暂停由 Main 管理的规则。 | 本机用户使用 `amux automation hooks`、`amux automation hook`、`amux automation history`，参数见[命令手册](../packages/core/guides/modules/automation.md)。 | [事件规则与记录](../apps/host/src/automation-hooks.ts)、[设置页](../apps/desktop/src/renderer/src/components/settings/automation/AutomationHooksPane.tsx) |
+| Continuous Progress | 持续推进新任务的默认周期和 Prompt。 | `amux settings inspect automation`，时长用毫秒。 | [Main](../apps/desktop/src/main/settings/modules/automation.ts)、[默认值编辑](../apps/desktop/src/renderer/src/components/settings/automation/TaskDefaults.tsx) |
+| Continuation | 恢复后续行与 Provider 不支持中断识别时的 active 兜底。 | `amux settings inspect continuity.continuationEnabled`、`amux settings inspect continuity.activeInterruptionFallback` | [续行](../apps/desktop/src/renderer/src/components/settings/ContinuationSettingsPane.tsx)、[恢复政策](../packages/core/src/agent-session-recovery.ts) |
+| Check-in | 新安排的 quiet follow-up 默认策略。Quiet hours 与 Follow-up limits 分组显示，沿用同一份草稿和安排时区。 | `amux settings inspect automation` | [默认与校验](../apps/desktop/src/shared/automation-preferences.ts)、[Core quiet policy](../packages/core/src/agent-schedule.ts) |
 
 ### Mobile
 
@@ -185,18 +197,6 @@ Goals → Workflows 设置计划模板、评审者和派发限制。Goals 的常
 Agent Takeover Feedback 的默认与合法值沿原共用字段源码和实际 inspect 回执，旧配置缺席不触发重置。讨论框开关控制自动显示，手动消息入口与原草稿保留；实时模拟不连接真实 Browser／Agent／Run。
 
 Browser 工具栏的显隐在原 Browser 工作面的[工具栏偏好](../apps/desktop/src/renderer/src/components/BrowserToolbarPreferences.tsx)调整，不在 Settings Browser 页；使用 `amux settings inspect browser.toolbar` 查询当前可写项。名称和顺序归 [Browser 工具栏字段表](../apps/desktop/src/shared/browser-toolbar.ts)，Main 声明归上表的 Browser scalar。
-
-### Automation
-
-[分组与保存范围](design/behavior/settings-and-observation.md#automation-设置分组)由[同一个模块目录](../apps/desktop/src/renderer/src/components/settings/modules/automation.tsx)提供给设置导航和搜索。原 `automation` 直达 Schedules，原 `inapp-conversation` 直达 Messages 的 Conversation。每页只保存所编辑的字段。
-
-| 页面 | 可修改内容与管理动作 | CLI 范围 | 原 owner |
-| --- | --- | --- | --- |
-| Schedules | 新安排的默认时区。空值随系统时区。具体安排在 Agent 的 Progress 或 Mote 的 Calendar 管理。新建 Mote 安排时可以选专属 Thread、与其他自动化共用 Thread 或每次新建。 | `amux settings inspect automation`、`amux schedule --skill` | [默认与校验](../apps/desktop/src/shared/automation-preferences.ts)、[Host 调度](../apps/host/src/automation-owner.ts) |
-| Hooks | 按 Mote 和已授权会话分别设置[仅记入日历](design/behavior/motes-and-coordination.md#mote-安排日历)和自动执行。群消息、群中原生 @ 本人和收到私聊可单独启停，分别配置提示词、静默时间、最长等待和共享或专属 Thread。允许 Main 管理的权限独立，关闭会暂停由 Main 管理的规则。 | 本机用户使用 `amux automation hooks`、`amux automation hook`、`amux automation history`，参数见[命令手册](../packages/core/guides/modules/automation.md)。 | [事件规则与记录](../apps/host/src/automation-hooks.ts)、[设置页](../apps/desktop/src/renderer/src/components/settings/automation/AutomationHooksPane.tsx) |
-| Continuous Progress | 持续推进新任务的默认周期和 Prompt。 | `amux settings inspect automation`，时长用毫秒。 | [Main](../apps/desktop/src/main/settings/modules/automation.ts)、[默认值编辑](../apps/desktop/src/renderer/src/components/settings/automation/TaskDefaults.tsx) |
-| Continuation | 恢复后续行与 Provider 不支持中断识别时的 active 兜底。 | `amux settings inspect continuity.continuationEnabled`、`amux settings inspect continuity.activeInterruptionFallback` | [续行](../apps/desktop/src/renderer/src/components/settings/ContinuationSettingsPane.tsx)、[恢复政策](../packages/core/src/agent-session-recovery.ts) |
-| Check-in | 新安排的 quiet follow-up 默认策略。Quiet hours 与 Follow-up limits 分组显示，沿用同一份草稿和安排时区。 | `amux settings inspect automation` | [默认与校验](../apps/desktop/src/shared/automation-preferences.ts)、[Core quiet policy](../packages/core/src/agent-schedule.ts) |
 
 ### Cluster
 
