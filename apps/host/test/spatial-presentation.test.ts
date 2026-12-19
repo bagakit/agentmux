@@ -67,6 +67,45 @@ it('a local inventory cannot confirm a namesake remote, and a failed inventory k
   expect(remoteInventory).not.toHaveBeenCalled()
 })
 
+it('scopes remote task times, Results and recap to the same original Core Host', async () => {
+  const agentSessionId = 'selected-agent', target = { tabId: 'selected-tab' }
+  const owner = await rpcOwnerFixture([agentSessionId]); cleanup.push(owner.close)
+  const graph = directoryGraph(owner.root)
+  for (const region of graph.regions) region.execution = { hostId: 'remote', cwd: owner.root }
+  const present = createHostSpatialPresentation({ clients: () => [{ hostId: 'remote', client: owner.client }] })
+  const status = await owner.client.statusAgent(agentSessionId)
+  const session = { ...status.session, semanticStatus: { state: 'done' as const, source: 'native-hook' as const, observedAt: 5, stateEnteredAt: 4 },
+    retainedTaskActivityAt: 6, retainedTaskCompletedAt: 4 }
+  const observation = vi.spyOn(owner.client, 'statusAgent').mockResolvedValue({ ...status, session })
+  await owner.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+    agentSessionId, id: 'reply', kind: 'assistant_message', source: 'native-hook', title: 'Response',
+    status: 'complete', content: 'Original remote answer', createdAt: 8, updatedAt: 9
+  } })
+  const read = async (presentation: true | 'status' = true) => (await present({
+    graph, catalog: spatialCatalog(graph, target), target, presentation
+  }, {})).agentPresentation![0]!
+  const timeline = vi.spyOn(owner.client, 'sessionTimeline')
+  expect(await read('status')).toMatchObject({ hostId: 'remote', lastActivityAt: 6, recap: null })
+  expect(timeline).not.toHaveBeenCalled()
+  expect(await read()).toMatchObject({ hostId: 'remote', lastActivityAt: 8, group: 'results', recap: { text: 'Original remote answer' } })
+  const other = { ...await owner.client.sessionTimeline(agentSessionId), sourceHostId: 'another-host' }
+  timeline.mockResolvedValueOnce(other)
+  expect(await read()).toMatchObject({ lastActivityAt: 6, recap: null, group: 'idle' })
+  const { run } = session, nativeHandle = { kind: 'provider' as const, providerId: session.providerId, sessionId: 'native' }
+  for (const state of ['changed', 'ambiguous', 'unknown'] as const) {
+    const nativeSourceObservation = { state, run, observedAt: 10, candidates: [nativeHandle], reason: 'Original observation' }
+    observation.mockResolvedValue({ ...status, session: { ...session, nativeHandle, nativeSourceObservation } })
+    const current = await read()
+    expect(current.lastActivityAt).toBe(state === 'unknown' ? 8 : null)
+    expect(current.group).toBe(state === 'unknown' ? 'results' : 'idle')
+    if (state === 'ambiguous') {
+      observation.mockResolvedValue({ ...status, session: { ...session, nativeHandle, nativeSourceObservation,
+        nativeBinding: { source: 'user-selected', run, observedAt: 11 } } })
+      expect(await read()).toMatchObject({ lastActivityAt: 8, group: 'results' })
+    }
+  }
+})
+
 it('keeps the inventory identity unconfirmed across a Run replacement until the next complete read', async () => {
   const f = await rpcOwnerFixture(['selected-agent']); cleanup.push(f.close)
   const graph = directoryGraph(f.root)
