@@ -2246,6 +2246,7 @@ export type AgentActivityObservation = {
   id: string
   source: AgentMuxEvidenceSource
   createdAt: number
+  nativeTurnId?: string
   activityState: AgentActivityState
 }
 export type AgentActivityCommit = {

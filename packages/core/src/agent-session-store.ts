@@ -1099,7 +1099,8 @@ function activityObservation(value: unknown, agentSessionId: string): AgentActiv
   if (item.type !== 'append' || !item.item.activityState) {
     throw new AgentMuxError('Accepted activity observation is invalid.', 'INVALID_AGENT_SESSION_STORE')
   }
-  return { id: item.item.id, source: item.item.source, createdAt: item.item.createdAt, activityState: item.item.activityState }
+  return { id: item.item.id, source: item.item.source, createdAt: item.item.createdAt, activityState: item.item.activityState,
+    ...(typeof source.nativeTurnId === 'string' && source.nativeTurnId.trim() ? { nativeTurnId: source.nativeTurnId } : {}) }
 }
 
 function activityCommit(value: unknown, agentSessionId: string, sourceConflicted = false): AgentActivityCommit {

@@ -5,7 +5,7 @@ import { runRef } from './agent-session-codec.js'
 import { nativeActivitySourceConflicted } from './agent-native-source.js'
 import { isAgentActivityStatusSource } from './agent-status-freshness.js'
 import { agentTaskCompletionTime, agentTaskStateTime } from './agent-time.js'
-import { priorTaskObservations } from './agent-activity-state.js'
+import { priorTaskObservations, taskObservationEvidence } from './agent-activity-state.js'
 import { MAX_TIMELINE_ITEMS_PER_WINDOW } from './session-timeline-reducer.js'
 import { normalizeAgentActivityState } from './session-timeline.js'
 
@@ -42,7 +42,8 @@ export function activityLookup(db: DatabaseSync): ActivityLookup {
 function taskKey(session: ActivityEvidence, closingRun: string, observation: AgentActivityObservation) {
   const activity = observation.activityState
   return JSON.stringify([session.hostId, session.agentSessionId, closingRun, activity.run.runId, observation.id,
-    observation.source, ...('state' in activity ? [activity.state, activity.stateEnteredAt] : [])])
+    observation.source, ...('state' in activity ? [activity.state, activity.stateEnteredAt] : []),
+    ...(observation.nativeTurnId ? [observation.nativeTurnId, observation.createdAt] : [])])
 }
 
 function accepted(session: ActivityEvidence, observation: AgentActivityObservation | undefined): observation is AgentActivityObservation {
@@ -104,12 +105,14 @@ function legacyPredecessors(session: ActivityEvidence, lookup: ActivityLookup, l
 function semanticTask(session: ActivityEvidence, now: number): AgentActivityObservation | undefined {
   const status = session.semanticStatus
   if (!status?.stateEnteredAt) return
-  const { source, state, observedAt, stateEnteredAt } = status
+  const { source, state, observedAt, stateEnteredAt, nativeTurnId } = status
+  const time = agentTaskStateTime({ source, state, observedAt, stateEnteredAt, nativeTurnId }, now)
+  if (!time) return
   const latest = session.activityCommit?.latest
   if (latest?.source === source && latest.activityState.run.runId === session.run.runId &&
-    'state' in latest.activityState && latest.activityState.state === state && latest.activityState.stateEnteredAt === stateEnteredAt) return
-  if (!agentTaskStateTime({ source, state, stateEnteredAt }, now)) return
+    'state' in latest.activityState && latest.activityState.state === state && latest.activityState.stateEnteredAt === time) return
   return { id: JSON.stringify(['semantic-status', session.run.runId, source, observedAt]), source, createdAt: observedAt,
+    ...(time > stateEnteredAt && nativeTurnId ? { nativeTurnId } : {}),
     activityState: { run: session.run, state, stateEnteredAt } }
 }
 
@@ -202,9 +205,7 @@ export function retainedTime(session: ActivityEvidence, now: number, lookup?: Ac
   const commit = session.activityCommit
   if (typeof commit?.latestCommitted === 'boolean' && commit.latest && commit.pending?.id !== commit.latest.id) {
     const includeObservation = (observation: AgentActivityObservation | undefined) => {
-      if (!accepted(session, observation) || !('state' in observation.activityState)) return
-      const { state, stateEnteredAt } = observation.activityState
-      include({ source: observation.source, state, stateEnteredAt })
+      if (accepted(session, observation)) include(taskObservationEvidence(observation))
     }
     includeObservation(commit.latest)
     includeObservation(commit.pending)

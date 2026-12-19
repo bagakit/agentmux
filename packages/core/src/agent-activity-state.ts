@@ -5,14 +5,19 @@ import { agentTaskCompletionTime, agentTaskStateTime } from './agent-time.js'
 import { startsNewTaskState } from './agent-semantic-state.js'
 import { hookTurnPhaseAfter } from './hook-turn-phase.js'
 
+export function taskObservationEvidence(observation: AgentActivityObservation) {
+  if (!('state' in observation.activityState)) return
+  const { state, stateEnteredAt } = observation.activityState
+  return { source: observation.source, state, stateEnteredAt, nativeTurnId: observation.nativeTurnId, observedAt: observation.createdAt }
+}
+
 /** Compact accepted facts independently of delivery to the history writer. */
 export function priorTaskObservations(observations: Iterable<AgentActivityObservation | undefined>, now = Date.now()) {
   let task: AgentActivityObservation | undefined, completed: AgentActivityObservation | undefined
   let lastTask = 0, lastDone = 0
   for (const observation of observations) {
-    if (!observation || !('state' in observation.activityState)) continue
-    const { state, stateEnteredAt } = observation.activityState
-    const evidence = { source: observation.source, state, stateEnteredAt }
+    if (!observation) continue
+    const evidence = taskObservationEvidence(observation)
     const at = agentTaskStateTime(evidence, now) ?? 0
     const done = agentTaskCompletionTime(evidence, now) ?? 0
     if (at > lastTask) { task = observation; lastTask = at }
