@@ -1062,6 +1062,37 @@ describe('Mote calendar original schedule consumer', () => {
     } finally { held.resolve() }
   })
 
+  it('keeps an uncertain subscription for inspection while independently subscribing to the same definition', async () => {
+    await owner([])
+    const subscribe = vi.mocked(api.schedule.subscribe)
+    subscribe.mockRejectedValueOnce(Object.assign(Error('Input storage changed'), { code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' }))
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await button('Subscribe')
+    const dialog = () => document.querySelector<HTMLElement>('.schedule-subscription-dialog')!
+    const add = () => dialog()?.querySelector<HTMLButtonElement>('[aria-label="Subscribe to DreamingRSI"]')
+    const control = (label: string) => [...dialog().querySelectorAll('button')].find(item => item.textContent === label)
+    await vi.waitFor(() => expect(add()).toBeTruthy())
+    await act(async () => add()!.click())
+    await vi.waitFor(() => expect(control('Keep original and subscribe separately')).toBeTruthy())
+    const original = subscribe.mock.calls[0]![0]
+    await act(async () => control('Keep original and subscribe separately')!.click())
+    expect(subscribe).toHaveBeenCalledOnce()
+    expect(add()?.disabled).toBe(false)
+    await act(async () => add()!.click())
+    await vi.waitFor(() => expect(dialog().querySelector('[aria-label="View DreamingRSI subscription"]')).toBeTruthy())
+    expect(subscribe).toHaveBeenCalledTimes(2)
+    expect(subscribe.mock.calls[1]![0].operationId).not.toBe(original.operationId)
+    expect(subscribe.mock.calls[1]![0].definition).toEqual(original.definition)
+    await act(async () => dialog().querySelector<HTMLButtonElement>('[aria-label="Close schedule subscriptions"]')!.click())
+    await act(async () => { await useLauncherState.persist.rehydrate() })
+    await button('Subscribe')
+    await vi.waitFor(() => expect(control('Check saved request')).toBeTruthy())
+    await act(async () => control('Check saved request')!.click())
+    await vi.waitFor(() => expect(api.schedule.inspect).toHaveBeenCalledWith({ operationId: original.operationId }))
+    expect(subscribe).toHaveBeenCalledTimes(2)
+    expect(await fixture!.store.load()).toHaveLength(1)
+  })
+
   it('retries the same one-click subscription after losing its confirmed save response', async () => {
     await owner([])
     const subscribe = vi.mocked(api.schedule.subscribe).mockImplementationOnce(async params => {
