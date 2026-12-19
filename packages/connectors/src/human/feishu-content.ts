@@ -204,6 +204,7 @@ export function feishuMessageParts(event: ContextSignal, rich: boolean | 'styled
   const parts: ContextMessagePart[] = []
   const saved = new Set(event.resources)
   let styled = rich === 'styled'
+  let boundary = 0
   function hint(style?: FeishuStyle) {
     return styled && style && Object.keys(style).length ? { style } : {}
   }
@@ -212,11 +213,25 @@ export function feishuMessageParts(event: ContextSignal, rich: boolean | 'styled
     const last = parts.at(-1)
     const attrs = hint(style)
     const format = rich && !attrs.style && (style?.role === 'action' || style?.marks?.includes('code')) ? 'literal' : undefined
-    if (last?.kind === 'text' && last.format === format && !last.style && !attrs.style) last.text += value
+    if (parts.length > boundary && last?.kind === 'text' && last.format === format && !last.style && !attrs.style) last.text += value
     else parts.push({ kind: 'text', text: value, ...(format && { format }), ...attrs })
   }
+  function beginDisclosure(title: string, expanded: boolean) {
+    const heading: ContextMessagePart = { kind:'text', text:title, style:{role:'title'} }
+    parts.push(heading)
+    const start = parts.length
+    return () => {
+      for (let index = start; index < parts.length; index++) {
+        const part = parts[index]!
+        if (part.kind === 'text' && (!part.text.trim() || part.style?.role === 'divider')) continue
+        heading.disclosure = { size:parts.length - start, expanded }
+        boundary = parts.length
+        return
+      }
+    }
+  }
   const projection: FeishuProjection = {
-    rich, labels, text,
+    rich, labels, text, ...(styled && {beginDisclosure}),
     separate() {
       const last = parts.at(-1)
       if (last && (last.kind !== 'text' || !last.text.endsWith('\n'))) text('\n')
@@ -251,6 +266,8 @@ export function feishuMessageParts(event: ContextSignal, rich: boolean | 'styled
   // admits. Its readable rich projection must remain available.
   if (!result && styled && parts.some(part => 'style' in part)) {
     styled = false
+    boundary = 0
+    delete projection.beginDisclosure
     parts.length = 0
     projectBody(event.kind, body, projection)
     return boundedParts(parts)

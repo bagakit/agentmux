@@ -40,6 +40,12 @@ function displayLabel(field: unknown) {
   return readable(value) ? value : ''
 }
 
+function panelTitle(node: Node) {
+  const header = object(node.header) ? fields(node.header) : undefined
+  const expanded = node.expanded === true && displayLabel(header?.expandedTitle ?? header?.expanded_title)
+  return expanded || displayLabel(header?.title) || displayLabel(node.title) || displayLabel(node.header)
+}
+
 function image(node: Node, out: FeishuProjection, style?: FeishuStyle, separate = false) {
   const key = node.img_key ?? node.image_key
   const alt = out.collecting ? '' : displayLabel(node.alt)
@@ -167,6 +173,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     }
     switch (tag) {
       case 'br': out.text('\n'); return
+      case 'collapse_divider': return
       case 'hr':
         if (out.rich === 'styled') out.text('───', {role:'divider'})
         else out.text('\n')
@@ -282,8 +289,29 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       return
     }
 
-    block(node.header)
-    block(node.title, 'title')
+    const panel = tag === 'collapsible_panel'
+    let body: unknown
+    let endDisclosure: (() => void) | undefined
+    if (panel) {
+      const title = out.collecting ? '' : panelTitle(node)
+      if (title && out.probe) return out.probe.found()
+      body = bodyElements(node, usable)
+      if (title) {
+        if (out.beginDisclosure && array(body)) {
+          const divider = body.findIndex(item => object(item) && item.tag === 'collapse_divider')
+          if (divider >= 0) {
+            if (divider) block(body.slice(0, divider))
+            body = body.slice(divider + 1)
+          }
+        }
+        out.separate()
+        if (out.beginDisclosure) endDisclosure = out.beginDisclosure(title, node.expanded === true)
+        else out.text(title, {role:'title'})
+      }
+    } else {
+      block(node.header)
+      block(node.title, 'title')
+    }
     const tags = node.textTagList ?? node.text_tag_list
     if (array(tags)) {
       let space = !!node.title
@@ -300,9 +328,9 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       else next(text)
     }
     if (out.done) return
-    const main = bodyElements(node, usable)
+    const main = panel ? body : bodyElements(node, usable)
     if (main !== undefined) {
-      if (inline) next(main)
+      if (inline && !panel) next(main)
       else block(main)
     }
     block(node.columns)
@@ -312,6 +340,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     const images = node.imgList ?? node.img_list
     if (tag === 'img_combination' && array(images))
       next(images.filter(item => object(item) && (item.tag === 'img' || item.tag === 'image')))
+    endDisclosure?.()
   }
   visit(localized(body, value => visible(value, 0)) ?? body, 0, target)
 }
