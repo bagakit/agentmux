@@ -479,6 +479,7 @@
     "remote-artifact-cleanup": "packages/core/test/remote-core-artifact-cleanup.test.ts",
     "project-template-contract": "packages/core/test/project-template.test.ts",
     "captured-storage-cost": "packages/core/test/captured-storage-cost.test.ts",
+    "captured-read-cost": "packages/core/test/captured-read-cost.test.ts",
     "captured-frame-integrity": "packages/core/test/captured-body.test.ts",
     "captured-frame-maintenance": "packages/core/test/captured-frame-maintenance.test.ts",
     "message-journal-recovery": "packages/core/scripts/verify-message-journal-recovery.mjs",
@@ -612,6 +613,7 @@
       "launch-context",
       "live-session-diagnostics",
       "captured-storage-cost",
+      "captured-read-cost",
       "captured-frame-maintenance",
       "message-journal-recovery",
       "message-field-cost",
@@ -786,5 +788,5 @@
       "executor-rotation"
     ]
   },
-  "revision": "c5e641f6b94ff72dac8262f02b9185c391d0dcb832334e6e08fb863e70ada6e0"
+  "revision": "9eeecbf4063c96ec0c06bc3f47374db9f09e19161c4271f1b64610961f949471"
 }
