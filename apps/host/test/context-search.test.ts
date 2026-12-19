@@ -1,0 +1,281 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync, StatementSync } from 'node:sqlite'
+import { afterEach, expect, test, vi } from 'vitest'
+import type { ContextSignal, ContextSource, UserContextChannel, UserContextParamsMap } from '@agentmux/core'
+import { ContextMux } from '../src/context/amux/index.js'
+import { sourceKey } from '../src/context/human/sources.js'
+import { ContextStore } from '../src/context/store.js'
+
+const first = { adapterId: 'local', accountId: 'first', channelId: 'room' }
+const second = { ...first, accountId: 'second' }
+const other = { ...first, channelId: 'other' }
+const person = { assertCurrent: async () => {} }
+const agent = { ...person, agent: { hostId: 'local', agentSessionId: 'worker' } }
+const cleanup: (() => void)[] = []
+afterEach(() => {
+  vi.restoreAllMocks()
+  for (const close of cleanup.splice(0).reverse()) close()
+})
+
+function message(id: string, at: number, extra: Partial<ContextSignal> = {}): ContextSignal {
+  return { id, at, kind: 'text', senderId: 'author', text: '春季海报定稿', ...extra }
+}
+
+function fixture(path = ':memory:') {
+  const messageParts = vi.fn<NonNullable<UserContextChannel['messageParts']>>()
+  const collect = vi.fn<UserContextChannel['collect']>()
+  const channel = { adapterId: first.adapterId, account: vi.fn(), collect, messageParts, resource: vi.fn() }
+  function open() {
+    const store = new ContextStore(path)
+    const owner = new ContextMux({ path, channels: [channel], authorize: vi.fn(), profile: vi.fn() },store)
+    return { store, owner }
+  }
+  let current = open()
+  cleanup.push(() => current.owner.close())
+  function configure(source: ContextSource, enabled = true) {
+    current.store.sources.configure({ source, enabled, retention: 'full', displayName: '设计组' })
+  }
+  function append(source: ContextSource, events: ContextSignal[]) {
+    const { store } = current
+    const prior = store.sources.checkpoint(source).cursor
+    return store.append(store.sources.access(source),prior,{ cursor: (prior ?? '') + 'x', more: false, events })
+  }
+  function share(source: ContextSource, subscriptionId: string) {
+    const target = { spaceId: 'home', zoneId: subscriptionId,
+      expectedResource: { hostId: 'local', workspaceId: 'home', workspacePath: '/fixture' } }
+    current.store.grant({ userId: 'local', source, target, subscriptionId },'main')
+    let prior: string | null = null
+    return (events: ContextSignal[]) => {
+      const cursor = (prior ?? '') + 'x'
+      current.store.append({ source, subscriptionId },prior,{ cursor, more: false, events })
+      prior = cursor
+    }
+  }
+  return { channel, configure, append, share, get owner() { return current.owner },
+    reopen() { current.owner.close(); current = open() },
+    search: (input: UserContextParamsMap['context.search']) => current.owner.call('context.search',input,person) }
+}
+
+function persistent() {
+  const dir = mkdtempSync(join(tmpdir(),'context-search-'))
+  cleanup.push(() => rmSync(dir,{ recursive: true, force: true }))
+  const path = join(dir,'archive.sqlite')
+  const sample = fixture(path)
+  sample.configure(first)
+  const db = new DatabaseSync(path)
+  cleanup.push(() => db.close())
+  return { sample, db }
+}
+
+test('Host searches only saved personal sources and locates each current original across accounts', async () => {
+  const sample = fixture()
+  const input = { sources: 'all', text: '海报' } as const
+  sample.share(other,'outside')([message('unlisted',90)])
+  expect(await sample.search(input)).toEqual({ items: [], checked: 0, sourceCount: 0, next: null })
+  sample.configure(first)
+  sample.configure(second)
+  sample.append(first,[message('same',10,{ senderName: '林晓' }),message('newer',11,{ senderId: 'other', senderName: '林晓' })])
+  sample.share(second,'inside')([message('same',10,{ senderName: '林晓' })])
+  sample.configure(second,false)
+  await expect(sample.owner.call('context.search',input,agent)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(sample.search({ ...input, sources: [first,other] })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  const page = await sample.search({ ...input, sender: '林' })
+  expect(page).toMatchObject({ checked: 3, sourceCount: 2, next: null })
+  expect(page.items.map(item => item.ref)).toEqual([
+    { source: first, sequence: 3 }, { source: second, sequence: 4 }, { source: first, sequence: 2 }
+  ])
+  for (const { ref, at, snippet, start, length, displayName } of page.items) {
+    const { event } = await sample.owner.call('context.item',ref,person)
+    expect({ at, snippet, displayName }).toEqual({ at: event.at, snippet: event.text, displayName: '设计组' })
+    expect(snippet.slice(start,start + length)).toBe('海报')
+  }
+  const exact = await sample.search({ ...input, sources: [first], senderId: 'author' })
+  expect(exact.items.map(item => item.ref.sequence)).toEqual([2])
+  expect((await sample.search({ ...input, text: '林晓', sender: 'AuTh' })).items.map(item => item.field))
+    .toEqual(['sender','sender'])
+  expect(sample.channel.collect).not.toHaveBeenCalled()
+  expect(sample.channel.account).not.toHaveBeenCalled()
+})
+
+test('highlights literal text in the original UTF-16 slice and searches only the selected reading', async () => {
+  const sample = fixture()
+  sample.configure(first)
+  const long = '🙂'.repeat(400) + 'İİAb+[x]' + '🙂'.repeat(400)
+  sample.append(first,[message('long',0,{ text: long }),message('card',1,{
+    kind: 'card', text: '{"callback":"hidden"}', resources: ['same']
+  })])
+  sample.channel.messageParts.mockImplementation((event,rich) => event.id === 'card' && rich === 'styled' ? [
+    { kind: 'text', text: '春季海', style: { marks: ['bold'] } },
+    { kind: 'text', text: '报定稿' },
+    { kind: 'link', text: '方案', href: 'https://example.org/Path' },
+    { kind: 'image', resourceId: 'same', name: '图纸.png' },
+    { kind: 'image', resourceId: 'same', name: '图纸.png' },
+    { kind: 'file', resourceId: 'missing', name: 'hidden.pdf' }
+  ] : undefined)
+  const sources = [first]
+  const [body] = (await sample.search({ sources, text: 'aB+[X]' })).items
+  expect(body!.snippet.length).toBeLessThanOrEqual(512)
+  expect(long).toContain(body!.snippet)
+  expect(body!.snippet).not.toMatch(/\p{Surrogate}/u)
+  expect(body!.snippet.slice(body!.start,body!.start + body!.length)).toBe('Ab+[x]')
+  expect((await sample.search({ sources, text: '海报', media: 'image' })).items)
+    .toMatchObject([{ field: 'body', mediaCount: 2, ref: { sequence: 2 } }])
+  expect((await sample.search({ sources, text: '图纸', media: 'image' })).items).toHaveLength(1)
+  expect((await sample.search({ sources, text: '方案', media: 'link' })).items).toMatchObject([{ field: 'body' }])
+  expect((await sample.search({ sources, text: 'path', media: 'link' })).items)
+    .toMatchObject([{ field: 'link', snippet: 'https://example.org/Path', length: 4 }])
+  expect((await sample.search({ sources, text: '海报', media: 'file' })).items).toEqual([])
+  expect((await sample.search({ sources, text: 'hidden' })).items).toEqual([])
+  expect(sample.channel.resource).not.toHaveBeenCalled()
+})
+
+test('continues after 100 misses through equal milliseconds and the inclusive lower bound', async () => {
+  const sample = fixture()
+  sample.configure(first)
+  sample.configure(second)
+  sample.append(first,[message('early',0),message('first',10)])
+  sample.append(second,[message('second',10)])
+  sample.share(first,'shared')(Array.from({ length: 100 },(_,index) => message(`miss-${index}`,10,{ text: '空' })))
+  sample.append(second,[message('outside',11)])
+  const input = { sources: [first,second], text: '报', range: { from: 0, to: 11 }, limit: 1 }
+  const empty = await sample.search(input)
+  expect(empty).toMatchObject({ checked: 100, items: [], next: { at: 10, sequence: 4 } })
+  expect(sample.channel.messageParts).toHaveBeenCalledTimes(100)
+  let cursor = empty.next!
+  for (const sequence of [3,2,1]) {
+    const page = await sample.search({ ...input, sources: [second,first], cursor })
+    expect(page).toMatchObject({ checked: 1, items: [{ ref: { sequence } }] })
+    if (sequence === 1) expect(page.next).toBeNull()
+    else {
+      expect(page.next).toEqual({ ...cursor, sequence })
+      cursor = page.next!
+    }
+  }
+  expect(sample.channel.messageParts).toHaveBeenCalledTimes(103)
+})
+
+test('resumes after reopen and cancellation but refreshes changed selections, queries and in-place completions', async () => {
+  const { sample, db } = persistent()
+  const middle = message('middle',20,{ text: '另一条' })
+  sample.append(first,[message('oldest',0),middle,message('hit',10),message('newest',30,{ text: '另一条' })])
+  const input = { sources: [first], text: '海报', limit: 1 }
+  const page = await sample.search(input)
+  expect(page).toMatchObject({ checked: 3, next: { at: 10, sequence: 3 } })
+  const resume = { ...input, cursor: page.next! }
+  const all = await sample.search({ ...input, sources: 'all' })
+  sample.reopen()
+  const snapshot = () => db.prepare('PRAGMA data_version').get()
+  const before = snapshot()
+  const stop = new AbortController()
+  sample.channel.messageParts.mockClear()
+  const pending = sample.owner.call('context.search',resume,{
+    signal: stop.signal,
+    async assertCurrent() { await Promise.resolve(); stop.signal.throwIfAborted() }
+  })
+  stop.abort(new Error('cancelled'))
+  await expect(pending).rejects.toThrow('cancelled')
+  expect(sample.channel.messageParts).not.toHaveBeenCalled()
+  expect(await sample.search(resume)).toMatchObject({ checked: 1, items: [{ ref: { sequence: 1 } }], next: null })
+  expect(snapshot()).toEqual(before)
+  for (const changed of [{ text: '另一条' },{ sender: 'author' },{ media: 'link' as const },
+    { cursor: { ...resume.cursor, at: 9 } },{ sources: 'all' as const }])
+    await expect(sample.search({ ...resume, ...changed })).rejects.toThrow(/refresh/i)
+  sample.configure(second)
+  await expect(sample.search({ ...input, sources: 'all', cursor: all.next! })).rejects.toThrow(/refresh/i)
+  sample.append(second,[message('unrelated',40)])
+  expect((await sample.search(resume)).items[0]!.ref.sequence).toBe(1)
+  const ref = { source: first, sequence: 2 }
+  expect((await sample.owner.call('context.item',ref,person)).event.senderName).toBeUndefined()
+  sample.append(first,[{ ...middle, senderName: '海报作者' }])
+  expect((await sample.owner.call('context.item',ref,person)).event.senderName).toBe('海报作者')
+  await expect(sample.search(resume)).rejects.toThrow(/refresh/i)
+  const refreshed = await sample.search(input)
+  expect(refreshed.items).toMatchObject([{ ref, field: 'sender' }])
+  sample.append(first,[message('backfill',5)])
+  await expect(sample.search({ ...input, cursor: refreshed.next! })).rejects.toThrow(/refresh/i)
+})
+
+test('shared appends, edits and withdrawals retire the cursor and the old exact reference', async () => {
+  const sample = fixture()
+  sample.configure(first)
+  sample.append(first,[message('a',0),message('b',1)])
+  const publish = sample.share(first,'live')
+  const input = { sources: [first], text: '海报', limit: 1 }
+  for (const update of [message('shared',9),message('shared',9,{ mentions: ['member'] }),
+    message('shared',9,{ updatedAt: 10, text: '海报修订' }),
+    message('shared',9,{ deleted: true, text: '', updatedAt: 11 })]) {
+    const page = await sample.search(input)
+    publish([update])
+    await expect(sample.search({ ...input, cursor: page.next! })).rejects.toThrow(/refresh/i)
+    if (update.mentions)
+      expect((await sample.owner.call('context.item',page.items[0]!.ref,person)).event.mentions).toEqual(update.mentions)
+    if (update.updatedAt)
+      await expect(sample.owner.call('context.item',page.items[0]!.ref,person)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  }
+  expect(await sample.search(input)).toMatchObject({ checked: 2, items: [{ ref: { sequence: 2 } }] })
+  expect((await sample.search({ ...input, text: '修订' })).items).toEqual([])
+})
+
+test('seeks both sent indexes and fetches just the winning body as unrelated archives grow', async () => {
+  const { sample, db } = persistent()
+  sample.append(first,[message('a',1),message('b',2)])
+  sample.share(first,'live')([message('c',2)])
+  const input = { sources: [first], text: '海报', limit: 1 }
+  const cursor = (await sample.search(input)).next!
+  async function measure(request: UserContextParamsMap['context.search']) {
+    sample.channel.messageParts.mockClear()
+    const prepared = vi.spyOn(DatabaseSync.prototype,'prepare')
+    const reads = vi.spyOn(StatementSync.prototype,'get')
+    try {
+      const page = await sample.search(request)
+      const statements = prepared.mock.calls.map(([sql]) => sql)
+      const bodies = reads.mock.results.flatMap(result => result.type === 'return' && result.value?.data ? [result.value.data] : [])
+      const calls = reads.mock.calls.length
+      return { page, statements, calls, bodies, projected: sample.channel.messageParts.mock.calls.map(([event]) => event.id) }
+    } finally {
+      reads.mockRestore()
+      prepared.mockRestore()
+    }
+  }
+  const targeted = await measure({ ...input, cursor })
+  expect(targeted.page).toMatchObject({ checked: 1, items: [{ ref: { sequence: 2 } }], next: { at: 2, sequence: 2 } })
+  expect(targeted.projected).toEqual(['b'])
+  expect(targeted.bodies).toHaveLength(1)
+  const all = await measure({ ...input, sources: 'all' })
+  expect(all.projected).toEqual(['c'])
+  expect(all.bodies).toHaveLength(1)
+  const changes = () => Number(db.prepare('SELECT total_changes() AS total').get()!.total)
+  const before = changes()
+  const add = db.prepare('INSERT INTO channels(source) VALUES (?)')
+  const save = db.prepare("INSERT INTO personal_sources VALUES (?,1,'full',1,NULL,NULL,0,NULL,NULL,NULL,NULL,0,NULL)")
+  const record = ['signals','personal_signals'].map(table => db.prepare(`INSERT INTO ${table} VALUES (?,?,?,?)`))
+  db.exec('BEGIN')
+  const extra = 512
+  for (let index = 0; index < extra; index++) {
+    const key = sourceKey({ ...second, channelId: String(index) })
+    add.run(key)
+    save.run(key)
+    record[index % 2]!.run(index + 4,key,'other',JSON.stringify(message('other',1)))
+  }
+  db.exec('COMMIT')
+  expect(changes() - before).toBe(extra * 3)
+  db.exec('DELETE FROM signals WHERE seq=4')
+  expect(changes() - before).toBe(extra * 3 + 1)
+  expect(await measure({ ...input, cursor })).toEqual(targeted)
+  const expanded = await measure({ ...input, sources: 'all' })
+  expect(expanded.page).toMatchObject({ sourceCount: extra + 1, checked: 1, items: all.page.items })
+  expect(expanded.bodies).toEqual(all.bodies)
+  expect(expanded.projected).toEqual(all.projected)
+  expect(expanded.statements).toEqual(all.statements)
+  const plan = targeted.statements.flatMap(sql => db.prepare('EXPLAIN QUERY PLAN ' + sql).all().map(row => String(row.detail)))
+  expect(plan.filter(step => /\bSCAN\b|TEMP B-TREE/.test(step) && !step.includes('context_identity'))).toEqual([])
+  for (const index of ['by_channel','by_personal'])
+    expect(plan.some(step => step.includes(`COVERING INDEX ${index} (source=?)`))).toBe(true)
+  for (const index of ['by_channel_at','by_personal_at']) {
+    const seeks = plan.filter(step => step.includes(`COVERING INDEX ${index} `))
+    expect(seeks.some(step => step.includes('rowid<?'))).toBe(true)
+    expect(seeks.some(step => step.includes('<expr><?'))).toBe(true)
+  }
+})
