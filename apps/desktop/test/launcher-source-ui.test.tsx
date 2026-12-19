@@ -130,14 +130,15 @@ it('applies the project device for a retained Folder registration with multiple 
 })
 
 async function routedLauncher(catalogue?: Promise<void>, explicit = true, observation?: { availability: 'missing' | 'check-failed'; cause: { code: string; message: string } }, withoutConfiguration = false,
-  options: { roster?: number; afterMount?(): Promise<void>; waitForSelection?: boolean; emptyInventory?: boolean; missingCommand?: boolean; check?: (id: string | undefined) => Promise<void>; launchFailure?: boolean } = {}) {
+  options: { roster?: number; afterMount?(): Promise<void>; waitForSelection?: boolean; emptyInventory?: boolean; missingCommand?: boolean; profiles?: boolean; check?: (id: string | undefined) => Promise<void>; launchFailure?: boolean } = {}) {
   const route = await createHostRouteInventoryFixture(cleanup as Array<() => Promise<void>>)
   const command = join(route.original.root, 'launcher-command')
   if (!withoutConfiguration) {
     const initial = (await route.original.client.listHostExecutors({ executorId: 'same-executor' })).executors[0]!
     if (!options.missingCommand) await symlink(process.execPath, command)
     await route.original.client.configureHostExecutor({ executorId: 'same-executor', expectedRevision: initial.configRevision,
-      config: { providerId: initial.providerId, label: initial.label, command, args: [], env: {}, injectAgentMuxGuide: false } })
+      config: { providerId: initial.providerId, label: initial.label, command, args: [], env: {}, injectAgentMuxGuide: false,
+        ...(options.profiles ? { rotation: { strategy: 'priority' as const, fallback: true, profiles: [{ id: 'west', label: 'West' }] } } : {}) } })
     for (let index = 0; index < (options.roster ?? 0); index++) {
       await route.original.client.configureHostExecutor({ executorId: 'choice-' + index,
         config: { providerId: initial.providerId, label: 'Configuration ' + index,
@@ -313,6 +314,19 @@ it('checks only the chosen command on D and recovers after it is installed witho
   expect(f.opens).toHaveLength(0)
   expect(f.route.native).not.toHaveBeenCalled()
   expect(dom.draft('original-slot')).toBe('  original task\n')
+})
+
+it('keeps Source check errors until the original Host confirms that profiles are checked at launch', async () => {
+  const check = vi.fn(async () => {}).mockRejectedValueOnce(Error('PROBE_TIMEOUT'))
+  const f = await routedLauncher(undefined, true, undefined, false, { profiles: true, check })
+  const notice = () => dom.container.querySelector('.source-availability')
+  await vi.waitFor(() => expect(notice()?.textContent).toContain('PROBE_TIMEOUT'))
+  await act(async () => notice()!.querySelector('button')!.click())
+  await vi.waitFor(() => expect(notice()).toBeNull())
+  expect(check.mock.calls).toEqual([['same-executor'], ['same-executor']])
+  expect(button('Launch').disabled).toBe(false)
+  expect(dom.draft('original-slot')).toBe('  original task\n')
+  expect(f.opens).toHaveLength(0)
 })
 
 it('a failed optional command probe keeps launch and original error details separate from connection status', async () => {

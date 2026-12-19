@@ -16,9 +16,10 @@ let config: AppConfig
 const originalDraft = 'Continue the original task\nKeep my second line.'
 function result(id: string, availability: ExecutorDetection['availability'] = 'available'): ExecutorDetection {
   const executor = config.executors[id]!
-  return { input: { executorId: id, providerId: executor.providerId, command: executor.command, host: config.hosts[0]! },
-    executable: executor.command, availability,
-    ...(availability === 'check-failed' ? { cause: { code: 'HOST_PENDING', message: 'Original Host observation is unconfirmed.' } } : {}) }
+  const input = { executorId: id, providerId: executor.providerId, command: executor.command, host: config.hosts[0]! }
+  return availability === 'check-failed'
+    ? { input, executable: executor.command, availability, cause: { code: 'HOST_PENDING', message: 'Original Host observation is unconfirmed.' } }
+    : { input, executable: executor.command, availability }
 }
 function detection(id: string, state: ExecutorDetectionState['state']): ExecutorDetectionState {
   const observed = result(id, state === 'missing' ? 'missing' : state === 'error' ? 'check-failed' : 'available')
@@ -53,6 +54,7 @@ function preserved() {
 
 it('the active Launcher retries only the failed exact configuration and closes the notice after the original detector confirms availability', async () => {
   vi.useFakeTimers()
+  useLauncherState.setState({ executors: { workspace: 'codex' } })
   await mount()
   expect(dom.container.textContent).toContain('Agent check needs attention')
   expect(dom.container.textContent).toContain('HOST_PENDING: Original Host observation is unconfirmed.')
@@ -69,6 +71,7 @@ it('the active Launcher retries only the failed exact configuration and closes t
 it('failed retries are bounded, retain their real cause and leave the direct Check again action usable', async () => {
   vi.useFakeTimers()
   vi.mocked(api.executors.detect).mockImplementation(async id => result(id, 'check-failed'))
+  useLauncherState.setState({ executors: { workspace: 'codex' } })
   await mount()
   for (const delay of [1000, 3000, 10000]) await advance(delay)
   expect(api.executors.detect).toHaveBeenCalledTimes(3)
@@ -119,11 +122,12 @@ it('concurrent automatic readers join the original in-flight check, and a stale 
 
 it('Host restoration rechecks existing failed observations without probing an unobserved Host or configuration', async () => {
   config.executors.unobserved = { ...config.executors.codex!, label: 'Unobserved Agent' }
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [composerSession()], recoveryCandidates: [], timelines: {} })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [composerSession()], recoveryCandidates: [] })
   vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
   vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
   const restored = (hostId: string) => useAppStore.getState().applyEvent({ type: 'core', hostId,
-    event: { type: 'connection-state', state: 'restored', evidence: { source: 'run-process', observedAt: 2 } } })
+    event: { type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
+      evidence: { source: 'run-process', observedAt: 2 } } })
   await act(async () => { restored('unobserved'); for (let i = 0; i < 30; i++) await Promise.resolve() })
   expect(api.executors.detect).not.toHaveBeenCalled()
   await act(async () => { restored('local'); for (let i = 0; i < 30; i++) await Promise.resolve() })
@@ -149,7 +153,7 @@ it('remote retries reuse the exact Host inventory owner and stop once that inven
 })
 
 it('checking, failed and unchecked status marks are distinct while the selection mark remains independent', async () => {
-  const checks = { ...useAppStore.getState().executorDetections,
+  const checks: Record<string, ExecutorDetectionState> = { ...useAppStore.getState().executorDetections,
     'local\0codex': detection('codex', 'checking'), 'local\0ready': detection('ready', 'error') }
   delete checks['local\0missing']
   useAppStore.setState({ executorDetections: checks })
@@ -171,6 +175,7 @@ it('a pending sibling cannot hold failed checks or disable the selected configur
   let release!: (value: ExecutorDetection) => void
   const pending = new Promise<ExecutorDetection>(resolve => { release = resolve })
   vi.mocked(api.executors.detect).mockImplementation(id => id === 'slow' ? pending : Promise.resolve(result(id, 'check-failed')))
+  useLauncherState.setState({ executors: { workspace: 'codex' } })
   await mount(); await advance(1000)
   expect(useAppStore.getState().executorDetections['local\0slow']?.state).toBe('checking')
   expect(dom.container.textContent).toContain('Agent check needs attention')
@@ -180,6 +185,38 @@ it('a pending sibling cannot hold failed checks or disable the selected configur
   expect(vi.mocked(api.executors.detect).mock.calls.filter(([id]) => id === 'codex')).toHaveLength(3)
   expect(vi.mocked(api.executors.detect).mock.calls.filter(([id]) => id === 'slow')).toHaveLength(1)
   await act(async () => { release(result('slow')); await pending })
+  preserved()
+})
+
+it('distinguishes deferred Host profile checks from missing, unobserved and failed commands', async () => {
+  vi.useFakeTimers()
+  const host = { id: 'remote', kind: 'ssh' as const, label: 'Remote', hostname: 'remote.example' }
+  config = { ...config, hosts: [...config.hosts, host], workspaces: config.workspaces.map(item => ({ ...item, hostId: host.id })) }
+  const executor: HostExecutorInventory['executors'][number] = {
+    executorId: 'remote-agent', label: 'Remote Agent', providerId: 'codex', command: 'codex',
+    source: 'registered', configRevision: 'revision', availability: 'unknown'
+  }
+  const profile = { ...executor, rotation: { strategy: 'priority' as const, fallback: true, profiles: [{ id: 'west', label: 'West' }] } }
+  const publish = (item: typeof executor) => useAppStore.setState({ config, hostExecutorInventories: {
+    remote: { input: host, state: 'ready', result: { routeHostId: host.id, runtimeId: 'remote-runtime', executors: [item] } }
+  } })
+  const discover = vi.spyOn(api.executors, 'discover')
+  publish(executor)
+  await mount()
+  expect(dom.container.textContent).toContain('Agent availability has not been checked')
+  const retry = [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Check again')!
+  const composer = dom.container.querySelector('.launcher-composer')!
+  expect(retry.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  await act(async () => publish({ ...profile, availability: 'missing' }))
+  expect(dom.container.textContent).toContain('Base executable unavailable')
+  await act(async () => publish({ ...profile, cause: { code: 'HOST_PENDING', message: 'Probe pending' } }))
+  expect(dom.container.textContent).toContain('HOST_PENDING: Probe pending')
+  await act(async () => publish(profile))
+  expect(dom.container.textContent).not.toContain('Agent availability has not been checked')
+  expect(dom.container.textContent).not.toContain('Check again')
+  expect(dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')?.disabled).toBe(false)
+  await advance(60000)
+  expect(discover).not.toHaveBeenCalled()
   preserved()
 })
 
