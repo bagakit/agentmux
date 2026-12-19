@@ -4,10 +4,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { tmpdir } from 'node:os'
 vi.mock('electron',()=>({app:{getPath:()=>tmpdir()}}))
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
-import { AgentProviderRegistry } from '../../../packages/core/src/agent-provider'
+import { readSpaceSnapshot } from '../../../packages/core/src/space-authority-stream'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { spaceMountTransport } from './helpers/space-mount-fixture'
-import { composerDOM } from './helpers/composer-dom-fixture'
+import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { api } from '../src/renderer/src/lib/api'
 import { handoffOriginalMemberComposerInput, useAppStore } from '../src/renderer/src/store'
 import { spaceMountKey, type SpaceMountMemberTarget } from '../src/shared/space-mount'
@@ -22,7 +22,6 @@ const dom=composerDOM(),cleanup:Array<()=>unknown|Promise<unknown>>=[]
 afterEach(async()=>{for(const close of cleanup.splice(0).reverse())await close()})
 async function fixture(){
  const f=await createSpaceSessionsFixture(cleanup),sid='original-composer'
- f.d.core.providers.register(new AgentProviderRegistry().get('codex'))
  const session=await f.d.put(sid),admitted=await f.admit('D-in-B',f.d.owner.runtimeId,sid,'original-composer-create')
  const main=spaceMountTransport(cleanup,[{id:'original-b-route',carrier:{forwardRpc:f.b.rpc.call.bind(f.b.rpc),subscribeRpc:f.b.rpc.subscribe.bind(f.b.rpc)}}],structuredClone(DEFAULT_CONFIG))
  const target:SpaceMountMemberTarget={hostId:'original-b-route',target:{reference:f.reference,regionId:admitted.address.regionId,runtimeId:f.d.owner.runtimeId,agentSessionId:sid,expectedRun:session.run}}
@@ -34,6 +33,127 @@ async function fixture(){
  useAppStore.getState().mountSpace({hostId:target.hostId,reference:f.reference,zoneId,workspaceId:'original-b-project'})
  return{...f,main,zoneId,session,target,surface,key,tabId}
 }
+
+async function mountedComposer(text: string) {
+  cleanup.push(await useAppStore.getState().initialize())
+  const instance = await fixture()
+  const { target, main, session, b, d } = instance
+  const member = { ...target, target: { ...target.target, expectedAdmission: { kind: 'creation' as const, operationId: 'original-composer-create' } } }
+  const owner = originalSourceInputOwnerKey(member.target.runtimeId, member.target.agentSessionId)
+  const surface = await main.api.member(member, () => {})
+  cleanup.push(() => surface.dispose())
+  const original = await surface.call('read', {})
+  if (original.kind !== 'agent') throw Error('Expected original Agent')
+  const runtime = main.runtime
+  Object.assign(runtime, { hostOperations: new Map() })
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation((route, prompt, operationId, condition, choice, human, note, channel, _continuation, _pmo, _dispatch, capture, images) =>
+    runtime.submitPrompt(route, prompt, operationId, condition, undefined, choice, human, note, channel, capture, images))
+  vi.spyOn(api.sessions, 'inspectInput').mockImplementation((route, key, adoption) => runtime.inspectInput(route, key, adoption))
+  const local = composerSession(member.target.agentSessionId)
+  await b.put(local.id, 1, session.run.runId)
+  useAppStore.setState({ config: { ...DEFAULT_CONFIG, messageToolInitialLayout: 'two-line' },
+    sessions: [{ ...local, control: { ...local.control, run: session.run } }],
+    agentComposerDrafts: { [owner]: text, [local.id]: 'Local namesake draft' } })
+  const observer = vi.spyOn(b.core, 'submitAgentPrompt')
+  vi.spyOn(d.core, 'connect').mockResolvedValue()
+  const delivery = vi.spyOn(d.core, 'submitAgentPrompt')
+  const refresh = vi.fn(() => surface.call('read', {}))
+  const render = (state: 'working' | 'done', question?: string) => dom.render(<AgentSessionComposer
+    sessionId={owner} visible source={{ target: member, refresh, session: { ...original,
+      status: { ...original.status, state, source: 'native-hook' },
+      ...(question ? { pendingInteraction: { kind: 'permission', id: question, agentSessionId: local.id,
+        title: 'Allow command?', options: [{ id: 'allow', label: 'Allow', kind: 'allow-once' }],
+        evidence: { source: 'native-hook', observedAt: 2, run: session.run, hookReceiptId: question } } } : {}) } }}
+    pendingLayout={{ boundaryRef: { current: null }, readOverlapTop: () => undefined, subscribe: () => () => {} }} />)
+  const queue = () => useAppStore.getState().agentSteerQueues[owner] ?? []
+  async function enter(question?: string) {
+    await render('working', question)
+    await dom.press('Enter')
+    const entry = queue()[0]!
+    expect(entry).toMatchObject({ originalMember: member, text, promptCondition: null })
+    expect(entry.directInputBinding).toBeUndefined()
+    expect(entry.execution).toBeUndefined()
+    expect(dom.draft(owner) ?? '').toBe('')
+    expect(dom.draft(local.id)).toBe('Local namesake draft')
+    expect(submit).not.toHaveBeenCalled()
+    return entry
+  }
+  return { ...instance, surface, refresh, original, member, owner, submit, render, enter, queue, observer, delivery }
+}
+
+it.each(['completion', 'interaction', 'manual'] as const)('consumes plain Enter once through the original member after %s', async mode => {
+  const context = await mountedComposer('Original queued message ' + mode)
+  const { enter, queue, render, member, owner, observer, submit, delivery, original, refresh, d } = context
+  const entry = await enter(mode === 'interaction' ? 'first-request' : undefined)
+  const status = vi.spyOn(d.core, 'statusAgent').mockResolvedValue({ run: { ...member.target.expectedRun, state: 'running' } } as never)
+  if (mode === 'manual') {
+    await act(async () => { await useAppStore.getState().sendQueuedAgentSteer(owner, entry.operationId) })
+    expect(queue()[0]?.inputReceipt?.key).toMatchObject({ submissionId: entry.operationId, expectedRun: original.control.run })
+    expect(status).not.toHaveBeenCalled()
+  } else {
+    delivery.mockResolvedValue(undefined)
+    if (mode === 'interaction') {
+      await render('done', 'second-request')
+      await act(async () => { await useAppStore.getState().flushAgentSteerQueue(owner) })
+      expect(submit).not.toHaveBeenCalled()
+      expect(queue()[0]?.promptCondition).toBeNull()
+    }
+    await render('done')
+    await vi.waitFor(() => expect(delivery, queue()[0]?.error).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(queue()).toHaveLength(0))
+    expect(submit.mock.calls[0]![3]).toEqual({ expectedRun: original.control.run, afterSubmissionId: original.promptSubmissionPredecessor })
+    expect(submit.mock.calls[0]![4]).not.toHaveProperty('allowUncertainTurn')
+    expect(status).toHaveBeenCalledWith(member.target.agentSessionId)
+    expect(refresh).toHaveBeenCalledOnce()
+  }
+  await act(async () => { await useAppStore.getState().flushAgentSteerQueue(owner) })
+  expect(submit).toHaveBeenCalledOnce()
+  expect(submit.mock.calls[0]![0]).toEqual({ kind: 'space-member-target', target: member })
+  expect(delivery.mock.calls[0]![0]).toMatchObject({ agentSessionId: member.target.agentSessionId,
+    expectedRun: original.control.run, operationId: entry.operationId, prompt: entry.text })
+  expect(observer).not.toHaveBeenCalled()
+  expect(d.inventory).not.toHaveBeenCalled()
+})
+
+it('drops only the new pre-dispatch condition if another interaction opens during checkpoint', async () => {
+  const { enter, render, owner, queue, d, submit, delivery, original } = await mountedComposer('Wait for the new question')
+  const entry = await enter()
+  const gate = Promise.withResolvers<void>()
+  const checkpoint = vi.fn()
+  vi.spyOn(api.ui, 'requestStorageFlush').mockImplementation(async () => {
+    if (queue()[0]?.promptCondition) { checkpoint(); await gate.promise }
+  })
+  try {
+    await render('done')
+    await vi.waitFor(() => expect(checkpoint).toHaveBeenCalled())
+    expect(queue()[0]?.promptCondition).toMatchObject({ expectedRun: original.control.run })
+    await render('done', 'another-question')
+  } finally { gate.resolve() }
+  await vi.waitFor(() => expect(useAppStore.getState().agentSteerInFlight[owner]).toBeUndefined())
+  expect(submit).not.toHaveBeenCalled()
+  expect(queue()[0]).toMatchObject({ operationId: entry.operationId, promptCondition: null })
+  vi.spyOn(d.core, 'statusAgent').mockResolvedValue({ run: { ...original.control.run, state: 'running' } } as never)
+  delivery.mockResolvedValue(undefined)
+  await render('done')
+  await vi.waitFor(() => expect(queue()).toHaveLength(0))
+  expect(submit).toHaveBeenCalledOnce()
+})
+
+it('retains the queued operation if the saved membership is removed before the next dispatch', async () => {
+  const { enter, render, member, owner, b, tabId, reference, queue, observer, delivery } = await mountedComposer('Keep after revocation')
+  const entry = await enter()
+  const snapshot = await readSpaceSnapshot(b.rpc, reference)
+  await b.rpc.call('space.apply', { reference, expectedRevision: snapshot.revision,
+    changes: { remove: { tabs: [tabId], regions: [member.target.regionId] } } })
+  await render('done')
+  await vi.waitFor(() => expect(queue()[0]).toMatchObject({ operationId: entry.operationId, originalMember: member,
+    text: entry.text, awaitingExplicitSend: true, promptCondition: null, errorCode: 'SPACE_MEMBER_ADMISSION_UNCONFIRMED' }))
+  await act(async () => { await expect(useAppStore.getState().sendQueuedAgentSteer(owner, entry.operationId))
+    .rejects.toMatchObject({ code: 'SPACE_MEMBER_ADMISSION_UNCONFIRMED' }) })
+  expect(queue()[0]).toMatchObject({ operationId: entry.operationId, originalMember: member, text: entry.text })
+  expect(observer).not.toHaveBeenCalled()
+  expect(delivery).not.toHaveBeenCalled()
+})
 it('the shared document checkpoints the canonical copy before pruning old input, and a failed save can reenter without dispatch', async()=>{
  cleanup.push(await useAppStore.getState().initialize())
  const f=await fixture(),member={...f.target,target:{...f.target.target,expectedAdmission:{kind:'creation' as const,operationId:'original-composer-create'}}}
