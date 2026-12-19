@@ -58,16 +58,46 @@ direction explicitly when replies are needed; a network return route is unnecess
 because the original sender can synchronize the worker's signed outbox. These reads
 do not prove delivery, Agent adoption or completion.
 
-Executor command is one literal executable name or path on the target Host; paths may
-contain spaces and must not be shell-quoted. Put launch arguments in the separate args
-array, preserving each argument, including empty strings. Do not put a whole shell command
-line in command. A missing executable reports the configured lookup failure, not proof that
-the software is uninstalled. Changing configuration affects subsequent launches, not healthy Runs.
+Use one literal executable name or path in command. Leave paths with spaces unquoted.
+Put each launch argument in args, preserving empty strings. Never supply a shell command line.
 
-Executor refresh takes exact Executor and Host IDs and only checks availability. Available
-means a regular executable was found; missing means no usable executable; check-failed
-retains cause.code/message. It does not launch, stop, resume, save configuration or imply
-Agent health. Use settings hosts test --input <file|-> for an unsaved connection draft.
+settings executors ls lists global saved templates. Saving a template does not register it.
+Use settings executors discover --host <id> and check routeHostId and runtimeId. For the
+same ID, the Host prefers registered, then configured, then provider-default. A failed query
+leaves the inventory unknown.
+
+settings executors register <id> --host <id> --input <file|-> saves a complete config.
+Use absolute paths or PATH command names on that Host. To replace a registration, pass
+its configRevision from discover as expectedRevision. Registration never installs or launches software.
+
+Both configurations accept rotation. See `amux --help settings executors register` for fields
+and strategies. Template updates replace rotation in full when supplied. Remove it with
+`{"changes":{"rotation":null}}`. For a Host registration, omit rotation from the replacement
+config to use the base command alone. Pausing every profile blocks new Sessions on that Executor.
+Existing Sessions keep their profile. Automatic fallback requires a confirmed missing executable
+before launch. Never resend input or switch profiles after an uncertain launch.
+
+Registration and discovery expose the base command and public profile IDs and labels.
+Keep secrets out of these fields. Neither response includes args, env or profile overrides.
+In the optional rotation summary from discover, nextId estimates the first choice,
+profiles[].active counts starting and retained Sessions, and last.attempted records choices.
+Missing counts are unknown. A selection alone cannot confirm launch success.
+
+Executor refresh checks only the saved template's base command on the exact Host.
+`available` means a regular executable was found. `missing` applies only to this lookup.
+The software may be installed and an override may still work. `check-failed` retains
+cause.code/message. Refresh never starts, stops or resumes an Agent, saves configuration
+or establishes Agent health. For a supported Provider with rotation, discover leaves
+availability `unknown` even with --refresh true. Core checks the selected profile at launch.
+An explicit `agent provider probe` runs the ACP check with the Host's base command, args
+and env without selecting a profile.
+
+For managed Hooks, `settings providers hooks-list` groups enabled profiles by their
+effective native configuration. If one Executor has several destinations, select one
+scope and its revision for `settings providers hooks-update`. An Executor-only update
+never writes to multiple destinations. Use the original Run to confirm native loading.
+
+Use settings hosts test --input <file|-> for an unsaved connection draft.
 Repair an already-bound SSH route with settings hosts update <id> --input <file|->, carrying complete expected and candidate Host records. This confirms the same Runtime and preserves Sessions and Runs. An unknown reply requires settings hosts ls readback; never replay Run operations.
 Use settings hosts inspect --host <id> for one exact route's passive Runtime observation.
 It returns the original configuration snapshot (null without a Host configuration owner),
@@ -77,18 +107,6 @@ or proof of a dead Agent. readAt is this service's read completion; resources.ob
 remains the original producer sample time. Native build/protocol and bundled artifact
 are not the serving Core version. Observation never starts Native, resumes a Session,
 attaches a reader or grants source trust. Cancel ends only this read; keep original work.
-settings executors ls lists global saved templates. To choose a remote Executor, use
-settings executors discover --host <id>; routeHostId and runtimeId identify the executing
-Host and descriptors contain its original saved configurations, registered commands and current checks.
-Their source is configured, registered or provider-default. A registered override takes precedence
-over a same-ID configuration saved on that Host, then over the Provider default; a saved choice is
-not a registration acknowledgement. Unknown
-means not checked; check-failed is not missing. A failed Host query does not prove an
-empty inventory. To add or override a command on that Host explicitly, settings executors register
-<id> --host <id> --input <file|-> accepts {"config":{label,providerId,command,args,env,
-injectAgentMuxGuide},"expectedRevision"?:string}. The command is a target Host absolute
-path or PATH command name. Replacing a registered entry requires its configRevision;
-the response never includes args or env. Registration does not install or launch software.
 
 Host upgrade-check is a read-only maintenance probe, including for an incompatible
 ordinary handshake. It identifies the original headless Core, exact candidate and whether
