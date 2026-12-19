@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import type { HostMetric, HostNetworkInterface, MetricsObservation } from '@agentmux/core/control'
 import { performanceBytes as bytes, performanceReadingTime as readingTime } from './performance-format'
 
@@ -19,17 +20,22 @@ export function PerformanceHostResources({ observation, observedAt }: { observat
   const source = observation?.diagnostics, storage = source?.data?.storage, host = source?.data?.host
   const [selected, setSelected] = useState('')
   const interfaces = host?.network.data?.interfaces ?? [], network = interfaces.find(item => interfaceKey(item) === selected)
-  const pressure = host?.pressure.data?.level, cpu = host?.cpu.data
+  const pressure = host?.pressure.data?.level, cpu = host?.cpu.data, memory = host?.memory.data
+  const used = memory && memory.totalBytes > 0 && memory.freeBytes <= memory.totalBytes ? memory.totalBytes - memory.freeBytes : null
   return <section className="performance-host" aria-label="Local Host resources">
     <div className="performance-section-heading"><strong>This computer</strong><span>{observation?.scope.hostname ?? 'Host unconfirmed'}</span></div>
+    {source?.state === 'stale' || source?.state === 'unavailable' ? <p className="performance-state" data-tone="warning">{source.state === 'stale' ? 'Previous Host reading' : 'Host observation unavailable'}{source.reason ? ` · ${source.reason}` : ''}</p> : null}
     <div className="performance-host-load">
-      <div><small>System CPU</small><strong>{cpu?.percent == null ? '—' : `${cpu.percent.toFixed(1)}%`}</strong><small>All {cpu?.logicalCpuCount ?? '—'} logical cores · interval</small><ResourceMeter value={cpu?.percent} total={100} /></div>
-      <div><small>Physical memory</small><strong>{bytes(host?.memory.data?.totalBytes)}</strong><small>{bytes(host?.memory.data?.freeBytes)} OS free</small><ResourceMeter tone="blue" value={host?.memory.data && host.memory.data.totalBytes != null && host.memory.data.freeBytes != null ? host.memory.data.totalBytes - host.memory.data.freeBytes : null} total={host?.memory.data?.totalBytes} /></div>
+      <div><small>System CPU</small><strong>{cpu?.percent == null ? '—' : `${cpu.percent.toFixed(1)}%`}</strong>
+        <ResourceMeter value={cpu?.percent} total={100} />
+        <small>Across all {cpu?.logicalCpuCount ?? '—'} logical cores</small></div>
+      <div><small>Memory used</small><strong>{used == null || !memory ? '—' : `${Math.round(100 * used / memory.totalBytes)}%`}</strong>
+        <ResourceMeter tone="blue" value={used} total={memory?.totalBytes} />
+        <small>{bytes(memory?.freeBytes)} free of {bytes(memory?.totalBytes)}</small></div>
     </div>
     <div className="performance-host-row" data-host-memory>
-      <div><strong>Memory pressure</strong><small>OS pressure · not free memory</small></div>
+      <div><strong>Memory pressure</strong><small>Reported by the OS</small></div>
       <div><strong data-memory-pressure={pressure ?? 'unknown'}>{pressure ? pressure[0]!.toUpperCase() + pressure.slice(1) : 'Unavailable'}</strong><small>Swap used {bytes(host?.swap.data?.usedBytes)}</small></div>
-      <span className="performance-host-row__signal" data-memory-pressure={pressure ?? 'unknown'} aria-hidden="true"><i /><i /><i /></span>
     </div>
     <div className="performance-host-row" data-host-volume>
       <div><strong>Disk available</strong><small>Home volume · available to this user</small></div>
@@ -37,7 +43,7 @@ export function PerformanceHostResources({ observation, observedAt }: { observat
       <ResourceMeter tone="blue" value={storage?.availableBytes} total={storage?.totalBytes} />
     </div>
     <details className="performance-disclosure performance-network" data-host-network>
-      <summary>Network <span>{network ? `${network.name} · ↓ ${rate(network.receiveBytesPerSecond)} · ↑ ${rate(network.sendBytesPerSecond)}` : `${interfaces.length} interfaces · choose one`}</span></summary>
+      <summary>Network <span>{network ? `${network.name} · ↓ ${rate(network.receiveBytesPerSecond)} · ↑ ${rate(network.sendBytesPerSecond)}` : `${interfaces.length} interfaces · choose one`}</span><SemanticIcon name="navigation.down" size={12} /></summary>
       <label>Interface<select aria-label="Network interface" value={selected} onChange={event => setSelected(event.currentTarget.value)}>
         <option value="">Select an interface</option>
         {selected && !network ? <option value={selected}>Selected interface unavailable</option> : null}
@@ -47,7 +53,7 @@ export function PerformanceHostResources({ observation, observedAt }: { observat
       <p className="performance-note">{network?.unavailable ?? (network ? `${network.intervalMs == null ? 'Waiting for an interval' : `${Math.round(network.intervalMs)} ms interval`} · ${readingTime(host?.network.observedAt, observedAt)}` : selected ? 'The selected interface is missing from this observation.' : host?.network.unavailable ?? 'Select an interface to inspect its traffic.')}</p>
       <p className="performance-note">Interface traffic is shared by this computer. Physical, VPN and loopback links may carry the same bytes; they are not added or assigned to AgentMux or a Run.</p>
     </details>
-    <details className="performance-disclosure"><summary>Host sources <span>{source?.state ?? 'pending'}</span></summary>
+    <details className="performance-disclosure"><summary>Host sources <span>{source?.state ?? 'pending'}</span><SemanticIcon name="navigation.down" size={12} /></summary>
       <dl className="performance-host-sources">
         <HostSource label="CPU" metric={host?.cpu} at={observedAt} />
         <HostSource label="Physical memory" metric={host?.memory} at={observedAt} />
@@ -59,6 +65,5 @@ export function PerformanceHostResources({ observation, observedAt }: { observat
       </dl>
       <p className="performance-note">Physical free memory excludes memory serving other OS uses; it is not a pressure verdict. Missing platform fields remain unavailable.</p>
     </details>
-    {source?.state === 'stale' || source?.state === 'unavailable' ? <p className="performance-state" data-tone="warning">{source.state === 'stale' ? 'Previous Host reading' : 'Host observation unavailable'}{source.reason ? ` · ${source.reason}` : ''}</p> : null}
   </section>
 }

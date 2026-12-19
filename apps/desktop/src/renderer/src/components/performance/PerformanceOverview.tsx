@@ -1,10 +1,11 @@
 import { Tabs } from '@agentmux/client-ui/components/Tabs'
-import { PerformanceSourceNote } from './PerformanceSourceNote'
-import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { BrandIcon } from '../BrandIcon'
+import { ToolkitStatusMetricDetails, type ToolkitStatusMetric } from '../toolkit/ToolkitStatusMetrics'
+import { useContext, useId, useLayoutEffect, useRef, useState } from 'react'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { ToolkitActions } from '../toolkit/ToolkitActions'
 import type { ToolkitMetricsSnapshot } from '../../../../shared/toolkit'
-import { PerformanceResourceDetails } from './PerformanceResourceDetails'
+import { PerformanceResourceDetails, type ResourceScope } from './PerformanceResourceDetails'
 import { PerformanceReclaim } from './PerformanceReclaim'
 import { PerformanceLiveOverview } from './PerformanceLiveOverview'
 import { performanceReadingTime as readingTime } from './performance-format'
@@ -19,7 +20,6 @@ import type { PerformanceSceneState } from '../../lib/use-performance-scene'
 
 
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
-const ThemeObjectProcessorIcon = semanticIconComponent('object.processor')
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
 const ThemeObjectSourceCodeIcon = semanticIconComponent('object.source-code')
 const ThemeActionResumeIcon = semanticIconComponent('action.resume')
@@ -41,9 +41,10 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
   scene?: PerformanceSceneState; singleCaptureBusy?: boolean; onSingleCaptureBusyChange?(busy: boolean): void
   heap?: PerformanceHeapSnapshotState
   recovering?: boolean; startNewObservation?(): void
-  statusMetrics?: ReactNode
+  statusMetrics?: readonly ToolkitStatusMetric[]
 }) {
   const [section, setSection] = useState<Section>('overview')
+  const [scope, setScope] = useState<ResourceScope>('app')
   const [expanded, setExpanded] = useState(false)
   const surface = useContext(ToolkitPopoverSurface), navigationId = useId()
   const body = useRef<HTMLDivElement>(null), scroll = useRef<Partial<Record<Section, number>>>({})
@@ -54,12 +55,23 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
     panel.dataset.performanceExpanded = String(expanded); surface!.setResizable(expanded)
     return () => { delete panel.dataset.performanceExpanded; surface!.setResizable(false) }
   }, [surface, expanded])
+  const inspect = (target: Section) => {
+    setSection(target)
+    body.current?.ownerDocument.getElementById(navigationId + '-' + target)?.focus({ preventScroll: true })
+  }
+  const inspectResources = (target: ResourceScope) => {
+    setScope(target)
+    scroll.current.resources = 0
+    inspect('resources')
+  }
   const observation = snapshot?.observation, source = observation?.app
+  const waiting = pending || Boolean(error)
+  const status = paused ? 'paused' : error ? 'failed' : pending ? 'starting' : snapshot?.state ?? 'unknown'
   const state = paused ? 'Paused here' : error ? 'Observation unavailable' : pending ? 'Starting…' : snapshot?.state === 'observing' ? 'Observing' : snapshot?.state === 'starting' ? 'Starting…' : snapshot?.state === 'stopping' ? 'Stopping…' : snapshot?.state === 'paused' ? 'Observation stopped' : snapshot?.state === 'failed' ? 'Observation failed' : snapshot?.state === 'unknown' ? 'Unconfirmed' : 'No observation'
   const viewScriptButton = <button type="button" onClick={onViewScript}><ThemeObjectSourceCodeIcon size={13} /><span>View script</span></button>
   return <>
-    <header className="performance-header"><div className="performance-title"><ThemeObjectProcessorIcon size={15} /><h2>Performance</h2></div>
-      <span className="performance-status" data-state={paused ? 'paused' : error ? 'failed' : snapshot?.state}><SemanticIcon key={snapshot?.observation?.app.lastSuccessAt ?? state} className="performance-status__mark" size={5} name={`status.observation-${paused ? 'paused' : error ? 'failed' : pending ? 'starting' : snapshot?.state ?? 'unknown'}`} />{state}</span>
+    <header className="performance-header"><div className="performance-title"><BrandIcon size={26} /><h2>Performance</h2></div>
+      <span className="performance-status" data-state={status}><SemanticIcon key={snapshot?.observation?.app.lastSuccessAt ?? state} className="performance-status__mark" size={5} name={`status.observation-${status}`} />{state}</span>
       <button type="button" className="performance-icon-button" aria-label={expanded ? 'Compact Performance' : 'Expand Performance'} title={expanded ? 'Compact view' : 'Expand analysis view'} aria-pressed={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? <CompactIcon size={14} /> : <ExpandIcon size={14} />}</button>
       <button type="button" className="performance-icon-button" aria-label="Close Performance" data-toolkit-close onClick={close}><ThemeActionCloseIcon size={14} /></button></header>
 
@@ -80,12 +92,15 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
         <button type="button" className="performance-inline-action" disabled={recovering} onClick={startNewObservation}>{recovering ? 'Starting new observation…' : 'Start new observation'}</button>
       </div> : null}
       <section role="tabpanel" id={navigationId + '-panel-overview'} aria-labelledby={navigationId + '-overview'} hidden={section !== 'overview'} data-performance-section="overview">
-        {statusMetrics}
-        <PerformanceLiveOverview snapshot={snapshot} paused={paused} onInspectResources={() => setSection('resources')}
-          onDiagnose={() => setSection('diagnostics')} onArtifacts={() => setSection('artifacts')} />
+        <PerformanceLiveOverview snapshot={snapshot} paused={paused} waiting={waiting} onInspectResources={inspectResources}
+          onDiagnose={() => inspect('diagnostics')} onArtifacts={() => inspect('artifacts')} />
+        {statusMetrics?.length ? <details className="performance-disclosure performance-status-details">
+          <summary>Status bar metrics <ThemeNavigationDownIcon size={12} /></summary>
+          <ToolkitStatusMetricDetails metrics={statusMetrics} />
+        </details> : null}
       </section>
       <section role="tabpanel" id={navigationId + '-panel-resources'} aria-labelledby={navigationId + '-resources'} hidden={section !== 'resources'} data-performance-section="resources">
-        <PerformanceResourceDetails snapshot={snapshot} paused={paused} waiting={pending || Boolean(error)} active={section === 'resources'} onNavigate={close} />
+        <PerformanceResourceDetails snapshot={snapshot} paused={paused} waiting={waiting} scope={scope} setScope={setScope} active={section === 'resources'} onNavigate={close} />
       </section>
       <section role="tabpanel" id={navigationId + '-panel-reclaim'} aria-labelledby={navigationId + '-reclaim'} hidden={section !== 'reclaim'} data-performance-section="reclaim">
         <PerformanceReclaim snapshot={snapshot} active={section === 'reclaim'} onInspectResources={() => setSection('resources')} />
@@ -104,8 +119,10 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
         <dt>Host / Main</dt><dd>{observation ? `${observation.scope.hostname} · ${observation.scope.mainPid}` : '—'}</dd>
         <dt>Execution</dt><dd>{snapshot?.executionId ?? '—'}</dd><dt>Source state</dt><dd>{source?.state ?? 'pending'}</dd>
         {snapshot?.previousUnknownExecutionId ? <><dt>Previous unconfirmed execution</dt><dd>{snapshot.previousUnknownExecutionId}</dd></> : null}
-        <dt>Observed</dt><dd>{readingTime(source?.observedAt, snapshot?.observedAt)}</dd><dt>CPU · App / Run</dt><dd>100% = one logical core · interval / ps averages · 10s reading peak</dd>
-        <dt>Run RSS</dt><dd>Root + attributed descendants; shared pages may count in multiple processes.</dd>
+        <dt>App observed</dt><dd>{readingTime(source?.observedAt, snapshot?.observedAt)}</dd>
+        <dt>Runs observed</dt><dd>{readingTime(observation?.process.lastSuccessAt, snapshot?.observedAt)}</dd>
+        <dt>App &amp; Run CPU</dt><dd>100% = one logical core. The 10s reading peak uses interval averages for the app and ps averages for Runs.</dd>
+        <dt>Run RSS</dt><dd>Root processes and their children. Shared pages may count in multiple processes.</dd>
       </Facts></details>
     </div>
     </div>

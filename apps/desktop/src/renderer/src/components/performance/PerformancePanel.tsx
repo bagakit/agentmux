@@ -12,7 +12,6 @@ import { ToolkitPopover, type ToolkitPopoverSelection } from './PerformancePopov
 import { PerformanceOverview } from './PerformanceOverview'
 import { PerformanceScript } from './PerformanceScript'
 import { performanceStatusMetrics } from './performance-status-metrics'
-import { ToolkitStatusMetricDetails } from '../toolkit/ToolkitStatusMetrics'
 
 const ThemeObjectPerformanceIcon = semanticIconComponent('object.performance')
 
@@ -39,7 +38,7 @@ export const PerformancePanel = memo(function PerformancePanel({ showMetrics = f
     ? <PerformanceScript api={api.toolkit} back={() => setScriptOpen(false)} close={close} />
     : <PerformanceOverview {...observation} close={close} paused={paused} onPause={() => setPaused(value => !value)} scene={scene} heap={heap}
       singleCaptureBusy={singleCaptureBusy} onSingleCaptureBusyChange={setSingleCaptureBusy}
-      statusMetrics={<ToolkitStatusMetricDetails metrics={metrics} />}
+      statusMetrics={metrics}
       onViewScript={() => setScriptOpen(true)} onConfigure={() => { close(); settings.open('toolkit-performance') }}
       onManageBrowsers={() => { close(); settings.open('browser') }} />}</ToolkitPopover>
 })

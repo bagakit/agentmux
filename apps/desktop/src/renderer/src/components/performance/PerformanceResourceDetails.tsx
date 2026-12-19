@@ -42,13 +42,15 @@ function RunRow({ run, facts, onToggle, onNavigate, navigationError, basis, acti
   </details>
 }
 
+export type ResourceScope = 'app' | 'runs' | 'runtime'
+
 /** Keep the resource reader mounted, but do not process new hidden observations. */
-export const PerformanceResourceDetails = memo(function PerformanceResourceDetails({ snapshot, paused, waiting, active, onNavigate }: {
+export const PerformanceResourceDetails = memo(function PerformanceResourceDetails({ snapshot, paused, waiting, active, scope, setScope, onNavigate }: {
+  scope: ResourceScope; setScope(scope: ResourceScope): void
   snapshot: ToolkitMetricsSnapshot | null; paused: boolean; waiting: boolean; active: boolean; onNavigate?(): void
 }) {
   const displayPath = usePathDisplay()
   const [navigationError, setNavigationError] = useState<{ key: string; message: string } | null>(null)
-  const [scope, setScope] = useState<'app' | 'runs' | 'runtime'>('app')
   const [sort, setSort] = useState<'cpu' | 'rss'>('cpu')
   const [all, setAll] = useState(false)
   const [selectedRun, setSelectedRun] = useState<string | null>(null)
