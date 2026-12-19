@@ -1,5 +1,5 @@
 import { useCallback, type CSSProperties, type RefObject } from 'react'
-import { useVirtualizer } from '@tanstack/react-virtual'
+import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual'
 import type { Message } from './inboxPages'
 
 /** Keep small conversations in normal flow. Long streams, results and
@@ -10,12 +10,20 @@ export function useMessageWindow(log: RefObject<HTMLDivElement | null>, rows: Me
 
 const messageKey = (row: Message) => row.sequence
 
-export function useReadingWindow<Row>(log: RefObject<HTMLDivElement | null>, rows: Row[], key: (row: Row) => string | number) {
+export function useReadingWindow<Row>(log: RefObject<HTMLDivElement | null>, rows: Row[], key: (row: Row) => string | number, pinned?: number) {
   const enabled = rows.length > 80
   const getItemKey = useCallback((index: number) => key(rows[index]!), [rows, key])
+  const rangeExtractor = useCallback((range: Range) => {
+    const visible = defaultRangeExtractor(range)
+    if (pinned !== undefined && pinned < range.count) {
+      if (pinned < visible[0]!) visible.unshift(pinned)
+      else if (pinned > visible.at(-1)!) visible.push(pinned)
+    }
+    return visible
+  }, [pinned])
   const list = useVirtualizer({
     enabled, count:rows.length, getScrollElement:()=>log.current,
-    getItemKey, estimateSize:()=>58, overscan:12, useFlushSync:false
+    getItemKey, rangeExtractor, estimateSize:()=>58, overscan:12, useFlushSync:false
   })
   const items = enabled ? list.getVirtualItems() : []
   const style: CSSProperties | undefined = enabled ? {position:'relative',height:list.getTotalSize()} : undefined

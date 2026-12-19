@@ -15,6 +15,7 @@ const sent = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle
 const media = { image: 'Images', file: 'Files', video: 'Videos', audio: 'Audio', link: 'Links' }
 const empty: Hit[] = []
 const hitKey = ({ ref }: Hit) => sourceKey(ref.source) + ':' + ref.sequence
+type HitPosition = { index: number; key: string; offset: number }
 
 function identity({ source, displayName }: Chat) {
   return [displayName, humanConnectorName(source.adapterId), source.accountId, source.channelId].filter(Boolean).join(' · ')
@@ -88,9 +89,13 @@ export function SavedChatSearch({ initial, conversations, active, close, backLab
   const { draft, change, results, busy, stopped, failure, run, stop, target, back, expire } = useSavedChatSearch(initial, conversations, active)
   const [expanded, expand] = useState(false)
   const log = useRef<HTMLDivElement>(null)
-  const origin = useRef<{ button: HTMLButtonElement; top: number }>(null)
+  const origin = useRef<HitPosition>(null)
+  const pending = useRef<HitPosition>(null)
+  const [pinned, pin] = useState<number>()
+  const previous = useRef(results)
+  const continuation = useRef<HTMLButtonElement>(null)
   const hits = results?.items ?? empty
-  const window = useReadingWindow(log, hits, hitKey)
+  const window = useReadingWindow(log, hits, hitKey, pinned)
   const changed = results && results.filters !== draft
   const count = [draft.sender.trim(), draft.from || draft.until, draft.media, draft.chats.length].filter(Boolean).length
   function progress() {
@@ -104,14 +109,41 @@ export function SavedChatSearch({ initial, conversations, active, close, backLab
   }
 
   useLayoutEffect(() => {
-    if (log.current) log.current.scrollTop = 0
-  }, [results?.input])
+    const last = previous.current
+    previous.current = results
+    if (!results || !log.current) return
+    if (last?.input !== results.input) {
+      origin.current = pending.current = null
+      pin(undefined)
+      log.current.scrollTop = 0
+    } else if (last.items !== hits) {
+      const index = last.items.length
+      const added = hits[index]
+      if (!added) (continuation.current ?? log.current).focus({ preventScroll: true })
+      else {
+        pending.current = { index, key: hitKey(added), offset: 0 }
+        pin(index)
+      }
+    }
+  }, [results, hits])
   useLayoutEffect(() => {
-    if (target || !origin.current || !log.current) return
-    log.current.scrollTop = origin.current.top
-    origin.current.button.focus({ preventScroll: true })
+    if (target || !origin.current) return
+    pending.current = origin.current
+    pin(origin.current.index)
     origin.current = null
   }, [target])
+  useLayoutEffect(() => {
+    const position = pending.current
+    const view = log.current
+    if (!position || !active || target || !view) return
+    const hit = hits[position.index]
+    if (!hit || hitKey(hit) !== position.key) return
+    const button = view.querySelector<HTMLButtonElement>(`[data-index="${position.index}"] .hi-hit`)
+    if (!button) return
+    pending.current = null
+    view.scrollTop += button.getBoundingClientRect().top - view.getBoundingClientRect().top - position.offset
+    button.focus({ preventScroll: true })
+  })
 
   const item = target && (conversations.find(row => sourceKey(row.source) === sourceKey(target.item.source)) ?? target.item)
   return <section className="hi-across" aria-label="Search all saved chats" onKeyDown={event => {
@@ -152,7 +184,7 @@ export function SavedChatSearch({ initial, conversations, active, close, backLab
         {busy ? <button className="hi-link" onClick={stop}>Stop</button> :
           changed ? <button className="hi-link" onClick={() => change(results.filters)}>Restore previous search</button> :
           results?.next && !results.expired && failure?.action !== 'continue' &&
-            <button className="hi-link" onClick={() => void run('continue')}>Continue search</button>}
+            <button ref={continuation} className="hi-link" onClick={() => void run('continue')}>Continue search</button>}
       </div>
       {failure && <div role="alert" className="hi-across-error">
         <span>{failure.message}</span>
@@ -163,9 +195,10 @@ export function SavedChatSearch({ initial, conversations, active, close, backLab
           {results.next ? 'No matches yet. Continue to check earlier messages.' :
             results.skipped ? 'No matches in verified messages. Refresh results to check again.' : 'No saved messages match this search.'}
         </p>}
-        <div style={window.style}>{window.map((hit, _index, layout) => <div key={hitKey(hit)} {...layout}>
+        <div style={window.style}>{window.map((hit, index, layout) => <div key={hitKey(hit)} {...layout}>
           <SearchHit hit={hit} failed={failure?.action === hit} open={button => {
-            origin.current = { button, top: log.current!.scrollTop }
+            origin.current = { index, key: hitKey(hit), offset: button.getBoundingClientRect().top - log.current!.getBoundingClientRect().top }
+            pin(undefined)
             void run(hit)
           }} />
         </div>)}</div>
