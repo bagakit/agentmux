@@ -100,7 +100,7 @@ import { MOTE_GROUP_DISCUSSION_SCHEMA, isMoteGroupMethod, parseMoteGroupParams, 
   type MoteGroupCallContext, type MoteGroupPort, type MoteGroupMethod } from './mote/group.js'
 import { isAutomationMethod, parseAutomationParams, parseAutomationResult, type AutomationMethod, type AutomationPort } from './automation.js'
 import { isAutomationHookMethod, parseAutomationHookParams, parseAutomationHookResult, type AutomationHookMethod, type AutomationHookPort } from './automation-hooks.js'
-import { isUserContextMethod, parseUserContextChange, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, type UserContextMethod, type UserContextPort } from './context/amux.js'
+import { isUserContextMethod, parseUserContextChange, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext, type UserContextMethod, type UserContextPort } from './context/amux.js'
 import { isMoteChatMethod, parseMoteChatParams, parseMoteChatResult } from './mote/chat-codec.js'
 import { isAgentLearningMethod, parseAgentLearningParams, parseAgentLearningResult,
   type AgentLearningPort, type AgentLearningMethod } from './agent-learning.js'
@@ -2209,6 +2209,8 @@ export class AgentMuxRpcService {
       }
       if (!this.ports.userContext) throw new AgentMuxError('Use the original local User Context Host. Other conversations remain available.', 'CONTROL_UNAVAILABLE')
       const input = parseUserContextParams(method,params)
+      if (!caller && requiresMoteContext(method,input))
+        throw new AgentMuxError('Use the current private Mote Main to read subscribed context.', 'CONTROL_PERMISSION_DENIED')
       const assertCurrent = async () => {
         context.signal?.throwIfAborted()
         await context.assertCurrent?.()
