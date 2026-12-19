@@ -59,7 +59,7 @@ async function fixture(importOld = false,
   vi.spyOn(api.config, 'get').mockResolvedValue(config)
   vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
   vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], recoveryCandidates: [] })
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   disposers.push(await store.getState().initialize())
   disposers.push(async () => { try { await document.persistent.flush() } catch { /* Stop this private failed batch before removing its test root. */ } })
@@ -335,7 +335,7 @@ it('bookmark recovery is independent of opening the workbench and keeps exact ea
     const input = surface.querySelector('input')!, anchor = surface.ownerDocument.createElement('button')
     surface.append(anchor)
     const context = { ...agentContextForSession(f.session, undefined, 'Original Agent', undefined, null),
-      recap: { text: 'Reading while recovery is pending', source: 'Last assistant message', origin: 'timeline' as const } }
+      recap: { text: 'Reading while recovery is pending', source: 'Last assistant message' as const, origin: 'timeline' as const } }
     await act(async () => agentInformationPreview.show({ token: {}, id: 'early-original-reading', anchor, context, enterReading: false,
       keepOpen() {}, openWorkface() {}, restoreFocus() {} }))
     const reader = document.querySelector<HTMLElement>('.agent-information-reader')!
@@ -515,7 +515,7 @@ it('Mote floating preferences do not hold startup or replace a later exact prese
     const { createWorkspaceLayout } = await import('@agentmux/layout')
     const target = { displayWorkspaceId: 'original-workspace', groupId: 'original-group', tabId: 'exact-tab', regionId: 'exact-region' }
     f.store.setState(state => ({ tabs: { ...state.tabs, [target.tabId]: createWorkbenchTab(target.tabId, {
-      regionId: target.regionId, workspaceId: target.displayWorkspaceId, kind: 'agent', sessionId: 'original-agent'
+      regionId: target.regionId, workspaceId: target.displayWorkspaceId, kind: 'agent', phase: 'attached', sessionId: 'original-agent'
     }) }, layouts: { ...state.layouts, [target.displayWorkspaceId]: createWorkspaceLayout(target.groupId, [target.tabId]) } }))
     const root = await render(h('section', null, h('input', { defaultValue: 'Original input in use' }), h(PmoTeamsTopicEntry)))
     const brand = root.querySelector<HTMLButtonElement>('[data-pmo-teams-topic-launcher] button')!, input = root.querySelector('input')!
