@@ -814,6 +814,38 @@ it('preserves the accepted directory format and loaded conversations on an inval
   expect(dom.container.textContent).toContain('Invalid cursor')
 })
 
+it('keeps unconfirmed imports across live directory reads without pinning the old policy', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  sources = [limited, rows[0]!]
+  configure.mockResolvedValueOnce({ ...base, source: first, revision: 'policy' })
+  collect.mockRejectedValueOnce(Error('Connection lost'))
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[0]!.click())
+  await click('Import text…')
+  await click('Last 7 days')
+  await click('Enable full messages and import')
+  expect(log()).toContain('Full messages enabled. Import unconfirmed.')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const notify = watch.mock.calls[0]![0]
+    sources = [{ ...base, source: first, revision: 'policy' }, { ...rows[0]!, displayName: 'Changed elsewhere' }]
+    notify({ kind: 'collection', source: second })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(dom.container.textContent).toContain('Changed elsewhere')
+    expect(log()).toContain('Full messages enabled. Import unconfirmed.')
+    sources = [{ ...limited, revision: 'peer' }, rows[0]!]
+    notify({ kind: 'source', source: first })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(log()).toContain('Text saving off')
+    expect(log()).toContain('Import unconfirmed. Connection lost')
+    expect(log()).not.toContain('Full messages enabled')
+    await dom.click('[aria-label="Refresh conversations"]')
+    expect(log()).not.toContain('Import unconfirmed')
+    expect(configure).toHaveBeenCalledOnce()
+    expect(collect).toHaveBeenCalledOnce()
+  } finally { vi.useRealTimers() }
+})
+
 it('reopens only loaded pages on a live update and never reads message bodies for a different account', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   try {
