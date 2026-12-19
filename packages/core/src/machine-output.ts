@@ -109,7 +109,20 @@ async function readFile(file: OutputFile, old: Reading | undefined, signal: Abor
   }
 }
 
-type Executors = () => readonly Pick<AgentExecutorConfig, 'providerId' | 'env'>[]
+type Executors = () => readonly Pick<AgentExecutorConfig, 'providerId' | 'env' | 'rotation'>[]
+
+function* outputEnvironments(configured: ReturnType<Executors>, providerId: string) {
+  yield process.env
+  for (const executor of configured) {
+    if (executor.providerId !== providerId) continue
+    yield executor.env
+    // Pausing a profile affects new launches only. Its existing Sessions can still write.
+    for (const profile of executor.rotation?.profiles ?? []) {
+      if (profile.env) yield { ...executor.env, ...profile.env }
+    }
+  }
+}
+
 function subscription(signal: AbortSignal, executors: Executors) {
   const roots = new Map<string, { controller: AbortController; discover: ReturnType<typeof watchOutputRoot> }>()
   let cache = new Map<string, Reading>()
@@ -126,8 +139,7 @@ function subscription(signal: AbortSignal, executors: Executors) {
     // Keep external defaults alongside the distinct native directories of
     // local Executor templates. Editing an unrelated setting preserves cursors.
     for (const provider of outputProviders) {
-      const environments = [process.env, ...configured.filter(e => e.providerId === provider.id).map(e => e.env)]
-      for (const env of environments) for (const path of provider.roots(env)) {
+      for (const env of outputEnvironments(configured, provider.id)) for (const path of provider.roots(env)) {
         const key = JSON.stringify([provider.id, path])
         wanted.add(key)
         if (roots.has(key)) continue

@@ -5200,7 +5200,7 @@ export class AgentMuxRpcService {
         const owner = this.requireCaller(caller)
         const discussion = await owner.client.startDiscussion({ capability: owner.capability,
           callerAgentSessionId: owner.agentSessionId, executorId: rpcString(p.executorId, 'Executor ID'),
-          providerId: p.providerId === undefined ? rpcString(p.executorId, 'Executor ID') : rpcString(p.providerId, 'Provider ID'),
+          ...(p.providerId === undefined ? {} : { providerId: rpcString(p.providerId, 'Provider ID') }),
           workspacePath: owner.session.workspacePath, body: rpcText(p.text, 'Discussion text'),
           operationId: rpcString(p.operationId, 'Operation ID') })
         result = { threadId: discussion.thread.threadId, delivery: discussion.thread.delivery.state,

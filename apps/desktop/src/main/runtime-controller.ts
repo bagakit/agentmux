@@ -1220,7 +1220,7 @@ export class RuntimeController {
       const executor = Object.hasOwn(config.executors, input.executorId) ? config.executors[input.executorId] : undefined
       if (!executor) throw new AgentMuxError(`Missing Executor on the selected Host: ${input.executorId}`, 'EXECUTOR_UNKNOWN')
       const configRevision = executorConfigurationRevision(executor)
-      catalog = { ...await client.listNativeAgentSessions({ providerId: executor.providerId, env: executor.env, ...workspace }),
+      catalog = { ...await client.listNativeAgentSessions({ providerId: executor.providerId, env: executor.env, ...(executor.rotation ? { executorRotation: executor.rotation } : {}), ...workspace }),
         executorSource: { configRevision, ...(runtimeId === undefined ? {} : { runtimeId }) } }
     }
     if (this.hosts.get(input.hostId) !== route || runtimeId !== runtimeOwner(client)?.runtimeId ||
@@ -1250,7 +1250,7 @@ export class RuntimeController {
       throw new AgentMuxError('The selected Executor does not own this conversation Provider.', 'EXECUTOR_UNKNOWN')
     }
     return { hostId: input.hostId, executorId: input.executorId, nativeSource: source,
-      ...await client.readNativeAgentHistory({ ...options, commandOverride: executor.command, args: executor.args, env: executor.env }) }
+      ...await client.readNativeAgentHistory({ ...options, commandOverride: executor.command, args: executor.args, env: executor.env, ...(executor.rotation ? { executorRotation: executor.rotation } : {}) }) }
   }
 
   async nativeAgentHistoryResource(input: NativeAgentHistoryResourceInput, config: AppConfig, signal?: AbortSignal): Promise<NativeAgentHistoryResourceResult> {
@@ -1272,11 +1272,16 @@ export class RuntimeController {
       throw new AgentMuxError('The selected Executor does not own this conversation Provider.', 'EXECUTOR_UNKNOWN')
     }
     return { hostId: input.hostId, executorId: input.executorId, nativeSource,
-      ...await client.readNativeAgentHistoryResource({ ...options, commandOverride: executor.command, args: executor.args, env: executor.env }) }
+      ...await client.readNativeAgentHistoryResource({ ...options, commandOverride: executor.command, args: executor.args, env: executor.env, ...(executor.rotation ? { executorRotation: executor.rotation } : {}) }) }
+  }
+
+  /** Only the executing Host may resolve its private launch parameters, including for forks. */
+  private usesHostExecutor(request: AgentLaunchInput): boolean {
+    return Boolean(request.toolWorkspace) || this.hosts.get(request.hostId)?.config.kind === 'ssh'
   }
 
   async launchAgent(request: AgentLaunchInput, config: AppConfig, spatialIntent?: import('@agentmux/core').AgentMuxAgentCreationSpatialIntent, executionBindings?: Pick<AgentExecutionBindingService, 'create'>): Promise<AgentLaunchResult> {
-    if (request.toolWorkspace || !request.forkSource && config.hosts.find(host => host.id === request.hostId)?.kind === 'ssh') {
+    if (this.usesHostExecutor(request)) {
       return await this.launchAdmittedAgent(request, config, spatialIntent, executionBindings)
     }
     if (this.executorConfigReservations.has(request.executorId)) {
@@ -1304,6 +1309,7 @@ export class RuntimeController {
 
   private async launchAdmittedAgent(request: AgentLaunchInput, config: AppConfig, spatialIntent?: import('@agentmux/core').AgentMuxAgentCreationSpatialIntent, executionBindings?: Pick<AgentExecutionBindingService, 'create'>): Promise<AgentLaunchResult> {
     return await this.trackHostOperation(request.hostId, async () => {
+      const remoteCreation = this.usesHostExecutor(request)
       const client = await this.connectedClient(request.hostId, 'creation')
       const resource = request.toolWorkspace
       const sourceCoordinator = request.sourceCoordinator
@@ -1327,8 +1333,7 @@ export class RuntimeController {
         if (this.configuredClient(sourceCoordinator.hostId) !== client || environment.homeDirectory !== request.workspacePath)
           throw new AgentMuxError('The original Coordinator home or carrier changed. Keep this request and its project draft; no substitute directory was selected.', 'EXECUTION_BINDING_MISMATCH')
       }
-      const remoteCreation = Boolean(resource) || config.hosts.find(host => host.id === request.hostId)?.kind === 'ssh' && !request.forkSource
-      const inventory = remoteCreation ? await client.listHostExecutors(sourceCoordinator ? { executorId: request.executorId } : undefined) : undefined
+      const inventory = remoteCreation ? await client.listHostExecutors(sourceCoordinator || request.forkSource ? { executorId: request.executorId } : undefined) : undefined
       if (sourceCoordinator && inventory?.runtimeId !== sourceCoordinator.runtimeId) throw new AgentMuxError(
         'The selected Executor belongs to a different Coordinator Runtime. The original request and draft are retained.', 'RUNTIME_OWNER_MISMATCH')
       const selected = inventory?.executors.find(executor => executor.executorId === request.executorId)
@@ -1373,6 +1378,7 @@ export class RuntimeController {
           ...(request.inputEpoch === undefined ? {} : { inputEpoch: request.inputEpoch }),
           ...(request.inputRuntimeId === undefined ? {} : { inputRuntimeId: request.inputRuntimeId }),
           ...(request.launchOptions === undefined ? {} : { launchOptions: request.launchOptions }),
+          ...(request.forkSource === undefined ? {} : { forkSource: request.forkSource }),
           ...(request.derivedFrom === undefined ? {} : { derivedFrom: request.derivedFrom }),
           ...(request.nativeResumeSource === undefined ? {} : { nativeResumeSource: request.nativeResumeSource }),
           ...(request.cols === undefined ? {} : { cols: request.cols }), ...(request.rows === undefined ? {} : { rows: request.rows })

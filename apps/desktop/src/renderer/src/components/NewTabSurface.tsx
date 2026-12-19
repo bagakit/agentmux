@@ -18,7 +18,7 @@ import { confirmsDirectoryTopic } from '../lib/directory-topic-location'
 import { workbenchDisplayGroupMatches, workbenchTabDisplayWorkspaceId } from '../lib/workbench-resource-display'
 import { currentHostCheck } from '../lib/host-check'
 import { formatPathForDisplay } from '../lib/copy-path-display'
-import { defaultExecutorChoice, hostExecutorInventoryMatches, executorsForHost } from '../lib/executors'
+import { defaultExecutorChoice, executorNeedsAvailabilityRetry, hostExecutorInventoryMatches, executorsForHost } from '../lib/executors'
 import { executorAllowsInteraction, executorLaunchOptions } from '@agentmux/core/executor-contract'
 import { allowsAgentDerivedExecutor } from '@agentmux/core/agent-derived-actions'
 import { useLauncherExecutorRecovery } from '../hooks/useLauncherExecutorRecovery'
@@ -396,7 +396,7 @@ export function NewTabSurface({
     (sourceMode || !splitExecution || (focusProject ? Boolean(executor.executorRevision) :
       agentTarget?.agentExecutor?.hostId === agentWorkspace?.hostId && agentTarget?.agentExecutor?.executorRevision === executor.executorRevision)))
   const unconfirmedAvailability = (splitExecution || agentHost?.kind === 'ssh') && (!hostExecutorInventoryMatches(inventory, agentHost) || inventory.state !== 'ready') ||
-    executors.some(executor => executor.detection?.state !== 'ready' && executor.detection?.state !== 'missing' && executor.detection?.state !== 'base-missing')
+    executors.some(executorNeedsAvailabilityRetry)
   const emptyHostInventoryUnconfirmed = executors.length === 0 && (sourceMode ? sourceLauncher.inventoryState !== 'ready' :
     usesHostInventory && (!hostExecutorInventoryMatches(inventory, agentHost) || inventory?.state !== 'ready'))
   const confirmedEmptyExecutors = executors.length === 0 && !emptyHostInventoryUnconfirmed

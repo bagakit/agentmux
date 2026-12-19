@@ -14,6 +14,11 @@ function text(value: unknown, field: string, limit = 4096): string {
   return value
 }
 
+/** Existing AppConfig base fields require nonempty strings and retain their exact bytes. */
+function templateText(value: unknown, field: string): string {
+  return typeof value === 'string' && value.length > 0 ? value : invalid(`${field} is invalid.`)
+}
+
 function array(value: unknown, field: string): unknown[] {
   if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype ||
     Reflect.ownKeys(value).length !== value.length + 1) return invalid(`${field} must be an array.`)
@@ -132,8 +137,10 @@ export function parseAgentExecutorConfig(value: unknown, source: Source = 'regis
   const input = rpcRecord(value, strict ? ['label', 'providerId', 'command', 'args', 'env', 'injectAgentMuxGuide', 'terminalOnly', 'rotation'] : undefined, code)
   if (typeof input.injectAgentMuxGuide !== 'boolean') return invalid('Executor guide setting is invalid.')
   if (input.terminalOnly !== undefined && input.terminalOnly !== true) return invalid('The Executor Terminal-only restriction must be true or absent.')
-  return { label: text(input.label, 'Executor label'), providerId: text(input.providerId, 'Executor Provider'),
-    command: command(input.command, 'Executor command', source), args: args(input.args, 'Executor arguments', strict),
+  const baseText = strict ? text : templateText
+  return { label: baseText(input.label, 'Executor label'), providerId: baseText(input.providerId, 'Executor Provider'),
+    command: strict ? command(input.command, 'Executor command', source) : templateText(input.command, 'Executor command'),
+    args: args(input.args, 'Executor arguments', strict),
     env: env(input.env, 'Executor environment', strict), injectAgentMuxGuide: input.injectAgentMuxGuide,
     ...(input.terminalOnly ? { terminalOnly: true } : {}),
     ...(Object.hasOwn(input, 'rotation') ? { rotation: parseAgentExecutorRotation(input.rotation, source) } : {}) }

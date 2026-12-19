@@ -191,9 +191,13 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
 
   async function choose(preferred: () => readonly string[], previous?: string) {
     const inventory = await client().listHostExecutors({ refresh: true })
-    const healthy = inventory.executors.filter(item => item.availability === 'available').map(item => item.executorId)
+    // The Host defers profile-specific command checks to the original creation.
+    // A preview (including nextId) is optional and never reserves a profile.
+    const candidates = inventory.executors.filter(item => item.rotation
+      ? (item.availability === 'unknown' || item.availability === 'available') && item.rotation.profiles.some(profile => !profile.disabled)
+      : item.availability === 'available').map(item => item.executorId)
     const priorities = preferred()
-    const available = (priorities.length ? priorities : healthy).filter(id => healthy.includes(id))
+    const available = priorities.length ? priorities.filter(id => candidates.includes(id)) : candidates
     return available.find(id => id !== previous) ?? available[0] ??
       unconfirmed('No configured schedule Executor is currently available. Keep this Thread and review the saved priorities.')
   }

@@ -10,7 +10,7 @@ export type ExecutorTurnRequest = Scope & {
   rotation: AgentExecutorRotationSummary
   afterMissing?: string
 }
-export type ExecutorTurn = { id: string; attempted: string[] }
+export type ExecutorTurn = { id: string; attempted: string[]; replayed?: true }
 export type ExecutorActivity = { cursor?: string; last?: ExecutorTurn; active: Map<string, number> }
 type RecordedTurn = ExecutorTurn & { scope: string; sid: string; digest: string; operation: string }
 const partition = ({ providerId, executorId }: Scope) => JSON.stringify([providerId, executorId])
@@ -59,6 +59,12 @@ export function missingProfiles(rotation: AgentExecutorRotationSummary, attempte
     'AGENT_NOT_FOUND', 'executor-missing')
 }
 
+// A prior assignment can outlive its reservation after preparation or Start.
+// Without proof that neither happened, another owner may only retry that choice.
+function assignment(turn: RecordedTurn, previous?: RecordedTurn): ExecutorTurn {
+  return { ...publicTurn(turn), ...(turn === previous ? { replayed: true as const } : {}) }
+}
+
 const publicTurn = ({ id, attempted }: ExecutorTurn): ExecutorTurn => ({ id, attempted: [...attempted] })
 
 export class MemoryExecutorTurns {
@@ -95,7 +101,7 @@ export class MemoryExecutorTurns {
     if (!previous) this.last.set(turn.scope, op)
     this.turns.set(op, turn)
     this.bind(op)
-    return publicTurn(turn)
+    return assignment(turn, previous)
   }
 }
 
@@ -139,5 +145,5 @@ export function assignExecutorTurn(db: DatabaseSync, request: ExecutorTurnReques
   db.prepare(`INSERT INTO executor_turns (operation,scope,sid,digest,profile,attempted,live) VALUES (?,?,?,?,?,?,1)
     ON CONFLICT(operation) DO UPDATE SET profile=excluded.profile, attempted=excluded.attempted, live=1`)
     .run(operation, turn.scope, turn.sid, turn.digest, turn.id, JSON.stringify(turn.attempted))
-  return publicTurn(turn)
+  return assignment(turn, previous)
 }

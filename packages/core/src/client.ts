@@ -15,6 +15,7 @@ import { NativeCreationAdmission } from './native-creation-admission.js'
 import { parseTerminalCreationRetire, parseTerminalCreationInspect, type TerminalCreationInspect, type TerminalCreationInspection } from './terminal-creation.js'
 import { parseTerminalControl, parseTerminalControlInspect, parseTerminalControlResult, terminalInputBytes, type TerminalControlRequest, type TerminalControlReceipt, type TerminalControlInspect, type TerminalStopResult } from './terminal-control.js'
 import { parseRunControlActor, type RunControlContext } from './run-control-context.js'
+import { matchNativeExecutor, nativeExecutorSources, type NativeExecutorOptions } from './executor-native-source.js'
 import { executorLaunchConfiguration, executorRotationSummary, parseAgentExecutorRotation } from './executor-configuration.js'
 import { missingProfiles, previewExecutorRotation, type ExecutorTurnRequest } from './executor-rotation.js'
 import { captureExecutorInvocation, readExecutorInvocation } from './agent-executor-invocation.js'
@@ -1258,7 +1259,7 @@ export class AgentMuxClient {
     const owner = this.hostExecutorOwner
     if (!owner) throw new AgentMuxError('Target Host Executor registry is unavailable.', 'CONTROL_UNAVAILABLE')
     const { config, descriptor } = await owner.readConfiguration(input.executorId)
-    const catalog = await this.listNativeAgentSessions({ providerId: config.providerId, env: config.env,
+    const catalog = await this.listNativeAgentSessions({ providerId: config.providerId, env: config.env, ...(config.rotation ? { executorRotation: config.rotation } : {}),
       ...(input.workspacePath === undefined ? {} : { workspacePath: input.workspacePath }) })
     return { ...catalog, executorSource: { runtimeId: owner.runtimeId, configRevision: descriptor.configRevision } }
   }
@@ -1266,23 +1267,25 @@ export class AgentMuxClient {
   /** The executing Host supplies private Executor configuration; no Session or Runtime connection is required. */
   async readHostNativeAgentHistory(input: Pick<AgentNativeHistoryReadOptions, 'source' | 'cursor' | 'limit' | 'signal'> &
     { executorId: string }): Promise<AgentProviderSessionHistoryPage> {
+    if ('executorRotation' in input) throw new AgentMuxError('The executing Host owns the native source profiles.', 'INVALID_CONTROL_REQUEST')
     if (!this.hostExecutorOwner) throw new AgentMuxError('Target Host Executor registry is unavailable.', 'CONTROL_UNAVAILABLE')
     const { config } = await this.hostExecutorOwner.resolve(input.executorId)
     const source = parseAgentNativeResumeSource(input.source)
     if (config.providerId !== source.nativeHandle.providerId) throw new AgentMuxError(
       'The selected native conversation belongs to another Executor Provider.', 'INVALID_AGENT_NATIVE_RESUME_SOURCE')
-    return await this.readNativeAgentHistory({ ...input, source, commandOverride: config.command, args: config.args, env: config.env })
+    return await this.readNativeAgentHistory({ ...input, source, commandOverride: config.command, args: config.args, env: config.env, ...(config.rotation ? { executorRotation: config.rotation } : {}) })
   }
 
   async readHostNativeAgentHistoryResource(input: Omit<AgentNativeHistoryResourceReadOptions, 'commandOverride' | 'args' | 'env'> &
     { executorId: string }): Promise<AgentProviderSessionHistoryResourceReadResult> {
+    if ('executorRotation' in input) throw new AgentMuxError('The executing Host owns the native source profiles.', 'INVALID_CONTROL_REQUEST')
     if (!this.hostExecutorOwner) throw new AgentMuxError('Target Host Executor registry is unavailable.', 'CONTROL_UNAVAILABLE')
     const { config } = await this.hostExecutorOwner.resolve(input.executorId)
     const nativeSource = parseAgentNativeResumeSource(input.nativeSource)
     if (config.providerId !== nativeSource.nativeHandle.providerId) throw new AgentMuxError(
       'The recorded resource belongs to another Executor Provider.', 'INVALID_AGENT_NATIVE_RESUME_SOURCE')
     const { executorId: _executorId, ...request } = input
-    return await this.readNativeAgentHistoryResource({ ...request, nativeSource, commandOverride: config.command, args: config.args, env: config.env })
+    return await this.readNativeAgentHistoryResource({ ...request, nativeSource, commandOverride: config.command, args: config.args, env: config.env, ...(config.rotation ? { executorRotation: config.rotation } : {}) })
   }
 
   /** Cold explicit Files mutation scope; the producer owner releases only after native quiescence. */
@@ -4524,24 +4527,47 @@ export class AgentMuxClient {
   }
 
   /** Discover native persisted conversations without requiring a Run, installing hooks or starting input. */
-  async listNativeAgentSessions(input: { providerId: AgentProviderId; workspacePath?: string; env?: Readonly<Record<string, string>> }): Promise<AgentNativeSessionCatalog> {
+  async listNativeAgentSessions(input: { providerId: AgentProviderId; workspacePath?: string } & Pick<NativeExecutorOptions, 'env' | 'executorRotation'>): Promise<AgentNativeSessionCatalog> {
     const provider = this.providers.get(input.providerId), capabilities = structuredClone(provider.catalog.capabilities)
     if (!provider.listNativeSessions) return { providerId: provider.id, capabilities, availability: 'unsupported', sessions: [], issues: [] }
-    const env = { ...input.env }, workspacePath = input.workspacePath
-    const entries = (value: Readonly<Record<string, string | undefined>>) => Object.entries(value).sort(([a], [b]) => a.localeCompare(b))
-    // Inherited values qualify the original source, but remain Provider fallbacks rather than explicit overrides.
-    const key = JSON.stringify([workspacePath ?? null, entries(env), entries(process.env)])
-    let reads = this.nativeSessionCatalogReads.get(provider)
-    if (!reads) { reads = new Map(); this.nativeSessionCatalogReads.set(provider, reads) }
-    let pending = reads.get(key)
-    if (!pending) {
-      pending = (async () => await provider.listNativeSessions!({ ...(workspacePath === undefined ? {} : { workspacePath }),
-        env, signal: new AbortController().signal }))().finally(() => {
-        if (reads.get(key) === pending) reads.delete(key)
-      })
-      reads.set(key, pending)
+    const workspacePath = input.workspacePath
+    const scan = async (env: Readonly<Record<string, string | undefined>>) => {
+      const entries = (value: Readonly<Record<string, string | undefined>>) => Object.entries(value).sort(([a], [b]) => a.localeCompare(b))
+      // Inherited values qualify the original source, but remain Provider fallbacks rather than explicit overrides.
+      const key = JSON.stringify([workspacePath ?? null, entries(env), entries(process.env)])
+      let reads = this.nativeSessionCatalogReads.get(provider)
+      if (!reads) { reads = new Map(); this.nativeSessionCatalogReads.set(provider, reads) }
+      let pending = reads.get(key)
+      if (!pending) {
+        pending = (async () => await provider.listNativeSessions!({ ...(workspacePath === undefined ? {} : { workspacePath }),
+          env, signal: new AbortController().signal }))().finally(() => {
+          if (reads.get(key) === pending) reads.delete(key)
+        })
+        reads.set(key, pending)
+      }
+      return structuredClone(await pending)
     }
-    const catalog = structuredClone(await pending)
+    let catalog: Omit<AgentNativeSessionCatalog, 'capabilities'>
+    if (input.executorRotation === undefined) catalog = await scan({ ...input.env })
+    else {
+      const sessions = new Map<string, AgentNativeSessionCandidate>()
+      const issues: AgentNativeSessionCatalog['issues'] = []
+      // Read distinct environments sequentially. One unavailable directory must
+      // neither erase other results nor authorize a different source for import.
+      for (const { options } of nativeExecutorSources(input)) {
+        try {
+          const catalog = await scan(options.env)
+          for (const entry of catalog.sessions) {
+            const { nativeHandle: handle, workspacePath } = entry.source
+            const key = JSON.stringify([handle.providerId, handle.sessionId, handle.transcriptPath, workspacePath])
+            if (!sessions.has(key)) sessions.set(key, entry)
+          }
+          issues.push(...catalog.issues)
+        } catch (error) { issues.push(nativeCatalogIssue(error)) }
+      }
+      catalog = { providerId: provider.id, availability: 'available',
+        sessions: [...sessions.values()].sort((a, b) => b.updatedAt - a.updatedAt), issues }
+    }
     try {
       const managed = await this.managedNativeIndex()
       for (const entry of catalog.sessions) {
@@ -4558,7 +4584,7 @@ export class AgentMuxClient {
   }
 
   /** Preview original native history before Resume, without reserving, importing or starting an Agent. */
-  async readNativeAgentHistory(input: AgentNativeHistoryReadOptions): Promise<AgentProviderSessionHistoryPage> {
+  async readNativeAgentHistory(input: AgentNativeHistoryReadOptions & NativeExecutorOptions): Promise<AgentProviderSessionHistoryPage> {
     const native = parseAgentNativeResumeSource(input.source), limit = input.limit ?? 30
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
       (input.cursor !== undefined && (typeof input.cursor !== 'string' || !input.cursor || input.cursor.length > 16_384)) ||
@@ -4573,12 +4599,14 @@ export class AgentMuxClient {
     const cancel = (): void => controller.abort(input.signal?.reason)
     input.signal?.addEventListener('abort', cancel, { once: true })
     try {
-      const env = input.env ?? {}, source = { providerId: provider.id, nativeSessionId: native.nativeHandle.sessionId }
+      const options = input.executorRotation === undefined ? input : (await matchNativeExecutor(input, env =>
+        read(provider.assertNativeResumeSource!({ source: native, workspacePath: native.workspacePath, env, signal: controller.signal })))).options
+      const env = options.env ?? {}, source = { providerId: provider.id, nativeSessionId: native.nativeHandle.sessionId }
       const assertSource = () => provider.assertNativeResumeSource!({ source: native, workspacePath: native.workspacePath,
         env, signal: controller.signal })
       await read(assertSource())
       const page = await read(provider.readSessionHistoryPage({ source, limit, signal: controller.signal,
-        command: resolveAgentExecutable(input.commandOverride, provider.executable), args: input.args ?? [], env,
+        command: resolveAgentExecutable(options.commandOverride, provider.executable), args: options.args ?? [], env,
         workspacePath: native.workspacePath,
         ...(native.nativeHandle.transcriptPath === undefined ? {} : { transcriptPath: native.nativeHandle.transcriptPath }),
         ...(input.cursor === undefined ? {} : { cursor: input.cursor }) }))
@@ -4592,9 +4620,9 @@ export class AgentMuxClient {
   }
 
   /** Read only a Provider-recorded exact resource before adoption; no caller reference grants a file path. */
-  async readNativeAgentHistoryResource(input: AgentNativeHistoryResourceReadOptions): Promise<AgentProviderSessionHistoryResourceReadResult> {
+  async readNativeAgentHistoryResource(input: AgentNativeHistoryResourceReadOptions & NativeExecutorOptions): Promise<AgentProviderSessionHistoryResourceReadResult> {
     const native = parseAgentNativeResumeSource(input.nativeSource)
-    const { nativeSource: _nativeSource, ...resource } = input
+    const { nativeSource: _nativeSource, executorRotation, ...resource } = input
     const request = parseSessionHistoryResourceOptions(resource)
     const source = { providerId: native.nativeHandle.providerId, nativeSessionId: native.nativeHandle.sessionId }
     if (request.source.providerId !== source.providerId || request.source.nativeSessionId !== source.nativeSessionId) throw new AgentMuxError(
@@ -4607,8 +4635,10 @@ export class AgentMuxClient {
     const cancel = (): void => controller.abort(request.signal?.reason)
     request.signal?.addEventListener('abort', cancel, { once: true })
     try {
-      const env = request.env ?? {}, context = { source, signal: controller.signal,
-        command: resolveAgentExecutable(request.commandOverride, provider.executable), args: request.args ?? [], env,
+      const options = executorRotation === undefined ? request : (await matchNativeExecutor({ ...request, executorRotation }, env =>
+        read(provider.assertNativeResumeSource!({ source: native, workspacePath: native.workspacePath, env, signal: controller.signal })))).options
+      const env = options.env ?? {}, context = { source, signal: controller.signal,
+        command: resolveAgentExecutable(options.commandOverride, provider.executable), args: options.args ?? [], env,
         workspacePath: native.workspacePath,
         ...(native.nativeHandle.transcriptPath === undefined ? {} : { transcriptPath: native.nativeHandle.transcriptPath }) }
       const assertSource = () => provider.assertNativeResumeSource!({ source: native, workspacePath: native.workspacePath,
@@ -7316,6 +7346,35 @@ export class AgentMuxClient {
     }
   }
 
+  /** A discussion names an Executor, without supplying a private configuration or revision. */
+  private async discussionHostTarget(executorId: AgentExecutorId, providerId: AgentProviderId | undefined, createOperationId: string) {
+    const owner = this.hostExecutorOwner
+    if (!owner) return
+    const agentSessionId = await this.resolveAgentCreationSessionId(createOperationId)
+    // A replay must still reach the original creation owner if the template changed or is unreadable.
+    const original = await this.readCreationSession(agentSessionId, createOperationId)
+      ?? (await this.store.loadCreationCorrelation(agentSessionId))?.preparedCreation
+      ?? (await this.store.loadClosedCreation(agentSessionId))?.preparedCreation
+    let target: { providerId: AgentProviderId; configRevision: string }
+    if (original) {
+      // A legacy direct creation retains its original intent, even after a new registration.
+      if (original.kind === 'retired-agent' || !original.creation?.executorRevision) return
+      target = { providerId: original.providerId, configRevision: original.creation.executorRevision }
+    } else {
+      try {
+        const { descriptor } = await owner.readConfiguration(executorId)
+        if (descriptor.source === 'provider-default') return
+        target = descriptor
+      } catch (error) {
+        if (error instanceof AgentMuxError && error.code === 'HOST_EXECUTOR_NOT_FOUND' && providerId && this.providers.find(providerId)) return
+        throw error
+      }
+    }
+    if (providerId !== undefined && providerId !== target.providerId) throw new AgentMuxError(
+      'The discussion Provider differs from the selected Host Executor.', 'EXECUTOR_PROVIDER_CONFLICT')
+    return { agentSessionId, executorRevision: target.configRevision }
+  }
+
   async startDiscussion(input: {
     capability: string
     /**
@@ -7324,12 +7383,13 @@ export class AgentMuxClient {
      */
     callerAgentSessionId: string
     executorId: AgentExecutorId
-    providerId: AgentProviderId
+    providerId?: AgentProviderId
     workspacePath: string
     body: string
     operationId: string
   }): Promise<{ thread: AgentThread; session: AgentMuxAgentSession }> {
     this.requireConnected()
+    input = { ...input }
     const author = await this.currentStoredAgentSession(input.callerAgentSessionId)
     const plan = planDiscussion({
       capability: input.capability,
@@ -7345,16 +7405,14 @@ export class AgentMuxClient {
       operationId: input.operationId,
       now: Date.now()
     })
-    const { session, promptConfirmed } = await this.createAgentWithDelivery({
-      executorId: input.executorId,
-      providerId: input.providerId,
-      workspacePath: input.workspacePath,
-      prompt: plan.launchPrompt,
-      initialMessage: { callerAgentSessionId: author.agentSessionId, capability: input.capability, threadId: plan.threadId },
-      injectAgentMuxGuide: true,
-      // 同一个 operation id：重试落到同一次创建，不会重复 Spawn 或重复注入 Prompt。
-      createOperationId: input.operationId
-    })
+    const request = { executorId: input.executorId, workspacePath: input.workspacePath,
+      prompt: plan.launchPrompt, createOperationId: input.operationId }
+    const target = await this.discussionHostTarget(input.executorId, input.providerId, input.operationId)
+    const { session, promptConfirmed } = target
+      ? await this.createLocalHostAgentWithDelivery({ ...request, ...target, threadId: plan.threadId },
+        { agentSessionId: author.agentSessionId, capability: input.capability })
+      : await this.createAgentWithDelivery({ ...request, providerId: input.providerId ?? input.executorId, injectAgentMuxGuide: true,
+        initialMessage: { callerAgentSessionId: author.agentSessionId, capability: input.capability, threadId: plan.threadId } })
     return {
       thread: {
         ...plan.thread,
@@ -7639,9 +7697,11 @@ export class AgentMuxClient {
         throw new AgentMuxError(`${provider.label} does not support native current-conversation fork.`, 'AGENT_FORK_UNSUPPORTED')
       }
       let assertForkCurrent: (() => Promise<void>) | undefined
+      let forkOwner: AgentMuxStoredAgentSession | undefined
       if (forkSource) {
         const source = await preparation(() => this.currentStoredAgentSession(forkSource.agentSessionId))
         assertAgentForkSource(forkSource, source, input)
+        forkOwner = source
         const sourceRun = await this.requireCurrentAgentRun(source)
         if (sourceRun.state.type === 'running') {
           const witness = sourceRun.pid && provider.discoverNativeSession
@@ -7670,6 +7730,36 @@ export class AgentMuxClient {
       }
       let executorProfile: NonNullable<AgentMuxAgentSession['creation']>['executorProfile']
       const chooseCandidate = async () => {
+        if (nativeResumeSource && input.executorRotation !== undefined) {
+          const source = await preparation(() => matchNativeExecutor(input, env =>
+            provider.assertNativeResumeSource!({ source: nativeResumeSource, workspacePath: input.workspacePath, env, signal })))
+          input = { ...input, executorRotation: { ...input.executorRotation, profiles: [source.profile], fallback: false } }
+        }
+        // A native fork may identify its transcript by ID alone. Never let a new
+        // round, changed credentials or a missing executable redirect that ID.
+        if (forkOwner?.creation?.executorRevision && !forkOwner.creation.executorProfile) {
+          // A local SDK fork may target a Host-created parent without an admission.
+          // In that case compare the same revision and its actual options in one read.
+          const owner = this.hostExecutorOwner
+          const target = !admitted && owner ? await preparation(() => owner.readConfiguration(executorId)) : undefined
+          if (forkOwner.creation.executorRevision !== (admitted?.executorRevision ?? target?.descriptor.configRevision) ||
+            target && (input.executorRotation || !isDeepStrictEqual([target.config.command, target.config.args, target.config.env],
+              [input.commandOverride, input.args ?? [], input.env ?? {}]))) throw new AgentMuxError(
+            'The original Host revision cannot be verified for this fork. Its Session is retained.', 'EXECUTOR_REVISION_CONFLICT')
+        }
+        if (forkOwner && (forkOwner.creation?.executorInvocationDigest || input.executorRotation)) {
+          const original = await preparation(() => this.sessionExecutorOptions<AgentSessionHistoryPageOptions>(forkOwner!, {}, forkOwner!.agentSessionId))
+          const sourceId = forkOwner.creation?.executorProfile?.id
+          const options = [original.commandOverride, original.args ?? [], original.env ?? {}]
+          if (!sourceId && !input.executorRotation && isDeepStrictEqual(options, [input.commandOverride, input.args ?? [], input.env ?? {}]))
+            return await prepareCandidate(input)
+          const rotation = input.executorRotation && parseAgentExecutorRotation(input.executorRotation)
+          const profile = rotation?.profiles.find(p => !p.disabled && (sourceId === undefined || p.id === sourceId) &&
+            isDeepStrictEqual([p.command ?? input.commandOverride, p.args ?? input.args ?? [], { ...input.env, ...p.env }], options))
+          if (!rotation || !profile) throw new AgentMuxError(
+            'Restore the original enabled Executor profile before forking this conversation. Its Session is retained.', 'EXECUTOR_REVISION_CONFLICT')
+          input = { ...input, executorRotation: { ...rotation, profiles: [profile], fallback: false } }
+        }
         if (input.executorRotation === undefined) return await prepareCandidate(input)
         const rotation = parseAgentExecutorRotation(input.executorRotation)
         const request: ExecutorTurnRequest = { providerId: input.providerId, executorId, intentDigest,
@@ -7690,11 +7780,11 @@ export class AgentMuxClient {
           const observation = capability.executableObservation
           if (!capability.installed && capability.providerId === provider.id && capability.executable === plan.command &&
               observation?.executable === plan.command && observation.availability === 'missing') {
-            if (!rotation.fallback) throw missingProfiles(rotation, choice.attempted)
+            if (choice.replayed || !rotation.fallback) throw missingProfiles(rotation, choice.attempted)
             request.afterMissing = choice.id
             continue
           }
-          executorProfile = { ...choice, label: profile.label, strategy: rotation.strategy }
+          executorProfile = { id: choice.id, attempted: choice.attempted, label: profile.label, strategy: rotation.strategy }
           input = candidate
           return prepared
         }

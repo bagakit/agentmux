@@ -10,6 +10,7 @@ export type ExecutorChoice = Pick<ConfiguredExecutor, 'id' | 'label' | 'provider
   source?: import('@agentmux/core/executor-contract').AgentMuxHostExecutorDescriptor['source']
   terminalOnly?: true
   executorRevision?: string
+  checkAtLaunch?: true
   detection?: ExecutorDetectionPresentation | undefined
 }
 export function hostExecutorInventoryMatches(inventory: HostExecutorInventoryState | undefined, host: AppConfig['hosts'][number] | undefined): inventory is HostExecutorInventoryState {
@@ -19,8 +20,15 @@ export function hostExecutorInventoryMatches(inventory: HostExecutorInventorySta
 export function hostExecutorChoice(item: AgentMuxHostExecutorDescriptor): ExecutorChoice {
   const { executorId: id, label, providerId, command, configRevision: executorRevision, source, terminalOnly, availability, cause } = item
   return { id, label, providerId, command, source, executorRevision, ...(terminalOnly ? { terminalOnly } : {}),
+    ...(item.rotation && availability === 'unknown' && !cause ? { checkAtLaunch: true as const } : {}),
     detection: launchDetection({ state: availability === 'available' ? 'ready' : availability === 'missing' ? 'missing' : availability === 'check-failed' ? 'error' : 'idle',
       ...(cause ? { cause, detail: `${cause.code}: ${cause.message}` } : {}) }, !!item.rotation) }
+}
+
+export function executorNeedsAvailabilityRetry(executor: ExecutorChoice): boolean {
+  const state = executor.detection?.state
+  if (state === 'idle' && executor.checkAtLaunch) return false
+  return state !== 'ready' && state !== 'missing' && state !== 'base-missing'
 }
 
 /** One choice projection. Remote launch metadata always belongs to that target Host. */

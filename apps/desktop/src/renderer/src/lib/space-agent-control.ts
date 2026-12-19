@@ -772,7 +772,10 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
           failure('AGENT_FORK_SOURCE_CHANGED', 'The source conversation changed or is unconfirmed. Refresh its identity before this fork; the original Agent remains available.')
         }
         executorId = forkParent.executorId
-        if (!ports.get().config!.executors[executorId]) failure('AGENT_EXECUTOR_NOT_CONFIGURED', 'The source Executor is no longer configured.')
+        const config = ports.get().config!
+        if (config.hosts.find(host => host.id === forkExecutionHostId)?.kind === 'local' && !config.executors[executorId]) {
+          failure('AGENT_EXECUTOR_NOT_CONFIGURED', 'The source Executor is no longer configured.')
+        }
       } else {
         const existingSession = observedAgent(ports.get().sessions, sessionId, options?.expectedAgentHostId)
         if (!existingSession) failure('AGENT_SESSION_UNKNOWN', 'The existing Agent Session is not currently observed.')
