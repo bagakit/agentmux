@@ -1,8 +1,39 @@
 import { createRequire } from 'node:module'
-import { defineConfig } from 'vite'
+import { defineConfig, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
+
+function startupChunks(standalone: boolean): Rollup.OutputOptions {
+  const names = new Map<string, string>()
+  return {
+    onlyExplicitManualChunks: true,
+    manualChunks(id: string, { getModuleInfo }: Parameters<Rollup.GetManualChunk>[1]) {
+      if (names.size) return names.get(id)
+      // Use only static dependencies. A deferred workface keeps its own load boundary.
+      const dependencies = (...entries: string[]) => {
+        const ids = new Set(entries.map(name => resolve(import.meta.dirname, 'src', name)))
+        for (const file of ids) for (const dep of getModuleInfo(file)?.importedIds ?? []) ids.add(dep)
+        return ids
+      }
+      const gateway = dependencies('standalone.tsx')
+      const desktop = dependencies('connection/desktop-device.tsx')
+      const client = dependencies(standalone ? 'mobile-client.tsx' : 'main.tsx')
+      const shell = dependencies('MobileApp.tsx')
+      const reading = dependencies('topics/MobileTopicsSurface.tsx')
+      const editing = dependencies('navigation/MobileSpatialNavigation.tsx', 'navigation/MobileMoteProfile.tsx', 'goals/MobileGoalsSurface.tsx')
+      // Keep both entry scripts and the small standalone gateway outside the shared client.
+      const main = resolve(import.meta.dirname, 'src/main.tsx')
+      for (const file of client) if (!gateway.has(file) && file !== main) names.set(file, desktop.has(file) ? 'device-base' : 'mobile-client')
+      for (const file of shell) if (!gateway.has(file) && !client.has(file)) names.set(file, 'MobileApp')
+      for (const file of dependencies('conversation/conversation-content.tsx')) {
+        if (gateway.has(file) || client.has(file) || shell.has(file)) continue
+        names.set(file, reading.has(file) ? 'mobile-reading' : editing.has(file) ? 'mobile-editing' : 'conversation-content')
+      }
+      return names.get(id)
+    }
+  }
+}
 
 // The browser variant uses document. Note workers must use the package's pure decoder.
 const noteParsingAliases = {
@@ -56,6 +87,6 @@ export default defineConfig(({ command, mode }) => ({
   server: { host: '127.0.0.1', port: 4321, strictPort: true },
   preview: { host: '127.0.0.1', port: 4321, strictPort: true },
   build: { target: 'es2022', outDir: 'dist', emptyOutDir: true,
-    rollupOptions: { input: { index: resolve(import.meta.dirname, 'index.html'), ...(mode === 'standalone' ? {} : { device: resolve(import.meta.dirname, 'device.html') }) } },
+    rollupOptions: { output: startupChunks(mode === 'standalone'), input: { index: resolve(import.meta.dirname, 'index.html'), ...(mode === 'standalone' ? {} : { device: resolve(import.meta.dirname, 'device.html') }) } },
     assetsInlineLimit: filePath => /\.(woff2?|ttf|otf|png)$/iu.test(filePath) ? false : undefined }
 }))
