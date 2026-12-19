@@ -95,8 +95,18 @@
 .grant-inventory .subscription-progress {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--sp-1) var(--sp-4);
+  gap: var(--sp-2) var(--sp-6);
+  overflow: clip;
   max-width: none;
+}
+/* Keep the divider in the gap so it disappears when sync wraps to a new line. */
+.subscription-progress > span + span { position: relative; }
+.subscription-progress > span + span::before {
+  content: '';
+  position: absolute;
+  inset-block: var(--sp-1);
+  inset-inline-start: calc(var(--sp-4) * -1);
+  border-inline-start: 1px solid var(--line);
 }
 .grant-inventory .grant-tools { padding-block-start: var(--sp-1); }
 .grant-tools .subscription-sync { margin-inline-start: auto; }
