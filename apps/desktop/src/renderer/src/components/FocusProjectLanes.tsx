@@ -16,7 +16,7 @@ import { FocusProjectLauncherButton } from './FocusProjectLauncher'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import type { FocusLaneOrigin } from '../lib/focus-lane-origin'
 import { FocusSavedTaskRow } from './FocusSavedTaskRow'
-import { focusCollectionTopicCount, focusProjectFrames, focusScanOrderKey, focusScanPreferenceKey, focusScanProjectSpaceIds, type FocusScanLane, type FocusTopicHeading } from '../lib/focus-collection-lanes'
+import { focusCollectionTopicCount, focusProjectFrames, focusScanMembers, focusScanOrderKey, focusScanPreferenceKey, focusScanProjectSpaceIds, focusTopicContextKey, type FocusScanLane, type FocusTopicHeading } from '../lib/focus-collection-lanes'
 import { projectOverviewIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { TopicCategoryDialog } from './TopicCategoryDialog'
@@ -65,7 +65,7 @@ function FocusCollectionHeadingIcon({ lane, icons, resourceMenus }: { lane: Focu
 }
 
 
-export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKey, currentLaneId, revealRequestId, onSelect, renderLane, rowsRef, rowsOverlay, boardHistory = EMPTY_PROJECT_HISTORY, revealHistory = false, onRead, visible = true, origins, leading, resourceMenus = false, quietLanes, protectedLanes, forceExpanded = false, revealedLaneIds, renderDiscussion, onLaunch, onOpenDelivery }: {
+export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKey, currentLaneId, currentContextKey, revealRequestId, onSelect, renderLane, rowsRef, rowsOverlay, boardHistory = EMPTY_PROJECT_HISTORY, revealHistory = false, onRead, visible = true, origins, leading, resourceMenus = false, quietLanes, protectedLanes, forceExpanded = false, revealedLaneIds, renderDiscussion, onLaunch, onOpenDelivery }: {
   quietLanes?: ReadonlySet<string>; protectedLanes?: ReadonlySet<string>; forceExpanded?: boolean; revealedLaneIds?: ReadonlySet<string>
   /** Only a real resource consumer opts in; Settings examples remain static. */
   resourceMenus?: boolean
@@ -80,6 +80,7 @@ export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKe
   rowsOverlay?: ReactNode
   lanes: readonly FocusScanLane[]; selectedProjectKey: string
   currentLaneId?: string | null | undefined
+  currentContextKey?: string | undefined
   revealRequestId?: string | undefined
   onSelect(projectKey: string): void; renderLane(lane: FocusScanLane, heading: ReactNode, compact?: boolean): ReactNode
   boardHistory?: readonly FocusRetainedProject[]
@@ -184,7 +185,10 @@ export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKe
   const descriptionId = useId()
   const [collapsed, setCollapsed] = useState<ReadonlyMap<string, boolean>>(() => new Map())
   const initialQuiet = useRef(new Map<string, boolean>())
-  const currentCollectionId = lanes.find(lane => lane.collection?.topics.some(topic => topic.id === currentLaneId))?.id
+  const currentMatches = currentLaneId ? lanes.filter(lane => focusScanMembers(lane).some(member =>
+    member.id === currentLaneId && (!currentContextKey || member.contextRefs.some(ref => focusTopicContextKey(ref.hostId, ref.id) === currentContextKey)))) : []
+  const currentLane = currentMatches.length === 1 ? currentMatches[0] : undefined
+  const currentCollectionId = currentLane?.collection ? currentLane.id : undefined
   useEffect(() => {
     if (!revealRequestId || !currentCollectionId) return
     setCollapsed(current => { if (current.get(currentCollectionId) === false) return current; return new Map(current).set(currentCollectionId, false) })
@@ -201,7 +205,7 @@ export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKe
   const compactLanes = new Map<string, boolean>()
   for (const lane of lanes) {
     const preference = focusProjectPreference(focusScanPreferenceKey(lane) ?? '', resourceMenus ? preferences ?? [] : [])
-    const current = currentLaneId === lane.id || Boolean(lane.collection?.topics.some(topic => topic.id === currentLaneId))
+    const current = lane === currentLane
     if (!initialQuiet.current.has(lane.id) && !forceExpanded) initialQuiet.current.set(lane.id, Boolean(quietLanes?.has(lane.id)))
     if (initialQuiet.current.get(lane.id) && (preference.pinned || current || protectedLanes?.has(lane.id)
       || revealedLaneIds?.has(lane.id) || quietLanes && !quietLanes.has(lane.id))) initialQuiet.current.set(lane.id, false)
@@ -209,9 +213,9 @@ export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKe
     compactLanes.set(lane.id, !forceExpanded && !revealedLaneIds?.has(lane.id) && (lane.collection ? collapsed.get(lane.id) ?? automaticallyCompact : preference.collapsed ?? automaticallyCompact))
   }
   function renderFrame(frame: typeof frames[number], parentCollapsed?: boolean): ReactNode {
-    const nested = parentCollapsed !== undefined, folder = frame.folderKey
     const first = frame.lanes[0]!, key = focusLaneProjectKey(first), preferenceKey = focusScanPreferenceKey(first)
-    const history = frame.project ? historyByProject.get(key) : folder ? historyByProject.get(folder) : undefined
+    const nested = parentCollapsed !== undefined, folder = frame.folderKey
+    const history = frame.project || folder ? historyByProject.get(folder ?? key) : undefined
     const preference = focusProjectPreference(preferenceKey ?? '', resourceMenus ? preferences ?? [] : [])
     const resource = frame.project ? workspaces?.find(workspace => workspace.hostId === first.hostId && workspace.id === first.projectId) : undefined
     const name = resource?.name ?? first.labels[0] ?? first.name
@@ -220,12 +224,11 @@ export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKe
     // A quiet checkout must not hide active or pinned Topics. An explicit project fold still applies.
     const compact = !revealed && frame.lanes.every(lane => compactLanes.get(lane.id)) &&
       (!frame.topics || preference.collapsed === true || frame.topics.lanes.every(lane => compactLanes.get(lane.id)))
-    const currentProject = frame.lanes.some(lane => lane.id === currentLaneId) ||
-      !!frame.topics?.lanes.some(lane => lane.collection?.topics.some(topic => topic.id === currentLaneId))
+    const current = !!currentLane && (frame.lanes.includes(currentLane) || !!frame.topics?.lanes.includes(currentLane))
     const origin = frame.lanes.length === 1 ? origins?.get(first.id) : undefined
     const time = nested ? first.orderTime?.topics : first.orderTime
     const activityAt = time ? time.lastActivityAt : Math.max(0, ...frame.lanes.map(lane => lane.lastActivityAt ?? 0)) || null
-    const title = <button type="button" className="focus-project-lanes__axis" data-focus-project-scope-control aria-current={currentProject ? 'location' : undefined} aria-pressed={selectedProjectKey === key} title={[resource ? displayPath(resource.path, resource.hostId) : name, ...(frame.lanes.length === 1 ? [first.summary, origin?.label, ...(origin?.locations ?? []), ...(origin?.addresses ?? [])] : [])].filter(Boolean).join('\n')} onClick={() => onSelect(key)}>
+    const title = <button type="button" className="focus-project-lanes__axis" data-focus-project-scope-control aria-current={current ? 'location' : undefined} aria-pressed={selectedProjectKey === key} title={[resource ? displayPath(resource.path, resource.hostId) : name, ...(frame.lanes.length === 1 ? [first.summary, origin?.label, ...(origin?.locations ?? []), ...(origin?.addresses ?? [])] : [])].filter(Boolean).join('\n')} onClick={() => onSelect(key)}>
       {resource && resourceMenus ? <ProjectIcon workspaceId={resource.id} name={name} visible={visible} backdrop /> : <CollectionIcon size={15} />}
       <span className="focus-project-lanes__label"><strong>{name}</strong></span>
       <HostBadge context="Group Host" host={groupHost(first)} />
@@ -267,7 +270,7 @@ export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKe
     const drop = preferenceKey && dropTarget?.key === preferenceKey ? dropTarget.after ? 'after' : 'before' : undefined
     const section = <div key={frame.key} data-focus-order-key={folder ? undefined : focusScanOrderKey(first)} className={preferenceKey ? 'focus-project-frame' : undefined} data-project-group-key={frame.project ? key : undefined}
       hidden={parentCollapsed} data-focus-project-topics={nested ? '' : undefined}
-      data-focus-current={frame.project && currentProject || undefined} data-focus-zone-presentation={resourceMenus || frame.project ? mode : undefined} data-focus-container-key={containerKey ?? undefined}
+      data-focus-current={frame.project && current || undefined} data-focus-zone-presentation={resourceMenus || frame.project ? mode : undefined} data-focus-container-key={containerKey ?? undefined}
       data-pinned={preference.pinned || Boolean(pinReason) || undefined} data-focus-project-color={preferenceKey ? preference.color : undefined}
       data-project-drop-target={drop}
       style={preferenceKey ? { '--focus-project-color': focusProjectTint(preference.color) } as CSSProperties : undefined}
@@ -277,7 +280,6 @@ export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKe
 
       {scanLanes.map(lane => {
         const key = focusLaneProjectKey(lane)
-        const current = frame.project ? currentProject : currentLaneId === lane.id || Boolean(lane.collection?.topics.some(topic => topic.id === currentLaneId))
         return <FocusLaneArticle name={lane.name} summary={lane.summary} visible={visible} className={`focus-project-lanes__row${!lane.collection && selectedProjectKey === key ? ' is-selected' : ''}`} data-focus-source={lane.collection ? 'collection' : origin?.kind} data-focus-collection={lane.collection ? lane.id : undefined} data-collapsed={compact || undefined} data-focus-current={current || undefined} data-project-id={lane.collection ? undefined : lane.projectId} data-project-key={lane.collection ? undefined : key} data-lane-id={lane.id} data-recovery={lane.recovery ?? undefined} key={lane.id}
           data-pinned={preference.pinned || undefined} data-focus-project-color={preference.color} data-project-drop-target={dropTarget?.key === key ? dropTarget.after ? 'after' : 'before' : undefined}
           >
@@ -289,7 +291,7 @@ export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKe
               {resourceMenus && preference.pinned && preferenceKey ? pinHandle(preferenceKey, lane.name, category && !nested ? 'project' : 'group') : inheritedPin}
 
               <FocusLaneHeadingMenu enabled={resourceMenus} lane={nested ? { ...lane, topicSection: true } : lane} collapsed={compact} onToggleCollection={() => toggleCollection(lane.id, compact)} onRename={renameCategory} onChangeIcon={changeIcon}><button type="button" className="focus-project-lanes__axis focus-project-lanes__collection" aria-expanded={!compact}
-                aria-current={lane.collection.topics.some(topic => topic.id === currentLaneId) ? 'location' : undefined}
+                aria-current={current ? 'location' : undefined}
                 aria-label={`${nested ? `Topics in ${name}` : lane.name} · ${collectionCountLabel(lane)}`}
                 title={`${lane.name} · ${collectionCountLabel(lane)}`} onClick={() => toggleCollection(lane.id, compact)}>
                 <ThemeNavigationDisclosureIcon size={11} aria-hidden="true" /><FocusCollectionHeadingIcon lane={lane} icons={icons} resourceMenus={resourceMenus} />
@@ -297,7 +299,7 @@ export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKe
                 <HostBadge context="Group Host" host={groupHost(lane)} />
               </button></FocusLaneHeadingMenu>
             </> : <><FocusProjectOrigin origin={origin} />
-            <FocusLaneHeadingMenu enabled={resourceMenus} lane={lane} onRename={renameCategory} onChangeIcon={changeIcon}><button type="button" className="focus-project-lanes__axis" data-focus-project-scope-control aria-describedby={lane.summary ? descriptionId + lane.id : undefined} aria-current={currentLaneId === lane.id ? 'location' : undefined} aria-pressed={selectedProjectKey === focusLaneProjectKey(lane)} title={[`${lane.name} · ${lane.activeAgentRefs.length} live`, groupHost(lane).label, displayPath(lane.path, lane.hostId)].filter(Boolean).join('\n')} onClick={() => onSelect(focusLaneProjectKey(lane))}>
+            <FocusLaneHeadingMenu enabled={resourceMenus} lane={lane} onRename={renameCategory} onChangeIcon={changeIcon}><button type="button" className="focus-project-lanes__axis" data-focus-project-scope-control aria-describedby={lane.summary ? descriptionId + lane.id : undefined} aria-current={current ? 'location' : undefined} aria-pressed={selectedProjectKey === focusLaneProjectKey(lane)} title={[`${lane.name} · ${lane.activeAgentRefs.length} live`, groupHost(lane).label, displayPath(lane.path, lane.hostId)].filter(Boolean).join('\n')} onClick={() => onSelect(focusLaneProjectKey(lane))}>
               {lane.objectKind === 'topic' || lane.objectKind === 'mote'
                 ? <><SpaceObjectIcon kind={lane.objectKind} name={lane.labels.at(-1)!} topicGlyph manualIcon={lane.objectIconKey ? icons[lane.objectIconKey] ?? null : null} avatarWorkspaceId={lane.workspaceId} avatarTopicId={lane.topicId ?? undefined} avatarObjectKey={lane.objectIconKey} /><span className="focus-project-lanes__label"><strong>{lane.labels.at(-1)}</strong></span></>
                 : <>{lane.labels.map((label, index) => <span className="focus-project-lanes__label" key={index}><ThemeObjectBranchIcon size={11} /><strong>{label}</strong></span>)}</>}
@@ -306,7 +308,7 @@ export function FocusProjectLanes({ lanes, pinnedFirst = true, selectedProjectKe
             {lane.summary ? <span id={descriptionId + lane.id} className="focus-project-lanes__summary">{lane.summary}</span> : null}</>}
             notice={frame.project ? projectNotice : <>
               {lane.collection && lane.summary ? <span className="focus-project-lanes__recovery focus-project-lanes__collection-notice" role="status" title={lane.summary}>Details unconfirmed</span> : null}
-              {lane.collection?.pending ? <span className="focus-project-lanes__recovery focus-project-lanes__collection-notice" role="status" title="Project membership changed. Finish editing or leave the current card to update its grouping.">Update pending</span> : null}
+              {lane.collection?.pending || lane.segments ? <span className="focus-project-lanes__recovery focus-project-lanes__collection-notice" role="status" title="Project membership changed. Finish editing or leave the current card to update its grouping.">Update pending</span> : null}
               {lane.locationUnconfirmed && lane.projectId !== 'unconfirmed-project' ? <span className="focus-project-lanes__recovery">Location unconfirmed</span> : null}
               {lane.recovery ? <span className="focus-project-lanes__recovery">{lane.recovery === 'removed' ? 'Worktree removed' : 'Workspace unregistered'}</span> : null}
             </>}

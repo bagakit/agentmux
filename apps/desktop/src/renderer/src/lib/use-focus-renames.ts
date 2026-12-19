@@ -63,6 +63,7 @@ export function useFocusRenames(rows: readonly FocusContext[], search: RefObject
       const key = laneKey(lane)
       if (!byLane.has(key) || matches.some(match => laneKey(match) === key)) continue
       matches.push({ ...lane, contextRefs: [], activeAgentRefs: [],
+        ...(lane.segments ? { segments: [] } : {}),
         ...(lane.collection ? { collection: { ...lane.collection, topics: [] } } : {}) })
     }
     return matches

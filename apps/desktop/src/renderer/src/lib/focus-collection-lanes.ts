@@ -16,8 +16,9 @@ export type FocusGroupTime = {
   delivery?: import('./focus-project-order').FocusDelivery | null
 }
 type FocusProjectCategory = ProjectOverview & { folderProjectId?: string }
-type FocusScanMember = FocusProjectLane & { currentPlacement?: { laneId: string; group: FocusScanLane } }
-export type FocusScanLane = FocusScanMember & {
+export type FocusScanMember = FocusProjectLane & { currentGroup?: FocusScanLane }
+export type FocusScanLane = FocusProjectLane & {
+  segments?: readonly FocusScanMember[]
   /** The project keeps its full clock when filters leave just one of its sections. */
   orderTime?: FocusGroupTime & { topics?: FocusGroupTime | undefined }
   /** The preference that put this combined project in the pinned section. */
@@ -29,6 +30,10 @@ export type FocusScanLane = FocusScanMember & {
   collection?: { categories: readonly FocusProjectCategory[]; topics: readonly FocusScanMember[]; confirmed: boolean; pending?: boolean }
 }
 export const focusTopicContextKey = focusContextIdentityKey
+
+export function focusScanMembers(lane: FocusScanLane): readonly FocusScanMember[] {
+  return lane.collection?.topics ?? lane.segments ?? [lane]
+}
 
 /** The same confirmed ordinary project owns its frame and any attached history. */
 export function focusScanProjectKey(lane: FocusScanLane): string | undefined {
@@ -121,11 +126,11 @@ export function focusTopicMembership(index: ReturnType<typeof createFocusCollect
   return { key, name, hostId, members, confirmed, spaceIds: confirmed ? ids : [] }
 }
 
-export function focusCollectionMembers(group: FocusScanLane, topics: readonly FocusScanMember[]): FocusScanLane {
+export function focusCollectionMembers(group: FocusScanLane, members: readonly FocusScanMember[]): FocusScanLane {
   const { orderPriority: _priority, collection, ...scope } = group
   const result: FocusScanLane = { ...scope, activeAgentRefs: [], contextRefs: [], lastActivityAt: null }
   const active = new Set<string>(), contexts = new Set<string>()
-  for (const topic of topics) {
+  for (const topic of members) {
     includeFocusLaneOrder(result, topic)
     for (const ref of topic.activeAgentRefs) {
       const key = focusTopicContextKey(ref.hostId, ref.id)
@@ -136,7 +141,8 @@ export function focusCollectionMembers(group: FocusScanLane, topics: readonly Fo
       if (!contexts.has(key)) { contexts.add(key); result.contextRefs.push(ref) }
     }
   }
-  if (collection) result.collection = { ...collection, topics, pending: topics.some(topic => !!topic.currentPlacement) }
+  if (collection) result.collection = { ...collection, topics: members, pending: members.some(topic => !!topic.currentGroup) }
+  else result.segments = members
   return result
 }
 
@@ -196,11 +202,7 @@ export function focusScanProjectFilters(lanes: readonly FocusScanLane[]) {
     return keys
   }
   for (const lane of lanes) {
-    for (const member of lane.collection?.topics ?? [lane]) {
-      const keys = keysFor(member.currentPlacement?.group ?? lane)
-      byLane.set(member.id, keys)
-      if (member.currentPlacement) byLane.set(member.currentPlacement.laneId, keys)
-    }
+    for (const member of focusScanMembers(lane)) byLane.set(member.id, keysFor(member.currentGroup ?? lane))
   }
   return { options, byLane }
 }
@@ -251,18 +253,18 @@ export function focusCollectionTopicCount(lane: FocusScanLane): number {
 /** Filter the visible cohort without recomputing its original scope, rank or activity. */
 export function filterFocusScanLanes(lanes: readonly FocusScanLane[], matches: (lane: FocusProjectLane) => boolean,
   references: ReadonlySet<string>): FocusScanLane[] {
-  const trim = (lane: FocusProjectLane): FocusProjectLane[] => {
+  const trim = (lane: FocusScanMember): FocusScanMember[] => {
     if (!matches(lane)) return []
     const contextRefs = lane.contextRefs.filter(ref => references.has(focusTopicContextKey(ref.hostId, ref.id)))
     if (contextRefs.length === 0) return []
     return [{ ...lane, contextRefs, activeAgentRefs: lane.activeAgentRefs.filter(ref => references.has(focusTopicContextKey(ref.hostId, ref.id))) }]
   }
   return lanes.flatMap(lane => {
-    if (!lane.collection) return trim(lane)
-    const topics = lane.collection.topics.flatMap(trim)
-    if (topics.length === 0) return []
-    const shown = new Set(topics.flatMap(topic => topic.contextRefs.map(ref => focusTopicContextKey(ref.hostId, ref.id))))
-    return [{ ...lane, collection: { ...lane.collection, topics },
+    if (!lane.collection && !lane.segments) return trim(lane)
+    const members = focusScanMembers(lane).flatMap(trim)
+    if (members.length === 0) return []
+    const shown = new Set(members.flatMap(member => member.contextRefs.map(ref => focusTopicContextKey(ref.hostId, ref.id))))
+    return [{ ...lane, ...(lane.collection ? { collection: { ...lane.collection, topics: members } } : { segments: members }),
       contextRefs: lane.contextRefs.filter(ref => shown.has(focusTopicContextKey(ref.hostId, ref.id))),
       activeAgentRefs: lane.activeAgentRefs.filter(ref => shown.has(focusTopicContextKey(ref.hostId, ref.id))) }]
   })

@@ -62,18 +62,18 @@ export function includeFocusLaneOrder(target: FocusLaneOrder, source: FocusLaneO
   if (source.orderPriority !== undefined) target.orderPriority = Math.min(target.orderPriority ?? Infinity, source.orderPriority)
 }
 
-export function focusLaneSegment(lane: FocusProjectLane, contextRefs: FocusContextReference[], placement: FocusProjectLane): FocusProjectLane {
-  const { orderPriority: _priority, ...scope } = placement
+export function focusLaneSegment(lane: FocusProjectLane, contextRefs: FocusContextReference[], active: ReadonlySet<string>): FocusProjectLane {
+  const { orderPriority: _priority, ...scope } = lane
   const memberOrder = new Map<string, FocusLaneOrder>()
   const segment: FocusProjectLane = { ...scope, contextRefs, memberOrder, activeAgentRefs: [], lastActivityAt: null }
   for (const ref of contextRefs) {
     const key = focusContextIdentityKey(ref.hostId, ref.id)
     const order = lane.memberOrder?.get(key) ?? {}
     memberOrder.set(key, order)
+    if (active.has(key)) segment.activeAgentRefs.push(ref)
     includeFocusLaneOrder(segment, order)
   }
   if (!lane.memberOrder && contextRefs.length === lane.contextRefs.length) includeFocusLaneOrder(segment, lane)
-  segment.activeAgentRefs = lane.activeAgentRefs.filter(ref => memberOrder.has(focusContextIdentityKey(ref.hostId, ref.id)))
   return segment
 }
 /** Only confirmed checkouts share a rank. Topics and retained unconfirmed placements keep their own activity. */
