@@ -13,7 +13,7 @@ import { randomClientRequestId } from '@agentmux/core/relay-hosted'
 import { isTextBucket, collectDraftGeneration, confirmDraftPublication, draftPageIndex, hasPreparedDrafts, publishDraftPages, readDraftPage, storedDraftPages, unconfirmedDraftText, type DeviceStorage, type DraftPageIndex, type TextBucket, type TextValue, type PreparedDraft } from './device-draft-pages'
 import { DeviceProjectionError, withDeviceStorageLock, DEVICE_WORKFACE_KEY } from './device-storage-lock'
 import { hasConversationReference, MAX_DEVICE_RECORD_BYTES as MAX_BYTES, type StartupWorkface } from './startup-workface'
-import { parseMobileGoalOperationRecord, type MobileGoalOperationRecord } from './goal-operation-record'
+import { parseMobileGoalOperationRecord as parseGoalOperation, type MobileGoalOperationRecord } from './goal-operation-record'
 import { validateDeliveryLogId } from '@agentmux/core/delivery-attempt'
 import { validateAgentPromptCondition, validateAgentPromptInputBinding, validateAgentPromptInputKey } from '@agentmux/core/prompt-condition'
 import { isWorkfaceOrigin } from './workface-origin'
@@ -69,7 +69,7 @@ type GoalCreationInput = { operationId: string; title: string; description: stri
 export type GoalIntent = GoalIntentScope & { operationId: string; phase: 'sending' | 'unknown' | 'saved' } & (
   | { kind: 'create'; input: GoalCreationInput & { goalId?: string }; goalId?: string }
   | { kind: 'discuss'; goalId: string; mode: 'open' | 'grill' | 'grounding' }
-  | { kind: 'answer'; origin: string; deviceKeyFingerprint: string | null; deviceRecordId?: string; goalId: string; decisionId: string; optionId: string }
+  | { kind: 'answer'; origin: string; namespace?: string; ownerInstanceId?: string; deviceKeyFingerprint: string | null; deviceRecordId?: string; goalId: string; decisionId: string; optionId: string }
   | { kind: 'confirm'; goalId: string; expectedRevision: number }
   | { kind: 'accept'; goalId: string; expectedAlignmentRevision: number; expectedSubmissionId: string; acceptGaps: boolean; finish?: boolean; expectedWorkRound?: number }
 )
@@ -88,7 +88,8 @@ function sameGoalIntent(a: GoalIntent, b: GoalIntent): boolean {
     return keys.length === Object.keys(b.input).length && keys.every(key => a.input[key] === b.input[key])
   }
   if (a.kind === 'discuss' && b.kind === 'discuss') return a.mode === b.mode
-  if (a.kind === 'answer' && b.kind === 'answer') return sameGoalQuestion(a, b) && a.optionId === b.optionId
+  if (a.kind === 'answer' && b.kind === 'answer') return sameGoalQuestion(a, b) && a.namespace === b.namespace &&
+    a.ownerInstanceId === b.ownerInstanceId && a.optionId === b.optionId
   if (a.kind === 'confirm' && b.kind === 'confirm') return a.expectedRevision === b.expectedRevision
   return a.kind === 'accept' && b.kind === 'accept' && a.expectedAlignmentRevision === b.expectedAlignmentRevision && a.expectedSubmissionId === b.expectedSubmissionId && a.acceptGaps === b.acceptGaps && a.finish === b.finish && a.expectedWorkRound === b.expectedWorkRound
 }
@@ -128,6 +129,15 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
   return value as Record<string, unknown>
 }
 function id(value: unknown): value is string { return typeof value === 'string' && value.length > 0 && value.length <= 256 }
+function parseMobileGoalOperationRecord(value: unknown): MobileGoalOperationRecord {
+  const item = value as MobileGoalOperationRecord
+  if (item?.method !== 'goal.delete' || !Object.hasOwn(item.request ?? {}, 'expectedOwner')) return parseGoalOperation(value)
+  const { expectedOwner, ...request } = item.request
+  const original = parseGoalOperation({ ...item, request })
+  const { runtimeId, namespace } = record(expectedOwner, ['runtimeId', 'namespace'])
+  if (!id(runtimeId) || !id(namespace) || original.runtimeId !== null && original.runtimeId !== runtimeId) throw invalid()
+  return { ...original, request: { ...original.request, expectedOwner: { runtimeId, namespace } } }
+}
 function validateHost(value: unknown): void {
   const keys = ['origin', 'hostId']
   if (Object.hasOwn(value ?? {}, 'runtimeId') || Object.hasOwn(value ?? {}, 'deviceKeyFingerprint')) keys.push('runtimeId', 'deviceKeyFingerprint')
@@ -407,7 +417,7 @@ function parseGoalIntent(value: unknown): GoalIntent {
   const kind = (value as GoalIntent)?.kind
   const goalKey = kind !== 'create' || Object.hasOwn(value ?? {}, 'goalId') ? ['goalId'] : []
   const fields = kind === 'create' ? ['input'] : kind === 'discuss' ? ['mode'] : kind === 'confirm' ? ['expectedRevision']
-    : kind === 'answer' ? ['origin', 'deviceKeyFingerprint', 'decisionId', 'optionId', ...(Object.hasOwn(value ?? {}, 'deviceRecordId') ? ['deviceRecordId'] : [])]
+    : kind === 'answer' ? ['origin', 'deviceKeyFingerprint', 'decisionId', 'optionId', ...['deviceRecordId', 'namespace', 'ownerInstanceId'].filter(key => Object.hasOwn(value ?? {}, key))]
     : ['expectedAlignmentRevision', 'expectedSubmissionId', 'acceptGaps', ...(Object.hasOwn(value ?? {}, 'finish') ? ['finish'] : []), ...(Object.hasOwn(value ?? {}, 'expectedWorkRound') ? ['expectedWorkRound'] : [])]
   const intent = record(value, ['runtimeId', 'deviceHostId', ...goalKey, 'operationId', 'phase', 'kind', ...fields])
   if (!id(intent.runtimeId) || !(intent.deviceHostId === null || id(intent.deviceHostId)) || goalKey.length && !id(intent.goalId) ||
@@ -420,6 +430,8 @@ function parseGoalIntent(value: unknown): GoalIntent {
     if ((intent.mode !== 'open' && intent.mode !== 'grill' && intent.mode !== 'grounding') || intent.phase === 'saved') throw invalid()
   } else if (kind === 'answer') {
     if (!isWorkfaceOrigin(intent.origin) || intent.phase !== 'sending' && intent.phase !== 'unknown' ||
+      intent.namespace !== undefined && (!id(intent.namespace) || intent.ownerInstanceId !== undefined) ||
+      intent.ownerInstanceId !== undefined && !id(intent.ownerInstanceId) ||
       intent.deviceRecordId !== undefined && (!id(intent.deviceRecordId) || intent.deviceKeyFingerprint !== null) ||
       intent.deviceKeyFingerprint !== null && (typeof intent.deviceKeyFingerprint !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(intent.deviceKeyFingerprint))) throw invalid()
     parseGoalDecisionAction({ kind, decisionId: intent.decisionId, optionId: intent.optionId })
@@ -486,8 +498,8 @@ export class DeviceWorkfaceStore {
   private writeUnavailable = false
   recordIdentity(): string | null { this.refresh(); return this.value.recordId ?? null }
   /** Identity reads do not copy unrelated drafts, attachments or retained operations. */
-  snapshotIdentity(): { recordId: string | null; host: DeviceWorkface['host'] } {
-    this.refresh(); return { recordId: this.value.recordId ?? null, host: this.value.host ? { ...this.value.host } : null }
+  snapshotIdentity(): { recordId: string | null; host: DeviceWorkface['host']; hostUrl: string } {
+    this.refresh(); return { recordId: this.value.recordId ?? null, host: this.value.host ? { ...this.value.host } : null, hostUrl: this.value.hostUrl }
   }
   canRetrySave(): boolean { return this.issue === null || this.writeUnavailable || this.readUnavailable && this.lastRaw !== undefined }
   constructor(private readonly storage: () => DeviceStorage, startup?: StartupWorkface) {
@@ -725,7 +737,7 @@ export class DeviceWorkfaceStore {
     this.durable = { raw, record: next, base: original.base, index: draftPageIndex(JSON.parse(raw))! }
     this.lastRaw = raw
   }
-  private exclusive<T>(action: () => T, signal?: AbortSignal, replace = false): Promise<T> {
+  private exclusive<T>(action: () => { value: T; readOnly?: boolean }, signal?: AbortSignal, replace = false): Promise<T> {
     const storage = this.storage()
     const native = typeof Storage !== 'undefined' && storage instanceof Storage
     const preparing: PreparedDraft = { recordId: this.value.recordId ?? null }
@@ -745,8 +757,10 @@ export class DeviceWorkfaceStore {
       if (!index.changes.length && (raw === preparing.raw || previous !== raw)) collectDraftGeneration(storage, index)
     } } : undefined).then(result => {
       preparing.confirmed?.()
-      this.issue = null; this.readUnavailable = false; this.writeUnavailable = false
-      return result
+      if (!result.readOnly) {
+        this.issue = null; this.readUnavailable = false; this.writeUnavailable = false
+      }
+      return result.value
     })
   }
   retainGoalRequest(item: MobileGoalOperationRecord, expectedRecordId: string | null, signal?: AbortSignal): Promise<void> {
@@ -798,7 +812,10 @@ export class DeviceWorkfaceStore {
       return { ...record, goalOperationRecords: current.map(value => value === existing ? { ...existing, confirmation: 'confirmed' } : value) }
     }, expectedRecordId, undefined, signal).finally(() => this.notifyGoalIntents())
   }
-  // Null means this exact projection is already present. Recheck it on the committed record under the lock.
+  // Recheck unchanged projections under the lock. Only an explicit save retries an earlier write failure.
+  private unchangedProjection(value: DeviceWorkface): DeviceWorkface | null {
+    return this.writeUnavailable ? value : null
+  }
   private update<T = void>(change: (value: DeviceWorkface) => DeviceWorkface | null, expectedRecordId?: string | null,
     acknowledge?: (committed: DeviceWorkface) => T, signal?: AbortSignal, publishOptimistic = true, text?: readonly ConversationEdit[]): Promise<T> {
     this.writeRevision++
@@ -834,15 +851,16 @@ export class DeviceWorkfaceStore {
       if ((latest.recordId ?? null) !== recordId) { domainFailure = true; throw new DeviceWorkfaceRecordChangedError('这台手机上的工作面已被替换，这次结果没有写入。请核对这次操作。') }
       try { changed = apply(latest) } catch (error) { domainFailure = true; throw error }
       const next = changed ?? latest
+      // A legacy synchronous copy still needs its first IndexedDB commit.
+      const readOnly = !changed && !(this.preparing && this.lockedRaw === undefined)
       if (text) this.writeText(latest, next, text)
-      // Still adopt a legacy synchronous view into IndexedDB and actually retry failed writes.
-      else if (changed || this.writeUnavailable || (this.preparing && this.lockedRaw === undefined)) this.write(next)
-      else this.lastRaw = raw
+      else if (readOnly) this.lastRaw = raw
+      else this.write(next)
       const acknowledged = acknowledge?.(next) as T
       releasePending()
       this.value = this.projectPending(next)
       this.temporary = this.pending.length > 0
-      return acknowledged
+      return { value: acknowledged, readOnly }
     }, signal))
     const work = (cancelled ? Promise.race([execution, cancelled]) : execution).catch(error => {
       releasePending()
@@ -930,7 +948,7 @@ export class DeviceWorkfaceStore {
     const key = presentationKey(parsed)
     return this.update(value => {
       if (value.selectedSessionId === captured.selectedSessionId && value.hostUrl === captured.hostUrl &&
-        value.panel === captured.panel && presentationKey(value.presentation) === key) return null
+        value.panel === captured.panel && presentationKey(value.presentation) === key) return this.unchangedProjection(value)
       return { ...value, ...captured, presentation: parsed }
     }, expectedRecordId)
   }
@@ -1155,20 +1173,26 @@ export class DeviceWorkfaceStore {
       const existing = current.find(item => item.operationId === value.operationId)
       if (value.kind === 'answer' && (!matchesGoalSource(record, value) || !matchesAnswerDevice(record, value)))
         throw new DeviceWorkfaceRecordChangedError('目标的设备或连接已变化，请连回原来的 Mac 再核对。')
-      if ((value.kind === 'discuss' || value.kind === 'answer') && existing && sameGoalIntent(existing, value)) return record
+      if (existing && sameGoalIntent(existing, value)) {
+        if (value.kind === 'answer') return null
+        if (value.kind === 'discuss') return record
+      }
       const conflict = current.some(item => {
         if (!sameGoalIntentScope(item, value)) return false
         if (item.kind === 'create' || value.kind === 'create') return item.kind === value.kind
         if (item.goalId !== value.goalId) return false
         if (item.kind === 'answer' || value.kind === 'answer')
-          return item.kind === 'answer' && value.kind === 'answer' && sameGoalQuestion(item, value)
+          return item.kind === 'answer' && value.kind === 'answer' && sameGoalQuestion(item, value) &&
+            (!item.namespace || !value.namespace || item.namespace === value.namespace)
         if (item.kind === 'discuss' || value.kind === 'discuss')
           return item.kind === 'discuss' && value.kind === 'discuss' && item.mode === value.mode
         return true
       })
       if (existing || conflict) throw new Error('这个目标有一次操作还没确认，请先读取目标，不会重复提交。')
       return { ...record, goalIntents: [...current, value] }
-    }, expectedRecordId).catch(error => { if (error instanceof DeviceWorkfaceRecordChangedError || !this.issue) throw error }).finally(() => this.notifyGoalIntents())
+    }, expectedRecordId, undefined, undefined, intent.kind !== 'answer').catch(error => {
+      if (intent.kind === 'answer' || error instanceof DeviceWorkfaceRecordChangedError || !this.issue) throw error
+    }).finally(() => this.notifyGoalIntents())
     this.goalIntentFlights.set(intent.operationId, expectedRecordId)
     return work
   }
@@ -1184,7 +1208,9 @@ export class DeviceWorkfaceStore {
       if (!sameValue(existing, expectedIntent)) throw new Error('目标操作已更新，较晚到达的结果不会覆盖它。')
       const next = phase === 'confirmed' ? current.filter(item => item !== existing) : current.map(item => item === existing ? { ...item, phase } : item)
       return { ...value, goalIntents: next }
-    }, expectedRecordId).catch(error => { if (error instanceof DeviceWorkfaceRecordChangedError || !this.issue) throw error }).finally(() => this.notifyGoalIntents())
+    }, expectedRecordId, undefined, undefined, intent.kind !== 'answer')
+      .catch(error => { if (error instanceof DeviceWorkfaceRecordChangedError || !this.issue) throw error })
+      .finally(() => this.notifyGoalIntents())
   }
   confirmHost(host: DeviceWorkfaceHost, expectedRecordId?: string | null, signal?: AbortSignal): Promise<void> {
     return this.update(value => {
@@ -1197,7 +1223,7 @@ export class DeviceWorkfaceStore {
         if (host.runtimeId && (host.runtimeId !== previous.runtimeId || host.deviceKeyFingerprint !== previous.deviceKeyFingerprint)) {
           throw new DeviceHostMismatchError('当前连接与已保存的 Runtime 或设备身份不同。原工作面仍保留。')
         }
-        return null
+        return this.unchangedProjection(value)
       }
       return { ...value, host: { ...host } }
     }, expectedRecordId, undefined, signal)
@@ -1261,7 +1287,7 @@ export class DeviceWorkfaceStore {
       const drafts = [...this.recordReplacementListeners.values()].flatMap(read => read?.() ?? [])
       const adopted = this.applyConversationEdits(replacement, drafts.map(draft => ({ bucket: 'drafts', ...draft })), replacement.recordId)
       this.write(adopted)
-      return adopted
+      return { value: adopted }
     }, undefined, true)).then(adopted => {
       this.value = adopted; this.temporary = false
       this.refresh()
