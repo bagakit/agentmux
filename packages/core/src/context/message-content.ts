@@ -1,8 +1,11 @@
 import { rpcRecord } from '../rpc-data.js'
-import { id, invalid, protocol, type ContextSignal } from './human.js'
+import { id, integer, invalid, protocol, type ContextSignal } from './human.js'
 
-/** true is the original rich read. Only a styled read can carry display hints. */
-export type ContextHistoryFormat = true | 'styled'
+export type ContextHistoryFormat = true | 'styled' | 'detailed'
+
+export function isStyledHistory(format: unknown) {
+  return format === 'styled' || format === 'detailed'
+}
 
 const marks = ['bold', 'italic', 'underline', 'strike', 'code'] as const
 const roles = ['title', 'subtitle', 'action', 'note', 'quote', 'divider', 'mention'] as const
@@ -15,11 +18,13 @@ export type ContextMessageStyle = {
   marks?: (typeof marks[number])[]
 }
 
+type Disclosure = { size: number; expanded: boolean; titleSize?: number }
+
 /** A read-only rendering of one stored version. Binary references never carry a URL. */
 export type ContextMessagePart =
-  | { kind: 'text'; text: string; format?: 'markdown' | 'code' | 'literal'; style?: ContextMessageStyle; disclosure?: { size: number; expanded: boolean } }
+  | { kind: 'text'; text: string; format?: 'markdown' | 'code' | 'literal'; style?: ContextMessageStyle; disclosure?: Disclosure }
   | { kind: 'table'; header: string[]; rows: string[][]; markdownColumns?: number[] }
-  | { kind: 'link'; text: string; href: string; style?: ContextMessageStyle }
+  | { kind: 'link'; text: string; href: string; style?: ContextMessageStyle; disclosure?: Disclosure }
   | { kind: 'image' | 'file' | 'audio' | 'video'; resourceId: string; name?: string }
 
 export const CONTEXT_RESOURCE_LIMIT = 8 * 1024 * 1024
@@ -36,7 +41,7 @@ export function legacyContextParts(parts: ContextMessagePart[]): ContextMessageP
   return parts.map(part => {
     if (part.kind === 'table') return { kind: 'text', text: contextTableText(part) }
     if (part.kind === 'text' && (part.format || part.style || part.disclosure)) return { kind: 'text', text: part.text }
-    if (part.kind === 'link' && part.style) return { kind: 'link', text: part.text, href: part.href }
+    if (part.kind === 'link' && (part.style || part.disclosure)) return { kind: 'link', text: part.text, href: part.href }
     return part
   })
 }
@@ -46,7 +51,7 @@ function checkTable(value: unknown, format?: ContextHistoryFormat) {
   const {header, rows, markdownColumns} = table
   if (!Array.isArray(header) || !header.length || !Array.isArray(rows) || header.length * (rows.length + 1) > 2048) invalid()
   if ('markdownColumns' in table) {
-    if (format !== 'styled' || !Array.isArray(markdownColumns) || !markdownColumns.length) invalid()
+    if (!isStyledHistory(format) || !Array.isArray(markdownColumns) || !markdownColumns.length) invalid()
     let previous = -1
     for (const column of markdownColumns) {
       if (!Number.isInteger(column) || column <= previous || column >= header.length) invalid()
@@ -77,24 +82,28 @@ export function checkParts(parts: unknown, event: ContextSignal, format?: Contex
   if (event.deleted || event.retained || event.kind === 'document' || !Array.isArray(parts) ||
       !parts.length || parts.length > 1024 || JSON.stringify(parts).length > 262144) invalid()
   const boundaries = [parts.length]
+  let titleEnd = 0
   for (const [index, value] of parts.entries()) {
     while (index === boundaries.at(-1)) boundaries.pop()
     const { kind } = rpcRecord(value, undefined, protocol)
+    if (index < titleEnd && kind !== 'text' && kind !== 'link') invalid()
     if (kind === 'table') checkTable(value, format)
     else if (kind === 'text' || kind === 'link') {
-      const part = rpcRecord(value, kind === 'link' ? ['kind','text','href','style'] : ['kind','text','format','style','disclosure'], protocol)
+      const part = rpcRecord(value, kind === 'link' ? ['kind','text','href','style','disclosure'] : ['kind','text','format','style','disclosure'], protocol)
       if ('style' in part) {
-        if (format !== 'styled') invalid()
+        if (!isStyledHistory(format)) invalid()
         checkStyle(part.style)
       }
       if ('format' in part && part.format !== 'markdown' && part.format !== 'code' && !(format && part.format === 'literal')) invalid()
       if (typeof part.text !== 'string' || !part.text || part.text.length > 65536) invalid()
       if ('disclosure' in part) {
-        const {size, expanded} = rpcRecord(part.disclosure, ['size','expanded'], protocol)
-        if (format !== 'styled' || (part.style as ContextMessageStyle | undefined)?.role !== 'title' ||
-            'format' in part || !part.text.trim() || typeof expanded !== 'boolean' ||
-            typeof size !== 'number' || !Number.isSafeInteger(size) || size < 1 || index + 1 + size > boundaries.at(-1)!) invalid()
-        boundaries.push(index + 1 + size)
+        const disclosure = rpcRecord(part.disclosure, ['size','expanded','titleSize'], protocol)
+        if (format !== 'detailed' || index < titleEnd || (part.style as ContextMessageStyle | undefined)?.role !== 'title' ||
+            part.format === 'code' || !part.text.trim() || typeof disclosure.expanded !== 'boolean') invalid()
+        titleEnd = index + ('titleSize' in disclosure ? integer(disclosure.titleSize, protocol, 2) : 1)
+        const end = titleEnd + integer(disclosure.size, protocol, 1)
+        if (end > boundaries.at(-1)!) invalid()
+        boundaries.push(end)
       }
       if (kind === 'link') {
         const href = id(part.href)

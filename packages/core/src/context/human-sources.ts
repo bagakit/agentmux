@@ -1,4 +1,4 @@
-import { checkParts, checkResource, type ContextHistoryFormat, type ContextMessagePart } from './message-content.js'
+import { checkParts, checkResource, isStyledHistory, type ContextHistoryFormat, type ContextMessagePart } from './message-content.js'
 import { parseAround, parseAroundResult, parseQuery, parseQueryResult,
   type ContextQuery, type ContextQueryResult, type ContextAround, type ContextAroundResult } from './query.js'
 import { discoveryLimits, isConversationName, type ConversationPage } from './discovery.js'
@@ -111,6 +111,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
   if (method==='context.query') return parseQuery(value) as HumanSourceParamsMap[M]
   if (method==='context.around') return parseAround(value) as HumanSourceParamsMap[M]
   const p = rpcRecord(value, fields[method as keyof typeof fields], code)
+  if ('rich' in p && p.rich !== true && !isStyledHistory(p.rich)) invalid(code)
   switch (method) {
     case 'context.discover':
       id(p.adapterId,code)
@@ -131,7 +132,6 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       if ('accountId' in p) id(p.accountId, code)
       break
     case 'context.sources':
-      if ('rich' in p && p.rich !== true && p.rich !== 'styled') invalid(code)
       if ('previews' in p && p.previews !== true) invalid(code)
       if ('order' in p && (p.order !== 'sent' || !p.previews)) invalid(code)
       if ('source' in p) {
@@ -152,7 +152,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
         if ('expectedPolicy' in p) checkPolicy(rpcRecord(p.expectedPolicy, ['enabled', 'retention'], code), code)
       }
       if ('purpose' in p && p.purpose !== 'preview') invalid(code)
-      if ('rich' in p && (p.rich !== true && p.rich !== 'styled' || method === 'context.history' && !p.bodies)) invalid(code)
+      if ('rich' in p && method === 'context.history' && !p.bodies) invalid(code)
       if ('bodies' in p && (p.bodies !== true || !p.recent)) invalid(code)
       if (method === 'context.resource') id(p.resourceId, code)
       if (method === 'context.item' || method === 'context.resource') integer(p.sequence, code, 1)
@@ -168,7 +168,7 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       if ('recent' in p && p.recent !== true) invalid(code)
       if ('referencesOf' in p) {
         integer(p.referencesOf, code, 1)
-        if (p.order !== 'sent' || p.rich !== 'styled' || 'topicId' in p || 'anchor' in p ||
+        if (p.order !== 'sent' || !isStyledHistory(p.rich) || 'topicId' in p || 'anchor' in p ||
             'after' in p || 'limit' in p || 'range' in p) invalid(code)
       }
       if ('topicId' in p || 'anchor' in p) {
@@ -193,12 +193,13 @@ function checkBackgroundSource(source: ContextSource, target: ContextSource) {
   if (target.adapterId === source.adapterId || target.channelId !== source.channelId) invalid()
 }
 
-export function parseHumanSource(value: unknown): HumanSource {
+export function parseHumanSource(value: unknown, rich?: ContextHistoryFormat): HumanSource {
   const p = rpcRecord(value, ['source', 'displayName', 'selfSenderId', 'canCollectTopic', 'canReadRichHistory', 'canPreviewImages', 'backgroundSource', 'revision', 'enabled', 'retention', 'continuous', 'savedSpan', 'collectedAt', 'more', 'issue', 'coverage', 'range'], protocol)
   const source = parseContextSource(p.source)
   if ('displayName' in p && !isConversationName(p.displayName)) invalid()
   if ('selfSenderId' in p) id(p.selfSenderId)
-  if ('canReadRichHistory' in p && p.canReadRichHistory !== true && p.canReadRichHistory !== 'styled') invalid()
+  if ('canReadRichHistory' in p && p.canReadRichHistory !== true && !isStyledHistory(p.canReadRichHistory)) invalid()
+  if (p.canReadRichHistory === 'detailed' && rich !== 'detailed') invalid()
   for (const field of ['canCollectTopic', 'canPreviewImages']) if (field in p && p[field] !== true) invalid()
   if ('backgroundSource' in p) checkBackgroundSource(source, parseContextSource(p.backgroundSource))
   id(p.revision)
@@ -303,15 +304,15 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
       if ('avatarDataUrl' in entry && (!previews || typeof avatarDataUrl !== 'string' || avatarDataUrl.length > 16_384 ||
         !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/u.test(avatarDataUrl))) invalid()
       if (typeof avatarDataUrl === 'string' && (avatarBytes += avatarDataUrl.length) > 256 * 1024) invalid()
-      const saved = parseHumanSource(metadata)
+      const saved = parseHumanSource(metadata, rich)
       if (!rich && (saved.canReadRichHistory || saved.canPreviewImages)) invalid()
-      if (saved.canReadRichHistory === 'styled' && rich !== 'styled') invalid()
+      if (saved.canReadRichHistory === 'styled' && !isStyledHistory(rich)) invalid()
       if ('latest' in entry) {
         if (!previews) invalid()
         const record = rpcRecord(latest, undefined, protocol)
         const { projected, ...preview } = record
         checkContextPreviews([preview], null, 0)
-        if ('projected' in record && (rich !== 'styled' || projected !== true || !preview.text ||
+        if ('projected' in record && (!isStyledHistory(rich) || projected !== true || !preview.text ||
             preview.retained || preview.deleted || preview.kind === 'document')) invalid()
         if (order === 'sent' && saved.savedSpan !== undefined && preview.at !== saved.savedSpan?.latestAt) invalid()
       }
@@ -360,7 +361,7 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
           for (const field of ['alternateName','jobTitle']) {
             if (!(field in person)) continue
             const text = id(person[field])
-            if (request.rich !== 'styled' || text.length > 256 || /\p{Cc}/u.test(text)) invalid()
+            if (request.rich !== 'detailed' || text.length > 256 || /\p{Cc}/u.test(text)) invalid()
           }
           if ('avatarDataUrl' in person) {
             const image = person.avatarDataUrl
