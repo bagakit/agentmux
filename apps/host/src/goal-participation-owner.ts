@@ -2,6 +2,7 @@ import { AgentMuxError, rpcControlResult, type GoalParticipationOwner, type Agen
 import { deriveObjectId } from '@agentmux/core/object-id'
 import type { Demand, DemandParticipationSource, DemandStore } from '@agentmux/demand'
 import { goalPmoOperation } from './goal-pmo-origin.js'
+import { readGoalMessageInput } from './goal-message-input.js'
 import type { GoalExecutionClient } from './goal-runtime.js'
 import { projectHostGoal } from './goal-projection.js'
 
@@ -51,20 +52,26 @@ export function createGoalParticipationOwner(options: {
           creation.initialInputKey && (creation.initialInputKey.agentSessionId !== input.agentSessionId || creation.initialInputKey.expectedRun.runId !== input.expectedRun.runId))
         throw new AgentMuxError('The original Core creation input and its original Run remain unconfirmed. Retain that operation; no Agent or input was created.', 'CONTROL_UNAVAILABLE')
       const verifier = goal.verificationCreations?.find(item => item.operationId === input.operationId)
-      if (input.creationOperationId === undefined && goal.discussionOperationId !== input.operationId && !verifier) sourceConflict()
-      if (verifier && (input.hostId !== 'local' || context.caller || context.principal?.kind !== verifier.authorizedBy.kind || context.principal.id !== verifier.authorizedBy.id)) sourceConflict()
+      const intent = verifier?.intent ?? (goal.discussionOperationId === input.operationId ? goal.discussionIntent : undefined)
+      if (!intent?.prompt || intent.executorId !== created.executorId) sourceConflict()
+      if (verifier && (input.creationOperationId !== undefined || input.hostId !== 'local' || context.caller ||
+          context.principal?.kind !== verifier.authorizedBy.kind || context.principal.id !== verifier.authorizedBy.id)) sourceConflict()
     } else {
       const message = input.evidence === 'message-input'
         ? await originalClient.readMessage({ operationId: input.operationId, ...(context.caller ? { caller: context.caller } : {}) }) : undefined
       if (input.evidence === 'message-input' && !message) throw new AgentMuxError('The original message operation is unconfirmed. Its Goal and request remain retained.', 'CONTROL_UNAVAILABLE')
       const inputId = message?.envelope.messageId ?? input.operationId
-      const receipt = await originalClient.inspectAgentPromptSubmission(input.evidence === 'message-input'
+      const first = await originalClient.inspectAgentPromptSubmission(input.evidence === 'message-input'
         ? { kind: 'message', agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, messageId: inputId }
         : { kind: 'prompt', agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: input.operationId })
+      const receipt = input.evidence === 'message-input'
+        ? await readGoalMessageInput(input, inputId, first, selector => originalClient.inspectAgentInput(selector, context.caller))
+        : first
       const admission = receipt?.admission, key = admission?.inputKey
-      const originalKey = key?.kind === (input.evidence === 'message-input' ? 'message' : 'prompt') && key.attemptId === undefined && key.agentSessionId === input.agentSessionId && key.expectedRun.runId === input.expectedRun.runId &&
-        (key.kind === 'message' ? key.messageId : key.submissionId) === inputId
-      if (receipt?.agentSessionId !== input.agentSessionId || receipt.run.runId !== input.expectedRun.runId || admission?.submissionId !== inputId || !admission.acknowledged ||
+      const originalKey = input.evidence === 'message-input' || key?.kind === 'prompt' && key.attemptId === undefined &&
+        key.agentSessionId === input.agentSessionId && key.expectedRun.runId === input.expectedRun.runId &&
+        key.submissionId === inputId && admission?.submissionId === inputId
+      if (receipt?.agentSessionId !== input.agentSessionId || receipt.run.runId !== input.expectedRun.runId || !admission?.acknowledged ||
           !originalKey || admission.intent?.run.runId !== input.expectedRun.runId)
         throw new AgentMuxError('The original Core prompt input receipt is unconfirmed. Retain the same Goal and input operation; no message was repeated.', 'CONTROL_UNAVAILABLE')
       const discussion = goal.discussionInputs?.find(item => item.operationId === input.operationId)
@@ -76,7 +83,8 @@ export function createGoalParticipationOwner(options: {
         if (owner?.runtimeId !== grant.runtimeId) sourceConflict()
       }
       if (input.evidence === 'message-input') {
-        const frozenRecipient = discussion?.mode === 'grounding' && discussion.callerAgentSessionId !== undefined &&
+        if (!discussion || !discussion.callerAgentSessionId) sourceConflict()
+        const frozenRecipient = discussion.mode === 'grounding' &&
           (!discussion.grounding || discussion.grounding.state === 'attempted')
         if (!frozenRecipient && !await options.discussion?.(goal, input.hostId, input.agentSessionId))
           throw new AgentMuxError('The message recipient has no exact original Goal discussion role. The message, Goal and existing Agent remain retained.', 'CONTROL_UNAVAILABLE')
@@ -85,13 +93,16 @@ export function createGoalParticipationOwner(options: {
             !envelope.senderRunId || envelope.recipientSessionId !== input.agentSessionId || envelope.recipient.kind !== 'agent-session' || envelope.recipient.agentSessionId !== input.agentSessionId ||
             envelope.recipientRunId !== input.expectedRun.runId || envelope.operationId !== input.operationId || envelope.messageId !== inputId)
           throw new AgentMuxError('The original Core message envelope and acknowledged input refer to different participants or operations.', 'CONTROL_PERMISSION_DENIED')
-        const discussionId = deriveObjectId('goal-discussion-message', input.operationId)
-        if (!discussion && envelope.messageId === discussionId) sourceConflict()
-        if (discussion && (envelope.senderSessionId !== discussion.callerAgentSessionId || envelope.body !== discussion.agentMuxNote ||
-            grant && (grant.authorizedBy.kind !== 'agent' || grant.authorizedBy.runId !== envelope.senderRunId) || envelope.messageId !== discussionId ||
-            envelope.correlationId !== deriveObjectId('goal-discussion-' + discussion.mode, goal.id))) sourceConflict()
+        if (envelope.senderSessionId !== discussion.callerAgentSessionId || envelope.body !== discussion.agentMuxNote ||
+            grant && (grant.authorizedBy.kind !== 'agent' || grant.authorizedBy.runId !== envelope.senderRunId) ||
+            envelope.messageId !== deriveObjectId('goal-discussion-message', input.operationId) ||
+            envelope.correlationId !== deriveObjectId('goal-discussion-' + discussion.mode, goal.id)) sourceConflict()
         messageSource = { sessionId: envelope.senderSessionId, runId: envelope.senderRunId, frozenRecipient }
-      } else if (input.creationOperationId === undefined) {
+      } else if (input.creationOperationId !== undefined) {
+        const requester = goal.participations.find(item => item.id === goal.creationOrigin?.requesterParticipationId)
+        if (requester?.kind !== 'discussion' || requester.operationId !== input.operationId ||
+            requester.hostId !== input.hostId || requester.agentSessionId !== input.agentSessionId) sourceConflict()
+      } else {
         const content = admission.intent.message
         if (discussion) {
           if (discussion.callerAgentSessionId !== undefined || content?.userContent !== discussion.prompt ||
@@ -115,12 +126,13 @@ export function createGoalParticipationOwner(options: {
     }
     await authorize(context, input.hostId, input.agentSessionId, goal, created, messageSource)
     const source = await options.source(input.hostId, input.agentSessionId, created.workspacePath)
-    const allowSupervisorDefault = input.creationOperationId !== undefined && !await options.activeContinuation(goal.id)
+    const creationOperationId = input.evidence === 'creation-input' ? input.creationOperationId : undefined
+    const allowSupervisorDefault = creationOperationId !== undefined && !await options.activeContinuation(goal.id)
     await authorize(context, input.hostId, input.agentSessionId, goal, created, messageSource)
     if (options.client(input.hostId) !== originalClient) throw new AgentMuxError('The original participation Host changed before commit. Its source operation is retained.', 'RUNTIME_OWNER_CHANGED')
-    const saved = input.creationOperationId === undefined
+    const saved = creationOperationId === undefined
       ? await options.demands.recordParticipation(goal.id, source, { operationId: input.operationId, expectedUpdatedAt: goal.updatedAt })
-      : await options.demands.resolveCreationOrigin(goal.id, { creationOperationId: input.creationOperationId, source, sourceOperationId: input.operationId }, { expectedUpdatedAt: goal.updatedAt, allowSupervisorDefault })
+      : await options.demands.resolveCreationOrigin(goal.id, { creationOperationId, source, sourceOperationId: input.operationId }, { expectedUpdatedAt: goal.updatedAt, allowSupervisorDefault })
     return { goal: rpcControlResult('goal.inspect', { operation: 'demand.show', demand: projectHostGoal(saved.demand), goalContinuations: [] }).goal as import('@agentmux/core').AgentMuxRpcGoal,
       operationId: input.operationId, diskDurability: 'confirmed' }
   } }

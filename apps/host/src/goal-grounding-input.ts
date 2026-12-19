@@ -1,13 +1,20 @@
 import { isDeepStrictEqual } from 'node:util'
-import { AgentMuxError, agentPromptCondition, isUnclaimedNativeInputObservation, type AgentMuxRpcCallContext, type AgentMuxSpatialStateStore } from '@agentmux/core'
+import { AgentMuxError, agentPromptCondition, isUnclaimedPromptPreparation, type AgentMuxRpcCallContext, type AgentMuxRpcParams,
+  type AgentMuxRpcResult, type AgentMuxSpatialStateStore } from '@agentmux/core'
 import { deriveObjectId } from '@agentmux/core/object-id'
 import { optionalInputEpoch } from '@agentmux/core/prompt-condition'
 import type { GoalDelegationAuthority } from '@agentmux/core/goal-delegation'
 import type { DemandDiscussionInput, DemandStore } from '@agentmux/demand'
 import { readGoalDiscussionBinding, resolveGoalDiscussionBinding, type GoalDiscussionBinding } from './goal-discussion-bindings.js'
+import { readGoalMessageInput } from './goal-message-input.js'
 import type { GoalRuntimePort } from './goal-runtime.js'
 
-type GroundingOwners = { demands: DemandStore; runtime: GoalRuntimePort; spatial?: AgentMuxSpatialStateStore }
+type GroundingOwners = {
+  demands: DemandStore
+  runtime: GoalRuntimePort
+  spatial?: AgentMuxSpatialStateStore
+  call(method: 'agent.input.inspect', params: AgentMuxRpcParams<'agent.input.inspect'>, context: AgentMuxRpcCallContext, hostId: string): Promise<AgentMuxRpcResult<'agent.input.inspect'>>
+}
 
 function unconfirmed(): never {
   throw new AgentMuxError('The original verification input is unconfirmed. Check this same operation and recipient. The saved request and manual input remain available.', 'GOAL_DISCUSSION_UNCONFIRMED')
@@ -28,9 +35,15 @@ export async function deliverGroundingInput(owners: GroundingOwners, goalId: str
   const grant = grounding?.discussion ?? verification
   if (grant && !isDeepStrictEqual(grant.authorizedBy, groundingAuthor(context, authority)))
     throw new AgentMuxError('Only the original verification author can continue this request.', 'CONTROL_REQUEST_CONFLICT')
-  const inspect = () => runtime.inspectGoalAttention({ hostId, supervisorAgentSessionId: agentSessionId, supervisorRunId: runId,
-    ...(input.callerAgentSessionId ? { producer: 'message' as const, operationId: deriveObjectId('goal-discussion-message', operationId) } : { operationId }),
-    ...(grant ? { expectedRuntimeId: grant.runtimeId } : {}) })
+  const messageId = input.callerAgentSessionId && deriveObjectId('goal-discussion-message', operationId)
+  const inspect = async () => {
+    const first = await runtime.inspectGoalAttention({ hostId, supervisorAgentSessionId: agentSessionId, supervisorRunId: runId,
+      ...(messageId ? { producer: 'message' as const, operationId: messageId } : { operationId }),
+      ...(grant ? { expectedRuntimeId: grant.runtimeId } : {}) })
+    if (!first || !messageId) return first
+    return await readGoalMessageInput({ operationId, agentSessionId, expectedRun: { runId } }, messageId, first,
+      async selector => (await owners.call('agent.input.inspect', selector, context, hostId)).input) ?? unconfirmed()
+  }
   let prior = await inspect()
   if (prior && !prior.admission?.acknowledged) return unconfirmed()
   if (!prior && (!grounding || grounding.state === 'attempted')) return unconfirmed()
@@ -65,9 +78,7 @@ export async function deliverGroundingInput(owners: GroundingOwners, goalId: str
         input.prompt, operationId, { expectedRun, afterSubmissionId: attempted.afterSubmissionId, ...optionalInputEpoch(input.inputEpoch) },
         undefined, undefined, true, input.agentMuxNote, 'api', undefined, context)
     } catch (error) {
-      if (isUnclaimedNativeInputObservation(error) ||
-          error instanceof AgentMuxError && ['AGENT_PROMPT_CONDITION_CHANGED', 'AGENT_TURN_END_UNCONFIRMED', 'AGENT_PROMPT_PREPARATION_FAILED'].includes(error.code) &&
-          error.controlFailure?.disposition === 'not_applied' && error.controlFailure.confirmedInputBytes === 0)
+      if (isUnclaimedPromptPreparation(error, { kind: 'prompt', agentSessionId, expectedRun, submissionId: operationId }))
         await demands.transitionGroundingInput(goalId, attempted, { state: 'not-applied' })
       throw error
     }
