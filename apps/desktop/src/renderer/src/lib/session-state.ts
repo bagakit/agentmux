@@ -1111,6 +1111,7 @@ export function projectRuntimeEvent(
       semanticStatus: _semanticStatus,
       retainedTaskActivityAt: _retainedTaskActivityAt,
       retainedTaskCompletedAt: _retainedTaskCompletedAt,
+      taskHistoryRunId: _taskHistoryRunId,
       retainedTaskIdle: _retainedTaskIdle,
       currentActivity: _currentActivity,
       mainSessionActivity: _mainSessionActivity,

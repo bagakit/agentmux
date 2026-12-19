@@ -171,18 +171,19 @@ export function createAgentDirectorySelector() {
       const recap = reading?.recap ?? null
       let history: ReturnType<typeof originalTimelineTimes> | undefined
       if (timeline) {
-        const stamp = [hostId, agentSessionId, timeline.sourceHostId, timeline.routeHostId, timeline.items, timeline.revision, timeline.stream]
+        const stamp = [hostId, agentSessionId, agent.taskHistoryRunId, timeline.sourceHostId, timeline.routeHostId, timeline.items, timeline.revision, timeline.stream]
         let held = times.get(timeline)
         if (!held || !same(held.stamp, stamp)) {
-          held = { stamp, value: originalTimelineTimes(agent.control, timeline, now) }
+          held = { stamp, value: originalTimelineTimes(agent, timeline, now) }
           times.set(timeline, held)
         }
         history = held.value
       }
       // Undefined also prevents a late metadata-only publication from reviving a conflicted clock.
-      const live = nativeActivityConflicted(agent) ? undefined : mergeTaskTimes(sessionTaskTimes(agent, now), history)
+      const current = nativeActivityConflicted(agent) ? undefined : mergeTaskTimes(sessionTaskTimes(agent, now), history)
+      const live = agent.taskHistoryRunId ? undefined : current
       const { lastActivityAt, lastCompletedAt } = live ? mergeTaskTimes(live, originalTaskTimes(names, agent.control, now))
-        : { lastActivityAt: null, lastCompletedAt: null }
+        : current ?? { lastActivityAt: null, lastCompletedAt: null }
       if (old && same(identity, old.identity) && old.metadata === metadata && old.entry.hostLabel === hostLabel && old.entry.runtimeId === runtimeId &&
         old.entry.reference === reference && old.entry.pinned === isPinned && old.entry.lastActivityAt === lastActivityAt &&
         old.entry.lastCompletedAt === lastCompletedAt && old.entry.recap === recap) {

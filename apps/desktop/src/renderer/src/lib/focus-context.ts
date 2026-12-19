@@ -383,10 +383,10 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
       })
     : null
   const name = resolvedName ? resolvedName.name : userName ?? session.label
-  const history = session.kind === 'agent' && timeline ? originalTimelineTimes(session.control, timeline, now) : undefined
+  const history = session.kind === 'agent' && timeline ? originalTimelineTimes(session, timeline, now) : undefined
   const lastHumanInputAt = history?.lastHumanInputAt
   const { lastActivityAt, lastCompletedAt } = session.kind === 'agent' && !conflicted
-    ? mergeTaskTimes(mergeTaskTimes(sessionTaskTimes(session, now), history), retained)
+    ? mergeTaskTimes(mergeTaskTimes(sessionTaskTimes(session, now), history), session.taskHistoryRunId ? undefined : retained)
     : { lastActivityAt: null, lastCompletedAt: null }
   const stateEnteredAt = session.kind === 'agent' && session.currentActivity ? undefined : agentStateEnteredAt(session, now)
   let detail = 'No activity details observed', detailIsMessage = false
@@ -462,7 +462,8 @@ function sameSessionPresentation(a: SessionSnapshot, b: SessionSnapshot, now: nu
     && a.status.detail === b.status.detail && a.runUnobserved === b.runUnobserved
     && a.status.source === b.status.source
     && (a.kind === 'agent' ? a.semanticStatus : undefined) === (b.kind === 'agent' ? b.semanticStatus : undefined)
-    && (a.kind !== 'agent' || b.kind !== 'agent' || a.retainedTaskActivityAt === b.retainedTaskActivityAt && a.retainedTaskCompletedAt === b.retainedTaskCompletedAt)
+    && (a.kind !== 'agent' || b.kind !== 'agent' || a.taskHistoryRunId === b.taskHistoryRunId &&
+      a.retainedTaskActivityAt === b.retainedTaskActivityAt && a.retainedTaskCompletedAt === b.retainedTaskCompletedAt)
     && (a.kind === 'agent' ? a.retainedTaskIdle : undefined) === (b.kind === 'agent' ? b.retainedTaskIdle : undefined)
     && (a.kind === 'agent' ? a.continuity?.operationId : undefined) === (b.kind === 'agent' ? b.continuity?.operationId : undefined)
     && (a.kind === 'agent' ? a.continuity?.kind : undefined) === (b.kind === 'agent' ? b.continuity?.kind : undefined)

@@ -1144,11 +1144,12 @@ export type DesktopContinuityFacts = {
 }
 
 export type DesktopRecoverySession = Omit<AgentMuxAgentSession, keyof DesktopContinuityFacts> & DesktopContinuityFacts
-type RetainedTaskTimes = Pick<AgentMuxAgentSession, 'retainedTaskActivityAt' | 'retainedTaskCompletedAt'>
+type RetainedTaskTimes = Pick<AgentMuxAgentSession, 'retainedTaskActivityAt' | 'retainedTaskCompletedAt' | 'taskHistoryRunId'>
 
-export function retainedTaskTimes({ retainedTaskActivityAt, retainedTaskCompletedAt }: RetainedTaskTimes): RetainedTaskTimes {
+export function retainedTaskTimes({ retainedTaskActivityAt, retainedTaskCompletedAt, taskHistoryRunId }: RetainedTaskTimes): RetainedTaskTimes {
   return { ...(retainedTaskActivityAt === undefined ? {} : { retainedTaskActivityAt }),
-    ...(retainedTaskCompletedAt === undefined ? {} : { retainedTaskCompletedAt }) }
+    ...(retainedTaskCompletedAt === undefined ? {} : { retainedTaskCompletedAt }),
+    ...(taskHistoryRunId === undefined ? {} : { taskHistoryRunId }) }
 }
 export type DesktopCreationInspection = Exclude<AgentMuxAgentCreationInspection, AgentMuxAgentSession> | DesktopRecoverySession
 export type DesktopContinuityControlResult = Extract<AgentMuxContinuityControlResult, { state: 'retired' }> |

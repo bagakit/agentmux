@@ -1,5 +1,5 @@
 import { isAgentActivityStatusSource } from './agent-status-freshness.js'
-import type { AgentDisplayState, AgentMuxEvidenceSource, AgentTimelineItem, AgentTimelineSnapshot } from './types.js'
+import type { AgentDisplayState, AgentMuxAgentSession, AgentMuxEvidenceSource, AgentTimelineItem, AgentTimelineSnapshot } from './types.js'
 
 type TaskState = {
   source: AgentMuxEvidenceSource
@@ -10,7 +10,7 @@ type TaskState = {
   aggregateActivityAt?: number | undefined
 }
 type Timeline = Pick<AgentTimelineSnapshot, 'agentSessionId' | 'sourceHostId' | 'items'>
-type Target = { hostId: string; agentSessionId: string }
+type Target = Pick<AgentMuxAgentSession, 'hostId' | 'agentSessionId' | 'taskHistoryRunId'>
 
 const taskStates: ReadonlySet<AgentDisplayState> = new Set(['working', 'waiting', 'blocked', 'done', 'error'])
 
@@ -75,6 +75,8 @@ export function projectAgentTimelineTimes(target: Target, timeline: Timeline | u
   if (timeline?.agentSessionId === target.agentSessionId && (timeline.sourceHostId === undefined || timeline.sourceHostId === target.hostId)) {
     for (const item of timeline.items) {
       if (item.agentSessionId !== target.agentSessionId) continue
+      if (item.kind === 'lifecycle' && target.taskHistoryRunId !== undefined &&
+          item.activityState?.run.runId !== target.taskHistoryRunId) continue
       const taskAt = nativeTaskTime(item, now, onFutureActivity)
       if (isKnownAgentTime(taskAt, now, onFutureActivity)) lastActivityAt = Math.max(lastActivityAt, taskAt)
       if (item.kind === 'lifecycle' && item.activityState && 'state' in item.activityState && item.activityState.state === 'done') {

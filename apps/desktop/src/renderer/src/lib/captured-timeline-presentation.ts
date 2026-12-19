@@ -4,7 +4,7 @@ import { conversationRevision } from '@agentmux/core/conversation'
 import { projectAgentTimelineTimes } from '@agentmux/core/agent-time'
 import { directoryPromptText } from '@agentmux/core/session-directory'
 import { stepTitle } from '@agentmux/client-ui/activity-step-summary'
-import type { AgentTimelineItem, DesktopAgentTimelineSnapshot as AgentTimelineSnapshot, RuntimeEvent } from '../../../shared/contracts'
+import type { AgentTimelineItem, DesktopAgentTimelineSnapshot as AgentTimelineSnapshot, RuntimeEvent, SessionSnapshot } from '../../../shared/contracts'
 
 type CapturedEvent = Extract<RuntimeEvent['event'], { type: 'agent-timeline' }>
 type DisplayItem = AgentTimelineItem & {
@@ -32,9 +32,9 @@ export function timelineBelongsToHost(timeline: AgentTimelineSnapshot, hostId: s
     : timeline.routeHostId === hostId && timeline.sourceHostId === 'local'
 }
 
-export function originalTimelineTimes(control: { hostId: string; agentSessionId: string }, timeline: AgentTimelineSnapshot, now: number) {
-  const target = timeline.routeHostId === control.hostId && timeline.sourceHostId === 'local'
-    ? { ...control, hostId: timeline.sourceHostId } : control
+export function originalTimelineTimes({ control, taskHistoryRunId }: Extract<SessionSnapshot, { kind: 'agent' }>, timeline: AgentTimelineSnapshot, now: number) {
+  const target = { ...control, ...(taskHistoryRunId && { taskHistoryRunId }) }
+  if (timeline.routeHostId === control.hostId && timeline.sourceHostId === 'local') target.hostId = timeline.sourceHostId
   return projectAgentTimelineTimes(target, timeline, undefined, now)
 }
 
