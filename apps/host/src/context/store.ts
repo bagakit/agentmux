@@ -60,6 +60,7 @@ export function denied(): never {
 /** One local owner. Channel checkpoints and consumer marks have different keys and commit boundaries. */
 export class ContextStore {
   private database?: DatabaseSync
+  private searchReady = false
   readonly changes = new ContextChanges(() => this.db)
   private readonly stop = new AbortController()
   private previews?: PersonalImagePreviews
@@ -115,7 +116,6 @@ export class ContextStore {
         CREATE INDEX IF NOT EXISTS by_channel ON signals(source,seq);
         ${personalSchema}
         ${signalSchema}
-        ${searchSchema}
         CREATE TABLE IF NOT EXISTS actions (
           id TEXT PRIMARY KEY, subscription TEXT NOT NULL REFERENCES subscriptions(id), body TEXT NOT NULL,
           status TEXT NOT NULL, message TEXT);
@@ -400,6 +400,15 @@ export class ContextStore {
     return query(this.db,input,source=>this.sources.info(source),nativeAccount)
   }
   search(input: UserContextParamsMap['context.search'], project: Project) {
+    if (!this.searchReady) {
+      try {
+        this.transaction(db => db.exec(searchSchema), 'read')
+        this.searchReady = true
+      } catch (error) {
+        if (error instanceof AgentMuxError) throw error
+        throw new AgentMuxError('Could not prepare saved message search. Check local storage and retry the search.', 'CONTROL_UNAVAILABLE')
+      }
+    }
     return this.transaction(db => searchHistory(db,input,project), 'read')
   }
   around(input:UserContextParamsMap['context.around']) {
