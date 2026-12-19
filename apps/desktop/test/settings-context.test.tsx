@@ -3659,6 +3659,80 @@ it('reopens the checked original and chooses another from that grant without cha
   })
 })
 
+it('checks a lost disclosure from either view and never regresses on a late receipt', async () => {
+  await withApprovalDraft(async ({ form, requests, loseDisclosureReply }) => {
+    loseDisclosureReply()
+    await click('Allow disclosure', form())
+    const request = requests('context.disclose')[0] as UserContextParamsMap['context.disclose']
+    expect(form().textContent).toContain('Disclosure reply lost')
+    expect(form().textContent).not.toContain('Approve this message')
+    await dom.click('.context-lookup summary')
+    await click('Look up receipt')
+    expect(form().textContent).toContain('Approve this message')
+    expect(form().textContent).not.toContain('Disclosure reply lost')
+    const delayed = deferred<UserContextResultMap['context.inspect']>()
+    vi.mocked(api.userContext.call).mockReturnValueOnce(delayed.promise)
+    await click('Look up receipt')
+    await click('Approve this message', form())
+    await act(async () => delayed.resolve({ ...request, status: 'disclosed', messageId: null }))
+    const lookup = accessPanel().querySelector('.context-lookup')!
+    for (const view of [form(), lookup]) {
+      expect(view.textContent).toContain('Approved for one send')
+      expect(view.textContent).not.toContain('Disclosure allowed')
+      expect(view.textContent).not.toContain('Approve this message')
+    }
+    expect(requests('context.inspect')).toEqual(Array(2).fill({ subscriptionId: 'destination', operationId: request.operationId }))
+    expect(requests('context.disclose')).toEqual([request])
+    expect(requests('context.approve')).toEqual([request])
+    await click('New message', form())
+    await click('Look up receipt', lookup)
+    expect(lookup.textContent).toContain('Approved for one send')
+    expect(lookup.querySelector('.context-exact-message')?.textContent).toBe(exact)
+    expect(form().querySelector('textarea')?.value).toBe('')
+  })
+})
+
+it('keeps the lookup bound to a remounted editor and validates the entire frozen disclosure', async () => {
+  fixtures = twoConversations
+  await render(<Access {...props} />)
+  await click('Message approval')
+  await choose('Message source', 'second')
+  await click('Browse messages')
+  await dom.click('[data-original]')
+  await enterDraft()
+  const bridge = vi.mocked(api.userContext.call)
+  bridge.mockRejectedValueOnce(new Error('No receipt'))
+  await click('Allow disclosure')
+  const request = bridge.mock.calls.at(-1)![1] as UserContextParamsMap['context.disclose']
+  await render(null)
+  await render(<Access {...props} />)
+  await click('Message approval')
+  await dom.click('.context-lookup summary')
+  await choose('Operations in this session', '')
+  const [id, operation] = dom.container.querySelectorAll<HTMLInputElement>('.context-lookup input')
+  await type(request.subscriptionId, id!)
+  await type(request.operationId, operation!)
+  const form = dom.container.querySelector('.context-approval')!
+  const lookup = dom.container.querySelector('.context-lookup')!
+  const valid = { ...request, status: 'disclosed' as const, messageId: null }
+  for (const different of [{ text: exact.trim() }, { source: second }, { origin: { ...request.origin, sequence: 20 } },
+    { origin: { ...request.origin, subscriptionId: 'different' } }, { operationId: 'different' }, { subscriptionId: 'other' }]) {
+    bridge.mockResolvedValueOnce({ ...valid, ...different })
+    await click('Look up receipt', lookup)
+    expect(lookup.querySelector('[role=alert]')?.textContent).toContain('does not match')
+    expect(form.textContent).toContain('Allow disclosure')
+    expect(form.textContent).not.toContain('Approve this message')
+  }
+  bridge.mockResolvedValueOnce(valid)
+  await click('Look up receipt', lookup)
+  expect(form.textContent).toContain('Approve this message')
+  expect(bridge.mock.calls.filter(([name]) => name === 'context.approve')).toEqual([])
+  await click('Approve this message', form)
+  expect(bridge.mock.calls.at(-1)).toEqual(['context.approve', request])
+  expect(lookup.textContent).toContain('Approved for one send')
+  expect(lookup.textContent).not.toContain('Disclosure allowed')
+})
+
 it('ignores review and unrelated collection while reading an explicit approval page and editing its original', async () => {
   fixtures = twoConversations
   const watch = vi.spyOn(api.userContext, 'onChange')
