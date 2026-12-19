@@ -171,7 +171,8 @@ export function parseSearchResult(value: unknown, input: ContextSearch): Context
   if (matchedSources.size > sourceCount) invalid()
   if (page.next !== null) {
     const next = cursor(page.next, input.range, protocol)
-    if (!checked || input.cursor && next.revision !== input.cursor.revision) invalid()
+    const prior = input.cursor?.revision
+    if (!checked || prior && (prior === next.revision || prior.slice(0,32) !== next.revision.slice(0,32))) invalid()
     const lastHit = items.length > 0 && previous && next.at === previous.at && next.sequence === previous.sequence
     if (!lastHit && (items.length === checked || items.length === limit ||
         seen.has(next.sequence) || previous && !older(next, previous))) invalid()

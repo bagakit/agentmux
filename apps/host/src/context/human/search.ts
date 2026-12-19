@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, hash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { readContextContent } from '@agentmux/client-ui/agent-markdown'
 import { AgentMuxError, parseContextSignal, parseUserContextResult, type ContextMessagePart, type ContextSignal, type ContextSource,
@@ -120,9 +120,13 @@ function candidates(db: DatabaseSync, input: Search) {
     digest.update(JSON.stringify(row))
     advance(row as Channel,cursor)
   }
-  const revision = digest.digest('hex')
+  const snapshot = digest.digest('hex')
+  function revision({ at, sequence }: Position) {
+    const position = hash('sha256',JSON.stringify([snapshot,at,sequence]),'hex')
+    return snapshot.slice(0,32) + position.slice(0,32)
+  }
   if (sources !== 'all' && sourceCount !== keys.length ||
-      cursor && (cursor.revision !== revision || cursor.at !== heads[0]?.at || cursor.sequence !== heads[0]?.sequence))
+      cursor && (cursor.revision !== revision(cursor) || cursor.at !== heads[0]?.at || cursor.sequence !== heads[0]?.sequence))
     throw new AgentMuxError('Refresh the search. Check the selected sources, query and saved versions.', 'INVALID_CONTROL_REQUEST')
   if (cursor) take()
   return { heads, take, sourceCount, revision }
@@ -134,9 +138,10 @@ export function searchHistory(db: DatabaseSync, input: Search, project: Project)
   const match = matcher(input,project)
   const items: Hit[] = []
   let checked = 0, skipped = 0
-  let next: Result['next'] = null
+  let last: Candidate | undefined
   while (heads.length && checked < scanLimit && items.length < (input.limit ?? 10)) {
     const candidate = take()
+    last = candidate
     const { channel, at, sequence } = candidate
     const row = current.get(channel.source,sequence)!
     try {
@@ -148,7 +153,7 @@ export function searchHistory(db: DatabaseSync, input: Search, project: Project)
       } else if (hit === null) skipped++
     } catch { skipped++ }
     checked++
-    next = heads.length ? { at, sequence, revision } : null
   }
+  const next = heads.length && last ? { at: last.at, sequence: last.sequence, revision: revision(last) } : null
   return { items, checked, ...(skipped && { skipped }), sourceCount, next }
 }
