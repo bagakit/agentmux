@@ -502,6 +502,58 @@ it('revalidates a located version on return without replaying the search', async
   expect(search).toHaveBeenCalledTimes(1)
 })
 
+it('focuses the next page and restores a recycled hit at its measured offset after reflow', async () => {
+  const height = 58
+  let shift = 0
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.matches('.hi-archive-results') ? 232 : height
+  })
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(500)
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return Number.parseFloat((this.firstElementChild as HTMLElement | null)?.style.height ?? '') || 0
+  })
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const row = this.closest<HTMLElement>('[data-index]')
+    const view = row?.closest<HTMLElement>('.hi-archive-results')
+    const top = row && view ? Number(row.dataset.index) * height - view.scrollTop + shift : 0
+    return new DOMRect(0, top, 500, height)
+  })
+  async function scroll(top: number) {
+    await act(async () => {
+      results().scrollTop = top
+      results().dispatchEvent(new Event('scroll'))
+    })
+  }
+  for (let page = 0; page < 10; page++) {
+    const items = Array.from({ length: 10 }, (_, index) => {
+      const sequence = 100 - page * 10 - index
+      return { ...hit, ref: { source: second, sequence }, snippet: '海报 ' + sequence, start: 0 }
+    })
+    search.mockResolvedValueOnce({ ...result, checked: 10, items, next: page < 9 ? { ...cursor, sequence: items.at(-1)!.ref.sequence } : null })
+  }
+  const pending = deferred<History>()
+  history.mockReturnValueOnce(pending.promise)
+  await openSearch()
+  await submit()
+  for (let page = 1; page < 10; page++) await click('Continue search')
+  expect(document.activeElement?.closest('[data-index]')?.getAttribute('data-index')).toBe('90')
+  await scroll(83 * height - 25)
+  const original = results().querySelector<HTMLButtonElement>('[data-index="83"] button')!
+  expect(original.textContent).toContain('海报 17')
+  await act(async () => original.click())
+  await scroll(0)
+  expect(original.isConnected).toBe(false)
+  await act(async () => pending.resolve({ source: second, next: null, events: [message] }))
+  shift = 94
+  await click('Back to saved results')
+  const restored = results().querySelector<HTMLButtonElement>('[data-index="83"] button')!
+  expect(document.activeElement).toBe(restored)
+  expect(restored.getBoundingClientRect().top).toBe(25)
+  expect(matches().length).toBeLessThan(40)
+  expect(search).toHaveBeenCalledTimes(10)
+  expect(history).toHaveBeenCalledTimes(1)
+})
+
 it('never opens a mismatched full message or follows a cancelled lookup into history', async () => {
   const lookup = deferred<UserContextResultMap['context.sources']>()
   directory.mockResolvedValueOnce({ sources: [saved], next: null }).mockReturnValueOnce(lookup.promise)
