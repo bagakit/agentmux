@@ -143,7 +143,7 @@ function endedScheduleRun(observed: ContinuousProgressObservation): string {
 const officialSchedulePlugins = createDefaultAgentMuxPluginRegistry()
 const SCHEDULE_CATALOG_REFRESH_MS = 60_000
 type ScheduleThreads = Pick<ReturnType<typeof createMoteScheduleThreads>,
-  'resource' | 'dispatch' | 'reportingInput' | 'readHistory' |
+  'resource' | 'readInputEpoch' | 'dispatch' | 'reportingInput' | 'readHistory' |
   'inspectOccurrence' | 'reconcileOccurrence' | 'isDispatching' | 'yieldToInput'>
 type AutomationIdentity = import('@agentmux/core/agent-takeover').TakeoverAutomationIdentity
 type AutomationTransfer = import('@agentmux/core/agent-takeover').TakeoverAutomationReceipt
@@ -1545,6 +1545,7 @@ export class ContinuousProgressLoopManager {
     await assertMain()
     const owner = this.moteThreads
     if (!owner) throw new AgentMuxError('The original Mote Thread owner is unavailable.', 'CONTROL_UNAVAILABLE')
+    assertScheduleInputEpoch(request.inputEpoch, await owner.readInputEpoch())
     const resource = await owner.resource(work)
     let prompt: string, timing: AgentScheduleTiming
     let subscription: ContinuousProgressLoop['subscription']
@@ -1570,7 +1571,7 @@ export class ContinuousProgressLoopManager {
       await context?.assertCurrent?.()
       context?.signal?.throwIfAborted()
       return this.scheduler.createSchedule({ hostId: work.mote.expectedResource.hostId, workspacePath: resource.path,
-        agentSessionId: '', providerId: '', moteWork: work, prompt, nextDue, operationId: request.operationId,
+        agentSessionId: '', providerId: '', moteWork: work, prompt, nextDue, operationId: request.operationId, ...optionalInputEpoch(request.inputEpoch),
         ...('displayTitle' in request && { displayTitle: request.displayTitle }),
         creationRequestDigest: scheduleRequestDigest(request), ...timing,
         ...(context?.scheduleCreator ? { createdByAgent: context.scheduleCreator } : {}),

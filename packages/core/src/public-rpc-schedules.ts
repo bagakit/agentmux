@@ -49,7 +49,7 @@ export type ScheduleHistoryQuery = { scheduleId: string; from: number; to: numbe
 export type ScheduleMoteDestination = { target: MotePreferencesTarget; thread?: MoteScheduleThreadPolicy }
 type ScheduleDestination =
   | { target: ContinuousProgressTarget; mote?: never; inputEpoch?: string }
-  | { mote: ScheduleMoteDestination; target?: never; inputEpoch?: never }
+  | { mote: ScheduleMoteDestination; target?: never; inputEpoch?: string }
 export type ScheduleSubscribe = ScheduleDestination & {
   definition: ScheduleDefinitionReference
   timing?: RecurringScheduleTiming
@@ -73,7 +73,7 @@ function sameScheduleMote(schedule: ContinuousProgressLoop, mote: ScheduleMoteDe
 
 export function scheduleMatchesCreation(schedule: ContinuousProgressLoop, request: ScheduleParamsMap['schedule.create']): boolean {
   if (schedule.displayTitle !== request.displayTitle) return false
-  if (request.mote) return sameScheduleMote(schedule, request.mote) && schedule.creationOperationId === request.operationId &&
+  if (request.mote) return sameScheduleMote(schedule, request.mote) && schedule.inputEpoch === request.inputEpoch && schedule.creationOperationId === request.operationId &&
     schedule.creationRequestDigest === scheduleRequestDigest(request)
   const { target } = request
   const originalTarget = schedule.originalAutomationTarget ?? schedule
@@ -318,8 +318,9 @@ export function parseAutomationAgentScope(value: unknown, expected?: ContinuousP
   return { agentId: scope.agentId, target }
 }
 function parseScheduleDestination(p: Record<string, unknown>, code: 'INVALID_CONTROL_REQUEST'): void {
-  if (p.mote === undefined) { parseScheduleTarget(p.target); optionalInputEpoch(p.inputEpoch); return }
-  if (p.target !== undefined || p.inputEpoch !== undefined || p.managedSource !== undefined || p.checkIn !== undefined)
+  optionalInputEpoch(p.inputEpoch)
+  if (p.mote === undefined) { parseScheduleTarget(p.target); return }
+  if (p.target !== undefined || p.managedSource !== undefined || p.checkIn !== undefined)
     invalid('Select the original Mote or a direct Agent target.', code)
   const route = rpcRecord(p.mote, ['target', 'thread'], code)
   parseMotePreferencesTarget(route.target, code)
@@ -502,7 +503,7 @@ export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
       invalid('The original input reference belongs to another schedule target, source or definition.', code)
   }
   if (work?.kind === 'internal' && !migration) {
-    if (p.agentSessionId !== '' || p.providerId !== '' || p.inputEpoch !== undefined || p.lastInputRef !== undefined)
+    if (p.agentSessionId !== '' || p.providerId !== '' || p.lastInputRef !== undefined)
       invalid('A Mote Thread arrangement has no pinned Agent target.', code)
     string(p.workspacePath, code)
   } else parseScheduleTarget({ hostId: p.hostId, agentSessionId: p.agentSessionId, providerId: p.providerId, workspacePath: p.workspacePath }, code)
