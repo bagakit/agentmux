@@ -6,10 +6,14 @@ import { fileUploadRevision } from '@agentmux/core/files'
 import { expandComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
 import { FocusSearchLocations } from '../src/renderer/src/components/FocusSearchLocations'
 import { FocusScanActions } from '../src/renderer/src/components/FocusScanActions'
+import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { LocalRetainedInputDetails } from '../src/renderer/src/components/LocalRetainedInputs'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
+import * as workbench from '../src/renderer/src/store'
+import { localRetainedInputs } from '../src/renderer/src/lib/local-retained-inputs'
+import { inputHistoryMotes } from '../src/renderer/src/input-history/input-history-context'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
@@ -364,6 +368,92 @@ it('Continue opens only the exact eligible draft location while orphan and archi
  expect(useAppStore.getState().agentComposerDrafts).toMatchObject({ 'draft-region': 'Exact original draft', 'orphan-region': 'Orphan original draft' })
  expect(useAppStore.getState().agentSteerQueues['original-agent']).toEqual([archived])
  expect(submit).not.toHaveBeenCalled(); expect(reopen).not.toHaveBeenCalled()
+})
+
+it.each(['session', 'presentation'] as const)('continues the %s draft through its original Agent even when the Region has another ID', async kind => {
+ const workspace = composerConfig.workspaces[0]!, session = composerSession('draft-owner')
+ if (kind === 'presentation') session.control.agentSessionId = 'core-session'
+ const tab = createWorkbenchTab('original-tab', { kind: 'agent', phase: 'attached', workspaceId: workspace.id,
+  regionId: 'original-region', sessionId: session.id })
+ const drafts = { [session.id]: 'Original unfinished draft', orphan: 'Other unfinished draft' }
+ useAppStore.setState({ config: composerConfig, activeWorkspaceId: workspace.id, sessions: [session], tabs: { [tab.id]: tab },
+  agentNames: { [session.id]: 'Original Agent name' },
+  layouts: { [workspace.id]: createWorkspaceLayout('original-group', [tab.id]) }, agentComposerDrafts: drafts,
+  workbenchSpaceSelection: { workspaceId: workspace.id, spaceId: null, zoneId: null, topicId: null, groupId: 'original-group',
+    tabId: tab.id, regionId: 'original-region' } })
+ const graph = desktopSpatialGraph(useAppStore.getState(), [])
+ vi.spyOn(workbench, 'currentCoreSpatialGraph').mockReturnValue(graph)
+ mockEmptyHistory()
+ const open = vi.fn(() => true), submit = vi.spyOn(api.sessions, 'submitPrompt'), reopen = vi.spyOn(api.sessions, 'reopen')
+ await dom.render(<FocusScanActions order="priority" onOrderChange={() => {}} onOpenLocation={open} />)
+ await click(dom.container.querySelector<HTMLButtonElement>('[aria-label="Drafts"]')!)
+ const original = historyCards().find(row => row.textContent?.includes(drafts[session.id]!))!
+ expect(original.querySelector('.focus-input-history__agent')?.getAttribute('title')).toBe(`local / ${session.control.agentSessionId}`)
+ expect(original.querySelector('.focus-input-history__agent')?.textContent).toContain('Original Agent name')
+ const button = historyButton('Continue writing', original)
+ expect(button).toBeDefined()
+ await click(button)
+ expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ displayWorkspaceId: workspace.id, groupId: 'original-group',
+  tabId: tab.id, regionId: 'original-region' }))
+ expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
+ expect(document.querySelector('[role="dialog"]')).toBeNull()
+ await dom.render(<AgentSessionComposer sessionId={session.id} />)
+ expect(dom.editorText()).toBe(drafts[session.id])
+ await act(async () => { (dom.editor() as HTMLElement & { editor: import('@tiptap/core').Editor }).editor.commands.insertContent('!') })
+ expect(dom.draft(session.id)).toContain('!')
+ expect(dom.draft('original-region')).toBeUndefined()
+ expect(dom.draft('orphan')).toBe(drafts.orphan)
+ expect(submit).not.toHaveBeenCalled()
+ expect(reopen).not.toHaveBeenCalled()
+})
+
+it('keeps ambiguous draft targets copyable and rechecks unique Session locations as the layout changes', async () => {
+ const workspace = composerConfig.workspaces[0]!, session = composerSession('shared-draft')
+ const makeTab = (id: string) => createWorkbenchTab(`tab-${id}`, {
+  kind: 'agent', phase: 'attached', workspaceId: workspace.id, regionId: `region-${id}`, sessionId: session.id
+ })
+ const first = makeTab('first'), second = makeTab('second')
+ const drafts = { [session.id]: 'Keep shared draft' }
+ useAppStore.setState({ config: composerConfig, activeWorkspaceId: workspace.id, sessions: [session],
+  tabs: { [first.id]: first, [second.id]: second }, layouts: { [workspace.id]: createWorkspaceLayout('group', [first.id, second.id]) },
+  agentComposerDrafts: drafts })
+ const graph = desktopSpatialGraph(useAppStore.getState(), [])
+ const target = { hostId: session.hostId, agentSessionId: session.control.agentSessionId }
+ expect(localRetainedInputs(drafts, {}, graph)[0]?.target).toEqual(target)
+ const conflicting = structuredClone(graph)
+ conflicting.regions[1]!.execution!.hostId = 'other-host'
+ expect(localRetainedInputs(drafts, {}, conflicting)[0]?.target).toBeUndefined()
+ vi.spyOn(workbench, 'currentCoreSpatialGraph').mockReturnValue(graph)
+ mockEmptyHistory()
+ const open = vi.fn(), copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue()
+ await dom.render(<FocusScanActions order="priority" onOrderChange={() => {}} onOpenLocation={open} />)
+ await click(dom.container.querySelector<HTMLButtonElement>('[aria-label="Drafts"]')!)
+ const row = historyCards()[0]!
+ expect(historyButton('Continue writing', row)).toBeUndefined()
+ await disclose(row.querySelector('details')!)
+ await click(historyButton('Copy original', row))
+ expect(copy).toHaveBeenCalledExactlyOnceWith(drafts[session.id])
+ await act(async () => useAppStore.setState({ tabs: { [first.id]: first },
+  layouts: { [workspace.id]: createWorkspaceLayout('group', [first.id]) } }))
+ expect(historyButton('Continue writing', row)).toBeDefined()
+ expect(open).not.toHaveBeenCalled()
+ expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
+})
+
+it('associates the Mote of the original Session draft without guessing among distinct Motes', () => {
+ const graph = desktopSpatialGraph(useAppStore.getState(), [])
+ const directoryPath = composerConfig.workspaces[0]!.path
+ for (const id of ['first', 'second']) {
+  const entry = { tabId: `tab-${id}`, regionId: `region-${id}`, zoneId: `zone-${id}`, spaceId: `mote-${id}` }
+  graph.spaces.push({ kind: 'mote', spaceId: entry.spaceId, name: entry.spaceId, hostId: 'local', directoryPath, projectId: null })
+  graph.bindings.push({ zoneId: entry.zoneId, spaceId: entry.spaceId })
+  graph.tabs.push({ tabId: entry.tabId, workspaceId: 'workspace', zoneId: entry.zoneId, name: null, regionIds: [entry.regionId] })
+  graph.regions.push({ kind: 'agent', regionId: entry.regionId, tabId: entry.tabId, agentSessionId: 'shared-draft',
+    runId: 'run', execution: { hostId: 'local', cwd: directoryPath } })
+  const { drafts } = inputHistoryMotes(graph)
+  expect(drafts.get(entry.regionId)).toBe(entry.spaceId)
+  expect(drafts.get('shared-draft')).toBe(id === 'first' ? entry.spaceId : null)
+ }
 })
 
 it('an exactly scoped empty shelf keeps the all-inputs route and unknown association honest', async () => {
