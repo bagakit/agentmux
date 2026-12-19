@@ -66,7 +66,7 @@ function WorkAndWait({ performance: p, available }: { performance: RendererPerfo
         return <section key={kind} className="performance-work-cell" data-timing-kind={kind} style={heat(timing.count && supported ? timing.maxMs : null, 50, available, '--amber-text')}>
           <div><strong>{label}</strong><small>{description}</small></div>
           <span className="performance-heat-cell">{timing.count ? `${Math.round(timing.totalMs)} ms` : 'No samples'}
-            {timing.count > 0 && <small>{timing.count} samples · max {timing.maxMs.toFixed(1)} ms</small>}</span>
+            {timing.count > 0 && <small>{timing.count} {timing.count === 1 ? 'sample' : 'samples'} · max {timing.maxMs.toFixed(1)} ms</small>}</span>
           <small className="performance-peak" data-performance-peak={kind}>
             {peak ? <>
               <span>Peak #{peak.id} · {peak.durationMs.toFixed(1)} ms · {peak.detail}</span>
@@ -143,7 +143,7 @@ function CurrentWindow({ observation, paused }: { observation: MetricsObservatio
         <meter aria-label="V8 heap used" min={0} max={heap.totalHeapKib} value={heap.usedHeapKib}
           aria-valuetext={`${resident(heap.usedHeapKib)} of ${resident(heap.totalHeapKib)}`} />}
     </div>
-    {heap ? <p className="performance-note">Physical heap {resident(heap.physicalHeapKib)} · limit {resident(heap.heapLimitKib)} · {new Date(memory.sampledAt).toLocaleTimeString('en-GB')}. One V8 isolate. The process RSS covers more than this heap.</p>
+    {heap ? <p className="performance-note">Physical heap {resident(heap.physicalHeapKib)} · limit {resident(heap.heapLimitKib)} · {new Date(memory.sampledAt).toLocaleTimeString('en-GB')}. One V8 isolate. These figures cannot explain how RSS is split.</p>
       : <p className="performance-state">Heap unavailable · {memory.unavailable ?? 'No heap reading'}</p>}
     {source.state !== 'available' ? <p className="performance-state">Previous window reading · {source.reason ?? source.state}</p> : null}
     <p className="performance-note">Terminal, editor, DOM and native RSS attribution is unknown.</p>
@@ -192,7 +192,7 @@ export function PerformanceAttribution({ observation, paused = false }: { observ
   const basis = observation.units.cpuBasis, available = !paused && observation.app.state === 'available'
   const maximumRss = Math.max(0, ...app.groups.map(group => group.rssKib))
   return <section className="performance-attribution" aria-label="Process heatmap">
-    <div className="performance-section-heading"><strong>App processes</strong><span>{app.processCount ?? '—'} processes</span></div>
+    <div className="performance-section-heading"><strong>App processes</strong><span>{app.processCount ?? '—'} {app.processCount === 1 ? 'process' : 'processes'}</span></div>
     <div className="performance-table-head"><span>Process group</span><span>CPU · 10s peak</span><span>Latest RSS</span></div>
     {roleOrder.flatMap(role => {
       const group = app.groups.find(value => value.role === role)
