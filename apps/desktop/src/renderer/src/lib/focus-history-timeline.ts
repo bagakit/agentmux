@@ -6,7 +6,7 @@ import { workspaceProjectId } from '@agentmux/host/workspace-projects'
 import type { FocusScanLane } from './focus-collection-lanes'
 import { focusLanesByContext, focusProjectRoots, type FocusProjectLane } from './focus-project-lanes'
 import { focusContextIdentityKey } from './focus-context-identity'
-import type { FocusTimeSegment } from './focus-time-window'
+import type { FocusVisit } from './focus-time-window'
 import { shallow } from 'zustand/shallow'
 
 export type FocusTimelineTrack = {
@@ -14,7 +14,7 @@ export type FocusTimelineTrack = {
   sessionId: string
   identity: FocusTimelineIdentity | undefined
   current: FocusContext | undefined
-  segments: FocusTimeSegment[]
+  segments: FocusVisit[]
   inputProjectObserved?: boolean
   inputReference?: { hostId: string; agentSessionId: string } | undefined
 }
@@ -165,7 +165,7 @@ function sameTrack(left: FocusTimelineTrack, right: FocusTimelineTrack): boolean
 
 /** Historical segments use their own observation. Current ownership only describes current facts.
  * The current projection may share unchanged tracks; it never retains removed facts. */
-export function groupFocusTimeline(contexts: readonly FocusContext[], lanes: readonly FocusProjectLane[], segments: ReadonlyMap<string, readonly FocusTimeSegment[]>, readonlyInputTracks: readonly FocusInputTrack[] = [], previous: readonly FocusTimelineProject[] = []): FocusTimelineProject[] {
+export function groupFocusTimeline(contexts: readonly FocusContext[], lanes: readonly FocusProjectLane[], segments: ReadonlyMap<string, readonly FocusVisit[]>, readonlyInputTracks: readonly FocusInputTrack[] = [], previous: readonly FocusTimelineProject[] = []): FocusTimelineProject[] {
   const groups = new Map<string, FocusTimelineProject>()
   const tracks = new Map<string, FocusTimelineTrack>()
   const byContext = focusLanesByContext(lanes)

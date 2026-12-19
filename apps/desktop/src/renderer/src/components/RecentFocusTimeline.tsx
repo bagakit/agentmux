@@ -1,3 +1,4 @@
+import { projectActivity, type ProjectWork } from '../lib/focus-project-activity'
 import { FocusCreationBranch, focusCreationRowAttributes } from './FocusCreationBranch'
 import type { FocusAgentCreations, FocusCreationRow } from '../lib/focus-agent-creations'
 import { focusTimelineBranches } from '../lib/focus-history-timeline'
@@ -20,7 +21,7 @@ import { usePathDisplay } from '../hooks/usePathDisplay'
 import { createContext, createRef, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { conversationMessageEvidence, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
-import { EMPTY_FOCUS_WORK_ITEMS, clipFocusWorkInterval, createFocusWorkSelector, projectFocusWorkHistory, type FocusWorkFacts, type FocusWorkInterval } from '../lib/focus-work-history'
+import { EMPTY_FOCUS_WORK_ITEMS, clipFocusWorkInterval, focusWorkThrough, createFocusWorkSelector, projectFocusWorkHistory, type FocusWorkFacts, type FocusWorkInterval } from '../lib/focus-work-history'
 import { useShallow } from 'zustand/react/shallow'
 import type { AgentTimelineItem } from '@agentmux/core'
 import type { SessionHistoryReference } from '../../../shared/contracts'
@@ -59,7 +60,7 @@ import type { FocusHistoryCatalogue } from '../lib/focus-history-sources'
 import { useSessionTimelineObservation } from '../lib/use-session-timeline-observation'
 import { focusLanesByContext, uniqueFocusLane, type FocusHierarchyFacts, type FocusProjectLane } from '../lib/focus-project-lanes'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
-import { FOCUS_WINDOW_HOURS, HOUR_MS, orderedFocusVisits, projectFocusVisits, focusTimeWindow, focusWheelTimeDelta, focusWindowLabel, focusWorkSegment, type FocusTimeSegment, type FocusTimeWindow } from '../lib/focus-time-window'
+import { FOCUS_WINDOW_HOURS, HOUR_MS, orderedFocusVisits, createFocusVisitWindow, projectFocusVisit, focusTimeWindow, focusWheelTimeDelta, focusWindowLabel, focusWorkSegment, type FocusVisit, type FocusTimeWindow } from '../lib/focus-time-window'
 import { createTimelineIntervalIndex, timelineRowBounds, timePosition as focusTimePosition } from '../lib/timeline-scale'
 import { FocusTimelineConnections } from './FocusTimelineConnections'
 import { TimelineScaleControl, useTimelineCompression } from './TimelineScaleControl'
@@ -322,40 +323,52 @@ type InspectTimelineEvent = (trackKey: string, key: string, describe: () => Focu
 type InspectTimelineMessage = (track: FocusTimelineTrack, message: ConversationRecord, target: HTMLElement, interactive: boolean,
   immediate?: boolean, records?: readonly ConversationRecord[], describeNearby?: () => readonly FocusMessageLine[]) => void
 
-// All work strokes in a project share a baseline and all live dots share
-// one instant. Commit them once, after the independent row effects finish.
-// Visits, messages and gaps retain their track-specific hover color.
+// Register time facts independently of the moving viewport. Batch sibling
+// effects so a project with many new tracks still writes just two paths.
 function projectActivityBand() {
   const working = createRef<SVGPathElement>()
   const online = createRef<SVGPathElement>()
-  const paths = new Map<string, { work: string; now: number | undefined }>()
+  const rows = new Map<string, ProjectWork>()
+  let project: ReturnType<typeof projectActivity> | undefined
+  let view: { range: FocusTimeWindow; now: number } | undefined
   let pending = false
   const paint = () => {
     pending = false
-    if (!working.current || !online.current) return
-    const strokes = new Set<string>()
-    let position: number | undefined
-    for (const { work, now } of paths.values()) {
-      if (work) strokes.add(work)
-      position ??= now
-    }
-    const dot = position === undefined ? '' : `M${position} 4v.01`
-    const path = [...strokes].join('')
-    if (working.current.getAttribute('d') !== path) working.current.setAttribute('d', path)
-    if (online.current.getAttribute('d') !== dot) online.current.setAttribute('d', dot)
+    if (!working.current || !online.current || !view) return
+    if (!project?.validAt(view.now)) project = projectActivity(rows.values(), view.now)
+    const strokes = project.draw(view.range, view.now)
+    if (working.current.getAttribute('d') !== strokes.work) working.current.setAttribute('d', strokes.work)
+    if (online.current.getAttribute('d') !== strokes.online) online.current.setAttribute('d', strokes.online)
   }
   const schedule = () => {
     if (!pending) { pending = true; queueMicrotask(paint) }
   }
   return {
     working, online,
-    update(key: string, work: string, now: number | undefined) {
-      if (work || now !== undefined) paths.set(key, { work, now })
-      else if (!paths.delete(key)) return
+    move(range: FocusTimeWindow, now: number) {
+      view = { range, now }
       schedule()
     },
-    remove(key: string) { if (paths.delete(key)) schedule() }
+    register(key: string, row: ProjectWork) {
+      rows.set(key, row)
+      project = undefined
+      schedule()
+      return () => {
+        rows.delete(key)
+        project = undefined
+        schedule()
+      }
+    }
   }
+}
+
+function ProjectBand({ band, now }: { band: ReturnType<typeof projectActivityBand>; now: number }) {
+  const { range } = useContext(TrackWindow)!
+  useLayoutEffect(() => band.move(range, now), [band, range, now])
+  return <TimelineBand>
+    <path data-band="working" ref={band.working} />
+    <path data-band="online" ref={band.online} />
+  </TimelineBand>
 }
 
 type FocusTimeTrackProps = {
@@ -374,7 +387,7 @@ type FocusTimeTrackProps = {
   lanePath?: string | undefined; laneProject?: string | undefined; laneSummary?: string | null | undefined
   time: FocusTimeFormatters
   onSelect(id: string, context?: FocusContext): void; onPreview: InspectTimelineMessage; onDismiss(messageId: string, exit?: React.MouseEvent<HTMLElement>): void
-  onInspect(segment: FocusTimeSegment, anchor: HTMLElement): void; onInspectWork(segment: FocusWorkInterval, track: FocusTimelineTrack, anchor: HTMLElement): void; onPresence(key: string, present: boolean): void
+  onInspect(segment: FocusVisit, anchor: HTMLElement): void; onInspectWork(segment: FocusWorkInterval, track: FocusTimelineTrack, anchor: HTMLElement): void; onPresence(key: string, present: boolean): void
 }
 
 // Keep the avatar and its disclosure independent of the moving playhead.
@@ -480,7 +493,7 @@ const FocusHistoryClip = memo(function FocusHistoryClip({
 // mounted so an offscreen clip can still be reached by Tab or a direct focus.
 function trackLayerRef() {
   let observer: IntersectionObserver | undefined
-  const rows = new WeakMap<Element, (skipped: boolean) => void>()
+  const rows = new Map<Element, (skipped: boolean) => void>()
   return (node: HTMLDivElement, setSkipped: (skipped: boolean) => void) => {
     if (typeof IntersectionObserver === 'undefined') return
     observer ??= new IntersectionObserver(entries => {
@@ -494,6 +507,10 @@ function trackLayerRef() {
     return () => {
       observer!.unobserve(node)
       rows.delete(node)
+      if (!rows.size) {
+        observer!.disconnect()
+        observer = undefined
+      }
     }
   }
 }
@@ -581,21 +598,30 @@ function useTrackSource({ track, nativeMessages, mountedMessages, recordedMessag
   const workIndex = useMemo(() => workSegments.length >= 32 ? createTimelineIntervalIndex(workSegments,
     item => item.segment.startAt, ({ segment }) => segment.end === 'current' ? Infinity : segment.endAt ?? segment.startAt)
     : undefined, [workSegments])
+  const currentStart = working && context && !workHistory.coverage.recorded && !workHistory.segments.some(segment => segment.end === 'current')
+    ? context.workingEnteredAt : null
+  const running = context?.processState === 'running'
   const nowLabel = useMemo(() => context?.processState === 'running' ? time.clock(now) : undefined, [time, now, context?.processState])
   return { nowLabel, originalSource, trackHost, localIdentity, scope, agent, canonicalSessionId, name, trackRecords,
     timeline, activitySemantic, currentStateLabel, working, ownWorkItems, workItems, semantic, runId, workHistory,
-    workSegments, workIndex }
+    workSegments, workIndex, running, currentStart }
 }
 
 const FocusTimeTrack = memo(function FocusTimeTrack(props: FocusTimeTrackProps) {
   const source = useTrackSource(props)
+  const { band, track } = props
+  const { workSegments, running, currentStart } = source
+  useLayoutEffect(() => band.register(track.key, { work: workSegments, currentStart, running }),
+    [band, track.key, workSegments, currentStart, running])
   return <FocusTimeProjection row={props} source={source} />
 })
 
 const NO_PLACEMENT = { left: '', width: '' }
 const EMPTY_MARKERS: ReturnType<typeof focusMessageMarkers> = []
 
-function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source: ReturnType<typeof useTrackSource> }) {
+type ProjectionProps = { row: FocusTimeTrackProps; source: ReturnType<typeof useTrackSource> }
+
+function FocusTimeProjection({ row, source }: ProjectionProps) {
   const { range: window, layer, position } = useContext(TrackWindow)!
   // Time facts, keyboard order and project summaries always stay current.
   // Only the visual layout inside an offscreen work button is deferred.
@@ -605,12 +631,24 @@ function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source
     setSkipped(false)
     return layer(node, setSkipped)
   }, [layer])
+  const reveal = useCallback(() => setSkipped(false), [])
+  return <TrackSurface row={row} source={source} window={window} position={position}
+    skipped={skipped} trackLayer={trackLayer} reveal={reveal} />
+}
+
+type SurfaceProps = ProjectionProps & {
+  window: FocusTimeWindow; position: number; skipped: boolean; reveal: () => void
+  trackLayer: (node: HTMLDivElement | null) => void | (() => void)
+}
+
+const TrackSurface = memo(function TrackSurface({ row, source, window, position, skipped, trackLayer, reveal }: SurfaceProps) {
   const { track, selected, nativeMessages, retainedWork, observing, now, scaleWidth, lanePath, laneProject, laneSummary,
     time, onSelect, onDismiss, onInspect, onInspectWork, onPresence, onEvent, onEventChanged, onCurrentPresence } = row
   const { originalSource, trackHost, localIdentity, scope, agent, canonicalSessionId, name, trackRecords, timeline,
     activitySemantic, currentStateLabel, working, ownWorkItems, workItems, semantic, runId, workHistory, workSegments, workIndex } = source
   const { dateClock } = time
-  const { current: context, segments, identity, sessionId } = track
+  const { current: context, identity, sessionId } = track
+  const segments = useMemo(() => track.segments.map(visit => projectFocusVisit(visit, window)), [track.segments, window])
   // Record facts are checked when observed; the slowly refreshed playhead is not their arrival fence.
   const messageIndex = useMemo(createFocusMessageIndex, [])
   const messages = useMemo(() => trackRecords.length
@@ -627,8 +665,7 @@ function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source
     const clipped = clipFocusWorkInterval(segment, window, now)
     if (clipped) workIntervals.push({ segment, identity, ...clipped })
   }
-  const work = working && context && !workHistory.coverage.recorded && !workHistory.segments.some(segment => segment.end === 'current')
-    ? focusWorkSegment(context.workingEnteredAt, window, now) : null
+  const work = focusWorkSegment(source.currentStart, window, now)
   // The shared reader owns any opened partition, including an empty one.
   // Only an unopened current track may use its own accepted compact Timeline.
   const needsCues = !!work || workIntervals.length > 0
@@ -681,7 +718,7 @@ function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source
     if (selected) onCurrentPresence(present)
     return focusTrackPresenceCleanup(track.key, onPresence, selected, onCurrentPresence)
   }, [track.key, present, selected, onPresence, onCurrentPresence])
-  const visitVersion = useMemo(() => JSON.stringify(segments.map(segment => [segment.focusedAt, segment.end, segment.identity])), [segments])
+  const visitVersion = useMemo(() => JSON.stringify(track.segments.map(segment => [segment.focusedAt, segment.end, segment.identity])), [track.segments])
   // This track already owns these subscriptions. Expire its disposable event
   // intent when its facts change; never change the fixed conversation Reader.
   useLayoutEffect(() => {
@@ -690,12 +727,6 @@ function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source
   }, [track.key, runId, agent?.processState, semantic?.state, semantic?.stateEnteredAt, agent?.stale, activitySemantic, ownWorkItems, retainedWork?.items, visitVersion, messageGroupVersion, clipVersion, imageVersion, time.zone, onEventChanged])
   const hoverEvent = useTrackHover(track.key, onEvent, onDismiss)
   const project = context ? laneProject ?? context.workspaceName : identity?.project?.name
-  const workingBand = workIntervals.map(({ left, width }) => `M${left} 10h${width}`).join('')
-    + (work ? `M${work.left} 10h${work.width}` : '')
-  const { band } = row
-  const dot = liveNow ? position : undefined
-  useLayoutEffect(() => band.update(track.key, workingBand, dot), [band, track.key, workingBand, dot])
-  useLayoutEffect(() => () => band.remove(track.key), [band, track.key])
   // Offscreen controls must remain in native Tab order. Reuse their immutable
   // elements for short histories only. Never materialize a long interval index.
   const parked = useMemo(() => {
@@ -738,7 +769,7 @@ function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source
   // across that cut for short histories inside the bounded overscan.
   const rowBounds = skipped || workIntervals.length < 3 ? undefined
     : timelineRowBounds(workIndex ? visibleWork : workSegments, window, item => item.segment.startAt,
-      ({ segment }) => segment.end === 'current' ? now : segment.endAt ?? segment.startAt)
+      ({ segment }) => focusWorkThrough(segment, now))
   // In a compressed row the gaps change on every zoom. Let one grid
   // update position the native buttons without mutating each one's style.
   const gridTemplateColumns = rowBounds?.gridColumns?.(workIntervals, item => item.segment.startAt, item => item.through)
@@ -764,7 +795,7 @@ function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source
       {messageGroups.length > 0 && <path data-band="messages" d={messageGroups.map(group => `M${group.anchorFraction * 100} 1v6`).join('')} />}
       {gapPosition !== undefined && <path data-band="gap" d={`M${gapPosition} 8v5`} />}
     </TimelineBand>}
-    <div className="recent-focus__track-content" ref={trackLayer} onFocusCapture={skipped ? () => setSkipped(false) : undefined}>
+    <div className="recent-focus__track-content" ref={trackLayer} onFocusCapture={skipped ? reveal : undefined}>
       <FocusTrackIdentity track={track} branch={row.branch} selected={selected} status={status} currentStateLabel={currentStateLabel}
         project={project} lanePath={lanePath} laneSummary={laneSummary} time={time} name={name} originalSource={originalSource}
         observing={observing} messageCount={messages.length} working={liveNow && working}
@@ -826,7 +857,24 @@ function FocusTimeProjection({ row, source }: { row: FocusTimeTrackProps; source
       </div>
     </div>
   </div>
-}
+}, (before, after) => {
+  // A parked row keeps the same native controls until a cut crosses the
+  // window. A leading cut also exposes the clipped start to the guide.
+  if (!before.skipped || !after.skipped || before.row !== after.row || before.source !== after.source ||
+      before.trackLayer !== after.trackLayer) return false
+  if (before.position !== after.position && [before.position, after.position].some(p => p >= 0 && p <= 100)) return false
+  const { workSegments, workIndex, trackRecords, workHistory, currentStart } = after.source
+  if (workIndex || trackRecords.length || after.row.track.segments.length || workHistory.coverage.gaps || currentStart !== null) return false
+  for (const { segment } of workSegments) {
+    const start = segment.startAt
+    if (start > after.row.now) continue
+    const end = focusWorkThrough(segment, after.row.now)
+    const visible = start <= before.window.end && end >= before.window.start
+    if (visible !== (start <= after.window.end && end >= after.window.start)) return false
+    if (visible && start < Math.max(before.window.start, after.window.start)) return false
+  }
+  return true
+})
 
 // Only mounted message controls need speaker and avatar subscriptions.
 function FocusTrackMessages({ row, name, originalSource, messages, messageGroups, needsCues, messagesById, coverEdges }: {
@@ -916,7 +964,7 @@ const FocusTimeProject = memo(function FocusTimeProject({ project, creation, reg
   lanesByContext: ReadonlyMap<string, FocusProjectLane>
   time: FocusTimeFormatters
   onSelect(id: string, context?: FocusContext): void; onPreview: InspectTimelineMessage
-  onDismiss(id: string, exit?: React.MouseEvent<HTMLElement>): void; onInspect(segment: FocusTimeSegment, anchor: HTMLElement): void
+  onDismiss(id: string, exit?: React.MouseEvent<HTMLElement>): void; onInspect(segment: FocusVisit, anchor: HTMLElement): void
   onInspectWork(segment: FocusWorkInterval, track: FocusTimelineTrack, anchor: HTMLElement): void
 }) {
   const [collapsed, setCollapsed] = useState(false)
@@ -935,10 +983,7 @@ const FocusTimeProject = memo(function FocusTimeProject({ project, creation, reg
       <span className="recent-focus__gutter">{collapsed ? <ThemeNavigationDisclosureIcon size={11} /> : <ThemeNavigationDownIcon size={11} />}{registered && project.workspaceId ? <ProjectIcon workspaceId={project.workspaceId} name={project.name} /> : <ThemeObjectHistoryIcon size={12} />}<strong>{project.name}</strong><small>{count}</small></span>
       <span className="recent-focus__project-summary" aria-hidden="true" />
     </button>
-    <TimelineBand>
-      <path data-band="working" ref={band.working} />
-      <path data-band="online" ref={band.online} />
-    </TimelineBand>
+    <ProjectBand band={band} now={now} />
     <div className="recent-focus__project-tracks" data-collapsed={collapsed} inert={collapsed} aria-hidden={collapsed || undefined}>
       {(tree?.ordered ?? project.tracks).map(track => {
         const address = JSON.stringify([track.current?.hostId ?? track.inputReference?.hostId ?? track.identity?.hostId, track.sessionId])
@@ -993,7 +1038,7 @@ function FocusTimelineLegend({ active, reading, sources, serviceNotice, latestIn
   </Dialog.Root>
 }
 
-function FocusHistoryObservation({ segment, anchor, time, onClose }: { segment: FocusTimeSegment; anchor: HTMLElement; time: FocusTimeFormatters; onClose(): void }) {
+function FocusHistoryObservation({ segment, anchor, time, onClose }: { segment: FocusVisit; anchor: HTMLElement; time: FocusTimeFormatters; onClose(): void }) {
   const displayPath = usePathDisplay()
   const identity = segment.identity
   const dateClock = time.detailed
@@ -1120,8 +1165,8 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const cancelPreviewIntent = previewTransit.cancel
   const [workObservation, setWorkObservation] = useState<{ segment: FocusWorkInterval; track: FocusTimelineTrack; anchor: HTMLElement } | null>(null)
   const inspectWorkObservation = useCallback((segment: FocusWorkInterval, track: FocusTimelineTrack, anchor: HTMLElement) => setWorkObservation({ segment, track, anchor }), [])
-  const [observation, setObservation] = useState<{ segment: FocusTimeSegment; anchor: HTMLElement } | null>(null)
-  const inspectObservation = useCallback((segment: FocusTimeSegment, anchor: HTMLElement) => setObservation({ segment, anchor }), [])
+  const [observation, setObservation] = useState<{ segment: FocusVisit; anchor: HTMLElement } | null>(null)
+  const inspectObservation = useCallback((segment: FocusVisit, anchor: HTMLElement) => setObservation({ segment, anchor }), [])
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | undefined
     const observe = () => {
@@ -1353,14 +1398,20 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const range = useMemo(() => focusTimeWindow(effectiveAnchor, hours, compression), [effectiveAnchor, hours, compression])
   const multiDay = compression > 1 && time.calendarDate(range.start) !== time.calendarDate(range.end)
   const guideTime = useCallback((at: number) => multiDay ? `${time.shortDate(at)} ${time.clock(at)}` : time.clock(at), [multiDay, time])
-  const visits = useMemo(() => orderedFocusVisits(entries, now), [entries, now])
-  const tracks = useMemo(() => projectFocusVisits(visits, range), [visits, range])
+  const selectVisits = useMemo(() => createFocusVisitWindow(orderedFocusVisits(entries, now)), [entries, now])
+  const tracks = selectVisits(range)
   const inputMessageIndex = useMemo(createFocusMessageIndex, [])
-  const visibleInputTracks = useMemo(() => {
-    const observed = { start: range.start, end: Math.min(Date.now(), range.end) }
-    return readInputTracks.filter(source => (source.work && source.work.firstAt <= Math.min(now, range.end))
-      || inputMessageIndex(source.messages).intersects(observed))
-  }, [readInputTracks, range, now, inputMessageIndex])
+  const selectInputs = useMemo(() => {
+    let previous: typeof readInputTracks = []
+    return (window: FocusTimeWindow, now: number) => {
+      const observed = { start: window.start, end: Math.min(Date.now(), window.end) }
+      const visible = readInputTracks.filter(source => (source.work && source.work.firstAt <= Math.min(now, window.end))
+        || inputMessageIndex(source.messages).intersects(observed))
+      if (visible.length !== previous.length || visible.some((row, i) => row !== previous[i])) previous = visible
+      return previous
+    }
+  }, [readInputTracks, inputMessageIndex])
+  const visibleInputTracks = useMemo(() => selectInputs(range, now), [selectInputs, range, now])
   const previewTargets = useRef({ readSources, contexts, selectContext }); previewTargets.current = { readSources, contexts, selectContext }
   const inspectMessage = useCallback<InspectTimelineMessage>((track, message, target, interactive, immediate = false, records, describeNearby) => {
     if (!interactive && previewRef.current?.interactive) return

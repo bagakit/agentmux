@@ -1,4 +1,5 @@
-import { useContext, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useContext, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { FocusRelations } from './FocusCardRelations'
 import { FocusConnectionDrawing, hasReturnArrow, sameEndpoints, type Connection, type FocusCardConnection } from './FocusConnectionDrawing'
 import { timePosition, type TimeWindow } from '../lib/timeline-scale'
@@ -167,6 +168,22 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
 
 type TimelineScope = { range: TimeWindow; formatEventTime?: ((at: number) => string) | undefined }
 
+const TimelineDrawing = memo(FocusConnectionDrawing)
+
+// The same curve can gain a confirmed receipt or exchange a bundled member.
+// Each set of immutable source messages lives for one edges effect.
+function sameProjection(path: Connection, next: Connection) {
+  if (path.path !== next.path || path.timelineToAt !== next.timelineToAt || !sameEndpoints(path, next) ||
+      path.clips?.from !== next.clips?.from || path.clips?.to !== next.clips?.to || path.clips?.height !== next.clips?.height) return false
+  if (path.kind !== 'communication' || next.kind !== 'communication') return true
+  const members = next.members
+  return path.sent === next.sent && path.received === next.received && path.members?.length === members?.length &&
+    (!path.members || path.members.every(({ message, target }, i) => {
+      const other = members![i]!
+      return message === other.message && target.kind === other.target.kind && target.at === other.target.at
+    }))
+}
+
 function TrackLinks({ edges, range, formatEventTime }: TimelineScope & { edges: readonly FocusCardConnection[] }) {
   const svg = useRef<SVGSVGElement>(null)
   const lanes = useRef(new Map<Element, RelationPoint>())
@@ -208,12 +225,7 @@ function TrackLinks({ edges, range, formatEventTime }: TimelineScope & { edges: 
         return [clips?.project(edge, from, to)?.draw(edge) ?? route(edge, from.center, to.center)]
       })
       checks = clips?.checks ?? []
-      if (previous && previous.length === next.length && previous.every((path, i) => {
-        const candidate = next[i]!
-        return path.path === candidate.path && path.timelineToAt === candidate.timelineToAt && sameEndpoints(path, candidate) &&
-          (path.kind !== 'communication' || candidate.kind === 'communication' && path.sent === candidate.sent && path.received === candidate.received) &&
-          path.clips?.from === candidate.clips?.from && path.clips?.to === candidate.clips?.to && path.clips?.height === candidate.clips?.height
-      })) return
+      if (previous && previous.length === next.length && previous.every((path, i) => sameProjection(path, next[i]!))) return
       previous = next
       setPaths(next)
     }
@@ -224,23 +236,26 @@ function TrackLinks({ edges, range, formatEventTime }: TimelineScope & { edges: 
       const offset = port!.scrollTop
       if (checks.some(check => check.visible !== (offset >= check.min && offset <= check.max))) schedule()
     }
-    const clips = new MutationObserver(records => {
+    const invalidate = (records: MutationRecord[]) => {
+      let changed = false
       for (const change of records) {
         const target = change.target as Element
         if (change.type === 'childList' && ![...change.addedNodes, ...change.removedNodes].some(node =>
           node instanceof Element && node.matches('.recent-focus__work-row, .recent-focus__working, .recent-focus__message, .recent-focus__message--group'))) continue
         if (change.attributeName === 'class' && !target.matches('.recent-focus__working, .recent-focus__message, .recent-focus__message--group')) continue
         if (change.attributeName === 'data-display-fraction') {
-          if (target.hasAttribute('data-direct-message-id')) schedule()
+          if (target.hasAttribute('data-direct-message-id')) changed = true
           continue
         }
         const key = target.closest<HTMLElement>('[data-focus-timeline-key]')?.dataset.focusTimelineKey
         if (!key) continue
         const row = rows.get(key)
         if (row) delete row.anchors
-        schedule()
+        changed = true
       }
-    })
+      return changed
+    }
+    const clips = new MutationObserver(records => { if (invalidate(records)) schedule() })
     const index = () => {
       rows.clear()
       order.length = 0
@@ -257,16 +272,28 @@ function TrackLinks({ edges, range, formatEventTime }: TimelineScope & { edges: 
     }
     index()
     measure()
+    const structureChanged = (records: MutationRecord[]) => records.some(record =>
+      (record.target as Element).matches('.recent-focus__tracks, .recent-focus__project, .recent-focus__project-tracks, .recent-focus__track'))
     const observer = new MutationObserver(records => {
-      if (!records.some(record => (record.target as Element).matches('.recent-focus__tracks, .recent-focus__project, .recent-focus__project-tracks, .recent-focus__track'))) return
+      if (!structureChanged(records)) return
+      // A presence update can hide a whole project in a second commit
+      // without changing the range. Re-index before this frame paints.
+      if (frame) cancelAnimationFrame(frame)
       index()
-      schedule()
+      flushSync(measure)
     })
     observer.observe(tracks, { attributes: true, attributeFilter: ['hidden', 'data-collapsed', 'data-focus-timeline-key'], childList: true, subtree: true })
     const size = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
     size?.observe(tracks)
     if (port && ruler) {
-      refresh.current = schedule
+      // React has committed every clip, but mutation callbacks run later.
+      // Consume this commit once so the ruler, tracks and SVG paint together.
+      refresh.current = () => {
+        if (frame) cancelAnimationFrame(frame)
+        if (structureChanged(observer.takeRecords())) index()
+        else invalidate(clips.takeRecords())
+        measure()
+      }
       size?.observe(port)
       size?.observe(ruler)
       port.addEventListener('scroll', scroll, { passive: true })
@@ -278,7 +305,7 @@ function TrackLinks({ edges, range, formatEventTime }: TimelineScope & { edges: 
       observer.disconnect(); clips.disconnect(); crossings.disconnect(); size?.disconnect()
     }
   }, [edges])
-  return <FocusConnectionDrawing timeline formatEventTime={formatEventTime} laneOrigins={lanes} svg={svg} paths={paths} />
+  return <TimelineDrawing timeline formatEventTime={formatEventTime} laneOrigins={lanes} svg={svg} paths={paths} />
 }
 
 export function FocusTimelineConnections(props: TimelineScope) {

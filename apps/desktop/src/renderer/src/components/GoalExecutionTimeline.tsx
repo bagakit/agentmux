@@ -617,7 +617,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   const timeline = useRef<HTMLElement>(null), detail = useRef<HTMLHeadingElement>(null)
   const fullscreenButton = useRef<HTMLButtonElement>(null), exitButton = useRef<HTMLButtonElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
-  const scrollReading = useRef<{ center: number; top: number } | null>(null)
+  const scrollReading = useRef<{ center: number; top: number; width: number; viewport: number; inset: number } | null>(null)
   const restoreFullscreenFocus = useRef(true)
   const detailsId = useId()
   const [openEvent, setOpenEvent] = useState<OpenEvent | null>(null)
@@ -626,13 +626,21 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   const [compression, setCompression] = useTimelineCompression('goal')
   const [fullscreen, setFullscreen] = useState(false)
   const [inlineHeight, setInlineHeight] = useState(0)
-  const [plotWidth, setPlotWidth] = useState(0)
-  const restoreScroll = useCallback(() => {
+  // CSS scales the whole time column, leaving both ruler margins fixed.
+  // Keep its unzoomed width so ticks and hit areas move in the same commit.
+  const scale = TIME_ZOOM_LEVELS[zoom]!
+  const [plot, setPlot] = useState<{ unit: number; inset: number }>()
+  const plotWidth = plot ? plot.unit * scale - 2 * plot.inset : 0
+  const measured = useRef({ scale, plotWidth })
+  const restoreScroll = useCallback((moved = false) => {
     const element = scroller.current, reading = scrollReading.current
     if (!element || !reading) return
-    const viewport = timeViewportWidth(element)
-    const width = element.scrollWidth - element.clientWidth + viewport
-    element.scrollLeft = reading.center * width - viewport / 2
+    scrollReading.current = null
+    // Only moving between inline and full screen changes the viewport.
+    const viewport = moved ? timeViewportWidth(element) : reading.viewport
+    const width = moved ? element.scrollWidth - element.clientWidth + viewport : reading.width
+    const center = reading.inset + reading.center * (width - 2 * reading.inset)
+    element.scrollLeft = Math.max(0, Math.min(width - viewport, center - viewport / 2))
     element.scrollTop = reading.top
   }, [])
   const mountInline = useCallback((slot: HTMLDivElement | null) => {
@@ -643,12 +651,16 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   const observePlot = useCallback((element: HTMLDivElement | null) => {
     if (!element) return
     const observer = new ResizeObserver(([entry]) => {
-      if (entry && entry.contentRect.width > 0) setPlotWidth(entry.contentRect.width)
+      const width = entry?.contentRect.width
+      if (!width || width === measured.current.plotWidth) return
+      const inset = parseFloat(getComputedStyle(element).marginInlineStart) || 0
+      setPlot({ unit: (width + 2 * inset) / measured.current.scale, inset })
     })
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  useLayoutEffect(restoreScroll, [restoreScroll, zoom, compression])
+  useLayoutEffect(() => { measured.current = { scale, plotWidth } }, [scale, plotWidth])
+  useLayoutEffect(() => restoreScroll(), [restoreScroll, scale, compression])
   useLayoutEffect(() => {
     const history = scroller.current?.querySelector<HTMLDetailsElement>('.goal-execution-time__history:has([data-selected])')
     if (history) history.open = true
@@ -664,27 +676,38 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
 
   function rememberScroll() {
     const element = scroller.current
-    if (!element) return 0
+    if (!element) return
     const viewport = timeViewportWidth(element)
-    const width = element.scrollWidth - element.clientWidth + viewport
-    scrollReading.current = { center: (element.scrollLeft + viewport / 2) / width, top: element.scrollTop }
-    return width
+    const width = plot ? plot.unit * scale : element.scrollWidth - element.clientWidth + viewport
+    // The gutters stay fixed. Normalize only the time-bearing part so even
+    // an off-centre time survives zoom, scale changes and moving the plot.
+    const inset = plot?.inset ?? 0
+    const center = (element.scrollLeft + viewport / 2 - inset) / (width - 2 * inset)
+    const reading = { center, top: element.scrollTop, width, viewport, inset }
+    scrollReading.current = reading
+    return reading
   }
   function changeCompression(next: number) {
-    // Keep the same time in the centre of a zoomed viewport. Exclude the
-    // fixed insets on the two ends of the measured time ruler.
-    const width = rememberScroll(), reading = scrollReading.current
-    if (width && reading && plotWidth) {
-      const inset = (width - plotWidth) / 2
-      const at = timeAtPosition((reading.center * width - inset) * 100 / plotWidth, window)
-      reading.center = (inset + timePosition(at, { ...window, compression: next }) * plotWidth / 100) / width
+    const reading = rememberScroll()
+    if (reading) {
+      const at = timeAtPosition(reading.center * 100, window)
+      reading.center = timePosition(at, { ...window, compression: next }) / 100
     }
     setCompression(next)
   }
   function changeZoom(next: number) {
-    rememberScroll()
-    if (next === 0 && scrollReading.current) scrollReading.current.center = 0
+    const reading = rememberScroll()
+    if (reading) {
+      reading.width *= TIME_ZOOM_LEVELS[next]! / scale
+    }
     setZoom(next)
+  }
+  function fitTimeline() {
+    // The minimum column can scroll even at 1×. Fit always returns to the
+    // start, whereas stepping down a level preserves the reading position.
+    if (scroller.current) scroller.current.scrollLeft = 0
+    scrollReading.current = null
+    setZoom(0)
   }
   function changeFullscreen(next: boolean, returnFocus = true) {
     rememberScroll()
@@ -692,7 +715,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     else if (inlineSlot.current && host.parentElement === fullscreenSlot.current) {
       // The original selection still belongs to the mounted modal at this point.
       moveReadingHost(host, inlineSlot.current)
-      restoreScroll()
+      restoreScroll(true)
     }
     restoreFullscreenFocus.current = returnFocus
     setFullscreen(next)
@@ -711,7 +734,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
             onOpenAutoFocus={event => {
               event.preventDefault()
               if (fullscreenSlot.current) moveReadingHost(host, fullscreenSlot.current)
-              restoreScroll()
+              restoreScroll(true)
               const focus = openEvent ? detail.current : exitButton.current
               focus?.focus({ preventScroll: true })
             }}
@@ -745,7 +768,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
         <TimelineScaleControl value={compression} onChange={changeCompression} />
         <TimelineKeyframeSettings />
         <IconButton type="button" aria-label="Zoom out timeline" title="Zoom out" disabled={zoom === 0} onClick={() => changeZoom(zoom - 1)}><ZoomOut size={14} /></IconButton>
-        <Button type="button" aria-label="Fit timeline to window" title="Fit timeline to window" onClick={() => changeZoom(0)}>Fit</Button>
+        <Button type="button" aria-label="Fit timeline to window" title="Fit timeline to window" onClick={fitTimeline}>Fit</Button>
         <IconButton type="button" aria-label="Zoom in timeline" title="Zoom in" disabled={zoom === TIME_ZOOM_LEVELS.length - 1} onClick={() => changeZoom(zoom + 1)}><ZoomIn size={14} /></IconButton>
       </> : null}
       {fullscreen
@@ -869,7 +892,6 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
       </div>
     </>, 'receipts')
   }
-  const scale = TIME_ZOOM_LEVELS[zoom]!
   const progress = demand.planState
   const clockDetail = span / scale / window.compression < (plotWidth >= 400 ? 300_000 : 60_000) ? seconds : clock
   const tickFormat = hasTimes && new Date(start).toDateString() === new Date(end).toDateString() ? clockDetail : format

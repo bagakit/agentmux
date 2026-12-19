@@ -2,7 +2,7 @@ import type { FocusMessageLine } from './focus-message-context'
 import type { FocusClipCue, FocusClip } from './focus-work-clips'
 import { formatDuration } from '@agentmux/client-ui/conversation-time'
 import type { AgentFocusHistoryIdentity } from './agent-focus'
-import type { FocusTimeSegment } from './focus-time-window'
+import type { FocusVisit } from './focus-time-window'
 import type { FocusWorkInterval } from './focus-work-history'
 import type { FocusTimeFormatters } from './focus-timeline-ruler'
 
@@ -26,7 +26,7 @@ export type FocusTimelineEventFacts = {
 const known = (value: number | null | undefined): value is number => value != null && Number.isFinite(value)
 const stamp = (value: number | null | undefined, time: FocusTimeFormatters) => known(value) ? time.detailed(value) : 'Time not recorded'
 
-export function focusVisitFacts(segment: FocusTimeSegment, time: FocusTimeFormatters): FocusTimelineEventFacts {
+export function focusVisitFacts(segment: FocusVisit, time: FocusTimeFormatters): FocusTimelineEventFacts {
   const bounded = known(segment.focusedAt) && known(segment.end) && segment.end >= segment.focusedAt
   return {
     kind: 'focus', name: segment.identity?.name ?? 'Retained Context', event: 'Focus visit',

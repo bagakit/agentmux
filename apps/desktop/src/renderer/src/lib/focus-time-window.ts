@@ -21,7 +21,8 @@ export function focusWindowLabel(hours: number): string {
   return hours < 1 ? `${hours * 60}m` : hours > 24 && hours % 12 === 0 ? `${hours / 24}d` : `${hours}h`
 }
 export type FocusTimeWindow = TimeWindow
-export type FocusTimeSegment = AgentFocusHistoryEntry & { end: number | undefined; left: number; width: number | undefined }
+export type FocusVisit = AgentFocusHistoryEntry & { end: number | undefined }
+export type FocusTimeSegment = FocusVisit & { left: number; width: number | undefined }
 export type FocusWorkSegment = { enteredAt: number; left: number; width: number }
 export const HOUR_MS = 60 * 60 * 1000
 
@@ -52,7 +53,10 @@ export function focusWorkSegment(enteredAt: number | null, window: FocusTimeWind
 }
 
 export function focusTimeSegments(entries: readonly AgentFocusHistoryEntry[], window: FocusTimeWindow, now: number): Map<string, FocusTimeSegment[]> {
-  return projectFocusVisits(orderedFocusVisits(entries, now), window)
+  const select = createFocusVisitWindow(orderedFocusVisits(entries, now))
+  const tracks = new Map<string, FocusTimeSegment[]>()
+  for (const [id, visits] of select(window)) tracks.set(id, visits.map(visit => projectFocusVisit(visit, window)))
+  return tracks
 }
 
 export function orderedFocusVisits(entries: readonly AgentFocusHistoryEntry[], now: number) {
@@ -60,26 +64,42 @@ export function orderedFocusVisits(entries: readonly AgentFocusHistoryEntry[], n
   return entries.filter(entry => entry.focusedAt <= now).reverse().sort((a, b) => a.focusedAt - b.focusedAt)
 }
 
-export function projectFocusVisits(ordered: readonly AgentFocusHistoryEntry[], window: FocusTimeWindow) {
-  const tracks = new Map<string, FocusTimeSegment[]>()
-  // Include the previous visit if it intersects the leading edge. Preserve
-  // every tie on the boundary, including zero-duration visits.
-  let lo = 0, hi = ordered.length
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1
-    if (ordered[mid]!.focusedAt < window.start) lo = mid + 1
-    else hi = mid
+// Window membership changes only at a cut. Keep layout out of grouping so
+// moving a visit changes its coordinates without re-sorting every project.
+export function createFocusVisitWindow(ordered: readonly AgentFocusHistoryEntry[]) {
+  let first = 0, last = 0, tracks = new Map<string, FocusVisit[]>()
+  function bound(at: number, inclusive: boolean) {
+    let lo = 0, hi = ordered.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1, t = ordered[mid]!.focusedAt
+      if (t < at || inclusive && t === at) lo = mid + 1
+      else hi = mid
+    }
+    return lo
   }
-  for (let index = Math.max(0, lo - 1); index < ordered.length; index++) {
-    const entry = ordered[index]!, end = ordered[index + 1]?.focusedAt
-    if (entry.focusedAt > window.end) break
-    if ((end ?? entry.focusedAt) < window.start) continue
-    const left = timePosition(Math.max(window.start, entry.focusedAt), window)
-    const width = end === undefined ? undefined : Math.max(0, timePosition(Math.min(window.end, end), window) - left)
-    const track = tracks.get(entry.sessionId) ?? []
-    track.push({ ...entry, end, left, width }); tracks.set(entry.sessionId, track)
+  return (window: FocusTimeWindow) => {
+    // Include the previous visit through its known end, even on a tie.
+    // The last visit has no known end and remains a point.
+    const start = bound(window.start, false)
+    const from = start && start < ordered.length ? start - 1 : start
+    const to = bound(window.end, true)
+    if (from === first && to === last) return tracks
+    first = from
+    last = to
+    tracks = new Map()
+    for (let i = from; i < to; i++) {
+      const entry = ordered[i]!, visits = tracks.get(entry.sessionId) ?? []
+      visits.push({ ...entry, end: ordered[i + 1]?.focusedAt })
+      tracks.set(entry.sessionId, visits)
+    }
+    return tracks
   }
-  return tracks
+}
+
+export function projectFocusVisit(visit: FocusVisit, window: FocusTimeWindow): FocusTimeSegment {
+  const left = timePosition(Math.max(window.start, visit.focusedAt), window)
+  const width = visit.end === undefined ? undefined : Math.max(0, timePosition(Math.min(window.end, visit.end), window) - left)
+  return { ...visit, left, width }
 }
 
 export function localDateTime(timestamp: number): string {

@@ -68,8 +68,12 @@ export function projectFocusWorkHistory(
     segment.run.runId !== current.run.runId || segment.startAt !== current.startAt), current] }
 }
 /** Unknown ends are a point at the last known observation, never a band to Now. */
+export function focusWorkThrough(segment: FocusWorkInterval, now: number) {
+  return segment.end === 'current' ? now : segment.endAt ?? segment.startAt
+}
+
 export function clipFocusWorkInterval(segment: FocusWorkInterval, window: FocusTimeWindow, now: number) {
-  const through = segment.end === 'current' ? now : segment.endAt ?? segment.startAt
+  const through = focusWorkThrough(segment, now)
   if (segment.startAt > Math.min(now, window.end) || through < window.start) return null
   const left = timePosition(Math.max(window.start, segment.startAt), window)
   const right = timePosition(Math.min(window.end, through), window)
