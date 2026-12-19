@@ -142,7 +142,16 @@ finally {
       // A failed build has no Runtime to stop and must not create one during cleanup.
       if (receipt.phases.length > 0) client = await connectLocalAgentMux({ store: new AgentMuxFileAgentSessionStore(path.join(privateRoot, 'agent-sessions.json')) })
     }
-    if (client) { for (const run of await client.listRuns()) if (run.state === 'running') await client.stopTerminal({ runId: run.runId }); await client.dispose() }
+    if (client) {
+      try {
+        const sessions = await client.readAgentSessions()
+        for (const run of await client.listRuns()) if (run.state === 'running') {
+          const session = sessions.find(item => item.run.runId === run.runId)
+          if (session) await client.stopAgent(session.agentSessionId, session.run)
+          else await client.stopTerminal({ runId: run.runId })
+        }
+      } finally { await client.dispose() }
+    }
   } catch (error) { errors.push(error.message) }
   try { await stopProbeProcesses(process.pid + 1_000_000_000, privateRoot) } catch (error) { errors.push(error.message) }
   receipt.cleanup = { errors, remaining: await listProbeProcesses(-1, privateRoot), temporaryRootRemoved: false }
