@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, type RefObject } from 'react'
-import { clickedScanControl, clickedScanTrigger, focusedScanControl, openScanControls, type FocusScanPointer } from './focus-scan-interaction'
-import { useShallow } from 'zustand/react/shallow'
+import { clickedScanControl, clickedScanTrigger, occupiedScanSection, sectionSelector, watchScanRelease, type FocusScanPointer } from './focus-scan-interaction'
 import type { FocusContext } from './focus-context'
 import type { FocusScanLane } from './focus-collection-lanes'
 import { EMPTY_FOCUS_PROJECTS, type FocusProjectPreference } from '../../../shared/focus-project-preferences'
@@ -12,7 +11,7 @@ const scanModifiers = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph'])
 
 function groupAt(root: HTMLElement, target: EventTarget | null) {
   const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null
-  return element && root.contains(element) ? element.closest<HTMLElement>('[data-focus-order-key]')?.dataset.focusOrderKey : undefined
+  return element && root.contains(element) ? element.closest<HTMLElement>(sectionSelector)?.dataset.focusOrderKey : undefined
 }
 
 type OrderChoice = { order: FocusProjectOrder; pinnedFirst: boolean; revision: number }
@@ -51,56 +50,39 @@ export function useFocusProjectOrder({ lanes, visible, retainVisit, layout, poin
   const deliveries = useMemo(() => order === 'delivery' ? focusDeliveries(contexts ?? []) : undefined, [order, contexts])
   const visits = order === 'interaction' ? interactions : undefined
   const committed = useRef<FocusPosition | null>(null)
-  const [, release] = useReducer(value => value + 1, 0)
+  const [released, release] = useReducer(value => value + 1, 0)
   const model = useMemo(() => focusOrderGroups(lanes, preferences, filter, deliveries, visits), [lanes, preferences, filter, deliveries, visits])
-  const { desired, pinned, ranks, rank, refreshable } = focusProjectRoute(model, order, revision, committed.current, pinnedFirst)
-  const root = layout.current
-  const occupied = new Set<string>()
-  if (root && visible && rank.size) {
-    const hold = (section?: string) => {
-      const key = section && model.owner.get(section)
-      if (key) occupied.add(key)
-    }
-    hold(pointer.current.over)
-    hold(pointer.current.down)
-    hold(groupAt(root, focusedScanControl(root, pointer.current)))
-    const selection = root.ownerDocument.getSelection()
-    if (selection && !selection.isCollapsed) {
-      hold(groupAt(root, selection.anchorNode))
-      hold(groupAt(root, selection.focusNode))
-      if (selection.anchorNode !== selection.focusNode) {
-        for (const section of root.querySelectorAll<HTMLElement>('[data-focus-order-key]')) {
-          if (selection.containsNode(section, true)) hold(section.dataset.focusOrderKey)
-        }
+  const { displayed, ranks, refreshable, pending } = useMemo(() => {
+    const { desired, pinned, ranks, rank, refreshable } = focusProjectRoute(model, order, revision, committed.current, pinnedFirst)
+    const root = layout.current
+    const occupied = new Set<string>()
+    const held = new Set<HTMLElement>()
+    if (root && visible && rank.size) {
+      for (const section of root.querySelectorAll<HTMLElement>(sectionSelector)) {
+        const key = model.owner.get(section.dataset.focusOrderKey!)
+        if (!key || !rank.has(key) || !occupiedScanSection(section, pointer.current)) continue
+        occupied.add(key)
+        held.add(section)
       }
     }
-    for (const control of root.querySelectorAll(openScanControls)) hold(groupAt(root, control))
-  }
-  const keys = placeFocusProjects(desired, rank, occupied)
-  const pending = keys.some((key, index) => key !== desired[index])
-  const displayed = [...pinned, ...keys]
+    const keys = placeFocusProjects(desired, rank, occupied)
+    return { displayed: [...pinned, ...keys], ranks, refreshable,
+      pending: keys.some((key, index) => key !== desired[index]) ? held : undefined }
+  }, [model, order, revision, pinnedFirst, visible, layout, pointer, released])
   useLayoutEffect(() => {
     if (visible) committed.current = { order, revision, ranks, visible: displayed }
     else if (!retainVisit) committed.current = null
-  })
+  }, [order, revision, ranks, displayed, visible, retainVisit])
   useEffect(() => {
     if (!visible || !layout.current) return
     const root = layout.current, doc = root.ownerDocument
     const over = (event: PointerEvent) => { pointer.current.over = groupAt(root, event.target) }
-    const out = (event: PointerEvent) => {
-      const next = groupAt(root, event.relatedTarget)
-      const changed = next !== pointer.current.over
-      pointer.current.over = next
-      if (pending && changed) release()
-    }
+    const out = (event: PointerEvent) => { pointer.current.over = groupAt(root, event.relatedTarget) }
     const down = (event: PointerEvent) => {
       pointer.current.down = groupAt(root, event.target)
       pointer.current.clicked = pointer.current.down ? clickedScanControl(event.target) : clickedScanTrigger(root, event.target)
     }
-    const up = () => {
-      pointer.current.down = undefined
-      if (pending) release()
-    }
+    const up = () => { pointer.current.down = undefined }
     const keyboard = (event: KeyboardEvent) => {
       if (!scanModifiers.has(event.key)) pointer.current.clicked = null
     }
@@ -128,24 +110,13 @@ export function useFocusProjectOrder({ lanes, visible, retainVisit, layout, poin
       doc.removeEventListener('dragend', up, true)
       doc.defaultView?.removeEventListener('blur', blur)
     }
-  }, [visible, layout, pointer, pending])
+  }, [visible, layout, pointer])
   useLayoutEffect(() => {
     if (!visible) pointer.current = {}
   }, [visible, pointer])
   useEffect(() => {
-    if (!pending || !layout.current) return
-    const root = layout.current, doc = root.ownerDocument
-    const observer = new MutationObserver(() => release())
-    const rows = root.querySelector('.focus-project-lanes__rows')
-    if (rows) observer.observe(rows, { subtree: true, attributeFilter: ['aria-expanded', 'class', 'data-state'] })
-    doc.addEventListener('focusout', release)
-    doc.addEventListener('selectionchange', release)
-    return () => {
-      observer.disconnect()
-      doc.removeEventListener('focusout', release)
-      doc.removeEventListener('selectionchange', release)
-    }
-  }, [pending, layout])
-  const ordered = useShallow((rows: FocusScanLane[]) => rows)(displayed.flatMap(key => model.groups.get(key)!.lanes))
+    if (pending && layout.current) return watchScanRelease(layout.current, pending, pointer.current, release)
+  }, [pending, layout, pointer])
+  const ordered = useMemo(() => displayed.flatMap(key => model.groups.get(key)!.lanes), [displayed, model])
   return { ordered, refreshable }
 }

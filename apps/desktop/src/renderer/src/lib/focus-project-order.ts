@@ -27,7 +27,7 @@ export function focusDeliveries(contexts: readonly FocusContext[]) {
 function groupTime(lanes: readonly FocusScanLane[], visible: readonly FocusScanLane[],
   deliveries?: ReadonlyMap<string, FocusContext>, interactions?: ReadonlyMap<string, number>): FocusGroupTime {
   let activity = 0, interaction = 0, completedAt = 0
-  const latest = new Map<string, { context: FocusContext; lane: FocusScanLane }>()
+  const latest = deliveries && new Map<string, { context: FocusContext; lane: FocusScanLane }>()
   for (const lane of lanes) {
     activity = Math.max(activity, lane.lastActivityAt ?? 0)
     if (!deliveries && !interactions) continue
@@ -35,7 +35,7 @@ function groupTime(lanes: readonly FocusScanLane[], visible: readonly FocusScanL
       const key = focusTopicContextKey(ref.hostId, ref.id)
       if (interactions) interaction = Math.max(interaction, interactions.get(key) ?? 0)
       const context = deliveries?.get(key)
-      if (!context?.lastCompletedAt || context.lastCompletedAt < completedAt) continue
+      if (!latest || !context?.lastCompletedAt || context.lastCompletedAt < completedAt) continue
       if (context.lastCompletedAt > completedAt) latest.clear()
       completedAt = context.lastCompletedAt
       latest.set(key, { context, lane })
@@ -43,7 +43,7 @@ function groupTime(lanes: readonly FocusScanLane[], visible: readonly FocusScanL
   }
   const result: FocusGroupTime = { lastActivityAt: activity || null }
   if (interaction > activity) result.interactionAt = interaction
-  if (deliveries) {
+  if (latest) {
     result.delivery = null
     if (completedAt && visible.length) {
       const shown = new Set(visible.flatMap(lane => lane.contextRefs.map(ref => focusTopicContextKey(ref.hostId, ref.id))))
