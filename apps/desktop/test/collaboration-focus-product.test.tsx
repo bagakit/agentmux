@@ -380,6 +380,48 @@ it('keeps Focus List names and status in a foldable creation tree without level 
   expectTask(isolated.id, 'Isolated task', '1')
 })
 
+it.each(['parent state', 'child state', 'parent removal'] as const)('keeps an active child rename in its displayed List group across a %s change', async changed => {
+  const idle = { ...session, status: { state: 'done', source: 'native-hook', observedAt: Date.now() } } as const
+  if (changed !== 'parent state') useAppStore.setState({ sessions: [idle, peer, isolated] })
+  vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [forkSource(peer, session), forkSource(isolated, session)] })
+  await dom.render(createElement(Fixture))
+  await click('List')
+  const row = (id: string) => document.querySelector<HTMLElement>(`.focus-context[data-session-id="${id}"]`)!
+  const group = (id: string) => row(id).closest<HTMLElement>('.global-agents-group')!
+  const editor = () => row(peer.id).querySelector<HTMLInputElement>('input')
+  await settleCollaborationCanvas(() => expect(row(peer.id).closest('[data-focus-creation-depth]')?.getAttribute('data-focus-creation-depth')).toBe('1'))
+  const original = group(peer.id)
+  expect(original.dataset.bucket).toBe(changed === 'parent state' ? 'working' : 'idle')
+  await act(async () => { row(peer.id).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })) })
+  const rename = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(button => button.textContent?.trim() === 'Rename Agent')
+  await settleCollaborationCanvas(() => expect(rename()).toBeTruthy())
+  await act(async () => rename()!.click())
+  const input = editor()!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Draft for peer')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.focus()
+    input.setSelectionRange(2, 9)
+  })
+  const failed = { ...peer, status: { state: 'error', source: 'native-hook', observedAt: Date.now() } } as const
+  await act(async () => useAppStore.setState({ sessions: changed === 'parent removal' ? [peer, isolated] : [idle, changed === 'child state' ? failed : peer, isolated] }))
+  expect(editor()).toBe(input)
+  expect(group(peer.id)).toBe(original)
+  expect(document.activeElement).toBe(input)
+  expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(['Draft for peer', 2, 9])
+  if (changed === 'parent removal') expect(group(isolated.id).dataset.bucket).toBe('working')
+  else {
+    expect(group(session.id).dataset.bucket).toBe('idle')
+    expect(group(isolated.id)).toBe(group(session.id))
+  }
+  expect(row(peer.id).dataset.bucket).toBe(changed === 'child state' ? 'attention' : 'working')
+  await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  await act(async () => row(isolated.id).focus())
+  const expected = changed === 'child state' ? 'attention' : changed === 'parent removal' ? 'working' : 'idle'
+  await settleCollaborationCanvas(() => expect(group(peer.id).dataset.bucket).toBe(expected))
+  expect(editor()).toBeNull()
+})
+
 it('shows the shared Fork parent as a Map derivation edge', async () => {
   vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [forkSource(peer, session)] })
   await dom.render(createElement(Fixture))
