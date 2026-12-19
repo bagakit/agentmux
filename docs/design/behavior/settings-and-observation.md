@@ -454,6 +454,8 @@ Runtime 的 Providers 与 Executors 均可直达。Provider 声明协议适配�
 - 在同一执行 Host、Provider 和 Executor 下，Core 只在新建 Session 获得独占创建权后选一次。轮流按上次首选的下一位开始，按顺序优先从第一位开始，最少活跃优先选择在建与尚未退役的绑定合计最少者，同数按轮流。暂停项跳过，全暂停时保留配置并提示启用。候选回退不额外推进轮次。原操作重查、预览和清单刷新不消耗轮次。最近选择表示尝试经过，不能证明进程或模型已经可用。
 - 打开自动回退后，只有执行 Host 与 Provider 对同一命令确认缺失或路径不是普通文件，且尚未准备受管进程、启动或投递输入时，才试下一个可用项。每项至多一次。全部缺失时列出各项原因。取消、拒绝授权、探测不明、共享资源故障、已发出启动或模型请求都不引发自动换配置或重发。限流遵循原服务的等待要求。
 - 已创建的 Session 保留选中项与私有启动参数。暂停、删改、重排只影响新选择。接回、原生恢复、历史读取和重新打开沿用原身份和私有来源，来源缺失时仅提示修复相应操作，不替换原会话。新建的 AgentMux 子会话单独分配，Provider 进程内部的子任务不单独分配。
+- 日程和讨论同样由执行端按所选 Executor 分配。原生 Fork 只可用与父会话私有来源一致的启用项，无法确认原来源时保留父会话并提示修复。SSH Fork 只向执行端传原件引用及目标 Executor 身份和修订。本机同名模板不参与。
+- 未受管原生会话按启用项发现，按原件去重。预览、资源读取与导入按配置顺序选取首个由 Provider 确认匹配原件的来源，不对原件做普通轮转或跨配置回退。一项目录不可读时，其余来源仍可独立校验。
 - SDK 通过 `executorRotation` 传递模板的 `rotation`。JSON-RPC 与 CLI 沿用 `settings.executors.register`、模板保存和原有发现入口。目标 Host 自行解析私有配置，创建请求只引用原 Executor 与修订。发现可返回首选预测、绑定数和最近选择，缺测时不猜测。公开 `creation.executorProfile` 仅含 ID、名称、策略和尝试过的 ID，启动命令、参数及环境覆盖不进入该回执。
 
 Providers 以纵向 Provider 行和固定能力列比较所选 Host，可按名称、标识或默认命令筛选。每项复用 Core 返回的声明，保留历史读取与实时流、观察权限与回复权限等差别。能力未声明、Host 上未验证和已确认不可用分别表达。根据实际回复出现的[推荐追问](conversation-input.md#推荐追问)在原 Session 的消息输入区查看。每行可进入对应 Host 的 Executors，或在 Provider 详情[按配置范围检查和更新受管 Hooks](agent-hooks.md#在-provider-中按配置范围检查和更新)。Skill versions 指向[原 Session 的 Skills 入口](conversation-input.md#skill-与-command-的发现不阻塞输入)。选择和探测 ACP 见 [ACP Provider 运行指南](../../guides/provider-acp.md)。
