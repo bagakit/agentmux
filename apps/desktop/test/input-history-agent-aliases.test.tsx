@@ -118,7 +118,13 @@ it('the mounted history consumer filters nonempty search and later pages without
   expect(current.history.pages.find(page => page.source === 'native')!.messages[0]).toBe(first.raw)
   await act(async () => current.history.loadMore('native'))
   await wait(() => { expect(current.history.complete).toBe(true); expect(current.history.messages).toEqual([unknown]) })
-  expect(current.entries).toEqual([unknown.content])
+  expect(current.entries).toEqual([])
+  const apply = vi.fn()
+  await act(async () => current.requestRecall(null, () => () => {}, apply))
+  await wait(() => expect(apply).toHaveBeenCalledExactlyOnceWith([unknown.content], undefined))
+  expect(runtime.read.mock.calls.slice(-3).map(([, input]) => [input.source, input.query, input.cursor])).toEqual([
+    ['captured', '', undefined], ['native', '', undefined], ['native', '', 'original-query-next']
+  ])
   expect(current.history.pages.find(page => page.source === 'native')).toMatchObject({ examined: 3, cursor: null, messages: [first.raw, later.raw, unknown] })
   runtime.native.messages = []
   await act(async () => root!.render(<Probe />))

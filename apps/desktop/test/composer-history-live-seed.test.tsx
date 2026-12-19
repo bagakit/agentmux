@@ -9,6 +9,9 @@ import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
+import { sourceComposerInputReading, sourceConversationPort } from '../src/renderer/src/lib/focus-source-conversation'
+import type { SpaceMountReadingSurface, SpaceMountReadingMethods } from '../src/shared/space-mount'
+import { originalSourceInputOwnerKey } from '../src/renderer/src/lib/original-space-navigation'
 
 const dom = composerDOM(), sid = 'retained-composer-agent'
 const closes: Array<() => unknown | Promise<unknown>> = []
@@ -18,6 +21,77 @@ const panel = () => dom.container.querySelector<HTMLElement>('.composer-mailbox'
 const list = () => panel().querySelector<HTMLElement>('.input-history')!
 const editor = () => dom.editor() as HTMLElement & { editor: import('@tiptap/core').Editor }
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close() })
+
+it('keeps an original member’s Agent alias out of Inputs and keyboard recall without hiding another native input', async () => {
+  const body = 'Incoming Agent message', neighbor = 'Independent user input'
+  const fixture = await nativeHistoryFixture('claude', jsonl([neighbor, body].map((content, index) => ({
+    type: 'user', uuid: `native-${index}`, sessionId: 'native-main', message: { role: 'user', content }
+  }))), { agentSessionId: sid })
+  closes.push(fixture.close)
+  await fixture.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
+    id: 'incoming', agentSessionId: sid, kind: 'user_message', source: 'user', status: 'complete',
+    title: 'Original input', authorAgentSessionId: 'peer', content: 'Original captured envelope', createdAt: 1, updatedAt: 1,
+    conversation: { sameEvent: { hostId: 'local', agentSessionId: sid,
+      source: { kind: 'native', providerId: 'claude', nativeSessionId: 'native-main', recordId: 'native-1' } } }
+  } })
+  await desktopConversationReadBridge(fixture, closes)
+  const target = { hostId: 'carrier', target: { runtimeId: 'member', regionId: 'original-region',
+    reference: { runtimeId: 'space-owner', spaceId: 'project' }, agentSessionId: sid, expectedRun: fixture.session.run } }
+  const owner = originalSourceInputOwnerKey(target.target.runtimeId, sid)
+  const initial = { id: owner, hostId: 'member-display-route' }
+  const call = vi.fn(async (method: string, request: SpaceMountReadingMethods['history']['input']) => {
+    if (method === 'inputMailbox') return fixture.client.readAgentInputMailbox({ agentSessionId: sid })
+    if (method !== 'history') throw Error('Unexpected member operation')
+    const page = await fixture.client.readAgentSessionHistory({ ...request.input, hostId: 'local', agentSessionId: sid })
+    return { ...page, hostId: initial.hostId }
+  })
+  const surface = { initial, call, dispose: vi.fn() } as unknown as SpaceMountReadingSurface
+  const port = sourceConversationPort(surface, sid, new Map(), new AbortController().signal)
+  const inputReading = sourceComposerInputReading(surface, port, sid, owner)
+  inputReading.conversation.port = api.conversation
+  const local = composerSession(sid, 'claude')
+  const session = { ...local, ...initial, control: { ...local.control, hostId: initial.hostId, run: fixture.session.run } }
+  const localRead = vi.spyOn(api.sessions, 'readHistory')
+  useAppStore.setState({ sessions: [local], timelines: {}, agentComposerHistory: {}, agentComposerHistoryNavigation: {},
+    agentComposerDrafts: { [sid]: 'Local namesake draft', [owner]: 'Original member draft' } })
+  await dom.render(<AgentSessionComposer sessionId={owner} source={{ target, session, inputReading }} />)
+  const event = new Event('toggle')
+  Object.defineProperty(event, 'newState', { value: 'open' })
+  await act(async () => panel().dispatchEvent(event))
+  await dom.click('[role="tab"][id$="-user-tab"]')
+  await vi.waitFor(async () => {
+    await act(async () => { await Promise.resolve() })
+    expect(list().textContent).toContain(neighbor)
+    expect(list().textContent).toContain('Available history checked for this read.')
+    expect(list().textContent).not.toContain(body)
+  })
+  expect(call.mock.calls.filter(([method]) => method === 'history')).toHaveLength(2)
+  expect(localRead).not.toHaveBeenCalled()
+  await act(async () => { editor().focus() })
+  await dom.press('ArrowUp')
+  expect(dom.editorText()).toBe(neighbor)
+  await dom.press('ArrowUp')
+  expect(dom.editorText()).toBe(neighbor)
+  await dom.press('ArrowDown')
+  expect(dom.editorText()).toBe('Original member draft')
+  const input = list().querySelector<HTMLInputElement>('input[type="search"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, body)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => { list().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+  await vi.waitFor(async () => {
+    await act(async () => { await Promise.resolve() })
+    expect(list().textContent).toContain('Available history checked for this read.')
+    expect(list().textContent).not.toContain(neighbor)
+    expect(list().querySelectorAll('[data-record-key]')).toHaveLength(0)
+  })
+  const originals = await Promise.all(call.mock.results.slice(-2).map(result => result.value))
+  expect(originals.flatMap(page => 'userMessages' in page ? page.userMessages ?? [] : []).map(message => message.content)).toEqual([body])
+  expect(dom.draft(sid)).toBe('Local namesake draft')
+  expect(fixture.controls.every(control => !control.mock.calls.length)).toBe(true)
+  await dom.render(<div />)
+})
 
 it('retains both original sources from the live window when the native query sees only 200 newer process records', async () => {
   const f = await nativeHistoryFixture('claude', jsonl([{ type: 'user', uuid: 'retained-user', sessionId: 'native-main',
