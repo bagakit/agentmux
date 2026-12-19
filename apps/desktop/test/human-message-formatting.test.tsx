@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
 import { matchesMessage } from '../src/renderer/src/components/human-context/MessageSearch'
 import { expect, it, vi } from 'vitest'
+import { createConversationReader } from '@agentmux/client-ui/components/AgentMarkdown'
+import * as terminalLinks from '@agentmux/client-ui/terminal-path-link'
 import { feishuMessageParts } from '../../../packages/connectors/src/human/feishu-content'
 import { feishuReplyCard } from '../../../packages/connectors/src/adapters/feishu/reply-card'
 import { api } from '../src/renderer/src/lib/api'
+import { terminalHttpLinkText } from '../src/renderer/src/lib/terminal-http-link'
 import { HumanMessage, messageLabel } from '../src/renderer/src/components/human-context/HumanMessage'
 import { MatchTerm, messageLinks } from '../src/renderer/src/components/human-context/MessageContent'
 import type { Message } from '../src/renderer/src/components/human-context/inboxPages'
@@ -50,6 +53,70 @@ it('opens and highlights the same complete address with and without native post 
     expect.soft(dom.container.querySelector('[role=link] strong')?.textContent).toBe(styled ? '.test/report' : undefined)
     await dom.click('[aria-label="Copy message"]')
     expect(copy).toHaveBeenLastCalledWith('Read ' + href + '。')
+  }
+})
+
+it('keeps both addresses around a prose comma across native emphasis, search and copy', async () => {
+  const open = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const first = 'https://a.test/one'
+  const second = 'https://b.test/two'
+  const content = [[{ tag: 'text', text: first + '，' }, { tag: 'text', text: second, style: ['bold'] }]]
+  const post = { ...row, text: JSON.stringify({ zh_cn: { content } }) }
+  const event = { ...post, parts: feishuMessageParts(post, 'styled')! }
+  const term = 'one，https://b'
+  await view(event, term)
+  const links = messageLinks(event)
+  expect(links.map(link => link.href)).toEqual([first, second])
+  expect(matchesMessage({ ...event, parts: links }, 'b.test', false)).toBe(true)
+  expect(highlighted('.log-turn__text')).toBe(term)
+  expect(highlighted('[role=link] strong')).toBe('https://b')
+  expect(Array.from(dom.container.querySelectorAll('[role=link]'), link => link.textContent)).toEqual([first, second])
+  expect(open).not.toHaveBeenCalled()
+  await dom.click('[role=link][title="' + second + '"]')
+  expect(open).toHaveBeenCalledExactlyOnceWith(second)
+  await dom.click('[aria-label="Copy message"]')
+  expect(copy).toHaveBeenCalledWith(first + '，' + second)
+})
+
+it('preserves fullwidth letters, digits and halfwidth kana in complete message targets', async () => {
+  const open = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
+  const first = 'https://ａｂｃ．test/v１２３'
+  const second = 'https://ｶﾀｶﾅ.test/ｶﾞｲﾄﾞ'
+  const event: Message = { ...row, parts: [
+    { kind: 'text', text: first + '，https://ｶﾀ' },
+    { kind: 'text', text: 'ｶﾅ.test/ｶﾞｲﾄﾞ。https://a.test１２', style: { marks: ['italic'] } },
+    { kind: 'text', text: '@b.test/private' }
+  ] }
+  await view(event, '１２３，https://ｶﾀｶﾅ')
+  expect(messageLinks(event).map(link => link.href)).toEqual([first, second])
+  expect(highlighted('.log-turn__text')).toBe('１２３，https://ｶﾀｶﾅ')
+  expect(Array.from(dom.container.querySelectorAll('[role=link]'), link => link.textContent)).toEqual([first, second])
+  for (const href of [first, second]) {
+    const target = new URL(href).href
+    await dom.click('[role=link][title="' + target + '"]')
+    expect(open).toHaveBeenLastCalledWith(target)
+  }
+})
+
+it('checks each complete target once across dense punctuation and split credentials', () => {
+  const scan = vi.spyOn(terminalLinks, 'terminalUriTokens')
+  const check = vi.fn(terminalHttpLinkText)
+  const read = createConversationReader(check, part => part.kind)
+  for (const count of [4, 128]) {
+    scan.mockClear()
+    check.mockClear()
+    const urls = Array.from({ length: count }, (_, index) => 'https://a.test/' + index + '?next=https://b.test/path')
+    const text = 'https://a.test@b.test/private。' + urls.join('、')
+    const parts: NonNullable<Message['parts']> = [
+      { kind: 'text', text: 'https://a.test' },
+      { kind: 'text', text: '@b.test/private。ht', style: { marks: ['bold'] } },
+      { kind: 'text', text: urls.join('、').slice(2) }
+    ]
+    expect(read(parts).links.map(link => link.href)).toEqual(urls)
+    expect(read(parts).text).toBe(text)
+    expect(scan.mock.calls.reduce((total, [input]) => total + input.length, 0)).toBe(text.length)
+    expect(check.mock.calls.flat()).toEqual(['https://a.test@b.test/private', ...urls])
   }
 })
 
