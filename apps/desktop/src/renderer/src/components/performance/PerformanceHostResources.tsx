@@ -1,14 +1,29 @@
 import { useState } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import type { HostMetric, HostNetworkInterface, MetricsObservation } from '@agentmux/core/control'
-import { performanceBytes as bytes, performanceReadingTime as readingTime } from './performance-format'
+import { ToolkitDial } from '../toolkit/ToolkitDial'
+import { performanceBytes as bytes, performanceCPU, performanceReadingTime as readingTime } from './performance-format'
+import { hostMemoryUsedPercent } from './performance-status-metrics'
 
 const rate = (value: number | null | undefined) => value == null ? '—' : `${bytes(value)}/s`
 const interfaceKey = (value: Pick<HostNetworkInterface, 'name' | 'linkId'>) => JSON.stringify([value.name, value.linkId])
 
-function ResourceMeter({ value, total, tone = 'green' }: { value: number | null | undefined; total: number | null | undefined; tone?: 'green' | 'blue' }) {
+function HostGauge({ label, percent, value, children }: {
+  label: string; percent: number | null; value: string; children: React.ReactNode
+}) {
+  return <div>
+    <span className="performance-host-gauge" role={percent == null ? 'img' : 'meter'}
+      aria-label={percent == null ? `${label} unavailable` : label} aria-valuenow={percent ?? undefined}>
+      <ToolkitDial percent={percent} />
+      <strong>{value}</strong>
+    </span>
+    <div><strong>{label}</strong>{percent == null ? <small>Unavailable</small> : children}</div>
+  </div>
+}
+
+function DiskMeter({ value, total }: { value: number | null | undefined; total: number | null | undefined }) {
   const ratio = value != null && total != null && Number.isFinite(value) && Number.isFinite(total) && total > 0 ? Math.max(0, Math.min(1, value / total)) : null
-  return <span className="performance-resource-meter" data-tone={tone} data-available={ratio !== null || undefined} aria-hidden="true"><span style={{ transform: `scaleX(${ratio ?? 0})` }} /></span>
+  return <span className="performance-resource-meter" data-available={ratio !== null || undefined} aria-hidden="true"><span style={{ transform: `scaleX(${ratio ?? 0})` }} /></span>
 }
 
 function HostSource({ label, metric, at }: { label: string; metric: HostMetric<unknown> | undefined; at: number | null | undefined }) {
@@ -29,17 +44,19 @@ export function PerformanceHostResources({ observation, observedAt }: { observat
     : selected ? 'The selected interface is missing from this observation.'
     : interfaces.length ? 'Select an interface to inspect its traffic.' : 'No interfaces observed.'
   const pressure = host?.pressure.data?.level, cpu = host?.cpu.data, memory = host?.memory.data
-  const used = memory && memory.totalBytes > 0 && memory.freeBytes <= memory.totalBytes ? memory.totalBytes - memory.freeBytes : null
+  const used = hostMemoryUsedPercent(memory)
   return <section className="performance-host" aria-label="Local Host resources">
     <div className="performance-section-heading"><strong>This computer</strong><span>{observation?.scope.hostname ?? 'Host unconfirmed'}</span></div>
     {source?.state === 'stale' || source?.state === 'unavailable' ? <p className="performance-state" data-tone="warning">{source.state === 'stale' ? 'Previous Host reading' : 'Host observation unavailable'}{source.reason ? ` · ${source.reason}` : ''}</p> : null}
     <div className="performance-host-load">
-      <div><small>System CPU</small><strong>{cpu?.percent == null ? '—' : `${cpu.percent.toFixed(1)}%`}</strong>
-        <ResourceMeter value={cpu?.percent} total={100} />
-        <small>Across all {cpu?.logicalCpuCount ?? '—'} logical cores</small></div>
-      <div><small>Memory used</small><strong>{used == null || !memory ? '—' : `${Math.round(100 * used / memory.totalBytes)}%`}</strong>
-        <ResourceMeter tone="blue" value={used} total={memory?.totalBytes} />
-        <small>{bytes(memory?.freeBytes)} free of {bytes(memory?.totalBytes)}</small></div>
+      <HostGauge label="System CPU" percent={cpu?.percent ?? null} value={performanceCPU(cpu?.percent)}>
+        <small>{cpu?.logicalCpuCount} logical {cpu?.logicalCpuCount === 1 ? 'core' : 'cores'}</small>
+        {cpu?.intervalMs != null && <small>{Math.round(cpu.intervalMs)} ms interval</small>}
+      </HostGauge>
+      <HostGauge label="Memory used" percent={used} value={used == null ? '—' : `${Math.round(used)}%`}>
+        <small>{bytes(memory?.freeBytes)} free</small>
+        <small>{bytes(memory?.totalBytes)} total</small>
+      </HostGauge>
     </div>
     <div className="performance-host-row" data-host-memory>
       <div><strong>Memory pressure</strong><small>{pressure ? 'Reported by the OS' : 'No OS reading'}</small></div>
@@ -48,7 +65,7 @@ export function PerformanceHostResources({ observation, observedAt }: { observat
     <div className="performance-host-row" data-host-volume>
       <div><strong>Disk available</strong><small>Home volume · available to this user</small></div>
       <div><strong>{bytes(storage?.availableBytes)}</strong><small>{storage ? `of ${bytes(storage.totalBytes)}` : 'Capacity unavailable'}</small></div>
-      <ResourceMeter tone="blue" value={storage?.availableBytes} total={storage?.totalBytes} />
+      <DiskMeter value={storage?.availableBytes} total={storage?.totalBytes} />
     </div>
     <details className="performance-disclosure performance-network" data-host-network>
       <summary>Network <span>{networkSummary}</span><SemanticIcon name="navigation.down" size={12} /></summary>
