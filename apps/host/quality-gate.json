@@ -76,7 +76,8 @@
     "human-cli-resource": "apps/host/test/human-cli-resource.test.ts",
     "human-collection-retry": "apps/host/test/human-collection-retry.test.ts",
     "automation-batch-authority": "apps/host/test/automation-batch-authority.test.ts",
-    "manual-automation-cost": "apps/host/test/manual-automation-cost.test.ts"
+    "manual-automation-cost": "apps/host/test/manual-automation-cost.test.ts",
+    "configured-executor-discovery": "apps/host/test/configured-executor-discovery.test.ts"
   },
   "coverage": {
     "performance": [
@@ -134,7 +135,8 @@
       "project-directory-binding",
       "project-search-budget",
       "topic-document-budget",
-      "manual-automation-cost"
+      "manual-automation-cost",
+      "configured-executor-discovery"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"

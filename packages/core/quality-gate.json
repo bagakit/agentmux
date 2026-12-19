@@ -496,7 +496,9 @@
     "output-throughput": "packages/core/test/output-throughput.test.ts",
     "usage-lookback": "packages/core/test/native-jsonl-recent-changes.test.ts",
     "decode-timing": "packages/core/test/decode-timing.test.ts",
-    "mobile-configuration-consumer": "apps/mobile/test/conversation-protocol-consumer.test.tsx"
+    "mobile-configuration-consumer": "apps/mobile/test/conversation-protocol-consumer.test.tsx",
+    "executor-rotation": "packages/core/test/executor-rotation.test.ts",
+    "executor-launch-origin": "packages/core/test/executor-launch-origin.test.ts"
   },
   "coverage": {
     "performance": [
@@ -601,7 +603,8 @@
       "input-handoff-index",
       "machine-output",
       "output-throughput",
-      "usage-lookback"
+      "usage-lookback",
+      "executor-rotation"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -724,7 +727,9 @@
       "input-gate-recovery",
       "input-handoff-index",
       "input-handoff-crash",
-      "decode-timing"
+      "decode-timing",
+      "executor-rotation",
+      "executor-launch-origin"
     ],
     "memory": [
       "automation-inventory",
@@ -751,8 +756,9 @@
       "hosted-replay-backpressure",
       "message-field-cost",
       "nested-prompts",
-      "usage-lookback"
+      "usage-lookback",
+      "executor-rotation"
     ]
   },
-  "revision": "8a2eb91bef4ace346c3f378619f2664b500b0a51d6c11d02917ff3e58c9b3bb3"
+  "revision": "566c6fd53d5137fbf9525dce8ef3a893719a4a58bf61cb4765c6ee6f5c4140d7"
 }
