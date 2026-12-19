@@ -403,7 +403,7 @@ export class AgentMuxStorageRecovery {
   }
   private manifestPath(id: string): string { if (!/^[A-Za-z0-9_-]{1,100}$/u.test(id)) invalid('An exact recovery generation is required.'); return join(this.directory, 'generations', id + '.json') }
   blobPath(hash: string): string { if (!/^[a-f0-9]{64}$/u.test(hash)) invalid('Invalid recovery digest.'); return join(this.directory, 'objects', hash) }
-  private async publishObject(path: string, cost: CaptureCost): Promise<RecoveryDigest> {
+  private async publishObject(path: string, cost: CaptureCost, publication: { linked: boolean }): Promise<RecoveryDigest> {
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
     try {
       const generation = dataGeneration(file)
@@ -416,6 +416,7 @@ export class AgentMuxStorageRecovery {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
         return hashed
       }
+      publication.linked = true
       if (generation !== undefined) {
         // The link and unlink change ctime. Only the same held inode with
         // unchanged native data generation can carry its digest across them.
@@ -463,6 +464,7 @@ export class AgentMuxStorageRecovery {
     for (const [sourceId, code] of failedSubscriptions) manifest.gaps.push({ sourceId, code })
     const targets = new Set<string>()
     const acknowledged = new Map<string, RecoveryObjectCheck>()
+    let failedSourceLinked = false
     let nativeOriginals = automatic && process.platform === 'darwin' && this.sources.has(providerSource) && (!selected || selected.has(providerSource))
       ? new Map<string, NativeOriginal>() : undefined
     const objectDirectory = join(this.directory, 'objects')
@@ -502,6 +504,7 @@ export class AgentMuxStorageRecovery {
         const started = performance.now()
         const cost = sourceCost(costs, source.id)
         const sourceOutput = join(output, recoveryDigest(source.id))
+        const publication = { linked: false }
         try {
           await requireRecoverySpace(output, 0n)
           await mkdir(sourceOutput, { mode: 0o700 })
@@ -545,7 +548,7 @@ export class AgentMuxStorageRecovery {
               if (relative(sourceOutput, member.file).startsWith('..') || !isAbsolute(member.file)) invalid('A source export escaped its private snapshot.')
               let hashed = staged.get(member.file)
               if (!hashed) {
-                hashed = await this.publishObject(member.file, cost)
+                hashed = await this.publishObject(member.file, cost, publication)
                 staged.set(member.file, hashed)
               }
               if (source.id === providerSource && member.kind === 'file' && member.revision && hashed.bytes >= minimumArchiveBytes)
@@ -574,6 +577,7 @@ export class AgentMuxStorageRecovery {
           manifest.sources.push(automatic && retainedSource && sameSource(retainedSource, revision, members) && isDeepStrictEqual(retainedSource.bindingDigests, bindingDigests)
             ? retainedSource : { id: source.id, revision, capturedAt: Date.now(), members, ...(bindingDigests && { bindingDigests }) })
         } catch (error) {
+          failedSourceLinked ||= publication.linked
           if (source.id === providerSource) nativeOriginals = undefined
           manifest.gaps.push({ sourceId: source.id, code: issueCode(error) })
         }
@@ -628,6 +632,12 @@ export class AgentMuxStorageRecovery {
         await this.reclaimUnusedStorage(same ? 'check' : 'prune-on-publication', undefined, same ? archives : undefined)
       this.latest = verified
       if (same) {
+        // A repeated gap can hide new links from a partially published source.
+        // Some may repair older manifests. Recheck all references before unlinking.
+        if (failedSourceLinked && !firstObservation) {
+          try { await this.reclaimUnpublishedObjects() }
+          catch (error) { this.maintenanceIssue ??= issueCode(error) }
+        }
         if (firstObservation && archives && !this.maintenanceIssue && !this.disposed && !this.manualOnly)
           this.queueArchives(archives, nativeOriginals)
         return verified
