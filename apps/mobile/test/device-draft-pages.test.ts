@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { createLocalDrafts } from '../src/conversation/local-drafts'
-import { DEVICE_WORKFACE_KEY, DeviceWorkfaceStore, emptyDeviceWorkface } from '../src/recovery/device-workface'
+import { DEVICE_WORKFACE_KEY, DeviceHostMismatchError, DeviceWorkfaceRecordChangedError, DeviceWorkfaceStore, emptyDeviceWorkface } from '../src/recovery/device-workface'
 
 function device() {
   const values = new Map<string, string>()
@@ -23,6 +23,84 @@ function device() {
   })
   return { values, writes, reads, page, refuse: (refuse: boolean) => { refuseIndex = refuse } }
 }
+
+const host = { origin: 'https://phone.test', hostId: 'host-original', runtimeId: 'runtime-original', deviceKeyFingerprint: 'sha256:' + 'a'.repeat(64) }
+const navigation = { selectedSessionId: 'session-original', hostUrl: '', panel: 'conversation' } as const
+const presentation = { primary: 'focus', showSession: true, showGoalWork: false, identity: null, profile: null } as const
+
+it.each([20, 1536])('reopens an unchanged device without republishing %i KiB of unrelated drafts', async kib => {
+  const disk = device(), first = new DeviceWorkfaceStore(disk.page)
+  const seed = { ...emptyDeviceWorkface(), ...navigation, host, presentation }
+  for (let left = kib; left > 0; left -= 64) seed.conversation.drafts.push(['other-' + left, 'x'.repeat(Math.min(left, 64) * 1024)])
+  await first.replaceBackup(seed)
+  const id = first.recordIdentity()
+  await first.editConversation([{ bucket: 'drafts', key: 'focused', next: 'latest' }], id, true)
+  const before = new Map(disk.values), next = new DeviceWorkfaceStore(disk.page)
+  disk.writes.length = 0
+  await next.confirmHost(host, id)
+  const confirmation = disk.writes.splice(0)
+  await next.updatePresentation(navigation, presentation, id)
+  const bytes = (writes: number[]) => writes.reduce((total, size) => total + size, 0)
+  expect({ confirmation: bytes(confirmation), navigation: bytes(disk.writes) }).toEqual({ confirmation: 0, navigation: 0 })
+  expect(disk.values).toEqual(before)
+  expect(new DeviceWorkfaceStore(disk.page).snapshot().record.conversation.drafts).toEqual([...seed.conversation.drafts, ['focused', 'latest']])
+})
+
+it('preserves a restored presentation when only the order of its object fields differs', async () => {
+  const disk = device(), owner = new DeviceWorkfaceStore(disk.page)
+  await owner.replaceBackup({ ...emptyDeviceWorkface(), ...navigation, host,
+    presentation: { identity: { project: 'project', name: 'agent' }, profile: null, primary: 'focus', showSession: true, showGoalWork: false } })
+  disk.writes.length = 0
+  await owner.updatePresentation(navigation, { ...presentation, identity: { name: 'agent', project: 'project' } }, owner.recordIdentity())
+  expect(disk.writes).toEqual([])
+})
+
+it('adopts a matching legacy record and repairs a stale synchronous view from the committed head', async () => {
+  const seed = { ...emptyDeviceWorkface(), ...navigation, host, presentation, recordId: 'original' }
+  const owner = new DeviceWorkfaceStore(() => localStorage)
+  localStorage.setItem(DEVICE_WORKFACE_KEY, JSON.stringify(seed))
+  await owner.confirmHost(host, seed.recordId)
+  const committed = localStorage.getItem(DEVICE_WORKFACE_KEY)!
+  expect(JSON.parse(committed).publication).toBeTruthy()
+  localStorage.setItem(DEVICE_WORKFACE_KEY, JSON.stringify({ ...seed, selectedSessionId: 'stale' }))
+  const reopened = new DeviceWorkfaceStore(() => localStorage)
+  await reopened.updatePresentation(navigation, presentation, seed.recordId)
+  expect(localStorage.getItem(DEVICE_WORKFACE_KEY)).toBe(committed)
+  expect(reopened.snapshot().record).toEqual(seed)
+})
+
+it('rechecks a matching projection under the lock when another page replaces the record or changes its binding', async () => {
+  const disk = device(), owner = new DeviceWorkfaceStore(disk.page)
+  const seed = { ...emptyDeviceWorkface(), ...navigation, host, presentation, recordId: 'original' }
+  const replace = (value: typeof seed) => disk.values.set(DEVICE_WORKFACE_KEY, JSON.stringify(value))
+  replace(seed)
+  const pin = owner.confirmHost(host, seed.recordId)
+  replace({ ...seed, host: { ...host, runtimeId: 'other' } })
+  await expect(pin).rejects.toBeInstanceOf(DeviceHostMismatchError)
+  const save = owner.updatePresentation(navigation, presentation, seed.recordId)
+  replace({ ...seed, recordId: 'replacement' })
+  await expect(save).rejects.toBeInstanceOf(DeviceWorkfaceRecordChangedError)
+  expect(disk.writes).toEqual([])
+  expect(owner.recordIdentity()).toBe('replacement')
+})
+
+it('commits a binding upgrade and changed navigation and requires a real save to clear a write failure', async () => {
+  const disk = device(), owner = new DeviceWorkfaceStore(disk.page)
+  await owner.replaceBackup({ ...emptyDeviceWorkface(), ...navigation, presentation, host: { hostId: host.hostId, origin: host.origin } })
+  const id = owner.recordIdentity()
+  await owner.confirmHost(host, id)
+  const changed = { ...navigation, selectedSessionId: 'other' }
+  await owner.updatePresentation(changed, presentation, id)
+  expect(new DeviceWorkfaceStore(disk.page).snapshot().record).toMatchObject({ ...changed, host })
+  disk.refuse(true)
+  await expect(owner.updatePresentation(changed, { ...presentation, showSession: false }, id)).rejects.toThrow()
+  await expect(owner.confirmHost(host, id)).rejects.toThrow()
+  expect(owner.snapshotIssue()).toBeTruthy()
+  disk.refuse(false)
+  await owner.updatePresentation(changed, { ...presentation, showSession: false }, id)
+  expect(owner.snapshotIssue()).toBeNull()
+  expect(new DeviceWorkfaceStore(disk.page).snapshot().record.presentation?.showSession).toBe(false)
+})
 
 it('persists a focused keystroke independently of unrelated draft bodies and restores it on a new page', async () => {
   const costs: number[] = []

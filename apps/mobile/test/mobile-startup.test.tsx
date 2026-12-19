@@ -1,6 +1,7 @@
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { fileUploadRevision } from '@agentmux/core/files'
 import { connectionLinkUrl, CONNECTION_METADATA_PATH, type ConnectionOffer } from '@agentmux/relay/offer'
 import { fixture, history as originalHistory, deferred } from './conversation-fixture'
 import { DEVICE_WORKFACE_KEY } from '../src/recovery/device-storage-lock'
@@ -113,7 +114,12 @@ it.each(['paged', 'inline'] as const)('standalone starts %s conversation assets 
   const { getDeviceWorkface } = await import('../src/recovery/device-workface')
   const owner = getDeviceWorkface(), f = connected(), read = vi.spyOn(f.client, 'readAgentConversation')
   f.setPage({ ...originalHistory(), changesCursor: 'original-native-cut' })
-  await owner.updateNavigation({ selectedSessionId: 'session-original', panel: 'conversation', hostUrl: '' })
+  const navigation = { selectedSessionId: 'session-original', panel: 'conversation', hostUrl: '' } as const
+  if (format === 'paged') {
+    await owner.confirmHost({ origin: location.origin, hostId: offer().serverId, runtimeId: 'original-runtime',
+      deviceKeyFingerprint: fileUploadRevision(ports.pair.publicKey) })
+    await owner.updatePresentation(navigation, { primary: 'focus', showSession: true, showGoalWork: false, identity: null, profile: null })
+  } else await owner.updateNavigation(navigation)
   const key = JSON.stringify(['draft', 'session-original'])
   await owner.updateConversation({ version: 1, drafts: [[key, 'Original draft']], attempts: [], responses: [] })
   await owner.editConversation([{ bucket: 'drafts', key, expected: 'Original draft', next: 'Latest draft' }], owner.recordIdentity(), true)
@@ -138,6 +144,7 @@ it.each(['paged', 'inline'] as const)('standalone starts %s conversation assets 
   await act(async () => { moduleGate.resolve(); await vi.dynamicImportSettled() })
   await wait(() => expect(document.body.textContent).toContain('原生回答'))
   expect(document.querySelector('[contenteditable=true]')?.textContent).toContain('Latest draft')
+  if (format === 'paged') expect(localStorage.getItem(DEVICE_WORKFACE_KEY), 'reopening the same paired conversation must retain its draft pages').toBe(head)
   expect(content).toHaveBeenCalledOnce()
   expect(read).toHaveBeenCalledOnce()
   expect(read.mock.calls[0]![0].agentSessionId).toBe('session-original')
