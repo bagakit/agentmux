@@ -249,6 +249,115 @@ function runEvent(type: 'process-state' | 'run-removed', runId: string, agentSes
     : { ...identity, type, evidence: { source: 'user', observedAt: Date.now(), run } }
 }
 
+async function resumedResponsibility() {
+  const work = await responsibilityEvents(1)
+  const { host, client, originalRuns } = work
+  const manager = { actor: { kind: 'agent' as const, id: 'manager' }, hostId: 'local', runId: 'manager-run' }
+  const nativeHandle = { kind: 'provider', providerId: 'codex', sessionId: 'worker-context' }
+  const run = { runId: 'resumed-worker' }, stateEnteredAt = Date.now() - 1000
+  originalRuns.set('worker', { ...run, state: 'running' })
+  const status = client.statusAgent
+  const original = client.runtimeSubject
+  let confirmed = true
+  vi.spyOn(client, 'runtimeSubject').mockImplementation(async target => ({
+    ...await original(target), run: { runId: target.runId, state: target.runId === 'worker-run' ? 'exited' : 'running' }
+  }))
+  const statuses = vi.spyOn(client, 'statusAgent').mockImplementation(async id => {
+    const value = await status(id)
+    if (id !== 'worker') return value
+    const semanticStatus = { ...value.session.semanticStatus, stateEnteredAt, currentActivityRevision: 7 }
+    const currentRun = { runId: value.run.runId }
+    return { ...value, run: { ...value.run, agentSessionId: id }, runReplacement: 'none',
+      session: { ...value.session, providerId: 'codex', nativeHandle, semanticStatus,
+        nativeBinding: { run: currentRun, source: 'semantic-resume-target', observedAt: stateEnteredAt },
+        ...(confirmed ? { continuity: { kind: 'resumed', operationId: 'resume', agentSessionId: id,
+          previousRun: { runId: 'worker-run' }, newRun: currentRun, nativeTarget: nativeHandle } } : {}) },
+      observation: observeAgent({ process: value.run.state, status: semanticStatus, timelineCapability: 'complete-events',
+        awaitingRequest: false, terminalCapabilityUnverified: false }, Date.now()) }
+  })
+  const read = async () => (await host.goalDelegations.call('goal.delegations', { goalId: 'goal' }, {}, manager)).responsibility!
+  const before = await read(), row = before.executions.find(item => item.execution.operationId === 'active')!
+  expect(row).toMatchObject({ execution: { runId: 'worker-run' }, resumedRunId: run.runId, binding: 'confirmed',
+    phase: 'executing', basis: { stateEnteredAt, activityRevision: 7 } })
+  const progress = { operationId: 'wait', execution: row.execution, expectedScope: before.scope, phase: 'waiting-external' as const,
+    summary: 'Waiting for review', evidence: ['review.log'], nextAction: 'Check the review',
+    waiting: { reference: 'review.log', resumeWhen: 'The reviewer answers' } }
+  return { ...work, manager, read, row, progress, statuses, loseProof: () => { confirmed = false } }
+}
+
+it.each(['progress', 'patrol'] as const)('writes the resumed worker basis to its original execution through %s', async route => {
+  const { host, manager, read, row, progress, statuses, settle } = await resumedResponsibility()
+  const save = vi.spyOn(host.demands, route === 'progress' ? 'recordProgress' : 'recordPatrolReport')
+  if (route === 'patrol') {
+    const goal = (await host.demands.get('goal'))!
+    await host.demands.preparePatrol('goal', { operationId: 'patrol', expectedScope: progress.expectedScope,
+      executions: demandExecutionReferences(goal), supervisorAgentSessionId: 'manager', context: 'Inspect workers',
+      requestedBy: { kind: 'user', id: 'person' } })
+    await settle()
+  }
+  statuses.mockClear()
+  const write = () => route === 'progress'
+    ? host.goalDelegations.call('goal.progress', { goalId: 'goal', progress }, {}, manager)
+    : host.goalDelegations.call('goal.patrol.report', { goalId: 'goal', patrolOperationId: 'patrol', report: {
+      operationId: 'report', summary: 'External review pending', progress: [progress],
+      grounding: { alignmentRevision: 1, summary: 'Pending', checks: [{ criterionId: 'criterion', outcome: 'unknown', evidence: [], note: 'Pending' }] },
+      nextOwner: { kind: 'external', agentSessionId: null, action: 'Return review' } } }, {}, manager)
+  const result = await write()
+  expect(result.progressUpdates).toMatchObject([{ ...progress, basis: row.basis, managerVerified: true, reportingRunId: manager.runId }])
+  expect(statuses.mock.calls.filter(([id], index) => id === 'worker' && statuses.mock.invocationCallOrder[index]! < save.mock.invocationCallOrder[0]!)).toHaveLength(1)
+  expect((await read()).executions.at(-1)).toMatchObject({ execution: row.execution, resumedRunId: 'resumed-worker', phase: 'waiting-external', alert: null })
+  expect((await write()).progressUpdates).toEqual(result.progressUpdates)
+  await settle()
+})
+
+it('keeps the original worker authority and rejects waiting after the resumed proof disappears', async () => {
+  const { host, progress, manager, loseProof, settle } = await resumedResponsibility()
+  const write = (authority: typeof manager) => host.goalDelegations.call('goal.progress', { goalId: 'goal', progress }, {}, authority)
+  await expect(write({ ...manager, actor: { kind: 'agent', id: 'worker' }, runId: 'resumed-worker' })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  loseProof()
+  await expect(write(manager)).rejects.toThrow(/observed original state basis/)
+  expect((await host.demands.get('goal'))!.progressUpdates).toBeUndefined()
+  const { waiting: _waiting, ...input } = progress
+  const result = await host.goalDelegations.call('goal.progress', { goalId: 'goal', progress: { ...input, phase: 'blocked' } }, {}, manager)
+  expect(result.progressUpdates).toMatchObject([{ phase: 'blocked', basis: { stateEnteredAt: null } }])
+  await settle()
+})
+
+it('observes a resumed worker exit from its exact Run event without touching unrelated Hosts', async () => {
+  const { originalRuns, send, current } = await resumedResponsibility()
+  const ended = runEvent('process-state', 'resumed-worker')
+  originalRuns.set('worker', { runId: 'resumed-worker', state: 'exited' })
+  expect((await send(ended, 'other')).reads).toBe(0)
+  expect((await send(ended)).statuses).toEqual(['manager', 'worker'])
+  expect(current()?.executions).toMatchObject([{ execution: { runId: 'worker-run' }, resumedRunId: 'resumed-worker', phase: 'ended' }])
+})
+
+it.each(['process-state', 'run-removed'] as const)('retains the resumed wait route through a status gap until replacement or closure on %s', async type => {
+  const { host, manager, progress, current, send, status, settle, unavailable, originalRuns } = await resumedResponsibility()
+  await host.goalDelegations.call('goal.progress', { goalId: 'goal', progress }, {}, manager)
+  await settle()
+  expect(current()?.executions[0]?.phase).toBe('waiting-external')
+  unavailable.add('worker')
+  await send(status('worker'))
+  await host.demands.update('goal', { description: 'Keep this assignment' })
+  await settle()
+  expect(current()?.executions[0]?.phase).toBe('unknown')
+  expect(current()?.executions[0]?.resumedRunId).toBeUndefined()
+  unavailable.clear()
+  const event = runEvent(type, 'resumed-worker')
+  originalRuns.set('worker', { runId: 'resumed-worker', state: 'exited' })
+  expect((await send(event, 'other')).reads).toBe(0)
+  expect((await send(event)).statuses).toEqual(['manager', 'worker'])
+  expect(current()?.executions[0]).toMatchObject({ resumedRunId: 'resumed-worker', phase: 'ended' })
+  originalRuns.set('worker', { runId: 'next-worker', state: 'running' })
+  await send(status('worker'))
+  expect(current()?.executions[0]?.resumedRunId).toBe('next-worker')
+  expect((await send(event)).reads).toBe(0)
+  await host.demands.update('goal', { status: 'cancelled' })
+  await settle()
+  expect((await send(runEvent(type, 'next-worker'))).reads).toBe(0)
+})
+
 it.each([['process-state', undefined], ['process-state', 'former'], ['run-removed', undefined], ['run-removed', 'former']] as const)(
   'observes the exact Supervisor Run on %s with Session %s after its old Ticket was reassigned', async (type, id) => {
     const { host, current, settle, send, originalRuns, changed } = await responsibilityEvents(1)
