@@ -38,6 +38,12 @@
       "invariant": "Preserve committed receipts, retry racing cohorts, charge actual digest reads and pace large cuts without delaying drafts or explicit captures. Only Session and native bindings share a deadline. Recheck original native sources on each capture, reading identity bytes only for changed or unconfirmed versions. On qualified clones, measure database writes, replay writes and private bytes on published objects.",
       "adversary": "Race snapshots and verification, rewrite cloned pages, fail publication after hashing, switch journals, lose a stream and distinguish an exhausted watch quota from a snapshot too large for the volume.",
       "samples": {
+        "largeBackupSchedule": [
+          "sessionBytesPerCut",
+          "nativeBytesPerCut",
+          "jointCuts",
+          "elapsedMs"
+        ],
         "nativeIdentity-2": [
           "qualified",
           "originals",
@@ -746,5 +752,5 @@
       "usage-lookback"
     ]
   },
-  "revision": "0a18a880f7a2d898c18b0b3d4b8417753f179c0d022b3652ee32bd14afab5956"
+  "revision": "174d00692c6963ee07783a91cd8fd0bd668d0d63225d9fcd002db12027856df6"
 }
