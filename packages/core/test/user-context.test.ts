@@ -1,10 +1,40 @@
 import { expect, it } from 'vitest'
 import { agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
-import { parseUserContextParams, parseUserContextResult, requiresLocalContextUser } from '../src/context/amux.js'
+import { isUserContextMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext } from '../src/context/amux.js'
 
 const ref = { subscriptionId: 'project-1' }
 const source = { adapterId:'example',accountId:'alice',channelId:'room' }
 const op = { ...ref, operationId:'approve-1' }
+
+it('requires the Mote context caller only for resolution and explicitly enriched pages', () => {
+  const address = { ...ref, sequence: 1 }
+  const page = { ...ref, after: 0, limit: 20 }
+  const enriched = { ...page, withContext: true as const }
+  expect(isUserContextMethod('context.resolve')).toBe(true)
+  expect(requiresLocalContextUser('context.resolve')).toBe(false)
+  expect(parseUserContextParams('context.resolve', address)).toEqual(address)
+  expect(parseUserContextParams('context.events', enriched)).toEqual(enriched)
+  expect(requiresMoteContext('context.resolve', address)).toBe(true)
+  expect(requiresMoteContext('context.events', enriched)).toBe(true)
+  expect(requiresMoteContext('context.events', page)).toBe(false)
+  expect(requiresMoteContext('context.read', address)).toBe(false)
+  expect(requiresMoteContext('context.review', address)).toBe(false)
+})
+
+it('rejects malformed Mote context addresses, switches and caller-supplied authority', () => {
+  const address = { ...ref, sequence: 1 }
+  const invalid = expect.objectContaining({ code: 'INVALID_CONTROL_REQUEST' })
+  for (const request of [null, [], ref, { sequence: 1 }, { ...address, subscriptionId: ' ' },
+    ...[0, -1, 1.5, '1', Number.MAX_SAFE_INTEGER + 1].map(sequence => ({ ...ref, sequence })),
+    { ...address, source }, { ...address, read: 'full' }, { ...address, range: { from: 0, to: 1 } },
+    { ...address, withContext: true }, { ...address, agentSessionId: 'main' }])
+    expect(() => parseUserContextParams('context.resolve', request)).toThrowError(invalid)
+  for (const withContext of [false, undefined, null, 1, 'true', [true], {}])
+    expect(() => parseUserContextParams('context.events', { ...ref, withContext })).toThrowError(invalid)
+  for (const extra of [{ limit: 21 }, { after: -1 }, { source }, { scope: { read: 'full' } }, { agentSessionId: 'main' }])
+    expect(() => parseUserContextParams('context.events', { ...ref, withContext: true, ...extra })).toThrowError(invalid)
+  expect(() => parseUserContextParams('context.read', { ...address, withContext: true })).toThrowError(invalid)
+})
 
 it('discovers a local user account check with only the selected adapter and its confirmed identity', () => {
   expect(agentMuxModuleSkill('context')).toContain('amux context account')
