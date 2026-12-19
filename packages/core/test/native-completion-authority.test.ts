@@ -1,5 +1,5 @@
 import { fixtureEpoch as reshapeFixtureEpoch } from './helpers/fixture-values.js'
-import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -8,6 +8,7 @@ import { agentTurnCompletionIdentity, agentTurnEndBoundary } from '../src/agent-
 import type { AgentNativeHookSpecification } from '../src/hook-normalizer.js'
 import type { AgentProviderSessionStatusObservationContext } from '../src/agent-provider.js'
 import type { AgentMuxClientEvent, AgentMuxStoredAgentSession, AgentProviderId } from '../src/types.js'
+import { NativeJsonlHistoryReader } from '../src/native-jsonl-history-reader.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { agentPromptCondition } from '../src/agent-prompt-condition.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
@@ -148,7 +149,7 @@ async function fixture(providerId: AgentProviderId, hook = native.get(providerId
   }
   const saved = async () => (await store.load() as readonly AgentMuxStoredAgentSession[])[0]!
   cleanup.push(async () => { await client.dispose(); 
-    expect(inner.kernel.start).not.toHaveBeenCalled(); expect(inner.kernel.stop).not.toHaveBeenCalled(); await rm(root, { recursive: true, force: true }) })
+    expect(inner.kernel.start).not.toHaveBeenCalled(); expect(inner.kernel.stop).not.toHaveBeenCalled(); await rm(root, { recursive: true, force: true, maxRetries: 3 }) })
   // The source-mode resolver supplies the same runtime class to Desktop; published declarations have separate private member identities.
   return { client, desktopClient: client as unknown as DesktopRuntimeClient, events, feed, saved, original, root, store, transcriptPath, appendNative,
     rawInput: () => client.writeAgent({ agentSessionId: original.agentSessionId, expectedRun: original.run, source: 'user', data: 'private raw input\r' }),
@@ -570,6 +571,151 @@ describe('native completion authority through actual Core consumers', () => {
     expect((await h.saved()).semanticStatus).toEqual(original.semanticStatus)
   })
 
+  it.each(childReceipts)('Codex later input reactivates the same child across batches without a new hook ($protocol)', async ({ childItem }) => {
+    const h = await fixture('codex', generic, 'codex-rollout')
+    await h.feed('begin')
+    await h.feed('child-begin', { workerId: 'first' })
+    await h.feed('child-begin', { workerId: 'barrier' })
+    await h.observer()
+    const at = Date.now()
+    await h.appendNative(childItem('first', at), { type: 'task_complete', thread_id: 'original-native', turn_id: 'original-turn' })
+    await vi.waitFor(async () => expect((await h.saved()).nativeSubagents?.sessions[0]?.phase).toBe('ended'))
+    const initial = await h.saved()
+    await h.appendNative(childItem('first', at, 'interacted'))
+    await vi.waitFor(async () => expect((await h.saved()).nativeSubagents?.sessions[0]).toMatchObject({
+      phase: 'running', state: 'working', observedAt: at, hookReceiptId: initial.nativeSubagents!.sessions[0]!.hookReceiptId,
+    }))
+    expect((await h.saved()).nativeSubagents?.sessions[0]).not.toHaveProperty('outcome')
+    expect((await h.client.statusAgent(h.original.agentSessionId)).observation.semantic).toBe('active')
+    await appendFile(h.transcriptPath, JSON.stringify({ type: 'event_msg', ordinal: 2, payload: childItem('first', at + 2) }) + '\n')
+    await h.appendNative(childItem('first', at - 1), childItem('barrier', at + 2))
+    await vi.waitFor(async () => expect((await h.saved()).nativeSubagents?.sessions[1]?.phase).toBe('ended'))
+    expect((await h.saved()).nativeSubagents?.sessions[0]?.phase).toBe('running')
+    await h.appendNative(childItem('first', at + 3))
+    await vi.waitFor(async () => expect((await h.saved()).nativeSubagents?.sessions[0]).toMatchObject({
+      phase: 'ended', outcome: 'completed', observedAt: at + 3,
+    }))
+    expect((await h.saved()).semanticStatus).toEqual(initial.semanticStatus)
+    expect((await h.rawInput()).appliedByteRange).not.toBeNull()
+  })
+
+  it.each(['recent', 'retained', 'split', 'boundary', 'unanchored', 'entire-turn'])('Codex retained completion uses the same ordering across the %s window', async window => {
+    const h = await fixture('codex', generic, 'codex-rollout')
+    const at = Date.now() - 20
+    const sessions = ['again', 'resumed', 'replayed', 'valid'].map((nativeAgentId, index) => ({
+      nativeAgentId, hookReceiptId: nativeAgentId + '-start', observedAt: at,
+      ...index < 2 ? { phase: 'ended' as const, state: 'done' as const, outcome: 'completed' as const }
+        : { phase: 'running' as const, state: 'working' as const },
+    }))
+    await h.store.compareAndSwap(h.original, { ...h.original, updatedAt: at, nativeSubagents: {
+      run: h.original.run, providerId: 'codex', nativeSessionId: 'original-native', unconfirmed: false, sessions,
+    } })
+    const completed = collabCall('wait', at + 1, { replayed: { completed: null }, valid: { completed: null } })
+    const end = { type: 'task_complete', thread_id: 'original-native', turn_id: 'original-turn' }
+    await h.appendNative(completed, end,
+      collabCall('send_input', at + 2, { again: 'running' }), collabCall('wait', at + 3, { again: { errored: 'failed' } }),
+      codexChildItem('resumed', at + 4, 'interacted'), codexChildItem('replayed', at + 5, 'interacted'),
+      codexChildItem('resumed', at + 1),
+      collabCall('wait', at + 6, { valid: { errored: false } }))
+    const fill = async () => {
+      for (let n = 0; n < 6; n++) await h.appendNative({ type: 'custom_note', text: 'x'.repeat(96 * 1024) })
+    }
+    if (window === 'split') await fill()
+    if (['boundary', 'unanchored', 'entire-turn'].includes(window)) await h.appendNative({ type: 'custom_note', text: 'x'.repeat(600 * 1024) })
+    await appendFile(h.transcriptPath, JSON.stringify({ type: 'event_msg', ordinal: 1,
+      payload: { type: 'task_started', thread_id: 'original-native', turn_id: 'original-turn' } }) + '\n' +
+      JSON.stringify({ type: 'event_msg', ordinal: 2, payload: completed }) + '\n')
+    if (window === 'retained') await fill()
+    if (window === 'entire-turn') await appendFile(h.transcriptPath, JSON.stringify({ type: 'event_msg', ordinal: 3, payload: end }) + '\n')
+    else if (window !== 'unanchored') await h.appendNative(end)
+    await h.client.statusAgent(h.original.agentSessionId)
+    await vi.waitFor(async () => expect((await h.saved()).nativeSubagents?.sessions.map(c => [c.state, c.observedAt]))
+      .toEqual([['error', at + 3], ['working', at + 4], ['working', at + 5], ['done', at + 1]]))
+  })
+
+  it('Codex retained completion preserves verified results before a damaged older prefix', async () => {
+    const h = await fixture('codex', generic, 'codex-rollout')
+    const at = Date.now() - 5
+    await h.store.compareAndSwap(h.original, { ...h.original, updatedAt: at, nativeSubagents: {
+      run: h.original.run, providerId: 'codex', nativeSessionId: 'original-native', unconfirmed: false,
+      sessions: [
+        { nativeAgentId: 'first', hookReceiptId: 'first-start', phase: 'running', state: 'working', observedAt: at },
+        { nativeAgentId: 'other', hookReceiptId: 'other-start', phase: 'ended', state: 'done', outcome: 'completed', observedAt: at },
+      ],
+    } })
+    await appendFile(h.transcriptPath, '{damaged older prefix\n')
+    await h.appendNative(codexChildItem('first', at + 1), { type: 'custom_note', text: 'x'.repeat(600 * 1024) },
+      { type: 'task_complete', thread_id: 'original-native', turn_id: 'original-turn' })
+    await h.client.statusAgent(h.original.agentSessionId)
+    await vi.waitFor(async () => expect((await h.saved()).nativeSubagents?.sessions[0]?.state).toBe('done'))
+  })
+
+  it('Codex retained completion saves original coverage and skips an unchanged settled history', async () => {
+    const h = await fixture('codex', generic, 'codex-retained')
+    const reads = vi.spyOn(NativeJsonlHistoryReader.prototype, 'readPrevious')
+    try {
+      const status = await h.client.statusAgent(h.original.agentSessionId)
+      await vi.waitFor(async () => expect((await h.saved()).nativeChildCheckpoint?.offset).toBeGreaterThan(512 * 1024))
+      const saved = await h.saved()
+      expect(reads).toHaveBeenCalled()
+      expect(status.session).not.toHaveProperty('nativeChildCheckpoint')
+      expect((await h.client.statusAgent(h.original.agentSessionId)).session).not.toHaveProperty('nativeChildCheckpoint')
+      reads.mockClear()
+      const onSubagentActivity = vi.fn()
+      const reader = await native.get('codex').observeSessionStatus!({
+        args: [], workspacePath: h.root, nativeHandle: saved.nativeHandle!, signal: new AbortController().signal,
+        onStatus: vi.fn(), onUnavailable: vi.fn(), onSubagentActivity, childCheckpoint: saved.nativeChildCheckpoint!,
+        settledSubagents: saved.nativeSubagents!.sessions.filter(child => child.phase === 'ended'),
+      })
+      cleanup.push(async () => reader.dispose())
+      expect(reads).not.toHaveBeenCalled()
+      expect(onSubagentActivity).not.toHaveBeenCalled()
+    } finally { reads.mockRestore() }
+  })
+
+  it('Codex retained completion reconciles a late live end across a pending history read', async () => {
+    const h = await fixture('codex', generic, 'codex-retained')
+    const at = h.original.updatedAt
+    await h.appendNative(codexChildItem('retained-child', at + 14, 'interacted'),
+      { type: 'custom_note', text: 'x'.repeat(600 * 1024) })
+    const original = NativeJsonlHistoryReader.prototype.readPrevious
+    let release!: () => void
+    const paused = new Promise<void>(resolve => { release = resolve })
+    const read = vi.spyOn(NativeJsonlHistoryReader.prototype, 'readPrevious').mockImplementationOnce(async function (this: NativeJsonlHistoryReader) {
+      await paused
+      return original.call(this)
+    })
+    try {
+      await h.client.statusAgent(h.original.agentSessionId)
+      await vi.waitFor(() => expect(read).toHaveBeenCalled())
+      await h.appendNative(codexChildItem('retained-child', at + 11))
+      await vi.waitFor(async () => expect((await h.saved()).nativeSubagents?.sessions[0]?.observedAt).toBe(at + 11))
+      release()
+      await vi.waitFor(async () => expect((await h.saved()).nativeSubagents?.sessions[0])
+        .toMatchObject({ observedAt: at + 14, state: 'working' }))
+      await h.appendNative(codexChildItem('retained-child', at + 15))
+      const size = (await stat(h.transcriptPath)).size
+      await vi.waitFor(async () => expect((await h.saved()).nativeChildCheckpoint?.offset).toBe(size))
+    } finally { release(); read.mockRestore() }
+  })
+
+  it('Codex failed wait reconciles a mixed roster in one publication without failing the main turn', async () => {
+    const h = await fixture('codex', generic, 'codex-rollout')
+    await h.feed('begin')
+    for (const workerId of ['a', 'b', 'c', 'd']) await h.feed('child-begin', { workerId })
+    await h.observer()
+    await h.appendNative({ type: 'task_complete', thread_id: 'original-native', turn_id: 'original-turn' })
+    await vi.waitFor(async () => expect((await h.saved()).semanticStatus?.state).toBe('done'))
+    const from = h.events.length
+    const wait = collabCall('wait', Date.now(), { a: { completed: null }, b: { errored: 'failed' }, c: 'interrupted', d: { errored: false } })
+    await h.appendNative({ ...wait, item: { ...wait.item, status: 'failed' } })
+    await vi.waitFor(async () => expect((await h.saved()).nativeSubagents?.sessions.map(s => [s.state, s.outcome])).toEqual([
+      ['done', 'completed'], ['error', 'failed'], ['unknown', 'interrupted'], ['working', undefined],
+    ]))
+    expect(h.events.slice(from).filter(e => e.type === 'agent-session' && e.session.nativeSubagents?.sessions.some(s => s.outcome))).toHaveLength(1)
+    expect((await h.saved()).semanticStatus?.state).toBe('done')
+  })
+
   it.each([1, 256])('Codex startup publishes one current child outcome across %i repeated waits', async count => {
     const h = await fixture('codex', generic, 'codex-rollout')
     const started = Date.now() - count, completed = { completed: 'output' }
@@ -627,7 +773,8 @@ describe('native completion authority through actual Core consumers', () => {
     const saved = await h.saved(), done = saved.nativeSubagents
     expect(done?.sessions).toEqual([
       { ...h.original.nativeSubagents!.sessions[0], phase: 'ended', state: 'done', outcome: 'completed', observedAt: h.original.updatedAt + 10 },
-      ...h.original.nativeSubagents!.sessions.slice(1)
+      { ...h.original.nativeSubagents!.sessions[1], observedAt: h.original.updatedAt + 3 },
+      ...h.original.nativeSubagents!.sessions.slice(2)
     ])
     expect(saved.semanticStatus).toMatchObject({ state: 'done', nativeTurnId: 'original-turn' })
     for (let attempt = 0; attempt < 2; attempt++) await h.client.statusAgent(h.original.agentSessionId)

@@ -14,14 +14,18 @@ const mode = process.env.AMX_SESSION_STATE_MODE ?? 'activity'
 const mutation = process.env.AMX_SESSION_STATE_MUTATION
 const edits: Record<string, [string, string, string]> = {
   'omit-codex-child-completion': ['packages/providers/src/codex/turn-evidence.ts',
-    'return { nativeSessionId, nativeAgentId, observedAt }', 'return undefined'],
+    "kind === 'completed' || kind === 'interrupted'", "kind === 'interrupted'"],
   'omit-codex-child-backfill': ['packages/providers/src/codex/session-status.ts',
-    'if (unsettledSubagents?.length && onSubagentCompletion) {', 'if (false && unsettledSubagents?.length && onSubagentCompletion) {'],
+    'if (backfill && observeChildren) {', 'if (false && backfill && observeChildren) {'],
   'require-main-for-codex-children': ['packages/providers/src/codex/session-status.ts',
     "if (!initial) context.onUnavailable('AGENT_NATIVE_STATUS_GAP', 'The recent native history does not confirm the current main turn.')",
     "if (!initial) throw new AgentMuxError('The current main turn is unconfirmed.', 'AGENT_NATIVE_STATUS_UNCONFIRMED')"],
-  'omit-codex-legacy-child-fence': ['packages/providers/src/codex/session-status.ts',
-    'if (legacyActivity) remaining.delete(legacyActivity)', 'if (false && legacyActivity) remaining.delete(legacyActivity)'],
+  'omit-codex-legacy-child-fence': ['packages/providers/src/codex/turn-evidence.ts',
+    "if (event.type === 'sub_agent_activity')", "if (false && event.type === 'sub_agent_activity')"],
+  'omit-codex-mixed-wait': ['packages/providers/src/codex/turn-evidence.ts',
+    "item.tool === 'wait' && item.status === 'failed'", 'false'],
+  'omit-child-reactivation': ['packages/core/src/agent-subagent-state.ts',
+    "if (child.waitingFor || child.state", "if (child.phase === 'ended' || child.waitingFor || child.state"],
   'child-not-active': ['packages/core/src/agent-status-freshness.ts', ": childWorking ? 'active'", ": childWorking ? 'unknown'"],
   'child-not-saved': ['packages/core/src/client.ts', '...(childState ? { nativeSubagents: childState } : {}),', '/* omit the durable child contribution */'],
   'old-child-end': ['packages/core/src/hook-normalizer.ts', 'before.sourceId !== identity.sourceId || before.nativeTurnId !== identity.nativeTurnId', 'before.sourceId !== identity.sourceId'],
@@ -85,6 +89,6 @@ export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }
   }
 }], test: { include: tests, setupFiles: [resolve(root, 'vitest.setup.ts')],
   ...(mode === 'codex-authentication' ? { testNamePattern: 'reports a native authentication prerequisite and retries the original initialization without any Prompt or duplicate thread' } : {}),
-  ...(mode === 'completion' ? { testNamePattern: 'unique machine IDs|missing unique child identity|generic unknown preserves child|native main success preserves live children|original native outcome|Codex (observed completion|observed turn models|retained completion|Stop and SubagentStop)' } : {}),
+  ...(mode === 'completion' ? { testNamePattern: 'unique machine IDs|missing unique child identity|generic unknown preserves child|native main success preserves live children|original native outcome|Codex (later input|failed wait|startup publishes|waits settle|observed completion|observed turn models|retained completion|Stop and SubagentStop)' } : {}),
   ...(mode === 'startup-mutation' ? { testNamePattern: 'actual Mote setup keeps first-query|post-resume login keeps' } : {}),
   passWithNoTests: false, maxWorkers: 1, fileParallelism: false, testTimeout: 30000, hookTimeout: 15000 } })
