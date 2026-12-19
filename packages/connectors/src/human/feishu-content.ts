@@ -220,15 +220,24 @@ export function feishuMessageParts(event: ContextSignal, rich: boolean | 'styled
     if (parts.length > boundary && last?.kind === 'text' && last.format === format && !last.style && !attrs.style) last.text += value
     else parts.push({ kind: 'text', text: value, ...(format && { format }), ...attrs })
   }
-  function beginDisclosure(title: string, expanded: boolean) {
-    const heading: ContextMessagePart = { kind:'text', text:title, style:{role:'title'} }
-    parts.push(heading)
+  function beginDisclosure(title: () => void, expanded: boolean) {
+    const first = parts.length
+    title()
     const start = parts.length
+    const titleSize = start - first
+    boundary = start
     return () => {
+      const heading = parts[first]
+      if (!titleSize || !heading || !('text' in heading) || !heading.text.trim() ||
+          heading.style?.role !== 'title' || heading.kind === 'text' && heading.format === 'code') return
+      for (let index = first; index < start; index++) {
+        const part = parts[index]!
+        if (!('text' in part) || part.disclosure) return
+      }
       for (let index = start; index < parts.length; index++) {
         const part = parts[index]!
         if (part.kind === 'text' && (!part.text.trim() || part.style?.role === 'divider')) continue
-        heading.disclosure = { size:parts.length - start, expanded }
+        heading.disclosure = { size:parts.length - start, expanded, ...(titleSize > 1 && { titleSize }) }
         boundary = parts.length
         return
       }

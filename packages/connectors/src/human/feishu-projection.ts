@@ -11,7 +11,7 @@ export type FeishuProjection = {
   labels: ReadonlyMap<string, string>
   text(value: string, style?: FeishuStyle): void
   separate(): void
-  beginDisclosure?(title: string, expanded: boolean): () => void
+  beginDisclosure?(title: () => void, expanded: boolean): () => void
   link(href: unknown, label: string, style?: FeishuStyle): void
   markdown(value: string, style?: FeishuStyle): void
   code(value: string, style?: FeishuStyle): void

@@ -40,10 +40,10 @@ function displayLabel(field: unknown) {
   return readable(value) ? value : ''
 }
 
-function panelTitle(node: Node) {
+function panelTitle(node: Node, visible: (value: unknown) => boolean) {
   const header = object(node.header) ? fields(node.header) : undefined
-  const expanded = node.expanded === true && displayLabel(header?.expandedTitle ?? header?.expanded_title)
-  return expanded || displayLabel(header?.title) || displayLabel(node.title) || displayLabel(node.header)
+  const expanded = node.expanded === true && (header?.expandedTitle ?? header?.expanded_title)
+  return [expanded, header?.title, node.title, node.header].find(visible)
 }
 
 function image(node: Node, out: FeishuProjection, style?: FeishuStyle, separate = false) {
@@ -53,18 +53,18 @@ function image(node: Node, out: FeishuProjection, style?: FeishuStyle, separate 
   if (!out.media(key, 'image', line(alt))) out.text(alt, style)
 }
 
-function cell(value: unknown, depth = 0): string {
+function cell(value: unknown, inline: (node: Node) => string, depth = 0): string {
   if (depth > 12) return ''
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
   if (typeof value === 'string') return value
-  if (Array.isArray(value)) return value.map(item => cell(item, depth + 1)).join('')
+  if (Array.isArray(value)) return value.map(item => cell(item, inline, depth + 1)).join('')
   if (!object(value)) return ''
-  if (markdownTags.has(value.tag)) return label(value, depth)
+  if (markdownTags.has(value.tag)) return inline(value)
   const node = fields(value)
-  return cell(node.data ?? node.text ?? content(node) ?? node.label ?? node.name, depth + 1)
+  return cell(node.data ?? node.text ?? content(node) ?? node.label ?? node.name, inline, depth + 1)
 }
 
-function table(node: Node, out: FeishuProjection) {
+function table(node: Node, out: FeishuProjection, inline: (node: Node) => string) {
   if (out.collecting || !array(node.columns) || !Array.isArray(node.rows)) return
   const columns = new Map<string, Node>()
   for (const field of node.columns) if (object(field) && nonblank(field.name)) columns.set(field.name, field)
@@ -80,7 +80,7 @@ function table(node: Node, out: FeishuProjection) {
     if (out.rich === 'styled' && field.data_type === 'lark_md') markdownColumns.push(index)
     return line(label(field.display_name ?? field.displayName)) || line(key)
   })
-  out.table(header, node.rows.filter(object).map(row => keys.map(key => cell(row[key]))), markdownColumns)
+  out.table(header, node.rows.filter(object).map(row => keys.map(key => cell(row[key], inline))), markdownColumns)
 }
 
 function styleOf(node: Node, parent?: FeishuStyle): FeishuStyle | undefined {
@@ -120,6 +120,17 @@ function codeText(node: Node) {
  * or media reference. Collection uses this same traversal for native keys. */
 export function projectFeishuCard(body: Node, target: FeishuProjection) {
   const visibility = {any:new WeakMap<object, boolean>(), text:new WeakMap<object, boolean>()}
+  function cellText(node: Node) {
+    let value = ''
+    const append = (text: string) => { value += text }
+    visit(node, 0, {
+      rich:false, labels:target.labels, text:append, code:append, markdown:append,
+      link(_href, text) { append(text) },
+      separate() { if (value && !value.endsWith('\n')) append('\n') },
+      media() { return true }, table() {}
+    }, undefined, true)
+    return value
+  }
   function listName(person: Node, out: FeishuProjection) {
     const name = displayLabel(person.user_name ?? person.name) || displayLabel(content(person) ?? person.text)
     if (name) return line(name)
@@ -178,7 +189,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
         if (out.rich === 'styled') out.text('───', {role:'divider'})
         else out.text('\n')
         return
-      case 'table': table(node, out); return
+      case 'table': if (!inline || out === target || out.probe) table(node, out, cellText); return
       case 'code_block': if (!out.collecting) out.code(codeText(node), style); return
       case 'code_span': {
         if (out.collecting) return
@@ -281,8 +292,13 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
       if (tag !== 'input' && array(node.options)) for (const option of node.options) {
         if (out.done) break
         if (!object(option)) continue
+        if (out.collecting) {
+          const nested = object(option.property) ? option.property : undefined
+          out.media(option.img_key ?? nested?.img_key ?? option.image_key ?? nested?.image_key, 'image')
+          continue
+        }
         const item = fields(option)
-        if (!out.collecting) caption(displayLabel(item.text))
+        caption(displayLabel(item.text))
         if (tag === 'select_img' && !out.done) image(item, out, action, true)
       }
       if (!out.collecting && !out.done) caption(displayLabel(node.description))
@@ -293,20 +309,21 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     let body: unknown
     let endDisclosure: (() => void) | undefined
     if (panel) {
-      const title = out.collecting ? '' : panelTitle(node)
+      const title = !out.collecting && panelTitle(node, value => visible(value, depth + 1, false, 'text'))
       if (title && out.probe) return out.probe.found()
       body = bodyElements(node, usable)
       if (title) {
-        if (out.beginDisclosure && array(body)) {
+        if (array(body)) {
           const divider = body.findIndex(item => object(item) && item.tag === 'collapse_divider')
           if (divider >= 0) {
             if (divider) block(body.slice(0, divider))
             body = body.slice(divider + 1)
           }
         }
+        const heading = () => next(title, { ...style, role:'title' }, true, false)
         out.separate()
-        if (out.beginDisclosure) endDisclosure = out.beginDisclosure(title, node.expanded === true)
-        else out.text(title, {role:'title'})
+        if (out.beginDisclosure) endDisclosure = out.beginDisclosure(heading, node.expanded === true)
+        else heading()
       }
     } else {
       block(node.header)
