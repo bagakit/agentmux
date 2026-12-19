@@ -15,6 +15,7 @@ import { scratchTopicsScope } from '../../../src/renderer/src/lib/scratch-topic-
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
 import { INBOX_CATEGORY_ID, INBOX_TITLE } from '@agentmux/core/spatial-graph'
+import { projectConversationTimeline } from '@agentmux/core/conversation'
 import { formatSpaceAddress } from '@agentmux/core/sharing'
 import '../../../src/renderer/src/styles/index.css'
 
@@ -33,8 +34,9 @@ const bindings = Object.fromEntries(topics.map((value, i) => { const spaceId = d
 const now = Date.now(), actor = (id, index, name) => {
   const { pendingInteraction: _pending, ...agent } = base
   const workspacePath = index === null ? project.path : topics[index].directoryPath
-  const status = { state: 'disconnected', source: 'native-hook', observedAt: now, detail: '原会话、历史与草稿仍保留。' }
-  return { ...agent, id, label: name, hostId: 'local', workspacePath, processState: 'interrupted', status,
+  const available = new URLSearchParams(location.search).get('proofMode') === 'selection-menu' && ['task2', 'task3', 'task4', 'task6'].includes(id)
+  const status = { state: available ? 'idle' : 'disconnected', source: 'native-hook', observedAt: now, detail: '原会话、历史与草稿仍保留。' }
+  return { ...agent, id, label: name, hostId: 'local', workspacePath, processState: available ? 'running' : 'interrupted', status,
     semanticStatus: { ...status, stateEnteredAt: now - 10000 + ({ task3: 9000, task2: 8000, task1: 7000, task5: 5000, task4: 4000, task6: 3000, task7: 2000, task8: 1000, task9: 500 }[id] ?? 0) },
     control: { ...agent.control, hostId: 'local', agentSessionId: 'canonical-' + id, run: { runId: 'private-run-' + id } } }
 }
@@ -45,6 +47,40 @@ api.scratch.listTopics = async () => topics
 api.workspaces.listBranches = async id => ({ kind: 'not-git-repository', workspaceId: id, branches: [] })
 const submissions = []
 if (new URLSearchParams(location.search).get('proofMode') === 'selection-menu') {
+  // Simulate the two read-only transport leaves. Core projects the source events,
+  // the Renderer reads and releases each window, and Derive queues a real task.
+  const answers = {
+    task2: '建议先开放只读预览。登录流程和设备列表已经联调完成，跨设备访问还缺一次过期凭据的验证。下一步补齐回归用例。',
+    task3: '建议暂缓开放。局域网内的发现和连接已通过测试，但设备离线后重新上线的场景尚未验证。明早可以补测。',
+    task4: '共同点：联调已完成，仍需补测异常路径。\n分歧：先开放只读预览 [1]，还是等离线重连通过再开放 [2]。\n尚待核实：预览日期 [9]。'
+  }
+  const nativeId = sid => 'native-' + sid
+  const turn = sid => 'turn-' + sid
+  const actorId = sid => sessions.find(session => session.control.agentSessionId === sid)?.id
+  api.sessions.inspectSubmission = async (_, key) => {
+    const { agentSessionId: sid, submissionId, expectedRun: run } = key
+    const actor = actorId(sid)
+    if (!answers[actor] || !submissions.some(input => input.id === actor && input.operation === submissionId)) return
+    return { agentSessionId: sid, run, admission: { submissionId }, nativeResult: {
+      state: 'completed', run, promptSubmissionId: submissionId, sourceId: JSON.stringify(['codex', nativeId(sid)]),
+      nativeSessionId: nativeId(sid), nativeTurnId: turn(sid), recordId: 'end-' + sid, observedAt: now,
+      correlation: { kind: 'native-ack', clientCorrelation: submissionId }
+    } }
+  }
+  api.conversation.readAgentConversation = async ({ agentSessionId: sid, hostId, processDetails }) => {
+    const text = answers[actorId(sid)]
+    const historyPage = { agentSessionId: sid, source: { providerId: 'codex', nativeSessionId: nativeId(sid) }, nextCursor: null,
+      items: text ? [{ id: 'final-' + sid, kind: 'assistant-message', turnId: turn(sid), messagePhase: 'final',
+        contentParts: [{ kind: 'text', text, contentEligibility: 'public' }] }] : [] }
+    const { scope, coverage, order, events, records } = projectConversationTimeline({ agentSessionId: sid, executionHostId: hostId, historyPage })
+    const items = events.map(event => ({ kind: 'item', item: { event, records: event.recordIds.map(id => records.find(r => r.id === id)) } })).reverse()
+    return { agentSessionId: sid, hostId, sourceHostId: hostId, scope, coverage, order: { ...order, direction: 'newest-first' },
+      items, processDetails, nextCursor: null, budgetBytes: 262144,
+      window: { id: 'view-' + sid, view: sid, replay: sid, itemCount: items.length, complete: true, revision: 1,
+        checkpoint: { frontier: { scope, cuts: [] } }, navigation: { older: null, newer: null }, outside: { older: null, newer: null } } }
+  }
+  api.conversation.releaseConversationView = async ({ hostId, agentSessionId, view }) =>
+    ({ hostId, sourceHostId: hostId, agentSessionId, viewId: 'view-' + view, released: true })
   useAppStore.setState({ sendQueuedAgentSteer: async (id, operation) => {
     const entry = useAppStore.getState().agentSteerQueues[id].find(item => item.operationId === operation)
     submissions.push({ id, text: entry.text, operation })

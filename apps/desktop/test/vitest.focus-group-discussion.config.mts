@@ -5,6 +5,9 @@ import { resolve, relative } from 'node:path'
 import base from './vitest.focus-project-appearance.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations = {
+  'wrong-reply-input': ['renderer/src/lib/focus-replies.ts', 'submissionId: input.operationId', "submissionId: 'unrelated'"],
+  'swap-reply-citations': ['renderer/src/components/FocusReplyPage.tsx', 'summary.sources[Number(part.slice(1, -1)) - 1]', 'summary.sources[0]'],
+  'omit-reply-material': ['renderer/src/components/AgentTaskAction.tsx', 'if (action.material) task =', 'if (false) task ='],
   'skip-selection-range': ['renderer/src/components/FocusContextCards.tsx', 'extend && anchor.current &&', 'false && anchor.current &&'],
   'copy-display-id': ['renderer/src/lib/focus-selection.ts', 'formatSessionAddress(agent.sid)', 'formatSessionAddress(agent.contextId)'],
   'keep-checked': ['renderer/src/components/FocusSelectionTools.tsx', 'event.preventDefault()\n      clear()', 'event.preventDefault()'],

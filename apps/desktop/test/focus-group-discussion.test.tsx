@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { agentCardConversationFixture } from './helpers/agent-card-conversation-fixture'
 import { getAmuxProtocolTemplate } from '@agentmux/core/amux-protocol'
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
 import { focusTaskHandoffNote, parseFocusHandoffNote } from '@agentmux/core/focus-task-guidance'
@@ -64,7 +65,7 @@ beforeEach(async () => {
     layouts: Object.fromEntries(config.workspaces.map(workspace => [workspace.id, createWorkspaceLayout(workspace.id === SCRATCH_WORKSPACE_ID ? 'mote-group' : 'group-' + workspace.id,
       Object.values(tabs).filter(tab => tab.workspaceId === workspace.id).map(tab => tab.id))])),
     scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: { scope: scratchTopicsScope(scratchWorkspace), revision: 1, reading: false, error: null, topics: [mote] } },
-    mainSurface: 'agents', agentNames: {}, timelines: {}, spaceZoneBindings: {}, topicCategories: [],
+    mainSurface: 'agents', agentNames: {}, timelines: {}, spaceZoneBindings: {}, topicCategories: [], focusQueryRounds: [],
     agentComposerDrafts: { first: 'Original task draft', 'main-ui': 'Original Mote draft' }, agentSteerQueues: {},
     agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } },
     sendQueuedAgentSteer: vi.fn().mockResolvedValue(undefined) })
@@ -1129,3 +1130,117 @@ it('stays on the current workface when opening a prepared Launcher cannot resolv
   expect(useAppStore.getState().tabs).toBe(prepared.tabs)
   host.remove()
 })
+async function replyFixture() {
+  const source = (sid: string) => ({ providerId: 'codex', nativeSessionId: 'native-' + sid })
+  const bridge = await agentCardConversationFixture(control => source(control.agentSessionId))
+  const client = bridge.clientFor('local')
+  const history = vi.fn<typeof client['readSessionHistoryPage']>(async sid => ({
+    agentSessionId: sid, source: source(sid), nextCursor: null, changesCursor: 'original-card-source-cut', items: [
+      { id: 'answer-' + sid, turnId: 'turn-' + sid, kind: 'assistant-message' as const, messagePhase: 'final' as const,
+        contentParts: [{ kind: 'text' as const, contentEligibility: 'public' as const, text: sid === 'core-second' ? 'Check availability [1] and cost [2]. Unknown [9].' : 'Evidence from ' + sid }] },
+      { id: 'decoy', turnId: 'unrelated', kind: 'assistant-message' as const, messagePhase: 'final' as const,
+        contentParts: [{ kind: 'text' as const, contentEligibility: 'public' as const, text: 'Unrelated later turn' }] }
+    ]
+  }))
+  const inspect = vi.spyOn(api.sessions, 'inspectSubmission').mockImplementation(async (_, key) => {
+    if (key.kind !== 'prompt') return null
+    const sid = key.agentSessionId, run = key.expectedRun, submissionId = key.submissionId
+    if (!Object.values(useAppStore.getState().agentSteerQueues).some(queue =>
+      queue.some(entry => entry.operationId === submissionId && entry.directInputControl?.agentSessionId === sid))) return null
+    return { agentSessionId: sid, run, admission: { operationId: submissionId, submissionId, startByte: 0, endByte: 9 },
+      nativeResult: { state: 'completed', run, promptSubmissionId: submissionId,
+        sourceId: JSON.stringify(['codex', source(sid).nativeSessionId]), nativeSessionId: source(sid).nativeSessionId,
+        nativeTurnId: 'turn-' + sid, observedAt: 1, recordId: 'end', correlation: { kind: 'native-ack', clientCorrelation: submissionId } } }
+  })
+  client['readSessionHistoryPage'] = history
+  client['nativeHistoryChangesPage'] = async sid => ({ hostId: 'local', agentSessionId: sid, source: source(sid), items: [],
+    checkpoint: { agentSessionId: sid, source: source(sid), cursor: 'original-card-source-cut' }, more: false })
+  client['readConversationNativeRecord'] = async (sid, _, recordId) => (await history(sid, {})).items.find(item => item.id === recordId)!
+  await selectCrossProjectAgents()
+  await editQuery(await queryEditor(), 'Where are the risks?')
+  await click('.focus-workspace-stage .derive-recipient__actions button')
+  expect(inspect).not.toHaveBeenCalled()
+  await click('.focus-workspace-stage .derive-recipient__actions button:nth-child(2)')
+  return { history, inspect }
+}
+
+async function waitReplies(check: () => void) {
+  const deadline = Date.now() + 6000
+  for (;;) {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
+    try { check(); return } catch (error) { if (Date.now() >= deadline) throw error }
+  }
+}
+
+it('Focus replies pair only the exact turns, compare, revisit, then follow up only with one author', async () => {
+  const { inspect } = await replyFixture()
+  const round = () => useAppStore.getState().focusQueryRounds[0]!
+  await waitReplies(() => expect(document.querySelector('.focus-replies')?.textContent).toContain('2 of 2 replied'))
+  expect(inspect).toHaveBeenCalledTimes(2)
+  expect(document.querySelector('.focus-replies')!.textContent).not.toContain('Unrelated later turn')
+  const first = round()
+  expect(first.recipients.map(r => r.input?.operationId)).toEqual(['first', 'other'].map(id =>
+    useAppStore.getState().agentSteerQueues[id]![0]!.operationId))
+  await click('.focus-replies__tabs button:nth-child(2)')
+  await click('.focus-replies li:first-child input')
+  await click('.focus-replies li:last-child input')
+  await click('.focus-replies__actions button:nth-child(2)')
+  expect(document.querySelectorAll('.focus-replies__compare section')).toHaveLength(2)
+  expect(document.querySelector('.focus-replies__compare')!.textContent).toContain('Evidence from core-other')
+  await click('[aria-label="Back to replies"]')
+  expect(document.querySelectorAll('.focus-replies li')).toHaveLength(0)
+  await click('.focus-replies__actions button:first-child')
+  await click('[aria-label="Close replies"]')
+  const persist = useAppStore.persist.getOptions()
+  const state = useAppStore.getState()
+  const saved = JSON.parse(JSON.stringify(persist.partialize!(state)))
+  expect(JSON.stringify(saved.focusQueryRounds)).not.toContain('Evidence from')
+  const restored = persist.merge!(saved, { ...state, focusQueryRounds: [] }).focusQueryRounds
+  expect(restored).toEqual(state.focusQueryRounds)
+  await act(async () => useAppStore.setState({ focusQueryRounds: restored }))
+  inspect.mockResolvedValue(null)
+  await click('[aria-label="Query history"]')
+  await waitReplies(() => expect(document.querySelector('.focus-replies')?.textContent).toContain('2 of 2 replied'))
+  expect(document.querySelector('.focus-replies em')).toBeNull()
+  await click('.focus-replies li:first-child .focus-replies__row')
+  await click('.focus-replies__actions button')
+  await editQuery(document.querySelector<HTMLTextAreaElement>('[aria-label="Follow-up question"]')!, 'What is the mitigation?')
+  await click('.focus-replies__actions button')
+  expect(round()).toMatchObject({ parent: first.id, text: 'What is the mitigation?', recipients: [{ agent: { sid: 'core-first' } }] })
+  expect(useAppStore.getState().agentSteerQueues.first!.map(row => row.text)).toEqual(['Where are the risks?', 'What is the mitigation?'])
+  expect(useAppStore.getState().agentSteerQueues.other).toHaveLength(1)
+  await click('.focus-replies__nav button')
+  expect(document.querySelector('.focus-replies__question')?.textContent).toBe(first.text)
+  await click('[aria-label="Close replies"]')
+}, 16000)
+
+it('Focus replies derive a cited summary through an existing Agent and resolve only original numbered sources', async () => {
+  const { inspect } = await replyFixture()
+  await waitReplies(() => expect(document.querySelector('.focus-replies')?.textContent).toContain('2 of 2 replied'))
+  await click('.focus-replies__actions button:last-child')
+  expect(document.querySelector('.reply-material')?.textContent).toContain('Evidence from core-first')
+  expect(existingField()).toBeTruthy()
+  await chooseField(existingField(), JSON.stringify(['local', 'core-second']))
+  await editQuery(document.querySelector<HTMLTextAreaElement>('.agent-task-review textarea')!, 'Compare costs and cite every source.')
+  await submitTask()
+  const state = useAppStore.getState()
+  const entry = state.agentSteerQueues.second?.[0]
+  expect(entry?.text).toContain('Compare costs and cite every source.')
+  expect(entry?.text).toContain('Where are the risks?')
+  expect(entry?.text).toContain('Evidence from core-first')
+  expect(entry?.text).toContain('Evidence from core-other')
+  expect(entry?.text).not.toContain('Unrelated later turn')
+  expect(state.focusQueryRounds[0]?.summary?.recipient.input?.operationId).toBe(entry!.operationId)
+  await waitReplies(() => expect(document.querySelectorAll('.focus-digest button.reply-link')).toHaveLength(2))
+  expect(inspect).toHaveBeenCalledTimes(3)
+  expect(document.querySelector('.focus-digest [role="status"]')?.textContent).toContain('missing or unavailable')
+  await click('[aria-label="View source [2]"]')
+  expect(document.querySelector('.focus-replies__compare p')?.textContent).toBe('Evidence from core-other')
+  const reveal = vi.fn()
+  await act(async () => useAppStore.setState({ revealConversationItem: reveal }))
+  await click('.focus-replies__compare .reply-link')
+  expect(reveal).toHaveBeenCalledWith({ hostId: 'local', agentSessionId: 'core-other',
+    source: { kind: 'native', providerId: 'codex', nativeSessionId: 'native-core-other', recordId: 'answer-core-other' } }, 'local')
+  await click('[aria-label="Back to replies"]')
+  await click('[aria-label="Close replies"]')
+}, 16000)
