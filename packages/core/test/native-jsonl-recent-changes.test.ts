@@ -78,6 +78,18 @@ it('recognizes split and escaped hints, reports oversized candidates and resumes
   expect(next.reader.recentChangesClipped).toBe(false)
 })
 
+it('distinguishes text from an oversized escaped field split between read blocks in a single pass', async () => {
+  const body = 'x'.repeat(5 * MiB)
+  const unrelated = JSON.stringify({ text: body + '\u001b[0m usage {"usage":900}' })
+  const suffix = '75sa\\u0067e":8}\n'
+  const pad = ' '.repeat(128 * 1024 - suffix.length - 1)
+  const data = row(1) + unrelated + '\n' + row(2) + '{"image":"' + body + '","\\u00' + suffix + pad + '\n'
+  const { reader, budget } = await (await fixture(data)).open()
+  expect(await scan(reader, 16 * MiB)).toEqual([null, { usage: 2 }, { usage: 1 }])
+  expect(reader.recentChangesClipped).toBe(false)
+  expect(budget.bytesRead).toBe(Buffer.byteLength(data))
+})
+
 it('never advances across unfinished data, even if the tail has no boundary inside the budget', async () => {
   const source = await fixture(row(1))
   const { reader } = await source.open()

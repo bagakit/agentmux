@@ -91,6 +91,33 @@ it('keeps legacy counter baselines separate from response evidence across resets
   await expect(sample(lease.signal)).resolves.toMatchObject({ sources: 0, outputTokens: 0, partial: true })
 })
 
+it('ignores last-response echoes but breaks a cumulative interval on an explicit bad count', async () => {
+  const path = join(codex, 'rollout-echo.jsonl')
+  const echo = { type: 'event_msg', timestamp: stamp(-4000),
+    payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 20, output_tokens: 900 } } } }
+  await writeFile(path, jsonl(header('counter'), legacy(-5000, 10), echo, legacy(-3000, 17)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 7, reports: 1, partial: false })
+  await appendFile(path, jsonl(legacy(-2000, -1), legacy(-1000, 1000), legacy(0, 1003)))
+  await expect(sample(lease.signal)).resolves.toMatchObject({ outputTokens: 10, reports: 2, partial: true })
+})
+
+it('preserves a live counter across oversized tool output containing terminal escapes and quoted receipts', async () => {
+  const path = join(codex, 'rollout-tool.jsonl')
+  const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
+  await writeFile(path, jsonl(header('counter'), legacy(-3000, 1)))
+  await sample(lease.signal)
+  const output = 'x'.repeat(5 * 1024 * 1024) + '\u001b[0m token_count ' + JSON.stringify(response(-2000, 'copy', 800))
+  const append = jsonl({ type: 'response_item', payload: { type: 'function_call_output', call_id: 'one', output } },
+    legacy(-1000, 3001))
+  await appendFile(path, append)
+  const warm = await sample(lease.signal)
+  expect(warm).toMatchObject({ outputTokens: 3000, reports: 1, sources: 1, partial: false })
+  expect(reads.mock.calls[1]![1]!.bytesRead).toBeLessThan(Buffer.byteLength(append) + 4096)
+  const cold = new AbortController()
+  try { expect(await sample(cold.signal)).toEqual(warm) }
+  finally { cold.abort() }
+})
+
 it('only commits complete appends, reopens replacement files and releases every directory lease', async () => {
   const path = join(codex, 'rollout-live.jsonl'), other = join(root, 'replacement')
   await writeFile(path, jsonl(header('source'), response(-2000, 'a', 10)) + jsonl(response(-1000, 'b', 8)).slice(0, -1))
