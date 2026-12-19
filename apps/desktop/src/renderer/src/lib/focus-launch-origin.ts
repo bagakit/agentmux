@@ -1,3 +1,4 @@
+import { byId, hostIndex } from './observation-index'
 import { projectCatalog, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import { isMoteDirectoryEntry, SCRATCH_WORKSPACE_ID, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
 import { workspaceProjectId } from '@agentmux/host/workspace-projects'
@@ -60,20 +61,7 @@ function indexGraph(graph: AgentMuxSpatialGraph) {
 // Index only immutable Core and Host observations. Names, drafts and Session activity
 // do not invalidate these lookups or require rebuilding the location picker.
 const graphIndexes = new WeakMap<AgentMuxSpatialGraph, ReturnType<typeof indexGraph>>()
-function byId<T extends { id: string }>() {
-  const indexes = new WeakMap<readonly T[], Map<string, T>>()
-  return (items: readonly T[]) => {
-    let index = indexes.get(items)
-    if (!index) {
-      index = new Map(items.map(item => [item.id, item]))
-      indexes.set(items, index)
-    }
-    return index
-  }
-}
-
 const workspaceIndex = byId<WorkspaceRecord>()
-const hostIndex = byId<AppConfig['hosts'][number]>()
 const snapshotIndex = byId<ScratchTopicSnapshot>()
 
 export function focusLaunchGraph(graph: AgentMuxSpatialGraph) {

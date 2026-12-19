@@ -11,7 +11,8 @@ export const registeringSourceProject = (request: SourceFolderRequest) => regist
 /** A menu click recovers an unknown admission read-only. Only a separate, explicit
  * registration action can submit the same directory after a fresh witness check. */
 export async function openSourceDirectoryProject(workspace: WorkspaceRecord | undefined, target: SourceFolderRequest['target'],
-  path: string, name: string, current: () => boolean, recovery?: { request: SourceFolderRequest; register: boolean }) {
+  path: string, name: string, current: (reference?: SourceFilesLocator['mount']['reference']) => boolean,
+  recovery?: { request: SourceFolderRequest; register: boolean }) {
   const { hostId } = target
   const runtimeId = 'reference' in target ? target.reference.runtimeId : target.expectedRuntimeId
   const key = sourceProjectKey(runtimeId, path)
@@ -23,7 +24,7 @@ export async function openSourceDirectoryProject(workspace: WorkspaceRecord | un
   if (prior && registering.has(prior)) throw Error('This project is still being registered. Its folder will stay open.')
   const result = await api.sourceFiles.resolve(target, { kind: 'directory', path,
     ...(prior ? { expectedResource: prior.packet.directory } : {}) })
-  if (!current() || held() !== prior) return
+  if (!current(result.status === 'located' ? result.locator.mount.reference : undefined) || held() !== prior) return
   const replace = (request: SourceFolderRequest, next?: SourceFolderRequest) => useAppStore.setState(state => {
     if (state.sourceFilesInputs.folderRequests[key] !== request) return state
     const folderRequests = { ...state.sourceFilesInputs.folderRequests }
@@ -75,7 +76,7 @@ export async function openSourceDirectoryProject(workspace: WorkspaceRecord | un
       throw Error('The original project registration is unconfirmed. Check its saved directory in Files.')
     // The original registration receipt already names the exact Space and Zone.
     // No second catalog or Files read is required for navigation.
-    if (current() && held() === pending) open({ hostId, reference: receipt.reference, zoneId: receipt.zoneId, workspaceId: receipt.workspaceId },
+    if (current(receipt.reference) && held() === pending) open({ hostId, reference: receipt.reference, zoneId: receipt.zoneId, workspaceId: receipt.workspaceId },
       receipt.resource.projectRootPath)
     replace(pending)
   } catch (cause) {

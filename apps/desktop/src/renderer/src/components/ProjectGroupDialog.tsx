@@ -1,3 +1,4 @@
+import { hostIndex } from '../lib/observation-index'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { TextInput } from '@agentmux/client-ui/input'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -10,7 +11,7 @@ import type { AgentMuxProjectGroupFact } from '@agentmux/core/control'
 import type { GitProjectIdentityResult } from '../../../shared/git-contracts'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { useAppStore } from '../store'
-import { projectGroupsFor, projectGroupMember, type GroupProject } from '../lib/cross-device-project-groups'
+import { groupProjectsById, projectMemberships, projectGroupMember, type GroupProject } from '../lib/cross-device-project-groups'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
@@ -18,10 +19,10 @@ const ThemeObjectLinkIcon = semanticIconComponent('object.link')
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
 
 
-export function ProjectGroupDialog({ projects, onOpen, seed, editing, related, observations, onClose }: {
-  onOpen(project: GroupProject): Promise<void>
+export function ProjectGroupDialog({ projects, seed, pending, editing, related, observations, onClose }: {
   projects: readonly GroupProject[]
   seed?: string | undefined
+  pending?: GroupProject | undefined
   editing?: AgentMuxProjectGroupFact | undefined
   related: ReadonlyMap<string, string[]>
   observations: ReadonlyMap<string, GitProjectIdentityResult>
@@ -31,9 +32,16 @@ export function ProjectGroupDialog({ projects, onOpen, seed, editing, related, o
   const hosts = useAppStore(state => state.config?.hosts)
   const save = useAppStore(state => state.saveProjectGroup)
   const displayPath = usePathDisplay()
+  const projectsById = useMemo(() => {
+    const byId = groupProjectsById(projects)
+    if (pending) byId.set(pending.id, pending)
+    return byId
+  }, [projects, pending])
+  const hostsById = hosts ? hostIndex(hosts) : undefined
   const [groupId] = useState(() => editing?.groupId ?? mintObjectId())
-  const [name, setName] = useState(editing?.name ?? projects.find(project => project.id === seed)?.name ?? '')
+  const [name, setName] = useState(() => editing?.name ?? (seed && projectsById.get(seed)?.name) ?? '')
   const [selected, setSelected] = useState(editing?.projectIds ?? (seed ? [seed] : []))
+  const selectedIds = useMemo(() => new Set(selected), [selected])
   const [busy, setBusy] = useState(false)
   // A thrown save failure and an applied save whose durability is unconfirmed are different facts.
   const [failure, setFailure] = useState<string | null>(null)
@@ -41,20 +49,19 @@ export function ProjectGroupDialog({ projects, onOpen, seed, editing, related, o
   const ownerDocument = useWorkbenchDocument()
   // Capture before the mounted input takes autofocus; the opening callback is already too late.
   const opener = useRef(ownerDocument.activeElement as HTMLElement | null), content = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null)
-  const suggested = new Set(seed ? related.get(seed) ?? [] : [])
-  const members = useMemo(() => [...new Set([...projects.map(project => project.id), ...editing?.projectIds ?? []])]
-    .sort((a, b) => Number(suggested.has(b)) - Number(suggested.has(a)))
-    .map(id => ({ id, ...projectGroupMember(id, projects) })), [projects, editing, seed, related])
+  const memberships = useMemo(() => projectMemberships(groups.filter(group => group.groupId !== groupId)), [groups, groupId])
+  const suggested = useMemo(() => new Set(seed ? related.get(seed) : []), [seed, related])
+  const members = useMemo(() => {
+    const ids = [...new Set([...projectsById.keys(), ...editing?.projectIds ?? []])]
+    return [...ids.filter(id => suggested.has(id)), ...ids.filter(id => !suggested.has(id))]
+      .map(id => ({ id, ...projectGroupMember(id, projectsById) }))
+  }, [projectsById, editing, suggested])
   async function submit() {
     setBusy(true); setFailure(null)
     try {
-      const result = await save({ groupId, name, projectIds: selected })
+      const result = await save({ groupId, name, projectIds: selected }, pending?.original)
       if (result.diskDurability !== 'confirmed') { setUnconfirmed(`Group applied. Saving is unconfirmed: ${result.reason ?? 'The Core save acknowledgement is unavailable.'} Retry saving this same group.`); return }
       setUnconfirmed(null)
-      if (!editing) {
-        const member = projects.find(project => selected.includes(project.id))
-        if (member) await onOpen(member)
-      }
       onClose()
     } catch (error) { setFailure(presentError(error)) }
     finally { setBusy(false) }
@@ -74,19 +81,19 @@ export function ProjectGroupDialog({ projects, onOpen, seed, editing, related, o
           <label className="confirmation-dialog__field project-group-dialog__name">Group name<TextInput ref={input} value={name} disabled={busy} onChange={event => setName(event.target.value)} placeholder="Group name" /></label>
           <div className="project-group-dialog__members" aria-label="Choose group members">
             {members.map(member => {
-              const memberships = projectGroupsFor(groups, member.id).filter(group => group.groupId !== groupId)
-              const hostLabel = member.project?.deviceLabel ?? hosts?.find(host => host.id === member.hostId)?.label ?? member.hostId ?? 'Device unconfirmed'
+              const otherGroups = memberships.get(member.id)
+              const hostLabel = member.project?.deviceLabel ?? hostsById?.get(member.hostId ?? '')?.label ?? member.hostId ?? 'Device unconfirmed'
               const observation = observations.get(member.id)
-              const note = memberships.length ? `Also in ${memberships.map(group => group.name).join(', ')}` : !member.project ? 'Registration unavailable · original member retained' : suggested.has(member.id) ? 'Related Git project' : observation?.kind === 'unavailable' ? 'Git association unconfirmed' : undefined
+              const note = otherGroups ? `Also in ${otherGroups.map(group => group.name).join(', ')}` : !member.project ? 'Registration unavailable · original member retained' : suggested.has(member.id) ? 'Related Git project' : observation?.kind === 'unavailable' ? 'Git association unconfirmed' : undefined
               const path = displayPath(member.path, member.hostId ?? undefined)
               return <label key={member.id} className="project-group-dialog__member" title={`${member.name}\n${hostLabel}\n${path}`}>
-                <input type="checkbox" checked={selected.includes(member.id)} disabled={busy}
+                <input type="checkbox" checked={selectedIds.has(member.id)} disabled={busy}
                   onChange={event => setSelected(previous => event.target.checked ? [...previous, member.id] : previous.filter(id => id !== member.id))} />
                 <span><strong>{member.name}</strong><small>{hostLabel} · {path}</small>{note ? <small className="project-group-dialog__note">{note}</small> : null}</span>
               </label>
             })}
           </div>
-          {projects.length === 0 ? <p>No registered Projects. Open Folders first.</p> : null}
+          {projectsById.size === 0 ? <p>No registered Projects. Open Folders first.</p> : null}
           {unconfirmed ? <p role="status" className="project-group-dialog__unconfirmed">{unconfirmed}</p> : null}
           {failure ? <p role="alert" className="surface-inline-error">{failure}</p> : null}
           <footer><Button className="confirmation-dialog__cancel" disabled={busy} onClick={onClose}>Cancel</Button>

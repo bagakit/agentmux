@@ -7,7 +7,7 @@ import { independentDirectoryReader, retryWorkspaceDirectory } from '../lib/sour
 import type { SourceFilesResolution } from '../../../shared/source-files'
 import { openSourceDirectoryProject, registeringSourceProject, sourceProjectKey } from '../lib/source-directory-project'
 import type { SourceFolderRequest } from '../lib/source-files-workbench'
-import { chooseWorkspaceDirectory, useAppStore, watchFileNavigation } from '../store'
+import { beginDeviceNavigation, chooseWorkspaceDirectory, useAppStore } from '../store'
 import { useWorkbenchWindowDocument } from '../lib/workbench-document'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { SurfaceState } from './SurfaceState'
@@ -155,7 +155,7 @@ function ProjectRegistration({ folder, workspace }: { folder: SourceFolderReques
   const registering = registeringSourceProject(folder)
   const register = checked === folder
   async function resume() {
-    const navigation = watchFileNavigation()
+    const navigation = beginDeviceNavigation()
     setBusy(true)
     setError(undefined)
     try {

@@ -1,3 +1,4 @@
+import { hostIndex } from '../lib/observation-index'
 import { navigationProjectId } from '../lib/inbox-navigation'
 import { type ProjectDisclosure } from './ProjectRailGroups'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
@@ -8,7 +9,7 @@ import { useHostConnectionHint } from './HostConnectionTooltip'
 import { hostIdentityProjection } from '../lib/region-execution-host'
 import type { AgentMuxProjectGroupFact, TopicCategory } from '@agentmux/core/control'
 import { spaceMountKey } from '../../../shared/space-mount'
-import { originalGroupFolder, projectGroupsFor, type GroupProject } from '../lib/cross-device-project-groups'
+import { originalGroupFolder, type GroupProject } from '../lib/cross-device-project-groups'
 import { useGitProjectAssociations } from '../hooks/useGitProjectAssociations'
 import { ProjectGroupDialog } from './ProjectGroupDialog'
 import { ProjectGroupsTree } from './ProjectGroupsTree'
@@ -78,10 +79,9 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const toggleProjectGroup = useAppStore((state) => state.toggleProjectGroup)
   const pinnedItems = useAppStore((state) => state.pinnedItems)
   const icons = useAppStore((state) => state.spaceObjectIcons)
-  const projectGroups = useAppStore(state => state.projectGroups)
   const dissolveProjectGroup = useAppStore(state => state.dissolveProjectGroup)
   const [folderHost, setFolderHost] = useState<{ hostId: string; label: string } | null>(null)
-  const [groupDialog, setGroupDialog] = useState<{ seed?: string; editing?: AgentMuxProjectGroupFact } | null>(null)
+  const [groupDialog, setGroupDialog] = useState<{ seed?: string; pending?: GroupProject; editing?: AgentMuxProjectGroupFact } | null>(null)
   const [dissolveRequest, setDissolveRequest] = useState<AgentMuxProjectGroupFact | null>(null)
   const [dissolving, setDissolving] = useState(false)
   const [dissolveIssue, setDissolveIssue] = useState<string | null>(null)
@@ -96,7 +96,19 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     iconInvoker.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setIconTarget(target)
   }
-  const sourceFolders = useSourceFolderNavigation(query, { remove: setRemoveRequest, group: seed => setGroupDialog({ seed }) })
+  const mesh = useSpaceMesh(visible)
+  function startGroupAction(action: NonNullable<typeof groupDialog> | { dissolve: AgentMuxProjectGroupFact }) {
+    // An earlier Mesh lookup cannot take the editor back, even after this dialog closes.
+    mesh.cancelGrouping()
+    if ('dissolve' in action) {
+      setDissolveIssue(null)
+      setDissolveRequest(action.dissolve)
+    } else setGroupDialog(action)
+  }
+  const sourceFolders = useSourceFolderNavigation(query, {
+    remove: setRemoveRequest,
+    group: (seed, pending) => pending ? setGroupDialog({ seed, pending }) : startGroupAction({ seed })
+  })
   const filtering = Boolean(query.trim())
   const treeRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -129,33 +141,33 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     setProjectEditor(target)
   }
   const associations = useGitProjectAssociations(projects, config?.hosts, visible)
-  const mesh = useSpaceMesh(visible)
   const devices = useMemo(() => spaceDeviceDirectory(config?.hosts ?? [],
-    [...new Set(['local', ...projectsByHost.keys()])], mesh.devices ?? [], sourceFolders.byHost),
-    [config?.hosts, mesh.devices, sourceFolders.byHost, projectsByHost])
+    [...new Set(['local', ...projectsByHost.keys()])], mesh.devices ?? [], sourceFolders),
+    [config?.hosts, mesh.devices, sourceFolders.byHost, sourceFolders.originals, sourceFolders.memberships, projectsByHost])
+  const hosts = config && hostIndex(config.hosts)
   const groupProjects = useMemo<GroupProject[]>(() => {
     const labels = new Map(devices.map(device => [device.runtimeId, device.label]))
     return [...projects, ...Array.from(sourceFolders.originals.values(), project => {
       const runtime = project.original!.target.reference.runtimeId
       const carrier = project.original!.target.hostId
-      const deviceLabel = labels.get(runtime) ?? config?.hosts.find(host => host.id === carrier)?.label
+      const deviceLabel = labels.get(runtime) ?? hosts?.get(carrier)?.label
       return { ...project, deviceLabel: deviceLabel ?? 'Device · ' + runtime.slice(0, 8) }
     })]
-  }, [devices, projects, sourceFolders.originals, config?.hosts])
+  }, [devices, projects, sourceFolders.originals, hosts])
   const folderSections = useMemo(() => {
     const contexts = new Map(devices.flatMap(device => device.hostIds.map(id => [id, device.context] as const)))
     return new Map(Array.from(contexts, ([hostId, context]) => {
       const entries = projectsByHost.get(hostId) ?? []
       return [hostId, {
         hostId, context, key: folderSectionKey(hostId),
-        label: hostIdentityProjection(hostId, config?.hosts.find(host => host.id === hostId)).label,
+        label: hostIdentityProjection(hostId, hosts?.get(hostId)).label,
         projects: entries, workspaces: entries.flatMap(entry => entry.workspaces)
       }] as const
     }))
-  }, [config?.hosts, devices, projectsByHost])
+  }, [hosts, devices, projectsByHost])
 
   const removeDevice = removeRequest && (groupProjects.find(project => project.id === removeRequest.id)?.deviceLabel
-    ?? config?.hosts.find(host => host.id === removeRequest.hostId)?.label)
+    ?? hosts?.get(removeRequest.hostId)?.label)
   const activeWorkspace = useMemo(() => originalSpaceWorkspace(useAppStore.getState(), activeWorkspaceId, currentCoreSpatialGraph()),
     [config, activeWorkspaceId, workbenchSpaceSelection, sourceInputs])
   // 密度是看法不是数据：缺席即默认档，读处一律 `?? 'default'`，不改树结构/归属/选中/滚动位置。
@@ -272,7 +284,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         sessionCount > 0 && `${sessionCount} ${sessionCount === 1 ? 'session' : 'sessions'}`,
         rowStateLabel
       ].filter(Boolean).join(' · ')
-      const memberships = projectGroupsFor(projectGroups, project.id)
+      const memberships = sourceFolders.memberships.get(project.id) ?? []
       const groupNames = memberships.map(group => group.name).join(', ')
       const related = associations.related.get(project.id) ?? []
       const active = project.id === activeProjectId && (!match.workspaceId || match.workspaceId === activeWorkspace?.id)
@@ -282,7 +294,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         ? projectTarget(folder, match.workspaceId) : { preferred: undefined, branch: null, sourceFacts: [], originalSource: undefined }
       const category = overview?.category
       const managed = category?.categoryId !== undefined ? category : undefined
-      const canEdit = managed && managed.hostId === 'local' && config?.hosts.some(host => host.id === managed.hostId && host.kind === 'local')
+      const canEdit = managed && managed.hostId === 'local' && hosts?.get(managed.hostId)?.kind === 'local'
       const overviewActive = !!overview && overviewId === project.id
       const launcherDestination = !!scratch && activeWorkspaceId === scratch.id && navigationProject === project.id &&
         navigationProject !== workbenchSpaceSelection?.spaceId
@@ -309,7 +321,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
           navigationId={project.id} parentId={parentKey}
           projectId={project.id} onChangeIcon={!managed || canEdit ? changeIcon : undefined}
           {...(canEdit ? { onRename: () => editTopicProject(managed) } : {})}
-          {...(folder ? { onRemove: () => setRemoveRequest(folder), onGroupProjects: () => setGroupDialog({ seed: project.id }) } : {})}
+          {...(folder ? { onRemove: () => setRemoveRequest(folder), onGroupProjects: () => startGroupAction({ seed: project.id }) } : {})}
           data-project-group-reference={memberships.length ? memberships.map(group => group.groupId).join(' ') : undefined}
           detail={(memberships.length ? 'In ' + groupNames + '\n' : '') + countTitle}
           data-project-entry-space={!folder ? project.id : undefined}
@@ -323,9 +335,9 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
           accessory={<>{folder && topics}{related.length > 0 ? <IconButton type="button" className="project-association"
             aria-label={`Related projects for ${project.name}`} title={`Related Git projects\n${related.map(id => {
               const candidate = projects.find(candidate => candidate.id === id)!
-              return `${candidate.name} · ${config?.hosts.find(host => host.id === candidate.hostId)?.label ?? candidate.hostId} · ${displayPath(candidate.repoPath, candidate.hostId)}`
+              return `${candidate.name} · ${hosts?.get(candidate.hostId)?.label ?? candidate.hostId} · ${displayPath(candidate.repoPath, candidate.hostId)}`
             }).join('\n')}\nSame Git origin; grouping is optional`}
-            onClick={() => setGroupDialog({ seed: project.id })}><ThemeObjectLinkIcon size={13} /></IconButton> : null}</>}
+            onClick={() => startGroupAction({ seed: project.id })}><ThemeObjectLinkIcon size={13} /></IconButton> : null}</>}
         >
           {sourceFacts.length > 1 ? <div aria-label={`Original Source occurrences for ${project.name}`}>
             {sourceFacts.map(fact => {
@@ -357,7 +369,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     const foldersCollapsed = !filtering && collapsedProjectGroups[section.key] === true
     const sourceProjectCount = [hostId, ...linked?.opened ?? []].reduce((count, route) => count + (sourceFolders.byHost.get(route)?.size ?? 0), 0)
     return <nav className="project-list host-folders" aria-label={`${section.label} Projects · ${section.hostId}`} key={section.hostId} data-folder-host={section.hostId}>
-      <ConfiguredDeviceHeader actions={meshAction} hostId={section.hostId} label={section.label} navigationId={section.key} count={section.projects.length + sourceProjectCount + (linked?.catalog?.entries.length ?? 0)} icon={section.hostId !== 'local' ? <HostBadge context="Host" compact suppressTooltip host={hostIdentityProjection(section.hostId, config?.hosts.find(host => host.id === section.hostId))} /> : <HostIcon kind="local" size={14} />}
+      <ConfiguredDeviceHeader actions={meshAction} hostId={section.hostId} label={section.label} navigationId={section.key} count={section.projects.length + sourceProjectCount + (linked?.catalog?.entries.length ?? 0)} icon={section.hostId !== 'local' ? <HostBadge context="Host" compact suppressTooltip host={hostIdentityProjection(section.hostId, hosts?.get(section.hostId))} /> : <HostIcon kind="local" size={14} />}
         expanded={!foldersCollapsed} filtering={filtering} onToggle={() => toggleProjectGroup(section.key)}
         openHome={() => openHostHome(section.hostId)}
         createLabel={section.hostId === 'local' ? 'Open Folder' : `Open Folder on ${section.label}`} onCreate={async () => { if (section.hostId === 'local') await chooseFolder(); else setFolderHost({ hostId: section.hostId, label: section.label }) }}
@@ -377,7 +389,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     <aside className="sidebar project-rail" {...(railDensity !== 'default' ? { 'data-rail-density': railDensity } : {})}>
       <header className="project-rail-titlebar">
         <SidebarToggleChrome />
-        <SpaceCreateMenu onOpenFolder={chooseFolder} onCreateTopicProject={scratch ? () => editTopicProject('create') : undefined} onCreateProjectGroup={() => setGroupDialog({})} />
+        <SpaceCreateMenu onOpenFolder={chooseFolder} onCreateTopicProject={scratch ? () => editTopicProject('create') : undefined} onCreateProjectGroup={() => startGroupAction({})} />
       </header>
       <div className="space-tree-search">
         <ThemeActionSearchIcon size={13} aria-hidden="true" />
@@ -411,7 +423,8 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         <SpaceFolderImages mesh={mesh} filtering={filtering}>
           <ProjectGroupsTree projects={groupProjects} onOpen={openProject} query={query} activeProjectId={selectedProjectId}
             visible={visible}
-            onCreate={() => setGroupDialog({})} onEdit={editing => setGroupDialog({ editing })} onDissolve={group => { setDissolveIssue(null); setDissolveRequest(group) }} />
+            onCreate={() => startGroupAction({})} onEdit={editing => startGroupAction({ editing })}
+            onDissolve={dissolve => startGroupAction({ dissolve })} />
           {devices.length > 1 || mesh.hasDomains || mesh.issue ? <DeviceDirectoryHeader count={devices.length} observation={mesh} /> : null}
           <div className="space-devices">
             {devices.map(device => <SpaceDeviceSection key={device.key} device={device} observation={mesh}
@@ -440,7 +453,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
           void openTopicDirectory(scratch, 'topics', category.spaceId, sidebars?.revealTools).catch(reportError)
         }} />
       {folderHost ? <HostFolderDialog {...folderHost} onClose={() => setFolderHost(null)} /> : null}
-      {groupDialog ? <ProjectGroupDialog projects={groupProjects} onOpen={openProject} {...groupDialog} related={associations.related}
+      {groupDialog ? <ProjectGroupDialog projects={groupProjects} {...groupDialog} related={associations.related}
         observations={associations.observations} onClose={() => setGroupDialog(null)} /> : null}
       <ConfirmationDialog open={dissolveRequest !== null} title="Dissolve project group?" intent="neutral"
         description={dissolveIssue ?? 'Only this group is dissolved. Folders remain in their other groups and original directory entries. Files and sessions stay on their devices.'}

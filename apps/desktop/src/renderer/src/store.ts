@@ -34,11 +34,11 @@ import { editMountedAgentOpen, type MountedAgentOpenInput } from './lib/space-mo
 import { editSourceCoordinatorInput, sourceCoordinatorInputKey, type SourceCoordinatorInput } from './lib/source-coordinator-input'
 import { associateCreatedSourceCoordinator } from './lib/source-coordinator-request'
 import { launcherSourceMatches, type SourceCoordinatorStart } from './lib/launcher-source'
-import { hideSourceFolderInput, editMountedSpaceInput, editMountedRegistration, mountedSpaceInput, mountedSpaceInputs as mountedSpaceInputEntries, mountedSpaceTarget, acceptsMountedSnapshot, type MountedSpaceObservation, type MountedSpaceRegistrationInput } from './lib/space-mount-view'
+import { hiddenFromProjectRail, hideSourceFolderInput, editMountedSpaceInput, editMountedRegistration, mountedSpaceInput, mountedSpaceInputs as mountedSpaceInputEntries, mountedSpaceTarget, acceptsMountedSnapshot, type MountedSpaceObservation, type MountedSpaceRegistrationInput } from './lib/space-mount-view'
 import { ordinarySpaceMember, type OrdinaryMemberReference } from './lib/ordinary-space-member'
 import { originalSourceMember, originalSourceProjectionAt, originalSpaceResource, originalSpaceWorkspace, originalFilesSibling, originalSourceFileSurface, ensureOriginalSourceFilesInput, originalSourceActionUnavailable, isOriginalSourceFileWorkspace, isOriginalSourceWorkspaceProjection, reconcileOriginalSourceProjection, originalSourceScopeFromGraph, preserveOriginalSourceProjection, originalSourceEntryForSelection, originalRawSourceOccurrenceConfirmed, originalSourceWorkspaceId, originalSourceTabProjectionId, originalSourceRegionProjectionId, originalSourceGroupProjectionId, originalSourceInputOwnerKey, type OriginalSpaceLocation } from './lib/original-space-navigation'
 import { observeMountedSessions, type MountedSessionObservation, type MountedSessionUpdate } from './lib/space-mount-sessions'
-import { spaceMountKey, type SourceAgentLocation, type SpaceMountRecord, type SpaceMountView, type SpaceMountMemberTarget } from '../../shared/space-mount'
+import { spaceMountKey, type OriginalFolderSpace, type SourceAgentLocation, type SpaceMountRecord, type SpaceMountView, type SpaceMountMemberTarget } from '../../shared/space-mount'
 import type { SpaceSnapshot } from '@agentmux/core'
 import { parseSpaceCloseReceipt, parseSpaceCloseResult, spaceCloseDecisions, type SpaceClosePrepare, type SpaceCloseReceipt, type SpaceCloseCommitResult } from '@agentmux/core/space-close'
 import { isWorkbenchCloseRendererRequest, type WorkbenchCloseRendererRequest, type WorkbenchCloseRendererResult } from '../../shared/workbench-close-control'
@@ -150,7 +150,7 @@ import type { AgentPromptExecution, AgentInputSubmissionReceipt, AgentPromptInpu
 import { postureReceiptMatches, type PostureChoice } from '@agentmux/core/agent-posture'
 import { changeNotebook, sameNoteResource, type NoteNotebookContext } from './lib/notebook-library'
 import { DEFAULT_NOTEBOOK_ID, type NotebookPage } from '@agentmux/core/notebook-catalog'
-import { originalGroupFolder, originalGroupId, validateProjectGroup } from './lib/cross-device-project-groups'
+import { originalGroupFolder, originalGroupFolderLookup, originalGroupId, validateProjectGroup } from './lib/cross-device-project-groups'
 import type { AgentMuxProjectGroupFact, TopicCategory } from '@agentmux/core/control'
 import { refreshTopicSpatial } from './lib/topic-knowledge-actions'
 import { categoriesFromSpatial } from '@agentmux/host/topic-categories'
@@ -1568,7 +1568,7 @@ export type AppState = GitReadingActions & {
   displacedAgentSessionIds: string[]
   restoredWorkbench: PersistedWorkbench | null
   projectGroups: AgentMuxProjectGroupFact[]
-  saveProjectGroup(group: AgentMuxProjectGroupFact): Promise<AgentMuxSpatialSave>
+  saveProjectGroup(group: AgentMuxProjectGroupFact, pending?: OriginalFolderSpace): Promise<AgentMuxSpatialSave>
   dissolveProjectGroup(groupId: string): Promise<AgentMuxSpatialSave>
   spaceZoneBindings: SpaceZoneBindings
   spatialRequests: Record<string, SpatialRequestBinding>
@@ -1602,7 +1602,7 @@ export type AppState = GitReadingActions & {
   mountedSpaceSessions: Record<string, MountedSessionObservation>
   observeSpaceMountSessions(target: SpaceMountRecord, update: MountedSessionUpdate): void
   mountSpace(target: SpaceMountRecord, reveal?: boolean): void
-  hideOriginalProject(folder: import('../../shared/space-mount').OriginalFolderSpace): Promise<void>
+  hideOriginalProject(folder: OriginalFolderSpace): Promise<void>
   openOriginalSpaceLocation(input: OriginalSpaceLocation, reveal?: boolean): void
   openOriginalSpaceLauncher(workspaceId: string, tabGroupId: string): { tabId: string; regionId: string } | null
   openSourceFolder(target: SpaceMountRecord): void
@@ -7729,6 +7729,14 @@ const fileNavigationIntents: Record<'main' | KnowledgeSurface, FileNavigationInt
   main: { version: 0 }, survey: { version: 0 }, recall: { version: 0 }
 }
 
+/** A newer foreground choice supersedes the previous display request before either reply arrives. */
+function advanceFileNavigation(intent: FileNavigationIntent) {
+  const version = ++intent.version
+  intent.unsubscribe?.()
+  delete intent.unsubscribe
+  return version
+}
+
 /** The existing Space and Survey selection facts captured by file display intents. */
 function surveyPresentationAfterClose(state: AppState, tabs: AppState['tabs']) {
   const active = state.recallZoneSelection?.active
@@ -7836,11 +7844,27 @@ export function fileNavigationSelection(state: AppState, detached?: KnowledgeSur
 export function watchFileNavigation(detached?: KnowledgeSurface, signal?: AbortSignal) {
   const intent = fileNavigationIntents[detached ?? 'main'], version = intent.version
   const selection = fileNavigationSelection(useAppStore.getState(), detached)
-  let changed = false
-  const release = useAppStore.subscribe(state => {
-    if (fileNavigationSelection(state, detached) !== selection) changed = true
+  const { mountedSpaceInputs } = useAppStore.getState()
+  let active = true
+  const unsubscribe = useAppStore.subscribe(state => {
+    if (fileNavigationSelection(state, detached) !== selection) release()
   })
-  return { release, current: () => !changed && !signal?.aborted && intent.version === version }
+  function release() {
+    if (!active) return
+    active = false
+    unsubscribe()
+    signal?.removeEventListener('abort', release)
+    if (intent.unsubscribe === release) delete intent.unsubscribe
+  }
+  signal?.addEventListener('abort', release, { once: true })
+  function current(reference?: SpaceMountRecord['reference']) {
+    if (!active || signal?.aborted || intent.version !== version) return false
+    if (!reference) return true
+    // The exact Space can arrive after the user hid it. A fresh click on an already hidden Space may reopen it.
+    const key = spaceMountKey(reference)
+    return hiddenFromProjectRail(mountedSpaceInputs, key) === hiddenFromProjectRail(useAppStore.getState().mountedSpaceInputs, key)
+  }
+  return { release, current }
 }
 
 /** UI defaults are captured once; explicit public/projection placements bypass this resolver. */
@@ -8044,22 +8068,13 @@ function settleNativeBrowserProjectionNotice(state: AppState, browserId: string)
       ? { error: null, lastError: null, errorNoticeContext: null, errorDismissed: false } : {}) }
 }
 
-// Only the latest device-home navigation may reveal its asynchronous result.
-let hostHomeNavigation: object | undefined
-
-/** All device entries compete for the same foreground navigation, including
- * discovered devices without a configured Host. Never cancel a healthy Run. */
+/** Files and all device entries share the main workface. Only their navigation competes. */
 export function beginDeviceNavigation(signal?: AbortSignal) {
-  const intent = {}
-  hostHomeNavigation = intent
+  const intent = fileNavigationIntents.main
+  advanceFileNavigation(intent)
   const watch = watchFileNavigation(undefined, signal)
-  return {
-    current: () => hostHomeNavigation === intent && watch.current(),
-    release() {
-      watch.release()
-      if (hostHomeNavigation === intent) hostHomeNavigation = undefined
-    }
-  }
+  intent.unsubscribe = watch.release
+  return watch
 }
 
 function originalTopicFilesAddress(workspaceId: string, directory: string) {
@@ -9599,9 +9614,16 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
     }
   },
-  async saveProjectGroup(input) {
-    const group = validateProjectGroup(input, get().projectGroups, get().config?.workspaces ?? [], get().mountedSpaceInputs, currentCoreSpatialGraph())
-    set(state => ({ projectGroups: [...state.projectGroups.filter(value => value.groupId !== group.groupId), group] }))
+  async saveProjectGroup(input, pending) {
+    const state = get(), lookup = originalGroupFolderLookup(currentCoreSpatialGraph())
+    let mountedSpaceInputs = state.mountedSpaceInputs
+    if (pending) {
+      const id = originalGroupId(pending.target.reference)
+      if (input.projectIds.includes(id) && !lookup(mountedSpaceInputs, id))
+        mountedSpaceInputs = openSourceFolderInput(mountedSpaceInputs, pending.target, pending.resource, false)
+    }
+    const group = validateProjectGroup(input, state.projectGroups, state.config?.workspaces ?? [], mountedSpaceInputs, lookup)
+    set({ mountedSpaceInputs, projectGroups: [...state.projectGroups.filter(value => value.groupId !== group.groupId), group] })
     return saveWorkbenchSelection(true)
   },
   async dissolveProjectGroup(groupId) {
@@ -9611,7 +9633,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     return saveWorkbenchSelection(true)
   },
   async selectWorkspace(id) {
-    hostHomeNavigation = undefined
+    advanceFileNavigation(fileNavigationIntents.main)
     set({ workbenchSpaceSelection: null, workbenchNavigationInputPolicy: null, regionCaretFocus: null })
     if (get().retainedSpatialFocus !== null) set({ retainedSpatialFocus: null })
     set({ activeWorkspaceId: id, mainSurface: 'workbench', regionCaretFocus: null, error: null, errorDismissed: true })
@@ -12957,8 +12979,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (!background && !placement?.projection && get().retainedSpatialFocus !== null) set({ retainedSpatialFocus: null })
     const detached = detachedFileSurface(placement?.projection)
     const intent = fileNavigationIntents[detached ?? 'main']
-    const intentVersion = background ? intent.version : ++intent.version
-    if (!background) intent.unsubscribe?.()
+    const intentVersion = background ? intent.version : advanceFileNavigation(intent)
     const selected = fileNavigationSelection(navigation, detached)
     let cancelled = false
     const unsubscribe = background ? () => {} : useAppStore.subscribe(function observeFileNavigation(state) {
@@ -13355,13 +13376,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   async openHostHome(hostId) {
     const host = get().config?.hosts.find(item => item.id === hostId)
     if (!host) throw new DeviceHomeError('read', Object.assign(new Error('Device configuration is unavailable.'), { code: 'DEVICE_HOME_TARGET_CHANGED' }))
-    const route = (value: HostConfig | undefined) => { if (!value) return null; if (value.kind === 'local') return { id: value.id, kind: value.kind }; const { label: _label, ...target } = value; return target }
-    const target = structuredClone(route(host))
-    const sameTarget = () => configValuesEqual(route(get().config?.hosts.find(item => item.id === hostId)), target)
+    const expectedHost = structuredClone(host)
+    const sameTarget = () => sameHostConnectionConfiguration(get().config?.hosts.find(item => item.id === hostId), expectedHost)
     const { current: canReveal, release } = beginDeviceNavigation()
     let step: DeviceHomeStep = 'read'
     try {
-      const result = await api.hosts.home(structuredClone(host))
+      const result = await api.hosts.home(expectedHost)
       if (result.routeHostId !== hostId) throw Object.assign(new Error('The home response belongs to another device.'), { code: 'DEVICE_HOME_TARGET_MISMATCH' })
       if (!sameTarget()) throw Object.assign(new Error('The device configuration changed.'), { code: 'DEVICE_HOME_TARGET_CHANGED' })
       // A later explicit navigation owns the screen. This read never opens another workface.
@@ -13369,7 +13389,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       let workspace = get().config?.workspaces.find(item => item.hostId === hostId && item.path === result.homeDirectory)
       if (!workspace) {
         step = 'register'
-        workspace = await api.workspaces.add({ hostId, path: result.homeDirectory })
+        workspace = await api.workspaces.add({ hostId, path: result.homeDirectory, expectedHost })
         // Main's location owner may return an existing equivalent spelling (for example a trailing slash).
         if (workspace.hostId !== hostId) throw Object.assign(new Error('The registered directory belongs to another device.'), { code: 'DEVICE_HOME_TARGET_MISMATCH' })
         set(current => current.config && current.config.hosts.some(item => item.id === hostId) && !current.config.workspaces.some(item => item.id === workspace!.id)

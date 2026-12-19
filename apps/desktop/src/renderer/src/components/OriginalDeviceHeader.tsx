@@ -27,7 +27,6 @@ export function OriginalDeviceHeader({ hostId, runtimeId, label, hint, actions, 
     operation.current = controller
     const target = { hostId, expectedRuntimeId: runtimeId }
     const { current, release } = beginDeviceNavigation(controller.signal)
-    controller.signal.addEventListener('abort', release, { once: true })
     try {
       const path = await deviceFolderPath(input, async () => {
         const style = await api.spaceMounts.call('pathStyle', target, controller.signal)
@@ -47,7 +46,6 @@ export function OriginalDeviceHeader({ hostId, runtimeId, label, hint, actions, 
     } catch (error) {
       if (!controller.signal.aborted) throw error
     } finally {
-      controller.signal.removeEventListener('abort', release)
       release()
       if (operation.current === controller) operation.current = undefined
     }

@@ -12,7 +12,7 @@ import { spaceMountKey } from '../../../shared/space-mount'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 import { mountedFolder, mountedSpaceInputs, hiddenFromProjectRail } from '../lib/space-mount-view'
 import { originalSourceWorkspaceId } from '../lib/original-space-navigation'
-import { originalGroupId, projectGroupsFor, type GroupProject } from '../lib/cross-device-project-groups'
+import { originalGroupId, projectMemberships, type GroupProject } from '../lib/cross-device-project-groups'
 import { originalPathHost, usePathDisplay } from '../hooks/usePathDisplay'
 import { matchesProjectQuery } from '../lib/space-tree-navigation'
 
@@ -33,6 +33,12 @@ function pathHost(fact: SourceFolderFact) {
   return !fact.carrierHostId || fact.carrierHostId === 'local' ? fact.resource.hostId : originalPathHost(fact.runtimeId, fact.resource.hostId)
 }
 
+export function originalGroupProject({ target, resource }: OriginalFolderSpace, hostId = originalPathHost(target.reference.runtimeId, resource.hostId)): GroupProject {
+  return { id: originalGroupId(target.reference), name: resource.name, hostId,
+    repoPath: resource.repoPath ?? resource.path, original: { target, resource },
+    preferredWorkspaceId: originalSourceWorkspaceId(target), workspaces: [] }
+}
+
 function matchesSourceProject(displayPath: ReturnType<typeof usePathDisplay>, query: string, context: string, project: SourceProject, group?: { label: string | null; groupPath: string | null }) {
   const first = project.folders[0]!.resource
   return matchesProjectQuery(query, context, { name: first.name, repoPath: first.repoPath ?? first.path },
@@ -49,9 +55,11 @@ export function sourceFolderMatchesWorkspace(fact: SourceFolderFact, workspace: 
 /** Original Core Folder facts are the only ownership source; mounts and paths never create a second project catalogue. */
 export function useSourceFolderNavigation(query: string, actions?: {
   remove(project: GroupProject): void
-  group(id: string): void
+  group(id: string, pending?: GroupProject): void
 }) {
   const displayPath = usePathDisplay()
+  const groups = useAppStore(state => state.projectGroups)
+  const memberships = useMemo(() => projectMemberships(groups), [groups])
   useAppStore(state => state.spaceZoneBindings)
   const config=useAppStore(state=>state.config),inputs=useAppStore(state=>state.mountedSpaceInputs),graph=currentCoreSpatialGraph()
   const owned=useMemo(()=>graph?folderDirectoryFacts(graph):{folders:[],issues:[]},[graph])
@@ -67,12 +75,7 @@ export function useSourceFolderNavigation(query: string, actions?: {
       const { resource } = fact
       const workspace = configured.get(resource.id)
       const matched = workspace && sourceFolderMatchesWorkspace(fact, workspace)
-      if (target && !matched) {
-        const hostId = pathHost(fact)
-        originals.set(key, { id: originalGroupId(target.reference), name: resource.name, hostId,
-          repoPath: resource.repoPath ?? resource.path, original: { target, resource },
-          preferredWorkspaceId: originalSourceWorkspaceId(target), workspaces: [] })
-      }
+      if (target && !matched) originals.set(key, originalGroupProject({ target, resource }, pathHost(fact)))
       if (!matched && hiddenFromProjectRail(entries, key)) return
       folders.push(fact)
     }
@@ -121,7 +124,7 @@ export function useSourceFolderNavigation(query: string, actions?: {
     if (!query.trim()) return projects
     return projects.filter(project => matchesSourceProject(displayPath, query, context, project))
   }
-  return { byHost, forHost, byWorkspace, actions, originals: sourceFacts.originals, issues: sourceFacts.issues, carrier, query }
+  return { byHost, forHost, byWorkspace, actions, memberships, originals: sourceFacts.originals, issues: sourceFacts.issues, carrier, query }
 }
 /** One tree for a confirmed device. The tree key is a resource Host, never the
  * connection path. Only a matching runtime can join its configured SSH host. */
@@ -142,7 +145,6 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
   context?: string
 }) {
   const displayPath = usePathDisplay()
-  const projectGroups = useAppStore(state => state.projectGroups)
   const icons = useAppStore(state => state.spaceObjectIcons)
   const activeWorkspaceId = useAppStore(state => state.activeWorkspaceId)
   const selection = useAppStore(state => state.workbenchSpaceSelection)
@@ -220,7 +222,7 @@ export function SourceFolderNavigation({ navigation, onOpen, onChangeIcon, hostI
           const { resource } = fact
           const original = navigation.originals.get(source.key)
           const actions = navigation.actions
-          const memberships = original ? projectGroupsFor(projectGroups, original.id) : []
+          const memberships = original ? navigation.memberships.get(original.id) ?? [] : []
           const folder = original ?? { hostId: pathHost(fact), name: resource.name, repoPath: resource.repoPath ?? resource.path }
           const path = displayPath(resource.path, pathHost(fact))
           const carrier = fact.carrierHostId ?? navigation.carrier?.id

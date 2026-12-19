@@ -30,7 +30,7 @@ import { getFileTypeIcon } from '../lib/file-type-icons'
 import { documentKey } from '../lib/workbench-tabs'
 import { meshSpaceSourcePrefix } from '../../../shared/mesh-space-source'
 import { openSourceDirectoryProject } from '../lib/source-directory-project'
-import { chooseWorkspaceDirectory, fileNavigationSelection, watchFileNavigation, useAppStore } from '../store'
+import { beginDeviceNavigation, chooseWorkspaceDirectory, fileNavigationSelection, useAppStore } from '../store'
 import { useWorkspaceResource } from '../hooks/useWorkspaceResource'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { FileNameText } from './FileNameText'
@@ -898,19 +898,19 @@ export function FileExplorer({
 
   async function openDirectoryAsProject(node: TreeNode): Promise<void> {
     if (!workspace || !node.isDirectory) return
+    let release: (() => void) | undefined
     try {
       tree.assertCurrent()
+      fileRevealRef.current?.abort()
+      const intent = new AbortController()
+      fileRevealRef.current = intent
+      const navigation = beginDeviceNavigation(intent.signal)
+      release = navigation.release
       if (locator?.mount.hostId.startsWith(meshSpaceSourcePrefix) && locator.resource.hostId === 'local') {
-        fileRevealRef.current?.abort()
-        const intent = new AbortController()
-        fileRevealRef.current = intent
-        const navigation = watchFileNavigation(undefined, intent.signal)
-        try {
-          const path = await nativeDirectoryPath(node.path)
-          const result = await openSourceDirectoryProject(workspace, { hostId: locator.mount.hostId, expectedRuntimeId: locator.mount.reference.runtimeId }, path, node.name, () => navigation.current() &&
-            useAppStore.getState().sourceFilesInputs.selections[workspace.id]?.locator === locator)
-          if (result === 'registration-required') reportError(new Error('Check the saved project in Files to register this folder again.'))
-        } finally { navigation.release() }
+        const path = await nativeDirectoryPath(node.path)
+        const result = await openSourceDirectoryProject(workspace, { hostId: locator.mount.hostId, expectedRuntimeId: locator.mount.reference.runtimeId }, path, node.name, reference => navigation.current(reference) &&
+          useAppStore.getState().sourceFilesInputs.selections[workspace.id]?.locator === locator)
+        if (result === 'registration-required') reportError(new Error('Check the saved project in Files to register this folder again.'))
         return
       }
       const path = confirmedPhysicalPath(node.path)
@@ -921,10 +921,10 @@ export function FileExplorer({
       const created = await api.workspaces.addFromFile(locationForEntry(workspace.id, node.path), {
         hostId: fileHostId, path, name: node.name, ...(expectedHost && { expectedHost })
       })
-      await useAppStore.getState().selectWorkspace(created.id)
+      if (navigation.current()) await useAppStore.getState().selectWorkspace(created.id)
     } catch (error) {
       reportError(error)
-    }
+    } finally { release?.() }
   }
 
   async function rebindWorkspacePath(): Promise<void> {

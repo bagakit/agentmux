@@ -1,3 +1,4 @@
+import { hostIndex } from '../lib/observation-index'
 import { createContext, useCallback, useContext } from 'react'
 import { useAppStore } from '../store'
 import { formatPathForDisplay } from '../lib/copy-path-display'
@@ -20,7 +21,7 @@ export function usePathDisplay(): (path: string, hostId: string | undefined) => 
   return useCallback((path, carrier) => {
     const id = resource && resource.carrier === carrier ? resource.hostId : carrier
     if (!id) return path
-    const host = hosts?.find(host => host.id === id)
+    const host = hosts ? hostIndex(hosts).get(id) : undefined
     if (host?.kind === 'local') return formatPathForDisplay(path, { home, copyPathsAsAbsolute: absolute })
     const style = styles.get(host?.kind === 'ssh' ? clusterHostKey(host) : id)
     return style ? formatPathForDisplay(path, style) : path

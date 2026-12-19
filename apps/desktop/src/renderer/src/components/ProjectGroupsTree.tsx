@@ -1,3 +1,4 @@
+import { hostIndex } from '../lib/observation-index'
 import { ProjectPathButton } from './ProjectRailRow'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { HostBadge } from './HostBadge'
@@ -5,7 +6,7 @@ import { hostIdentityProjection } from '../lib/region-execution-host'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useMemo, type CSSProperties, type ReactNode } from 'react'
 import type { AgentMuxProjectGroupFact } from '@agentmux/core/control'
-import { projectGroupMember, type GroupProject } from '../lib/cross-device-project-groups'
+import { groupProjectsById, projectGroupMember, type GroupProject } from '../lib/cross-device-project-groups'
 import { matchesSpaceQuery } from '../lib/space-tree-navigation'
 import { useAppStore } from '../store'
 import { usePathDisplay } from '../hooks/usePathDisplay'
@@ -44,12 +45,15 @@ export function ProjectGroupsTree({ projects, onOpen, query, activeProjectId, on
   const mainSurface = useAppStore(state => state.mainSurface)
   const displayPath = usePathDisplay()
   const filtering = Boolean(query.trim()), sectionCollapsed = !filtering && collapsed[groupsNavigationId] === true
+  const hasGroups = groups.length > 0
+  const projectsById = useMemo(() => groupProjectsById(hasGroups ? projects : []), [projects, hasGroups])
+  const hostsById = hosts ? hostIndex(hosts) : undefined
   const groupsShown = useMemo(() => groups.flatMap(group => {
-    const members = group.projectIds.map(id => ({ id, ...projectGroupMember(id, projects) }))
+    const members = group.projectIds.map(id => ({ id, ...projectGroupMember(id, projectsById) }))
     const shown = filtering ? members.filter(member => matchesSpaceQuery(query, group.name, member.name, member.path, displayPath(member.path, member.hostId ?? undefined),
-      member.project?.deviceLabel ?? hosts?.find(host => host.id === member.hostId)?.label, member.hostId ?? undefined)) : members
+      member.project?.deviceLabel ?? hostsById?.get(member.hostId ?? '')?.label, member.hostId ?? undefined)) : members
     return shown.length ? [{ group, shown, projectIds: filtering ? shown.map(member => member.id) : group.projectIds }] : []
-  }), [groups, projects, filtering, query, displayPath, hosts])
+  }), [groups, projectsById, filtering, query, displayPath, hostsById])
   if (!groupsShown.length) return null
   return <nav className="project-list project-groups" aria-label="Project groups">
     <SpaceSectionHeader label="Project groups" count={groupsShown.length} icon={<ThemeObjectLinkIcon size={14} />}
@@ -69,14 +73,14 @@ export function ProjectGroupsTree({ projects, onOpen, query, activeProjectId, on
             aria-expanded={!folded} aria-disabled={filtering || undefined} onClick={() => { if (!filtering) toggle(key) }}>
             <span className="project-rail-row__identity"><strong>{group.name}</strong></span><small className="project-group__count">{shown.length}</small>
           </button>
-          <GroupActivity projects={projects} projectIds={projectIds} visible={visible} />
+          <GroupActivity projects={projectsById} projectIds={projectIds} visible={visible} />
           <span className="project-group__actions"><IconButton type="button" aria-label={`Edit ${group.name}`} title="Edit project group" onClick={() => onEdit(group)}><ThemeActionEditIcon size={12} /></IconButton>
             <IconButton type="button" aria-label={`Dissolve ${group.name}`} title="Dissolve project group" onClick={() => onDissolve(group)}><ThemeActionUnlinkIcon size={12} /></IconButton></span>
         </div>
         {folded ? null : shown.map(member => {
           const hostIdentity = member.project?.deviceLabel
             ? { ...hostIdentityProjection(member.project.original?.target.hostId), label: member.project.deviceLabel }
-            : hostIdentityProjection(member.hostId, hosts?.find(host => host.id === member.hostId))
+            : hostIdentityProjection(member.hostId, hostsById?.get(member.hostId ?? ''))
           const hostLabel = hostIdentity.label
           const selected = active && member.id === activeProjectId
           const label = `${member.name} · ${hostLabel}${member.project?.original ? '' : ' · ' + (hostIdentity.id ?? 'Unknown Host')}${member.project ? '' : ' · Registration unavailable'}`
@@ -114,8 +118,8 @@ function MemberPresence({ project, visible, icons, children }: {
   return children(sessions, identity)
 }
 
-function GroupActivity({ projects, projectIds, visible }: { projects: readonly GroupProject[]; projectIds: readonly string[]; visible: boolean }) {
-  const workspaces = useMemo(() => projectIds.flatMap(id => projects.find(project => project.id === id)?.workspaces ?? []), [projects, projectIds])
+function GroupActivity({ projects, projectIds, visible }: { projects: ReadonlyMap<string, GroupProject>; projectIds: readonly string[]; visible: boolean }) {
+  const workspaces = useMemo(() => projectIds.flatMap(id => projects.get(id)?.workspaces ?? []), [projects, projectIds])
   const sessions = useDirectorySessions(workspaces, visible)
   return sessions.some(session => session.kind === 'agent') ? <ProjectActivity compact visible={visible} sessions={sessions} /> : null
 }

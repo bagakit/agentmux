@@ -1,3 +1,4 @@
+import { hostIndex } from '../lib/observation-index'
 import { useEffect, useState } from 'react'
 import { clusterHostKey } from '../components/settings/cluster-resource-observation'
 import type { SpaceDevice } from '../components/space-device-directory'
@@ -12,10 +13,14 @@ export function useSpaceDevicePaths(device: SpaceDevice, active: boolean, config
   browsing: string | undefined, refresh: number) {
   const hosts = useAppStore(state => state.config?.hosts)
   const { runtimeId, opened, mesh, hostIds } = device
-  const routes = hosts?.filter(host => host.kind === 'ssh' && hostIds.includes(host.id)) ?? []
+  const configuredHosts = hosts && hostIndex(hosts)
+  const routes = hostIds.flatMap(id => {
+    const host = configuredHosts?.get(id)
+    return host?.kind === 'ssh' ? [host] : []
+  })
   const route = configured ? routes[0]?.id : undefined
   const retained = opened.find(id => mesh?.paths.some(path => path.id === id && path.route))
-  const hostId = active ? browsing ?? route ?? retained : undefined
+  const hostId = active ? browsing ?? route ?? retained ?? device.groupedRoute : undefined
   const [attempt, retry] = useState(0)
   const [failed, setFailed] = useState<{ hostId: string; code?: string | undefined; message?: string | undefined }>()
   // A renamed device is still the same connection. A changed route retires this read.

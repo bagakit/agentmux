@@ -11,13 +11,14 @@ export type SpaceDevice = {
   runtimeId?: string
   mesh?: MeshSpaceDevice
   opened: string[]
+  groupedRoute?: string
   context: string
   qualifier?: string
 }
 
 /** The same saved Host bindings as Devices. A source locator never becomes a Host. */
 export function spaceDeviceDirectory(hosts: readonly HostConfig[], hostIds: string[], observed: MeshSpaceDevice[],
-  retained: ReturnType<typeof useSourceFolderNavigation>['byHost']) {
+  retained: Pick<ReturnType<typeof useSourceFolderNavigation>, 'byHost' | 'originals' | 'memberships'>) {
   const rows: SpaceDevice[] = []
   const bound = new Map<string, SpaceDevice>()
   const configured = new Map(hosts.map(host => [host.id, host]))
@@ -42,12 +43,21 @@ export function spaceDeviceDirectory(hosts: readonly HostConfig[], hostIds: stri
     }
     return row
   }
+  // Hidden directories remain group members. Only an observed route for
+  // their original runtime may provide path formatting, never a new row.
+  const grouped = new Map<string, string>()
+  for (const project of retained.originals.values()) {
+    const target = project.original?.target
+    if (target && retained.memberships.has(project.id)) grouped.set(target.hostId, target.reference.runtimeId)
+  }
   for (const mesh of observed) {
     const row = original(mesh.runtimeId)
     row.mesh = mesh
+    const route = mesh.paths.find(path => path.route && grouped.get(path.id) === mesh.runtimeId)
+    if (route) row.groupedRoute = route.id
     if (row.hostIds.length !== 1) row.label = mesh.label
   }
-  for (const [source, projects] of retained) {
+  for (const [source, projects] of retained.byHost) {
     if (!source.startsWith(meshSpaceSourcePrefix)) continue
     const fact = projects.values().next().value?.folders[0]
     if (fact) original(fact.runtimeId).opened.push(source)
