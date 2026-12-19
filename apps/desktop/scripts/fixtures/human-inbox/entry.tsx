@@ -141,14 +141,23 @@ api.userContext.call = async <M extends DesktopContextMethod,>(method: M, input:
       const caption = projectedText(parts!).replace(/\s+/gu, ' ').trim()
       data = {sources:[{...rows[0],canReadRichHistory:'styled',
         latest:{...latest,text:caption.slice(0,240),truncated:caption.length > 240,projected:true},
-        savedSpan:{earliestAt:native[1]!.at,latestAt:latest.at} }],next:null}
+        savedSpan:{earliestAt:native[2]!.at,latestAt:latest.at} }],next:null}
     }
     else if (paged && !('source' in input) && !('after' in input)) data = { sources: savedPage, next: savedPage.at(-1)!.source }
     else data = { sources: 'source' in input ? list.filter(item => item.source.channelId === input.source?.channelId) : list, next: null }
   }
   else if (method === 'context.history' && native) {
     if (!('rich' in input) || input.rich !== 'styled') throw Error('The source format did not reach history')
-    data = { source, next:null, events:native }
+    const references = 'referencesOf' in input
+    if (references && input.referencesOf !== native[0]!.sequence) throw Error('Wrong current reply')
+    data = { source, next:null, events:references ? [native[0],native[2]] : native.slice(0,2),
+      people:[{senderId:native[0]!.senderId,name:'Maya Lin',alternateName:'林晓',jobTitle:'Visual designer',observedAt:now}] }
+  }
+  else if (native && method === 'context.resource' && 'resourceId' in input) {
+    if (input.sequence !== native[2]!.sequence || input.resourceId !== 'img_poster' || input.purpose !== 'preview' ||
+        input.source.channelId !== source.channelId || input.source.accountId !== source.accountId ||
+        input.source.adapterId !== source.adapterId) throw Error('Expected the referenced thumbnail')
+    data = {...input,mimeType:'image/png',base64:posters[1]!.preview.split(',')[1]}
   }
   else if (galleryReads && 'source' in input && input.source?.channelId === details.channelId) {
     if (input.source.adapterId !== details.adapterId || input.source.accountId !== details.accountId) throw Error('Wrong poster source')

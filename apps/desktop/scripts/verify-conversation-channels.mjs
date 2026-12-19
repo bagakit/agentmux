@@ -103,6 +103,7 @@ try {
         [1380, 520].map(width => view + '-' + theme + '-' + width + '.png'))).sort()
     : inbox ? [
         'footer', 'conversations', 'saved-search', 'timeline', 'sender', 'sender-long', 'native-search', 'native-content', 'author',
+        'native-panel', 'native-profile', 'native-reference',
         'thread', 'thread-import', 'thread-reopened', 'matches', 'search-first', 'searching', 'search-retry', 'search', 'context',
         'archive', 'archive-context', 'archive-files', 'archive-long', 'archive-last-context', 'latest', 'earlier',
         'metadata', 'details', 'import', 'retry', 'restored', 'mixed', 'delayed', 'account', 'directory', 'collect', 'collected',
