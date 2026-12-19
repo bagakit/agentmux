@@ -2,7 +2,9 @@ import { useState, type CSSProperties } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AppUsage, MetricsObservation, RendererPerformanceSnapshot, RendererTimingKind } from '@agentmux/core/control'
 
-const processTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'medium' })
+const processTime = new Intl.DateTimeFormat('en-GB', {
+  year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3
+})
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
 
 
