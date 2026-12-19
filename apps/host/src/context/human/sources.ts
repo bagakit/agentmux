@@ -238,6 +238,8 @@ export class PersonalSources {
         .run(range.from,range.to,start,key).changes) sourceConflict()
     } else if (!this.db.prepare(`UPDATE personal_sources SET cursor=?,range_start=NULL,range_end=NULL
       WHERE source=? AND enabled=1 AND cursor IS NULL AND replay_cursor IS NULL`).run(start,key).changes) sourceConflict()
+    // This checkpoint is durable even if the first channel read never returns.
+    this.changes.publish({ kind: 'collection', source })
   }
 
   commit(source: ContextSource, prior: string | null, page?: { cursor: string; more: boolean }, issue?: string) {
