@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
-import { AgentMuxError, parseAutomationConversationTarget, type AutomationHook, type AutomationHookExecution, type AutomationHookParamsMap,
+import { AgentMuxError, parseAutomationConversationTarget, validateAgentPromptInputKey, type ContinuousProgressInputReference, type AutomationHook, type AutomationHookExecution, type AutomationHookParamsMap,
   type AutomationHookRule, type ContextSignal, type ContextSubscription, type DelegatedHookObservation } from '@agentmux/core'
 import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
 import { appendSignals } from './context/human/signals.js'
@@ -48,7 +48,7 @@ export const ruleSchema = `
   CREATE INDEX IF NOT EXISTS hook_next ON hook_watches(due);
   CREATE TABLE IF NOT EXISTS hook_batches (id INTEGER PRIMARY KEY REFERENCES context_ready(id), rule TEXT NOT NULL,
     event TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, due INTEGER NOT NULL, size INTEGER NOT NULL,
-    threadId TEXT, agentSessionId TEXT, issue TEXT, inputEpoch TEXT);
+    threadId TEXT, agentSessionId TEXT, issue TEXT, inputEpoch TEXT, inputKey TEXT);
   CREATE INDEX IF NOT EXISTS hook_due ON hook_batches(status,due);
   CREATE INDEX IF NOT EXISTS hook_preparing ON hook_batches(rule) WHERE status='unknown' AND due<0;
   CREATE UNIQUE INDEX IF NOT EXISTS hook_open ON hook_batches(rule) WHERE status='pending';
@@ -446,10 +446,29 @@ export class AutomationRules {
   }
 
   // Only the original, unsubmitted preparation can cross this boundary.
-  beginSubmission(id:number, ref:{threadId?:string;agentSessionId:string}, issue:string) {
-    if (!this.db.prepare(`UPDATE hook_batches SET due=0,threadId=?,agentSessionId=?,issue=?
-      WHERE id=? AND status='unknown' AND due<0`).run(ref.threadId ?? null,ref.agentSessionId,issue,id).changes) denied()
+  beginSubmission(id:number, ref:{threadId?:string;inputKey:ContinuousProgressInputReference['inputKey']}, issue:string) {
+    const key = validateAgentPromptInputKey(ref.inputKey)
+    if (key.kind !== 'prompt' || key.attemptId !== undefined) return denied()
+    this.transaction(db => {
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('hook_batches') WHERE name='inputKey'").get())
+        db.exec('ALTER TABLE hook_batches ADD COLUMN inputKey TEXT')
+      if (!db.prepare(`UPDATE hook_batches SET due=0,threadId=?,agentSessionId=?,inputKey=?,issue=?
+        WHERE id=? AND status='unknown' AND due<0 AND inputKey IS NULL
+          AND EXISTS (SELECT 1 FROM context_ready r WHERE r.id=hook_batches.id AND r.submission=?)`)
+        .run(ref.threadId ?? null,key.agentSessionId,JSON.stringify(key),issue,id,key.submissionId).changes) denied()
+    })
     this.notifications.grant('activity', id)
+  }
+
+  submission(id:number) {
+    const saved = this.db.prepare(`SELECT b.*,r.submission,r.schedule,r.at FROM hook_batches b
+      JOIN context_ready r USING(id) WHERE b.id=? AND b.due=0`).get(id)
+    if (saved?.inputKey == null) return
+    const inputKey = validateAgentPromptInputKey(JSON.parse(String(saved.inputKey)))
+    if (inputKey.kind !== 'prompt' || inputKey.attemptId !== undefined || inputKey.agentSessionId !== saved.agentSessionId ||
+        inputKey.submissionId !== saved.submission || saved.schedule !== saved.rule ||
+        inputKey.submissionId !== moteScheduleInputOperationId(String(saved.schedule),Number(saved.at))) return denied()
+    return { threadId:saved.threadId == null ? null : String(saved.threadId), agentSessionId:inputKey.agentSessionId, inputKey }
   }
 
   finish(id:number, status:AutomationHookExecution['status'], ref?:{threadId?:string;agentSessionId:string},issue?:string) {

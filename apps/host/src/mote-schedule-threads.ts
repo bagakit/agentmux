@@ -26,6 +26,7 @@ type Claim = ({ threadId: string; conversationId?: never; persistent?: true } |
   recap: { text: string; truncated: boolean }; accepted?: { runId: string; delivery: 'native-admitted' | 'terminal-confirmed' } }
 type SubmissionStart = { state: 'started'; claim: Claim } | { state: 'lost' }
 type ThreadInput = ContinuousProgressInputReference['inputKey']
+type SubmittedThread = { threadId: string | null; agentSessionId: string; inputKey?: ThreadInput }
 type ThreadOccurrence = MoteWorkOccurrence & {
   inputEpoch?: string
   previous?: MoteWorkPublication
@@ -37,7 +38,7 @@ type DispatchArguments = [
   work: InternalScheduleThread, body: string, tick: ThreadOccurrence,
   assertCurrent: () => Promise<void>, report: boolean, expectedPath: string, authorizeNewInput?: () => Promise<void>,
   originalSessionId?: string, agentId?: string, verifySession?: (sessionId: string) => Promise<void>,
-  beforeSubmit?: (ref: { threadId?: string; agentSessionId: string }) => void | Promise<void>
+  beforeSubmit?: (ref: { threadId?: string; inputKey: ThreadInput }) => void | Promise<void>
 ]
 type Client = Pick<AgentMuxClient, 'ensureAgentContinuity' | 'inspectAgentCreation' | 'inspectAgentInput' |
   'submitAgentPrompt' | 'rejoinAgentInputWaiting' | 'listHostExecutors' | 'readAgentInputEpoch' |
@@ -283,7 +284,13 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
   type Receipt = Awaited<ReturnType<Client['inspectAgentInput']>>
   function originalReceipt(receipt: Receipt, claim: Pick<Claim, 'sessionId' | 'run'>, operationId: string) {
     return receipt?.persistence === 'confirmed' && isDeepStrictEqual(receipt.key, key(claim, operationId)) &&
-      isDeepStrictEqual(receipt.control.ref.key, receipt.key)
+      isDeepStrictEqual(receipt.control.ref.key, receipt.key) && isDeepStrictEqual(receipt.control.ref, receipt.ref)
+  }
+  function continuation(receipt: Receipt, claim: Claim, operationId: string) {
+    if (!receipt?.continuation || !originalReceipt(receipt, claim, operationId) || receipt.admission || receipt.admissionFailure) return
+    if (receipt.continuation === 'rejoin-wait' && receipt.control.state === 'enabled' && receipt.status === 'waiting' ||
+        receipt.continuation === 'continue-handoff' && receipt.control.state === 'dispatch-authorized' && receipt.status === 'unknown')
+      return receipt.continuation
   }
   function deliveryOf(receipt: Receipt, claim: Pick<Claim, 'sessionId' | 'run'>, operationId: string) {
     if (!receipt || !originalReceipt(receipt, claim, operationId)) return undefined
@@ -337,6 +344,20 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
   const occurrenceOf = (claim: Claim | null) => claim
     ? { ...(claim.threadId ? {threadId:claim.threadId} : {}), agentSessionId: claim.sessionId, accepted: Boolean(claim.accepted) } as { threadId?:string; agentSessionId:string; accepted:boolean; refused?:true }
     : undefined
+
+  function matchesSubmission(claim: Claim | null, expected: SubmittedThread, operationId: string) {
+    return claim && claim.sessionId === expected.agentSessionId && (claim.threadId ?? null) === expected.threadId &&
+      (!expected.inputKey || isDeepStrictEqual(key(claim, operationId), expected.inputKey))
+  }
+
+  async function inspectDetached(expected: SubmittedThread, operationId: string) {
+    const { inputKey, threadId, agentSessionId } = expected
+    if (!inputKey || inputKey.submissionId !== operationId || inputKey.agentSessionId !== agentSessionId) return
+    const receipt = await client().inspectAgentInput({ key: inputKey })
+    const outcome = deliveryOf(receipt, { sessionId: agentSessionId, run: inputKey.expectedRun }, operationId)
+    return { ...(threadId && { threadId }), agentSessionId, accepted: outcome?.state === 'accepted',
+      ...(outcome?.state === 'refused' && { refused: true as const }), detached: true as const }
+  }
 
   const queue = new AutomationQueue()
   const preparations = createThreadPreparations()
@@ -402,19 +423,17 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     // an existing wait. A missing claim, changed audience or missing receipt
     // leaves the original operation untouched.
     async resumeWaiting(work:MoteAutomationWork, scheduleId:string, occurrenceAt:number,
-      expected:{threadId:string|null;agentSessionId:string}, check:()=>Promise<void>, verify:(session:string)=>Promise<void>) {
+      expected:SubmittedThread, check:()=>Promise<void>, verify:(session:string)=>Promise<void>) {
       const address = conversationKey(work,scheduleId,occurrenceAt)
       return serialize(address,async()=>{
         const claim = claimAt(scheduleId,occurrenceAt)
-        if (!claim || claim.sessionId!==expected.agentSessionId || (claim.threadId ?? null)!==expected.threadId ||
-            (claim.threadId ?? claim.conversationId)!==address) return
-        if (claim.accepted) return occurrenceOf(claim)
         const operationId = moteScheduleInputOperationId(scheduleId,occurrenceAt)
+        if (!claim || !matchesSubmission(claim,expected,operationId) || (claim.threadId ?? claim.conversationId)!==address)
+          return inspectDetached(expected,operationId)
+        if (claim.accepted) return occurrenceOf(claim)
         let receipt = await client().inspectAgentInput({key:key(claim,operationId)})
-        if (receipt?.persistence==='confirmed' && receipt.continuation==='rejoin-wait' &&
-            receipt.control.state==='enabled' && receipt.status==='waiting' && receipt.key.kind==='prompt' &&
-            receipt.key.agentSessionId===claim.sessionId && receipt.key.submissionId===operationId &&
-            receipt.key.expectedRun.runId===claim.run.runId) {
+        const wake = continuation(receipt,claim,operationId)
+        if (receipt && wake && claim.submission?.phase === 'submitted') {
           await check()
           const original = await resource(work)
           const recipient = work.destination && work.destination.kind!=='thread'
@@ -431,7 +450,8 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
           await assertCurrent()
           const source = await client().inspectAgentCreation(claim.sessionId)
           if (source.kind!=='agent' || source.agentSessionId!==claim.sessionId || source.workspacePath!==original.path) return
-          if (source.run.runId!==claim.run.runId || receipt.control.waiting?.reason==='session-resume-needed') {
+          assertScheduleInputEpoch(claim.inputEpoch, source.inputEpoch)
+          if (wake === 'rejoin-wait' && (source.run.runId!==claim.run.runId || receipt.control.waiting?.reason==='session-resume-needed')) {
             const result = await rejoinSession(address,source,assertCurrent)
             if (result.kind!=='resumed' && result.kind!=='reattachable') return
           }
@@ -444,14 +464,15 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         if (outcome?.state==='accepted') return occurrenceOf(confirm(scheduleId,occurrenceAt,claim,outcome.accepted))
       })
     },
-    async reconcileOccurrence(scheduleId: string, occurrenceAt: number) {
+    async reconcileOccurrence(scheduleId: string, occurrenceAt: number, expected?: SubmittedThread) {
       const claim = claimAt(scheduleId, occurrenceAt)
-      if (!claim || claim.accepted) return occurrenceOf(claim)
       const operationId = moteScheduleInputOperationId(scheduleId, occurrenceAt)
+      if (expected && !matchesSubmission(claim,expected,operationId)) return inspectDetached(expected,operationId)
+      if (!claim || claim.accepted) return occurrenceOf(claim)
       const receipt = await client().inspectAgentInput({ key: key(claim, operationId) })
       const outcome = deliveryOf(receipt, claim, operationId)
       if (outcome?.state === 'refused') return { ...occurrenceOf(claim)!, refused:true as const }
-      if (!receipt && claim.submission) {
+      if (!receipt && claim.submission && !expected) {
         const released = releaseStaleSubmission(scheduleId, occurrenceAt, claim)
         return occurrenceOf(released)
       }
@@ -651,9 +672,9 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         await assertDispatchAllowed(sessionId)
       }
       const inputContext = { assertCurrent: assertInputAllowed, scheduledThreadContinuation: true as const }
+      const wake = continuation(receipt, claim, operationId)
       const needsSession = receipt?.control.waiting?.reason === 'session-resume-needed'
-      if (!receipt || receipt.persistence === 'confirmed' && receipt.control.state === 'enabled' &&
-          (receipt.continuation === 'rejoin-wait' || needsSession)) {
+      if (!receipt || wake === 'rejoin-wait') {
         const source = await client().inspectAgentCreation(claim.sessionId)
         if (source.kind === 'retired-agent' && !receipt) {
           // A predecessor retiring during the receipt read cannot finish its successor's due work.
@@ -675,7 +696,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
           if (!receipt) preparation.bind(recovered.session.agentSessionId, recovered.session.run)
         }
       }
-      if (receipt?.continuation && originalReceipt(receipt, claim, operationId) && isDeepStrictEqual(receipt.control.ref, receipt.ref)) {
+      if (receipt && wake) {
         await assertInputAllowed()
         receipt = await client().rejoinAgentInputWaiting({ ref: receipt.ref, scope: 'wake-only' }, inputContext)
       } else if (!receipt) {
@@ -707,7 +728,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
             if (tick.checkpoint) await tick.checkpoint(key(claim, operationId), 'reserve')
             preparation.signal.throwIfAborted()
             preparation.release()
-            await beforeSubmit?.({ ...(claim.threadId ? {threadId:claim.threadId} : {}), agentSessionId: claim.sessionId })
+            await beforeSubmit?.({ ...(claim.threadId ? {threadId:claim.threadId} : {}), inputKey: key(claim, operationId) })
           } catch (error) {
             if (clearSubmission(scheduleId, occurrenceAt, claim) && tick.checkpoint)
               await tick.checkpoint(key(claim, operationId), 'release')

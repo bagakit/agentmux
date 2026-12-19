@@ -87,15 +87,20 @@ export class HookRunner {
     await this.privateAgent(target,agent,()=>caller.assertCurrent())
   }
 
+  private reconcile(threads:HookDestination['threads'],id:number,schedule:string,at:number) {
+    const original = this.store.hooks.rules?.submission(id)
+    return original ? threads.reconcileOccurrence(schedule,at,original) : threads.reconcileOccurrence(schedule,at)
+  }
+
   async verifyExecution(receipt:Execution,agent:NonNullable<UserContextCaller['agent']>|'main',signal?:AbortSignal) {
     const {id,schedule,at,threadId,status}=receipt
     // An input can reach the Agent before the journal hears back from Core.
     // Inspect the one original submission. Never wait for a calendar visit or resubmit it.
     if (status==='unknown') {
-      const ref=await this.destination?.threads.reconcileOccurrence(schedule,at)
+      const ref=this.destination && await this.reconcile(this.destination.threads,id,schedule,at)
       signal?.throwIfAborted()
       this.stop.signal.throwIfAborted()
-      if (!ref?.accepted || (ref.threadId ?? null)!==threadId || ref.agentSessionId!==receipt.agentSessionId) denied()
+      if (!ref?.accepted || 'detached' in ref || (ref.threadId ?? null)!==threadId || ref.agentSessionId!==receipt.agentSessionId) denied()
     }
     if (agent!=='main' && (!threadId || !this.ownsInput(schedule,at,threadId,agent))) denied()
     if (status==='unknown') this.store.hooks.rules?.finish(id,'accepted')
@@ -188,7 +193,7 @@ export class HookRunner {
     if (!agentSessionId || !threads.resumeWaiting) return
     try {
       if (!this.store.get(subscription).subscription.active) {
-        const ref = await threads.reconcileOccurrence(schedule,at)
+        const ref = await this.reconcile(threads,id,schedule,at)
         if (ref?.accepted) rules.finish(id,'accepted',ref)
         return
       }
@@ -196,7 +201,7 @@ export class HookRunner {
       const work = destinationFor(sub.target,rules.rule(batch))
       const check = async()=>{ await this.grant(subscription); rules.verify(batch) }
       if (threads.isDispatching(work,schedule,at)) return
-      const ref = await threads.resumeWaiting(work,schedule,at,{threadId,agentSessionId},check,
+      const ref = await threads.resumeWaiting(work,schedule,at,rules.submission(id) ?? {threadId,agentSessionId},check,
         session=>this.privateAgent(sub.target,{hostId:'local',agentSessionId:session},check))
       if (this.stop.signal.aborted) return
       if (ref?.accepted) rules.finish(id,'accepted',ref)
@@ -440,7 +445,7 @@ export class HookRunner {
     if (!execution) return
     try {
       this.stop.signal.throwIfAborted()
-      const ref = await threads.reconcileOccurrence(scheduleId,at)
+      const ref = await this.reconcile(threads,id,scheduleId,at)
       if (ref?.refused) {
         const rules = this.store.hooks.rules!
         rules.finish(id,'cancelled',ref,'Core confirmed no input was delivered.')
@@ -457,6 +462,10 @@ export class HookRunner {
         const rules = this.store.hooks.rules!
         rules.finish(id,'accepted',ref)
         event.execution = rules.execution(id)!
+      }
+      if ('detached' in ref) {
+        event.execution!.issue = 'Original input confirmed. Restore the original Thread for execution history.'
+        return event.execution
       }
       const page = await threads.readHistory({scheduleId,from:at,to:at+1,limit:1},this.stop.signal)
       const entry = page.entries.find(row => row.operationId === event.submissionId && row.agentSessionId === ref.agentSessionId)
