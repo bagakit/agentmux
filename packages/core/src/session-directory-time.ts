@@ -68,17 +68,33 @@ function legacyPredecessors(session: ActivityEvidence, lookup: ActivityLookup, l
   return result
 }
 
-/** Only the first transition of an old Session may consult its bounded work window, inside the same CAS.
- * Only writers that can acknowledge the actual committed metadata may enrich the caller's proposed value. */
-export function retainLegacyTasks(previous: AgentMuxStoredAgentSession | null, next: AgentMuxStoredAgentSession, lookup: ActivityLookup) {
+function semanticTask(session: ActivityEvidence, now: number): AgentActivityObservation | undefined {
+  const status = session.semanticStatus
+  if (!status?.stateEnteredAt || !agentTaskStateTime(status, now)) return
+  const { source, state, observedAt, stateEnteredAt } = status
+  const latest = session.activityCommit?.latest
+  if (latest?.source === source && latest.activityState.run.runId === session.run.runId &&
+    'state' in latest.activityState && latest.activityState.state === state && latest.activityState.stateEnteredAt === stateEnteredAt) return
+  return { id: JSON.stringify(['semantic-status', session.run.runId, source, observedAt]), source, createdAt: observedAt,
+    activityState: { run: session.run, state, stateEnteredAt } }
+}
+
+export function retainTaskEvidence(previous: AgentMuxStoredAgentSession | null | undefined, next: AgentMuxStoredAgentSession, lookup: ActivityLookup) {
   const prior = previous?.activityCommit, commit = next.activityCommit
-  if (!previous || previous.hostId !== next.hostId || previous.agentSessionId !== next.agentSessionId ||
-    !prior || prior.priorTasks !== undefined || !commit?.priorTasks ||
-    commit.latest.activityState.previousObservationId !== prior.latest.id || nativeActivitySourceConflicted(previous)) return next
+  if (!previous || !commit || previous.hostId !== next.hostId || previous.agentSessionId !== next.agentSessionId ||
+    nativeActivitySourceConflicted(previous)) return next
+  const advanced = commit.latest.id !== prior?.latest.id
+  if (advanced && commit.latest.activityState.previousObservationId !== prior?.latest.id) return next
+  const status = previous.semanticStatus
+  const replaced = status?.stateEnteredAt !== undefined && (status.stateEnteredAt !== next.semanticStatus?.stateEnteredAt ||
+    status.state !== next.semanticStatus.state || status.source !== next.semanticStatus.source)
+  if (!replaced && (!advanced || !prior || prior.priorTasks !== undefined)) return next
   const now = Date.now()
   const older = legacyPredecessors(previous, lookup, MAX_TIMELINE_ITEMS_PER_WINDOW, now)
-  if (!older.length) return next
-  const priorTasks = priorTaskObservations([...commit.priorTasks, ...older], now)
+  const task = replaced ? semanticTask(previous, now) : undefined
+  if (!older.length && !task) return next
+  const candidates = [...commit.priorTasks ?? [], ...older, task]
+  const priorTasks = priorTaskObservations(candidates.filter(item => accepted(previous, item)), now)
   return { ...next, activityCommit: { ...commit, priorTasks } }
 }
 

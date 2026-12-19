@@ -1,6 +1,6 @@
 import { assertExecutorTurnIntent, assignExecutorTurn, executorActivityReader, executorCreationSessionId, MemoryExecutorTurns,
   type ExecutorActivity, type ExecutorCreationIntent, type ExecutorScope, type ExecutorTurnRequest, type ExecutorTurn } from './executor-rotation.js'
-import { activityLookup, retainLegacyTasks } from './session-directory-time.js'
+import { activityLookup, retainTaskEvidence } from './session-directory-time.js'
 import { readDirectoryRows, projectDirectoryRows, directoryPromptTitle } from './session-directory-store.js'
 import type { AgentSessionDirectoryEntry } from './session-directory.js'
 import { CapturedFrameMaintenance } from './captured-frame-maintenance.js'
@@ -2656,7 +2656,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     assertLifecycleReceiptFence(reservation, current, next)
     if (!next) return this.stageSession(id, null)
     const proposed = normalizeStoredAgentSession(ordinaryInputEpoch(current, ordinaryNativeCreationKeys(current,agentSessionMetadata(next))))
-    const normalized = committed ? retainLegacyTasks(current, proposed, (id, key) => this.timelines.get(id)?.heads.get(key)?.item) : proposed
+    const normalized = committed ? retainTaskEvidence(current, proposed, (id, key) => this.timelines.get(id)?.heads.get(key)?.item) : proposed
     assertInitialInputWrite(current, normalized)
     const values = [...this.sessions.values()].filter(session => session.agentSessionId !== id).map(agentSessionMetadata)
     const all = normalizeAgentSessions([...values, normalized])
@@ -3041,7 +3041,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
   async commitLifecycle(
     value: AgentMuxLifecycleReservation,
     next: AgentMuxStoredAgentSession | null,
-    stop?: AgentMuxAgentStopRecord
+    stop?: AgentMuxAgentStopRecord, committed?: SessionMetadataCommitted
   ): Promise<AgentMuxRetiredAgentSession | null> {
     const reservation = lifecycleReservation(value)
     const currentReservation = this.reservations.get(reservation.agentSessionId)
@@ -3059,7 +3059,8 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     const history = currentReservation.kind === 'reopen' ? currentReservation.expectedRetirement.history : undefined
     const epochOwner = previous ?? (next && history ? { ...next, ...optionalInputEpoch(history.inputEpoch), ...(history.inputRestoration ? { inputRestoration: history.inputRestoration } : {}) } : undefined)
     const reopened = currentReservation.kind === 'reopen' ? currentReservation.expectedRetirement : undefined
-    const normalized = next ? normalizeStoredAgentSession(ordinaryInputEpoch(epochOwner, {...preserveContinuityOperations(previous, preserveReopenedApprovals(reopened, next), currentReservation.kind === 'resume' ? currentReservation.resolution?.receipt.originalOperationId : undefined),nativeCreationKeys:committedNativeCreationKeys(currentReservation,previous)})) : null
+    const proposed = next ? normalizeStoredAgentSession(ordinaryInputEpoch(epochOwner, {...preserveContinuityOperations(previous, preserveReopenedApprovals(reopened, next), currentReservation.kind === 'resume' ? currentReservation.resolution?.receipt.originalOperationId : undefined),nativeCreationKeys:committedNativeCreationKeys(currentReservation,previous)})) : null
+    const normalized = proposed && previous ? retainTaskEvidence(previous, proposed, (id, key) => this.timelines.get(id)?.heads.get(key)?.item) : proposed
     assertLifecycleReceiptFence(currentReservation, previous ?? null, normalized, true)
     assertLifecycleCommit(currentReservation, normalized)
     const values = [...this.sessions.values()].filter(
@@ -3104,6 +3105,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     this.retiredAgentSessions = retiredAgentSessions
     this.reservations.delete(reservation.agentSessionId)
     if (reservation.kind === 'create' && !this.sessions.has(reservation.agentSessionId)) this.executorTurns.unbind(reservation.agentSessionId)
+    if (normalized && normalized !== proposed) committed?.(normalized)
     const retired = reservation.kind === 'stop' && previous
       ? retiredAgentSessions.find(session => session.agentSessionId === reservation.agentSessionId)
       : undefined
@@ -4481,7 +4483,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     let stored: AgentMuxStoredAgentSession | null = null
     if (next) {
       const proposed = normalizeStoredAgentSession(ordinaryInputEpoch(current, ordinaryNativeCreationKeys(current,complete ? next : agentSessionMetadata(next))))
-      const normalized = committed ? retainLegacyTasks(current, proposed, activityLookup(this.db)) : proposed
+      const normalized = committed ? retainTaskEvidence(current, proposed, activityLookup(this.db)) : proposed
       assertInitialInputWrite(current, normalized)
       stored = this.saveSession(this.db, normalized, complete, { row })
     }
@@ -4883,8 +4885,9 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     const target = this.lifecycleTarget(db, id), previous = target.session ?? undefined
     assertReservationPrecondition(reservation, target.sessions, target.retired)
     const reopened = current.kind === 'reopen' ? current.expectedRetirement : undefined
-    const normalized = next ? normalizeStoredAgentSession({...preserveContinuityOperations(previous, preserveReopenedApprovals(reopened, next),
+    const proposed = next ? normalizeStoredAgentSession({...preserveContinuityOperations(previous, preserveReopenedApprovals(reopened, next),
       current.kind === 'resume' ? current.resolution?.receipt.originalOperationId : undefined),nativeCreationKeys:committedNativeCreationKeys(current,previous)}) : null
+    const normalized = proposed && previous ? retainTaskEvidence(previous, proposed, activityLookup(db)) : proposed
     assertLifecycleReceiptFence(current, previous ?? null, normalized, true)
     assertLifecycleCommit(current, normalized)
     if (reservation.kind === 'reopen') {
