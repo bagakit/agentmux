@@ -8535,7 +8535,9 @@ export class AgentMuxClient {
   /** Read the original restart progress. Never starts, stops or submits input. */
   async inspectAgentRestart(value: AgentMuxAgentRestartIdentity): Promise<AgentMuxAgentRestartInspection> { return await this.recovery.inspectAgentRestart(value) }
 
-  async resumeAgent(input: AgentMuxAgentResumeInput): Promise<AgentMuxAgentSession> { return await this.recovery.resumeAgent(input) }
+  async resumeAgent(input: AgentMuxAgentResumeInput, author?: import('./agent-session-recovery/input.js').ContinuityInputAuthor): Promise<AgentMuxAgentSession> {
+    return await this.recovery.resumeAgent(input, author)
+  }
 
   /** Explicitly continue an exact retired native conversation; reading history never calls this. */
   async reopenAgent(input: AgentMuxAgentReopenInput): Promise<AgentMuxAgentSession> {

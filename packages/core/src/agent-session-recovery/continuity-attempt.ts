@@ -2,12 +2,12 @@ import { isPriorRunObservation, readContinuityRequest } from './startup-observat
 import { resumeResolutionRequest, resumeResolutionDigest } from '../agent-prepared-resume.js'
 import type { RecoveryCheck } from '@agentmux/resurge'
 import { sameAutomaticInputSource } from '../automatic-input-source.js'
-import { MessageInputBeforeStart, type AgentSessionRunLifecycle } from './lifecycle.js'
+import { ContinuityInputBeforeStart, type AgentSessionRunLifecycle } from './lifecycle.js'
 import type { AgentSessionRecoveryReconciler } from './reconciliation.js'
 import { parseTerminalFrontendObservation } from '../agent-terminal-frontend.js'
 import { completedRecoveryOnRun, isAutomaticStartupBackend, recoveryAttemptId, startupBackgroundReceipt, startupStartDependency, startupStartFeedback, type AgentSessionContinuitySupervisor, type StartupRecoveryObservation } from './supervisor.js'
 import { inspectAgentSessionInterruption } from './interruption.js'
-import { bindContinuityLaunchInput, prepareContinuityLaunchInput } from './input.js'
+import { assertContinuityInputAuthor, bindContinuityLaunchInput, checkContinuityInputIntake, prepareContinuityLaunchInput, type ContinuityInputAuthor } from './input.js'
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
 import { matchesProviderNativeSessionTarget } from '../agent-native-locator.js'
@@ -29,6 +29,7 @@ import type { AgentSessionRecoveryPorts } from './ports.js'
 
 type AgentContinuityAttemptContext = {
   ports: AgentSessionRecoveryPorts
+  author?: ContinuityInputAuthor
   supervisor: Pick<AgentSessionContinuitySupervisor, 'retainedAutomaticIntent' | 'admitManualFrontendReconnect' | 'canReadmitAfterRunEnd' | 'unadmittedPolicyDecision' | 'observe' | 'schedule' | 'startupStatusSignal' | 'tryStartupStart' | 'idleStartUnderPressure'>
   lifecycle: Pick<AgentSessionRunLifecycle, 'buildResumePlan' | 'resumeAgentRun' | 'completePreparedResume' | 'resolvePreparedResume' | 'settleContinuityMessageInput'>
   reconciler: AgentSessionRecoveryReconciler
@@ -435,8 +436,14 @@ export async function performAgentContinuity(
   }
   // Freeze a new authored input even when Runtime/provider observation has not
   // succeeded yet. A retry reads this same request rather than inventing one.
-  if (!prior && input.input && current) receipt.launchInput = prepareContinuityLaunchInput(receipt,
-    ports.providers.providers.get(current.providerId).catalog, agentLifecycleOperationIdentity('resume', input.agentSessionId, input.operationId), input.input, inputContextSource, captured)!
+  if (!prior && input.input && current) {
+    if (!context.author) throw new AgentMuxError(
+      'The original recovery input is no longer confirmed. An observation cannot admit a new input.', 'AGENT_CONTINUITY_RECEIPT_UNCONFIRMED')
+    receipt.launchInput = prepareContinuityLaunchInput(receipt,
+      ports.providers.providers.get(current.providerId).catalog, agentLifecycleOperationIdentity('resume', input.agentSessionId, input.operationId),
+      input.input, inputContextSource, captured, context.author)!
+    await checkContinuityInputIntake(context.author)
+  }
   if (!prior && input.messageInputRef && current) {
     const lifecycleOperationId = agentLifecycleOperationIdentity('resume', input.agentSessionId, input.operationId)
     const recipe = normalizeAgentContinuityMessageInput(await ports.input.prepareContinuityMessage(input.messageInputRef, lifecycleOperationId))
@@ -451,7 +458,8 @@ export async function performAgentContinuity(
   delete receipt.nextActionAt
   const originalLaunch = (value: AgentMuxStoredAgentSession) => {
     const saved = value.continuityOperations?.[receipt.operationId]?.launchInput
-    if (saved && receipt.launchInput && (!isDeepStrictEqual(saved.input, receipt.launchInput.input) || saved.inputEpoch !== receipt.launchInput.inputEpoch)) throw new AgentMuxError(
+    if (saved && receipt.launchInput && (!isDeepStrictEqual(saved.input, receipt.launchInput.input) ||
+        saved.authorCheck !== receipt.launchInput.authorCheck || saved.inputEpoch !== receipt.launchInput.inputEpoch)) throw new AgentMuxError(
       'This original recovery input already has another frozen body or source.', 'AGENT_PROMPT_OPERATION_CONFLICT')
     return saved && (['launch-carried', 'terminal-confirmed', 'native-admitted', 'not-applied'].includes(saved.state) ||
       receipt.launchInput?.state === 'prepared' && saved.state !== 'prepared') ? saved : receipt.launchInput ?? saved
@@ -681,7 +689,7 @@ export async function performAgentContinuity(
     if (prior?.newRun && sameRun(prior.newRun, current.run) && prior.kind === 'resumed') {
       await lifecycle.settleContinuityMessageInput(receipt, { outcome: 'launch-carried', run: current.run })
       if (prior.launchInput?.delivery === 'post-launch' && !['terminal-confirmed', 'native-admitted'].includes(prior.launchInput.state)) {
-        current = await reconciler.settleContinuityPostLaunchInput(current, input.operationId)
+        current = await reconciler.settleContinuityPostLaunchInput(current, input.operationId, context.author)
       }
       return record({ kind: 'resumed', session: ports.events.projectSession(current), previousRun: { ...input.expectedRun }, run: { ...current.run },
         evidence: { kind: 'provider-native', providerId: current.providerId,
@@ -710,7 +718,7 @@ export async function performAgentContinuity(
       if (prepared?.kind === 'resume' && prepared.preparedSession?.continuity?.operationId === input.operationId) {
         // The original Start is reconciled even when its old Run can no longer be read.
         unconfirmed = true
-        const recovered = await lifecycle.completePreparedResume(prepared)
+        const recovered = await lifecycle.completePreparedResume(prepared, context.author)
         if (recovered) {
           current = ports.sessions.registry.get(input.agentSessionId)
           return record({ kind: 'resumed', session: ports.events.projectSession(current),
@@ -853,9 +861,6 @@ export async function performAgentContinuity(
       receipt.interruptedWorking = !receipt.intentOperationId && receipt.interruption?.state === 'interrupted'
       if (!prior?.recoveryInputs) receipt.recoveryInputs = { reminder: '',
         continuation: receipt.trigger !== 'input' && receipt.interruptedWorking && policy.continuationEnabled ? DEFAULT_AGENT_CONTINUITY_CONTINUATION : '' }
-      const launchInput = prior?.launchInput ?? prepareContinuityLaunchInput(receipt, catalog!,
-        agentLifecycleOperationIdentity('resume', input.agentSessionId, input.operationId), input.input, inputContextSource, captured)
-      if (launchInput) receipt.launchInput = launchInput
       const originalPrompt = receipt.launchInput?.prompt ?? (catalog!.promptDelivery === 'post-launch-only' ||
         receipt.messageInput?.admissionIntent.kind === 'native-conversation' ? '' : receipt.messageInput?.prompt) ?? ''
       const { plan } = lifecycle.buildResumePlan(current, input, originalPrompt || undefined)
@@ -950,7 +955,8 @@ export async function performAgentContinuity(
         if (!dispatch) return pending('intent-cancelled', evidence)
         current = await ports.input.continueInitialInput(dispatch, runtime, () => reconciler.assertRecoveryInputCurrent(dispatch, receipt.operationId))
         for (const operation of Object.values(current.continuityOperations ?? {})) if (operation.launchInput?.key?.expectedRun.runId === current.run.runId &&
-          operation.launchInput.delivery === 'post-launch') current = await reconciler.settleContinuityPostLaunchInput(current, operation.operationId)
+          operation.launchInput.delivery === 'post-launch') current = await reconciler.settleContinuityPostLaunchInput(current, operation.operationId,
+            operation.operationId === input.operationId ? context.author : undefined)
         if (next.state === 'attached' || receipt.supervision?.attemptCount === 0) {
           if (next.state === 'attached') current = await reconciler.acceptRecoveredFrontend(current, runtime, next, receipt.initializationRecovery.outputAfterByte)
           clearFailure()
@@ -1052,6 +1058,14 @@ export async function performAgentContinuity(
       const observed = await observeIdlePredecessor(retainedIdleBasis, current)
       if (observed.kind !== 'confirmed') return parkIdlePredecessor(observed.kind, evidence)
     }
+    if (receipt.launchInput) {
+      try { await assertContinuityInputAuthor(receipt.launchInput, context.author) }
+      catch (error) {
+        recordFailure(error)
+        return pending('input-before-start', evidence)
+      }
+      if (!prior) context.author?.requestSignal?.throwIfAborted()
+    }
     receipt.kind = 'starting'; receipt.reason = admission?.kind === 'resume' ? admission.reason : 'explicit-request'; receipt.evidence = evidence
     // An explicit re-entry may continue its own unfinished manual request after
     // that request's backend ended. A paused observation is not cancellation or
@@ -1097,7 +1111,8 @@ export async function performAgentContinuity(
         'The original waiting recovery was cancelled before its first Start was admitted.', 'AGENT_CONTINUITY_SUPERSEDED', undefined,
         { disposition: 'not_applied', confirmedInputBytes: null })
       const frozen = value.continuityOperations?.[receipt.operationId]?.launchInput
-      if (frozen && receipt.launchInput && (!isDeepStrictEqual(frozen.input, receipt.launchInput.input) || frozen.inputEpoch !== receipt.launchInput.inputEpoch)) throw new AgentMuxError(
+      if (frozen && receipt.launchInput && (!isDeepStrictEqual(frozen.input, receipt.launchInput.input) ||
+          frozen.authorCheck !== receipt.launchInput.authorCheck || frozen.inputEpoch !== receipt.launchInput.inputEpoch)) throw new AgentMuxError(
         'The original recovery input was already frozen with another body or source.', 'AGENT_PROMPT_OPERATION_CONFLICT')
       const messageInput = originalMessage(value)
       const original = { ...structuredClone(receipt), ...(messageInput ? { messageInput } : {}) }
@@ -1122,7 +1137,7 @@ export async function performAgentContinuity(
         ...(input.cols === undefined ? {} : { cols: input.cols }), ...(input.rows === undefined ? {} : { rows: input.rows }),
         ...(receipt.launchInput ? { prompt: receipt.launchInput.input.prompt,
           ...(receipt.launchInput.input.agentMuxNote === undefined ? {} : { agentMuxNote: receipt.launchInput.input.agentMuxNote }) } : {})
-      }, input.expectedRun, capability && capabilityContext ? { snapshot: capability, context: capabilityContext } : undefined)
+      }, input.expectedRun, capability && capabilityContext ? { snapshot: capability, context: capabilityContext } : undefined, { author: context.author })
       current = await reconciler.observeResumedInterruption(ports.sessions.registry.get(input.agentSessionId))
       // Re-read the accepted attempt so record cannot overwrite its separately observed evidence.
       const completed = current.continuityOperations?.[receipt.operationId]
@@ -1131,7 +1146,7 @@ export async function performAgentContinuity(
         evidence: { kind: 'provider-native', providerId: decision.nativeHandle.providerId,
           nativeSessionId: decision.nativeHandle.sessionId, previousRun: decision.evidence } }, receipt.reason)
     } catch (error) {
-      if (error instanceof MessageInputBeforeStart) {
+      if (error instanceof ContinuityInputBeforeStart) {
         recordFailure(error.failure)
         return pending('input-before-start', evidence)
       }

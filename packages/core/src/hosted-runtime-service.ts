@@ -398,7 +398,8 @@ export class AgentMuxHostedRuntimeService {
     }
     if (invocation.method === 'recordExternalConversationMessage' && invocation.args.length !== 1) throw new AgentMuxError('The record owner is supplied by the semantic Host, never wire arguments.', 'INVALID_CONTROL_REQUEST')
     const continuityControl = invocation.method === 'controlAgentContinuity'
-    if (invocation.method === 'ensureAgentContinuity' && invocation.args.length !== 1) throw new AgentMuxError('Capture producer context is supplied only by the original Host, never by recovery wire arguments.', 'INVALID_CONTROL_REQUEST')
+    if ((invocation.method === 'ensureAgentContinuity' || invocation.method === 'resumeAgent') && invocation.args.length !== 1)
+      throw new AgentMuxError('The original Host supplies recovery input authority.', 'INVALID_CONTROL_REQUEST')
     if (continuityControl && invocation.args.length !== 1) throw new AgentMuxError('Recovery control accepts one exact packet; authority is supplied by the original Host.', 'INVALID_CONTROL_REQUEST')
     if (invocation.method === 'readMessageReminderCoverage' || invocation.method === 'submitFutureMessageReminder' || invocation.method === 'settleAutomaticMessageReference') {
       if (context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind))
@@ -499,10 +500,19 @@ export class AgentMuxHostedRuntimeService {
       invocation.args = [{ ...scope, ...(context.signal ? { signal: context.signal } : {}) }]
     }
     const source = context.sourceDevice
+    const recoveryInput = invocation.method === 'resumeAgent' || invocation.method === 'ensureAgentContinuity' && !!invocation.args[0]?.input
+    if (recoveryInput && context.principal?.kind === 'device' && (!source || !context.assertCurrent))
+      throw new AgentMuxError('The recovery input needs its original device authorization.', 'CONTROL_UNAVAILABLE')
+    if (invocation.method === 'ensureAgentContinuity' && invocation.args[0]?.input) {
+      const request = invocation.args[0]
+      if (Object.hasOwn(request.input!, 'sourceDevice')) throw new AgentMuxError(
+        'Recovery input attribution comes from the original Host.', 'INVALID_CONTROL_REQUEST')
+      if (source) invocation.args[0] = { ...request, input: { ...request.input!, sourceDevice: source } }
+    }
     // Wire arguments cannot assert authenticated provenance. The original Host supplies it.
     for (const arg of invocation.args) if (arg && typeof arg === 'object' && 'sourceDevice' in arg)
       throw new AgentMuxError('Device origin is supplied by the authenticated Host.', 'INVALID_CONTROL_REQUEST')
-    const modifying = invocation.method === 'deleteAgentSessionRecord' || invocation.method === 'resolveAgentCreation' || invocation.method === 'continueAgentCreation' || continuityControl || invocation.method === 'broadcastMessages' || /^(submit|reply|respond|write|paste|resize|signal|stop|remove|create|resume|reopen|respawn|setAgent|saveAgent|answer|cancel)/.test(invocation.method)
+    const modifying = recoveryInput || invocation.method === 'deleteAgentSessionRecord' || invocation.method === 'resolveAgentCreation' || invocation.method === 'continueAgentCreation' || continuityControl || invocation.method === 'broadcastMessages' || /^(submit|reply|respond|write|paste|resize|signal|stop|remove|create|resume|reopen|respawn|setAgent|saveAgent|answer|cancel)/.test(invocation.method)
     const first = invocation.args[0] as unknown
     // Match the public human question-reply owner. Only transport-approved
     // user/device intent supplies human authorship; a wire claim cannot name an Agent.
@@ -573,6 +583,7 @@ export class AgentMuxHostedRuntimeService {
         context.signal?.throwIfAborted(); this.assertFence(p.fence)
       }
       const pending = operation.apply(this.client, postureInput ? [invocation.args[0], { actor: context.principal!, ...(context.signal ? { requestSignal: context.signal } : {}), ...(context.assertCurrent ? { assertCurrent: context.assertCurrent } : {}) } satisfies import('./run-control-context.js').RunControlContext] : rawAgentInput ? [invocation.args[0], rawContext]
+        : invocation.method === 'resumeAgent' ? [invocation.args[0], { ...rawContext, ...(source ? { sourceDevice: source } : {}) }]
         : invocation.method === 'resolveAgentCreation' ? [invocation.args[0], rawContext]
         : rawTerminalInput ? [invocation.args[0], invocation.args[1], invocation.args[2], rawContext]
         : (invocation.method === 'readAgentInputMailbox' || invocation.method === 'readAgentInputChanges' || invocation.method === 'readAgentInputResource') ? [invocation.args[0], ...(context.caller ? [context.caller] : [])] : continuityControl || invocation.method === 'ensureAgentContinuity' ? [...invocation.args, {

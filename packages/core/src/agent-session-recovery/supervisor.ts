@@ -11,6 +11,7 @@ import type { AgentMuxLifecycleReservation } from '../agent-session-store.js'
 import type { AgentMuxRunRef, AgentMuxStoredAgentSession } from '../types.js'
 import type { CtxmuxAdapterRun } from '../ctxmux-run-adapter.js'
 import type { AgentTerminalFrontend } from '../agent-terminal-frontend.js'
+import type { ContinuityInputAuthor } from './input.js'
 
 type Dependencies = {
   stateDirectory?: string
@@ -22,7 +23,8 @@ type Dependencies = {
   watch(run: CtxmuxAdapterRun, changed: (error?: AgentMuxError) => void): Promise<() => Promise<void>>
   update(session: AgentMuxStoredAgentSession, change: (current: AgentMuxStoredAgentSession) => AgentMuxStoredAgentSession, operationId: string): Promise<AgentMuxStoredAgentSession>
   perform(input: AgentMuxAgentContinuityInput, intentOperationId?: string, inputContextSource?: import('../browser-input-context.js').BrowserInputContextSource,
-    captured?: import('../agent-input-context-capture-resolve.js').ResolvedAgentInputContextCapture, startupObservation?: StartupRecoveryObservation): Promise<AgentMuxAgentContinuityResult>
+    captured?: import('../agent-input-context-capture-resolve.js').ResolvedAgentInputContextCapture, startupObservation?: StartupRecoveryObservation,
+    author?: ContinuityInputAuthor): Promise<AgentMuxAgentContinuityResult>
   activity?(lane: 'observation' | 'start', event: RecoveryQueueEvent): void
   failed(id: string, error: unknown, run?: AgentMuxRunRef): void
 }
@@ -226,8 +228,10 @@ export class AgentSessionContinuitySupervisor {
     finally { if (this.tails.get(id) === tail) this.tails.delete(id) }
   }
 
-  async run(input: AgentMuxAgentContinuityInput, inputContextSource?: import('../browser-input-context.js').BrowserInputContextSource, captured?: import('../agent-input-context-capture-resolve.js').ResolvedAgentInputContextCapture): Promise<AgentMuxAgentContinuityResult> {
-    return await this.serialize(input.agentSessionId, () => this.deps.perform(input, undefined, inputContextSource, captured))
+  async run(input: AgentMuxAgentContinuityInput, inputContextSource?: import('../browser-input-context.js').BrowserInputContextSource,
+    captured?: import('../agent-input-context-capture-resolve.js').ResolvedAgentInputContextCapture,
+    author?: ContinuityInputAuthor): Promise<AgentMuxAgentContinuityResult> {
+    return await this.serialize(input.agentSessionId, () => this.deps.perform(input, undefined, inputContextSource, captured, undefined, author))
   }
 
   /** A fresh automatic observer joins the original current intent, never resets its budget or cancellation. */

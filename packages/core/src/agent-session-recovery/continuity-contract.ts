@@ -158,6 +158,7 @@ export type AgentMuxContinuityInputRequest = {
 /** The original lifecycle owner, never a fabricated terminal or Native acceptance ACK. */
 export type AgentMuxContinuityLaunchInput = {
   inputEpoch?: string
+  authorCheck?: 'local' | 'current'
   input: AgentMuxContinuityInputRequest
   prompt: string
   message: AgentPromptMessageContent
@@ -298,6 +299,7 @@ export function normalizeAgentContinuityLaunchInput(value: unknown): AgentMuxCon
   const input = value as AgentMuxContinuityLaunchInput
   optionalInputEpoch(input?.inputEpoch)
   if (!input || typeof input !== 'object' || !input.input || typeof input.input.submissionId !== 'string' || !input.input.submissionId ||
+      input.authorCheck !== undefined && input.authorCheck !== 'local' && input.authorCheck !== 'current' ||
       typeof input.input.prompt !== 'string' || input.input.agentMuxNote !== undefined && typeof input.input.agentMuxNote !== 'string' ||
       input.input.authorHuman !== undefined && typeof input.input.authorHuman !== 'boolean' ||
       typeof input.prompt !== 'string' || !input.prompt.trim() || typeof input.digest !== 'string' || !input.digest ||

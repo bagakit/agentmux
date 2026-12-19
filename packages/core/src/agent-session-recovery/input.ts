@@ -38,10 +38,33 @@ function recoveryReminder(operation: AgentMuxContinuityOperation): string {
   })
 }
 
+export type ContinuityInputAuthor = Pick<AgentInputCallContext, 'assertCurrent' | 'requestSignal'> & {
+  sourceDevice?: import('../types.js').AgentOperationDevice
+}
+
+export function requiresCurrentAuthor(input: AgentMuxContinuityLaunchInput): boolean {
+  return input.authorCheck !== 'local'
+}
+
+export async function checkContinuityInputIntake(author?: ContinuityInputAuthor): Promise<void> {
+  const signal = author?.requestSignal
+  if (!signal) return author?.assertCurrent?.()
+  await observePromptInput(signal, async () => { await author?.assertCurrent?.() })
+  signal.throwIfAborted()
+}
+
+export async function assertContinuityInputAuthor(input: AgentMuxContinuityLaunchInput, author?: ContinuityInputAuthor): Promise<void> {
+  if (author?.assertCurrent) await author.assertCurrent()
+  else if (requiresCurrentAuthor(input)) throw new AgentMuxError(
+    'The original recovery input requires its current author. Rejoin the same request with the original authorization.',
+    'AGENT_INPUT_AUTHORIZATION_REQUIRED')
+}
+
 /** Freeze the original text before starting. A not-yet-created Run is never named in its body. */
 export function prepareContinuityLaunchInput(operation: AgentMuxContinuityOperation, catalog: AgentCatalogEntry,
   lifecycleOperationId: string, fresh?: AgentMuxContinuityInputRequest, inputContextSource: BrowserInputContextSource = 'caller-declared',
-  captured?: import('../agent-input-context-capture-resolve.js').ResolvedAgentInputContextCapture): AgentMuxContinuityLaunchInput | undefined {
+  captured?: import('../agent-input-context-capture-resolve.js').ResolvedAgentInputContextCapture,
+  author?: ContinuityInputAuthor): AgentMuxContinuityLaunchInput | undefined {
   // A later attempt restores context only; omitting fresh input alone would synthesize the old automatic task again.
   if (operation.intentOperationId) return
   // Automatic continuation is admitted after the original resume commits, never as launch argv.
@@ -51,7 +74,8 @@ export function prepareContinuityLaunchInput(operation: AgentMuxContinuityOperat
   const inputContext = captured?.inputContext ?? (input.inputContext === undefined ? undefined : parseBrowserInputContext(input.inputContext))
   const composed = composeAgentResumePrompt(input.prompt, input.agentMuxNote, inputContext)
   if (!composed.text.trim()) return
-  return { ...optionalInputEpoch(operation.inputEpoch), input: structuredClone(input), prompt: composed.text, digest: digest(composed.text),
+  return { ...optionalInputEpoch(operation.inputEpoch), authorCheck: author?.assertCurrent ? 'current' : 'local',
+    input: structuredClone(input), prompt: composed.text, digest: digest(composed.text),
     message: { ...(input.prompt.trim() ? { userContent: input.prompt } : {}), ...(composed.systemContext ? { systemContext: composed.systemContext } : {}),
       ...(inputContext ? { inputContext, inputContextSource, ...(captured ? { inputContextCaptureProof: captured.inputContextCaptureProof } : {}) } : {}),
       ...(input.authorHuman === true ? { authorHuman: true as const } : {}), sourceChannel: normalizeMessageChannel(input.sourceChannel ?? 'api'),

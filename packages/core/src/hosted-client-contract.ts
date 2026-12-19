@@ -202,7 +202,7 @@ export const AGENTMUX_HOSTED_PREPARATION = {
 type HostedArguments<M extends AgentMuxHostedMethod> = M extends 'hostEnvironment'
   ? [selector?: AgentMuxHostEnvironmentSelector]
   : M extends 'sessionTimeline' ? [agentSessionId: string, options?: { processDetails: 'deferred' }]
-  : M extends 'trustCreationSource' | 'trustMessageSource'
+  : M extends 'trustCreationSource' | 'trustMessageSource' | 'resumeAgent'
   ? [input: Parameters<AgentMuxClient[M]>[0]]
   : M extends 'writeTerminal' | 'writeTerminalBytes' ? [ref: Parameters<AgentMuxClient[M]>[0], input: Parameters<AgentMuxClient[M]>[1], observation?: Parameters<AgentMuxClient[M]>[2]]
   : M extends 'controlTerminal' | 'setAgentPosture' | 'writeAgent' | 'pasteAgent' | 'recordExternalConversationMessage' | 'ensureAgentContinuity' | 'readAgentInputMailbox' | 'readAgentInputChanges' | 'controlAgentContinuity' | 'submitAgentPrompt' | 'submitAgentMessage' | 'broadcastMessages' | 'notifyMessages' | 'submitFutureMessageReminder' | 'rejoinAgentInputWaiting' | 'respondAgentInteraction' | 'replySessionQuestion'

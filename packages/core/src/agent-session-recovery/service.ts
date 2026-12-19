@@ -5,7 +5,7 @@ import { AgentSessionRunLifecycle } from './lifecycle.js'
 import { AgentSessionRecoveryReconciler } from './reconciliation.js'
 import { type AgentMuxAgentRestartIdentity, type AgentMuxAgentRestartInput, type AgentMuxAgentRestartInspection } from './restart-contract.js'
 import { AgentSessionContinuitySupervisor } from './supervisor.js'
-import { AgentSessionContinuityInputs } from './input.js'
+import { AgentSessionContinuityInputs, type ContinuityInputAuthor } from './input.js'
 import { continuityExecutorEntries } from './executor.js'
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
@@ -110,8 +110,9 @@ export class AgentSessionRecoveryService {
         this.activity.receipt(updated, operationId)
         this.ports.events.publishSession(updated); return updated
       },
-      perform: (input, intentOperationId, inputContextSource, captured, startupObservation) => performAgentContinuity({
+      perform: (input, intentOperationId, inputContextSource, captured, startupObservation, author) => performAgentContinuity({
         ports: this.ports, supervisor: this.continuitySupervisor, lifecycle: this.lifecycle,
+        ...(author ? { author } : {}),
         reconciler: this.reconciler, signal: this.lifetime.signal, ...(startupObservation ? { startupObservation } : {})
       }, input, intentOperationId, inputContextSource, captured),
       activity: (lane, event) => this.activity.queue(lane, event),
@@ -179,7 +180,8 @@ export class AgentSessionRecoveryService {
           return prior?.message ?? await this.ports.input.readCapturedPromptProducer(input.agentSessionId, input.expectedRun, original.submissionId)
         }, context?.captureReader, context?.requestSignal)
     }
-    const result = await this.continuitySupervisor.run(input, captured ? 'host-capture' : context?.inputContextSource === undefined ? undefined : parseBrowserInputContextSource(context.inputContextSource), captured)
+    const result = await this.continuitySupervisor.run(input, captured ? 'host-capture' : context?.inputContextSource === undefined ? undefined : parseBrowserInputContextSource(context.inputContextSource),
+      captured, input.input ? context ?? {} : undefined)
     if (result.kind === 'resumed' || result.kind === 'reattachable') this.continuityInputs.track(this.ports.sessions.registry.get(input.agentSessionId))
     return result
   }
@@ -320,8 +322,8 @@ export class AgentSessionRecoveryService {
     return this.lifecycle.inspectAgentRestart(value)
   }
 
-  async resumeAgent(input: AgentMuxAgentResumeInput): Promise<AgentMuxAgentSession> {
-    return this.lifecycle.resumeAgent(input)
+  async resumeAgent(input: AgentMuxAgentResumeInput, author?: ContinuityInputAuthor): Promise<AgentMuxAgentSession> {
+    return this.lifecycle.resumeAgent(input, author)
   }
 
   async reopenAgent(input: AgentMuxAgentReopenInput): Promise<AgentMuxAgentSession> {

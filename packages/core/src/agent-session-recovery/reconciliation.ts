@@ -1,7 +1,7 @@
 import { parseTerminalFrontendObservation, type AgentTerminalFrontendObservation, type AgentTerminalFrontendRecoveryRequest } from '../agent-terminal-frontend.js'
 import { observePromptInput } from '../prompt-submission.js'
 import { observeResumedTurnInterruption } from './resumed-interruption.js'
-import type { AgentSessionContinuityInputs } from './input.js'
+import { assertContinuityInputAuthor, requiresCurrentAuthor, type AgentSessionContinuityInputs, type ContinuityInputAuthor } from './input.js'
 import { isDeepStrictEqual } from 'node:util'
 import { matchesProviderNativeSessionTarget } from '../agent-native-locator.js'
 import { assertAgentInputEpoch, optionalInputEpoch, agentPromptNotApplied } from '../agent-prompt-condition.js'
@@ -211,7 +211,8 @@ export class AgentSessionRecoveryReconciler {
     this.initialInputContinuations.set(key, work)
   }
 
-  async settleContinuityPostLaunchInput(session: AgentMuxStoredAgentSession, operationId: string): Promise<AgentMuxStoredAgentSession> {
+  async settleContinuityPostLaunchInput(session: AgentMuxStoredAgentSession, operationId: string,
+    author?: ContinuityInputAuthor): Promise<AgentMuxStoredAgentSession> {
     const operation = session.continuityOperations?.[operationId]
     const observedInput = operation?.launchInput
     if (!observedInput?.key || observedInput.delivery !== 'post-launch' ||
@@ -234,9 +235,13 @@ export class AgentSessionRecoveryReconciler {
     if (!input?.key || input.delivery !== 'post-launch' || ['terminal-confirmed', 'native-admitted', 'not-applied'].includes(input.state)) return exact
     let original = await this.ports.input.inspectAgentPromptSubmission(input.key)
     if (!original && input.state === 'prepared' && run.state.type === 'running') {
+      if (!author?.assertCurrent && requiresCurrentAuthor(input)) return exact
       await this.ports.input.deliverPostLaunchPrompt(this.ports.providers.providers.get(session.providerId),
         exact, run, input.lifecycleOperationId, input.prompt, input.message, input.input.submissionId, nativeSource,
-        { ...optionalInputEpoch(input.inputEpoch), assertCurrent: () => this.assertRecoveryInputCurrent(exact, operationId),
+        { ...optionalInputEpoch(input.inputEpoch), assertCurrent: async () => {
+            await this.assertRecoveryInputCurrent(exact, operationId)
+            await assertContinuityInputAuthor(input, author)
+          },
           assertSession: current => {
             if (!isDeepStrictEqual(current.continuityOperations?.[operationId]?.launchInput, input)) throw new AgentMuxError(
               'The original post-launch input is no longer prepared. Inspect its original receipt.', 'AGENT_CONTINUITY_SUPERSEDED')

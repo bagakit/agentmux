@@ -10,7 +10,7 @@ import { lifecycleObserved } from '../lifecycle-diagnostic.js'
 import type { AgentSessionRecoveryReconciler } from './reconciliation.js'
 import { parseAgentRestartInput, type AgentMuxAgentRestartIdentity, type AgentMuxAgentRestartInput, type AgentMuxAgentRestartInspection } from './restart-contract.js'
 import type { AgentSessionContinuitySupervisor } from './supervisor.js'
-import { createContinuityInputDelivery, prepareContinuityLaunchInput, bindContinuityLaunchInput } from './input.js'
+import { assertContinuityInputAuthor, checkContinuityInputIntake, createContinuityInputDelivery, prepareContinuityLaunchInput, bindContinuityLaunchInput, type ContinuityInputAuthor } from './input.js'
 import { executorUnavailableError } from '../executable-probe.js'
 import { unconfirmedExecutableObservation } from '../executable-observation.js'
 import { isDeepStrictEqual } from 'node:util'
@@ -44,9 +44,8 @@ function retainedRunEnd(session: AgentMuxStoredAgentSession | undefined): Extrac
   }
 }
 
-/** Only the message claim immediately before Runtime Start can establish this outcome. */
-export class MessageInputBeforeStart extends Error {
-  constructor(readonly failure: AgentMuxError) { super(failure.message, { cause: failure }) }
+export class ContinuityInputBeforeStart extends Error {
+  constructor(readonly failure: unknown) { super(failure instanceof Error ? failure.message : String(failure), { cause: failure }) }
 }
 
 /** Executes original lifecycle reservations; shares the supervisor's single Session serializer. */
@@ -151,7 +150,8 @@ export class AgentSessionRunLifecycle {
       const recorded = await this.ports.sessions.store.recordRestartAdmission(reservation)
       await this.ports.sessions.registry.refresh(input.agentSessionId, input.expectedRun)
       this.ports.events.publishSession(recorded)
-      return await this.resumeAgentRun(reservation.restart!.request, input.expectedRun, preparedCapability, undefined, digest, reservation)
+      return await this.resumeAgentRun(reservation.restart!.request, input.expectedRun, preparedCapability,
+        { directRequestDigest: digest, restartReservation: reservation })
     } finally { this.executingRestarts.delete(operation); this.restartSettlements.delete(operation); settle() }
   }
 
@@ -217,7 +217,7 @@ export class AgentSessionRunLifecycle {
     }
   }
 
-  async resumeAgent(input: AgentMuxAgentResumeInput): Promise<AgentMuxAgentSession> {
+  async resumeAgent(input: AgentMuxAgentResumeInput, author?: ContinuityInputAuthor): Promise<AgentMuxAgentSession> {
     this.ports.connection.requireConnected()
     if (!input.prompt.trim() && !input.agentMuxNote?.trim()) throw new AgentMuxError('Agent resume prompt cannot be empty.', 'INVALID_AGENT_PROMPT')
     const lifecycleId = agentLifecycleOperationIdentity('resume', safeId(input.agentSessionId, 'Agent Session id'), safeId(input.operationId, 'Agent resume operation id'))
@@ -229,17 +229,18 @@ export class AgentSessionRunLifecycle {
       const reservation = await this.ports.sessions.store.loadResumeCorrelation(input.agentSessionId, lifecycleId)
       const prior = operation ?? reservation?.preparedSession?.continuityOperations?.[input.operationId]
       if (prior) {
-        if (prior.requestDigest !== requestDigest || !matchesProviderNativeSessionTarget(prior.nativeTarget, canonical.nativeHandle)) throw new AgentMuxError(
+        if (prior.requestDigest !== requestDigest || !matchesProviderNativeSessionTarget(prior.nativeTarget, canonical.nativeHandle) ||
+            author?.assertCurrent && !isDeepStrictEqual(prior.launchInput?.input.sourceDevice, author.sourceDevice)) throw new AgentMuxError(
           'This original resume has another frozen request or native target. Its original Run and input are kept.', 'AGENT_PROMPT_OPERATION_CONFLICT')
         if (prior.errorCode) throw new AgentMuxError(prior.error ?? 'The original resume failed.', prior.errorCode)
         if (prior.newRun && sameRun(prior.newRun, canonical.run) && prior.kind === 'resumed') {
           await this.ports.sessions.registry.refresh(input.agentSessionId)
           const restored = prior.launchInput?.delivery === 'post-launch'
-            ? await this.reconciler.settleContinuityPostLaunchInput(this.ports.sessions.registry.get(input.agentSessionId), input.operationId) : this.ports.sessions.registry.get(input.agentSessionId)
+            ? await this.reconciler.settleContinuityPostLaunchInput(this.ports.sessions.registry.get(input.agentSessionId), input.operationId, author) : this.ports.sessions.registry.get(input.agentSessionId)
           return this.ports.events.projectSession(restored)
         }
         if (reservation?.preparedSession && sameRun(reservation.expectedRun, canonical.run)) {
-          const restored = await this.completePreparedResume(reservation)
+          const restored = await this.completePreparedResume(reservation, author)
           if (restored) return this.ports.events.projectSession(restored)
         }
         throw new AgentMuxError('The original resume result is unconfirmed. Inspect the same operation; no Start or input was repeated.',
@@ -248,7 +249,12 @@ export class AgentSessionRunLifecycle {
       assertAgentInputEpoch(canonical, input)
       assertAgentInputEpoch(optionalInputEpoch(await this.ports.sessions.store.readInputEpoch()), input)
       await this.ports.sessions.registry.refresh(input.agentSessionId)
-      return await this.resumeAgentRun(input, canonical.run, undefined, undefined, requestDigest)
+      await checkContinuityInputIntake(author)
+      try { return await this.resumeAgentRun(input, canonical.run, undefined, { author, directRequestDigest: requestDigest }) }
+      catch (error) {
+        if (error instanceof ContinuityInputBeforeStart) throw error.failure
+        throw error
+      }
     })
   }
 
@@ -269,7 +275,7 @@ export class AgentSessionRunLifecycle {
     this.executingReopens.add(operation)
     let settle!: () => void
     this.reopenSettlements.set(operation, new Promise<void>(resolve => { settle = resolve }))
-    try { return await this.resumeAgentRun(input, undefined, undefined, input) }
+    try { return await this.resumeAgentRun(input, undefined, undefined, { reopening: input }) }
     catch (error) {
       if (error instanceof AgentMuxError && !error.controlFailure &&
         ['STALE_AGENT_SESSION', 'CTXMUX_DISCONNECTED', 'INVALID_AGENT_SESSION_ID'].includes(error.code)) {
@@ -404,11 +410,15 @@ export class AgentSessionRunLifecycle {
     input: AgentMuxAgentResumeOperationInput,
     expectedRun?: AgentMuxRunRef,
     knownCapability?: { snapshot: AgentCapabilitySnapshot; context: { workspacePath: string; env: Record<string, string> } },
-    reopening?: AgentMuxAgentReopenInput,
-    directRequestDigest?: string,
-    restartReservation?: Extract<AgentMuxLifecycleReservation, { kind: 'resume' }>,
-    resolutionHandoff?: { reservation: Extract<AgentMuxLifecycleReservation, { kind: 'resume' }>; runtime: AgentMuxCreationRuntime }
+    options: {
+      author?: ContinuityInputAuthor | undefined
+      reopening?: AgentMuxAgentReopenInput
+      directRequestDigest?: string
+      restartReservation?: Extract<AgentMuxLifecycleReservation, { kind: 'resume' }>
+      resolutionHandoff?: { reservation: Extract<AgentMuxLifecycleReservation, { kind: 'resume' }>; runtime: AgentMuxCreationRuntime }
+    } = {}
   ): Promise<AgentMuxAgentSession> {
+    const { author, reopening, directRequestDigest, restartReservation, resolutionHandoff } = options
     this.ports.connection.requireConnected()
     const previous = reopening ? undefined : this.ports.sessions.requireAgentSession(input.agentSessionId)
     let continuity = previous?.continuityOperations?.[input.operationId] ? structuredClone(previous.continuityOperations[input.operationId])
@@ -503,7 +513,8 @@ export class AgentSessionRunLifecycle {
           recoveryInputs: { reminder: '', continuation: '' } }
         const directInput = prepareContinuityLaunchInput(continuity, this.ports.providers.providers.get(current.providerId).catalog,
           lifecycleOperationId, { submissionId: `launch-prompt:${lifecycleOperationId}`, prompt: input.prompt ?? '',
-            ...(input.agentMuxNote === undefined ? {} : { agentMuxNote: input.agentMuxNote }) })
+            ...(input.agentMuxNote === undefined ? {} : { agentMuxNote: input.agentMuxNote }),
+            ...(author?.sourceDevice ? { sourceDevice: author.sourceDevice } : {}) }, undefined, undefined, author)
         if (directInput) continuity.launchInput = directInput
       }
       // Continuity already froze this configuration together with its capability probe.
@@ -677,7 +688,7 @@ export class AgentSessionRunLifecycle {
       if (continuity?.messageInput?.plan) {
         try { await this.ports.input.claimContinuityMessage(continuity.messageInput, continuity.messageInput.plan) }
         catch (error) {
-          if (error instanceof AgentMuxError && error.controlFailure?.disposition === 'not_applied') throw new MessageInputBeforeStart(error)
+          if (error instanceof AgentMuxError && error.controlFailure?.disposition === 'not_applied') throw new ContinuityInputBeforeStart(error)
           preserveUnconfirmedRun = true
           await this.settleContinuityMessageInput(continuity, { outcome: 'unknown' })
           throw error
@@ -685,6 +696,10 @@ export class AgentSessionRunLifecycle {
       }
       const run = await this.admitDirectory(current.workspacePath, async () => {
         await this.assertLaunchInputEpoch(current.agentSessionId, continuity)
+        if (continuity?.launchInput) {
+          try { await assertContinuityInputAuthor(continuity.launchInput, author) }
+          catch (error) { throw new ContinuityInputBeforeStart(error) }
+        }
         launchAttempted = true
         return dispatch
           ? this.ports.runtime.kernel.startPrepared(decodePreparedRun(dispatch.prepared).request, lifecycleOperationId, dispatch.runtime)
@@ -952,7 +967,7 @@ export class AgentSessionRunLifecycle {
       // available when input confirmation fails; the retained history must not claim it was sent.
       let promptConfirmed = false
       if (continuity?.launchInput?.delivery === 'post-launch') {
-        readySession = await this.reconciler.settleContinuityPostLaunchInput(readySession, input.operationId)
+        readySession = await this.reconciler.settleContinuityPostLaunchInput(readySession, input.operationId, author)
         promptConfirmed = ['terminal-confirmed', 'native-admitted'].includes(readySession.continuityOperations?.[input.operationId]?.launchInput?.state ?? '')
       } else promptConfirmed = await this.ports.input.deliverPostLaunchPrompt(
         provider, readySession, run, lifecycleOperationId, deferredResumePrompt, continuity?.launchInput?.message ?? message,
@@ -1060,8 +1075,8 @@ export class AgentSessionRunLifecycle {
         if (!retained) throw new AgentMuxError('The retained original Run could not be confirmed again. Its operation was kept.', 'AGENT_RESUME_UNCONFIRMED')
         return result(retained)
       }
-      await this.resumeAgentRun({ ...request, prompt: '' }, request.expectedRun, undefined, undefined, undefined, undefined,
-        { reservation, runtime: retirement.runtime })
+      await this.resumeAgentRun({ ...request, prompt: '' }, request.expectedRun, undefined,
+        { resolutionHandoff: { reservation, runtime: retirement.runtime } })
       return result(ports.sessions.registry.get(input.agentSessionId))
     } catch (error) {
       const canonical = await ports.sessions.store.readMetadata(input.agentSessionId)
@@ -1192,13 +1207,14 @@ export class AgentSessionRunLifecycle {
     }
   }
 
-  async completePreparedResume(reservation: Extract<AgentMuxLifecycleReservation, { kind: 'resume' }>): Promise<AgentMuxStoredAgentSession | null> {
+  async completePreparedResume(reservation: Extract<AgentMuxLifecycleReservation, { kind: 'resume' }>, author?: ContinuityInputAuthor): Promise<AgentMuxStoredAgentSession | null> {
     const run = await this.inspectPreparedResume(reservation)
-    return run ? await this.completeObservedPreparedResume(reservation, run) : null
+    return run ? await this.completeObservedPreparedResume(reservation, run, author) : null
   }
 
   /** Only this owner calls this with a complete-spec witness from inspectPreparedResume or retirePreparedStart. */
-  private async completeObservedPreparedResume(reservation: Extract<AgentMuxLifecycleReservation, { kind: 'resume' }>, run: CtxmuxAdapterRun): Promise<AgentMuxStoredAgentSession | null> {
+  private async completeObservedPreparedResume(reservation: Extract<AgentMuxLifecycleReservation, { kind: 'resume' }>, run: CtxmuxAdapterRun,
+    author?: ContinuityInputAuthor): Promise<AgentMuxStoredAgentSession | null> {
     const prepared = reservation.preparedSession
     if (!prepared || !run || run.lifecycleOperationId !== reservation.operationId) return null
     if (reservation.restart && (!prepared.continuity?.restartLaunch || prepared.continuity.restartLaunch.program !== run.program ||
@@ -1275,7 +1291,7 @@ export class AgentSessionRunLifecycle {
     }
     const carried = prepared.continuity && restored.continuityOperations?.[prepared.continuity.operationId]?.launchInput
     if (carried?.delivery === 'post-launch' && prepared.continuity) {
-      restored = await this.reconciler.settleContinuityPostLaunchInput(restored, prepared.continuity.operationId)
+      restored = await this.reconciler.settleContinuityPostLaunchInput(restored, prepared.continuity.operationId, author)
     }
     if (carried?.delivery === 'launch' && carried.state === 'launch-carried') {
       // The exact original Start is now known, so its frozen history can be
