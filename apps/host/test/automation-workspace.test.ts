@@ -366,6 +366,30 @@ it('pages the hook directory without reading unrelated message history, even whe
   } finally { database.close() }
 })
 
+it('keeps missing timing coverage across subscription pages until a fresh inventory', async () => {
+  const context = fixture(true)
+  await context.grant()
+  await context.set(true)
+  const template = context.host.readSharing('').items[0]!
+  const owner = await open([arrangement('recovered')], undefined, after => ({
+    items: ['first', 'second'].filter(id => id > after).map(subscriptionId => ({
+      ...template, subscription: { ...template.subscription, subscriptionId }
+    })), next: null, latestRecording: () => undefined, latestEvent: () => undefined
+  }))
+  vi.spyOn(owner.progress, 'timingSource').mockReturnValueOnce(undefined)
+  const query = { ...all, limit: 1 }
+  const first = await owner.service.call('automation.list', query, user)
+  expect(first.coverage).toContainEqual({ source: 'timing', state: 'unavailable' })
+  expect(first.nextCursor).toBeTruthy()
+  const last = await owner.service.call('automation.list', { ...query, cursor: first.nextCursor! }, user)
+  expect(last.nextCursor).toBeUndefined()
+  expect(last.rows).toMatchObject([{ ref: { subscriptionId: 'second' } }])
+  expect(last.coverage).toEqual(first.coverage)
+  const fresh = await owner.list()
+  expect(fresh.rows.map(row => row.ref.kind)).toEqual(['schedule', 'recording', 'recording'])
+  expect(fresh.coverage).toContainEqual({ source: 'timing', state: 'complete' })
+})
+
 it('continues within a grant without rescanning earlier subscription pages', async () => {
   const c = fixture(true)
   await c.grant()
