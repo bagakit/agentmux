@@ -622,11 +622,11 @@ export function AgentSessionComposer({
           })
         : useAppStore.subscribe((next, previous) => {
             if (next.agentComposerDrafts[ownerKey] !== previous.agentComposerDrafts[ownerKey]) cancel()
-          }), entries => {
+          }), (entries, olderBefore) => {
         const current = useAppStore.getState()
         if (historyForSession(current.agentComposerHistoryNavigation[draftOwner], ownerKey) !== navigation ||
             current.agentComposerHistory[ownerKey] !== local || readDraft().text !== draft) return
-        current.recallAgentComposerHistory(ownerKey, direction, draft, entries, moteDraftKey)
+        current.recallAgentComposerHistory(ownerKey, direction, draft, entries, moteDraftKey, olderBefore)
       })
       return browsing || !inputHistory.history.unfiltered.complete ? draft : null
     }
