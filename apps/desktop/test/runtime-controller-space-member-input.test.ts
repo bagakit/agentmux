@@ -46,9 +46,16 @@ it('submits and inspects only the original D Core input through the frozen membe
   if (!receipt || !('key' in receipt)) throw Error('Expected the original Core input receipt')
   await expect(f.runtime.inspectInput(f.target, receipt.key)).resolves.toMatchObject({ key: receipt.key })
   originalSubmission.mockClear(); observerSubmission.mockClear()
+  const hosted = vi.spyOn(f.d.hosted, 'call')
   await expect(f.runtime.inspectSubmission(f.target, receipt.key)).resolves.toBeNull()
-  expect(originalSubmission).toHaveBeenCalledOnce()
-  expect(originalSubmission.mock.calls[0]?.[0]).toEqual(receipt.key)
+  const requests = hosted.mock.calls.flatMap(([method, params]) => {
+    if (method !== 'runtime.invoke') return []
+    const { invocation } = params as { invocation: { method: string; args: unknown[] } }
+    return invocation.method === 'inspectAgentPromptSubmission' ? [invocation.args] : []
+  })
+  expect(requests).toEqual([[receipt.key]])
+  expect(originalSubmission).toHaveBeenCalledWith(receipt.key)
+  for (const [key] of originalSubmission.mock.calls) expect(key).toEqual(receipt.key)
   expect(observerSubmission).not.toHaveBeenCalled()
   expect(original).toHaveBeenCalledOnce()
   expect(observer).not.toHaveBeenCalled()

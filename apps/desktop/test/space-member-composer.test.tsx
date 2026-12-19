@@ -9,6 +9,7 @@ import { FileUploadOwner } from '../../host/src/file-upload-owner'
 import { encodeSelectedImageReference, expandComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
 import { fileUploadRevision } from '@agentmux/core/files'
 import { sourceMemberImageRetention } from '../src/renderer/src/lib/source-member-tools'
+import { sourceComposerInputReading, sourceConversationPort } from '../src/renderer/src/lib/focus-source-conversation'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { spaceMountTransport } from './helpers/space-mount-fixture'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
@@ -87,6 +88,62 @@ async function mountedComposer(text: string) {
 }
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64')
+
+it.each(['check', 'stop', 'rejoin'] as const)('routes a journal-only %s to the original member wait, including its prior Run', async action => {
+  const { member, owner, original, main, d, b, queue, submit } = await mountedComposer('Leave this member draft alone')
+  const runtime = main.runtime
+  const route = { kind: 'space-member-target' as const, target: member }
+  const saved = await runtime.submitPrompt(route, 'Member journal input', 'journal-original', {
+    expectedRun: member.target.expectedRun, admissionIntent: { kind: 'manual-actor' }
+  }, undefined, { execution: 'immediate' }, true)
+  if (!saved || !('ref' in saved)) throw Error('Expected original Core waiting receipt')
+  const { expectedRun: _run, ...identity } = member.target
+  const reading = await main.api.reading({ hostId: member.hostId, target: { ...identity, kind: 'conversation' } }, () => {})
+  cleanup.push(() => reading.dispose())
+  const lifetime = new AbortController()
+  cleanup.push(() => lifetime.abort())
+  const port = sourceConversationPort(reading, identity.agentSessionId, new Map(), lifetime.signal)
+  const inputReading = sourceComposerInputReading(reading, port, identity.agentSessionId, reading.initial.id)
+  const later = { runId: 'later-member-run' }
+  const current = { ...member, target: { ...member.target, expectedRun: later } }
+  const wrong = [vi.spyOn(b.core, 'inspectAgentInput'), vi.spyOn(b.core, 'stopAgentInputWaiting'), vi.spyOn(b.core, 'rejoinAgentInputWaiting')]
+  const inspect = vi.mocked(api.sessions.inspectInput)
+  const stop = vi.spyOn(api.sessions, 'stopInputWaiting').mockImplementation((control, ref, operationId) => runtime.stopInputWaiting(control, ref, operationId))
+  const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting').mockImplementation((control, ref, scope) => runtime.rejoinInputWaiting(control, ref, scope))
+  const originalStop = vi.spyOn(d.core, 'stopAgentInputWaiting')
+  const originalRejoin = vi.spyOn(d.core, 'rejoinAgentInputWaiting')
+  const originalInspect = vi.spyOn(d.core, 'inspectAgentInput')
+  await dom.render(<AgentSessionComposer sessionId={owner} visible source={{ target: current, inputReading,
+    session: { ...original, control: { ...original.control, run: later } } }}
+    pendingLayout={{ boundaryRef: { current: null }, readOverlapTop: () => undefined, subscribe: () => () => {} }} />)
+  const panel = dom.container.querySelector<HTMLElement>('.composer-mailbox')!
+  const event = new Event('toggle')
+  Object.defineProperty(event, 'newState', { value: 'open' })
+  await act(async () => { panel.dispatchEvent(event) })
+  await dom.click('[id$="-user-tab"]')
+  await vi.waitFor(() => expect(panel.querySelector('[data-input-mailbox-key]')?.textContent).toContain('Member journal input'))
+  await dom.click('[data-input-mailbox-key] .composer-mailbox__row')
+  const disclosure = panel.querySelector<HTMLDetailsElement>('.composer-mailbox__detail .message-delivery-disclosure')!
+  await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')) })
+  expect(queue()).toHaveLength(0)
+  expect(stop).not.toHaveBeenCalled()
+  expect(rejoin).not.toHaveBeenCalled()
+  await dom.click(`[data-input-wait-action="${action}"]`)
+  if (action === 'stop') {
+    expect(stop).toHaveBeenCalledExactlyOnceWith(route, saved.ref, expect.any(String))
+    await vi.waitFor(() => expect(panel.querySelector('[data-input-stop-outcome]')).not.toBeNull())
+    expect(originalStop.mock.calls[0]?.[0]).toEqual({ ref: saved.ref, cancelOperationId: stop.mock.calls[0]![2] })
+  } else if (action === 'rejoin') {
+    expect(rejoin).toHaveBeenCalledExactlyOnceWith(route, saved.ref, 'wake-only')
+    await vi.waitFor(() => expect(originalRejoin.mock.calls[0]?.[0]).toEqual({ ref: saved.ref, scope: 'wake-only' }))
+  } else {
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(route, saved.key)
+    await vi.waitFor(() => expect(originalInspect).toHaveBeenCalledWith({ key: saved.key }))
+  }
+  for (const method of wrong) expect(method).not.toHaveBeenCalled()
+  expect(submit).not.toHaveBeenCalled()
+  expect(dom.draft(owner)).toBe('Leave this member draft alone')
+})
 
 it('delivers the pasted bytes and original upload span only to the execution member', async () => {
   const { render, member, original, owner, observer, delivery, queue, surface, d } = await mountedComposer('Inspect my selection')
