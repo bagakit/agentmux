@@ -216,7 +216,7 @@ it('dates two work clips from a single original message and the direct, run-qual
     return { ...session, status, semanticStatus: status }
   }
   useAppStore.setState({ focusTaskLayout: 'list', focusTimelineWindow: { hours: 4, anchor: at },
-    sessions: [working(original, at - 90 * 60_000), working(peer, createdAt), other] })
+    sessions: [working(original, at - 90 * 60_000), working(peer, createdAt + 240000), other] })
   vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [{
     hostId: peer.hostId, agentSessionId: peer.id, state: 'active', history: {
       providerId: peer.providerId, executorId: peer.executorId, workspacePath: peer.workspacePath, createdAt,
@@ -225,11 +225,15 @@ it('dates two work clips from a single original message and the direct, run-qual
     }
   }] })
   const recorded = { ...event(1, outgoing), at: sent }
-  const receipt = { ...event(2, outgoing, 'delivery'), at: sent + 6000 }
+  const receipt = { ...event(2, outgoing, 'delivery'), state: 'delivered' as const, at: sent + 6000 }
   const read = vi.spyOn(api.sessions, 'messageEvents').mockResolvedValue(readPage([recorded, receipt], 2))
   const body = vi.spyOn(api.sessions, 'readMessage')
   await renderFocus()
   await vi.waitFor(() => expect(relationLine('communication')?.dataset.timelineAt).toBe(String(sent)))
+  expect(relationLine('derivation')?.dataset.timelineToAt).toBe(String(createdAt + 240000))
+  expect(relationLine('communication')?.dataset.timelineToAt).toBe(String(sent + 6000))
+  const points = routePoints(relationLine('derivation')!)
+  expect(points.at(-1)!.x).toBeGreaterThan(points[0]!.x)
   expect(relationLine('derivation')?.dataset.timelineAt).toBe(String(createdAt))
   expect(relationLine('communication')!.getAttribute('d')).not.toBe(relationLine('derivation')!.getAttribute('d'))
   expect(relationLine('communication')!.getAttribute('marker-end')).toContain('communication')
@@ -244,11 +248,11 @@ it('dates two work clips from a single original message and the direct, run-qual
   expect(reads.size).toBe(0)
   expect(read).toHaveBeenCalledTimes(snapshot)
   expect(body).not.toHaveBeenCalled()
-  // Preserve the complete pair instead of moving the aggregate to either message.
+  // Two directions, one pair of working clips, one counted arrow.
   read.mockResolvedValue(readPage([recorded, receipt, { ...event(3, incoming), at: sent + 8000 }], 3))
   await act(async () => notify('local', peer.id, original.id, 3))
   await vi.waitFor(() => expect(relationLine('communication')?.getAttribute('marker-start')).toContain('communication'))
-  expect(relationLine('communication')!.hasAttribute('data-timeline-at')).toBe(false)
+  expect(relationLine('communication')!.dataset.timelineCount).toBe('2')
   expect(relationLine('derivation')!.dataset.timelineAt).toBe(String(createdAt))
 })
 
@@ -323,7 +327,9 @@ it('uses half-open work intervals and the current endpoint, reverting to the rai
   await anchored(true)
   expect(clockX()).toBeCloseTo(148 + 5 * timePosition(80, { ...range, start: 12 }))
   expect(scan).not.toHaveBeenCalled()
-  for (const reason of ['group', 'overlap', 'wrongRun', 'unknown', 'offscreen', 'unmount'] as const) {
+  await render({ group: true })
+  await anchored(true)
+  for (const reason of ['overlap', 'wrongRun', 'unknown', 'offscreen', 'unmount'] as const) {
     await render({ [reason]: true })
     await anchored(false)
     expect(clockX()).toBe(2)
@@ -353,7 +359,8 @@ const timelineEndpoint = (key: string, id: string) =>
 it.each([false, true])('routes across a third lane without reading its clips or moving the arrow in time (up=%s)', async up => {
   const { reads } = timelineGeometry(true)
   const edge = { kind: 'communication' as const, sender: 'Sender', recipient: 'Recipient', sent: 1, received: 0,
-    from: up ? 'b' : 'a', to: up ? 'a' : 'b', coverage: 'one event', origin: { at: 50 } }
+    from: up ? 'b' : 'a', to: up ? 'a' : 'b', coverage: 'one event', messages: [{ at: 50, key: 'm', messageId: 'm',
+      senderSessionId: up ? peer.id : original.id, recipientSessionId: up ? original.id : peer.id, from: up ? 'b' : 'a' }] }
   const scope = { edges: [edge], cards: true, notice: null, setTracks() {} }
   const range = { start: 0, end: 100 }
   const render = async (start: number, end: number, marker?: number) => {
@@ -500,23 +507,25 @@ it('links distinct journal messages in both directions while keeping only the un
   const body = vi.spyOn(api.sessions, 'readMessage')
   await renderFocus()
   const links = () => Array.from(dom.container.querySelectorAll<SVGPathElement>('[data-timeline-relation="communication"]'))
-  await vi.waitFor(() => expect(links()).toHaveLength(4))
+  await vi.waitFor(() => expect(links()).toHaveLength(5))
   const from = JSON.stringify(['local', original.id]), to = JSON.stringify(['local', peer.id])
   expect(links().map(line => [line.dataset.timelineMessageId, line.dataset.timelineAt, line.dataset.timelineFrom, line.dataset.timelineTo])).toEqual([
     [outgoing.messageId, String(events[0]!.at), from, to],
     [incoming.messageId, String(events[2]!.at), to, from],
     [again.messageId, String(events[3]!.at), from, to],
+    [near.messageId, String(events[4]!.at), to, from],
     [undefined, undefined, to, from]
   ])
+  expect(links()[3]!.dataset.timelineCount).toBe('2')
   for (const line of links()) expect(line.hasAttribute('marker-start')).toBe(false)
   const remainder = links().at(-1)!.parentElement!
-  expect(remainder.getAttribute('aria-label')).toContain('3 observed messages')
+  expect(remainder.getAttribute('aria-label')).toContain('1 observed message')
   expect(remainder.getAttribute('aria-label')).toContain('Additional messages')
   expect(read).toHaveBeenCalledTimes(1)
   expect(body).not.toHaveBeenCalled()
 })
 
-it('uses a unique original recipient marker without work, rejecting a namesake, grouped or retimed receipt', async () => {
+it('uses a unique original recipient marker at its own timestamp, rejecting an ambiguous or earlier receipt', async () => {
   timelineGeometry()
   const evidence = { at: 50, from: 'a', key: 'journal-event', messageId: 'direct', senderSessionId: original.id, recipientSessionId: peer.id }
   const edge = { kind: 'communication' as const, sender: 'A', recipient: 'B', sent: 1, received: 0,
@@ -524,7 +533,7 @@ it('uses a unique original recipient marker without work, rejecting a namesake, 
   const scope = { edges: [edge], cards: true, notice: null, setTracks() {} }
   const range = { start: 0, end: 100 }
   const render = async (variant = 'exact') => {
-    const when = variant === 'retimed' ? 51 : 50
+    const when = variant === 'retimed' ? 51 : variant === 'earlier' ? 49 : 50
     const marker = <button className={variant === 'group' ? 'recent-focus__message recent-focus__message--group' : 'recent-focus__message'}
       data-message-at={when} data-message-through={when} data-display-fraction={variant === 'corner' ? .48025 : when / 100}
       data-direct-message-id={variant === 'other' ? 'other' : 'direct'} data-direct-sender={variant === 'sender' ? 'elsewhere' : original.id}
@@ -558,7 +567,10 @@ it('uses a unique original recipient marker without work, rejecting a namesake, 
   expect(cornerTip[0]).toBe(tip[0])
   expect(cornerTip[1]).toBeGreaterThan(marker.top + 4.8)
   expect(cornerTip[1]).toBeLessThan(marker.top + 7)
-  for (const variant of ['other', 'sender', 'recipient', 'retimed', 'duplicate', 'group']) {
+  await render('retimed')
+  expect(link().dataset.timelineToAt).toBe('51')
+  expect(routePoints(link()).at(-1)!.x).toBeCloseTo(tip[0]! + 5)
+  for (const variant of ['other', 'sender', 'recipient', 'earlier', 'duplicate', 'group']) {
     await render(variant)
     expect(link().dataset.timelineAt, variant).toBeUndefined()
     await render()
@@ -589,7 +601,8 @@ it('resolves close messages on zoom and previews only the focused event of a rep
     await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
   }
   await show(0, 100)
-  expect(relationLine('communication')!.dataset.timelineAt).toBeUndefined()
+  expect(relationLine('communication')!.dataset.timelineCount).toBe('2')
+  expect(dom.container.querySelector('.recent-focus__connection-count')?.textContent).toBe('2')
   const queries = vi.spyOn(dom.container.querySelector('[data-focus-timeline-key="a"]')!, 'getElementsByClassName')
   await show(40, 60)
   const links = () => Array.from(dom.container.querySelectorAll<SVGPathElement>('[data-timeline-message-id]'))
@@ -597,9 +610,9 @@ it('resolves close messages on zoom and previews only the focused event of a rep
   // At 25px apart two inward turns would share the space between the tips.
   expect(Math.max(...routePoints(links()[0]!).map(p => p.x))).toBeCloseTo(398)
   expect(Math.min(...routePoints(links()[1]!).map(p => p.x))).toBeCloseTo(423)
-  expect(queries.mock.calls.filter(([name]) => name === 'recent-focus__working')).toHaveLength(1)
+  expect(queries.mock.calls.filter(([name]) => name === 'recent-focus__working')).toHaveLength(0)
   await show(30, 70)
-  expect(queries.mock.calls.filter(([name]) => name === 'recent-focus__working')).toHaveLength(1)
+  expect(queries.mock.calls.filter(([name]) => name === 'recent-focus__working')).toHaveLength(0)
   // Supply only the SVG geometry missing in happy-dom. The real keyboard
   // handler, keyed preview and endpoint highlights all remain connected.
   const second = links()[1]!
@@ -615,6 +628,34 @@ it('resolves close messages on zoom and previews only the focused event of a rep
   await act(async () => { group.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
   expect(dom.container.querySelectorAll('[data-link-preview]')).toHaveLength(0)
   await show(0, 100)
-  expect(links()).toHaveLength(0)
+  expect(links()).toHaveLength(1)
   expect(relationLine('communication')!.parentElement!.getAttribute('aria-label')).toContain('2 observed messages')
+})
+
+it('keeps the original Runs distinct from receipt and queued facts in a repeated pair', async () => {
+  timelineGeometry()
+  const at = Date.now()
+  const working = (session: typeof original, minutes: number) => {
+    const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: at, stateEnteredAt: at - minutes * 60_000 }
+    return { ...session, status, semanticStatus: status }
+  }
+  useAppStore.setState({ focusTaskLayout: 'list', focusTimelineWindow: { hours: 4, anchor: at },
+    sessions: [working(original, 120), working(peer, 40), other] })
+  const ref = { ...outgoing, senderRunId: original.control.run.runId, recipientRunId: peer.control.run.runId }
+  const sent = at - 80 * 60_000, submitted = at - 32 * 60_000
+  const queued = { ...ref, messageId: 'queued' }
+  const events = [
+    { ...event(1, ref), at: sent },
+    { ...event(2, queued), at: sent + 1000 },
+    { ...event(3, queued, 'delivery'), at: submitted, state: 'queued' },
+    { ...event(4, ref, 'a2a-notification-result'), at: submitted, state: 'submitted', notificationId: 'original-notification' },
+    { ...event(5, { ...ref, messageId: 'previous', senderRunId: 'old' }), at: at - 20 * 60_000 },
+    { ...event(6, { ...ref, messageId: 'replacement', recipientRunId: 'new' }), at: at - 10 * 60_000 }
+  ]
+  vi.spyOn(api.sessions, 'messageEvents').mockResolvedValue(readPage(events, 6))
+  await renderFocus()
+  const lines = () => Array.from(dom.container.querySelectorAll<SVGPathElement>('[data-timeline-relation="communication"]'))
+  await vi.waitFor(() => expect(lines()).toHaveLength(2))
+  expect(lines()[0]!.dataset).toMatchObject({ timelineAt: String(sent), timelineToAt: String(submitted), timelineMessageId: ref.messageId })
+  expect(lines()[1]!.parentElement!.getAttribute('aria-label')).toContain('3 observed messages')
 })

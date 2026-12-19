@@ -15,6 +15,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 import { waitForConversation } from './helpers/wait-for-conversation'
+import { scanRecords } from './helpers/focus-conversation-list'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 
@@ -41,6 +42,9 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await act(async () => root.unmount())
+  // The private bridge needs the original release receipt before mock restoration.
+  const release = api.conversation.releaseConversationView
+  if (vi.isMockFunction(release)) await Promise.all(release.mock.results.map(result => result.value))
   container.remove(); anchorHost.remove(); document.getElementById('agentmux-window-overlay-host')?.remove()
   for (const control of controls) expect(control).not.toHaveBeenCalled()
   useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers()
@@ -176,6 +180,7 @@ it.each(['system-only', 'mixed'] as const)('the actual Recent Focus timeline mar
   const id = 'agent-1', at = now - 10_000
   const native: AgentSessionHistoryPage = { agentSessionId: id, source, nextCursor: null, items: [
     { id: 'first-system', kind: 'system-message', title: 'Runtime context', startedAt: at, contentParts: [{ kind: 'text', text: 'First original system message' }] },
+    { id: 'status', kind: 'activity', recordPurpose: 'system-event', startedAt: at, contentParts: [{ kind: 'text', text: 'First original system message' }] },
     { id: 'second', kind: mode === 'mixed' ? 'user-message' : 'system-message', startedAt: at, contentParts: [{ kind: 'text', text: 'Second original message' }] },
     { id: 'third-system', kind: 'system-message', startedAt: at, contentParts: [{ kind: 'text', text: 'Third original system message' }] }
   ] }
@@ -206,6 +211,9 @@ it.each(['system-only', 'mixed'] as const)('the actual Recent Focus timeline mar
   else expect(group.querySelector('.recent-focus__message-direction')).not.toBeNull()
   await act(async () => group.click())
   expect(overlay().querySelector('[data-record-raw-id="third-system"]')?.getAttribute('aria-label')).toContain('System message from fixture-provider')
-  expect(native.items.map(item => item.id)).toEqual(['first-system', 'second', 'third-system'])
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="View conversation records"]')!.click())
+  await waitForConversation(() => expect(overlay().querySelector('[aria-label="Available conversation records"]')).not.toBeNull())
+  expect(await scanRecords(row => row.dataset.recordRawId)).toEqual(['first-system', 'second', 'third-system'])
+  expect(native.items.map(item => item.id)).toEqual(['first-system', 'status', 'second', 'third-system'])
   for (const control of fixture.controls) expect(control).not.toHaveBeenCalled()
 })

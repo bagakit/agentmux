@@ -217,6 +217,50 @@ it('the original changes converter exposes recorded time and turn after a durabl
   expect(page.more).toBe(false)
 })
 
+it('keeps only native command session snapshots in process history, preserving user quotations and notices', async () => {
+  const running = '<command_sessions>running 89175 98124</command_sessions>'
+  const none = '<command_sessions>none</command_sessions>'
+  const input = (text: string) => ({ type: 'input_text', text })
+  const origin = { provenance: { type: 'harness', hook: false } }
+  const kind = 'exec.command_sessions'
+  const status = (id: string, text: string, fields: object = {}, metadata: object = {}) => ({
+    timestamp: iso(AT), type: 'response_item', metadata: { client_authored: false },
+    payload: { id, type: 'message', role: 'developer', content: [input(text)],
+      internal_chat_message_metadata_passthrough: { turn_id: 'command-turn', content_item_kinds: [kind],
+        content_item_metadata: [origin], ...metadata }, ...fields }
+  })
+  const f = await fixture([message('answer')])
+  const sessionId = f.session.agentSessionId
+  const checkpoint = await f.client.sessionHistoryCheckpoint(sessionId)
+  await appendFile(f.transcriptPath, jsonl([
+    status('running', running), status('none', none),
+    status('quote', running, { role: 'user' }),
+    status('alert', none, {}, { content_item_kinds: ['other.notice'] }),
+    status('mixed', running, { content: [input(running), input('Original warning')] },
+      { content_item_kinds: [kind, 'other.notice'], content_item_metadata: [origin, origin] }),
+    status('misaligned', running, { content: [input(running), input('Keep this notice')] }),
+    status('unknown', none, {}, { content_item_metadata: [] }),
+    status('hook', none, {}, { content_item_metadata: [{ provenance: { type: 'harness', hook: true } }] }),
+    { ...status('authored', running), metadata: { client_authored: true } },
+    status('foreign', none, { thread_id: 'another-thread' })
+  ]))
+  const changes = await f.client.readSessionHistoryChanges(sessionId, { checkpoint })
+  const page = await f.client.sessionHistoryPage(sessionId)
+  expect(changes.items).toEqual(page.items.slice(1))
+  const statuses = [running, none].map((text, index) => ({
+    id: index ? 'none' : 'running', kind: 'activity', recordPurpose: 'system-event', turnId: 'command-turn',
+    startedAt: AT, contentParts: [{ kind: 'text', text, contentEligibility: 'private' }]
+  }))
+  expect(changes.items.slice(0, 2)).toMatchObject(statuses)
+  expect(await readCodexSavedSessionHistoryRecord({ source: SOURCE, transcriptPath: f.transcriptPath, workspacePath: f.root,
+    command: 'unused', args: [], env: {}, signal: new AbortController().signal, recordId: 'none', turnId: 'command-turn' }))
+    .toEqual(changes.items[1])
+  expect(projectConversationRecords({ agentSessionId: sessionId, historyPage: page }).map(row => [row.rawId, row.role])).toEqual([
+    ['answer', 'message'], ['running', 'process'], ['none', 'process'], ['quote', 'message'],
+    ...['alert', 'mixed', 'misaligned', 'unknown', 'hook', 'authored', 'foreign'].map(id => [id, 'notice'])
+  ])
+})
+
 it('keeps model context addressable while only original completed items speak in a paginated Codex turn', async () => {
   const f = await fixture([message('previous')], 'paginated')
   const sessionId = f.session.agentSessionId

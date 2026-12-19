@@ -69,6 +69,80 @@ it('keeps file errors next to the Session draft, retries, and appends every chos
   expect(failure()).toBeNull()
 })
 
+async function clipboardEvent(type: 'copy' | 'cut' | 'paste', clipboardData: DataTransfer) {
+  const event = new Event(type, { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: clipboardData })
+  await act(async () => dom.editor().dispatchEvent(event))
+  expect(event.defaultPrevented).toBe(true)
+}
+
+it.each(['original', 'other', 'plain', 'legacy'] as const)('copies a pasted screenshot as a readable reference and submits to the %s destination', async destination => {
+  const source = _hygiene_fixturePath('home/.agentmux/pasted/paste-' + destination + '.png')
+  const bytes = new Uint8Array([1, 2, 3])
+  const upload = { hostId: 'local', agentSessionId: 'agent-1', expectedRun: { runId: 'run-agent-1' },
+    operationId: 'original-clipboard-upload', name: 'image', mimeType: 'image/png', byteLength: bytes.length, revision: fileUploadRevision(bytes) }
+  const id = destination === 'other' || destination === 'legacy' ? 'agent-2' : 'agent-1'
+  useAppStore.setState({ sessions: [composerSession(), composerSession('agent-2')], agentComposerDrafts: { 'agent-1': '看图 😀' } })
+  vi.spyOn(api.ui, 'savePastedImage').mockResolvedValue(source)
+  const retain = vi.spyOn(api.ui, 'retainInputImage').mockResolvedValue({ upload, observation: 'confirmed' })
+  vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue({ dataUrl: 'data:image/png;base64,AQID' })
+  vi.spyOn(api.sessions, 'refresh').mockResolvedValue(composerSession(id))
+  vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (_control, _text, operationId) =>
+    promptCarrierWaiting(id, 'run-' + id, operationId))
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await pasteImage(bytes)
+  await vi.waitFor(() => expect(dom.draft()).toContain('agentmux-image:'))
+  const original = dom.draft()!, text = '看图 😀 @' + source + ' '
+  const editor = (dom.editor() as HTMLElement & { editor: Editor }).editor
+  await act(async () => editor.commands.selectAll())
+  const data = new DataTransfer()
+  await clipboardEvent(id === 'agent-1' ? 'cut' : 'copy', data)
+  expect(data.getData('text/plain')).toBe(text)
+  expect(data.getData('text/html')).toContain(source)
+  expect(data.getData('text/html')).not.toContain('agentmux-image:')
+  expect(dom.draft() ?? '').toBe(id === 'agent-1' ? '' : original)
+  if (id !== 'agent-1') await dom.render(<AgentSessionComposer sessionId={id} />)
+  if (destination === 'plain' || destination === 'legacy') await pasteText(destination === 'plain' ? text : original)
+  else await clipboardEvent('paste', data)
+  expect(dom.draft(id)).toBe(destination === 'original' ? original : text)
+  expect(dom.container.querySelector('.composer-image__preview')).not.toBeNull()
+  await dom.click('.composer-send')
+  await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
+  const call = submit.mock.calls[0]!
+  expect(call[0]).toMatchObject({ agentSessionId: id })
+  expect(call[1]).toBe(text)
+  expect(call[12] ?? []).toEqual(destination === 'original' ? expandComposerInput(original).inputImages : [])
+  expect(retain).toHaveBeenCalledOnce()
+})
+
+it('keeps upload-only images and foreign uploads in a mixed selection, without trusting stale clipboard data', async () => {
+  const source = '@' + _hygiene_fixturePath('home/.agentmux/pasted/paste-mixed.png')
+  const upload = { hostId: 'local', agentSessionId: 'previous', expectedRun: { runId: 'run-previous' },
+    operationId: 'private-upload', name: 'image', mimeType: 'image/png', byteLength: 1, revision: fileUploadRevision(new Uint8Array([1])) }
+  const remote = { ...upload, hostId: 'original-device', operationId: 'remote-upload' }
+  const selected = encodeSelectedImageReference('[Selected image]', upload)
+  const foreign = encodeSelectedImageReference(source, remote)
+  const rest = '\n[File](agentmux-file:%40source.ts) [Image](agentmux-image:broken)'
+  const original = selected + '\n' + foreign + rest
+  useAppStore.setState({ agentComposerDrafts: { 'agent-1': original } })
+  vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue(null)
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  const editor = (dom.editor() as HTMLElement & { editor: Editor }).editor
+  await act(async () => editor.commands.selectAll())
+  const data = new DataTransfer()
+  await clipboardEvent('cut', data)
+  expect(data.getData('text/plain')).toBe('[Selected image]\n' + source + rest)
+  await clipboardEvent('paste', data)
+  expect(dom.draft()).toBe(original)
+  expect(expandComposerInput(dom.draft()!).inputImages.map(item => item.upload)).toEqual([upload, remote])
+  await act(async () => editor.commands.undo())
+  expect(dom.draft() ?? '').toBe('')
+  data.setData('text/plain', 'new text')
+  await clipboardEvent('paste', data)
+  expect(dom.draft()).toBe('new text')
+})
+
 it('pasted-image failures are visible locally and retry the same image without losing the draft', async () => {
   const source = _hygiene_fixturePath('repo/pasted.png')
   const bytes = new Uint8Array([1, 2, 3])

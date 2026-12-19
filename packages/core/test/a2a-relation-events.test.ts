@@ -11,6 +11,9 @@ import { runSourceObjectCli } from './helpers/source-object-cli.js'
 import { hostedTestOwner } from './helpers/hosted-runtime-port.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { AgentMuxRpcDispatcher, rpcFailure } from '../src/public-rpc-wire.js'
+import { rpcRecord } from '../src/rpc-data.js'
+import { AgentMuxError } from '../src/errors.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
 import { DurableAgentMuxMessageQueue, type AgentMuxMessageAppendInput } from '../src/agent-global-message-queue.js'
@@ -50,6 +53,7 @@ it('the real source CLI and public owner read the latest related window, frozen 
   expect(result.code, result.stdout + result.stderr).toBe(0)
   const latest = JSON.parse(result.stdout).result as AgentMuxRpcResult<'message.events'>
   expect(sequences(latest)).toEqual([3, 4]); expect(latest.latest).toBe(true)
+  expect(latest.events[0]!.messages).toMatchObject([{ messageId: 'second', senderRunId: 'run-caller', recipientRunId: 'run-recipient' }])
   expect(latest.nextBeforeSequence).toBe(3); expect(latest.nextAfterSequence).toBeNull()
   await f.queue.append(original('newer'))
   const before = await runSourceObjectCli(['message', 'events', '--before-sequence', String(latest.nextBeforeSequence),
@@ -118,6 +122,52 @@ it('latest notifications preserve one original event and only this participant r
   const page = await f.rpc.call('message.events', { latest: true, limit: 1 })
   expect(page.events).toHaveLength(1); expect(page.events[0]).toMatchObject({ kind: 'a2a-notification', at: expect.any(Number) })
   expect(page.events[0]!.messages.map(ref => ref.messageId)).toEqual(['mine'])
+})
+
+it('keeps unknown original Run references absent independently of the current Session', async () => {
+  const f = await owner()
+  await f.queue.append({ ...original('before-start'), senderRunId: 'author-at-send', recipientRunId: null })
+  await f.queue.append({ ...original('unbound-author'), senderRunId: null, recipientRunId: 'target-at-send' })
+  const page = await f.rpc.call('message.events', { latest: true })
+  expect(page.events.map(event => event.messages)).toEqual([
+    [{ messageId: 'before-start', senderSessionId: 'caller', senderRunId: 'author-at-send', recipientSessionId: 'recipient',
+      threadId: 'thread-before-start', replyTo: null }],
+    [{ messageId: 'unbound-author', senderSessionId: 'caller', recipientSessionId: 'recipient', recipientRunId: 'target-at-send',
+      threadId: 'thread-unbound-author', replyTo: null }]
+  ])
+})
+
+it('negotiates Run references with a strict older reader or owner without retrying permission or unknown outcomes', async () => {
+  const f = await owner()
+  await f.queue.append(original('compat'))
+  const receive = AgentMuxRpcDispatcher.prototype.receive
+  const requests: unknown[] = []
+  let rejection: AgentMuxError | undefined
+  vi.spyOn(AgentMuxRpcDispatcher.prototype, 'receive').mockImplementation(async function (this: AgentMuxRpcDispatcher, frame, channel) {
+    const request = frame as { method: string; id: string; params: Record<string, unknown> }
+    if (request.method === 'message.events') {
+      const { caller: _auth, ...fields } = request.params
+      requests.push(fields)
+      if (rejection) return rpcFailure(request.id, rejection)
+      // Exercise the old field check, then use the real dispatcher for an unextended request.
+      try { rpcRecord(fields, ['latest', 'messageId']) } catch (error) { return rpcFailure(request.id, error) }
+    }
+    return receive.call(this, frame, channel)
+  })
+  const read = () => f.rpc.call('message.events', { latest: true, messageId: 'compat' })
+  const page = await read()
+  expect(page.events[0]!.messages).toEqual([{ messageId: 'compat', senderSessionId: 'caller', recipientSessionId: 'recipient',
+    threadId: 'thread-compat', replyTo: null }])
+  const plain = { latest: true, messageId: 'compat' }
+  const offer = { ...plain, acceptMessageRunIds: true }
+  expect(requests.splice(0)).toEqual([offer, plain])
+  for (const failure of [new AgentMuxError('Denied', 'CONTROL_PERMISSION_DENIED'), new AgentMuxError('Unavailable', 'CONTROL_UNAVAILABLE'),
+    new AgentMuxError('Unknown receipt', 'INVALID_CONTROL_REQUEST', undefined, { disposition: 'unknown', confirmedInputBytes: null })]) {
+    rejection = failure
+    await expect(read()).rejects.toMatchObject({ code: failure.code })
+    expect(requests.splice(0)).toEqual([offer])
+  }
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })
 
 it('a separate source writer publishes Dispatch changes through the real Hosted observer without consuming or replaying history', async () => {

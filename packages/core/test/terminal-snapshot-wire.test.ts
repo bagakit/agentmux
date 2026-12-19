@@ -53,7 +53,7 @@ it('can read from a strict older dispatcher but never retries permission refusal
   const params = { consumerId: 'legacy-reader', fence: { runtimeId, ownerInstanceId },
     target: { kind: 'agent-session', agentSessionId: 'caller' }, view: 'raw', afterByte: 0 } as const
   const attach = f.inner.kernel.attach as ReturnType<typeof vi.fn>
-  attach.mockImplementation(async (id: string) => ({ run: f.run(id), gap: null, replay: [] }))
+  attach.mockImplementation(async (id: string) => ({ run: f.run(id), gap: null, terminal: { type: 'not-requested' }, resizeRevision: 0, replay: [] }))
   const receive = AgentMuxRpcDispatcher.prototype.receive
   let denied = false
   const offers: unknown[] = []

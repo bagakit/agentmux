@@ -347,9 +347,10 @@ describe('Recent Focus timeline', () => {
     expect(snapshot.items[0]?.inputImages).toBeUndefined()
     expect(snapshot.items[0]?.inputRef).toBeUndefined()
     const select = createFocusClipSelector()
-    const cues = select(snapshot)
+    const selected = select(snapshot)
+    const { cues } = selected
     expect(cues).toEqual([expect.objectContaining({ source: 'Query', image: true, runId: 'original' })])
-    expect(select({ ...snapshot, revision: 2, items: [...snapshot.items] })).toBe(cues)
+    expect(select({ ...snapshot, revision: 2, items: [...snapshot.items] })).toBe(selected)
     expect(matchFocusClipCues([{ startAt: 0, endAt: null, end: 'current', run: { runId: 'replacement' } }], cues, NOW).size).toBe(0)
   })
 

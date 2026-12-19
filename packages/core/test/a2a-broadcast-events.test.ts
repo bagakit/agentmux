@@ -261,7 +261,7 @@ describe('original A2A broadcast and participant events', () => {
   it('reads the same original message and delivery events from both sides through public Unix RPC', async () => {
     const h = await owner()
     try {
-      const saved = await h.queue.append(original('both'))
+      const saved = await h.queue.append({ ...original('both'), senderRunId: 'author-at-send', recipientRunId: 'target-at-send' })
       await h.queue.recordDeliveryIssue(saved.messageId, 'lost receipt', 2)
       await h.queue.recordDelivery(saved.messageId, 'delivered', 3)
       const before = await h.queue.readJournal()
@@ -269,7 +269,9 @@ describe('original A2A broadcast and participant events', () => {
       const recipient = await h.client.listMessageEvents({ participantSessionId: 'recipient' })
       expect(sender.events).toEqual(recipient.events)
       expect(sender.events.map(event => [event.sequence, event.kind])).toEqual([[1, 'message'], [2, 'delivery-issue'], [3, 'delivery']])
-      expect(sender.events[0]!.messages).toEqual([{ messageId: saved.messageId, senderSessionId: 'caller', recipientSessionId: 'recipient', threadId: 'thread-both', replyTo: null }])
+      const ref = { messageId: saved.messageId, senderSessionId: 'caller', senderRunId: 'author-at-send',
+        recipientSessionId: 'recipient', recipientRunId: 'target-at-send', threadId: 'thread-both', replyTo: null }
+      expect(sender.events.map(event => event.messages)).toEqual([[ref], [ref], [ref]])
       expect(sender.events.at(-1)).toMatchObject({ state: 'delivered', at: _tailFixtureEpoch(0, 0, 3) })
       expect(sender.nextAfterSequence).toBeNull()
       expect(await h.queue.readJournal()).toEqual(before)
@@ -362,6 +364,14 @@ describe('original A2A broadcast and participant events', () => {
       expect(() => parseMessageEventsPage(page, { participantSessionId: 'stranger' })).toThrow()
       expect(() => parseMessageEventsPage({ ...page, events: [{ ...page.events[0], messages: [{ ...page.events[0]!.messages[0], senderSessionId: 'stranger', recipientSessionId: 'someone-else' }] }] }, { participantSessionId: 'caller' })).toThrow()
       expect(() => parseMessageEventsPage({ ...page, events: [{ ...page.events[0], messages: [{ ...page.events[0]!.messages[0], body: 'forged' }] }] }, { participantSessionId: 'caller' })).toThrow()
+      const first = page.events[0]!
+      const { senderRunId, recipientRunId, ...legacy } = first.messages[0]!
+      expect([senderRunId, recipientRunId]).toEqual(['run-caller', 'run-recipient'])
+      const read = (fields: object) => parseMessageEventsPage({ ...page, events: [{ ...first, messages: [{ ...legacy, ...fields }] }] }, { participantSessionId: 'caller' })
+      expect(read({}).events[0]!.messages).toEqual([legacy])
+      for (const key of ['senderRunId', 'recipientRunId']) {
+        for (const invalid of [null, 1, ' ', 'wrong\nrun']) expect(() => read({ [key]: invalid })).toThrow()
+      }
       await expect(h.rpc.call('message.events', { afterSequence: 9, throughSequence: 8 })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
     } finally { await h.close() }
   })
