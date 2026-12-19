@@ -63,6 +63,14 @@ an exact current version, start sent order with its local sequence as `anchor`,
 without a topic, range or cursor. Omit `anchor` on continuation. A retired
 version cannot silently jump to a different message.
 
+For a local conversation excerpt, pass `{"source":SOURCE,"recent":true,
+"bodies":true,"order":"sent","rich":"styled","referencesOf":SEQUENCE}` to
+history. Use the original current sequence. This one read returns that
+message, its direct parent and a matching thread root when saved, in sent
+order with `next:null`. Do not add a cursor, range, topic, anchor or limit.
+An absent reference is unconfirmed. A thread handle need not identify a
+message. No platform lookup or media download occurs during this read.
+
 To import a page of replies from the platform, first confirm the enabled
 source allows full retention and reports `canCollectTopic:true`. Pass its
 `source`, `expectedRevision` and `"topic":{"anchor":SEQUENCE}` to collect,
@@ -160,6 +168,10 @@ Text with format:"literal" never creates a link. A rich:true read keeps the
 earlier structured format without those display hints. Recent rich history
 can also return local people once per senderId on the page. Match within the
 same account. Keep the original ID when a name or picture is missing.
+On styled reads, `alternateName` and `jobTitle` are optional personal display
+fields. They establish no identity or grant. A title with `disclosure` groups
+the next `size` parts, including nested groups. `expanded` only sets its
+initial reading state. Preserve the body and attachment order when collapsed.
 
 Local history never needs a network request. To fetch attachment bytes from
 the original account, call resource with the source, sequence and resourceId
