@@ -31,6 +31,8 @@ import type {
   SessionSnapshot
 } from '../src/shared/contracts.js'
 import { api } from '../src/renderer/src/lib/api.js'
+import { uniqueSessionPresentation } from '../src/renderer/src/lib/session-presentation'
+import { terminalExecutionKey } from '../src/renderer/src/lib/session-state'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
 import {
@@ -42,7 +44,7 @@ import {
   workbenchSurfaces,
   type WorkbenchTab
 } from '../src/renderer/src/lib/workbench-tabs.js'
-import { useAppStore } from '../src/renderer/src/store.js'
+import { checkpointSpatialWorkbench, useAppStore } from '../src/renderer/src/store.js'
 
 import { warmLauncherId } from '../src/renderer/src/lib/warm-terminal-preview.js'
 
@@ -285,6 +287,7 @@ afterEach(async () => {
   for (const release of releases.splice(0)) release()
   await closeOwner?.dispose()
   closeOwner = undefined
+  if (disposeStore) await checkpointSpatialWorkbench()
   disposeStore?.()
   disposeStore = undefined
   useAppStore.setState(initialState, true)
@@ -924,7 +927,7 @@ describe('Workbench close ownership', () => {
     const browserClose = vi.spyOn(api.browser, 'close').mockImplementation(pendingBrowserClose.wait)
     const pendingStop = holdTerminalStop()
     const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValue({
-      kind: 'terminal-restarted',
+      kind: 'terminal-reattached',
       session
     })
     const refresh = vi.spyOn(api.sessions, 'refresh').mockResolvedValue(session)
@@ -939,21 +942,24 @@ describe('Workbench close ownership', () => {
     expect(recover).not.toHaveBeenCalled()
     expect(refresh).not.toHaveBeenCalled()
     expect(useAppStore.getState().closingWorkbenchViews[tab.id]).toBeDefined()
-    removeTerminal(session)
-    expect(useAppStore.getState().sessions).toEqual([])
-    await useAppStore.getState().recoverSession(session.id)
-    await useAppStore.getState().refreshSession(session.id)
-    await expect(useAppStore.getState().stopSession(session.id)).resolves.toMatchObject({
-      status: 'not-sent', reason: 'session-missing'
-    })
-    expect(browserClose).toHaveBeenCalledTimes(1)
-    expectTerminalStop(session)
-    expect(recover).not.toHaveBeenCalled()
-    expect(refresh).not.toHaveBeenCalled()
-    pendingBrowserClose.resolve()
-    pendingStop.resolve()
+    try {
+      expect(useAppStore.getState().sessions).toEqual([session])
+      await useAppStore.getState().recoverSession(session.id)
+      await useAppStore.getState().refreshSession(session.id)
+      const concurrentStop = await useAppStore.getState().stopSession(session.id)
+      expect(recover).not.toHaveBeenCalled()
+      expect(refresh).not.toHaveBeenCalled()
+      expect(concurrentStop).toMatchObject({ status: 'not-sent', reason: 'view-closing' })
+      expect(api.sessions.stop).not.toHaveBeenCalled()
+      expect(useAppStore.getState().sessions).toEqual([session])
+      expect(browserClose).toHaveBeenCalledOnce()
+      expectTerminalStop(session)
+    } finally {
+      pendingBrowserClose.resolve()
+      pendingStop.resolve()
+      await expect(firstClose).resolves.toBe(true)
+    }
 
-    await expect(firstClose).resolves.toBe(true)
     expectTerminalStop(session)
     expect(browserClose).toHaveBeenCalledOnce()
     expect(useAppStore.getState().tabs[tab.id]).toBeUndefined()
@@ -1701,7 +1707,7 @@ describe('Warm terminal pool', () => {
       expect(warmCandidates(_hygiene_fixturePath("repo"))[0]?.session).toEqual(firstSession)
       expect(warmCandidates(_hygiene_fixturePath("other"))[0]?.session).toEqual(secondSession)
       expect(useAppStore.getState().unclaimedTerminalSessionIds).toEqual(expect.arrayContaining([
-        'first-workspace-run', 'second-workspace-run'
+        terminalExecutionKey(firstSession.hostId, firstSession.id), terminalExecutionKey(secondSession.hostId, secondSession.id)
       ]))
     })
     expectNoStop()
@@ -1721,7 +1727,7 @@ describe('Warm terminal pool', () => {
 
     expect(warmCandidates(_hygiene_fixturePath("repo"))[0]?.session).toEqual(warm)
     expect(useAppStore.getState().sessions).toEqual([])
-    expect(useAppStore.getState().unclaimedTerminalSessionIds).toEqual(['warm-run'])
+    expect(useAppStore.getState().unclaimedTerminalSessionIds).toEqual([terminalExecutionKey('local', 'warm-run')])
   })
 
   it('falls back to a fresh launch when nothing was prewarmed', async () => {
@@ -1789,7 +1795,7 @@ describe('Warm terminal pool', () => {
     expect(refresh).not.toHaveBeenCalled()
     expect(useAppStore.getState().tabs[launcher.id]).toBeUndefined()
     expect(useAppStore.getState().sessions).toEqual([])
-    expect(useAppStore.getState().unclaimedTerminalSessionIds).toEqual([warm.id])
+    expect(useAppStore.getState().unclaimedTerminalSessionIds).toEqual([terminalExecutionKey(warm.hostId, warm.id)])
     expect(warmCandidates(_hygiene_fixturePath("repo"))[0]).toMatchObject({ session: warm, ownerLauncherId: null })
   })
 
@@ -1831,7 +1837,7 @@ describe('Warm terminal pool', () => {
     expect(useAppStore.getState().tabs[tab.id]).toBeUndefined()
     expect(useAppStore.getState().closingWorkbenchViews).toEqual({})
     expect(warmCandidates(_hygiene_fixturePath("repo"))[0]?.session).toEqual(warm)
-    expect(useAppStore.getState().unclaimedTerminalSessionIds).toEqual([warm.id])
+    expect(useAppStore.getState().unclaimedTerminalSessionIds).toEqual([terminalExecutionKey(warm.hostId, warm.id)])
     expectNoStop()
     expect(launch).toHaveBeenCalledOnce()
     expect(refresh).not.toHaveBeenCalled()
@@ -1845,39 +1851,92 @@ describe('Warm terminal pool', () => {
     useAppStore.setState({
       loading: true,
       restoredWorkbench: null,
-      unclaimedTerminalSessionIds: [warm.id]
+      unclaimedTerminalSessionIds: [terminalExecutionKey(warm.hostId, warm.id)]
     })
     const originalFocus = useAppStore.getState().agentFocus
     const snapshot = vi.mocked(api.sessions.snapshot).mockResolvedValue({
-      observedHostIds: [warm.hostId], sessions: [warm, visible], recoveryCandidates: []
+      observedHostIds: [warm.hostId], sessions: [warm, visible, terminalSession('unrelated-run')], recoveryCandidates: []
     })
     const launch = vi.spyOn(api.sessions, 'launchTerminal')
     const recover = vi.spyOn(api.sessions, 'recover')
     await initialize()
-    await vi.waitFor(() => expect(useAppStore.getState().sessions).toMatchObject([{ id: visible.id, control: visible.control }]))
+    await vi.waitFor(() => expect(useAppStore.getState().sessions).toContainEqual(visible))
 
     const state = useAppStore.getState()
     expect(snapshot).toHaveBeenCalledOnce()
     expectNoStop()
     expect(launch).not.toHaveBeenCalled()
     expect(recover).not.toHaveBeenCalled()
-    expect(state.sessions).toEqual([visible])
-    expect(state.unclaimedTerminalSessionIds).toEqual([warm.id])
+    expect(uniqueSessionPresentation(state.sessions, warm.id)).toEqual(warm)
+    expect(state.sessions.filter(session => session.id !== warm.id)).toEqual([visible])
+    expect(state.unclaimedTerminalSessionIds).toEqual([terminalExecutionKey(warm.hostId, warm.id)])
     expect(state.tabs['session:warm-run']).toBeUndefined()
     expect(state.tabs['session:visible-run']).toBeUndefined()
     expect(Object.values(state.tabs).flatMap(workbenchSurfaces).filter(surface => surface.kind === 'agent' || surface.kind === 'terminal')).toEqual([])
     expect(state.agentFocus).toEqual(originalFocus)
     expect(state.recoveryCandidates).toEqual([])
     expect(state.error).toBeNull()
+    return { warm, launch, recover }
   }
 
-  it('retains the unclaimed Terminal identity without expanding Runtime inventory into Views', async () => {
-    await restoreUnclaimedTerminal()
+  it('keeps the unclaimed Terminal discoverable and reattaches its original Run only on explicit selection', async () => {
+    const { warm, launch, recover } = await restoreUnclaimedTerminal()
     expect(useAppStore.getState().warmTerminals).toEqual({})
+    const reattached = { ...warm, updatedAt: fixtureEpoch(2), latestOutputBytes: 42 }
+    recover.mockResolvedValue({ kind: 'terminal-reattached', session: reattached })
+
+    expect(useAppStore.getState().selectSession(warm.id)).toBe(true)
+    const recovered = await useAppStore.getState().recoverSession(warm.id)
+
+    expect(recover).toHaveBeenCalledExactlyOnceWith(warm.control, warm.workspacePath, expect.stringMatching(/\S/), { trigger: 'manual' })
+    expect(recovered).toEqual(reattached)
+    const state = useAppStore.getState()
+    expect(uniqueSessionPresentation(state.sessions, warm.id)).toEqual(reattached)
+    expect(state.unclaimedTerminalSessionIds).toEqual([])
+    const selection = state.workbenchSpaceSelection
+    if (!selection?.tabId || !selection.regionId) throw new Error('Expected the selected Terminal Region')
+    expect(selection.workspaceId).toBe('workspace')
+    expect(state.tabs[selection.tabId]?.regions[selection.regionId]).toMatchObject({
+      kind: 'terminal', phase: 'attached', sessionId: warm.id
+    })
+    await checkpointSpatialWorkbench()
+    expect((await spatial.read())?.graph.regions.find(region => region.regionId === selection.regionId))
+      .toMatchObject({ tabId: selection.tabId, runId: warm.control.run.runId })
+    expect(launch).not.toHaveBeenCalled()
+    expectNoStop()
+    expect(state.error).toBeNull()
   })
 
   it('does not retry a previous warm-terminal cleanup during startup', async () => {
     vi.mocked(api.sessions.stop).mockRejectedValue(new Error('owner unavailable'))
     await restoreUnclaimedTerminal()
+  })
+
+  it('waits for the original Host when a foreign terminal with the same Run ID arrives first', async () => {
+    const original = terminalSession('same-run')
+    const foreign = { ...original, hostId: 'peer', control: { ...original.control, hostId: 'peer' } }
+    const neighbor = agentSession('observed-neighbor')
+    const visible = { ...neighbor, hostId: 'peer', control: { ...neighbor.control, hostId: 'peer' } }
+    const marker = terminalExecutionKey(original.hostId, original.id)
+    useAppStore.setState({ loading: true, restoredWorkbench: null, unclaimedTerminalSessionIds: [marker] })
+    vi.mocked(api.config.get).mockResolvedValue({ ...config, hosts: [...config.hosts,
+      { id: 'peer', kind: 'ssh', label: 'Peer', hostname: 'peer.invalid', runtimeId: 'peer-runtime' }] })
+    const local = deferred<void>()
+    const snapshot = vi.mocked(api.sessions.snapshot).mockImplementation(async hostId => {
+      if (hostId === 'peer') return { observedHostIds: ['peer'], sessions: [foreign, visible], recoveryCandidates: [] }
+      expect(hostId).toBe('local')
+      await local.promise
+      return { observedHostIds: ['local'], sessions: [original], recoveryCandidates: [] }
+    })
+    await initialize()
+    try {
+      await vi.waitFor(() => expect(useAppStore.getState().sessions).toContainEqual(visible))
+      expect(snapshot).toHaveBeenCalledWith('peer')
+      expect(snapshot).toHaveBeenCalledWith('local')
+      expect(uniqueSessionPresentation(useAppStore.getState().sessions, original.id)).toBeUndefined()
+    } finally { local.resolve() }
+    await vi.waitFor(() => expect(uniqueSessionPresentation(useAppStore.getState().sessions, original.id)).toEqual(original))
+    expect(useAppStore.getState().unclaimedTerminalSessionIds).toEqual([marker])
+    expectNoStop()
   })
 })
