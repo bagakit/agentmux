@@ -41,7 +41,7 @@ export default defineConfig({ ...original, root, resolve:{...original.resolve,co
       observeOne('  const savedPreferences = useAppStore(', "  globalThis.__performanceUIRecord?.('panel-render')\n  const savedPreferences = useAppStore(")
     }
     if (path.endsWith('/performance/PerformanceResourceDetails.tsx')) {
-      observeOne("  const [scope, setScope] = useState<'app' | 'runs' | 'runtime'>('app')", "  globalThis.__performanceUIRecord?.('overview-render')\n  const [scope, setScope] = useState<'app' | 'runs' | 'runtime'>('app')")
+      observeOne("  const displayPath = usePathDisplay()", "  globalThis.__performanceUIRecord?.('overview-render')\n  const displayPath = usePathDisplay()")
     }
     if (path.endsWith('/lib/toolkit-agent-card-facts.ts')) {
       observeOne('const next = new Map<string, SessionSnapshot[]>()', "globalThis.__performanceUIRecord?.('identity-projection', sessions.length)\n    const next = new Map<string, SessionSnapshot[]>()")

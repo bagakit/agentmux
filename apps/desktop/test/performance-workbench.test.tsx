@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { createInputPerformanceRecorder, hostedCarrierPerformance } from '@agentmux/core'
 import { parseMetricsObservation, type HostMetric } from '@agentmux/core/control'
 import { PerformanceOverview } from '../src/renderer/src/components/performance/PerformanceOverview'
+import { PerformancePanel } from '../src/renderer/src/components/performance/PerformancePanel'
 import { ToolkitPopover } from '../src/renderer/src/components/performance/PerformancePopover'
 import { api } from '../src/renderer/src/lib/api'
 import { performanceSnapshot } from '../scripts/fixtures/performance-panel/data'
@@ -62,13 +63,51 @@ it('starts with a scoped overview and exposes the original resource owners only 
   expect(series.querySelector('.performance-trend__line')!.getAttribute('d')).not.toBe(previousPath)
   await click('.performance-live__heading .performance-inline-action'); expect(node<HTMLElement>('[data-performance-section="resources"]').hidden).toBe(false)
   await click(tab('overview')); await click('.performance-overview-runs'); expect(node<HTMLElement>('[data-performance-section="resources"]').hidden).toBe(false)
-  await click('[data-settings-target="runs"]'); expect(node('[data-run-totals]').textContent).toContain('All tracked Runs')
+  expect(document.activeElement).toBe(node(tab('resources')))
+  expect(node('[data-settings-target="runs"]').getAttribute('aria-pressed')).toBe('true')
+  expect(node('[data-run-totals]').textContent).toContain('All tracked Runs')
   await click('[data-settings-target="runtime"]'); expect(node('.performance-runtime').textContent).toContain('ctxmux')
+  await click(tab('overview')); await click('.performance-live__heading .performance-inline-action')
+  expect(node('[data-settings-target="app"]').getAttribute('aria-pressed')).toBe('true')
+  expect(document.activeElement).toBe(node(tab('resources')))
   await click(tab('diagnostics')); expect(node<HTMLElement>('[data-performance-section="diagnostics"]').hidden).toBe(false)
   expect(node('[data-performance-capture]').isConnected).toBe(true)
   await click(tab('artifacts')); expect(node('[data-performance-profile-import]').isConnected).toBe(true)
   expect(api.performance.captureProfile).not.toHaveBeenCalled(); expect(api.performance.captureTrace).not.toHaveBeenCalled()
   expect(api.performance.captureScene).not.toHaveBeenCalled(); expect(api.performance.captureHeapSnapshot).not.toHaveBeenCalled()
+})
+
+it('keeps each selected status metric and its own reading time behind one disclosure without another observer', async () => {
+  const value = snapshot(), observation = value.observation!
+  observation.process.lastSuccessAt! -= 60000
+  observation.diagnostics.data!.host.network.observedAt! -= 120000
+  const observe = vi.spyOn(api.toolkit, 'observe').mockImplementation((_id, read) => {
+    read(value)
+    return { dispose: vi.fn() }
+  })
+  const statusMetrics = { cpu: true, memory: true, appMemory: true, runMemory: true, disk: true, download: true, upload: true }
+  useAppStore.setState({ config: { ...composerConfig, toolkit: { performance: { statusMetrics, networkInterface: 'en0' } } } })
+  await dom.render(<PerformancePanel selectedToolId="performance" onSelectTool={() => {}} showMetrics />)
+  const details = node<HTMLDetailsElement>('.performance-status-details')
+  expect(details.open).toBe(false)
+  expect(node('.performance-host').compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  await click('.performance-status-details > summary')
+  expect(details.open).toBe(true)
+  const rows = details.querySelectorAll('dd')
+  expect(rows).toHaveLength(7)
+  expect(rows[1]!.textContent).toContain('94%')
+  expect(rows[2]!.textContent).toContain('640 MiB')
+  expect(rows[3]!.textContent).toContain('Unavailable')
+  expect(rows[3]!.textContent).toContain('7 / 8 roots observed')
+  expect(rows[3]!.textContent).toContain('1m old')
+  expect(rows[5]!.textContent).toContain('2.0 KiB/s')
+  expect(rows[6]!.textContent).toContain('en0')
+  expect(rows[6]!.textContent).toContain('2m old')
+  await click('[data-performance-observation-toggle]')
+  expect(details.open).toBe(true)
+  expect(rows[2]!.textContent).toContain('Previous reading')
+  expect(document.querySelector('[data-performance-live] [data-live=true]')).toBeNull()
+  expect(observe).toHaveBeenCalledOnce()
 })
 
 it('leads with measured App trends and keeps unavailable samples honest', async () => {
@@ -83,6 +122,12 @@ it('leads with measured App trends and keeps unavailable samples honest', async 
   expect(live.querySelectorAll('.performance-trend__latest')).toHaveLength(2)
   expect(live.querySelector('.performance-run-summary')).not.toBeNull()
 
+  for (const interrupted of [{ pending: true }, { error: 'Observation ended' }]) {
+    await dom.render(<PerformanceOverview {...interrupted} snapshot={value} close={() => {}} onConfigure={() => {}} onViewScript={() => {}} />)
+    expect(live.querySelectorAll('.performance-trend__latest')).toHaveLength(0)
+    expect(live.querySelector('.performance-reading-time')?.textContent).toContain('Previous')
+  }
+  expect(document.querySelector('.performance-status-details')).toBeNull()
   const missing = snapshot()
   missing.executionId = 'missing-samples'
   missing.observation!.app = { state: 'unavailable', data: null, observedAt: missing.observedAt!, lastSuccessAt: missing.observation!.app.lastSuccessAt, reason: 'Original App source unavailable' }
