@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { ToolkitSettingsPane } from '../src/renderer/src/components/settings/ToolkitSettingsPane'
+import { BuiltinPerformanceSettings } from '../src/renderer/src/components/settings/BuiltinPerformanceSettings'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -10,7 +10,6 @@ import { composerDOM } from './helpers/composer-dom-fixture'
 import { configOwnerFixture, deferred } from './helpers/config-owner-fixture'
 
 const dom = composerDOM()
-const toolProps = { tools: [], writer: { add: vi.fn(), update: vi.fn() }, onRemoveTool: vi.fn(), onRunTool: vi.fn() }
 const checkbox = () => dom.container.querySelector<HTMLInputElement>('.toolkit-settings [type="checkbox"]')!
 const label = () => dom.container.querySelector<HTMLInputElement>('.toolkit-settings input[value="label"]')!
 const save = () => dom.container.querySelector<HTMLButtonElement>('.toolkit-settings .primary-button')!
@@ -25,12 +24,17 @@ async function consumer() {
 describe('Toolkit preferences in the real Settings consumer', () => {
   it('reaches the contributed page and saves first absent preferences through its unique owner', async () => {
     const f = await consumer()
-    await dom.render(<SettingsPanel initialSection="toolkit" onClose={() => {}} />)
-    await dom.click('[data-tool-id="performance"]')
-    expect(dom.container.querySelector('.settings-content__header h2')?.textContent).toBe('Toolkit Library')
+    await dom.render(<SettingsPanel initialSection="toolkit-performance" onClose={() => {}} />)
+    expect(dom.container.querySelector('.settings-content__header h2')?.textContent).toBe('Performance')
     expect(checkbox().isConnected).toBe(true)
     expect(checkbox().checked).toBe(true)
     await act(async () => label().click())
+    await dom.click('.settings-sidebar [data-settings-target="toolkit-custom"]')
+    expect(dom.container.querySelector('[data-settings-pane="toolkit-custom"] [aria-label="Custom tools"]')).not.toBeNull()
+    await dom.click('.settings-sidebar [data-settings-target="toolkit-performance"]')
+    expect(label().checked).toBe(true)
+    expect(save().disabled).toBe(false)
+    expect(f.request).not.toHaveBeenCalled()
     await act(async () => save().click())
     await act(async () => { await f.request.mock.results[0]!.value.catch(() => {}) })
     expect(dom.container.querySelector('[role="alert"]')).toBeNull()
@@ -42,8 +46,7 @@ describe('Toolkit preferences in the real Settings consumer', () => {
   })
   it('retains authored baseline after a same-field outside write and preserves an unauthored sibling', async () => {
     const f = await consumer()
-    await dom.render(<SettingsPanel initialSection="toolkit" onClose={() => {}} />)
-    await dom.click('[data-tool-id="performance"]')
+    await dom.render(<SettingsPanel initialSection="toolkit-performance" onClose={() => {}} />)
     await act(async () => { label().click() })
     await act(async () => { await f.owner.update(config => ({...config,toolkit:{performance:{enabled:false,statusBar:'label'}}})) })
     expect(label().checked).toBe(true)
@@ -58,7 +61,7 @@ describe('Toolkit preferences in the real Settings consumer', () => {
   })
   it('keeps a later edit made while its earlier save is pending', async () => {
     const held=deferred<void>(), onSave=vi.fn(() => held.promise)
-    await dom.render(<ToolkitSettingsPane {...toolProps} active performance={{enabled:true,statusBar:'icon'}} onSave={onSave} />)
+    await dom.render(<BuiltinPerformanceSettings active performance={{enabled:true,statusBar:'icon'}} onSave={onSave} />)
     await act(async () => { label().click() })
     await act(async () => { save().click() })
     expect(onSave).toHaveBeenCalledWith({enabled:true,statusBar:'label'},{enabled:true,statusBar:'icon'})
@@ -72,7 +75,7 @@ describe('Toolkit preferences in the real Settings consumer', () => {
   })
   it('keeps a rejected draft editable with an explicit failure', async () => {
     const onSave=vi.fn(async () => { throw new Error('Durable save unavailable') })
-    await dom.render(<ToolkitSettingsPane {...toolProps} active performance={{enabled:true,statusBar:'icon'}} onSave={onSave} />)
+    await dom.render(<BuiltinPerformanceSettings active performance={{enabled:true,statusBar:'icon'}} onSave={onSave} />)
     await act(async () => { checkbox().click() })
     await act(async () => { save().click() })
     expect(checkbox().checked).toBe(false)

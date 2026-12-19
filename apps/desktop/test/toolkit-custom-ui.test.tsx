@@ -8,11 +8,13 @@ import type { ToolkitScriptSnapshot, ToolkitToolDefinition, ToolkitToolConfigura
 import { isObjectId } from '@agentmux/core/object-id'
 import { ToolkitPopover } from '../src/renderer/src/components/performance/PerformancePopover'
 import { useToolkitScriptObservation } from '../src/renderer/src/components/toolkit/use-toolkit-script-observation'
-import { ToolkitSettingsPane } from '../src/renderer/src/components/settings/ToolkitSettingsPane'
+import { CustomToolkitSettingsPane } from '../src/renderer/src/components/settings/CustomToolkitSettingsPane'
 import { UserToolkitResult } from '../src/renderer/src/components/toolkit/UserToolkitResult'
+import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
+import { useAppStore } from '../src/renderer/src/store'
 import { SettingsNavigation } from '../src/renderer/src/components/SettingsNavigation'
 import { api } from '../src/renderer/src/lib/api'
-import { toolkitSettingsModule } from '../src/renderer/src/components/settings/modules/toolkit'
+import { customToolkitSettingsModule } from '../src/renderer/src/components/settings/modules/toolkit'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 
 // Functional draft tests use a plain field for Monaco; real-model/compositor proof is a later gate.
@@ -29,7 +31,7 @@ describe('Toolkit visible reader and shared selection',()=> {
       : { ...definition('startup-option'), mode: kind }
     vi.spyOn(api.toolkit, 'list').mockResolvedValue([])
     const update = vi.fn(async (_id, changes) => ({ ...saved, ...changes, revision: 'updated' }))
-    await dom.render(<ToolkitSettingsPane tools={[saved]} toolId={saved.id} active performance={{ enabled: false, statusBar: 'icon' }} writer={{ add: vi.fn(), update }} onSave={vi.fn()} onRemoveTool={vi.fn()} onRunTool={vi.fn()} />)
+    await dom.render(<CustomToolkitSettingsPane tools={[saved]} toolId={saved.id} active writer={{ add: vi.fn(), update }} onRemoveTool={vi.fn()} onRunTool={vi.fn()} />)
     const checkbox = dom.container.querySelector<HTMLInputElement>('[aria-label="Run at startup"]')!
     expect(checkbox).not.toBeNull(); expect(checkbox.checked).toBe(true)
     await act(async () => checkbox.click())
@@ -131,7 +133,7 @@ describe('Toolkit visible reader and shared selection',()=> {
   it('creating a tool focuses its name and saving submits one complete captured resource without running',async()=> {
     const add=vi.fn(async(id:string,value:Omit<ToolkitToolDefinition,'id'|'revision'>)=>({...value,id,revision:'owner-issued'}))
     const onRunTool=vi.fn(async()=> 'Admitted')
-    await dom.render(<ToolkitSettingsPane tools={[]} active performance={{enabled:true,statusBar:'icon'}} writer={{add,update:vi.fn()}} onSave={vi.fn()} onRemoveTool={vi.fn()} onRunTool={onRunTool}/>)
+    await dom.render(<CustomToolkitSettingsPane tools={[]} active writer={{add,update:vi.fn()}} onRemoveTool={vi.fn()} onRunTool={onRunTool}/>)
     const addButton=dom.container.querySelector<HTMLButtonElement>('.toolkit-workbench__toolbar .toolkit-workbench__create')!
     expect(addButton).not.toBeNull()
     await act(async()=>addButton.click())
@@ -233,7 +235,7 @@ describe('Toolkit visible reader and shared selection',()=> {
   })
   it('edits an action in the single script field, saves its captured whole field, and keeps the main script untouched',async()=> {
     const saved=definition('__proto__'),update=vi.fn(async(_id:string,changes:Partial<ToolkitToolDefinition>)=>({...saved,...changes,revision:'saved-actions'})),onRunTool=vi.fn()
-    await dom.render(<ToolkitSettingsPane tools={[saved]} toolId={saved.id} active performance={{enabled:true,statusBar:'icon'}} writer={{add:vi.fn(),update}} onSave={vi.fn()} onRemoveTool={vi.fn()} onRunTool={onRunTool}/>)
+    await dom.render(<CustomToolkitSettingsPane tools={[saved]} toolId={saved.id} active writer={{add:vi.fn(),update}} onRemoveTool={vi.fn()} onRunTool={onRunTool}/>)
     const button=(text:string)=>Array.from(dom.container.querySelectorAll<HTMLButtonElement>('.toolkit-editor button')).find(node=>node.textContent?.trim()===text)!
     await act(async()=>button('Add action').click())
     const label=dom.container.querySelector<HTMLInputElement>('.toolkit-editor__action-heading input')!
@@ -262,7 +264,7 @@ describe('Toolkit visible reader and shared selection',()=> {
   })
   it('authors a separate display script in the single editor and saves without running or overwriting the main script', async () => {
     const saved=definition('a'),update=vi.fn(async(_id:string,changes:Partial<ToolkitToolDefinition>)=>({...saved,...changes,revision:'saved-display'})),onRunTool=vi.fn()
-    await dom.render(<ToolkitSettingsPane tools={[saved]} toolId={saved.id} active performance={{enabled:true,statusBar:'icon'}} writer={{add:vi.fn(),update}} onSave={vi.fn()} onRemoveTool={vi.fn()} onRunTool={onRunTool}/>)
+    await dom.render(<CustomToolkitSettingsPane tools={[saved]} toolId={saved.id} active writer={{add:vi.fn(),update}} onRemoveTool={vi.fn()} onRunTool={onRunTool}/>)
     const button=(text:string)=>Array.from(dom.container.querySelectorAll<HTMLButtonElement>('.toolkit-editor button')).find(node=>node.textContent?.trim()===text)!
     await act(async()=>dom.container.querySelector<HTMLInputElement>('[aria-label="Evaluate when displayed"]')!.click())
     await act(async()=>button('Edit display script').click())
@@ -319,27 +321,15 @@ describe('Toolkit visible reader and shared selection',()=> {
     expect(dom.container.textContent).toContain(JSON.stringify(action.args))
     expect(dom.container.querySelector<HTMLTextAreaElement>('[aria-label="Read-only toolkit script"]')!.readOnly).toBe(true)
   })
-  it('keeps the authored built-in preference when visiting another tool; an explicit missing target stays unavailable',async()=> {
-    const tools=[definition('saved')]
-    const props={tools,active:true,performance:{enabled:true,statusBar:'icon' as const},writer:{add:vi.fn(),update:vi.fn()},onSave:vi.fn(),onRemoveTool:vi.fn(),onRunTool:vi.fn()}
-    await dom.render(<ToolkitSettingsPane {...props}/>)
-    const checkbox=dom.container.querySelector<HTMLInputElement>('.toolkit-settings__toggle input')!
-    await act(async()=>checkbox.click())
-    expect(checkbox.checked).toBe(false)
-    await act(async()=>dom.container.querySelector<HTMLButtonElement>('[data-tool-id="saved"]')!.click())
-    expect(dom.container.querySelector('[data-tool-editor="saved"]')).not.toBeNull()
-    await act(async()=>dom.container.querySelector<HTMLButtonElement>('[data-tool-id="performance"]')!.click())
-    expect(dom.container.querySelector<HTMLInputElement>('.toolkit-settings__toggle input')!.checked).toBe(false)
-    expect(dom.container.querySelector<HTMLButtonElement>('.toolkit-settings .primary-button')!.disabled).toBe(false)
-    expect(props.onSave).not.toHaveBeenCalled()
-    await dom.render(<ToolkitSettingsPane {...props} toolId="absent"/>)
+  it('leaves a missing custom target unavailable even with a saved alternative', async () => {
+    await dom.render(<customToolkitSettingsModule.Pane config={{ ...composerConfig, toolkit: { tools: [definition('saved')] } }} active toolId="absent" />)
     expect(dom.container.querySelector('.toolkit-workbench__empty')?.textContent).toContain('This saved tool is unavailable.')
-    expect(dom.container.querySelector('[data-tool-id="performance"]')?.getAttribute('aria-pressed')).toBe('false')
+    expect(dom.container.querySelector('[data-tool-id="saved"]')?.getAttribute('aria-pressed')).toBe('false')
     expect(dom.container.querySelector('[data-tool-editor]')).toBeNull()
   })
   it('deletes the legitimate own-key tool through the captured owner callback without targeting another tool',async()=> {
     const saved=definition('__proto__'),onRemoveTool=vi.fn(async()=>undefined)
-    await dom.render(<ToolkitSettingsPane tools={[saved]} toolId={saved.id} active performance={{enabled:true,statusBar:'icon'}} writer={{add:vi.fn(),update:vi.fn()}} onSave={vi.fn()} onRemoveTool={onRemoveTool} onRunTool={vi.fn()}/>)
+    await dom.render(<CustomToolkitSettingsPane tools={[saved]} toolId={saved.id} active writer={{add:vi.fn(),update:vi.fn()}} onRemoveTool={onRemoveTool} onRunTool={vi.fn()}/>)
     expect(dom.container.querySelector('[data-tool-editor]')?.getAttribute('data-tool-editor')).toBe('__proto__')
     const remove=Array.from(dom.container.querySelectorAll<HTMLButtonElement>('.toolkit-editor__footer button')).find(button=>button.textContent?.includes('Delete tool'))!
     await act(async()=>remove.click())
@@ -357,7 +347,7 @@ it('requires a fresh click after reviewing a changed inline revision', async () 
   const next = { ...snapshot(original.id), definition: changed }
   vi.spyOn(api.toolkit, 'get').mockResolvedValue(next)
   const run = vi.spyOn(api.toolkit, 'run').mockResolvedValue(next)
-  const view = (tool: ToolkitInlineToolConfiguration) => <toolkitSettingsModule.Pane config={{ ...composerConfig, toolkit: { tools: [tool] } }} active />
+  const view = (tool: ToolkitInlineToolConfiguration) => <customToolkitSettingsModule.Pane config={{ ...composerConfig, toolkit: { tools: [tool] } }} active />
   await dom.render(view(original))
   await dom.click('.toolkit-editor__run')
   expect(run).not.toHaveBeenCalled()
@@ -368,19 +358,22 @@ it('requires a fresh click after reviewing a changed inline revision', async () 
   expect(run).toHaveBeenCalledExactlyOnceWith(original.id, expect.objectContaining({ expectedRevision: changed.revision }))
 })
 
-it('keeps the display draft and observation preference when visiting another tool', async () => {
+it('keeps display and observation drafts across independent Toolkit pages', async () => {
   const display = { script: 'console.log(3)', args: ['original'] }
   const saved = { ...definition('original'), display }
-  await dom.render(<toolkitSettingsModule.Pane config={{ ...composerConfig, toolkit: { tools: [saved] } }} active />)
+  useAppStore.setState({ config: { ...composerConfig, toolkit: { tools: [saved] } }, loading: false, tabs: {}, browserAnnotationsByBrowserId: {} })
+  await dom.render(<SettingsPanel initialSection="toolkit-custom" onClose={() => {}} />)
   const toggle = '[aria-label="Evaluate when displayed"]'
   await dom.click(toggle)
-  const observation = '[data-tool-id="builtin:agent-observation"]', checkbox = '[aria-label="Agent observation"] input'
+  const observation = '.settings-sidebar [data-settings-target="toolkit-observation"]'
+  const checkbox = () => dom.container.querySelector<HTMLInputElement>('[data-settings-pane="toolkit-observation"] .toolkit-settings__toggle input')!
   await dom.click(observation)
-  await dom.click(checkbox)
-  await dom.click('[data-tool-id="performance"]')
+  const enabled = checkbox().checked
+  await act(async () => checkbox().click())
+  await dom.click('.settings-sidebar [data-settings-target="toolkit-performance"]')
   await dom.click(observation)
-  expect(dom.container.querySelector<HTMLInputElement>(checkbox)?.checked).toBe(true)
-  await dom.click('[data-tool-id="original"]')
+  expect(checkbox().checked).toBe(!enabled)
+  await dom.click('.settings-sidebar [data-settings-target="toolkit-custom"]')
   await dom.click(toggle)
   await dom.click('.toolkit-editor__display button')
   expect(dom.container.querySelector<HTMLTextAreaElement>('[data-script-tool]')?.value).toBe(display.script)
@@ -388,19 +381,15 @@ it('keeps the display draft and observation preference when visiting another too
   expect(dom.container.querySelector('.toolkit-editor__run')?.textContent).toContain('Run main script')
 })
 
-it('returns from missing and built-in tools to the empty narrow library with a disabled starter draft', async () => {
+it('returns from a missing tool to the empty narrow library with a disabled starter draft', async () => {
   const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 840))
   try {
-    await dom.render(<toolkitSettingsModule.Pane config={composerConfig} toolId="removed-tool" active />)
+    await dom.render(<customToolkitSettingsModule.Pane config={composerConfig} toolId="removed-tool" active />)
     const starter = '[data-tool-starting-point="workspace-snapshot"]'
     expect(dom.container.querySelector('.toolkit-workbench__empty')?.textContent).toContain('removed-tool')
     await dom.click('.toolkit-workbench__empty .toolkit-editor__back')
-    for (const item of dom.container.querySelectorAll<HTMLButtonElement>('[data-tool-id]')) {
-      await act(async () => item.click())
-      expect(dom.container.querySelector(starter)).toBeNull()
-      await dom.click('.toolkit-workbench__detail > div:not([hidden]) .toolkit-editor__back')
-      expect(dom.container.querySelector(starter)).not.toBeNull()
-    }
+    expect(dom.container.querySelectorAll('[data-tool-id]')).toHaveLength(0)
+    expect(dom.container.querySelector(starter)).not.toBeNull()
     await dom.click(starter)
     expect(dom.container.querySelector<HTMLInputElement>('.toolkit-editor__name input')?.value).toBe('Workspace snapshot')
     expect(dom.container.querySelector<HTMLButtonElement>('.toolkit-editor__run')?.disabled).toBe(true)
@@ -415,7 +404,7 @@ it.each(['inline', 'package'] as const)('does not delete a newer %s configuratio
     : { id: original.id, revision, kind, enabled: true, statusBar: 'icon', args: [], workspacePath: original.workspacePath, packagePath: _hygiene_fixturePath(revision) }
   vi.spyOn(api.toolkit, 'list').mockResolvedValue([])
   const remove = vi.spyOn(api.toolkit, 'remove').mockResolvedValue({ toolId: original.id, removed: true })
-  const view = (revision: string) => <toolkitSettingsModule.Pane config={{ ...composerConfig, toolkit: { tools: [tool(revision)] } }} active />
+  const view = (revision: string) => <customToolkitSettingsModule.Pane config={{ ...composerConfig, toolkit: { tools: [tool(revision)] } }} active />
   const confirm = async () => {
     const button = document.querySelector<HTMLButtonElement>('[data-confirm-label="Delete tool"]')!
     expect(button.isConnected).toBe(true)
