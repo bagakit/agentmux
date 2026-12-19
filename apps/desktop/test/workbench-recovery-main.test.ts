@@ -43,6 +43,9 @@ async function fixture(storage: 'native' | 'legacy') {
   cleanups.push(() => host.dispose())
   let rpc = await connectHost()
   cleanups.push(() => rpc.dispose())
+  // This scenario needs an older, unrelated point beside the target.
+  const { plan } = await rpc.call('storage.retention.preview', { ordinaryGenerations: 2 })
+  await rpc.call('storage.retention.apply', { ordinaryGenerations: 2, planHash: plan.planHash })
   const unrelated = (await rpc.call('storage.backup.create', {})).generation.generationId
   const author = new WorkbenchUserStateStore(main.workbenchUserState.path)
   if (storage === 'native') await author.write(original)

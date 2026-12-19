@@ -120,7 +120,7 @@ async function prepareRecycledProfiles() {
 
 function prepareRecoveryRetention(longId = false) {
   const owner = { runtimeId: 'fixture-runtime', ownerInstanceId: 'fixture-instance' }
-  const policy = { ordinaryGenerations: 2, defaultOrdinaryGenerations: 2, configuration: 'default' as const }
+  const policy = { ordinaryGenerations: 2, defaultOrdinaryGenerations: 1, configuration: 'confirmed' as const }
   api.storageRetention.inspect = async () => ({ owner, policy })
   api.storageRetention.preview = async (_owner, { ordinaryGenerations }) => ({ ordinaryGenerations, policy,
     planHash: '1'.repeat(64), reclaimableBytes: 1_367_670_784, reclaimableObjectCount: 5,
