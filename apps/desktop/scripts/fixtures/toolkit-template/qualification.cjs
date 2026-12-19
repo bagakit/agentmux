@@ -65,7 +65,7 @@ module.exports = async function qualify(c) {
     await click('.toolkit-editor [data-settings-save-bar] button'); await until('document.querySelector(".toolkit-editor__status").textContent==="Saved"')
     fact.committed = (await get(id)).definition; assert.equal(fact.committed.script, expectedScript, 'Actual ConfigOwner committed the exact controlled edited script')
   }
-  const showSettings = async () => { if (await read(`document.querySelector(${JSON.stringify(settings)}).getAttribute('aria-expanded')!=='true'`)) await click(settings); await click('[data-settings-target="toolkit"]'); await until('document.querySelector(".toolkit-library")?.checkVisibility()') }
+  const showSettings = async () => { if (await read(`document.querySelector(${JSON.stringify(settings)}).getAttribute('aria-expanded')!=='true'`)) await click(settings); await click('[data-settings-target="toolkit-custom"]'); await until('document.querySelector(".toolkit-library")?.checkVisibility()') }
   const hideSettings = async () => { if (await read(`document.querySelector(${JSON.stringify(settings)}).getAttribute('aria-expanded')==='true'`)) await click(settings); await until('window.toolkitScene.models().then(models=>models.length===0)') }
   const closeResult = async () => { if (await read('document.querySelector("[data-toolkit-close]")?.checkVisibility()')) { await click('[data-toolkit-close]'); await until('!document.querySelector(".performance-popover")') } }
   const openResult = async id => { await closeResult(); await click(`button[data-toolkit-id="${id}"]`); await until('document.querySelector(".performance-popover")?.checkVisibility()&&document.querySelector(".performance-status")?.textContent') }

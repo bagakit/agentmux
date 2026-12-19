@@ -30,7 +30,7 @@ module.exports = async function qualify(c) {
   const close=async()=>{if(await opened()){await click('[data-toolkit-close]');await until(`!document.querySelector(${JSON.stringify(result)})`)}await pause(40)}
   const open=async id=>{await close();await click(trigger(id));const name=owner.current.toolkit.tools.find(t=>t.id===id).name;await until(`document.querySelector(${JSON.stringify(result)})?.getAttribute('aria-label')===${JSON.stringify(name)}&&document.querySelector('.performance-status')?.textContent`)}
   const save=async()=>{await click('.toolkit-editor [data-settings-save-bar] button');await until('document.querySelector(".toolkit-editor__status").textContent==="Saved"')}
-  const showSettings=async()=>{if(await read(`document.querySelector(${JSON.stringify(settings)}).getAttribute('aria-expanded')!=='true'`))await click(settings);await click('[data-settings-target="toolkit"]');await until('document.querySelector(".toolkit-library")?.checkVisibility()')}
+  const showSettings=async()=>{if(await read(`document.querySelector(${JSON.stringify(settings)}).getAttribute('aria-expanded')!=='true'`))await click(settings);await click('[data-settings-target="toolkit-custom"]');await until('document.querySelector(".toolkit-library")?.checkVisibility()')}
   const hideSettings=async()=>{if(await read(`document.querySelector(${JSON.stringify(settings)}).getAttribute('aria-expanded')==='true'`))await click(settings);await until('window.toolkitScene.models().then(models=>models.length===0)')}
   const finish=async(id,state='succeeded')=>{const deadline=Date.now()+8000;let value;do{value=await get(id);if(value.admission===null&&value.state===state)break;assert.ok(Date.now()<deadline,'The actual captured script reaches its authoritative terminal state');await pause(20)}while(true);return value}
   const run=async id=>{await open(id);await click('.toolkit-result__actions > button:first-child');return get(id)}
@@ -145,8 +145,8 @@ module.exports = async function qualify(c) {
   // A visited draft survives a real same-target Configure route, without remounting the editor.
   await text('.toolkit-editor__name input','Visited unsaved draft')
   await read('window.toolkitDraftNode=document.querySelector(".toolkit-editor__name input")')
-  win.setContentSize(640,800);await until('document.querySelector(".toolkit-editor .toolkit-editor__back")?.checkVisibility()')
-  await click('.toolkit-editor .toolkit-editor__back');await open('summary');await click('.toolkit-result__actions > button:last-child')
+  win.setContentSize(640,800);await until('document.querySelector(".settings-content__back")?.checkVisibility()')
+  await click('[aria-label="Back to Custom"]');await open('summary');await click('.toolkit-result__actions > button:last-child')
   await until('document.querySelector(".toolkit-workbench").dataset.view==="editor"')
   assert.equal(await read('document.querySelector(".toolkit-editor__name input")===window.toolkitDraftNode'),true)
   assert.equal(await read('document.querySelector(".toolkit-editor__name input").value'),'Visited unsaved draft')
@@ -288,7 +288,7 @@ module.exports = async function qualify(c) {
   // Real narrow/wide library/editor scenes and configuration geometry.
   await showSettings();await click('[data-tool-id="summary"]');await until('window.toolkitScene.models().then(models=>models.length===1)')
   win.setContentSize(320,800);await picture('320-dark-editor.png',{theme:'dark',view:'editor',editor:'summary',settingsExpanded:'true'})
-  await click('.toolkit-editor .toolkit-editor__back');await picture('320-dark-library.png',{theme:'dark',view:'library',libraryVisible:true})
+  await click('[aria-label="Back to Custom"]');await picture('320-dark-library.png',{theme:'dark',view:'library',libraryVisible:true})
   await click('[data-tool-id="summary"]');await read('window.toolkitScene.theme("light")');await picture('320-light-editor.png',{theme:'light',view:'editor',editor:'summary'})
   await hideSettings();await read('window.toolkitScene.theme("dark")');win.setContentSize(1480,900)
   await update('identity',{name:'Identity, authentication and account details for this local workspace'})
@@ -299,18 +299,31 @@ module.exports = async function qualify(c) {
     for(const definition of owner.current.toolkit.tools)await update(definition.id,{enabled:mode!=='disabled',statusBar:mode==='label'?'label':'icon'})
     await until(`window.toolkitScene.display()?.tools.length===2&&window.toolkitScene.display().tools.every(t=>t.enabled===${mode!=='disabled'}&&t.statusBar===${JSON.stringify(mode==='label'?'label':'icon')})`)
     await read('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
-    const geometry=await read(`(()=>{const rect=n=>({x:n.getBoundingClientRect().x,y:n.getBoundingClientRect().y,width:n.getBoundingClientRect().width,height:n.getBoundingClientRect().height}),visible=n=>n.isConnected&&n.checkVisibility({visibilityProperty:true}),nav=document.querySelector('.surface-navigation'),group=document.querySelector('.window-status-bar__toolkits'),bar=document.querySelector('.toolkit-statusbar');return{viewport:innerWidth,settings:Array.from(document.querySelectorAll('button[aria-label="Settings"]')).filter(visible).map(n=>({rect:rect(n),left:!!n.closest('.surface-navigation'),right:!!n.closest('.window-status-bar__toolkits')})),nav:rect(nav),group:rect(group),direction:getComputedStyle(bar).flexDirection,tools:Array.from(bar.querySelectorAll('button.performance-trigger')).filter(visible).map(n=>({id:n.dataset.toolkitId??null,name:n.getAttribute('aria-label'),label:n.querySelector(':scope>span')?.textContent??null,rect:rect(n)}))}})()`)
+    const geometry=await read(`(()=>{const rect=n=>({x:n.getBoundingClientRect().x,y:n.getBoundingClientRect().y,width:n.getBoundingClientRect().width,height:n.getBoundingClientRect().height}),visible=n=>n.isConnected&&n.checkVisibility({visibilityProperty:true}),nav=document.querySelector('.surface-navigation'),group=document.querySelector('.window-status-bar__toolkits'),bar=document.querySelector('.toolkit-statusbar');return{viewport:innerWidth,settings:Array.from(document.querySelectorAll('button[aria-label="Settings"]')).filter(visible).map(n=>({rect:rect(n),left:!!n.closest('.surface-navigation'),right:!!n.closest('.window-status-bar__toolkits')})),nav:rect(nav),group:rect(group),direction:getComputedStyle(bar).flexDirection,tools:Array.from(bar.querySelectorAll('button.performance-trigger')).filter(visible).map(n=>({custom:!!n.closest('.toolkit-statusbar__custom'),id:n.dataset.toolkitId??null,name:n.getAttribute('aria-label'),label:n.querySelector(':scope>span')?.textContent??null,rect:rect(n)}))}})()`)
     geometry.controls=await read(`Array.from(document.querySelectorAll('.window-status-bar__right button')).filter(n=>n.isConnected&&n.checkVisibility({visibilityProperty:true})).map(n=>{const b=n.getBoundingClientRect();return{name:n.getAttribute('aria-label'),x:b.x,y:b.y,width:b.width,height:b.height}})` )
     assert.ok(geometry.controls.length>0,'Actual right-side control geometry is nonempty')
     assert.equal(geometry.controls.filter(control=>control.name==='Keyboard shortcuts').length,1,'The actual Keyboard entry remains in the measured control set')
+    const automation=geometry.controls.find(control=>control.name?.startsWith('Automation'))
+    const documentation=geometry.controls.find(control=>control.name==='Documentation')
+    assert.ok(automation && documentation && documentation.x+documentation.width<=automation.x+0.5)
+    assert.ok(automation.x>=geometry.group.x-0.5,'Global Automation belongs to Toolkit')
+    assert.equal(await read('!!document.querySelector(".toolkit-statusbar__divider")'),mode!=='disabled')
     for(const control of geometry.controls)assert.ok(control.width>0&&control.height>0&&control.x>=-0.5&&control.x+control.width<=width+0.5,'Every measured control remains within the actual viewport')
     for(let i=0;i<geometry.controls.length;i++)for(let j=i+1;j<geometry.controls.length;j++){const a=geometry.controls[i],b=geometry.controls[j];assert.ok(a.x+a.width<=b.x+0.5||b.x+b.width<=a.x+0.5||a.y+a.height<=b.y+0.5||b.y+b.height<=a.y+0.5,'Actual keyboard/tool controls do not overlap')}
     assert.equal(geometry.viewport,width);assert.equal(geometry.settings.length,1);assert.equal(geometry.settings[0].left,true);assert.equal(geometry.settings[0].right,false);assert.equal(geometry.direction,'row-reverse')
     assert.ok(geometry.nav.x+geometry.nav.width<=geometry.group.x+0.5)
-    if(mode==='disabled')assert.equal(geometry.tools.length,0)
-    else{assert.ok(geometry.tools.length>0);const performance=geometry.tools.find(tool=>tool.id==='performance');assert.ok(performance);for(const tool of geometry.tools){assert.ok(tool.rect.width>0&&tool.rect.x>=geometry.group.x-0.5&&tool.rect.x+tool.rect.width<=width+0.5);if(tool.id!=='performance')assert.ok(tool.rect.x+tool.rect.width<=performance.rect.x+0.5);if(mode==='label'&&tool.id)assert.ok(tool.label?.trim())}}
-    const direct=geometry.tools.map(tool=>tool.id).filter(id=>id&&id!=='performance'),overflow=[]
-    if(mode!=='disabled'&&geometry.tools.some(tool=>tool.id===null)){
+    const performance=geometry.tools.find(tool=>tool.id==='performance')
+    assert.equal(Boolean(performance),mode!=='disabled','Performance honors its own visibility preference')
+    const custom=geometry.tools.filter(tool=>tool.custom)
+    for(const tool of geometry.tools){
+      assert.ok(tool.rect.width>0&&tool.rect.x>=geometry.group.x-0.5&&tool.rect.x+tool.rect.width<=width+0.5)
+      if(performance&&tool!==performance)assert.ok(tool.rect.x+tool.rect.width<=performance.rect.x+0.5)
+      if(tool.custom)assert.ok(tool.rect.x+tool.rect.width<=automation.x+0.5,'Custom stays to the left of Automation')
+      else assert.ok(automation.x+automation.width<=tool.rect.x+0.5,'Automation starts the built-in group')
+      if(mode==='label'&&tool.id&&(tool.custom||tool===performance))assert.ok(tool.label?.trim())
+    }
+    const direct=custom.map(tool=>tool.id).filter(Boolean),overflow=[]
+    if(mode!=='disabled'&&custom.some(tool=>tool.id===null)){
       await click('.toolkit-statusbar button[aria-label="More tools"]');await until('document.querySelector(".toolkit-overflow__item")?.checkVisibility()')
       const names=await read('Array.from(document.querySelectorAll(".toolkit-overflow__item")).map(n=>n.textContent)')
       assert.ok(names.length>0,'Named overflow is nonempty')
@@ -357,7 +370,7 @@ module.exports = async function qualify(c) {
   // Empty library is real configuration, then restored without replacing saved results.
   await owner.edit(owner.current,{...owner.current,toolkit:{...owner.current.toolkit,tools:[]}})
   await showSettings();assert.equal(await read('document.querySelectorAll(".toolkit-library [data-tool-id]").length'),1)
-  await picture('1480-dark-empty-library.png',{theme:'dark',view:'library',libraryVisible:true,libraryItems:1,settingsExpanded:'true'})
+  await picture('1480-dark-empty-library.png',{theme:'dark',view:'library',libraryVisible:true,libraryItems:0,settingsExpanded:'true'})
   await hideSettings();await owner.edit(owner.current,costConfig);await until('window.toolkitScene.display()?.tools.length===2')
   // Produce the final actual result after definition changes for ordinary GUI recovery.
   await run('summary');await finish('summary');await until('document.querySelector("[data-toolkit-output]")?.textContent.includes("Everything is ready")');await close()

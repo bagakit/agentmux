@@ -125,8 +125,8 @@ app.whenReady().then(async () => {
         else assert.equal(before.editor,'summary','Actual saved editor target')
       }
       if(before.libraryVisible) {
-        if(!qualification||expectedScene.libraryItems!==1)assert.ok(before.directories.length>0,'Nonempty actual fixed-directory presentation')
-        else assert.equal(before.libraryItems,1,'The empty library keeps its nonempty official built-in card')
+        if(!qualification||expectedScene.libraryItems!==0)assert.ok(before.directories.length>0,'Nonempty actual fixed-directory presentation')
+        else assert.equal(before.libraryItems,0,'An empty Custom page never borrows built-ins')
         for(const directory of before.directories) {
           assert.equal(directory.text,directory.title.replace(/\/$/u,'').split('/').pop(),'Visible leaf matches the full captured directory title')
           assert.ok(directory.width>0&&directory.right<=directory.codeRight+0.5,'Directory leaf is within its real cropped metadata row')
@@ -151,7 +151,7 @@ app.whenReady().then(async () => {
       await require(qualifiedScene)({win,raw,owner,store,toolkit,read,until,click,frame,pause,work,privateRoot,evidence,cli,stage,saveHold})
     } else {
     if (preparationScope === 'actions') {
-      await click('.surface-navigation [aria-label="Settings"]'); await click('[data-settings-target="toolkit"]')
+      await click('.surface-navigation [aria-label="Settings"]'); await click('[data-settings-target="toolkit-custom"]')
       await until('document.querySelector(".toolkit-library")?.checkVisibility()'); await frame('1480-dark-library.png')
       await click('[data-tool-id="summary"]'); await until('document.querySelector(".toolkit-editor .monaco-editor")?.checkVisibility()')
       await click('.toolkit-editor__result-actions > summary'); await click('[data-toolkit-edit-action="refresh"]')
@@ -198,7 +198,7 @@ app.whenReady().then(async () => {
       win.setContentSize(1480,900)
     }
     if (preparationScope !== 'models' && preparationScope !== 'actions') {
-    await click('.surface-navigation [aria-label="Settings"]'); await click('[data-settings-target="toolkit"]')
+    await click('.surface-navigation [aria-label="Settings"]'); await click('[data-settings-target="toolkit-custom"]')
     await until('document.querySelector(".toolkit-library")?.checkVisibility()')
     await frame('1480-dark-library.png')
     await click('[data-tool-id="summary"]')
@@ -223,7 +223,7 @@ app.whenReady().then(async () => {
       await click('.toolkit-result__actions button:last-child'); await until('document.querySelector(".toolkit-editor .monaco-editor")?.checkVisibility()')
     }
     await frame('320-dark-editor.png')
-    await click('.toolkit-editor .toolkit-editor__back'); await frame('320-dark-library.png')
+    await click('[aria-label="Back to Custom"]'); await frame('320-dark-library.png')
     await click('[data-tool-id="summary"]'); await until('document.querySelector(".toolkit-editor .monaco-editor")?.checkVisibility()')
     await read('window.toolkitScene.theme("light")'); await frame('320-light-editor.png')
     await click('.surface-navigation [aria-label="Settings"]')
@@ -240,7 +240,7 @@ app.whenReady().then(async () => {
         const rect=n=>({x:n.getBoundingClientRect().x,y:n.getBoundingClientRect().y,width:n.getBoundingClientRect().width,height:n.getBoundingClientRect().height})
         const visible=n=>n.isConnected&&n.checkVisibility({visibilityProperty:true})
         const settings=Array.from(document.querySelectorAll('button[aria-label="Settings"]')).filter(visible),nav=document.querySelector('.surface-navigation'),group=document.querySelector('.window-status-bar__toolkits'),bar=document.querySelector('.toolkit-statusbar')
-        return{viewport:innerWidth,settings:settings.map(n=>({rect:rect(n),left:!!n.closest('.surface-navigation'),right:!!n.closest('.window-status-bar__toolkits')})),nav:rect(nav),group:rect(group),direction:getComputedStyle(bar).flexDirection,tools:Array.from(bar.querySelectorAll('button.performance-trigger')).filter(visible).map(n=>({id:n.dataset.toolkitId??null,name:n.getAttribute('aria-label'),label:n.querySelector(':scope > span')?.textContent??null,rect:rect(n)}))}
+        return{viewport:innerWidth,settings:settings.map(n=>({rect:rect(n),left:!!n.closest('.surface-navigation'),right:!!n.closest('.window-status-bar__toolkits')})),nav:rect(nav),group:rect(group),direction:getComputedStyle(bar).flexDirection,tools:Array.from(bar.querySelectorAll('button.performance-trigger')).filter(visible).map(n=>({custom:!!n.closest('.toolkit-statusbar__custom'),id:n.dataset.toolkitId??null,name:n.getAttribute('aria-label'),label:n.querySelector(':scope > span')?.textContent??null,rect:rect(n)}))}
       })()`)
       raw.geometry.push({width,mode,...geometry})
       assert.equal(geometry.viewport,width,'Actual native width')
@@ -250,7 +250,7 @@ app.whenReady().then(async () => {
       assert.equal(geometry.direction,'row-reverse','User Toolkit entries grow from the right')
       assert.ok(geometry.settings[0].rect.x>=geometry.nav.x&&geometry.settings[0].rect.x+geometry.settings[0].rect.width<=geometry.nav.x+geometry.nav.width+0.5,'Actual left containment')
       assert.ok(geometry.nav.x+geometry.nav.width<=geometry.group.x+0.5,'Function and Toolkit groups do not overlap')
-      if(mode==='disabled') assert.equal(geometry.tools.length,0,'Disabled Toolkit controls are absent')
+      if(mode==='disabled') assert.equal(geometry.tools.some(tool=>tool.custom||tool.id==='performance'),false,'Disabled Custom and Performance controls are absent')
       else {
         assert.ok(geometry.tools.length>0,'Nonempty actual Toolkit controls')
         const performance=geometry.tools.find(tool=>tool.id==='performance')
@@ -258,7 +258,7 @@ app.whenReady().then(async () => {
         for(const tool of geometry.tools) {
           assert.ok(tool.rect.width>0&&tool.rect.height>0&&tool.rect.x>=geometry.group.x-0.5&&tool.rect.x+tool.rect.width<=width+0.5,'Actual button is within its right group and viewport')
           if(tool.id!=='performance') assert.ok(tool.rect.x+tool.rect.width<=performance.rect.x+0.5,'Performance remains the right tool anchor')
-          if(mode==='label'&&tool.id) assert.ok(tool.label?.trim(),'Label mode retains nonempty readable text')
+          if(mode==='label'&&tool.id&&(tool.custom||tool.id==='performance')) assert.ok(tool.label?.trim(),'Label mode retains nonempty readable text')
         }
       }
     }
@@ -276,7 +276,7 @@ app.whenReady().then(async () => {
       const costSeed=preparationScope==='actions'?{...seed,actions:costActions}:seed
       await owner.edit(owner.current,{...owner.current,hosts:[...owner.current.hosts,...Array.from({length:8-originalConfig.hosts.length},(_,index)=>({id:`cost-host-${index}`,kind:'ssh',label:`Cost Host ${index}`,hostname:`cost-${index}.invalid`}))],toolkit:{...owner.current.toolkit,tools:[costSeed,originalConfig.toolkit.tools[1],...Array.from({length:126},(_,index)=>({...costSeed,id:`cost-tool-${index}`,name:`Cost Tool ${index}`}))]}})
       await until('window.toolkitScene.display()?.tools.length===128')
-      await click('.surface-navigation [aria-label="Settings"]'); await click('[data-settings-target="toolkit"]'); await click('[data-tool-id="summary"]')
+      await click('.surface-navigation [aria-label="Settings"]'); await click('[data-settings-target="toolkit-custom"]'); await click('[data-tool-id="summary"]')
       await until('document.querySelector(".toolkit-editor .monaco-editor")?.checkVisibility()')
       raw.modelCost = {before:await read('window.toolkitScene.models()')}
       assert.deepEqual(raw.modelCost.before.map(({scheme,authority,path})=>({scheme,authority,path})),[{scheme:'toolkit',authority:'',path:'/summary.mjs'}],'One actual selected Monaco model for 128 saved tools')

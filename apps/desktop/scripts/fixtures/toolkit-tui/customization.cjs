@@ -25,8 +25,8 @@ module.exports = async ({ app, win, html, read, until, waitFor, settle, click, k
   assert.ok(nativeBefore.pid > 0); assert.equal(nativeBefore.state, 'running')
   proof.original = { snapshot: original, native: nativeBefore }
   await click('.surface-navigation [aria-label="Settings"]')
-  await until('!!document.querySelector("nav [data-settings-target=toolkit]")')
-  await click('nav [data-settings-target="toolkit"]'); await click('[data-tool-id="tui-monitor"]')
+  await until('!!document.querySelector("nav [data-settings-target=toolkit-custom]")')
+  await click('nav [data-settings-target="toolkit-custom"]'); await click('[data-tool-id="tui-monitor"]')
   await until('window.tuiScene.editor().then(value=>value?.language==="shell")')
   await click('.toolkit-editor .monaco-editor')
   for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: 'A', modifiers: ['meta'] })

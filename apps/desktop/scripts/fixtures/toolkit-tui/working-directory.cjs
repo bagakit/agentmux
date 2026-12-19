@@ -46,8 +46,8 @@ module.exports = async function captureWorkingDirectory({ win, read, until, wait
   raw.folderDialog = { exercised: false, qualification: 'Native dialog target and cancellation are covered by the registered Main IPC test; this scene does not substitute a controlled dialog for OS visual evidence.' }
   const workspaces = structuredClone(owner.current.workspaces)
   await click('.surface-navigation [aria-label="Settings"]')
-  await until('!!document.querySelector("nav [data-settings-target=toolkit]")')
-  await click('nav [data-settings-target="toolkit"]')
+  await until('!!document.querySelector("nav [data-settings-target=toolkit-custom]")')
+  await click('nav [data-settings-target="toolkit-custom"]')
   await click('.toolkit-workbench__toolbar .toolkit-workbench__create')
   await until('!!document.querySelector(".monaco-editor")')
   await fill('.toolkit-editor__name input', 'Workspace terminal')
