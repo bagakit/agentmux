@@ -10,6 +10,10 @@ export function LauncherAvailabilityNotice({ executor, checking, retrying, onChe
 }) {
   const detection = executor?.detection
   if (!executor || detection?.state === 'ready' || detection?.state === 'missing') return null
+  if (detection?.state === 'base-missing') return <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
+    step: 'Base executable unavailable', mode: `${executor.label} has launch profiles. The base check does not cover their overrides.`,
+    restore: 'You can still launch or check the base command again.'
+  } }} actions={<Button onClick={onCheck}>Check again</Button>} />
   const failed = detection?.state === 'error' || Boolean(detection?.detail)
   const step = checking ? 'Checking Agent availability' : failed ? 'Agent check needs attention' : 'Agent availability has not been checked'
   const mode = `${executor.label} remains available to launch.${detection?.detail ? ` ${detection.detail}` : ''}`

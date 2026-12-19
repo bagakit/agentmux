@@ -396,7 +396,7 @@ export function NewTabSurface({
     (sourceMode || !splitExecution || (focusProject ? Boolean(executor.executorRevision) :
       agentTarget?.agentExecutor?.hostId === agentWorkspace?.hostId && agentTarget?.agentExecutor?.executorRevision === executor.executorRevision)))
   const unconfirmedAvailability = (splitExecution || agentHost?.kind === 'ssh') && (!hostExecutorInventoryMatches(inventory, agentHost) || inventory.state !== 'ready') ||
-    executors.some(executor => executor.detection?.state !== 'ready' && executor.detection?.state !== 'missing')
+    executors.some(executor => executor.detection?.state !== 'ready' && executor.detection?.state !== 'missing' && executor.detection?.state !== 'base-missing')
   const emptyHostInventoryUnconfirmed = executors.length === 0 && (sourceMode ? sourceLauncher.inventoryState !== 'ready' :
     usesHostInventory && (!hostExecutorInventoryMatches(inventory, agentHost) || inventory?.state !== 'ready'))
   const confirmedEmptyExecutors = executors.length === 0 && !emptyHostInventoryUnconfirmed

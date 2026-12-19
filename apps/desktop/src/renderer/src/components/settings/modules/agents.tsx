@@ -29,7 +29,7 @@ export const agentsSettingsModule = {
     { id: 'host-executors', title: 'Host Executors', keywords: 'register command configuration availability 主机执行器 命令可用性', kind: 'info' }
   ],
   icon: ThemeObjectAgentIcon,
-  keywords: `${AGENT_PROVIDER_KEYWORDS} agent clis agents cli executor launch startup command args env installed provider 运行时 命令行 执行器 启动参数 环境变量`,
+  keywords: `${AGENT_PROVIDER_KEYWORDS} agent clis agents cli executor launch startup command launch profiles rotation fallback round robin least active 轮转 启动方式 回退 args env installed provider 运行时 命令行 执行器 启动参数 环境变量`,
   savedSummary(config) {
     const count = Object.keys(config.executors).length
     return `${count} ${count === 1 ? 'executor' : 'executors'}`

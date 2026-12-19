@@ -44,7 +44,7 @@ export function useSourceLauncher(selection: LauncherSourceExecution | undefined
   // Background checks update evidence, never the user's choice or the owner of a draft.
   const executorId = selection?.executorId
     ?? inventory?.executors.find(item => item.source !== 'provider-default' && item.availability === 'available')?.executorId
-    ?? inventory?.executors.find(item => item.source !== 'provider-default' && item.availability !== 'missing')?.executorId
+    ?? inventory?.executors.find(item => item.source !== 'provider-default' && (item.rotation || item.availability !== 'missing'))?.executorId
     ?? inventory?.executors.find(item => item.availability === 'available')?.executorId
   const selectedScope = JSON.stringify([targetScope, executorId])
   const selectedInventory = selectedRead && selectedRead.key === selectedScope ? selectedRead.value : undefined
@@ -189,6 +189,6 @@ export function useSourceLauncher(selection: LauncherSourceExecution | undefined
     issue: changedSelection ? 'The selected Agent device or configuration changed. Refresh configurations to review the current choice. Your draft is kept.'
       : selectedInventory && !declaration ? 'This configuration is no longer registered on the selected Agent device. Refresh or choose another configuration.'
       : (contractError && contractError.key === sourceKey ? contractError.message : undefined) ?? (selectedError && selectedError.key === selectedScope ? selectedError.message : undefined),
-    ready: !changedSelection && !!selected && selected.availability !== 'missing' && (reach ? description?.contracts.externalAssociation !== null : description?.contracts.ordinaryLaunch !== null) && selected.creationContract?.ordinaryLaunch === 1,
+    ready: !changedSelection && !!selected && (selected.rotation || selected.availability !== 'missing') && (reach ? description?.contracts.externalAssociation !== null : description?.contracts.ordinaryLaunch !== null) && selected.creationContract?.ordinaryLaunch === 1,
     refresh: () => setRefresh(value => value + 1) }
 }

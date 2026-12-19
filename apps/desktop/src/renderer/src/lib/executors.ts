@@ -2,7 +2,7 @@ import type { AgentMuxHostExecutorDescriptor } from '@agentmux/core/executor-con
 import { split } from 'shlex'
 import type { AppConfig } from '../../../shared/contracts'
 import type { ExecutorDetectionState, HostExecutorInventoryState } from '../store'
-import { currentExecutorDetection, executorDetectionKey, type ExecutorDetectionPresentation } from './executor-detection'
+import { currentExecutorDetection, executorDetectionKey, launchDetection, type ExecutorDetectionPresentation } from './executor-detection'
 import { sameHostConnectionConfiguration } from '@agentmux/host/host-configuration'
 
 export type ConfiguredExecutor = AppConfig['executors'][string] & { id: string }
@@ -19,8 +19,8 @@ export function hostExecutorInventoryMatches(inventory: HostExecutorInventorySta
 export function hostExecutorChoice(item: AgentMuxHostExecutorDescriptor): ExecutorChoice {
   const { executorId: id, label, providerId, command, configRevision: executorRevision, source, terminalOnly, availability, cause } = item
   return { id, label, providerId, command, source, executorRevision, ...(terminalOnly ? { terminalOnly } : {}),
-    detection: { state: availability === 'available' ? 'ready' : availability === 'missing' ? 'missing' : availability === 'check-failed' ? 'error' : 'idle',
-      ...(cause ? { cause, detail: `${cause.code}: ${cause.message}` } : {}) } }
+    detection: launchDetection({ state: availability === 'available' ? 'ready' : availability === 'missing' ? 'missing' : availability === 'check-failed' ? 'error' : 'idle',
+      ...(cause ? { cause, detail: `${cause.code}: ${cause.message}` } : {}) }, !!item.rotation) }
 }
 
 /** One choice projection. Remote launch metadata always belongs to that target Host. */
@@ -28,9 +28,9 @@ export function executorsForHost(config: AppConfig | null | undefined, hostId: s
   detections: Record<string, ExecutorDetectionState>, inventory: HostExecutorInventoryState | undefined, source?: 'host'): ExecutorChoice[] {
   const host = config?.hosts.find(item => item.id === hostId)
   if (!host) return []
-  if (host.kind === 'local' && source !== 'host') return configuredExecutors(config).map(({ id, label, providerId, command, env, terminalOnly }) => ({ id, label, providerId, command,
+  if (host.kind === 'local' && source !== 'host') return configuredExecutors(config).map(({ id, label, providerId, command, env, terminalOnly, rotation }) => ({ id, label, providerId, command,
     ...(terminalOnly ? { terminalOnly } : {}),
-    detection: currentExecutorDetection(detections[executorDetectionKey(host.id, id)], id, { providerId, command, env }, host) }))
+    detection: launchDetection(currentExecutorDetection(detections[executorDetectionKey(host.id, id)], id, { providerId, command, env }, host), !!rotation) }))
   if (!hostExecutorInventoryMatches(inventory, host)) return []
   return (inventory.result?.executors ?? []).map(item => {
     const choice = hostExecutorChoice(item)

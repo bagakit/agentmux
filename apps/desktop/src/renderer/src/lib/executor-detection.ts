@@ -4,7 +4,15 @@ import type { ExecutorDetectionState } from '../store'
 
 type ExecutableInput = Pick<AgentExecutorConfig, 'providerId' | 'command'> & Partial<Pick<AgentExecutorConfig, 'env'>>
 /** Safe original Host observations also arrive without a viewer-owned probe input. */
-export type ExecutorDetectionPresentation = ExecutorDetectionState & { cause?: { code: string; message: string } }
+export type ExecutorDetectionPresentation = Omit<ExecutorDetectionState, 'state'> & {
+  state: ExecutorDetectionState['state'] | 'base-missing'
+  cause?: { code: string; message: string }
+}
+
+/** A base executable check cannot rule out launch profiles. Qualification belongs to Core. */
+export function launchDetection(check: ExecutorDetectionPresentation | undefined, hasProfiles: boolean): ExecutorDetectionPresentation | undefined {
+  return hasProfiles && check?.state === 'missing' ? { ...check, state: 'base-missing' } : check
+}
 export function executorDetectionKey(hostId: string, executorId: string): string {
   return `${hostId}\0${executorId}`
 }
@@ -42,6 +50,7 @@ export function executorDetectionLabel(check: ExecutorDetectionPresentation | un
     case 'ready': return 'Available'
     case 'checking': return 'Checking'
     case 'error': return 'Check failed'
+    case 'base-missing': return 'Base executable unavailable'
     case 'missing': return missingExecutableLabel(check.cause ?? (check.result?.availability === 'missing' ? check.result.cause : undefined))
     default: return 'Not checked'
   }

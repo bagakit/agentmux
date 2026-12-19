@@ -1,6 +1,8 @@
 import { ExecutorModelUsage } from './ExecutorModelUsage'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ExecutorLaunchPreview } from './ExecutorLaunchPreview'
+import { ExecutorLaunchProfiles } from './ExecutorLaunchProfiles'
+import { decodeProfiles, parseEnv, ProfileFieldError, rotationDraft, type RotationDraft } from './executor-profile-draft'
 import { ConfigConflict, configValuesEqual } from '../../../../shared/config-edit'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { AGENT_AVATAR_BADGE_IDS, AGENT_AVATAR_BADGE_LABELS } from '../../../../shared/contracts'
@@ -53,6 +55,7 @@ type ExecutorDraft = {
   command: string
   args: string
   env: string
+  rotation: RotationDraft | undefined
   injectAgentMuxGuide: boolean
   terminalOnly?: true
   avatar?: AgentAvatarAppearance | undefined
@@ -67,6 +70,7 @@ function toDraft(config: AgentExecutorConfig): ExecutorDraft {
     command: config.command,
     args: config.args.map(quote).join('\n'),
     env: JSON.stringify(config.env, null, 2),
+    rotation: rotationDraft(config.rotation),
     injectAgentMuxGuide: config.injectAgentMuxGuide,
     ...(config.terminalOnly ? { terminalOnly: true } : {}),
     avatar: config.avatar
@@ -77,7 +81,7 @@ function executorDrafts(executors: Record<string, AgentExecutorConfig>) {
   return Object.fromEntries(Object.entries(executors).map(([id, executor]) => [id, toDraft(executor)]))
 }
 
-type DraftField = 'label' | 'command' | 'args' | 'env'
+type DraftField = ProfileFieldError | 'rotation' | 'label' | 'command' | 'args' | 'env'
 function decodeExecutorDrafts(records: Record<string, ExecutorDraft>, onProblem?: (id: string, field: DraftField) => void): Record<string, AgentExecutorConfig> {
   return Object.fromEntries(Object.entries(records).map(([id, draft]) => {
     const label = draft.label.trim(), command = draft.command.trim()
@@ -90,24 +94,17 @@ function decodeExecutorDrafts(records: Record<string, ExecutorDraft>, onProblem?
       const args = parseExecutorArgs(draft.args)
       field = 'env'
       const env = parseEnv(draft.env)
+      field = 'rotation'
       return [id, { label, providerId: draft.providerId, command, args, env, injectAgentMuxGuide: draft.injectAgentMuxGuide,
+        ...decodeProfiles(draft.rotation, 'configured'),
         ...(draft.terminalOnly ? { terminalOnly: draft.terminalOnly } : {}),
         ...(draft.avatar ? { avatar: draft.avatar } : {})
       }]
     } catch (cause) {
-      onProblem?.(id, field)
+      onProblem?.(id, cause instanceof ProfileFieldError ? cause : field)
       throw new Error(`Executor ${id} · ${presentError(cause)}`)
     }
   }))
-}
-
-function parseEnv(text: string): Record<string, string> {
-  let env: unknown
-  try { env = JSON.parse(text) } catch { throw new Error('Environment must be a JSON object of string values.') }
-  if (!env || typeof env !== 'object' || Array.isArray(env) || Object.values(env).some((value) => typeof value !== 'string')) {
-    throw new Error('Environment must be a JSON object of string values.')
-  }
-  return env as Record<string, string>
 }
 
 function statusCopy(state: ReturnType<typeof useAppStore.getState>['executorDetections'][string] | undefined) {
@@ -184,7 +181,8 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
   useLayoutEffect(() => {
     onSubpageChange?.(scope === 'providers' ? 'providers' : 'executors')
   }, [onSubpageChange, scope])
-  const resource = useResourceDrafts(executorDrafts(config.executors))
+  const savedDrafts = useMemo(() => executorDrafts(config.executors), [config.executors])
+  const resource = useResourceDrafts(savedDrafts)
   const drafts = resource.value, setDrafts = resource.setValue
   const detectionKeys = useRef<string[]>([])
   const nextDetectionKeys = Object.keys(drafts).map(id => executorDetectionKey(hostId, id))
@@ -318,8 +316,10 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
 
   useEffect(() => {
     if (!pendingEdit || pendingEdit.id !== selectedId) return
+    if (pendingEdit.field instanceof ProfileFieldError) { setPendingEdit(null); return }
     const name = editor.current?.querySelector<HTMLInputElement>('input[data-executor-name]')
-    const target = pendingEdit.field && pendingEdit.field !== 'provider'
+    const target = pendingEdit.field === 'rotation' ? editor.current?.querySelector<HTMLElement>('.launch-profiles__toggle')
+      : pendingEdit.field && pendingEdit.field !== 'provider'
       ? editor.current?.querySelector<HTMLElement>(`[data-draft-field="${pendingEdit.field}"] input, [data-draft-field="${pendingEdit.field}"] textarea`)
       : pendingEdit.field === 'provider'
       ? editor.current?.querySelector<HTMLSelectElement>('[data-executor-provider]')
@@ -486,7 +486,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
     const id = createExecutorId()
     setDrafts((current) => ({ ...current, [id]: {
       label: `${provider.label} ${Object.keys(current).length + 1}`, providerId: provider.id,
-      command: provider.executable, args: '', env: '{}', injectAgentMuxGuide: true
+      command: provider.executable, args: '', env: '{}', rotation: undefined, injectAgentMuxGuide: true
     } }))
     setFilter({ query: '', snapshot: new Set<string>() })
     setSelectedId(id)
@@ -550,9 +550,9 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
           <div className="settings-resource-split" onFocusCapture={event => rememberFocus((event.target as HTMLElement).closest('.settings-resource-editor') ? 'editor' : 'library')}>
         <SettingsResourceLibrary label="Executors" selectedId={selectedId} query={filter.query} onQuery={filterExecutors} onSelect={selectExecutor} focusRequest={returnFocus}
           items={visibleExecutors.map(({ id, draft, detection }) => ({
-            id, name: draft.label, detail: draft.command,
+            id, name: draft.label, detail: draft.rotation ? `${draft.rotation.profiles.length} ${draft.rotation.profiles.length === 1 ? "profile" : "profiles"} · ${draft.command}` : draft.command,
             mark: <AgentAvatar providerId={draft.providerId} executorId={id} label={draft.label} appearance={draft.avatar ?? (config.appearance.agentAvatars && Object.hasOwn(config.appearance.agentAvatars, id) ? config.appearance.agentAvatars[id] : undefined) ?? {}} size={20} />,
-            status: <>{!configValuesEqual(drafts[id], resource.expected[id]) ? <span className="settings-dirty-dot" title="Unsaved changes" /> : null}<span className={`settings-resource-row__check check-pill--${detection?.state ?? 'idle'}`} role="img" aria-label={statusCopy(detection).label} title={`${statusCopy(detection).label} · ${detectionHost?.label ?? hostId}`}>{statusCopy(detection).icon}</span></>,
+            status: <>{!configValuesEqual(drafts[id], resource.expected[id]) ? <span className="settings-dirty-dot" title="Unsaved changes" /> : null}<span className={`settings-resource-row__check check-pill--${detection?.state ?? 'idle'}`} role="img" aria-label={`${draft.rotation ? 'Base · ' : ''}${statusCopy(detection).label}`} title={`${draft.rotation ? 'Base · ' : ''}${statusCopy(detection).label} · ${detectionHost?.label ?? hostId}`}>{statusCopy(detection).icon}</span></>,
           }))} />
         <div ref={editor} className="settings-resource-editor">
           {displayedExecutor ? null : <button className="small-button settings-resource-back" onClick={backToExecutors}><ThemeNavigationBackIcon size={13} />All executors</button>}
@@ -567,8 +567,8 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
             <section className="agent-settings-card" key={id} id={`executor-settings-${id}`} data-resource-editor={id}>
               <header className="settings-resource-editor__header">
                 <span className="agent-provider-mark"><AgentAvatar providerId={draft.providerId} executorId={id} label={draft.label} appearance={avatar ?? {}} size={20} /></span>
-                <label data-draft-field="label" className="settings-executor-name"><span>Name</span><TextInput data-executor-name value={draft.label} onChange={(event) => update(id, { label: event.target.value })} />{displayedExecutor ? null : <small>{agentProviderLabel(draft.providerId)} executor · Global template</small>}</label>
-                <em className={`check-pill check-pill--${detection?.state ?? 'idle'}`}>{status.icon}{status.label}</em>
+                <label data-draft-field="label" className="settings-executor-name"><span>Name</span><TextInput data-executor-name value={draft.label} onChange={(event) => update(id, { label: event.target.value })} />{displayedExecutor || saved ? null : <small>{agentProviderLabel(draft.providerId)} executor · Global template</small>}</label>
+                <em className={`check-pill check-pill--${detection?.state ?? 'idle'}`}>{status.icon}{draft.rotation ? 'Base · ' : null}{status.label}</em>
               </header>
               <div className="agent-settings-fields">
                 {detection?.detail ? <p className="settings-inline-error">{detection.detail}</p> : null}
@@ -576,11 +576,15 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
                   <label><span>Provider</span><NativeSelect data-executor-provider disabled={saving} value={draft.providerId} onChange={(event) => chooseProvider(id, event.target.value)}>{!providerCatalog.some(provider => provider.id === draft.providerId) ? <option value={draft.providerId}>{agentProviderLabel(draft.providerId)} · current draft</option> : null}{providerCatalog.map((provider) => <option key={provider.id} value={provider.id}>{provider.label}</option>)}</NativeSelect></label>}
                 {saved && detectionHost && <ExecutorModelUsage active={active && scope === 'templates' && (!narrow || view === 'editor')}
                   hostId={hostId} executorId={id} providerId={draft.providerId} />}
-                <label data-draft-field="command"><span>Executable</span><TextInput aria-label="Executor executable" value={draft.command} onChange={(event) => update(id, { command: event.target.value })} /></label>
+                <ExecutorLaunchProfiles value={draft.rotation} onChange={rotation => update(id, { rotation })}
+                  target={draft.rotation && active && scope === 'templates' && (!narrow || view === 'editor') && detectionHost &&
+                    configValuesEqual(draft, savedDrafts[id]) ? { host: detectionHost, executorId: id, providerId: draft.providerId } : undefined}
+                  problem={pendingEdit?.id === id && pendingEdit.field instanceof ProfileFieldError ? pendingEdit.field : undefined} />
+                <label data-draft-field="command"><span>{draft.rotation ? 'Base executable' : 'Executable'}</span><TextInput aria-label="Executor executable" value={draft.command} onChange={(event) => update(id, { command: event.target.value })} /></label>
                 <p className="settings-group-note">One executable name or path, without arguments or shell quotes. Paths may contain spaces.</p>
-                <label data-draft-field="args"><span>Arguments <small>shell-style quoting</small></span><ComposerTextarea aria-label="Executor arguments" value={draft.args} onValueChange={(value) => update(id, { args: value })} placeholder={'--model "model name" --effort high'} rows={2} /></label>
-                <ExecutorLaunchPreview command={draft.command} args={draft.args} />
-                <p className="settings-group-note">Used for new sessions. Running agents keep their current configuration. Save changes before checking availability.</p>
+                <label data-draft-field="args"><span>{draft.rotation ? 'Base arguments' : 'Arguments'} <small>shell-style quoting</small></span><ComposerTextarea aria-label="Executor arguments" value={draft.args} onValueChange={(value) => update(id, { args: value })} placeholder={'--model "model name" --effort high'} rows={2} /></label>
+                <ExecutorLaunchPreview command={draft.command} args={draft.args} base={!!draft.rotation} />
+                <p className="settings-group-note">{draft.rotation ? 'Availability checks the saved base executable only.' : 'Used for new sessions. Running agents keep their current configuration. Save changes before checking availability.'}</p>
                 {Object.hasOwn(resource.expected, id) ? <div><button type="button" className="small-button" onClick={() => { setHostDestination({ executorId: id }); setScope('host') }}>View Host Executor</button></div> : null}
                 <div className="agent-avatar-settings__row">
                   <span className="agent-avatar-settings__name"><strong>Appearance</strong><small>Recognize this executor across your workspace</small></span>
@@ -597,7 +601,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
                     <label className="agent-guide-toggle"><Switch checked={draft.injectAgentMuxGuide} onChange={(event) => update(id, { injectAgentMuxGuide: event.target.checked })} /><span><strong>AgentMux guide</strong><small>Help this agent use your views, tabs, and configured executors.</small></span></label>
                     {withUnrestrictedLaunchArgs(draft.providerId, []) ? <div className="settings-launch-action">
                       <span role="status">{saved && savedPermissions?.executorId === id ? 'Launch permissions saved for this executor.' : saved
-                        ? 'Skip permission prompts on future launches. Saves this executor’s launch permissions using its saved arguments.'
+                        ? (draft.rotation ? 'Saves permissions in the base arguments. Profiles that replace arguments keep their own permissions.' : 'Skip permission prompts on future launches. Saves this executor’s launch permissions using its saved arguments.')
                         : 'Add launch permissions to this draft. They take effect after saving the executor.'}</span>
                       <Button type="button" disabled={saving} onClick={() => void enableYolo(id)}><ThemeStatusUnrestrictedIcon size={13} /> {saved ? 'Enable YOLO' : 'Add YOLO to draft'}</Button>
                     </div> : null}

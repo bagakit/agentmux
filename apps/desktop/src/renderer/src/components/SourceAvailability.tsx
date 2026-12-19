@@ -12,9 +12,10 @@ export function SourceAvailability({ executor, device, checking, alternatives, o
   const { label, availability, cause } = executor
   if (availability === 'available' && !checking) return null
   const where = device || 'the Agent device'
-  const missing = availability === 'missing'
+  const missing = availability === 'missing' && !executor.rotation
   const message = missing
     ? checking ? `Checking ${label} again on ${where}…` : cause?.code === 'EXECUTABLE_NOT_FOUND' ? `${where} couldn’t find the command for ${label}.` : `${where} can’t run the command for ${label}.`
+    : availability === 'missing' && !checking ? `Base executable for ${label} unavailable on ${where}. Launch profiles may override it.`
     : checking ? `Checking ${label} on ${where}…` : `Couldn’t verify ${label} on ${where}.`
   return <div className="source-availability" data-missing={missing || undefined}>
     <SemanticIcon name={checking ? 'status.loading' : 'status.warning'} animation={checking ? 'spin' : 'none'} size={14} aria-hidden="true" />

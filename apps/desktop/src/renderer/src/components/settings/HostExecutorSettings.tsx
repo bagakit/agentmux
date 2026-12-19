@@ -2,6 +2,8 @@ import { ExecutorModelUsage } from './ExecutorModelUsage'
 import { missingExecutableLabel } from '../../lib/executor-detection'
 import { HostExecutorProbe } from './HostExecutorProbe'
 import { ExecutorLaunchPreview } from './ExecutorLaunchPreview'
+import { ExecutorLaunchProfiles, HostLaunchProfiles } from './ExecutorLaunchProfiles'
+import { decodeProfiles, parseEnv, ProfileFieldError, type RotationDraft } from './executor-profile-draft'
 import { ComposerTextarea, NativeSelect, Switch, TextInput } from '@agentmux/client-ui/input'
 import { sameHostConnectionConfiguration } from '@agentmux/host/host-configuration'
 import { useEffect, useRef, useState } from 'react'
@@ -29,7 +31,7 @@ const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 
 type RegistrationDraft = {
   executorId: string; label: string; providerId: string; command: string
-  args: string; env: string; guide: boolean
+  args: string; env: string; guide: boolean; rotation?: RotationDraft | undefined
 }
 type Registration = {
   host: HostConfig | undefined
@@ -37,6 +39,7 @@ type Registration = {
   adding: boolean
   saving?: boolean
   error?: string | null
+  problem?: ProfileFieldError | undefined
   value: RegistrationDraft
   accepted?: { host: HostConfig | undefined; value: RegistrationDraft; receipt: HostExecutorConfiguration }
 }
@@ -141,12 +144,10 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
     if (saving || !host || !validProvider) return
     const submitted = value
     const submittedHost = host
-    setRegistration(current => ({ ...current, value: submitted, saving: true, error: null }))
+    setRegistration(current => ({ ...current, value: submitted, saving: true, error: null, problem: undefined }))
     try {
-      const environment: unknown = JSON.parse(env)
-      if (!environment || typeof environment !== 'object' || Array.isArray(environment) || Object.values(environment).some(value => typeof value !== 'string')) throw new Error('Environment must be a JSON object of string values.')
       const receipt = await api.executors.register(hostId, { executorId, ...(acceptedTarget ? { expectedRevision: accepted.receipt.executor.configRevision } : {}), config: { label, providerId, command, args: parseExecutorArgs(args),
-        env: environment as Record<string, string>, injectAgentMuxGuide: guide } })
+        env: parseEnv(env), ...decodeProfiles(value.rotation, 'registered'), injectAgentMuxGuide: guide } })
       if (sameHostConnectionConfiguration(currentTarget.current.host, host) && currentTarget.current.providerFilter === providerFilter) {
         setSelected(submitted.executorId)
         setQuery('')
@@ -154,8 +155,9 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
       setRegistration(current => ({ ...current, adding: !configValuesEqual(current.value, submitted),
         accepted: { host: submittedHost, value: submitted, receipt } }))
       await refresh()
-    } catch (cause) { setError(presentError(cause)) }
-    finally { setSaving(false) }
+    } catch (cause) {
+      setRegistration(current => ({ ...current, error: presentError(cause), problem: cause instanceof ProfileFieldError ? cause : undefined }))
+    } finally { setSaving(false) }
   }
   async function unregister() {
     if (saving || !host || selectedExecutor?.source !== 'registered' || !selectedExecutor.registrationRevision) return
@@ -207,10 +209,11 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
         <label><span>Name</span><TextInput aria-label="Host Executor name" value={label} onChange={event => update({ label: event.target.value })} /></label>
         <label><span>Provider</span><NativeSelect aria-label="Host Executor Provider" value={providerId} disabled={!!providerFilter} onChange={event => update({ providerId: event.target.value })}>
           {!validProvider && <option value={providerId}>{providerId || 'Provider'} · unconfirmed</option>}{providers.map(provider => <option key={provider.id} value={provider.id}>{provider.label}</option>)}</NativeSelect></label>
-        <label><span>Executable on this Host</span><TextInput aria-label="Host Executor command" placeholder="executable name or absolute path" value={command} onChange={event => update({ command: event.target.value })} /></label>
+        <ExecutorLaunchProfiles value={value.rotation} onChange={rotation => update({ rotation })} problem={registration?.problem} />
+        <label><span>{value.rotation ? 'Base executable on this Host' : 'Executable on this Host'}</span><TextInput aria-label="Host Executor command" placeholder="executable name or absolute path" value={command} onChange={event => update({ command: event.target.value })} /></label>
         <p className="settings-group-note">One executable name or path on this Host, without arguments or shell quotes. Paths may contain spaces.</p>
-        <label><span>Arguments <small>shell-style quoting</small></span><ComposerTextarea aria-label="Host Executor arguments" value={args} onValueChange={args => update({ args })} /></label>
-        <ExecutorLaunchPreview command={command} args={args} />
+        <label><span>{value.rotation ? 'Base arguments' : 'Arguments'} <small>shell-style quoting</small></span><ComposerTextarea aria-label="Host Executor arguments" value={args} onValueChange={args => update({ args })} /></label>
+        <ExecutorLaunchPreview command={command} args={args} base={!!value.rotation} />
         <label><span>Environment JSON</span><ComposerTextarea aria-label="Host Executor environment" value={env} onValueChange={env => update({ env })} /></label>
       </div>
       <div className="settings-host-executor-actions">
@@ -228,6 +231,7 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
       {compactDetail && !displayedExecutor ? <button className="small-button" type="button" onClick={backToExecutors}><ThemeNavigationBackIcon size={13} />All executors</button> : null}
       {selectedExecutor ? <section className="agent-settings-card">{displayedExecutor ? null : <header className="agent-settings-card__header"><AgentAvatar executorId={selectedExecutor.executorId} providerId={selectedExecutor.providerId} label={selectedExecutor.label} size={22} /><strong>{selectedExecutor.label}</strong></header>}
         <dl className="settings-executor-identity"><div><dt>Host</dt><dd>{host?.label ?? hostId}</dd></div><div><dt>Command</dt><dd><code>{selectedExecutor.command}</code></dd></div><div><dt>Resolved executable</dt><dd><code>{selectedExecutor.executable ?? 'Not confirmed'}</code></dd></div><div><dt>Source</dt><dd>{selectedExecutor.source === 'registered' ? 'Registered on this Host' : selectedExecutor.source === 'configured' ? 'Saved on this Host' : 'Provider default'}</dd></div></dl>
+        {selectedExecutor.rotation ? <HostLaunchProfiles rotation={selectedExecutor.rotation} /> : null}
         {host && observed?.result && <ExecutorModelUsage key={observed.result.runtimeId} active={active && (!narrow || compactDetail)}
           hostId={hostId} executorId={selectedExecutor.executorId} providerId={selectedExecutor.providerId} />}
         {host && observed?.result && active ? <HostExecutorProbe
