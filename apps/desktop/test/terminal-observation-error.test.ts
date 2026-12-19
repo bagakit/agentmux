@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { recoverableInitialTerminalObservation } from '../src/renderer/src/lib/terminal-initial-observation-recovery'
 
 it('admits the original connection codes only from an own data observation', () => {
-  for (const code of ['CONTROL_UNAVAILABLE', 'CONTROL_CONNECTION_FAILED', 'CTXMUX_DISCONNECTED']) {
+  for (const code of ['CONTROL_UNAVAILABLE', 'CONTROL_CONNECTION_FAILED', 'CONTROL_TIMEOUT', 'CTXMUX_DISCONNECTED']) {
     expect(recoverableInitialTerminalObservation(Object.assign(new Error('Connection observation unavailable'), { code }))).toBe(true)
   }
   for (const error of [null, undefined, 'CONTROL_UNAVAILABLE', { code: 'EIO' }, Object.create({ code: 'CONTROL_UNAVAILABLE' })]) {

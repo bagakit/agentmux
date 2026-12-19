@@ -142,13 +142,13 @@ afterEach(async () => {
   if (errors.length) throw new AggregateError(errors, 'Private terminal observation cleanup failed')
 })
 
-async function create(kind: 'terminal' | 'agent', output?: string, echo = false) {
-  received = join(scope.root, 'received.bytes')
+async function create(kind: 'terminal' | 'agent', output?: string, echo = false, operationId = 'original-terminal') {
+  received = join(scope.root, operationId + '.bytes')
   const client = owner.client as Awaited<ReturnType<typeof scope.client>>
   const script = resolve('apps/desktop/test/fixtures/input-authority-pty.mjs')
   let control: SessionControl
   if (kind === 'terminal') {
-    run = await client.createTerminal({ createOperationId: 'original-terminal', workspacePath: scope.root,
+    run = await client.createTerminal({ createOperationId: operationId, workspacePath: scope.root,
       command: process.execPath, args: [script, received, ...(output ? [output] : []), ...(echo ? ['--echo'] : [])], cols: 80, rows: 24 })
     control = { kind, hostId: 'local', runId: run.runId, run: { runId: run.runId } }
   } else {
@@ -356,9 +356,41 @@ it('Toolkit Check status shares the original pending first attachment request', 
   expect(fixture.terminals).toEqual([terminal]); expect(attach).toHaveBeenCalledOnce(); expect(refresh).not.toHaveBeenCalled()
 }, 15000)
 
-it('automatically restores the original private PTY output through the mounted Main consumer without metadata scans, input or restart', async () => {
+it('promotes the selected terminal while background first reads are saturated and drops closed readers', async () => {
+  const sessions: SessionSnapshot[] = []
+  for (let i = 0; i < 5; i++) sessions.push(await create('terminal', undefined, false, `opening-${i}`))
+  const selected = sessions[4]!, closed = sessions[3]!
+  useAppStore.setState({ sessions, config })
+  const { promise, resolve } = Promise.withResolvers<void>()
+  const original = owner.runtime.attachSession.bind(owner.runtime)
+  const started: string[] = []
+  const attach = vi.spyOn(owner.runtime, 'attachSession').mockImplementation(async (...args) => {
+    started.push(args[1].run.runId)
+    if (args[1].run.runId !== selected.control.run.runId) await promise
+    return await original(...args)
+  })
+  const show = (front?: SessionSnapshot) => act(async () => root.render(sessions
+    .filter(session => !front || session !== closed)
+    .map(session => createElement(TerminalView, { key: session.id, session, interactiveResize: false,
+      visible: session === front, autoFocus: false, themeId: config.appearance.terminalTheme }))))
+  try {
+    await show()
+    await vi.waitFor(() => expect(started.length).toBeGreaterThan(0))
+    expect(started).toEqual(sessions.slice(0, 2).map(session => session.control.run.runId))
+    await show(selected)
+    await act(async () => await vi.waitFor(() => expect(text(fixture.terminals[4]!)).toContain('private-input-owner-ready')))
+    expect(started).toEqual([sessions[0]!, sessions[1]!, selected].map(session => session.control.run.runId))
+  } finally { resolve() }
+  await act(async () => await vi.waitFor(() => expect(owner.runtime.resourceOwnerCounts().sessionAttachmentLeases).toBe(4)))
+  expect(attach).toHaveBeenCalledTimes(4)
+  expect(new Set(started)).toEqual(new Set(sessions.filter(session => session !== closed).map(session => session.control.run.runId)))
+  await act(async () => root.render(null))
+  await vi.waitFor(() => expect(owner.runtime.resourceOwnerCounts().sessionAttachmentLeases).toBe(0))
+})
+
+it.each(['CONTROL_CONNECTION_FAILED', 'CONTROL_TIMEOUT'])('automatically restores the original private PTY output after repeated %s through the mounted Main consumer without metadata scans, input or restart', async code => {
   const session = await create('agent'), client = owner.client as Awaited<ReturnType<typeof scope.client>>
-  const attach = vi.spyOn(owner.runtime, 'attachSession').mockRejectedValueOnce(failure()).mockRejectedValueOnce(failure())
+  const attach = vi.spyOn(owner.runtime, 'attachSession').mockRejectedValueOnce(failure(code)).mockRejectedValueOnce(failure(code))
   const refresh = vi.spyOn(owner.runtime, 'refreshSessionAttachment')
   const metadata = vi.spyOn(useAppStore.getState(), 'refreshSession')
   const recover = vi.spyOn(useAppStore.getState(), 'recoverSession')

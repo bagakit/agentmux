@@ -11,7 +11,9 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const json = async file => JSON.parse(await readFile(file, 'utf8'))
 const lines = async file => (await readFile(file, 'utf8')).split('\n').filter(Boolean).map(JSON.parse)
 const config = 'apps/desktop/test/terminal-switch-observation.config.mts'
+const opening = 'apps/desktop/src/renderer/src/lib/terminal-opening.ts'
 const sources = [
+  opening,
   'apps/desktop/src/renderer/src/lib/terminal-initial-observation-recovery.ts',
   'apps/desktop/src/renderer/src/components/TerminalView.tsx',
   'apps/desktop/src/renderer/src/lib/terminal-attachment-observation.ts',
@@ -34,12 +36,14 @@ const sources = [
   `packages/core/vendor/ctxmux/${process.platform}-${process.arch}/bin/ctxmuxd`,
   'vitest.setup.ts', 'apps/desktop/scripts/verify-terminal-switch-observation.mjs'
 ]
-const mutants = ['first-visible-read', 'finite-window', 'subject-validation']
 const expectedTests = {
+  'background-burst': 'promotes the selected terminal',
+  'timeout-abandoned': 'after repeated CONTROL_TIMEOUT',
   'first-visible-read': 'visible observation restores the original agent on first visible mount',
   'finite-window': 'visible observation gives persistent bad transfer one independent read per visible window',
   'subject-validation': 'retains the first returned lease but refuses a foreign Run continuation'
 }
+const mutants = Object.keys(expectedTests)
 async function checkInputs(inputs) {
   assert.ok(Object.keys(inputs).length > 0, 'Nonempty candidate inputs')
   for (const [file, digest] of Object.entries(inputs)) assert.equal(hash(await readFile(resolve(root, file))), digest, 'Candidate changed: ' + file)
@@ -85,7 +89,7 @@ if (process.argv.includes('--run')) {
       const assertions = suite.testResults.flatMap(file => file.assertionResults)
       assert.ok(assertions.some(test => ['passed', 'failed'].includes(test.status)), 'Nonempty mounted consumer assertions')
       assert.ok(!suite.numRuntimeErrorTestSuites, 'Suite or loading failure cannot kill a mutant')
-      for (const file of ['apps/desktop/src/renderer/src/components/TerminalView.tsx',
+      for (const file of [opening, 'apps/desktop/src/renderer/src/components/TerminalView.tsx',
         'apps/desktop/src/renderer/src/lib/terminal-initial-observation-recovery.ts',
         'apps/desktop/src/main/runtime-controller.ts', 'apps/desktop/src/main/ipc.ts',
         'apps/desktop/src/preload/index.ts', 'packages/core/src/hosted-client.ts', 'packages/core/src/hosted-value.ts']) {
