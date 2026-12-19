@@ -67,6 +67,32 @@ function observedDataGeneration(file: FileHandle): number | undefined {
   catch { return undefined } // The original read does not require a supported filesystem generation.
 }
 
+/** An oversized line cannot be decoded as a whole. Only an entire JSON string
+ * can be one of the Provider's ASCII tokens. Inspect escaped strings within
+ * the longest possible encoding, never decode a tool body to check a hint. */
+function recentMarkers(markers: readonly string[]) {
+  const escape = Buffer.from('\\u00')
+  const hints = [escape, ...markers.map(marker => Buffer.from(marker))]
+  const quoted = markers.map(marker => Buffer.from(JSON.stringify(marker)))
+  const overlap = Math.max(escape.length - 1, ...markers.map(marker => marker.length * 6 + 1))
+  function hasToken(bytes: Buffer) {
+    if (quoted.some(token => bytes.includes(token))) return true
+    for (let at = bytes.indexOf(escape); at >= 0;) {
+      const end = bytes.indexOf(34, at)
+      if (end < 0) break
+      const from = Math.max(0, end - overlap)
+      const start = bytes.subarray(from, at).lastIndexOf(34)
+      if (start >= 0) {
+        try { if (markers.includes(JSON.parse(bytes.toString('utf8', from + start, end + 1)))) return true }
+        catch { /* A quote inside escaped text need not delimit a JSON token. */ }
+      }
+      at = bytes.indexOf(escape, end + 1)
+    }
+    return false
+  }
+  return { overlap, hasToken, matches: (bytes: Buffer) => hints.some(hint => bytes.includes(hint)) }
+}
+
 /** Bounded physical allocations. Total scan IO follows the related source; it is not a lifetime quota. */
 export async function readNativeHistoryBytes(
   file: FileHandle,
@@ -703,11 +729,9 @@ export class NativeJsonlHistoryReader {
     const after = scope === 'changes' ? this.forwardPosition : 0
     let end = scope === 'changes' ? this.cut : this.position
     const floor = Math.max(after, end - maxBytes)
-    const hints = ['\\u00', ...markers].map(hint => Buffer.from(hint))
-    const matches = (bytes: Buffer) => hints.some(hint => bytes.includes(hint))
-    const overlap = Math.max(...hints.map(hint => hint.length)) - 1
+    const { overlap, matches, hasToken } = recentMarkers(markers)
     const pieces: Buffer[] = []
-    let prefix: Buffer | undefined, length = 0, candidate = false
+    let prefix: Buffer | undefined, length = 0, candidate = false, token = false
     let committed = false, chunk = 128 * 1024
     while (end > floor) {
       const start = Math.max(floor, end - chunk)
@@ -724,17 +748,24 @@ export class NativeJsonlHistoryReader {
       while (stop >= 0) {
         const newline = stop ? bytes.lastIndexOf(10, stop - 1) : -1
         const part = bytes.subarray(newline + 1, stop)
-        // Check hints across block boundaries even after dropping an oversized
-        // line. Only a possible usage record needs to signal lost evidence.
-        candidate ||= matches(part) || !!prefix && matches(Buffer.concat([part.subarray(-overlap), prefix]))
         length += part.length
-        if (newline < 0 && start !== after) {
+        const split = newline < 0 && start !== after
+        // Retain the broad hints for malformed short rows. Track complete
+        // tokens across blocks before discarding any oversized line pieces.
+        if (!token) {
+          const seam = prefix && Buffer.concat([part.subarray(-overlap), prefix])
+          if (matches(part) || seam && matches(seam)) {
+            candidate = true
+            if (split || length > SESSION_HISTORY_MAX_PAGE_BYTES) token = hasToken(part) || !!seam && hasToken(seam)
+          }
+        }
+        if (split) {
           if (length <= SESSION_HISTORY_MAX_PAGE_BYTES) pieces.push(part)
           else pieces.length = 0
           prefix = part.subarray(0, overlap)
           break
         }
-        if (candidate) {
+        if (length <= SESSION_HISTORY_MAX_PAGE_BYTES ? candidate : token) {
           this.check()
           let record: unknown
           if (length <= SESSION_HISTORY_MAX_PAGE_BYTES) {
@@ -747,6 +778,7 @@ export class NativeJsonlHistoryReader {
         length = 0
         prefix = undefined
         candidate = false
+        token = false
         stop = newline
       }
     }
