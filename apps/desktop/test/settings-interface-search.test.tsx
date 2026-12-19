@@ -41,7 +41,7 @@ it('finds UI preferences and libraries through the rendered search without openi
   for (const [query, id] of [
     ['发送快捷键', 'message-tool:message-shortcuts'], ['发送回执', 'inapp-conversation:send-receipts'],
     ['提示词库', 'prompts'], ['浏览器配置文件', 'browser-profiles:browser-profiles'],
-    ['接管反馈', 'browser-agent-control'], ['状态栏', 'toolkit'], ['手机连接', 'mobile'],
+    ['接管反馈', 'browser-agent-control'], ['状态栏', 'toolkit-performance'], ['TPS', 'toolkit-observation'], ['local packages', 'toolkit-custom'], ['Phone shortcut', 'toolkit-mobile'], ['手机连接', 'mobile'],
     ['Page Hosting', 'capsule:capsule-service'], ['Runtime & Isolation', 'capsule:capsule-runtime'],
     ['页面库', 'capsule:capsule-pages'], ['默认浏览器', 'browser:default-browser']
   ] as const) {

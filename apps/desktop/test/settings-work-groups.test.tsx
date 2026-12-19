@@ -32,7 +32,7 @@ it('the catalog and Overview separate Attention Operations from Infra and Organi
   const groups = settingsNavGroups('')
   expect(groups.map(group => group.id)).toEqual([
     'preferences', 'messages', 'capsule', 'toolkit', 'mobile', 'agents',
-    'human-context', 'mote', 'connectors', 'work', 'space', 'browser-use', 'automation', 'cluster'
+    'human-context', 'mote', 'connectors', 'work', 'space', 'browser-use', 'cluster'
   ])
   expect(groups.find(group => group.id === 'mote')?.items.map(module => module.id)).toEqual(['mote', 'mote-threads', 'mote-promotion', 'context-subscriptions'])
   expect(groups.find(group => group.id === 'work')?.items.map(module => module.id)).toEqual(['focus', 'survey', 'goals', 'notes'])

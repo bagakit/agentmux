@@ -141,7 +141,7 @@ it('every sidebar group starts expanded with Runtime, Derived actions and Sessio
   expect(group('agents').getAttribute('aria-expanded')).toBe('true')
   expect([...node('#settings-nav-agents').querySelectorAll<HTMLElement>('[data-settings-target]')].map(item => item.dataset.settingsTarget)).toEqual(['agents', 'agents:providers', 'agents:executors', 'continuity', 'a2a', 'derived-actions'])
   expect([...node('[data-settings-directory] [data-settings-group="agents"]').querySelectorAll('[data-settings-section]')].map(item => item.textContent)).toEqual(expect.arrayContaining([expect.stringContaining('Runtime'), expect.stringContaining('Derived actions'), expect.stringContaining('Session recovery')]))
-  expect([...dom.container.querySelectorAll('[data-settings-group-toggle]')].slice(0,3).map(item => item.getAttribute('aria-label') ?? item.textContent)).toEqual(['Preferences','Messages','Extensions'])
+  expect([...dom.container.querySelectorAll('[data-settings-group-toggle]')].slice(0,3).map(item => item.getAttribute('aria-label') ?? item.textContent)).toEqual(['Preferences','Messages','Toolkit'])
   expect(node('nav [data-settings-target="hosts"]').textContent).toBe('Mesh')
   expect(node('nav [data-settings-target="agents"]').textContent).toBe('Runtime')
   expect(node('nav [data-settings-target="continuity"]').textContent).toBe('Session recovery')
@@ -257,10 +257,10 @@ it('keeps the compact overview bound to the saved mode and the full original des
   expect(shortcut.title).toContain('Terminal 16px')
   expect(node('[data-settings-section="appearance"] .settings-overview__fact').title).toBe(shortcut.title)
   const ui = node('[data-settings-directory] [data-settings-domain="User Interface"]').parentElement!
-  expect([...ui.querySelectorAll<HTMLElement>('[data-single]')].map(group => group.dataset.settingsGroup)).toEqual(['capsule', 'toolkit', 'mobile'])
+  expect([...ui.querySelectorAll<HTMLElement>('[data-single]')].map(group => group.dataset.settingsGroup)).toEqual(['capsule', 'mobile'])
   expect(ui.querySelector('[data-settings-section="notes"]')).toBeNull()
-  await dom.click('[data-settings-section="toolkit"]')
-  expect(node('.settings-content__title').textContent).toBe('Toolkit Library')
+  await dom.click('[data-settings-section="toolkit-custom"]')
+  expect(node('.settings-content__title').textContent).toBe('Custom')
 })
 
 it.each([

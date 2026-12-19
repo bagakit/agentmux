@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
-import { AGENT_OBSERVATION_TOOL_ID, resolveAgentObservationPreferences } from '../src/shared/toolkit-preferences'
+import { resolveAgentObservationPreferences } from '../src/shared/toolkit-preferences'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { configOwnerFixture } from './helpers/config-owner-fixture'
 
@@ -34,8 +34,8 @@ async function editor() {
     sessions: [local, remote, duplicate, mismatch], agentNames: { [local.id]: 'Peer', [remote.id]: 'Peer' } })
   let pending: ReturnType<typeof api.config.save> | undefined
   const save = vi.spyOn(api.config, 'save').mockImplementation((value, expected) => pending = f.owner.edit(expected!, value))
-  await dom.render(<SettingsPanel initialSection="toolkit" onClose={() => {}} />)
-  await dom.click(`[data-tool-id="${AGENT_OBSERVATION_TOOL_ID}"]`)
+  await dom.render(<SettingsPanel initialSection="toolkit-observation" onClose={() => {}} />)
+  expect(dom.container.querySelector(".toolkit-library")).toBeNull()
   return { local, save, executorId: Object.keys(f.owner.current.executors)[0]!, async commit() {
     pending = undefined
     await dom.click(panel + ' + [data-settings-save-bar] button')

@@ -77,7 +77,7 @@ it('keeps concise Prompt choices linked to complete state meanings and saves the
 it('names the missing tool fields and writes the completed original draft without running it', async () => {
   const add = vi.spyOn(api.toolkit, 'add').mockRejectedValue(new Error('Controlled write refusal'))
   const run = vi.spyOn(api.toolkit, 'run')
-  await dom.render(<SettingsPanel initialSection="toolkit" onClose={() => {}} />)
+  await dom.render(<SettingsPanel initialSection="toolkit-custom" onClose={() => {}} />)
   await dom.click('.toolkit-workbench__toolbar .toolkit-workbench__create')
   const save = () => dom.container.querySelector<HTMLButtonElement>('.toolkit-editor__footer [data-settings-save-bar] button')!
   const reason = () => dom.container.querySelector('.toolkit-editor__save-requirements')?.textContent
