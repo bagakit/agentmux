@@ -269,10 +269,11 @@ async function nativeVerification() {
     nativeHandle: { kind: 'provider', providerId: row.providerId, sessionId: 'original-thread' } })
   await (io.core as unknown as { registry: { load(host: string): Promise<void> } }).registry.load('local')
   const send = vi.fn(async () => ({ outcome: 'admitted' as const, turnId: 'verification-turn' }))
+  const assertCurrent = vi.fn(async () => {})
   const prepare = vi.fn<NonNullable<AgentProvider['prepareNativeInput']>>(async (_context, source) => ({
     plan: { kind: 'native-rpc', protocolId: 'verification-protocol', actorId: 'verification-actor',
       sourceId: JSON.stringify([source.providerId, source.nativeSessionId]), threadId: source.nativeSessionId, operation: 'start-or-steer' },
-    assertCurrent: async () => {}, send, dispose: async () => {}
+    assertCurrent, send, dispose: async () => {}
   }))
   const connect = (client: typeof io.core) => {
     const provider = client.providers.get(row.providerId), previous = provider.prepareNativeInput
@@ -281,8 +282,56 @@ async function nativeVerification() {
   }
   connect(io.core)
   const key = { kind: 'prompt' as const, agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: input.operationId }
-  return { ...original, prepare, send, key, connect }
+  return { ...original, prepare, assertCurrent, send, key, connect }
 }
+
+it('preserves the original resource ordinal on a native preparation refusal', async () => {
+  const { rpc, request, assertCurrent, send } = await nativeVerification()
+  const failure = new AgentMuxError('Unavailable', 'AGENT_PROMPT_IMAGE_UNAVAILABLE', '1',
+    { disposition: 'not_applied', confirmedInputBytes: 0 })
+  assertCurrent.mockRejectedValueOnce(failure)
+  await expect(rpc.call('goal.discuss', request, device)).rejects.toMatchObject({
+    code: failure.code, detail: failure.detail, controlFailure: failure.controlFailure
+  })
+  expect(send).not.toHaveBeenCalled()
+})
+
+it.each([['before', true], ['before', false], ['after', true]] as const)('keeps a native busy refusal %s the claim on its exact verification (explicit=%s)', async (phase, explicit) => {
+  const { io, rpc, request, assertCurrent, send, key, connect, restart, read } = await nativeVerification()
+  const notApplied = { disposition: 'not_applied' as const, confirmedInputBytes: 0 }
+  const busy = new AgentMuxError('Busy', 'NATIVE_COMPOSER_BUSY', undefined, explicit ? notApplied : undefined)
+  if (phase === 'after') assertCurrent.mockResolvedValueOnce(undefined)
+  assertCurrent.mockRejectedValueOnce(busy)
+  await expect(rpc.call('goal.discuss', request, device)).rejects.toMatchObject({
+    code: phase === 'before' ? busy.code : 'AGENT_PROMPT_INPUT_NOT_APPLIED', controlFailure: notApplied
+  })
+  const first = await io.core.inspectAgentPromptSubmission(key)
+  if (phase === 'before') expect(first).toBeNull()
+  else expect(first?.admission).toMatchObject({ inputKey: key, notApplied: true, acknowledged: false })
+  expect(send).not.toHaveBeenCalled()
+  const saved = await read(), fresh = await restart()
+  connect(fresh.client)
+  const submit = vi.spyOn(fresh.client, 'submitAgentPrompt')
+  await expect(fresh.rpc.call('goal.discuss', request, person)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(submit).not.toHaveBeenCalled()
+  expect(saved.demands.find(goal => goal.id === request.goalId)!.discussionInputs).toMatchObject([
+    { operationId: request.operationId, grounding: { state: phase === 'before' ? 'not-applied' : 'attempted' } }
+  ])
+  if (phase === 'before') {
+    const accepted = await fresh.rpc.call('goal.discuss', request, device)
+    expect(accepted.goal.participations).toMatchObject([{ operationId: request.operationId, agentSessionId: key.agentSessionId }])
+    expect((await fresh.rpc.call('goal.discuss', request, device)).receipt).toEqual(accepted.receipt)
+    expect((await fresh.client.inspectAgentPromptSubmission(key))?.admission).toMatchObject({ inputKey: key, acknowledged: true })
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledTimes(1)
+  } else {
+    await expect(fresh.rpc.call('goal.discuss', request, device)).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
+    expect(await read()).toEqual(saved)
+    expect(submit).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+  }
+  expect(io.writes).toEqual([])
+})
 
 it.each(['listener', 'queue-source', 'executable'] as const)('continues the original check after an unclaimed native %s observation recovers', async phase => {
   const { io, rpc, request, target, prepare, send, key, connect, restart, read } = await nativeVerification()
@@ -312,13 +361,16 @@ it.each(['listener', 'queue-source', 'executable'] as const)('continues the orig
   expect(io.writes).toEqual([])
 })
 
-it.each(['unknown', 'partial', 'unqualified'] as const)('does not replay a native observation with %s evidence after an empty read', async evidence => {
-  const { io, rpc, request, read, restart } = await fixture()
+it.each(['unknown', 'partial', 'unqualified', 'foreign', 'unmarked-busy'] as const)('does not replay a native observation with %s evidence after an empty read', async evidence => {
+  const { io, rpc, request, read, restart, input } = await fixture()
   const gap = nativeInputObservationUnavailable('Original source not observed', 'AGENT_NATIVE_INPUT_UNAVAILABLE', 'listener')
-  const failure = new AgentMuxError(gap.message, gap.code, evidence === 'unqualified' ? undefined : gap.detail,
+  const foreign = { kind: 'prompt', agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: 'different-check' }
+  const detail = evidence === 'foreign' ? JSON.stringify({ unclaimedPromptInput: foreign })
+    : evidence === 'unqualified' || evidence === 'unmarked-busy' ? undefined : gap.detail
+  const failure = new AgentMuxError(gap.message, evidence === 'unmarked-busy' ? 'NATIVE_COMPOSER_BUSY' : gap.code, detail,
     { disposition: evidence === 'unknown' ? 'unknown' : 'not_applied', confirmedInputBytes: evidence === 'partial' ? 1 : 0 })
   vi.spyOn(io.core, 'submitAgentPrompt').mockRejectedValueOnce(failure)
-  await expect(rpc.call('goal.discuss', request, device)).rejects.toMatchObject({ code: gap.code })
+  await expect(rpc.call('goal.discuss', request, device)).rejects.toMatchObject({ code: failure.code })
   const saved = await read(), fresh = await restart()
   const submit = vi.spyOn(fresh.client, 'submitAgentPrompt')
   await expect(fresh.rpc.call('goal.discuss', request, device)).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
