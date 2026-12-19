@@ -87,7 +87,7 @@ it.each(['ambiguous', 'unknown'] as const)('qualifies a loaded delivery after re
       const { row, entry } = read()
       expect.soft(row.lastCompletedAt ?? null).toBe(delivery)
       expect.soft(entry).toMatchObject({ lastActivityAt: activity, lastCompletedAt: delivery })
-      const page = readFocusAgents(useAppStore.getState(), {}, { rendererId: 'renderer', clientId: 'client', documentGeneration: 1 })
+      const page = readFocusAgents(useAppStore.getState(), { includeCompletion: true }, { rendererId: 'renderer', clientId: 'client', documentGeneration: 1 })
       expect.soft(page.items[0]).toMatchObject({ agentSessionId, lastActivityAt: activity, lastCompletedAt: delivery })
     }
     publish()

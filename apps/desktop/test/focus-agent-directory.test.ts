@@ -66,13 +66,14 @@ it('shares pin, recent task activity, exact name and excerpt ordering with the a
   const before = useAppStore.getState()
   const history = vi.spyOn(api.sessions, 'historyPage')
   await withDirectoryCLI(async run => {
-    const result = await run()
+    const result = await run('--include-completion')
     expect(result.items.map(item => item.agentSessionId)).toEqual(['pinned', 'older', 'exact'])
     expect(result.items[0]).toMatchObject({ pinned: true, priority: 0, lastActivityAt: null, lastCompletedAt: null, recap: null })
     expect(result.items[1]).toMatchObject({ pinned: false, priority: 1, hostId: 'local', lastActivityAt: at,
       lastCompletedAt: at - 1000, recap: 'Original short reply', reference: 'amux://agent/older' })
     expect(result.coverage).toMatchObject({ complete: true, total: 3, returned: 3 })
     const found = await run('--query', 'read', '--limit', '1')
+    expect(found.items[0]).not.toHaveProperty('lastCompletedAt')
     expect(found.items.map(item => item.agentSessionId)).toEqual(['exact'])
     expect(found.coverage.complete).toBe(false)
     const next = await run('--query', 'read', '--cursor', found.nextCursor!)
@@ -86,6 +87,25 @@ it('shares pin, recent task activity, exact name and excerpt ordering with the a
     expect(history).not.toHaveBeenCalled()
   })
 }, 30000)
+
+it('keeps the default directory shape and validates completion only on the requested projection', () => {
+  const at = roster()
+  const state = { ...useAppStore.getState(), sessionNameMetadata: sessionNames.sessionNameMetadataRecord([
+    { ...retained('older', at), retainedTaskCompletedAt: at - 1000 }
+  ]) }
+  const source = { rendererId: 'r', clientId: 'c', documentGeneration: 1 }
+  const plain = readFocusAgents(state, { limit: 1 }, source)
+  expect(plain.items[0]).not.toHaveProperty('lastCompletedAt')
+  expect(parseFocusResult('focus.agents', plain, {})).toEqual(plain)
+  const input = { includeCompletion: true }
+  const full = readFocusAgents(state, input, source)
+  expect(full.items.map(row => row.lastCompletedAt)).toEqual([null, at - 1000, null])
+  expect(parseFocusResult('focus.agents', full)).toEqual(full)
+  expect(() => parseFocusResult('focus.agents', plain, input)).toThrow()
+  expect(() => parseFocusResult('focus.agents', full, {})).toThrow()
+  expect(() => parseFocusParams('focus.agents', { includeCompletion: 'true' })).toThrow()
+  expect(readFocusAgents(state, { ...input, cursor: plain.nextCursor! }, source).status).toBe('changed')
+})
 
 function retained(agentSessionId: string, retainedTaskActivityAt: number, hostId = 'local') {
   const { providerId, executorId, label, workspacePath } = composerSession(agentSessionId)
