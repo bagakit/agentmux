@@ -198,6 +198,15 @@ export function createFocusSourceMemberSelector() {
   }
 }
 
+/** An open inspection can outlive a Source route or its folding into a local card. */
+export function currentFocusSourceAccess({ runtimeId, agentSessionId }: FocusContextAccess['identity'],
+  { contexts, aliases }: { contexts: readonly FocusSourceMember[]; aliases: ReadonlyMap<string, FocusContextAccess> }) {
+  if (!runtimeId) return
+  const matches = [...contexts.map(row => row.access), ...aliases.values()].filter(access =>
+    access?.identity.runtimeId === runtimeId && access.identity.agentSessionId === agentSessionId)
+  return matches.length === 1 ? matches[0] : undefined
+}
+
 /** Existing Contexts can be reused only through the original Runtime witness. */
 export function matchingFocusContext(contexts: readonly FocusSourceMember[], runtimeByHost: ReadonlyMap<string, string>, runtimeId: string, sid: string): FocusSourceMember | undefined {
   const matches = contexts.filter(context => context.kind === 'agent' && !context.access &&

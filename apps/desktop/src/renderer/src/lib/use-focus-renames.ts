@@ -36,12 +36,17 @@ export function useFocusRenamePlacement(context: FocusContext) {
   return scope?.outside?.has(placement.key) ? scope.search : null
 }
 
-export function useFocusRenames(rows: readonly FocusContext[], search: RefObject<HTMLInputElement | null>) {
+export function useFocusRenameEditors() {
   const [edits, setEdits] = useState<readonly Placement[]>([])
   const register = useCallback((placement: Placement) => {
     setEdits(previous => [...previous, placement])
     return () => setEdits(previous => previous.filter(item => item !== placement))
   }, [])
+  return { edits, register, editingCoordination: edits.some(edit => edit.laneId === null) }
+}
+
+export function useFocusRenames({ edits, register }: ReturnType<typeof useFocusRenameEditors>,
+  rows: readonly FocusContext[], search: RefObject<HTMLInputElement | null>) {
   const byLane = useMemo(() => {
     if (!edits.length) return
     const ids = new Set(edits.map(edit => edit.id))

@@ -21,7 +21,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { changedTimelineIds } from '../lib/session-timeline-patch'
 import { shallow } from 'zustand/shallow'
 import { createFocusProjectionSelector, agentContextForSession, retainedFocusContext, type FocusContext } from '../lib/focus-context'
-import { createFocusSourceMemberSelector, type FocusSourceMember } from '../lib/focus-source-model'
+import { createFocusSourceMemberSelector, currentFocusSourceAccess, type FocusSourceMember } from '../lib/focus-source-model'
 import { focusAgentCreations, focusCreationDirectory, focusSelectedCreations } from '../lib/focus-agent-creations'
 import { focusMapSubject, useFocusMapRoute } from '../lib/use-focus-map-route'
 import { AgentCollaborationMap } from './AgentCollaborationMapEntry'
@@ -53,7 +53,7 @@ import { focusVisitTimes, focusQuietProject } from '../lib/focus-attention'
 import { focusLaneOrigins } from '../lib/focus-lane-origin'
 import { EMPTY_FOCUS_FILTERS, focusInteractionTime, focusMatchesProject, focusMatchesTypes, type FocusFilters as FocusFilterSelection } from '../lib/focus-filters'
 import { useFocusTaskFilter } from '../lib/use-focus-task-filter'
-import { FocusRenameScope, useFocusRenames } from '../lib/use-focus-renames'
+import { FocusRenameScope, useFocusRenameEditors, useFocusRenames } from '../lib/use-focus-renames'
 import { FocusFilters } from './FocusFilters'
 import { FocusActiveFiltersBar } from './FocusActiveFiltersBar'
 import { readSurveyItems, surveyItemLocations } from '../lib/survey-exploration-name'
@@ -192,7 +192,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   }
   const filtering = Boolean(trimmedQuery || filters.projects.length || filters.states.length || filters.types.length || filters.interactionMinutes !== undefined)
   const contextSelector = useMemo(createFocusProjectionSelector, [])
-  const focusProjection = useAppStore(state => contextSelector(state, addressingVisible, trimmedQuery ? 'full' : 'metadata', mapMode || filtering || inspectingFilters))
+  const editors = useFocusRenameEditors()
+  const focusProjection = useAppStore(state => contextSelector(state, addressingVisible, trimmedQuery ? 'full' : 'metadata',
+    mapMode || filtering || inspectingFilters || editors.editingCoordination))
   const { contexts: ordinaryRows, laneContexts: ordinaryLaneContexts, coordinationContexts } = focusProjection
   const [sourceChoices, setSourceChoices] = useState<{ locations: FocusContextAccess['locations']; choose(location: FocusContextAccess['locations'][number]): void } | null>(null)
   const chooseSourceLocation = useCallback((request: NonNullable<typeof sourceChoices>) => {
@@ -326,7 +328,10 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     const applied = click && onSelectCard ? onSelectCard(id, click)
       : onSelectContext ? onSelectContext(id, reference)
       : storedFocusExecutionSession(id, reference, { placeRunning: !directoryIssue })
-    if (applied !== false) acceptTaskSelection()
+    // A local Session selection can succeed while navigation still needs an exact occurrence.
+    const state = useAppStore.getState()
+    if (applied !== false || !reference && state.agentFocus.execution.sessionId === id &&
+        uniqueSessionPresentation(state.sessions, id)) acceptTaskSelection()
     return applied
   }, [acceptTaskSelection, selectSource, onSelectContext, onSelectCard, storedFocusExecutionSession, directoryIssue])
   const selectCardExecutionSession = useCallback((id: string, click?: WorkfaceClickTiming) =>
@@ -336,16 +341,17 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     focusExecutionSession(context.id, undefined, click)
   }, [selectSource, focusExecutionSession])
   const openOriginalAgent = useCallback((context: FocusContext, click?: WorkfaceClickTiming) => {
-    if (!context.access) {
-      const state = useAppStore.getState(), original = uniqueSessionPresentation(state.sessions, context.id)
-      if (!context.control || original?.kind !== 'agent' || original.control.hostId !== context.control.hostId ||
-          original.control.agentSessionId !== context.control.agentSessionId) {
-        state.reportError(new Error('This original Agent is unavailable. Your current work is kept.'), { kind: 'indeterminate' })
-        return
-      }
+    const state = useAppStore.getState()
+    if (context.access) {
+      const current = currentFocusSourceAccess(context.access.identity, executionTargets.current)
+      if (current) return selectSource(current)
+    } else {
+      const original = uniqueSessionPresentation(state.sessions, context.id)
+      if (context.control && original?.kind === 'agent' && original.control.hostId === context.control.hostId &&
+          original.control.agentSessionId === context.control.agentSessionId) return selectTimelineContext(context, click)
     }
-    selectTimelineContext(context, click)
-  }, [selectTimelineContext])
+    state.reportError(new Error('This original Agent is unavailable. Your current work is kept.'), { kind: 'indeterminate' })
+  }, [selectSource, selectTimelineContext])
   const openPlaceless = useCallback((id: string) => {
     // The original placement owner selects the new occurrence and reports its own refusal;
     // the notice and this action stay available when it declines.
@@ -615,7 +621,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     previousPinGroups.current = next
     return next
   }, [originalPins, executionRows, collectedLanes, sourceFacts.runtimeByHost])
-  const { editing, keepRenameLanes, renameCards } = useFocusRenames(filterContexts, searchRef)
+  const { editing, keepRenameLanes, renameCards } = useFocusRenames(editors, filterContexts, searchRef)
   const visibleMembers = useCallback((members: Readonly<typeof collectedLanes>) => keepRenameLanes(members, filterFocusScanLanes(members,
     lane => !filters.projects.length || !!projectFilters.byLane.get(lane.id)?.some(key => focusMatchesProject(key, filters.projects)), filteredIds)),
   [filters.projects, filteredIds, projectFilters, keepRenameLanes])
@@ -895,9 +901,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           </button>
           {!moteCollapsed && moteCapped && moteExpanded ? <button type="button" className="focus-coordination-results__more" onClick={() => setMoteExpanded(false)}>Show fewer</button> : null}
         </header>
-        {!moteCollapsed ? <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-coordination-results__body">
+        {!moteCollapsed || editors.editingCoordination ? <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-coordination-results__body" hidden={moteCollapsed}>
           <FocusRenameScope.Provider value={coordinationCards.scope}>
-            <FocusContextCards list={list} replyLines={replyLines} contexts={coordinationCards.ordinary} topics={moteCardTopics} interactionTimes={interactionTimes} viewport={cardViewport} scrollRef={boardRowsRef} visible={boardActive}
+            <FocusContextCards list={list} replyLines={replyLines} contexts={coordinationCards.ordinary} topics={moteCardTopics} interactionTimes={interactionTimes} viewport={cardViewport} scrollRef={boardRowsRef} visible={boardActive && !moteCollapsed}
               selectedId={selectedMoteId} activeSearchKey={activeContextKey} activeSearchId={activeSearchOptionId} goalLinks={goalLinks} identities={contextIdentities} onSelect={id => openMoteContext(id)} />
           </FocusRenameScope.Provider>
           {hiddenCoordinationCount > 0 ? <div className="focus-coordination-results__footer">
