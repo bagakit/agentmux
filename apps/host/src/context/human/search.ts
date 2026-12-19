@@ -19,6 +19,7 @@ const snippetLimit = 512
 const projectionVersion = 1
 
 export const searchSchema = `
+  CREATE TABLE IF NOT EXISTS personal_search_epoch AS SELECT randomblob(16) AS token;
   CREATE TABLE IF NOT EXISTS personal_search_updates (
     source TEXT PRIMARY KEY REFERENCES personal_sources(source) ON DELETE CASCADE,
     version BLOB NOT NULL) WITHOUT ROWID;
@@ -111,8 +112,11 @@ function candidates(db: DatabaseSync, input: Search) {
       (SELECT max(seq) FROM personal_signals WHERE source=p.source) AS personal
     FROM personal_sources p LEFT JOIN personal_search_updates v ON v.source=p.source
     ${scope} ORDER BY p.source`).iterate(...keys)
-  const archive = db.prepare('SELECT incarnation FROM context_identity').get()!
-  const digest = createHash('sha256').update(JSON.stringify([archive.incarnation,projectionVersion,
+  const archive = db.prepare(`SELECT incarnation,token FROM context_identity
+    CROSS JOIN personal_search_epoch WHERE personal_search_epoch.rowid=1`).get()
+  if (!archive || typeof archive.incarnation !== 'string' || !(archive.token instanceof Uint8Array) || archive.token.length !== 16)
+    throw new AgentMuxError('Search archive identity unavailable. Refresh the original archive and retry.', 'CONTROL_UNAVAILABLE')
+  const digest = createHash('sha256').update(archive.token).update(JSON.stringify([archive.incarnation,projectionVersion,
     sources === 'all',text,sender,senderId,range?.from,range?.to,media,limit]))
   let sourceCount = 0
   for (const row of channels) {

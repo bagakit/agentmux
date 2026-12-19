@@ -36,6 +36,7 @@ function disableRecoveredContextAuthority(db: DatabaseSync) {
   const tables = recoveredContextTables(db)
   db.exec('BEGIN IMMEDIATE')
   try {
+    if (tables.has('personal_search_epoch')) db.exec('DROP TABLE personal_search_epoch')
     if (tables.has('subscriptions')) db.exec('UPDATE subscriptions SET active=0')
     if (tables.has('context_delivery')) db.exec('UPDATE context_delivery SET receiving=0')
     if (tables.has('context_hooks')) db.exec('DELETE FROM context_hooks')
