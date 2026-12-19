@@ -70,6 +70,54 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
+it.each(['text', 'full'])('keeps a later oversized edit unconfirmed across a queued %s save and an independent write', async mode => {
+  const local = createLocalDrafts(), oversized = 'x'.repeat(65537)
+  local.drafts.set(draftKey, 'v0')
+  expect(await local.save('durable')).toBe(true)
+  const firstKey = mode === 'text' ? draftKey : 'other'
+  local.drafts.set(firstKey, 'v1')
+  const first = mode === 'text' ? local.saveText(firstKey, 'v0') : local.save('durable')
+  const expected = local.drafts.get(draftKey)!
+  local.drafts.set(draftKey, oversized)
+  const second = local.saveText(draftKey, expected)
+  await second
+  expect(await first).toBe(true)
+  local.drafts.set('third', 'independent')
+  await local.saveText('third', undefined)
+  const saved = cold(localStorage)
+  expect(local.hasUnconfirmedSave).toBe(true)
+  expect(local.notice).toBeTruthy()
+  expect(local.drafts.get(draftKey)).toBe(oversized)
+  expect(saved.drafts).toContainEqual([firstKey, 'v1'])
+  expect(saved.drafts).toContainEqual(['third', 'independent'])
+  expect(new Map(saved.drafts).get(draftKey)).toBe(expected)
+  expect(saved.conflicts ?? []).toEqual([])
+  local.drafts.set(draftKey, 'v3')
+  await local.saveText(draftKey, oversized)
+  expect(local.hasUnconfirmedSave).toBe(false)
+  expect(local.notice).toBeNull()
+  expect(cold(localStorage).drafts).toContainEqual([draftKey, 'v3'])
+})
+
+it('keeps the original baseline when a failed save and its queued duplicate precede an oversized edit', async () => {
+  const local = createLocalDrafts()
+  local.drafts.set(draftKey, 'v0')
+  expect(await local.save('durable')).toBe(true)
+  const head = localStorage.getItem(DEVICE_WORKFACE_KEY)
+  vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw new Error('quota') })
+  local.drafts.set(draftKey, 'v1')
+  const first = local.save('durable'), duplicate = local.save('durable')
+  local.drafts.set(draftKey, 'x'.repeat(65537))
+  await local.saveText(draftKey, 'v1')
+  expect(await Promise.all([first, duplicate])).toEqual([false, false])
+  expect(localStorage.getItem(DEVICE_WORKFACE_KEY)).toBe(head)
+  expect(local.hasUnconfirmedSave).toBe(true)
+  local.drafts.set(draftKey, 'v3')
+  expect(await local.save('durable')).toBe(true)
+  expect(cold(localStorage).drafts).toEqual([[draftKey, 'v3']])
+  expect(local.hasUnconfirmedSave).toBe(false)
+})
+
 it.each(['single', 'paged'] as const)('retries failed A with queued B under the %s device lock', async mode => {
   const storage = mode === 'paged' ? localStorage : singleSlot()
   const local = createLocalDrafts(() => storage), first = question('first'), second = question('second')
@@ -223,6 +271,44 @@ it.each(['same wait', 'next generation', 'another run'])('checks the full stop i
   if (mode === 'same wait') expect(reopened.notice).toMatch(/停止.*核对/)
   else expect(reopened.notice).toBeNull()
   expect(writes).not.toHaveBeenCalled()
+})
+
+it('updates the stop notice on changed attempts and preserves it through text saves', async () => {
+  const local = createLocalDrafts(), first = question('first')
+  first.mainThread.stopIntent = cancellation('first')
+  first.mainThread.stopReceipt = { ...stopped('first'), cancelOperationId: 'different' }
+  local.attempts.set('first', first)
+  expect(await local.save('durable')).toBe(true)
+  expect(local.notice).toMatch(/停止.*核对/)
+  local.drafts.set(draftKey, body)
+  await local.saveText(draftKey, undefined)
+  expect(local.notice).toMatch(/停止.*核对/)
+  first.mainThread.stopReceipt = stopped('first')
+  expect(await local.save('durable')).toBe(true)
+  expect(local.notice).toBeNull()
+})
+
+it.each([0, 256])('reads no rows from %i unrelated attempts while acknowledging single-key text saves', async count => {
+  const owner = getDeviceWorkface(), seed = createLocalDrafts()
+  for (let index = 0; index < count; index++) {
+    const other = question(`unrelated-${index}`)
+    seed.attempts.set(other.operationId, other)
+  }
+  expect(await seed.save('durable')).toBe(true)
+  const snapshot = owner.snapshot(), { attempts } = snapshot.record.conversation
+  let reads = 0
+  attempts.forEach((row, index) => Object.defineProperty(attempts, index, { get() { reads++; return row } }))
+  vi.spyOn(owner, 'snapshot').mockReturnValueOnce(snapshot)
+  const local = createLocalDrafts()
+  expect(reads).toBeGreaterThanOrEqual(count)
+  reads = 0
+  local.drafts.set(draftKey, 'v1')
+  await local.saveText(draftKey, undefined)
+  local.drafts.set(draftKey, 'v2')
+  await local.saveText(draftKey, 'v1')
+  expect(reads).toBe(0)
+  expect(local.hasUnconfirmedSave).toBe(false)
+  expect(cold(localStorage).drafts).toEqual([[draftKey, 'v2']])
 })
 
 it.each([0, 100])('avoids encoding and cloning %i unrelated questions on a durable observation', async count => {
