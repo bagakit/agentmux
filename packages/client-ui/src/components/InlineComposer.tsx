@@ -287,9 +287,10 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     const value = projectComposerDocument(editor.state.doc).text
     if (composition.current && !composition.current.publish(value)) return
     if (value === latest.current.value) return
+    const target = historyOrigin.current ? 'preview' : 'draft'
     latest.current.onValueChange(value)
-    if (latest.current.historyNavigation !== 'browsing' && !pendingInsertion.isReset(transaction))
-      publishComposerEdit(latest.current.onPasteImage?.insertionScope, editor, transaction, appendedTransactions)
+    if (!pendingInsertion.isReset(transaction))
+      publishComposerEdit(latest.current.onPasteImage?.insertionScope, editor, transaction, appendedTransactions, target)
   }, [])
   const editor = useEditor({
     immediatelyRender: false,
@@ -310,7 +311,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     onUpdate,
     onTransaction: ({ editor, transaction }) => {
       if (pendingInsertion.isReset(transaction) && !transaction.getMeta('preventUpdate'))
-        publishComposerEdit(latest.current.onPasteImage?.insertionScope, editor, transaction)
+        publishComposerEdit(latest.current.onPasteImage?.insertionScope, editor, transaction, [], historyOrigin.current ? 'preview' : 'draft')
       if (transaction.docChanged) updateImages(editor)
       if (transaction.docChanged || transaction.selectionSet) reportSelection(editor)
     },
@@ -321,9 +322,12 @@ function PresentedInlineComposer(props: InlineComposerProps) {
   const insertionScope = props.onPasteImage?.insertionScope
   useLayoutEffect(() => {
     if (!editor || !insertionScope) return
-    return observeComposerEdits(insertionScope, editor, (transaction, appended) => {
+    return observeComposerEdits(insertionScope, editor, (transaction, appended, target) => {
       if (editor.isDestroyed || composition.current) return
-      const origin = historyOrigin.current
+      // A preview edit adopts the visible document. An earlier upload still belongs to
+      // the parked draft, even when both documents contain the same text.
+      if (target === 'preview' && !historyOrigin.current) return
+      const origin = target === 'draft' ? historyOrigin.current : null
       const edit = mapComposerEdit(origin?.state ?? editor.state, transaction, appended)
       if (!edit) return
       if (origin) {

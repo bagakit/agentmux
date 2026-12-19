@@ -28,7 +28,8 @@ export type ComposerInsertionHandle = {
 type ComposerReplacement = { from: number; to: number; expected: string }
 export type ComposerPasteImage = ((file: File, insert: ComposerInsert) => void) & { insertionScope?: string }
 
-type PeerEdit = (transaction: Transaction, appended: readonly Transaction[]) => void
+type EditTarget = 'draft' | 'preview'
+type PeerEdit = (transaction: Transaction, appended: readonly Transaction[], target: EditTarget) => void
 const editors = new Map<string, Map<Editor, PeerEdit>>()
 
 export function observeComposerEdits(scope: string, editor: Editor, receive: PeerEdit) {
@@ -41,10 +42,13 @@ export function observeComposerEdits(scope: string, editor: Editor, receive: Pee
   }
 }
 
-export function publishComposerEdit(scope: string | undefined, editor: Editor, transaction: Transaction, appended: readonly Transaction[] = []) {
+export function publishComposerEdit(
+  scope: string | undefined, editor: Editor, transaction: Transaction,
+  appended: readonly Transaction[] = [], target: EditTarget = 'draft'
+) {
   const peers = scope && editors.get(scope)
   if (!peers || peers.size < 2 || !peers.has(editor)) return
-  for (const [peer, receive] of peers) if (peer !== editor) receive(transaction, appended)
+  for (const [peer, receive] of peers) if (peer !== editor) receive(transaction, appended, target)
 }
 
 export function composerCompositionEnd(editor: Editor, scope?: string): Promise<void> | undefined {
