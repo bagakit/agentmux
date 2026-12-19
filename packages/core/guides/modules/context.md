@@ -364,11 +364,12 @@ For local full-text search use search with `{"sources":"all","text":"海报"}`
 or choose one to eight saved sources. `sender` matches a recorded name or ID.
 Use `senderId` with a single source for an exact author. Filter by the original
 sent `range` or `media`. The results are in descending sent order. Check
-`sourceCount` and `checked`. A page can have no hits and still have a `next`
-cursor. Keep the same request and pass `next` as `cursor` until it is null.
-If the saved versions changed, restart the query. Use `ref.source` with
-`ref.sequence` as a history anchor to see the original. Never forward the
-query to a connector.
+`sourceCount`, `checked` and any `skipped` count. Pass a non-null `next` as
+`cursor` with the same request, even on an empty page. When the scan ends,
+skipped records remain unverified. Open `ref.source` with `ref.sequence`
+as the history anchor. Pass the hit's `version` as `expectedVersion` for
+that anchor and any item read. Refresh the search if the version changed.
+Never forward the query to a connector.
 
 Check the human account first. With discover, use {adapterId,accountId} to browse one page.
 Filter loaded conversations on your device or enter an exact conversation ID.

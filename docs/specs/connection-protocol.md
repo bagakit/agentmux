@@ -95,9 +95,11 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 仅本人可用 `context.search` 或 `amux context search --input`。`sources` 明确给 `"all"` 或一至八个互异的个人来源，`text` 为大小写不敏感的字面关键词。`sender` 按原署名或 ID 匹配，`senderId` 限单来源精确匹配，两者互斥。日期 `range` 按发送时间左闭右开。`media` 可选 `image`、`file`、`audio`、`video`、`link`。`limit` 默认 10，最多 20。
 
-`items` 按发送时间和本机序号倒序。每项的 `ref` 保留 `source` 和 `sequence`。`field` 区分正文、链接地址和发言人，`snippet` 内的 `start` 和 `length` 用 UTF-16 代码单元表示。`mediaCount` 统计正文里的媒体出现次数。只查当前版本可读内容，不取媒体字节。同名、同文或相近时间均不足以合并两个来源。
+`items` 按发送时间和本机序号倒序。每项的 `ref` 保留 `source` 和 `sequence`，`version` 绑定当前存档和原件内容。`field` 区分正文、链接地址和发言人，`snippet` 内的 `start` 和 `length` 用 UTF-16 代码单元表示。`mediaCount` 统计正文里的媒体出现次数。只查当前版本可读内容，不取媒体字节。同名、同文或相近时间均不足以合并两个来源。
 
-`sourceCount` 给出来源覆盖，`checked` 给出本次检查的候选数。每次最多检查 100 条。`next` 非空时，即使空页也能将其原样传给 `cursor` 继续；仅 `null` 表示查完。游标只用于原查询的当前存档。来源或内容变化导致游标失效时，从原条件重新查询。定位使用 [history 的 anchor](#查阅单一来源)。
+`sourceCount` 给出来源覆盖，`checked` 给出本次检查的候选数，每次至多 100 条。`skipped` 标明其中无法核实的条数，省略表示零。将非空的 `next` 原样传给 `cursor` 继续，即使本页没有命中。`next:null` 表示扫描结束。若有未核实的记录，仍不能确认所有记录都已查清。来源或内容变化导致游标失效时，从原条件重新查询。
+
+定位时用 [history 的 anchor](#查阅单一来源) 指向命中序号，将命中的 `version` 作为 `expectedVersion` 传给 `context.history` 和后续补读的 `context.item`。只在按锚点定位或点读原件时接受该条件。无关新增消息不影响定位。恢复存档、原件换版或原位补齐后，旧条件失效，保留查询并提示刷新。
 
 ### 跨来源查入库变化
 
@@ -121,6 +123,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 只有授权正在接收时的本地私有 Main 才能读取。`context.resolve`（`amux context resolve --input`）接收 `{subscriptionId,sequence}`。向 `context.events` 传 `withContext:true` 会在同一读取内为本页每项自动补全，`contexts` 与 `events` 按下标一一对应。省略时不补读。只用当次授权，不接受调用者指定来源、读级别或时段。Hook 执行者仍使用原批次的 `automation.hit`。
 
 每份结果绑定原授权、原来源和序号，`read` 是当前读级别。`items` 至多五项，依次提供锚点 `anchor`、直接父消息 `parent`、可确认的根 `root` 与同话题 `topic`。没有明确关系时才能补充按发送时间相邻的 `neighbor`。后四类只用于全文授权。`metadata` 与 `summary` 只给锚点，受限摘要沿用原订阅规则。每项保留可核对的序号、发送时间、发送者 ID、类型和状态。`available` 才带可读文字，允许真实空文本。`withheld`、`metadata`、`withdrawn`、`unavailable` 不携带正文或媒体。
+
+直接回复的索引不可用时，只在原授权内按发送次序向前、向后各核对每张表至多 20 条记录。范围未查尽时返回 `incomplete:true`，不以邻条代替未确认的关系。
 
 每份最多 4096 个 UTF-16 代码单元正文及八个可见媒体说明。`truncated` 指明片段截短，`incomplete` 表明有缺口。授权外对象不返回标识、计数或属性。只在本机读取，不提供本人资料、媒体字节或下载能力，不改变已阅、批准、发送、披露或路由。权限、版本或任期失效后不能沿用旧回执。
 
