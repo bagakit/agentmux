@@ -17,7 +17,7 @@ export type ContextMessageStyle = {
 
 /** A read-only rendering of one stored version. Binary references never carry a URL. */
 export type ContextMessagePart =
-  | { kind: 'text'; text: string; format?: 'markdown' | 'code' | 'literal'; style?: ContextMessageStyle }
+  | { kind: 'text'; text: string; format?: 'markdown' | 'code' | 'literal'; style?: ContextMessageStyle; disclosure?: { size: number; expanded: boolean } }
   | { kind: 'table'; header: string[]; rows: string[][]; markdownColumns?: number[] }
   | { kind: 'link'; text: string; href: string; style?: ContextMessageStyle }
   | { kind: 'image' | 'file' | 'audio' | 'video'; resourceId: string; name?: string }
@@ -35,7 +35,7 @@ export function contextTableText({ header, rows }: Table) {
 export function legacyContextParts(parts: ContextMessagePart[]): ContextMessagePart[] {
   return parts.map(part => {
     if (part.kind === 'table') return { kind: 'text', text: contextTableText(part) }
-    if (part.kind === 'text' && (part.format || part.style)) return { kind: 'text', text: part.text }
+    if (part.kind === 'text' && (part.format || part.style || part.disclosure)) return { kind: 'text', text: part.text }
     if (part.kind === 'link' && part.style) return { kind: 'link', text: part.text, href: part.href }
     return part
   })
@@ -76,17 +76,26 @@ function checkStyle(value: unknown) {
 export function checkParts(parts: unknown, event: ContextSignal, format?: ContextHistoryFormat) {
   if (event.deleted || event.retained || event.kind === 'document' || !Array.isArray(parts) ||
       !parts.length || parts.length > 1024 || JSON.stringify(parts).length > 262144) invalid()
-  for (const value of parts) {
+  const boundaries = [parts.length]
+  for (const [index, value] of parts.entries()) {
+    while (index === boundaries.at(-1)) boundaries.pop()
     const { kind } = rpcRecord(value, undefined, protocol)
     if (kind === 'table') checkTable(value, format)
     else if (kind === 'text' || kind === 'link') {
-      const part = rpcRecord(value, kind === 'link' ? ['kind','text','href','style'] : ['kind','text','format','style'], protocol)
+      const part = rpcRecord(value, kind === 'link' ? ['kind','text','href','style'] : ['kind','text','format','style','disclosure'], protocol)
       if ('style' in part) {
         if (format !== 'styled') invalid()
         checkStyle(part.style)
       }
       if ('format' in part && part.format !== 'markdown' && part.format !== 'code' && !(format && part.format === 'literal')) invalid()
       if (typeof part.text !== 'string' || !part.text || part.text.length > 65536) invalid()
+      if ('disclosure' in part) {
+        const {size, expanded} = rpcRecord(part.disclosure, ['size','expanded'], protocol)
+        if (format !== 'styled' || (part.style as ContextMessageStyle | undefined)?.role !== 'title' ||
+            'format' in part || !part.text.trim() || typeof expanded !== 'boolean' ||
+            typeof size !== 'number' || !Number.isSafeInteger(size) || size < 1 || index + 1 + size > boundaries.at(-1)!) invalid()
+        boundaries.push(index + 1 + size)
+      }
       if (kind === 'link') {
         const href = id(part.href)
         if (!/^https?:\/\//i.test(href) || !URL.canParse(href)) invalid()
