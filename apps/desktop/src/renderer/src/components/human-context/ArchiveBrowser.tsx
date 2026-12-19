@@ -70,9 +70,9 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
   findSender(id: string, label: string): void
 }) {
   const [result, publish] = useState(empty)
-  const { log, entries, scroll, window } = useReadingPosition(result.matches, undefined, undefined, true)
+  const { log, entries, scroll, window } = useReadingPosition('archive', result.matches)
   const [request, read] = useState<Read | undefined>({ from: empty })
-  const [error, fail] = useState<{ message: string; recheck: boolean }>()
+  const [error, fail] = useState<{ message: string; retry?: 'check' | 'search' }>()
   const verified = useRef(snapshot)
   const busy = request && 'from' in request
   const earlier = !result.pages || !!result.cursor
@@ -138,16 +138,19 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
         if (!prior.cursor || !checking && prior.matches.length - start >= 20) break
       }
       if (current && checking) {
-        if (boundary && prior.cursor) throw Error('More records were saved in these dates. Search again to update results.')
+        if (prior.cursor) {
+          fail({ message: 'More messages are available. Search again to update results.' })
+          return
+        }
         publish(boundary ? { ...prior, cursor: boundary } : prior)
-        fail(previous => previous?.recheck ? undefined : previous)
+        fail(previous => previous?.retry === 'search' ? previous : undefined)
       }
     }
     void scan().catch(error => {
       if (!current) return
       const transient = isTransientContextError(error)
       if (!transient) publish(empty)
-      fail({ message: presentError(error) || 'Could not read saved messages.', recheck: checking && transient })
+      fail({ message: presentError(error) || 'Could not read saved messages.', retry: checking && transient ? 'check' : 'search' })
     }).finally(() => {
       if (!current) return
       if (checking) verified.current = request.snapshot
@@ -156,27 +159,26 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
     return () => { current = false }
   }, [request, visible, invalid, item.canReadRichHistory, item.selfSenderId, filter, adapterId, accountId, channelId])
   if (invalid) return <p role="alert" className="hi-info">Choose an end date on or after the start date.</p>
+  const revision = mediaRevision(item)
   function resultBody(row: Message) {
     const parts = resources(row,filter.section)
     return parts && <div className="hi-resource-list">
-      <MessageContent source={source} sequence={row.sequence} parts={parts} text=""/>
+      <MessageContent key={JSON.stringify([revision, row.sequence])} source={source} sequence={row.sequence} parts={parts} text=""/>
     </div>
   }
-  return <MessageMediaScope source={source} revision={mediaRevision(item)} rows={result.matches}>
+  return <MessageMediaScope source={source} revision={revision} rows={result.matches}>
     <div className="hi-search-summary">
       <span role="status">{result.matches.length} {result.matches.length === 1 ? 'match' : 'matches'} · {result.checked} checked
         {result.missing > 0 && ' · ' + result.missing + ' without text'}
         {busy ? ' · Searching…' : !earlier && !error && ' · End of saved history'}</span>
       {error && <span role="alert">{error.message}</span>}
-      {error?.recheck && <button className="hi-link" onClick={() => {
-        fail(undefined)
-        read({ snapshot, checked: result })
-      }}>Retry</button>}
+      {!request && error?.retry === 'check' &&
+        <button className="hi-link" onClick={() => read({ snapshot, checked: result })}>Retry</button>}
       {(busy || earlier) && <button className="hi-link" onClick={() => {
-        fail(undefined)
+        if (error?.retry === 'search') fail(undefined)
         read(busy ? undefined : { from: result })
       }}>
-        {busy ? 'Stop' : error && !error.recheck ? 'Retry' : 'Search earlier'}</button>}
+        {busy ? 'Stop' : error?.retry === 'search' ? 'Retry' : 'Search earlier'}</button>}
     </div>
     <div ref={log} className="hi-archive-results" role="region" aria-label="Saved results" tabIndex={0}
       onScroll={event => scroll(event.currentTarget)}>
@@ -185,7 +187,7 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
       </p>}
       <MatchTerm.Provider value={filter.text}><div ref={entries} style={window.style}>{window.map((event,index,layout) => <div key={event.sequence} data-message-id={event.id} {...layout}>
         {(!index || day.format(event.at)!==day.format(result.matches[index-1]!.at)) && <div className="hi-day">{day.format(event.at)}</div>}
-        <HumanMessage source={source} event={event} revision={mediaRevision(item)} self={item.selfSenderId} findSender={findSender}
+        <HumanMessage source={source} event={event} revision={revision} self={item.selfSenderId} findSender={findSender}
           continuation={false} showInChat={() => { read(undefined);open(event) }}>
           {resultBody(event)}
         </HumanMessage>

@@ -49,7 +49,7 @@ type Jump = 'Latest' | 'New messages'
 
 /** A day divider can move independently of its message, and edits can be
  * inserted on either side. Pin the message itself, never the list height. */
-export function useReadingPosition(rows: Message[], scope: string | undefined, saved: Anchor | undefined, thread = false, landing?: Anchor) {
+export function useReadingPosition(mode: 'chat' | 'thread' | 'archive', rows: Message[], scope?: string, saved?: Anchor, landing?: Anchor) {
   const log = useRef<HTMLDivElement>(null)
   const entries = useRef<HTMLDivElement>(null)
   const window = useMessageWindow(log,rows)
@@ -77,7 +77,8 @@ export function useReadingPosition(rows: Message[], scope: string | undefined, s
     const upward = view.scrollTop < top.current
     top.current = view.scrollTop
     const above = view.scrollHeight - view.scrollTop - view.clientHeight > 2
-    anchor.current = above ? visibleAnchor(view, entries.current) : undefined
+    // The archive appends older hits. Reaching the end never opts into following them.
+    anchor.current = above || mode === 'archive' ? visibleAnchor(view, entries.current) : undefined
     setJump(last => above ? last ?? 'Latest' : undefined)
     return upward
   }
@@ -103,7 +104,7 @@ export function useReadingPosition(rows: Message[], scope: string | undefined, s
     tail.current = current
     let arrived = !!previous && current.id !== previous.id && (current.at > previous.at ||
       current.at === previous.at && current.sequence > previous.sequence)
-    let openAtRoot = thread && !previous
+    let openAtRoot = mode === 'thread' && !previous
 
     let frame = 0
     function restore() {
@@ -124,11 +125,10 @@ export function useReadingPosition(rows: Message[], scope: string | undefined, s
           return
         }
         view.scrollTop += body.getBoundingClientRect().top - view.getBoundingClientRect().top - target.offset
-      } else if (!openAtRoot) {
+      } else if (!openAtRoot && mode !== 'archive') {
         view.scrollTop = view.scrollHeight
       } else {
-        // A newly opened thread starts at its root. Keep it there when a
-        // reply search adds earlier records to either pane.
+        // Threads open at their root and archive searches at their first hit.
         view.scrollTop = 0
         anchor.current = visibleAnchor(view, list)
       }
@@ -145,7 +145,7 @@ export function useReadingPosition(rows: Message[], scope: string | undefined, s
     observer.observe(view)
     observer.observe(list.parentElement!)
     return () => { observer.disconnect(); if (frame) cancelAnimationFrame(frame) }
-  }, [rows, scope, thread, landing, virtual])
+  }, [rows, scope, mode, landing, virtual])
 
   return { log, entries, anchor, scroll, latest, jump, window }
 }

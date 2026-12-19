@@ -162,7 +162,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   const folded = allMissing && !expanded && !active && !anchor
 
   const exact = useMemo(() => anchor && { id:anchor.id,offset:80 },[anchor])
-  const stream = useReadingPosition(folded ? emptyRows : messages, search.scope, saved?.stream ?? exact, false, landing)
+  const stream = useReadingPosition('chat', folded ? emptyRows : messages, search.scope, saved?.stream ?? exact, landing)
   // A neighborhood scan borrows the stream cursor. Indexed thread reads own a separate one.
   const scan = useEarlierPages(page, savedTopic.pageRows
     ? { scope: 'thread:' + selected, count: savedTopic.pageRows.length, limit: threadPageLimit }
@@ -180,7 +180,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
     select(undefined)
     search.back()
   }
-  const thread = useReadingPosition(active?.rows ?? emptyRows, selected, saved?.thread, true)
+  const thread = useReadingPosition('thread', active?.rows ?? emptyRows, selected, saved?.thread)
   const filteredHit = useRef(saved?.filteredHit)
   const reading = useRef(saved)
   useLayoutEffect(() => {
