@@ -14,7 +14,6 @@ import { grantSelection } from './grantReview'
 import { SourceGuide } from './SourceGuide'
 import { SourceAction, SourceHint, SourceHintScope } from './SourceHint'
 import { conversationLabel, ConversationTitle, repeatedNames } from './ContextConversation'
-import { readContext } from '../../../lib/context-observation'
 import { sourceKey } from '../../../lib/context-source'
 import { CollectionRange, SavedSpan, savedSpanLabel } from './CollectionRange'
 import { parseRange, RangeLabel } from './ContextRange'
@@ -23,7 +22,7 @@ import { humanConnectorName, humanConnectorPage, larkCli, larkDocument } from '.
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
 import { useInlinePanel } from './useInlinePanel'
-import { forSelected, readSavedSource } from './selected-sources'
+import { forSelected, readSavedSource, readSelected } from './selected-sources'
 import {
   AddSource, ConfirmedSources, PolicyFields, SourcePolicies, retentionTitles, savedReceipt,
   type Policy, type SavedReceipt, type SavedSource, type VerifiedAccount
@@ -416,16 +415,9 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
   const pinnedKeys = JSON.stringify([...pinned])
   useLayoutEffect(() => {
     if (!pinned.size) return
-    const pending = new Set<string>()
-    return readContext(change => {
-      if (change.kind !== 'source' && change.kind !== 'collection') return false
-      const key = sourceKey(change.source)
-      if (!pinned.has(key)) return false
-      pending.add(key)
-      return true
-    }, async (current, full) => {
+    return readSelected(pinned, true, async (current, changed) => {
       const entries = receipts()
-      await forSelected([...(full ? pinned : pending)], async key => {
+      await forSelected([...(changed ?? pinned)], async key => {
         const entry = entries.get(key)
         if (!entry || !current()) return
         let result: Receipt
@@ -434,7 +426,6 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         } catch (cause) { result = { ...entry, error: presentError(cause) } }
         if (current()) setSaved(previous => previous.get(key) === entry ? new Map(previous).set(key, result) : previous)
       })
-      if (current()) pending.clear()
     })
   }, [pinnedKeys])
   function changePage(cursor?: ContextSource) {
