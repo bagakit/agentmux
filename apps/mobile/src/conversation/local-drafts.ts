@@ -5,7 +5,7 @@ import type { AgentPromptCondition } from '@agentmux/core/prompt-condition'
 import { sessionInputGroupId } from '@agentmux/core/conversation'
 import { DeviceProjectionError } from '../recovery/device-storage-lock'
 import { isTextBucket, type TextBucket } from '../recovery/device-draft-pages'
-import { readAttachmentDraft, DeviceWorkfaceRecordChangedError, getDeviceWorkface, conversationBuckets, type ConversationCommit, type ConversationConflict, type ConversationEdit, type ConversationValue, type DraftRecord, type DeviceWorkface, type UnstoredConversationDraft } from '../recovery/device-workface'
+import { readAttachmentDraft, DeviceWorkfaceRecordChangedError, getDeviceWorkface, conversationBuckets, conversationStopNotice, sameConversationValue, type ConversationCommit, type ConversationConflict, type ConversationEdit, type ConversationValue, type DraftRecord, type DeviceWorkface, type UnstoredConversationDraft } from '../recovery/device-workface'
 
 export type PromptWaitControl = {
   stopIntent?: { ref: AgentInputWaitRef; cancelOperationId: string }
@@ -203,13 +203,14 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
   const owner = getDeviceWorkface(storage)
   const state = { drafts, moteTextSources, attachmentDrafts, saveAttachmentDraft, attempts, responses, questions, questionDrafts, conflicts: [] as ConversationConflict[], canSave: true, notice: null as string | null, save, saveText, exportBackup, exportCommittedBackup: () => owner.exportCommittedBackup(exportBackup), unstoredDraftEdits, recordChanged: false,
     get saveIssue() { return owner.snapshotIssue() },
-    get hasUnconfirmedSave() { return pendingSaves > 0 || saveRevision !== durableRevision || unconfirmedFullRevision !== undefined } }
+    get hasUnconfirmedSave() { return pendingSaves > 0 || saveRevision !== durableRevision || unconfirmedFullRevision !== undefined || failed.size > 0 } }
   let baseline: DraftRecord = { version: 1, drafts: [], attempts: [], responses: [] }
   let durableBaseline = baseline
+  const failed = new Map<string, ConversationEdit>()
   const snapshot = owner.snapshot()
   let originalRecord: DeviceWorkface = snapshot.record
   let recordId: string | null = null
-  let saveRevision = 0, durableRevision = 0, pendingSaves = 0
+  let saveRevision = 0, durableRevision = 0, pendingSaves = 0, fullReceipt = 0
   let unconfirmedFullRevision: number | undefined
   // Edit identity only: a late whole-save callback cannot replace newer text,
   // including an edit back to the same string. Durable data remains in the original baselines.
@@ -226,34 +227,36 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       durableBaseline = value
       recordId = snapshot.record.recordId ?? null
       state.conflicts = value.conflicts ?? []
+      state.notice ??= conversationStopNotice(value)
       const savedDrafts = value.drafts, savedAttempts = value.attempts, savedResponses = value.responses
       for (const [key, draft] of savedDrafts) drafts.set(key, draft as string)
       for (const [scope, key] of value.moteTextSources ?? []) moteTextSources.set(scope, key)
       for (const [key, encoded] of value.attachmentDrafts ?? []) attachmentDrafts.set(key, encoded)
       for (const [key, item] of savedAttempts) {
         const intent = item as PromptAttempt, status = intent.phase === 'sending' ? 'unknown' : intent.phase
-        attempts.set(key, { ...intent, phase: status, message: restoredMessage(status) })
+        attempts.set(key, { ...structuredClone(intent), phase: status, message: restoredMessage(status) })
       }
-      for (const [key, attempt] of value.questions ?? []) questions.set(key, { ...attempt, phase: attempt.phase === 'sending' ? 'unknown' : attempt.phase })
-      for (const [key, answers] of value.questionDrafts ?? []) questionDrafts.set(key, answers)
+      for (const [key, attempt] of value.questions ?? []) questions.set(key, { ...structuredClone(attempt), phase: attempt.phase === 'sending' ? 'unknown' : attempt.phase })
+      for (const [key, answers] of value.questionDrafts ?? []) questionDrafts.set(key, structuredClone(answers))
       for (const [key, item] of savedResponses) {
         const status = (item as ResponseAttempt).phase === 'sending' ? 'unknown' : (item as ResponseAttempt).phase
-        responses.set(key, { ...item, phase: status, message: restoredMessage(status, true) })
+        responses.set(key, { ...structuredClone(item), phase: status, message: restoredMessage(status, true) })
       }
     }
   } catch {
     state.canSave = false
     state.notice = '暂时读不到这台手机上的草稿，已存的记录尚未覆盖。可以继续编辑和复制，但修改只留在当前页面。请恢复设备存储后重新读取。'
   }
-  function serialize(): DraftRecord {
-      const record: DraftRecord = { version: 1, drafts: [...drafts],
-        ...(moteTextSources.size ? { moteTextSources: [...moteTextSources] } : {}),
-        ...(attachmentDrafts.size ? { attachmentDrafts: [...attachmentDrafts] } : {}),
-        attempts: [...attempts].map(([key, intent]) => [key, {
+  function capturePrompt(intent: PromptAttempt, previous?: Omit<PromptAttempt, 'message'>): Omit<PromptAttempt, 'message'> {
+    const draft = intent.phase === 'confirmed' && !intent.manualInput ? '' : intent.draft
+    if (previous) {
+      const { message, inputReceipt, mainRecord, retryThreadRecovery, ...persistent } = intent
+      persistent.draft = draft
+      if (sameConversationValue(previous, persistent)) return previous
+    }
+    return {
           operationId: intent.operationId, runId: intent.runId,
-          // Failed original bodies are retained for explicit retry. Confirmed bodies
-          // remain in Core history and are removed from this device-owned intent.
-          draft: intent.phase === 'confirmed' && !intent.manualInput ? '' : intent.draft, phase: intent.phase,
+          draft, phase: intent.phase,
           ...(intent.textSource ? { textSource: structuredClone(intent.textSource) } : {}),
           ...(intent.admissionIntent ? { admissionIntent: structuredClone(intent.admissionIntent) } : {}),
           ...(intent.request ? { request: structuredClone(intent.request) } : {}), ...(intent.logId ? { logId: intent.logId } : {}),
@@ -268,26 +271,44 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
           ...(intent.originalHostId !== undefined ? { originalHostId: intent.originalHostId } : {}),
           ...(intent.explicit !== undefined ? { explicit: intent.explicit } : {}),
           ...(intent.movedToDraft ? { movedToDraft: true as const } : {})
-        }]), responses: [...responses].map(([key, intent]) => [key, { phase: intent.phase,
-          ...(intent.original ? { original: structuredClone(intent.original) } : {}) }]),
-        ...(questions.size ? { questions: [...questions].map(([key, intent]) => [key, structuredClone(intent)] as [string, MobileQuestionReplyAttempt]) } : {}),
-        ...(questionDrafts.size ? { questionDrafts: [...questionDrafts].map(([key, answers]) => [key, structuredClone(answers)] as [string, AgentSessionHistoryQuestionAnswer[]]) } : {}) }
-      return record
+    }
+  }
+  function captureRows<Live, Saved>(values: Map<string, Live>, previous: Array<[string, Saved]> | undefined,
+    capture: (item: Live, prior?: Saved) => Saved): Array<[string, Saved]> {
+    let rows: Array<[string, Saved]> | undefined, index = 0
+    for (const [key, item] of values) {
+      const prior = previous?.[index], value = capture(item, prior?.[0] === key ? prior[1] : undefined)
+      if (prior?.[0] !== key || prior[1] !== value) rows ??= previous?.slice(0, index) ?? []
+      rows?.push([key, value])
+      index++
+    }
+    return rows ?? (previous?.length === index ? previous : previous?.slice(0, index) ?? [])
+  }
+  function captureObject<Value>(value: Value, prior?: Value): Value {
+    return prior !== undefined && sameConversationValue(value, prior) ? prior : structuredClone(value)
+  }
+  function serialize(): DraftRecord {
+    return { version: 1, drafts: captureRows(drafts, baseline.drafts, value => value),
+      ...(moteTextSources.size ? { moteTextSources: [...moteTextSources] } : {}),
+      ...(attachmentDrafts.size ? { attachmentDrafts: captureRows(attachmentDrafts, baseline.attachmentDrafts, value => value) } : {}),
+      attempts: captureRows(attempts, baseline.attempts, capturePrompt),
+      responses: captureRows(responses, baseline.responses, (intent, prior) => captureObject({ phase: intent.phase,
+        ...(intent.original ? { original: intent.original } : {}) }, prior)),
+      ...(questions.size ? { questions: captureRows(questions, baseline.questions, captureObject) } : {}),
+      ...(questionDrafts.size ? { questionDrafts: captureRows(questionDrafts, baseline.questionDrafts, captureObject) } : {}) }
   }
   function unstoredDraftEdits(): UnstoredConversationDraft[] {
     const saved = new Map(durableBaseline.drafts)
     return [...drafts].flatMap(([key, next]) => next === saved.get(key) ? [] : [{ key, expected: saved.get(key), next }])
   }
-  function sameValue(left: ConversationValue | undefined, right: ConversationValue | undefined) {
-    return left === right || typeof left === 'object' && typeof right === 'object' && JSON.stringify(left) === JSON.stringify(right)
-  }
   function changesSince(beforeRecord: DraftRecord, captured: DraftRecord): ConversationEdit[] {
     const edits: ConversationEdit[] = []
     for (const bucket of conversationBuckets) {
+      if (beforeRecord[bucket] === captured[bucket]) continue
       const before = new Map<string, ConversationValue>(beforeRecord[bucket] ?? []), after = new Map<string, ConversationValue>(captured[bucket] ?? [])
       for (const key of new Set([...before.keys(), ...after.keys()])) {
         const expected = before.get(key), next = after.get(key)
-        if (!sameValue(expected, next)) edits.push({ bucket, key, expected, next })
+        if (!sameConversationValue(expected, next)) edits.push({ bucket, key, expected, next })
       }
     }
     return edits
@@ -299,44 +320,40 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
     const captured = serialize(), revision = ++saveRevision, expectedRecordId = recordId
     const capturedTextEdits = new Map([...textEdits].map(([key, value]) => [key, value.intent]))
     const edits = changesSince(baseline, captured)
-    const pendingFull = edits.length === 0 && pendingSaves > 0 ? unconfirmedFullRevision : undefined
-    if (pendingFull === undefined) {
-      baseline = captured
-      unconfirmedFullRevision = revision
-    }
+    const retry = edits.length > 0 || pendingSaves === 0 || failed.size > 0
+    baseline = captured
+    unconfirmedFullRevision = revision
     let operation: Promise<ConversationCommit>
-    try { operation = owner.editConversation(edits, recordId) } catch (error) { operation = Promise.reject(error) }
+    try { operation = owner.editConversation(edits, recordId, false, { failed, retry, baseline: durableBaseline }) } catch (error) { operation = Promise.reject(error) }
     return acknowledge(operation, revision, expectedRecordId, saved => {
-      if (pendingFull !== undefined && unconfirmedFullRevision === pendingFull && changesSince(captured, saved).length) return false
-      // Do not erase edits made while saving. Replace a conflicted attempt object,
-      // so its pending callback cannot mistake it for the canonical original.
-      const current = serialize()
-      for (const bucket of conversationBuckets) {
-        const before = new Map<string, ConversationValue>(captured[bucket] ?? []), now = new Map<string, ConversationValue>(current[bucket] ?? [])
-        const disk = new Map<string, ConversationValue>(saved[bucket] ?? [])
-        for (const key of new Set([...before.keys(), ...disk.keys()])) {
+      if (revision < fullReceipt) return
+      fullReceipt = revision
+      const differences = changesSince(captured, saved)
+      if (differences.length) {
+        const current = serialize()
+        for (const { bucket, key, expected, next: value } of differences) {
           if (isTextBucket(bucket)) {
             const text = textEdits.get(bucket + ':' + key)
             if (text && text.acknowledged <= revision) text.acknowledged = revision
             if (text?.intent !== capturedTextEdits.get(bucket + ':' + key)) continue
           }
-          const local = now.get(key), value = disk.get(key)
-          if (!sameValue(local, before.get(key)) || sameValue(value, local)) continue
+          const local = current[bucket]?.find(([id]) => id === key)?.[1]
+          if (!sameConversationValue(local, expected)) continue
           if (isTextBucket(bucket)) {
             if (value === undefined) textValues[bucket].delete(key)
             else textValues[bucket].set(key, value as string)
           } else if (bucket === 'attempts') {
             if (value === undefined) attempts.delete(key)
-            else { const intent = value as Omit<PromptAttempt, 'message'>, phase = intent.phase === 'sending' ? 'unknown' : intent.phase; attempts.set(key, { ...intent, phase, message: restoredMessage(phase) }) }
+            else { const intent = structuredClone(value) as Omit<PromptAttempt, 'message'>, phase = intent.phase === 'sending' ? 'unknown' : intent.phase; attempts.set(key, { ...intent, phase, message: restoredMessage(phase) }) }
           } else if (bucket === 'questions') {
             if (value === undefined) questions.delete(key)
-            else { const intent = value as MobileQuestionReplyAttempt; questions.set(key, { ...intent, phase: intent.phase === 'sending' ? 'unknown' : intent.phase }) }
+            else { const intent = structuredClone(value) as MobileQuestionReplyAttempt; questions.set(key, { ...intent, phase: intent.phase === 'sending' ? 'unknown' : intent.phase }) }
           } else if (bucket === 'questionDrafts') {
             if (value === undefined) questionDrafts.delete(key)
-            else questionDrafts.set(key, value as AgentSessionHistoryQuestionAnswer[])
+            else questionDrafts.set(key, structuredClone(value) as AgentSessionHistoryQuestionAnswer[])
           } else {
             if (value === undefined) responses.delete(key)
-            else { const intent = value as ResponseAttempt, phase = intent.phase === 'sending' ? 'unknown' : intent.phase; responses.set(key, { ...intent, phase, message: restoredMessage(phase, true) }) }
+            else { const intent = structuredClone(value) as ResponseAttempt, phase = intent.phase === 'sending' ? 'unknown' : intent.phase; responses.set(key, { ...intent, phase, message: restoredMessage(phase, true) }) }
           }
         }
       }
@@ -366,7 +383,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       else textEdits.set(address, { bucket: edit.bucket, key: edit.key, intent: token, acknowledged: 0 })
     }
     let operation: Promise<ConversationCommit>
-    try { operation = owner.editConversation(edits, recordId, true) } catch (error) { operation = Promise.reject(error) }
+    try { operation = owner.editConversation(edits, recordId, true, { failed, retry: true, baseline: durableBaseline }) } catch (error) { operation = Promise.reject(error) }
     return acknowledge(operation, revision, expectedRecordId, saved => {
       for (const edit of edits) {
         const values = textValues[edit.bucket]
@@ -389,24 +406,25 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
     return { ...record, [bucket]: value === undefined ? others : [...others, [key, value]] }
   }
   function acknowledge(operation: Promise<ConversationCommit>, revision: number, expectedRecordId: string | null,
-    adopt: (saved: DraftRecord) => void | false, requirement?: 'durable'): Promise<boolean> {
+    adopt: (saved: DraftRecord) => void, requirement?: 'durable'): Promise<boolean> {
     pendingSaves++
     return operation.then(committed => {
       if (committed.recordId !== expectedRecordId || owner.recordIdentity() !== expectedRecordId) {
         throw new DeviceWorkfaceRecordChangedError('这台手机上的工作面已被替换，这次保存结果没有写入。')
       }
+      if (committed.unconfirmed) return requirement !== 'durable'
       const saved = committed.conversation
       const currentReceipt = revision >= durableRevision
-      const adopted = adopt(saved)
+      adopt(saved)
       if (currentReceipt) state.conflicts = saved.conflicts ?? []
       durableRevision = Math.max(durableRevision, revision)
       if (revision === unconfirmedFullRevision) unconfirmedFullRevision = undefined
-      if (durableRevision === saveRevision && unconfirmedFullRevision === undefined) {
+      if (durableRevision === saveRevision && unconfirmedFullRevision === undefined && !failed.size) {
         state.canSave = true
         state.recordChanged = false
-        state.notice = state.conflicts.length ? '另一个页面更新了同一条记录，两份正文都已保留。请核对保留的内容，不会自动重发。' : null
+        state.notice = state.conflicts.length ? '另一个页面更新了同一条记录，两份正文都已保留。请核对保留的内容，不会自动重发。' : conversationStopNotice(durableBaseline)
       }
-      return adopted !== false || requirement !== 'durable'
+      return true
     }).catch(error => {
       // Keep the exact original as the next merge baseline when only its synchronous view failed.
       if (error instanceof DeviceProjectionError) {
@@ -414,7 +432,8 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
         if (committed.recordId === expectedRecordId) adopt(committed.conversation)
       }
       const issue = owner.snapshotIssue()
-      if (revision === unconfirmedFullRevision) baseline = durableBaseline
+      if (revision < fullReceipt) return requirement !== 'durable' && !(error instanceof DeviceWorkfaceRecordChangedError)
+      if (revision === unconfirmedFullRevision && !failed.size) baseline = durableBaseline
       state.recordChanged = error instanceof DeviceWorkfaceRecordChangedError
       state.canSave = !state.recordChanged && owner.canRetrySave()
       state.notice = error instanceof DeviceWorkfaceRecordChangedError ? error.message : issue ?? '草稿暂时存不到这台手机上，先前记录仍保留。可以继续编辑和发送，但新草稿只留在当前页面。请恢复设备存储后重试保存。'
