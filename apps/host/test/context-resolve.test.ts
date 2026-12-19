@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process'
 import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
-import { AgentMuxError, type ContextSignal, type UserContextCaller, type UserContextChannel,
+import { AgentMuxError, type ContextResolution, type ContextSignal, type UserContextCaller, type UserContextChannel,
   type UserContextMethod, type UserContextParamsMap } from '@agentmux/core'
+import { contextPreview } from '../src/context/mote/resolve.js'
 import { fixture, identity, other, person, ref, source, target } from './helpers/context-heartbeat.js'
 
 const main = { ...person, agent: { hostId: 'local', agentSessionId: 'private' } }
@@ -105,8 +107,12 @@ it('resolves cross-page references inside each grant without disclosing a hidden
   const request = { ...archive, after: 22, limit: 2 }
   const plain = await call('context.events', request, main)
   expect(plain).not.toHaveProperty('contexts')
+  expect(plain.events[0]).toMatchObject({ parentId: 'parent', threadId })
   const page = await call('context.events', { ...request, withContext: true }, main)
-  expect(page).toEqual({ ...plain, contexts: [await resolve(23, archive), await resolve(24, archive)] })
+  expect(page).toEqual({ ...plain, events: [
+    { id: 'anchor', at: 150, senderId: 'author', kind: 'text', sequence: 23, text: 'anchor', truncated: false },
+    { id: 'far', at: 115, senderId: 'author', kind: 'text', sequence: 24, text: 'far', truncated: false }
+  ], contexts: [await resolve(23, archive), await resolve(24, archive)] })
   const resolution = page.contexts![0]!
   expect(resolution).toMatchObject({ ...archive, source, sequence: 23, read: 'full' })
   expect(resolution).not.toHaveProperty('incomplete')
@@ -179,6 +185,47 @@ it('uses actual sent distance and same-millisecond positions when no visible rel
   expect((await resolve(5)).items.map(item => [item.relation, item.sequence])).toEqual([['anchor', 5], ['topic', 11]])
 })
 
+it('only replaces neighbors for a direct reply visible to this source, archive and half-open range', async () => {
+  const { sample, call, append, resolve } = setup()
+  await sample.grant()
+  await sample.grant('elsewhere', 'other-room')
+  await call('context.source', { source, enabled: true, retention: 'full' })
+  await call('context.subscribe', { ...grant, ...archive, target: other, scope: { read: 'full', range } })
+  await append([message('center', 150), message('before', 149), message('after', 151), message('left', 148), message('right', 152)])
+  const links = { parentId: 'center', threadId: 'separate-thread' }
+  const neighbors = await resolve(1, archive)
+  expect(neighbors.items.map(item => [item.relation, item.sequence])).toEqual([
+    ['anchor', 1], ['neighbor', 2], ['neighbor', 3], ['neighbor', 4], ['neighbor', 5]
+  ])
+  await append([message('elsewhere', 150, links)], { subscriptionId: 'elsewhere' })
+  await append([message('early', range.from - 1, links), message('late', range.to, links)], 'personal')
+  expect(await resolve(1, archive)).toEqual(neighbors)
+  await append([message('personal', range.from, links)], 'personal')
+  const shared = await resolve(1)
+  expect(shared.items).toEqual(neighbors.items)
+  expect((await resolve(1, archive)).items.map(item => [item.relation, item.sequence])).toEqual([['anchor', 1], ['topic', 9]])
+  await append([message('shared', range.to - 1, links)])
+  sample.reopen()
+  expect((await resolve(1)).items.map(item => item.sequence)).toEqual([1, 10])
+  expect((await resolve(1, archive)).items.map(item => item.sequence)).toEqual([1, 10, 9])
+  await append([message('shared', range.to - 1, { updatedAt: 220, threadId: 'separate-thread' })])
+  expect(await resolve(1)).toEqual(shared)
+  expect((await resolve(1, archive)).items.map(item => item.sequence)).toEqual([1, 9])
+})
+
+it('keeps direct replies ahead of other topic messages and projects a matching reply just once', async () => {
+  const { sample, append, resolve, messageParts } = setup()
+  await sample.grant()
+  const threadId = 'root'
+  await append([message(threadId, 100), message('parent', 120, { threadId }), message('anchor', 150, { threadId, parentId: 'parent' }),
+    message('near', 151, { threadId }), message('same-topic', 170, { parentId: 'anchor', threadId }),
+    message('different-topic', 180, { parentId: 'anchor', threadId: 'another' }), message('other', 152, { threadId })])
+  expect((await resolve(3)).items.map(item => [item.relation, item.sequence])).toEqual([
+    ['anchor', 3], ['parent', 2], ['root', 1], ['topic', 5], ['topic', 6]
+  ])
+  expect(messageParts.mock.calls.map(([event]) => event.id)).toEqual(['anchor', 'parent', 'root', 'same-topic', 'different-topic'])
+})
+
 it('deduplicates direct parents, roots and self references without consuming the remaining topic slots', async () => {
   const { sample, append, resolve, messageParts } = setup()
   await sample.grant()
@@ -206,6 +253,43 @@ it('follows a confirmed thread through the parent only while the parent can prov
   expect((await resolve(4)).items.map(item => [item.relation, item.sequence, item.state])).toEqual([
     ['anchor', 4, 'available'], ['parent', 5, 'withdrawn']
   ])
+})
+
+it('only previews the visible anchor and carries its truncation independently of the original payload', () => {
+  const identity = { kind: 'card', at: 150, senderId: 'author', sequence: 1 } as const
+  const original = { ...identity, id: 'card', senderName: 'private', mentions: ['member'], resources: ['resource'],
+    mentionLabels: [{ key: 'tag', name: 'personal' }], parentId: 'outside', threadId: 'topic', truncated: true,
+    get text(): string { throw new Error('The raw payload cannot supply a preview') } }
+  const anchor = { ...identity, relation: 'anchor' as const }
+  const result: ContextResolution = { ...ref, source, sequence: 1, read: 'full', items: [
+    { ...anchor, state: 'available', text: 'visible' },
+    { ...identity, sequence: 2, relation: 'parent', state: 'available', text: 'parent' }
+  ] }
+  const expected = { ...identity, id: 'card', text: 'visible', truncated: false }
+  expect(contextPreview(result, original)).toEqual(expected)
+  result.items[0] = { ...anchor, state: 'available', text: 'visible', truncated: true }
+  expect(contextPreview(result, expected)).toEqual({ ...expected, truncated: true })
+  for (const state of ['unavailable', 'withheld', 'metadata', 'withdrawn'] as const) {
+    result.items[0] = { ...anchor, state }
+    const flags = state === 'withdrawn' ? { deleted: true as const } : state === 'metadata' ? { retained: 'metadata' as const } : {}
+    expect(contextPreview(result, { ...expected, ...flags, truncated: true })).toEqual({ ...expected, ...flags, text: '' })
+  }
+})
+
+it.each(['full', 'summary'] as const)('truncates %s previews without splitting a surrogate pair', async read => {
+  const { call, append, resolve } = setup()
+  await call('context.subscribe', { ...grant, scope: { read } })
+  const short = '字'.repeat(239)
+  const exact = '字'.repeat(238) + '🌻'
+  await append([message('split', 100, { text: short + '🌻' }), message('exact', 101, { text: exact }),
+    message('whole', 102, { text: exact + '字' })])
+  const { events } = await call('context.events', ref, main)
+  const expected = [{ text: short, truncated: true }, { text: exact, truncated: false }, { text: exact, truncated: true }]
+  expect(events).toMatchObject(expected)
+  for (const [index, event] of events.entries()) {
+    const resolution = await resolve(event.sequence)
+    expect(contextPreview(resolution, event)).toEqual({ ...event, ...expected[index] })
+  }
 })
 
 it.each(['summary', 'metadata'] as const)('uses the exact %s eligibility from events without projecting any bodies', async read => {
@@ -280,37 +364,100 @@ it('keeps an unreadable card separate from real empty text, retained metadata an
   expect(messageParts.mock.calls.map(([event]) => event.id)).toEqual(['card', 'empty'])
 })
 
+it('keeps the original archive readable if the optional reply indexes fail to install', async () => {
+  const { sample, call, append, resolve } = setup()
+  await sample.grant()
+  await call('context.source', { source, enabled: true, retention: 'full' })
+  await call('context.subscribe', { ...grant, ...archive, target: other, scope: { read: 'full', range } })
+  for (const read of ['metadata', 'summary'] as const) {
+    await call('context.subscribe', { ...grant, subscriptionId: read, target: { ...target, spaceId: read }, scope: { read, range } })
+  }
+  const reply = { parentId: 'center', threadId: 'separate-thread' }
+  await append([message('center', 150), message('unrelated', 149), message('shared', 170, reply)])
+  await append([message('personal', 155, reply), message('outside', range.to, reply)], 'personal')
+  const database = new DatabaseSync(sample.path)
+  try {
+    database.exec('DROP INDEX IF EXISTS by_channel_parent; DROP INDEX IF EXISTS by_personal_parent')
+    const execute = DatabaseSync.prototype.exec
+    const attempts: string[] = []
+    const fault = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function(this: DatabaseSync, sql: string) {
+      const index = /CREATE INDEX IF NOT EXISTS by_(channel|personal)_parent/u.exec(sql)
+      if (index) {
+        attempts.push(index[1]!)
+        throw new Error('Index creation failed')
+      }
+      execute.call(this, sql)
+    })
+    try {
+      sample.reopen()
+      expect((await call('context.events', ref, main)).events).toHaveLength(3)
+      await expect(resolve(404)).rejects.toMatchObject(denied)
+      for (const subscriptionId of ['metadata', 'summary']) expect((await resolve(1, { subscriptionId })).items).toHaveLength(1)
+      expect(attempts).toEqual([])
+      expect((await resolve(1)).items.map(item => item.sequence)).toEqual([1, 3])
+      expect(attempts).toEqual(['channel'])
+      expect((await resolve(1, archive)).items.map(item => item.sequence)).toEqual([1, 4, 3])
+      expect((await call('context.events', { ...archive, withContext: true }, main)).contexts).toHaveLength(4)
+      expect(attempts).toEqual(['channel', 'personal'])
+    } finally { fault.mockRestore() }
+    sample.reopen()
+    expect((await resolve(1, archive)).items.map(item => item.sequence)).toEqual([1, 4, 3])
+    const indexes = database.prepare(`SELECT name FROM sqlite_master WHERE type='index'
+      AND name IN ('by_channel_parent','by_personal_parent') ORDER BY name`).all()
+    expect(indexes.map(row => row.name)).toEqual(['by_channel_parent', 'by_personal_parent'])
+  } finally { database.close() }
+})
+
 it('bounds indexed reads and projections as unrelated history grows in both archives', async () => {
   const { sample, call, append, resolve, messageParts } = setup()
   await sample.grant()
   await call('context.subscribe', { ...grant, ...archive, target: other, scope: { read: 'full', range } })
   const threadId = 'root'
   await append([message(threadId, 110), message('reply', 150, { threadId, parentId: threadId }),
-    message('first', 149, { threadId }), message('second', 151, { threadId }), message('third', 153, { threadId }),
+    message('first', 149, { threadId, parentId: 'reply' }), message('second', 151, { threadId: 'new-topic', parentId: 'reply' }),
+    message('third', 153, { parentId: 'reply' }),
     message('center', 160), message('left', 159), message('right', 161), message('early', 158), message('later', 162)])
+  await call('context.review', { ...archive, sequence: 2 }, main)
   const database = new DatabaseSync(sample.path)
   function grow(first: number, last: number) {
     for (const [offset, table] of ['signals', 'personal_signals'].entries()) {
       database.prepare(`WITH RECURSIVE noise(position) AS (VALUES(?) UNION ALL SELECT position+2 FROM noise WHERE position+2<=?)
         INSERT INTO ${table}(seq,source,native,data)
         SELECT position,?,'extra-'||position,json_object('id','extra-'||position,'senderId','author','kind','text',
-          'at',CASE WHEN position%4<2 THEN 150 ELSE 200 END,
-          'threadId',CASE WHEN position%4<2 THEN 'other-topic' ELSE 'root' END,'text','noise') FROM noise`)
+          'at',CASE WHEN position%6<2 THEN 150 WHEN position%6<4 THEN 99 ELSE 200 END,
+          'parentId',CASE WHEN position%6<2 THEN 'other-parent' ELSE 'reply' END,
+          'threadId',CASE WHEN position%6<2 THEN 'other-topic' ELSE 'root' END,'text','noise') FROM noise`)
         .run(first + offset, last, JSON.stringify(source))
     }
   }
   async function observe() {
     const version = database.prepare('PRAGMA data_version').get()
     messageParts.mockClear()
-    const get = vi.spyOn(StatementSync.prototype, 'get')
-    const all = vi.spyOn(StatementSync.prototype, 'all')
-    const start = performance.now()
+    const queries: string[] = []
+    function track(method: 'get' | 'all') {
+      const read = StatementSync.prototype[method]
+      return vi.spyOn(StatementSync.prototype, method).mockImplementation(function(this: StatementSync, ...args: unknown[]) {
+        const result = Reflect.apply(read, this, args)
+        if (/^SELECT\b.*\b(?:personal_)?signals\b/su.test(this.sourceSQL)) queries.push(this.expandedSQL)
+        return result
+      })
+    }
+    const get = track('get')
+    const all = track('all')
     try {
+      const steps: number[] = []
       for (const subscription of [ref, archive]) {
         expect((await resolve(2, subscription)).items.map(item => item.sequence)).toEqual([2, 1, 3, 4, 5])
         expect((await resolve(6, subscription)).items.map(item => item.sequence)).toEqual([6, 7, 8, 9, 10])
+        expect(queries.length).toBeGreaterThan(0)
+        const stats = execFileSync('sqlite3', ['-batch', '-bail', '-readonly', sample.path], {
+          input: '.mode off\n.stats vmstep\n' + queries.join(';\n') + ';\n', encoding: 'utf8'
+        })
+        const counts = Array.from(stats.matchAll(/^VM-steps:\s+(\d+)/gm), match => Number(match[1]))
+        expect(counts).toHaveLength(queries.length)
+        steps.push(counts.reduce((sum, count) => sum + count, 0))
+        queries.length = 0
       }
-      const elapsed = performance.now() - start
       const reads = [...get.mock.results, ...all.mock.results].flatMap(result => result.value ?? [])
       const statements = [...get.mock.contexts, ...all.mock.contexts] as StatementSync[]
       const plans = statements.flatMap(statement =>
@@ -320,20 +467,30 @@ it('bounds indexed reads and projections as unrelated history grows in both arch
       expect(messageParts).toHaveBeenCalledTimes(20)
       const bodies = reads.filter(row => typeof row.data === 'string')
       expect(bodies).toHaveLength(20)
-      return { rows: reads.length, bytes: Buffer.byteLength(JSON.stringify(reads)), projections: messageParts.mock.calls.length, elapsed }
+      return { rows: reads.length, bytes: Buffer.byteLength(JSON.stringify(reads)), projections: messageParts.mock.calls.length,
+        liveSteps: steps[0]!, rangeSteps: steps[1]! }
     } finally {
       get.mockRestore()
       all.mockRestore()
     }
   }
   try {
-    grow(11, 26)
+    grow(10001, 10048)
+    const allocated = () => Number(database.prepare('PRAGMA page_count').get()!.page_count) -
+      Number(database.prepare('PRAGMA freelist_count').get()!.freelist_count)
+    const before = allocated()
+    expect((await resolve(2, archive)).items.map(item => item.sequence)).toEqual([2, 1, 3, 4, 5])
+    const indexBytes = (allocated() - before) * Number(database.prepare('PRAGMA page_size').get()!.page_size)
+    sample.reopen()
+    expect((await call('context.ls', { ...archive, target: other }, main)).subscriptions).toMatchObject([{ reviewed: 2, pending: true }])
     const small = await observe()
-    grow(27, 2058)
+    grow(10049, 12048)
     const large = await observe()
-    console.log(JSON.stringify({ probe: 'mote-context-read', small, large }))
-    expect(large).toEqual({ ...small, elapsed: expect.any(Number) })
+    console.log(JSON.stringify({ probe: 'mote-context-read', indexBytes, small, large }))
+    expect.soft(large.liveSteps).toBeLessThanOrEqual(small.liveSteps * 2)
+    expect.soft(large.rangeSteps).toBeLessThanOrEqual(small.rangeSteps * 2)
+    expect(large).toEqual({ ...small, liveSteps: large.liveSteps, rangeSteps: large.rangeSteps })
     await append([message(threadId, 110, { text: 'changed', updatedAt: 300 })])
-    expect((await resolve(2, archive)).items[1]).toMatchObject({ relation: 'parent', sequence: 2059, text: 'changed' })
+    expect((await resolve(2, archive)).items[1]).toMatchObject({ relation: 'parent', sequence: 12049, text: 'changed' })
   } finally { database.close() }
 })
