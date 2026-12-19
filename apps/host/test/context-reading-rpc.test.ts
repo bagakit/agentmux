@@ -1,10 +1,13 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
 import { connectAgentMuxRpc, AgentMuxControlServer, type UserContextParamsMap, type UserContextPort } from '@agentmux/core'
 import { parseAgentMuxCliInvocation } from '../../../packages/core/src/agentmux-cli-commands.js'
 import { agentMuxModuleSkill } from '../../../packages/core/src/agentmux-cli-module-skills.js'
 import { getAmuxProtocolTemplate } from '../../../packages/core/src/amux-protocol.js'
+import { AgentMuxRpcDispatcher } from '../../../packages/core/src/public-rpc-wire.js'
+import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { fixture, person, ref, source, target } from './helpers/context-heartbeat.js'
 
@@ -75,6 +78,63 @@ it('offers the actual context commands to the heartbeat reader', () => {
   const manual = agentMuxModuleSkill('context')
   for (const command of ['search','resolve','events']) expect(manual).toContain(`amux context ${command} --input`)
   expect(getAmuxProtocolTemplate('mote-task','heartbeat-source')).toContain('withContext:true')
+})
+
+it('opens a saved conversation without search storage and retries only the search setup', async () => {
+  const sample = fixture()
+  await sample.host.owner.call('context.source',{source,enabled:true,retention:'full'},person)
+  sample.batch('original')
+  await sample.host.owner.call('context.collect',{source},person)
+  sample.reopen()
+  const original = DatabaseSync.prototype.exec
+  const fault = vi.spyOn(DatabaseSync.prototype,'exec').mockImplementation(function (this: DatabaseSync, sql) {
+    if (sql.includes('personal_search_updates')) throw new Error('Search storage unavailable')
+    return original.call(this,sql)
+  })
+  const search = () => sample.host.owner.call('context.search',{sources:'all',text:'private'},person)
+  const item = () => sample.host.owner.call('context.item',{source,sequence:1},person)
+  try {
+    expect((await item()).event.text).toBe('private body')
+    await expect(search()).rejects.toThrow()
+    expect((await item()).event.text).toBe('private body')
+  } finally { fault.mockRestore() }
+  expect((await search()).items.map(hit => hit.ref.sequence)).toEqual([1])
+  expect(sample.collect).toHaveBeenCalledOnce()
+})
+
+it('refuses a stale batch member without discarding its independent peer', async () => {
+  const registry = await rpcOwnerFixture(['private'])
+  const sample = fixture()
+  try {
+    await sample.grant()
+    sample.batch('original')
+    await sample.sync()
+    let release!: () => void
+    const ready = new Promise<void>(resolve => { release = resolve })
+    const service = new AgentMuxRpcService({coreClients:registry.coreClients,userContext:sample.host.owner})
+    const original = service.call.bind(service)
+    vi.spyOn(service,'call').mockImplementation(async (method, params, context) => {
+      if (method === 'context.events') {
+        await ready
+        sample.changeMain('other')
+        sample.changeMain('private')
+      }
+      const response = await original(method,params,context)
+      if (method === 'context.resolve') release()
+      return response
+    })
+    const caller = registry.credentials
+    const response = await new AgentMuxRpcDispatcher(service).receive([
+      {jsonrpc:'2.0',id:1,method:'context.resolve',params:{...ref,sequence:1,caller}},
+      {jsonrpc:'2.0',id:2,method:'context.events',params:{...ref,caller}}
+    ],{transport:'unix',signal:new AbortController().signal,stream:false,afterResponse:[],
+      send:vi.fn(),activate:vi.fn(),cancel:async()=>false})
+    expect(response).toMatchObject([
+      {id:1,error:expect.any(Object)},
+      {id:2,result:{events:[{text:'private body'}]}}
+    ])
+    expect(response).not.toContainEqual(expect.objectContaining({id:1,result:expect.anything()}))
+  } finally { await registry.close() }
 })
 
 it('checks the original role, private audience and delivery revision after the Host finishes a read', async () => {
