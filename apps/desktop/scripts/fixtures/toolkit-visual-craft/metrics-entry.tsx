@@ -56,7 +56,15 @@ api.toolkit.observe = (toolId, read) => {
       cachedInputTokens: 48000 + index * 800 + (index * 7 % 11) * 15000,
       ...(coverage === 'timed' && index % 3 && { generationMs: 38500 }),
       outputTokens: 3500 + Math.round(1250 * Math.cos(index * 0.53) + 420 * Math.sin(index * 1.7))
-    }))
+    })).flatMap((bucket, index) => {
+      // Vary report density independently of token rates, preserving each bucket total.
+      const count = 1 + index * 3 % 5
+      return Array.from({ length: count }, (_, i) => {
+        const part = (n: number) => Math.floor(n / count) + Number(i < n % count)
+        return { ...bucket, outputTokens: part(bucket.outputTokens), inputTokens: part(bucket.inputTokens),
+          cachedInputTokens: part(bucket.cachedInputTokens), ...(bucket.generationMs && { generationMs: part(bucket.generationMs) }) }
+      })
+    })
     read({ schema: 'agentmux.toolkit.v1', kind: 'throughput', toolId,
       observation: coverage === 'partial' ? outputThroughput([], now, 0, [], true) : outputThroughput(events, now, 18, ['codex', 'claude'], false) })
   }

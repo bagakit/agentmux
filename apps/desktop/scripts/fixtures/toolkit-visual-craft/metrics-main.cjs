@@ -64,7 +64,9 @@ app.whenReady().then(async () => {
     await waitUntil("document.querySelector('[aria-label=\"Fleet throughput\"] .performance-trend-reader')")
     await capture('toolkit-fleet.png', 1800, 720, 'light', 'fleet')
     assert.deepEqual(await read("Array.from(document.querySelectorAll('.usage-rates meter'), m => [m.value, m.max])"),
-      [[30, 30], [30, 30], [20, 30]], 'Native meters retain the report denominator')
+      [[90, 90], [90, 90], [60, 90]], 'Native meters retain the report denominator')
+    assert.equal(await read("document.querySelectorAll('.performance-trend__reports rect').length"), 30)
+    assert.match(await read("document.querySelector('.fleet-output .performance-trend-detail small').textContent"), /3 reports/)
     const chart = await read("document.querySelector('.fleet-output .performance-trend').getBoundingClientRect().toJSON()")
     win.webContents.sendInputEvent({ type:'mouseMove', x: Math.round(chart.left + chart.width / 60), y: Math.round(chart.bottom - 8) })
     await waitUntil(`document.querySelector('.fleet-output [data-sample-state=preview]')?.textContent.includes('Output 475 tok/s · Input 5,400 tok/s')`)

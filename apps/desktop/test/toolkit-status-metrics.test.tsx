@@ -18,7 +18,7 @@ import { ToolkitStatusBar } from '../src/renderer/src/components/toolkit/Toolkit
 import { ModelUsageChart } from '../src/renderer/src/components/settings/ModelUsageChart'
 import { ExecutorModelUsage } from '../src/renderer/src/components/settings/ExecutorModelUsage'
 import { BuiltinPerformanceSettings } from '../src/renderer/src/components/settings/BuiltinPerformanceSettings'
-import { toolkitSettingsModule } from '../src/renderer/src/components/settings/modules/toolkit'
+import { agentObservationSettingsModule } from '../src/renderer/src/components/settings/modules/toolkit'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { sessionInputOperationResult, unwrapSessionInputOperationResult } from '../src/shared/session-input-result'
@@ -429,10 +429,10 @@ it('save-receipt confirms the first Toolkit save with an explicit Mobile device 
   const save = vi.spyOn(api.config, 'save').mockImplementation(async (next, expected) =>
     unwrapSessionInputOperationResult(await sessionInputOperationResult(() => f.owner.edit(expected, next))))
   useAppStore.setState({ config: f.owner.current, loading: false })
-  const Pane = toolkitSettingsModule.Pane
+  const Pane = agentObservationSettingsModule.Pane
   function Settings() {
     const config = useAppStore(state => state.config)!
-    return <Pane active config={config} toolId={AGENT_OBSERVATION_TOOL_ID} />
+    return <Pane active config={config} />
   }
 
   const server = new AgentMuxControlServer({ socketPath: join(directory, 'control.sock'), coreClients: () => [], toolkit,
@@ -655,6 +655,18 @@ it('separates rolling average, latest and peak output and inspects both series a
   expect(await read('Escape')).toBe('Output 20 tok/s · Input 42 tok/s')
   await show(outputThroughput([...events, { at: 299999, source: 'second', outputTokens: 10 }], 300000, 2, ['codex'], false))
   expect(await read('End')).toBe('Output 21 tok/s · Input ≥42 tok/s')
+  const reports = () => document.querySelector('.performance-trend-detail small')?.textContent
+  expect(reports()).toContain('2 reports')
+  const cells = document.querySelectorAll('.performance-trend__reports rect')
+  const density = (index: number) => Number(cells[index]!.getAttribute('fill-opacity'))
+  expect(cells).toHaveLength(30)
+  expect(density(29)).toBeGreaterThan(density(28))
+  expect(density(28)).toBeGreaterThan(0)
+  expect(density(27)).toBe(0)
+  await read('ArrowLeft')
+  expect(reports()).toContain('1 report')
+  await read('ArrowLeft')
+  expect(reports()).toContain('No reports')
   await show(outputThroughput(events.slice(0, 2), 300000, 2, ['codex'], true))
   expect(rates()).toEqual(['≥0 tok/s', '≥2.33 tok/s', '≥60 tok/s'])
   expect(document.querySelector('.usage-rates')?.textContent).toContain('0 / 2 reports')
@@ -676,7 +688,8 @@ it('keeps fractional rates to scale and never draws a positive bar for a measure
   await dom.render(<FleetOutput sample={sample} metric={fleetMetric('AgentMux', sample)} />)
   expect(Array.from(document.querySelectorAll('.performance-trend-scales span'), el => el.textContent))
     .toEqual(['0.1', '0.05', '0', '0.3', '0'])
-  const bars = document.querySelectorAll('.performance-trend g rect')
+  const bars = document.querySelectorAll('.performance-trend__bars rect')
+  expect(document.querySelector('.performance-trend-detail small')?.textContent).toContain('1 report')
   expect(bars).toHaveLength(1)
   expect(bars[0]?.getAttribute('height')).toBe('16')
   expect(document.querySelector('.performance-trend-detail > span')?.textContent).toBe('Output 0 tok/s · Input 0 tok/s')
