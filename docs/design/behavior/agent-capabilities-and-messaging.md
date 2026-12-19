@@ -268,6 +268,7 @@ Focus 卡片、Agents 列表、Agent Region 的右键与 More 共享同一菜单
 | 动作 | 来源 | 目标与确认方式 |
 | --- | --- | --- |
 | 普通任务（含预设）、读取上下文的自定义指令 | 预设支持一个或多个来源。自定义指令可选单个、多个或两者，未配置时沿用单个 | 交给已有 Agent、新建 Agent 或已确认的 Mote Main，按原输入或创建回执核对 |
+| [带引用的回信摘要](focus-context.md#项目组讨论与建议) | 一份或多份已核实的公开答复，编号和资料范围随本次选择冻结 | 选择可返回原输入回执的已有 Agent 并确认投递。只交付审阅过的资料，不附加整个会话的读取指令 |
 | Take over | 一个 | 选择已有 Agent 或新建 Agent，按[正式接手](session-recovery.md#接手原会话的工作)核对交接与后续动作 |
 | Fork current conversation、原生 Fork 起点的自定义指令 | 一个准确的原生对话 | 由原 Provider 建立分叉，核对分叉与创建结果 |
 | Pass on experience | 一个 | 按[经验审阅与交付](knowledge-workflows.md#agent-工作经验的转正)选择目标、确认提案 |

@@ -75,6 +75,8 @@ An empty successful read supplies no choices. A read error or a mismatched sourc
 
 ### Native request and turn outcomes
 
+The Core read projection `conversationPromptReply` joins a specific prompt input key to a native turn through its original adoption witness or its inspected submission result. Only an unambiguous public final main reply can contribute text. Prompt delivery, idle observations, timestamps and later messages alone cannot establish that link. `rereadConversationReply` can redisplay previously confirmed public text at the same original record and revision when a narrow detail window lacks the input witness. It establishes no new input association. Both projections use existing conversation and submission reads without an additional RPC or CLI operation.
+
 The common outcome contract is `AgentTurnOutcome`, carried as `turnOutcome` on the original native history item or captured timeline item:
 
 ```ts
