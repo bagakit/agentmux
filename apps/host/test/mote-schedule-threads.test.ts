@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
 import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, AgentMuxError, connectAgentMuxRpc } from '@agentmux/core'
@@ -524,12 +525,25 @@ it('coordinates concurrent Host processes without duplicating Thread creation or
       { env: objectCliEnvironment(f.root), timeout: 15_000 })
     const events = () => readFileSync(eventsPath, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as { kind: string })
     const first = child()
-    await vi.waitFor(() => expect(events().filter(item => item.kind === 'launch-start')).toHaveLength(1), { timeout: 4000 })
-    writeFileSync(releaseLaunch, '')
-    await vi.waitFor(() => expect(events().filter(item => item.kind === 'submit-start')).toHaveLength(1), { timeout: 4000 })
-    const second = child()
-    writeFileSync(releaseSubmit, '')
-    const results = await Promise.allSettled([first, second])
+    const children = [first]
+    let exited = false
+    void Promise.allSettled([first]).then(() => { exited = true })
+    const waitForPhase = async (kind: string) => {
+      while (!exited && (!existsSync(eventsPath) || !events().some(event => event.kind === kind))) await delay(25)
+      if (exited) await first
+      expect(events().filter(event => event.kind === kind)).toHaveLength(1)
+    }
+    try {
+      await waitForPhase('launch-start')
+      writeFileSync(releaseLaunch, '')
+      await waitForPhase('submit-start')
+      children.push(child())
+      writeFileSync(releaseSubmit, '')
+    } catch (error) {
+      await Promise.allSettled(children)
+      throw error
+    }
+    const results = await Promise.allSettled(children)
     expect(results.every(result => result.status === 'fulfilled'), JSON.stringify(results)).toBe(true)
     const outputs = results.map(result => result.status === 'fulfilled' ? JSON.parse(result.value.stdout) : null)
     expect(outputs).toHaveLength(2)
