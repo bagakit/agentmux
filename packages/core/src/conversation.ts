@@ -1,15 +1,17 @@
 import { acceptedSnapshots } from './conversation-window-ownership.js'
 import type { ConversationUnit, ConversationWindowSnapshot } from './conversation-changes.js'
 import { routedConversationId } from './conversation-record-location.js'
-import type { AgentConversationRecordSource, ConversationItemRef } from '@agentmux/conversation/records'
+import { agentPromptInputId, type AgentPromptInputKey, type AgentConversationRecordSource, type ConversationItemRef } from '@agentmux/conversation/records'
 export type { AgentConversationRecordSource, ConversationItemRef, ConversationRef } from '@agentmux/conversation/records'
 import { isCompleteConversationRecord, type ConversationProcessHeader, type ConversationDeferredRecord } from './conversation-process-detail.js'
-import type { AgentSessionHistoryContentPart, AgentSessionHistoryItem, AgentSessionHistoryPage, AgentSessionHistorySource, AgentSessionUserMessage, AgentTimelineItem, AgentTimelineSnapshot } from './types.js'
+import { nativeInputSourceId } from './native-input-correlation.js'
+import type { AgentPromptNativeResult, AgentSessionHistoryContentPart, AgentSessionHistoryItem, AgentSessionHistoryPage, AgentSessionHistorySource, AgentSessionUserMessage, AgentTimelineItem, AgentTimelineSnapshot } from './types.js'
 import { projectSessionUserMessages, sessionHistoryTextForReading } from './session-user-messages.js'
 import { isPublicReplyText } from './agent-follow-up-prompts.js'
 import { projectConversationTimeline, projectConversationEventFacts, type ConversationProjectionInput } from './conversation-timeline.js'
 import { inputImagesMatchNative } from './agent-input-resource.js'
-import { conversationCoverageWithDiagnostics, conversationInputKey, conversationInputWitnessKey, conversationRecordId, conversationRecordRole, conversationRecordAuthor, conversationEventPrimary, type ConversationAuthor, type ConversationEvent, type ConversationSourceRecord, type ConversationTimeline } from './conversation-stream.js'
+import { conversationInputAdoptionEdges, conversationInputIdentity, mergeConversationInputAdoptionContexts, conversationRevision,
+  conversationCoverageWithDiagnostics, conversationInputKey, conversationInputWitnessKey, conversationRecordId, conversationRecordRole, conversationRecordAuthor, conversationEventPrimary, type ConversationAuthor, type ConversationEvent, type ConversationSourceRecord, type ConversationTimeline } from './conversation-stream.js'
 export { projectSessionInputs, sessionInputGroupId, sessionInputMailboxAuthor, type SessionInputGroup } from './session-inputs.js'
 export { capturedToolEdit, type ConversationToolEdit } from './conversation-tool-edit.js'
 
@@ -430,3 +432,88 @@ export function completedNativeReply(item: AgentSessionHistoryItem): boolean {
 export { isCompleteConversationRecord } from './conversation-process-detail.js'
 
 export type { ConversationProcessGroup, ConversationGroupEntry, ConversationOutlineRow } from './conversation-outline.js'
+
+// This projection can be passed to another Agent. Missing eligibility is not public.
+function publicFinalReplyText(record: AgentConversationRecord): string | undefined {
+  if (record.original.kind !== 'native' || record.source.kind !== 'native') return
+  const { turnId, messagePhase, questionRequest, turnOutcome } = record.original.item
+  if (!turnId || messagePhase !== 'final' || questionRequest || turnOutcome && turnOutcome.status !== 'completed' ||
+      !isReadableMainTurnReply(record, record.source, turnId)) return
+  const text = record.contentParts.flatMap(part => isPublicReplyText(part) && part.contentEligibility === 'public'
+    ? [sessionHistoryTextForReading(part)] : []).join('\n')
+  return text.trim() ? text : undefined
+}
+
+/** Read a previously confirmed location only. A changed body requires fresh input evidence. */
+export function rereadConversationReply(records: readonly AgentConversationRecord[], ref: ConversationItemRef,
+  revision: string): string | undefined {
+  if (ref.source.kind !== 'native') return
+  const id = conversationRecordId(ref)
+  const matches = records.filter(record => {
+    const original = conversationItemRef(record)
+    return original && conversationRecordId(original) === id
+  })
+  if (matches.length !== 1) return
+  const text = publicFinalReplyText(matches[0]!)
+  return text && conversationRevision([ref, text]) === revision ? text : undefined
+}
+
+/**
+ * Read-only projection of one original prompt in a qualified conversation window.
+ * The optional result must come from that Session's exact submission inspection.
+ * Neither a queue acknowledgement nor adjacency supplies a native turn.
+ */
+export function conversationPromptReply(records: readonly AgentConversationRecord[], key: AgentPromptInputKey, result?: AgentPromptNativeResult) {
+  if (key.kind !== 'prompt') return { state: 'unknown' } as const
+  const session = records.filter(record => record.agentSessionId === key.agentSessionId)
+  const host = session[0]?.sourceHostId
+  if (session.some(record => record.sourceHostId !== host)) return { state: 'ambiguous' } as const
+  const groups = session.map(record => ({ records: record.records ?? [], context: record.event?.inputAdoption }))
+  const facts = conversationInputAdoptionEdges(groups.flatMap(group => group.records), mergeConversationInputAdoptionContexts(groups))
+  const identity = host && conversationInputIdentity(host, key)
+  const witness = identity ? facts.byKey.get(identity)?.[0] : undefined
+  if (identity && (facts.ambiguous.has(identity) || facts.unconfirmedKeys.has(identity) || witness?.contentDiffers)) {
+    return { state: 'ambiguous' } as const
+  }
+  const terminal = result && 'nativeTurnId' in result && result.promptSubmissionId === agentPromptInputId(key) &&
+    result.run.runId === key.expectedRun.runId ? result : undefined
+  const turn = witness?.turnId ?? terminal?.nativeTurnId
+  if (!turn) return { state: 'unknown' } as const
+  const anchor = witness?.record.source
+  const sourceId = anchor?.kind === 'native' ? nativeInputSourceId(anchor) : terminal?.sourceId
+  if (terminal && (terminal.nativeTurnId !== turn || terminal.sourceId !== sourceId ||
+      anchor?.kind === 'native' && anchor.nativeSessionId !== terminal.nativeSessionId)) return { state: 'ambiguous' } as const
+  if (terminal?.state === 'failed' || terminal?.state === 'interrupted') return { state: terminal.state } as const
+  if (!host) return { state: 'unknown' } as const
+
+  const sameTurn = session.filter(record => record.source.kind === 'native' && nativeInputSourceId(record.source) === sourceId &&
+    (!terminal || record.source.nativeSessionId === terminal.nativeSessionId) &&
+    record.original.kind === 'native' && record.original.item.turnId === turn)
+  const other = facts.witnesses.some(fact => fact.turnId === turn && fact.record.hostId === host &&
+    fact.record.agentSessionId === key.agentSessionId && fact.record.source.kind === 'native' &&
+    nativeInputSourceId(fact.record.source) === sourceId && conversationInputWitnessKey(fact) !== identity)
+  if (other || sameTurn.filter(record => record.kind === 'user-message').length > 1 ||
+      sameTurn.some(record => record.event?.inputAdoption?.unconfirmed || record.event?.diagnostics?.some(d =>
+        d.code === 'CONVERSATION_INPUT_ADOPTION_AMBIGUOUS' || d.code === 'CONVERSATION_INPUT_ADOPTION_UNCONFIRMED'))) {
+    return { state: 'ambiguous' } as const
+  }
+  // A terminal receipt may precede its history, or this page may cover another turn.
+  if (!sameTurn.length) return { state: 'unknown' } as const
+  const outcomes = new Set(sameTurn.flatMap(record => record.original.kind === 'native' && record.original.item.turnOutcome
+    ? [record.original.item.turnOutcome.status] : []))
+  if (terminal) outcomes.add(terminal.state)
+  if (outcomes.size > 1) return { state: 'ambiguous' } as const
+  if (outcomes.has('failed')) return { state: 'failed' } as const
+  if (outcomes.has('interrupted')) return { state: 'interrupted' } as const
+
+  const replies = sameTurn.filter(record => record.source.kind === 'native' && isReadableMainTurnReply(record, record.source, turn))
+  const final = replies.filter(record => record.original.kind === 'native' && record.original.item.messagePhase === 'final' &&
+    !record.original.item.questionRequest)
+  if (final.length > 1) return { state: 'ambiguous' } as const
+  const reply = final[0]
+  if (reply?.source.kind === 'native') {
+    const text = publicFinalReplyText(reply)
+    if (text) return { state: 'reply', source: reply.source, text, turnId: turn } as const
+  }
+  return { state: outcomes.size || reply ? 'no-answer' : replies.length ? 'progress' : 'waiting' } as const
+}

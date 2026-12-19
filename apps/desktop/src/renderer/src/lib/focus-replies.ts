@@ -1,0 +1,107 @@
+import { conversationPromptReply, rereadConversationReply, conversationRevision, projectConversationWindow, type ConversationItemRef } from '@agentmux/core/conversation'
+import { mintObjectId } from '@agentmux/core/object-id'
+import { readTemporaryConversation } from '@agentmux/client-ui/read-conversation-frame'
+import { useAppStore } from '../store'
+import { api } from './api'
+import type { FocusContext } from './focus-context'
+import { originalSourceInputOwnerKey } from './original-space-navigation'
+import { selectedAgentSession } from './session-presentation'
+import { queueFocusQuery, type SelectedFocusAgent } from './focus-selection'
+import { recentQueryLimit, type QueryRecipient, type FocusQueryRound, type QueryAddress, type ReplyLocation } from './focus-query-rounds'
+
+export function updateQuery(id: string, change: (round: FocusQueryRound) => FocusQueryRound) {
+  useAppStore.setState(state => {
+    const round = state.focusQueryRounds.find(item => item.id === id)
+    if (!round) return state
+    const next = change(round)
+    return next === round ? state : { focusQueryRounds: state.focusQueryRounds.map(item => item === round ? next : item) }
+  })
+}
+
+export function sendQuery(agents: readonly SelectedFocusAgent[], text: string, sources: readonly FocusContext[],
+  parent: string | undefined, issue: (agent: SelectedFocusAgent, error: unknown) => void) {
+  const inputs = new Map<SelectedFocusAgent, QueryAddress>()
+  const results = queueFocusQuery(agents, text, sources, issue, (agent, input) => inputs.set(agent, input))
+  const recipients = agents.map(agent => {
+    const input = inputs.get(agent)
+    return { agent, receipt: results.get(agent)!, ...(input ? { input } : {}) }
+  })
+  const round = { id: mintObjectId(), createdAt: Date.now(), text, recipients, ...(parent ? { parent } : {}) }
+  useAppStore.setState(state => ({ focusQueryRounds: [round, ...state.focusQueryRounds].slice(0, recentQueryLimit) }))
+  return { round, results }
+}
+
+export type Answer = { state: 'reply'; text: string; location: ReplyLocation }
+export type Reading = Answer | { state: 'queued' | 'waiting' | 'progress' | 'ambiguous' | 'unknown' | 'no-answer' |
+  'failed' | 'interrupted' | 'unavailable' | 'not-queued' | 'checking' }
+
+export function originalAccess(agent: SelectedFocusAgent, sources: readonly FocusContext[]) {
+  if (!agent.source?.runtimeId) return
+  const access = sources.find(c => c.hostId === agent.hostId && c.id === agent.contextId)?.access
+  if (access && access.identity.runtimeId === agent.source.runtimeId && access.identity.agentSessionId === agent.sid &&
+    access.isCurrent?.() !== false) return access
+}
+
+export async function openOriginalReply(agent: SelectedFocusAgent, sources: readonly FocusContext[], record?: ConversationItemRef) {
+  const state = useAppStore.getState()
+  if (agent.source) {
+    const access = originalAccess(agent, sources)
+    if (record && access?.reveal) return access.reveal(record)
+    if (access && !record) { access.open(); return }
+  } else if (agent.sid) {
+    if (record) return state.revealConversationItem(record, agent.hostId)
+    const original = selectedAgentSession(state.sessions, { hostId: agent.hostId, sessionId: agent.sid, presentationSessionId: agent.contextId })
+    if (original && state.focusExecutionSession(original.id)) return
+  }
+  return { kind: 'unavailable', message: 'Open the original Agent to check this reply.' } as const
+}
+
+/** Reads never drive the input queue. Mounted readers must keep their original scoped port. */
+export async function readQueryReply(item: QueryRecipient, sources: readonly FocusContext[], signal: AbortSignal): Promise<Reading> {
+  const { input, agent } = item
+  if (!input || !agent.sid) return { state: item.receipt === 'Not queued' ? 'not-queued' : 'unknown' }
+  const { sid, contextId, hostId, source } = agent
+  const state = useAppStore.getState()
+  const access = originalAccess(agent, sources)
+  const port = source ? access?.conversationPort : api.conversation
+  const reference = source ? access?.conversationReference : { hostId, agentSessionId: sid }
+  if (!port || !reference || reference.agentSessionId !== sid) return { state: 'unavailable' }
+  const session = source ? access?.session : selectedAgentSession(state.sessions, { hostId, sessionId: sid, presentationSessionId: contextId })
+  const key = { kind: 'prompt' as const, agentSessionId: sid, expectedRun: { runId: input.runId }, submissionId: input.operationId }
+  const member = access?.inputTarget, admission = member?.target.expectedAdmission
+  const target = source ? member && admission && member.target.runtimeId === source.runtimeId && member.target.agentSessionId === sid &&
+    member.target.expectedRun.runId === input.runId ? { kind: 'space-member-target' as const,
+      target: { hostId: member.hostId, target: { ...member.target, expectedAdmission: admission } } } : undefined
+    : session?.kind === 'agent' ? session.control : undefined
+  const inspect = async () => {
+    if (!target) return
+    try {
+      const record = await api.sessions.inspectSubmission(target, key)
+      if (record?.agentSessionId === sid && record.run.runId === input.runId && record.admission?.submissionId === input.operationId)
+        return record.nativeResult
+    } catch { /* The original conversation may independently confirm its input. */ }
+  }
+  const [snapshot, result] = await Promise.all([
+    readTemporaryConversation(port, { ...reference, background: true, limit: 48, maxBytes: 256 * 1024,
+      ...(item.reply ? { record: item.reply.record } : { processDetails: 'deferred' }) }, signal, () => {}), inspect()
+  ])
+  signal.throwIfAborted()
+  if (snapshot.hostId !== reference.hostId || snapshot.agentSessionId !== sid || access?.isCurrent?.() === false) return { state: 'unavailable' }
+  const reading = projectConversationWindow(snapshot)
+  const reply = conversationPromptReply(reading.records, key, result)
+  if (reply.state === 'reply') {
+    const record = { hostId: snapshot.sourceHostId, agentSessionId: sid, source: reply.source }
+    return { state: 'reply', text: reply.text, location: { record, revision: conversationRevision([record, reply.text]) } }
+  }
+  if (reply.state === 'unknown' && item.reply) {
+    const text = rereadConversationReply(reading.records, item.reply.record, item.reply.revision)
+    return text ? { state: 'reply', text, location: item.reply } : { state: 'unavailable' }
+  }
+  const unavailable = snapshot.coverage.some(c => c.source.kind === 'native' && c.current === 'unavailable')
+  if (unavailable && (reply.state === 'no-answer' || reply.state === 'unknown')) return { state: 'unavailable' }
+  if (reply.state !== 'unknown') return reply
+  const owner = source?.runtimeId ? originalSourceInputOwnerKey(source.runtimeId, sid) : contextId
+  const entry = useAppStore.getState().agentSteerQueues[owner]?.find(e => e.operationId === input.operationId)
+  if (entry && !entry.archived && !entry.error && !entry.inputReceipt) return { state: 'queued' }
+  return { state: 'unknown' }
+}

@@ -116,6 +116,7 @@ import { fileWorkbenchIdentity } from './lib/file-workbench-state'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { readAgentPromptPreparationWait } from '@agentmux/core/prompt-preparation'
 import { submitWithPreparationRetry, type PromptPreparationRetryProgress } from './lib/prompt-preparation-retry'
+import { restoreFocusQueries, type FocusQueryRound } from './lib/focus-query-rounds'
 import { moteDefaultExecutor, moteDefaultConversation, recentMoteAgentsAfterVisit, restoredRecentMoteAgents, type MoteRecentAgent } from './lib/mote-quick-preferences'
 import { firstMoteAgentScope, establishFirstMoteAgent } from './lib/mote-primary-agent'
 import { showMoteConversation } from './lib/mote-conversation-mode'
@@ -1636,6 +1637,7 @@ export type AppState = GitReadingActions & {
   scratchTopicOrder: string[]
   workspaceAgentOrder: Record<string, string[]>
   setWorkspaceAgentOrder(workspaceId: string, order: readonly string[]): Promise<import('@agentmux/core/control').AgentMuxWorkspaceAgentOrderReport>
+  focusQueryRounds: FocusQueryRound[]
   recentMoteAgents: Record<string, MoteRecentAgent>
   rememberMoteAgent(reference: WorkbenchProjectionSelection): void
   setScratchTopicOrder(order: readonly string[]): void
@@ -5640,6 +5642,7 @@ type PersistedAppState = {
   unclaimedTerminalSessionIds: string[]
   scratchTopicOrder?: string[]
   workspaceAgentOrder?: Record<string, string[]>
+  focusQueryRounds?: FocusQueryRound[]
   recentMoteAgents?: Record<string, MoteRecentAgent>
   noticeReadReceipts?: Record<string, Record<string, string>>
   displacedAgentSessionIds?: string[]
@@ -6014,6 +6017,7 @@ function workbenchSaveSources(state: AppState) {
     // 拖出来的顺序是用户意图，重开应该还在。它只是偏好：恢复时对不上磁盘的条目会被 orderTopics 丢掉。
     scratchTopicOrder: state.scratchTopicOrder,
     workspaceAgentOrder: state.workspaceAgentOrder,
+    focusQueryRounds: state.focusQueryRounds,
     recentMoteAgents: state.recentMoteAgents,
     // Agent 手改名是用户意图，重开要还在。key 是 session id；已消失的 session 留一条死名字无害——
     // 它不投影到任何界面（没有对应 session），随机对象 ID 再次碰撞的概率极低。
@@ -8565,6 +8569,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       save: () => saveWorkbenchSelection(false, false)
     }, { schemaVersion: 5, requestId: mintObjectId(), operation: 'space.agent-order', displayWorkspaceId: workspaceId, order: workspaceAgentOrderMembers(order) })
   },
+  focusQueryRounds: [],
   recentMoteAgents: {},
   rememberMoteAgent(reference) {
     const current = get(), recentMoteAgents = recentMoteAgentsAfterVisit(current, reference)
@@ -18328,7 +18333,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       ? current.config!.appearance.spaceObjectIcons : retainedSpaceIconHandoff)
     state.botTaskSelections = restoredBotTaskSelections(state.botTaskSelections)
     const surveyPages = readSurveyPagePreferences(state.surveyPageReferences)
-    const restored = { ...state, recallCardIntents: restoreRecallCardIntents(state.recallCardIntents), moteMainCreationReferences: restoredMoteMainCreationReferences(state.moteMainCreationReferences), agentLearningReviewDrafts: restoredLearningReviewDrafts(state.agentLearningReviewDrafts), manualConnectionIntents: restoredManualConnectionIntents(state.manualConnectionIntents), manualConnectionSelections: restoredManualConnectionSelections(state.manualConnectionSelections), workspaceAgentOrder: restoreWorkspaceAgentOrder(state.workspaceAgentOrder), moteBotRequests: restoredMoteBotRequests(state.moteBotRequests), connectorRoomIntents: restoredConnectorRoomIntents(state.connectorRoomIntents), connectorRoomDrafts: restoredConnectorRoomDrafts(state.connectorRoomDrafts), connectorServiceIntents: restoredConnectorServiceIntents(state.connectorServiceIntents), mailboxNotificationIntents: restoredMailboxNotificationIntents(state.mailboxNotificationIntents), mailboxNotificationFeedback: current.mailboxNotificationFeedback, mailboxNotificationHistory: current.mailboxNotificationHistory, moteConnectionSaveIntents: restoredMoteConnectionSaveIntents(state.moteConnectionSaveIntents), moteChatIntents: restoredMoteChatIntents(state.moteChatIntents), moteChatHosting: restoredMoteChatHosting(state.moteChatHosting), noteCanvasLayouts: restoreNoteCanvasLayouts(state.noteCanvasLayouts), recentMoteAgents: restoredRecentMoteAgents(state.recentMoteAgents), questionReplies: restoredQuestionReplies(state.questionReplies), capsuleQuestionEditors: restoredCapsuleQuestionEditors(state.capsuleQuestionEditors), goalAgentSelectionDrafts: restoredGoalAgentSelectionDrafts(state.goalAgentSelectionDrafts), goalAgentCreationDrafts: restoredGoalAgentCreationDrafts(state.goalAgentCreationDrafts), goalFiniteStartIntents: restoredGoalFiniteStartIntents(state.goalFiniteStartIntents), agentComposerHistory: restoreComposerHistory(state.agentComposerHistory),
+    const restored = { ...state, recallCardIntents: restoreRecallCardIntents(state.recallCardIntents), moteMainCreationReferences: restoredMoteMainCreationReferences(state.moteMainCreationReferences), agentLearningReviewDrafts: restoredLearningReviewDrafts(state.agentLearningReviewDrafts), manualConnectionIntents: restoredManualConnectionIntents(state.manualConnectionIntents), manualConnectionSelections: restoredManualConnectionSelections(state.manualConnectionSelections), workspaceAgentOrder: restoreWorkspaceAgentOrder(state.workspaceAgentOrder), moteBotRequests: restoredMoteBotRequests(state.moteBotRequests), connectorRoomIntents: restoredConnectorRoomIntents(state.connectorRoomIntents), connectorRoomDrafts: restoredConnectorRoomDrafts(state.connectorRoomDrafts), connectorServiceIntents: restoredConnectorServiceIntents(state.connectorServiceIntents), mailboxNotificationIntents: restoredMailboxNotificationIntents(state.mailboxNotificationIntents), mailboxNotificationFeedback: current.mailboxNotificationFeedback, mailboxNotificationHistory: current.mailboxNotificationHistory, moteConnectionSaveIntents: restoredMoteConnectionSaveIntents(state.moteConnectionSaveIntents), moteChatIntents: restoredMoteChatIntents(state.moteChatIntents), moteChatHosting: restoredMoteChatHosting(state.moteChatHosting), noteCanvasLayouts: restoreNoteCanvasLayouts(state.noteCanvasLayouts), focusQueryRounds: restoreFocusQueries(state.focusQueryRounds), recentMoteAgents: restoredRecentMoteAgents(state.recentMoteAgents), questionReplies: restoredQuestionReplies(state.questionReplies), capsuleQuestionEditors: restoredCapsuleQuestionEditors(state.capsuleQuestionEditors), goalAgentSelectionDrafts: restoredGoalAgentSelectionDrafts(state.goalAgentSelectionDrafts), goalAgentCreationDrafts: restoredGoalAgentCreationDrafts(state.goalAgentCreationDrafts), goalFiniteStartIntents: restoredGoalFiniteStartIntents(state.goalFiniteStartIntents), agentComposerHistory: restoreComposerHistory(state.agentComposerHistory),
       agentComposerHistoryNavigation: adoptingOriginalWorkbench ? current.agentComposerHistoryNavigation : {}, ...restoreSurveyPinPreferences(restoredPinnedItems(state.pinnedItems), state.pinnedItems), surveyProfileView: readSurveyProfileView(state.surveyProfileView).view, surveyProfileViewReadRecovery: readSurveyProfileView(state.surveyProfileView).recovery, surveyPageReferences: surveyPages.references, surveyPageAddedAt: surveyPageTimes(state.surveyPageAddedAt, surveyPages.references), surveyPageReadRecovery: surveyPages.recovery, surveyOrganization: restoreSurveyOrganization(state.surveyOrganization), surveyZoneSelection: restoredSurveySelection(state.surveyZoneSelection), recallZoneSelection: restoredSurveyZoneSelection(state.recallZoneSelection) }
     const next = adoptingOriginalWorkbench ? adoptOriginalWorkbench(restored, current) : restored
     if (next.agentSteerQueues) {

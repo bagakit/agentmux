@@ -9,9 +9,11 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { describeError } from '@agentmux/client-ui/error-presentation'
 import type { FocusContext } from '../lib/focus-context'
-import { copyFocusAgents, focusSelectionReferences, focusRecipients, queueFocusQuery, type QueryReceipt, type SelectedFocusAgent } from '../lib/focus-selection'
+import { copyFocusAgents, focusSelectionReferences, focusRecipients, type QueryReceipt, type SelectedFocusAgent } from '../lib/focus-selection'
 import { DerivedActionPage, restoreDerivedFocus } from './DerivedActionPage'
 import { FocusWorkspaceStage } from './FocusWorkspaceStage'
+import { sendQuery } from '../lib/focus-replies'
+import { FocusReplyPage } from './FocusReplyPage'
 import './agent-task-review.css'
 
 export const QueryIcon = semanticIconComponent('action.send')
@@ -29,6 +31,7 @@ type Draft = {
   agents: Agents
   trigger: HTMLElement | null
   text: string
+  roundId?: string
   results?: Map<SelectedFocusAgent, QueryReceipt>
   issues?: Map<SelectedFocusAgent, string>
 }
@@ -39,9 +42,10 @@ export function FocusSelectionTools({ active, selection, sources, clear, childre
 }) {
   const agents = useMemo(() => focusRecipients(selection), [selection])
   const [draft, setDraft] = useState<Draft>()
+  const [reading, setReading] = useState<string>()
   const [copied, setCopied] = useState<Agents>()
   const bar = useRef<HTMLDivElement>(null)
-  const dismiss = useCallback(() => setDraft(value => value && { ...value, trigger: null }), [])
+  const dismiss = useCallback(() => { setReading(undefined); setDraft(value => value && { ...value, trigger: null }) }, [])
   const actions = useMemo(() => ({
     compose(trigger: HTMLElement | null) {
       setDraft(value => value?.agents === agents ? { ...value, trigger } : { agents, trigger, text: value?.results ? '' : value?.text ?? '' })
@@ -81,15 +85,19 @@ export function FocusSelectionTools({ active, selection, sources, clear, childre
         title="Clear selection · Esc" onClick={clear}><ClearIcon size={13} /></IconButton>
     </div> : null}
     {open && draft ? <FocusWorkspaceStage trigger={open} onNavigateAway={dismiss}>
-      <QueryPage draft={draft} close={dismiss} onEdit={text => setDraft({ agents: draft.agents, trigger: open, text })}
+      {reading ? <FocusReplyPage id={reading} sources={sources} close={() => {
+        dismiss()
+        queueMicrotask(() => open.isConnected && open.focus({ preventScroll: true }))
+      }} /> :
+      <QueryPage draft={draft} close={dismiss} read={setReading} onEdit={text => setDraft({ agents: draft.agents, trigger: open, text })}
         submit={() => {
           const issues = new Map<SelectedFocusAgent, string>()
-          const results = queueFocusQuery(draft.agents, draft.text, sources, (agent, error) => {
+          const { round, results } = sendQuery(draft.agents, draft.text, sources, undefined, (agent, error) => {
             issues.set(agent, describeError(error).message)
             setDraft(current => current?.issues === issues ? { ...current } : current)
           })
-          setDraft({ ...draft, results, issues })
-        }} />
+          setDraft({ ...draft, roundId: round.id, results, issues })
+        }} />}
     </FocusWorkspaceStage> : null}
   </FocusSelectionActions.Provider>
 }
@@ -120,7 +128,8 @@ function SelectionDerive({ selection }: { selection: ReadonlyMap<string, Selecte
     origin={{ trigger: trigger.current, dismiss: () => setOpen(false) }} /> : null}</>
 }
 
-function QueryPage({ draft, onEdit, submit, close }: {
+function QueryPage({ draft, onEdit, submit, read, close }: {
+  read(id: string): void
   draft: Draft; onEdit(text: string): void; submit(): void; close(): void
 }) {
   const { trigger, agents, text, results, issues } = draft
@@ -167,6 +176,7 @@ function QueryPage({ draft, onEdit, submit, close }: {
       </label>
       <div className="derive-recipient__actions">
         {results ? <><Button type="button" onClick={() => onEdit('')}>New query</Button>
+          {draft.roundId ? <Button type="button" onClick={() => read(draft.roundId!)}>View replies</Button> : null}
           <Button type="button" variant="primary" onClick={close}>Done</Button></>
           : <Button type="button" variant="primary" title="Send · ⌘ / Ctrl + Enter" onClick={send} disabled={!text.trim()}>Send to {count}</Button>}
       </div>

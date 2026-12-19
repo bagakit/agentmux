@@ -1,4 +1,5 @@
 import { selectFocusAgent, type SelectedFocusAgent } from '../lib/focus-selection'
+import { FocusReplyHistory } from './FocusReplyPage'
 import { FocusSelectionTools } from './FocusSelectionTools'
 import type { WorkfaceClickTiming } from '../lib/renderer-event-clock'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -905,6 +906,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           {workfaceScan ? <FocusWorkfaceControls value={workfaceFilter} onChange={changeWorkfaceFilter} searchRef={workfaceSearchRef} /> : <>
           <FocusFilters value={filters} onChange={changeFilters} onInspectChange={setInspectingFilters} visible={taskSearchVisible} onClear={clearLocalFilters}
             onHistory={() => search.startHistory()} historyAvailable={Boolean(trimmedQuery)} search={search.field} options={filterOptions} />
+          {!mapMode ? <FocusReplyHistory active={taskScanVisible && documentActive} sources={sourceFacts.contexts} /> : null}
           {!mapMode ? <FocusScanActions active={taskScanVisible} {...orderControls} onRefreshCards={() => setCardOrderRevision(value => value + 1)} onOpenLocation={onSelectLocation} /> : null}
           </>}
         </div>

@@ -53,7 +53,8 @@ export type QueryReceipt = 'Queued' | 'Not queued' | 'Check conversation'
 
 /** One ordinary conversation input per original Agent. Never answer a native question or take a draft. */
 export function queueFocusQuery(agents: readonly SelectedFocusAgent[], text: string, sources: readonly FocusContext[],
-  onIssue: (agent: SelectedFocusAgent, error: unknown) => void) {
+  onIssue: (agent: SelectedFocusAgent, error: unknown) => void,
+  admitted?: (agent: SelectedFocusAgent, address: import('./focus-query-rounds').QueryAddress) => void) {
   const results = new Map<SelectedFocusAgent, QueryReceipt>()
   const mounted = new Map<string, FocusContext>()
   if (agents.some(agent => agent.source)) {
@@ -63,6 +64,7 @@ export function queueFocusQuery(agents: readonly SelectedFocusAgent[], text: str
     const { hostId, contextId, sid, source } = agent
     const state = useAppStore.getState()
     const reject = (error: unknown) => onIssue(agent, error)
+    const capture = (runId: string) => (operationId: string) => admitted?.(agent, { runId, operationId })
     results.set(agent, 'Not queued')
     if (!sid) continue
     try {
@@ -70,14 +72,14 @@ export function queueFocusQuery(agents: readonly SelectedFocusAgent[], text: str
       if (source) {
         const access = mounted.get(focusContextIdentityKey(hostId, contextId))?.access
         const member = access?.inputTarget, session = access?.session
-        if (!member || !source.runtimeId || member.target.runtimeId !== source.runtimeId || member.target.agentSessionId !== sid ||
+        if (!member || access?.isCurrent?.() === false || !source.runtimeId || member.target.runtimeId !== source.runtimeId || member.target.agentSessionId !== sid ||
           session?.kind !== 'agent' || session.control.agentSessionId !== sid || session.control.run.runId !== member.target.expectedRun.runId) continue
         queued = state.send(originalSourceInputOwnerKey(source.runtimeId, sid), text, reject, 'manual', undefined,
-          { taskDelivery: true, originalSession: session, originalMember: member })
+          { taskDelivery: true, onAdmitted: capture(session.control.run.runId), originalSession: session, originalMember: member })
       } else {
         const session = selectedAgentSession(state.sessions, { hostId, sessionId: sid, presentationSessionId: contextId })
         if (!session) continue
-        queued = state.send(session.id, text, reject, 'manual', undefined, { taskDelivery: true })
+        queued = state.send(session.id, text, reject, 'manual', undefined, { taskDelivery: true, onAdmitted: capture(session.control.run.runId) })
       }
       if (queued) results.set(agent, 'Queued')
     } catch (error) {
