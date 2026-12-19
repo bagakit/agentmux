@@ -1,9 +1,13 @@
-import { inputMailboxItemKey, inputMailboxKey, useAgentInputMailbox } from '@agentmux/client-ui/use-agent-input-mailbox'
+import { inputMailboxItemKey, useAgentInputMailbox } from '@agentmux/client-ui/use-agent-input-mailbox'
 import { InputMailboxRecords, inputMailboxPresentation } from '@agentmux/client-ui/components/InputMailboxRecords'
+import { MessageDeliveryFailure } from '@agentmux/client-ui/components/MessageDeliveryFailure'
+import { presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'
 import { MobileDeliveryDetails } from './MobileDeliveryDetails'
 import type { ClientDeliveryDiagnostics } from '@agentmux/client-ui/delivery-diagnostics'
 import type { MobileConversationClient } from './mobile-conversation-client'
-import { projectSessionInputs } from '@agentmux/core/conversation'
+import { projectSessionInputs, sessionInputGroupId } from '@agentmux/core/conversation'
+import { isOriginalInputWaitStopped, originalInputAcceptance, sameOriginalInputWait } from '@agentmux/core/input-receipt-projection'
+import type { AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -23,7 +27,7 @@ const ThemeObjectTerminalIcon = semanticIconComponent('object.terminal')
 
 /** A client presentation of original Core messages and state, never a second mailbox owner. */
 export function MobileMailbox({ client, session, connected, messages, captured, inputs, sourceHostId, platform, describeSpeaker, refresh, terminal,
-  historyScope, readHistory, onHistoryFill, onHistoryCopy, localEntries = [], onHistoryFillLocal, promptAttempts = [], diagnostics, reading, visible = true, onBackChange }: InputHistoryReading & {
+  historyScope, readHistory, onHistoryFill, onHistoryCopy, localEntries = [], onHistoryFillLocal, promptAttempts = [], promptGroupId, diagnostics, reading, visible = true, onBackChange }: InputHistoryReading & {
   client?: MobileConversationClient | null; session: AgentMuxAgentSession | null; connected: boolean; platform: ClientUiPlatform;
   sourceHostId?: string
   describeSpeaker: DescribeSpeaker; refresh(): void; terminal?: () => void
@@ -34,6 +38,7 @@ export function MobileMailbox({ client, session, connected, messages, captured, 
   localEntries?: readonly InputHistoryLocalEntry[]
   onHistoryFillLocal?(entry: InputHistoryLocalEntry): void
   promptAttempts?: readonly [string, PromptAttempt][]
+  promptGroupId?(attempt: PromptAttempt): string | undefined
   diagnostics?: ClientDeliveryDiagnostics
 }) {
   // Hosted reads use the connection's local route; Session.hostId identifies the execution owner.
@@ -132,11 +137,55 @@ export function MobileMailbox({ client, session, connected, messages, captured, 
     {...(message.recordedAt === undefined ? {} : { createdAt: message.recordedAt })} />
   const historyActions = { onRead: readMessage, onFill: (message: AgentSessionUserMessage) => originalAction(message, onHistoryFill),
     onCopy: (message: AgentSessionUserMessage) => originalAction(message, onHistoryCopy) }
-  const recordedKeys = new Set(mailbox.items.map(item => inputMailboxItemKey(session?.hostId ?? '',item)))
-  const localIntents = localEntries.filter(entry => !entry.inputOrigin || !recordedKeys.has(inputMailboxKey(entry.inputOrigin.hostId,entry.inputOrigin.key)))
-  const unrecordedAttempts = promptAttempts.filter(([, attempt]) =>
-    !(attempt.inputReceipt && attempt.originalHostId && recordedKeys.has(inputMailboxKey(attempt.originalHostId, attempt.inputReceipt.key))) &&
-    (attempt.inputReceipt || attempt.logId || attempt.phase !== 'confirmed'))
+  const groupId = promptGroupId ?? ((attempt: PromptAttempt) => mobilePromptInputGroupId(attempt, runtimeId))
+  const journalHost = session && (!sourceHostId || sourceHostId === session.hostId) &&
+    (!history.sourceHostId || history.sourceHostId === session.hostId) ? session.hostId : undefined
+  const recorded = new Map<string, AgentInputMailboxItem>()
+  if (journalHost) for (const item of mailbox.items) {
+    const key = item.kind === 'controlled' ? item.intent.key : item.key
+    recorded.set(sessionInputGroupId(journalHost, key), item)
+  }
+  const localIntents = localEntries.filter(entry => !entry.inputOrigin || !recorded.has(sessionInputGroupId(entry.inputOrigin.hostId, entry.inputOrigin.key)))
+  const stoppedRows = new Map<string, React.ReactNode>()
+  const relatedRecords = (item: AgentInputMailboxItem) => {
+    const key = inputMailboxItemKey(hostId, item)
+    const messages = mailboxGroups.get(key)?.messages.filter(message => !selectedOriginal || !selectedJournalKeys.has(key) || !sameOriginalReading(message, selectedOriginal))
+    return <InputHistoryOriginalRecords messages={messages ?? []} {...historyActions} />
+  }
+  const unrecordedAttempts = promptAttempts.filter(([, attempt]) => {
+    const id = groupId(attempt), item = id && recorded.get(id)
+    if (!item) return attempt.inputReceipt || attempt.logId || attempt.phase !== 'confirmed'
+    if (item.kind !== 'controlled' || item.receipt?.status !== 'waiting' || item.intent.source.kind !== 'prompt' ||
+        originalInputAcceptance(item.receipt, adoptedGroups.has(id))) return false
+    const stop = promptWaitControl(attempt).stopReceipt
+    const receipt = attempt.inputReceipt?.status === 'stopped' && sameOriginalInputWait(item.receipt.ref, attempt.inputReceipt.ref)
+      ? attempt.inputReceipt : item.receipt
+    if (receipt.status !== 'stopped' && !isOriginalInputWaitStopped(receipt, stop)) return false
+    const key = inputMailboxItemKey(hostId, item), view = inputMailboxPresentation(item)
+    const diagnostic = { error: item.failure ?? null, inputReceipt: receipt, inputStopReceipt: stop }
+    const copyText = (text: string) => platform.copyText(text, () => {})
+    stoppedRows.set(key, <li key={key} data-input-mailbox-key={key} data-input-mailbox-kind={item.kind}>
+      <div className="input-history__meta"><span data-mailbox-author>{view.speaker.role === 'human' ? 'Human' : 'Author unknown'}</span><span>{view.source}</span>
+        <span>{presentMessageDeliveryFailure(diagnostic).title}</span><time>{new Date(item.recordedAt).toLocaleString()}</time></div>
+      <p className="input-history__excerpt">{view.text}</p>
+      <details><summary>查看原输入</summary>
+        <ConversationMessage {...reading} compact recordedIdentity detailsOnlyMetadata messageId={key} speaker={view.speaker}
+          content={item.intent.source.prompt} contentBoundary={view.contentBoundary} inputContext={view.inputContext}
+          inputContextSource={view.inputContextSource} {...(view.copyText === undefined ? {} : { copyText: view.copyText })} onCopy={copyText} />
+        <MessageDeliveryFailure compact {...diagnostic} copyText={copyText} />
+        {relatedRecords(item)}
+        <details className="input-mailbox__facts"><summary>原输入身份与回执</summary><pre>{JSON.stringify({ item, stop }, null, 2)}</pre></details>
+      </details>
+    </li>)
+    return false
+  })
+  const state = session?.semanticStatus?.state
+  const stateLabels: Readonly<Record<string, string>> = { working: '执行中', running: '状态未确认', starting: '启动中', waiting: '等待输入', blocked: '需要处理', done: '已完成', error: '出错', exited: '已结束', disconnected: '状态未知' }
+  // Preserve this entry's existing disclosure priority for both visible and spoken status.
+  const presentation = !connected ? { state: 'disconnected', label: '连接中断 · 最近状态保留' } as const
+    : session?.pendingInteraction ? { state: 'waiting', label: '需要回应' } as const
+      : { state: state ?? 'unknown', label: stateLabels[state ?? ''] ?? '状态未知' } as const
+  const { label } = presentation
   return <Dialog.Root open={open} onOpenChange={changeOpen}>
     {trigger}
     <Dialog.Portal container={platform.overlayContainer()}><Dialog.Overlay className="mobile-sheet-backdrop" /><Dialog.Content className="mobile-sheet mobile-message-tools" aria-describedby="mobile-message-tools-description">
@@ -149,7 +198,7 @@ export function MobileMailbox({ client, session, connected, messages, captured, 
             const waiting = attempt.inputReceipt?.control.waiting
             const failure = waiting?.phase === 'native-environment' ? waiting.observation?.failure : waiting?.failure
             const submittingLabel = attempt.manualInput ? '正在保存' : '正在发送'
-            const group = mobilePromptInputGroupId(attempt, runtimeId)
+            const group = groupId(attempt)
             const nativeAdmitted = group !== undefined && adoptedGroups.has(group)
             return <div key={attempt.operationId} className="mobile-message-tools__attempt" data-operation-id={attempt.operationId} data-phase={attempt.phase}>
               <MobileDeliveryDetails body={attempt.draft} error={failure ?? diagnostics?.get(attempt.logId ?? '')?.record.error ?? (attempt.message || undefined)}
@@ -167,16 +216,15 @@ export function MobileMailbox({ client, session, connected, messages, captured, 
         </div> : null}
         <InputMailboxRecords refreshInParent mailbox={matchedMailbox} hostId={hostId} reading={reading}
           inputGroup={item => mailboxGroups.get(inputMailboxItemKey(hostId, item))}
-          onCopy={text => platform.copyText(text, () => {})} renderRelated={item => {
-            const key = inputMailboxItemKey(hostId, item)
-            const messages = mailboxGroups.get(key)?.messages.filter(message => !selectedOriginal || !selectedJournalKeys.has(key) || !sameOriginalReading(message, selectedOriginal))
-            return <InputHistoryOriginalRecords messages={messages ?? []} {...historyActions} />
-          }} renderRecords={records => <InputHistoryList history={groupedHistory} relatedMessages={relatedMessages} nativeAdmitted={adoptedMessages}
+          onCopy={text => platform.copyText(text, () => {})} renderRelated={relatedRecords} renderRecords={rows => {
+            const records = rows.map(row => stoppedRows.has(row.key) ? { ...row, node: stoppedRows.get(row.key) } : row)
+            return <InputHistoryList history={groupedHistory} relatedMessages={relatedMessages} nativeAdmitted={adoptedMessages}
             relatedContent={new Map(selectedOriginal && selectedJournalKeys.size ? [[selectedOriginal.id,
               <ol className="input-history__records" aria-label="这次输入的记录与确认">{records.filter(record => selectedJournalKeys.has(record.key)).map(record => record.node)}</ol>]] : [])}
             onReadingChange={message => setSelection(message ? { scope: historyScope, message } : null)}
             additionalRecords={records.filter(record => !selectedJournalKeys.has(record.key))} localEntries={localIntents}
-            {...(onHistoryFillLocal ? { onFillLocal: onHistoryFillLocal } : {})} {...historyActions} />} />
+            {...(onHistoryFillLocal ? { onFillLocal: onHistoryFillLocal } : {})} {...historyActions} />
+          }} />
       </section>
     </Dialog.Content></Dialog.Portal>
   </Dialog.Root>

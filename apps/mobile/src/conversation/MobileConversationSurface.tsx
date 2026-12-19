@@ -36,7 +36,7 @@ import { ConversationView } from '@agentmux/client-ui/components/ConversationVie
 import type { ConversationMessageProps } from '@agentmux/client-ui/components/ConversationMessage'
 import { createSpeakerResolver, type DescribeSpeaker } from '@agentmux/client-ui/conversation-speaker'
 import { errorMessage } from './delivery'
-import { mobilePromptInputGroupId, type PromptAttempt, type ResponseAttempt } from './local-drafts'
+import type { PromptAttempt, ResponseAttempt } from './local-drafts'
 import { useMobileLocalDrafts } from './local-drafts-owner'
 import type { MobileConnection } from './use-hosted-conversation'
 import { useMobileReadingGesture } from './use-mobile-reading-gesture'
@@ -254,7 +254,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const moteMainIssue = moteDirectAgent ? undefined : mobileMoteMainInputIssue(moteDialogue?.page?.main, moteTarget, agentSessionId, Boolean(moteDialogue?.unavailable))
     ?? ((moteTarget || moteDirectAgent === false) && !moteMain ? '主对话角色还没核对。可以重新核对，或从 Threads 打开之前的 Agent。' : undefined)
   const { draftKey, textDraftKey, draft, attemptKey, attempt, conflicts, available, diagnostics, setDraft, submit, sendBodyOnly, confirmedAttachmentPrompt, promptActions, preparing, preparationIssue, preparationDetail,
-    historyLocalEntries, retainedAttempts, sessionAttempts, promptWasRefused, hasAnyPreparation, isDispatchedPrompt, cancelPreparation } = useMobilePromptController({ local, textDraft: composer?.text,
+    historyLocalEntries, promptGroupId, retainedAttempts, sessionAttempts, promptWasRefused, hasAnyPreparation, isDispatchedPrompt, cancelPreparation } = useMobilePromptController({ local, textDraft: composer?.text,
       isTextTargetCurrent: composer ? () => composer.sourceCurrent(composerSource) : undefined,
       client, agentSessionId, draftScope, moteSource, moteMain, ...(moteThreadClient ? { moteThreadClient } : {}), moteMainIssue, moteDirectAgent, onRolloverRequired: onMoteRolloverRequired, threadNavigationRevision: moteThreadNavigationRevision, ...(onMoteThreadSetup ? { onThreadSetup: onMoteThreadSetup } : {}),
       session: conversationStatus.session, sessionState: conversationStatus.metadata.state, timeline: reading.timeline, connection, disconnected: reading.disconnected, visible, refresh: reading.refresh })
@@ -599,7 +599,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     return new Set(groups.filter(group => group.nativeAdmitted).map(group => group.id))
   }, [hasAttempts, currentPage, agentSessionId, reading.projection?.inputs, reading.projection?.timeline.reference?.hostId, mailboxMessages])
   const representedByConversation = (original: PromptAttempt) => {
-    const groupId = mobilePromptInputGroupId(original, runtimeId)
+    const groupId = promptGroupId(original)
     return groupId !== undefined && adoptedGroups.has(groupId) && originalInputAcceptance(original.inputReceipt, true) !== undefined
   }
   const visibleRetainedAttempts = retainedAttempts.filter(([, original]) => !representedByConversation(original))
@@ -654,6 +654,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     })
     const checkOnly = originalPromptNeedsCheck(original)
     const retry = accepted || original.phase === 'confirmed' || checkOnly || !actions.canContinue ? undefined : () => { clearDismissedForOperation(); void actions.retry() }
+    const wakeThread = original.mainThread && canStop && receipt?.continuation !== 'continue-handoff' ? retry : undefined
     const controlledInput = Boolean(original.mainThread && receipt || original.manualInput && (receipt || original.phase === 'sending' || checkOnly))
     const log = original.logId ? diagnostics.get(original.logId) : undefined
     const diagnostic = { error: failure ?? log?.record.error ?? (original.message || undefined), logId: original.logId, log,
@@ -673,16 +674,17 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           className="mobile-send-status" key={key} data-phase={original.phase} data-manual={Boolean(original.manualInput) || undefined} data-retained={key !== attemptKey || undefined}
           data-original-operation={original.operationId} aria-live="polite">
           {(actions.cancelRetry || actions.cancelStop) && <div className="mobile-send-status__actions">
-            {actions.cancelRetry && <button type="button" onClick={actions.cancelRetry}>{checkOnly ? '取消核对' : '取消未发起的重试'}</button>}
-            {actions.cancelStop && <button type="button" onClick={actions.cancelStop}>取消未发起的停止</button>}
+            {actions.cancelRetry && <button type="button" onClick={actions.cancelRetry.run}>{actions.cancelRetry.label}</button>}
+            {actions.cancelStop && <button type="button" onClick={actions.cancelStop.run}>{actions.cancelStop.label}</button>}
           </div>}
           {controlledInput ? <>
             {original.phase === 'sending' && !original.inputReceipt ? <p role="status">正在保存这条消息…</p>
               : original.phase === 'confirmed' && !original.inputReceipt ? <p role="status">之前的输入已送达，最新状态还没读到。这不代表任务已完成。</p>
               : <MobileDeliveryDetails key={original.operationId} actionKey={actions.selection} body={original.draft} {...diagnostic}
-                onRetry={actions.stopped ? undefined : retry}
+                onRetry={actions.stopped || wakeThread ? undefined : retry}
                 originalActions={<>
                   {actions.stopped && retry ? <button type="button" onClick={retry}>恢复原投递</button> : null}
+                  {wakeThread ? <button type="button" onClick={wakeThread}>接回原等待</button> : null}
                   {original.mainThread ? <button type="button" onClick={() => { void actions.check() }}>核对主对话消息</button> : null}
                   {checkOnly ? <button type="button" onClick={() => { void actions.check() }}>核对原输入</button> : null}
                   {canStop ? <button type="button" onClick={() => { void actions.stop() }}>
@@ -730,7 +732,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       {...(reading.projection?.timeline.reference?.hostId ? { sourceHostId: reading.projection.timeline.reference.hostId } : {})}
       refresh={() => { void reading.refresh() }} historyScope={historyScope} readHistory={readInputHistory} visible={visible}
       onHistoryFill={fillHistoryMessage} onHistoryCopy={copyHistoryMessage} localEntries={historyLocalEntries}
-      promptAttempts={sessionAttempts} diagnostics={diagnostics}
+      promptAttempts={sessionAttempts} promptGroupId={promptGroupId} diagnostics={diagnostics}
       onHistoryFillLocal={entry => {
         if (currentHistory.current.scope !== historyScope || current.current.client !== client || current.current.agentSessionId !== agentSessionId)
           throw new Error('已切换 Agent，当前草稿没有改变。')

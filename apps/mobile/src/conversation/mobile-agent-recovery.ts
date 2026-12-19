@@ -46,12 +46,15 @@ export async function recoverMobileAgent({ client, agentSessionId, expectedHostI
   if (!flight) { flight = new Set(); flights.set(client, flight) }
   if (flight.has(agentSessionId)) return
   flight.add(agentSessionId); notifyFlight(client, agentSessionId)
-  const owner = getDeviceWorkface(), recordId = owner.recordIdentity()
+  const owner = getDeviceWorkface(), { recordId, host } = owner.snapshotIdentity()
   const runtime = client.runtimeOwnerIdentity?.()
-  const scope = { runtimeId: runtime?.runtimeId, deviceHostId: owner.snapshot().record.host?.hostId ?? null }
-  const unchanged = () => isCurrent() && owner.recordIdentity() === recordId && client.runtimeOwnerIdentity?.()?.runtimeId === scope.runtimeId &&
-    (!main || client.runtimeOwnerIdentity?.()?.ownerInstanceId === runtime?.ownerInstanceId) &&
-    (owner.snapshot().record.host?.hostId ?? null) === scope.deviceHostId
+  const scope = { runtimeId: runtime?.runtimeId, deviceHostId: host?.hostId ?? null }
+  const unchanged = () => {
+    if (!isCurrent()) return false
+    const device = owner.snapshotIdentity(), current = client.runtimeOwnerIdentity?.()
+    return device.recordId === recordId && (device.host?.hostId ?? null) === scope.deviceHostId &&
+      current?.runtimeId === scope.runtimeId && (!main || current?.ownerInstanceId === runtime?.ownerInstanceId)
+  }
   const pending = pendingMobileAgentRecovery(client, agentSessionId)
   const action = mode === 'open' ? pending ? 'inspect' : 'new' : mode
   let intent: MobileAgentResumeIntent | undefined = pending
