@@ -1,4 +1,5 @@
 import { mintObjectId } from '@agentmux/core/object-id'
+import { isAutomationTime } from '@agentmux/automation'
 import { agentPromptInputId } from '@agentmux/core/prompt-condition'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import { moteScheduleInputOperationId, scheduleDefinitionPrompt, validateScheduleRpcResult, type MoteWorkPublication, type ScheduleHistoryEntry } from '@agentmux/core/schedule-rpc'
@@ -17,6 +18,9 @@ import { describeContinuousProgressDecision } from './ContinuousProgressPanel'
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const HeartbeatIcon = semanticIconComponent('object.heartbeat')
 const ScheduleIcon = semanticIconComponent('object.schedule')
+function scheduleTime(at: number, format: Intl.DateTimeFormat) {
+  return isAutomationTime(at) ? <time dateTime={new Date(at).toISOString()}>{format.format(at)}</time> : 'Time unavailable'
+}
 export function scheduleRuleLabel(schedule: Pick<ContinuousProgressLoop, 'everyMs' | 'calendar' | 'afterMs'>): string {
   if (schedule.everyMs !== undefined) {
     if (schedule.everyMs === 86_400_000) return 'Every day'
@@ -31,7 +35,7 @@ export function scheduleRuleLabel(schedule: Pick<ContinuousProgressLoop, 'everyM
 }
 export function scheduleStateLabel(schedule: ContinuousProgressLoop, now: number): string {
   return schedule.lastOutcome === 'unknown' ? 'Delivery unconfirmed' : schedule.status === 'stopped' ? 'Ended'
-    : schedule.status === 'paused' ? 'Paused' : schedule.nextCheckAt <= now ? 'Due' : 'Active'
+    : schedule.status === 'paused' ? 'Paused' : isAutomationTime(schedule.nextCheckAt) && schedule.nextCheckAt <= now ? 'Due' : 'Active'
 }
 export function scheduleDisplayTitle(schedule: ContinuousProgressLoop, at = schedule.nextCheckAt, original?: string): string {
   return schedule.subscription?.definition.title ?? (original ?? scheduleDefinitionPrompt(schedule, at)).trim().split('\n')[0]!
@@ -117,13 +121,13 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
   const occurrence = useThreadOccurrence(schedule)
   const entry = occurrence?.entry
   const thread = work?.kind === 'internal' && !occurrence ? schedule.lastMotePublication : undefined
-  const date = formats.short.format(at)
+  const date = scheduleTime(at, formats.short)
   const phase = entry ? deliveryLabel(entry.delivery) : scheduleStateLabel(schedule, now)
   const unconfirmed = entry ? entry.delivery === 'unconfirmed' : schedule.lastOutcome === 'unknown'
   const nextLabel = phase === 'Active' ? 'Next planned' : phase === 'Due' ? 'Due since' : 'Original due'
   const Icon = heartbeat ? HeartbeatIcon : ScheduleIcon
   const remaining = Math.ceil((schedule.nextCheckAt - now) / 1000)
-  const relative = remaining <= 0 ? 'Due' : remaining < 60 ? remaining + 's left' : remaining < 3600 ? Math.ceil(remaining / 60) + 'm left' : Math.ceil(remaining / 3600) + 'h left'
+  const relative = !isAutomationTime(at) ? 'Time unavailable' : remaining <= 0 ? 'Due' : remaining < 60 ? remaining + 's left' : remaining < 3600 ? Math.ceil(remaining / 60) + 'm left' : Math.ceil(remaining / 3600) + 'h left'
   const cadence = schedule.afterMs === undefined ? scheduleRuleLabel(schedule).split(' · ')[0] : 'Countdown' + (phase === 'Active' ? ' · ' + relative : '')
   const mutate = (action: 'pause' | 'resume' | 'cancel') => void operation.perform({ action,
     params: { scheduleId: schedule.loopId, expectedRevision: schedule.revision!, operationId: mintObjectId() } })
@@ -139,7 +143,7 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
     <div className="schedule-arrangement__overview">
       {!calendarSummary ? <>
         {quickActions ? <p className="schedule-arrangement__message">{prompt.split('\n')[0]}</p> : null}
-        <div className="schedule-arrangement__when"><time dateTime={new Date(at).toISOString()}>{date}</time><span className={quickActions ? 'automation-state' : undefined} data-state={unconfirmed ? 'unconfirmed' : schedule.status}>{phase}</span></div>
+        <div className="schedule-arrangement__when">{date}<span className={quickActions ? 'automation-state' : undefined} data-state={unconfirmed ? 'unconfirmed' : schedule.status}>{phase}</span></div>
         {!quickActions ? <p className="schedule-arrangement__message">{prompt.split('\n')[0]}</p> : null}
       </> : <div className="schedule-arrangement__heading">
         <span className="schedule-arrangement__mark"><Icon size={14} aria-hidden /></span>
@@ -154,8 +158,8 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
           {phase !== 'Active' && phase !== 'Due' ? <span className="schedule-arrangement__state">{phase}</span> : null}
         </div> : null}
         <dl className="schedule-arrangement__times">
-          {!occurrence && <div><dt>{work && work.kind !== 'internal' ? 'Last assignment published' : 'Last input accepted'}</dt><dd>{schedule.lastOccurrenceAt === undefined ? '—' : <time dateTime={new Date(schedule.lastOccurrenceAt).toISOString()}>{formats.short.format(schedule.lastOccurrenceAt)}</time>}</dd></div>}
-          {occurrence || schedule.status !== 'stopped' ? <div><dt>{nextLabel}</dt><dd><time dateTime={new Date(at).toISOString()}>{date}</time></dd></div> : null}
+          {!occurrence && <div><dt>{work && work.kind !== 'internal' ? 'Last assignment published' : 'Last input accepted'}</dt><dd>{schedule.lastOccurrenceAt === undefined ? '—' : scheduleTime(schedule.lastOccurrenceAt, formats.short)}</dd></div>}
+          {occurrence || schedule.status !== 'stopped' ? <div><dt>{nextLabel}</dt><dd>{date}</dd></div> : null}
         </dl>
       </> : null}
       {quickActions && schedule.status !== 'stopped' ? <button type="button" className="automation-button schedule-arrangement__toggle" disabled={operation.busy || !!operation.pending || schedule.revision === undefined} onClick={() => mutate(schedule.status === 'active' ? 'pause' : 'resume')}>{schedule.status === 'active' ? 'Pause' : 'Resume'}</button> : null}
@@ -165,7 +169,7 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
     <details className="schedule-arrangement__details" onToggle={event => setDetailsOpen(event.currentTarget.open)}>
       <summary>Details and controls</summary>
       {occurrence && <section className="schedule-result-panel" aria-label="Original Thread occurrence">
-        <strong>Original due · <time dateTime={new Date(at).toISOString()}>{formats.full.format(at)}</time></strong>
+        <strong>Original due · {scheduleTime(at, formats.full)}</strong>
         <p role="status">{entry ? `${deliveryLabel(entry.delivery)} · ${turnLabel(entry.nativeResult.state) ?? 'Agent turn unconfirmed'}`
           : 'Check the input receipt without resending the message.'}</p>
         <dl className="schedule-arrangement__identity">
@@ -197,7 +201,7 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
       {calendarSummary || quickActions || prompt.includes('\n') ? <p className="calendar-schedules__context">{prompt}</p> : null}
       {occurrence && schedule.status !== 'active' && <p>{schedule.status === 'stopped' ? 'Arrangement stopped' : 'Arrangement paused'}</p>}
       {(!occurrence || calendarSummary) && <p>{scheduleRuleLabel(schedule)}</p>}
-      {!occurrence && (!calendarSummary || schedule.status === 'stopped') ? <p>{schedule.status === 'active' ? 'Next due' : 'Original due'} · <time dateTime={new Date(schedule.nextCheckAt).toISOString()}>{formats.full.format(schedule.nextCheckAt)}</time></p> : null}
+      {!occurrence && (!calendarSummary || schedule.status === 'stopped') ? <p>{schedule.status === 'active' ? 'Next due' : 'Original due'} · {scheduleTime(at, formats.full)}</p> : null}
       {schedule.checkIn ? <><p>Quiet follow-up · {schedule.checkIn.quiet.start}–{schedule.checkIn.quiet.end} quiet · at least {schedule.checkIn.silenceMs / 3600000}h silence · {schedule.checkIn.minIntervalMs / 3600000}h between attempts · {schedule.checkIn.dailyBudget} per local day</p>
         {schedule.checkInState?.unanswered ? <p>{schedule.lastOutcome === 'sent' ? 'Waiting for your next confirmed reply.' : 'Previous follow-up is unconfirmed. Reconcile its original operation.'}</p> : null}
         {schedule.checkInState?.budgetDate ? <p>{schedule.checkInState.budgetUsed} attempt used on {schedule.checkInState.budgetDate}.</p> : null}</> : null}
