@@ -226,7 +226,7 @@ Capsule 使用指南建议 Agent 为对话内嵌的新页面显式选择注入�
 
 共享阅读通过窄 host adapter 呈现，不持页面事实或第二份 Browser／交互账本。外部原生 Channel 卡片按本平台实际能力保原文和引用，不因协议或 skill 获得网页执行能力。公开查询和打开复用 `capsule.inspect`／`capsule.open`，服务、模式、授权和操作查询合同保持。
 
-## Browser 与 Toolkit Library 联动
+## Browser 与 Toolkit 联动
 
 Capsule 的日常闭环是：Agent 生成或更新页面，经 Capsule owner 取得原页面 ID 和发布回执；可由 Toolkit 的真实执行结果提供该对象引用；人或 Agent 打开／定位同一页面，在已授权模式下查看并交互；可信输入 owner 将人的明确答复交给原准确 Agent，结果沿原 operation 核对。每一阶段保留原对象和来源，不以端口 URL 或显示文字接成另一条链。
 
@@ -239,9 +239,9 @@ Capsule 的日常闭环是：Agent 生成或更新页面，经 Capsule owner 取
 - Browser 恢复记录保留原 Capsule 引用及 Browser／Region 关系，恢复时先确认页面和本次实际模式，再取得当前服务。普通网页与现有[本地文件预览](files-and-git.md#本地链接的真实格式预览与二进制保全)继续沿各自原入口；本地 URL、相似样式或页面脚本不能自行升级为 Capsule 或获得注入通道。
 - 关闭或释放 Browser 仅改变展示／原生资源，Capsule 内容与未完成交互保留。注入通道跟随准确页面、当前文档和已确认授权，导航到其他内容不得沿用原通道；原有 in-flight／unknown 操作仍沿原身份可核对，不重放。
 
-### Toolkit Library 只传递真实结果与对象引用
+### Toolkit 只传递真实结果与对象引用
 
-产品中的工具库名称为 **Toolkit Library**。Capsule 联动复用[Toolkit 原配置、执行和机器结果通道](settings-and-observation.md#toolkit-与官方-performance-工具)：机器结果沿真实 `toolId`、`executionId` 和已确认结果来源声明稳定 Capsule 对象引用，不从终端文本、标题、普通 URL 或文案正则推断页面登记与来源。
+Capsule 联动复用[Toolkit 原配置、执行和机器结果通道](settings-and-observation.md#toolkit-与官方-performance-工具)：机器结果沿真实 `toolId`、`executionId` 和已确认结果来源声明稳定 Capsule 对象引用，不从终端文本、标题、普通 URL 或文案正则推断页面登记与来源。
 
 工具结果提供打开、定位已有展示及复制 Capsule 链接的准确动作，复用同一 Browser 路径；不为工具结果建立 iframe／URL 预览服务或另一份页面生命周期。工具定义、执行、结果、Capsule 发布和 Browser 可见性分别成立：工具退出成功不证明页面发布或展示成功，页面可用也不改写原执行结果。新的执行结果不冒认上次页面或抢走用户正在阅读的原页面；仅准确来源声明关联时才更新相应引用。
 

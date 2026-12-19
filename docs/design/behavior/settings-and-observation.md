@@ -74,7 +74,7 @@ Prompts 保持原库身份、编辑器实例、保存与公共资源接口。Goa
 
 ### Automation 设置分组
 
-Automation 归入 Infra。Schedules 配置新安排的默认时区，具体时间规则由原目标的安排入口管理。列表读取期间，若已知安排均收到更新的操作回执，旧首页查询失败不覆盖这些确认。其他安排、续页或后续独立查询仍有缺口时，保留已确认行并提示重试。Hooks 按本机 Mote Home 展示已授权来源和对应的事件开关，只改变这个来源的触发规则。授权或撤销访问仍在 Human Context，已有订阅沿 Mote 下的 Agent Context 查看。未授权时提供授权入口，读取失败时允许原地重试。事件含义与记录范围见[Mote 安排日历](motes-and-coordination.md#mote-安排日历)。Agent CLI 的[受管 Hooks](agent-hooks.md)仍由 Provider 配置。
+Automation 是 Toolkit 下的设置分支，原页面地址和保存范围不变。Schedules 配置新安排的默认时区，具体时间规则由原目标的安排入口管理。列表读取期间，若已知安排均收到更新的操作回执，旧首页查询失败不覆盖这些确认。其他安排、续页或后续独立查询仍有缺口时，保留已确认行并提示重试。Hooks 按本机 Mote Home 展示已授权来源和对应的事件开关，只改变这个来源的触发规则。授权或撤销访问仍在 Human Context，已有订阅沿 Mote 下的 Agent Context 查看。未授权时提供授权入口，读取失败时允许原地重试。事件含义与记录范围见[Mote 安排日历](motes-and-coordination.md#mote-安排日历)。Agent CLI 的[受管 Hooks](agent-hooks.md)仍由 Provider 配置。
 
 Continuous Progress 设置新任务的默认周期和 Prompt。Continuation 管理恢复后的自动续行。Check-in 设置 quiet follow-up 的静默时段、沉默时长、最小间隔和每日预算。恢复续行复用原 continuity 字段及固定续行正文；恢复方式、时机、失败重试和同操作复查仍归 Session recovery，两页各自只保存所编辑字段，不能用陈旧整份 policy 覆盖另一页。新建任务默认值只在新表单／新目标初始化时消费，不重写已编辑草稿或既有任务；保存不创建、启用、暂停、停止任务，也不发送输入。准确 Agent 的任务创建、周期／Prompt、日历、来源绑定和生命周期动作仍归 Progress。A2A 引用通知继续归 A2A，不收入 Automation；Browser 等其他领域的自动化也不归本组。
 
@@ -195,7 +195,7 @@ Runs 列表由准确 Host／Run 引用关联原 Session，展示既有 Agent 名
 
 Toolkit 是用户可自行扩展的工具集：每个工具配置脚本、图标与交互动作，hover 能看执行结果与动作，配置和操作也能通过 CLI 完成；Agent 任务与定时执行属于目标范围，交付前不显示为可用能力。Settings 的唯一普通入口位于左侧功能导航末端，使用同一设置导航 owner；打开或再次点击收起既有设置面，不改变当前工作面选中状态、原输入或工作面。Toolkit 仍与左侧功能区分开，位于右侧 utilities group，默认由右向左增长，Performance 位于右端工具位；快捷键帮助与状态提醒留在右侧、位于 Toolkit 左侧。Settings 不留第二个右侧入口；不把设置开合伪装成主工作面选中。摆放方向不改变文字方向、原焦点、原生 Tab / Shift+Tab 与输入语义，不新增排序配置、registry 或 RTL 文本。UI 与 CLI 使用同一配置、执行与结果 owner；普通工具的保存与加载触发沿下文统一自动运行合同，只读查看不隐含执行或开启定时任务，声明后的可见求值沿下文[《Toolkit 展示时求值》](#toolkit-展示时求值)，显式 TUI 模式的加载启动沿[《TUI Toolkit》](#tui-toolkit)。未交付触发能力须明确其实际范围。
 
-Desktop Toolkit Library 管理桌面工具入口。`toolkit ls` 发现公开 Toolkit 服务提供的 Performance、Phone connection、Agent observation 和用户工具。Agent observation 通过 `toolkit inspect builtin:agent-observation` 和 `toolkit watch builtin:agent-observation` 提供本机输出汇总，配置归[底栏指标](#toolkit-底栏指标)。
+设置中的 Toolkit 直接提供 Performance、Mobile connection、Agent observation、[Automation](#automation-设置分组) 和 Custom。前三项分别管理自己的显示偏好，底栏配置动作直达对应页面。Custom 只管理用户脚本、TUI 和本地包，跨页保留原编辑对象和未保存内容。Automation 沿用原管理窗与执行入口，不注册为脚本。`toolkit ls` 发现公开 Toolkit 服务提供的 Performance、Phone connection、Agent observation 和用户工具。Agent observation 通过 `toolkit inspect builtin:agent-observation` 和 `toolkit watch builtin:agent-observation` 提供本机输出汇总，配置归[底栏指标](#toolkit-底栏指标)。
 
 Performance 的工具 ID 为 `performance`。脚本随产品发布并可查看，内置身份与脚本内容由产品维护。公开 `toolkit` 和桌面面板复用同一脚本执行与回执，面板指标只来自该观察结果。官方脚本消费[原始指标](#资源观察诊断与释放)。工具启用、指标和入口样式可配置，浮窗可切换显示布局。
 
@@ -241,9 +241,9 @@ GUI 与公开 Toolkit 创建、更新、安装共用原配置 owner 的目录解
 
 **预装工具仍由用户管理**
 
-- 内置与 Custom 工具在同一层级按来源分组。Auth / Account usage 是预装的普通 Custom 工具。首次安装和已有用户的一次预装都由原配置 owner 记录，不凭空列表猜安装或删除历史。启动与升级保留后续编辑、删除及其他工具，不覆盖、重复添加或复活配置。
+- Auth / Account usage 是预装的普通 Custom 工具。首次安装和已有用户的一次预装都由原配置 owner 记录，不凭空列表猜安装或删除历史。启动与升级保留后续编辑、删除及其他工具，不覆盖、重复添加或复活配置。
 - 预装交付独立本地目录、可编辑源码和普通包引用，完成后直接在 Custom 中可见，无需采用模板。名称、图标、源码与动作由包文件定义。启用、显示、固定工作目录及运行参数在原配置中保存，底栏遵循本地显示选择。
-- 执行读取当前包文件。账户观察业务归用户脚本，用户可完全改变用途。产品只提供通用加载、配置、执行和结果，不在 Renderer 固定第二份账户对象。编辑器、列表和结果都标清 Custom。Performance 仍在内置组可达，保留不可编辑身份及可写显示配置。
+- 执行读取当前包文件。账户观察业务归用户脚本，用户可完全改变用途。产品只提供通用加载、配置、执行和结果，不在 Renderer 固定第二份账户对象。编辑器、列表和结果都标清 Custom。Performance 在独立设置页可达，保留不可编辑身份及可写显示配置。
 - 检索、预装、查看源码、保存与默认订阅不执行账户查询。未声明展示入口时 hover 只读。目标未配置时在原工具处说明，不凭检索词猜账户或鉴权结果。
 - 明确指定的工具必须精确直达。缺失时不替换成其他工具。切换保留草稿，明确取消新建只撤回该工具草稿。删除或取消末个用户工具时回到自定义创建空态。
 
@@ -275,7 +275,7 @@ Toolkit 的 Desktop IPC 是原 Workbench 的本地用户通道。执行、配置
 
 ### Toolkit 底栏指标
 
-Toolkit 可在底栏原图标旁显示短指标。Toolkit Library 保存显示选择。Performance、Phone connection 和自定义工具的底栏指标默认关闭，已有 icon／label 设置保留。Agent observation 始终可在 Built-in 中找到，默认显示全机所有受支持来源，保留明确关闭的选择。
+Toolkit 可在底栏原图标旁显示短指标。各工具的设置页保存显示选择。Performance、Phone connection 和自定义工具的底栏指标默认关闭，已有 icon／label 设置保留。Agent observation 始终可在 Toolkit 中找到，默认显示全机所有受支持来源，保留明确关闭的选择。
 
 Phone connection 的设备数开关由原设置 owner 保存，底栏直接消费该偏好。切换设备数显示保留官方脚本定义、执行 revision 与原回执。已确认的保存沿[保存合同](persistence.md#保存合同)返回，Toolkit 的结果刷新有自己的观察回执。
 
@@ -355,7 +355,7 @@ inline 工具和本地包可选择声明独立、可重复求值的展示入口�
 
 展示求值复用原 Toolkit owner 的 Runtime 执行与恢复算法，分别保留展示与普通 run/action 的目标、版本、准入、执行身份、状态、时间及有限最近确认结果，不建立第二 Runtime、Renderer runner 或结果历史库。任何一边成功不结算另一边的 unknown，旧 action 未确认不阻挡独立展示，展示缺测也不封闭普通动作。求值期间或失败保留旧展示及原时间，版本／目标改变后旧值只作明确历史；必要在途身份、原快照与终局确认沿既有持久／恢复合同保全，不能因展示缓存被释放而遗失原 Run。
 
-Phone connection 在 Built-in 库中管理，默认显示在右下角工具区，并可保存启用及 icon／label 呈现配置。手机工具以随应用交付的 manifest、入口脚本、展示入口和具名动作注册为只读官方扩展，经公开 Toolkit 发现、脚本查询、原 Run 执行与通用结果显示消费原 Host device.ls/link。真正展开按通用展示合同读取当前设备事实与 offer URL，不创建邀请或改变授权；查看源码、保存配置和显示开关不求值。浮窗围绕“连接手机”组织扫码或复制与最近核实的设备状态，不嵌入设置管理表单；浮窗与工具设置页都提供一处醒目、直达的「手机设置」入口，进入设置的手机与设备页，不需先经工具源码区或更多菜单；设置独立承担完整设备、撤销与活动管理。二维码、刷新并复制当前链接、复制已有展示原文及回执边界沿[《手机版 Relay 连接》](public-control.md#手机连接链接的只读读取)；已有展示的复制不重新求值，明确刷新则只消费这次原展示执行的成功机器结果。旧展示注明时间，不能冒充当前已核实；用户可明确刷新展示。关闭入口只结束当前观察，不撤销设备或停止健康 Run。手机 Toolkit 不持有第二份授权、活动账本或 Runtime，未配置和观察失败就地保留事实并提供设置入口。
+Phone connection 在 Toolkit 的 Mobile connection 页管理，默认显示在右下角工具区，并可保存启用及 icon／label 呈现配置。手机工具以随应用交付的 manifest、入口脚本、展示入口和具名动作注册为只读官方扩展，经公开 Toolkit 发现、脚本查询、原 Run 执行与通用结果显示消费原 Host device.ls/link。真正展开按通用展示合同读取当前设备事实与 offer URL，不创建邀请或改变授权；查看源码、保存配置和显示开关不求值。浮窗围绕“连接手机”组织扫码或复制与最近核实的设备状态，不嵌入设置管理表单；浮窗与工具设置页都提供一处醒目、直达的「手机设置」入口，进入设置的手机与设备页，不需先经工具源码区或更多菜单；设置独立承担完整设备、撤销与活动管理。二维码、刷新并复制当前链接、复制已有展示原文及回执边界沿[《手机版 Relay 连接》](public-control.md#手机连接链接的只读读取)；已有展示的复制不重新求值，明确刷新则只消费这次原展示执行的成功机器结果。旧展示注明时间，不能冒充当前已核实；用户可明确刷新展示。关闭入口只结束当前观察，不撤销设备或停止健康 Run。手机 Toolkit 不持有第二份授权、活动账本或 Runtime，未配置和观察失败就地保留事实并提供设置入口。
 
 原显式生成请求的执行结果 unknown 不代表手机断连，也不覆盖或阻挡独立展示的设备事实与当前链接；连接观察与操作结果分别保留来源、时间及未知范围。用户可明确继续原请求，资格、身份与可能执行的边界沿本节普通执行合同，不换新身份重做或清空准入。仅查看、hover、订阅或恢复工作面不得重放旧 action；原配置、目标、准入与已确认历史保全，新展示成功不为旧请求结算。持续说明实际未确认步骤和可用的核对／继续动作，不因执行观察缺口关闭健康 Agent 或原工作面。
 
@@ -553,11 +553,11 @@ Prompt 的当前对象、未提交修改与只读使用示意应在同一编辑�
 | 域 | 入口与边界 |
 | --- | --- |
 | Preferences | General、Appearance、Notifications、Keyboard shortcuts 和诊断恢复。Copied paths 在 General 内保留单字段草稿、`expected` 和保存范围。 |
-| User Interface | [Messages](#messages-设置分组) 管理输入、对话和 Prompts。Capsule 独立管理托管、运行与隔离、页面库。Extensions 提供 Toolkit Library。Mobile 是移动端入口，和 Cluster 的设备组网分开。 |
+| User Interface | [Messages](#messages-设置分组) 管理输入、对话和 Prompts。Capsule 独立管理托管、运行与隔离、页面库。[Toolkit](#toolkit-与官方-performance-工具) 管理底栏工具与自动化。Mobile 是移动端入口，和 Cluster 的设备组网分开。 |
 | Agent | Runtime 下保留 Providers 与 Executors。Session recovery 管理恢复活动与策略。Communication 中 A2A 编辑来信通知，H2A 和 Mailbox 提供定位说明。[Derived actions](agent-capabilities-and-messaging.md#agent-派生动作) 管理官方与用户动作。 |
 | Organization | Human 管理 About Me、Human Context、Access & Permissions。Mote 包含伙伴名册、[Threads](motes-and-coordination.md#thread-类型与设置)、Promotion 和 Agent Context。[Connectors](#个人账号与来源) 按 Agent 与 Human 两种身份分库，只有已支持的平台有详情入口。 |
 | Attention Operations | Focus、Survey、Goals 与 Recall。Recall 直接打开阅读、找回笔记与存储设置。搜索和原字段链接仍可定位到 Daily、ThoughtCard 和 BiLink 的页内说明，保留未保存的编辑。 |
-| Infra | Space 并列提供 Project 与 [Topic](spaces-and-layout.md#统一概念与空间寻址)，分别保留 `space` 和 `topic` 身份。Project 说明工作树、分支与项目知识。Topic 依 Category 组织讨论与知识视图，不要求先选 Project。[Browser](#browser-use-与-agent-操作呈现) 管理浏览器、Profiles、Browser Use 和 Agent 接管反馈。[Automation](#automation-设置分组) 管理时间与事件触发、持续推进、恢复后续行与跟进。[Cluster](mesh.md#mesh-工作面与配置) 提供 Quick、Mesh、Devices 和 Node。 |
+| Infra | Space 并列提供 Project 与 [Topic](spaces-and-layout.md#统一概念与空间寻址)，分别保留 `space` 和 `topic` 身份。Project 说明工作树、分支与项目知识。Topic 依 Category 组织讨论与知识视图，不要求先选 Project。[Browser](#browser-use-与-agent-操作呈现) 管理浏览器、Profiles、Browser Use 和 Agent 接管反馈。[Cluster](mesh.md#mesh-工作面与配置) 提供 Quick、Mesh、Devices 和 Node。 |
 
 从统一底栏进入 Overview，项目管理仍从原 Host 的项目入口进入。显式分区和 Executor ID 仍指向原对象。不增加第二个齿轮、独立 Copy Paths 页面或兼容路由。搜索须能定位路径、`~`／absolute、字号、通知、日志、恢复、Provider 和设备接入。诊断和只读说明不写入偏好，不自动触发资源检测或改变健康 Run。
 
