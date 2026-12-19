@@ -465,7 +465,7 @@ it.each([true, false])('does not adopt the old transcript end on explicit reopen
       payload: { type, turn_id: turn, thread_id: old.nativeHandle!.sessionId } }) + '\n'
     await appendFile(path, event('task_complete', 'original-turn', old.createdAt + 1))
     const provider = client.providers.get(old.providerId)
-    const read = vi.spyOn(provider, 'readPromptExecutionEvidence')
+    const read = vi.spyOn(provider as Required<Pick<typeof provider, 'readPromptExecutionEvidence'>>, 'readPromptExecutionEvidence')
     if (!available) read.mockRejectedValueOnce(new Error('Original transcript temporarily unavailable'))
     const observations = vi.spyOn(client as unknown as { ensureNativeStatusObservation(...args: unknown[]): Promise<boolean> }, 'ensureNativeStatusObservation')
     const reopened = await client.reopenAgent(fixture.input)
