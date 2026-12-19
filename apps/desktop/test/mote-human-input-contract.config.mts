@@ -14,6 +14,7 @@ process.env.HOST_LIFECYCLE_LISTENER_ENTRY = listener
 process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, '--import', JSON.stringify(resolve(root, 'apps/host/test/host-lifecycle-recovery-node-loader.mjs'))].filter(Boolean).join(' ')
 const owners = new Set([
   'apps/desktop/src/renderer/src/store.ts',
+  'apps/desktop/src/renderer/src/lib/queued-message.ts',
   'apps/desktop/src/renderer/src/lib/steer-queue-delivery.ts',
   'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx',
   'apps/desktop/src/renderer/src/components/MoteWorkface.tsx',
@@ -28,8 +29,11 @@ const store = 'apps/desktop/src/renderer/src/store.ts'
 const workface = 'apps/desktop/src/renderer/src/components/MoteWorkface.tsx'
 const actor = "{ expectedRun: { ...session.control.run }, ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'manual-actor' } }"
 const mutations: Record<string, [string, string, string]> = {
-  'thread-inspect-only': [store, 'const resumed = receipt.status === "not-applied" ? await api.sessions.rejoinInputWaiting(control, selectedWait.ref) : await api.sessions.rejoinInputWaiting(control, selectedWait.ref, "wake-only")', 'const resumed = receipt'],
-  'thread-ignore-generation': [store, 'dequal(receipt.ref, selectedWait.ref)', 'true'],
+  'thread-inspect-only': [store, 'if (restart || wake) {', 'if (false) {'],
+  'thread-ignore-generation': [store, 'sameOriginalInputWait(receipt.ref, selectedWait.ref)', 'true'],
+  'thread-restart-on-wake': [store, "receipt.status === 'stopped' && stopped", "receipt.status === 'stopped'"],
+  'thread-lose-stop-ack': [store, '{ ...item, inputStopReceipt: stopped }', 'item'],
+  'thread-rotate-stop-id': [store, 'previous && sameOriginalInputWait(previous.ref, ref)', 'false'],
   'thread-ignore-carriage': [store, 'const carried = moteThreadLaunchReceipt(result!, entry.operationId, entry.text)', 'const carried = undefined'],
   'restore-native-only-main': [store, actor, actor.replace("kind: 'manual-actor'", "kind: options?.moteMain ? 'session-conversation' : 'manual-actor'")],
   'upgrade-started-main': [store, 'entry.directInputBinding || entry.inputIntakeStarted || entry.inputIntakeStopped', 'entry.directInputBinding || entry.inputIntakeStopped'],

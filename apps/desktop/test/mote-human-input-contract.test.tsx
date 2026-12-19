@@ -11,6 +11,7 @@ import { sessionInputWriteResult, unwrapSessionInputWriteResult } from '../src/s
 import { useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { api } from '../src/renderer/src/lib/api'
+import { WORKBENCH_USER_STATE_KEY } from '../src/renderer/src/lib/workbench-user-storage'
 import { desktopWorkbenchFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
@@ -18,7 +19,7 @@ import { useMoteDialogueView } from '../src/renderer/src/lib/mote-dialogue-view'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { MoteWorkface } from '../src/renderer/src/components/MoteWorkface'
 import { DesktopClientUiProvider } from '../src/renderer/src/components/DesktopClientUiProvider'
-import { moteAgent, moteTopics, seedMoteWorkface } from './fixtures/mote-workface'
+import { installNativePopover, moteAgent, moteTopics, seedMoteWorkface } from './fixtures/mote-workface'
 
 vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/tmp/private-mote-human-input' }, nativeImage: {} }))
 const closes: Array<() => Promise<unknown>> = []
@@ -73,6 +74,7 @@ async function originalMain(state: 'idle' | 'working', thread = false, observeNa
   const routes: Array<{ method: string; input: any }> = []
   const controller = Object.assign(Object.create(RuntimeController.prototype), {
     trackHostOperation: (_host: unknown, call: () => unknown) => call(),
+    configuredClient: (host: string) => { expect(host).toBe('local'); return f.client },
     callOriginalCore: (host: string, ...[method, input]: Parameters<typeof f.mainRpc.call>) => {
       expect(host).toBe('local'); routes.push({ method, input: structuredClone(input) }); return f.mainRpc.call(method, input)
     } }) as RuntimeController
@@ -119,7 +121,8 @@ async function originalMain(state: 'idle' | 'working', thread = false, observeNa
     await wait(() => expect(submit).toHaveBeenCalledOnce())
     return submit.mock.calls[0]![2]
   }
-  return { ...f, view, send, type, pressSend, submit, threadSubmit, routes, recover, session, renderVisit, navigate }
+  return { ...f, view, send, type, pressSend, submit, threadSubmit, routes, recover, session, renderVisit, navigate,
+    controller, closeVisit: () => render(null) }
 }
 
 it.each(['idle', 'working'] as const)('mounted Mote fresh human Send reaches its original ordinary %s TUI without a native actor', async state => {
@@ -239,6 +242,43 @@ it.each([false, true])('Thread recovery in the desktop queue sends only an expli
     expect(f.threadSubmit).toHaveBeenCalledTimes(1)
   }
   expect(f.byteWrites).toEqual([])
+})
+
+it('Thread recovery in the desktop queue follows the original input after a competing Main resume', async () => {
+  const sample = await originalMain('idle', true)
+  const text = 'Retain the original question', operationId = 'competing-main'
+  const moteMain = { target: sample.target, expectedRoleRevision: sample.snapshot.roleRevision! }
+  const { rejected, carried } = threadRecoveryFixture({ operationId, identity: sample.snapshot.identity!,
+    reference: sample.snapshot.current!, roleRevision: sample.snapshot.roleRevision! }, { runId: 'original-ended' }, text)
+  const { key: _launchKey, receipt: _launchReceipt, ...launch } = carried.recovery!.launchInput!
+  const { newRun: _run, ...original } = carried.recovery!
+  const recovery = { ...original, kind: 'conflict' as const, reason: 'session-run-changed' as const,
+    launchInput: { ...launch, state: 'not-applied' as const } }
+  const held = { route: rejected.route, recovery, input: null, record: null }
+  const key = rejected.route!.key, ref = { key, waitGeneration: 1 }
+  const waiting = { ...held, input: { key, ref, status: 'waiting' as const, persistence: 'confirmed' as const,
+    observation: 'owned' as const, control: { ref, state: 'enabled' as const, at: 1 }, admission: null } }
+  const inspect = vi.spyOn(api.moteDialogue, 'inspectInput').mockResolvedValue(held)
+  sample.threadSubmit.mockResolvedValue(waiting)
+  const entry = () => useAppStore.getState().agentSteerQueues.primary?.find(item => item.operationId === operationId)
+  const select = () => act(async () => { await useAppStore.getState().sendQueuedAgentSteer('primary', operationId) })
+  await act(async () => {
+    useAppStore.setState({ agentSteerQueues: { primary: [{ operationId, mainThread: true, text, promptCondition: null,
+      status: 'deferred', awaitingExplicitSend: true, inputIntakeStarted: true, moteMain }] } })
+  })
+  await select()
+  expect(entry()?.error).toContain('这次启动没有携带原消息')
+  expect(sample.threadSubmit).not.toHaveBeenCalled()
+  inspect.mockResolvedValue({ ...held, retryRecovery: true })
+  await select()
+  expect(sample.threadSubmit).toHaveBeenCalledExactlyOnceWith({ target: sample.target, thread: { operationId, prompt: text }, retryRecovery: true })
+  expect(entry()?.inputReceipt?.ref).toEqual(ref)
+  expect(entry()?.archived).not.toBe(true)
+  inspect.mockResolvedValue({ ...waiting, input: { ...waiting.input, status: 'admitted', observation: 'closed' } })
+  await select()
+  expect(entry()).toMatchObject({ archived: true, text, inputReceipt: { key, status: 'admitted' } })
+  expect(sample.threadSubmit).toHaveBeenCalledOnce()
+  expect(sample.byteWrites).toEqual([])
 })
 
 it('upgrades proven unsent legacy Main input on explicit Send and keeps an older attempted input exactly where it was', async () => {
@@ -471,37 +511,238 @@ it.each(['late receipt', 'reopening', 'receipt before the submit failure'])('Mai
   expect((await f.native.status(f.run.runId)).pid).toBe(f.run.pid)
 }, 40_000)
 
-it.each(['same', 'changed'] as const)('rejoins only the explicitly selected original Thread wait through Core after input service returns (%s generation)', async generation => {
-  const f = await originalMain('working', true)
-  f.threadSubmit.mockImplementationOnce(async input => {
-    if (!('thread' in input)) throw Error('Expected a Main Thread question')
-    return f.mainRpc.call('space.mote.dialogue.input.submit', { target: input.target, thread: input.thread })
+async function mountedThreadWait() {
+  const restorePopover = installNativePopover()
+  closes.push(async () => restorePopover())
+  const sendQueued = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer')
+  const fixture = await originalMain('working', true, true)
+  await act(async () => { useAppStore.setState({ sessions: [{ ...fixture.session, structuredPromptInput: true }] }) })
+  const inspect = vi.spyOn(api.moteDialogue, 'inspectInput').mockImplementation(input =>
+    fixture.mainRpc.call('space.mote.dialogue.input.inspect', input))
+  const stop = vi.spyOn(api.sessions, 'stopInputWaiting').mockImplementation((control, ref, id) =>
+    fixture.controller.stopInputWaiting(control, ref, id))
+  const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting').mockImplementation((control, ref, scope) =>
+    fixture.controller.rejoinInputWaiting(control, ref, scope))
+  vi.spyOn(api.sessions, 'inputMailbox').mockImplementation((target, options) => fixture.controller.inputMailbox(target, options))
+  const text = 'Keep this original Main question'
+  const operationId = await fixture.send(text)
+  expect(fixture.threadSubmit).toHaveBeenCalledExactlyOnceWith({ target: fixture.target, thread: { operationId, prompt: text } })
+  const key = fixture.inputKey(operationId)
+  const current = () => fixture.client.inspectAgentInput({ key })
+  const row = () => useAppStore.getState().agentSteerQueues.primary!.find(item => item.operationId === operationId)!
+  await wait(async () => {
+    expect((await current())?.observation).toBe('rejoin-needed')
+    expect(row()).toMatchObject({ mainThread: true, text, inputReceipt: { key, status: 'waiting', persistence: 'confirmed' } })
+    expect(useAppStore.getState().agentSteerInFlight.primary).toBeUndefined()
   })
-  vi.spyOn(api.moteDialogue, 'inspectInput').mockImplementation(input => f.mainRpc.call('space.mote.dialogue.input.inspect', input))
-  const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting').mockImplementation((_control, ref, scope) =>
-    f.mainRpc.call('agent.input.rejoin', { ref, ...(scope ? { scope } : {}) }))
-  const operationId = await f.send('Resume my pending question')
-  const row = () => useAppStore.getState().agentSteerQueues.primary?.find(item => item.operationId === operationId)
-  await wait(async () => expect((await f.client.inspectAgentInput({ key: f.inputKey(operationId) }))?.observation).toBe('rejoin-needed'))
-  const receipt = (await f.client.inspectAgentInput({ key: f.inputKey(operationId) }))!
-  const selected = structuredClone(receipt)
-  if (generation === 'changed') selected.ref.waitGeneration++
+  const ref = row().inputReceipt!.ref
+  const saved = (): AgentSteerQueueEntry | undefined => {
+    const workbench = JSON.parse(localStorage.getItem(WORKBENCH_USER_STATE_KEY) ?? 'null')
+    return workbench?.state.agentSteerQueues.primary?.find((entry: AgentSteerQueueEntry) => entry.operationId === operationId)
+  }
+  const reopen = async () => {
+    await wait(() => {
+      expect(saved()).toMatchObject({ operationId, text, inputReceipt: { status: row().inputReceipt!.status } })
+      expect(saved()?.inputStopIntent).toEqual(row().inputStopIntent)
+      expect(saved()?.inputStopReceipt).toEqual(row().inputStopReceipt)
+    })
+    const original = saved()!
+    await fixture.closeVisit()
+    const restored = useAppStore.persist.getOptions().merge!({ agentSteerQueues: { primary: [original] } }, useAppStore.getState())
+    await act(async () => { useAppStore.setState(restored) })
+    await fixture.renderVisit(true)
+  }
+  const card = () => document.querySelector<HTMLElement>(`.composer-pending[data-state="open"] .composer-pending__card[data-operation-id="${operationId}"]`)!
+  const click = async (button: HTMLButtonElement) => {
+    expect(button.disabled).toBe(false)
+    await act(async () => button.click())
+  }
+  const action = async (surface: 'card' | 'mail', label: '停止等待' | '接回原等待' | '重新启用原等待') => {
+    const mail = () => document.querySelector<HTMLElement>(`.composer-outbox__inline[data-record-key="queue:${operationId}"]`)
+    if (surface === 'mail') {
+      if (!mail()) await click(card().querySelector<HTMLButtonElement>('.composer-pending__more')!)
+      await wait(() => expect(mail()).not.toBeNull())
+      const disclosure = mail()!.querySelector<HTMLDetailsElement>('.message-delivery-disclosure')!
+      if (!disclosure.open) await act(async () => {
+        disclosure.open = true
+        disclosure.dispatchEvent(new Event('toggle'))
+      })
+    } else if (!card().dataset.detailsOpen) await click(card().querySelector<HTMLButtonElement>('.composer-pending__disclosure')!)
+    const buttons = [...(surface === 'mail' ? mail()! : card()).querySelectorAll('button')]
+    const button = buttons.find(candidate => candidate.textContent === label || candidate.getAttribute('aria-label') === label)
+    expect(button, buttons.map(candidate => candidate.getAttribute('aria-label') ?? candidate.textContent).join(', ')).toBeDefined()
+    const calls = sendQueued.mock.calls.length
+    await click(button!)
+    if (label !== '停止等待') {
+      expect(sendQueued.mock.calls[calls]).toEqual(['primary', operationId])
+      await act(async () => { await sendQueued.mock.results[calls]!.value })
+    }
+  }
+  const restoreService = () => fixture.client.providers.replace({ ...fixture.client.providers.get('codex'), prepareNativeInput: fixture.originalNativePreparation })
+  const expectDeliveredOnce = async (generation = ref.waitGeneration + 1) => {
+    await wait(async () => expect(await current()).toMatchObject({ key, status: 'admitted', ref: { waitGeneration: generation } }))
+    expect(fixture.writes.map(write => write.key)).toEqual([key])
+    expect(fixture.writes[0]!.wire).toContain(text)
+    expect(fixture.byteWrites).toEqual([])
+    expect(fixture.threadSubmit).toHaveBeenCalledOnce()
+    expect(fixture.submit).not.toHaveBeenCalled()
+    expect(fixture.recover).not.toHaveBeenCalled()
+    expect(fixture.inner.kernel.stop).not.toHaveBeenCalled()
+  }
+  return { ...fixture, stop, rejoin, inspect, operationId, ref, row, saved, reopen, current, action, restoreService, expectDeliveredOnce }
+}
+
+it.each(['same', 'changed'] as const)('mounted Thread wait controls — rejoins only the explicitly selected original Thread wait through Core after input service returns (%s generation)', async generation => {
+  const fixture = await mountedThreadWait()
+  const selected = structuredClone((await fixture.current())!)
+  if (generation === 'changed') {
+    selected.ref = { ...selected.ref, waitGeneration: selected.ref.waitGeneration + 1 }
+    selected.control.ref = selected.ref
+  }
   await act(async () => {
-    useAppStore.setState({ agentSteerQueues: { primary: [{ ...row()!, inputReceipt: selected }] } })
+    useAppStore.setState({ agentSteerQueues: { primary: [{ ...fixture.row(), inputReceipt: selected }] } })
     await useAppStore.getState().flushAgentSteerQueue('primary')
   })
-  expect(rejoin).not.toHaveBeenCalled()
-  f.client.providers.replace({ ...f.client.providers.get('codex'), prepareNativeInput: f.originalNativePreparation })
-  await act(async () => { await useAppStore.getState().sendQueuedAgentSteer('primary', operationId) })
+  expect(fixture.rejoin).not.toHaveBeenCalled()
+  fixture.restoreService()
+  await fixture.action('card', '接回原等待')
+  await wait(() => {
+    expect(fixture.inspect).toHaveBeenCalledOnce()
+    expect(useAppStore.getState().agentSteerInFlight.primary).toBeUndefined()
+  })
   if (generation === 'changed') {
-    expect(rejoin).not.toHaveBeenCalled()
-    expect(row()?.inputReceipt?.ref).toEqual(receipt.ref)
-    expect(f.writes).toHaveLength(0)
+    expect(fixture.rejoin).not.toHaveBeenCalled()
+    expect(fixture.row().inputReceipt?.ref).toEqual(selected.ref)
+    expect((await fixture.current())?.ref).toEqual(fixture.ref)
+    expect(fixture.writes).toHaveLength(0)
     return
   }
-  expect(rejoin).toHaveBeenCalledExactlyOnceWith(f.session.control, receipt.ref, 'wake-only')
-  await wait(async () => expect((await f.client.inspectAgentInput({ key: receipt.key }))?.status).toBe('admitted'))
-  expect(f.threadSubmit).toHaveBeenCalledOnce()
-  expect(f.writes).toHaveLength(1)
-  expect(f.byteWrites).toEqual([])
+  expect(fixture.rejoin).toHaveBeenCalledExactlyOnceWith(fixture.session.control, fixture.ref, 'wake-only')
+  await fixture.expectDeliveredOnce(fixture.ref.waitGeneration)
 }, 40_000)
+
+it.each(['card', 'mail'] as const)('mounted Thread wait controls stop and explicitly re-enable the original after a Main change via %s', async surface => {
+  const fixture = await mountedThreadWait()
+  await fixture.switchRole('member')
+  await act(async () => fixture.view.querySelector<HTMLButtonElement>('[data-observed-main]')!.click())
+  await wait(() => expect(fixture.view.querySelector('[data-observed-main]')?.getAttribute('data-observed-main')).toBe('member'))
+  await fixture.action(surface, '停止等待')
+  await wait(() => expect(fixture.stop).toHaveBeenCalledOnce())
+  const cancelOperationId = fixture.stop.mock.calls[0]![2]
+  expect(fixture.stop).toHaveBeenCalledWith(fixture.session.control, fixture.ref, cancelOperationId)
+  expect(fixture.inspect).toHaveBeenCalledWith({ target: fixture.target, operationId: fixture.operationId, thread: true })
+  expect(fixture.inspect.mock.invocationCallOrder[0]).toBeLessThan(fixture.stop.mock.invocationCallOrder[0]!)
+  await wait(() => expect(fixture.row()).toMatchObject({
+    inputStopIntent: { ref: fixture.ref, cancelOperationId },
+    inputStopReceipt: { ref: fixture.ref, cancelOperationId, outcome: 'stopped-before-dispatch' },
+    inputReceipt: { ref: fixture.ref, status: 'stopped' }
+  }))
+  expect(fixture.writes).toHaveLength(0)
+  expect(fixture.rejoin).not.toHaveBeenCalled()
+  fixture.restoreService()
+  fixture.inspect.mockClear()
+  await fixture.action(surface, '重新启用原等待')
+  await wait(() => expect(fixture.rejoin).toHaveBeenCalledExactlyOnceWith(fixture.session.control, fixture.ref))
+  expect(fixture.inspect.mock.invocationCallOrder[0]).toBeLessThan(fixture.rejoin.mock.invocationCallOrder[0]!)
+  await fixture.expectDeliveredOnce()
+})
+
+it.each(['wake', 'reopen'] as const)('mounted Thread wait controls only observe another device stopping first on %s', async entry => {
+  const fixture = await mountedThreadWait()
+  const stopped = await fixture.client.stopAgentInputWaiting({ ref: fixture.ref, cancelOperationId: 'other-device-stop' })
+  expect(stopped.outcome).toBe('stopped-before-dispatch')
+  fixture.restoreService()
+  if (entry === 'wake') await fixture.action('card', '接回原等待')
+  else await fixture.reopen()
+  await wait(() => {
+    expect(fixture.row().inputReceipt).toMatchObject({ status: 'stopped', ref: fixture.ref })
+    expect(useAppStore.getState().agentSteerInFlight.primary).toBeUndefined()
+  })
+  expect(fixture.row().inputStopIntent).toBeUndefined()
+  expect(fixture.row().inputStopReceipt).toBeUndefined()
+  expect(fixture.inspect).toHaveBeenCalledExactlyOnceWith({ target: fixture.target, thread: true, operationId: fixture.operationId })
+  expect(fixture.stop).not.toHaveBeenCalled()
+  expect(fixture.rejoin).not.toHaveBeenCalled()
+  expect(fixture.writes).toHaveLength(0)
+  await fixture.action('card', '重新启用原等待')
+  await wait(() => expect(fixture.rejoin).toHaveBeenCalledExactlyOnceWith(fixture.session.control, fixture.ref))
+  await fixture.expectDeliveredOnce()
+})
+
+it.each(['stop', 'resume'] as const)('mounted Thread wait controls refuse a newer generation at %s', async action => {
+  const fixture = await mountedThreadWait()
+  await fixture.client.stopAgentInputWaiting({ ref: fixture.ref, cancelOperationId: 'stop-first-generation' })
+  if (action === 'resume') {
+    await fixture.reopen()
+    await wait(() => expect(fixture.row().inputReceipt?.status).toBe('stopped'))
+  }
+  const next = await fixture.client.rejoinAgentInputWaiting({ ref: fixture.ref })
+  expect(next.ref.waitGeneration).toBe(fixture.ref.waitGeneration + 1)
+  await wait(async () => expect(await fixture.current()).toMatchObject({ ref: next.ref, observation: 'rejoin-needed' }))
+  fixture.restoreService()
+  await fixture.action('card', action === 'resume' ? '重新启用原等待' : '停止等待')
+  await wait(() => {
+    expect(fixture.row().inputReceipt).toMatchObject({ status: 'waiting', ref: next.ref })
+    expect(useAppStore.getState().agentSteerInFlight.primary).toBeUndefined()
+  })
+  expect(fixture.stop).not.toHaveBeenCalled()
+  expect(fixture.rejoin).not.toHaveBeenCalled()
+  expect(fixture.writes).toHaveLength(0)
+  expect(fixture.row().inputStopIntent).toBeUndefined()
+  await fixture.action('card', '接回原等待')
+  await wait(() => expect(fixture.rejoin).toHaveBeenCalledExactlyOnceWith(fixture.session.control, next.ref, 'wake-only'))
+  await fixture.expectDeliveredOnce()
+})
+
+it('mounted Thread wait controls reuse the saved cancellation and keep its ACK when the refresh fails', async () => {
+  const fixture = await mountedThreadWait()
+  fixture.stop.mockRejectedValueOnce(Error('Original stop transport unavailable'))
+  await fixture.action('card', '停止等待')
+  await wait(() => expect(fixture.stop).toHaveBeenCalledOnce())
+  const cancelOperationId = fixture.stop.mock.calls[0]![2]
+  expect(fixture.saved()?.inputStopIntent).toEqual({ ref: fixture.ref, cancelOperationId })
+  await fixture.reopen()
+  await wait(() => expect(fixture.inspect).toHaveBeenCalledTimes(2))
+  expect(fixture.stop).toHaveBeenCalledOnce()
+  fixture.stop.mockImplementationOnce(async (control, ref, id) => {
+    const stopped = await fixture.controller.stopInputWaiting(control, ref, id)
+    fixture.inspect.mockRejectedValueOnce(Error('Stopped receipt refresh unavailable'))
+    return stopped
+  })
+  await fixture.action('mail', '停止等待')
+  await wait(() => expect(fixture.row().inputStopReceipt).toMatchObject({ ref: fixture.ref, cancelOperationId, outcome: 'stopped-before-dispatch' }))
+  expect(fixture.stop).toHaveBeenCalledTimes(2)
+  expect(fixture.stop).toHaveBeenLastCalledWith(fixture.session.control, fixture.ref, cancelOperationId)
+  expect(fixture.row().inputReceipt?.status).toBe('waiting')
+  expect(fixture.rejoin).not.toHaveBeenCalled()
+  fixture.restoreService()
+  await fixture.action('mail', '重新启用原等待')
+  await wait(() => expect(fixture.rejoin).toHaveBeenCalledExactlyOnceWith(fixture.session.control, fixture.ref))
+  await fixture.expectDeliveredOnce()
+  await wait(() => expect(fixture.saved()?.inputStopReceipt).toMatchObject({ ref: fixture.ref, cancelOperationId, outcome: 'stopped-before-dispatch' }))
+})
+
+it('mounted Thread wait controls cold-read a lost stop ACK without replay or an implicit restart', async () => {
+  const fixture = await mountedThreadWait()
+  fixture.stop.mockImplementationOnce(async (control, ref, id) => {
+    await fixture.controller.stopInputWaiting(control, ref, id)
+    throw Error('Lost stop acknowledgement')
+  })
+  await fixture.action('card', '停止等待')
+  await wait(async () => expect(await fixture.current()).toMatchObject({ status: 'stopped', ref: fixture.ref }))
+  const intent = { ref: fixture.ref, cancelOperationId: fixture.stop.mock.calls[0]![2] }
+  expect(fixture.row().inputReceipt?.status).toBe('waiting')
+  await fixture.reopen()
+  await wait(() => expect(fixture.row().inputReceipt?.status).toBe('stopped'))
+  expect(fixture.row().inputStopIntent).toEqual(intent)
+  expect(fixture.row().inputStopReceipt).toBeUndefined()
+  await fixture.reopen()
+  await wait(() => expect(fixture.inspect).toHaveBeenCalledTimes(3))
+  expect(fixture.stop).toHaveBeenCalledOnce()
+  expect(fixture.writes).toHaveLength(0)
+  expect(fixture.rejoin).not.toHaveBeenCalled()
+  fixture.restoreService()
+  await fixture.action('mail', '重新启用原等待')
+  await wait(() => expect(fixture.rejoin).toHaveBeenCalledExactlyOnceWith(fixture.session.control, fixture.ref))
+  await fixture.expectDeliveredOnce()
+})
