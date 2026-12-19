@@ -14,6 +14,16 @@
     transparent 0 6px, color-mix(in srgb, var(--clip-ink) 8%, transparent) 6px 7px);
 }
 
+.recent-focus :is(.recent-focus__clip-body, .recent-focus__shared-caption, .recent-focus__marker-label) .markdown-excerpt {
+  pointer-events: none;
+  white-space: inherit;
+}
+:is(.recent-focus, .recent-focus__event-preview) .markdown-excerpt strong { font-weight: 650; }
+:is(.recent-focus, .recent-focus__event-preview) .markdown-excerpt code {
+  font: 500 .95em/1 var(--font-mono);
+  color: inherit;
+}
+
 /* Two lines fit inside a single 30px edit. Keep the area under an
    overlapping message to one line so the control stays readable. */
 .recent-focus__working > .recent-focus__clip-body:is([data-plain='short'], [data-plain='compact'], [data-plain='narrow']) {

@@ -44,8 +44,8 @@ function Blocks({ nodes }: { nodes: BlockNode[] }) {
 
 /** Static, inline reading for compact surfaces. The Host supplies an already
  * bounded source excerpt; full documents and all IO stay in their reader. */
-export function MarkdownExcerpt({ content, multiline = false }: { content: string; multiline?: boolean }) {
-  const blocks = useMemo(() => parseAgentMarkdown(content), [content])
+export function MarkdownExcerpt({ content, multiline = false }: { content: string | BlockNode[]; multiline?: boolean }) {
+  const blocks = useMemo(() => typeof content === 'string' ? parseAgentMarkdown(content) : content, [content])
   return <span className="markdown-excerpt">{multiline
     ? blocks.map((node, index) => <span key={index} className={node.kind === 'code' ? 'md-block-code' : undefined}><Block node={node} /></span>)
     : <Blocks nodes={blocks} />}</span>

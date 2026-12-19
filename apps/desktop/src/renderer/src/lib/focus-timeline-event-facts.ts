@@ -1,5 +1,5 @@
 import type { FocusMessageLine } from './focus-message-context'
-import type { FocusClipCue, FocusClip } from './focus-work-clips'
+import { focusExcerptLabel, type FocusClipCue, type FocusClip } from './focus-work-clips'
 import { formatDuration } from '@agentmux/client-ui/conversation-time'
 import type { AgentFocusHistoryIdentity } from './agent-focus'
 import type { FocusVisit } from './focus-time-window'
@@ -52,7 +52,7 @@ export function focusClipDetails(clip: FocusClip, time: FocusTimeFormatters) {
       omitted: clip.counts.Query + clip.counts.Reply - clip.dialogue.length
     }),
     ...(clip.shots.length && { frames: clip.shots.map(({ frame, source, at, text }) =>
-      source === 'Keyframe' ? frame : { ...frame, label: `${source} · ${time.clock(at)} · ${clip.counts[source] > 1 ? text : frame.label}` }) })
+      source === 'Keyframe' ? frame : { ...frame, label: `${source} · ${time.clock(at)} · ${clip.counts[source] > 1 ? focusExcerptLabel(text) : frame.label}` }) })
   }
 }
 

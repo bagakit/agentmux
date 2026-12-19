@@ -1,6 +1,7 @@
 import { PointerRestGateContext } from '../lib/pointer-rest-gate'
 import { holdRevealedCard } from '../lib/focus-preview-transit'
 import { FocusMessageContext } from './FocusMessageContext'
+import { FocusExcerpt } from './FocusExcerpt'
 import { TimelineFilmPreview } from './TimelineFilm'
 import { Fragment, useContext, useId, useLayoutEffect, useRef } from 'react'
 import { autoUpdate, computePosition, offset, shift, size, type VirtualElement } from '@floating-ui/dom'
@@ -64,21 +65,21 @@ export function FocusTimelineEventPreview({ facts, anchor, onClose, onMouseEnter
     onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
     <header><Icon size={14} aria-hidden="true" /><strong>{facts.name}</strong></header>
     <div className="recent-focus__event-kind">{facts.event}{facts.duration ? <strong>{facts.duration}</strong> : null}</div>
-    {facts.recap && !grouped && <p className="recent-focus__story-recap" dir="auto">{facts.recap}</p>}
+    {facts.recap && !grouped && <p className="recent-focus__story-recap" dir="auto"><FocusExcerpt text={facts.recap} /></p>}
     {facts.frames?.length ? <TimelineFilmPreview frames={facts.frames} anchor={anchor} /> : null}
     {grouped ? null : facts.dialogue ? <div className="recent-focus__dialogue" role="list" aria-label="Conversation excerpts">
       {facts.dialogue.map((line, index) => <Fragment key={index}>
         {index === 1 && !!facts.omitted && <small>{facts.omitted} more records between excerpts</small>}
         <div className="recent-focus__story-line" role="listitem" data-cue-source={line.source}>
           <div><strong>{line.source}</strong><time>{line.at}</time></div>
-          <p className="recent-focus__event-excerpt" dir="auto">{line.text}</p>
+          <p className="recent-focus__event-excerpt" dir="auto"><FocusExcerpt text={line.text} /></p>
         </div>
       </Fragment>)}
     </div> : facts.lines?.map(line => <div className="recent-focus__story-line" key={line.source} data-cue-source={line.source}>
       <div><strong>{line.count > 1 ? line.source === 'Query' ? `First of ${line.count} queries` : `Latest of ${line.count} replies` : line.source}</strong>
         <time>{line.at}</time>
       </div>
-      <p className="recent-focus__event-excerpt" dir="auto">{line.text}</p>
+      <p className="recent-focus__event-excerpt" dir="auto"><FocusExcerpt text={line.text} /></p>
     </div>)}
     {!!facts.nearby?.length && <FocusMessageContext lines={facts.nearby} />}
     <p className="recent-focus__event-time">{facts.time}</p>

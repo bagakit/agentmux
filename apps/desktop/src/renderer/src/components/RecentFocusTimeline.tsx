@@ -54,6 +54,7 @@ import { createFocusPreviewTransit } from '../lib/focus-preview-transit'
 import { FocusMessagePreview } from './FocusMessagePreview'
 import type { RevealConversationItem } from '../lib/mailbox-message-navigation'
 import { FocusTimelineEventPreview } from './FocusTimelineEventPreview'
+import { FocusExcerpt, sharedClipMarkdown, useClipMarkdown } from './FocusExcerpt'
 import { focusVisitFacts, focusWorkingFacts, focusClipDetails, focusLiveFacts, focusGapFacts, type FocusTimelineEventFacts } from '../lib/focus-timeline-event-facts'
 import { FocusTimelineRulerSettings, type FocusDateChoice } from './FocusTimelineRulerSettings'
 import { createFocusTimeFormatters, focusDateCandidates, focusRulerLabels, createFocusRulerCalendar, focusUtcOffset, resolvedFocusTimeZone, type FocusTimeFormatters } from '../lib/focus-timeline-ruler'
@@ -228,7 +229,7 @@ function distinctExcerpt(text: string, neighbor?: string) {
 
 // Share only the printed caption. Separate time boxes, original labels,
 // keyboard stops and hover targets remain on the underlying buttons.
-type CaptionSpan = { first: number; last: number; left: number; width: number; text: string }
+type CaptionSpan = { first: number; last: number; left: number; width: number; text: string; formatted?: ReactNode }
 
 function sharedCaptions(
   intervals: readonly { segment: FocusWorkInterval; left: number; width: number }[],
@@ -251,21 +252,23 @@ function sharedCaptions(
       if (next.width * unit >= 44 || (next.left - end) * unit > 9 || next.left < end - 1e-7 ||
           !next.segment.startKnown || next.segment.end !== 'state-change' || next.segment.run.runId !== item.segment.run.runId) break
       const other = matches.get(next.segment)
-      if (!other || other.text !== cue.text || other.source !== cue.source || other.image) break
+      if (!other || (other.groupText ?? other.text) !== (cue.groupText ?? cue.text) || other.source !== cue.source || other.image) break
       end = next.left + next.width
       last++
     }
     const width = end - item.left
     if (last > first && width * unit >= 44) {
       result ??= []
-      result.push({ first, last, left: item.left, width, text: cue.text })
+      const markdown = sharedClipMarkdown(cue)
+      result.push({ first, last, left: item.left, width, text: markdown?.plain ?? cue.text, formatted: markdown?.formatted })
     }
     first = last + 1
   }
   return result
 }
 
-function FocusWorkLabel({ text, cue, insets, fit }: {
+function FocusWorkLabel({ text, cue, insets, fit, formatted }: {
+  formatted?: ReactNode
   fit: ReturnType<typeof captionFit>
   text: string | undefined; cue: FocusClip | undefined; insets: ClipInsets
 }) {
@@ -288,11 +291,11 @@ function FocusWorkLabel({ text, cue, insets, fit }: {
       data-caption-below={captionBelow} dir="auto" style={captionBelow ? undefined : offsets}>
       {cue?.image ? <ThemeFileImageIcon size={11} /> : mark && (cue?.source === 'Query' ? <ThemeConversationOutgoingIcon size={10} />
         : cue?.source === 'Reply' ? <ThemeConversationIncomingIcon size={10} /> : <ThemeObjectHistoryIcon size={10} />)}
-      {label}
+      {compact ? label : formatted ?? label}
     </span>
   }
   const caption = text && <span aria-hidden="true" className="recent-focus__clip-body">
-    <span dir="auto">{text}</span>
+    <span dir="auto">{formatted ?? text}</span>
   </span>
   return <>
     <span className="recent-focus__work-label" aria-hidden="true" style={offsets} data-film={!!cue?.frames?.length || undefined} data-caption-below={captionBelow}>
@@ -318,8 +321,8 @@ function messageDetails(records: readonly ConversationRecord[], byId: ReadonlyMa
   return story ? focusClipDetails(story, time) : undefined
 }
 
-function clipDescription(cue: FocusClip | undefined) {
-  return cue ? `, ${cue.source} during this interval${cue.frames ? `, ${cue.frames.length} image${cue.frames.length > 1 ? 's, use left or right arrow to preview' : ''}` : cue.image ? ' with image' : ''}, ${cue.text}` : ''
+function clipDescription(cue: FocusClip | undefined, text = cue?.text) {
+  return cue ? `, ${cue.source} during this interval${cue.frames ? `, ${cue.frames.length} image${cue.frames.length > 1 ? 's, use left or right arrow to preview' : ''}` : cue.image ? ' with image' : ''}, ${text}` : ''
 }
 
 type InspectTimelineEvent = (trackKey: string, key: string, describe: () => FocusTimelineEventFacts, target: HTMLElement, immediate?: boolean) => void
@@ -470,19 +473,22 @@ function useTrackHover(trackKey: string, onEvent: InspectTimelineEvent, onDismis
 // On a linear pan the parent moves. Stable relative positions let interior
 // clips keep their accessible dates, handlers and film strips untouched.
 const FocusHistoryClip = memo(function FocusHistoryClip({
-  track, name, project, time, now, hoverEvent, segment, workIdentity, start, through, cue, insets, fit, neighbor, left, width, gridColumn, onSelect, onInspectWork
+  track, name, project, time, now, hoverEvent, segment, workIdentity, start, through, cue, insets, fit, sharedLabel, neighbor, left, width, gridColumn, onSelect, onInspectWork
 }: Pick<FocusTimeTrackProps, 'track' | 'time' | 'now' | 'onSelect' | 'onInspectWork'> & {
   name: string; project: string | undefined; hoverEvent: ReturnType<typeof useTrackHover>
   segment: FocusWorkInterval; workIdentity: AgentFocusHistoryIdentity | undefined
-  fit: ReturnType<typeof captionFit> | 'shared'; neighbor: string | undefined
+  fit: ReturnType<typeof captionFit> | 'shared'; neighbor: string | undefined; sharedLabel?: string | undefined
   start: number; through: number; cue: FocusClip | undefined; insets: ClipInsets; left: string; width: string; gridColumn?: string
 }) {
   const context = track.current
   const { dateClock } = time
   const recorded = clipCaption(cue, segment.end, workIdentity)
   const caption = !cue && (segment.end === 'state-change' || segment.end === 'run-ended') && recorded === name ? undefined : recorded
-  const excerpt = useMemo(() => caption && neighbor ? distinctExcerpt(caption, neighbor) : caption, [caption, neighbor])
-  const description = !caption ? ', no matching summary or image' : !cue && caption !== name && caption === workIdentity?.name?.trim() ? `, recorded Context ${caption}` : clipDescription(cue)
+  const markdown = useClipMarkdown(fit !== 'shared' && fit !== 'hidden' ? cue?.text : undefined)
+  const plain = markdown?.plain ?? sharedLabel ?? caption
+  const nearby = useClipMarkdown(neighbor)?.plain ?? neighbor
+  const excerpt = useMemo(() => plain && nearby ? distinctExcerpt(plain, nearby) : plain, [plain, nearby])
+  const description = !caption ? ', no matching summary or image' : !cue && caption !== name && caption === workIdentity?.name?.trim() ? `, recorded Context ${caption}` : clipDescription(cue, plain)
   return <button data-timeline-clip={clipFinish(cue, caption)} data-clip-source={cue?.source} type="button"
     className={`recent-focus__working recent-focus__working--history${segment.end === 'current' ? ' is-current' : ''}${!segment.startKnown ? ' has-unknown-start' : ''}${segment.end === 'unknown' || segment.end === 'observation-gap' ? ' has-unknown-end' : ''}`}
     aria-keyshortcuts="F" data-timeline-start={start} data-work-end={segment.end} data-working-entered-at={segment.startAt} data-working-through={through} data-run-id={segment.run.runId}
@@ -491,7 +497,7 @@ const FocusHistoryClip = memo(function FocusHistoryClip({
     {...hoverEvent(`work:${track.key}:${segment.run.runId}:${segment.startAt}`, () => focusWorkingFacts(segment, time, workIdentity, context ? { name, ...(segment.end === 'current' ? { project } : {}) } : undefined, now, cue))}
     onClick={event => context ? onSelect(context.id, context) : onInspectWork(segment, track, event.currentTarget)}
     onContextMenu={event => { event.preventDefault(); onInspectWork(segment, track, event.currentTarget) }}>
-    {fit !== 'shared' && <FocusWorkLabel fit={fit} insets={insets} text={excerpt} cue={cue} />}
+    {fit !== 'shared' && <FocusWorkLabel fit={fit} insets={insets} text={excerpt} formatted={excerpt === plain ? markdown?.formatted : undefined} cue={cue} />}
   </button>
 })
 
@@ -777,6 +783,7 @@ const TrackSurface = memo(function TrackSurface({ row, source, window, position,
     }
     return controls
   }, [skipped, workIndex, workSegments, track, name, project, time, now, hoverEvent, matches, onSelect, onInspectWork])
+  const currentMarkdown = useClipMarkdown(work && !skipped ? currentCue?.text : undefined)
   // A jump must still be able to frame a delayed input after a pan has
   // removed the entire row. Hidden metadata has no track or layout box.
   if (!present) return tracing && directInputs
@@ -815,7 +822,7 @@ const TrackSurface = memo(function TrackSurface({ row, source, window, position,
   const rowStyle = gridTemplateColumns ? { ...rowBounds!.style, display: 'grid', gridTemplateColumns } : rowBounds?.style
   const captions = !skipped && !messageGroups.length && !work ? sharedCaptions(workIntervals, matches, scaleWidth) : undefined
   let captionIndex = 0
-  const currentCaption = work ? clipCaption(currentCue, 'current') : undefined
+  const currentCaption = currentMarkdown?.plain ?? (work ? clipCaption(currentCue, 'current') : undefined)
   const latestVisit = segments.at(-1)
   const status = liveNow ? currentStateLabel ?? 'Online'
     : gapVisible ? 'Observation gap'
@@ -844,7 +851,7 @@ const TrackSurface = memo(function TrackSurface({ row, source, window, position,
         {position >= 0 && position <= 100 ? <span className="recent-focus__playhead" data-now={now} style={{ left: `${position}%` }} aria-hidden="true" /> : null}
         {work && context ? <button type="button" aria-keyshortcuts="F" className="recent-focus__working is-current" data-timeline-clip={clipFinish(currentCue, currentCaption)} data-clip-source={currentCue?.source} data-timeline-start={Math.max(window.start, work.enteredAt)} data-working-entered-at={work.enteredAt} data-working-through={Math.min(now, window.end)} data-run-id={context.runId}
           style={{ left: `${work.left}%`, width: `${work.width}%` }}
-          aria-label={`Return to ${name}, working since ${dateClock(work.enteredAt)}, Run start unknown${clipDescription(currentCue)}`}
+          aria-label={`Return to ${name}, working since ${dateClock(work.enteredAt)}, Run start unknown${clipDescription(currentCue, currentCaption)}`}
           {...hoverEvent(`work:${track.key}:${work.enteredAt}`, () => focusWorkingFacts({ startAt: work.enteredAt, startKnown: true, endAt: now, end: 'current' }, time, undefined, { name, project }, now, currentCue))}
           onContextMenu={event => {
             event.preventDefault()
@@ -852,7 +859,7 @@ const TrackSurface = memo(function TrackSurface({ row, source, window, position,
               ...(context.runId && { run: { runId: context.runId } }) }, track, event.currentTarget)
           }}
           onClick={() => onSelect(context.id, context)}>
-          <FocusWorkLabel fit={captionFit(work.width, scaleWidth, currentInsets)} insets={currentInsets} text={currentCaption} cue={currentCue} />
+          <FocusWorkLabel fit={captionFit(work.width, scaleWidth, currentInsets)} insets={currentInsets} text={currentCaption} formatted={currentMarkdown?.formatted} cue={currentCue} />
         </button> : null}
         {workIntervals.length > 0 && <div className="recent-focus__work-row" style={rowStyle}>
           {workIntervals.map(({ segment, identity, left, width, through }, index) => {
@@ -879,12 +886,13 @@ const TrackSurface = memo(function TrackSurface({ row, source, window, position,
             return <FocusHistoryClip key={`${segment.run.runId}:${segment.startAt}`} {...placement}
               track={track} name={name} project={project} time={time} now={now} hoverEvent={hoverEvent}
               segment={segment} workIdentity={identity} start={Math.max(window.start, segment.startAt)} through={through}
-              cue={cue} insets={insets} fit={fit} neighbor={neighbor} onSelect={onSelect} onInspectWork={onInspectWork} />
+              cue={cue} insets={insets} fit={fit} sharedLabel={fit === 'shared' ? shared?.text : undefined}
+              neighbor={neighbor} onSelect={onSelect} onInspectWork={onInspectWork} />
           })}
         </div>}
-        {captions?.map(({ first, last, left, width, text }) =>
+        {captions?.map(({ first, last, left, width, text, formatted }) =>
           <span key={first} className="recent-focus__shared-caption" aria-hidden="true" style={{ left: `${left}%`, width: `${width}%` }}>
-            <span dir="auto">{text}</span>{width * scaleWidth / 100 >= 76 && <small>×{last - first + 1}</small>}
+            <span dir="auto">{formatted ?? text}</span>{width * scaleWidth / 100 >= 76 && <small>×{last - first + 1}</small>}
           </span>)}
         {gapPosition !== undefined ? <span className="recent-focus__work-gap" data-timeline-at={gapAt} data-side={gapPosition > 50 || (liveNow && gapPosition > 0 && (position - gapPosition) * scaleWidth / 100 < 18) ? 'left' : undefined} tabIndex={0} role="img" style={{ left: `${gapPosition}%` }} aria-label={`${name}, working history observation gap; working start and end not recorded`} {...hoverEvent(`gap:${track.key}:${gapAt}`, () => focusGapFacts(name, gapAt, time))}><ThemeStatusUnknownIcon size={6} /></span> : null}
         {liveNow && context ? <button type="button" className={`recent-focus__live${working ? ' is-working' : ''}`} data-timeline-at={now} data-run-state="running" data-run-id={context.runId}
@@ -986,7 +994,7 @@ function FocusTrackMessages({ row, name, originalSource, messages, messageGroups
         {Voice && <span className="recent-focus__voice-icon" aria-hidden="true"><Voice size={8} /></span>}
       </>}{label && <span className="recent-focus__marker-label" data-side={label.side}
         aria-hidden="true" style={{ maxWidth: label.width }}>
-        {!multiple && entry?.text || action}
+        {!multiple && entry?.text ? <FocusExcerpt text={entry.text} /> : action}
       </span>}
       {Math.abs(anchorOffset) > .1 ? <span className="timeline-marker-stem" data-anchor-side={anchorOffset < 0 ? 'left' : 'right'} style={{ left: `calc(50% + ${Math.min(0, anchorOffset)}px)`, width: `${Math.abs(anchorOffset)}px` }} aria-hidden="true" /> : null}
     </button>

@@ -4,6 +4,7 @@ import type { TimelineFrame } from './timeline-film'
 import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import type { AgentConversationRecord } from '@agentmux/core/conversation'
 import { capturedTimelineExcerpt } from '@agentmux/core/timeline'
+import { looksLikeMarkdown, markdownCaption } from '@agentmux/client-ui/agent-markdown'
 import { capturedClipHints } from './captured-timeline-presentation'
 import type { FocusWorkInterval } from './focus-work-history'
 
@@ -13,12 +14,19 @@ export type FocusClipCue = {
   runId: string | undefined
   source: 'Query' | 'Reply' | 'Keyframe'
   text: string
+  /** Whitespace-normalized grouping key when the excerpt retains block boundaries. */
+  groupText?: string
   image: boolean
   attachmentOnly?: boolean
   frames?: readonly TimelineFrame[]
 }
 
 export const EMPTY_CLIP_CUES: readonly FocusClipCue[] = []
+
+/** Compact plain-text surfaces, e.g. a frame's accessible name. */
+export function focusExcerptLabel(text: string) {
+  return looksLikeMarkdown(text) ? markdownCaption(text).replace(/\s+/gu, ' ').trim() || text : text
+}
 
 export type FocusFrameSource = (record: AgentConversationRecord) => readonly TimelineFrame[]
 
@@ -76,9 +84,14 @@ export function focusClipCues(records: readonly AgentConversationRecord[], sessi
     // Parse the complete reading envelope before clipping. Its declaration
     // is presentation only and never supplies missing author or Run evidence.
     const body = parseAgentMuxMessagePrefix(record.content)?.body ?? record.content
-    const text = capturedTimelineExcerpt(focusClipText(body))?.replace(/\s+/gu, ' ').trim()
+    // Preserve block boundaries in the bounded source until Markdown has
+    // been read. Only mounted captions need the actual parser.
+    const excerpt = capturedTimelineExcerpt(focusClipText(body))?.trim()
+    const normalized = excerpt?.replace(/\s+/gu, ' ')
+    const text = excerpt?.includes('\n') && looksLikeMarkdown(excerpt) ? excerpt : normalized
     if (text || image) cues.push({ recordId: record.id, at, runId: key?.expectedRun.runId ?? hints?.displayRunId, source: query ? 'Query' : 'Reply',
-      text: text || 'Image attachment', ...(!text && { attachmentOnly: true }), image, ...(frames?.length ? { frames } : {}) })
+      text: text || 'Image attachment', ...(normalized && normalized !== text && { groupText: normalized }),
+      ...(!text && { attachmentOnly: true }), image, ...(frames?.length ? { frames } : {}) })
   }
   return cues.length ? cues.sort((a, b) => a.at - b.at) : EMPTY_CLIP_CUES
 }

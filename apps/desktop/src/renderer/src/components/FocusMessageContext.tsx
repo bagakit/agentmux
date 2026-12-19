@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import type { FocusMessageLine } from '../lib/focus-message-context'
 import { FocusSpeakerAvatar } from './FocusSpeakerAvatar'
+import { FocusExcerpt } from './FocusExcerpt'
 
 const headings = { earlier: 'Earlier in this conversation', later: 'Later in this conversation', group: 'Conversation excerpts' }
 
@@ -11,7 +12,7 @@ export function FocusMessageContext({ lines }: { lines: readonly FocusMessageLin
       <div data-nearby-record={when}>
         <FocusSpeakerAvatar speaker={speaker} identity={identity} size={20} />
         <strong>{identity.name}</strong><span>{at}</span>
-        <p dir="auto">{text}</p>
+        <p dir="auto"><FocusExcerpt text={text} /></p>
       </div>
     </Fragment>)}
   </div>

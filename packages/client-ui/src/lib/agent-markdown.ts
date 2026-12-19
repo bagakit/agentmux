@@ -292,7 +292,7 @@ export function htmlTableSections({ rows }: Extract<BlockNode, { kind: 'html-tab
   return { head, body }
 }
 
-export function markdownCaption(source: string): string {
+export function markdownCaption(source: string | BlockNode[]): string {
   function caption(block: BlockNode): string {
     switch (block.kind) {
       case 'paragraph': case 'heading': return inlineText(block.children)
@@ -309,7 +309,7 @@ export function markdownCaption(source: string): string {
       case 'footnotes': case 'rule': return ''
     }
   }
-  return parseAgentMarkdown(source).map(caption).join(' ')
+  return (typeof source === 'string' ? parseAgentMarkdown(source) : source).map(caption).join(' ')
 }
 
 /** File outlines retain the original heading nodes during the same grammar projection. */
@@ -327,6 +327,6 @@ export function looksLikeMarkdown(source: string): boolean {
   return (
     /(?:^|\n)[\t ]*(?:https?:\/\/[^\s<>]+|<https?:\/\/[^\s<>]+>)[\t ]*(?=\r?\n|$)/iu.test(source) ||
     source.includes('$') || /^(#{1,6}\s|\s*[-*+]\s|\s*\d+[.)]\s|```|~~~|>\s|\||---|\*\*\*|\s*\[[^\]]+\]:)/mu.test(source) ||
-    /`|\*\*|__|~~|\[[^\]]*\]\(|\[[^\]]*\]\[[^\]]*\]|\[\^[^\]]+\]|(?:^|\s)[*_][^\s*_][^\n]*?[*_](?=\s|[.,!?;:]|$)|\n\s*=+\s*(?:\n|$)| {2,}\n/u.test(source)
+    /`|\*\*|__|~~|\[[^\]]*\]\(|\[[^\]]*\]\[[^\]]*\]|\[\^[^\]]+\]|(?:^|[\s\p{P}])[*_][^\s*_][^\n]*?[*_](?=[\s\p{P}]|$)|\n\s*=+\s*(?:\n|$)| {2,}\n/u.test(source)
   )
 }
