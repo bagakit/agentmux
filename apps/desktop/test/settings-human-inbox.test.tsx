@@ -1141,3 +1141,52 @@ it('keeps both read pages and the collection receipt when a later rename arrives
     expect(collect).toHaveBeenCalledOnce()
   } finally { vi.useRealTimers() }
 })
+
+it.each(['Work', 'Find', 'History', 'thread', 'replaced version'])(
+  'pauses expanded bodies while hidden and reopens only the same visible version (%s)', async surface => {
+    const stop = vi.fn()
+    const watch = vi.spyOn(api.userContext, 'onChange').mockReturnValue(stop)
+    const message = { ...latest, truncated: true, ...(surface === 'thread' && { parentId: 'parent' }) }
+    const chat = { source: first, events: [message], next: null }
+    const reads = () => calls.filter(method => method === 'context.item').length
+    history.mockResolvedValue(chat)
+    await dom.render(<HumanInbox />)
+    await dom.click('.hi-row')
+    if (surface === 'thread') {
+      await dom.click('.hi-quote')
+      await dom.click('.hi-thread .hi-message button[aria-expanded="false"].hi-link')
+    } else await click('Show full message')
+    expect(log()).toContain('Original body')
+    expect(reads()).toBe(1)
+    if (surface === 'Find') await click('Find a conversation')
+    else if (surface === 'History') {
+      // The visible archive reads a complete message without requesting a body.
+      history.mockResolvedValue({ source: first, events: [latest], next: null })
+      await dom.click('.hi-open-archive')
+    } else {
+      await dom.render(<HumanInbox active={false} />)
+      expect(stop).toHaveBeenCalledOnce()
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      watch.mock.calls[0]![0]({ kind: 'collection', source: first })
+      await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+      expect(reads()).toBe(1)
+      history.mockResolvedValue(surface === 'replaced version'
+        ? { source: first, events: [{ ...latest, sequence: latest.sequence + 1, text: 'Replacement' }], next: null }
+        : chat)
+      if (surface === 'Find') await click('Back to messages')
+      else if (surface === 'History') await dom.click('.hi-archive .hi-toolbar .hi-link')
+      else await dom.render(<HumanInbox />)
+      if (surface === 'replaced version') {
+        expect(reads()).toBe(1)
+        expect(log()).toContain('Replacement')
+        expect(log()).not.toContain('Original body')
+      } else {
+        expect(reads()).toBe(2)
+        const view = dom.container.querySelector(surface === 'thread' ? '.hi-thread' : '.hi-log')
+        expect(view?.textContent).toContain('Collapse message')
+        expect(view?.textContent).toContain('Original body')
+      }
+    } finally { vi.useRealTimers() }
+  })
