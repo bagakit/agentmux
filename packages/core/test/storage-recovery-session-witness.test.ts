@@ -480,9 +480,19 @@ it.each(['failed', 'pending'] as const)('keeps a %s observation tied with a comp
     { sourceId: 'provider.native', code: reason === 'failed' ? 'EIO' : 'RECOVERY_CAPTURE_PENDING' }
   ] }
   for (const pair of [[entry(complete), entry(gap)], [entry(gap), entry(complete)]]) {
-    const retained = new Set(pair.map(item => item.manifest.generationId))
-    await planRecoveryCoverage([...pair, old], retained)
-    expect(retained).toContain(old.manifest.generationId)
+    let history = [...pair, old]
+    for (let pass = 0; pass < 2; pass++) {
+      const retained = new Set([complete.generationId])
+      const result = await planRecoveryCoverage(history, retained)
+      expect(retained).toContain(old.manifest.generationId)
+      expect(retained).toContain(gap.generationId)
+    expect(result.reasonsByGeneration.get(gap.generationId)).toContain('source-coverage')
+      history = history.filter(item => retained.has(item.manifest.generationId))
+    }
+    const newer = { ...complete, generationId: 'later', createdAt: 3 }
+    const retained = new Set([newer.generationId])
+    await planRecoveryCoverage([entry(newer), ...history], retained)
+    expect([...retained]).toEqual([newer.generationId])
   }
 })
 
@@ -505,4 +515,53 @@ it('requires an explicit legacy selection and a single newer cut with every orig
   const { publications } = await plan(original)
   expect(publications).toHaveLength(1)
   expect(publications[0]!.sources[0]!.members).toEqual([missing, summary])
+})
+
+it.each(['RECOVERY_SQLITE_STALLED', 'RECOVERY_SPACE_UNAVAILABLE'])(
+  'does not renew one-off consent when the remaining %s groups lose a peer later', async code => {
+    const { file, cut, entry } = coverageCuts()
+    const x = file('x'), y = file('y'), z = file('z')
+    const original = cut(1, [x, y, z]).manifest
+    original.sources.shift()
+    original.gaps.push({ sourceId: 'core.sessions', code })
+    const next = cut(2, [x])
+    const scoped = await planRecoveryCoverage([next, entry(original)], new Set([next.manifest.generationId]),
+      undefined, undefined, new Set([original.generationId]))
+    const [supplement] = scoped.publications
+    expect(supplement!.sources[0]!.members).toEqual([y, z])
+    const later = cut(3, [x, { ...y, sha256: recoveryDigest('rewritten') }])
+    const retained = new Set([later.manifest.generationId])
+    const automatic = await planRecoveryCoverage([later, next, entry(supplement!)], retained, async () => false)
+    expect(automatic.publications).toEqual([])
+    expect(retained).toContain(supplement!.generationId)
+    // Whole-point expiry follows the same rule with or without a past
+    // selection. No group remains to protect, even with an unrelated gap.
+    const covered = cut(4, [x, y, z])
+    for (const history of [original, supplement!]) {
+      const kept = new Set([covered.manifest.generationId])
+      await planRecoveryCoverage([covered, later, entry(history)], kept, async () => false)
+      expect([...kept]).toEqual([covered.manifest.generationId])
+    }
+    const complete = { ...later.manifest, generationId: 'complete', createdAt: 4, gaps: [] }
+    const final = new Set([complete.generationId])
+    await planRecoveryCoverage([entry(complete), later, entry(supplement!)], final, async () => false)
+    expect([...final]).toEqual([complete.generationId])
+  })
+
+it('does not pin a superseded database just to repeat a surviving Provider gap', async () => {
+  const { file, cut, entry } = coverageCuts()
+  const wanted = cut(1, [file('wanted')]).manifest
+  wanted.sources.shift()
+  const repeated = cut(2, []).manifest
+  repeated.sources.pop()
+  const imported = cut(3, []).manifest
+  imported.sources.pop()
+  imported.gaps = []
+  let history = [entry(imported), entry(repeated), entry(wanted)]
+  for (let pass = 0; pass < 2; pass++) {
+    const retained = new Set([imported.generationId])
+    await planRecoveryCoverage(history, retained)
+    expect([...retained]).toEqual([imported.generationId, wanted.generationId])
+    history = history.filter(item => retained.has(item.manifest.generationId))
+  }
 })

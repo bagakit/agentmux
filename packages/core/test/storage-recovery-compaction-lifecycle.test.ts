@@ -169,3 +169,46 @@ it.each(['healthy', 'damaged witness', 'damaged complete cut'] as const)(
       expect(reads).toEqual([recent])
     }
   })
+
+it.each([
+  ['provider.native', false], ['provider.native', true], ['ledger', false], ['ledger', true]
+] as const)('checks only the replacing cohort during a cold sweep (%s, corrupt peer = %s)', async (id, corrupt) => {
+  const { owner, root } = await fixture()
+  let revision = -1
+  const source: snapshot.RecoverySource = { id, async capture(directory) {
+    const version = ++revision
+    const session = version === 1 || version === 5 ? 'x' : 'unrelated-' + version
+    const members: snapshot.RecoverySourceMember[] = []
+    for (const name of version === 1 ? ['history'] : ['history', 'summary']) {
+      const file = join(directory, name)
+      await writeFile(file, name + version, { mode: 0o600 })
+      members.push({ id: JSON.stringify([session, name]), file, target: join(root, session + '-' + name),
+        kind: 'file', capturedAt: Date.now() })
+    }
+    return { revision: String(version), members, gaps: version === 0 ? [] : [{ sourceId: id, code: 'EIO' }] }
+  } }
+  const writer = new AgentMuxStorageRecovery(owner.directory, owner.namespace, [source], 5)
+  const unrelatedComplete = await writer.capture()
+  const first = await writer.capture()
+  for (let i = 0; i < 4; i++) await writer.capture()
+  await writer.dispose()
+  const expected = ['history5', 'summary5'].map(body => owner.blobPath(recoveryDigest(body)))
+  if (corrupt) await writeFile(expected[1]!, 'summary!')
+  const cold = new AgentMuxStorageRecovery(owner.directory, owner.namespace, [source], 5)
+  onTestFinished(() => cold.dispose())
+  const hash = snapshot.hashRecoveryFile, reads: string[] = []
+  vi.spyOn(snapshot, 'hashRecoveryFile').mockImplementation(async path => {
+    if (path.startsWith(join(owner.directory, 'objects') + '/')) reads.push(path)
+    return hash(path)
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  cold.changed(source.id)
+  vi.advanceTimersByTime(30_001)
+  expect(cold.status().state).toBe('capturing')
+  await cold.capture({ changedOnly: true })
+  vi.useRealTimers()
+  const ids = (await cold.list()).map(point => point.generationId)
+  expect(ids).toContain(unrelatedComplete.generationId)
+  expect(ids.includes(first.generationId)).toBe(corrupt)
+  expect(reads.filter(path => !['history6', 'summary6'].some(name => path === owner.blobPath(recoveryDigest(name))))).toEqual(expected)
+})

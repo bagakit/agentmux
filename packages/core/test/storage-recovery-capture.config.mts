@@ -6,13 +6,23 @@ import { resolve } from 'node:path'
 const core = resolve(import.meta.dirname, '..'), mutation = process.env.AGENTMUX_BACKUP_MUTATION ?? ''
 type Edits = { file: string; edits: [string, string][] }
 const changes: Record<string, Edits | Edits[]> = {
+  'renew-unbound-consent': { file: 'storage-recovery-coverage.ts', edits: [['!manifest.retainedProviderCoverage || unproven', '!manifest.retainedProviderCoverage']] },
+  'lose-gap-carrier': { file: 'storage-recovery-coverage.ts', edits: [['for (const source of gapDependents)', 'for (const source of [])']] },
+  'trust-retiring-cohort': { file: 'storage-recovery.ts', edits: [['for (const members of replacementGroups)', 'for (const members of [])']] },
+  'rehash-unrelated-groups': { file: 'storage-recovery.ts', edits: [
+    ['if (incompleteSources.has(source.id) && manifest.gaps.some', 'if (false && manifest.gaps.some'],
+    ['if (!contribution?.latestComplete) continue', 'if (!contribution) continue']
+  ] },
   'trust-joint-coverage': { file: 'storage-recovery.ts', edits: [['if (complete && fullCuts.some', 'if (false && fullCuts.some']] },
   'drop-legacy-selection': { file: 'storage-recovery-coverage.ts', edits: [['const legacy = unbound.has(manifest.generationId)', 'const legacy = false']] },
   'ignore-legacy-intent': { file: 'storage-recovery-coverage.ts', edits: [['const legacy = unbound.has(manifest.generationId)', 'const legacy = true']] },
   'no-independent-coverage': { file: 'storage-recovery-coverage.ts', edits: [['&& independent.has(id)', '&& false']] },
   'split-coupled-source': { file: 'storage-recovery-coverage.ts', edits: [['&& independent.has(id)', '']] },
   'rehash-cold-inventory': { file: 'storage-recovery.ts', edits: [['automatic && !this.objectChecks.has(member.sha256)', 'false']] },
-  'trust-cold-replacement': { file: 'storage-recovery.ts', edits: [['if (!contribution ||', 'if (true ||']] },
+  'trust-cold-replacement': { file: 'storage-recovery.ts', edits: [
+    ['if (!contribution?.latestComplete) continue', 'if (true) continue'],
+    ['for (const members of replacementGroups)', 'for (const members of [])']
+  ] },
   'lose-cold-history': { file: 'storage-recovery.ts', edits: [['if (archives) collectArchive(archives, source.id, member)', '']] },
   'ignore-older-database': { file: 'storage-recovery.ts', edits: [['if (history || olderDatabase)', 'if (history)']] },
   'starve-history': { file: 'storage-backup-scheduler.ts', edits: [['captureDelay / 2', 'captureDelay']] },
@@ -75,7 +85,10 @@ const changes: Record<string, Edits | Edits[]> = {
   'repeat-slow-source': { file: 'storage-backup-scheduler.ts', edits: [['if (cooldown > captureDelay)', 'if (false)']] },
   'read-manifests-twice': { file: 'storage-recovery.ts', edits: [['const file = await this.readManifestFile(id, false, new Set())', 'await this.readManifest(id, false, new Set()); const file = await this.readManifestFile(id, false, new Set())']] },
   'sqlite-default-steps': { file: 'storage-snapshot.ts', edits: [['{ rate, progress({ totalPages', '{ progress({ totalPages']] },
-  'probe-repeated-references': { file: 'storage-recovery.ts', edits: [['if (!checked.has(member.sha256)) checked.set', 'checked.set']] },
+  'probe-repeated-references': { file: 'storage-recovery.ts', edits: [
+    ['if (checked.has(member.sha256)) return', ''],
+    ['if (!sizes.has(member.sha256)) {', '{']
+  ] },
   'ignore-concurrent-disk-use': { file: 'storage-snapshot.ts', edits: [['remaining + (consumed > 0n ? consumed : 0n)', 'remaining']] },
   'invalidate-verified-session-cut': { file: 'storage-recovery-sources.ts', edits: [['return { ...cut, recapture: true }', "return { ...cut, gaps: [{ sourceId: sessionSource, code: 'RECOVERY_SOURCE_CHANGED' }] }"]] },
   'lose-concurrent-session-write': { file: 'storage-recovery.ts', edits: [['if (capture.recapture) this.scheduler?.changed(source.id)', '']] },
@@ -104,7 +117,7 @@ const changes: Record<string, Edits | Edits[]> = {
   'sweep-every-notification': { file: 'storage-recovery.ts', edits: [['const firstObservation = automatic && this.startupMaintenance', 'const firstObservation = automatic']] },
   'forget-deferred-cleanup': { file: 'storage-recovery.ts', edits: [['firstObservation || (!same && this.restoreCleanupIssue)', 'firstObservation']] },
   'skip-empty-inventory-sync': { file: 'storage-recovery.ts', edits: [['revision === null ? this.directory : directory', 'generations.length ? directory : this.directory']] },
-  'skip-unpublished-object-reclamation': { file: 'storage-recovery.ts', edits: [['try { await this.reclaimUnpublishedObjects(importSource) }', 'try { /* Retain unpublished objects. */ }']] },
+  'skip-unpublished-object-reclamation': { file: 'storage-recovery.ts', edits: [['await this.reclaimUnpublishedObjects(importSource, archives)', '/* Retain unpublished objects. */']] },
   'prune-without-restore-references': { file: 'storage-recovery.ts', edits: [['if (manifests.get(generationId) !== manifestHash) invalid', 'if (false) invalid']] },
   'prune-before-manifest-sync': { file: 'storage-recovery.ts', edits: [['if (!removed) await syncPath(manifestDirectory)', '/* Delete objects before confirming manifest removal. */']] },
   'keep-interrupted-preparation': { file: 'storage-restore.ts', edits: [['await this.reclaimUnusedPreparation(request.operationId)\n    try', '/* Retain the prior unadmitted cut. */\n    try']] },
@@ -169,16 +182,16 @@ const changes: Record<string, Edits | Edits[]> = {
   ] },
   'inherit-archive-xattrs': { file: 'storage-snapshot.ts', edits: [['undefined, { dataOnly: true })', 'undefined, { dataOnly: false })']] },
   'expire-only-member': { file: 'storage-recovery-coverage.ts', edits: [['const incomplete = incompleteSources.has(source.id)', 'const incomplete = false']] },
-  'latest-point-gaps-only': { file: 'storage-recovery-coverage.ts', edits: [['const incompleteSources = latestSourceGaps(ordinary)', 'const incompleteSources = new Set(ordinary[0]?.manifest.gaps.map(gap => gap.sourceId))']] },
-  'mix-native-cuts': { file: 'storage-recovery-coverage.ts', edits: [['candidates?.some(cut => (digest === undefined || digest === cut.digest) && group.every(id => cut.files.has(id)))', 'group.every(id => newer.has(id))']] },
+  'latest-point-gaps-only': { file: 'storage-recovery-coverage.ts', edits: [['const incompleteSources = latestSourceGaps(entries)', 'const incompleteSources = new Map(entries[0]?.manifest.gaps.map(gap => [gap.sourceId, entries[0].manifest]))']] },
+  'mix-native-cuts': { file: 'storage-recovery-coverage.ts', edits: [['candidates?.find(cut => (digest === undefined || digest === cut.digest) && group.every(id => cut.files.has(id)))', 'group.every(id => newer.has(id)) ? candidates?.[0] : undefined']] },
   'retain-covered-peer': { file: 'storage-recovery-coverage.ts', edits: [['members = provider.members.filter(member => sessions.has(owners.get(member.id)!))', 'members = provider.members']] },
   'rescan-earlier-cohorts': { file: 'client.ts', edits: [['members.length = cohortStart', 'for (let i = members.length - 1; i >= 0; i--) if (JSON.parse(members[i]!.id)[0] === id) members.splice(i, 1)']] },
-  'latest-session-witness-only': { file: 'storage-recovery-coverage.ts', edits: [['if (!sessionWitness && (retained.has(manifest.generationId) || sources.some(source => source.sourceId !== providerSource)))', 'if (!sessionWitness && manifest === ordinary[0]?.manifest)']] },
+  'latest-session-witness-only': { file: 'storage-recovery-coverage.ts', edits: [['if (!sessionWitness && (retained.has(manifest.generationId) || sources.some(source => source.sourceId !== providerSource)))', 'if (!sessionWitness && manifest === entries[0]?.manifest)']] },
   'skip-retention-witness-binding': { file: 'storage-recovery-coverage.ts', edits: [['!await confirm(original, newerDatabase, ids)', 'false']] },
   'drop-native-binding-proof': { file: 'client.ts', edits: [['const binding = cut?.bindings.get(id)', 'const binding = undefined']] },
   'ignore-native-cut-rebind': { file: 'storage-recovery-coverage.ts', edits: [['(digest === undefined || digest === cut.digest) && ', '']] },
   'changed-session-as-witness': { file: 'storage-recovery-coverage.ts', edits: [["role === 'witness' || gaps.length", 'gaps.length']] },
-  'ignore-native-file-target': { file: 'storage-recovery-coverage.ts', edits: [["const file = id + '\\0' + target", 'const file = id']] },
+  'ignore-native-file-target': { file: 'storage-recovery-coverage.ts', edits: [["=> id + '\\0' + target", '=> id']] },
   'ignore-previous-binding': { file: 'agent-session-store.ts', edits: [[', previous: history.previousNativeHandle', '']] },
   'weak-manifest-ack': { file: 'storage-recovery.ts', edits: [["JSON.stringify(manifest) + '\\n', { mode: 0o600, requireDirectorySync: true })\n        verified = await this.describe(generationId)", "JSON.stringify(manifest) + '\\n', { mode: 0o600, requireDirectorySync: false })\n        verified = await this.describe(generationId)"]] },
   'accept-corrupt-object': { file: 'storage-recovery.ts', edits: [['actual.sha256 !== member.sha256 || actual.bytes !== member.bytes', 'false']] },

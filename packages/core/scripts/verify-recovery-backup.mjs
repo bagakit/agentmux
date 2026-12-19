@@ -179,6 +179,10 @@ try {
       ['split-coupled-source', 'keeps a whole independent source', 'storage-recovery-retention.config.mts'],
       ['rehash-cold-inventory', 'limits cold automatic retirement', coverage],
       ['trust-cold-replacement', 'limits cold automatic retirement', coverage],
+      ['renew-unbound-consent', 'does not renew one-off consent', coverage],
+      ['lose-gap-carrier', 'observation tied with a complete source', coverage],
+      ['trust-retiring-cohort', 'checks only the replacing cohort', coverage],
+      ['rehash-unrelated-groups', 'checks only the replacing cohort', coverage],
       ['trust-joint-coverage', 'limits cold automatic retirement', coverage],
       ['drop-legacy-selection', 'requires an explicit legacy selection', coverage],
       ['ignore-legacy-intent', 'through Unix retention with a missing or mismatched Session database.*missing-proof', coverage])
