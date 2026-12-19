@@ -21,7 +21,7 @@ import type { AgentMuxAgentSessionStore } from '../../../packages/core/src/agent
 import type { AgentMuxStoredAgentSession, AgentTimelineSnapshot } from '@agentmux/core'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
-import { mainFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection'
+import { executionFocusPresentation, mainFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection'
 import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { workbenchProjectionSlotId, workbenchRegionProjectionSlotId, type WorkbenchProjectionSelection } from '../src/renderer/src/lib/workbench-projection'
 import type { WorkbenchViewTargets } from '../src/renderer/src/lib/workbench-presentation'
@@ -1056,6 +1056,39 @@ it('dismisses the earlier source chooser when the user selects a different local
   expect(original.navigate).toHaveBeenCalledWith(SID, undefined)
   expect(dom.container.querySelector('.focus-location-choices')).toBeNull()
   expect(cards().find(card => card.dataset.sessionId !== SID)).toBe(source)
+})
+
+it('replaces the remote chooser when local Focus accepts the Session but still needs a location', async () => {
+  const original = await fixture({ foreign: true, multiple: true })
+  const other = createWorkbenchTab('second-local-tab', { regionId: 'second-local-region', workspaceId: 'original-b-project', kind: 'agent', phase: 'attached', sessionId: SID })
+  await act(async () => useAppStore.setState(state => ({ tabs: { ...state.tabs, [other.id]: other },
+    layouts: { ...state.layouts, 'original-b-project': createWorkspaceLayout('ordinary-group', ['ordinary-tab', other.id]) } })))
+  const navigate = vi.fn((id: string, reference?: WorkbenchProjectionSelection) =>
+    useAppStore.getState().focusExecutionSession(id, reference, { placeRunning: true }))
+  function LocalChoices() {
+    const state = useAppStore()
+    const presentation = executionFocusPresentation(state.agentFocus.execution, state.tabs, workbenchSelectionCatalog(state), reference => navigate(SID, reference))
+    return <GlobalFocusSurface workspaceOpen={!!state.agentFocus.execution.sessionId} presentation={presentation} onSelectContext={navigate} />
+  }
+  await dom.render(<LocalChoices />)
+  await original.settle(2)
+  await act(async () => cards().find(card => card.dataset.sessionId !== SID)!.click())
+  expect(dom.container.querySelectorAll('[aria-label="Choose original workface"] .focus-location-choice')).toHaveLength(2)
+  await act(async () => cards().find(card => card.dataset.sessionId === SID)!.click())
+  expect(navigate).toHaveReturnedWith(false)
+  expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(SID)
+  expect(useAppStore.getState().workbenchSpaceSelection).toBeNull()
+  expect(dom.container.querySelector('[aria-label="Choose original workface"]')).toBeNull()
+  const retained = useAppStore.getState().agentFocus.execution
+  await act(async () => cards().find(card => card.dataset.sessionId !== SID)!.click())
+  expect(dom.container.querySelectorAll('[aria-label="Choose original workface"] .focus-location-choice')).toHaveLength(2)
+  await act(async () => cards().find(card => card.dataset.sessionId === SID)!.click())
+  expect(useAppStore.getState().agentFocus.execution).toBe(retained)
+  expect(dom.container.querySelector('[aria-label="Choose original workface"]')).toBeNull()
+  const choices = [...dom.container.querySelectorAll<HTMLButtonElement>('[aria-label="Choose Focus location"] .focus-location-choice')]
+  expect(choices).toHaveLength(2)
+  await act(async () => choices.find(choice => choice.title.includes(other.id))!.click())
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ tabId: other.id, regionId: 'second-local-region' })
 })
 
 it('several original positions are one Context and primary selection asks for an exact workface without choosing the first', async () => {

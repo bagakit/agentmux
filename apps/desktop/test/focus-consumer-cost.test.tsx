@@ -17,7 +17,7 @@ import { createClientUiRoot } from './helpers/client-ui-render'
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 import { acknowledgedNameProjection } from '../src/renderer/src/lib/name-authority'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
-import { moteTopic, scratchWorkspace } from './fixtures/mote-workface'
+import { defaultAgent, moteTopic, moteTopics, neighborAgent, scratchWorkspace } from './fixtures/mote-workface'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { FocusPlacementCard } from '../src/renderer/src/components/FocusPlacementCard'
@@ -1034,6 +1034,44 @@ async function leaveWorking(kind: 'permission' | 'connection') {
     } : session) })))
   }
 }
+
+it.each(['list', 'cards'] as const)('keeps only the active Mote rename after clearing the last search in %s', async focusTaskLayout => {
+  topics = [...topics, ...moteTopics]
+  useAppStore.setState(state => ({ focusTaskLayout, sessions: [...state.sessions, defaultAgent, neighborAgent],
+    scratchTopicSnapshots: { [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), revision: 2, topics, error: null, reading: false } },
+    agentNames: { ...state.agentNames, [defaultAgent.id]: 'Coordination target', [neighborAgent.id]: 'Coordination neighbor' } }))
+  await render()
+  const search = host.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Coordination')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const group = host.querySelector('.focus-coordination-results')!
+  expect(group.querySelectorAll('button.focus-context')).toHaveLength(2)
+  const input = await openRename(card(defaultAgent.id)!)
+  await typeRename(input, 'Unsent coordination name')
+  const before = useAppStore.getState().agentFocus
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Clear search"]')!.click())
+  expect(search.value).toBe('')
+  expect(renameField(defaultAgent.id)).toBe(input)
+  expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(['Unsent coordination name', 2, 11])
+  expect(group.querySelector('.focus-coordination-results__count')?.textContent).toBe('0')
+  expect(group.textContent).toContain('Outside current filters')
+  expect(card(neighborAgent.id)).toBeNull()
+  expect(card('alpha')).toBeTruthy()
+  expect(document.activeElement).toBe(search)
+  const toggle = group.querySelector<HTMLButtonElement>('.focus-coordination-results__toggle')!
+  await act(async () => toggle.click())
+  expect(input.closest('[hidden]')).toBeTruthy()
+  await act(async () => toggle.click())
+  expect(renameField(defaultAgent.id)).toBe(input)
+  expect(input.value).toBe('Unsent coordination name')
+  await act(async () => input.focus())
+  await renameKey(input, 'Escape')
+  expect(host.querySelector('.focus-coordination-results')).toBeNull()
+  expect(document.activeElement).toBe(search)
+  expect(useAppStore.getState().agentFocus).toBe(before)
+})
 
 it.each(['automatic', 'manual'])('keeps the active rename visible when only an original location still matches (%s)', async selection => {
   vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), topics) })

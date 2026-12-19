@@ -16,6 +16,7 @@ import { focusScanAction } from './fixtures/focus-scan-actions'
 import { executeSettingsControl } from '../src/main/settings-control'
 import { createFocusCardViewport, FocusContextCards } from '../src/renderer/src/components/FocusContextCards'
 import { agentContextForSession, groupFocusContexts } from '../src/renderer/src/lib/focus-context'
+import { currentFocusSourceAccess } from '../src/renderer/src/lib/focus-source-model'
 import { FocusGroupHeader, FocusGroupMembers } from '../src/renderer/src/components/FocusGroupHeader'
 import { createRef } from 'react'
 vi.mock('electron', async () => { const { tmpdir } = await import('node:os'); return { app: { getPath: () => tmpdir() } } })
@@ -193,6 +194,13 @@ it('distinguishes equal delivery names by original Source Runtime, Host and Sess
     [row.workspaceName, row.access.identity.runtimeId, 'original-host', 'shared'].filter(Boolean).join(' · ')))
   await act(async () => contributors[1]!.click())
   expect(open).toHaveBeenCalledWith(rows[1])
+  const held = rows[1]!.access.identity
+  const current = { ...rows[1]!.access, select: vi.fn() }
+  const aliases = new Map([['local-card', current]])
+  expect(currentFocusSourceAccess(held, { contexts: [rows[0]!], aliases: new Map() })).toBeUndefined()
+  expect(currentFocusSourceAccess(held, { contexts: rows, aliases })).toBeUndefined()
+  currentFocusSourceAccess(held, { contexts: [rows[0]!], aliases })?.select()
+  expect(current.select).toHaveBeenCalledOnce()
 })
 
 it('the original card consumer defers hidden source reads and pauses summary demand while retaining its visited body', async () => {
