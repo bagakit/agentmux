@@ -20,6 +20,27 @@ async function fixture() {
   return { owner, goalId, node: published.plan.nodes[0] as typeof node, revision, read }
 }
 
+it('rejects a delayed report operation after reopening and accepts a new inspection with the same evidence', async () => {
+  const { owner, goalId, node, read } = await fixture()
+  await owner.call(null, ['goal', 'confirm', '--goal', goalId, '--revision', '1'])
+  const grounding = { alignmentRevision: 1, summary: 'Checked the original result',
+    checks: [{ criterionId: 'original', outcome: 'met' as const, note: '', evidence: ['checks/original.log'] }] }
+  const submit = (operationId: string) => owner.rpc.call('goal.update', { goalId, operationId, patch: { grounding } })
+  const original = await submit('original-report')
+  expect(original.goal.planState?.scopeReview).toMatchObject({ workRound: 0, nodeIds: [node.id] })
+  await owner.call(null, ['goal', 'update', '--goal', goalId, '--status', 'done'])
+  await owner.call(null, ['goal', 'update', '--goal', goalId, '--status', 'in_progress'])
+  await owner.stop()
+  await owner.start()
+  const reopened = await read()
+  expect(reopened.planState.scopeReview).toBeUndefined()
+  await expect(submit('original-report')).rejects.toThrow(/original report/i)
+  expect((await read()).planState.scopeReview).toBeUndefined()
+  const current = await submit('new-report')
+  expect(current.goal.planState?.scopeReview).toMatchObject({ workRound: 1, nodeIds: [node.id] })
+  expect(current.goal.planState?.scopeReview?.submissionId).not.toBe(original.goal.planState?.scopeReview?.submissionId)
+})
+
 it('preserves the revision explanation across the public CLI, replay and an owner restart', async () => {
   const { owner, goalId, node, read } = await fixture()
   const explanation = { reason: 'The stop receipt covers delivery only.', evidence: ['checks/stop.json@a19'], decisionNeeded: 'May we run a second host?' }
@@ -631,7 +652,10 @@ it('keeps independent Goal and PMO results in the exact current submission throu
     '--runtime', reviewed.address.runtimeId, '--namespace', reviewed.address.namespace, '--input', '-'], {
     nodes: [{ ...node, id: 'unverified', title: 'Independent work still needs review' }],
   })
-  expect((await read()).grounding).toEqual(accepted.goal.grounding)
+  const extended = (await owner.call(null, ['goal', 'inspect', '--goal', goalId])).goal
+  expect(extended.acceptedResults).toContainEqual(accepted.goal.grounding)
+  expect(extended.grounding).toMatchObject({ acceptedAt: null, checks: [{ outcome: 'unknown' }] })
+  expect((await read()).grounding).toEqual(extended.grounding)
   const pending = (await update(goalReport('positive-goal-report', 'met'))).goal.grounding
   expect(pending.checks[0]).toMatchObject({ outcome: 'unknown', evidence: expect.arrayContaining(resultEvidence('positive-goal-report')) })
   expect((await owner.cli(null, accept(pending.submissionId, '--accept-gaps'))).stderr).toContain('unknown')
