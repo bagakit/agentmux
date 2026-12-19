@@ -70,6 +70,33 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
+it.each(['same page', 'another page'])('a failed full save never retries text already confirmed before a later edit (%s)', async mode => {
+  const local = createLocalDrafts(), large = 'x'.repeat(65537), other = 'other-draft'
+  local.drafts.set(draftKey, 'v0')
+  await local.saveText(draftKey, undefined)
+  local.drafts.set(other, large)
+  await local.saveText(other, undefined)
+  expect(local.hasUnconfirmedSave).toBe(true)
+  local.drafts.set(draftKey, 'v1')
+  const written = local.saveText(draftKey, 'v0')
+  const failed = local.save('durable')
+  await written
+  expect(await failed).toBe(false)
+  expect(createLocalDrafts().drafts.get(draftKey)).toBe('v1')
+  const writer = mode === 'another page' ? createLocalDrafts() : local
+  const expected = mode === 'another page' ? 'v0' : 'v2'
+  writer.drafts.set(draftKey, expected)
+  await writer.saveText(draftKey, 'v1')
+  expect(createLocalDrafts().drafts.get(draftKey)).toBe(expected)
+  local.drafts.set(other, 'valid')
+  await local.saveText(other, large)
+  expect(await local.save('durable')).toBe(true)
+  const reopened = createLocalDrafts()
+  expect(reopened.drafts.get(draftKey)).toBe(expected)
+  expect(reopened.drafts.get(other)).toBe('valid')
+  expect(reopened.conflicts).toEqual([])
+})
+
 it.each(['text', 'full'])('keeps a later oversized edit unconfirmed across a queued %s save and an independent write', async mode => {
   const local = createLocalDrafts(), oversized = 'x'.repeat(65537)
   local.drafts.set(draftKey, 'v0')
