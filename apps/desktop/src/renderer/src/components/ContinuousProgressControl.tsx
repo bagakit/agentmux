@@ -88,6 +88,10 @@ export function ContinuousProgressControl({ session, original, targetName, selec
   const interval = draft?.interval ?? (basis ? String(basis.intervalMs / 60_000) : baseInterval)
   const prompt = draft?.prompt ?? basis?.prompt ?? basePrompt
   const { enabled: bindSource = false, root: sourceRoot = '', id: sourceId = '', readerPath = '' } = draft?.source ?? {}
+  const minutes = Number(interval)
+  const intervalMs = Math.round(minutes * 60_000)
+  const intervalIssue = !interval.trim() || minutes < 1 ? 'Enter at least one minute.'
+    : !Number.isSafeInteger(intervalMs) ? 'Enter a shorter interval of at least one minute.' : undefined
   const hadLoop = useRef(false), progressFormElement = useRef<HTMLFormElement>(null)
   const submitButton = useRef<HTMLButtonElement>(null)
   const requestAction = useRef<HTMLButtonElement>(null)
@@ -158,6 +162,8 @@ export function ContinuousProgressControl({ session, original, targetName, selec
   const independent = scopedLoops.filter(loop => loop.taskSource?.kind !== 'goal')
   const loop = independent.find(loop => loop.status !== 'stopped')
   const displayed = loop ?? independent.at(-1)
+  const incomplete = !pendingUpdate && (!!intervalIssue || !prompt.trim() ||
+    (!loop && bindSource && (!sourceRoot.trim() || !sourceId.trim() || !readerPath.trim())))
   useEffect(() => {
     if (!loop) return
     // A late observation may provide the target but must not replace an edited draft or IME preview.
@@ -289,6 +295,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
   async function saveConfiguration() {
     if (busy || configurationSave.current === draftKey) return
     if (useLauncherState.getState().drafts[draftKey]?.progressRequest) { if (pendingRequest?.dispatch === 'prepared') await returnToEditing(); else await checkOriginalRequest(); return }
+    if (incomplete) return
     const creating = !loop && !pendingUpdate
     const release = creating ? claimAutomationPreparation(draftKey) : undefined
     if (creating && !release) {
@@ -314,13 +321,13 @@ export function ContinuousProgressControl({ session, original, targetName, selec
     const captured = target
     const request: ProgressUpdateRequest | undefined = restoredPending ? { ...restoredPending } : loop ? {
       target, loopId: loop.loopId, expectedLoop: draft?.expectedLoop ?? editBasis.current ?? loop,
-      intervalMs: Math.round(Number(interval) * 60_000), prompt, operationId: mintObjectId()
+      intervalMs, prompt, operationId: mintObjectId()
     } : undefined
     if (!request) {
       let inputEpoch:string|undefined
       try{inputEpoch=await (original ? original.readInputEpoch() : api.sessions.readInputEpoch(target.hostId))??undefined}catch{/* Preserve the original request without guessing a storage cut. The final owner decides input. */}
       if(current.current!==captured)return
-      const created = await performRequest({ kind: 'create', input: { target, intervalMs: Math.round(Number(interval) * 60_000), prompt, operationId: mintObjectId(),
+      const created = await performRequest({ kind: 'create', input: { target, intervalMs, prompt, operationId: mintObjectId(),
         ...(bindSource ? { taskSource: { root: sourceRoot, ownerId: sourceId, readerPath } } : {}), ...(inputEpoch ? { inputEpoch } : {}) } }, release)
       if (created && current.current === captured) {
         editBasis.current = created
@@ -408,7 +415,8 @@ export function ContinuousProgressControl({ session, original, targetName, selec
   </> : null
   const progressForm = <form ref={progressFormElement} aria-label="Continuous progress setup" onSubmit={event => { event.preventDefault(); if (!conflict) void saveConfiguration() }}>
       <section className="continuous-progress-control__group" aria-label="Continuation settings">
-        <label className="continuous-progress-control__interval">Check every (minutes)<TextInput type="number" min="1" step="any" value={interval} onChange={event => editConfiguration({ interval: event.target.value })} /></label>
+        <label className="continuous-progress-control__interval">Check every (minutes)<TextInput type="number" min="1" step="any" required aria-invalid={!!intervalIssue} value={interval} onChange={event => editConfiguration({ interval: event.target.value })} /></label>
+        {intervalIssue ? <p className="continuous-progress-control__notice" role="status">{intervalIssue}</p> : null}
         <label>Continuation prompt<ComposerTextarea syntax="markdown" value={prompt} onValueChange={value => editConfiguration({ prompt: value })} /></label>
       </section>
       <details className="continuous-progress-control__group continuous-progress-control__optional" aria-label="Optional task source" onToggle={event => event.stopPropagation()} hidden={!!loop || !!pendingUpdate}>
@@ -439,7 +447,7 @@ export function ContinuousProgressControl({ session, original, targetName, selec
           {previousUpdates.map(request => <div key={request.operationId} className="continuous-progress-control__detail-body"><code>{request.operationId}</code><p>{request.notDispatched ? 'Not dispatched. ' : ''}{request.intervalMs / 60_000} minutes</p><p className="continuous-progress-control__prompt">{request.prompt}</p></div>)}
         </details> : null}
         {conflict ? <Button type="button" onClick={() => void reviewLatest()}>Review latest settings</Button>
-          : pendingRequest ? null : <button ref={submitButton} type="submit" className="automation-button automation-button--primary automation-submit" disabled={busy || (!pendingUpdate && (!prompt.trim() || (!loop && bindSource && (!sourceRoot.trim() || !sourceId.trim() || !readerPath.trim()))))}>{busy ? 'Saving…' : pendingUpdate ? 'Retry save' : loop ? 'Save changes' : 'Enable continuous progress'}</button>}
+          : pendingRequest ? null : <button ref={submitButton} type="submit" formNoValidate={!!pendingUpdate} className="automation-button automation-button--primary automation-submit" disabled={busy || incomplete}>{busy ? 'Saving…' : pendingUpdate ? 'Retry save' : loop ? 'Save changes' : 'Enable continuous progress'}</button>}
       </form>
   if (selectedRule && !displayed) return <p role="status">{observationError ?? (observedTarget === target
     ? 'The original rule is no longer available. Refresh the list to check its current owner.' : 'Checking original rule…')}</p>
