@@ -1,4 +1,5 @@
 import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
+import { getAmuxProtocolTemplate } from '@agentmux/core/amux-protocol'
 import { deriveObjectId } from '@agentmux/core/object-id'
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -6,7 +7,7 @@ import { appendFileSync } from 'node:fs'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { AgentMuxControlServer, AgentMuxSpatialStateStore, connectAgentMuxRpc, agentPromptCondition, type AgentMuxHeadlessRuntime } from '@agentmux/core'
+import { AgentMuxControlServer, AgentMuxError, AgentMuxSpatialStateStore, connectAgentMuxRpc, agentPromptCondition, type AgentMuxHeadlessRuntime } from '@agentmux/core'
 import { createWorkspaceLayout, createWorkbenchViewLayout } from '@agentmux/core/spatial-layout'
 import { injectedContextCore } from '../../desktop/test/helpers/injected-context-core.js'
 import { createHostGoals } from '../src/goals.js'
@@ -14,6 +15,7 @@ import { createHostSpatialAgentControl } from '../src/spatial-agent-control.js'
 import { ScratchTopics } from '../src/mote-resources.js'
 import { SCRATCH_WORKSPACE_ID, PMO_TEAMS_TOPIC_ID } from '../src/mote-topic-model.js'
 import { contributeGoalDiscussionBinding, readGoalDiscussionBinding } from '../src/goal-discussion-bindings.js'
+import { goalPmoOperation } from '../src/goal-pmo-origin.js'
 import { fixtureHostExecutorOptions } from './helpers/configured-executor-owner.js'
 
 const cleanup: Array<() => Promise<void>> = []
@@ -29,7 +31,8 @@ async function fixture() {
   const workspace = { id: SCRATCH_WORKSPACE_ID, name: 'Original Mote', hostId: 'local', path: scratchRoot, kind: 'scratch' }
   const topic = await new ScratchTopics().ensure(workspace, PMO_TEAMS_TOPIC_ID)
   const config = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private' }], workspaces: [workspace],
-    executors: { claude: { providerId: 'claude', label: 'Private original Agent', command: 'claude', args: [], env: {}, injectAgentMuxGuide: false } } }
+    executors: { claude: { providerId: 'claude', label: 'Private original Agent', command: 'claude', args: [], env: {}, injectAgentMuxGuide: false },
+      verifier: { providerId: 'claude', label: 'Private verifier', command: 'claude', args: [], env: {}, injectAgentMuxGuide: false } } }
   await writeFile(configurationPath, JSON.stringify(config))
   const primary = await io.core.createAgent({ agentSessionId: 'primary', providerId: 'claude', executorId: 'claude', workspacePath: topic.physicalDirectoryPath!, createOperationId: 'original-primary', injectAgentMuxGuide: false })
   const spatial = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
@@ -86,6 +89,171 @@ it.each(['discussion', 'new-agent'] as const)('reads the original %s creation ch
   expect(await goals.demands.snapshot()).toEqual(before)
   expect(io.start).toHaveBeenCalledTimes(starts)
   expect(io.writes).toEqual(writes)
+  expect(io.stop).not.toHaveBeenCalled()
+})
+
+it('refuses a different Goal check even on the original PMO recipient and derived operation', async () => {
+  const { goals, io, rpc } = await fixture()
+  const creationOperationId = 'create-unresolved'
+  const { goal } = await rpc.call('goal.create', { title: 'Original', operationId: creationOperationId, risk: 'low', confirmation: 'user' })
+  const original = { goalId: goal.id, creationOperationId }
+  const { receipt } = await rpc.call('goal.discuss', { goalId: goal.id, mode: 'open', operationId: 'open-original' })
+  if (receipt.route !== 'discussion' || !receipt.agentSessionId || !receipt.hostId) throw Error('Expected the original PMO')
+  const { hostId, agentSessionId, tabId, regionId } = receipt
+  const expectedRun = io.core.agentSession(agentSessionId).run
+  const operationId = await goalPmoOperation(original, 'discussion')
+  const other = await seedStoredDemand(goals.demands, { id: 'other-check', title: 'Other' })
+  const check = { goalId: other.demand.id, mode: 'grounding' as const, operationId,
+    verificationTarget: { kind: 'agent' as const, hostId, agentSessionId, tabId, regionId } }
+  const delivered = await rpc.call('goal.discuss', check)
+  expect(delivered.goal.participations).toMatchObject([{ operationId, agentSessionId }])
+  const before = await goals.demands.snapshot(), writes = [...io.writes]
+  await expect(rpc.call('goal.participation.confirm', { ...original, hostId, agentSessionId, expectedRun, operationId, evidence: 'prompt-input' }))
+    .rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect((await rpc.call('goal.inspect', { goalId: goal.id })).goal).toMatchObject({ supervisorSessionId: null,
+    creationOrigin: { requesterParticipationId: null }, participations: [] })
+  expect(await goals.demands.snapshot()).toEqual(before)
+  expect(io.writes).toEqual(writes)
+})
+
+it.each(['discussion', 'verifier'] as const)('refuses a pre-existing independent %s creation before freezing identical public parameters', async route => {
+  const { goals, io, rpc, spatial } = await fixture()
+  const creationOperationId = 'unresolved-origin'
+  const { goal } = await rpc.call('goal.create', { title: 'No discussion yet', operationId: creationOperationId, risk: 'low', confirmation: 'user' })
+  const requestId = 'original-check'
+  const operationId = route === 'discussion' ? goal.discussionOperationId! : 'goal_verify_' + deriveObjectId('goal-verification', JSON.stringify([goal.id, requestId]))
+  const content = { kind: 'new-agent' as const, executorId: 'claude', prompt: getAmuxProtocolTemplate('goal-task', 'inspect'),
+    ...(route === 'discussion' ? { inputRuntimeId: goal.creationOrigin!.inputRuntimeId! } : {}) }
+  const context = vi.spyOn(goals, 'contextForSpatialOpen').mockResolvedValueOnce(undefined)
+  const opened = await rpc.call('agent.open', { operationId, content,
+    destination: { spaceId: 'space', zoneId: 'zone', newTab: true }, focus: false })
+  expect(context).toHaveBeenCalledTimes(1)
+  context.mockRestore()
+  const agentSessionId = opened.agent!.agentSessionId
+  const session = io.core.agentSession(agentSessionId)
+  expect(session.creation).toMatchObject({ createOperationId: operationId, initialPrompt: 'confirmed' })
+  const before = await goals.demands.snapshot(), writes = [...io.writes], starts = io.start.mock.calls.length
+  const input = { goalId: goal.id, operationId, hostId: 'local', agentSessionId, expectedRun: session.run, evidence: 'creation-input' as const }
+  await expect(rpc.call('goal.participation.confirm', { ...input, creationOperationId })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  await expect(rpc.call('goal.participation.confirm', input)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  const check = { goalId: goal.id, operationId: requestId, mode: 'grounding' as const,
+    ...(route === 'verifier' ? { verificationTarget: { kind: 'new-agent' as const, spaceId: 'space', zoneId: 'zone', executorId: 'claude' } } : {}) }
+  await expect(rpc.call('goal.discuss', check)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  await expect(rpc.call('goal.discuss', check)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(readGoalDiscussionBinding((await spatial.read())!.graph, goal.id)).toBeNull()
+  expect(await goals.demands.snapshot()).toEqual(before)
+  expect(io.start).toHaveBeenCalledTimes(starts)
+  expect(io.writes).toEqual(writes)
+  expect(io.stop).not.toHaveBeenCalled()
+})
+
+it('keeps an unfrozen PMO creation operation free for the first authorized check', async () => {
+  const { rpc, io, goals, spatial } = await fixture()
+  const { goal } = await rpc.call('goal.create', { title: 'First check', operationId: 'original-reservation', risk: 'low', confirmation: 'user' })
+  const before = await goals.demands.snapshot(), starts = io.start.mock.calls.length, writes = [...io.writes]
+  const open = { operationId: goal.discussionOperationId!, content: { kind: 'new-agent' as const, executorId: 'claude',
+    prompt: getAmuxProtocolTemplate('goal-task', 'inspect'), inputRuntimeId: goal.creationOrigin!.inputRuntimeId! },
+    destination: { spaceId: 'space', zoneId: 'zone', newTab: true as const }, focus: false }
+  await expect(rpc.call('agent.open', open)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(io.start).toHaveBeenCalledTimes(starts)
+  expect(io.writes).toEqual(writes)
+  expect(await goals.demands.snapshot()).toEqual(before)
+  expect((await spatial.read())!.graph.regions).toHaveLength(1)
+  const result = await rpc.call('goal.discuss', { goalId: goal.id, operationId: 'check-original', mode: 'grounding' })
+  expect(result.goal.supervisorSessionId).toBe(result.receipt.agentSessionId)
+  expect(result.goal.participations).toMatchObject([{ operationId: open.operationId, agentSessionId: result.receipt.agentSessionId }])
+  expect(io.start).toHaveBeenCalledTimes(starts + 1)
+  const ordinary = await rpc.call('agent.open', { ...open, operationId: 'goal_pmo_create_independent' })
+  expect(ordinary.outcome).toBe('opened')
+  expect(ordinary.agent?.agentSessionId).not.toBe(result.receipt.agentSessionId)
+})
+
+it('reads a concurrent winning check before rejecting a closed verification view', async () => {
+  const { goals, io, rpc, spatial } = await fixture()
+  const goalId = 'concurrent-check'
+  await seedStoredDemand(goals.demands, { id: goalId, title: 'Check once' })
+  const { receipt } = await rpc.call('goal.discuss', { goalId, mode: 'open', operationId: 'open-before-check' })
+  if (receipt.route !== 'discussion' || !receipt.agentSessionId || !receipt.hostId) throw Error('Expected an original Agent')
+  const { hostId, agentSessionId, tabId, regionId } = receipt
+  const check = { goalId, mode: 'grounding' as const, operationId: 'concurrent-inspection',
+    verificationTarget: { kind: 'agent' as const, hostId, agentSessionId, tabId, regionId } }
+  const read = goals.demands.get.bind(goals.demands)
+  const submit = vi.spyOn(io.core, 'submitAgentPrompt')
+  let winner: typeof receipt | undefined
+  vi.spyOn(goals.demands, 'get').mockImplementationOnce(async (...args) => {
+    const stale = await read(...args)
+    const result = await rpc.call('goal.discuss', check)
+    if (result.receipt.route !== 'discussion') throw Error('The winning check did not reach its original discussion')
+    winner = result.receipt
+    await closeDiscussionView(spatial, tabId, regionId)
+    return stale
+  })
+  const concurrent = await rpc.call('goal.discuss', check)
+  expect(winner).toMatchObject({ route: 'discussion', agentSessionId })
+  expect(concurrent.receipt).toEqual(winner)
+  expect(concurrent.goal.participations).toHaveLength(1)
+  const rejected = await rpc.call('goal.discuss', { ...check, operationId: 'fresh-after-close' })
+  expect(rejected.receipt).toMatchObject({ route: 'rejected', reason: 'target-unavailable' })
+  expect(submit).toHaveBeenCalledTimes(1)
+  expect(io.stop).not.toHaveBeenCalled()
+})
+
+it.each(['live', 'closed'] as const)('repairs only the still present first verification binding after a lost commit (%s)', async view => {
+  const { goals, io, spatial, rpc } = await fixture()
+  const { goal } = await rpc.call('goal.create', { title: 'First check', operationId: 'create-check', risk: 'low', confirmation: 'user' })
+  const request = { goalId: goal.id, operationId: 'first-check', mode: 'grounding' as const }
+  const commit = vi.spyOn(spatial, 'commitOwnedResource').mockRejectedValueOnce(Error('Original binding unavailable'))
+  await expect(rpc.call('goal.discuss', request)).rejects.toThrow('Original binding unavailable')
+  const snapshot = (await spatial.read())!
+  expect(readGoalDiscussionBinding(snapshot.graph, goal.id)).toBeNull()
+  const region = snapshot.graph.regions.find(item => item.creationOperationId === goal.discussionOperationId)!
+  const { tabId, regionId, agentSessionId } = region
+  if (view === 'closed') await closeDiscussionView(spatial, tabId, regionId)
+  const writes = [...io.writes], starts = io.start.mock.calls.length
+  const repaired = await rpc.call('goal.discuss', request)
+  expect(repaired.receipt).toMatchObject({ route: 'discussion', tabId, regionId, agentSessionId })
+  expect(repaired.goal.supervisorSessionId).toBe(agentSessionId)
+  const after = (await spatial.read())!
+  const binding = readGoalDiscussionBinding(after.graph, goal.id)
+  if (view === 'live') expect(binding).toMatchObject({ tabId, regionId, recipient: { agentSessionId } })
+  else { expect(binding).toBeNull(); expect(after.graph.regions.some(item => item.regionId === regionId)).toBe(false) }
+  expect((await rpc.call('goal.discuss', request)).receipt).toEqual(repaired.receipt)
+  expect(commit).toHaveBeenCalledTimes(view === 'live' ? 2 : 1)
+  expect((await goals.demands.get(goal.id))?.participations).toHaveLength(1)
+  expect(io.start).toHaveBeenCalledTimes(starts)
+  expect(io.writes).toEqual(writes)
+  expect(io.stop).not.toHaveBeenCalled()
+})
+
+it('excludes a deleted verifier after the same Session is placed in a fresh Region', async () => {
+  const { goals, io, rpc, spatial } = await fixture()
+  const goalId = 'temporary-check'
+  await seedStoredDemand(goals.demands, { id: goalId, title: 'Temporary' })
+  const { receipt } = await rpc.call('goal.discuss', { goalId, mode: 'grounding', operationId: 'temporary',
+    verificationTarget: { kind: 'new-agent', executorId: 'verifier', spaceId: 'space', zoneId: 'zone' } })
+  if (receipt.route !== 'discussion' || !receipt.agentSessionId) throw Error('Expected a verifier')
+  const temporary = io.core.agentSession(receipt.agentSessionId)
+  expect(temporary.executorId).toBe('verifier')
+  await goals.demands.remove(goalId)
+  await closeDiscussionView(spatial, receipt.tabId, receipt.regionId)
+  const { graph, revision } = (await spatial.read())!
+  const tabId = 'reopened-tab', regionId = 'reopened-region'
+  await spatial.commit({ expectedRevision: revision, graph: { ...graph,
+    tabs: [...graph.tabs, { tabId, zoneId: 'zone', workspaceId: SCRATCH_WORKSPACE_ID, name: 'Reopened', regionIds: [regionId] }],
+    regions: [...graph.regions, { tabId, regionId, kind: 'agent', agentSessionId: temporary.agentSessionId,
+      runId: temporary.run.runId, execution: { hostId: 'local', cwd: temporary.workspacePath } }],
+    layouts: { [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('group', ['primary-tab', tabId]) },
+    tabLayouts: { ...graph.tabLayouts, [tabId]: createWorkbenchViewLayout(regionId) }
+  } })
+  const nextId = 'after-temporary'
+  await seedStoredDemand(goals.demands, { id: nextId, title: 'New discussion' })
+  const sources = vi.spyOn(goals.demands, 'discussionCreationSources')
+  const list = vi.spyOn(goals.demands, 'list')
+  const result = await rpc.call('goal.discuss', { goalId: nextId, mode: 'open', operationId: 'fresh', initialExecutorId: 'verifier' })
+  expect(io.core.agentSession(result.receipt.agentSessionId!).executorId).toBe('claude')
+  expect(sources.mock.calls[0]?.[0]).toEqual([io.core.agentSession('primary').creation!.createOperationId, temporary.creation!.createOperationId])
+  expect(list).not.toHaveBeenCalled()
+  expect(io.core.agentSession(temporary.agentSessionId).run).toEqual(temporary.run)
   expect(io.stop).not.toHaveBeenCalled()
 })
 
@@ -279,6 +447,99 @@ it.each(['current', 'legacy'] as const)('keeps an authenticated Agent verificati
   expect(confirmed.goal.participations).toMatchObject([{ agentSessionId, operationId: request.operationId }])
   expect((await io.core.readMessage({ operationId: request.operationId }))?.sequence).toBe(message?.sequence)
   expect(await io.core.inspectAgentPromptSubmission({ kind: 'prompt', agentSessionId, expectedRun: recipient.run, submissionId: request.operationId })).toBeNull()
+  expect(io.writes).toEqual(writes)
+})
+
+it('registers an explicitly rejoined verification message on the original Goal without another delivery', async () => {
+  const original = await fixture(), caller = await supervisor(original), { goals, io, rpc, spatial } = original
+  const goalId = 'rejoined-verification', operationId = 'agent-check'
+  await seedStoredDemand(goals.demands, { id: goalId, title: 'Check the result' })
+  const opened = await rpc.call('goal.discuss', { goalId, mode: 'open', operationId: 'open-verification' })
+  if (opened.receipt.route !== 'discussion' || !opened.receipt.agentSessionId) throw Error('Expected an original discussion')
+  const { agentSessionId, tabId, regionId } = opened.receipt
+  const expectedRun = io.core.agentSession(agentSessionId).run
+  const request = { goalId, mode: 'grounding' as const, operationId }
+  const proof = { goalId, operationId, agentSessionId, expectedRun, hostId: 'local', evidence: 'message-input' as const }
+  const key = { kind: 'message' as const, agentSessionId, expectedRun, messageId: deriveObjectId('goal-discussion-message', operationId) }
+  const kernel = (io.core as unknown as { kernel: { input(): Promise<unknown> } }).kernel
+  const attempts = vi.spyOn(kernel, 'input').mockRejectedValueOnce(new AgentMuxError('Refused the whole input', 'CTXMUX_input_cursor_mismatch',
+    'not_applied', { disposition: 'not_applied', confirmedInputBytes: 0 }))
+  const rejoin = vi.spyOn(io.core, 'rejoinAgentInputWaiting')
+  const settled = async () => {
+    await Reflect.get(io.core, 'inputWaitingRecipients').waitForIdle()
+    return (await caller.call('agent.input.inspect', { key })).input!
+  }
+  await expect(caller.call('goal.discuss', request)).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
+  const rejected = await settled()
+  expect(rejected.status).toBe('not-applied')
+  expect(rejected.admission?.admission).toMatchObject({ inputKey: key, acknowledged: false, notApplied: true })
+  await expect(caller.call('goal.discuss', request)).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
+  await expect(caller.call('goal.participation.confirm', proof)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(rejoin).not.toHaveBeenCalled()
+  expect(attempts).toHaveBeenCalledTimes(1)
+  await caller.call('agent.input.rejoin', { ref: rejected.ref })
+  const delivered = await settled()
+  expect(delivered).toMatchObject({ key, originalControlOperationId: operationId, persistence: 'confirmed', status: 'terminal-confirmed',
+    control: { deliveryKey: { ...key, attemptId: expect.any(String) }, retry: { previousKey: key } } })
+  expect(delivered.admission?.admission).toMatchObject({ inputKey: delivered.control.deliveryKey,
+    submissionId: delivered.control.deliveryKey!.attemptId, acknowledged: true })
+  expect(await io.core.inspectAgentPromptSubmission(key)).toEqual(rejected.admission)
+  const writes = [...io.writes], count = attempts.mock.calls.length, message = await io.core.readMessage({ operationId })
+  await closeDiscussionView(spatial, tabId, regionId)
+  const saved = await goals.demands.snapshot()
+  await expect(rpc.call('goal.discuss', request)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  const read = vi.spyOn(io.core, 'inspectAgentInput')
+  for (const change of [{ originalControlOperationId: 'another-operation' }, { persistence: 'observed' as const },
+    { key: { ...key, expectedRun: { runId: 'other-run' } } }, { status: 'unknown' as const }]) {
+    read.mockResolvedValueOnce({ ...delivered, ...change })
+    await expect(caller.call('goal.discuss', request)).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
+  }
+  read.mockResolvedValueOnce({ ...delivered, control: { ...delivered.control, gateId: 'other-gate' } })
+  await expect(caller.call('goal.discuss', request)).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
+  expect(await goals.demands.snapshot()).toEqual(saved)
+  expect(attempts).toHaveBeenCalledTimes(count)
+  read.mockClear()
+  const confirmed = await caller.call('goal.discuss', request)
+  expect(confirmed.goal.participations).toMatchObject([{ agentSessionId, operationId }])
+  expect(read.mock.calls.map(([selector]) => selector)).toEqual(Array(2).fill({ kind: 'message-control', originalControlOperationId: operationId }))
+  expect((await caller.call('goal.participation.confirm', proof)).goal.participations).toEqual(confirmed.goal.participations)
+  expect((await caller.call('goal.discuss', request)).receipt).toEqual(confirmed.receipt)
+  expect((await io.core.readMessage({ operationId }))?.sequence).toBe(message?.sequence)
+  expect(rejoin).toHaveBeenCalledTimes(1)
+  expect(attempts).toHaveBeenCalledTimes(count)
+  expect(io.writes).toEqual(writes)
+})
+
+it('reconciles an Agent grill on its confirmed successor without sending another message', async () => {
+  const original = await fixture(), caller = await supervisor(original), { goals, io, rpc } = original
+  const goalId = 'rejoined-clarification', operationId = 'agent-clarify'
+  await seedStoredDemand(goals.demands, { id: goalId, title: 'Clarify' })
+  const opened = await rpc.call('goal.discuss', { goalId, mode: 'open', operationId: 'open-clarification' })
+  const agentSessionId = opened.receipt.agentSessionId!, expectedRun = io.core.agentSession(agentSessionId).run
+  const request = { goalId, mode: 'grill' as const, operationId }
+  const key = { kind: 'message' as const, agentSessionId, expectedRun, messageId: deriveObjectId('goal-discussion-message', operationId) }
+  const kernel = (io.core as unknown as { kernel: { input(): Promise<unknown> } }).kernel
+  const attempts = vi.spyOn(kernel, 'input').mockRejectedValueOnce(new AgentMuxError('Refused the whole input', 'CTXMUX_input_cursor_mismatch',
+    'not_applied', { disposition: 'not_applied', confirmedInputBytes: 0 }))
+  const send = vi.spyOn(io.core, 'submitAgentMessage')
+  const settled = async () => {
+    await Reflect.get(io.core, 'inputWaitingRecipients').waitForIdle()
+    return (await caller.call('agent.input.inspect', { key })).input!
+  }
+  await expect(caller.call('goal.discuss', request)).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
+  const rejected = await settled()
+  expect(rejected.status).toBe('not-applied')
+  await expect(caller.call('goal.discuss', request)).rejects.toMatchObject({ code: 'GOAL_DISCUSSION_UNCONFIRMED' })
+  expect((await goals.demands.get(goalId))?.participations).toEqual([])
+  await caller.call('agent.input.rejoin', { ref: rejected.ref })
+  const delivered = await settled()
+  expect(delivered).toMatchObject({ status: 'terminal-confirmed', control: { deliveryKey: { ...key, attemptId: expect.any(String) } } })
+  const writes = [...io.writes], count = attempts.mock.calls.length
+  const confirmed = await caller.call('goal.discuss', request)
+  expect(confirmed.goal.participations).toMatchObject([{ agentSessionId, operationId }])
+  expect((await caller.call('goal.discuss', request)).receipt).toEqual(confirmed.receipt)
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(attempts).toHaveBeenCalledTimes(count)
   expect(io.writes).toEqual(writes)
 })
 
