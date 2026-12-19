@@ -8,6 +8,7 @@ import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, AgentMuxError, connectAgentMuxRpc } from '@agentmux/core'
 import type { DurableAgentMuxMessageQueue } from '../../../packages/core/src/agent-global-message-queue.js'
+import { DEFAULT_AGENT_CONTINUITY_POLICY, type AgentMuxContinuityOperation } from '../../../packages/core/src/agent-session-recovery/continuity-contract.js'
 import { moteScheduleInputOperationId, validateScheduleRpcResult, type MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { AgentMuxHostExecutorOwner } from '../../../packages/core/src/executor-owner.js'
@@ -842,6 +843,35 @@ it('keeps the event input epoch through a storage cut before Thread preparation'
   } finally { await close() }
 })
 
+it('recovers the original shared Thread creation for new work after a cut without repeating Start', async () => {
+  const instance = await fixture()
+  try {
+    const submit = vi.spyOn(instance.client,'submitAgentPrompt')
+    const inspect = vi.spyOn(instance.client,'inspectAgentCreation').mockRejectedValueOnce(Error('Lost creation response'))
+    const previous = occurrence('first',10)
+    const original = () => instance.open().dispatch(instance.shared,'Old input',previous,current,false,instance.root)
+    await expect(original()).rejects.toThrow('Lost creation response')
+    expect(instance.launch).toHaveBeenCalledOnce()
+    const createOperationId = instance.launch.mock.calls[0]![1]
+    const cut = await instance.store.admitRecoveryInputCut({ operationId:'restore', sourceSHA256:'a'.repeat(64) })
+    if (cut.state !== 'admitted') throw Error('Expected admitted recovery')
+    await instance.inner.registry.load('local')
+    await expect(original()).rejects.toMatchObject({ code:'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+    const fresh = { ...occurrence('fresh',20), inputEpoch:cut.inputEpoch }
+    const attempt = () => delivered(instance.open(),instance.shared,'New input',fresh,current,false,instance.root)
+    const session = instance.client.agentSession('original')
+    inspect.mockResolvedValueOnce({ ...session, creation: { ...session.creation!, createOperationId:'another' } })
+    await expect(attempt()).rejects.toThrow()
+    expect(submit).not.toHaveBeenCalled()
+    expect(await attempt()).toMatchObject({ agentSessionId:'original', messageId:fresh.operationId })
+    expect(inspect).toHaveBeenCalledWith({createOperationId})
+    await expect(original()).rejects.toMatchObject({ code:'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+    expect(instance.launch).toHaveBeenCalledOnce()
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({operationId:fresh.operationId,inputEpoch:cut.inputEpoch}),expect.anything())
+    expect(instance.inner.kernel.input).toHaveBeenCalledOnce()
+  } finally { await instance.close() }
+})
+
 it('does not repeat an incomplete Thread launch across a storage cut', async () => {
   const instance = await fixture()
   try {
@@ -940,7 +970,7 @@ it.each(['poll', 'history', 'conflict', 'no-receipt', 'legacy', 'unreadable', 'd
   } finally { await close() }
 })
 
-it.each(['permitted', 'denied', 'wrong-ref'] as const)('only wakes a %s frozen Hook handoff through the original Core gate', async mode => {
+it.each(['permitted', 'denied', 'wrong-ref', 'missing-marker', 'authorizing'] as const)('only wakes a %s frozen Hook handoff through the original Core gate', async mode => {
   const { instance, context, collect, reopen, poll, row, close } = await liveThread()
   try {
     await collect('frozen')
@@ -958,9 +988,17 @@ it.each(['permitted', 'denied', 'wrong-ref'] as const)('only wakes a %s frozen H
     const frozen = (await instance.client.inspectAgentInput({ key }))!
     expect(frozen).toMatchObject({ key, status: 'unknown', admission: null, continuation: 'continue-handoff' })
     expect(instance.inner.kernel.input).not.toHaveBeenCalled()
+    if (mode === 'missing-marker' || mode === 'authorizing') {
+      const journal = new DatabaseSync(instance.path)
+      try {
+        const patch = mode === 'missing-marker' ? "json_remove(body,'$.submission')" : "json_set(body,'$.submission.phase','authorizing')"
+        expect(journal.prepare(`UPDATE inputs SET body=${patch} WHERE json_extract(body,'$.submission.phase')='submitted'`).run().changes).toBe(1)
+      } finally { journal.close() }
+    }
+    const inspect = vi.spyOn(instance.client, 'inspectAgentInput')
     reopen()
     if (mode === 'denied') context.assertOwnAgent.mockRejectedValue(new AgentMuxError('Lost access', 'CONTROL_PERMISSION_DENIED'))
-    if (mode === 'wrong-ref') vi.spyOn(instance.client, 'inspectAgentInput').mockResolvedValueOnce({
+    if (mode === 'wrong-ref') inspect.mockResolvedValueOnce({
       ...frozen, ref: { ...frozen.ref, waitGeneration: frozen.ref.waitGeneration + 1 }
     })
     await poll()
@@ -974,6 +1012,7 @@ it.each(['permitted', 'denied', 'wrong-ref'] as const)('only wakes a %s frozen H
       expect(instance.inner.kernel.input).toHaveBeenCalledOnce()
     } else {
       expect(wake).not.toHaveBeenCalled()
+      expect(inspect).toHaveBeenCalledExactlyOnceWith({key})
       expect(instance.inner.kernel.input).not.toHaveBeenCalled()
       expect(row().status).toBe('unknown')
     }
@@ -983,33 +1022,109 @@ it.each(['permitted', 'denied', 'wrong-ref'] as const)('only wakes a %s frozen H
   } finally { await close() }
 })
 
-it('keeps the original Hook batch pending when its receiving Run gets manual input before submission', async () => {
+it.each(['schedule','hook'] as const)('restores a Core-owned %s wait after Run exit without another submission', async kind => {
+  const { instance, collect, poll, row, close } = await liveThread()
+  const unexpected = async (): Promise<never> => { throw Error('Unexpected direct input') }
+  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(instance.root,'loops.json')),unexpected,()=>1,unexpected)
+  manager.setMoteScheduleThreads(instance.open())
+  try {
+    const nativeHandle = { kind:'provider' as const, providerId:'grok', sessionId:'existing-native' }
+    const original = (await instance.store.readMetadata('original'))!
+    await instance.store.compareAndSwapMetadata(original,{...original,nativeHandle})
+    await instance.inner.registry.load('local')
+    const schedule = kind === 'schedule' ? (await manager.call('schedule.create',{
+      mote:{ target:instance.shared.mote }, operationId:'timer', afterMs:60000, prompt:'Check progress'
+    },{principal:{kind:'user',id:'person'}})).schedule : undefined
+    if (!schedule) await collect('owned')
+    const key = { kind:'prompt' as const, agentSessionId:original.agentSessionId, expectedRun:original.run,
+      submissionId:schedule ? moteScheduleInputOperationId(schedule.loopId,schedule.nextCheckAt) : String(row().submission) }
+    const check = async (elapsed:number) => {
+      if (schedule) await manager.check(schedule.nextCheckAt+elapsed,schedule.loopId)
+      else await poll()
+      await Reflect.get(instance.client,'inputWaitingRecipients').waitForIdle()
+    }
+    const send = instance.client.submitAgentPrompt.bind(instance.client)
+    const submit = vi.spyOn(instance.client,'submitAgentPrompt').mockImplementationOnce((input,context) => {
+      const status = vi.mocked(instance.inner.kernel.status as (id:string)=>Promise<ReturnType<typeof instance.run>>)
+      status.mockResolvedValueOnce(instance.run(original.run.runId)).mockImplementation(async id => id === original.run.runId
+        ? {...instance.run(id),state:{type:'exited',exitCode:0,signal:null}} : instance.run(id))
+      return send(input,context)
+    })
+    await check(0)
+    const waiting = await instance.client.inspectAgentInput({key})
+    expect(waiting).toMatchObject({key,observation:'owned',status:'waiting',admission:null,
+      control:{state:'enabled',waiting:{reason:'session-resume-needed'}}})
+    expect(waiting?.continuation).toBeUndefined()
+    const wake = vi.spyOn(instance.client,'rejoinAgentInputWaiting')
+    const run = {runId:'resumed'}
+    const resume = vi.spyOn(instance.client,'ensureAgentContinuity').mockImplementationOnce(async input => {
+      const previous = (await instance.store.readMetadata(original.agentSessionId))!
+      const evidence = {kind:'run-ended' as const,state:'exited' as const,observedAt:1}
+      const continuity: AgentMuxContinuityOperation = { operationId:input.operationId,agentSessionId:input.agentSessionId,trigger:'input',
+        policy:DEFAULT_AGENT_CONTINUITY_POLICY,previousRun:previous.run,newRun:run,nativeTarget:nativeHandle,
+        admittedAt:1,observedAt:1,rechecks:0,kind:'resumed',reason:'run-ended',evidence }
+      await instance.store.compareAndSwap(previous,{...previous,run,retiredRuns:[previous.run],
+        nativeBinding:{source:'semantic-resume-target',run,observedAt:1},continuity,continuityOperations:{[input.operationId]:continuity},
+        continuityExecutors:{[input.operationId]:{source:'provider',providerId:previous.providerId,executorId:previous.executorId}}})
+      await instance.inner.registry.load('local')
+      const session = instance.client.agentSession(original.agentSessionId)
+      Reflect.get(instance.client,'publisher').publish({type:'agent-session',session})
+      return {kind:'resumed',session,previousRun:previous.run,run,
+        evidence:{kind:'provider-native',providerId:previous.providerId,nativeSessionId:nativeHandle.sessionId,previousRun:evidence}}
+    })
+    const clock = vi.spyOn(Date,'now').mockReturnValue(Date.now()+60000)
+    await check(60000)
+    expect(resume).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({trigger:'input',agentSessionId:original.agentSessionId,expectedRun:original.run}),expect.anything())
+    expect(wake).not.toHaveBeenCalled()
+    expect(await instance.client.inspectAgentInput({key})).toMatchObject({key,ref:waiting!.ref,status:'terminal-confirmed',admission:{run}})
+    clock.mockReturnValue(Date.now()+60000)
+    await check(120000)
+    if (schedule) expect(manager.inspectLoop(schedule.loopId)).toMatchObject({lastOutcome:'sent',lastMotePublication:{runId:run.runId}})
+    else expect(row().status).toBe('accepted')
+    expect(submit).toHaveBeenCalledOnce()
+    expect(instance.inner.kernel.input).toHaveBeenCalledExactlyOnceWith(run.runId,expect.anything())
+  } finally { await manager.stop(); await close() }
+})
+
+it.each(['inspection','version-check'] as const)('keeps the original Hook batch pending when its receiving Run gets manual input during %s', async stage => {
   const original = await fixture()
   const threads = original.open()
   const unexpected = async (): Promise<never> => { throw Error('Unexpected timer') }
   const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(original.root, 'loops.json')), unexpected, Date.now, unexpected)
   manager.setMoteScheduleThreads(threads)
   const pause = createGoalAutomationPause({ ownerInstanceId: () => 'original', client: original.client, progress: manager, cancel: vi.fn() })
-  const context = heartbeat(true)
+  const interrupt = vi.fn(async () => {
+    const result = await pause.pause({ agentSessionId: 'original', expectedRun: { runId: 'run-original' },
+      operationId: 'manual', ownerInstanceId: 'original' }, { principal: { kind: 'user', id: 'person' } })
+    expect(result.receipt?.status).toBe('confirmed')
+  })
+  const event = { id: 'entry', senderId: 'other', kind: 'text' as const, text: 'arrival', at: 0 }
+  const context = heartbeat(true,undefined,undefined,stage === 'inspection' ? undefined : [{
+    adapterId:'fixture',account:async ()=>'person',capabilities:['automation','range','edits'],openWindow:()=> 'window',
+    async collect(_source,_cursor,check,_signal,options) {
+      await check()
+      if (options?.automation) return {cursor:'next',more:false,events:[{ ...event,automationEvent:'group' as const }]}
+      if (!interrupt.mock.calls.length) await interrupt()
+      return {cursor:'end',more:false,events:[event]}
+    }
+  }])
   try {
     await manager.start()
     await context.grant()
     const subscriptionId = 'first'
     await context.host.automationHooks.call('automation.hook', { target, subscriptionId, enabled: true,
       rule: { event: 'group', prompt: 'Read changes', thread: 'shared', debounceMs: 0, maxWaitMs: 10000, revision: 0 } }, person)
-    context.collect.mockResolvedValueOnce({ cursor: 'next', more: false, events: [
-      { id: 'entry', senderId: 'other', kind: 'text', text: 'arrival', automationEvent: 'group', at: Date.now() }
-    ] })
+    event.at = Date.now()
+    context.collect.mockResolvedValueOnce({ cursor: 'next', more: false, events: [{...event,automationEvent:'group'}] })
     const submit = vi.spyOn(original.client, 'submitAgentPrompt')
-    const inspect = vi.spyOn(original.client, 'inspectAgentInput').mockImplementationOnce(async () => {
-      await pause.pause({ agentSessionId: 'original', expectedRun: { runId: 'run-original' },
-        operationId: 'manual', ownerInstanceId: 'original' }, { principal: { kind: 'user', id: 'person' } })
+    if (stage === 'inspection') vi.spyOn(original.client, 'inspectAgentInput').mockImplementationOnce(async () => {
+      await interrupt()
       return null
     })
     context.host.runner.start({ threads, resource: async () => ({ path: original.root }) })
     await context.host.runner.poll()
     await context.host.runner.poll()
-    expect(inspect).toHaveBeenCalled()
+    expect(interrupt).toHaveBeenCalledOnce()
     expect(submit).not.toHaveBeenCalled()
     const pending = (await context.history()).events[0]!
     expect(pending.execution?.status).toBe('unknown')
