@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryObservation } from '@agentmux/core'
+import { requestRelativeConversationView, type AgentConversationReadPage } from '@agentmux/core/conversation'
 import { AgentInputRecap } from '../src/renderer/src/components/AgentInputRecap'
 import { api } from '../src/renderer/src/lib/api'
 import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
@@ -21,19 +22,97 @@ const native = (text = 'Original in-flight native input') => ({ agentSessionId: 
   items: [{ id: 'native-original', kind: 'user-message' as const, contentParts: [{ kind: 'text' as const, text }] }] })
 let conversation: Awaited<ReturnType<typeof agentCardConversationFixture>>, request: AgentInformationPreview
 let notify: (observation: AgentSessionHistoryObservation) => void
-const dispose = vi.fn()
+const watching = new Set<typeof notify>()
 const inputs = () => [...dom.container.querySelectorAll<HTMLElement>('[data-hover-input-id]')]
 const tick = async () => { await act(async () => { await new Promise(done => setTimeout(done, 100)) }) }
 const render = async (follow: boolean) => dom.render(<AgentInputRecap request={request} enabled available follow={follow} />)
+const reference = { hostId: 'local', agentSessionId: agent.id }
+const invalidate = () => notify({ kind: 'invalidated', agentSessionId: agent.id, source })
+function demand() {
+  return {
+    pages: vi.mocked(api.conversation.readAgentConversation).mock.calls.length,
+    changes: vi.mocked(api.conversation.readConversationChanges).mock.calls.length,
+    watches: vi.mocked(api.conversation.observeConversation).mock.calls.length,
+    nativePages: vi.mocked(api.sessions.historyPage).mock.calls.length,
+    nativeChanges: vi.mocked(conversation.clientFor('local').readSessionHistoryChanges).mock.calls.length
+  }
+}
+async function releases(id: string) {
+  const receipts = await Promise.all(vi.mocked(api.conversation.releaseConversationView).mock.results.map(result => result.value))
+  return receipts.filter(receipt => receipt.viewId === id)
+}
+async function openReading() {
+  await render(true)
+  await waitForAgentCardReading(() => {
+    expect(inputs()).toHaveLength(captured.length)
+    expect(watching).toEqual(new Set([notify]))
+    const latest = vi.mocked(api.conversation.readConversationChanges).mock.settledResults.at(-1)
+    expect(latest?.type === 'fulfilled' && latest.value.window.itemCount).toBe(captured.length)
+    expect(latest?.type === 'fulfilled' && latest.value.more).toBe(false)
+  })
+  return await vi.mocked(api.conversation.readConversationChanges).mock.results.at(-1)!.value
+}
+async function verifyParked(frame: AgentConversationReadPage, publishCaptured: boolean) {
+  const { window } = frame
+  const first = await vi.mocked(api.conversation.readAgentConversation).mock.results[0]!.value
+  expect(window.id).toBe(first.window.id)
+  await waitForAgentCardReading(() => expect(watching.size).toBe(0))
+  const parked = demand()
+  for (let index = 0; index < 3; index++) {
+    await act(async () => {
+      if (publishCaptured) {
+        useAppStore.setState({ timelines: { [agent.id]: { ...timeline, revision: index + 2,
+          items: [...captured, { ...captured[0]!, id: 'later-' + index, content: 'Later captured request ' + index,
+            createdAt: fixtureEpoch(0, 0, 10 + index), updatedAt: fixtureEpoch(0, 0, 10 + index) }] } } })
+        await conversation.sync(reference)
+      }
+      invalidate()
+    })
+    await tick()
+    expect(demand()).toEqual(parked)
+  }
+  // A failed recovery can release its own temporary view. No revision of this reading can be released.
+  expect(await releases(window.id)).toHaveLength(0)
+  return async () => {
+    const previous = notify
+    expect(demand()).toEqual(parked)
+    await render(true)
+    await waitForAgentCardReading(() => {
+      const changes = vi.mocked(api.conversation.readConversationChanges).mock
+      expect(changes.calls[parked.changes]?.[0]).toMatchObject({ ...reference,
+        view: requestRelativeConversationView(window.view!), checkpoint: window.checkpoint })
+      expect(vi.mocked(api.conversation.observeConversation).mock.calls[parked.watches]?.[0]).toEqual({ ...reference, view: window.view })
+      expect(notify).not.toBe(previous)
+      expect(watching.has(notify)).toBe(true)
+      const receipt = changes.settledResults[parked.changes]
+      expect(receipt?.type === 'fulfilled' && receipt.value.window.id).toBe(window.id)
+    })
+    expect(api.conversation.readAgentConversation).toHaveBeenCalledTimes(parked.pages)
+    expect(await releases(window.id)).toHaveLength(0)
+  }
+}
+async function closeReading(id: string) {
+  await dom.render(null)
+  expect(await releases(id)).toEqual([expect.objectContaining({ ...reference, released: true })])
+}
 beforeEach(async () => {
   useAppStore.setState({ sessions: [agent], timelines: { [agent.id]: timeline }, agentNames: {} })
-  dispose.mockClear()
+  watching.clear()
   vi.spyOn(api.sessions, 'historyPage').mockResolvedValue({ ...native(), items: [] })
   vi.spyOn(api.sessions, 'observeHistory').mockImplementation(async (_control, listener) => {
     notify = listener
-    return { agentSessionId: agent.id, source, dispose }
+    watching.add(listener)
+    return { agentSessionId: agent.id, source, dispose() { watching.delete(listener) } }
   })
   conversation = await agentCardConversationFixture(() => source)
+  // Qualified watches go directly to the native owner after discovery hands off the view.
+  const client = conversation.clientFor('local')
+  vi.spyOn(client as unknown as { watchSessionHistory: typeof client['watchSessionHistory'] }, 'watchSessionHistory')
+    .mockImplementation((id, listener, options, exact) => {
+      expect(id).toBe(agent.id)
+      expect(exact).toMatchObject(source)
+      return api.sessions.observeHistory(agent.control, listener, options)
+    })
   request = { token: {}, id: 'protected-input-reading', context: agentContextForSession(agent, timeline, 'Original Agent', workspace, null),
     anchor: document.createElement('button'), keepOpen() {}, restoreFocus() {}, openWorkface() {}, session: agent, control: agent.control,
     sourceKey: 'original-input-source', enterReading: false, pinned: true, contentChanged: false,
@@ -43,9 +122,13 @@ beforeEach(async () => {
 
 it('settles the original batch once, parks the accepted view and preserves DOM, Range and expanded input until explicit follow', async () => {
   const client = conversation.clientFor('local')
+  const opening = await openReading()
+  // Opening can hand off from an empty native page to captured inputs across
+  // several receipts. Stage a single in-flight update on the installed watch.
+  const before = demand()
   let resolve!: (value: Awaited<ReturnType<typeof client.readSessionHistoryChanges>>) => void
   vi.mocked(client.readSessionHistoryChanges).mockImplementationOnce(() => new Promise(done => { resolve = done }))
-  await render(true)
+  await act(async () => invalidate())
   await waitForAgentCardReading(() => { expect(inputs()).toHaveLength(3); expect(resolve).toBeTypeOf('function') })
   const original = inputs(), entry = original[0]!.querySelector<HTMLElement>('[role=button]')!
   await act(async () => entry.click())
@@ -55,77 +138,55 @@ it('settles the original batch once, parks the accepted view and preserves DOM, 
   const selection = document.getSelection()!.toString()
   expanded.scrollTop = 61
   await render(false)
-  expect(dispose).not.toHaveBeenCalled()
-  expect(api.conversation.releaseConversationView).not.toHaveBeenCalled()
-  await act(async () => resolve({ hostId: 'local', agentSessionId: agent.id, source, items: native().items,
-    checkpoint: { agentSessionId: agent.id, source, cursor: 'original-input-next-cut' }, more: false }))
-  await waitForAgentCardReading(() => expect(vi.mocked(api.conversation.readConversationChanges).mock.settledResults[0]?.type).toBe('fulfilled'))
-  await tick()
-  const firstFrame = await vi.mocked(api.conversation.readAgentConversation).mock.results[0]!.value
-  const accepted = await vi.mocked(api.conversation.readConversationChanges).mock.results[0]!.value
+  expect(watching.has(notify)).toBe(true)
+  const checkpoint = { agentSessionId: agent.id, source, cursor: 'original-input-next-cut' }
+  vi.mocked(client.readSessionHistoryChanges).mockResolvedValue({ ...reference, source, items: [], checkpoint, more: false })
+  const pending = vi.mocked(api.conversation.readConversationChanges).mock.results[before.changes]!.value
+  await act(async () => {
+    resolve({ ...reference, source, items: native().items, checkpoint, more: false })
+    await pending
+  })
+  const accepted = await pending
+  expect(accepted.window.id).toBe(opening.window.id)
+  expect(accepted.items.some(row => row.kind === 'item' && row.item.event.reference?.source.kind === 'native' &&
+    row.item.event.reference.source.recordId === 'native-original')).toBe(true)
   expect(JSON.stringify(accepted.items)).toContain('Original in-flight native input')
-  const reads = vi.mocked(api.conversation.readConversationChanges).mock.calls.length
-  expect(reads).toBe(1)
-  for (let index = 0; index < 3; index++) {
-    await act(async () => {
-      useAppStore.setState({ timelines: { [agent.id]: { ...timeline, revision: index + 2,
-        items: [...captured, { ...captured[0]!, id: 'later-' + index, content: 'Later captured request ' + index,
-          createdAt: fixtureEpoch(0, 0, 10 + index), updatedAt: fixtureEpoch(0, 0, 10 + index) }] } } })
-      await conversation.sync({ hostId: 'local', agentSessionId: agent.id })
-      notify({ kind: 'invalidated', agentSessionId: agent.id, source })
-    })
-    await tick()
-    expect(api.conversation.readConversationChanges).toHaveBeenCalledTimes(reads)
-    expect(client.readSessionHistoryChanges).toHaveBeenCalledTimes(1)
-  }
-  expect(dispose).toHaveBeenCalledTimes(1)
-  expect(inputs()).toEqual(original)
+  const resume = await verifyParked(accepted, true)
+  expect(demand()).toEqual({ ...before, changes: before.changes + 1, nativeChanges: before.nativeChanges + 1 })
+  original.forEach((node, index) => expect(inputs()[index]).toBe(node))
   expect(dom.container.querySelector('[data-agent-input-reading]')).toBe(expanded)
   expect(expanded.scrollTop).toBe(61)
   expect(document.getSelection()!.getRangeAt(0)).toBe(range)
   expect(document.getSelection()!.toString()).toBe(selection)
   expect(dom.container.textContent).not.toContain('Original in-flight native input')
   expect(dom.container.textContent).not.toContain('Later captured request')
-  expect(api.conversation.releaseConversationView).not.toHaveBeenCalled()
   await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Back to recent inputs"]')!.click())
-  await render(true)
-  await waitForAgentCardReading(() => expect(api.conversation.readAgentConversation).toHaveBeenCalledTimes(2))
-  const resumed = vi.mocked(api.conversation.readAgentConversation).mock.calls[1]![0]
-  expect(resumed).toMatchObject({ hostId: 'local', agentSessionId: agent.id, view: accepted.window.view })
-  expect(accepted.window.id).toBe(firstFrame.window.id)
+  await resume()
   await waitForAgentCardReading(() => expect(dom.container.textContent).toContain('Later captured request'))
   await tick()
-  const followedReads = vi.mocked(api.conversation.readConversationChanges).mock.calls.length
-  await act(async () => notify({ kind: 'invalidated', agentSessionId: agent.id, source }))
-  await waitForAgentCardReading(() => expect(vi.mocked(api.conversation.readConversationChanges).mock.calls.length).toBeGreaterThan(followedReads))
+  const followed = demand()
+  await act(async () => invalidate())
+  await waitForAgentCardReading(() => {
+    const changes = vi.mocked(api.conversation.readConversationChanges).mock
+    expect(changes.calls[followed.changes]?.[0]).toMatchObject({ ...reference, source: { kind: 'native', ...source } })
+    expect(changes.settledResults[followed.changes]?.type).toBe('fulfilled')
+    expect(demand().nativeChanges).toBe(followed.nativeChanges + 1)
+  })
   expect(api.sessions.historyPage).toHaveBeenCalledTimes(1)
-  await dom.render(null)
-  await waitForAgentCardReading(() => expect(api.conversation.releaseConversationView).toHaveBeenCalled())
+  await closeReading(accepted.window.id)
 })
 
 it('retains original source failure and captured inputs while parking, then retries the same view only after explicit follow', async () => {
   vi.mocked(api.sessions.historyPage).mockRejectedValue(new Error('Original native source is unavailable'))
   vi.mocked(conversation.clientFor('local').readSessionHistoryChanges).mockRejectedValue(new Error('Original native source remains unavailable'))
-  await render(true)
-  await waitForAgentCardReading(() => {
-    expect(inputs()).toHaveLength(3)
-    expect(dom.container.textContent).toContain('Recent message reading unavailable')
-  })
-  await tick()
-  const frame = await vi.mocked(api.conversation.readConversationChanges).mock.results.at(-1)!.value, original = inputs()
-  await render(false)
-  await waitForAgentCardReading(() => expect(dispose).toHaveBeenCalled())
-  const reads = vi.mocked(api.conversation.readConversationChanges).mock.calls.length
-  for (let index = 0; index < 3; index++) {
-    await act(async () => notify({ kind: 'invalidated', agentSessionId: agent.id, source }))
-    await tick()
-  }
-  expect(api.conversation.readConversationChanges).toHaveBeenCalledTimes(reads)
-  expect(inputs()).toEqual(original)
+  const frame = await openReading(), original = inputs()
   expect(dom.container.textContent).toContain('Recent message reading unavailable')
-  expect(api.conversation.releaseConversationView).not.toHaveBeenCalled()
-  await render(true)
-  await waitForAgentCardReading(() => expect(api.conversation.readAgentConversation).toHaveBeenCalledTimes(2))
-  expect(vi.mocked(api.conversation.readAgentConversation).mock.calls[1]![0]).toMatchObject({ hostId: 'local', agentSessionId: agent.id, view: frame.window.view })
-  expect(inputs()).toEqual(original)
+  expect(frame.coverage.some(row => row.source.kind === 'native' && row.current === 'unavailable')).toBe(true)
+  await render(false)
+  const resume = await verifyParked(frame, false)
+  original.forEach((node, index) => expect(inputs()[index]).toBe(node))
+  expect(dom.container.textContent).toContain('Recent message reading unavailable')
+  await resume()
+  original.forEach((node, index) => expect(inputs()[index]).toBe(node))
+  await closeReading(frame.window.id)
 })
