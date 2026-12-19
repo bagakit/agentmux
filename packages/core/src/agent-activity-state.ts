@@ -50,6 +50,12 @@ export function acceptsAgentActivityState(
     (status.state === 'done' && startsNewTaskState(previousStatus, status))
 }
 
+function currentNativePromptAt(session: AgentMuxStoredAgentSession) {
+  const prompt = session.latestNativeUserPrompt
+  return prompt?.run.runId === session.run.runId && session.nativeHandle?.kind === 'provider' &&
+    prompt.nativeSessionId === session.nativeHandle.sessionId ? prompt.observedAt : undefined
+}
+
 export function supersededHookCompletion(
   original: AgentMuxStoredAgentSession, current: AgentMuxStoredAgentSession,
   receiptId: string, activityId: string, nativeTurnId: string | undefined
@@ -61,10 +67,15 @@ export function supersededHookCompletion(
   const status = current.semanticStatus
   if (nativeTurnId && (status?.idleEvidenceConsumed && status.nativeTurnId === nativeTurnId ||
       admission?.nativeTurnCut?.previousTurnId === nativeTurnId && status?.nativeTurnId !== nativeTurnId)) return true
-  const reopened = current.hookReceipt?.id !== original.hookReceipt?.id && hookTurnPhaseAfter(current.hookReceipt?.lifecycleEvent) === 'in-turn'
+  const promptAt = currentNativePromptAt(current)
+  const previousStop = original.terminalPromptReadiness
+  const readiness = current.terminalPromptReadiness
+  const reopened = current.hookReceipt?.id !== original.hookReceipt?.id && hookTurnPhaseAfter(current.hookReceipt?.lifecycleEvent) === 'in-turn' ||
+    promptAt !== undefined && promptAt !== currentNativePromptAt(original) ||
+    previousStop?.source === 'native-stop' && previousStop.run.runId === current.run.runId && !readiness &&
+      status?.source === 'native-hook' && status.state === 'working' && status.evidenceRevision !== original.semanticStatus?.evidenceRevision
   if ((reopened || status?.nativeTurnId !== original.semanticStatus?.nativeTurnId) &&
       (!nativeTurnId || status?.nativeTurnId !== nativeTurnId)) return true
-  const readiness = current.terminalPromptReadiness
   const consumed = current.terminalPromptSubmission?.readinessEvidence
   const commit = current.activityCommit
   return current.hookReceipt?.id === receiptId ||
