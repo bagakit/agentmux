@@ -165,6 +165,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
   const preparingKeys = useRef(new Map<string, { cancelled: boolean; retaining: boolean; cancel?: (() => void) | undefined }>())
   const pendingActions = useRef({ retry: new WeakMap<PromptAttempt, PendingInputAction>(), stop: new WeakMap<PromptAttempt, PendingInputAction>() })
   const threadExecutions = useRef(new WeakMap<PromptAttempt, string | null>())
+  const pendingThreadEvents = useRef(new WeakMap<PromptAttempt, Map<string, Set<MobileConversationClient>>>())
   const onThreadRoute = useRef<((original: PromptAttempt, route: MoteDialogueInputRoute) => void) | null>(null)
   const [preparationIssue, setPreparationIssue] = useState<{ client: MobileConversationClient | null; sessionId: string | null; message: string; detail?: string } | null>(null)
   const mounted = useRef(true)
@@ -672,7 +673,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
         } finally { reading.delete(original) }
       })
     }
-    const earlyEvents = new WeakMap<PromptAttempt, Map<string, Set<MobileConversationClient>>>()
+    const earlyEvents = pendingThreadEvents.current
     onThreadRoute.current = (original, route) => {
       const pending = earlyEvents.get(original)
       if (!pending) return
