@@ -18,7 +18,7 @@ import type { AgentInputSubmissionReceipt, AgentSessionUserMessage, AgentTimelin
 import { agentPromptInputId } from '@agentmux/core/prompt-condition'
 import { agentInputDeliveryKey } from '@agentmux/core/agent-input-receipt'
 import { projectSessionInputs } from '@agentmux/core/conversation'
-import { projectMailboxInputs, type MailboxInputRow } from '../lib/mailbox-input-projection'
+import { mailboxJournalDraft, projectMailboxInputs, type MailboxInputRow } from '../lib/mailbox-input-projection'
 import { InputHistoryList, InputHistoryOriginalRecords, sameOriginalReading } from '@agentmux/client-ui/components/InputHistoryList'
 import { MessageDeliveryDisclosure, MessageDeliveryFailure } from '@agentmux/client-ui/components/MessageDeliveryFailure'
 import { presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'
@@ -33,7 +33,6 @@ import { useMailboxMotion } from './use-mailbox-motion'
 import type { EditQueuedMessage } from './ComposerQueuedMessageEditor'
 import { ComposerOutbox } from './ComposerOutbox'
 import { queuedInputAccepted, type ComposerQueuedMessage, type ArchiveQueuedMessage, type MoveQueuedMessageToDraft } from '../lib/queued-message'
-import { QueuedDraftAction } from './QueuedMessageActions'
 import type { AgentSteerQueueEntry } from '../store'
 import { useAppStoreWhen } from '../lib/use-observed-app-store'
 import { useWorkbenchInputArchive } from '../lib/use-workbench-input-archive'
@@ -526,12 +525,18 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   const rows = inputProjection.rows.filter(row => !query || row.key === wanted ||
     (row.kind === 'journal' ? row.group.messages.length > 0 || inputMailboxPresentation(row.item).text?.includes(query)
       : row.kind === 'local' ? row.item.text.includes(query) : true))
-  const { journalRows } = inputProjection
+  const { journalRows, journalKeys } = inputProjection
   const selectedQueueRow = selectedQueue ? rows.find(row => row.kind === 'local' && row.item.id === selectedQueue.id) : undefined
   const selectedQueueHistory = selectedQueueRow?.kind === 'local' ? selectedQueueRow.history : undefined
-  const groupedMailbox = { ...inputMailbox, items: journalRows.map(row => row.item),
-    failures: inputMailbox.failures.filter(item => journalRows.some(row => row.key === inputMailboxItemKey(inputMailboxHost, item))) }
-  const journalFailures = new Map(groupedMailbox.failures.map(item => [inputMailboxItemKey(inputMailboxHost, item), item]))
+  const journalFailures = useMemo(() => {
+    const failures = new Map<string, AgentInputMailboxItem>()
+    for (const item of inputMailbox.failures) {
+      const key = inputMailboxItemKey(inputMailboxHost, item)
+      if (journalKeys.has(key)) failures.set(key, item)
+    }
+    return failures
+  }, [inputMailbox.failures, inputMailboxHost, journalKeys])
+  const groupedMailbox = { ...inputMailbox, items: journalRows.map(row => row.item), failures: [...journalFailures.values()] }
   // The opened original is one reading intent, independent of revisions or later author/group changes.
   // Only that exact source version may borrow the current group's related contributions.
   const selectedOriginal = wanted && folder === 'user' ? selection?.original : undefined
@@ -625,14 +630,10 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
       : view.text === null && primaryItem && inputHistory
         ? <MailboxCopyAction key={`copy:${scope}:${row.key}`} value={primaryItem.message.content} onCopy={() => inputHistory.copy(primaryItem.message)} />
         : null
-    const draftText = view.previewText ?? view.text
-    const localOriginal = row.local.find(entry => entry.inputImages?.length && entry.text === draftText &&
-      entry.inputOrigin?.hostId === inputMailboxHost && agentPromptInputId(entry.inputOrigin.key) === agentPromptInputId(
-        row.item.kind === 'controlled' ? row.item.intent.key : row.item.key))
+    const draftText = view.text === null ? null : view.previewText ?? view.text
     const fillAction = inputHistory && inputHistory.canFill !== false
-      ? (localOriginal ? <QueuedDraftAction key={`fill:${scope}:${row.key}`} entry={localOriginal} onFill={inputHistory.fillText} />
-        : view.text !== null
-        ? <MailboxDraftAction key={`fill:${scope}:${row.key}`} value={view.previewText ?? view.text} onFill={() => inputHistory.fillText(view.previewText ?? view.text!)} />
+      ? (draftText !== null
+        ? <MailboxDraftAction key={`fill:${scope}:${row.key}`} value={draftText} onFill={() => inputHistory.fillText(mailboxJournalDraft(row, draftText))} />
         : primaryItem
           ? <MailboxDraftAction key={`fill:${scope}:${row.key}`} value={primaryItem.message.content} onFill={() => inputHistory.fill(primaryItem.message)} />
           : null)

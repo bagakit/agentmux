@@ -2,6 +2,7 @@ import type { AgentSessionUserMessage } from '@agentmux/core'
 import type { AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
 import type { SessionInputGroup } from '@agentmux/core/conversation'
 import { inputMailboxItemKey, inputMailboxKey } from '@agentmux/client-ui/use-agent-input-mailbox'
+import { restoreComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
 import type { ComposerQueuedMessage } from './queued-message'
 import { mailboxMessageKey } from './session-mailbox-messages'
 
@@ -9,6 +10,14 @@ export type MailboxInputRow =
   | { kind: 'journal'; key: string; time: number; item: AgentInputMailboxItem; group: SessionInputGroup; local: readonly ComposerQueuedMessage[] }
   | { kind: 'history'; key: string; time: number | undefined; group: SessionInputGroup }
   | { kind: 'local'; key: string; time: number | undefined; item: ComposerQueuedMessage; history?: AgentSessionUserMessage }
+
+export function mailboxJournalDraft({ item, local }: Extract<MailboxInputRow, { kind: 'journal' }>, text: string) {
+  const original = item.kind === 'controlled'
+    ? item.intent.source.kind === 'prompt' ? item.intent.source : undefined
+    : item.record?.admission?.intent?.message ?? item.record?.launch?.message
+  const images = original?.inputImages ?? local.find(entry => entry.inputImages?.length && entry.text === text)?.inputImages
+  return restoreComposerInput(text, images)
+}
 
 /** Presentation only: Core supplies membership; the queue owner supplies delivery and actions. */
 export function projectMailboxInputs({ hostId, sourceHostId, groups, queued, retainedLocal }: {
@@ -70,5 +79,5 @@ export function projectMailboxInputs({ hostId, sourceHostId, groups, queued, ret
     }
   }
   rows.sort((a, b) => a.time === undefined ? b.time === undefined ? 0 : 1 : b.time === undefined ? -1 : b.time - a.time)
-  return { rows, journalRows, pending, pendingIntents, visibleQueue }
+  return { rows, journalRows, journalKeys, pending, pendingIntents, visibleQueue }
 }
