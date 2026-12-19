@@ -6,8 +6,10 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { api } from '../lib/api'
 import { originalInputExplanation } from '../lib/original-input-presentation'
+import { sourceMemberInputRoute } from '../lib/source-member-tools'
+import type { SpaceMountMemberTarget } from '../../../shared/space-mount'
 
-type Props = { hostId: string; receipt: AgentInputSubmissionReceipt; onRefresh?: (() => void | Promise<unknown>) | undefined; showReceipt?: boolean; nativeAdmitted?: boolean | undefined }
+type Props = { hostId: string; member?: SpaceMountMemberTarget | null | undefined; receipt: AgentInputSubmissionReceipt; onRefresh?: (() => void | Promise<unknown>) | undefined; showReceipt?: boolean; nativeAdmitted?: boolean | undefined }
 const inputKey = (key: AgentPromptInputKey) => [key.kind, key.agentSessionId, key.expectedRun.runId, agentPromptInputId(key)]
 const referenceKey = (ref: AgentInputWaitRef) => JSON.stringify([...inputKey(ref.key), ref.waitGeneration])
 const stopMessages: Record<AgentInputWaitStopReceipt['outcome'], string> = {
@@ -26,13 +28,18 @@ function observe(previous: AgentInputSubmissionReceipt, next: AgentInputSubmissi
 
 /** The original Core journal owns waiting and its recovery. A repeated explicit click uses the same original action identity. */
 export function OriginalInputWaitingControl(props: Props) {
-  return <OriginalWaiting key={JSON.stringify([props.hostId, ...inputKey(props.receipt.ref.key)])} {...props} />
+  const member = props.member, target = member?.target
+  const owner = member && target ? [member.hostId, target.reference.runtimeId, target.reference.spaceId, target.regionId,
+    target.runtimeId, target.agentSessionId, target.expectedAdmission?.kind, target.expectedAdmission?.operationId]
+    : member === null ? null : props.hostId
+  const identity = JSON.stringify([owner, ...inputKey(props.receipt.ref.key)])
+  return <OriginalWaiting key={identity} owner={owner} {...props} />
 }
 
-function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nativeAdmitted }: Props) {
+function OriginalWaiting({ hostId, member, owner, receipt, onRefresh, showReceipt = false, nativeAdmitted }: Props & { owner: string | (string | undefined)[] | null }) {
   // A newer parent observation cannot retarget an open original action or discard its in-flight ACK.
   const [ref] = useState(() => receipt.ref)
-  const [cancelOperationId] = useState(() => `desktop-input-stop-v1:${bytesToHex(sha256(utf8ToBytes(JSON.stringify([hostId, ...inputKey(ref.key), ref.waitGeneration]))))}`)
+  const [cancelOperationId] = useState(() => `desktop-input-stop-v1:${bytesToHex(sha256(utf8ToBytes(JSON.stringify([owner, ...inputKey(ref.key), ref.waitGeneration]))))}`)
   const alive = useRef(true), running = useRef(false)
   const [busy, setBusy] = useState<'stop' | 'check' | 'rejoin' | null>(null)
   const [ack, setAck] = useState<AgentInputWaitStopReceipt | null>(null)
@@ -57,7 +64,6 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nati
   const retry = observed.status === 'not-applied'
   const actionLabel = retry ? (showReceipt ? 'Retry original message' : '重试原消息')
     : showReceipt ? 'Resume saved input' : handoff ? '继续原投递' : '接回这次等待'
-  const control = { kind: 'agent' as const, hostId, agentSessionId: ref.key.agentSessionId, run: ref.key.expectedRun }
 
   async function refresh() {
     try { await onRefresh?.() }
@@ -67,6 +73,9 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nati
     if (running.current) return
     running.current = true; setBusy(action); setError(null)
     try {
+      if (member === null) throw new Error('原成员授权未确认，请刷新原成员后再核对。')
+      const control = member ? sourceMemberInputRoute(member, ref.key)
+        : { kind: 'agent' as const, hostId, agentSessionId: ref.key.agentSessionId, run: ref.key.expectedRun }
       if (action === 'stop') {
         const result = await api.sessions.stopInputWaiting(control, ref, cancelOperationId)
         if (!alive.current) return

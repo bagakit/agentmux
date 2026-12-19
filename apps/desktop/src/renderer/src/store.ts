@@ -359,6 +359,7 @@ import { errorIdentity, presentError } from '@agentmux/client-ui/error-presentat
 import type { ServiceNoticeKind } from './lib/service-window-notice'
 import { steerEntryTargetsRun, steerEntryWakesItself, steerQueueCanDrainNow } from './lib/agent-steer-queue-drain'
 import { spaceMemberUploadOwnerMatches } from '@agentmux/core/space-member-codec'
+import { sourceMemberInputRoute } from './lib/source-member-tools'
 import { interactionNativeComposerBinding } from './lib/interaction-native-composer-binding'
 import {
   retainUnconfirmedStop, sessionStopErrorCode, sessionStopFailedStage, sessionStopFailure, sessionStopInspectCommand, sessionStopIntentFor,
@@ -1253,13 +1254,7 @@ function sameSteerIntent(item: AgentSteerQueueEntry, original: AgentSteerQueueEn
 }
 
 function originalInputRoute(entry: Pick<AgentSteerQueueEntry, 'originalMember' | 'directInputControl'>): AgentSessionControl | AgentInputTarget {
-  const member = entry.originalMember
-  if (!member) return entry.directInputControl!
-  const expectedAdmission = member.target.expectedAdmission
-  if (!expectedAdmission) throw Object.assign(new Error(
-    'Source input must retain its original creation C or association L. The original Agent, draft and input are kept.'),
-    { code: 'SPACE_MEMBER_ADMISSION_UNCONFIRMED' })
-  return { kind: 'space-member-target', target: { hostId: member.hostId, target: { ...member.target, expectedAdmission } } }
+  return entry.originalMember ? sourceMemberInputRoute(entry.originalMember) : entry.directInputControl!
 }
 
 type MemberQueueReader = {

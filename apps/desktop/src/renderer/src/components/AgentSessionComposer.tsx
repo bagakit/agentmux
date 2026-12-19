@@ -453,6 +453,7 @@ export function AgentSessionComposer({
   }, [localEntries])
   const mailboxHistory = {
     ...inputHistory,
+    waitingMember: source?.target,
     get localEntries() { return readLocalBodies() },
     fillLocal: (entry: { text: string; original?: { text: string } }) => inputHistory.fillLocal(entry.original ?? entry)
   }

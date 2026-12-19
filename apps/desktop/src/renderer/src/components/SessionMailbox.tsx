@@ -208,7 +208,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   unverifiedDelivery?: import('@agentmux/core').AgentTerminalPromptDeliveryState | undefined
   noticePresentation?: { id: string; revision?: unknown; content: ReactNode } | undefined
   pendingInteraction?: boolean
-  inputHistory?: ReturnType<typeof useComposerInputHistory>
+  inputHistory?: ReturnType<typeof useComposerInputHistory> & { waitingMember?: import('../../../shared/space-mount').SpaceMountMemberTarget | undefined }
   historyResourceReader?: ConversationHistoryResourceReader
   onHistoryVisible?(visible: boolean): void
   onRevealMessage?: RevealMailboxMessage | undefined
@@ -645,7 +645,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
       : row.item.kind === 'controlled' ? row.item.receipt : undefined
     const receiptActions = detailOnly && actionReceipt
       ? renderReceiptAction(actionReceipt, inputMailboxHost) ?? (row.local.length === 0
-        ? <OriginalInputWaitingControl hostId={inputMailboxHost} receipt={actionReceipt} nativeAdmitted={row.group.nativeAdmitted} onRefresh={inputMailbox.refresh} /> : undefined)
+        ? <OriginalInputWaitingControl hostId={inputMailboxHost} member={inputHistory?.waitingMember ?? (originalMail || inputHistory?.inputMailboxRead ? null : undefined)} receipt={actionReceipt} nativeAdmitted={row.group.nativeAdmitted} onRefresh={inputMailbox.refresh} /> : undefined)
       : undefined
     const localRetainedOnly = view.text !== null
     const localOutbox = detailOnly && row.local.length ? <ComposerOutbox {...queueRecordProps()}

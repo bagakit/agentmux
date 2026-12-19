@@ -2,6 +2,20 @@ import type { SpaceMountPort, SpaceMountSessionTarget, SpaceMountMemberTarget, S
 import type { SessionMailReading } from './use-session-messages'
 import type { OriginalContinuousProgressControl } from '../../../shared/continuous-progress'
 import type { ComposerImageRetention } from './use-composer-attachments'
+import type { SpaceMemberAgentInputTarget } from '../../../shared/contracts'
+import type { AgentPromptInputKey } from '@agentmux/core'
+
+export function sourceMemberInputRoute(member: SpaceMountMemberTarget, key?: AgentPromptInputKey): SpaceMemberAgentInputTarget {
+  const { expectedAdmission, agentSessionId, expectedRun } = member.target
+  if (!expectedAdmission) throw Object.assign(new Error(
+    'Source input must retain its original creation C or association L. The original Agent, draft and input are kept.'),
+    { code: 'SPACE_MEMBER_ADMISSION_UNCONFIRMED' })
+  if (key && key.agentSessionId !== agentSessionId) throw Object.assign(new Error(
+    'The original input belongs to another Agent. Refresh its original member. The input is kept.'),
+    { code: 'SPACE_MEMBER_TARGET_MISMATCH' })
+  return { kind: 'space-member-target', target: { hostId: member.hostId,
+    target: { ...member.target, expectedAdmission, expectedRun: key?.expectedRun ?? expectedRun } } }
+}
 
 export function sourceMemberMail(port: Pick<SpaceMountPort, 'reading'>, member: SpaceMountReadingTarget): SessionMailReading {
   const participant = { hostId: 'local', participantSessionId: member.target.agentSessionId, participantRuntimeId: member.target.runtimeId }
