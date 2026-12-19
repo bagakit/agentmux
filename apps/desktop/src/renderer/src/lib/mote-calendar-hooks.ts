@@ -2,6 +2,7 @@ import type { AutomationHookBucket, AutomationHookParamsMap, AutomationHookRecei
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import type { ScheduleOccurrenceWindow } from '@agentmux/core/schedule-calendar'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { forGrant, readContext } from './context-observation'
 import { api } from './api'
 import type { CalendarPreviews } from './mote-calendar-preview'
 import type { CalendarCellLine } from './mote-calendar-range'
@@ -36,7 +37,7 @@ function unfinished({ execution }: AutomationHookReceipt) {
 }
 
 /** The grid only asks for counts. Only an open period reads the original receipts.
- * Delivery can precede the Hook write, so recheck on entry, foreground or explicit refresh. */
+ * Recheck on a committed activity change as well as on entry or foreground. */
 export function useCalendarHooks(target: MotePreferencesTarget | null, { from, to }: ScheduleOccurrenceWindow,
   visible: boolean, now: number, refreshId: number, bucketStarts?: number[]) {
   const key = target?.expectedResource.hostId === 'local' && from <= now
@@ -48,7 +49,7 @@ export function useCalendarHooks(target: MotePreferencesTarget | null, { from, t
   useEffect(() => {
     if (!key || !visible) return
     const query = JSON.parse(key) as AutomationHookParamsMap['automation.history']
-    let current = true, pending = false
+    let current = true, pending = false, queued = false
 
     // New arrivals can push unfinished inputs off the first page. Recheck only
     // opened rows, in page-sized groups, without advancing the browsing cursor.
@@ -78,7 +79,11 @@ export function useCalendarHooks(target: MotePreferencesTarget | null, { from, t
     }
 
     const read = async (before?: number) => {
-      if (pending || document.hidden) return
+      if (document.hidden) return
+      if (pending) {
+        if (before === undefined) queued = true
+        return
+      }
       pending = true
       setBusy(true)
       const prior = snapshot()
@@ -98,15 +103,21 @@ export function useCalendarHooks(target: MotePreferencesTarget | null, { from, t
         if (current) setHistory({ ...(prior ?? empty), key, ...(before === undefined ? { refreshFailed: true } : { failedPage: before }) })
       } finally {
         pending = false
-        if (current) setBusy(false)
+        if (current) {
+          setBusy(false)
+          if (queued) setTimeout(refresh, 0)
+        }
       }
     }
-    const refresh = () => { void read() }
+    // Let React publish an older page before merging a concurrent head refresh.
+    const refresh = () => { queued = false; if (current) void read() }
     request.current = read
-    refresh()
+    const matches = forGrant(query.target)
+    const release = readContext(change => change.kind === 'activity' && matches(change), () => read())
     document.addEventListener('visibilitychange', refresh)
     return () => {
       current = false
+      release()
       request.current = undefined
       document.removeEventListener('visibilitychange', refresh)
     }

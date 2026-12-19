@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { AutomationHookReceipt, AutomationHookResultMap, ContextSubscription } from '@agentmux/core'
+import { forGrant, readContext } from '../../../lib/context-observation'
 import { api } from '../../../lib/api'
 import { hookLabels, hookStatus } from '../../../lib/mote-automation'
 import { GrantTarget } from '../context/ContextConversation'
@@ -43,14 +44,16 @@ function ActivityPages({ target, subscriptionId, source, name }: Grant) {
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
   useEffect(() => {
     if (!request) return
-    let current = true
     setState('loading')
-    void api.automation.call('automation.history', {
-      target, subscriptionId, from: 0, to: Number.MAX_SAFE_INTEGER, limit: 5, ...request
-    }).then(result => {
-      if (current) { show({ request, page: result }); setState('ready') }
-    }, () => { if (current) setState('failed') })
-    return () => { current = false }
+    const matches = forGrant(target, subscriptionId)
+    return readContext(change => change.kind === 'activity' && matches(change), async current => {
+      try {
+        const page = await api.automation.call('automation.history', {
+          target, subscriptionId, from: 0, to: Number.MAX_SAFE_INTEGER, limit: 5, ...request
+        })
+        if (current()) { show({ request, page }); setState('ready') }
+      } catch { if (current()) setState('failed') }
+    })
   }, [home, subscriptionId, request])
 
   function toggle() {

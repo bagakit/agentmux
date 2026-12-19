@@ -20,6 +20,7 @@ import { useAppStore } from '../store'
 import { useSpaceContentPresentation } from '../lib/space-content-presentation'
 import { useCalendarReceipts } from '../lib/mote-calendar-receipts'
 import { threadLabels } from '../lib/mote-automation'
+import { ContextSyncStatus } from './ContextSyncStatus'
 import { calendarPreviewAt, useCalendarHooks, type CalendarPreviewLine } from '../lib/mote-calendar-hooks'
 import { calendarDayWindow, calendarHourWindows, dayStart } from '../lib/calendar-windows'
 import { calendarScheduleGroups } from '../lib/mote-calendar-range'
@@ -583,6 +584,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
           </div></div>)}
         </div></div> : null}
         <footer className="mote-calendar__legend"><span>{timed ? 'Events by hour' : 'Events by day'}</span>{history.partial ? <span role="status">Recorded events partially available <button type="button" onClick={history.retry}>Retry calendar</button></span> : history.busy ? <span role="status">Reading recorded events…</span> : null}
+          {hooks.available && <ContextSyncStatus />}
           {hooks.failed ? <span role="status">Hook history unavailable <button type="button" onClick={hooks.retry}>Retry hooks</button></span>
             : hooks.available ? <button type="button" disabled={hooks.busy} onClick={() => refreshHooks(id => id + 1)}>Refresh hooks</button> : null}
         </footer>

@@ -6,6 +6,7 @@ import type { AutomationHook, AutomationHookResultMap, AutomationHookRule } from
 import { api } from '../../../lib/api'
 import { hookEvents, hookLabels, hookTiming } from '../../../lib/mote-automation'
 import { levels } from '../context/grantPolicy'
+import { forGrant, readContext } from '../../../lib/context-observation'
 import { sourceKey } from '../../../lib/context-source'
 import { humanConnectorName } from '../context/HumanConnectorCatalog'
 import { HookSetupSession } from '../context/ContextHome'
@@ -131,20 +132,30 @@ function BatchEditor({ home, initial, page, startRead, onReviewed, onSaved, onIn
     const order = startRead?.() ?? 0
     setReview({ order, checks: new Map() })
     report('')
-    let current = true, waited = false
-    const results = new Map<string, Check>()
     setBusy(true)
-    void forSelected(sources, async row => {
-      const write = pending.get(row.subscriptionId)
-      if (write) { waited = true; await write }
-      if (current) results.set(row.subscriptionId, await check(row))
-    }).then(() => {
-      if (!current) return
+    // The Hooks pane already receives live inventory. A batch opened directly
+    // from a grant has no such parent and checks only its original selection.
+    const matches = forGrant(home.target)
+    const ids = new Set(sources.map(row => row.subscriptionId))
+    const keys = new Set(sources.map(row => sourceKey(row.source)))
+    const release = readContext(startRead ? undefined : change => {
+      if (change.kind === 'source') return keys.has(sourceKey(change.source))
+      return (change.kind === 'hook' || change.kind === 'subscription') &&
+        matches(change) && ids.has(change.subscriptionId)
+    }, async current => {
+      const results = new Map<string, Check>()
+      let waited = false
+      await forSelected(sources, async row => {
+        const write = pending.get(row.subscriptionId)
+        if (write) { waited = true; await write }
+        if (current()) results.set(row.subscriptionId, await check(row))
+      })
+      if (!current()) return
       update(order, results)
       setBusy(false)
       if (waited) onSaved?.()
     })
-    return () => { current = false; mounted.current = false }
+    return () => { release(); mounted.current = false }
   }, [revision])
 
   const options = new Set<Event>()

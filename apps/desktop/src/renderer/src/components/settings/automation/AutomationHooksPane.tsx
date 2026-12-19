@@ -3,6 +3,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect, Switch } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { AutomationHook, AutomationHookParamsMap, AutomationHookResultMap } from '@agentmux/core'
+import { sourceKey } from '../../../lib/context-source'
 import { hookEvents } from '../../../lib/mote-automation'
 import { HumanConnectorIcon, humanConnectorName } from '../context/HumanConnectorCatalog'
 import { GrantTarget } from '../context/ContextConversation'
@@ -12,6 +13,8 @@ import { BatchHooks, type HookReview } from './BatchHooks'
 import { HookPreview } from './HookPreview'
 import { HookActivity } from './HookActivity'
 import { HookRuleEditor, type HookDrafts } from './HookRuleEditor'
+import { ContextSyncStatus } from '../../ContextSyncStatus'
+import { forGrant, readContext } from '../../../lib/context-observation'
 import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { LocalMotePane, type Home } from '../context/LocalMotePane'
@@ -43,6 +46,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
 }) {
   // List and targeted reads share the same ordering for this Home. An
   // inventory response includes members, but no delivery revision.
+  const sources = useRef(new Set<string>())
   const serial = useRef(0)
   const startRead = () => ++serial.current
   const [reads, update] = useState<HookInventory>({})
@@ -57,20 +61,25 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
   const key = JSON.stringify(home.target)
   useEffect(() => {
     if (!active) return
-    let current = true
-    const order = startRead()
     setReading(true)
-    void api.automation.call('automation.hooks', { target: home.target, ...(selected ? { subscriptionId: selected } : after && { after }) }).then(
-      result => {
-        if (!current) return
+    const matches = forGrant(home.target, selected)
+    return readContext(change => {
+      if (change.kind === 'subscription' || change.kind === 'hook') return matches(change)
+      return change.kind === 'source' && sources.current.has(sourceKey(change.source))
+    }, async current => {
+      const order = startRead()
+      try {
+        const result = await api.automation.call('automation.hooks', { target: home.target, ...(selected ? { subscriptionId: selected } : after && { after }) })
+        if (!current()) return
+        sources.current = new Set(result.hooks.map(item => sourceKey(item.source)))
         update(previous => ({ ...previous, inventory: { ...result, order } }))
         setIssue('')
         setReading(false)
         setObserved(new Date().toLocaleTimeString())
-      },
-      error => { if (current) { setReading(false); setIssue(presentError(error)) } }
-    )
-    return () => { current = false }
+      } catch (error) {
+        if (current()) { setReading(false); setIssue(presentError(error)) }
+      }
+    })
   }, [active, key, selected, after, revision])
 
   function refresh(cursor: string | null) {
@@ -98,6 +107,7 @@ function HookRules({ home, active, onNavigate, selected, drafts }: Pick<Settings
   }
 
   return <section>
+    <ContextSyncStatus />
     <div className="context-line">
       <h3>Source events</h3>
       <div className="context-actions">
