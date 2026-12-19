@@ -204,7 +204,12 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       unconfirmed('No configured schedule Executor is currently available. Keep this Thread and review the saved priorities.')
   }
 
-  async function prepareThread(work: InternalScheduleThread, id: string, { scheduleId, occurrenceAt, inputEpoch }: ThreadOccurrence, executors: () => readonly string[], assertCurrent: (sessionId?: string) => Promise<void>, initial?: { sessionId: string; path: string; agentId?: string }, moteId?: string) {
+  const threadCreation = (id: string, generation: number) => stable('thread-open', [id, generation])
+
+  async function prepareThread(work: InternalScheduleThread, id: string, { scheduleId, occurrenceAt, inputEpoch }: ThreadOccurrence,
+    home: Awaited<ReturnType<Options['resource']>>, assertCurrent: (sessionId?: string) => Promise<void>,
+    initial?: { sessionId: string; agentId?: string }) {
+    const { moteId, executors } = home
     const linked = work.kind === 'internal' && work.destination?.kind === 'thread'
     const shared = linked || work.thread === 'shared'
     const preparation = { ...(moteId ? { moteId } : {}), preparedOccurrenceAt: occurrenceAt,
@@ -215,14 +220,29 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     if (shared && original && original.moteId !== moteId)
       return unconfirmed('The shared Thread belongs to another Mote identity. Check the original Home before continuing.')
     if (original && !original.sessionId) {
-      assertScheduleInputEpoch(inputEpoch, original.inputEpoch)
       assertScheduleInputEpoch(inputEpoch, await client().readAgentInputEpoch())
-      original = await reserveThreadPreparation(id, original)
+      if (inputEpoch === original.inputEpoch) original = await reserveThreadPreparation(id, original)
+      else {
+        if (work.kind !== 'internal' || initial || original.home !== moteTargetKey(work.mote) || original.moteId !== moteId ||
+            original.preparedScheduleId === scheduleId && original.preparedOccurrenceAt === occurrenceAt)
+          return unconfirmed('The original Thread preparation belongs to another input epoch. Check its original creation.')
+        const createOperationId = threadCreation(id, original.generation)
+        const source = await client().inspectAgentCreation({ createOperationId })
+        const saved = source.kind === 'agent' ? source : source.kind === 'retired-agent' ? source.history : undefined
+        if (!saved || saved.creation?.createOperationId !== createOperationId || saved.creation.persistence === 'unconfirmed' ||
+            saved.creation.inputEpoch !== original.inputEpoch || saved.executorId !== original.executor ||
+            source.hostId !== work.mote.expectedResource.hostId || saved.workspacePath !== home.path)
+          return unconfirmed('The original creation and Thread identity are unconfirmed. No replacement was started.')
+        if (source.kind === 'agent') assertScheduleInputEpoch(inputEpoch, source.inputEpoch)
+        await assertCurrent(source.agentSessionId)
+        original = completeThreadPreparation(id, original, source.agentSessionId)
+        if (original.sessionId !== source.agentSessionId) return unconfirmed('The original Thread changed during creation inspection.')
+      }
     }
     if (initial && (!original || initial.agentId && original.sessionId !== undefined && original.sessionId !== initial.sessionId)) {
       const source = await client().inspectAgentCreation(initial.sessionId)
       if ((source.kind !== 'agent' && source.kind !== 'retired-agent') || source.agentSessionId !== initial.sessionId ||
-          (source.kind === 'agent' && source.workspacePath !== initial.path))
+          (source.kind === 'agent' && source.workspacePath !== home.path))
         return unconfirmed('The original migrated Session is unconfirmed. Keep its exact identity before accepting a successor.')
       if (source.kind === 'agent') {
         assertScheduleInputEpoch(inputEpoch, source.inputEpoch)
@@ -262,7 +282,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
     }
     await assertCurrent()
     assertScheduleInputEpoch(inputEpoch, original.inputEpoch)
-    const creationOperationId = stable('thread-open', [id, original.generation])
+    const creationOperationId = threadCreation(id, original.generation)
     const sessionId = await launch(work, creationOperationId, original.executor, assertCurrent, original.inputEpoch)
     const source = await client().inspectAgentCreation(sessionId)
     if (source.kind === 'agent' || source.kind === 'retired-agent') {
@@ -548,8 +568,8 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
         const targetSessionId = identity?.currentSessionId ?? originalSessionId
         const session = await (async () => {
           if (work.kind !== 'internal' || !explicit || explicit.kind === 'thread')
-            return prepareThread(work, address, tick, original.executors, assertDispatchAllowed,
-              targetSessionId ? { sessionId: targetSessionId, path: expectedPath, ...(agentId ? { agentId } : {}) } : undefined,original.moteId)
+            return prepareThread(work, address, tick, original, assertDispatchAllowed,
+              targetSessionId ? { sessionId: targetSessionId, ...(agentId ? { agentId } : {}) } : undefined)
           recipient = await currentRecipient(owners,work.mote,original.moteId,explicit)
           const id = recipient.sessionId
           await assertDispatchAllowed(id)
