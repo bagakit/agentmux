@@ -1893,3 +1893,21 @@ it.each(['failed', 'late'])('keeps a remote pause when an older personal collect
     expect(dom.container.textContent).not.toContain('Collect now')
   } finally { vi.useRealTimers() }
 })
+
+it('shows the source page despite off-page collection during the read', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const pending = pendingContext<'context.sources'>()
+  const client = vi.mocked(api.userContext.call).mockReturnValueOnce(pending.promise)
+  const other = { ...source, accountId: 'another' }
+  await render()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const notify = watch.mock.calls[0]![0]
+    notify({ kind: 'collection', source: other })
+    await act(async () => pending.resolve({ sources: [row()], next: source }))
+    expect(dom.container.textContent).toContain('Collect now')
+    notify({ kind: 'collection', source: other })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(client).toHaveBeenCalledOnce()
+  } finally { vi.useRealTimers() }
+})

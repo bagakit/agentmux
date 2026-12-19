@@ -60,7 +60,7 @@ it('shares a single observer, ignores unrelated grants, merges bursts and exits 
   }
   await settle()
   expect(call).toHaveBeenCalledOnce()
-  for (let index = 0; index < 100; index++) change(signal)
+  act(() => { for (let index = 0; index < 100; index++) change(signal) })
   await settle()
   expect(call).toHaveBeenCalledTimes(2)
   expect(dom.container.querySelector('output')!.textContent).toContain('off')
@@ -71,7 +71,7 @@ it('shares a single observer, ignores unrelated grants, merges bursts and exits 
   expect(call).toHaveBeenCalledTimes(2)
   await dom.click('.hook-activity button')
   change({ ...signal, kind: 'activity' })
-  change(signal)
+  act(() => change(signal))
   await dom.render(<Inventory active={false} />)
   await settle()
   expect(release).toHaveBeenCalledOnce()
@@ -87,7 +87,7 @@ it('retires a pre-watch reply, keeps the last rows on failure and catches up on 
     .mockResolvedValueOnce({ subscriptions: [], next: null })
   await dom.render(<Inventory />)
   await act(async () => connection('ready'))
-  for (let index = 0; index < 100; index++) change(signal)
+  act(() => { for (let index = 0; index < 100; index++) change(signal) })
   await act(async () => slow.resolve(page))
   const output = () => dom.container.querySelector('output')!.textContent
   expect(output()).not.toContain('on')
@@ -135,12 +135,13 @@ it.each(['collection', 'hook', 'activity'] as const)('checks an in-flight %s aga
   const call = vi.spyOn(api.userContext, 'call').mockResolvedValueOnce({ items: [], next: null })
     .mockReturnValueOnce(slow.promise).mockReturnValueOnce(last.promise)
   await dom.render(<Sharing />)
-  change(signal)
+  act(() => change(signal))
   await settle()
   const event: UserContextChange = kind === 'collection' ? { kind, source } : { ...signal, kind }
   for (let index = 0; index < 100; index++) change(event)
   await act(async () => slow.resolve(shared(true)))
-  expect(dom.container.textContent).toBe('')
+  // Collection and activity do not change receiving. A rule change needs a new check.
+  expect(dom.container.textContent).toBe(kind === 'hook' ? '' : 'on')
   await settle()
   expect(call).toHaveBeenCalledTimes(3)
   change(kind === 'collection' ? { kind, source: { ...source, accountId: 'other' } }
@@ -149,4 +150,55 @@ it.each(['collection', 'hook', 'activity'] as const)('checks an in-flight %s aga
   await settle()
   expect(dom.container.textContent).toBe('off')
   expect(call).toHaveBeenCalledTimes(3)
+})
+
+it('separates visible grants from confirmed access until a live read settles, even under constant collection', async () => {
+  function Review() {
+    const { page, displayPage, refreshing } = useDeliveryPage(true, 'context.ls', { target })
+    return <output>{displayPage?.subscriptions.length} shown · {page?.subscriptions.length ?? 'unknown'} confirmed
+      {refreshing && ' · checking'}</output>
+  }
+  const text = () => dom.container.querySelector('output')!.textContent
+  const revoked = Promise.withResolvers<typeof page>()
+  const call = vi.spyOn(api.userContext, 'call').mockResolvedValueOnce(page).mockReturnValueOnce(revoked.promise)
+  await dom.render(<Review />)
+  expect(text()).toBe('1 shown · 1 confirmed')
+  await act(async () => change(signal))
+  expect(text()).toBe('1 shown · unknown confirmed · checking')
+  await settle()
+  change({ kind: 'collection', source })
+  await act(async () => revoked.resolve({ subscriptions: [], next: null }))
+  expect(text()).toBe('0 shown · 0 confirmed')
+  await settle()
+  expect(call).toHaveBeenCalledTimes(2)
+})
+
+it('refreshes just the changed name when a whole grant page falls outside the first directory page', async () => {
+  const grants = Array.from({ length: 50 }, (_, i) => ({
+    ...grant, subscriptionId: 'sub' + i, source: { ...source, channelId: 'z' + i }
+  }))
+  const changed = grants[1]!.source
+  const row = { enabled: true, revision: 'saved', more: false, collectedAt: null, retention: 'full' as const,
+    issue: null, range: null, coverage: 'unknown' as const }
+  let name = 'Original'
+  const call = vi.spyOn(api.userContext, 'call').mockImplementation(async (method, input) => {
+    if (method === 'context.ls') return { subscriptions: grants, next: null }
+    if (method !== 'context.sources') throw new Error(method)
+    if ('source' in input && input.source) return { sources: [{ ...row, source: input.source,
+      displayName: input.source.channelId === changed.channelId ? name : 'Other' }], next: null }
+    return { sources: [{ ...row, source }], next: source }
+  })
+  function Names() {
+    const read = useDeliveryPage(true, 'context.ls', { target })
+    const names = useSourceNames(read.key, read.displayPage?.subscriptions)
+    return <output>{names.size} {[...names.values()].join(' ')}</output>
+  }
+  await dom.render(<Names />)
+  expect(dom.container.textContent).toContain('Original')
+  name = 'Updated'
+  call.mockClear()
+  for (let i = 0; i < 10; i++) change({ kind: 'source', source: changed })
+  await settle()
+  expect(call.mock.calls).toEqual([['context.sources', { source: changed }]])
+  expect(dom.container.textContent).toContain('50 Other Updated')
 })
