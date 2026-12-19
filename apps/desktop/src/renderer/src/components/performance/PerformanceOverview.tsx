@@ -109,7 +109,7 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
         <PerformanceResourceDetails snapshot={snapshot} paused={paused} waiting={waiting} scope={scope} setScope={setScope} active={section === 'resources'} onNavigate={close} />
       </section>
       <section role="tabpanel" id={navigationId + '-panel-reclaim'} aria-labelledby={navigationId + '-reclaim'} hidden={section !== 'reclaim'} data-performance-section="reclaim">
-        <PerformanceReclaim snapshot={snapshot} active={section === 'reclaim'} onInspectResources={() => setSection('resources')} />
+        <PerformanceReclaim snapshot={snapshot} active={section === 'reclaim'} onInspectResources={() => inspectResources('runs')} />
       </section>
       <section role="tabpanel" id={navigationId + '-panel-diagnostics'} aria-labelledby={navigationId + '-diagnostics'} hidden={section !== 'diagnostics'} data-performance-section="diagnostics">
         <div className="performance-page-heading"><h3>Diagnose this window</h3><p>Explicit, short investigations of the original Renderer. Opening this view does not start a capture.</p></div>
