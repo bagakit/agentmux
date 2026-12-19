@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { relative, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
-import original from './vitest.goals-workflow.config.mts'
+import original from './goal-completion-product.config.mts'
 import { goalEditProofScope } from './helpers/goal-edit-proof-scopes.mjs'
 
 const repository = resolve(import.meta.dirname, '../../..')
@@ -20,6 +20,7 @@ if (process.env.GOAL_EDIT_CORE_BASE) {
 }
 const mutant = process.env.GOAL_EDIT_MUTANT ? JSON.parse(process.env.GOAL_EDIT_MUTANT) : null
 const owners = new Set(['apps/desktop/src/renderer/src/lib/goal-edit-drafts.ts', 'apps/desktop/src/renderer/src/store.ts',
+  'apps/desktop/src/main/ipc.ts', 'apps/desktop/src/renderer/src/lib/api.ts', 'apps/desktop/src/main/desktop-goals.ts',
   'apps/desktop/src/renderer/src/components/GlobalBoardSurface.tsx', 'apps/desktop/src/renderer/src/components/GoalDetail.tsx',
   'apps/desktop/src/renderer/src/components/GoalProperties.tsx', 'apps/desktop/src/renderer/src/lib/desktop-user-state.ts',
   'apps/desktop/src/renderer/src/lib/launcher-state.ts', 'apps/desktop/src/main/workbench-user-state.ts',
@@ -48,5 +49,5 @@ export default { ...original, plugins: [...(original.plugins ?? []), {
     appendFileSync(output, '')
     return `import { appendFileSync as __goalEditLoaded } from 'node:fs'; __goalEditLoaded(${JSON.stringify(output)}, ${JSON.stringify(JSON.stringify(row) + '\n')});\n` + source
   }
-}], test: { ...original.test, include: ['apps/desktop/test/goal-edit-drafts-product.test.tsx'],
+}], test: { ...original.test, include: ['apps/desktop/test/goal-edit-drafts-product.test.tsx', 'apps/desktop/test/goal-deletion-ipc.test.tsx'],
   passWithNoTests: false, maxWorkers: 1, fileParallelism: false, testTimeout: 60_000, hookTimeout: 60_000 } }

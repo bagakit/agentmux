@@ -11,6 +11,8 @@ vi.mock('electron',()=>({
 }))
 await vi.hoisted(async()=>{await import('../../src/preload/index')})
 import {desktopGoalControl,readDesktopGoals,reconcileDesktopGoalDispatch} from '../../src/main/desktop-goals'
+import {createRendererGoalApi} from '../../src/renderer/src/lib/api'
+import {sessionInputOperationResult} from '../../src/shared/session-input-result'
 import {assertAppDocumentSender} from '../../src/main/ipc-sender-trust'
 import {parseAgentMuxControlRequest} from '../../../../packages/core/src/control-codec'
 
@@ -28,7 +30,7 @@ export function installGoalFinitePublicBridge(rpc:AgentMuxRpcClient){
  bridge.invoke.mockImplementation(async(channel:string,...args:unknown[])=>{
   assertAppDocumentSender(event,sender as never,{current:{mode:'prod',filePath:'/private-goal/index.html'},loading:null})
   requests.push({channel,input:structuredClone(args[0])})
-  if(channel==='goals:execute')return await control(parseAgentMuxControlRequest(args[0]))
+  if(channel==='goals:execute')return sessionInputOperationResult(()=>control(parseAgentMuxControlRequest(args[0])))
   if(channel==='demands:inputEpoch')return await runtime.callOriginalCore('local','goal.input.epoch',args[0] as never,{})
   if(channel==='demands:list')return await readDesktopGoals(runtime)
   // Original demands:inspectDispatch registration reads this same public Goal;
@@ -41,5 +43,5 @@ export function installGoalFinitePublicBridge(rpc:AgentMuxRpcClient){
   throw Error('Unexpected private Goal IPC channel: '+channel)
  })
  if(!bridge.api)throw Error('Formal Preload must expose the existing public API')
- return{api:bridge.api,requests}
+ return{api:{...bridge.api,goals:createRendererGoalApi(bridge.api.goals)},requests}
 }
