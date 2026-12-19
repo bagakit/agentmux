@@ -65,6 +65,11 @@ async function profileAction(index: number, action: string) {
   return trigger
 }
 
+// FocusScope restores focus in the next task, after the menu unmounts.
+async function flushMenuClose() {
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+}
+
 async function confirmRemoval(cancel = false) {
   const selector = cancel ? '.confirmation-dialog__cancel' : '[data-confirm-label="Remove profile"]'
   await act(async () => document.querySelector<HTMLButtonElement>(selector)!.click())
@@ -99,7 +104,9 @@ it('saves authored overrides in list order, with stable identities, through the 
     expect(profiles.querySelector('button ' + icon('object.executor-' + strategy))).toBeTruthy()
     expect(dom.container.querySelector('.launch-profiles__controls')?.textContent).toContain(strategy === 'least-active' ? 'Fewest active sessions' : 'In order')
   }
-  await profileAction(1, 'Move up')
+  const moved = await profileAction(1, 'Move up')
+  await flushMenuClose()
+  expect(document.activeElement).toBe(moved)
   expect(order()).toEqual([custom, base])
   await toggle('Edit West')
   expect(dom.container.querySelector('.launch-profiles')?.outerHTML).not.toContain('private wrapper')
@@ -199,8 +206,11 @@ it('confirms the exact row among equal labels, supports isolated undo and saves 
   expect(field('Profile environment').value).toBe('{"PROFILE":"edited"}')
   expect(field('Profile arguments').value).toBe('')
   expect(field('Enable Team')).toBeTruthy()
+  // Reopen a different row before the previous menu restores focus.
   await profileAction(2, 'Move up')
   await profileAction(0, 'Remove profile…')
+  await flushMenuClose()
+  expect(document.activeElement).toBe(document.querySelector('.confirmation-dialog__cancel'))
   await confirmRemoval()
   expect(write).not.toHaveBeenCalled()
   expect(order()).toEqual(['c', 'b'])
