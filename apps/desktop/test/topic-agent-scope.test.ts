@@ -11,6 +11,7 @@ import { createWorkspaceAgentListSelector, workspaceAgentListMembers, type Works
   type WorkspaceAgentScopeState } from '../src/renderer/src/lib/workspace-agent-scope'
 
 type Agent = Extract<SessionSnapshot, { kind: 'agent' }>
+type ConfirmedTopic = ScratchTopicSnapshot & Required<Pick<ScratchTopicSnapshot, 'kind' | 'identityDirectoryPath' | 'physicalDirectoryPath' | 'confirmedDirectoryPaths'>>
 const agent = (id: string, workspacePath: string, hostId = 'local', canonicalId = id, providerId = 'codex'): Agent => ({
   id, kind: 'agent', providerId, executorId: providerId, hostId, workspacePath,
   promptSubmissionPredecessor: null, agentSessionUpdatedAt: 1, label: providerId, createdAt: 1, updatedAt: 1,
@@ -26,7 +27,7 @@ function fixture() {
   const remote: WorkspaceRecord = { id: 'remote-project', name: 'Remote Project', hostId: 'remote', path: fixturePath('scope/remote'), kind: 'folder' }
   const category = { categoryId: 'shared', hostId: 'local', title: 'Shared', directoryPath: fixturePath('scope/category'),
     spaceId: directoryIdentity('local', fixturePath('scope/category')), revision: null }
-  const topics: ScratchTopicSnapshot[] = ['one', 'two', 'mote'].map(label => {
+  const topics: ConfirmedTopic[] = ['one', 'two', 'mote'].map(label => {
     const id = `launcher:${label}`
     const directoryPath = scratchTopicDirectoryName(id), path = `${scratch.path}/${directoryPath}`
     return { id, kind: label === 'mote' ? 'mote' : 'topic', title: `Object ${label}`, summary: '', directoryPath,
@@ -34,11 +35,11 @@ function fixture() {
       topicPath: `${directoryPath}/topic.md`, collaborators: [],
       ...(label === 'mote' ? { soul: { path: 'SOUL.md', content: 'Original persona', version: 'original' } } : {}) }
   })
-  const original = (topic: ScratchTopicSnapshot) => {
-    const spaceId = directoryIdentity(scratch.hostId, topic.identityDirectoryPath!)
+  const original = (topic: ConfirmedTopic) => {
+    const spaceId = directoryIdentity(scratch.hostId, topic.identityDirectoryPath)
     return { spaceId, zoneId: homeZoneId(spaceId) }
   }
-  const address = (topic: ScratchTopicSnapshot) => ({ ...original(topic), spaceId: topic.kind === 'mote' ? original(topic).spaceId : category.spaceId })
+  const address = (topic: ConfirmedTopic) => ({ ...original(topic), spaceId: topic.kind === 'mote' ? original(topic).spaceId : category.spaceId })
   const bindings: SpaceZoneBindings = Object.fromEntries(topics.map(topic => [original(topic).zoneId, {
     spaceId: original(topic).spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: topic.kind,
     directoryPath: topic.physicalDirectoryPath,
@@ -49,8 +50,8 @@ function fixture() {
   const moteSpaceId = original(topics[2]!).spaceId
   bindings[projectZone] = { spaceId: projectSpaceId, workspaceId: project.id, relations: { [moteSpaceId]: true } }
   bindings[remoteZone] = { spaceId: remoteSpaceId, workspaceId: remote.id, relations: { [moteSpaceId]: true } }
-  const sessions = [agent('one-open', topics[0]!.physicalDirectoryPath!), agent('one-closed', topics[0]!.physicalDirectoryPath!),
-    agent('two-agent', topics[1]!.physicalDirectoryPath!), agent('mote-agent', topics[2]!.physicalDirectoryPath!),
+  const sessions = [agent('one-open', topics[0]!.physicalDirectoryPath), agent('one-closed', topics[0]!.physicalDirectoryPath),
+    agent('two-agent', topics[1]!.physicalDirectoryPath), agent('mote-agent', topics[2]!.physicalDirectoryPath),
     agent('root-agent', scratch.path), agent('project-agent', project.path), agent('same-sid', remote.path, 'remote'),
     agent('same-sid', fixturePath('scope/unbound-local'), 'local')]
   const makeTab = (id: string, workspace: WorkspaceRecord, session: Agent, space: { spaceId: string; zoneId: string }, topicId?: string) => {
@@ -69,7 +70,7 @@ function fixture() {
     executors: { codex: { label: 'Codex', providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: true } },
     workspaces: [scratch, project, remote], appearance: { terminalTheme: 'graphite' },
     browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
-  const choose = (topic: ScratchTopicSnapshot) => ({ ...address(topic), workspaceId: scratch.id, topicId: topic.id,
+  const choose = (topic: ConfirmedTopic) => ({ ...address(topic), workspaceId: scratch.id, topicId: topic.id,
     tabId: topic.id.split(':')[1]!, regionId: `${topic.id.split(':')[1]}-region`, groupId: 'scratch-group' })
   const state: WorkspaceAgentScopeState = { config, sessions, tabs,
     layouts: { [scratch.id]: createWorkspaceLayout('scratch-group', ['two', 'one', 'mote']),
