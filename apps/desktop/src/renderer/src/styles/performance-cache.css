@@ -1,0 +1,83 @@
+.performance-reclaim { container-type: inline-size; font-variant-numeric: tabular-nums; }
+.performance-reclaim > section { padding-block: var(--sp-6); border-bottom: 1px solid var(--line); }
+.performance-reclaim-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--sp-2) var(--sp-4); font-size: var(--fs-meta); }
+.performance-reclaim-heading h3 { margin: 0; color: var(--text); font-size: var(--fs-title); font-weight: 620; letter-spacing: -.015em; }
+.performance-reclaim-preserved { color: var(--text-2); }
+.performance-reclaim-risk { color: var(--amber-text); }
+.performance-reclaim p { margin: var(--sp-3) 0 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; overflow-wrap: anywhere; }
+.performance-reclaim .performance-inline-action:hover:enabled { background: var(--wash-3); color: var(--text); }
+
+/* Keep both actions in their own column even when the sample description wraps. */
+.performance-reclaim-primary {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: var(--sp-4);
+  margin-top: var(--sp-4); font-size: var(--fs-meta); color: var(--text-2);
+}
+.performance-reclaim-primary > strong { color: var(--text-2); font-size: calc(var(--fs-display) * 1.5); line-height: 1.15; font-weight: 600; letter-spacing: -.04em; overflow-wrap: anywhere; }
+.performance-reclaim-primary > strong:has(small) { color: var(--green-text); }
+.performance-offline-cache .performance-reclaim-primary > strong:has(small) { color: color-mix(in srgb, var(--blue) 75%, var(--text)); }
+.performance-reclaim-primary small { color: var(--text-2); font-size: var(--fs-body); font-weight: 500; letter-spacing: 0; }
+.performance-reclaim-primary > span { align-self: center; line-height: 1.45; }
+.performance-reclaim-primary > button { min-inline-size: 8.5em; min-block-size: 28px; margin-top: var(--sp-1); font-weight: 550; white-space: nowrap; }
+.performance-reclaim-primary > [data-clean-cache] { color: var(--green-text); border-color: var(--green-line); background: var(--green-bg); }
+.performance-reclaim-primary > [data-clean-cache]:hover:enabled { background: var(--green-bg-hover); }
+.performance-reclaim-primary > [data-offline-clear-all] { border-color: var(--line); color: var(--text); background: var(--wash-2); }
+.performance-reclaim-primary > button:last-child { min-block-size: 24px; margin-top: 0; background: transparent; border-color: transparent; font-weight: 500; }
+
+/* The six resource counters use the same order and colors in the strip and key. */
+.performance-cache-composition { position: relative; margin: var(--sp-4) 0 var(--sp-5); padding-top: var(--sp-6); }
+.performance-cache-composition [data-category=images] { --swatch: var(--green); }
+.performance-cache-composition [data-category=scripts] { --swatch: var(--blue); }
+.performance-cache-composition [data-category=cssStyleSheets] { --swatch: var(--purple); }
+.performance-cache-composition [data-category=xslStyleSheets] { --swatch: color-mix(in srgb, var(--purple) 56%, var(--red)); }
+.performance-cache-composition [data-category=fonts] { --swatch: color-mix(in srgb, var(--green) 48%, var(--blue)); }
+.performance-cache-composition [data-category=other] { --swatch: var(--text-3); }
+.performance-cache-bar { position: absolute; inset: 0 0 auto; display: flex; height: 8px; overflow: hidden; border-radius: 3px; }
+.performance-cache-bar > span { background: var(--swatch); }
+.performance-cache-bar > span + span { box-shadow: inset 1px 0 var(--surface-2); }
+.performance-cache-composition dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-6); margin: 0; font-size: var(--fs-meta); }
+.performance-cache-composition dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-1) var(--sp-2); }
+.performance-cache-composition dt { display: flex; align-items: center; gap: var(--sp-3); color: var(--text-2); }
+.performance-cache-composition dt::before { content: ''; width: 7px; height: 7px; border-radius: 2px; background: var(--swatch); }
+.performance-cache-composition dd { margin: 0; color: var(--text); font-weight: 530; overflow-wrap: anywhere; }
+@container (max-width: 392px) {
+  .performance-cache-composition dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .performance-reclaim-primary > strong { font-size: calc(var(--fs-display) * 1.35); }
+}
+
+.performance-reclaim-result { margin-top: var(--sp-5); border-radius: var(--radius-sm); padding: var(--sp-4) var(--sp-5); background: var(--wash-2); color: var(--text-2); }
+.performance-reclaim-result strong { font-weight: 600; color: var(--text); }
+.performance-reclaim-result:is([data-cache-result=unknown], [data-offline-result=unknown], [data-offline-result=partial]) strong { color: var(--amber-text); }
+.performance-reclaim-result:is([data-cache-result=failed], [data-offline-result=failed]) strong { color: var(--red-text); }
+.performance-reclaim-result > button { margin-top: var(--sp-4); }
+.performance-reclaim-counters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); margin: var(--sp-4) 0 0; }
+.performance-reclaim-counters dt { color: var(--text-2); font-size: var(--fs-meta); }
+.performance-reclaim-counters dd { margin: var(--sp-1) 0 0; color: var(--text); font-size: var(--fs-body); font-weight: 550; overflow-wrap: anywhere; }
+.performance-reclaim-details { margin-top: var(--sp-3); color: var(--text-2); font-size: var(--fs-meta); }
+.performance-reclaim summary { cursor: pointer; }
+.performance-reclaim-details summary { width: fit-content; padding-block: var(--sp-1); }
+.performance-reclaim-details summary:hover { color: var(--text); }
+
+.performance-offline-profile { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-4); margin-top: var(--sp-4); color: var(--text-2); font-size: var(--fs-meta); }
+.performance-offline-profile select { min-width: 0; max-width: 100%; flex: 1; padding: var(--sp-3) var(--sp-4); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--wash-2); color: var(--text); font: inherit; }
+.performance-offline-sites { list-style: none; padding: 0; margin: var(--sp-3) 0; }
+.performance-offline-sites li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--line-soft); }
+.performance-offline-sites li > span { overflow-wrap: anywhere; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.4; }
+.performance-offline-sites li > small { color: var(--text); font-size: var(--fs-meta); white-space: nowrap; font-weight: 530; }
+.performance-offline-status { margin: var(--sp-3) 0; color: var(--text-2); font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.performance-offline-status button { margin-top: var(--sp-2); }
+@container (max-width: 300px) {
+  .performance-offline-sites li { grid-template-columns: 1fr auto; }
+  .performance-offline-sites li > span { grid-column: 1 / -1; }
+}
+
+.performance-reclaim-pages .browser-resources { border: 0; padding: 0; background: none; }
+.performance-reclaim-pages .browser-resources > header { display: none; }
+.performance-reclaim-pages .browser-resources__overview { gap: var(--sp-2) var(--sp-4); }
+.performance-reclaim-pages .browser-resources__overview > div { flex-wrap: wrap; }
+.performance-reclaim-pages .browser-resources__overview small { color: var(--text-3); font-size: var(--fs-micro); }
+.performance-reclaim-pages .browser-resources__measurement { color: var(--text-3); font-size: var(--fs-micro); margin-bottom: var(--sp-3); }
+.performance-reclaim-agents { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; padding-block: var(--sp-5); }
+.performance-reclaim-agents > div { flex: 1; min-width: 180px; }
+.performance-reclaim-agents strong { display: block; font-size: var(--fs-body); font-weight: 550; }
+.performance-reclaim-agents small { display: block; color: var(--text-2); font-size: var(--fs-meta); margin-top: var(--sp-1); }
+.performance-reclaim :is(button, summary, select):focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }

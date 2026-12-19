@@ -93,6 +93,7 @@ export function BrowserOfflineCache({ active }: { active: boolean }) {
   }
 
   const current = reading?.snapshot.profileId === profileId ? reading : null, snapshot = current?.snapshot
+  const [amount, unit, qualifier] = (snapshot ? size(snapshot.usage) : 'Unknown').split(' ')
   const busy = clearing.includes(profileId), loading = readingId === profileId
   const cleanup: Cleanup | null = cleanups[profileId]?.at(-1) ?? (current?.pending.length ? { kind: 'receipt' as const, receipt: current.pending.at(-1)! } : null)
   const receipt = cleanup?.kind === 'receipt' ? cleanup.receipt : null, original = cleanup?.kind === 'unknown' ? cleanup.input : receipt
@@ -107,7 +108,7 @@ export function BrowserOfflineCache({ active }: { active: boolean }) {
   const earlier = [...records.values()].filter(item => originalOf(item).operationId !== original?.operationId)
 
   return <section className="performance-offline-cache" aria-label="Website offline disk cache" data-offline-cache>
-    <div className="performance-reclaim-heading"><h4>Website offline cache</h4><span className="performance-reclaim-preserved">Sign-in data kept</span></div>
+    <div className="performance-reclaim-heading"><h3>Offline disk cache</h3><span className="performance-reclaim-preserved">Sign-in data kept</span></div>
     <label className="performance-offline-profile">Browser Profile
       <select aria-label="Offline cache Profile" value={profileId} disabled={!active || !profiles.length} onChange={event => { generation.current++; setReadError(null); setProfileId(event.target.value) }}>
         {!profileId ? <option value="">Choose a Profile</option> : null}
@@ -115,15 +116,17 @@ export function BrowserOfflineCache({ active }: { active: boolean }) {
       </select>
     </label>
     {profileError ? <div className="performance-offline-status" role="status">{profileError} <button type="button" className="performance-inline-action" onClick={() => setProfileRefresh(value => value + 1)}>Retry Profiles</button></div> : null}
-    <div className="performance-reclaim-primary"><div><strong data-offline-size>{snapshot ? size(snapshot.usage) : 'Unknown'}</strong>
-      <small>{loading ? 'Reading offline disk cache...' : snapshot ? `${snapshot.usage.allocatedBytes === null ? 'File sizes; disk allocation unavailable' : 'Disk blocks'}${snapshot.usage.complete ? '' : ' · partial reading'} · ${readingTime(snapshot.observedAt, Date.now())}` : profilesReady ? profileId ? 'No disk reading' : 'Choose a Profile to inspect' : 'Reading Profiles...'}</small></div>
-      <button type="button" className="performance-inline-action" data-offline-clear-all disabled={!active || !snapshot || !sites.length || busy} onClick={() => void clear(sites.map(({ origin, storageKeys }) => ({ origin, storageKeys })))}>{busy ? 'Clearing...' : 'Clear all...'}</button></div>
-    <div className="performance-reclaim-inspect"><span>Offline copies may be lost. Websites can rebuild caches.</span>
-      <button type="button" className="performance-inline-action" aria-label="Refresh offline cache" disabled={!active || !profileId || loading} onClick={() => void inspect(profileId)}>Refresh</button></div>
+    <div className="performance-reclaim-primary">
+      <strong data-offline-size>{amount}{unit && <small> {unit}{qualifier && ` ${qualifier}`}</small>}</strong>
+      <button type="button" className="performance-inline-action" data-offline-clear-all disabled={!active || !snapshot || !sites.length || busy} onClick={() => void clear(sites.map(({ origin, storageKeys }) => ({ origin, storageKeys })))}>{busy ? 'Clearing…' : 'Clear all…'}</button>
+      <span>{loading ? 'Reading offline disk cache…' : snapshot ? `${snapshot.usage.allocatedBytes === null ? 'File sizes · disk allocation unavailable' : 'Disk blocks'}${snapshot.usage.complete ? '' : ' · partial reading'} · ${readingTime(snapshot.observedAt, Date.now())}` : profilesReady ? profileId ? 'No disk reading' : 'Choose a Profile to inspect' : 'Reading Profiles…'}</span>
+      <button type="button" className="performance-inline-action" aria-label="Refresh offline cache" disabled={!active || !profileId || loading} onClick={() => void inspect(profileId)}>Refresh</button>
+    </div>
+    <p><span className="performance-reclaim-risk">Offline copies and unsynced changes may be lost.</span> Clearing includes all caches in the selected site partitions, even unmeasured ones.</p>
     {readError ? <p role="status" className="performance-offline-status">{readError}</p> : null}
     <ul className="performance-offline-sites" aria-label="Offline cache by site">
       {sites.map(site => <li key={site.origin} data-offline-site={site.origin}><span title={site.origin}>{site.origin}</span><small>{size(site.usage)}</small>
-        <button type="button" className="performance-inline-action" aria-label={`Clear offline cache for ${site.origin}`} disabled={!active || busy} onClick={() => void clear([{ origin: site.origin, storageKeys: site.storageKeys }])}>Clear...</button></li>)}
+        <button type="button" className="performance-inline-action" aria-label={`Clear offline cache for ${site.origin}`} disabled={!active || busy} onClick={() => void clear([{ origin: site.origin, storageKeys: site.storageKeys }])}>Clear…</button></li>)}
     </ul>
     {snapshot && !sites.length ? <p>{snapshot.usage.complete ? 'No identified offline cache sites.' : 'No site keys could be confirmed in this reading.'}</p> : null}
     {snapshot && (!snapshot.unattributed.complete || snapshot.unattributed.logicalBytes > 0) ? <p className="performance-offline-status" data-offline-unattributed>Unattributed storage: {size(snapshot.unattributed)}. It cannot identify additional sites to clear.</p> : null}
@@ -142,8 +145,8 @@ export function BrowserOfflineCache({ active }: { active: boolean }) {
     </details> })}
     <details className="performance-reclaim-details"><summary>Scope and disk readings{snapshot?.issues.length ? ' · needs attention' : ''}</summary>
       <p>One site or all identified sites in this Profile, confirmed once before clearing. All current Cache API buckets under the selected site partitions are included, even if some cannot be measured.</p>
-      <p>Cookies, IndexedDB, localStorage and Service Worker registrations stay. Memory caches and other Profiles are separate. Unrecognized data never establishes extra deletion targets.</p>
-      <p>Disk blocks and file sizes differ. Partial readings are known samples, not complete totals. Native acknowledgements do not guarantee bytes removed; unconfirmed operations are checked by their original ID and never automatically repeated.</p>
+      <p>Cookies, IndexedDB, localStorage and Service Worker registrations stay. Websites can rebuild caches. Memory caches and other Profiles are separate. Unrecognized data never establishes extra deletion targets.</p>
+      <p>Disk blocks and file sizes differ. Partial readings include only measured data. Native acknowledgements do not guarantee bytes removed. Unconfirmed operations are checked by their original ID and never automatically repeated.</p>
       {snapshot?.issues.map((issue, index) => <p key={index}>{issue}</p>)}
     </details>
   </section>

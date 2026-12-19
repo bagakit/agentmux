@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import { parseRendererCacheResult, sameRendererV8ProfileTarget, type RendererCacheResult, type RendererCacheSnapshot, type RendererV8ProfileTarget } from '@agentmux/core/control'
+import { RENDERER_CACHE_CATEGORIES, parseRendererCacheResult, sameRendererV8ProfileTarget, type RendererCacheResult, type RendererCacheSnapshot, type RendererV8ProfileTarget } from '@agentmux/core/control'
 import type { ToolkitMetricsSnapshot } from '../../../../shared/toolkit'
 import { api } from '../../lib/api'
 import { useBrowserDirectory } from '../../lib/use-browser-directory'
@@ -10,11 +10,32 @@ import { currentPerformanceCaptureTarget } from './PerformanceCapture'
 import { performanceBytes as bytes, performanceMemory as memory, performanceReadingTime as readingTime } from './performance-format'
 
 type Cleanup = { kind: 'receipt'; result: RendererCacheResult } | { kind: 'unconfirmed'; target: RendererV8ProfileTarget; message: string }
+const categoryLabels = { images: 'Images', scripts: 'Scripts', cssStyleSheets: 'CSS', xslStyleSheets: 'XSL', fonts: 'Fonts', other: 'Other' }
 function cacheSize(snapshot: RendererCacheSnapshot | null) {
   if (!snapshot) return null
-  const entries = Object.values(snapshot.usage)
-  return entries.every(entry => entry?.sizeBytes != null) ? entries.reduce((total, entry) => total + entry!.sizeBytes!, 0) : null
+  let total = 0
+  for (const key of RENDERER_CACHE_CATEGORIES) {
+    const size = snapshot.usage[key]?.sizeBytes
+    if (size == null) return null
+    total += size
+  }
+  return total
 }
+
+const CacheComposition = memo(function CacheComposition({ observed, total }: { observed: RendererCacheSnapshot | null; total: number | null }) {
+  const items = RENDERER_CACHE_CATEGORIES.map(key => ({ key, size: observed?.usage[key]?.sizeBytes }))
+  return <div className="performance-cache-composition">
+    {total !== null && total > 0 ? <div className="performance-cache-bar" aria-hidden="true">
+      {items.map(({ key, size }) => size != null && size > 0
+        ? <span key={key} data-category={key} style={{ width: `${size / total * 100}%` }} /> : null)}
+    </div> : null}
+    <dl aria-label="Renderer cache by resource">
+      {items.map(({ key, size }) => <div key={key} data-category={key}>
+        <dt>{categoryLabels[key]}</dt><dd>{bytes(size)}</dd>
+      </div>)}
+    </dl>
+  </div>
+})
 
 /** One cache read per visible entry and target; cleanup remains an explicit action. */
 export const PerformanceReclaim = memo(function PerformanceReclaim({ snapshot, active, onInspectResources }: {
@@ -57,6 +78,8 @@ export const PerformanceReclaim = memo(function PerformanceReclaim({ snapshot, a
 
   const current = reading && target && sameRendererV8ProfileTarget(reading.target, target) && reading.sourceVerified.after ? reading : null
   const observed = current ? current.action === 'reclaim' ? current.after : current.before : null
+  const total = cacheSize(observed)
+  const [amount, unit] = bytes(total).split(' ')
   const result = cleanup?.kind === 'receipt' ? cleanup.result : null
   const cleanupTarget = cleanup?.kind === 'unconfirmed' ? cleanup.target : result?.target
   const previous = cleanupTarget && (!target || !sameRendererV8ProfileTarget(cleanupTarget, target))
@@ -68,14 +91,16 @@ export const PerformanceReclaim = memo(function PerformanceReclaim({ snapshot, a
   const runRss = snapshot?.observation?.runTotals?.rssKib
 
   return <div className="performance-reclaim" data-performance-reclaim>
-    <div className="performance-page-heading"><h3>Reclaim resources</h3></div>
     <section className="performance-reclaim-cache" aria-label="Lossless cache cleanup">
-      <div className="performance-reclaim-heading"><h4>Renderer memory cache</h4><span className="performance-reclaim-preserved">Keeps your work</span></div>
-      <div className="performance-reclaim-primary"><div><strong data-cache-size>{bytes(cacheSize(observed))}</strong>
-        <small>{pending === 'inspect' ? 'Reading cache…' : !target ? 'Waiting for this Renderer' : readError || !observed ? 'Reading unavailable' : `Observed cache · ${readingTime(observed.sampledAt, snapshot?.observedAt)}`}</small></div>
-        <button type="button" className="performance-inline-action" data-clean-cache disabled={!active || !target || pending !== null} onClick={() => void run('reclaim')}>{pending === 'reclaim' ? 'Cleaning…' : 'Clean caches'}</button></div>
-      <div className="performance-reclaim-inspect"><span>Release amount varies; caches rebuild on use.</span>
-        <button type="button" className="performance-inline-action" aria-label="Refresh cache reading" disabled={!active || !target || pending !== null} onClick={() => void run('inspect')}>Refresh</button></div>
+      <div className="performance-reclaim-heading"><h3>Renderer memory cache</h3><span className="performance-reclaim-preserved">Keeps your work</span></div>
+      <div className="performance-reclaim-primary">
+        <strong data-cache-size>{amount}{unit && <small> {unit}</small>}</strong>
+        <button type="button" className="performance-inline-action" data-clean-cache disabled={!active || !target || pending !== null} onClick={() => void run('reclaim')}>{pending === 'reclaim' ? 'Cleaning…' : 'Clean caches'}</button>
+        <span>{pending === 'inspect' ? 'Reading cache…' : !target ? 'Waiting for this Renderer' : readError || !observed ? 'Reading unavailable' : `${total === null ? 'Partial reading' : 'Observed'} · ${readingTime(observed.sampledAt, snapshot?.observedAt)}`}</span>
+        <button type="button" className="performance-inline-action" aria-label="Refresh cache reading" disabled={!active || !target || pending !== null} onClick={() => void run('inspect')}>Refresh</button>
+      </div>
+      <CacheComposition observed={observed} total={total} />
+      <p>Memory released varies. Caches rebuild on use.</p>
       {cleanup ? <div className="performance-reclaim-result" role="status" data-cache-result={status}>
         <div className="performance-reclaim-heading"><span>{previous ? 'Previous Renderer cleanup' : 'Last cleanup'}</span><strong>{status === 'completed' ? 'Completed' : status === 'failed' ? 'Failed' : 'Unconfirmed'}</strong></div>
         <dl className="performance-reclaim-counters"><div><dt>Before</dt><dd>{bytes(before)}</dd></div><div><dt>After</dt><dd>{bytes(after)}</dd></div>
@@ -83,14 +108,14 @@ export const PerformanceReclaim = memo(function PerformanceReclaim({ snapshot, a
       </div> : null}
       <details className="performance-reclaim-details"><summary>{issues.length ? 'Details · needs attention' : 'What is cleared?'}</summary>
         <p>Platform caches in this Renderer process. Documents, drafts, reading positions and running Agents stay. Website data is untouched.</p>
-        <p>Cleanup may pause briefly. These resource counters and their change are not RSS or guaranteed memory savings. Missing readings stay unknown; an unconfirmed cleanup is never automatically retried.</p>
+        <p>Cleanup may pause briefly. These counters measure cached resources. They cannot predict RSS changes or memory savings. Missing readings stay unknown. Unconfirmed cleanups are never retried automatically.</p>
         <p>{target ? `Current PID ${target.pid} · generation ${target.generation}` : 'Current Renderer identity unavailable.'}{cleanupTarget ? ` · Last cleanup PID ${cleanupTarget.pid}, generation ${cleanupTarget.generation}` : ''}</p>
         {issues.map(message => <p key={message}>{message}</p>)}
       </details>
     </section>
     <BrowserOfflineCache active={active} />
     <section className="performance-reclaim-pages" aria-label="Potentially lossy page release">
-      <div className="performance-reclaim-heading"><h4>Browser pages</h4><span className="performance-reclaim-risk">Reloads on use</span></div>
+      <div className="performance-reclaim-heading"><h3>Browser pages</h3><span className="performance-reclaim-risk">Reloads on use</span></div>
       <p>Forms and temporary page state may be lost.</p>
       <BrowserResources active={active} directory={directory} app={snapshot?.observation?.app} />
     </section>
