@@ -3891,6 +3891,69 @@ it('continues from each confirmed receipt without waiting for the disclosure or 
   })
 })
 
+it('allows approval during an editor check without letting that check unlock a second approval', async () => {
+  await withApprovalDraft(async ({ form, requests }) => {
+    await click('Allow disclosure', form())
+    const request = requests('context.disclose')[0] as UserContextParamsMap['context.disclose']
+    const check = deferred<UserContextResultMap['context.inspect']>()
+    const approval = deferred<UserContextResultMap['context.approve']>()
+    const bridge = vi.mocked(api.userContext.call)
+    bridge.mockReturnValueOnce(check.promise)
+    await click('Check receipt', form())
+    expect(form().querySelector('fieldset')?.disabled).toBe(false)
+    await click('Check receipt', form())
+    expect(requests('context.inspect')).toEqual([{ subscriptionId: request.subscriptionId, operationId: request.operationId }])
+    bridge.mockReturnValueOnce(approval.promise)
+    await click('Approve this message', form())
+    expect(requests('context.approve')).toEqual([request])
+    await act(async () => check.resolve({ ...request, status: 'disclosed', messageId: null }))
+    expect(form().querySelector('fieldset')?.disabled).toBe(true)
+    await click('Approve this message', form())
+    expect(requests('context.approve')).toEqual([request])
+    await act(async () => approval.resolve({ ...request, status: 'approved', messageId: null }))
+    expect(form().textContent).toContain('Approved for one send')
+  })
+})
+
+it.each(['new message', 'discard'])('keeps %s available during an editor check and ignores superseded failures', async action => {
+  await withApprovalDraft(async ({ form, requests }) => {
+    await click('Allow disclosure', form())
+    const request = requests('context.disclose')[0] as UserContextParamsMap['context.disclose']
+    const stale = deferred<UserContextResultMap['context.inspect']>()
+    const current = deferred<UserContextResultMap['context.inspect']>()
+    const bridge = vi.mocked(api.userContext.call)
+    const button = () => [...form().querySelectorAll('button')].find(node => node.textContent === 'Check receipt')!
+    bridge.mockReturnValueOnce(stale.promise)
+    await click('Check receipt', form())
+    expect(button().disabled).toBe(true)
+    if (action === 'new message') {
+      await click('Approve this message', form())
+      expect(form().textContent).toContain('Approved for one send')
+    } else {
+      await dom.click('.context-lookup summary')
+      await click('Look up receipt')
+      expect(form().textContent).toContain('Disclosure allowed')
+    }
+    expect(button().disabled).toBe(false)
+    bridge.mockReturnValueOnce(current.promise)
+    await click('Check receipt', form())
+    await act(async () => stale.reject(new Error('Late receipt error')))
+    expect(form().textContent).not.toContain('Late receipt error')
+    expect(button().disabled).toBe(true)
+    if (action === 'new message') await click('New message', form())
+    else {
+      await click('Discard draft…', form())
+      await click('Discard local draft', form())
+    }
+    expect(form().querySelector('textarea')?.value).toBe('')
+    await type('Replacement', form().querySelector('textarea')!)
+    await act(async () => current.resolve({ ...request, status: 'approved', messageId: null }))
+    expect(form().querySelector('textarea')?.value).toBe('Replacement')
+    expect(form().textContent).not.toContain(request.operationId)
+    expect(requests('context.approve')).toEqual(action === 'new message' ? [request] : [])
+  })
+})
+
 it.each(['before', 'after'])('preserves an approval error when disclosure is reconfirmed %s the write fails', async order => {
   await withApprovalDraft(async ({ form, requests }) => {
     await click('Allow disclosure', form())
