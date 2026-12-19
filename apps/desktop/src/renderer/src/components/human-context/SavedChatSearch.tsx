@@ -99,7 +99,8 @@ export function SavedChatSearch({ initial, conversations, active, close, backLab
     if (!results) return 'Search local messages by keyword'
     if (results.expired) return 'Refresh needed'
     if (changed || failure) return 'Previous results'
-    return results.next ? 'More to check' : 'End of saved history'
+    if (results.next) return 'More to check'
+    return results.skipped ? 'Partial results' : 'End of saved history'
   }
 
   useLayoutEffect(() => {
@@ -142,7 +143,9 @@ export function SavedChatSearch({ initial, conversations, active, close, backLab
       </form>
       <div className="hi-search-summary">
         <span role="status">
-          {results && <>{hits.length} {hits.length === 1 ? 'match' : 'matches'} · {results.checked} checked · {results.sourceCount} {results.sourceCount === 1 ? 'chat' : 'chats'} · </>}
+          {results && !changed && <>{hits.length} {hits.length === 1 ? 'match' : 'matches'} · {results.checked} checked ·{' '}
+            {!!results.skipped && <>{results.skipped} could not be verified · </>}
+            {results.sourceCount} {results.sourceCount === 1 ? 'chat' : 'chats'} · </>}
           {progress()}
         </span>
         {busy ? <button className="hi-link" onClick={stop}>Stop</button> :
@@ -156,7 +159,8 @@ export function SavedChatSearch({ initial, conversations, active, close, backLab
       </div>}
       <div ref={log} className="hi-archive-results" role="region" aria-label="Message search results" tabIndex={0}>
         {results && !hits.length && !busy && !changed && !failure && !results.expired && <p className="hi-info">
-          {results.next ? 'No matches yet. Continue to check earlier messages.' : 'No saved messages match this search.'}
+          {results.next ? 'No matches yet. Continue to check earlier messages.' :
+            results.skipped ? 'No matches in verified messages. Refresh results to check again.' : 'No saved messages match this search.'}
         </p>}
         <div style={window.style}>{window.map((hit, _index, layout) => <div key={hitKey(hit)} {...layout}>
           <SearchHit hit={hit} failed={failure?.action === hit} open={button => {
@@ -167,7 +171,7 @@ export function SavedChatSearch({ initial, conversations, active, close, backLab
       </div>
     </div>
     {target && <MessageMediaSession>
-      <LocatedMessages {...target} collected={false} back={back} heading={<bdi title={identity(target.item)}>{identity(target.item)}</bdi>} />
+      <LocatedMessages {...target} collected={false} hidden={!active} back={back} heading={<bdi title={identity(target.item)}>{identity(target.item)}</bdi>} />
     </MessageMediaSession>}
   </section>
 }

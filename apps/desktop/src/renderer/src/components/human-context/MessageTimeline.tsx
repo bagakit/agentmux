@@ -72,7 +72,7 @@ type TimelineProps = {
   memory?: ReturnType<typeof createReadingMemory>
   progressKey?: number | undefined
   liveKey?: number | undefined
-  hidden?: boolean
+  hidden?: boolean | undefined
   refreshKey?: number
   searchAll?(query: string, origin: HTMLElement): void
 }
@@ -97,11 +97,11 @@ export function MessageTimeline(props: TimelineProps) {
   }
   return <MessageMediaSession>
     <div className="hi-reader" hidden={!!archive}>
-      <Reader key={latest} {...props} hidden={!!archive} fromLatest={latest > 0} browse={browse} archiveButton={archiveButton}/>
+      <Reader key={latest} {...props} hidden={props.hidden || !!archive} fromLatest={latest > 0} browse={browse} archiveButton={archiveButton}/>
     </div>
-    {archive && <ArchiveBrowser snapshot={snapshot} item={props.item} initial={archive} visible={!target}
+    {archive && <ArchiveBrowser snapshot={snapshot} item={props.item} initial={archive} visible={!props.hidden && !target}
       close={close} open={row => { origin.current = document.activeElement as HTMLElement; jump(row) }}/>}
-    {target && <LocatedMessages key={location} item={props.item} collected={props.collected} anchor={target} liveKey={props.liveKey}
+    {target && <LocatedMessages key={location} item={props.item} collected={props.collected} anchor={target} liveKey={props.liveKey} hidden={props.hidden}
       back={backToArchive} latest={() => { restart(n => n + 1); jump(undefined); close() }} />}
   </MessageMediaSession>
 }
@@ -176,7 +176,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   const exact = useMemo(() => anchor && { id:anchor.id,offset:80 },[anchor])
   const stream = useReadingPosition('chat', folded ? emptyRows : messages, search.scope, saved?.stream ?? exact, landing)
   // A neighborhood scan borrows the stream cursor. Indexed thread reads own a separate one.
-  const scan = useEarlierPages(page, savedTopic.pageRows
+  const scan = useEarlierPages(page, hidden ? { scope: '', count: 0, limit: 0 } : savedTopic.pageRows
     ? { scope: 'thread:' + selected, count: savedTopic.pageRows.length, limit: threadPageLimit }
     : search.earlier)
   const findSender = browse && ((id: string, label: string) => {
@@ -213,7 +213,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   const seek = useRef<{ first: Message | undefined; after: number; pages: number } | undefined>(undefined)
   const [paused, pause] = useState(false)
   useEffect(() => {
-    if (page.busy || page.error || scan.running) return
+    if (hidden || page.busy || page.error || scan.running) return
     const target = savedTopic.referenceTarget
     const reference = target && threadAnchor.current && (threadAnchor.current.id === target.parentId ||
       threadAnchor.current.id === target.threadId)
@@ -235,7 +235,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
     if (pages && last?.after === page.next) return
     seek.current = { first: page.items[0], after: page.next, pages: pages + 1 }
     page.more()
-  }, [page.items, page.next, page.busy, page.error, selected, active, paged, messages, scan.running, savedTopic.referenceTarget])
+  }, [hidden, page.items, page.next, page.busy, page.error, selected, active, paged, messages, scan.running, savedTopic.referenceTarget])
 
   useLayoutEffect(() => {
     if (selected && trigger.current) back.current?.focus({ preventScroll: true })
@@ -252,7 +252,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   </>
 
   function earlierAtTop(view: HTMLElement) {
-    if (!inResults && !page.busy && !page.error && page.next !== null && !folded && view.scrollTop < 72) page.more()
+    if (!hidden && !inResults && !page.busy && !page.error && page.next !== null && !folded && view.scrollTop < 72) page.more()
   }
 
   return <MessageMediaScope previewRevision={item.revision} autoImages={!anchor && autoImages(item)} source={item.source} revision={mediaRevision(item)} rows={rows}><div className="hi-timeline" data-thread={!!active}>

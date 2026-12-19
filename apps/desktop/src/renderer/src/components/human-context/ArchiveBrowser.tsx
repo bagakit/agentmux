@@ -75,6 +75,7 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
   const [checkIssue, reportCheck] = useState<{ message: string; retry: boolean }>()
   const [error, fail] = useState<string>()
   const observed = useRef(snapshot)
+  const [stopped, pause] = useState(false)
   const busy = request && 'from' in request
   const earlier = !result.pages || !!result.cursor
   const { source } = item
@@ -89,7 +90,11 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
     else observed.current = snapshot
   }, [visible, invalid, request, snapshot, result])
   useEffect(() => {
-    if (!visible || !request || invalid) return
+    if (!request || invalid) return
+    if (!visible) {
+      if ('from' in request) { pause(true); read(undefined) }
+      return
+    }
     let current = true
     const checking = 'snapshot' in request
     const limit = checking ? request.checked.pages : 10
@@ -177,13 +182,14 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
     <div className="hi-search-summary">
       <span role="status">{result.matches.length} {result.matches.length === 1 ? 'match' : 'matches'} · {result.checked} checked
         {result.missing > 0 && ' · ' + result.missing + ' without text'}
-        {busy ? ' · Searching…' : !earlier && !checkIssue && !error && ' · End of saved history'}</span>
+        {busy ? ' · Searching…' : stopped ? ' · Stopped' : !earlier && !checkIssue && !error && ' · End of saved history'}</span>
       {checkIssue && <span role="alert">{checkIssue.message}</span>}
       {!request && checkIssue?.retry &&
         <button className="hi-link" onClick={() => read({ snapshot, checked: result })}>Retry check</button>}
       {error && <span role="alert">{error}</span>}
       {(busy || earlier) && <button className="hi-link" onClick={() => {
         fail(undefined)
+        pause(!!busy)
         read(busy ? undefined : { from: result })
       }}>
         {busy ? 'Stop' : error ? checkIssue ? 'Retry search' : 'Retry' : 'Search earlier'}</button>}

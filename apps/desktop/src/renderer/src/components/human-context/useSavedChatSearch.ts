@@ -92,7 +92,8 @@ export function useSavedChatSearch(initial: string, conversations: HumanSource[]
       publish({
         ...page, input, filters: draft,
         items: previous ? previous.items.concat(page.items) : page.items,
-        checked: (previous?.checked ?? 0) + page.checked
+        checked: (previous?.checked ?? 0) + page.checked,
+        skipped: (previous?.skipped ?? 0) + (page.skipped ?? 0)
       })
     } catch (cause) {
       if (!current()) return
@@ -100,7 +101,7 @@ export function useSavedChatSearch(initial: string, conversations: HumanSource[]
       const expired = action !== 'search' && cause instanceof Error && 'code' in cause && cause.code === 'INVALID_CONTROL_REQUEST'
       if (expired && results) publish({ ...results, expired: true })
       fail({ action, expired, message: typeof action === 'string' ? message || 'Could not search saved chats.'
-        : 'Could not open this saved version. ' + message + ' Try again or refresh results.' })
+        : 'Could not open this saved version. ' + message })
     } finally {
       if (current()) start(undefined)
     }

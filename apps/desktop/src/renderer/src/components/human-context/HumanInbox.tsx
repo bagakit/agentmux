@@ -405,6 +405,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
         }} />}
       <div className="hi-reading-pane" hidden={manage === key}>
         <MessageTimeline key={key} memory={memory} item={current} refreshKey={refreshKey} liveKey={liveKey} progressKey={status?.progressKey}
+          hidden={!active || find || !!across || manage === key}
           searchAll={(query, origin) => searchChats({ query, origin })}
           collected={collected} collecting={collecting}
           onImport={canImport ? () => settings(key) : undefined} />
