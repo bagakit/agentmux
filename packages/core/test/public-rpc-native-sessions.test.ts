@@ -196,3 +196,12 @@ describe('original native conversations through public RPC and the compiled CLI'
     await expect(malformedOwner.call('agent.native.ls', params)).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
   })
 })
+
+it('rejects caller-supplied rotation for both Host-owned native reads', async () => {
+  const f = await fixture()
+  const attempted = { executorId: 'native-custom', source: f.source, nativeSource: f.source,
+    executorRotation: { strategy: 'priority', fallback: false, profiles: [{ id: 'foreign', label: 'Foreign' }] } }
+  await expect(f.client.readHostNativeAgentHistory(attempted)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  await expect(f.client.readHostNativeAgentHistoryResource(attempted as unknown as Parameters<AgentMuxClient['readHostNativeAgentHistoryResource']>[0]))
+    .rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+})

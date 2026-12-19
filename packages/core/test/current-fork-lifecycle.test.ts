@@ -16,6 +16,7 @@ import { agentLifecycleOperationIdentity } from '../src/agent-session-identity.j
 import { initialHumanMessageId } from '../src/agent-message-identity.js'
 import { renderHumanMessage } from '../src/agent-message-render.js'
 import { composeAgentLaunchPrompt } from '../src/agent-outbound-message.js'
+import { captureExecutorInvocation } from '../src/agent-executor-invocation.js'
 import { agentForkIdentityReminder } from '../src/agent-fork.js'
 import { AgentMuxFileAgentSessionStore, loadAgentSessions } from '../src/agent-session-store.js'
 import type { CtxmuxAdapterRun, CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
@@ -30,7 +31,7 @@ afterEach(async () => {
   const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
   if (failures.length) throw new AggregateError(failures.map(result => result.reason), 'Private fixture cleanup failed')
 })
-async function fixture(providerId: 'codex' | 'claude' = 'claude', cold = false) {
+async function fixture(providerId: 'codex' | 'claude' = 'claude', cold = false, profiled: boolean | 'legacy-host' | 'legacy-sdk' = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-fork-lifecycle-'))), originalProvider = new AgentProviderRegistry().get(providerId)
   const holders: ReturnType<typeof spawn>[] = []
   cleanups.push(async () => {
@@ -68,6 +69,17 @@ async function fixture(providerId: 'codex' | 'claude' = 'claude', cold = false) 
   const source: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'original-session', providerId, executorId: 'private', hostId: 'local', workspacePath: root,
     run: { runId: 'original-run' }, retiredRuns: [], createdAt: _tailFixtureEpoch(0, 0, 1), updatedAt: _tailFixtureEpoch(0, 0, 1), capabilityHash: hashAgentCapability(capability), hookBindingId: 's'.repeat(43), hookToken: 'o'.repeat(43),
     nativeHandle: { kind: 'provider', providerId, sessionId: 'original', transcriptPath: file }, nativeBinding: { source: 'process-witness', run: { runId: 'original-run' }, observedAt: _tailFixtureEpoch(0, 0, 1) } }
+  if (profiled === 'legacy-host') {
+    source.creation = { initialPrompt: 'confirmed', createOperationId: 'original-create', intentDigest: 'a'.repeat(64),
+      executorRevision: 'b'.repeat(64) }
+  } else if (profiled) {
+    const intentDigest = 'a'.repeat(64), createOperationId = 'original-create'
+    const original = captureExecutorInvocation(providerId, source.executorId, createOperationId, intentDigest,
+      { args: ['--private'], env: { PRIVATE_SECRET: 'original', OTHER_PRIVATE: 'second' } })!
+    source.creation = { initialPrompt: 'confirmed', createOperationId, intentDigest, executorInvocationDigest: original.digest,
+      ...(profiled === 'legacy-sdk' ? {} : { executorProfile: { id: 'parent', label: 'Parent', strategy: 'priority', attempted: ['parent'] } }) }
+    source.executorInvocation = original.value
+  }
   await store.compareAndSwap(null, source)
   const client = new AgentMuxClient({ store, providers: [provider] }), inner = client as any
   if (!cold) await inner.registry.load('local')
@@ -312,3 +324,46 @@ await client.recoverStaleLifecycles();console.log(JSON.stringify({pid:process.pi
   expect(session.creation.persistence).toBeUndefined(); expect(session.forkedFrom).toEqual(f.create.forkSource)
   expect(f.start).toHaveBeenCalledOnce(); expect(f.stop).not.toHaveBeenCalled(); expect(f.input).not.toHaveBeenCalled()
 })
+
+it.each(['claude', 'codex'] as const)('pins %s native fork to the original enabled account and refuses changed overrides', async providerId => {
+  const f = await fixture(providerId, true, true)
+  const other = { id: 'other', label: 'Other', env: { PRIVATE_SECRET: 'wrong' } }
+  const parent = { id: 'parent', label: 'Parent', env: { PRIVATE_SECRET: 'original' } }
+  const executorRotation = { strategy: 'priority' as const, fallback: true, profiles: [other, parent] }
+  for (const profile of [{ ...parent, disabled: true as const }, { ...parent, env: other.env }]) {
+    await expect(f.client.createAgentWithDelivery({ ...f.create, executorRotation: { ...executorRotation, profiles: [other, profile] } }))
+      .rejects.toMatchObject({ code: 'EXECUTOR_REVISION_CONFLICT' })
+  }
+  expect(f.start).not.toHaveBeenCalled()
+  const result = await f.client.createAgentWithDelivery({ ...f.create, executorRotation })
+  expect(f.start).toHaveBeenCalledOnce()
+  expect(f.start.mock.calls[0]![0].env.PRIVATE_SECRET).toBe('original')
+  expect(result.creation.executorProfile).toMatchObject({ id: 'parent', attempted: ['parent'] })
+  expect(JSON.stringify(result)).not.toContain('PRIVATE_SECRET')
+}, 60_000)
+
+it('does not use the replacement Host registry as a private source for a pre-rotation native fork', async () => {
+  const f = await fixture('claude', true, 'legacy-host')
+  let revision = 'c'.repeat(64)
+  const readConfiguration = vi.fn(async () => ({ descriptor: { configRevision: revision },
+    config: { providerId: 'claude', command: 'replacement', args: [], env: {} } }))
+  f.inner.hostExecutorOwner = { readConfiguration }
+  await expect(f.client.createAgentWithDelivery({ ...f.create, args: [], env: {}, commandOverride: 'replacement' }))
+    .rejects.toMatchObject({ code: 'EXECUTOR_REVISION_CONFLICT' })
+  await expect(f.client.createAgentWithDelivery({ ...f.create, args: [], env: {}, commandOverride: 'replacement',
+    executorRotation: { strategy: 'priority', fallback: true, profiles: [{ id: 'new', label: 'New' }] } }))
+    .rejects.toMatchObject({ code: 'EXECUTOR_REVISION_CONFLICT' })
+  expect(f.start).not.toHaveBeenCalled()
+  revision = 'b'.repeat(64)
+  await expect(f.client.createAgentWithDelivery(f.create)).rejects.toMatchObject({ code: 'EXECUTOR_REVISION_CONFLICT' })
+  await f.client.createAgentWithDelivery({ ...f.create, args: [], env: {}, commandOverride: 'replacement' })
+  expect(f.start).toHaveBeenCalledOnce()
+}, 60_000)
+
+it('checks private legacy SDK options before a single-configuration fork', async () => {
+  const f = await fixture('claude', true, 'legacy-sdk')
+  await expect(f.client.createAgentWithDelivery(f.create)).rejects.toMatchObject({ code: 'EXECUTOR_REVISION_CONFLICT' })
+  expect(f.start).not.toHaveBeenCalled()
+  await f.client.createAgentWithDelivery({ ...f.create, env: { ...f.create.env, PRIVATE_SECRET: 'original' } })
+  expect(f.start).toHaveBeenCalledOnce()
+}, 60_000)

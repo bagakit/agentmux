@@ -90,6 +90,24 @@ it('the original default Host publishes saved same-Provider Executors through RP
   await expect(readFile(join(f.env.AGENTMUX_STATE_DIRECTORY!, 'host-executors.json'))).rejects.toMatchObject({ code: 'ENOENT' })
 }, 60_000)
 
+it('keeps older AppConfig base fields readable alongside healthy peers without relaxing Host registration', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amux-existing-executors-')); closes.push(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'original-config.json'), legacy = configured('旧模板'.repeat(512))
+  const executors = { legacy, literal: { ...configured(' '), command: './workspace wrapper' }, healthy: configured('Healthy') }
+  const original = JSON.stringify({ executors })
+  await writeFile(path, original)
+  const owner = new AgentMuxHostExecutorOwner({ path: join(root, 'registered.json'), runtimeId: 'existing-host',
+    catalog: () => new AgentProviderRegistry().catalog(), configurations: id => readConfiguredExecutors(path, id) })
+  const inventory = await owner.list({ refresh: true })
+  expect(inventory.executors.filter(item => item.source === 'configured').map(item => item.executorId))
+    .toEqual(['legacy', 'literal', 'healthy'])
+  expect((await owner.resolve('legacy')).config).toEqual(legacy)
+  expect((await owner.resolve('literal')).config).toEqual(executors.literal)
+  expect((await owner.resolve('healthy')).descriptor.availability).toBe('available')
+  await expect(owner.configure({ executorId: 'registered', config: legacy })).rejects.toMatchObject({ code: 'INVALID_EXECUTOR_CONFIGURATION' })
+  expect(await readFile(path, 'utf8')).toBe(original)
+})
+
 it('exact configured and registered choices retain original launch authority when unrelated configuration is unavailable', async () => {
   const root = await mkdtemp(join(tmpdir(), 'amux-configured-owner-')); closes.push(() => rm(root, { recursive: true, force: true }))
   const path = join(root, 'original-config.json'), registry = join(root, 'registered-executors.json')

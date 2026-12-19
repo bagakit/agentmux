@@ -1614,6 +1614,63 @@ describe('RuntimeController configuration transaction', () => {
     expect(client.stopTerminal).not.toHaveBeenCalled(); await controller.dispose()
   })
 
+  it.each([false, true])('routes an SSH fork through the target Executor revision only (same local ID: %s)', async sameId => {
+    const config: AppConfig = { ...localConfig, hosts: [remoteHost], executors: sameId ? {
+      review: { providerId: 'codex', label: 'Local', command: 'local-wrapper', args: ['local-arg'],
+        env: { PRIVATE: 'base' }, injectAgentMuxGuide: false, rotation: { strategy: 'round-robin', fallback: true,
+          profiles: [{ id: 'local', label: 'Local', command: 'private-wrapper' },
+            { id: 'paused', label: 'Paused', disabled: true, env: { PRIVATE: 'paused' } }] } }
+    } : {} }
+    const controller = new RuntimeController(store, localRuntimeConnector)
+    controller.commit(await controller.prepare(config))
+    try {
+      const client = runtimeFixture.FakeClient.instances[0]!
+      const forkSource = { agentSessionId: 'parent', expectedRun: { runId: 'parent-run' },
+        expectedNativeHandle: { kind: 'provider' as const, providerId: 'codex', sessionId: 'native-parent' } }
+      const request = { agentSessionId: 'child', createOperationId: 'fork-operation', executorId: 'review',
+        workspacePath: _tail_fixturePath('remote/repo'), forkSource, launchOptions: { interaction: 'terminal' }, prompt: 'Side question' }
+      const entry = { executorId: request.executorId, providerId: 'codex', configRevision: 'a'.repeat(64) }
+      const listHostExecutors = vi.fn(async () => ({ runtimeId: 'controlled-remote-owner', executors: [entry] }))
+      const createHostAgentWithDelivery = vi.fn(async () => {
+        const creation = { createOperationId: request.createOperationId, initialPrompt: 'confirmed' as const }
+        return { session: { ...agentStatusFixture().session, agentSessionId: request.agentSessionId,
+          workspacePath: request.workspacePath, forkedFrom: forkSource, creation }, creation }
+      })
+      Object.assign(client, { listHostExecutors, createHostAgentWithDelivery })
+      const input = { ...request, hostId: remoteHost.id }
+      const result = await controller.launchAgent(input, config)
+      expect(result.created).toMatchObject({ hostId: remoteHost.id, agentSessionId: request.agentSessionId, forkedFrom: forkSource })
+      expect(listHostExecutors).toHaveBeenCalledExactlyOnceWith({ executorId: request.executorId })
+      const original = { ...request, executorRevision: entry.configRevision }
+      expect(createHostAgentWithDelivery).toHaveBeenCalledExactlyOnceWith(original)
+      listHostExecutors.mockResolvedValue({ runtimeId: 'controlled-remote-owner', executors: [{ ...entry, configRevision: 'b'.repeat(64) }] })
+      await controller.launchAgent({ ...input, executorRevision: original.executorRevision }, config)
+      expect(createHostAgentWithDelivery).toHaveBeenNthCalledWith(2, original)
+      listHostExecutors.mockResolvedValue({ runtimeId: 'controlled-remote-owner', executors: [] })
+      await expect(controller.launchAgent({ ...input, createOperationId: 'another-fork', agentSessionId: 'another-child' }, config))
+        .rejects.toMatchObject({ code: 'EXECUTOR_UNKNOWN' })
+      expect(createHostAgentWithDelivery).toHaveBeenCalledTimes(2)
+      expect(client.createAgentWithDelivery).not.toHaveBeenCalled()
+      expect(client.stopAgent).not.toHaveBeenCalled()
+    } finally { await controller.dispose() }
+  })
+
+  it('keeps a local fork on its local Executor template', async () => {
+    const controller = await configuredController()
+    try {
+      const client = runtimeFixture.FakeClient.instances[0]!
+      const config: AppConfig = { ...localConfig, executors: { review: { label: 'Review', providerId: 'codex',
+        command: 'local-wrapper', args: ['--local'], env: { PRIVATE: 'local' }, injectAgentMuxGuide: false } } }
+      const forkSource = { agentSessionId: 'parent', expectedRun: { runId: 'parent-run' },
+        expectedNativeHandle: { kind: 'provider' as const, providerId: 'codex', sessionId: 'native-parent' } }
+      await expect(controller.launchAgent({ hostId: 'local', executorId: 'review', workspacePath: _tail_fixturePath('repo'), forkSource }, config))
+        .rejects.toThrow('stopped after input capture')
+      expect(client.createAgentWithDelivery).toHaveBeenCalledExactlyOnceWith({ providerId: 'codex', executorId: 'review',
+        workspacePath: _tail_fixturePath('repo'), commandOverride: 'local-wrapper', args: ['--local'],
+        env: { PRIVATE: 'local' }, injectAgentMuxGuide: false, forkSource })
+    } finally { await controller.dispose() }
+  })
+
   it('discovers native conversations using the exact remote Host Executor owner', async () => {
     const config: AppConfig = { ...localConfig, hosts: [remoteHost] }
     const controller = new RuntimeController(store, localRuntimeConnector)

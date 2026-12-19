@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { executorDetectionKey } from '../src/renderer/src/lib/executor-detection'
-import { defaultExecutorChoice, executorsForHost, hostExecutorChoice } from '../src/renderer/src/lib/executors'
+import { defaultExecutorChoice, executorNeedsAvailabilityRetry, executorsForHost, hostExecutorChoice } from '../src/renderer/src/lib/executors'
 import { launcherCanLaunch } from '../src/renderer/src/lib/launcher-submit'
 import { AgentExecutorPicker } from '../src/renderer/src/components/AgentExecutorPicker'
 import { AgentSettingsPane } from '../src/renderer/src/components/settings/AgentSettingsPane'
@@ -188,6 +188,11 @@ it('keeps a profile launch selectable when only the base executable is missing',
   const remote = hostExecutorChoice({ executorId: 'other', label: 'Other', providerId: base.providerId, command: 'base', configRevision: 'r',
     source: 'registered', availability: 'missing', rotation })
   expect(canLaunch(remote)).toBe(true)
+  const target = { executorId: 'other', label: 'Other', providerId: base.providerId, command: 'base', configRevision: 'r',
+    source: 'registered' as const, availability: 'unknown' as const }
+  expect(executorNeedsAvailabilityRetry(hostExecutorChoice({ ...target, rotation }))).toBe(false)
+  expect(executorNeedsAvailabilityRetry(hostExecutorChoice(target))).toBe(true)
+  expect(executorNeedsAvailabilityRetry(hostExecutorChoice({ ...target, rotation, availability: 'check-failed' }))).toBe(true)
   await dom.render(<AgentExecutorPicker executors={[...choices(true), remote]} selected={null} onSelect={() => {}} />)
   expect(dom.container.querySelectorAll('button[data-executor-id]')).toHaveLength(2)
   expect(dom.container.textContent).not.toContain('private wrapper')

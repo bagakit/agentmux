@@ -312,6 +312,34 @@ it('discovers changed executor roots beside external defaults and releases remov
   await expect(read(lease.signal)).resolves.toMatchObject({ outputTokens: 10, sources: 2 })
 })
 
+it('tracks distinct profile roots with inherited environment, including paused sessions, without duplicate reads', async () => {
+  const home = join(root, 'private-home'), base = join(root, 'private-base')
+  const profile = join(home, '.codex', 'sessions'), alternate = join(root, 'alternate', 'projects', 'project')
+  for (const dir of [join(base, 'sessions'), profile, alternate]) await mkdir(dir, { recursive: true })
+  await writeFile(join(base, 'sessions', 'rollout-base.jsonl'), jsonl(header('base'), response(-3000, 'a', 3)))
+  await writeFile(join(profile, 'rollout-profile.jsonl'), jsonl(header('profile'), response(-2000, 'b', 7)))
+  await writeFile(join(alternate, 'local.jsonl'), jsonl(assistant(-1000, 'c', 11)))
+  const override = { CODEX_HOME: '', PRIVATE_SETTING: 'private-token' }
+  const codexProfiles = [
+    { id: 'paused', label: 'Paused', disabled: true as const, env: override },
+    { id: 'same', label: 'Same', env: override }
+  ]
+  const read = createMachineOutputReader(() => [
+    { providerId: 'codex', env: { CODEX_HOME: base, HOME: home }, rotation: { strategy: 'priority', fallback: true, profiles: codexProfiles } },
+    { providerId: 'claude', env: {}, rotation: { strategy: 'round-robin', fallback: false,
+      profiles: [{ id: 'different', label: 'Different', env: { CLAUDE_CONFIG_DIR: join(root, 'alternate') } }] } }
+  ])
+  const reads = vi.spyOn(NativeJsonlHistoryReader, 'open')
+  const first = await read(lease.signal)
+  expect(first).toMatchObject({ outputTokens: 21, sources: 3, providers: ['claude', 'codex'], partial: false })
+  expect(JSON.stringify(first)).not.toMatch(/private-token|private-home|private-base/)
+  expect(reads).toHaveBeenCalledTimes(3)
+  codexProfiles.pop()
+  await appendFile(join(profile, 'rollout-profile.jsonl'), jsonl(response(0, 'd', 2)))
+  await expect(read(lease.signal)).resolves.toMatchObject({ outputTokens: 23, sources: 3 })
+  expect(reads).toHaveBeenCalledTimes(4)
+})
+
 it('keeps the latest receipt for one response in the same bucket across warm and cold windows', async () => {
   const path = join(codex, 'rollout-same.jsonl')
   await writeFile(path, jsonl(header('same'), response(-299000, 'same', 8)))

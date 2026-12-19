@@ -740,6 +740,39 @@ describe('public Desktop spatial Control owner', () => {
     expect(api.sessions.launchAgent).toHaveBeenCalledTimes(1)
   })
 
+  it('opens an SSH fork using the original Host and an Executor absent from local templates', async () => {
+    const path = _hygiene_fixturePath('remote/repo')
+    const remote = (id: string): Extract<SessionSnapshot, { kind: 'agent' }> => {
+      const session = agent(id, path)
+      return { ...session, hostId: 'remote', executorId: 'remote-only', control: { ...session.control, hostId: 'remote' },
+        capabilities: { ...session.capabilities, providerFork: { current: true } } }
+    }
+    const parent = remote('fork-parent')
+    const source = { agentSessionId: parent.id, expectedRun: parent.control.run,
+      expectedNativeHandle: { kind: 'provider' as const, providerId: parent.providerId, sessionId: 'native-parent' } }
+    const tab = createWorkbenchTab('remote-tab', { kind: 'agent', phase: 'attached', regionId: 'parent-region',
+      workspaceId: 'remote-workspace', sessionId: parent.id })
+    useAppStore.setState({ config: { ...config, hosts: [...config.hosts, { id: 'remote', kind: 'ssh', label: 'Remote', hostname: 'fixture.invalid' }],
+      workspaces: [...config.workspaces, { id: 'remote-workspace', hostId: 'remote', name: 'Remote', path, kind: 'folder' }] },
+      sessions: [parent], tabs: { [tab.id]: tab }, layouts: { 'remote-workspace': createWorkspaceLayout('remote-group', [tab.id]) } })
+    vi.spyOn(api.sessions, 'creation').mockImplementation(async (_hostId, id) => {
+      if (id !== parent.id) throw new Error('Child has no creation yet')
+      return { ...recoverySession(parent), hostId: 'local', nativeHandle: source.expectedNativeHandle }
+    })
+    const created = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async input => {
+      const result = launch(remote(input.agentSessionId!), input.createOperationId!)
+      return { ...result, created: { ...result.created, forkedFrom: source },
+        creation: { ...result.creation!, agentMuxContext: 'confirmed' as const } }
+    })
+    const result = await control({ operation: 'agent.open', content: { kind: 'fork-agent', source, prompt: 'Side question' },
+      destination: { tabId: tab.id, regionId: 'parent-region', split: 'right' }, focus: true })
+    expect(result).toMatchObject({ outcome: 'opened', agent: { hostId: 'remote', forkedFrom: source } })
+    expect(created).toHaveBeenCalledOnce()
+    expect(created.mock.calls[0]![0]).toMatchObject({ hostId: 'remote', executorId: parent.executorId, workspacePath: path,
+      forkSource: source, prompt: 'Side question' })
+    expect(useAppStore.getState().tabs[tab.id]!.regions['parent-region']).toMatchObject({ sessionId: parent.id })
+  })
+
   it.each(['Group', 'Tab', 'Zone'] as const)('reads a remote split creation after reload and reports a later display move to another %s without replaying', async destination => {
     const local = createWorkbenchTab('local-tab', { kind: 'agent', phase: 'attached', regionId: 'local-region', workspaceId: 'repo', sessionId: 'local-agent' })
     const sibling = createWorkbenchTab('sibling-tab', { kind: 'agent', phase: 'attached', regionId: 'sibling-region', workspaceId: 'repo', sessionId: 'sibling-agent' })

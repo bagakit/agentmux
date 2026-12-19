@@ -8,6 +8,7 @@ import { expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
 import { moteScheduleInputOperationId, type MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
+import { AgentMuxHostExecutorOwner } from '../../../packages/core/src/executor-owner.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
 import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
@@ -22,14 +23,14 @@ const current = async () => {}
 const occurrence = (scheduleId: string, occurrenceAt: number) =>
   ({ scheduleId, occurrenceAt, operationId: moteScheduleInputOperationId(scheduleId, occurrenceAt) })
 
-async function fixture() {
+async function fixture(priorities = ['grok']) {
   const executor = { providerId: 'grok', executorId: 'grok' }
   const sessions = ['original', 'dedicated', 'other', 'successor', 'new']
   const f = await rpcOwnerFixture(sessions, undefined, () => executor)
   vi.spyOn(f.client, 'listHostExecutors').mockResolvedValue({ runtimeId: 'fixture-runtime', executors: [{ ...executor,
     label: 'Grok', command: 'grok', source: 'provider-default', configRevision: 'default', availability: 'available' }] })
   const plan = vi.spyOn(f.client.providers.get('grok'), 'planPromptInput').mockImplementation(body => ({ kind: 'single-phase', data: body + '\r' }))
-  const launch = vi.fn(async (_work: unknown, createOperationId: string) => {
+  const launch = vi.fn(async (_work: unknown, createOperationId: string, _executor: string) => {
     const id = sessions.shift()!
     const stored = (await f.store.readMetadata(id))!
     await f.store.compareAndSwap(stored, { ...stored, creation: { createOperationId, initialPrompt: 'not-requested' } })
@@ -39,7 +40,7 @@ async function fixture() {
   const path = join(f.root, 'threads.sqlite')
   const open = (moteId = 'stable',main?:MoteMainReader) => createMoteScheduleThreads({ path, client: () => f.client,
     ...(main ? { owners:{ main,agents:createAutomationAgentOwner(()=>f.client) } } : {}),
-    resource: async () => ({ path: f.root, moteId, executors: () => [executor.executorId] }), launch })
+    resource: async () => ({ path: f.root, moteId, executors: () => priorities }), launch })
   const shared: MoteInternalSchedule = { kind: 'internal', thread: 'shared',
     mote: { spaceId: 'mote', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: f.root } } }
   return { ...f, launch, path, open, shared, close: async () => { plan.mockRestore(); await f.close() } }
@@ -63,6 +64,41 @@ async function delivered(owner: Owner, ...args: Parameters<Owner['dispatch']>) {
     return publish()
   }
 }
+
+it('keeps a rotating schedule Executor eligible before Core can select a profile, without retrying a shared Thread launch', async () => {
+  const priorities = ['paused', 'unchecked']
+  const f = await fixture(priorities)
+  try {
+    const base = { label: 'Schedule', providerId: 'grok', command: process.execPath, args: [], env: {}, injectAgentMuxGuide: false }
+    const paused = { id: 'paused', label: 'Paused', disabled: true as const }
+    const rotation = { strategy: 'priority' as const, fallback: true, profiles: [paused, { id: 'active', label: 'Active', command: process.execPath }] }
+    const host = new AgentMuxHostExecutorOwner({ path: join(f.root, 'host-executors.json'), runtimeId: 'fixture-runtime',
+      catalog: () => f.client.providers.catalog().filter(provider => provider.id === 'grok'),
+      configurations: async () => ({
+        paused: { ...base, rotation: { ...rotation, profiles: [paused] } },
+        unchecked: { ...base, command: './relative-wrapper' },
+        grok: { ...base, command: join(f.root, 'missing-base'), rotation },
+        backup: base
+      }) })
+    const discover = vi.mocked(f.client.listHostExecutors).mockImplementation(options => host.list(options))
+    const owner = f.open(), tick = occurrence('clock', 10)
+    await expect(owner.dispatch(f.shared, 'First', tick, current, false, f.root))
+      .rejects.toMatchObject({ code: 'MOTE_SCHEDULE_THREAD_UNCONFIRMED' })
+    expect(f.launch).not.toHaveBeenCalled()
+    priorities.push('grok', 'backup')
+    const first = await delivered(owner, f.shared, 'First', tick, current, false, f.root)
+    expect(f.launch.mock.calls[0]?.[2]).toBe('grok')
+    expect(discover).toHaveBeenLastCalledWith({ refresh: true })
+    discover.mockClear()
+    const reopened = f.open()
+    await expect(reopened.dispatch(f.shared, 'First', tick, current, false, f.root)).resolves.toEqual(first)
+    const next = await delivered(reopened, f.shared, 'Next', occurrence('clock', 20), current, false, f.root)
+    expect(next.agentSessionId).toBe(first.agentSessionId)
+    expect(discover).not.toHaveBeenCalled()
+    expect(f.launch).toHaveBeenCalledOnce()
+    expect(f.inner.kernel.input).toHaveBeenCalledTimes(2)
+  } finally { await f.close() }
+}, 15_000)
 
 it('creates shared work through the public CLI and keeps rule receipts separate when a Schedule is cancelled', async () => {
   const f = await fixture()

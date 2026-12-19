@@ -380,3 +380,26 @@ it.each(['codex', 'claude'] as const)('does not assign %s native ownership based
     .rejects.toMatchObject({ code: 'AGENT_NATIVE_SESSION_AMBIGUOUS', controlFailure: { disposition: 'not_applied' } })
   expect(f.start).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled(); expect(f.input).not.toHaveBeenCalled()
 })
+
+it.each(['codex', 'claude'] as const)('discovers, previews and imports %s only from the verified enabled profile', async providerId => {
+  const f = await fixture(providerId)
+  const rootKey = providerId === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'
+  const bad = { id: 'broken', label: 'Broken', env: { [rootKey]: f.file } }
+  const other = { id: 'other', label: 'Other', env: { [rootKey]: join(f.root, 'another-home') } }
+  const original = { id: 'original', label: 'Original', env: { [rootKey]: f.home } }
+  const executorRotation = { strategy: 'priority' as const, fallback: true, profiles: [
+    bad, other, original, { ...original, id: 'copy', env: { ...original.env, OTHER: '1' } }
+  ] }
+  const options = { env: other.env, executorRotation }
+  const catalog = await f.client.listNativeAgentSessions({ providerId, ...options })
+  expect(catalog.sessions.map(entry => entry.source)).toEqual([f.source])
+  const page = await f.client.readNativeAgentHistory({ source: f.source, ...options })
+  expect(page.source.nativeSessionId).toBe(f.source.nativeHandle.sessionId)
+  await expect(f.client.readNativeAgentHistory({ source: f.source, env: other.env, executorRotation: {
+    ...executorRotation, profiles: [other, { ...original, disabled: true }] } })).rejects.toMatchObject({ code: 'INVALID_AGENT_NATIVE_RESUME_SOURCE' })
+  expect(f.start).not.toHaveBeenCalled()
+  const result = await f.client.createAgentWithDelivery({ ...f.create, ...options })
+  expect(result.creation.executorProfile).toMatchObject({ id: 'original', attempted: ['original'] })
+  expect(f.start).toHaveBeenCalledOnce()
+  expect(f.start.mock.calls[0]![0].env[rootKey]).toBe(f.home)
+}, 60_000)

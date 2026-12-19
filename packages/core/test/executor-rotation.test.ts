@@ -1,10 +1,11 @@
 import { DatabaseSync } from 'node:sqlite'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { AgentMuxError } from '../src/errors.js'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxFileAgentSessionStore, AgentMuxMemoryAgentSessionStore, type AgentMuxLifecycleReservation } from '../src/agent-session-store.js'
 import { defineAgentProvider } from '../src/agent-provider.js'
@@ -43,7 +44,7 @@ it.each(['memory', 'file'])('%s serializes concurrent reservations, replays by o
   expect(result.map(t => t.id).sort()).toEqual(['a', 'b', 'c'])
   const b = requests[result.findIndex(t => t.id === 'b')]!
   const again = await open().assignExecutorTurn(b)
-  expect(again).toEqual({ id: 'b', attempted: ['b'] })
+  expect(again).toEqual({ id: 'b', attempted: ['b'], replayed: true })
   const preview = async () => previewExecutorRotation(rotation, await open().executorActivity(scope))
   expect(await preview()).toMatchObject({ nextId: 'a', profiles: [{ active: 1 }, { active: 1 }, { active: 1 }] })
   expect(await open().assignExecutorTurn({ ...b, afterMissing: 'b' })).toEqual({ id: 'c', attempted: ['b', 'c'] })
@@ -180,9 +181,31 @@ it('keeps the original lookup indexed and its retained receipt constant as unrel
   }
   db.exec('COMMIT')
   expect(sample()).toEqual(before)
-  expect(await store.assignExecutorTurn(request)).toEqual(choice)
+  expect(await store.assignExecutorTurn(request)).toEqual({ ...choice, replayed: true })
   expect(db.prepare('SELECT * FROM executor_turns WHERE operation=?').all(reservation.operationId)).toEqual([original])
   expect((await store.executorActivity(scope)).active).toEqual(new Map([['a', 1]]))
   await store.releaseLifecycle(reservation)
   expect((await store.executorActivity(scope)).active.size).toBe(0)
 }, 60_000)
+
+it('never switches after Start when a storage wait outlives the original executable', async () => {
+  const { client, input, root, inner, store } = await runtime()
+  const command = join(root, 'original-node')
+  await symlink(process.execPath, command)
+  const request = { ...input, createOperationId: 'disk-full', executorRotation: { ...rotation, profiles: [
+    { id: 'a', label: 'Alpha', command }, { id: 'b', label: 'Beta', command: process.execPath }
+  ] } }
+  const start = vi.spyOn(inner.kernel, 'startPrepared').mockImplementationOnce(async (_request, operationId) => {
+    await unlink(command)
+    throw new AgentMuxError('Native storage is full', 'CTXMUX_storage', undefined, undefined, undefined,
+      { operationId: operationId as string, disposition: 'not_applied' },
+      { stage: 'start', sqlitePrimaryCode: 13, sqliteExtendedCode: 13, systemErrno: 28, transactionOutcome: 'not_started' })
+  })
+  await expect(client.createAgentWithDelivery(request)).rejects.toMatchObject({ message: 'Alpha — executable missing' })
+  expect(start).toHaveBeenCalledOnce()
+  expect((await store.executorActivity(scope)).last).toEqual({ id: 'a', attempted: ['a'] })
+  await symlink(process.execPath, command)
+  const result = await client.createAgentWithDelivery(request)
+  expect(result.creation.executorProfile).toEqual({ id: 'a', label: 'Alpha', strategy: 'round-robin', attempted: ['a'] })
+  expect(start).toHaveBeenCalledTimes(2)
+}, 90_000)

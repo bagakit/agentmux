@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxFileAgentSessionStore, sessionHistoryMetadata } from '../src/agent-session-store.js'
 import { AgentMuxError } from '../src/errors.js'
+import { AgentMuxHostExecutorOwner } from '../src/executor-owner.js'
 import type { AgentMuxAgentCreateInput } from "../src/client-contract.js";
 import { parseAgentSpawnCreator } from '../src/agent-spawn.js'
 import { parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
@@ -203,6 +204,75 @@ it('the original public discuss path returns one creation and the exact first-me
   expect(messages.messages[0]!.envelope).toMatchObject({ messageId: first.creation.initialMessageId, senderSessionId: 'creator' })
   expect((await h.client.readMessage({ messageId: first.creation.initialMessageId!, caller: h.credentials }))?.envelope.body).toBe(request.text)
   expect(h.start).toHaveBeenCalledOnce(); expect(h.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it('public discussions use the executing Host’s exact rotation, preserving the first message and operation across pauses', async () => {
+  const h = await fixture(true)
+  const request = { executorId: 'discussion-pool', text: '  First discussion\n正文  ', operationId: 'discussion-one' }
+  const config = { label: 'Discussion', providerId: 'claude', command: '/bin/sh', args: [], env: { BASE: 'retained' },
+    injectAgentMuxGuide: false, rotation: { strategy: 'round-robin' as const, fallback: true, profiles: [
+      { id: 'a', label: 'A', env: { SELECTED: 'private-a' } }, { id: 'b', label: 'B', env: { SELECTED: 'private-b' } }
+    ] } }
+  const register = (paused: boolean, expectedRevision?: string) => h.client.configureHostExecutor({ executorId: request.executorId,
+    ...(expectedRevision ? { expectedRevision } : {}), config: paused ? { ...config, rotation: { ...config.rotation,
+      profiles: config.rotation.profiles.map(profile => ({ ...profile, disabled: true as const })) } } : config })
+  const enabled = await register(false)
+  await expect(h.client.startDiscussion({ executorId: request.executorId, capability: 'invalid', callerAgentSessionId: 'creator',
+    workspacePath: h.root, body: request.text, operationId: request.operationId })).rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
+  await expect(h.rpc.call('agent.discuss', { ...request, providerId: 'codex' })).rejects.toMatchObject({ code: 'EXECUTOR_PROVIDER_CONFLICT' })
+  expect(h.start).not.toHaveBeenCalled()
+  const first = await h.rpc.call('agent.discuss', request)
+  expect(first.creation).toMatchObject({ createdBy: creator, executorRevision: enabled.executor.configRevision,
+    executorProfile: { id: 'a', attempted: ['a'] }, initialMessageId: `${first.threadId}:0` })
+  expect(h.launches[0]!.env).toMatchObject({ BASE: 'retained', SELECTED: 'private-a' })
+  expect(JSON.stringify(first)).not.toContain('private-a')
+  const message = await h.client.readMessage({ messageId: first.creation.initialMessageId!, caller: h.credentials })
+  expect(message?.envelope).toMatchObject({ threadId: first.threadId, senderSessionId: 'creator', body: request.text,
+    recipientSessionId: first.targetAgentSessionId })
+  const paused = await register(true, enabled.executor.configRevision)
+  expect(await h.rpc.call('agent.discuss', request)).toMatchObject({ targetAgentSessionId: first.targetAgentSessionId,
+    threadId: first.threadId, creation: { initialMessageId: first.creation.initialMessageId, executorProfile: first.creation.executorProfile } })
+  await expect(h.rpc.call('agent.discuss', { ...request, text: 'different body' })).rejects.toMatchObject({ code: 'AGENT_CREATION_OPERATION_CONFLICT' })
+  const next = { ...request, providerId: 'claude', operationId: 'discussion-two' }
+  await expect(h.rpc.call('agent.discuss', next)).rejects.toMatchObject({ code: 'EXECUTOR_PROFILES_PAUSED' })
+  expect(h.start).toHaveBeenCalledOnce()
+  await register(false, paused.executor.configRevision)
+  const second = await h.rpc.call('agent.discuss', next)
+  expect(second.creation.executorProfile?.id).toBe('b')
+  expect(h.launches[1]!.env.SELECTED).toBe('private-b')
+  expect(h.start).toHaveBeenCalledTimes(2)
+  expect(h.inner.kernel.input).not.toHaveBeenCalled()
+  expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+it('a lost discussion Start receipt reconciles the original prepared operation even when fresh Executor reads fail', async () => {
+  const h = await fixture(true), actualStart = h.start.getMockImplementation()!
+  const request = { executorId: 'private-executor', providerId: 'claude', text: 'Original body', operationId: 'discussion-lost' }
+  h.start.mockImplementationOnce(async input => { await actualStart(input); throw new Error('Original Start acknowledgement lost') })
+  await expect(h.rpc.call('agent.discuss', request)).rejects.toMatchObject({ code: 'AGENT_CREATION_UNCONFIRMED' })
+  vi.spyOn(AgentMuxHostExecutorOwner.prototype, 'readConfiguration')
+    .mockRejectedValue(new AgentMuxError('Fixture registry unavailable', 'EXECUTOR_CONFIGURATION_UNAVAILABLE'))
+  const recovered = await h.rpc.call('agent.discuss', request)
+  expect(recovered.creation).toMatchObject({ createdRun: { runId: 'child-run-1' }, createdBy: creator,
+    initialMessageId: `${recovered.threadId}:0`, executorRevision: expect.any(String) })
+  expect((await h.rpc.call('agent.discuss', request)).targetAgentSessionId).toBe(recovered.targetAgentSessionId)
+  await expect(h.rpc.call('agent.discuss', { ...request, operationId: 'new-discussion' }))
+    .rejects.toMatchObject({ code: 'EXECUTOR_CONFIGURATION_UNAVAILABLE' })
+  expect(h.start).toHaveBeenCalledOnce()
+  expect(h.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it('a direct Provider discussion keeps its original intent after registration of the previously unconfigured name', async () => {
+  const h = await fixture(true), request = { executorId: 'legacy-name', providerId: 'claude', text: 'Legacy', operationId: 'legacy-discussion' }
+  const first = await h.rpc.call('agent.discuss', request)
+  expect(first.creation.executorRevision).toBeUndefined()
+  await h.client.configureHostExecutor({ executorId: request.executorId, config: { providerId: 'claude', label: 'New registration',
+    command: '/bin/sh', args: [], env: {}, injectAgentMuxGuide: false } })
+  expect((await h.rpc.call('agent.discuss', request)).targetAgentSessionId).toBe(first.targetAgentSessionId)
+  expect(h.start).toHaveBeenCalledOnce()
+  const builtin = await h.rpc.call('agent.discuss', { executorId: 'claude', text: 'Default', operationId: 'default-discussion' })
+  expect(builtin.creation.executorRevision).toBeUndefined()
+  expect((await h.store.readMetadata(builtin.targetAgentSessionId))?.providerId).toBe('claude')
 })
 
 it('a fork records its authenticated creator separately from its original native conversation source', async () => {
