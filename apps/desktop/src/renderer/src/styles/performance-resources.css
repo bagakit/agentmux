@@ -74,6 +74,7 @@ summary .performance-process-name > small { color:var(--text-3); }
 [data-run-totals] meter { width:clamp(44px,13cqi,106px); }
 [data-run-totals] small[data-partial=true] { --resource-meter-color:var(--amber); color:var(--amber-text); }
 [data-run-total-values].performance-metrics {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
   margin:0 0 var(--sp-3); padding:var(--sp-4) 0; border-block:1px solid var(--line-soft);
   gap:0; font-variant-numeric:tabular-nums;
 }
