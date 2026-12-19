@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { parseAgentInputMailboxPage, type AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
 import type { DurableAgentMuxMessage } from '@agentmux/core'
 import { InputMailboxRecords, inputMailboxPresentation } from '@agentmux/client-ui/components/InputMailboxRecords'
+import * as mailbox from '@agentmux/client-ui/use-agent-input-mailbox'
 import { SessionMailbox } from '../src/renderer/src/components/SessionMailbox'
 import { api } from '../src/renderer/src/lib/api'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
@@ -86,6 +87,31 @@ it('excludes typed Agent and platform inputs from Inputs while retaining human a
   expect(dom.container.textContent).not.toContain('ORIGINAL-controlled-agent')
   expect(dom.container.textContent).not.toContain('ORIGINAL-submitted-agent')
   expect(dom.container.textContent).not.toContain('OBSERVATION-controlled-agent')
+})
+
+it.each([5, 25])('projects %i journal failures with linear key lookups and keeps each observation visible', async count => {
+  const items = Array.from({ length: count }, (_, index) => controlled(`failure-${index}`, count - index, 'human'))
+  vi.spyOn(api.sessions, 'inputMailbox').mockResolvedValue({
+    agentSessionId: session.id, queueId: 'original-journal', cut: { incarnation: 'original-cut', throughSequence: count },
+    budgetBytes: 128 * 1024, items: items.map(item => ({ kind: 'item', item })), nextCursor: null,
+    coverage: { kind: 'recorded-inputs', unrecorded: 'unconfirmed' }
+  })
+  const keys = vi.spyOn(mailbox, 'inputMailboxItemKey')
+  const render = () => dom.render(<SessionMailbox system={{ scope: session.id, available: true, notices: [], unread: [], acknowledge: vi.fn() }}
+    control={session.control} queued={[]} />)
+  await render()
+  const toggle = new Event('toggle')
+  Object.defineProperty(toggle, 'newState', { value: 'open' })
+  await act(async () => dom.container.querySelector('.composer-mailbox')!.dispatchEvent(toggle))
+  await dom.click('[role="tab"][id$="-user-tab"]')
+  keys.mockClear()
+  await render()
+  const rows = [...dom.container.querySelectorAll('[data-input-mailbox-key]')]
+  expect(rows.map(row => row.querySelector('.composer-mailbox__preview')?.textContent))
+    .toEqual(items.map((_, index) => `ORIGINAL-failure-${index}`))
+  expect(rows.every(row => row.textContent?.includes('本次读取未确认'))).toBe(true)
+  expect(keys.mock.calls.length).toBeGreaterThanOrEqual(count)
+  expect(keys.mock.calls.length).toBeLessThanOrEqual(8 * count)
 })
 
 it('retains platform notification provenance and exact Copy without inventing a conversation source', async () => {
