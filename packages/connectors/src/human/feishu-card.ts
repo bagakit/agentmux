@@ -28,6 +28,7 @@ function label(value: unknown, depth = 0): string {
   if (depth > 12) return ''
   if (Array.isArray(value)) return value.map(item => label(item, depth + 1)).join('')
   if (!object(value)) return ''
+  if (value.tag === 'br') return '\n'
   const node = fields(value)
   const current = content(node)
   return label((current === '' ? undefined : current) ?? node.text ??
@@ -45,6 +46,7 @@ function cell(value: unknown, depth = 0): string {
   if (typeof value === 'string') return value
   if (Array.isArray(value)) return value.map(item => cell(item, depth + 1)).join('')
   if (!object(value)) return ''
+  if (markdownTags.has(value.tag)) return label(value, depth)
   const node = fields(value)
   return cell(node.data ?? node.text ?? content(node) ?? node.label ?? node.name, depth + 1)
 }
@@ -54,6 +56,10 @@ function table(node: Node, out: FeishuProjection) {
   const columns = new Map<string, Node>()
   for (const field of node.columns) if (object(field) && nonblank(field.name)) columns.set(field.name, field)
   if (!columns.size || columns.size * (node.rows.length + 1) > 2048) return
+  if (out.probe) {
+    if (out.probe.mode === 'any') out.probe.found()
+    return
+  }
   const keys = [...columns.keys()]
   const markdownColumns: number[] = []
   const header = keys.map((key, index) => {
