@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { AgentMuxControlServer, parseUserContextParams, parseUserContextResult, type UserContextResultMap } from '@agentmux/core'
@@ -103,6 +104,28 @@ it('suspends reads and heartbeat intake while keeping the personal source, anoth
   expect((await f.history()).events).toHaveLength(1)
 })
 
+function traceSignalSteps(path:string) {
+  const queries:string[]=[]
+  const reads=(['get','all'] as const).map(method=>{
+    const read=StatementSync.prototype[method]
+    return vi.spyOn(StatementSync.prototype,method).mockImplementation(function(this:StatementSync,...args:unknown[]){
+      const result=Reflect.apply(read,this,args)
+      if (/\b(?:personal_)?signals\b/.test(this.sourceSQL)) queries.push(this.expandedSQL)
+      return result
+    })
+  })
+  function steps() {
+    expect(queries.length).toBeGreaterThan(0)
+    const report=execFileSync('sqlite3',['-batch','-bail','-readonly',path],
+      {input:'.mode off\n.stats vmstep\n'+queries.join(';\n')+';\n',encoding:'utf8'})
+    const counts=Array.from(report.matchAll(/^VM-steps:\s+(\d+)/gm),match=>Number(match[1]))
+    expect(counts).toHaveLength(queries.length)
+    queries.length=0
+    return counts.reduce((sum,count)=>sum+count,0)
+  }
+  return {steps,stop(){for (const read of reads) read.mockRestore()}}
+}
+
 it('keeps dated heartbeat and page reads independent of out-of-window bodies in both archives',async()=>{
   const sample=fixture()
   const call=sample.host.owner.call.bind(sample.host.owner)
@@ -129,11 +152,14 @@ it('keeps dated heartbeat and page reads independent of out-of-window bodies in 
     }
     async function measure(size:number) {
       decoded=0
-      expect(await sample.tick('empty-'+size)).toBe(true)
-      const heartbeat=decoded
-      const page=await call('context.events',{...ref,limit:1},main)
-      expect(page).toMatchObject({events:[],next:null,subscription:{pending:false,reviewed:0}})
-      return {heartbeat,page:decoded-heartbeat}
+      const cost=traceSignalSteps(sample.path)
+      try {
+        expect(await sample.tick('empty-'+size)).toBe(true)
+        const heartbeat=decoded
+        const page=await call('context.events',{...ref,limit:1},main)
+        expect(page).toMatchObject({events:[],next:null,subscription:{pending:false,reviewed:0}})
+        return {heartbeat,page:decoded-heartbeat,steps:cost.steps()}
+      } finally {cost.stop()}
     }
     grow(1,50)
     expect(reader.prepare("SELECT json_extract(data,'$.at') AS saved FROM signals WHERE seq=1").get()?.saved).toBe(20)
@@ -143,7 +169,7 @@ it('keeps dated heartbeat and page reads independent of out-of-window bodies in 
     const large=await measure(5000)
     console.log(JSON.stringify({probe:'dated-context-decoding',small,large}))
     expect.soft(large).toEqual(small)
-    expect.soft(large).toEqual({heartbeat:0,page:0})
+    expect.soft(large).toMatchObject({heartbeat:0,page:0})
     await sample.set(true)
     sample.collect.mockResolvedValueOnce({cursor:'in-range',more:false,events:[
       {id:'arrival',kind:'text',senderId:'author',at:100,text:'visible'}]})
@@ -155,6 +181,51 @@ it('keeps dated heartbeat and page reads independent of out-of-window bodies in 
       events:[{sequence:5001,text:'visible'}],subscription:{pending:true,reviewed:0}})
     expect(decoded).toBe(0)
     expect(sample.collect).toHaveBeenCalledOnce()
+  } finally {database.close()}
+})
+
+it('bounds dated pending, heartbeat and tail reads as reviewed history grows in both archives',async()=>{
+  const sample=fixture()
+  const call=sample.host.owner.call.bind(sample.host.owner)
+  const range={from:100,to:200}
+  await call('context.source',{source,enabled:true,retention:'full'},person)
+  await call('context.subscribe',{...grant,scope:{read:'full',range}},person)
+  await sample.set(true)
+  const database=new DatabaseSync(sample.path)
+  try {
+    database.prepare(`INSERT INTO signals(seq,source,native,data) VALUES
+      (50001,?,'early','{"at":99}'),(50003,?,'damaged','{')`).run(JSON.stringify(source),JSON.stringify(source))
+    database.prepare(`INSERT INTO personal_signals(seq,source,native,data) VALUES
+      (50002,?,'late','{"at":200}')`).run(JSON.stringify(source))
+    async function measure(first:number,last:number) {
+      for (const [offset,table] of ['signals','personal_signals'].entries())
+        database.prepare(`WITH RECURSIVE arrivals(seq) AS (VALUES(?) UNION ALL SELECT seq+2 FROM arrivals WHERE seq+2<=?)
+          INSERT INTO ${table}(seq,source,native,data)
+          SELECT seq,?,seq,json_object('id',CAST(seq AS TEXT),'at',100+(seq*37)%100,'kind','text','senderId','author','text','saved')
+          FROM arrivals`).run(first+offset,last,JSON.stringify(source))
+      expect(await sample.tick('arrived-'+last)).toBe(true)
+      expect((await sample.history()).events[0]?.through).toBe(last)
+      await call('context.review',{...ref,sequence:last},main)
+      const cost=traceSignalSteps(sample.path)
+      try {
+        expect((await call('context.ls',{target,...ref},main)).subscriptions).toMatchObject([{pending:false,reviewed:last}])
+        const pending=cost.steps()
+        expect(await sample.tick('reviewed-'+last)).toBe(true)
+        const heartbeat=cost.steps()
+        const page=await call('context.events',{...ref,after:last-2,limit:2},main)
+        expect(page).toMatchObject({events:[{sequence:last-1},{sequence:last}],next:null})
+        const tail=cost.steps()
+        const recent=await call('context.history',{source,range,recent:true,limit:2},person)
+        expect(recent).toMatchObject({events:[{sequence:last},{sequence:last-1}],next:last-1})
+        return {pending,heartbeat,tail,recent:cost.steps()}
+      } finally {cost.stop()}
+    }
+    const small=await measure(1,50)
+    const large=await measure(51,50000)
+    console.log(JSON.stringify({probe:'dated-context-vm-steps',small,large}))
+    for (const name of ['pending','heartbeat','tail','recent'] as const)
+      expect.soft(large[name],name).toBeLessThanOrEqual(small[name]*2)
+    expect((await sample.history()).events).toMatchObject([{through:50000},{through:50}])
   } finally {database.close()}
 })
 

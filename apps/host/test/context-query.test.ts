@@ -307,7 +307,8 @@ test('seeks both native keys before sorting a reply group on the real archive in
     const page = await sample.owner.call('context.history',
       {source:one,order:'sent',recent:true,bodies:true,rich:'styled',referencesOf:2},person)
     expect(page.events.map(event => event.sequence)).toEqual([2,3,1])
-    const queries = trace.mock.contexts.map(statement => statement.expandedSQL).filter(sql => /\b(?:personal_)?signals\b/.test(sql))
+    const queries = trace.mock.contexts.filter(statement => statement instanceof StatementSync)
+      .map(statement => statement.expandedSQL).filter(sql => /\b(?:personal_)?signals\b/.test(sql))
     const plan = queries.flatMap(sql => db.prepare('EXPLAIN QUERY PLAN '+sql).all().map(step => String(step.detail)))
     for (const table of ['signals','personal_signals'])
       expect(plan).toContainEqual(expect.stringMatching(new RegExp(`SEARCH ${table} .*\\(source=\\? AND native=\\?\\)`)))
