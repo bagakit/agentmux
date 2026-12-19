@@ -199,6 +199,74 @@ function lastBatchWrite(writes: Parameters<typeof desktopUserFragments.write>[])
   return value
 }
 
+it.each(['history', 'slow peer'])('keeps a separate directory request per Host during %s', async mode => {
+  seedMoteWorkface()
+  const peer = { kind: 'ssh' as const, id: 'peer', hostname: 'remote', label: 'Peer' }
+  useAppStore.setState({ config: { ...moteConfig, hosts: [...moteConfig.hosts, peer] },
+    hostTransports: { peer: { state: 'connected', runtimeId: 'original', transport: 'ssh', fallback: false, observedAt: 2, establishedAt: 1 } } })
+  vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
+  vi.spyOn(desktopUserFragments, 'write').mockImplementation(() => {})
+  vi.spyOn(desktopUserFragments, 'checkpoint').mockResolvedValue()
+  const nextPage = deferred<void>()
+  const release = deferred<void>()
+  const reads: string[] = []
+  const applied: string[] = []
+  const inspected: string[] = []
+  let localReceipt: import('@agentmux/automation').BatchReceipt | undefined
+  const inventory = (title: string): Row => ({ ...rule('schedule', title),
+    ref: { kind: 'schedule', hostId: 'local', scheduleId: title } })
+  vi.spyOn(api.automation, 'workspace').mockImplementation((async (host, method, input) => {
+    if ('scope' in input) {
+      reads.push(host + (input.cursor ?? ''))
+      if (input.cursor) await nextPage.promise
+      const title = input.cursor ? 'Second' : host
+      return { asOf: 1, coverage: [], rows: [inventory(title)], ...(host === 'peer' && !input.cursor && { nextCursor: '-next' }) }
+    }
+    if ('action' in input) return { batchId: input.batchId, hostId: 'local', planId: 'plan',
+      expiresAt: Date.now() + 60000, items: input.items.map(({ itemId }) => ({ itemId, eligibility: 'ready', effect: 'pause-future' })) }
+    if ('planId' in input) {
+      applied.push(host)
+      const receipt = { batchId: input.batchId, hostId: 'local', items: input.items.map(item => ({ ...item, status: 'confirmed' as const })) }
+      if (host === 'peer') await release.promise
+      else localReceipt = receipt
+      if (mode === 'history') throw Error('Response lost')
+      return receipt
+    }
+    inspected.push(host)
+    return inspected.length === 1 ? null : localReceipt
+  }) as typeof api.automation.workspace)
+  const click = (selector: string) => act(async () => document.querySelector<HTMLButtonElement>('.aw-sheet ' + selector)!.click())
+  const result = () => document.querySelector('.aw-sheet')!.textContent
+  const next = () => click('.aw-actions button:last-child')
+  await dom.render(<AutomationOverview onClose={vi.fn()} onBack={undefined} onOpenHooks={vi.fn()} />)
+  if (mode === 'history') await dom.click('.aw-results > button:last-child')
+  await dom.click('.aw-bulk')
+  if (mode === 'history') await click('.aw-items label:first-child input')
+  else await click('.aw-sheet-tools button')
+  await next()
+  await next()
+  if (mode === 'history') {
+    await next()
+    expect(result()).toContain('No receipt found')
+    expect(reads).toEqual(['local', 'peer', 'peer-next'])
+    await next()
+    expect(result()).toContain('1 / 1')
+    expect(reads).toEqual(['local', 'peer', 'peer-next', 'local'])
+    await act(async () => nextPage.resolve())
+    expect(dom.container.querySelectorAll('.aw-rule')).toHaveLength(3)
+    expect(dom.container.textContent).toContain('Second')
+    expect(applied).toEqual(['local'])
+    expect(inspected).toEqual(['local', 'local'])
+  } else {
+    expect(result()).toContain('1 / 2')
+    expect(reads).toEqual(['local', 'peer', 'local'])
+    await act(async () => release.resolve())
+    expect(result()).toContain('2 / 2')
+    expect(applied).toEqual(['local', 'peer'])
+    expect(reads).toEqual(['local', 'peer', 'local', 'peer'])
+  }
+})
+
 it('shows the original denominator and check failure in the batch sheet without repeating a submission', async () => {
   seedMoteWorkface()
   vi.spyOn(desktopUserFragments, 'load').mockResolvedValue(null)
