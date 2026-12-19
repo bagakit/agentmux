@@ -62,10 +62,10 @@ async function mountedComposer(text: string) {
   const observer = vi.spyOn(b.core, 'submitAgentPrompt')
   vi.spyOn(d.core, 'connect').mockResolvedValue()
   const delivery = vi.spyOn(d.core, 'submitAgentPrompt')
-  const refresh = vi.fn(() => surface.call('read', {}))
+  const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(main.api.call)
   const retainImage = sourceMemberImageRetention(main.api, member, surface)
   const render = (state: 'working' | 'done', question?: string) => dom.render(<AgentSessionComposer
-    sessionId={owner} visible source={{ target: member, refresh, retainImage, session: { ...original,
+    sessionId={owner} visible source={{ target: member, retainImage, session: { ...original,
       status: { ...original.status, state, source: 'native-hook' },
       ...(question ? { pendingInteraction: { kind: 'permission', id: question, agentSessionId: local.id,
         title: 'Allow command?', options: [{ id: 'allow', label: 'Allow', kind: 'allow-once' }],
@@ -91,11 +91,11 @@ async function mountedComposer(text: string) {
     cleanup.push(() => reader.dispose())
     const session = await reader.call('read', {})
     const shown = admission ? { ...next, target: { ...next.target, expectedAdmission: { kind: 'creation' as const, operationId: admission } } } : next
-    await dom.render(<AgentSessionComposer sessionId={owner} visible source={{ target: shown, session, refresh: () => reader.call('read', {}) }}
+    await dom.render(<AgentSessionComposer sessionId={owner} visible source={{ target: shown, session }}
       pendingLayout={{ boundaryRef: { current: null }, readOverlapTop: () => undefined, subscribe: () => () => {} }} />)
     return next
   }
-  return { ...instance, surface, refresh, original, member, owner, submit, render, enter, queue, observer, delivery, replaceRun }
+  return { ...instance, surface, calls, original, member, owner, submit, render, enter, queue, observer, delivery, replaceRun }
 }
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64')
@@ -335,10 +335,22 @@ it.each(['observer', 'other-session'] as const)('keeps an image draft with an up
   expect(submit).not.toHaveBeenCalled()
 })
 
+function trackConditionReader(runtime: RuntimeController) {
+  const released = vi.fn()
+  const open = runtime.openMountedSpaceMember.bind(runtime)
+  vi.spyOn(runtime, 'openMountedSpaceMember').mockImplementation(async (...args) => {
+    const surface = await open(...args)
+    return { ...surface, async dispose() { await surface.dispose(); released() } }
+  })
+  return released
+}
+
 it.each(['completion', 'interaction', 'manual'] as const)('consumes plain Enter once through the original member after %s', async mode => {
   const context = await mountedComposer('Original queued message ' + mode)
-  const { enter, queue, render, member, owner, observer, submit, delivery, original, refresh, d } = context
+  const { enter, queue, render, member, owner, observer, submit, delivery, original, calls, d, main } = context
   const entry = await enter(mode === 'interaction' ? 'first-request' : undefined)
+  const subscriptions = vi.spyOn(main.routes.get(member.hostId)!.client, 'subscribeRpc')
+  const released = trackConditionReader(main.runtime)
   const status = vi.spyOn(d.core, 'statusAgent').mockResolvedValue({ run: { ...member.target.expectedRun, state: 'running' } } as never)
   if (mode === 'manual') {
     await act(async () => { await useAppStore.getState().sendQueuedAgentSteer(owner, entry.operationId) })
@@ -358,7 +370,9 @@ it.each(['completion', 'interaction', 'manual'] as const)('consumes plain Enter 
     expect(submit.mock.calls[0]![3]).toEqual({ expectedRun: original.control.run, afterSubmissionId: original.promptSubmissionPredecessor })
     expect(submit.mock.calls[0]![4]).not.toHaveProperty('allowUncertainTurn')
     expect(status).toHaveBeenCalledWith(member.target.agentSessionId)
-    expect(refresh).toHaveBeenCalledOnce()
+    expect(calls.mock.calls.filter(([method]) => method === 'readMember')).toEqual([['readMember', member]])
+    expect(subscriptions).not.toHaveBeenCalled()
+    expect(released).toHaveBeenCalledOnce()
   }
   await act(async () => { await useAppStore.getState().flushAgentSteerQueue(owner) })
   expect(submit).toHaveBeenCalledOnce()
@@ -395,7 +409,8 @@ it('drops only the new pre-dispatch condition if another interaction opens durin
 })
 
 it('retains the queued operation if the saved membership is removed before the next dispatch', async () => {
-  const { enter, render, member, owner, b, tabId, reference, queue, observer, delivery } = await mountedComposer('Keep after revocation')
+  const { enter, render, member, owner, b, tabId, reference, queue, observer, delivery, main } = await mountedComposer('Keep after revocation')
+  const released = trackConditionReader(main.runtime)
   const entry = await enter()
   const snapshot = await readSpaceSnapshot(b.rpc, reference)
   await b.rpc.call('space.apply', { reference, expectedRevision: snapshot.revision,
@@ -403,6 +418,7 @@ it('retains the queued operation if the saved membership is removed before the n
   await render('done')
   await vi.waitFor(() => expect(queue()[0]).toMatchObject({ operationId: entry.operationId, originalMember: member,
     text: entry.text, awaitingExplicitSend: true, promptCondition: null, errorCode: 'SPACE_MEMBER_ADMISSION_UNCONFIRMED' }))
+  expect(released).toHaveBeenCalledOnce()
   await act(async () => { await expect(useAppStore.getState().sendQueuedAgentSteer(owner, entry.operationId))
     .rejects.toMatchObject({ code: 'SPACE_MEMBER_ADMISSION_UNCONFIRMED' }) })
   expect(queue()[0]).toMatchObject({ operationId: entry.operationId, originalMember: member, text: entry.text })
