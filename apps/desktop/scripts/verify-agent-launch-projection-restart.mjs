@@ -14,7 +14,8 @@ const inputs = [
   config, 'apps/desktop/scripts/fixtures/launch-projection/worker.mjs',
   'apps/desktop/scripts/verify-agent-launch-projection-restart.mjs', 'apps/desktop/scripts/probe-process.mjs',
   'apps/desktop/scripts/package-smoke-context.mjs', 'vitest.config.ts',
-  'apps/desktop/src/main/runtime-controller.ts', 'apps/desktop/src/shared/contracts.ts',
+  'apps/desktop/src/main/runtime-controller.ts', 'apps/desktop/src/main/goal-discussion-handoff.ts',
+  'apps/desktop/src/shared/contracts.ts',
   'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/lib/session-state.ts',
   'apps/desktop/src/renderer/src/lib/api.ts', 'apps/desktop/src/renderer/src/lib/desktop-spatial-state.ts',
   'packages/core/dist/client.js', 'packages/core/dist/spatial-state.js', 'packages/core/dist/ctxmux-run-adapter.js',
@@ -29,12 +30,14 @@ const env = privatePackageSmokeEnvironment(process.env, {
   userData: root, runtimeRoot: join(root, 'runtime'), readyFile: join(root, 'ready')
 })
 const records = []
+const groups = new Set()
 const cleanup = { rootRemoved: false, errors: [], remaining: null }
 let failure, after
 
 async function run(mode) {
   const exit = await runProbeProcess(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--config', config], {
     cwd: base, env: { ...env, PROJECTION_ROOT: root, PROJECTION_PHASE: mode }, timeoutMs: 90_000,
+    onSpawn: ({ originalPid }) => groups.add(originalPid),
     onLine: line => console.error(line)
   })
   assert.equal(exit.exitConfirmed, true)
@@ -56,7 +59,7 @@ try {
   const first = await run('first')
   const second = await run('second')
   assert.notEqual(first.clientPid, second.clientPid)
-  for (const key of ['id', 'run', 'childPid', 'daemon', 'creation', 'tabs', 'layouts', 'regionId', 'draft']) {
+  for (const key of ['id', 'run', 'childPid', 'daemon', 'creation', 'tabs', 'layouts', 'tabId', 'regionId', 'draft']) {
     assert.deepEqual(second[key], first[key], `Original ${key}`)
   }
   assert.equal(second.accepted, first.accepted + 1)
@@ -67,10 +70,16 @@ try {
   failure = error.stack
   console.error(error)
 } finally {
+  for (const group of groups) {
+    try { await stopProbeProcesses(group, '') }
+    catch (error) { cleanup.errors.push(error.stack) }
+  }
   try {
     await stopProbeProcesses(-1, root)
     cleanup.remaining = await listProbeProcesses(-1, root)
+    for (const group of groups) cleanup.remaining.push(...await listProbeProcesses(group, ''))
     assert.deepEqual(cleanup.remaining, [])
+    assert.deepEqual(cleanup.errors, [])
     await rm(root, { recursive: true })
     cleanup.rootRemoved = true
   } catch (error) {

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { it, vi } from 'vitest'
 import { AgentMuxFileAgentSessionStore, connectLocalAgentMux, defineAgentProvider } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
+import { attachLauncherAgentPosition, captureGoalDiscussionLauncherLaunch, launcherCreationSpatialIntent } from '../../../src/main/goal-discussion-handoff'
 import { RuntimeController } from '../../../src/main/runtime-controller'
 
 vi.mock('electron', () => ({ app: { getAppMetrics: () => [] }, nativeImage: {} }))
@@ -19,6 +20,7 @@ it('keeps the original launched Agent writable across an unavailable timeline an
   if (previous) localStorage.setItem(storageKey, await readFile(storage, 'utf8'))
   const { api } = await import('../../../src/renderer/src/lib/api')
   const { useAppStore } = await import('../../../src/renderer/src/store')
+  const { terminalExecutionKey } = await import('../../../src/renderer/src/lib/session-state')
   const state = useAppStore.getState
   const provider = defineAgentProvider({
     catalog: {
@@ -57,21 +59,31 @@ it('keeps the original launched Agent writable across an unavailable timeline an
     api.sessions.snapshot = async () => ({ ...await runtime.snapshot(config), localHome: process.env.HOME })
     api.providers.list = options => runtime.providerCatalog(options)
     api.sessions.onEvent = listener => { listeners.add(listener); return () => listeners.delete(listener) }
-    api.sessions.launchAgent = input => {
+    api.sessions.launchAgent = async input => {
       launches++
       assert.equal(mode, 'first')
-      return runtime.launchAgent(input, config)
+      const captured = await captureGoalDiscussionLauncherLaunch(input, { spatial, workspaces: config.workspaces })
+      assert.equal(captured, null)
+      const position = launcherCreationSpatialIntent(input, config.workspaces)
+      assert.deepEqual(position, { tabId, regionId, executionWorkspaceId: 'private' })
+      const result = await runtime.launchAgent(input, config, position)
+      assert.equal(await attachLauncherAgentPosition(input, result, captured, config.workspaces, spatial), undefined)
+      return result
     }
     api.sessions.refresh = control => runtime.refresh(control, config)
     api.sessions.timeline = control => runtime.sessionTimeline(control)
-    api.sessions.recover = (control, path, operation) => runtime.recoverSession(control, config, path, operation)
+    const recoveryRequests = []
+    api.sessions.recover = (control, path, operation, request) => {
+      recoveryRequests.push({ control, trigger: request?.trigger })
+      return runtime.recoverSession(control, config, path, operation, request)
+    }
+    let id, tabId, regionId, unclaimed
     dispose = await state().initialize()
-    let id, regionId
     if (!previous) {
       await state().selectWorkspace('private')
       state().openLauncher({ workspaceId: 'private', reveal: true })
       const layout = state().layouts.private
-      const tabId = layout.groups.find(group => group.id === layout.activeGroupId).activeTabId
+      tabId = layout.groups.find(group => group.id === layout.activeGroupId).activeTabId
       regionId = state().tabs[tabId].layout.activeRegionId
       const fault = new Error('Private Timeline observation unavailable')
       const timeline = vi.spyOn(core, 'sessionTimeline').mockRejectedValue(fault)
@@ -84,24 +96,29 @@ it('keeps the original launched Agent writable across an unavailable timeline an
       timeline.mockRestore()
       await state().refreshSession(id)
       assert.equal(state().pendingAgentLaunches[id], undefined)
-      state().setAgentComposerDraft(regionId, 'Unsent original draft')
+      const terminal = await core.createTerminal({ workspacePath: root, command: process.execPath, args: [join(root, 'pty.mjs')] })
+      unclaimed = { runId: terminal.runId, pid: terminal.pid }
+      useAppStore.setState({ unclaimedTerminalSessionIds: [terminalExecutionKey('local', unclaimed.runId)] })
+      state().setAgentComposerDraft(id, 'Unsent original draft')
       await state().retryWorkbenchSave()
       const saved = localStorage.getItem(storageKey)
       assert.ok(saved)
       await writeFile(storage, saved)
     } else {
       id = previous.id
+      tabId = previous.tabId
       regionId = previous.regionId
+      unclaimed = previous.unclaimed
       assert.deepEqual(state().tabs, previous.tabs)
       assert.deepEqual(state().layouts, previous.layouts)
     }
     const session = await vi.waitUntil(() => state().sessions.find(value => value.id === id), { timeout: 10_000 })
     assert.equal(session?.kind, 'agent')
     assert.equal(session.processState, 'running')
-    const region = (await spatial.read()).graph.regions.find(value => value.regionId === regionId)
+    const region = (await spatial.read()).graph.regions.find(value => value.tabId === tabId && value.regionId === regionId)
     assert.equal(region.agentSessionId, session.control.agentSessionId)
     assert.equal(region.runId, session.control.run.runId)
-    const draft = state().agentComposerDrafts[regionId]
+    const draft = state().agentComposerDrafts[session.id]
     assert.equal(draft, 'Unsent original draft')
     const status = () => core.statusAgent(session.control.agentSessionId)
     const initial = await vi.waitUntil(async () => {
@@ -115,10 +132,29 @@ it('keeps the original launched Agent writable across an unavailable timeline an
     }, { timeout: 10_000 })
     assert.equal(launches, previous ? 0 : 1)
     assert.equal(current.run.acceptedInputBytes, initial.run.acceptedInputBytes + 1)
-    const result = { mode, clientPid: process.pid, id, regionId, draft, run: current.session.run, childPid: current.run.pid,
+    const result = { mode, clientPid: process.pid, id, tabId, regionId, draft, unclaimed, run: current.session.run, childPid: current.run.pid,
       daemon: core.runtimeIdentity().instanceId, creation: current.session.creation.createOperationId,
       accepted: current.run.acceptedInputBytes, output: current.run.latestOutputBytes, tabs: state().tabs, layouts: state().layouts }
     assert.ok(result.childPid && result.daemon && result.creation)
+    if (previous) {
+      const terminal = await vi.waitUntil(() => state().sessions.find(value => value.id === unclaimed.runId), { timeout: 10_000 })
+      assert.equal(terminal.kind, 'terminal')
+      assert.equal(terminal.processState, 'running')
+      assert.deepEqual(state().tabs, previous.tabs)
+      assert.deepEqual(state().unclaimedTerminalSessionIds, [terminalExecutionKey('local', unclaimed.runId)])
+      assert.ok(recoveryRequests.every(entry => entry.control.kind === 'agent' && entry.trigger === 'startup'))
+      assert.equal(state().selectSession(terminal.id), true)
+      const reattached = await state().recoverSession(terminal.id)
+      assert.deepEqual(reattached.control, terminal.control)
+      assert.deepEqual(recoveryRequests.at(-1), { control: terminal.control, trigger: 'manual' })
+      await state().retryWorkbenchSave()
+      const claimed = (await spatial.read()).graph.regions.find(value => value.kind === 'terminal')
+      assert.equal(claimed.runId, unclaimed.runId)
+      assert.deepEqual(state().unclaimedTerminalSessionIds, [])
+      const run = (await core.listRuns()).find(value => value.runId === claimed.runId)
+      assert.equal(run.pid, unclaimed.pid)
+      result.claimed = { runId: claimed.runId, pid: run.pid, regionId: claimed.regionId }
+    }
     await writeFile(join(root, `${mode}.json`), JSON.stringify(result))
   } finally {
     dispose?.()
