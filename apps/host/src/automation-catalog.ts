@@ -155,7 +155,7 @@ function *sharingRows(read: ReadSharing, query: Query, after = ''): Generator<Ca
   }
 }
 
-type Cursor = { binding: string; after: Boundary; through: number; end: string | undefined; resumeAfter: string | undefined }
+type Cursor = { binding: string; after: Boundary; through: number | undefined; end: string | undefined; resumeAfter: string | undefined }
 
 export class AutomationCatalog {
   private readonly cursors = new Map<string, Cursor>()
@@ -165,9 +165,9 @@ export class AutomationCatalog {
     const { cursor, ...filter } = query
     const binding = digest([actor, filter])
     const previous = cursor ? this.cursors.get(cursor) : undefined
-    const timing = this.timing()
-    const through = previous?.through ?? timing?.lastSavedOrdinal() ?? -1
-    const end = timing?.savedLoopIdAt(through)
+    const timing = previous && previous.through === undefined ? undefined : this.timing()
+    const through = previous?.through ?? timing?.lastSavedOrdinal()
+    const end = through === undefined ? undefined : timing?.savedLoopIdAt(through)
     if (cursor && (!previous || previous.binding !== binding || previous.end !== end))
       throw new AgentMuxError('Refresh the original Automation view before continuing.', 'SCHEDULE_LIST_SCOPE_CHANGED')
     const coverage: Page['coverage'] = []
@@ -177,7 +177,7 @@ export class AutomationCatalog {
     function *source(): Generator<Candidate> {
       if (!query.kind || !['event', 'recording'].includes(query.kind)) {
         coverage.push({ source: 'timing', state: timing ? 'complete' : 'unavailable' })
-        if (timing && query.scope.kind !== 'thread' && !start?.startsWith('1:')) {
+        if (timing && through !== undefined && query.scope.kind !== 'thread' && !start?.startsWith('1:')) {
           const scope = query.scope.kind === 'agent' ? { targetAgentId: query.scope.id } : {}
           for (const { record, ordinal } of timing.scheduleCandidates(scope, start ? Number(start.slice(2)) : -1, through)) {
             if (query.kind && reference(record).kind !== query.kind) continue
