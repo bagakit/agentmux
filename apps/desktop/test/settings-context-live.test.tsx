@@ -5,6 +5,8 @@ import type { ContextSubscription, UserContextChange } from '@agentmux/core'
 import { contextScopeId } from '@agentmux/core/mote-preferences'
 import { api } from '../src/renderer/src/lib/api'
 import { ContextSyncStatus } from '../src/renderer/src/components/ContextSyncStatus'
+import { MoteCalendarContext } from '../src/renderer/src/components/MoteCalendarContext'
+import { useContextRead } from '../src/renderer/src/components/settings/context/useContextRead'
 import { useDeliveryPage } from '../src/renderer/src/components/settings/context/useDeliveryPage'
 import { useExistingGrants } from '../src/renderer/src/components/settings/context/useExistingGrants'
 import { sourceKey } from '../src/renderer/src/lib/context-source'
@@ -21,6 +23,7 @@ const target = { spaceId: 'space', zoneId: 'home', expectedResource: {
 const grant: ContextSubscription = { target, source, subscriptionId: 'grant', userId: 'local', active: true,
   receiving: true, collectedAt: null, more: false, issue: null, pending: false, reviewed: 0 }
 const signal = { kind: 'subscription', scopeId: contextScopeId(target), subscriptionId: grant.subscriptionId, source } as const
+const review = { ...signal, kind: 'review' } as const
 const page = { subscriptions: [grant], next: null }
 let change: (event: UserContextChange) => void
 let connection: (state: 'ready' | 'unavailable') => void
@@ -38,7 +41,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers() })
 
 function Inventory({ active = true, labels = false }: { active?: boolean; labels?: boolean }) {
-  const read = useDeliveryPage(active, 'context.ls', { target, subscriptionId: grant.subscriptionId })
+  const read = useDeliveryPage(active, 'context.ls', { target, subscriptionId: grant.subscriptionId }, { progress: true })
   const rows = read.displayPage?.subscriptions
   const names = useSourceNames(labels ? read.key : undefined, rows)
   return <>
@@ -156,7 +159,7 @@ it.each(['collection', 'hook', 'activity'] as const)('checks an in-flight %s aga
 
 it('separates visible grants from confirmed access until a live read settles, even under constant collection', async () => {
   function Review() {
-    const { page, displayPage, refreshing } = useDeliveryPage(true, 'context.ls', { target })
+    const { page, displayPage, refreshing } = useDeliveryPage(true, 'context.ls', { target }, { progress: true })
     return <output>{displayPage?.subscriptions.length} shown · {page?.subscriptions.length ?? 'unknown'} confirmed
       {refreshing && ' · checking'}</output>
   }
@@ -210,7 +213,7 @@ it('finishes an off-page access check across progress and discards it as soon as
   const selected = [{ ...source, channelId: 'off-page' }]
   const key = sourceKey(selected[0]!)
   function Check() {
-    const read = useDeliveryPage(true, 'context.ls', { target })
+    const read = useDeliveryPage(true, 'context.ls', { target }, { progress: true })
     const lookup = useExistingGrants(home, selected, read.page?.subscriptions, !!read.page?.next, read.error)
     const result = lookup(key)
     return <output>{result && 'item' in result && result.item === null ? 'absent' : 'checking'}</output>
@@ -228,4 +231,71 @@ it('finishes an off-page access check across progress and discards it as soon as
   expect(dom.container.textContent).toBe('checking')
   await settle()
   expect(call.mock.calls.filter(([method]) => method === 'context.sharing')).toHaveLength(2)
+})
+
+it('merges review progress for the incoming page without interrupting access or certifying a revoked grant', async () => {
+  function InventoryPage() {
+    const { page } = useDeliveryPage(true, 'context.ls', { target }, { progress: true })
+    return <output>{page ? page.subscriptions[0]?.reviewed ?? 'absent' : 'unconfirmed'}</output>
+  }
+  const incoming = Promise.withResolvers<typeof page>()
+  const pending = Promise.withResolvers<typeof page>()
+  const updated = (reviewed: number) => ({ subscriptions: [{ ...grant, reviewed }], next: null })
+  const call = vi.spyOn(api.userContext, 'call').mockResolvedValueOnce({ subscriptions: [], next: null })
+    .mockReturnValueOnce(incoming.promise).mockResolvedValueOnce(updated(2))
+    .mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ subscriptions: [], next: null })
+  await dom.render(<InventoryPage />)
+  act(() => change(signal))
+  await settle()
+  for (let i = 0; i < 100; i++) change(review)
+  await act(async () => incoming.resolve(updated(1)))
+  expect(dom.container.textContent).toBe('1')
+  await settle()
+  expect(dom.container.textContent).toBe('2')
+  change({ ...review, subscriptionId: 'off-page' })
+  change({ ...review, scopeId: contextScopeId({ ...target, zoneId: 'other' }) })
+  await settle()
+  expect(call).toHaveBeenCalledTimes(3)
+  act(() => change(review))
+  await settle()
+  expect(dom.container.textContent).toBe('2')
+  act(() => change(signal))
+  expect(dom.container.textContent).toBe('unconfirmed')
+  await act(async () => pending.resolve(updated(3)))
+  expect(dom.container.textContent).toBe('unconfirmed')
+  await settle()
+  expect(dom.container.textContent).toBe('absent')
+  expect(call).toHaveBeenCalledTimes(5)
+})
+
+it('refreshes only the open calendar and implicit event cursor after a review burst', async () => {
+  const ref = { subscriptionId: grant.subscriptionId }
+  function Readers() {
+    const access = useDeliveryPage(true, 'context.ls', { target })
+    const sharing = useDeliveryPage(true, 'context.sharing', {})
+    const latest = useContextRead(true, 'context.events', ref, { source })
+    const originals = useContextRead(true, 'context.events', { ...ref, after: 0 }, { source })
+    return <output>{access.page && sharing.page && 'confirmed'} · {latest.page?.subscription.reviewed} · {originals.page?.subscription.reviewed}</output>
+  }
+  let reviewed = 1
+  const call = vi.spyOn(api.userContext, 'call').mockImplementation(async method => {
+    const subscription = { ...grant, reviewed }
+    if (method === 'context.ls') return { subscriptions: [subscription], next: null }
+    if (method === 'context.sharing') return { items: [{ subscription, hook: { ...ref, source, enabled: false } }], next: null }
+    if (method === 'context.events') return { subscription, events: [], next: null }
+    throw Error('Unexpected action ' + method)
+  })
+  await dom.render(<><Readers /><MoteCalendarContext active target={target} name="Home" archived={false} /></>)
+  await dom.click('.mote-calendar__context')
+  const text = () => document.querySelector('.mote-context')?.textContent
+  expect(text()).toContain('Reviewed through #1')
+  expect(api.userContext.onChange).toHaveBeenCalledOnce()
+  call.mockClear()
+  reviewed = 2
+  act(() => { for (let i = 0; i < 100; i++) change(review) })
+  expect(dom.container.querySelector('output')?.textContent).toBe('confirmed · 1 · 1')
+  await settle()
+  expect(dom.container.querySelector('output')?.textContent).toBe('confirmed · 2 · 1')
+  expect(text()).toContain('Reviewed through #2')
+  expect(call.mock.calls).toEqual([['context.events', ref], ['context.ls', { target }]])
 })
