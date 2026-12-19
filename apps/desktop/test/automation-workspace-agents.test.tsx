@@ -9,6 +9,7 @@ import { CreateArrangement } from '../src/renderer/src/components/automation/Cre
 import { agentReference, createAutomationAgentSelector } from '../src/renderer/src/components/automation/automation-agents'
 import { api } from '../src/renderer/src/lib/api'
 import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
+import { agentScheduleTarget } from '../src/renderer/src/lib/schedule-draft'
 import { sessionNameMetadataKey } from '../src/renderer/src/lib/session-name-metadata'
 import { replaceSessionPresentationAt } from '../src/renderer/src/lib/session-presentation'
 import { patchSessionTimelines } from '../src/renderer/src/lib/session-timeline-patch'
@@ -75,6 +76,28 @@ it('keeps same-name destinations distinct in both layouts and still searches the
   })
   expect(dom.container.querySelectorAll('.aw-rule')).toHaveLength(1)
   expect(dom.container.querySelector('.aw-rule')?.textContent).toContain('Check other')
+})
+
+it.each(['schedule', 'progress'] as const)('only preselects a confirmed current Session from a %s', async kind => {
+  const successor = composerSession('successor')
+  useAppStore.setState({ sessions: [agent, successor] })
+  const saved = rule('owner', agent.control.agentSessionId)
+  const row: Row = { ...saved, targetHostId: 'local', ref: kind === 'schedule' ? saved.ref
+    : { hostId: 'local', kind, loopId: 'loop', agentId: saved.target.id } }
+  const schedules = vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
+  const list = await show([row])
+  await dom.click('.aw-directory [data-level="item"]')
+  const picker = () => document.querySelector<HTMLSelectElement>('[aria-label="Automation destination"]')!
+  await dom.click('.aw-create')
+  expect(picker().value).toBe('')
+  expect(schedules).not.toHaveBeenCalled()
+  expect(picker().options).toHaveLength(3)
+  await act(async () => document.querySelector<HTMLButtonElement>('.automation-window__target header button')!.click())
+  list.mockResolvedValue({ asOf: 2, coverage: [], rows: [{ ...row, currentAgentSessionId: successor.control.agentSessionId }] })
+  await dom.click('[aria-label="Refresh"]')
+  await dom.click('.aw-create')
+  expect(picker().value).toBe(JSON.stringify(agentScheduleTarget(successor)))
+  expect(schedules).toHaveBeenCalledExactlyOnceWith({ target: agentScheduleTarget(successor) })
 })
 
 it('updates the destination text without switching the schedule or its draft', async () => {
