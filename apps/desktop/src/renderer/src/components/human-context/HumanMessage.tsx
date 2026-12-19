@@ -11,7 +11,8 @@ import { ConversationMessageBody, ConversationMessageSurface, ConversationMessag
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { hookLabels, hookStatus } from '../../lib/mote-automation'
 import { useContextRead } from '../settings/context/useContextRead'
-import { type Message, preview, structured, timeLabel } from './inboxPages'
+import { isStructuredContextMessage } from '@agentmux/client-ui/agent-markdown'
+import { type Message, preview, timeLabel } from './inboxPages'
 import type { MessageThread } from './messageThreads'
 import { MatchText, MessageContent, projectedText } from './MessageContent'
 import { ExpandedMessageGallery } from './MessageAttachments'
@@ -24,13 +25,13 @@ export function missingBody(row: Message) {
 
 export function hasSavedText(row: Message) {
   if (row.retained || row.deleted || row.kind === 'document') return false
-  return row.parts?.length ? row.parts.some(part => part.kind === 'table' || 'text' in part && part.text) : !!row.text && !structured(row)
+  return row.parts?.length ? row.parts.some(part => part.kind === 'table' || 'text' in part && part.text) : !!row.text && !isStructuredContextMessage(row)
 }
 
 export function messageLabel(event: Message) {
   if (event.deleted || event.retained || event.kind === 'document') return preview(event)
   if (event.parts?.length) return projectedText(event.parts)
-  return structured(event) ? event.kind : preview(event)
+  return isStructuredContextMessage(event) ? event.kind : preview(event)
 }
 
 export function editedMessage(event: Message) {
@@ -45,7 +46,7 @@ function MessageText({ source, event, revision }: { source: ContextSource; event
   const shortened = !full && event.truncated
   const parts = full ? full.parts : event.parts
   const references = item.resources?.filter(id => !parts?.some(part => 'resourceId' in part && part.resourceId === id))
-  const original = structured(item)
+  const original = isStructuredContextMessage(item)
   const copy = !shortened && !item.deleted && !item.retained && item.kind !== 'document'
     ? parts?.length ? projectedText(parts) : !original && item.text
     : undefined
@@ -195,7 +196,7 @@ export function HumanMessage({ event, source, revision, self, parent, topic, con
     <ConversationSpeechCard
       avatar={<Avatar event={event} self={self} />}
       sender={continuation ? <bdi>{senderLabel(event, self)}</bdi> : <Sender event={event} self={self} source={source} findSender={findSender} />}
-      time={<time title={new Date(event.at).toLocaleString()}>{continuation ? minute.format(event.at) : timeLabel(event.at)}</time>}
+      time={<time title={new Date(event.at).toLocaleString()}>{timeLabel(event.at, continuation ? minute : undefined)}</time>}
       badges={<>
         {editedMessage(event) && <small title={event.updatedAt ? new Date(event.updatedAt).toLocaleString() : undefined}>Edited</small>}
         {missing && <small className="hi-kind" title="Message text unavailable">{event.kind} · not saved</small>}

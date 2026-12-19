@@ -40,7 +40,7 @@ async function locate(hit: Hit, conversations: HumanSource[], current: () => boo
   const item = known?.canReadRichHistory ? known : await readConversation(source)
   if (!current()) return
   if (!item || sourceKey(item.source) !== key) throw Error('Could not verify the saved conversation.')
-  const initial = await readMessages(source, undefined, undefined, false, sequence, item.canReadRichHistory, current)
+  const initial = await readMessages(source, undefined, undefined, false, sequence, item.canReadRichHistory, current, hit.version)
   if (!current()) return
   const anchor = initial.items.find(event => event.sequence === sequence)
   if (!anchor) throw Error('Could not verify this saved version. Refresh results.')

@@ -8,7 +8,7 @@ import { isTransientContextError } from '../../lib/context-observation'
 import { HumanMessage } from './HumanMessage'
 import { matchesMessage, senderLabels } from './MessageSearch'
 import { MatchTerm, mediaRevision, MessageContent, MessageMediaScope, messageLinks } from './MessageContent'
-import { readFullMessage, readHistory, type Message } from './inboxPages'
+import { readFullMessage, readHistory, timeLabel, type Message } from './inboxPages'
 import { useReadingPosition } from './readingPosition'
 import './ArchiveBrowser.css'
 
@@ -200,7 +200,7 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
         {result.cursor ? 'No results in these messages. Continue to search earlier dates.' : 'No saved messages match these filters.'}
       </p>}
       <MatchTerm.Provider value={filter.text}><div ref={entries} style={window.style}>{window.map((event,index,layout) => <div key={event.sequence} data-message-id={event.id} {...layout}>
-        {(!index || day.format(event.at)!==day.format(result.matches[index-1]!.at)) && <div className="hi-day">{day.format(event.at)}</div>}
+        {(!index || timeLabel(event.at, day)!==timeLabel(result.matches[index-1]!.at, day)) && <div className="hi-day">{timeLabel(event.at, day)}</div>}
         <HumanMessage source={source} event={event} revision={revision} self={item.selfSenderId} findSender={findSender}
           continuation={false} showInChat={() => { read(undefined);open(event) }}>
           {resultBody(event)}

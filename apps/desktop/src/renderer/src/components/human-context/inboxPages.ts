@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
+import { isStructuredContextMessage } from '@agentmux/client-ui/agent-markdown'
 import type { ContextHistoryFormat, ContextSignal, ContextSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { api } from '../../lib/api'
 import { sourceKey } from '../../lib/context-source'
@@ -12,8 +13,8 @@ export function autoImages(item: Conversation) {
   return item.enabled && item.retention === 'full' && item.canPreviewImages === true
 }
 
-export async function readFullMessage(source: ContextSource, row: Message): Promise<Message> {
-  const full = await api.userContext.call('context.item', { source, sequence: row.sequence, ...(row.rich && { rich: row.rich }) })
+export async function readFullMessage(source: ContextSource, row: Message, expectedVersion?: string): Promise<Message> {
+  const full = await api.userContext.call('context.item', { source, sequence: row.sequence, ...(expectedVersion && { expectedVersion }), ...(row.rich && { rich: row.rich }) })
   if (sourceKey(full.source) !== sourceKey(source) || full.sequence !== row.sequence || full.event.id !== row.id) {
     throw Error('Could not verify this saved version. Refresh the results.')
   }
@@ -67,16 +68,16 @@ export async function readConversation(source: ContextSource) {
 // A rolling upgrade can leave the local Host one protocol behind. Negotiate only
 // the first read. A continuation always uses the order and cursor of that page.
 export async function readMessages(source: ContextSource, after?: number, beforeAt?: number, legacy = false, anchor?: number,
-  rich?: ContextHistoryFormat, completeAnchor?: () => boolean): Promise<Page<Message, number>> {
+  rich?: ContextHistoryFormat, completeAnchor?: () => boolean, expectedVersion?: string): Promise<Page<Message, number>> {
   try {
     const { events, next } = await readHistory({
-      source, recent: true, limit: 20, ...(anchor !== undefined && after === undefined && {anchor}), ...(!legacy && { bodies: true as const, order: 'sent' as const }),
+      source, recent: true, limit: 20, ...(anchor !== undefined && after === undefined && {anchor, ...(expectedVersion && { expectedVersion })}), ...(!legacy && { bodies: true as const, order: 'sent' as const }),
       ...(after !== undefined && { after, ...(!legacy && beforeAt !== undefined && { beforeAt }) })
     }, rich)
     if (anchor !== undefined && after === undefined && completeAnchor?.()) {
       const index = events.findIndex(row => row.sequence === anchor)
       const row = events[index]
-      if (row?.truncated) events[index] = await readFullMessage(source, row)
+      if (row?.truncated) events[index] = await readFullMessage(source, row, expectedVersion)
     }
     const last = events.at(-1)
     return { items: events, next, legacy, ...(!legacy && last && { beforeAt: last.at }) }
@@ -151,16 +152,11 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
     more, retry: () => start({ ...request }), refresh }
 }
 
-export function structured(event: ContextSignal & { projected?: true }) {
-  return !event.projected && event.kind !== 'text' && !event.deleted && !event.retained &&
-    /^(?:\{\s*["}]|\[\s*["{\[])/u.test(event.text.trimStart())
-}
-
 export function preview(event: ContextSignal & { projected?: true }) {
   if (event.deleted) return 'Deleted message'
   if (event.kind === 'document') return 'Document edited'
   if (event.retained === 'metadata') return 'Text not saved'
-  if (event.kind !== 'text' && structured(event)) {
+  if (event.kind !== 'text' && isStructuredContextMessage(event)) {
     const labels = { post: 'Rich text', card: 'Card', video: 'Video', image: 'Photo', file: 'File', audio: 'Audio', other: 'Message' }
     return labels[event.kind]
   }
@@ -169,7 +165,9 @@ export function preview(event: ContextSignal & { projected?: true }) {
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
 const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
-export const timeLabel = (at: number) => clock.format(at)
+export function timeLabel(at: number, format = clock) {
+  return Number.isNaN(new Date(at).getTime()) ? 'Time unknown' : format.format(at)
+}
 export function shortDate(at: number) {
-  return new Date(at).toDateString() === new Date().toDateString() ? timeLabel(at) : day.format(at)
+  return new Date(at).toDateString() === new Date().toDateString() ? timeLabel(at) : timeLabel(at, day)
 }

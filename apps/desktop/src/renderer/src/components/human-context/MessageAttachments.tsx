@@ -1,6 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ContextMessagePart, ContextSource, HumanSource, UserContextResultMap } from '@agentmux/core'
 import { ConversationAttachment, type ConversationAttachmentGallery } from '@agentmux/client-ui/components/ConversationMessageCard'
+import { messageAttachmentName } from '@agentmux/client-ui/agent-markdown'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
 import { sourceKey } from '../../lib/context-source'
@@ -14,10 +15,6 @@ const media = new Map([
   ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'], ['image/webp', 'webp'],
   ['audio/mpeg', 'mp3'], ['audio/ogg', 'ogg'], ['audio/wav', 'wav'], ['video/mp4', 'mp4']
 ])
-
-export function attachmentName(part: Part) {
-  return part.name?.split(/[\\/]/u).pop()?.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().replace(/^\.+/u, '') || part.kind
-}
 
 // Source revision also includes the pagination cursor and last check. Neither
 // changes a displayed attachment. Host checks the actual generation and the
@@ -152,7 +149,7 @@ function GalleryScope({ source, rows, reader, autoImages, previewRevision, child
         const path = identity(input)
         if (inputs.has(path)) continue
         inputs.set(path, input)
-        const label = attachmentName(part)
+        const label = messageAttachmentName(part)
         references.push({ path, text: label, label })
       }
     }
@@ -189,7 +186,7 @@ export function MessageResource({ source, sequence, part, children }: {
   const target = useRef<HTMLSpanElement>(null)
   const input = { source, sequence, resourceId: part.resourceId }
   const id = identity(input)
-  const name = attachmentName(part)
+  const name = messageAttachmentName(part)
   const reader = scope?.reader
   const previewRevision = scope?.previewRevision
   const auto = scope?.autoImages && part.kind === 'image' && !manual

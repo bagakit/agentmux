@@ -7,7 +7,7 @@ import { MessageSearchBar, useMessageSearch } from './MessageSearch'
 import { sourceKey } from '../../lib/context-source'
 import { HumanMessage, editedMessage, hasSavedText, missingBody, threadCount } from './HumanMessage'
 import { MessageMediaSession, MatchTerm, mediaRevision, MessageMediaScope } from './MessageContent'
-import { type Message, autoImages, readMessages, useInboxPages } from './inboxPages'
+import { type Message, autoImages, readMessages, timeLabel, useInboxPages } from './inboxPages'
 import { useEarlierPages, type HistoryPage } from './earlierPages'
 import { createReadingMemory, useReadingPosition } from './readingPosition'
 import { ArchiveBrowser, type ArchiveSearch } from './ArchiveBrowser'
@@ -21,7 +21,7 @@ const emptyRows: Message[] = []
 const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 
 function dateBreak(event: Message, previous: Message | undefined) {
-  return (!previous || day.format(previous.at) !== day.format(event.at)) && <div className="hi-day">{day.format(event.at)}</div>
+  return (!previous || timeLabel(previous.at, day) !== timeLabel(event.at, day)) && <div className="hi-day">{timeLabel(event.at, day)}</div>
 }
 
 function continues(row: Message, previous?: Message) {
@@ -107,7 +107,7 @@ export function MessageTimeline(props: TimelineProps) {
 }
 
 type LocatedPage = Awaited<ReturnType<typeof readMessages>>
-type Location = { initial?: LocatedPage; hitTerm?: string; onExpired?(): void }
+type Location = { initial?: LocatedPage; expectedVersion?: string; hitTerm?: string; onExpired?(): void }
 
 export function LocatedMessages({ back, latest, heading, ...props }: TimelineProps & Location & {
   anchor: Message; back(): void; latest?(): void; heading?: React.ReactNode
@@ -127,7 +127,7 @@ export function LocatedMessages({ back, latest, heading, ...props }: TimelinePro
 }
 
 function Reader({ item, collected, onImport, collecting = false, memory, progressKey, liveKey, hidden, refreshKey = 0, anchor,
-  initial, hitTerm, onExpired, fromLatest, browse, archiveButton, searchAll }: TimelineProps & Location & {
+  initial, expectedVersion, hitTerm, onExpired, fromLatest, browse, archiveButton, searchAll }: TimelineProps & Location & {
   anchor?: Message
   fromLatest?: boolean
   archiveButton?: React.RefObject<HTMLButtonElement | null>
@@ -142,8 +142,8 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   useLayoutEffect(() => { visible.current = !hidden }, [hidden])
   const load = useCallback((after?: number, beforeAt?: number, legacy?: boolean, _format?: unknown, current?: () => boolean) =>
     readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy, anchor?.sequence, item.canReadRichHistory,
-      initial && current ? () => visible.current && current() : undefined),
-    [adapterId, accountId, channelId, anchor, item.canReadRichHistory, initial])
+      initial && current ? () => visible.current && current() : undefined, expectedVersion),
+    [adapterId, accountId, channelId, anchor, item.canReadRichHistory, initial, expectedVersion])
   const page = useInboxPages(load, initial)
   const { refresh, recheck } = page
   const lastUpdate = useRef(liveKey)
@@ -317,7 +317,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
                   select(undefined)
                   search.open(event.id, button, stream.log.current)
                 } : undefined}
-                continuation={!term && !hooks && !thread && !!prior && !byMessage.has(prior.id) && continues(event, prior)}
+                continuation={event.sequence !== anchor?.sequence && !term && !hooks && !thread && !!prior && !byMessage.has(prior.id) && continues(event, prior)}
                 topic={thread && {
                   thread, selected: active === thread, open(button) { scan.stop(); trigger.current = button; select(event.id) }
                 }} />)}

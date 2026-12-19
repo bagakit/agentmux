@@ -6,6 +6,7 @@ import { NativeSelect, SearchInput, TextInput } from '@agentmux/client-ui/input'
 import { sourceKey } from '../../lib/context-source'
 import { humanConnectorName } from '../settings/context/HumanConnectorCatalog'
 import { MessageMediaSession } from './MessageContent'
+import { timeLabel } from './inboxPages'
 import { LocatedMessages } from './MessageTimeline'
 import { useReadingWindow } from './messageWindow'
 import { useSavedChatSearch, type Chat, type Filters, type Hit } from './useSavedChatSearch'
@@ -68,7 +69,7 @@ function SearchHit({ hit, failed, open }: { hit: Hit; failed: boolean; open(butt
   return <button type="button" className="hi-hit" title={'Show in chat · ' + details} onClick={event => open(event.currentTarget)}>
     <span className="hi-hit-title">
       <strong><bdi>{displayName || source.channelId}</bdi></strong>
-      <time title={new Date(hit.at).toLocaleString()}>{sent.format(hit.at)}</time>
+      <time title={new Date(hit.at).toLocaleString()}>{timeLabel(hit.at, sent)}</time>
     </span>
     <span className="hi-hit-meta">
       <bdi title={senderId}>{senderName || senderId}</bdi>
@@ -149,6 +150,7 @@ export function SavedChatSearch({ initial, conversations, active, close, backLab
   const item = listed ?? target?.item
   return <section className="hi-across" aria-label="Search all saved chats" onKeyDown={event => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || target) return
+    event.preventDefault()
     event.stopPropagation()
     if (busy) stop()
     else close()
@@ -206,7 +208,7 @@ export function SavedChatSearch({ initial, conversations, active, close, backLab
       </div>
     </div>
     {target && results && item && <MessageMediaSession source={item.source}>
-      <LocatedMessages item={item} anchor={target.anchor} initial={target.initial} liveKey={target.liveKey}
+      <LocatedMessages item={item} anchor={target.anchor} initial={target.initial} expectedVersion={target.hit.version} liveKey={target.liveKey}
         collected={false} hidden={!active} hitTerm={results.input.text} onExpired={() => expire(target.hit)}
         back={back} heading={<><bdi title={identity(item)}>{identity(item)}</bdi>
           {!listed && target.sourceIssue && <small role="status">{target.sourceIssue}</small>}</>} />
