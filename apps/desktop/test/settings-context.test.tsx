@@ -3463,6 +3463,7 @@ it.each(['edit', 'withdraw'] as const)('checks the exact approval original after
       await act(async () => { await vi.advanceTimersByTimeAsync(200) })
       expect(form().textContent).not.toContain(original.text)
       expect(form().textContent).not.toContain('Replacement')
+      expect(form().querySelector('[role=alert]')?.textContent).toContain('This message could not be verified in the current reading range.')
       expect(form().querySelector('textarea')).toBe(editor)
       expect(editor?.value).toBe(exact)
       await click('Allow disclosure', form())
