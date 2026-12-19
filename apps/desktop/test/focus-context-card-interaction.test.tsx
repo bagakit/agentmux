@@ -24,6 +24,7 @@ vi.mock('../src/renderer/src/components/AgentAvatar', async importOriginal => ({
   AgentAvatar: () => createElement('span')
 }))
 import { FocusContextRow } from '../src/renderer/src/components/FocusContextRow'
+import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 
 const initial = useAppStore.getState(), first = 'card-first', second = 'card-second'
 let root: Root, container: HTMLDivElement, destination: HTMLInputElement, select: ReturnType<typeof vi.fn>
@@ -301,6 +302,65 @@ it.each([second, first])('keeps the original temporary reading and selection aft
   expect(preview()?.textContent).not.toContain('Card content changed')
 })
 
+it.each(['cards', 'list'] as const)('keeps the active %s reading until release when the task changes groups', async layout => {
+  const status = { state: 'working', source: 'native-hook', observedAt: Date.now(), stateEnteredAt: Date.now() } as const
+  const agent = useAppStore.getState().sessions.filter(item => item.kind === 'agent').find(item => item.id === second)!
+  const working = { ...agent, processState: 'running' as const, status, semanticStatus: status }
+  await act(async () => {
+    useAppStore.setState({ mainSurface: 'agents', focusTaskLayout: layout, sessions: [working] })
+    root.render(<GlobalFocusSurface visible workspaceOpen={false} onSelectContext={select} />)
+  })
+  const trigger = card(), group = trigger.closest<HTMLElement>('.global-agents-group')!
+  expect(group.dataset.bucket).toBe('working')
+  await act(async () => trigger.focus())
+  await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })))
+  const panel = preview()!, reading = panel.querySelector<HTMLElement>('.agent-information-reader__reading')!
+  expect(document.activeElement).toBe(reading)
+  const selection = document.getSelection()!, range = document.createRange()
+  range.selectNodeContents(reading.querySelector('.focus-context-hover__recap p')!)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  const permission = layout === 'cards'
+  const next = { ...status, state: permission ? 'waiting' as const : 'done' as const }
+  const bucket = permission ? 'attention' : 'results'
+  if (!permission) await appendReply(second, 'New result')
+  await act(async () => useAppStore.setState({ sessions: [{
+    ...working, status: next, semanticStatus: next,
+    ...(permission && { pendingInteraction: {
+      id: 'permission', kind: 'permission' as const, agentSessionId: second, title: 'Confirm edit', toolName: 'edit',
+      options: [{ id: 'once', kind: 'allow-once' as const, label: 'Allow once' }],
+      evidence: { source: next.source, observedAt: next.observedAt, run: agent.control.run }
+    } })
+  }] }))
+  expect(card().dataset.bucket).toBe(bucket)
+  expect({ trigger: trigger.isConnected, reader: panel.isConnected }).toEqual({ trigger: true, reader: true })
+  expect(trigger.closest('.global-agents-group')).toBe(group)
+  expect(document.activeElement).toBe(reading)
+  expect(selection.toString()).toContain(response)
+  if (permission) {
+    expect(panel.querySelector('.agent-information-reader__service')?.textContent).toContain('Confirm edit')
+    selection.removeAllRanges()
+    await act(async () => reading.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    expect(preview()).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    await act(async () => destination.focus())
+  } else {
+    expect(panel.textContent).toContain('Card content changed')
+    await act(async () => reading.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true })))
+    try {
+      expect(card().closest<HTMLElement>('.global-agents-group')?.dataset.bucket).toBe(bucket)
+      expect(preview()).toBe(panel)
+      expect(selection.toString()).toContain(response)
+      expect(panel.textContent).toContain('Show latest')
+    } finally {
+      selection.removeAllRanges()
+      await act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__close')?.click())
+    }
+  }
+  expect(card().closest<HTMLElement>('.global-agents-group')?.dataset.bucket).toBe(bucket)
+  expect(select).not.toHaveBeenCalled()
+})
+
 it('cancels a pending peek on new content and still dismisses after pointer departure', async () => {
   const read = vi.spyOn(api.conversation, 'readAgentConversation')
   await pointer(card(), 'pointerover')
@@ -321,7 +381,7 @@ it('cancels a pending peek on new content and still dismisses after pointer depa
   expect(read).toHaveBeenCalledTimes(1)
 })
 
-it('pins the held reading after a delivery and follows the new reply only on request while scrolled', async () => {
+it.each([true, false])('keeps the chosen reply through pin and unpin while scrolled (show latest %s)', async showLatest => {
   await act(async () => card().focus())
   const panel = preview()!, reading = panel.querySelector<HTMLElement>('.agent-information-reader__reading')!
   reading.scrollTop = 43
@@ -334,10 +394,22 @@ it('pins the held reading after a delivery and follows the new reply only on req
     expect(reading.scrollTop).toBe(43)
     expect(reading.textContent).toContain(response)
     expect(reading.textContent).not.toContain('Ready for review')
-    await act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__update button')!.click())
-    expect(reading.textContent).toContain('Ready for review')
+    if (showLatest) await act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__update button')!.click())
+    const chosen = showLatest ? 'Ready for review' : response
+    expect(reading.textContent).toContain(chosen)
     expect(panel.textContent).not.toContain('Card content changed')
+    const paragraph = reading.querySelector('.focus-context-hover__recap p')
+    await act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__pin')!.click())
+    expect(agentBookmarks.get().bookmarks).toHaveLength(0)
+    expect(preview()).toBe(panel)
+    expect(panel.querySelector('.agent-information-reader__reading')).toBe(reading)
+    expect(reading.textContent).toContain(chosen)
+    expect(reading.querySelector('.focus-context-hover__recap p')).toBe(paragraph)
+    expect(panel.textContent?.includes('Card content changed')).toBe(!showLatest)
     expect(select).not.toHaveBeenCalled()
+    await act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__open')!.click())
+    expect(select).toHaveBeenCalledExactlyOnceWith(second)
+    expect(preview()).toBeNull()
   } finally {
     await act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__close')?.click())
   }
