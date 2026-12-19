@@ -79,7 +79,7 @@ export function useAgentInformationPreview(context: FocusContext | undefined, re
   const departure = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const restoringFocus = useRef(false), id = useId()
   const subscribeOpen = useCallback((notify: () => void) => agentInformationPreview.subscribeOpen(token, notify), [token])
-  const open = useSyncExternalStore(subscribeOpen, () => agentInformationPreview.isOpen(token), () => false)
+  const open = useSyncExternalStore(subscribeOpen, () => agentInformationPreview.openState(token), () => undefined)
   const close = useCallback(() => {
     intent.cancel(); clearTimeout(departure.current)
     agentInformationPreview.dismiss(token)
@@ -152,6 +152,7 @@ export function useAgentInformationPreview(context: FocusContext | undefined, re
     }}><WorkbenchTopology tabs={identity.tabs} interactive={false} enabled={enabled && !open} /></span> : undefined
   return { anchor, position, describedBy: open ? id : undefined, close, read, suppressRestoredFocus,
     triggerEvents: { 'aria-keyshortcuts': enabled ? options?.readingKey ?? 'ArrowDown' : undefined,
+      'data-agent-preview-open': open === 'temporary' || undefined,
       onPointerEnter: () => { invoker.current.pointerInside = true; pointerShowSoon() },
       onPointerLeave: () => { releasePointer(); cancelHover(); hideSoon() },
       // A press consumes hover. Its browser focus can outlast the click and the metadata request.

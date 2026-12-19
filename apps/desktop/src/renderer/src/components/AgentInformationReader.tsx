@@ -237,8 +237,7 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
     return () => clearTimeout(timer)
   }, [visible, session, observationNow])
   const [readingRequest, setReadingRequest] = useState(request)
-  const transient = !request.pinned && !readingRequest.pinned
-  const currentReading = transient || request.bookmark ? readingRequest : request
+  const currentReading = request.pinned && !request.bookmark ? request : readingRequest
   const displayedReading = useMemo(() => {
     if (request.bookmark) return { ...currentReading, pinned: true, bookmark: request.bookmark }
     if (context.access && context.access !== currentReading.context.access) {
@@ -396,6 +395,12 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
   }
   function togglePin() {
     rememberPinReading()
+    if (request.pinned) {
+      const held = { ...currentReading, pinned: false, bookmark: undefined, contentChanged: false }
+      setReadingRequest(held)
+      agentInformationPreview.unpin(held, changedReading)
+      return
+    }
     const bounds = panel.current?.getBoundingClientRect()
     agentInformationPreview.pin(request.token, bounds && bounds.width > 0 && bounds.height > 0 ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : undefined)
   }

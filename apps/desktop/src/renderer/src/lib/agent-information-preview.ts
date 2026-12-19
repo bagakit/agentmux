@@ -38,9 +38,8 @@ function publish(next: readonly AgentInformationPreview[]) {
   current = next
   byToken = new Map(next.map(item => [item.token, item]))
   // A mounted invoker owns one token, even when several point at the same Session.
-  // Only membership changes affect aria-describedby. Readers still consume the ordered group.
   for (const token of previous.keys()) if (!byToken.has(token)) invokers.get(token)?.()
-  for (const token of byToken.keys()) if (!previous.has(token)) invokers.get(token)?.()
+  for (const [token, request] of byToken) if (previous.get(token)?.pinned !== request.pinned) invokers.get(token)?.()
   for (const listener of listeners) listener()
 }
 export function originalPreviewSession(sessions: readonly SessionSnapshot[], context: ReadingContext,
@@ -107,7 +106,10 @@ function pinReading(request: AgentInformationPreview, bounds?: AgentBookmarkBoun
 export const agentInformationPreview = {
   get: () => current.at(-1) ?? null,
   getAll: () => current,
-  isOpen: (token: object) => byToken.has(token),
+  openState(token: object) {
+    const request = byToken.get(token)
+    return request && (request.pinned ? 'pinned' : 'temporary')
+  },
   subscribeOpen(token: object, listener: () => void) {
     invokers.set(token, listener)
     return () => { invokers.delete(token) }
@@ -198,13 +200,16 @@ export const agentInformationPreview = {
   },
   pin(token: object, bounds?: AgentBookmarkBounds) {
     const request = byToken.get(token)
-    if (!request) return
-    if (request.pinned) {
-      publish(current.map(item => item === request ? { ...item, pinned: false, bookmark: undefined } : item).filter(item => item === request || item.pinned || item.token === token))
-      if (request.bookmark) agentBookmarks.remove(request.bookmark.key)
-      return
-    }
-    pinReading(request, bounds)
+    if (request) pinReading(request, bounds)
+  },
+  unpin(held: AgentInformationPreview, contentChanged: boolean) {
+    const request = byToken.get(held.token)
+    if (!request?.pinned) return
+    const context = held.sourceKey ? { ...held.context, sourceKey: held.sourceKey } : held.context
+    const openWorkface = request.control && request.context.id === context.id ? request.openWorkface : held.openWorkface
+    const temporary = { ...held, context: request.context.access ? request.context : context, openWorkface, contentChanged }
+    publish([...current.filter(item => item.pinned && item !== request), temporary])
+    if (request.bookmark) agentBookmarks.remove(request.bookmark.key)
   },
   ensurePinned(token: object, bounds: AgentBookmarkBounds) {
     const request = byToken.get(token)
