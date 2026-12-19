@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { ContextSignal, ContextSource } from '@agentmux/core'
 import { HumanConnectorIcon, humanConnectorName } from './HumanConnectorCatalog'
 
@@ -13,21 +14,35 @@ export function repeatedNames(names: Iterable<string | undefined>) {
   return repeated
 }
 
+export function ConversationIdentity({ source, title, children }: {
+  source: ContextSource
+  title: ReactNode
+  children: ReactNode
+}) {
+  return <div className="conversation-identity">
+    <HumanConnectorIcon adapterId={source.adapterId} />
+    <div>
+      <h3>{title}</h3>
+      {children}
+    </div>
+  </div>
+}
+
+export function conversationLabel({ channelId }: ContextSource, displayName?: string) {
+  return displayName || (channelId.length > 14 ? '…' + channelId.slice(-9) : channelId)
+}
+
 export function ConversationTitle({ source, displayName, distinguish }: {
   source: ContextSource; displayName?: string | undefined; distinguish?: boolean
 }) {
   const { accountId, adapterId, channelId } = source
   const short = (id: string) => !distinguish && id.length > 14 ? '…' + id.slice(-9) : id
-  return <div className="conversation-identity">
-    <HumanConnectorIcon adapterId={adapterId} />
-    <div>
-      <h3><bdi>{displayName || channelId}</bdi></h3>
-      <details key={accountId + '/' + channelId}>
-        <summary>{humanConnectorName(adapterId)} · {short(accountId)}{displayName && ' · ' + short(channelId)}</summary>
-        <div>ID <code>{channelId}</code><br />Account <code>{accountId}</code></div>
-      </details>
-    </div>
-  </div>
+  return <ConversationIdentity source={source} title={<bdi>{distinguish ? displayName || channelId : conversationLabel(source, displayName)}</bdi>}>
+    <details key={accountId + '/' + channelId}>
+      <summary>{humanConnectorName(adapterId)} · {short(accountId)}{displayName && ' · ' + short(channelId)}</summary>
+      <div>ID <code>{channelId}</code><br />Account <code>{accountId}</code></div>
+    </details>
+  </ConversationIdentity>
 }
 
 export function GrantTarget({ name, source, displayName }: { name: string; source: ContextSource; displayName?: string | undefined }) {

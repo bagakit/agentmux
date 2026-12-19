@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { ContextSyncStatus } from '../../ContextSyncStatus'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
@@ -12,7 +13,7 @@ import { useSettingsSave } from '../SettingsSaveBar'
 import { grantSelection } from './grantReview'
 import { SourceGuide } from './SourceGuide'
 import { SourceAction, SourceHint, SourceHintScope } from './SourceHint'
-import { ConversationTitle, repeatedNames } from './ContextConversation'
+import { conversationLabel, ConversationTitle, repeatedNames } from './ContextConversation'
 import { sourceKey } from '../../../lib/context-source'
 import { CollectionRange, SavedSpan, savedSpanLabel } from './CollectionRange'
 import { parseRange, RangeLabel } from './ContextRange'
@@ -46,10 +47,10 @@ function PageResult({ received, written }: NonNullable<Check['page']>) {
     : received + ' received · ' + (written ? written + ' new or updated' : 'No changes')}</strong>
 }
 
-function SourceRow({ selecting, distinguish, initial, receipt, visible, pinned, retain, onGrant, selected, onSelect, onCommitted, onCreated, openAccounts }: {
+function SourceRow({ selecting, distinguish, item, receipt, visible, pinned, retain, onGrant, selected, onSelect, onCommitted, onCreated, openAccounts }: {
   selecting: boolean
   distinguish: boolean
-  initial: HumanSource
+  item: HumanSource
   receipt: SavedReceipt | undefined
   selected: boolean
   onCreated(item: SavedSource): void
@@ -63,7 +64,6 @@ function SourceRow({ selecting, distinguish, initial, receipt, visible, pinned, 
 }) {
   const outlet = useRef<HTMLDivElement>(null)
   const [expanded, expand] = useState(false)
-  const [item, update] = useState(initial)
   const [check, setCheck] = useState<Check>()
   const { source, enabled, continuous = false, issue, more, range, retention } = item
   const [tool, setTool] = useState<'background' | 'account' | 'policy' | 'history' | 'range' | 'cancel'>()
@@ -77,8 +77,7 @@ function SourceRow({ selecting, distinguish, initial, receipt, visible, pinned, 
   const [draft, setDraft] = useState({ from: '', to: '' })
   const requested = parseRange(draft)
   const action = useSettingsSave()
-  const [observed, setObserved] = useState(initial)
-  const [base, setBase] = useState(initial.revision)
+  const [base, setBase] = useState(item.revision)
   const editing = !!editor || tool === 'range' || tool === 'background'
   const changed = editing && item.revision !== base
   const keep = editing || action.saving || !!action.error
@@ -88,10 +87,6 @@ function SourceRow({ selecting, distinguish, initial, receipt, visible, pinned, 
   // The keyed row stays mounted only for a draft or an outstanding operation. Hidden
   // rows render no account, history or capability readers.
   if (!visible) return null
-  if (observed !== initial) {
-    setObserved(initial)
-    if (!action.saving) update(initial)
-  }
   // The active disclosure can change without abandoning an unsaved edit.
   function choose(next?: typeof tool) {
     action.resolve()
@@ -123,7 +118,6 @@ function SourceRow({ selecting, distinguish, initial, receipt, visible, pinned, 
       if (!editing || options.range) setTool(editor ? 'policy' : undefined)
       if (editing) advanceDraft(result)
       const { page: _, ...status } = result
-      update(status)
       onCommitted(item, status)
     })
   }
@@ -133,7 +127,6 @@ function SourceRow({ selecting, distinguish, initial, receipt, visible, pinned, 
       setCheck(undefined)
       const saved = await api.userContext.call('context.source', { source, ...next, expectedRevision: item.revision,
         ...(tool === 'policy' && renamed && { displayName: name.trim() }), ...(cancelRange && { cancelRange }) })
-      update(saved)
       onCommitted(item, saved)
       if (cancelRange) advanceDraft(saved)
       else setEditor(undefined)
@@ -400,7 +393,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
     const text = [displayName, humanConnectorName(source.adapterId), source.accountId, source.channelId].join(' ').toLowerCase()
     if (!terms.every(word => text.includes(word))) visible.delete(key)
   }
-  const duplicate = repeatedNames(Array.from(visible.values(), item => item.displayName || item.source.channelId))
+  const duplicate = repeatedNames(Array.from(visible.values(), item => conversationLabel(item.source, item.displayName)))
   const rows = new Map(visible)
   for (const [key, item] of retained) if (!visible.has(key)) rows.set(key, item)
   const batch = [...saved.values()].filter(item => item.inBatch)
@@ -448,6 +441,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
         created(values, true)
       }} /> : null}
     <section hidden={adding} className="personal-sources">
+      <ContextSyncStatus />
       <div className="context-line">
         <h3>Personal sources</h3>
         <SourceHintScope.Provider value={{ name: '', outlet: headerHelp }}>
@@ -507,7 +501,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
           Use Backfill dates for a custom period. The saved span runs from the earliest to the latest saved record, including details-only records and withdrawals. There may be gaps between them.</p>
       </details>}
       <ul>{[...rows].map(([key, item]) =>
-        <SourceRow distinguish={duplicate.has(item.displayName || item.source.channelId)} selecting={selected.size > 0} key={key} initial={item} receipt={saved.get(key)} selected={selected.has(key)} onSelect={select} onCommitted={committed} visible={visible.has(key)} pinned={retained.has(key)} retain={retain}
+        <SourceRow distinguish={duplicate.has(conversationLabel(item.source, item.displayName))} selecting={selected.size > 0} key={key} item={item} receipt={saved.get(key)} selected={selected.has(key)} onSelect={select} onCommitted={committed} visible={visible.has(key)} pinned={retained.has(key)} retain={retain}
           onCreated={value => { filter(''); created([savedReceipt(value)]) }}
           openAccounts={() => {
             const page = item.backgroundSource && humanConnectorPage(item.backgroundSource.adapterId)

@@ -1,3 +1,5 @@
+import { readContext } from '../../../lib/context-observation'
+import { sourceKey } from '../../../lib/context-source'
 import { useLayoutEffect, useMemo, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -8,7 +10,7 @@ import { forSelected, readSavedSource } from './selected-sources'
 import { GrantEffect, GrantLimits, GrantPolicy, ReadingScope, SourceRetention } from './GrantControls'
 import { grantDecision, levels } from './grantPolicy'
 import { grantRequest } from './grantRequest'
-import { ConversationTitle, repeatedNames } from './ContextConversation'
+import { conversationLabel, ConversationTitle, repeatedNames } from './ContextConversation'
 import { humanConnectorName, larkDocument } from './HumanConnectorCatalog'
 import { parseRange, RangeLabel } from './ContextRange'
 import type { useHumanConnectors } from './HumanConnectors'
@@ -68,7 +70,7 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
     const name = item ? item.displayName : saved.displayName
     return { ...decision, waiting, name, entry, check, item, granted, supported, operation, status, editing }
   })
-  const duplicate = repeatedNames(rows.map(row => row.name || row.entry.saved.source.channelId))
+  const duplicate = repeatedNames(rows.map(row => conversationLabel(row.entry.saved.source, row.name)))
   // Editors only apply to unsent sources. A retry shows the submitted limits
   // and never borrows the live editor's dates or delivery choice.
   const remaining = rows.filter(row => row.editing).map(row => row.entry)
@@ -92,17 +94,18 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
 
   // Review the specific sources again on entry or after a failed grant. Never reuse a prior Home's observation.
   useLayoutEffect(() => {
-    let current = true
-    if (!pending) update(new Map())
-    if (!pending) void forSelected(entries, async ({ key, saved }) => {
-      if (!current) return
-      let check: Check
-      try {
-        check = { current: await readSavedSource(saved.source) }
-      } catch (cause) { check = { error: presentError(cause) } }
-      if (current) update(previous => new Map(previous).set(key, check))
-    })
-    return () => { current = false }
+    if (pending) return
+    update(new Map())
+    const selected = new Set(entries.map(entry => entry.key))
+    return readContext(change => change.kind === 'source' && selected.has(sourceKey(change.source)), current =>
+      forSelected(entries, async ({ key, saved }) => {
+        if (!current()) return
+        let check: Check
+        try {
+          check = { current: await readSavedSource(saved.source) }
+        } catch (cause) { check = { error: presentError(cause) } }
+        if (current()) update(previous => new Map(previous).set(key, check))
+      }))
   }, [revision, revisionKey, pending])
 
   useLayoutEffect(() => {
@@ -181,7 +184,7 @@ export function BatchGrant({ home, selection, drafts, writes, previouslyShared, 
         const retention = item?.retention
         return <li key={key}>
           <div className="context-line">
-            <ConversationTitle source={saved.source} displayName={name} distinguish={duplicate.has(name || saved.source.channelId)} />
+            <ConversationTitle source={saved.source} displayName={name} distinguish={duplicate.has(conversationLabel(saved.source, name))} />
             {shared && <div className="context-actions grant-delivery">
               <strong>{shared.scope?.range && 'Archive access only · '}{shared.receiving === false ? 'Paused' : shared.scope?.range ? 'Archive reading on' : 'Receiving'}</strong>
               {shared.receiving === false && <Button onClick={() => inspect(shared.subscriptionId, false)}>Manage receiving</Button>}
