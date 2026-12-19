@@ -9,9 +9,11 @@ import { desktopAgentExecutionFromSpatial } from './desktop-agent-presentation'
 import { sameAgentControl } from './agent-menu-target'
 import { uniqueSessionPresentation } from './session-presentation'
 
+type ReadingContext = FocusContext & { sourceKey?: string }
+
 /** Disposable reading intent; durable bookmark data never contains these callbacks or control facts. */
 export type AgentInformationPreview = {
-  token: object; id: string; context: FocusContext
+  token: object; id: string; context: ReadingContext
   identity?: FocusContextIdentity | undefined; goalLinks?: FocusGoalLinks | undefined
   anchor: HTMLButtonElement; keepOpen(): void; restoreFocus(): void; openWorkface(): void
   readingBranch?: { attach(element: HTMLElement): () => void; retainedEscape(event: KeyboardEvent): boolean; closeForNavigation(): void } | undefined
@@ -41,13 +43,14 @@ function publish(next: readonly AgentInformationPreview[]) {
   for (const token of byToken.keys()) if (!previous.has(token)) invokers.get(token)?.()
   for (const listener of listeners) listener()
 }
-export function originalPreviewSession(sessions: readonly SessionSnapshot[], context: FocusContext,
+export function originalPreviewSession(sessions: readonly SessionSnapshot[], context: ReadingContext,
   accepts?: (session: SessionSnapshot) => boolean): SessionSnapshot | undefined {
   if (context.access) return undefined
   const candidate = uniqueSessionPresentation(sessions, context.id)
   const matches = (session: SessionSnapshot) => session.id === context.id && session.hostId === context.hostId &&
     session.control.run.runId === context.runId &&
     (!context.control || session.kind === 'agent' && sameAgentControl(session.control, context.control)) &&
+    (context.sourceKey === undefined || session.kind === 'agent' && nativeBindingKey(session) === context.sourceKey) &&
     (!accepts || accepts(session))
   // A shared presentation ID can point to several controls. Keep Store order among exact matches.
   if (candidate === null) return sessions.find(matches)
@@ -129,7 +132,9 @@ export const agentInformationPreview = {
     }
     if (byToken.has(request.token)) return true
     const control = session?.kind === 'agent' && session.control.hostId === request.context.hostId ? session.control : undefined
-    publish([...current.filter(item => item.pinned), { ...request, session, control, sourceRuntimeId: request.context.access?.identity.runtimeId ?? originalRuntime(session), sourceKey: session?.kind === 'agent' ? nativeBindingKey(session) : undefined, pinned: false, contentChanged: false }])
+    const sourceKey = session?.kind === 'agent' ? nativeBindingKey(session) : undefined
+    const context = sourceKey ? { ...request.context, sourceKey } : request.context
+    publish([...current.filter(item => item.pinned), { ...request, context, session, control, sourceRuntimeId: context.access?.identity.runtimeId ?? originalRuntime(session), sourceKey, pinned: false, contentChanged: false }])
     return true
   },
   noteContent(token: object, context: FocusContext) {
@@ -145,14 +150,30 @@ export const agentInformationPreview = {
     if (!request?.pinned || request.bookmark || request.contentChanged) return
     if (request.context.recap?.reading?.text !== context.recap?.reading?.text) publish(current.map(item => item === request ? { ...item, contentChanged: true } : item))
   },
-  noteSourceSubagents(token: object, context: FocusContext) {
-    const request = current.find(item => item.token === token || sourceBookmarkMatches(item.bookmark, context))
-    const original = request?.context
-    if (!request || !original?.access || !context.access || original.id !== context.id || original.hostId !== context.hostId ||
-        original.runId !== context.runId || original.nativeSessionId !== context.nativeSessionId || original.nativeSubagents === context.nativeSubagents) return
+  noteSourceObservation(token: object, context: FocusContext) {
+    const request = byToken.get(token) ?? current.find(item => sourceBookmarkMatches(item.bookmark, context))
+    const original = request?.context, held = original?.access, access = context.access
+    if (!request || !original || original === context || !held || !access || original.id !== context.id || original.hostId !== context.hostId ||
+        held.identity.runtimeId !== access.identity.runtimeId || held.identity.agentSessionId !== access.identity.agentSessionId) return
+    const observed = access.isCurrent?.() === true, previous = held.session ?? held.retainedSession
+    const sameSource = observed && original.runId === context.runId && original.nativeSessionId === context.nativeSessionId &&
+      (previous === access.session || previous?.kind !== 'agent' || access.session?.kind === 'agent' && sameAgentControl(previous.control, access.session.control) &&
+        nativeBindingKey(previous) === nativeBindingKey(access.session))
+    let observation = access.observation ?? 'unconfirmed'
+    if (sameSource) observation = 'current'
+    else if (observed) observation = original.runId ? 'changed' : 'unconfirmed'
+    const updateAccess = !request.pinned && held.observation !== observation
+    const updateSubagents = sameSource && original.nativeSubagents !== context.nativeSubagents
+    if (!updateAccess && !updateSubagents) return
     const refreshed = { ...original }
-    if (context.nativeSubagents) refreshed.nativeSubagents = context.nativeSubagents
-    else delete refreshed.nativeSubagents
+    if (updateAccess) {
+      const { session, ...route } = held
+      refreshed.access = sameSource ? access : { ...route, ...(session && { retainedSession: session }), observation, isCurrent: () => false }
+    }
+    if (updateSubagents) {
+      if (context.nativeSubagents) refreshed.nativeSubagents = context.nativeSubagents
+      else delete refreshed.nativeSubagents
+    }
     publish(current.map(item => item === request ? { ...item, context: refreshed } : item))
   },
   dismiss(token: object, explicit = false) {

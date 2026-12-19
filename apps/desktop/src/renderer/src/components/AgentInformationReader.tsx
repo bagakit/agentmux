@@ -23,7 +23,6 @@ import { currentAgentSemanticStatus, msUntilSemanticStatusStale } from '@agentmu
 import { nativeBindingKey } from '../../../shared/agent-native-source'
 import { agentContextForSession, type FocusContext } from '../lib/focus-context'
 import { sessionPresentationById, uniqueSessionPresentation } from '../lib/session-presentation'
-import { sameAgentControl } from '../lib/agent-menu-target'
 import { type AgentInformationPreview as PreviewRequest, agentInformationPreview, originalPreviewSession } from '../lib/agent-information-preview'
 import { captureReadingAnchor, restoreReadingAnchor } from '../lib/reading-anchor'
 import { type AppState, useAppStore } from '../store'
@@ -51,20 +50,11 @@ const ResetIcon = semanticIconComponent('action.reset-view')
 const SpaceIcon = semanticIconComponent('navigation.space')
 const PinIcon = semanticIconComponent('action.pin')
 
-// Reading can match one exact observation. Navigation passes only the display ID
-// through selection and pane lookup, so every owner of that ID must agree.
-function conflictingWorkface(sessions: AppState['sessions'], { context, control, sourceKey }: PreviewRequest) {
-  return uniqueSessionPresentation(sessions, context.id) === null && sessions.some(candidate => candidate.id === context.id && (
-    candidate.kind !== context.kind || candidate.hostId !== context.hostId || candidate.control.hostId !== context.hostId ||
-    candidate.control.run.runId !== context.runId || candidate.kind === 'agent' &&
-      (!control || !sameAgentControl(candidate.control, control) || nativeBindingKey(candidate) !== sourceKey)))
-}
-
 function ReaderLocations({ request, runtimeId }: { request: PreviewRequest; runtimeId: string | undefined }) {
   const { context } = request
-  const collisions = useAppStore(state => uniqueSessionPresentation(state.sessions, context.id) === null ? state.sessions : undefined)
-  if (collisions && conflictingWorkface(collisions, request)) {
-    return <p role="status">This location points to more than one session or source. Your reading is kept. Try Open Agent again when the original location is confirmed.</p>
+  const ambiguous = useAppStore(state => uniqueSessionPresentation(state.sessions, context.id) === null)
+  if (ambiguous) {
+    return <p role="status">More than one entry matches this location. Your reading is kept. Try Open Agent again when the original location is confirmed.</p>
   }
   return context.kind === 'agent' ? <AgentLocationsButton context={context} subject={request.control ?? request.bookmark} runtimeId={runtimeId} beforeOpen={() => {
     if (!request.pinned) { request.restoreFocus(); agentInformationPreview.dismiss(request.token) }
@@ -558,7 +548,7 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
       <button type="button" className="agent-information-reader__open" aria-label="Open Agent" title="Open Agent" onClick={() => {
         if (context.access) { context.access.open(); agentInformationPreview.dismiss(request.token); return }
         const { sessions } = useAppStore.getState()
-        const original = conflictingWorkface(sessions, request) ? undefined : originalPreviewSession(sessions, context)
+        const original = uniqueSessionPresentation(sessions, context.id) === null ? undefined : originalPreviewSession(sessions, context)
         if (original?.control.hostId === context.hostId && (context.kind !== 'agent' || original.kind === 'agent' && original.control.agentSessionId === request.control?.agentSessionId)) {
           request.openWorkface(); agentInformationPreview.dismiss(request.token)
         } else showMetadata('source')

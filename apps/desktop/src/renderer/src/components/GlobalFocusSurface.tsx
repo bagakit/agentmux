@@ -76,7 +76,7 @@ import type { RevealConversationItem } from '../lib/mailbox-message-navigation'
 import { openMoteSession } from '../lib/open-mote-session'
 import { executionFocusSessionId, focusLaneForSession } from '../lib/agent-focus'
 import { workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
-import { agentSessionPresentationIndex, sessionPresentationById, uniqueSessionPresentation } from '../lib/session-presentation'
+import { agentSessionPresentationIndex, uniqueSessionPresentation } from '../lib/session-presentation'
 import { sourceRegionProjectionReference, workspaceForSession, workspaceTopicForSession } from '../lib/workbench-tabs'
 import { useWorkbenchTabRecord, useWorkbenchTabNameMetadata, useWorkbenchTabSessions } from '../lib/workbench-session-subscriptions'
 import { originalSessionNameMetadata } from '../lib/session-name-metadata'
@@ -337,7 +337,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   }, [selectSource, focusExecutionSession])
   const openOriginalAgent = useCallback((context: FocusContext, click?: WorkfaceClickTiming) => {
     if (!context.access) {
-      const state = useAppStore.getState(), original = sessionPresentationById(state.sessions).get(context.id)
+      const state = useAppStore.getState(), original = uniqueSessionPresentation(state.sessions, context.id)
       if (!context.control || original?.kind !== 'agent' || original.control.hostId !== context.control.hostId ||
           original.control.agentSessionId !== context.control.agentSessionId) {
         state.reportError(new Error('This original Agent is unavailable. Your current work is kept.'), { kind: 'indeterminate' })

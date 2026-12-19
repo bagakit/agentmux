@@ -123,10 +123,18 @@ export function useAgentInformationPreview(context: FocusContext | undefined, re
       close()
     }, 160)
   }
-  useLayoutEffect(() => { if (context) agentInformationPreview.noteContent(token, context); close() }, [context?.id, context?.hostId, context?.runId, context?.name, context?.state, context?.detail,
+  useLayoutEffect(() => close, [close, document, enabled, previewTrigger, context?.kind, context?.id, context?.hostId,
+    context?.control?.hostId, context?.control?.agentSessionId, context?.access?.identity.runtimeId, context?.access?.identity.agentSessionId])
+  useLayoutEffect(() => {
+    agentInformationPreview.cancelIntent(token)
+    if (context) agentInformationPreview.noteContent(token, context)
+  }, [token, context?.id, context?.hostId, context?.runId, context?.nativeSessionId, context?.access?.observation, context?.name, context?.state, context?.detail,
     context?.recap?.text, context?.recap?.source, context?.recap?.origin, context?.recap?.reading?.text,
-    context?.recap?.reading?.truncated, context?.workspacePath, context?.originAddress, enabled, previewTrigger, close, document])
-  useLayoutEffect(() => { if (context?.access) agentInformationPreview.noteSourceSubagents(token, context) }, [context?.nativeSubagents, context?.runId, token])
+    context?.recap?.reading?.truncated, context?.workspacePath, context?.originAddress])
+  const readingAccess = open ? context?.access : undefined
+  useLayoutEffect(() => {
+    if (context?.access) agentInformationPreview.noteSourceObservation(token, context)
+  }, [readingAccess?.session, readingAccess?.observation, context?.nativeSubagents, context?.nativeSessionId, context?.runId, token])
   // Metadata becoming readable must follow the actual held input on this invoker.
   // A cached relationship highlight cannot create a new reading intent.
   useLayoutEffect(() => {
@@ -137,7 +145,6 @@ export function useAgentInformationPreview(context: FocusContext | undefined, re
     if (trigger === document.activeElement && invoker.current.focus === 'read') show()
     else if (invoker.current.pointerInside) pointerShowSoon()
   }, [Boolean(context), enabled, document])
-  useLayoutEffect(() => () => { close() }, [close])
   const position = identity?.tabs.some(tab => tab.regions.length > 1) ? <span className="focus-context__position"
     aria-label={`${identity.occurrenceCount} confirmed ${identity.occurrenceCount === 1 ? 'position' : 'positions'}`}
     onPointerEnter={close} onPointerLeave={event => {
