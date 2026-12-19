@@ -199,6 +199,27 @@ test('resumes after an entire page of failed projections without rechecking or l
   expect(sample.channel.messageParts).toHaveBeenCalledTimes(101)
 })
 
+test('counts unreadable legacy rows once across pages alongside real zero timestamps and retries a locked read', async () => {
+  const { sample, db } = persistent()
+  sample.configure(second)
+  sample.append(first,[message('epoch',0), ...Array.from({ length: 100 }, (_,index) => message(`lost-${index}`,1))])
+  db.exec("UPDATE personal_signals SET data=CASE WHEN seq=2 THEN '{}' ELSE 'invalid' END WHERE seq>1")
+  sample.share(second,'shared')([message('another',0)])
+  const input = { sources: 'all', text: '海报' } as const
+  const page = await sample.search(input)
+  expect(page).toMatchObject({ checked: 100, skipped: 99, items: [{ at: 0, ref: { sequence: 102 } }],
+    next: { at: 0, sequence: 3 } })
+  const resume = { ...input, cursor: page.next! }
+  db.exec('BEGIN EXCLUSIVE')
+  try { await expect(sample.search(resume)).rejects.toThrow(/locked/i) }
+  finally { db.exec('ROLLBACK') }
+  expect(await sample.search(resume)).toMatchObject({ checked: 2, skipped: 1, next: null,
+    items: [{ at: 0, ref: { sequence: 1 } }] })
+  const dated = await sample.search({ ...input, range: { from: 0, to: 1 } })
+  expect(dated.items.map(item => item.ref.sequence)).toEqual([102,1])
+  expect(dated).not.toHaveProperty('skipped')
+})
+
 test('continues after 100 misses through equal milliseconds and the inclusive lower bound', async () => {
   const sample = fixture()
   sample.configure(first)

@@ -304,23 +304,16 @@ it.each([false,true])('expires search cursors after a formal restore reuses a se
   const input = { sources: [source], text: 'new', limit: 1 }
   const project = () => undefined
   const operationId = 'restore-search'
-  let store = new ContextStore(path)
+  const store = new ContextStore(path)
   try {
     store.sources.configure(policy)
     store.append(store.sources.access(source),null,{ cursor: 'start', more: false, events: [{ ...live('center'), at: 20 }] })
     if (searched) expect(store.search(input,project).checked).toBe(1)
-    store.close()
-    if (!searched) {
-      const legacy = new DatabaseSync(path)
-      try {
-        legacy.exec(`DROP TRIGGER IF EXISTS search_signals_completion;
-          DROP TRIGGER IF EXISTS search_personal_signals_completion;
-          DROP TABLE IF EXISTS personal_search_updates;
-          DROP TABLE IF EXISTS personal_search_epoch`)
-      } finally { legacy.close() }
-    }
+    const original = new DatabaseSync(path,{ readOnly: true })
+    try {
+      expect(!!original.prepare("SELECT 1 FROM sqlite_schema WHERE name='personal_search_epoch'").get()).toBe(searched)
+    } finally { original.close() }
     const { generationId, manifestHash } = await recovery.capture()
-    store = new ContextStore(path)
     store.sources.configure({ ...policy, enabled: false })
     store.sources.configure(policy)
     const access = store.sources.access(source)
