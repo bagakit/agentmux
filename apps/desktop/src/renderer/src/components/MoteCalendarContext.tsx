@@ -37,7 +37,8 @@ function Subscription({ item, archived, change, refresh }: {
 function Subscriptions({ target, archived, close }: { target: MotePreferencesTarget; archived: boolean; close(): void }) {
   const settings = useContext(SettingsNavigation)
   const [after, move] = useState<string | null>(null)
-  const { displayPage: page, error, reload, change } = useDeliveryPage(true, 'context.ls', { target, ...(after && { after }) })
+  const { displayPage: page, error, reload, change } = useDeliveryPage(true, 'context.ls', { target, ...(after && { after }) },
+    { progress: true })
   return <>
     <div className="mote-context__body">
       <ContextSyncStatus />

@@ -1,5 +1,5 @@
 import type { IpcMainInvokeEvent } from 'electron'
-import { AgentMuxError, parseUserContextParams } from '@agentmux/core'
+import { AgentMuxError, parseUserContextParams, type AgentMuxRpcParams } from '@agentmux/core'
 import { DESKTOP_CONTEXT_METHODS, USER_CONTEXT_EVENT, type DesktopContextMethod, type UserContextEvent } from '../shared/contracts.js'
 import { ipcResult } from '../shared/ipc-result.js'
 import type { RuntimeController } from './runtime-controller.js'
@@ -29,11 +29,18 @@ export function registerUserContextIpc(ports: {
     sender.once('render-process-gone', cancel)
     signal.addEventListener('abort', finish, { once: true })
     try {
-      const reader = await ports.runtime.subscribeOriginalCore('local', 'context.watch', {}, {
-        onInitial: () => publish({ token, ready: true }),
+      let opened = false
+      const open = (params: AgentMuxRpcParams<'context.watch'>) => ports.runtime.subscribeOriginalCore('local', 'context.watch', params, {
+        onInitial: () => { opened = true; publish({ token, ready: true }) },
         onEvent: event => { if (event.type === 'change') publish({ token, change: event.data }) },
-        onEnd: finish
+        onEnd: () => { if (opened) finish() }
       }, { transport: 'unix', signal })
+      const reader = await open({ review: true }).catch(error => {
+        // Older Hosts reject the extra parameter before admitting a reader.
+        if (opened || signal.aborted || error?.rpcCode !== -32602 ||
+          error.code !== 'INVALID_CONTROL_REQUEST' || error.controlFailure) throw error
+        return open({})
+      })
       try { await ended }
       finally { await reader.dispose() }
     } finally {

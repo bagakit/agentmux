@@ -1,6 +1,6 @@
 import { contextScopeId, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { useSyncExternalStore } from 'react'
-import type { UserContextChange } from '@agentmux/core'
+import type { ContextSubscription, UserContextChange } from '@agentmux/core'
 import { api } from './api'
 
 // Only retain the same local reading on transport or unclassified read failures.
@@ -54,6 +54,11 @@ export function observeContext(reader: Reader) {
       status(false)
     })
   }
+}
+
+export function grantIdentity({ target, subscriptionId }: Pick<ContextSubscription, 'target' | 'subscriptionId'>) {
+  const { hostId, workspaceId, workspacePath } = target.expectedResource
+  return JSON.stringify([hostId, workspaceId, workspacePath, target.spaceId, target.zoneId, subscriptionId])
 }
 
 export function forGrant(target: MotePreferencesTarget, subscriptionId?: string) {
@@ -117,7 +122,7 @@ export function readContext(matches: Match | undefined, load: Read, onInvalidate
     }
     const match = matches(change)
     if (match === false) return
-    const replace = change.kind !== 'collection' && change.kind !== 'activity'
+    const replace = change.kind !== 'collection' && change.kind !== 'activity' && change.kind !== 'review'
     if (typeof match === 'string') {
       // The incoming page decides membership, even if the old page was empty.
       if (reading) {

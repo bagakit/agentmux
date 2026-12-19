@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from 'react'
 import type { ContextSubscription, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { contextScopeId, sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import { forGrant, readContext } from '../../../lib/context-observation'
+import { forGrant, grantIdentity, readContext } from '../../../lib/context-observation'
 import { sourceKey } from '../../../lib/context-source'
 import { GrantSession } from './ContextHome'
 import { api } from '../../../lib/api'
@@ -18,13 +18,8 @@ type Listener = (id: string, outcome?: Outcome) => void
 const pending = new Set<string>()
 const readers = new Set<Listener>()
 
-function identity({ target, subscriptionId }: ContextSubscription) {
-  const { hostId, workspaceId, workspacePath } = target.expectedResource
-  return JSON.stringify([hostId, workspaceId, workspacePath, target.spaceId, target.zoneId, subscriptionId])
-}
-
 export async function changeDelivery(item: ContextSubscription) {
-  const id = identity(item)
+  const id = grantIdentity(item)
   if (pending.has(id)) return
   pending.add(id)
   for (const notify of readers) notify(id)
@@ -60,11 +55,12 @@ type Observation<M extends Inventory> = {
   changes: Map<string, DeliveryChange>
 }
 
-export function useDeliveryPage<M extends Inventory>(active: boolean, method: M, input: UserContextParamsMap[M], review = 0) {
+export function useDeliveryPage<M extends Inventory>(active: boolean, method: M, input: UserContextParamsMap[M],
+  { refreshKey = 0, progress = false }: { refreshKey?: number; progress?: boolean } = {}) {
   const writes = useContext(GrantSession)
   const [revision, refresh] = useState(0)
   const [result, show] = useState<Observation<M>>()
-  const scope = JSON.stringify([method, input, review])
+  const scope = JSON.stringify([method, input, refreshKey, progress])
   const reload = () => refresh(n => n + 1)
   const state = active && result?.scope === scope ? result : undefined
   useEffect(() => {
@@ -82,7 +78,7 @@ export function useDeliveryPage<M extends Inventory>(active: boolean, method: M,
       rows.clear()
       if (!page) return
       for (const item of members(page)) {
-        const id = identity(item)
+        const id = grantIdentity(item)
         rows.set(id, item)
         if (pending.has(id)) changes.set(id, 'saving')
       }
@@ -137,9 +133,12 @@ export function useDeliveryPage<M extends Inventory>(active: boolean, method: M,
     const release = readContext(change => {
       if (source && sourceKey(change.source) !== source) return false
       if (change.kind === 'subscription') return !matches || matches(change)
+      // Only the subscription and calendar progress views show a reviewed position.
+      if (change.kind === 'review') return progress && !!matches?.(change) &&
+        JSON.stringify([change.scopeId, change.subscriptionId])
       // A collection is shared by every Home reading the same source. Other
       // fields on a sharing row belong to that exact subscription or source.
-      if (method === 'context.ls' && change.kind !== 'collection') return false
+      if (method === 'context.ls' && (!progress || change.kind !== 'collection')) return false
       return 'subscriptionId' in change
         ? JSON.stringify([change.scopeId, change.subscriptionId]) : sourceKey(change.source)
     }, async current => {
@@ -147,9 +146,9 @@ export function useDeliveryPage<M extends Inventory>(active: boolean, method: M,
       early.clear()
       try {
         const value = await api.userContext.call(method, input)
-        const keys = members(value).map(row => sourceKey(row.source))
-        if ('items' in value) for (const { subscription } of value.items) {
-          keys.push(JSON.stringify([contextScopeId(subscription.target), subscription.subscriptionId]))
+        const keys: string[] = []
+        if (progress || 'items' in value) for (const row of members(value)) {
+          keys.push(sourceKey(row.source), JSON.stringify([contextScopeId(row.target), row.subscriptionId]))
         }
         if (!current(keys)) return
         page = value
@@ -187,6 +186,6 @@ export function useDeliveryPage<M extends Inventory>(active: boolean, method: M,
     key: state?.page ? JSON.stringify([scope, state.revision ?? revision]) : undefined,
     refreshing: !!state?.page && !settled,
     error: settled ? state.error : undefined, reload,
-    change: (item: ContextSubscription) => state?.changes.get(identity(item))
+    change: (item: ContextSubscription) => state?.changes.get(grantIdentity(item))
   }
 }

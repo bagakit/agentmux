@@ -25,6 +25,9 @@ export function useContextRead<M extends 'context.events' | 'context.read' | 'co
     const directory = method === 'context.sources' && !('source' in input && input.source)
     let source = 'source' in input && input.source ? sourceKey(input.source) : watch
     return readContext(saved || method === 'context.events' ? change => {
+      // An explicit cursor, including zero, is independent of the reviewed position.
+      if (change.kind === 'review') return method === 'context.events' && 'subscriptionId' in input &&
+        input.subscriptionId === change.subscriptionId && !('after' in input)
       if (change.kind === 'subscription' && 'subscriptionId' in input) return input.subscriptionId === change.subscriptionId
       if (directory && change.kind === 'collection') return sourceKey(change.source)
       if (source && source !== sourceKey(change.source)) return false

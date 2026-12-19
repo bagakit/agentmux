@@ -255,13 +255,13 @@ function MessageEditor({ destination, home, inventory, after, focused, review, r
   const session = useApprovals(destination)
   const { source: origin, current } = session
   const [cursor, move] = useState(focused ? null : after)
-  const other = useDeliveryPage(focused || cursor !== after, 'context.ls', { target: home.target, ...(cursor && { after: cursor }) }, review)
+  const other = useDeliveryPage(focused || cursor !== after, 'context.ls', { target: home.target, ...(cursor && { after: cursor }) }, { refreshKey: review })
   const { page: grants, error } = focused || cursor !== after ? other : inventory
   const options = grants?.subscriptions.filter(item =>
     item.active && item.subscriptionId !== destination.subscriptionId && (!item.scope || item.scope.read === 'full'))
   const listed = options?.find(item => item.subscriptionId === origin)
   const needsCheck = !!origin && !listed && !!(grants || error)
-  const exact = useDeliveryPage(needsCheck, 'context.ls', { target: home.target, subscriptionId: origin }, review)
+  const exact = useDeliveryPage(needsCheck, 'context.ls', { target: home.target, subscriptionId: origin }, { refreshKey: review })
   const candidate = needsCheck ? exact.page?.subscriptions.find(item => item.subscriptionId === origin &&
     item.active && (!item.scope || item.scope.read === 'full')) : listed
   const source = current?.origin && candidate && sourceKey(current.origin.source) !== sourceKey(candidate.source) ? undefined : candidate

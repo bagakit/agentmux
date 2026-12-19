@@ -263,7 +263,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
   const focus = cleared === navigationRequest ? undefined : selectedSubscription(navigationRequest?.field, home.target)
   const inventory = useDeliveryPage(active, 'context.ls', {
     target: home.target, ...(focus ? { subscriptionId: focus } : after && { after })
-  })
+  }, { progress: !access })
   const { page, displayPage, refreshing, key: pageKey, error, reload, change } = inventory
   const discovery = useHumanConnectors(active && access && !home.archived)
   const operations = useSubscriptionOperations(writes)
