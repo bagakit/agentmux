@@ -1208,11 +1208,14 @@ function directSteerInputKey(sessionId: string, entry: AgentSteerQueueEntry) {
 }
 
 /** The active Session owns its draft. The frozen input (possibly from its prior Run) owns Stop. */
-export function agentSteerImageDraftRef(control: AgentSessionControl | undefined, entry: AgentSteerQueueEntry) {
+export function agentSteerImageDraftRef(control: AgentSessionControl | undefined, entry: AgentSteerQueueEntry, member?: SpaceMountMemberTarget) {
   const receipt = entry.inputReceipt, route = entry.directInputControl
-  if (!entry.inputImages?.length || !control || !route || entry.originalMember || entry.mainThread || entry.origin !== 'manual' ||
+  if (!entry.inputImages?.length || !control || !route || entry.mainThread || entry.origin !== 'manual' ||
       entry.archived || entry.movedToDraft || entry.browserInput || entry.resumeInputIntent ||
       control.hostId !== route.hostId || control.agentSessionId !== route.agentSessionId ||
+      (member ? !entry.originalMember || !sameMemberAdmission(member, entry.originalMember) ||
+        member.target.expectedRun.runId !== control.run.runId || entry.inputImages.some(image => !spaceMemberUploadOwnerMatches(member.target, image.upload))
+        : !!entry.originalMember) ||
       !receipt || receipt.persistence !== 'confirmed' || receipt.admission !== null || receipt.admissionFailure ||
       receipt.nativeAdoption?.state === 'observed' || !dequal(receipt.key, directSteerInputKey(control.agentSessionId, entry)) ||
       !dequal(receipt.ref.key, receipt.key) || !dequal(receipt.ref, receipt.control.ref)) return
@@ -1296,6 +1299,28 @@ function memberQueueReader(owner: string, member: SpaceMountMemberTarget) {
   for (const reader of memberQueueReaders.get(owner) ?? []) {
     if (dequal(reader.target, member) && reader.current()?.kind === 'agent') return reader
   }
+}
+
+function sameMemberAdmission(left: SpaceMountMemberTarget, right: SpaceMountMemberTarget) {
+  const { expectedRun: _leftRun, ...original } = left.target
+  const { expectedRun: _rightRun, ...selected } = right.target
+  return left.hostId === right.hostId && !!original.expectedAdmission && dequal(original, selected)
+}
+
+function currentMemberSession(owner: string, entry: AgentSteerQueueEntry, runId?: string) {
+  const original = entry.originalMember, control = entry.directInputControl
+  if (!original || !control || original.target.agentSessionId !== control.agentSessionId ||
+      original.target.expectedRun.runId !== control.run.runId) return
+  let selected: { member: SpaceMountMemberTarget; session: MembershipAgent } | undefined
+  for (const reader of memberQueueReaders.get(owner) ?? []) {
+    if (!sameMemberAdmission(original, reader.target)) continue
+    const session = reader.current()
+    if (session?.kind !== 'agent' || session.control.hostId !== control.hostId ||
+        !memberSessionMatches(owner, reader.target, session) || runId && session.control.run.runId !== runId) continue
+    if (selected && !dequal(selected.member, reader.target)) return
+    selected = { member: reader.target, session }
+  }
+  return selected
 }
 
 function memberSessionMatches(owner: string, member: SpaceMountMemberTarget, session: AgentSteerSession) {
@@ -16268,7 +16293,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   async moveQueuedAgentSteerToDraft(sessionId, operationId, expectedText, expectedRunId, moteDraftKey, imageWait) {
     const readOriginal = (state: ReturnType<typeof get>) => {
       const queue = state.agentSteerQueues[sessionId], entry = queue?.find(item => item.operationId === operationId)
-      const session = uniqueSessionPresentation(state.sessions, sessionId)
+      const member = entry?.originalMember && currentMemberSession(sessionId, entry, expectedRunId)
+      const session = entry?.originalMember ? member?.session : uniqueSessionPresentation(state.sessions, sessionId)
       if (!entry || entry.text !== expectedText ||
           !imageWait && entry.errorCode !== 'AGENT_PROMPT_CONDITION_CHANGED' && !entry.movedToDraft) {
         throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The original message changed or is unavailable. Read its current record before moving it to the draft.')
@@ -16280,11 +16306,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This message was archived without moving its text. Read the original archive before composing another message.')
       }
       const origin = entry.resumeInputIntent?.control ?? entry.directInputControl
-      const destinationMatches = origin
+      const destinationMatches = entry.originalMember ? Boolean(member && !moteDraftKey) : origin
         ? selectedAgentSession(state.sessions, { presentationSessionId: sessionId, hostId: origin.hostId, sessionId: origin.agentSessionId }) === session
         : session?.kind === 'agent' && session.control.agentSessionId === sessionId && session.hostId === session.control.hostId
       if (session?.kind !== 'agent' || !destinationMatches || session.control.run.runId !== expectedRunId ||
-          (imageWait ? !dequal(agentSteerImageDraftRef(session.control, entry), imageWait) : !matchesDraftSource(session, entry))) {
+          (imageWait ? !dequal(agentSteerImageDraftRef(session.control, entry, member?.member), imageWait) : !matchesDraftSource(session, entry))) {
         throw controlFailure('STALE_AGENT_SESSION', '未能核对原消息和当前草稿的归属。两者均已保留，请重新打开原消息核对。', {
           detail: JSON.stringify({ action: 'move-to-draft', operationId, sessionId, expectedRunId, originalRunId: origin?.run.runId ?? entry.runId,
             currentRunId: session?.kind === 'agent' ? session.control.run.runId : null,
@@ -16508,7 +16534,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   async sendQueuedAgentSteer(sessionId, operationId) {
     let entry = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)
-    const session = steerSession(get(), sessionId, entry)
+    let session = steerSession(get(), sessionId, entry)
     if (entry?.resumeInputIntent && !entry.archived && !entry.resumeInputReceipt && session?.kind === 'agent') {
       const delivery = originalResumeInputDelivery(originalResumeInputOperation(session.control, session.continuityOperations, entry))
       if (delivery) {
@@ -16525,6 +16551,23 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const current = manualSteerAttempts.get(JSON.stringify([sessionId, operationId]))
       if (current && entry.directInputBinding && !entry.archived && !entry.inputReceipt) current.wakeRequested = true
       return confirmedResumeInputDelivery(entry.resumeInputReceipt) ? 'submitted' : 'unconfirmed'
+    }
+    if (entry?.originalMember && entry.origin === 'manual' && entry.freshComposerIntent && !entry.archived &&
+        !entry.mainThread && !entry.resumeInputIntent && !entry.recoveredSourceInput && !entry.reaction &&
+        !entry.browserRecipient && !entry.browserInput && !entry.directInputBinding && !entry.inputIntakeStarted &&
+        !entry.inputReceipt && entry.promptCondition === null && entry.errorCode !== 'AGENT_PROMPT_CONDITION_CHANGED') {
+      const current = currentMemberSession(sessionId, entry)
+      if (current?.session.processState === 'running' && current.session.control.run.runId !== entry.runId) {
+        const original = entry
+        const rebound = { ...original, originalMember: structuredClone(current.member), directInputControl: structuredClone(current.session.control),
+          runId: current.session.control.run.runId }
+        set(state => ({ agentSteerQueues: { ...state.agentSteerQueues, [sessionId]:
+          projectSteer(state.agentSteerQueues[sessionId]!, operationId, item => item === original ? rebound : item) } }))
+        if (findSteer(get().agentSteerQueues[sessionId], operationId) !== rebound) throw controlFailure(
+          'CONTROL_REQUEST_CONFLICT', 'The original queued message changed before the new Run was selected.')
+        entry = rebound
+        session = current.session
+      }
     }
     if (entry) {
       const original = entry

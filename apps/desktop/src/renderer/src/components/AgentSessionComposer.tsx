@@ -715,7 +715,7 @@ export function AgentSessionComposer({
     const original = entry.directInputControl ?? entry.resumeInputIntent?.control ?? entry.browserRecipient ?? entry.mainThreadTerminal ?? control
     const localPastedImages = !source && !entry.originalMember && original?.hostId === 'local'
     const storageWait = agentInputIntakeWait(ownerKey, entry)
-    const imageWait = !source && agentSteerImageDraftRef(control, entry)
+    const imageWait = agentSteerImageDraftRef(control, entry, source?.target)
     const recoveryNotSent = originalMoteRecoveryNotSent(control, continuityOperations, entry)
     const immediateSend = capabilities !== undefined && agentSteerExecution(entry, capabilities) === 'immediate'
     return {
