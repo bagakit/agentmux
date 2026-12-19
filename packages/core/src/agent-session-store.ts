@@ -1,6 +1,6 @@
 import { assertExecutorTurnIntent, assignExecutorTurn, executorActivityReader, executorCreationSessionId, MemoryExecutorTurns,
   type ExecutorActivity, type ExecutorCreationIntent, type ExecutorScope, type ExecutorTurnRequest, type ExecutorTurn } from './executor-rotation.js'
-import { activityLookup, retainTaskEvidence, type StoredActivityCommit } from './session-directory-time.js'
+import { activityLookup, retainTaskEvidence, retiredActivity, type StoredActivityCommit } from './session-directory-time.js'
 import { readDirectoryRows, projectDirectoryRows, directoryPromptTitle } from './session-directory-store.js'
 import type { AgentSessionDirectoryEntry } from './session-directory.js'
 import { CapturedFrameMaintenance } from './captured-frame-maintenance.js'
@@ -1118,6 +1118,8 @@ function activityCommit(value: unknown, agentSessionId: string): AgentActivityCo
   }
   if (typeof source.legacyPredecessorId === 'string' && source.legacyPredecessorId.trim())
     commit.legacyPredecessorId = source.legacyPredecessorId
+  if (Array.isArray(source.retiredTaskKeys) && source.retiredTaskKeys.length <= 2 && source.retiredTaskKeys.every(key => typeof key === 'string'))
+    commit.retiredTaskKeys = [...source.retiredTaskKeys]
   return commit
 }
 
@@ -3089,7 +3091,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
             ...(previous.executorInvocation === undefined ? {} : { executorInvocation: structuredClone(previous.executorInvocation) }),
             continuityControlReceipts: continuityControlReceipts(previous),
             ...retainedGoalApprovals(previous),
-            ...(previous.activityCommit ? { activityCommit: previous.activityCommit } : {}),
+            ...retiredActivity(previous, (id, key) => this.timelines.get(id)?.heads.get(key)?.item),
             ...(stopRecord ? { stop: stopRecord } : {})
           }])
         : this.retiredAgentSessions,
@@ -4952,7 +4954,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
             ...(previous.executorInvocation === undefined ? {} : { executorInvocation: structuredClone(previous.executorInvocation) }),
       continuityControlReceipts: continuityControlReceipts(previous),
       ...retainedGoalApprovals(previous),
-      ...(previous.activityCommit ? { activityCommit: previous.activityCommit } : {}),
+      ...retiredActivity(previous, activityLookup(db)),
       ...(record ? { stop: record } : {})
     })
     db.prepare('INSERT INTO retired_sessions (id, json) VALUES (?, ?)').run(id, JSON.stringify(retired))

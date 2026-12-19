@@ -40,13 +40,16 @@ export function readDirectoryRows(db: DatabaseSync, hostId: string): AgentSessio
   const query = db.prepare(`WITH directory AS (
     SELECT id, 'active' AS state, json_extract(json,'$.providerId') AS providerId,
       json_extract(json,'$.executorId') AS executorId, json_extract(json,'$.workspacePath') AS workspacePath,
-      json_object('agentSessionId', json_extract(json,'$.agentSessionId'), 'run', json_extract(json,'$.run'),
+      json_object('agentSessionId', json_extract(json,'$.agentSessionId'), 'hostId', $host, 'run', json_extract(json,'$.run'),
+        'reopenedFrom', json_extract(json,'$.reopenedFrom'),
         'retiredRuns', json_extract(json,'$.retiredRuns'), 'semanticStatus', json_extract(json,'$.semanticStatus'),
         'activityCommit', json_extract(json,'$.activityCommit'), 'nativeHandle', json_extract(json,'$.nativeHandle'),
         'nativeBinding', json_extract(json,'$.nativeBinding'), 'nativeSourceObservation', json_extract(json,'$.nativeSourceObservation')) AS activity
       FROM sessions WHERE json_extract(json,'$.hostId')=$host
     UNION ALL SELECT id, 'retired', json_extract(json,'$.history.providerId'),
-      json_extract(json,'$.history.executorId'), json_extract(json,'$.history.workspacePath'), NULL
+      json_extract(json,'$.history.executorId'), json_extract(json,'$.history.workspacePath'),
+      json_object('agentSessionId', json_extract(json,'$.agentSessionId'), 'hostId', $host, 'run', json_extract(json,'$.run'),
+        'activityCommit', json_extract(json,'$.activityCommit'))
       FROM retired_sessions r WHERE json_extract(json,'$.hostId')=$host
         AND json_extract(json,'$.recordDeletion') IS NULL AND json_type(json,'$.history')='object'
         AND NOT EXISTS (SELECT 1 FROM sessions WHERE id=r.id)
@@ -80,7 +83,7 @@ export function projectDirectoryRows(hostId: string, active: Iterable<AgentMuxSt
   }
   for (const session of retired) {
     if (session.hostId === hostId && !activeIds.has(session.agentSessionId) && !session.recordDeletion && session.history)
-      add(session.agentSessionId, 'retired', session.history)
+      add(session.agentSessionId, 'retired', session.history, retainedTime(session, now, lookup))
   }
   return entries
 }
