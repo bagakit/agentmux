@@ -130,7 +130,7 @@ export async function performAgentContinuity(
   if (current && retirement) throw new AgentMuxError('Session is both active and retired.', 'INVALID_AGENT_SESSION_STORE')
   if (current && !original.archivedObservation) {
     await ports.sessions.resolveRawAgentSession(input.agentSessionId)
-    current = await ports.sessions.registry.refresh(input.agentSessionId, current.run)
+    current = await ports.sessions.registry.refresh(input.agentSessionId, input.input ? undefined : current.run)
     ports.connection.assertConnectionEpoch(epoch)
     if (!current.continuityOperations?.[input.operationId] && ports.sessions.store.readMetadataForContinuity &&
         (original.session?.continuityOperations?.[input.operationId] || original.session?.updatedAt !== current.updatedAt ||
@@ -479,6 +479,12 @@ export async function performAgentContinuity(
       ...(saved?.resumedInterruption ? { resumedInterruption: saved.resumedInterruption,
         interruptedWorking: saved.interruptedWorking, ...(saved.recoveryInputs ? { recoveryInputs: saved.recoveryInputs } : {}) } : {}) }
   }
+  const supersededBeforeStart = async (error: unknown) => {
+    if (!input.input || prior || !current || !sameRun(current.run, input.expectedRun) ||
+        !(error instanceof AgentMuxError) || error.code !== 'STALE_AGENT_SESSION') return false
+    const stored = await ports.sessions.store.readMetadata(input.agentSessionId)
+    return !!stored && !sameRun(stored.run, input.expectedRun)
+  }
   const record = async (result: AgentMuxAgentContinuityResult, reason?: string): Promise<AgentMuxAgentContinuityResult> => {
     let absenceChanged = false
     let reusedObservation: AgentMuxContinuityOperation | undefined
@@ -592,17 +598,16 @@ export async function performAgentContinuity(
                 : { ...latest.supervision, phase: result.nextActionAt === undefined ? 'paused' as const : 'observing' as const,
                   observedAt: now, reason: result.reason }
               : latest?.supervision ?? receipt.supervision
-          return { ...retainExecutor(value),
-          continuity: { ...structuredClone(receipt), ...resumedFacts(value), ...(value.continuityOperations?.[receipt.operationId]?.recoveryDelivery
-            ? { recoveryDelivery: value.continuityOperations[receipt.operationId]!.recoveryDelivery! } : {}),
-            ...(originalLaunch(value) ? { launchInput: originalLaunch(value)! } : {}),
-            ...(originalMessage(value) ? { messageInput: originalMessage(value)! } : {}),
-            ...(supervision ? { supervision } : {}) },
-          continuityOperations: { ...value.continuityOperations, [receipt.operationId]: { ...structuredClone(receipt), ...resumedFacts(value),
-            ...(value.continuityOperations?.[receipt.operationId]?.recoveryDelivery ? { recoveryDelivery: value.continuityOperations[receipt.operationId]!.recoveryDelivery! } : {}),
-            ...(originalLaunch(value) ? { launchInput: originalLaunch(value)! } : {}),
-            ...(originalMessage(value) ? { messageInput: originalMessage(value)! } : {}),
-            ...(supervision ? { supervision } : {}) } } }
+          const supersededInput = result.kind === 'conflict' && result.reason === 'session-run-changed' &&
+            receipt.launchInput && !sameRun(value.run, receipt.previousRun)
+          if (supersededInput && latest) return value
+          const launchInput = originalLaunch(value), messageInput = originalMessage(value)
+          const next = { ...structuredClone(receipt), ...resumedFacts(value),
+            ...(latest?.recoveryDelivery ? { recoveryDelivery: latest.recoveryDelivery } : {}),
+            ...(launchInput ? { launchInput } : {}), ...(messageInput ? { messageInput } : {}),
+            ...(supervision ? { supervision } : {}) }
+          return { ...retainExecutor(value), ...(supersededInput ? {} : { continuity: next }),
+            continuityOperations: { ...value.continuityOperations, [receipt.operationId]: next } }
         })
         startupObservation = undefined
         retainedIdleBasis = undefined
@@ -610,6 +615,8 @@ export async function performAgentContinuity(
         if (!absenceChanged && !reusedObservation) ports.events.publishSession(current)
       } catch (error) {
         reusedObservation = undefined
+        if (receipt.launchInput?.state === 'prepared' && !receipt.launchInput.launchPlan &&
+            await supersededBeforeStart(error)) return performAgentContinuity(context, input, intentOperationId, inputContextSource, captured)
         if (error instanceof AgentMuxError && ['AGENT_PROMPT_OPERATION_CONFLICT', 'AGENT_CONTINUITY_EXECUTOR_CONFLICT', 'AGENT_CONTINUITY_SUPERSEDED'].includes(error.code)) throw error
         if (result.kind === 'unavailable' && result.reason === 'native-conversation-absent' && error instanceof AgentMuxError && error.code === 'STALE_AGENT_SESSION') {
           // A rejected Store fence cannot certify absence from this old Session snapshot.
@@ -1079,7 +1086,7 @@ export async function performAgentContinuity(
       attemptLimit: receipt.supervision?.attemptLimit ?? Math.min(Number.MAX_SAFE_INTEGER, 1 + policy.retryMaxAttempts), observedAt: now, reason: 'start-pending' }
     // Persist admission before the first irreversible start. This does not acquire a lifecycle lease.
     await assertPolicyLifecycle()
-    current = await ports.sessions.updateExactAgentSession(input.agentSessionId, input.expectedRun, value => {
+    const admitStart = () => ports.sessions.updateExactAgentSession(input.agentSessionId, input.expectedRun, value => {
       assertStartupObservation(value)
       if (dependency !== undefined) {
         assertStartupStartState(value)
@@ -1127,6 +1134,12 @@ export async function performAgentContinuity(
       }
       return { ...retainExecutor(value), continuity: original, continuityOperations }
     }, standing?.intentId)
+    try {
+      current = await admitStart()
+    } catch (error) {
+      if (!await supersededBeforeStart(error)) throw error
+      return performAgentContinuity(context, input, intentOperationId, inputContextSource, captured)
+    }
     startupObservation = undefined
     retainedIdleBasis = undefined
     reevaluatedPolicy = undefined // The new operation now owns its separately admitted lifecycle.
