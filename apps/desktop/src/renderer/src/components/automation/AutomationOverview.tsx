@@ -17,8 +17,16 @@ import { AgentTarget, agentLabels, agentReference, useAutomationAgents } from '.
 import { CreateArrangement } from './CreateArrangement'
 import { automationOrigin, automationSession, useAutomationDirectory } from './use-automation-directory'
 
+function matchesDestination(row: Row, record: ContinuousProgressLoop) {
+  const hostId = record.hostId === 'local' ? row.ref.hostId : record.hostId
+  if (row.targetHostId !== undefined && hostId !== row.targetHostId) return false
+  if (record.moteWork) return row.target.kind === 'mote' && row.target.id === automationHomeRef(record.moteWork.mote.spaceId)
+  if (record.targetAgentId) return row.target.kind === 'agent' && row.target.id === record.targetAgentId
+  return row.target.kind === 'legacy' && row.target.id === record.agentSessionId
+}
+
 function OriginalSchedule({ row, scheduleId }: { row: Row; scheduleId: string }) {
-  const [record, set] = useState<ContinuousProgressLoop>()
+  const [record, set] = useState<ContinuousProgressLoop | null>()
   const [issue, fail] = useState('')
   const owner = row.ref.hostId
   useEffect(() => {
@@ -29,15 +37,13 @@ function OriginalSchedule({ row, scheduleId }: { row: Row; scheduleId: string })
       return
     }
     void api.schedule.inspect({ scheduleId }, source).then(({ schedule }) => {
-      if (!live) return
-      if (!schedule || schedule.loopId !== scheduleId ||
-        (row.target.kind === 'agent' && row.target.id !== schedule.targetAgentId) ||
-        (row.target.kind === 'mote' && (!schedule.moteWork || row.target.id !== automationHomeRef(schedule.moteWork.mote.spaceId)))) fail('The original schedule is unconfirmed. Refresh the original Host.')
-      else set(schedule)
+      if (live) set(schedule)
     }, error => { if (live) fail(presentError(error)) })
     return () => { live = false }
-  }, [scheduleId, owner, row.ref, row.target])
-  if (!record) return <p role="status">{issue || 'Checking the original schedule…'}</p>
+  }, [scheduleId, owner, row.ref])
+  if (record === undefined) return <p role="status">{issue || 'Checking the original schedule…'}</p>
+  if (!record || record.loopId !== scheduleId || !matchesDestination(row, record))
+    return <p role="status">The original schedule or its destination is unconfirmed. Refresh the original Host and select the rule again.</p>
   if (owner !== 'local' || record.managedSource || record.taskSource?.kind === 'goal') return <>
     <p className="continuous-progress-control__prompt">{record.prompt}</p>
     <p role="note">{record.managedSource ? 'Manage this heartbeat in the original Mote.' :
@@ -141,7 +147,7 @@ export function AutomationOverview({ onClose, onBack, onOpenHooks }: {
               <Dialog.Close className="automation-button">Back</Dialog.Close></header>
             <div className="automation-window__body">
               {editor === 'create' ? <CreateArrangement
-                initialAgent={destination?.target.kind === 'agent' && destination.ref.hostId === 'local' && destination.ref.kind !== 'event'
+                initialAgent={destination?.target.kind === 'agent' && destination.ref.hostId === 'local' && destination.currentAgentSessionId
                   ? automationSession(useAppStore.getState().sessions, destination) : undefined}
                 initialHome={destination?.target.kind === 'mote' ? exactHome(homes, destination)?.id : undefined}
                 onSaved={() => { showSaved('Message scheduled.'); open(undefined) }}
