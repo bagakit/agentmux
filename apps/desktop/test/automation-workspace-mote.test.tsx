@@ -367,7 +367,7 @@ it.each(['selection', 'preview', 'checkpoint', 'exclusion-save-failure', 'rename
     const entries = parseBatchJournal(saved)
     const batch = entries.at(-1)!
     const peer = batch.groups.find(group => group.hostId === 'peer')!
-    expect(peer.request).toBeUndefined()
+    expect(peer).not.toHaveProperty('request')
     expect(peer.selected[0]).toMatchObject({ excluded: 'host-changed' })
     expect(peer.selected[0]).not.toHaveProperty('operationId')
     const restored = createAutomationBatches(api.automation.workspace, { load: async () => entries, save: vi.fn() }, vi.fn())

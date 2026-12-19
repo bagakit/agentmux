@@ -167,6 +167,54 @@ it.each(['before write', 'after replace'])('retires only an unsent batch from th
   expect(call.mock.calls.filter(([, method]) => method === 'automation.batch.apply')).toHaveLength(1)
 })
 
+it('checks a full page of original operations after reopening without persisting a replayable request', async () => {
+  let raw: string | null = null
+  const submitted: BatchApply[] = []
+  const call = vi.fn(async (_host: string, method: string, input: BatchPreview | BatchApply) => {
+    if ('action' in input) return ready(input)
+    if ('planId' in input) {
+      expect(raw).toContain(input.items.at(-1)!.operationId)
+      submitted.push(input)
+      throw Error('Lost response')
+    }
+    expect(method).toBe('automation.batch.inspect')
+    const original = submitted[0]!
+    expect(input).toEqual({ batchId: original.batchId })
+    return { hostId: 'local', batchId: original.batchId, items: original.items.map(item => ({ ...item, status: 'confirmed' })) }
+  })
+  const open = () => createAutomationBatches(call as unknown as Call, {
+    load: async () => parseBatchJournal(raw), save: async entries => { raw = JSON.stringify(entries) }
+  }, vi.fn())
+  const rows = Array.from({ length: 100 }, (_, index): Row => ({ ...localRule,
+    ref: { hostId: 'local', kind: 'schedule', scheduleId: 'rule-' + index } }))
+  const { controller } = open()
+  const plan = await controller.preview('pause', rows)
+  await controller.apply(plan)
+  const saved = JSON.parse(String(raw))
+  const group = saved[0].groups[0]
+  const request = submitted[0]!
+  const compactBytes = Buffer.byteLength(String(raw))
+  const compact = { hostId: group.hostId, selected: group.selected }
+  saved[0].groups[0] = compact
+  const reduced = JSON.stringify(saved)
+  const legacy = JSON.stringify([{ ...saved[0], groups: [{ ...compact, request }] }])
+  for (const source of [reduced, legacy]) {
+    raw = source
+    const restored = open()
+    const [history] = await restored.restore(rows)
+    expect(history?.items.filter(item => item.status === 'unknown')).toHaveLength(rows.length)
+    const receipt = await restored.controller.inspect(plan.id)
+    expect(receipt.items.filter(item => item.status === 'confirmed')).toHaveLength(rows.length)
+    expect(raw).not.toContain('"planId"')
+  }
+  expect(submitted).toHaveLength(1)
+  expect(group).not.toHaveProperty('request')
+  expect(compactBytes).toBeLessThanOrEqual(Buffer.byteLength(legacy) - Buffer.byteLength(JSON.stringify(request)))
+  expect(() => parseBatchJournal(legacy.replace(request.items[0]!.operationId, 'different'))).toThrow()
+  expect(() => parseBatchJournal(reduced.replace(request.items[0]!.operationId, request.items[1]!.operationId))).toThrow()
+  expect(() => parseBatchJournal(reduced.replace(request.items[0]!.operationId, ' '))).toThrow()
+})
+
 it('bounds settled history across cold starts without evicting pending or unknown keys', async () => {
   let raw: string | null = null
   const submitted = new Map<string, BatchApply>()
