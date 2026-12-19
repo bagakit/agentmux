@@ -34,6 +34,7 @@ const directory = vi.fn<(input: UserContextParamsMap['context.sources']) => Prom
 const history = vi.fn<(input: UserContextParamsMap['context.history']) => Promise<History>>()
 const search = vi.fn<(input: UserContextParamsMap['context.search']) => Promise<Page>>()
 const item = vi.fn<(input: UserContextParamsMap['context.item']) => Promise<UserContextResultMap['context.item']>>()
+const resource = vi.fn<(input: UserContextParamsMap['context.resource']) => Promise<UserContextResultMap['context.resource']>>()
 
 const region = () => dom.container.querySelector<HTMLElement>('[aria-label="Search all saved chats"]')!
 const results = () => region().querySelector<HTMLElement>('[aria-label="Message search results"]')!
@@ -80,6 +81,7 @@ beforeEach(() => {
     ? { sources: [elsewhere], next: null } : { sources: [saved], next: first })
   history.mockReset().mockImplementation(async ({ source }) => ({ source, next: null, events: [message] }))
   item.mockReset()
+  resource.mockReset()
   search.mockReset().mockResolvedValue(result)
   vi.spyOn(api.userContext, 'call').mockImplementation(async <Method extends DesktopContextMethod,>(
     method: Method, input: UserContextParamsMap[Method]
@@ -89,6 +91,7 @@ beforeEach(() => {
     if (method === 'context.search') return await search(input as UserContextParamsMap['context.search']) as UserContextResultMap[Method]
     if (method === 'context.history') return await history(input as UserContextParamsMap['context.history']) as UserContextResultMap[Method]
     if (method === 'context.item') return await item(input as UserContextParamsMap['context.item']) as UserContextResultMap[Method]
+    if (method === 'context.resource') return await resource(input as UserContextParamsMap['context.resource']) as UserContextResultMap[Method]
     throw Error('Unexpected operation ' + method)
   })
 })
@@ -293,6 +296,62 @@ it('appends same-time hits, preserves the old page across rejected cursors and r
   expect(matches()).toHaveLength(1)
   expect(matches()[0]?.textContent).toContain('team-a')
   expect(status()).toContain('7 checked')
+})
+
+it.each(['body', 'link'] as const)('reveals only the located folded %s without filtering the chat or using the new draft', async field => {
+  const term = field === 'body' ? '海报' : 'poster'
+  const folded = { ...message, parts: [
+    { kind: 'text', text: '计划', style: { role: 'title' }, disclosure: { expanded: false, size: 2 } },
+    { kind: 'text', format: 'markdown', text: '海**报**' },
+    { kind: 'link', text: '原图', href: 'https://example.org/poster' }
+  ] } satisfies History['events'][number]
+  search.mockResolvedValue({ ...result, items: [{ ...hit, field, snippet: term, start: 0, length: term.length }] })
+  history.mockResolvedValue({ source: second, next: null, events: [folded, { ...folded, sequence: 15, id: 'other' }] })
+  await openSearch()
+  await type(keywords, term)
+  await submit()
+  await type(keywords, '草稿')
+  await dom.click('.hi-hit')
+  const log = region().querySelector('.hi-log')!
+  expect(log.querySelectorAll('[role=article]')).toHaveLength(2)
+  expect(log.querySelector('[data-selected=true] details[open] [role=link]')?.textContent).toBe('原图')
+  expect(log.querySelector('[data-selected=false] details[open]')).toBeNull()
+  if (field === 'body') expect([...log.querySelectorAll('mark')].map(mark => mark.textContent).join('')).toBe(term)
+  expect(input('Search loaded messages').value).toBe('')
+  expect(resource).not.toHaveBeenCalled()
+  await click('Back to saved results')
+  expect(input(keywords).value).toBe('草稿')
+})
+
+it.each([
+  [first, 'CONTROL_PERMISSION_DENIED', true],
+  [first, 'CONTROL_UNAVAILABLE', false],
+  [second, 'CONTROL_PERMISSION_DENIED', false]
+] as const)('shares attachment withdrawal only for the exact source and definitive refusal %o %s', async (source, code, retired) => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:original')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  directory.mockResolvedValue({ sources: [saved, elsewhere].map(({ canPreviewImages: _, ...row }) => row), next: null })
+  history.mockImplementation(async ({ source }) => ({ source, next: null, events: [
+    { ...message, resources: ['photo'], parts: [{ kind: 'image', resourceId: 'photo', name: 'poster.png' }] }
+  ] }))
+  resource.mockResolvedValueOnce({ source: first, sequence: 17, resourceId: 'photo', mimeType: 'image/png', base64: 'QWJj' })
+    .mockRejectedValueOnce(Object.assign(Error('Cannot read attachment'), { code }))
+  search.mockResolvedValue({ ...result, items: [{ ...hit, ref: { source, sequence: 17 } }] })
+  await dom.render(<HumanContextSurface />)
+  await dom.click('.hi-row')
+  await dom.click('.hi-room .hi-resource [aria-expanded]')
+  expect(dom.container.querySelector('.hi-room .hi-resource img')).not.toBeNull()
+  await click('Search all saved messages')
+  await type(keywords, '海报')
+  await submit()
+  await dom.click('.hi-hit')
+  expect(resource).toHaveBeenCalledTimes(1)
+  await dom.click('.hi-across [aria-label="Save poster.png"]')
+  expect(resource).toHaveBeenLastCalledWith({ source, sequence: 17, resourceId: 'photo' })
+  await click('Back to saved results')
+  await dom.click('.hi-across [aria-label="Back to chat"]')
+  expect(!!dom.container.querySelector('.hi-room .hi-resource img')).toBe(!retired)
+  expect(revoke.mock.calls.flat()).toEqual(retired ? ['blob:original'] : [])
 })
 
 it('opens an unloaded namesake at the exact version once, then restores the selected hit, scroll, filters and focus', async ({ onTestFinished }) => {
