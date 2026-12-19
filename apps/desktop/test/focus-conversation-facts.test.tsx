@@ -8,6 +8,7 @@ import { conversationRevision, projectConversationSummary } from '@agentmux/core
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { useAppStore } from '../src/renderer/src/store'
 import { createFocusProjectionSelector, createWorkspaceAgentContextsSelector } from '../src/renderer/src/lib/focus-context'
+import { compactCapturedTimeline } from '../src/renderer/src/lib/captured-timeline-presentation'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import type { RendererAgentTimelineSnapshot } from '../src/renderer/src/lib/session-state'
 
@@ -182,6 +183,25 @@ it('captures Core items and stream identities independently of the Timeline wrap
   accepted.stream = { ...accepted.stream, sequence: 2, positions: [{ ...accepted.stream.positions[0]!, sequence: 2 }] }
   select({ ...original, timelines: { [session.id]: { ...accepted } } })
   expect(project).toHaveBeenCalledTimes(1)
+})
+
+it.each(['completed', 'interrupted', 'failed'] as const)('keeps a %s turn in its original Focus group across body release and restore', outcome => {
+  const accepted = timeline(session.id, 'A long response '.repeat(500))
+  const turnOutcome = outcome === 'failed'
+    ? { status: outcome, failure: { code: 'failure', message: 'Failed', recovery: 'Retry', nativeTurnId: 'turn' } }
+    : { status: outcome }
+  accepted.items[0]!.turnOutcome = turnOutcome
+  const original = input(accepted)
+  original.sessions = [{ ...session, status: { ...session.status, state: 'done' } }]
+  const compact = compactCapturedTimeline(accepted, session.workspacePath)
+  expect(compact.items[0]).not.toHaveProperty('content')
+  const select = createFocusProjectionSelector()
+  for (const snapshot of [accepted, compact, structuredClone(accepted)]) {
+    const row = select({ ...original, timelines: { [session.id]: snapshot } }).contexts[0]!
+    expect(row.recap?.text).toContain('A long response')
+    expect(row.bucket).toBe(outcome === 'completed' ? 'results' : 'idle')
+    expect(row.lastCompletedAt).toBeUndefined()
+  }
 })
 
 it('invalidates independently captured revision and source facts even if the input object is reused', () => {

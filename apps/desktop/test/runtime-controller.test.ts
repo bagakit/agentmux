@@ -451,6 +451,7 @@ it('projects committed large assistant appends by each original Desktop window d
       const commit = await retained.applyTimelineMutation({ type: 'append', agentSessionId: session.agentSessionId, item: {
         id: `preview-${index}`, agentSessionId: session.agentSessionId, kind: 'assistant_message', status: 'complete',
         source: 'native-hook', title: 'Original assistant reply', content: body,
+        ...(index === 0 ? { turnOutcome: { status: 'interrupted' as const } } : {}),
         createdAt: index + 1, updatedAt: index + 1
       } })
       publisher.publishTimeline(commit, { source: 'native-hook', observedAt: index + 1, run: session.run }, 'local')
@@ -463,6 +464,7 @@ it('projects committed large assistant appends by each original Desktop window d
       readerBytes += Buffer.byteLength(JSON.stringify(raw))
       previewBytes += Buffer.byteLength(JSON.stringify(preview))
       projected = projectRuntimeEvent(projected, preview, () => false).state
+      if (index === 0) expect(projected.timelines[session.agentSessionId]?.items[0]?.turnOutcome).toEqual({ status: 'interrupted' })
       expect(preview.event.position).toEqual(commit.position)
     }
     expect(readerBytes).toBeGreaterThan(1024 * 1024)
