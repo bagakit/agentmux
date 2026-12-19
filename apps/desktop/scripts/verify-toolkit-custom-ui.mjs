@@ -68,7 +68,7 @@ export async function verifyToolkitCustomUi({ root, mode }) {
       const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, dirname(file))
       assert.equal(parsed.errors.length, 0)
       const program = ts.createProgram(parsed.fileNames, parsed.options), checker = program.getTypeChecker(), edges = []
-      const jsxTargets = ['ToolkitStatusBar', 'SettingsPanel', 'ToolkitSettingsPane', 'ToolkitToolEditor', 'ToolkitPopover', 'UserToolkitResult', 'PerformancePanel']
+      const jsxTargets = ['ToolkitStatusBar', 'SettingsPanel', 'CustomToolkitSettingsPane', 'ToolkitToolEditor', 'ToolkitPopover', 'UserToolkitResult', 'PerformancePanel']
       const calls = ['useToolkitDrafts', 'useToolkitScriptObservation', 'markWindowOverlayDismissal', 'wasWindowOverlayDismissed',
         'ToolkitDesktopApi.add', 'ToolkitDesktopApi.update', 'ToolkitDesktopApi.remove', 'ToolkitDesktopApi.get', 'ToolkitDesktopApi.run', 'ToolkitDesktopApi.stop', 'ToolkitDesktopApi.action', 'ToolkitDesktopApi.observe', 'openToolkit']
       function symbols(node) {
@@ -101,15 +101,15 @@ export async function verifyToolkitCustomUi({ root, mode }) {
           }
           if (ts.isArrayLiteralExpression(node)) for (const element of node.elements) {
             const symbol = symbols(element)
-            if (symbol?.name === 'toolkitSettingsModule') record(tree, node, symbol, 'registered toolkitSettingsModule')
+            if (symbol?.name === 'customToolkitSettingsModule') record(tree, node, symbol, 'registered customToolkitSettingsModule')
           }
           ts.forEachChild(node, visit)
         }
         visit(tree)
       }
       assert.ok(edges.length > 0, 'Actual external UI product call collection is nonempty')
-      for (const target of [...jsxTargets.map(name => 'JSX ' + name), ...calls, 'registered toolkitSettingsModule']) assert.ok(edges.some(edge => edge.symbol === target), 'External product caller is nonempty: ' + target)
-      for (const [caller, symbol] of [['App.tsx', 'JSX ToolkitStatusBar'], ['App.tsx', 'JSX SettingsPanel'], ['settings/modules/toolkit.tsx', 'JSX ToolkitSettingsPane'], ['toolkit/UserToolkitResult.tsx', 'ToolkitDesktopApi.action']]) {
+      for (const target of [...jsxTargets.map(name => 'JSX ' + name), ...calls, 'registered customToolkitSettingsModule']) assert.ok(edges.some(edge => edge.symbol === target), 'External product caller is nonempty: ' + target)
+      for (const [caller, symbol] of [['App.tsx', 'JSX ToolkitStatusBar'], ['App.tsx', 'JSX SettingsPanel'], ['settings/modules/toolkit.tsx', 'JSX CustomToolkitSettingsPane'], ['toolkit/UserToolkitResult.tsx', 'ToolkitDesktopApi.action']]) {
         assert.ok(edges.some(edge => edge.caller.endsWith('/' + caller) && edge.symbol === symbol), 'Ordinary App/Settings/result connection is real: ' + caller)
       }
       await writeFile(resolve(evidence, 'callers.json'), JSON.stringify(edges, null, 2) + '\n'); results.push({ edges })

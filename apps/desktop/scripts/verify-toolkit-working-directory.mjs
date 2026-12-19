@@ -17,7 +17,7 @@ const sources = ['packages/core/src/toolkit-working-directory.ts', 'packages/cor
   'apps/desktop/src/preload/index.ts', 'apps/desktop/src/shared/contracts.ts',
   'apps/desktop/scripts/verify-toolkit-working-directory.mjs']
 if (mode === '--desktop') sources.push('apps/desktop/src/renderer/src/components/settings/ToolkitWorkingDirectoryField.tsx',
-  'apps/desktop/src/renderer/src/components/settings/ToolkitSettingsPane.tsx',
+  'apps/desktop/src/renderer/src/components/settings/CustomToolkitSettingsPane.tsx',
   'apps/desktop/src/renderer/src/components/settings/ToolkitToolEditor.tsx',
   'apps/desktop/src/renderer/src/components/settings/ToolkitPackageEditor.tsx',
   'apps/desktop/src/renderer/src/components/settings/use-toolkit-drafts.ts',

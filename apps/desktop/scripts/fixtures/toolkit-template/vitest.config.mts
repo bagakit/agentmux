@@ -8,7 +8,7 @@ import original from '../toolkit-preferences/vitest.config.mts'
 const root = resolve(import.meta.dirname, '../../../../..')
 const evidence = resolve(process.env.AGENTMUX_TOOLKIT_TEMPLATE_EVIDENCE ?? resolve(root, ".bagakit/design/toolkit-template-fixture/direct"))
 const mutant = process.env.AGENTMUX_TOOLKIT_TEMPLATE_MUTANT ?? 'baseline'
-const pane = 'apps/desktop/src/renderer/src/components/settings/ToolkitSettingsPane.tsx'
+const pane = 'apps/desktop/src/renderer/src/components/settings/CustomToolkitSettingsPane.tsx'
 const asset = 'apps/desktop/resources/toolkit/account-usage.mjs'
 const changes: Record<string, [string, string, string][]> = {
   create: [[pane, 'onClick={() => add(createAccountUsageTool())}', 'onClick={() => {}}']],

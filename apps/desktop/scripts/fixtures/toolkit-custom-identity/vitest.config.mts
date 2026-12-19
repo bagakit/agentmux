@@ -9,10 +9,10 @@ const root = resolve(import.meta.dirname, '../../../../..')
 const evidence = process.env.AGENTMUX_TOOLKIT_IDENTITY_EVIDENCE
 assert.ok(evidence, 'Each owning run has its own explicit evidence directory')
 const mutant = process.env.AGENTMUX_TOOLKIT_IDENTITY_MUTANT ?? 'baseline'
-const pane = 'apps/desktop/src/renderer/src/components/settings/ToolkitSettingsPane.tsx'
+const pane = 'apps/desktop/src/renderer/src/components/settings/CustomToolkitSettingsPane.tsx'
 const edits: Record<string, [string, string]> = {
   default: ['useState<string | null>(toolId ?? tools[0]?.id ?? null)', "useState<string | null>(toolId ?? 'performance')"],
-  pattern: ['nameInput={nameInput} save={resource.saveFor(selectedId)} onEdit={patch => resource.edit(selectedId, patch)}', 'nameInput={nameInput} save={resource.saveFor(selectedId)} onEdit={patch => resource.edit(selectedId, { ...patch, script: "console.log('overwritten')" })}'],
+  pattern: ['palette={palettes.forTool(selectedId)} onEdit={patch => resource.edit(selectedId, patch)}', 'palette={palettes.forTool(selectedId)} onEdit={patch => resource.edit(selectedId, { ...patch, script: "console.log(0)" })}'],
   retarget: ['setSelectedId(toolId)', 'setSelectedId(tools[0]?.id ?? null)']
 }
 assert.ok(mutant === 'baseline' || edits[mutant], 'Known actual product block mutation')

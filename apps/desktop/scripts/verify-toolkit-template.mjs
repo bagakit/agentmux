@@ -62,21 +62,21 @@ async function callers() {
     }
     const visit = node => {
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'createAccountUsageTool') record(node, checker.getSymbolAtLocation(node.expression))
-      if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(tree) === 'ToolkitSettingsPane') record(node, checker.getSymbolAtLocation(node.tagName), 'JSX ToolkitSettingsPane')
+      if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(tree) === 'CustomToolkitSettingsPane') record(node, checker.getSymbolAtLocation(node.tagName), 'JSX CustomToolkitSettingsPane')
       if (caller.endsWith('/toolkit/UserToolkitResult.tsx') && ts.isCallExpression(node) && node.expression.getText(tree) === 'api.toolkit.run') record(node, checker.getSymbolAtLocation(node.expression.name), 'ToolkitDesktopApi.run')
       ts.forEachChild(node, visit)
     }
     visit(tree)
   }
   assert.ok(edges.length > 0)
-  for (const target of ['createAccountUsageTool', 'JSX ToolkitSettingsPane', 'ToolkitDesktopApi.run']) assert.ok(edges.some(edge => edge.symbol === target), 'Definition/import/test-excluded product caller is nonempty: ' + target)
+  for (const target of ['createAccountUsageTool', 'JSX CustomToolkitSettingsPane', 'ToolkitDesktopApi.run']) assert.ok(edges.some(edge => edge.symbol === target), 'Definition/import/test-excluded product caller is nonempty: ' + target)
   for (const edge of edges) { await bind(edge.caller); await bind(edge.definition) }
   await writeFile(resolve(evidence, 'callers.json'), JSON.stringify(edges, null, 2) + '\n')
   results.push({ callers: edges })
 }
 try {
   for (const path of ['apps/desktop/resources/toolkit/account-usage.mjs', 'apps/desktop/src/renderer/src/components/settings/account-usage-template.ts',
-    'apps/desktop/src/renderer/src/components/settings/ToolkitSettingsPane.tsx', 'apps/desktop/src/renderer/src/styles/settings-toolkit.css',
+    'apps/desktop/src/renderer/src/components/settings/CustomToolkitSettingsPane.tsx', 'apps/desktop/src/renderer/src/styles/settings-toolkit.css',
     'apps/desktop/scripts/fixtures/toolkit-template/query.mjs', 'apps/desktop/scripts/fixtures/toolkit-template/vitest.config.mts',
     'apps/desktop/test/toolkit-template-script.test.ts', 'apps/desktop/test/toolkit-template-ui.test.tsx', 'apps/desktop/scripts/verify-toolkit-template.mjs']) await bind(path)
   if (modes.includes('--owner')) await run('owner')

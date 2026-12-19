@@ -36,7 +36,7 @@ async function callers() {
   const config = ts.readConfigFile(configFile, ts.sys.readFile); assert.equal(config.error, undefined)
   const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, dirname(configFile)); assert.deepEqual(parsed.errors, [])
   const program = ts.createProgram(parsed.fileNames, parsed.options), checker = program.getTypeChecker(), edges = []
-  const required = ['JSX ToolkitSettingsPane', 'JSX ToolkitToolEditor', 'JSX UserToolkitResult', 'JSX BuiltinPerformanceSettings', 'createAccountUsageTool', 'useToolkitDrafts', 'ToolkitDesktopApi.add', 'ToolkitDesktopApi.update', 'ToolkitDesktopApi.run', 'openToolkit']
+  const required = ['JSX CustomToolkitSettingsPane', 'JSX ToolkitToolEditor', 'JSX UserToolkitResult', 'JSX BuiltinPerformanceSettings', 'createAccountUsageTool', 'useToolkitDrafts', 'ToolkitDesktopApi.add', 'ToolkitDesktopApi.update', 'ToolkitDesktopApi.run', 'openToolkit']
   function symbol(node) { let value = checker.getSymbolAtLocation(node); if (value?.flags & ts.SymbolFlags.Alias) value = checker.getAliasedSymbol(value); return value }
   for (const tree of program.getSourceFiles()) {
     const caller = relative(root, tree.fileName)
