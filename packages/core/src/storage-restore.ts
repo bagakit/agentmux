@@ -14,7 +14,7 @@ export type RestoreObservation = {
   state: 'prepared' | 'applying' | 'complete' | 'unavailable' | 'unknown'
   items: Array<RecoverySelector & { state: 'missing' | 'same' | 'retained-current' | 'unavailable' | 'restored' | 'unknown'; code?: string }>
 }
-type Item = RestoreObservation['items'][number] & { member: RecoveryRestoreMember; baseline: string | null; input?: RecoveryInputSelector; resultHash?: string; requiresInputCut?: boolean; publicationAttempted?: true; inputCutConfirmed?: true }
+type Item = RestoreObservation['items'][number] & { group?: string; member: RecoveryRestoreMember; baseline: string | null; input?: RecoveryInputSelector; resultHash?: string; requiresInputCut?: boolean; publicationAttempted?: true; inputCutConfirmed?: true }
 type Operation = Omit<RestoreObservation, 'items'> & { schema: 'agentmux.restore-operation.v1'; namespace: string; requestHash: string; inputCutSourceSHA256: string; items: Item[] }
 const operationIdPattern = /^[A-Za-z0-9_-]{1,100}$/u
 const digestPattern = /^[a-f0-9]{64}$/u
@@ -155,8 +155,9 @@ export class StorageRestoreOperations {
     if (!items.length) invalid('A selected original recovery member is unavailable.')
     const op: Operation = { schema: 'agentmux.restore-operation.v1', namespace: this.recovery.namespace, requestHash, operationId: request.operationId,
       generationId: request.generationId, manifestHash: hash, inputCutSourceSHA256: manifest.sources.find(source => source.id === 'core.sessions')?.members.find(member => member.id === 'database')?.sha256 ?? hash, state: 'prepared', items }
-    for (const sourceId of new Set(items.filter(item => item.state === 'missing' && !item.input).map(item => item.sourceId))) {
-      const actor = this.source(sourceId)!, selected = items.filter(item => item.sourceId === sourceId && item.state === 'missing' && !item.input)
+    for (const selected of this.preparationGroups(items)) {
+      const sourceId = selected[0]!.sourceId
+      const actor = this.source(sourceId)!
       if (!actor.prepareRestore) {
         // Opaque files are inert only when their original owner explicitly offers restoreMissing.
         if (actor.requiresInputCut) for (const item of selected) { item.state = 'unavailable'; item.code = 'RECOVERY_ORIGINAL_PREPARATION_UNAVAILABLE' }
@@ -204,6 +205,29 @@ export class StorageRestoreOperations {
     await this.save(op)
     return observation(op)
   }
+
+  private *preparationGroups(items: Item[]) {
+    const missing = items.filter(item => item.state === 'missing' && !item.input)
+    for (const sourceId of new Set(missing.map(item => item.sourceId))) {
+      const actor = this.source(sourceId)!
+      const selected = missing.filter(item => item.sourceId === sourceId)
+      if (!actor.restoreGroup) { yield selected; continue }
+      const groups = new Map<number, typeof selected>()
+      for (const item of selected) {
+        const key = actor.restoreGroup(item.memberId)
+        item.group = JSON.stringify([sourceId, key])
+        const group = groups.get(key)
+        if (group) group.push(item)
+        else groups.set(key, [item])
+      }
+      // A saved operation keeps this order on retries, including old manifests.
+      const ordered = [...groups].sort(([a], [b]) => a - b).map(([, group]) => group)
+      const positions = selected.map(item => items.indexOf(item))
+      ordered.flat().forEach((item, index) => { items[positions[index]!] = item })
+      yield* ordered
+    }
+  }
+
   private async completed(op: Operation): Promise<RestoreObservation> {
     await this.reclaimUnusedPreparation(op.operationId, op).catch(this.reportCleanupFailure)
     return observation(op)
@@ -213,15 +237,22 @@ export class StorageRestoreOperations {
     // The durable receipt is an original outcome, not a new request to publish
     // an old snapshot again after later edits, retirement or deletion.
     if (op.state === 'complete') return this.completed(op)
-    const actionable = op.items.filter(item => !['retained-current', 'unavailable'].includes(item.state) && !(item.state === 'same' && item.baseline !== null))
+    // A finished independent group has its own durable outcome. Its files
+    // can legitimately change while another group still needs recovery.
+    const pending = new Set(op.items.filter(item => item.state === 'missing' || item.state === 'unknown').map(item => item.group))
+    const actionable = op.items.filter(item =>
+      (item.group === undefined || pending.has(item.group)) && item.state !== 'retained-current' &&
+      item.state !== 'unavailable' && !(item.state === 'same' && item.baseline !== null))
     if (op.state === 'unavailable' && !actionable.length) return observation(op)
     if ((await this.recovery.readManifest(op.generationId, true, new Set(actionable.map(item => JSON.stringify([item.sourceId, item.member.id]))))).hash !== op.manifestHash) invalid('The admitted original generation changed after preflight.')
     op.state = 'applying'; await this.save(op)
-    for (const item of op.items) {
-      if (item.state === 'retained-current' || item.state === 'unavailable') continue
-      // Existing equal content was only observed during preflight; no original
-      // control file is republished or given a restored-input qualification.
-      if (item.state === 'same' && item.baseline !== null) continue
+    let failed: Item | undefined
+    for (const item of actionable) {
+      if (failed) {
+        // Only the owner can declare the next group independent.
+        if (item.sourceId !== failed.sourceId || item.group === undefined) break
+        if (item.group === failed.group) continue
+      }
       const actor = this.source(item.sourceId)
       if (!actor || (item.input ? !actor.restoreInput : !actor.restoreMissing)) { item.state = 'unavailable'; item.code = 'RECOVERY_ORIGINAL_OWNER_UNAVAILABLE'; continue }
       try {
@@ -234,7 +265,7 @@ export class StorageRestoreOperations {
         }
         const current = await digest(item.member.target)
         if (item.publicationAttempted && current === null) {
-          item.state = 'unknown'; item.code = 'RECOVERY_PUBLICATION_UNCONFIRMED'; op.state = 'unknown'; await this.save(op); return observation(op)
+          throw new AgentMuxError('The original publication is unconfirmed.', 'RECOVERY_PUBLICATION_UNCONFIRMED')
         }
         if (current !== null && current !== item.member.sha256) {
           if (item.publicationAttempted) {
@@ -242,7 +273,7 @@ export class StorageRestoreOperations {
             // journal. A different object alone cannot settle a lost ACK.
             const result = await actor!.restoreMissing!(item.member)
             if (result !== 'conflict') { item.state = 'restored'; delete item.code; await this.save(op); continue }
-            item.state = 'unknown'; item.code = 'RECOVERY_TARGET_CHANGED'; op.state = 'unknown'; await this.save(op); return observation(op)
+            throw new AgentMuxError('The published recovery target changed.', 'RECOVERY_TARGET_CHANGED')
           }
           item.state = 'retained-current'; item.code = 'RECOVERY_TARGET_CHANGED'; continue
         }
@@ -257,8 +288,14 @@ export class StorageRestoreOperations {
         item.state = result === 'conflict' ? 'retained-current' : result === 'same' ? 'same' : 'restored'
         delete item.code
         await this.save(op)
-      } catch (error) { item.state = 'unknown'; item.code = code(error); op.state = 'unknown'; await this.save(op).catch(() => {}); return observation(op) }
+      } catch (error) {
+        item.state = 'unknown'; item.code = code(error); op.state = 'unknown'
+        try { await this.save(op) } catch { return observation(op) }
+        if (item.group === undefined) return observation(op)
+        failed = item
+      }
     }
+    if (failed) return observation(op)
     op.state = op.items.some(item => item.state === 'unavailable') ? 'unavailable' : 'complete'
     await this.save(op)
     return op.state === 'complete' ? this.completed(op) : observation(op)

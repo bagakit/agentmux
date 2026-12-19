@@ -35,6 +35,9 @@ export type RecoverySource = {
   readonly ownedPaths?: readonly string[]
   capture(directory: string, automatic?: boolean): Promise<RecoverySourceCapture>
   captureIncremental?(directory: string, reuseFile: RecoveryFileReuse, automatic?: boolean): Promise<RecoverySourceCapture<RecoveryCaptureMember>>
+  /** Missing files prepare together by default. Each owner can identify independent
+   * groups, in application order. A group cannot reject a different group. */
+  restoreGroup?(memberId: string): number
   prepareRestore?(members: RecoveryRestoreMember[], directory: string, context?: RecoveryRestoreContext): Promise<RecoveryPreparation>
   /** Restoring this owner's controls invalidates pre-cut business eligibility, never healthy Runs. */
   readonly requiresInputCut?: boolean
