@@ -74,7 +74,9 @@ it('compares each row against its own scale and reports root coverage independen
   expect(coverage.getAttribute('max')).toBe('8')
   expect(node('[data-run-total-values]').textContent).toContain('—')
   const row = '[data-run-id="preparation-run-1"]'
+  expect(parseFloat(level(row + ' .performance-heat-cell'))).toBeCloseTo(27.6)
   expect(level(row + ' .performance-heat-cell:last-child')).toBe('100%')
+  expect(parseFloat(level('[data-run-id="preparation-run-2"] .performance-heat-cell:last-child'))).toBeCloseTo(524288 / 1359872 * 100)
   await render(snapshot, true)
   expect(level(row + ' .performance-heat-cell:last-child')).toBe('')
   expect(container.querySelector('[data-run-totals] meter')).toBeNull()
@@ -87,9 +89,7 @@ it('compares each row against its own scale and reports root coverage independen
   expect(node('[data-run-total-values]').textContent).toContain('0.0%')
   await act(async () => node<HTMLButtonElement>('[data-settings-target="runtime"]').click())
   const runtime = node('.performance-runtime__overview')
-  expect(runtime.textContent).toContain('3.0 MiB')
-  expect(runtime.textContent).toContain('7 / 11')
-  expect(runtime.textContent).toContain('Attachments8')
+  expect(Array.from(runtime.querySelectorAll('dd'), value => value.textContent)).toEqual(['3.0 MiB', '7 / 11', '8'])
   expect(node('.performance-runtime').textContent).toContain('CPU / RSS unavailable')
 })
 
@@ -139,7 +139,7 @@ it('actual Overview consumes two-level process facts with independent CPU window
   const heap = node('[data-renderer-memory]')
   expect(heap.textContent).toContain('768 MiB'); expect(heap.textContent).toContain('One V8 isolate')
   expect(heap.textContent).toContain('native RSS attribution is unknown')
-  expect(node('.performance-metrics').textContent).toContain('1.48 cores')
+  expect(node('[data-performance-section=resources] .performance-metrics').textContent).toContain('1.48 cores')
   expect(group.querySelector('.performance-heat-cell')!.getAttribute('style')).toContain('--heat-intensity')
 })
 
@@ -163,7 +163,7 @@ it('stale and paused sources retain values without live heat; new envelope does 
   await render(samples.fresh); await openRenderer()
   expect(node('[data-performance-role="renderer"] > summary .performance-heat-cell').getAttribute('style')).toContain('--heat-intensity')
   await render(samples.stale)
-  expect(node('.performance-reading-time').textContent).toContain('30s old')
+  expect(node('[data-performance-section=resources] .performance-reading-time').textContent).toContain('30s old')
   expect(node('[data-performance-role="renderer"] > summary').textContent).toContain('126.0%')
   expect(node('[data-performance-role="renderer"] > summary .performance-heat-cell').getAttribute('style') ?? '').not.toContain('--heat-intensity')
   await render({ ...samples.fresh, state: 'failed' })
