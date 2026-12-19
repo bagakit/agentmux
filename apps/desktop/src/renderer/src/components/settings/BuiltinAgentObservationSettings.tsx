@@ -14,12 +14,13 @@ import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
 import { SelectionField, type SelectionOption } from '../SelectionField'
 import { useSettingDraftRecord } from './use-setting-draft'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
+import { ToolkitSettingsPreview } from './ToolkitSettingsPreview'
 
 const AgentIcon = semanticIconComponent('toolkit.agent')
 const readings = {
-  fleet: { label: 'Fleet', detail: `Output tokens per second over the last ${OUTPUT_WINDOW_MS / 60_000} minutes, including idle time.` },
-  session: { label: 'Session', detail: 'Estimates active speed between native output reports, excluding confirmed tool waits.' },
-  decode: { label: 'Decode', detail: 'Estimates the first response of the last completed turn. Requires matching token counts and first-token timing.' }
+  fleet: { label: 'Fleet', detail: `Average output tokens per second over the last ${OUTPUT_WINDOW_MS / 60_000} minutes, including idle time.` },
+  session: { label: 'Session', detail: 'Estimates output speed between native reports, excluding confirmed tool waits.' },
+  decode: { label: 'Decode', detail: 'Estimates the first response speed of the last completed turn. Requires matching token counts and first-token timing.' }
 }
 
 function scopeKey(scope: AgentObservationScope) {
@@ -85,31 +86,25 @@ export function BuiltinAgentObservationSettings({ preferences, active, onSave }:
     input.finish(await save.run(() => onSave(input.value, input.expected)))
   }
   return <div className="settings-pane-stack toolkit-settings">
-    <section className="toolkit-settings__tool" aria-label="Agent observation">
-      <div className="toolkit-settings__identity">
-        <span className="toolkit-settings__icon"><AgentIcon size={24} strokeWidth={1.5} /></span>
-        <div><span className="toolkit-settings__eyebrow">Built-in toolkit</span>
-          <p>Track output speed in tokens per second. Open the chart to check source coverage.</p></div>
-      </div>
-      <div className="toolkit-settings__preview" aria-label="Agent observation status bar preview">
-        <span>Workspace · Settings</span><span className="toolkit-settings__preview-tool" data-enabled={enabled}><AgentIcon size={15} />{reading.label} —</span>
-      </div>
+    <section className="toolkit-settings__tool toolkit-settings__monitor" aria-label="Agent observation">
+      <ToolkitSettingsPreview enabled={enabled} label="Agent observation" icon={<AgentIcon size={18} />}
+        metrics={[{ id: 'throughput', label: reading.label, shortLabel: reading.label, value: null }]} />
       <label className="toolkit-settings__toggle">
-        <span><strong>Show Agent observation</strong><small>Keep the reading in the status bar. Hiding it preserves your preferences.</small></span>
+        <span><strong>Show Agent observation</strong><small>Open the status bar chart to check output trends and source coverage.</small></span>
         <Switch checked={enabled} onChange={event => draft.setField('enabled', event.currentTarget.checked)} />
       </label>
       {active && <ScopePicker scope={scope} onChange={value => draft.setField('scope', value)} />}
-      {isSessionObservationScope(scope) && <fieldset className="toolkit-settings__layout">
+      <fieldset className="toolkit-settings__layout">
         <legend>Status bar reading</legend>
-        <div className="toolkit-settings__choices">
+        {isSessionObservationScope(scope) ? <div className="toolkit-settings__choices">
           <LiquidSelectionSurface selected={metric} active={active} targetAttribute="data-settings-target" />
           {AGENT_OBSERVATION_METRICS.map(value => <label key={value} data-settings-target={value} data-selected={metric === value}>
             <input type="radio" name={id} value={value} checked={metric === value} onChange={() => draft.setField('metric', value)} />
             {readings[value].label}
           </label>)}
-        </div>
-      </fieldset>}
-      <p className="toolkit-settings__locked"><span><strong>{reading.label}</strong> · {reading.detail} Unavailable readings show —.</span></p>
+        </div> : <strong className="toolkit-settings__reading">{reading.label}</strong>}
+        <p className="settings-hint">{reading.detail}</p>
+      </fieldset>
     </section>
     <SettingsSaveBar save={save} dirty={draft.dirty} resolution={draft} label="Save toolkit" onSave={() => void submit()} />
   </div>

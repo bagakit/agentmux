@@ -13,11 +13,6 @@
 .toolkit-settings__toggle small { display: block; margin-top: var(--sp-2); max-width: 48ch; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.55; }
 .toolkit-settings__layout { padding: 0 var(--sp-7) var(--sp-6); border: 0; margin: 0; min-width: 0; }
 .toolkit-settings__layout legend { padding: 0 0 var(--sp-3); color: var(--text-2); font-size: var(--fs-meta); }
-.toolkit-settings__metrics { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-6); }
-.toolkit-settings__metrics label, .toolkit-settings__network { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-body); }
-.toolkit-settings__metrics input { accent-color: var(--accent); }
-.toolkit-settings__network { flex-wrap: wrap; margin-top: var(--sp-4); }
-.toolkit-settings__network small { flex-basis: 100%; color: var(--text-3); }
 .toolkit-settings__choices { position: relative; display: flex; gap: var(--sp-2); isolation: isolate; padding: var(--sp-1); width: fit-content; max-width: 100%; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-0); }
 .toolkit-settings__choices label { position: relative; z-index: 1; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-sm); color: var(--text-2); font-size: var(--fs-meta); cursor: pointer; }
 .toolkit-settings__choices label[data-selected='true'] { color: var(--text); }
@@ -33,6 +28,88 @@
   .toolkit-settings__preview-tool { margin-right: auto; }
   .toolkit-settings__choices { width: 100%; }
   .toolkit-settings__choices label { flex: 1; padding-inline: var(--sp-2); }
+}
+
+/* Draft previews use the status bar's own labels, with room to wrap between readings. */
+.toolkit-settings__monitor { container: toolkit-monitor / inline-size; flex: none; }
+.toolkit-settings__monitor .toolkit-settings__display {
+  display: grid; grid-template-columns: auto minmax(0, 2fr) minmax(0, 3fr);
+  padding-block: var(--sp-6); border-bottom: 1px solid var(--line);
+  background: linear-gradient(115deg, color-mix(in srgb, var(--green) 10%, transparent), transparent 55%, color-mix(in srgb, var(--blue) 9%, transparent)), var(--surface-2);
+  box-shadow: var(--hl);
+}
+.toolkit-settings__caption { display: grid; gap: var(--sp-2); }
+.toolkit-settings__caption strong { font-size: var(--fs-prose); font-weight: 600; }
+.toolkit-settings__caption small { color: var(--text-2); font-size: var(--fs-meta); line-height: 1.45; }
+.toolkit-settings__readout {
+  display: flex; align-items: center; justify-content: center; gap: var(--sp-5);
+  min-height: 46px; padding: var(--sp-4) var(--sp-5);
+  background: var(--surface-0); color: var(--text-2); font-size: var(--fs-body);
+  border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--hl);
+}
+.toolkit-settings__readout::before, .toolkit-settings__readout::after {
+  content: ''; height: 8px; flex: 1 0 0;
+  background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px 6px);
+  mask-image: linear-gradient(to right, transparent, var(--mask-opaque));
+}
+.toolkit-settings__readout::after { transform: rotate(180deg); }
+.toolkit-settings__readout .toolkit-settings__preview-tool {
+  justify-content: center; flex-wrap: wrap; min-width: 0; margin: 0; gap: var(--sp-4);
+  font-weight: 550; color: var(--text);
+}
+.toolkit-settings__readout .toolkit-settings__preview-tool[data-enabled='false'] { display: none; }
+.toolkit-settings__readout svg, .toolkit-settings__readout .toolkit-status-metric__value { color: var(--green-text); }
+.toolkit-settings__readout .toolkit-status-metrics { max-width: 100%; flex-wrap: wrap; justify-content: center; }
+.toolkit-settings__readout .toolkit-status-metric__label { color: var(--text); }
+.toolkit-settings__monitor .toolkit-settings__toggle { cursor: pointer; }
+.toolkit-settings__monitor .toolkit-settings__toggle:hover { background: var(--wash-3); }
+.toolkit-settings__monitor .toolkit-settings__toggle small { max-width: none; }
+.toolkit-settings__monitor .toolkit-settings__layout legend { color: var(--text); font-size: var(--fs-body); font-weight: 600; }
+.toolkit-settings__monitor .settings-hint {
+  padding: var(--sp-3) 0 0; color: var(--text-2); font-size: var(--fs-meta); overflow-wrap: anywhere;
+}
+.toolkit-settings__reading { font: 600 var(--fs-prose)/1.4 var(--font-mono); color: var(--green-text); }
+.toolkit-settings__monitor .toolkit-settings__choices { flex-wrap: wrap; }
+.toolkit-settings__monitor .toolkit-settings__choices label { justify-content: center; min-height: 30px; font-size: var(--fs-body); }
+.toolkit-settings__monitor .toolkit-settings__choices label:hover { color: var(--text); background: var(--wash-3); }
+.toolkit-settings__monitor .toolkit-settings__choices label:has(:focus-visible),
+.toolkit-settings__metrics label:has(:focus-visible) { outline: 2px solid var(--focus-line); outline-offset: -2px; }
+
+.toolkit-settings__metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5) var(--sp-7); }
+.toolkit-settings__metrics > div { display: grid; gap: var(--sp-1); align-content: start; border-top: 1px solid var(--line-soft); }
+.toolkit-settings__metrics > div:last-child { grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1) var(--sp-4); }
+.toolkit-settings__metric-heading {
+  grid-column: 1 / -1; display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4);
+  padding-block: var(--sp-4) var(--sp-2); font-size: var(--fs-meta);
+}
+.toolkit-settings__metric-heading strong { color: color-mix(in srgb, var(--blue) 60%, var(--text)); font-weight: 600; }
+.toolkit-settings__metric-heading small { font: inherit; color: var(--text-2); }
+.toolkit-settings__metrics label {
+  display: flex; align-items: center; gap: var(--sp-4); min-height: 34px;
+  padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-sm); font-size: var(--fs-body);
+  cursor: pointer; background: var(--surface-0); box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+.toolkit-settings__metrics label::after {
+  content: attr(data-short-label) / ''; margin-left: auto; color: var(--text-2); font: 500 var(--fs-meta)/1 var(--font-mono);
+}
+.toolkit-settings__metrics label:hover { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.toolkit-settings__metrics label:has(:checked) { background: var(--green-bg); box-shadow: inset 0 0 0 1px var(--green-line); }
+.toolkit-settings__metrics label:has(:checked):hover { background: var(--green-bg-hover); }
+.toolkit-settings__metrics label:has(:checked)::after { color: var(--green-text); }
+.toolkit-settings__metrics input { margin: 0; flex: none; accent-color: var(--green); }
+.toolkit-settings__network { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-4); margin-top: var(--sp-5); font-size: var(--fs-body); }
+.toolkit-settings__network small { flex-basis: 100%; color: var(--text-2); overflow-wrap: anywhere; }
+@container toolkit-monitor (max-width: 620px) {
+  .toolkit-settings__monitor .toolkit-settings__display { grid-template-columns: auto minmax(0, 1fr); padding-block: var(--sp-5); row-gap: var(--sp-4); }
+  .toolkit-settings__readout { grid-column: 1 / -1; min-height: 36px; }
+  .toolkit-settings__metrics, .toolkit-settings__metrics > div:last-child { grid-template-columns: minmax(0, 1fr); }
+  .toolkit-settings__metrics { gap: var(--sp-3); }
+  .toolkit-settings__metrics label { min-height: 30px; }
+  .toolkit-settings__metric-heading { padding-block: var(--sp-3) var(--sp-1); }
+}
+@container toolkit-monitor (max-width: 420px) {
+  .toolkit-settings__readout::before, .toolkit-settings__readout::after { display: none; }
+  .toolkit-settings__display, .toolkit-settings__toggle, .toolkit-settings__layout, .toolkit-settings__locked { padding-inline: var(--sp-5); }
 }
 
 /* User tools use the same library and working plane as Prompts; only the selected code model mounts. */
