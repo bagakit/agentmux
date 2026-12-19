@@ -4,7 +4,7 @@ import { parseAround, parseAroundResult, parseQuery, parseQueryResult,
 import { discoveryLimits, isConversationName, type ConversationPage } from './discovery.js'
 import { rpcRecord } from '../rpc-data.js'
 import { contextCapabilities, contextEvents, hookStatuses, checkContextPreviews, id, integer, invalid, parseContextSource, parseContextSignal,
-  parseContextRange, protocol, sameSource, type Code, type ContextCapability, type ContextRange, type ContextSignal, type ContextSource } from './human.js'
+  parseContextRange, protocol, sameSource, type Code, type ContextCapability, type ContextRange, type ContextSenderProfile, type ContextSignal, type ContextSource } from './human.js'
 
 /** Local personal archive. Its collection and retention do not confer a Mote grant. */
 export type HumanSource = {
@@ -58,7 +58,7 @@ export type HumanSourceParamsMap = {
   'context.background-source': { source: ContextSource; expectedRevision: string }
   'context.collect': SourceMutation & { range?: ContextRange; restartWindow?: true; topic?: { anchor: number; restart?: true } }
   /** Sent order requires recent. Continue with both the last at (beforeAt) and sequence (after). */
-  'context.history': { source: ContextSource; recent?: true; bodies?: true; rich?: ContextHistoryFormat; order?: 'sent'; topicId?: string; anchor?: number; beforeAt?: number; after?: number; limit?: number; range?: ContextRange }
+  'context.history': { source: ContextSource; recent?: true; bodies?: true; rich?: ContextHistoryFormat; order?: 'sent'; topicId?: string; anchor?: number; referencesOf?: number; beforeAt?: number; after?: number; limit?: number; range?: ContextRange }
   'context.item': { source: ContextSource; sequence: number; rich?: ContextHistoryFormat }
   'context.resource': { source: ContextSource; sequence: number; resourceId: string; purpose?: 'preview' }
 }
@@ -74,7 +74,7 @@ export type HumanSourceResultMap = {
   'context.background-source': HumanSourceResultMap['context.source']
   /** Counts belong only to this caller's committed page, never to the durable source. */
   'context.collect': HumanSource & { page?: { received: number; written: number }; topicPage?: { anchor:number; received:number; written:number; more:boolean } }
-  'context.history': { source: ContextSource; people?: { senderId:string; name?:string; avatarDataUrl?:string; observedAt:number }[]; events: (Preview & { parts?: ContextMessagePart[]; hooks?: RecordedHook[]; moreHooks?: true })[]; next: number | null }
+  'context.history': { source: ContextSource; people?: (ContextSenderProfile & { observedAt:number })[]; events: (Preview & { parts?: ContextMessagePart[]; hooks?: RecordedHook[]; moreHooks?: true })[]; next: number | null }
   'context.item': { source: ContextSource; sequence: number; event: ContextSignal; parts?: ContextMessagePart[] }
   'context.resource': HumanSourceParamsMap['context.resource'] & { mimeType: string; base64: string }
 }
@@ -96,7 +96,7 @@ const fields = {
   'context.source': ['source', 'displayName', 'createOnly', 'enabled', 'retention', 'continuous', 'expectedPolicy', 'expectedRevision', 'cancelRange'],
   'context.background-source': ['source', 'expectedRevision'],
   'context.collect': ['source', 'range', 'restartWindow', 'expectedRevision', 'topic'],
-  'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies', 'order', 'beforeAt', 'topicId', 'anchor', 'rich'],
+  'context.history': ['source', 'range', 'after', 'limit', 'recent', 'bodies', 'order', 'beforeAt', 'topicId', 'anchor', 'referencesOf', 'rich'],
   'context.item': ['source', 'sequence', 'rich'],
   'context.resource': ['source', 'sequence', 'resourceId', 'purpose']
 } as const satisfies Record<Exclude<HumanSourceMethod,'context.query'|'context.around'>, readonly string[]>
@@ -166,6 +166,11 @@ export function parseHumanSourceParams<M extends HumanSourceMethod>(method: M, v
       if ('cancelRange' in p) parseContextRange(p.cancelRange, code)
       if ('range' in p) parseContextRange(p.range, code)
       if ('recent' in p && p.recent !== true) invalid(code)
+      if ('referencesOf' in p) {
+        integer(p.referencesOf, code, 1)
+        if (p.order !== 'sent' || p.rich !== 'styled' || 'topicId' in p || 'anchor' in p ||
+            'after' in p || 'limit' in p || 'range' in p) invalid(code)
+      }
       if ('topicId' in p || 'anchor' in p) {
         if (p.order !== 'sent') invalid(code)
         if ('topicId' in p) id(p.topicId, code)
@@ -332,15 +337,31 @@ export function parseHumanSourceResult<M extends HumanSourceMethod>(
       if (!Array.isArray(p.events) || p.events.length > (request.limit ?? 10)) invalid()
       const events = p.events.map(row => recentPreview(row, request.bodies, request.rich))
       checkContextPreviews(events, p.next, request.after, request.limit, request.range, request)
+      if (request.referencesOf !== undefined) {
+        const current = events.find(row => row.sequence === request.referencesOf)
+        if (!current || p.next !== null || events.length > 3) invalid()
+        const seen = new Set([current.id])
+        for (const row of events) {
+          if (row === current) continue
+          if (current.deleted || current.retained || current.kind === 'document' || seen.has(row.id)) invalid()
+          if (row.id !== current.parentId && (row.id !== current.threadId || row.threadId && row.threadId !== row.id)) invalid()
+          seen.add(row.id)
+        }
+      }
       if ('people' in p) {
         const eligible = new Set(events.filter(row => !row.retained && !row.deleted && row.kind !== 'document' && row.senderId !== 'system').map(row => row.senderId))
         if (!Array.isArray(p.people) || p.people.length > eligible.size) invalid()
         let budget = 256 * 1024
         for (const value of p.people) {
-          const person = rpcRecord(value, ['senderId','observedAt','name','avatarDataUrl'], protocol)
+          const person = rpcRecord(value, ['senderId','observedAt','name','avatarDataUrl','alternateName','jobTitle'], protocol)
           if (!eligible.delete(id(person.senderId))) invalid()
           integer(person.observedAt)
           if ('name' in person && id(person.name).length > 256) invalid()
+          for (const field of ['alternateName','jobTitle']) {
+            if (!(field in person)) continue
+            const text = id(person[field])
+            if (request.rich !== 'styled' || text.length > 256 || /\p{Cc}/u.test(text)) invalid()
+          }
           if ('avatarDataUrl' in person) {
             const image = person.avatarDataUrl
             if (typeof image !== 'string' || image.length > 16_384 || !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/u.test(image)) invalid()

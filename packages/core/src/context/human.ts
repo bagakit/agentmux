@@ -22,6 +22,13 @@ export type ContextSignal = {
   /** Personal full-text display only. Native placeholders are never identities or automation evidence. */
   mentionLabels?: { key: string; name: string }[]
 }
+export type ContextSenderProfile = {
+  senderId: string
+  name?: string
+  alternateName?: string
+  jobTitle?: string
+  avatarDataUrl?: string
+}
 export type UserContextChannel = {
   adapterId: string
   readonly capabilities?: readonly ContextCapability[]
@@ -43,7 +50,7 @@ export type UserContextChannel = {
   /** Optional batch observation of original message authors, using this user account only.
    * Names are display hints. Images must be static local raster data, never remote URLs. */
   senderProfiles?(source: ContextSource, senderIds: readonly string[], assertCurrent: () => Promise<void>, signal: AbortSignal):
-    Promise<{ senderId: string; name?: string; avatarDataUrl?: string }[]>
+    Promise<ContextSenderProfile[]>
   /** Local account metadata only. No credentials or network requests. */
   accounts?(signal?: AbortSignal): Promise<{ adapterId: string; accountIds: string[]; unconfirmed?: number; custom: boolean; hasDefault: boolean }>
   /** Verify the original user without accessing a conversation. Return the exact connector account ID. */

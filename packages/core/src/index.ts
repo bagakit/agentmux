@@ -1,6 +1,6 @@
 export { type HumanSource, type HumanSourceMethod, isHumanSourceMethod } from './context/human-sources.js'
 export { CONTEXT_RESOURCE_LIMIT, legacyContextParts, contextTableText, type ContextMessagePart, type ContextMessageStyle, type ContextHistoryFormat } from './context/message-content.js'
-export { parseContextRange, type ContextRange, type ContextCapability, parseContextSource, parseContextSignal, type ContextSource, type ContextSignal, type UserContextChannel } from './context/human.js'
+export { parseContextRange, type ContextRange, type ContextCapability, parseContextSource, parseContextSignal, type ContextSource, type ContextSignal, type ContextSenderProfile, type UserContextChannel } from './context/human.js'
 export * from './automation-hooks.js'
 export * from './automation.js'
 export * from './automation-conversation.js'
