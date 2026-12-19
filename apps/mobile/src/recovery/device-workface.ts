@@ -1,5 +1,6 @@
 import { parseMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { parseMoteDialogueIdentity } from '@agentmux/core/mote-dialogue'
+import { parseGoalDecisionAction } from '@agentmux/demand/goals'
 import { parseMobileAgentCreateIntent, type MobileAgentCreateIntent } from './agent-create-intents'
 import { parseMobileAgentResumeIntent, type MobileAgentResumeIntent } from './agent-resume-intents'
 import { moteQuickDraftKey, parseMoteQuickDraft, parseMoteQuickDrafts, MoteQuickDraftInvalidError, MoteQuickDraftCapacityError, type MoteQuickDraft, type MoteQuickDraftCommit } from './mote-quick-drafts'
@@ -18,8 +19,8 @@ import { isWorkfaceOrigin } from './workface-origin'
 import type { PromptAttempt, ResponseAttempt } from '../conversation/local-drafts'
 import { parseMobileFileUpload, type MobileFileUpload } from '../conversation/attachments'
 import { parsePresentationRoute, type MobilePresentationRoute } from './presentation-route'
-import { mobileGoalDraftKey, parseMobileGoalDraft, parseMobileGoalDrafts, parseMobileGoalDraftConflicts,
-  MobileGoalDraftInvalidError, type MobileGoalDraft, type MobileGoalDraftCommit } from './goal-drafts'
+import { mobileGoalDraftKey, parseMobileGoalDraft, parseMobileGoalDrafts, parseMobileGoalDraftConflicts, sameMobileGoalDraftScope,
+  MobileGoalDraftInvalidError, type MobileGoalDraft, type MobileGoalDraftCommit, type MobileGoalDraftScope } from './goal-drafts'
 import { knowledgeDraftIdentity, mobileKnowledgeDraftKey, parseMobileKnowledgeDraft, parseMobileKnowledgeDrafts, parseMobileKnowledgeDraftConflicts,
   MobileKnowledgeDraftInvalidError, type MobileKnowledgeDraft, type MobileKnowledgeDraftCommit } from './knowledge-drafts'
 import { moteFileDraftKey, parseMoteFileDraft, parseMoteFileDrafts, parseMoteFileDraftConflicts,
@@ -59,9 +60,15 @@ type GoalCreationInput = { operationId: string; title: string; description: stri
 export type GoalIntent = GoalIntentScope & { operationId: string; phase: 'sending' | 'unknown' | 'saved' } & (
   | { kind: 'create'; input: GoalCreationInput & { goalId?: string }; goalId?: string }
   | { kind: 'discuss'; goalId: string; mode: 'open' | 'grill' | 'grounding' }
+  | { kind: 'answer'; origin: string; deviceKeyFingerprint: string | null; deviceRecordId?: string; goalId: string; decisionId: string; optionId: string }
   | { kind: 'confirm'; goalId: string; expectedRevision: number }
   | { kind: 'accept'; goalId: string; expectedAlignmentRevision: number; expectedSubmissionId: string; acceptGaps: boolean; finish?: boolean; expectedWorkRound?: number }
 )
+export type GoalAnswerIntent = Extract<GoalIntent, { kind: 'answer' }>
+function sameGoalQuestion(left: GoalAnswerIntent, right: GoalAnswerIntent): boolean {
+  return sameMobileGoalDraftScope(left, right) && left.deviceKeyFingerprint === right.deviceKeyFingerprint &&
+    left.deviceRecordId === right.deviceRecordId && left.goalId === right.goalId && left.decisionId === right.decisionId
+}
 export function sameGoalIntentScope(a: GoalIntentScope, b: GoalIntentScope): boolean {
   return a.runtimeId === b.runtimeId && a.deviceHostId === b.deviceHostId
 }
@@ -72,6 +79,7 @@ function sameGoalIntent(a: GoalIntent, b: GoalIntent): boolean {
     return keys.length === Object.keys(b.input).length && keys.every(key => a.input[key] === b.input[key])
   }
   if (a.kind === 'discuss' && b.kind === 'discuss') return a.mode === b.mode
+  if (a.kind === 'answer' && b.kind === 'answer') return sameGoalQuestion(a, b) && a.optionId === b.optionId
   if (a.kind === 'confirm' && b.kind === 'confirm') return a.expectedRevision === b.expectedRevision
   return a.kind === 'accept' && b.kind === 'accept' && a.expectedAlignmentRevision === b.expectedAlignmentRevision && a.expectedSubmissionId === b.expectedSubmissionId && a.acceptGaps === b.acceptGaps && a.finish === b.finish && a.expectedWorkRound === b.expectedWorkRound
 }
@@ -84,6 +92,14 @@ export type DeviceWorkface = Navigation & { version: 1;
   moteFileDrafts?: MoteFileDraft[]; moteFileDraftConflicts?: MoteFileDraft[]; moteQuickDrafts?: MoteQuickDraft[]; moteQuickDraftConflicts?: MoteQuickDraft[]; goalOperationRecords?: MobileGoalOperationRecord[];
   topicOrganizationDrafts?: MobileTopicOrganizationDraft[]; postureIntents?: MobilePostureIntent[] }
 type DeviceWorkfaceHost = { origin: string; hostId: string; runtimeId?: string; deviceKeyFingerprint?: string }
+function matchesGoalSource({ host, hostUrl }: DeviceWorkface, scope: MobileGoalDraftScope): boolean {
+  return (host?.hostId ?? null) === scope.deviceHostId && (host?.origin || hostUrl || globalThis.location?.origin) === scope.origin &&
+    (!host?.runtimeId || host.runtimeId === scope.runtimeId)
+}
+function matchesAnswerDevice(record: DeviceWorkface, intent: GoalAnswerIntent): boolean {
+  return intent.deviceKeyFingerprint === (record.host?.deviceKeyFingerprint ?? null) &&
+    (intent.deviceKeyFingerprint !== null || intent.deviceRecordId === record.recordId)
+}
 type StorageGetter = () => DeviceStorage
 const defaultStorage: StorageGetter = () => localStorage
 const MAX_BYTES = 2 * 1024 * 1024
@@ -365,17 +381,29 @@ export function parseDeviceWorkface(value: unknown): DeviceWorkface {
 function parseGoalIntent(value: unknown): GoalIntent {
   const kind = (value as GoalIntent)?.kind
   const goalKey = kind !== 'create' || Object.hasOwn(value ?? {}, 'goalId') ? ['goalId'] : []
-  const v = record(value, ['runtimeId', 'deviceHostId', ...goalKey, 'operationId', 'phase', 'kind', ...(kind === 'create' ? ['input'] : kind === 'discuss' ? ['mode'] : kind === 'confirm' ? ['expectedRevision'] : ['expectedAlignmentRevision', 'expectedSubmissionId', 'acceptGaps', ...(Object.hasOwn(value ?? {}, 'finish') ? ['finish'] : []), ...(Object.hasOwn(value ?? {}, 'expectedWorkRound') ? ['expectedWorkRound'] : [])])])
-  if (!id(v.runtimeId) || !(v.deviceHostId === null || id(v.deviceHostId)) || goalKey.length && !id(v.goalId) || !id(v.operationId) || !['sending', 'unknown', 'saved'].includes(String(v.phase))) throw invalid()
+  const fields = kind === 'create' ? ['input'] : kind === 'discuss' ? ['mode'] : kind === 'confirm' ? ['expectedRevision']
+    : kind === 'answer' ? ['origin', 'deviceKeyFingerprint', 'decisionId', 'optionId', ...(Object.hasOwn(value ?? {}, 'deviceRecordId') ? ['deviceRecordId'] : [])]
+    : ['expectedAlignmentRevision', 'expectedSubmissionId', 'acceptGaps', ...(Object.hasOwn(value ?? {}, 'finish') ? ['finish'] : []), ...(Object.hasOwn(value ?? {}, 'expectedWorkRound') ? ['expectedWorkRound'] : [])]
+  const intent = record(value, ['runtimeId', 'deviceHostId', ...goalKey, 'operationId', 'phase', 'kind', ...fields])
+  if (!id(intent.runtimeId) || !(intent.deviceHostId === null || id(intent.deviceHostId)) || goalKey.length && !id(intent.goalId) ||
+    !id(intent.operationId) || !['sending', 'unknown', 'saved'].includes(String(intent.phase))) throw invalid()
   if (kind === 'create') {
     // Previously frozen device requests may carry the old caller ID. Read them by operation.
-    const input = record(v.input, [...goalKey, 'operationId', 'title', 'description', 'status', 'risk', 'confirmation', ...(Object.hasOwn(v.input ?? {}, 'projectId') ? ['projectId'] : [])])
-    if (input.goalId !== v.goalId || input.operationId !== v.operationId || !body(input.title) || !input.title || !body(input.description) || input.status !== 'backlog' || input.risk !== 'low' || input.confirmation !== 'user' || input.projectId !== undefined && (typeof input.projectId !== 'string' || !input.projectId)) throw invalid()
+    const input = record(intent.input, [...goalKey, 'operationId', 'title', 'description', 'status', 'risk', 'confirmation', ...(Object.hasOwn(intent.input ?? {}, 'projectId') ? ['projectId'] : [])])
+    if (input.goalId !== intent.goalId || input.operationId !== intent.operationId || !body(input.title) || !input.title || !body(input.description) || input.status !== 'backlog' || input.risk !== 'low' || input.confirmation !== 'user' || input.projectId !== undefined && (typeof input.projectId !== 'string' || !input.projectId)) throw invalid()
   } else if (kind === 'discuss') {
-    if ((v.mode !== 'open' && v.mode !== 'grill' && v.mode !== 'grounding') || v.phase === 'saved') throw invalid()
+    if ((intent.mode !== 'open' && intent.mode !== 'grill' && intent.mode !== 'grounding') || intent.phase === 'saved') throw invalid()
+  } else if (kind === 'answer') {
+    if (!isWorkfaceOrigin(intent.origin) || intent.phase !== 'sending' && intent.phase !== 'unknown' ||
+      intent.deviceRecordId !== undefined && (!id(intent.deviceRecordId) || intent.deviceKeyFingerprint !== null) ||
+      intent.deviceKeyFingerprint !== null && (typeof intent.deviceKeyFingerprint !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(intent.deviceKeyFingerprint))) throw invalid()
+    parseGoalDecisionAction({ kind, decisionId: intent.decisionId, optionId: intent.optionId })
   } else if (kind === 'confirm') {
-    if (!Number.isSafeInteger(v.expectedRevision) || Number(v.expectedRevision) < 1 || v.phase === 'saved') throw invalid()
-  } else if (kind !== 'accept' || !Number.isSafeInteger(v.expectedAlignmentRevision) || Number(v.expectedAlignmentRevision) < 1 || !id(v.expectedSubmissionId) || typeof v.acceptGaps !== 'boolean' || v.finish !== undefined && typeof v.finish !== 'boolean' || v.expectedWorkRound !== undefined && (!Number.isSafeInteger(v.expectedWorkRound) || Number(v.expectedWorkRound) < 0 || v.finish !== true) || v.phase === 'saved') throw invalid()
+    if (!Number.isSafeInteger(intent.expectedRevision) || Number(intent.expectedRevision) < 1 || intent.phase === 'saved') throw invalid()
+  } else if (kind !== 'accept' || !Number.isSafeInteger(intent.expectedAlignmentRevision) || Number(intent.expectedAlignmentRevision) < 1 ||
+    !id(intent.expectedSubmissionId) || typeof intent.acceptGaps !== 'boolean' || intent.finish !== undefined && typeof intent.finish !== 'boolean' ||
+    intent.expectedWorkRound !== undefined && (!Number.isSafeInteger(intent.expectedWorkRound) || Number(intent.expectedWorkRound) < 0 || intent.finish !== true) ||
+    intent.phase === 'saved') throw invalid()
   return structuredClone(value) as GoalIntent
 }
 
@@ -1047,15 +1075,26 @@ export class DeviceWorkfaceStore {
       return { ...value, goalWork: { ...current, pending: current.pending.filter(op => op !== existing) } }
     }, expectedRecordId)
   }
+  snapshotGoalAnswers(scope: MobileGoalDraftScope, goalId?: string): GoalAnswerIntent[] {
+    this.refresh()
+    if (!this.value.goalIntents?.length || !matchesGoalSource(this.value, scope)) return []
+    return structuredClone(this.value.goalIntents.filter((item): item is GoalAnswerIntent =>
+      item.kind === 'answer' && (goalId === undefined || item.goalId === goalId) && sameMobileGoalDraftScope(item, scope) &&
+      matchesAnswerDevice(this.value, item)))
+  }
   retainGoalIntent(intent: GoalIntent, expectedRecordId = this.recordIdentity()): Promise<void> {
     const work = this.update(record => {
       const value = parseGoalIntent(intent), current = record.goalIntents ?? []
       const existing = current.find(item => item.operationId === value.operationId)
-      if (value.kind === 'discuss' && existing && sameGoalIntent(existing, value)) return record
+      if (value.kind === 'answer' && (!matchesGoalSource(record, value) || !matchesAnswerDevice(record, value)))
+        throw new DeviceWorkfaceRecordChangedError('目标的设备或连接已变化，请连回原来的 Mac 再核对。')
+      if ((value.kind === 'discuss' || value.kind === 'answer') && existing && sameGoalIntent(existing, value)) return record
       const conflict = current.some(item => {
         if (!sameGoalIntentScope(item, value)) return false
         if (item.kind === 'create' || value.kind === 'create') return item.kind === value.kind
         if (item.goalId !== value.goalId) return false
+        if (item.kind === 'answer' || value.kind === 'answer')
+          return item.kind === 'answer' && value.kind === 'answer' && sameGoalQuestion(item, value)
         if (item.kind === 'discuss' || value.kind === 'discuss')
           return item.kind === 'discuss' && value.kind === 'discuss' && item.mode === value.mode
         return true
