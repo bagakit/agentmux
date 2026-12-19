@@ -60,7 +60,7 @@ export function FleetOutput({ sample, metric }: { sample?: MachineOutputSnapshot
       {!partial && peak > 0 && <PeakDial latest={latest} peak={peak} />}
       <dl className="fleet-output__rates" aria-label="Output speed">
         <div><dt>Latest · {bucketSeconds}s</dt><dd>{speed(latest, OUTPUT_BUCKET_MS, partial)} <small>tok/s</small></dd></div>
-        <div><dt>Avg · {windowLabel}</dt><dd>{speed(sample.outputTokens, sample.windowMs, partial)} <small>tok/s</small></dd></div>
+        <div><dt>Fleet · {windowLabel} avg</dt><dd>{speed(sample.outputTokens, sample.windowMs, partial)} <small>tok/s</small></dd></div>
         <div><dt>Peak · {bucketSeconds}s</dt><dd>{speed(peak, OUTPUT_BUCKET_MS, partial)} <small>tok/s</small></dd></div>
       </dl>
     </div>
@@ -74,8 +74,8 @@ export function FleetOutput({ sample, metric }: { sample?: MachineOutputSnapshot
       points={samples.map(point => ({
         id: String(point.at), at: point.at, reports: point.reports, value: point.outputTokens / bucketSeconds,
         ...(point.input && { bar: point.input.tokens / bucketSeconds }),
-        detail: 'Output ' + bucketRate(point.outputTokens) + (input ? ' · Input ' +
-          (point.input ? rate(point.input.tokens, OUTPUT_BUCKET_MS, partial || point.input.reports < point.reports) : '—') : '')
+        detail: <><b>Output {bucketRate(point.outputTokens)}</b>{input && <> · <b>Input {point.input
+          ? rate(point.input.tokens, OUTPUT_BUCKET_MS, partial || point.input.reports < point.reports) : '—'}</b></>}</>
       }))} />
     <div className="fleet-output__summary">
       <span><b>{sample.outputTokens.toLocaleString()}</b> output tokens</span>

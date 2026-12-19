@@ -1,6 +1,10 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
+import { semanticIconComponent } from '@agentmux/client-ui/icons'
 
-type Point = { id: string; at: number; value: number | null; bar?: number; reports?: number; detail?: string }
+const Previous = semanticIconComponent('navigation.back')
+const Next = semanticIconComponent('navigation.forward')
+
+type Point = { id: string; at: number; value: number | null; bar?: number; reports?: number; detail?: ReactNode }
 type Bins = { ticks: string[]; reference: number; peakIndex: number; durationMs: number; barColor?: string }
 type Selection = Pick<Point, 'id' | 'at'>
 const scale = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 })
@@ -52,12 +56,20 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
   const line = (values: { index: number; value: number }[]) => values.map((point, index) => `${index ? 'L' : 'M'}${x(point.index).toFixed(2)},${y(point.value).toFixed(2)}`).join(' ')
   const area = (values: { index: number; value: number }[]) => `${line(values)} L${x(values.at(-1)!.index).toFixed(2)},43 L${x(values[0]!.index).toFixed(2)},43 Z`
   const drawable = segments.filter(values => values.length > 1)
+  const pin = (index: number) => {
+    const point = points[index]
+    if (!point || point.id === selected?.id) return
+    setSelected({ id: point.id, at: point.at })
+    setHover(null)
+  }
+  const inspect = (index: number) => {
+    chart.current?.focus({ preventScroll: true })
+    pin(index)
+  }
   const nearest = (event: React.PointerEvent<SVGSVGElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect()
     const position = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width))
-    const index = bins ? Math.min(points.length - 1, Math.floor(position * points.length)) : Math.round(position * (points.length - 1))
-    const point = points[index]
-    return point ? { id: point.id, at: point.at } : null
+    return bins ? Math.min(points.length - 1, Math.floor(position * points.length)) : Math.round(position * (points.length - 1))
   }
   const clear = () => { setSelected(null); setHover(null) }
   const detail = point ?? (bins && !expired ? points.at(-1) : undefined)
@@ -67,9 +79,19 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
   return <div className="performance-trend-reader" style={{ color }} data-compact={compact || undefined} data-live={live || undefined}>
     <svg ref={chart} className="performance-trend" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio={unit === 'tok/s' && !bins ? 'none' : undefined} role="group" aria-roledescription="sample chart" tabIndex={points.length ? 0 : undefined}
       aria-label={`${label} history`} aria-describedby={detailId} data-toolkit-local-escape={selected !== null || hover !== null ? '' : undefined}
-      onPointerMove={event => { if (selected === null && event.pointerType !== 'touch') setHover(nearest(event)) }}
+      onPointerMove={event => {
+        if (bins && event.currentTarget.hasPointerCapture(event.pointerId)) pin(nearest(event))
+        else if (selected === null && event.pointerType !== 'touch') {
+          const next = points[nearest(event)]
+          if (next?.id !== hover?.id) setHover(next ?? null)
+        }
+      }}
       onPointerLeave={() => setHover(null)}
-      onPointerDown={event => { if (event.button !== 0) return; setSelected(nearest(event)); setHover(null); event.currentTarget.focus({ preventScroll: true }) }}
+      onPointerDown={event => {
+        if (event.button !== 0 || event.isPrimary === false) return
+        if (bins) event.currentTarget.setPointerCapture(event.pointerId)
+        inspect(nearest(event))
+      }}
       onFocus={() => { if (selected === null) setHover(points.at(-1) ?? null) }} onBlur={() => setHover(null)}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return
@@ -78,7 +100,7 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
         event.preventDefault(); event.stopPropagation()
         const current = index < 0 ? points.length - 1 : index
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? points.length - 1 : event.key === 'ArrowLeft' ? Math.max(0, current - 1) : event.key === 'ArrowRight' ? Math.min(points.length - 1, current + 1) : current
-        setSelected({ id: points[next]!.id, at: points[next]!.at }); setHover(null)
+        pin(next)
       }}>
       <defs>
         <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
@@ -139,16 +161,16 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
       <small>{period ?? (at === null ? 'Hover or use ← → to inspect' :
         `${selected === null ? 'Preview' : expired ? 'Left retained history' : 'Selected'} · ${sampleTime(at)}`)}
         {detail?.reports !== undefined && <> · {detail.reports ? detail.reports.toLocaleString() + (detail.reports === 1 ? ' report' : ' reports') : 'No reports'}</>}</small>
-      {selected === null && peak && <button type="button" className="performance-trend-inspect" onClick={() => {
-        chart.current?.focus({ preventScroll: true })
-        setSelected({ id: peak.id, at: peak.at })
-        setHover(null)
-      }}>Inspect peak</button>}
+      {selected === null && bins && peak && <button type="button" className="performance-trend-inspect" onClick={() => inspect(bins.peakIndex)}>Inspect peak</button>}
+      {bins && selected && point && <div className="performance-trend-steps">
+        <button type="button" aria-label="Previous sample" disabled={index === 0} onClick={() => inspect(index - 1)}><Previous size={14} /></button>
+        <button type="button" aria-label="Next sample" disabled={index === points.length - 1} onClick={() => inspect(index + 1)}><Next size={14} /></button>
+      </div>}
       {selected !== null ? <button type="button" aria-label={`Clear ${label} sample selection`} onClick={event => {
         const restore = document.activeElement === event.currentTarget
         clear()
         if (restore && event.currentTarget.isConnected && chart.current?.isConnected) chart.current.focus({ preventScroll: true })
-      }}>Clear</button> : null}
+      }}>{bins ? 'Latest' : 'Clear'}</button> : null}
     </div>
   </div>
 }
