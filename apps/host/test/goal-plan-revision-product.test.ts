@@ -36,7 +36,10 @@ it('rejects a delayed report operation after reopening and accepts a new inspect
   expect(reopened.planState.scopeReview).toBeUndefined()
   await expect(submit('original-report')).rejects.toThrow(/original report/i)
   expect((await read()).planState.scopeReview).toBeUndefined()
-  const current = await submit('new-report')
+  await expect(submit('unrecorded-report')).rejects.toThrow(/current Goal version/)
+  const latest = await owner.rpc.call('goal.inspect', { goalId })
+  const current = await owner.call(null, ['goal', 'update', '--goal', goalId, '--operation-id', 'new-report',
+    '--grounding', JSON.stringify(grounding), '--expected-updated-at', String(latest.goal!.updatedAt)])
   expect(current.goal.planState?.scopeReview).toMatchObject({ workRound: 1, nodeIds: [node.id] })
   expect(current.goal.planState?.scopeReview?.submissionId).not.toBe(original.goal.planState?.scopeReview?.submissionId)
 })
