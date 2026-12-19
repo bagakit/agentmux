@@ -1,3 +1,4 @@
+import { ContextChanges } from './changes.js'
 import { query, around, type NativeAccount } from './human/query.js'
 import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, lstatSync, statSync } from 'node:fs'
@@ -56,6 +57,7 @@ export function denied(): never {
 /** One local owner. Channel checkpoints and consumer marks have different keys and commit boundaries. */
 export class ContextStore {
   private database?: DatabaseSync
+  readonly changes = new ContextChanges(() => this.db)
   private readonly stop = new AbortController()
   private previews?: PersonalImagePreviews
   get images() {
@@ -67,15 +69,16 @@ export class ContextStore {
   private participants?: PersonalPeople
   get people() { return this.participants ??= new PersonalPeople(this.db, this.sources, this.signal, this.quotaBytes) }
   private personal?: PersonalSources
-  get sources() { return this.personal ??= new PersonalSources(this.db, this.transaction.bind(this)) }
+  get sources() { return this.personal ??= new PersonalSources(this.db, this.transaction.bind(this), this.changes) }
   private journal?: AutomationJournal
   get hooks() {
-    return this.journal ??= new AutomationJournal(this.db, this.transaction.bind(this), this.position.bind(this), this.runContextPage.bind(this))
+    return this.journal ??= new AutomationJournal(this.db, this.transaction.bind(this), this.position.bind(this), this.changes, this.runContextPage.bind(this))
   }
   constructor(private readonly path: string, private readonly quotaBytes?: number) {}
   get signal() { return this.stop.signal }
   close() {
     this.stop.abort(new AgentMuxError('Reopen the original User Context owner.', 'CONTROL_UNAVAILABLE'))
+    this.changes.close(this.signal.reason)
     this.database?.close()
   }
   get exists() { return !!this.database || !!statSync(this.path,{throwIfNoEntry:false}) || !!statSync(identityPath(this.path),{throwIfNoEntry:false}) }
@@ -209,7 +212,7 @@ export class ContextStore {
   }
   grant({ expectedRetention, ...input }: Grant, mote: string) {
     const source = sourceKey(input.source), target = targetKey(input.target)
-    this.transaction(db => {
+    const created = this.transaction(db => {
       const prior = db.prepare('SELECT source,target,mote,grant_json FROM subscriptions WHERE id=?').get(input.subscriptionId)
       if (prior) {
         const { scope, receiving = true } = JSON.parse(String(prior.grant_json)) as Grant
@@ -226,11 +229,14 @@ export class ContextStore {
       db.prepare('INSERT INTO subscriptions(id,target,mote,source,grant_json) VALUES (?,?,?,?,?)')
         .run(input.subscriptionId,target,mote,source,JSON.stringify(input))
       if (input.receiving === false) db.prepare('INSERT INTO context_delivery VALUES (?,0,0)').run(input.subscriptionId)
+      return true
     })
+    if (created) this.changes.grant('subscription', input)
     return this.get(input.subscriptionId).subscription
   }
   delivery({target,subscriptionId,receiving,expectedRevision}: UserContextParamsMap['context.delivery'], mote?: string) {
-    return this.transaction(db => {
+    let changed = false, cancelled = false
+    const result = this.transaction(db => {
       const {subscription: sub, row} = this.subscriptionRecord(subscriptionId)
       const original = String(row.mote)
       // A user can always turn off an exact grant, even if the Home is offline.
@@ -243,9 +249,13 @@ export class ContextStore {
       db.prepare(`INSERT INTO context_delivery VALUES (?,?,?) ON CONFLICT(subscription) DO UPDATE SET
         receiving=excluded.receiving,revision=excluded.revision`).run(subscriptionId,Number(receiving),expectedRevision+1)
       const saved = this.get(subscriptionId).subscription
-      this.hooks.delivery(saved,original,receiving)
+      cancelled = !!this.hooks.delivery(saved,original,receiving)
+      changed = true
       return saved
     })
+    if (changed) this.changes.grant('subscription', result)
+    if (cancelled) this.changes.grant('activity', result)
+    return result
   }
 
   /** Local inventory over grants, including paused grants and unavailable Homes. No account calls. */
@@ -276,13 +286,16 @@ export class ContextStore {
   }
 
   revoke(id: string) {
-    this.transaction(db => {
-      db.prepare('UPDATE subscriptions SET active=0 WHERE id=?').run(id)
+    const { removed, cancelled } = this.transaction(db => {
+      const { changes } = db.prepare('UPDATE subscriptions SET active=0 WHERE id=? AND active=1').run(id)
       db.prepare(`UPDATE actions SET status='revoked' WHERE status IN ('approved','disclosed') AND
         (subscription=? OR id IN (SELECT operation FROM disclosures WHERE origin=?))`).run(id,id)
-      this.hooks.disable(id)
+      return { removed: changes, cancelled: this.hooks.disable(id) }
     })
-    return this.get(id).subscription
+    const { subscription } = this.get(id)
+    if (removed) this.changes.grant('subscription', subscription)
+    if (cancelled) this.changes.grant('activity', subscription)
+    return subscription
   }
   private subscriptionRecord(id: string) {
     const row = this.db.prepare(`SELECT s.grant_json,s.source,s.mote,s.active,s.reviewed,c.collected,c.more,c.issue,c.cursor,d.receiving,d.revision
@@ -339,13 +352,14 @@ export class ContextStore {
       .run(cursor,sourceKey(source)).changes) conflict()
   }
   fail(source: ContextSource, cursor: string | null, issue?: string) {
-    this.db.prepare('UPDATE channels SET issue=? WHERE source=? AND cursor IS ?')
-      .run(issue ?? 'Collection unconfirmed. Check the original account and channel permissions, then retry context sync.',sourceKey(source),cursor)
+    const message = issue ?? 'Collection unconfirmed. Check the original account and channel permissions, then retry context sync.'
+    if (this.db.prepare('UPDATE channels SET issue=? WHERE source=? AND cursor IS ? AND issue IS NOT ?')
+      .run(message,sourceKey(source),cursor,message).changes) this.changes.publish({ kind: 'collection', source })
   }
   append(access: Collection, prior: string | null, page: { cursor: string; events: ContextSignal[]; more: boolean },
     resourceKeys?: UserContextChannel['resourceKeys']) {
     const key = sourceKey(access.source)
-    return this.transaction(db => {
+    const saved = this.transaction(db => {
       if ('generation' in access) {
         this.sources.access(access.source, access.generation)
         if (this.sources.checkpoint(access.source).cursor !== prior) conflict()
@@ -371,6 +385,8 @@ export class ContextStore {
         return { ...this.sources.info(access.source), page: { received: page.events.length, written } }
       }
     })
+    this.changes.publish({ kind: 'collection', source: access.source })
+    return saved
   }
   query(input:UserContextParamsMap['context.query'], nativeAccount: NativeAccount) {
     return query(this.db,input,source=>this.sources.info(source),nativeAccount)
@@ -434,6 +450,7 @@ export class ContextStore {
   }
   appendTopic(request: TopicRequest, prior: TopicPosition, page: { cursor: string; more: boolean; events: ContextSignal[] },
     resourceKeys?: UserContextChannel['resourceKeys']) {
+    let withdrawn = 0
     const result = this.transaction(db => {
       // BEGIN IMMEDIATE serialises this compare-and-swap, including explicit
       // restarts that may receive the same opaque token from the connector.
@@ -445,11 +462,12 @@ export class ContextStore {
         if (page.more) db.prepare('UPDATE personal_topic_pages SET generation=?,cursor=? WHERE source=? AND topic=?')
           .run(randomUUID(), page.cursor, key, prior.threadId)
         else db.prepare('DELETE FROM personal_topic_pages WHERE source=? AND topic=?').run(key, prior.threadId)
-      }, deleted => { appendSignals(db, key, access, deleted) })
+      }, deleted => { withdrawn = appendSignals(db, key, access, deleted) })
       if (!admission.advance) return
       return { ...this.sources.info(request.source),
         topicPage: { anchor: request.anchor, received: page.events.length, written, more: page.more } }
     })
+    if (result?.topicPage.written || withdrawn) this.changes.publish({ kind: 'collection', source: request.source })
     // Preserve eligible retractions from the same page even when quota denied the rest.
     if (!result) throw new AgentMuxError(contextQuotaIssue, 'CONTROL_UNAVAILABLE')
     return result
@@ -470,7 +488,8 @@ export class ContextStore {
   }
   review(sub: ContextSubscription, sequence: number) {
     this.entry(sub,sequence)
-    this.db.prepare('UPDATE subscriptions SET reviewed=? WHERE id=? AND active=1 AND reviewed<?').run(sequence,sub.subscriptionId,sequence)
+    if (this.db.prepare('UPDATE subscriptions SET reviewed=? WHERE id=? AND active=1 AND reviewed<?').run(sequence,sub.subscriptionId,sequence).changes)
+      this.changes.grant('subscription', sub)
     return this.get(sub.subscriptionId).subscription
   }
   /** A disclosure identifies an exact current revision and a different audience of this same Mote. */

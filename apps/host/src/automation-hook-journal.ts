@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
+import type { ContextChanges } from './context/changes.js'
 import { sourceKey } from './context/human/sources.js'
 import { matchReceipt, readMatches, type MatchRequest } from './automation-matches.js'
 import { denied, type ContextPageRunner, type HookSubscription } from './context/store.js'
@@ -63,6 +64,7 @@ export class AutomationJournal {
     private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T,
     private readonly position: (target: MotePreferencesTarget, mote: string, id: string) =>
       { subscription: ContextSubscription; through: number },
+    private readonly changes: ContextChanges,
     private readonly quotaAdmission?: ContextPageRunner) {
     // Existing journals can be read before the next rule change.
     if (this.installed()) db.exec(latestIndex)
@@ -90,7 +92,7 @@ export class AutomationJournal {
 
   get rules() {
     return this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_rules'").get()
-      ? new AutomationRules(this.db,this.transaction,this.quotaAdmission) : undefined
+      ? new AutomationRules(this.db,this.transaction,this.changes,this.quotaAdmission) : undefined
   }
 
   /** One indexed lookup for the exact current rule, independent of newer
@@ -147,7 +149,7 @@ export class AutomationJournal {
       const position = this.position(sub.target,mote,sub.subscriptionId)
       this.db.prepare('UPDATE context_hooks SET through=? WHERE subscription=?').run(position.through,sub.subscriptionId)
     }
-    this.rules?.delivery(sub.subscriptionId,receiving)
+    return this.rules?.delivery(sub.subscriptionId,receiving)
   }
 
   private limits({source,scope,receiving}:HookSubscription) {
@@ -171,13 +173,14 @@ export class AutomationJournal {
   /** Only revocation withdraws both kinds of rules. Calendar recording has its own switch. */
   disable(subscriptionId: string) {
     if (this.installed()) this.db.prepare('DELETE FROM context_hooks WHERE subscription=?').run(subscriptionId)
-    this.rules?.revoke(subscriptionId)
+    return this.rules?.revoke(subscriptionId)
   }
 
   set(params: AutomationHookParamsMap['automation.hook'], mote: string,
     canExecute: (subscription: ContextSubscription) => boolean, agent=false) {
     const { target,subscriptionId,enabled } = params
-    return this.transaction(db => {
+    let cancelled = false, changed = false
+    const saved = this.transaction(db => {
       const { subscription, through } = this.position(target, mote, subscriptionId)
       if (agent && (!subscription.receiving || params.expectedContext)) denied()
       const context = agent ? undefined : this.limits(subscription)
@@ -186,23 +189,29 @@ export class AutomationJournal {
       const executable = canExecute(subscription)
       if (params.rule || params.delegated !== undefined) {
         db.exec(schema + (this.installed() ? '' : subscriptionWindow + ';') + ruleSchema)
-        this.rules!.configure(params,executable,agent,subscription.receiving)
+        cancelled = this.rules!.configure(params,executable,agent,subscription.receiving)
+        changed = true
       }
       if (!params.rule && params.delegated === undefined) {
         if (enabled) {
           if (!this.installed()) db.exec(schema + subscriptionWindow)
-          db.prepare('INSERT INTO context_hooks VALUES (?,?) ON CONFLICT(subscription) DO NOTHING').run(subscriptionId, through)
-        } else if (this.installed()) db.prepare('DELETE FROM context_hooks WHERE subscription=?').run(subscriptionId)
+          changed = !!db.prepare('INSERT INTO context_hooks VALUES (?,?) ON CONFLICT(subscription) DO NOTHING').run(subscriptionId, through).changes
+        } else if (this.installed()) changed = !!db.prepare('DELETE FROM context_hooks WHERE subscription=?').run(subscriptionId).changes
       }
       const recording = this.installed() && !!db.prepare('SELECT 1 FROM context_hooks WHERE subscription=?').get(subscriptionId)
       return { subscriptionId, source: subscription.source, enabled: recording, ...(context && {context}),
         ...this.rules?.describe(subscriptionId,executable) ?? (executable ? {executable,delegated:false,rules:[]} : {}) }
     })
+    const grant = { target, subscriptionId, source: saved.source }
+    if (changed) this.changes.grant('hook', grant)
+    if (cancelled) this.changes.grant('activity', grant)
+    return saved
   }
 
-  record({ target, subscriptionId, deliveryRevision }: ContextSubscription, mote: string, tick: HookOccurrence) {
+  record(sub: ContextSubscription, mote: string, tick: HookOccurrence) {
     if (!this.installed()) return
-    this.transaction(db => {
+    const { target, subscriptionId, deliveryRevision } = sub
+    const recorded = this.transaction(db => {
       const gate = db.prepare('SELECT receiving,revision FROM context_delivery WHERE subscription=?').get(subscriptionId)
       if (gate && (!gate.receiving || gate.revision !== deliveryRevision)) return
       const hook = db.prepare('SELECT through FROM context_hooks WHERE subscription=?').get(subscriptionId)
@@ -213,7 +222,9 @@ export class AutomationJournal {
         VALUES (?,?,?,?,?,?) ON CONFLICT(subscription,schedule,submission) DO NOTHING`)
         .run(scopeKey(target, mote), Date.now(), subscriptionId, tick.scheduleId, tick.submissionId, through)
       if (inserted.changes) db.prepare('UPDATE context_hooks SET through=? WHERE subscription=?').run(through, subscriptionId)
+      return inserted.changes
     })
+    if (recorded) this.changes.grant('activity', sub)
   }
 
   history({ target, from, to, bucketStarts, before, subscriptionId, limit = 20 }: History, mote: string): AutomationHookResultMap['automation.history'] {

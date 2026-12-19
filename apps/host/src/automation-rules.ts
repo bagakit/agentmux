@@ -4,6 +4,7 @@ import { AgentMuxError, parseAutomationConversationTarget, type AutomationHook, 
   type AutomationHookRule, type ContextSignal, type ContextSubscription, type DelegatedHookObservation } from '@agentmux/core'
 import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
 import { appendSignals } from './context/human/signals.js'
+import type { ContextChanges } from './context/changes.js'
 import { sourceKey } from './context/human/sources.js'
 import type { ContextPageRunner, ContextQuotaAdmission } from './context/store.js'
 
@@ -59,6 +60,7 @@ export const ruleSchema = `
 export class AutomationRules {
   constructor(private readonly db: DatabaseSync,
     private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T,
+    private readonly notifications: ContextChanges,
     private readonly quotaAdmission?: ContextPageRunner) {}
 
   // A page can include grants from before observation existed. Inspecting them
@@ -93,8 +95,8 @@ export class AutomationRules {
 
   private cancel(id:string) {
     // Prefer hook_preparing by rule over walking the scheduler's global due range.
-    this.db.prepare(`UPDATE hook_batches SET status='cancelled'
-      WHERE rule=? AND (status='pending' OR (status='unknown' AND likely(due<0)))`).run(id)
+    return this.db.prepare(`UPDATE hook_batches SET status='cancelled'
+      WHERE rule=? AND (status='pending' OR (status='unknown' AND likely(due<0)))`).run(id).changes
   }
 
   private hasPeriods() {
@@ -135,30 +137,34 @@ export class AutomationRules {
   delivery(subscription:string, receiving:boolean) {
     this.clearPeriods(subscription)
     const now = Date.now()
-    let enabled = false
+    let enabled = false, cancelled = false
     for (const row of this.rows(subscription)) {
       const saved = decodeRule(row.body)
       if (!saved.enabled) continue
       enabled = true
-      this.cancel(row.id)
+      if (this.cancel(row.id)) cancelled = true
       this.db.prepare('UPDATE hook_rules SET body=?,start=? WHERE id=?')
         .run(encodeRule({...saved,revision:saved.revision+1}),now,row.id)
     }
     this.db.prepare('DELETE FROM hook_watches WHERE subscription=?').run(subscription)
     if (receiving && enabled)
       this.db.prepare('INSERT INTO hook_watches(subscription,since,due) VALUES (?,?,0)').run(subscription,now)
+    return cancelled
   }
 
   revoke(subscription:string) {
     this.clearPeriods(subscription)
-    for (const row of this.rows(subscription)) this.cancel(row.id)
+    let cancelled = false
+    for (const row of this.rows(subscription)) if (this.cancel(row.id)) cancelled = true
     this.db.prepare('DELETE FROM hook_delegates WHERE subscription=?').run(subscription)
     this.db.prepare('DELETE FROM hook_watches WHERE subscription=?').run(subscription)
     this.db.prepare('DELETE FROM hook_rules WHERE subscription=?').run(subscription)
+    return cancelled
   }
 
   configure({subscriptionId: sub,rule,enabled,delegated,delegatedObservation}:Settings, executable:boolean, agent:boolean, receiving=true) {
     const db = this.db, now = Date.now()
+    let cancelled = false
     if (agent) {
       const grant = this.grant(sub)
       if (delegated !== undefined || !rule || !grant || !permits(rule,grant.scope)) denied()
@@ -182,7 +188,7 @@ export class AutomationRules {
         const saved = decodeRule(row.body)
         if (!saved.enabled || delegated && permits(saved,delegatedObservation)) continue
         this.endPeriod(sub,saved.event,row.start,now)
-        this.cancel(row.id)
+        if (this.cancel(row.id)) cancelled = true
         db.prepare('UPDATE hook_rules SET body=? WHERE id=?').run(encodeRule({...saved,enabled:false,revision:saved.revision+1}),row.id)
       }
     }
@@ -198,7 +204,7 @@ export class AutomationRules {
       const separate = saved && saved.access !== rule.access
       if (previous) {
         if (saved?.enabled) this.endPeriod(sub,saved.event,previous.start,now)
-        this.cancel(previous.id)
+        if (this.cancel(previous.id)) cancelled = true
         if (separate) db.prepare('DELETE FROM hook_rules WHERE id=?').run(previous.id)
       }
       const id = previous && !separate ? previous.id : 'hook-' + randomUUID()
@@ -209,6 +215,7 @@ export class AutomationRules {
     if (receiving && this.rows(sub).some(row => decodeRule(row.body).enabled))
       db.prepare('INSERT OR IGNORE INTO hook_watches(subscription,since,due) VALUES (?,?,0)').run(sub,now)
     else db.prepare('DELETE FROM hook_watches WHERE subscription=?').run(sub)
+    return cancelled
   }
 
   active() {
@@ -235,14 +242,16 @@ export class AutomationRules {
   // A claim freezes the batch. Reschedule only the preparation, never merge
   // later arrivals into it. Zero is the durable, one-way submission boundary.
   settlePreparation(id:number, revoked:boolean,issue='Waiting for the original recipient before submission.',retryAt=Date.now()+liveIntervalMs) {
-    this.db.prepare(`UPDATE hook_batches SET status=?,due=?,issue=? WHERE id=? AND status='unknown' AND due<0`)
+    const result = this.db.prepare(`UPDATE hook_batches SET status=?,due=?,issue=? WHERE id=? AND status='unknown' AND due<0`)
       .run(revoked?'cancelled':'unknown',revoked?0:-retryAt,
         revoked?'Original permission or message is no longer current.':issue,id)
+    if (result.changes) this.notifications.grant('activity', id)
   }
 
   retry(batch:Batch) {
-    this.db.prepare("UPDATE hook_batches SET issue=?,due=? WHERE id=? AND status='pending'")
+    const result = this.db.prepare("UPDATE hook_batches SET issue=?,due=? WHERE id=? AND status='pending'")
       .run('Conversation or Home unavailable. Retained for another check.',Date.now()+liveIntervalMs,batch.id)
+    if (result.changes) this.notifications.grant('activity', batch.subscription)
   }
 
   due(now:number) {
@@ -256,20 +265,25 @@ export class AutomationRules {
   }
 
   current(sub:string, cursor:string|null) {
-    if (!this.db.prepare('SELECT 1 FROM hook_watches WHERE subscription=? AND cursor IS ?').get(sub,cursor)) denied()
+    const row = this.db.prepare('SELECT issue FROM hook_watches WHERE subscription=? AND cursor IS ?').get(sub,cursor)
+    if (!row) return denied()
+    return row.issue
   }
 
   postpone(sub:string, cursor:string|null, issue:string, due:number) {
-    this.db.prepare('UPDATE hook_watches SET issue=?,due=? WHERE subscription=? AND cursor IS ?').run(issue,due,sub,cursor)
+    const result = this.db.prepare('UPDATE hook_watches SET issue=?,due=? WHERE subscription=? AND cursor IS ? AND issue IS NOT ?').run(issue,due,sub,cursor,issue)
+    if (result.changes) this.notifications.grant('hook', sub)
+    else this.db.prepare('UPDATE hook_watches SET due=? WHERE subscription=? AND cursor IS ?').run(due,sub,cursor)
   }
 
   page(sub:ContextSubscription, scope:string, prior:string|null, cursor:string, more:boolean, events:ContextSignal[]) {
-    return this.transaction(db => {
+    let written = 0, withdrawn = 0, matched = false, issueChanged = false
+    const saved = this.transaction(db => {
       const key = sourceKey(sub.source), id = sub.subscriptionId
-      this.current(id,prior)
+      const oldIssue = this.current(id,prior)
       const now = Date.now()
       const writePage = (pageEvents: ContextSignal[]) => {
-        appendSignals(db,key,sub,pageEvents)
+        written = appendSignals(db,key,sub,pageEvents)
         const rules = this.rows(id).filter(row => decodeRule(row.body).enabled)
         this.ensurePeriods()
         const past = db.prepare(`SELECT end FROM hook_mention_periods
@@ -294,6 +308,7 @@ export class AutomationRules {
           if (saved.deleted || saved.edited || saved.at !== event.at || saved.senderId !== event.senderId ||
               saved.updatedAt !== event.updatedAt || saved.updatedAtUs !== event.updatedAtUs) continue
           this.match(row,scope,Number(signal.seq),now)
+          matched = true
         }
         db.prepare('UPDATE hook_watches SET cursor=?,more=?,due=?,issue=NULL WHERE subscription=?')
           .run(cursor,Number(more),now+(more?0:liveIntervalMs),id)
@@ -301,18 +316,22 @@ export class AutomationRules {
       let admission: ContextQuotaAdmission
       if (this.quotaAdmission) {
         admission = this.quotaAdmission(db,events,writePage,
-          retractions => appendSignals(db,key,sub,retractions))
+          retractions => { withdrawn = appendSignals(db,key,sub,retractions) })
       } else {
         writePage(events)
         admission = { events, advance:true }
       }
-      if (!admission.advance) {
-        db.prepare('UPDATE hook_watches SET issue=?,due=? WHERE subscription=? AND cursor IS ?')
-          .run(admission.issue ?? 'Context page was not admitted. Retain the original cursor and retry.',now+liveIntervalMs,id,prior)
-        return admission
-      }
+      const issue = admission.advance ? null : admission.issue ?? 'Context page was not admitted. Retain the original cursor and retry.'
+      issueChanged = oldIssue !== issue
+      if (issue) db.prepare('UPDATE hook_watches SET issue=?,due=? WHERE subscription=? AND cursor IS ?')
+        .run(issue,now+liveIntervalMs,id,prior)
       return admission
     })
+    // A quota rollback can retain withdrawals without committing hits or advancing the watch.
+    if (saved.advance ? written : withdrawn) this.notifications.publish({ kind: 'collection', source: sub.source })
+    if (saved.advance && matched) this.notifications.grant('activity', sub)
+    if (issueChanged) this.notifications.grant('hook', sub)
+    return saved
   }
 
   private match(row:Row,scope:string,seq:number,now:number) {
@@ -364,11 +383,12 @@ export class AutomationRules {
   changes(sub:ContextSubscription,events:ContextSignal[]) {
     const changed = events.filter(e=>e.deleted || e.edited || e.updatedAtUs!==undefined || (e.updatedAt ?? e.at)>e.at)
     if (!changed.length) return
-    this.transaction(db=>{
+    const updated = this.transaction(db=>{
       const source = sourceKey(sub.source)
       const known = db.prepare('SELECT 1 FROM signals WHERE source=? AND native=?')
-      appendSignals(db,source,sub,changed.filter(e=>known.get(source,e.id)))
+      return appendSignals(db,source,sub,changed.filter(e=>known.get(source,e.id)))
     })
+    if (updated) this.notifications.publish({ kind: 'collection', source: sub.source })
   }
 
   // Membership is closed to new hits. Only a first preparation without an
@@ -377,12 +397,16 @@ export class AutomationRules {
     const row = this.db.prepare(`SELECT count(*) AS n,max(h.seq) AS last FROM hook_hits h
       JOIN signals s USING(seq) WHERE h.batch=?`).get(batch.id)!
     if (row.n === batch.size || !row.n) return
-    this.transaction(db => {
+    const pruned = this.transaction(db => {
       if (!db.prepare("UPDATE hook_batches SET size=? WHERE id=? AND status='unknown' AND due<0 AND size=?")
         .run(row.n!,batch.id,batch.size).changes) return
       db.prepare('UPDATE context_ready SET through=? WHERE id=?').run(row.last!,batch.id)
-      batch.size = Number(row.n)
+      return true
     })
+    if (pruned) {
+      batch.size = Number(row.n)
+      this.notifications.grant('activity', batch.subscription)
+    }
   }
 
   rule(batch:Batch) {
@@ -407,6 +431,7 @@ export class AutomationRules {
       WHERE id=? AND status='pending' AND due<=? RETURNING size`).get(batch.id,Date.now())
     if (!row) return false
     batch.size = Number(row.size)
+    this.notifications.grant('activity', batch.subscription)
     return true
   }
 
@@ -414,11 +439,18 @@ export class AutomationRules {
   beginSubmission(id:number, ref:{threadId?:string;agentSessionId:string}, issue:string) {
     if (!this.db.prepare(`UPDATE hook_batches SET due=0,threadId=?,agentSessionId=?,issue=?
       WHERE id=? AND status='unknown' AND due<0`).run(ref.threadId ?? null,ref.agentSessionId,issue,id).changes) denied()
+    this.notifications.grant('activity', id)
   }
 
   finish(id:number, status:AutomationHookExecution['status'], ref?:{threadId?:string;agentSessionId:string},issue?:string) {
-    this.db.prepare(`UPDATE hook_batches SET status=?,due=0,threadId=coalesce(?,threadId),agentSessionId=coalesce(?,agentSessionId),issue=?
-      WHERE id=? AND status IN ('unknown','accepted')`).run(status,ref?.threadId ?? null,ref?.agentSessionId ?? null,issue ?? null,id)
+    // Reading history may reconcile the same receipt. A repeated confirmation
+    // must not turn a calendar refresh into another invalidation.
+    const result = this.db.prepare(`UPDATE hook_batches SET status=$status,due=0,threadId=coalesce($thread,threadId),
+      agentSessionId=coalesce($agent,agentSessionId),issue=$issue WHERE id=$id AND status IN ('unknown','accepted')
+      AND (status IS NOT $status OR due!=0 OR threadId IS NOT coalesce($thread,threadId)
+        OR agentSessionId IS NOT coalesce($agent,agentSessionId) OR issue IS NOT $issue)`)
+      .run({ $status:status, $thread:ref?.threadId ?? null, $agent:ref?.agentSessionId ?? null, $issue:issue ?? null, $id:id })
+    if (result.changes) this.notifications.grant('activity', id)
   }
 
   execution(id:number): AutomationHookExecution|undefined {

@@ -41,6 +41,10 @@ export class ContextMux implements UserContextPort {
   supportsAutomation(adapterId:string) {
     return this.adapters.connectors().connectors.some(c => c.identity === 'human' && c.adapterId === adapterId && c.capabilities.includes('automation'))
   }
+  watch: NonNullable<UserContextPort['watch']> = (...args) => {
+    this.store.signal.throwIfAborted()
+    return this.store.changes.watch(...args)
+  }
   close() { this.checks.close(); this.store.close() }
   receiving(id: string, revision?: number) { return this.store.receiving(id,revision) }
   hasSubscriptions(target: MotePreferencesTarget) { return this.store.hasSubscriptions(target) }

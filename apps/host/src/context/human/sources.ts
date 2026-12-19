@@ -1,3 +1,4 @@
+import type { ContextChanges } from '../changes.js'
 import { preview, savedTime } from './signals.js'
 import { markdownCaption } from '@agentmux/client-ui/agent-markdown'
 import { hash } from 'node:crypto'
@@ -121,7 +122,8 @@ function entry({ earliestAt, latestAt, latest, ...row }: SourceEntry, project?: 
 }
 
 export class PersonalSources {
-  constructor(private readonly db: DatabaseSync, private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T) {}
+  constructor(private readonly db: DatabaseSync, private readonly transaction: <T>(work: (db: DatabaseSync) => T) => T,
+    private readonly changes: ContextChanges) {}
 
   list(after?: ContextSource, previews = false, order?: 'sent', project?: Project) {
     const rows = this.db.prepare(selectPersonal(previews, order)+' WHERE p.source>? ORDER BY p.source LIMIT 51')
@@ -134,12 +136,12 @@ export class PersonalSources {
     origin?: UserContextParamsMap['context.background-source']): HumanSource & { existing?: true } {
     const { source, enabled, retention, cancelRange } = input
     const key = sourceKey(source)
-    return this.transaction(db => {
+    const saved = this.transaction(db => {
       // The originating page can change during either account probe. Check it in the target transaction.
       if (origin) this.row(origin.source, origin)
       if (input.createOnly) {
         const original = this.find(source)
-        if (original) return { ...original, existing: true }
+        if (original) return { ...original, existing: true as const }
       }
       // A duplicate add only reads the original. Check collection capability
       // for an actual change, in the same transaction and before any writes.
@@ -165,6 +167,8 @@ export class PersonalSources {
       }
       return this.info(source)
     })
+    if (!('existing' in saved)) this.changes.publish({ kind: 'source', source })
+    return saved
   }
 
   nextCheck() {
@@ -241,8 +245,9 @@ export class PersonalSources {
     const { cursor, replay } = this.checkpoint(source)
     if (cursor !== prior) sourceConflict()
     if (!page) {
-      this.db.prepare(`UPDATE personal_sources SET issue=? WHERE source=?`)
-        .run(issue ?? 'Collection unconfirmed. No new page was saved. Check the connection and retry.',key)
+      const message = issue ?? 'Collection unconfirmed. No new page was saved. Check the connection and retry.'
+      if (this.db.prepare('UPDATE personal_sources SET issue=? WHERE source=? AND issue IS NOT ?').run(message,key,message).changes)
+        this.changes.publish({ kind: 'collection', source })
     } else {
       const columns = replay ? 'replay_cursor=?' : 'cursor=?,range_start=NULL,range_end=NULL'
       this.db.prepare(`UPDATE personal_sources SET ${columns},collected=?,more=?,issue=NULL WHERE source=?`)
