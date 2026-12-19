@@ -14,19 +14,23 @@ type Page = ContextSubscription[] | undefined
 // sharing history. Never reuse another page's negative observation on refresh.
 export function useExistingGrants(home: Home, sources: readonly ContextSource[], subscriptions: Page, paginated: boolean, error: string | undefined, typing = false) {
   const checked = useRef<readonly ContextSource[]>(undefined)
-  const [extra, setExtra] = useState<{ page: Page; sources: readonly ContextSource[]; results: Map<string, GrantLookup> }>()
+  const [extra, setExtra] = useState<{ membership: string; sources: readonly ContextSource[]; results: Map<string, GrantLookup> }>()
   const known = new Map<string, ContextSubscription>()
   for (const item of subscriptions ?? []) if (item.active) known.set(sourceKey(item.source), item)
+  // Progress on an already listed grant does not change which off-page
+  // sources still need checking. A retired confirmation clears the lookup.
+  const membership = subscriptions && paginated
+    ? JSON.stringify([home.target, [...known.keys()]]) : undefined
   useLayoutEffect(() => {
-    if (!paginated || !subscriptions) {
+    if (!membership) {
       setExtra(undefined)
       return
     }
     let active = true
     const results = new Map<string, GrantLookup>()
-    function report(key: string, result: GrantLookup) {
+    const report = (key: string, result: GrantLookup) => {
       results.set(key, result)
-      setExtra({ page: subscriptions, sources, results: new Map(results) })
+      setExtra({ membership, sources, results: new Map(results) })
     }
     const missing = sources.filter(source => !known.has(sourceKey(source)))
     if (!missing.length) return
@@ -59,11 +63,11 @@ export function useExistingGrants(home: Home, sources: readonly ContextSource[],
     if (typing && checked.current !== sources) timer = setTimeout(check, 250)
     else check()
     return () => { active = false; clearTimeout(timer) }
-  }, [subscriptions, paginated, sources, typing])
+  }, [membership, sources, typing])
   return (key: string): GrantLookup | undefined => {
     if (!subscriptions) return error ? { error } : undefined
     const item = known.get(key)
     if (item || !paginated) return { item: item ?? null }
-    return extra?.page === subscriptions && extra.sources === sources ? extra.results.get(key) : undefined
+    return extra && extra.membership === membership && extra.sources === sources ? extra.results.get(key) : undefined
   }
 }

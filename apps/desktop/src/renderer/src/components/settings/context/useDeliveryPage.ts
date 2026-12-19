@@ -54,7 +54,7 @@ function members(page: Page) {
 
 type Observation<M extends Inventory> = {
   scope: string
-  revision: number
+  revision: number | undefined
   page?: UserContextResultMap[M]
   error?: string
   changes: Map<string, DeliveryChange>
@@ -71,7 +71,7 @@ export function useDeliveryPage<M extends Inventory>(active: boolean, method: M,
     if (!active) { show(undefined); return }
     // Only the same Home, filter and cursor can keep their last rows on a refresh.
     // A previous observation can never establish a grant or its absence.
-    let confirmed = state?.revision ?? -1
+    let confirmed = state?.revision
     let reading = false
     let page = state?.page
     let error: string | undefined
@@ -173,7 +173,7 @@ export function useDeliveryPage<M extends Inventory>(active: boolean, method: M,
       // Leave the last rows available for reading and independent actions.
       // Only a fresh inventory may confirm access or absence for a new grant.
       if (confirmed !== revision) return
-      confirmed = -1
+      confirmed = undefined
       publish()
     })
     return () => { release(); readers.delete(observe); unsubscribe?.() }
@@ -182,7 +182,9 @@ export function useDeliveryPage<M extends Inventory>(active: boolean, method: M,
   return {
     page: settled && !state.error ? state.page : undefined,
     displayPage: state?.page,
-    key: state?.page ? JSON.stringify([scope, revision]) : undefined,
+    // Names follow the displayed membership. Do not look up the previous
+    // page again just because an explicit refresh has started.
+    key: state?.page ? JSON.stringify([scope, state.revision ?? revision]) : undefined,
     refreshing: !!state?.page && !settled,
     error: settled ? state.error : undefined, reload,
     change: (item: ContextSubscription) => state?.changes.get(identity(item))
