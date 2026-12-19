@@ -29,6 +29,10 @@ function mention(name: string) {
   return name.startsWith('@') ? name : '@' + name
 }
 
+function displayLabels(labels: ContextSignal['mentionLabels']) {
+  return new Map(labels?.map(({ key, name }) => [key, mention(name)]))
+}
+
 function noticeLabel(value: unknown) {
   if (!object(value)) return line(value)
   return line(localized(value.i18n_text, nonblank)) || line(value.name) || line(value.text)
@@ -167,12 +171,12 @@ function projectBody(kind: ContextSignal['kind'], body: Node, out: FeishuProject
 
 // Capture, explicit reads and inline previews agree on the same visible
 // nodes. Neither a callback value nor an unselected translation grants access.
-export function feishuResources(kind: ContextSignal['kind'], body: unknown) {
+export function feishuResources(kind: ContextSignal['kind'], body: unknown, mentionLabels?: ContextSignal['mentionLabels']) {
   const keys = new Map<string, 'file' | 'image'>()
   if (!object(body)) return keys
   const skip = () => {}
   projectBody(kind, body, {
-    rich: true, collecting: true, labels: new Map(), text: skip, separate: skip, link: skip,
+    rich: true, collecting: true, labels: displayLabels(mentionLabels), text: skip, separate: skip, link: skip,
     code: skip, markdown: skip, table: skip,
     media(key, type) {
       if (!resourceKey(key)) return false
@@ -192,7 +196,7 @@ function boundedParts(parts: ContextMessagePart[]) {
 /** Personal, offline projection. Never execute card actions or fetch a URL from the body. */
 export function feishuMessageParts(event: ContextSignal, rich: boolean | 'styled' = true): ContextMessagePart[] | undefined {
   if (!event.text || event.retained || event.deleted) return
-  const labels = new Map(event.mentionLabels?.map(({ key, name }) => [key, mention(name)]))
+  const labels = displayLabels(event.mentionLabels)
   if (event.kind === 'text') {
     if (!labels.size) return
     const value = event.text.replace(/@_(?:user_\d+|all)\b/gu, key => labels.get(key) ?? key)
@@ -280,6 +284,6 @@ export function feishuResourceType(event: ContextSignal, key: string) {
     return resourceUnavailable()
   let body: unknown
   try { body = JSON.parse(event.text) } catch { return resourceUnavailable() }
-  const type = feishuResources(event.kind, body).get(key)
+  const type = feishuResources(event.kind, body, event.mentionLabels).get(key)
   return type ?? resourceUnavailable()
 }

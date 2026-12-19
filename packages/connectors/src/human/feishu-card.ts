@@ -134,7 +134,7 @@ export function projectFeishuCard(body: Node, target: FeishuProjection) {
     if (!object(value) && !array(value)) return readable(value)
     const known = visibility[mode].get(value)
     if (known !== undefined) return known
-    const result = hasVisibleContent(out => visit(value, depth, out, undefined, false, markdown), mode)
+    const result = hasVisibleContent(out => visit(value, depth, out, undefined, false, markdown), mode, target.labels)
     visibility[mode].set(value, result)
     if (result && mode === 'text') visibility.any.set(value, true)
     return result

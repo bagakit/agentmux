@@ -41,11 +41,12 @@ export function webLink(href: unknown): href is string {
   return !!url && !url.username && !url.password
 }
 
-export function hasVisibleContent(project: (out: FeishuProjection) => void, mode: 'any' | 'text' = 'any') {
+export function hasVisibleContent(project: (out: FeishuProjection) => void, mode: 'any' | 'text' = 'any',
+  labels: FeishuProjection['labels'] = new Map()) {
   let visible = false
   const text = (value: string) => { visible ||= nonblank(value) }
   project({
-    rich:false, labels:new Map(), get done() { return visible },
+    rich:false, labels, get done() { return visible },
     probe:{mode, found() { visible = true }},
     text, code:text, markdown:text, separate() {},
     link(href, label) { visible ||= nonblank(label) || mode === 'any' && webLink(href) },
