@@ -2,6 +2,7 @@ import type { ProjectOverview } from './project-topic-navigation'
 import type { SpaceIconChoice } from './space-object-appearance'
 import type { ReactNode } from 'react'
 import type { AgentMuxSpaceCatalog, TopicCategory } from '@agentmux/core/control'
+import { isFolderWorkspaceZone } from '@agentmux/core/space-folder'
 import { homeZoneId, type SpaceZoneBindings } from '../../../shared/space-addresses'
 import type { FocusContext } from './focus-context'
 import { confirmedFocusProjectKey, focusLaneProjectKey, focusProjectKey, type FocusProjectLane } from './focus-project-lanes'
@@ -15,6 +16,7 @@ export type FocusGroupTime = {
   /** Omitted outside delivery order. Null means that the original task has no known completion. */
   completedAt?: number | null
 }
+type FocusProjectCategory = ProjectOverview & { directoryWorkspaceId?: string }
 export type FocusScanLane = FocusProjectLane & {
   /** The project keeps its full clock when filters leave just one of its sections. */
   orderTime?: FocusGroupTime & { topics?: FocusGroupTime | undefined }
@@ -24,7 +26,7 @@ export type FocusScanLane = FocusProjectLane & {
   zones?: readonly FocusProjectLane[]
   zoneHeadings?: ReadonlyMap<string, FocusTopicHeading>
   zonePresentation?: import('../../../shared/focus-preferences').FocusTopicPresentation
-  collection?: { categories: readonly ProjectOverview[]; topics: readonly FocusProjectLane[]; confirmed: boolean; pending?: boolean }
+  collection?: { categories: readonly FocusProjectCategory[]; topics: readonly FocusProjectLane[]; confirmed: boolean; pending?: boolean }
 }
 export const focusTopicContextKey = focusContextIdentityKey
 
@@ -57,7 +59,7 @@ export function createFocusCollectionIndex(catalog: AgentMuxSpaceCatalog,
   content: FocusProjectContent) {
   const zones = new Map(catalog.zones.map(zone => [zone.zoneId, zone]))
   const spaces = new Map(catalog.spaces.map(space => [space.spaceId, space]))
-  const categories = new Map<string, ProjectOverview>(content.categories.map(category => [JSON.stringify([category.hostId, category.spaceId]), category]))
+  const categories = new Map<string, FocusProjectCategory>(content.categories.map(category => [JSON.stringify([category.hostId, category.spaceId]), category]))
   // Folder projects can own managed Topics without a separate category file.
   for (const space of spaces.values()) {
     if (space.kind !== 'folder' || !space.projectId || !space.directoryPath || space.topicId !== undefined) continue
@@ -73,11 +75,23 @@ export function createFocusCollectionIndex(catalog: AgentMuxSpaceCatalog,
     const values = originalZones.get(key) ?? []; values.push(zoneId); originalZones.set(key, values)
   }
   const categoryBindings = new Map<string, string[]>()
+  const directories = new Map<string, string | null>()
   for (const binding of catalog.bindings) {
-    if (content.bindings[binding.zoneId]?.relations?.[binding.spaceId] !== true) continue
     const space = spaces.get(binding.spaceId)
+    const zone = zones.get(binding.zoneId)
+    if (space?.kind === 'folder' && space.projectId && zone?.kind === 'directory' && !zone.issue &&
+        space.directoryPath === zone.directoryPath && isFolderWorkspaceZone(space, zone)) {
+      const key = focusProjectKey(space.hostId, space.spaceId)
+      const previous = directories.get(key)
+      directories.set(key, previous === undefined || previous === zone.workspaceId ? zone.workspaceId : null)
+    }
+    if (content.bindings[binding.zoneId]?.relations?.[binding.spaceId] !== true) continue
     if (space && space.kind !== 'container' && space.kind !== 'folder') continue
     const values = categoryBindings.get(binding.zoneId) ?? []; values.push(binding.spaceId); categoryBindings.set(binding.zoneId, values)
+  }
+  for (const [key, directoryWorkspaceId] of directories) {
+    const category = categories.get(key)
+    if (category && directoryWorkspaceId) categories.set(key, { ...category, directoryWorkspaceId })
   }
   return { spaces, zones, categories, originalZones, categoryBindings }
 }
@@ -150,16 +164,13 @@ function projectLanesBySpace(lanes: readonly FocusScanLane[]) {
 /** The menu, its counts and the visible cards use the same membership. A shared
  * Topic matches either project but keeps one card in its own original group. */
 export function focusScanProjectFilters(lanes: readonly FocusScanLane[]) {
-  const bySpace = projectLanesBySpace(lanes)
   const options = new Map<string, { id: string; name: string; hostId: string }>()
   const byLane = new Map<string, readonly string[]>()
   for (const lane of lanes) {
-    const projects = lane.collection?.confirmed ? lane.collection.categories.map(project => {
-      const space = focusProjectKey(project.hostId, project.spaceId)
-      const original = bySpace.get(space)
-      return { id: original ? focusLaneProjectKey(original) : space,
-        name: original?.labels[0] ?? project.title, hostId: project.hostId }
-    }) : [{ id: lane.collection ? lane.id : focusLaneProjectKey(lane), name: lane.labels[0]!, hostId: lane.hostId }]
+    const projects = lane.collection?.confirmed ? lane.collection.categories.map(project => ({
+      id: focusProjectKey(project.hostId, project.directoryWorkspaceId ?? project.spaceId),
+      name: project.title, hostId: project.hostId
+    })) : [{ id: lane.collection ? lane.id : focusLaneProjectKey(lane), name: lane.labels[0]!, hostId: lane.hostId }]
     for (const project of projects) options.set(project.id, project)
     const keys = projects.map(project => project.id)
     for (const member of lane.collection?.topics ?? [lane]) byLane.set(member.id, keys)
