@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync, StatementSync } from 'node:sqlite'
-import type { ContextSignal, UserContextChannel } from '@agentmux/core'
+import type { ContextMessagePart, ContextSignal, UserContextChannel } from '@agentmux/core'
+import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client.js'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { ContextMux } from '../src/context/amux/index.js'
@@ -49,7 +50,7 @@ async function startCli(root: string, userContext: ContextMux) {
     expect(result.stdout).not.toMatch(/xoxp-first-test|private-cursor|test-user-secret/)
     return JSON.parse(result.stdout).result
   }
-  return cli
+  return Object.assign(cli, { endpoint: { transport:'unix' as const, path:server.path } })
 }
 
 it('real compiled CLI reaches two identity catalogs and a private user archive with zero Homes, Agents, bot bindings or schedules', async () => {
@@ -897,7 +898,56 @@ it('projects an archived post through the requested connector after reopening wi
   expect(fetch).not.toHaveBeenCalled()
 })
 
-it('only projects the latest small message per conversation on styled directory reads', async () => {
+it('keeps the entire card readable in the styled CLI and returns rich titles only to a detailed RPC reader', async () => {
+  const sample = fixture()
+  const title = { kind:'text', text:'**Report**', format:'markdown', style:{role:'title'} } as const
+  const link = { kind:'link', text:'Plan', href:'https://example.org/plan' } as const
+  const nested = { ...link, text:'Details', href:'https://example.org/details', style:{role:'title'} } as const
+  const body = { kind:'text', text:'Original body' } as const
+  const image = { kind:'image', resourceId:'diagram' } as const
+  const styled = [title, link, nested, body, image]
+  const detailed: ContextMessagePart[] = [
+    {...title, disclosure:{titleSize:2, size:3, expanded:false}}, link,
+    {...nested, disclosure:{size:1, expanded:true}}, body, image
+  ]
+  const native = structuredClone(detailed)
+  const basic = [{kind:'text', text:title.text, format:title.format} as const, link, body, image]
+  const project = vi.fn<NonNullable<UserContextChannel['messageParts']>>((_event, rich) => rich === 'styled' ? native : basic)
+  sample.channel.messageParts = project
+  const author = {senderId:'author', name:'Casey'}
+  const profile = {...author, alternateName:'Kay', jobTitle:'Designer'}
+  sample.channel.senderProfiles = vi.fn(async () => [profile])
+  const owner = sample.open()
+  const original = {...event('report'), kind:'card' as const, resources:[image.resourceId]}
+  await owner.call('context.source',settings,person)
+  sample.collect.mockResolvedValueOnce(page('saved',[original]))
+  await owner.call('context.collect',{source},person)
+  const cli = await startCli(sample.root,owner)
+  const reader = await connectAgentMuxRpc({endpoint:cli.endpoint})
+  cleanup.push(() => reader.dispose())
+  const read = {source, recent:true, order:'sent', bodies:true} as const
+  const item = {source, sequence:1}
+  const history = await cli('history',{...read,rich:'styled',referencesOf:1})
+  expect(history.events).toEqual([{...original, sequence:1, truncated:false, parts:styled}])
+  expect(history.people).toEqual([{...author, observedAt:expect.any(Number)}])
+  expect(await cli('item',{...item,rich:'styled'})).toEqual({...item,event:original,parts:styled})
+  expect(native).toEqual(detailed)
+  const directory = await reader.call('context.sources',{source,rich:'detailed'})
+  expect(directory.sources[0]?.canReadRichHistory).toBe('detailed')
+  const group = await reader.call('context.history',{...read,rich:'detailed',referencesOf:1})
+  expect(group.events).toEqual([{...original, sequence:1, truncated:false, parts:detailed}])
+  expect(group.people).toEqual([{...profile, observedAt:history.people[0].observedAt}])
+  expect(await reader.call('context.item',{...item,rich:'detailed'})).toEqual({...item,event:original,parts:detailed})
+  const originalPage = await reader.call('context.history',{...read,rich:true})
+  expect(originalPage.events[0]?.parts).toEqual(basic)
+  expect(originalPage.people).toEqual(history.people)
+  expect((await reader.call('context.item',item)).parts).toEqual([{kind:'text',text:title.text},link,body,image])
+  expect(project.mock.calls.map(([,rich]) => rich)).toEqual(['styled','styled','styled','styled',true,false])
+  expect(sample.collect).toHaveBeenCalledOnce()
+  expect(sample.channel.senderProfiles).toHaveBeenCalledOnce()
+})
+
+it.each(['styled','detailed'] as const)('only projects the latest small message per conversation on %s directory reads', async rich => {
   const f = fixture()
   const project = vi.fn<NonNullable<UserContextChannel['messageParts']>>(() => [
     {kind:'text',format:'markdown',text:'**[Release]** [plan](https://example.org/plan)\n'}, {kind:'link',text:'note',href:'https://example.org'}
@@ -912,12 +962,14 @@ it('only projects the latest small message per conversation on styled directory 
     }]))
     await owner.call('context.collect',{source:saved},person)
   }
-  await owner.call('context.sources',{rich:'styled'},person)
+  await owner.call('context.sources',{rich},person)
   await owner.call('context.sources',{previews:true,rich:true},person)
   expect(project).not.toHaveBeenCalled()
-  const {sources} = await owner.call('context.sources',{previews:true,order:'sent',rich:'styled'},person)
+  const {sources} = await owner.call('context.sources',{previews:true,order:'sent',rich},person)
   expect(sources.map(row => row.latest?.text)).toEqual(['[Release] plan note','x'.repeat(240)])
   expect(sources.map(row => row.latest?.projected)).toEqual([true,undefined])
+  expect(sources.map(row => row.canReadRichHistory)).toEqual([rich,rich])
   expect(project).toHaveBeenCalledTimes(1)
   expect(project.mock.calls[0]?.[0].id).toBe('current0')
+  expect(project.mock.calls[0]?.[1]).toBe('styled')
 })

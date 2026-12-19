@@ -12,7 +12,7 @@ const source = { adapterId:'fixture', accountId:'account', channelId:'chat' }
 const other = { ...source, accountId:'other' }
 const caller = { assertCurrent:async () => {} }
 const read = { source, rich:true, recent:true, bodies:true, order:'sent' } as const
-const styled = { ...read, rich: 'styled' } as const
+const detailed = { ...read, rich: 'detailed' } as const
 const avatarDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 const message = (id: number, senderId = 'same'): ContextSignal => ({
   kind:'text', text:'hello', senderId, at:id, id:String(id)
@@ -108,7 +108,7 @@ it('deduplicates authors and stores a thumbnail once; ordinary history and anoth
   expect(senderProfiles).toHaveBeenCalledTimes(2)
 })
 
-it('returns directory details only on styled personal pages and keeps signatures across chats and restart', async () => {
+it('returns directory details only on detailed personal pages and keeps signatures across chats and restart', async () => {
   const events = [{ ...message(1), senderName: 'Signed here' }]
   const { owner, store, senderProfiles, close, open } = fixture(events)
   vi.spyOn(Date, 'now').mockReturnValue(Date.now())
@@ -116,26 +116,27 @@ it('returns directory details only on styled personal pages and keeps signatures
   await owner.call('context.collect', { source }, caller)
   const original = { senderId: 'same', name: 'Ada', avatarDataUrl, observedAt: expect.any(Number) }
   const profile = { ...original, alternateName: 'Al', jobTitle: 'Editor' }
-  const page = await owner.call('context.history', styled, caller)
+  const page = await owner.call('context.history', detailed, caller)
   expect(page.people).toEqual([profile])
   expect(page.events[0]).toMatchObject(events[0]!)
   expect(JSON.stringify(page.events)).not.toMatch(/Ada|Editor|alternateName/u)
   expect(store.people.read(source, events)).toEqual([original])
   expect((await owner.call('context.history', read, caller)).people).toEqual([original])
+  expect((await owner.call('context.history', { ...read, rich:'styled' }, caller)).people).toEqual([original])
   const chat = { ...source, channelId: 'second' }
   for (const target of [chat, other, { ...source, adapterId: 'other' }]) {
     store.sources.configure({ source: target, enabled: true, retention: 'full' })
     store.append(store.sources.access(target), null, { cursor: 'prior', events: [message(2)], more: false })
-    const result = await owner.call('context.history', { ...styled, source: target }, caller)
+    const result = await owner.call('context.history', { ...detailed, source: target }, caller)
     expect(result.people).toEqual(target === chat ? [profile] : [{ senderId: 'same', observedAt: 2 }])
   }
   const separate = { senderId: 'same', name: 'Alex', alternateName: 'Lex', jobTitle: 'Writer' }
   senderProfiles.mockResolvedValueOnce([separate])
   await owner.call('context.collect', { source: other }, caller)
-  expect((await owner.call('context.history', { ...styled, source: other }, caller)).people)
+  expect((await owner.call('context.history', { ...detailed, source: other }, caller)).people)
     .toEqual([{ ...separate, observedAt: page.people![0]!.observedAt }])
   close()
-  expect((await open().owner.call('context.history', styled, caller)).people).toEqual(page.people)
+  expect((await open().owner.call('context.history', detailed, caller)).people).toEqual(page.people)
   expect(senderProfiles).toHaveBeenCalledTimes(2)
 })
 
@@ -152,7 +153,7 @@ it('validates profile fields independently and keeps only confirmed authors and 
   ]
   senderProfiles.mockResolvedValueOnce(records)
   await owner.call('context.collect', { source }, caller)
-  const page = await owner.call('context.history', styled, caller)
+  const page = await owner.call('context.history', detailed, caller)
   expect(page.people).toEqual([
     { senderId: 'last', observedAt: 5 }, { senderId: 'fourth', observedAt: 4 },
     { senderId: 'third', observedAt: expect.any(Number), jobTitle: limit },
@@ -180,12 +181,12 @@ it('preserves confirmed fields through a later signature, a failed check and a p
   events[0] = { ...message(now + 1), senderName: 'New signature' }
   clock.mockReturnValue(now + 310_000)
   await owner.call('context.collect', { source }, caller)
-  const failed = await owner.call('context.history', styled, caller)
+  const failed = await owner.call('context.history', detailed, caller)
   expect(failed.people).toEqual([{ ...profile, observedAt: now }])
   expect(failed.events.map(event => event.senderName)).toEqual(['New signature', 'Original'])
   clock.mockReturnValue(now + 620_000)
   await owner.call('context.collect', { source }, caller)
-  expect((await owner.call('context.history', styled, caller)).people)
+  expect((await owner.call('context.history', detailed, caller)).people)
     .toEqual([{ ...profile, observedAt: now + 620_000, jobTitle: 'Lead' }])
   expect(senderProfiles).toHaveBeenCalledTimes(3)
 })
@@ -204,7 +205,7 @@ it('keeps learning local signatures when the directory confirms only an alias or
   store.sources.configure({ source: chat, enabled: true, retention: 'full' })
   const saved = store.append(store.sources.access(chat), null, { cursor: 'next', events: later, more: false })
   await store.people.refresh(saved!, later, undefined)
-  const page = await owner.call('context.history', styled, caller)
+  const page = await owner.call('context.history', detailed, caller)
   expect(page.events[1]?.senderName).toBe('First signature')
   expect(page.people).toEqual([
     { senderId: 'peer', name: 'Maya', jobTitle: 'Writer', observedAt: now + 2 },
@@ -220,11 +221,11 @@ it.each([{ alternateName: 'Al' }, { jobTitle: 'Editor' }, { avatarDataUrl }])(
     vi.spyOn(Date, 'now').mockReturnValue(Date.now())
     senderProfiles.mockResolvedValueOnce([{ senderId: 'same', ...fields }])
     await owner.call('context.collect', { source }, caller)
-    expect((await owner.call('context.history', styled, caller)).people?.[0]).toMatchObject({ name: 'Old', ...fields })
+    expect((await owner.call('context.history', detailed, caller)).people?.[0]).toMatchObject({ name: 'Old', ...fields })
 
     events[0] = { ...message(200), senderName: 'New' }
     await owner.call('context.collect', { source }, caller)
-    const page = await owner.call('context.history', styled, caller)
+    const page = await owner.call('context.history', detailed, caller)
     expect(page.people?.[0]).toMatchObject({ name: 'New', ...fields })
     expect(page.events.map(event => event.senderName)).toEqual(['New', 'Old'])
 
@@ -234,7 +235,7 @@ it.each([{ alternateName: 'Al' }, { jobTitle: 'Editor' }, { avatarDataUrl }])(
     await owner.call('context.collect', { source: chat }, caller)
     close()
     const restored = open().owner
-    expect((await restored.call('context.history', { ...styled, source: chat }, caller)).people).toEqual(page.people)
+    expect((await restored.call('context.history', { ...detailed, source: chat }, caller)).people).toEqual(page.people)
     expect((await restored.call('context.history', { ...read, source: chat }, caller)).people?.[0]?.name).toBe('New')
     expect(senderProfiles).toHaveBeenCalledOnce()
   }
@@ -254,7 +255,7 @@ it('keeps a directory observation intact when learning a signature without writa
       BEGIN SELECT RAISE(ABORT,'unavailable'); END`)
     events[0] = { ...message(now + 1), senderName: 'New' }
     await owner.call('context.collect', { source }, caller)
-    expect((await owner.call('context.history', styled, caller)).people)
+    expect((await owner.call('context.history', detailed, caller)).people)
       .toEqual([{ ...profile, name: 'New', observedAt: now + 1 }])
     expect(senderProfiles).toHaveBeenCalledOnce()
   } finally { db.close() }
@@ -297,16 +298,16 @@ it('does not attach a superseded response or join details to another base observ
   await owner.call('context.collect', { source }, caller)
   release()
   await nextTurn()
-  expect((await owner.call('context.history', styled, caller)).people?.[0])
+  expect((await owner.call('context.history', detailed, caller)).people?.[0])
     .toMatchObject({ name: 'Ada', alternateName: 'Al', jobTitle: 'Editor' })
   const db = new DatabaseSync(path)
   try {
     db.prepare('UPDATE personal_people_details SET alternate_name=?,job_title=?').run('invalid\n', 'x'.repeat(257))
-    expect((await owner.call('context.history', styled, caller)).people)
+    expect((await owner.call('context.history', detailed, caller)).people)
       .toEqual([{ senderId: 'same', observedAt: expect.any(Number), name: 'Ada' }])
     db.exec("UPDATE personal_people_details SET alternate_name='Al', job_title='Editor'")
     db.exec("UPDATE personal_people SET name='Changed', observed=42")
-    expect((await owner.call('context.history', styled, caller)).people)
+    expect((await owner.call('context.history', detailed, caller)).people)
       .toEqual([{ senderId: 'same', observedAt: 42, name: 'Changed' }])
   } finally { db.close() }
 })
@@ -317,7 +318,7 @@ it('keeps the previous observation and healthy peers when only a supplemental wr
   const updated = { senderId: 'peer', alternateName: 'May', jobTitle: 'Lead' }
   senderProfiles.mockResolvedValueOnce([original]).mockResolvedValueOnce([{ senderId: 'same', jobTitle: 'Rejected' }, updated])
   await owner.call('context.collect', { source }, caller)
-  const previous = (await owner.call('context.history', styled, caller)).people?.[1]
+  const previous = (await owner.call('context.history', detailed, caller)).people?.[1]
   expect(previous).toMatchObject(original)
   const db = new DatabaseSync(path)
   try {
@@ -327,7 +328,7 @@ it('keeps the previous observation and healthy peers when only a supplemental wr
     expect((await owner.call('context.collect', { source }, caller)).page?.written).toBe(0)
     await nextTurn()
     close()
-    expect((await open().owner.call('context.history', styled, caller)).people)
+    expect((await open().owner.call('context.history', detailed, caller)).people)
       .toEqual([{ ...updated, observedAt: expect.any(Number) }, previous])
   } finally { db.close() }
 })
@@ -342,13 +343,13 @@ it('keeps names and images available with a missing or unusable optional table',
     db.exec('DROP TABLE personal_people_details')
     const restored = open()
     const expected = { senderId: 'same', observedAt: expect.any(Number), name: 'Ada', avatarDataUrl }
-    expect((await restored.owner.call('context.history', styled, caller)).people).toEqual([expected])
+    expect((await restored.owner.call('context.history', detailed, caller)).people).toEqual([expected])
     db.exec('CREATE TABLE personal_people_details (unavailable TEXT)')
-    expect((await restored.owner.call('context.history', styled, caller)).people).toEqual([expected])
+    expect((await restored.owner.call('context.history', detailed, caller)).people).toEqual([expected])
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 90_000_000)
     senderProfiles.mockResolvedValueOnce([{ senderId: 'same', name: 'Updated', jobTitle: 'Writer' }])
     await restored.owner.call('context.collect', { source }, caller)
-    expect((await restored.owner.call('context.history', styled, caller)).people).toEqual([{ ...expected, name: 'Updated' }])
+    expect((await restored.owner.call('context.history', detailed, caller)).people).toEqual([{ ...expected, name: 'Updated' }])
   } finally { db.close() }
 })
 
@@ -377,7 +378,7 @@ it('bounds profile reads and retained details to relevant senders and avoids rew
       const rows = vi.spyOn(StatementSync.prototype, 'all')
       const reads = vi.spyOn(StatementSync.prototype, 'get')
       const writes = vi.spyOn(StatementSync.prototype, 'run')
-      const page = await owner.call('context.history', { ...styled, limit: 20 }, caller)
+      const page = await owner.call('context.history', { ...detailed, limit: 20 }, caller)
       const cost = { rows: rows.mock.results.map(result => result.value.length), reads: reads.mock.calls.length,
         writes: writes.mock.calls.length }
       rows.mockRestore()
@@ -404,7 +405,7 @@ it('bounds profile reads and retained details to relevant senders and avoids rew
     expect(senderProfiles.mock.calls.map(call => call[1])).toEqual([['same'], ['same']])
     expect(db.prepare('SELECT * FROM detail_changes').all()).toEqual([{ sender: 'same' }])
     expect(bytes.get(account, 'same')).toEqual({ entries: 1, bytes: 6 })
-    expect((await owner.call('context.history', styled, caller)).people?.[0]?.jobTitle).toBe('Lead')
+    expect((await owner.call('context.history', detailed, caller)).people?.[0]?.jobTitle).toBe('Lead')
   } finally { db.close() }
 })
 
