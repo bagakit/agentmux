@@ -486,15 +486,17 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
   })
   const availableSessions = !focusConfirmed ? filteredSessions(metadata.sessions.filter(session => !focusRowById.get(session.agentSessionId, session.hostId))) : []
   const focusIssues = [...(issue ? [{ source: '空间目录', message: issue }] : !focusConfirmed && !previewPending ? [{ source: 'Focus', message: connected ? '原 Focus 呈现资料尚未返回。' : '连接暂不可用。' }] : []), ...(metadata.issue ? [{ source: '会话目录', message: metadata.issue }] : []), ...directory.issues]
+  const updateLabel = previewPending ? '更新中' : !focusConfirmed && rows.length ? (connected ? '待核对' : '未连接') : null
+  const readStatus = !focusConfirmed && !previewPending && <div className="mobile-focus-read-status" role="status">
+      <p>{!connected ? '连接暂不可用，Focus 资料尚未确认。' : pending && focusRows === undefined ? '正在核对项目与工作排序。' : rows.length ? '项目与工作排序尚未确认，当前显示上次读取的内容。' : metadata.sessions.length ? '项目与工作排序尚未确认，已有会话仍可打开。' : '项目与工作排序尚未确认，可重新读取。'}</p>
+      <button type="button" className="mobile-text-button" onClick={retryDirectory}><SemanticIcon name="action.refresh" size={16} />重新读取 Focus</button>
+    </div>
   const focusView = focusVisited.current ? <MobileNoticeScope owner={client} identity={['focus']}><section className="mobile-spatial-panel mobile-focus-facet">
-    <div className="mobile-section-heading mobile-page-header"><MobileHeaderMenu /><div><h1>Focus{previewPending && <span className="mobile-focus-updating" role="status">更新中</span>}</h1>
+    <div className="mobile-section-heading mobile-page-header"><MobileHeaderMenu /><div><h1>Focus{updateLabel && <span className="mobile-focus-updating" role="status">{updateLabel}</span>}</h1>
       <p>需要你处理的事项与最近执行</p></div>
       <div className="mobile-section-actions">{focusActive && <MobileAvatarNoticeOutlet header />}<MobileDirectoryNotice issues={focusIssues} retry={retryDirectory} />{onCreateAgent && <IconButton className="mobile-icon-button" aria-label="新建 Agent" onClick={() => onCreateAgent({})}><SemanticIcon name="action.create-agent" size={18} /></IconButton>}{(!wide || !focusIssues.length) && <IconButton className="mobile-icon-button" aria-label="刷新空间目录" onClick={retryDirectory}><SemanticIcon name="action.refresh" size={18} animation={pending ? 'spin' : 'none'} /></IconButton>}</div></div>
     <label className="mobile-spatial-search"><SemanticIcon name="action.search" size={16} /><TextInput value={focusQuery} onChange={event => setFocusQuery(event.target.value)} placeholder="查找 Agent 或工作空间" aria-label="查找" /></label>
-    {!focusConfirmed && !previewPending && <div className="mobile-focus-read-status" role="status">
-      <p>{!connected ? '连接暂不可用，Focus 资料尚未确认。' : pending && focusRows === undefined ? '正在核对项目与工作排序。' : rows.length ? '项目与工作排序尚未确认，以下是上次读取的内容。' : metadata.sessions.length ? '项目与工作排序尚未确认，已有会话仍可打开。' : '项目与工作排序尚未确认，可重新读取。'}</p>
-      <button type="button" className="mobile-text-button" onClick={retryDirectory}><SemanticIcon name="action.refresh" size={16} />重新读取 Focus</button>
-    </div>}
+    {!rows.length && readStatus}
 
       {needsYou.length > 0 && !focusQuery.trim() && <section className="mobile-needs-you" aria-label={`需要你 · ${needsYou.length}`}>
         <header><span>需要你</span><span className="mobile-tab-badge" aria-hidden="true">{needsYou.length}</span></header>
@@ -522,7 +524,7 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
       {focusConfirmed && !rows.length && <p className="mobile-spatial-empty">暂无会话</p>}
       {!focusConfirmed && !rows.length && metadata.pending && !metadata.sessions.length && <p className="mobile-spatial-empty" role="status">正在读取已有会话…</p>}
       {availableSessions.length > 0 && <section className="mobile-focus-available" aria-label="已有会话"><h2 className="mobile-spatial-subheading">已有会话<span>项目与排序待确认</span></h2><ul className="mobile-session-list">{availableSessions.map(session => sessionRow(session, agentLocationKey(session.hostId ?? null, session.agentSessionId), undefined, undefined, undefined, session.hostId, true))}</ul></section>}
-
+      {rows.length > 0 && readStatus}
   </section></MobileNoticeScope> : null
   const directoryView = contentVisited.current && <MobileNoticeScope owner={client} identity={[home,spaceId,context.tabId,context.regionId]}><MobileWorkfaceFrame className="mobile-spatial-panel" presentation={panes} data-wide-space={wideSpace || undefined} hidden={home === 'focus'}>
     <MobileWorkfacePane className="mobile-space-navigation" pane="navigation" presentation={panes.navigation}>
