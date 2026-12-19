@@ -11,8 +11,8 @@ const item = { source, sequence:7 }
 const row = { ...event, sequence:7, truncated:false, parts:[image] }
 const result = { source, events:[row], next:null }
 
-it('returns only the current message and its declared references in a local context read', () => {
-  const input = {...request, order:'sent', rich:'styled', referencesOf:7} as const
+it.each(['styled','detailed'] as const)('returns only the current message and its declared references in a %s local read', rich => {
+  const input = {...request, order:'sent', rich, referencesOf:7} as const
   const current = {...row, parentId:'parent', threadId:'root'}
   const parent = {...row, id:'parent', sequence:6}
   const root = {...row, id:'root', sequence:2}
@@ -32,12 +32,20 @@ it('returns only the current message and its declared references in a local cont
   expect(() => parseUserContextResult('context.history',{...page,next:2},input)).toThrow()
 })
 
-it('binds optional directory details to the styled history of the same authors', () => {
+it('binds optional directory details to the detailed history of the same authors', () => {
   const author = {senderId:event.senderId, observedAt:12, alternateName:'Jay', jobTitle:'Designer'}
   const page = {...result, people:[author]}
-  const input = {...request, rich:'styled'} as const
+  const input = {...request, rich:'detailed'} as const
   expect(parseUserContextResult('context.history',page,input)).toEqual(page)
-  expect(() => parseUserContextResult('context.history',page,{...request,rich:true})).toThrow()
+  for (const rich of [true,'styled'] as const) {
+    const person = { senderId:event.senderId, observedAt:12, name:'J' }
+    const original = {...result,people:[person]}
+    expect(parseUserContextResult('context.history',original,{...request,rich})).toEqual(original)
+    expect(() => parseUserContextResult('context.history',page,{...request,rich})).toThrow()
+    for (const extra of [{alternateName:'Jay'}, {jobTitle:'Designer'}]) {
+      expect(() => parseUserContextResult('context.history',{...result,people:[{...person,...extra}]},{...request,rich})).toThrow()
+    }
+  }
   for (const change of [{senderId:'another'},{alternateName:' '},{jobTitle:'x'.repeat(257)},{jobTitle:'line\nbreak'},{email:'private'}]) {
     expect(() => parseUserContextResult('context.history',{...page,people:[{...author,...change}]},input)).toThrow()
   }
@@ -67,42 +75,90 @@ it('only accepts a bounded binary response to the original local user request', 
 })
 
 const savedPost = { id:'row', at:7, senderId:'sender', kind:'post' as const, text:'original' }
-it('only admits bounded, nested read-only sections on styled headings', () => {
+const table = { kind:'table' as const, header:['A','B'], rows:[['a\tb',''],['1','2']] }
+it('only admits bounded, nested read-only sections on detailed headings', () => {
   const heading = (size:number) => ({kind:'text',text:'Details',style:{role:'title'},disclosure:{size,expanded:false}})
   const text = {kind:'text',text:'Inside'}
   const parts = [heading(3),heading(1),text,text]
-  expect(() => checkParts(parts,savedPost,'styled')).not.toThrow()
+  expect(() => checkParts(parts,savedPost,'detailed')).not.toThrow()
+  expect(() => checkParts(parts,savedPost,'styled')).toThrow()
   expect(() => checkParts(parts,savedPost,true)).toThrow()
   for (const malformed of [[heading(0)],[heading(2),text],[heading(2),heading(2),text,text],
-    [{...heading(1),format:'markdown'},text],[{...heading(1),style:{role:'action'}},text],
+    [{...heading(1),format:'code'},text],[{...heading(1),style:{role:'action'}},text],
     [{...heading(1),disclosure:{size:1,expanded:'true'}},text]]) {
-    expect(() => checkParts(malformed,savedPost,'styled')).toThrow()
+    expect(() => checkParts(malformed,savedPost,'detailed')).toThrow()
   }
 })
-const table = { kind:'table' as const, header:['A','B'], rows:[['a\tb',''],['1','2']] }
 
-it('preserves literal captions and exactly the declared Markdown columns across item and history reads', () => {
+it('counts every text and link in a detailed title before the nested body and preserves each original part', () => {
+  const title = {role:'title'} as const
+  const markdown = {kind:'text',text:'**Summary**',format:'markdown',style:title} as const
+  const link = {kind:'link',text:'Report',href:'https://example.org/',style:title} as const
+  const text = {kind:'text',text:' today'} as const
+  const parts: ContextMessagePart[] = [
+    {...markdown,disclosure:{titleSize:3,size:3,expanded:true}},link,text,
+    {...link,disclosure:{titleSize:2,size:1,expanded:false}},markdown,text,
+    {...link,disclosure:{size:1,expanded:true}},text
+  ]
+  const detail = {...item,event,parts}
+  const page = {...result,events:[{...row,parts}]}
+  const input = parseUserContextParams('context.item',{...item,rich:'detailed'})
+  expect(input).toEqual({...item,rich:'detailed'})
+  expect(parseUserContextResult('context.item',detail,input)).toEqual(detail)
+  expect(parseUserContextResult('context.history',page,{...request,rich:'detailed'})).toEqual(page)
+  for (const rich of [true,'styled'] as const) {
+    expect(() => parseUserContextResult('context.item',detail,{...item,rich})).toThrow()
+    expect(() => parseUserContextResult('context.history',page,{...request,rich})).toThrow()
+    expect(() => checkParts(parts.slice(-2),savedPost,rich)).toThrow()
+  }
+  const plainLink = {kind:'link',text:link.text,href:link.href}
+  const plainText = {kind:'text',text:markdown.text}
+  expect(legacyContextParts(parts)).toEqual([plainText,plainLink,text,plainLink,plainText,text,plainLink,text])
+  expect(parts[3]).toHaveProperty('disclosure.titleSize',2)
+})
+
+it('rejects an invalid title span, a second disclosure in a title and a body crossing its enclosing section', () => {
+  const link = {kind:'link',text:'Report',href:'https://example.org/',style:{role:'title'}}
+  const heading = (titleSize:unknown, size:unknown = 1) => ({...link,disclosure:{titleSize,size,expanded:true}})
+  const text = {kind:'text',text:'Details'}
+  for (const titleSize of [undefined,null,0,1,-1,1.5,'2',Number.MAX_SAFE_INTEGER+1]) {
+    expect(() => checkParts([heading(titleSize),text,text],savedPost,'detailed')).toThrow()
+  }
+  for (const size of [undefined,null,0,-1,1.5,'1',Number.MAX_SAFE_INTEGER+1]) {
+    const first = {...link,disclosure:{titleSize:2,size,expanded:true}}
+    expect(() => checkParts([first,text,text],savedPost,'detailed')).toThrow()
+  }
+  for (const parts of [[heading(2),text], [heading(3),text,text], [heading(2),image,text],
+    [heading(2),table,text], [heading(2,3),heading(2),text,text,text],
+    [heading(2,2),text,heading(2),text,text], [{...heading(2),text:' '},text,text],
+    [{...heading(2),style:{role:'action'}},text,text], [heading(2),{...link,href:'file:///invalid'},text]]) {
+    expect(() => checkParts(parts,{...savedPost,resources:event.resources},'detailed')).toThrow()
+  }
+})
+
+it.each(['styled','detailed'] as const)('preserves literal captions and exactly the declared Markdown columns across %s item and history reads', rich => {
   const literal = {kind:'text', format:'literal', text:'https://example.org'}
   const parts = [literal, {...table, markdownColumns:[1]}]
   const detail = {...item,event,parts}
   const page = {...result,events:[{...row,parts}]}
-  expect(parseUserContextResult('context.item',detail,{...item,rich:'styled'})).toEqual(detail)
-  expect(parseUserContextResult('context.history',page,{...request,rich:'styled'})).toEqual(page)
+  expect(parseUserContextResult('context.item',detail,{...item,rich})).toEqual(detail)
+  expect(parseUserContextResult('context.history',page,{...request,rich})).toEqual(page)
   expect(() => checkParts(parts,savedPost,true)).toThrow()
   expect(() => checkParts([literal],savedPost,true)).not.toThrow()
   expect(() => checkParts([literal],savedPost)).toThrow()
   for (const markdownColumns of [null,[],[1,1],[1,0],[2],[-1],['0'],[0.5]]) {
-    expect(() => checkParts([{...table,markdownColumns}],savedPost,'styled')).toThrow()
+    expect(() => checkParts([{...table,markdownColumns}],savedPost,rich)).toThrow()
   }
 })
 
-it('keeps projected captions confined to styled directory previews', () => {
+it.each(['styled','detailed'] as const)('accepts projected captions on %s directory previews', rich => {
   const latest = {...savedPost,sequence:7,truncated:false,projected:true,text:'[OK] Project'}
   const saved = {source,revision:'r',enabled:true,retention:'full',collectedAt:null,issue:null,more:false,range:null,coverage:'unknown'}
   const directory = {sources:[{...saved,latest}],next:null}
-  const query = {previews:true,rich:'styled'} as const
+  const query = {previews:true,rich} as const
   expect(parseUserContextResult('context.sources',directory,query)).toEqual(directory)
   expect(() => parseUserContextResult('context.sources',directory,{previews:true})).toThrow()
+  expect(() => parseUserContextResult('context.sources',directory,{previews:true,rich:true})).toThrow()
   for (const patch of [{projected:false},{text:''},{deleted:true},{retained:'metadata'},{kind:'document'}]) {
     expect(() => parseUserContextResult('context.sources',{...directory,sources:[{...saved,latest:{...latest,...patch}}]},query)).toThrow()
   }

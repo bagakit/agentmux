@@ -57,6 +57,28 @@ const outputs = {
 } satisfies HumanSourceResultMap
 const methods = Object.keys(inputs) as (keyof typeof inputs)[]
 
+it('binds the advertised reading format to the directory request and accepts a less capable source', () => {
+  const page = (canReadRichHistory: unknown) => ({ sources: [{ ...status, canReadRichHistory }], next: null })
+  const detailed = params('context.sources', { source, rich: 'detailed' })
+  expect(detailed).toEqual({ source, rich: 'detailed' })
+  for (const rich of [true, 'styled', 'detailed'] as const) {
+    expect(parseRpcNativeResult('context.sources', page(rich), detailed)).toEqual(page(rich))
+    expect(result('context.sources', page(rich), { source, rich })).toEqual(page(rich))
+    expect(() => result('context.sources', page(rich), { source })).toThrow()
+    expect(() => params('context.history', { source, recent: true, rich })).toThrow()
+  }
+  expect(() => result('context.sources', page('detailed'), { source, rich: 'styled' })).toThrow()
+  expect(() => result('context.sources', page('detailed'), { source, rich: true })).toThrow()
+  expect(() => result('context.sources', page('styled'), { source, rich: true })).toThrow()
+  expect(() => result('context.source', { ...status, canReadRichHistory: 'detailed' }, policy)).toThrow()
+  for (const rich of [false, 'full', 'detailed ', null]) {
+    expect(() => params('context.sources', { source, rich })).toThrow()
+    expect(() => params('context.history', { source, recent: true, bodies: true, rich })).toThrow()
+    expect(() => params('context.item', { source, sequence: 3, rich })).toThrow()
+    expect(() => result('context.sources', page(rich), detailed)).toThrow()
+  }
+})
+
 it('accepts an optional source-local self sender only in receipts', () => {
   const parse = (selfSenderId: unknown) => result('context.sources', { sources: [{ ...status, selfSenderId }], next: null }, { source })
   expect(parse('user').sources[0]?.selfSenderId).toBe('user')
