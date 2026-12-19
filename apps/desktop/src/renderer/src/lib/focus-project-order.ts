@@ -78,6 +78,7 @@ export function focusProjectRoute({ groups, pins }: Groups, order: FocusProjectO
   const ranks = new Map<string, Rank>()
   const retained: string[] = [], incoming: string[] = []
   for (const [key, group] of groups) {
+    if (pinnedFirst && pins.has(key)) continue
     const old = prior?.ranks.get(key)
     const current = at(group)
     ranks.set(key, { lastActivityAt: current, priority: group.priority, index: old?.index ?? prior?.ranks.size ?? 0 })
@@ -105,7 +106,7 @@ export function focusProjectRoute({ groups, pins }: Groups, order: FocusProjectO
   let refreshable = false
   ordered.forEach((key, index) => {
     ranks.get(key)!.index = index
-    if (!groups.get(key)!.lanes.length || pinnedFirst && pins.has(key)) return
+    if (!groups.get(key)!.lanes.length) return
     const last = desired.at(-1)
     if (last !== undefined && !refreshable && order !== 'name') refreshable = compare(last, key) > 0
     desired.push(key)
@@ -113,7 +114,7 @@ export function focusProjectRoute({ groups, pins }: Groups, order: FocusProjectO
   const changed = continuing && desired.some((key, index) => key !== prior.visible[pinned.length + index])
   const rank = new Map<string, number>()
   if (changed) prior.visible.forEach((key, index) => {
-    if (index >= pinned.length && groups.get(key)?.lanes.length && !(pinnedFirst && pins.has(key))) rank.set(key, index - pinned.length)
+    if (index >= pinned.length && ranks.has(key) && groups.get(key)?.lanes.length) rank.set(key, index - pinned.length)
   })
   return { pinned, desired, ranks, rank, refreshable }
 }

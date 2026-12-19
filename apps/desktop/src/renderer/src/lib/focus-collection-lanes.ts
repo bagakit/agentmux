@@ -16,7 +16,7 @@ export type FocusGroupTime = {
   /** Omitted outside delivery order. Null means that the original task has no known completion. */
   completedAt?: number | null
 }
-type FocusProjectCategory = ProjectOverview & { directoryWorkspaceId?: string }
+type FocusProjectCategory = ProjectOverview & { folderProjectId?: string }
 export type FocusScanLane = FocusProjectLane & {
   /** The project keeps its full clock when filters leave just one of its sections. */
   orderTime?: FocusGroupTime & { topics?: FocusGroupTime | undefined }
@@ -89,9 +89,12 @@ export function createFocusCollectionIndex(catalog: AgentMuxSpaceCatalog,
     if (space && space.kind !== 'container' && space.kind !== 'folder') continue
     const values = categoryBindings.get(binding.zoneId) ?? []; values.push(binding.spaceId); categoryBindings.set(binding.zoneId, values)
   }
-  for (const [key, directoryWorkspaceId] of directories) {
-    const category = categories.get(key)
-    if (category && directoryWorkspaceId) categories.set(key, { ...category, directoryWorkspaceId })
+  for (const [key, category] of categories) {
+    const space = spaces.get(category.spaceId)
+    if (space?.kind !== 'folder' || !space.projectId || space.hostId !== category.hostId) continue
+    // With only worktrees registered the Folder's Space ID is also the project ID.
+    const folderProjectId = directories.has(key) ? directories.get(key) : space.spaceId
+    if (folderProjectId) categories.set(key, { ...category, folderProjectId })
   }
   return { spaces, zones, categories, originalZones, categoryBindings }
 }
@@ -168,7 +171,7 @@ export function focusScanProjectFilters(lanes: readonly FocusScanLane[]) {
   const byLane = new Map<string, readonly string[]>()
   for (const lane of lanes) {
     const projects = lane.collection?.confirmed ? lane.collection.categories.map(project => ({
-      id: focusProjectKey(project.hostId, project.directoryWorkspaceId ?? project.spaceId),
+      id: focusProjectKey(project.hostId, project.folderProjectId ?? project.spaceId),
       name: project.title, hostId: project.hostId
     })) : [{ id: lane.collection ? lane.id : focusLaneProjectKey(lane), name: lane.labels[0]!, hostId: lane.hostId }]
     for (const project of projects) options.set(project.id, project)
@@ -205,8 +208,8 @@ export function focusProjectFrames(lanes: readonly FocusScanLane[]): FocusFrame[
     const original = bySpace.get(focusProjectKey(project.hostId, project.spaceId))
     const parent = original && projects.get(focusLaneProjectKey(original))
     if (!parent) {
-      if (project.directoryWorkspaceId) {
-        const folder = focusProjectKey(project.hostId, project.directoryWorkspaceId)
+      if (project.folderProjectId) {
+        const folder = focusProjectKey(project.hostId, project.folderProjectId)
         if (!projects.has(folder)) frame.folderKey = folder
       }
       continue
