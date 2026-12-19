@@ -1,10 +1,12 @@
 import { ContextChanges } from './changes.js'
 import { query, around, type NativeAccount } from './human/query.js'
+import { searchHistory, searchSchema } from './human/search.js'
+import { resolveContext } from './mote/resolve.js'
 import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, lstatSync, statSync } from 'node:fs'
 import { beginContextSchema, identityPath, publishIdentity } from './storage-identity.js'
 import { randomUUID } from 'node:crypto'
-import { AgentMuxError, type ContextActionReceipt, type ContextSignal, type ContextSource,
+import { AgentMuxError, type ContextActionReceipt, type ContextMessagePart, type ContextSignal, type ContextSource,
   type ContextSubscription, type UserContextChannel, type UserContextResultMap, type UserContextParamsMap } from '@agentmux/core'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteTargetKey as targetKey } from '../mote-main-observation.js'
@@ -17,6 +19,7 @@ import { sourceConflict, sourceKey, personalSchema, PersonalSources, type Collec
 import { appendSignals, personalSignal, publicSignal, signalSchema, visibility, visibleSequence, historyPage } from './human/signals.js'
 
 type TopicRequest = { source: ContextSource; anchor: number; expectedRevision: string }
+type Project = (adapterId: string, event: ContextSignal) => ContextMessagePart[] | undefined
 type TopicPosition = { id: string; threadId: string; cursor: string | null; generation: string | null }
 type Grant = UserContextParamsMap['context.subscribe']
 export type HookSubscription = Pick<ContextSubscription, 'subscriptionId' | 'target' | 'source' | 'scope' | 'active' | 'receiving' | 'deliveryRevision'>
@@ -112,6 +115,7 @@ export class ContextStore {
         CREATE INDEX IF NOT EXISTS by_channel ON signals(source,seq);
         ${personalSchema}
         ${signalSchema}
+        ${searchSchema}
         CREATE TABLE IF NOT EXISTS actions (
           id TEXT PRIMARY KEY, subscription TEXT NOT NULL REFERENCES subscriptions(id), body TEXT NOT NULL,
           status TEXT NOT NULL, message TEXT);
@@ -133,10 +137,10 @@ export class ContextStore {
     this.database = db
     return db
   }
-  private transaction<T>(write: (db: DatabaseSync) => T): T {
+  private transaction<T>(work: (db: DatabaseSync) => T, mode: 'read' | 'write' = 'write'): T {
     const db = this.db
-    db.exec('BEGIN IMMEDIATE')
-    try { const result = write(db); db.exec('COMMIT'); return result }
+    db.exec(mode === 'read' ? 'BEGIN' : 'BEGIN IMMEDIATE')
+    try { const result = work(db); db.exec('COMMIT'); return result }
     catch (error) { if (db.isTransaction) db.exec('ROLLBACK'); throw error }
   }
   private storageBytes(db = this.db) {
@@ -391,6 +395,9 @@ export class ContextStore {
   query(input:UserContextParamsMap['context.query'], nativeAccount: NativeAccount) {
     return query(this.db,input,source=>this.sources.info(source),nativeAccount)
   }
+  search(input: UserContextParamsMap['context.search'], project: Project) {
+    return this.transaction(db => searchHistory(db,input,project), 'read')
+  }
   around(input:UserContextParamsMap['context.around']) {
     this.sources.info(input.ref.source)
     return around(this.db,input)
@@ -474,6 +481,16 @@ export class ContextStore {
   }
   events(subscription: ContextSubscription, after = subscription.reviewed, limit = 10) {
     return { subscription, ...historyPage(this.db,sourceKey(subscription.source),after,limit,subscription.scope) }
+  }
+  subscribedContext(original: ContextSubscription, input: UserContextParamsMap['context.resolve' | 'context.events'], project: Project) {
+    return this.transaction(db => {
+      const { subscription } = this.get(original.subscriptionId)
+      if (!subscription.receiving || subscription.deliveryRevision !== original.deliveryRevision) denied()
+      const resolve = (sequence: number) => resolveContext(db,subscription,sequence,project)
+      if ('sequence' in input) return resolve(input.sequence)
+      const page = this.events(subscription,input.after,input.limit)
+      return { ...page, contexts:page.events.map(event => resolve(event.sequence)) }
+    }, 'read')
   }
   private entry(subscription: ContextSubscription, sequence: number) {
     const { table,condition,args } = visibility(subscription.scope)

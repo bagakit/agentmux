@@ -1,6 +1,6 @@
 import { withoutLabels } from '../human/signals.js'
 import { messageResource } from '../human/message-resource.js'
-import { AgentMuxError, isHumanSourceMethod, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser,
+import { AgentMuxError, isHumanSourceMethod, type ContextSignal, type HumanSource, type HumanSourceMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, requiresMoteContext,
   type UserContextChannel, type UserContextCaller, type UserContextMethod, type UserContextParamsMap,
   type UserContextPort, type UserContextResultMap } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -48,6 +48,7 @@ export class ContextMux implements UserContextPort {
   close() { this.checks.close(); this.store.close() }
   receiving(id: string, revision?: number) { return this.store.receiving(id,revision) }
   hasSubscriptions(target: MotePreferencesTarget) { return this.store.hasSubscriptions(target) }
+  private readonly project = (adapterId: string, event: ContextSignal) => this.adapters.messageParts(adapterId,event,'detailed')
 
   private describeSource<T extends HumanSource>(saved: T, rich?: HumanSource['canReadRichHistory']): T {
     const backgroundSource = this.adapters.backgroundSource(saved.source)
@@ -83,6 +84,7 @@ export class ContextMux implements UserContextPort {
 
   private async personal(method: HumanSourceMethod, input: UserContextParamsMap[HumanSourceMethod], caller: UserContextCaller) {
     switch (method) {
+      case 'context.search': return this.store.search(input as UserContextParamsMap['context.search'], this.project)
       case 'context.query': return this.store.query(input as UserContextParamsMap['context.query'], this.adapters.nativeAccount)
       case 'context.around': return this.store.around(input as UserContextParamsMap['context.around'])
       case 'context.discover': {
@@ -220,6 +222,12 @@ export class ContextMux implements UserContextPort {
     const { subscription: sub, mote } = this.store.get(input.subscriptionId)
     if (!caller.agent && method === 'context.inspect' && 'operationId' in input) return this.store.action(sub,input.operationId)
     const apply = await this.bind(sub.target,caller)
+    if (requiresMoteContext(method,input)) {
+      return apply(original => {
+        if (!sub.receiving || original !== mote) denied()
+        return this.store.subscribedContext(sub,input as UserContextParamsMap['context.resolve' | 'context.events'],this.project)
+      })
+    }
     const authorized = <T>(work: () => T) => apply(original => {
       if (!sub.active || original !== mote) denied()
       if (caller.agent || method === 'context.sync') {
@@ -289,6 +297,7 @@ export class ContextMux implements UserContextPort {
     const input = parseUserContextParams(method,raw)
     await caller.assertCurrent()
     if (caller.agent && requiresLocalContextUser(method)) denied()
+    if (!caller.agent && requiresMoteContext(method,input)) denied()
     const result = method === 'context.sharing'
       ? this.store.sharing(input as UserContextParamsMap['context.sharing'],adapter=>this.supportsAutomation(adapter))
       : isHumanSourceMethod(method)
