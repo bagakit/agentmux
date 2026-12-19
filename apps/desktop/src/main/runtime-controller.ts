@@ -4115,6 +4115,8 @@ export class RuntimeController {
         const usePreview = readers !== undefined && timelineSource !== undefined && !readers.has(timelineSource)
         if (usePreview && preview === undefined && event.type === 'agent-timeline') {
           const projected = agentTimelineAppendPreview(event)
+          if (projected && event.mutation.type === 'append' && event.mutation.item.turnOutcome)
+            Object.assign(projected.item, { turnOutcome: event.mutation.item.turnOutcome })
           preview = projected ? { ...runtimeEvent, event: projected } : null
         }
         client.send(SESSION_EVENT_CHANNEL, usePreview && preview ? preview : runtimeEvent)

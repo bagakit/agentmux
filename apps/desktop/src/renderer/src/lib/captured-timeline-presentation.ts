@@ -26,13 +26,14 @@ export function capturedClipHints(item: DisplayItem) {
 export type CapturedTimelinePresentation = Omit<AgentTimelineSnapshot, 'items'> & { bodyAvailable?: false; items: DisplayItem[] }
 
 function compactItem(item: AgentTimelineItem, root: string): DisplayItem {
-  const { id, agentSessionId, kind, status, source, createdAt, updatedAt, activityState,
+  const { id, agentSessionId, kind, status, source, createdAt, updatedAt, activityState, turnOutcome,
     authorHuman, authorAgentSessionId, authorExternal, contentEligibility, publicContent, a2aNotificationId, inputOrigin } = item
   const title = kind === 'tool_call' ? stepTitle(item.title, item.toolName, item.toolInput, root) : excerpt(item.title)!
   const displayExcerpt = kind === 'assistant_message' || kind === 'user_message' || a2aNotificationId ? excerpt(item.content) : undefined
   const displayPrompt = kind === 'user_message' ? excerpt(directoryPromptText(item) ?? undefined) : undefined
   return { id, agentSessionId, kind, status, source, createdAt, updatedAt, title,
     ...(activityState ? { activityState } : {}),
+    ...(turnOutcome ? { turnOutcome } : {}),
     ...(authorHuman ? { authorHuman } : {}),
     ...(authorAgentSessionId ? { authorAgentSessionId } : {}),
     ...(authorExternal ? { authorExternal } : {}),
