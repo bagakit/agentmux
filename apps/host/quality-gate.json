@@ -52,6 +52,7 @@
     "context-storage-recovery": "apps/host/test/context-storage-recovery.test.ts",
     "context-storage-watch": "apps/host/test/context-storage-watch.test.ts",
     "context-delivery": "apps/host/test/context-delivery.test.ts",
+    "context-watch": "apps/host/test/context-watch.test.ts",
     "project-knowledge-scan": "apps/host/test/project-knowledge.test.ts",
     "project-template-creation": "apps/host/test/project-knowledge-template.test.ts",
     "project-links": "apps/host/test/project-continuity.test.ts",
@@ -121,6 +122,7 @@
       "note-capture-merge",
       "context-storage-recovery",
       "context-delivery",
+      "context-watch",
       "project-knowledge-scan",
       "project-links",
       "topic-storage-upgrade",
@@ -148,5 +150,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "b684ceb2527febc2eaf4a88e2a569aeb5fbbfe994120da532ed0c61fde046a27"
+  "revision": "37fb8a248b96e918cd1cdcad52e20482c5380a8f6f0cbc0e8434f5ab99c194d8"
 }

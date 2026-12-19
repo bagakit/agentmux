@@ -446,6 +446,7 @@
     "hook-receipt-cli": "apps/host/test/mote-schedule-threads.test.ts",
     "native-turn-model": "packages/core/test/native-completion-authority.test.ts",
     "context-delivery": "apps/host/test/context-delivery.test.ts",
+    "context-watch": "packages/core/test/context-watch.test.ts",
     "retained-creation-branches": "packages/core/test/agent-creation-index.test.ts",
     "creation-path-restart": "packages/core/test/agent-creation-path.test.ts",
     "original-takeover-endpoints": "packages/core/test/agent-takeover-route-index.test.ts",
@@ -582,6 +583,7 @@
       "schedule-original-history",
       "hook-receipt-cli",
       "context-delivery",
+      "context-watch",
       "retained-creation-branches",
       "creation-path-restart",
       "original-takeover-endpoints",
@@ -760,5 +762,5 @@
       "executor-rotation"
     ]
   },
-  "revision": "02a5f2e6c0b872f78a6567c294164f87d770d26371c8f1e408a93bbc5f681881"
+  "revision": "756e6fd57b73b6c24954e3784b4355261675717bae8e61dc05cfc89514fa3260"
 }

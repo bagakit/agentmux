@@ -920,6 +920,7 @@
     "human-inbox-frames": "apps/desktop/scripts/fixtures/human-inbox/main.cjs",
     "settings-profile-draft": "apps/desktop/test/settings-profile-draft.test.tsx",
     "settings-context-consumption": "apps/desktop/test/settings-context.test.tsx",
+    "settings-context-live": "apps/desktop/test/settings-context-live.test.tsx",
     "settings-private-chat": "apps/desktop/test/settings-private-chat.test.tsx",
     "settings-context-ipc": "apps/desktop/test/settings-context-ipc.test.ts",
     "focus-source-discovery": "apps/desktop/test/focus-history-discovery.test.tsx",
@@ -1274,6 +1275,7 @@
       "derive-recipient-routes",
       "settings-human-sources",
       "settings-context-consumption",
+      "settings-context-live",
       "settings-private-chat",
       "settings-context-ipc",
       "focus-source-discovery",
@@ -1467,6 +1469,7 @@
       "human-message-formatting",
       "human-inbox-frames",
       "settings-context-consumption",
+      "settings-context-live",
       "topic-directory-access",
       "mote-hover-ownership",
       "native-focus-navigation",
@@ -1789,5 +1792,5 @@
       "machine-output-lease"
     ]
   },
-  "revision": "78f42927a272b18f7ef943b4cb300e84a3c5e18153d6a5aa7a2a4240f117008c"
+  "revision": "78feb70749c501e51187f090b117991b9779fa1a141caac07c0d4cf0c934fdb2"
 }
