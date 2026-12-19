@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import type { ContextMessagePart } from '@agentmux/core'
 import { readingQuery } from '../lib/reading-find.js'
 import { ConversationFormattedText, readConversationMarkdown } from './AgentMarkdown.js'
@@ -11,10 +11,13 @@ export { highlightConversationText } from './ConversationWords.js'
 type MessageResource = Extract<ContextMessagePart, { resourceId: string }>
 type AuthoredLink = Extract<ContextMessagePart, { kind: 'link' }>
 type TextPart = Extract<ContextMessagePart, { kind: 'text' }>
-type MessageSection = { kind: 'section'; title: TextPart; body: MessageSegment[]; firstLink: number; afterLink: number }
+type MessageSection = {
+  kind: 'section'; title: MessageSegment[]; body: MessageSegment[]; expanded: boolean
+  firstPiece: number; afterPiece: number; firstLink: number; afterLink: number
+}
 type AttachmentLabel = { kind: 'attachment'; resource: MessageResource; text: string }
 type MessageSegment = Exclude<ContextMessagePart, MessageResource> | MessageProse | MessageSection | AttachmentLabel
-type ConversationReading = ReadingText & { links: AuthoredLink[]; segments: MessageSegment[] }
+type ConversationReading = ReadingText & { links: AuthoredLink[]; segments: MessageSegment[]; sectionPieces?: ReadingPiece[] }
 
 export function createConversationReader(httpLinkText: (token: string) => string | null, resourceLabel: (part: MessageResource) => string) {
   const cache = new WeakMap<readonly ContextMessagePart[], ConversationReading>()
@@ -23,7 +26,8 @@ export function createConversationReader(httpLinkText: (token: string) => string
     if (known) return known
     const links: AuthoredLink[] = []
     const pieces: ReadingPiece[] = []
-    function group(start: number, end: number): MessageSegment[] {
+    let hasSections = false
+    function group(start: number, end: number, heading = false): MessageSegment[] {
       const body: MessageSegment[] = []
       let prose: TextPart[] = []
       function flush() {
@@ -33,14 +37,17 @@ export function createConversationReader(httpLinkText: (token: string) => string
       }
       for (let index = start; index < end; index++) {
         const part = parts[index]!
-        if (part.kind === 'text' && part.disclosure && Number.isInteger(part.disclosure.size) &&
-            part.disclosure.size > 0 && part.disclosure.size < end - index) {
+        if (!heading && 'disclosure' in part && part.disclosure) {
           flush()
-          pieces.push({ node:part, text:part.text })
+          hasSections = true
+          const { size, titleSize = 1, expanded } = part.disclosure
+          const content = index + titleSize
+          const after = content + size
+          const title = group(index, content, true)
+          const firstPiece = pieces.length
           const firstLink = links.length
-          const after = index + 1 + part.disclosure.size
-          const children = group(index + 1, after)
-          body.push({kind:'section', title:part, body:children, firstLink, afterLink:links.length})
+          const children = group(content, after)
+          body.push({ kind:'section', title, expanded, body:children, firstPiece, afterPiece:pieces.length, firstLink, afterLink:links.length })
           index = after - 1
           continue
         }
@@ -78,26 +85,29 @@ export function createConversationReader(httpLinkText: (token: string) => string
       return body
     }
     const segments = group(0, parts.length)
-    const reading = { ...joinReading(pieces), links, segments }
+    const reading = { ...joinReading(pieces), links, segments, ...(hasSections && {sectionPieces:pieces}) }
     cache.set(parts, reading)
     return reading
   }
 }
 
-function ConversationSection({ title, highlighted, matchingLink, children }: {
-  title: TextPart; highlighted: ReadonlyMap<object, ReactNode> | undefined; matchingLink: boolean; children: ReactNode
+function ConversationSection({ section, matching, render }: {
+  section: MessageSection; matching: boolean; render(part: MessageSegment, index: number): ReactNode
 }) {
-  const disclosure = useRef<HTMLDetailsElement>(null)
-  useLayoutEffect(() => {
-    const element = disclosure.current
-    if (!element || element.open || !matchingLink && (!highlighted || !element.querySelector('mark'))) return
-    element.open = true
-    return () => { element.open = false }
-  }, [highlighted, matchingLink])
-  return <details ref={disclosure} className="conversation-section" open={title.disclosure?.expanded}>
-    <summary>{styledWords(highlighted?.get(title) ?? title.text, title.style?.marks)}</summary>
-    {children}
+  const [expanded, setExpanded] = useState(section.expanded)
+  const open = matching || expanded
+  return <details className="conversation-section" open={open} onToggle={event => {
+    if (!matching) setExpanded(event.currentTarget.open)
+  }}>
+    <summary>{section.title.map(render)}</summary>
+    {open && section.body.map(render)}
   </details>
+}
+
+function matchCounts<Value>(items: Value[], matches: (value: Value) => boolean) {
+  const counts = [0]
+  for (const item of items) counts.push(counts.at(-1)! + Number(matches(item)))
+  return counts
 }
 
 export function ConversationParts({ reading, term = '', openLink, renderResource }: {
@@ -107,18 +117,16 @@ export function ConversationParts({ reading, term = '', openLink, renderResource
   renderResource(part: MessageResource, label: ReactNode): ReactNode
 }) {
   const highlighted = useMemo(() => highlightWords(reading, term), [reading, term])
-  const linkHits = useMemo(() => {
-    if (!term || !reading.links.length) return
+  const hits = useMemo(() => {
+    if (!term || !reading.sectionPieces) return
     const expression = readingQuery(term)
-    const counts = [0]
-    for (const link of reading.links) counts.push(counts.at(-1)! + Number(link.href.search(expression) >= 0))
-    return counts
-  }, [reading, term])
+    const links = matchCounts(reading.links, link => link.href.search(expression) >= 0)
+    const pieces = highlighted && matchCounts(reading.sectionPieces, piece => typeof piece !== 'string' &&
+      ('words' in piece ? piece.words.some(word => highlighted.has(word.node)) : highlighted.has(piece.node)))
+    return (part: MessageSection) => links[part.firstLink] !== links[part.afterLink] || pieces?.[part.firstPiece] !== pieces?.[part.afterPiece]
+  }, [reading, term, highlighted])
   function render(part: MessageSegment, index: number): ReactNode {
-    if (part.kind === 'section') return <ConversationSection key={index} title={part.title} highlighted={highlighted}
-      matchingLink={linkHits?.[part.firstLink] !== linkHits?.[part.afterLink]}>
-      {part.body.map(render)}
-    </ConversationSection>
+    if (part.kind === 'section') return <ConversationSection key={index} section={part} matching={!!hits?.(part)} render={render} />
     if (part.kind === 'prose') return <ConversationWords key={index} prose={part} highlighted={highlighted} openLink={openLink} />
     if (part.kind === 'table' || part.kind === 'text') return <ConversationFormattedText key={index} part={part} highlighted={highlighted} openLink={openLink} />
     if (part.kind === 'link') {
