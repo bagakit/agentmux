@@ -72,8 +72,10 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
   const [result, publish] = useState(empty)
   const { log, entries, scroll, window } = useReadingPosition('archive', result.matches)
   const [request, read] = useState<Read | undefined>({ from: empty })
-  const [error, fail] = useState<{ message: string; retry?: 'check' | 'search' }>()
-  const verified = useRef(snapshot)
+  // A successful continuation cannot certify the pages behind it.
+  const [checkIssue, reportCheck] = useState<{ message: string; retry: boolean }>()
+  const [error, fail] = useState<string>()
+  const observed = useRef(snapshot)
   const busy = request && 'from' in request
   const earlier = !result.pages || !!result.cursor
   const { source } = item
@@ -83,9 +85,9 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
   // A notification never starts or interrupts a search. Reconcile only its
   // completed prefix, combining changes while a read is already in progress.
   useEffect(() => {
-    if (!visible || invalid || request || snapshot === verified.current) return
+    if (!visible || invalid || request || snapshot === observed.current) return
     if (result.pages) read({ snapshot, checked: result })
-    else verified.current = snapshot
+    else observed.current = snapshot
   }, [visible, invalid, request, snapshot, result])
   useEffect(() => {
     if (!visible || !request || invalid) return
@@ -139,21 +141,27 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
       }
       if (current && checking) {
         if (prior.cursor) {
-          fail({ message: 'More messages are available. Search again to update results.' })
+          reportCheck({ message: 'More messages are available. Search again to update results.', retry: false })
           return
         }
         publish(boundary ? { ...prior, cursor: boundary } : prior)
-        fail(previous => previous?.retry === 'search' ? previous : undefined)
+        reportCheck(undefined)
       }
     }
     void scan().catch(error => {
       if (!current) return
-      const transient = isTransientContextError(error)
-      if (!transient) publish(empty)
-      fail({ message: presentError(error) || 'Could not read saved messages.', retry: checking && transient ? 'check' : 'search' })
+      const message = presentError(error) || 'Could not read saved messages.'
+      if (!isTransientContextError(error)) {
+        publish(empty)
+        reportCheck(undefined)
+      } else if (checking) {
+        reportCheck({ message, retry: true })
+        return
+      }
+      fail(message)
     }).finally(() => {
       if (!current) return
-      if (checking) verified.current = request.snapshot
+      if (checking) observed.current = request.snapshot
       read(undefined)
     })
     return () => { current = false }
@@ -170,19 +178,20 @@ function ResultsList({ item, filter, open, visible, findSender, snapshot }: {
     <div className="hi-search-summary">
       <span role="status">{result.matches.length} {result.matches.length === 1 ? 'match' : 'matches'} · {result.checked} checked
         {result.missing > 0 && ' · ' + result.missing + ' without text'}
-        {busy ? ' · Searching…' : !earlier && !error && ' · End of saved history'}</span>
-      {error && <span role="alert">{error.message}</span>}
-      {!request && error?.retry === 'check' &&
-        <button className="hi-link" onClick={() => read({ snapshot, checked: result })}>Retry</button>}
+        {busy ? ' · Searching…' : !earlier && !checkIssue && !error && ' · End of saved history'}</span>
+      {checkIssue && <span role="alert">{checkIssue.message}</span>}
+      {!request && checkIssue?.retry &&
+        <button className="hi-link" onClick={() => read({ snapshot, checked: result })}>Retry check</button>}
+      {error && <span role="alert">{error}</span>}
       {(busy || earlier) && <button className="hi-link" onClick={() => {
-        if (error?.retry === 'search') fail(undefined)
+        fail(undefined)
         read(busy ? undefined : { from: result })
       }}>
-        {busy ? 'Stop' : error?.retry === 'search' ? 'Retry' : 'Search earlier'}</button>}
+        {busy ? 'Stop' : error ? checkIssue ? 'Retry search' : 'Retry' : 'Search earlier'}</button>}
     </div>
     <div ref={log} className="hi-archive-results" role="region" aria-label="Saved results" tabIndex={0}
       onScroll={event => scroll(event.currentTarget)}>
-      {!busy && !error && result.pages > 0 && !result.matches.length && <p className="hi-info">
+      {!busy && !checkIssue && !error && result.pages > 0 && !result.matches.length && <p className="hi-info">
         {result.cursor ? 'No results in these messages. Continue to search earlier dates.' : 'No saved messages match these filters.'}
       </p>}
       <MatchTerm.Provider value={filter.text}><div ref={entries} style={window.style}>{window.map((event,index,layout) => <div key={event.sequence} data-message-id={event.id} {...layout}>
