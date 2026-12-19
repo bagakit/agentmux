@@ -875,6 +875,57 @@ it('reads a private Thread’s exact hits through the compiled CLI after a lost 
   } finally {manager.stop();context.close();await server.stop();await f.close()}
 },30000)
 
+it.each(['absent', 'changed', 'same', 'submitted'] as const)('preserves the original Hook input epoch across Main succession with %s evidence', async mode => {
+  const instance = await fixture()
+  let sessionId = 'original'
+  const main: MoteMainReader = {
+    readCurrentMoteMain: async target => ({ target, identity: { hostId: 'local', moteId: 'stable' }, status: 'ready',
+      resource: null, documentRevision: null, roleRevision: sessionId, issue: null,
+      current: { hostId: 'local', sessionId, displayWorkspaceId: 'work', groupId: 'group', tabId: 'tab', regionId: 'region' } }),
+    assertCurrent: async saved => { if (saved.current?.sessionId !== sessionId) throw Error('Role changed') }
+  }
+  const open = () => instance.open('stable', main)
+  const work = { kind: 'internal', mote: instance.shared.mote, destination: { kind: 'mote' } } as const
+  const cut = async (operationId: string) => {
+    const result = await instance.store.admitRecoveryInputCut({ operationId, sourceSHA256: 'a'.repeat(64) })
+    if (result.state !== 'admitted') throw Error('Expected admitted recovery')
+    await instance.inner.registry.load('local')
+    return result.inputEpoch
+  }
+  try {
+    const inputEpoch = mode === 'absent' ? undefined : await cut('original-cut')
+    const tick = { ...occurrence('hook-restore', 12), ...(inputEpoch && { inputEpoch }) }
+    const marker = vi.fn()
+    const submit = vi.spyOn(instance.client, 'submitAgentPrompt')
+    const args: Parameters<Owner['dispatch']> = [work, 'Check changes', tick, current, false, instance.root,
+      undefined, undefined, undefined, current, marker]
+    if (mode === 'submitted') {
+      await delivered(open(), ...args)
+      expect(instance.inner.kernel.input).toHaveBeenCalledOnce()
+    } else {
+      marker.mockImplementationOnce(() => { throw Error('Before submission') })
+      await expect(open().dispatch(...args)).rejects.toThrow('Before submission')
+      expect(submit).not.toHaveBeenCalled()
+    }
+    sessionId = 'successor'
+    if (mode !== 'same') await cut('next-cut')
+    if (mode === 'changed' || mode === 'absent') {
+      await expect(open().dispatch(...args)).rejects.toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+      expect(open().inspectOccurrence(tick.scheduleId, tick.occurrenceAt)).toMatchObject({ agentSessionId: 'original', accepted: false })
+      expect(marker).toHaveBeenCalledOnce()
+      expect(submit).not.toHaveBeenCalled()
+      expect(instance.inner.kernel.input).not.toHaveBeenCalled()
+    } else {
+      const expected = mode === 'same' ? 'successor' : 'original'
+      expect(await delivered(open(), ...args)).toMatchObject({ agentSessionId: expected })
+      expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        agentSessionId: expected, inputEpoch, operationId: tick.operationId
+      }), expect.anything())
+      expect(instance.inner.kernel.input).toHaveBeenCalledOnce()
+    }
+  } finally { await instance.close() }
+})
+
 it.each(['mote','agent'] as const)('follows a private %s across Sessions without relaunching or reassigning a receipt',async kind=>{
   const f = await fixture()
   let sessionId:string | undefined = 'original'
