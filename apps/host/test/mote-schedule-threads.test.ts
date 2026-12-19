@@ -175,6 +175,29 @@ it('creates shared work through the public CLI and keeps rule receipts separate 
   }
 }, 30_000)
 
+it('rejects an input cut during Mote resource lookup before saving an arrangement', async () => {
+  const instance = await fixture()
+  const store = new ContinuousProgressLoopStore(join(instance.root, 'loops.json'))
+  const unexpected = async (): Promise<never> => { throw Error('Unexpected direct input') }
+  const manager = new ContinuousProgressLoopManager(store, unexpected, () => 1, unexpected)
+  const threads = instance.open()
+  const read = threads.resource
+  vi.spyOn(threads, 'resource').mockImplementationOnce(async work => {
+    const recovery = await instance.store.admitRecoveryInputCut({ operationId: 'during-lookup', sourceSHA256: 'a'.repeat(64) })
+    expect(recovery.state).toBe('admitted')
+    return read(work)
+  })
+  manager.setMoteScheduleThreads(threads)
+  try {
+    await manager.start()
+    await expect(manager.call('schedule.create', { operationId: 'before-lookup', mote: { target: instance.shared.mote },
+      everyMs: 60_000, prompt: 'Check changes' }, { principal: { kind: 'user', id: 'person' } }))
+      .rejects.toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+    expect(await store.load()).toEqual([])
+    expect(instance.launch).not.toHaveBeenCalled()
+  } finally { await manager.stop(); await instance.close() }
+})
+
 it.each(['create', 'subscribe'] as const)('freezes Mote schedule %s authority before a Thread exists and preserves retries', async action => {
   const instance = await fixture()
   const store = new ContinuousProgressLoopStore(join(instance.root, 'loops.json'))
@@ -224,7 +247,8 @@ it.each(['create', 'subscribe'] as const)('freezes Mote schedule %s authority be
     expect(cli.code, cli.stderr).toBe(0)
     expect(JSON.parse(cli.stdout).result.schedule).toMatchObject({ loopId: fresh.loopId, inputEpoch: next })
     await manager.check(fresh.nextCheckAt, fresh.loopId)
-    await vi.waitFor(() => expect(instance.inner.kernel.input).toHaveBeenCalledOnce())
+    await Reflect.get(instance.client, 'inputWaitingRecipients').waitForIdle()
+    expect(instance.inner.kernel.input).toHaveBeenCalledOnce()
     const resume = vi.spyOn(instance.client, 'ensureAgentContinuity')
     await manager.check(retained.nextCheckAt, retained.loopId)
     expect(resume).not.toHaveBeenCalled()
@@ -798,7 +822,8 @@ it('keeps the event input epoch through a storage cut before Thread preparation'
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60000)
     await collect('new')
     await poll()
-    await vi.waitFor(() => expect(instance.inner.kernel.input).toHaveBeenCalledOnce())
+    await Reflect.get(instance.client, 'inputWaitingRecipients').waitForIdle()
+    expect(instance.inner.kernel.input).toHaveBeenCalledOnce()
     expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ inputEpoch: next.inputEpoch, operationId: row().submission }), expect.anything())
   } finally { await close() }
 })
@@ -842,7 +867,8 @@ it.each(['exited', 'live', 'unknown', 'submitted'] as const)('polls the original
     await poll()
     if (mode === 'exited') {
       expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operationId: original.submission }), expect.anything())
-      await vi.waitFor(() => expect(instance.inner.kernel.input).toHaveBeenCalledOnce())
+      await Reflect.get(instance.client, 'inputWaitingRecipients').waitForIdle()
+      expect(instance.inner.kernel.input).toHaveBeenCalledOnce()
       clock.mockReturnValue(Date.now() + 60000)
       await poll()
       expect(row()).toMatchObject({ status: 'accepted', submission: original.submission })

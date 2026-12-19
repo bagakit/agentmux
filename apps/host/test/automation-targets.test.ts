@@ -211,7 +211,8 @@ it.each(['worker', 'successor'].flatMap(agentSessionId =>
     }
     expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentSessionId: 'successor',
       operationId: moteScheduleInputOperationId(loopId, nextCheckAt) }), expect.anything())
-    await vi.waitFor(() => expect(fixture.inner.kernel.input).toHaveBeenCalledOnce())
+    await Reflect.get(fixture.client, 'inputWaitingRecipients').waitForIdle()
+    expect(fixture.inner.kernel.input).toHaveBeenCalledExactlyOnceWith('run-successor', expect.anything())
   } finally { await owner.close() }
 })
 
