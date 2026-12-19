@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { AgentActivityObservation, AgentMuxStoredAgentSession, AgentTimelineItem } from './types.js'
+import type { AgentActivityCommit, AgentActivityObservation, AgentMuxStoredAgentSession, AgentTimelineItem } from './types.js'
 import type { AgentSessionDirectoryEntry } from './session-directory.js'
 import { runRef } from './agent-session-codec.js'
 import { nativeActivitySourceConflicted } from './agent-native-source.js'
@@ -9,22 +9,26 @@ import { priorTaskObservations } from './agent-activity-state.js'
 import { MAX_TIMELINE_ITEMS_PER_WINDOW } from './session-timeline-reducer.js'
 import { normalizeAgentActivityState } from './session-timeline.js'
 
-type ActivityEvidence = Pick<AgentMuxStoredAgentSession, 'agentSessionId' | 'run' | 'retiredRuns' | 'semanticStatus' |
-  'activityCommit' | 'nativeHandle' | 'nativeBinding' | 'nativeSourceObservation'>
+export type StoredActivityCommit = AgentActivityCommit & { legacyPredecessorId?: string }
+type ActivityEvidence = Pick<AgentMuxStoredAgentSession, 'hostId' | 'agentSessionId' | 'run' | 'retiredRuns' | 'semanticStatus' |
+  'nativeHandle' | 'nativeBinding' | 'nativeSourceObservation'> & { activityCommit?: StoredActivityCommit }
 export type DirectoryTime = Pick<AgentSessionDirectoryEntry, 'retainedTaskActivityAt' | 'retainedTaskCompletedAt'>
-export type ActivityLookup = (sessionId: string, observationId: string) => AgentTimelineItem | undefined
+export type ActivityLookup = (sessionId: string, observationId: string) => AgentTimelineItem | null | undefined
 
 /** A legacy predecessor is an exact key in the same ready stream, never a page of conversation. */
 export function activityLookup(db: DatabaseSync): ActivityLookup {
   let statement: ReturnType<DatabaseSync['prepare']> | undefined
   return (sessionId, observationId) => {
     statement ??= db.prepare(`SELECT CASE WHEN octet_length(v.item_json)<=16384 THEN v.item_json END AS body
-      FROM captured_streams s JOIN captured_record_heads h ON h.session_id=s.session_id AND h.epoch=s.epoch
-      JOIN captured_record_versions v ON v.session_id=h.session_id AND v.epoch=h.epoch
+      FROM captured_streams s LEFT JOIN captured_record_heads h ON h.session_id=s.session_id AND h.epoch=s.epoch
+        AND h.record_id=$id AND h.activity=1 AND h.kind='lifecycle'
+      LEFT JOIN captured_record_versions v ON v.session_id=h.session_id AND v.epoch=h.epoch
         AND v.record_id=h.record_id AND v.sequence=h.latest_sequence
-      WHERE s.session_id=? AND s.state='ready' AND h.record_id=? AND h.activity=1 AND h.kind='lifecycle'`)
-    const body = statement.get(sessionId, observationId)?.body
-    return typeof body === 'string' ? JSON.parse(body) : undefined
+      WHERE s.session_id=$session AND s.state='ready'`)
+    const row = statement.get({ $session: sessionId, $id: observationId })
+    if (!row) return undefined
+    if (typeof row.body !== 'string') return null
+    try { return JSON.parse(row.body) } catch { return null }
   }
 }
 
@@ -39,33 +43,39 @@ function accepted(session: ActivityEvidence, observation: AgentActivityObservati
   } catch { return false }
 }
 
+function predecessorId(current: AgentActivityObservation, now: number) {
+  const activity = normalizeAgentActivityState(current.activityState)
+  if ('boundary' in activity) {
+    if (current.source !== (activity.boundary === 'history-gap' ? 'agentmux' : 'run-process')) return
+  } else if (!isAgentActivityStatusSource(current.source) ||
+    agentTaskCompletionTime({ source: current.source, state: activity.state, stateEnteredAt: activity.stateEnteredAt }, now)) return
+  return activity.previousObservationId
+}
+
 /** Old Sessions may have persisted only a boundary. Stop at the first done or any break in provenance. */
 function legacyPredecessors(session: ActivityEvidence, lookup: ActivityLookup, limit: number, now: number) {
-  const result: AgentActivityObservation[] = []
+  const observations: AgentActivityObservation[] = []
   const commit = session.activityCommit
-  if (!commit || commit.priorTasks !== undefined || !commit.latest.activityState?.previousObservationId ||
-    !accepted(session, commit.latest)) return result
-  let current: AgentActivityObservation = commit.latest
-  const seen = new Set<string>()
+  if (!commit || commit.priorTasks !== undefined && !commit.legacyPredecessorId) return { observations }
   try {
-    while (result.length < limit) {
-      seen.add(current.id)
-      const activity = normalizeAgentActivityState(current.activityState)
-      if ('boundary' in activity) {
-        if (current.source !== (activity.boundary === 'history-gap' ? 'agentmux' : 'run-process')) break
-      } else if (!isAgentActivityStatusSource(current.source) ||
-        agentTaskCompletionTime({ source: current.source, state: activity.state, stateEnteredAt: activity.stateEnteredAt }, now)) break
-      const id = activity.previousObservationId
-      if (!id?.trim() || seen.has(id)) break
-      const item = lookup(session.agentSessionId, id)
+    const start = commit.legacyPredecessorId ?? (accepted(session, commit.latest) ? predecessorId(commit.latest, now) : undefined)
+    if (!start) return { observations }
+    const seen = new Set([commit.latest.id])
+    let id: string | undefined = start
+    while (id?.trim() && !seen.has(id) && observations.length < limit) {
+      seen.add(id)
+      let item: ReturnType<ActivityLookup>
+      try { item = lookup(session.agentSessionId, id) } catch { return { observations, retry: start } }
+      if (item === undefined) return { observations, retry: start }
       if (!item || item.id !== id || item.agentSessionId !== session.agentSessionId ||
         item.kind !== 'lifecycle' || item.status !== 'complete' || !item.activityState) break
-      current = { id, source: item.source, createdAt: item.createdAt, activityState: item.activityState }
+      const current = { id, source: item.source, createdAt: item.createdAt, activityState: item.activityState }
       if (!accepted(session, current)) break
-      result.push(current)
+      id = predecessorId(current, now)
+      observations.push(current)
     }
-  } catch { /* Missing or unreadable history is not a prerequisite for Session access. */ }
-  return result
+  } catch { return { observations } }
+  return { observations }
 }
 
 function semanticTask(session: ActivityEvidence, now: number): AgentActivityObservation | undefined {
@@ -79,7 +89,7 @@ function semanticTask(session: ActivityEvidence, now: number): AgentActivityObse
     activityState: { run: session.run, state, stateEnteredAt } }
 }
 
-export function retainTaskEvidence(previous: AgentMuxStoredAgentSession | null | undefined, next: AgentMuxStoredAgentSession, lookup: ActivityLookup) {
+export function retainTaskEvidence(previous: ActivityEvidence | null | undefined, next: AgentMuxStoredAgentSession, lookup: ActivityLookup) {
   const prior = previous?.activityCommit, commit = next.activityCommit
   if (!previous || !commit || previous.hostId !== next.hostId || previous.agentSessionId !== next.agentSessionId ||
     nativeActivitySourceConflicted(previous)) return next
@@ -88,14 +98,17 @@ export function retainTaskEvidence(previous: AgentMuxStoredAgentSession | null |
   const status = previous.semanticStatus
   const replaced = status?.stateEnteredAt !== undefined && (status.stateEnteredAt !== next.semanticStatus?.stateEnteredAt ||
     status.state !== next.semanticStatus.state || status.source !== next.semanticStatus.source)
-  if (!replaced && (!advanced || !prior || prior.priorTasks !== undefined)) return next
+  if (!replaced && (!advanced || !prior || prior.priorTasks !== undefined && !prior.legacyPredecessorId)) return next
   const now = Date.now()
-  const older = legacyPredecessors(previous, lookup, MAX_TIMELINE_ITEMS_PER_WINDOW, now)
+  const { observations, retry } = legacyPredecessors(previous, lookup, MAX_TIMELINE_ITEMS_PER_WINDOW, now)
   const task = replaced ? semanticTask(previous, now) : undefined
-  if (!older.length && !task) return next
-  const candidates = [...commit.priorTasks ?? [], ...older, task]
+  if (!observations.length && !task && !retry && !prior?.legacyPredecessorId) return next
+  const candidates = [...commit.priorTasks ?? [], ...observations, task]
   const priorTasks = priorTaskObservations(candidates.filter(item => accepted(previous, item)), now)
-  return { ...next, activityCommit: { ...commit, priorTasks } }
+  const activityCommit: StoredActivityCommit = { ...commit, priorTasks }
+  if (retry) activityCommit.legacyPredecessorId = retry
+  else delete activityCommit.legacyPredecessorId
+  return { ...next, activityCommit }
 }
 
 /** A prior Run contributes only original task times, never a current task status. */
@@ -123,7 +136,7 @@ export function retainedTime(session: ActivityEvidence, now: number, lookup?: Ac
     includeObservation(commit.pending)
     if (Array.isArray(commit.priorTasks) && commit.priorTasks.length <= 2) commit.priorTasks.forEach(includeObservation)
     // A cold catalogue can bridge two lost/restored pairs. Longer chains are handled only on the original writer.
-    if (lookup && !completed) legacyPredecessors(session, lookup, 4, now).forEach(includeObservation)
+    if (lookup && (!completed || commit.legacyPredecessorId)) legacyPredecessors(session, lookup, 4, now).observations.forEach(includeObservation)
   }
   return { ...(at ? { retainedTaskActivityAt: at } : {}), ...(completed ? { retainedTaskCompletedAt: completed } : {}) }
 }

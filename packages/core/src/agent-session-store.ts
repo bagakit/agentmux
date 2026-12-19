@@ -1,6 +1,6 @@
 import { assertExecutorTurnIntent, assignExecutorTurn, executorActivityReader, executorCreationSessionId, MemoryExecutorTurns,
   type ExecutorActivity, type ExecutorCreationIntent, type ExecutorScope, type ExecutorTurnRequest, type ExecutorTurn } from './executor-rotation.js'
-import { activityLookup, retainTaskEvidence } from './session-directory-time.js'
+import { activityLookup, retainTaskEvidence, type StoredActivityCommit } from './session-directory-time.js'
 import { readDirectoryRows, projectDirectoryRows, directoryPromptTitle } from './session-directory-store.js'
 import type { AgentSessionDirectoryEntry } from './session-directory.js'
 import { CapturedFrameMaintenance } from './captured-frame-maintenance.js'
@@ -1111,11 +1111,13 @@ function activityCommit(value: unknown, agentSessionId: string): AgentActivityCo
   if (pending?.id === latest.id) {
     throw new AgentMuxError('Activity commit duplicates its pending observation.', 'INVALID_AGENT_SESSION_STORE')
   }
-  const commit: AgentActivityCommit = { latest, latestCommitted: source.latestCommitted, ...(pending ? { pending } : {}) }
+  const commit: StoredActivityCommit = { latest, latestCommitted: source.latestCommitted, ...(pending ? { pending } : {}) }
   if (Array.isArray(source.priorTasks) && source.priorTasks.length <= 2) {
     try { commit.priorTasks = source.priorTasks.map(value => activityObservation(value, agentSessionId)) }
     catch { /* A damaged display fact must not prevent recovery of the original Session. */ }
   }
+  if (typeof source.legacyPredecessorId === 'string' && source.legacyPredecessorId.trim())
+    commit.legacyPredecessorId = source.legacyPredecessorId
   return commit
 }
 
