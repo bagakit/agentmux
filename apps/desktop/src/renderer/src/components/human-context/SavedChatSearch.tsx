@@ -170,8 +170,9 @@ export function SavedChatSearch({ initial, conversations, active, close, backLab
         </div>)}</div>
       </div>
     </div>
-    {target && <MessageMediaSession>
-      <LocatedMessages {...target} collected={false} hidden={!active} back={back} heading={<bdi title={identity(target.item)}>{identity(target.item)}</bdi>} />
+    {target && results && <MessageMediaSession source={target.item.source}>
+      <LocatedMessages {...target} collected={false} hidden={!active} hitTerm={results.input.text}
+        back={back} heading={<bdi title={identity(target.item)}>{identity(target.item)}</bdi>} />
     </MessageMediaSession>}
   </section>
 }

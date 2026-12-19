@@ -39,7 +39,7 @@ function invalidates(cause: unknown) {
 }
 
 const changed = 'The attachment no longer matches this message. Refresh messages and try again.'
-function createReader() {
+function createReader(source?: string) {
   const events = new EventTarget()
   const previews = createImagePreviews()
   let policy: string | undefined
@@ -74,7 +74,7 @@ function createReader() {
       throw Error(reason)
     } finally { stop() }
   }
-  return { onWithdraw, read, previews, revise }
+  return { source, onWithdraw, read, previews, revise }
 }
 
 function verifyMedia(file: Resource, kind: Part['kind']) {
@@ -101,8 +101,10 @@ function download(file: Resource, name: string) {
 // A conversation can keep a hidden timeline, a results page and a located
 // message mounted together. Revocation follows the attachment across them.
 const Readers = createContext<ReturnType<typeof createReader> | null>(null)
-export function MessageMediaSession({ children }: { children: ReactNode }) {
-  const [reader] = useState(createReader)
+export function MessageMediaSession({ source, children }: { source?: ContextSource | undefined; children: ReactNode }) {
+  const parent = useContext(Readers)
+  const key = source && sourceKey(source)
+  const reader = useMemo(() => parent && parent.source === key ? parent : createReader(key), [key, parent])
   return <Readers.Provider value={reader}>{children}</Readers.Provider>
 }
 

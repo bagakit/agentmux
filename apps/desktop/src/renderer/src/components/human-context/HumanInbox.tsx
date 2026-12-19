@@ -16,6 +16,7 @@ import { FindConversation, type OpenConversation } from './FindConversation'
 import { useConversationCollection } from './useConversationCollection'
 import { useEarlierPages } from './earlierPages'
 import { createReadingMemory, MessageTimeline } from './MessageTimeline'
+import { MessageMediaSession } from './MessageContent'
 import { SavedChatSearch } from './SavedChatSearch'
 import { preview, readConversation, readSources, shortDate, useInboxPages, type Conversation } from './inboxPages'
 import './HumanInbox.css'
@@ -418,5 +419,5 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
       {!rows.length && <Button variant="primary" onClick={() => discover(true)}>Find a conversation</Button>}
     </div>}
   </div>
-  return <>{finder}{inbox}</>
+  return <>{finder}<MessageMediaSession source={current?.source}>{inbox}</MessageMediaSession></>
 }

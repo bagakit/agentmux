@@ -95,7 +95,7 @@ export function MessageTimeline(props: TimelineProps) {
     browse(undefined)
     requestAnimationFrame(()=>archiveButton.current?.focus({preventScroll:true}))
   }
-  return <MessageMediaSession>
+  return <MessageMediaSession source={props.item.source}>
     <div className="hi-reader" hidden={!!archive}>
       <Reader key={latest} {...props} hidden={props.hidden || !!archive} fromLatest={latest > 0} browse={browse} archiveButton={archiveButton}/>
     </div>
@@ -109,7 +109,7 @@ export function MessageTimeline(props: TimelineProps) {
 type LocatedPage = Awaited<ReturnType<typeof readMessages>>
 
 export function LocatedMessages({ back, latest, heading, ...props }: TimelineProps & {
-  anchor: Message; initial?: LocatedPage; back(): void; latest?(): void; heading?: React.ReactNode
+  anchor: Message; initial?: LocatedPage; hitTerm?: string; back(): void; latest?(): void; heading?: React.ReactNode
 }) {
   return <div className="hi-reader hi-context-reader" onKeyDown={event => {
     if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) { event.stopPropagation(); back() }
@@ -125,9 +125,10 @@ export function LocatedMessages({ back, latest, heading, ...props }: TimelinePro
   </div>
 }
 
-function Reader({ item, collected, onImport, collecting = false, memory, progressKey, liveKey, hidden, refreshKey = 0, anchor, initial, fromLatest, browse, archiveButton, searchAll }: TimelineProps & {
+function Reader({ item, collected, onImport, collecting = false, memory, progressKey, liveKey, hidden, refreshKey = 0, anchor, initial, hitTerm, fromLatest, browse, archiveButton, searchAll }: TimelineProps & {
   anchor?: Message
   initial?: LocatedPage
+  hitTerm?: string
   fromLatest?: boolean
   archiveButton?: React.RefObject<HTMLButtonElement | null>
   browse?(value: ArchiveSearch): void
@@ -164,6 +165,10 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   const { rows, byMessage, paged } = savedTopic.timeline
   const search = useMessageSearch(rows, saved)
   const { query, hooks, term, filtering, inResults, messages, landing } = search
+  function highlightHit(event: Message, card: React.ReactNode) {
+    return hitTerm && event.sequence === anchor?.sequence
+      ? <MatchTerm.Provider value={filtering ? term : hitTerm}>{card}</MatchTerm.Provider> : card
+  }
   const active = savedTopic.topic
   // Viewing a Hook hit in context must keep even a metadata-only row visible.
   const details = useMemo(() => rows.filter(missingBody), [rows])
@@ -295,7 +300,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
             const focused = selected ?? landing?.id
             return <div key={event.sequence} {...layout} data-selected={focused ? event.id === focused : event.sequence === anchor?.sequence} data-message-id={event.id}>
               {dateBreak(event, prior)}
-              <HumanMessage findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event} parent={savedTopic.parent(event)}
+              {highlightHit(event, <HumanMessage findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event} parent={savedTopic.parent(event)}
                 showInChat={inResults ? button => {
                   scan.stop()
                   select(undefined)
@@ -304,7 +309,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
                 continuation={!term && !hooks && !thread && !!prior && !byMessage.has(prior.id) && continues(event, prior)}
                 topic={thread && {
                   thread, selected: active === thread, open(button) { scan.stop(); trigger.current = button; select(event.id) }
-                }} />
+                }} />)}
             </div>
           })}</div></MatchTerm.Provider>
         </div>
@@ -330,8 +335,8 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
           <div ref={thread.entries} style={thread.window.style}>{thread.window.map((event, index, layout) => <div key={event.sequence} {...layout} data-reply={event !== active.root}
             data-selected={event.id === selected} data-message-id={event.id}>
             {dateBreak(event, active.rows[index - 1])}
-            <HumanMessage findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event}
-              continuation={active.rows[index - 1] !== active.root && continues(event, active.rows[index - 1])} />
+            {highlightHit(event, <HumanMessage findSender={findSender} source={item.source} revision={mediaRevision(item)} self={self} event={event}
+              continuation={active.rows[index - 1] !== active.root && continues(event, active.rows[index - 1])} />)}
           </div>)}</div>
           </MessageMediaScope>
         </div>
