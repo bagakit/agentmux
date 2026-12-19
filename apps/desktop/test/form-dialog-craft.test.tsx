@@ -24,7 +24,7 @@ async function input(value: string) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(node, value)
     node.dispatchEvent(new Event('input', { bubbles: true })) })
 }
-function group(onClose = () => {}) { return <ProjectGroupDialog onOpen={async () => {}} projects={[]} related={new Map()} observations={new Map()} onClose={onClose} /> }
+function group(onClose = () => {}) { return <ProjectGroupDialog projects={[]} related={new Map()} observations={new Map()} onClose={onClose} /> }
 
 it.each(['group', 'folder', 'category', 'mote'])('%s uses one primary native submit, a secondary cancel and shared field skin', async kind => {
   await dom.render(kind === 'group' ? group() : kind === 'folder' ? <HostFolderDialog hostId="local" label="Original Host" onClose={() => {}} />
@@ -78,7 +78,7 @@ it.each(['group', 'folder'])('%s returns focus to the opening control after Canc
 
 it('Project rename keeps the missing-revision failure and the draft without calling another owner', async () => {
   const call = vi.spyOn(api.topics, 'call'), close = vi.fn()
-  await dom.render(<TopicCategoryDialog target={{ ...category, revision: undefined }} onClose={close} />)
+  await dom.render(<TopicCategoryDialog target={{ ...category, revision: null }} onClose={close} />)
   await input('Retained project name'); await click('Save project')
   await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Read the original project'))
   expect(call).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled()
@@ -87,7 +87,8 @@ it('Project rename keeps the missing-revision failure and the draft without call
 
 it('Mote rename keeps a replacement target open when the old save settles', async () => {
   let resolve!: () => void
-  const save = vi.spyOn(useAppStore.getState(), 'renameScratchTopic').mockImplementation(() => new Promise<void>(yes => { resolve = yes }))
+  const save = vi.spyOn(useAppStore.getState(), 'renameScratchTopic').mockImplementation((_id, title) =>
+    new Promise<typeof topic>(yes => { resolve = () => yes({ ...topic, title }) }))
   const close = vi.fn()
   await dom.render(<MoteRenameDialog target={{ topic, workspace }} onClose={close} />); await input('First renamed'); await click('Save name')
   expect(save).toHaveBeenCalledWith(topic.id, 'First renamed', workspace.id)

@@ -11,7 +11,8 @@ import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { reconcileSpatialGraphs } from '../src/renderer/src/lib/spatial-merge'
-import { validateProjectGroup } from '../src/renderer/src/lib/cross-device-project-groups'
+import { originalGroupFolderLookup, originalGroupId, validateProjectGroup } from '../src/renderer/src/lib/cross-device-project-groups'
+import { spaceMountKey } from '../src/shared/space-mount'
 import { directoryIdentity } from '../src/shared/space-addresses'
 import type { AppConfig } from '../src/shared/contracts'
 
@@ -69,6 +70,39 @@ describe('cross-device Project organization through the real spatial owner', () 
     const edited = { ...retained, projectIds: [...retained.projectIds, ids[1]!] }
     expect(validateProjectGroup(edited, [retained], groupConfig.workspaces)).toEqual(edited)
     expect(() => validateProjectGroup({ ...edited, projectIds: [...edited.projectIds, 'invented-target'] }, [retained], groupConfig.workspaces)).toThrow('registration changed')
+  })
+  it('checks a batch of unmounted originals in one graph pass, preserving ambiguity and preferring mounted folders', async () => {
+    const owner = await fixture()
+    for (const dispose of disposers.splice(0)) dispose()
+    const runtimeId = 'source-runtime'
+    async function register(path: string, projectRootPath = path) {
+      const directory = { hostId: 'local' as const, workspacePath: path, projectRootPath, witness: { realPath: path, device: '1', inode: path } }
+      const { spaceId, zoneId, workspaceId } = await owner.registerDirectory({ runtimeId, directory }, async () => [], async () => {})
+      return { target: { hostId: 'local', reference: { runtimeId, spaceId }, zoneId, workspaceId },
+        resource: { id: workspaceId, hostId: 'local', name: 'Original', path }, drafts: {} }
+    }
+    const members = []
+    for (let i = 0; i < 8; ++i) members.push(await register(_hygiene_fixturePath('owned/' + i)))
+    const selected = { ...group, projectIds: members.map(member => originalGroupId(member.target.reference)) }
+    const first = members[0]!, address = spaceMountKey(first.target.reference)
+    disposers.push(await useAppStore.getState().initialize())
+    await expect(useAppStore.getState().saveProjectGroup(selected)).resolves.toMatchObject({ diskDurability: 'confirmed' })
+    const { graph } = (await owner.read())!
+    expect(graph.projectGroups).toEqual([selected])
+
+    let scans = 0
+    const measure = (current: typeof graph) => originalGroupFolderLookup({ ...current,
+      resources: new Proxy(current.resources, { ownKeys(value) { ++scans; return Reflect.ownKeys(value) } }) })
+    const lookup = measure(graph)
+    expect(lookup({ [address]: first }, selected.projectIds[0]!)).toMatchObject({ target: first.target })
+    expect(scans).toBe(0)
+    expect(validateProjectGroup(selected, [], [], {}, lookup)).toEqual(selected)
+    expect(scans).toBe(1)
+    await register(first.resource.path + '/checkout', first.resource.path)
+    const ambiguous = measure((await owner.read())!.graph)
+    expect(() => validateProjectGroup(selected, [], [], {}, ambiguous)).toThrow('registration changed')
+    expect(validateProjectGroup(selected, [], [], { [address]: first }, ambiguous)).toEqual(selected)
+    expect(scans).toBe(2)
   })
   it('applies a group watch without resource config and does not overwrite the new name when config returns', async () => {
     const owner = await fixture()

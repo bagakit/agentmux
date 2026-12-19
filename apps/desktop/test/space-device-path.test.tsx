@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
+import { usePathDisplay } from '../src/renderer/src/hooks/usePathDisplay'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
 
 const dom = composerDOM()
@@ -24,6 +25,21 @@ async function search(value: string) {
   })
 }
 afterEach(() => vi.restoreAllMocks())
+
+it('indexes one immutable Host list for all directory path consumers', async () => {
+  let reads = 0
+  const hosts = Array.from({ length: 96 }, (_, i) => ({ ...station, get id() { reads++; return 'ssh-' + i } }))
+  useAppStore.setState({ config: { ...composerConfig, hosts } })
+  const ids = hosts.map(host => host.id)
+  function Paths() {
+    const display = usePathDisplay()
+    return <span>{ids.map(id => display(root, id)).join(',')}</span>
+  }
+  reads = 0
+  await dom.render(<><Paths /><Paths /></>)
+  expect(dom.container.querySelector('span')?.textContent).toBe(ids.map(() => root).join(','))
+  expect(reads).toBeLessThanOrEqual(hosts.length * 4)
+})
 
 it.each([false, true])('opens the only worktree matching the displayed path with reversed order %s', async reverse => {
   const project = folder('local', 'Library', root + '/code')

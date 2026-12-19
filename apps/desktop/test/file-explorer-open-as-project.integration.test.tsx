@@ -5,6 +5,7 @@ import { reopenWorkbenchDocument } from './helpers/reopen-workbench-document'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installFileTreeGeometry } from './helpers/file-tree-geometry'
+import { deferred } from './helpers/deferred'
 
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 
@@ -16,15 +17,16 @@ const { configGet, addWorkspace, writeClipboard, listTopics, tree, defaultChildr
   const dirCache: Record<string, { children: typeof defaultChildren }> = { '': { children: defaultChildren } }
   return { configGet: vi.fn(), addWorkspace: vi.fn(), writeClipboard: vi.fn(), listTopics: vi.fn(), tree: { children: defaultChildren, dirCache }, defaultChildren }
 })
-const { stat, resolveFolder, registerFolder } = vi.hoisted(() => ({ stat: vi.fn(), resolveFolder: vi.fn(), registerFolder: vi.fn() }))
+const { stat, resolveFolder, registerFolder, readHome } = vi.hoisted(() => ({ stat: vi.fn(), resolveFolder: vi.fn(), registerFolder: vi.fn(), readHome: vi.fn() }))
 vi.mock('../src/renderer/src/lib/api.js', () => ({
   api: {
+    hosts: { home: readHome },
     sourceFiles: { call: stat, resolve: resolveFolder },
     spaceMounts: { call: registerFolder },
     config: { get: configGet },
     ui: { writeClipboardText: writeClipboard },
     scratch: { listTopics },
-    workspaces: { addFromFile: addWorkspace },
+    workspaces: { addFromFile: addWorkspace, checkLocalFolder: async () => ({ status: 'current' }) },
     files: { readDirectory: vi.fn(), reveal: vi.fn() }
   }
 }))
@@ -265,6 +267,88 @@ describe('FileExplorer directory context menu', () => {
     return { item, root }
   }
 
+  it.each(['local', 'ssh', 'reselect'])('keeps the later Workspace choice when registration arrives · %s', async scenario => {
+    const hostId = scenario === 'ssh' ? 'ssh' : 'local'
+    const origin = { ...workspace, hostId }, project = { ...created, hostId }
+    const later = { ...workspace, id: 'later', path: _hygiene_fixturePath('later') }
+    const current = config([origin, later])
+    if (hostId === 'ssh') current.hosts.push({ id: hostId, kind: 'ssh', label: 'Studio', hostname: 'studio.invalid' })
+    useAppStore.setState({ config: current, activeWorkspaceId: origin.id, loading: false, layouts: { [origin.id]: createWorkspaceLayout('original-group') } })
+    let finish!: () => void
+    addWorkspace.mockImplementationOnce(() => new Promise<WorkspaceRecord>(resolve => {
+      finish = () => {
+        useAppStore.getState().setConfig({ ...current, workspaces: [...current.workspaces, project] })
+        resolve(project)
+      }
+    }))
+    const { item, root } = await openMenu('packages/core')
+    try {
+      await act(async () => item!.click())
+      expect(addWorkspace).toHaveBeenCalledOnce()
+      const selected = scenario === 'reselect' ? origin.id : later.id
+      await act(async () => useAppStore.getState().selectWorkspace(selected))
+      await act(async () => finish())
+      expect(useAppStore.getState().config?.workspaces).toContainEqual(project)
+      expect(useAppStore.getState().activeWorkspaceId).toBe(selected)
+    } finally { await act(async () => root.unmount()) }
+  })
+
+  it.each(['Files', 'Home'])('honors the later %s click while both Home and project registration are pending', async last => {
+    const home = { ...workspace, id: 'home', hostId: 'ssh', path: _hygiene_fixturePath('home') }
+    const current = config([workspace, home])
+    current.hosts.push({ id: 'ssh', kind: 'ssh', label: 'Studio', hostname: 'studio.invalid' })
+    useAppStore.setState({ config: current, activeWorkspaceId: workspace.id, loading: false })
+    const read = deferred<{ routeHostId: string; homeDirectory: string }>(), registration = deferred<WorkspaceRecord>()
+    readHome.mockReturnValueOnce(read.promise)
+    addWorkspace.mockReturnValueOnce(registration.promise)
+    const { item, root } = await openMenu('packages/core')
+    let opened!: Promise<void>
+    const startHome = () => { opened = useAppStore.getState().openHostHome(home.hostId) }
+    const finishHome = () => act(async () => {
+      read.resolve({ routeHostId: home.hostId, homeDirectory: home.path })
+      await opened
+    })
+    const finishFiles = () => act(async () => {
+      useAppStore.getState().setConfig({ ...current, workspaces: [...current.workspaces, created] })
+      registration.resolve(created)
+    })
+    try {
+      if (last === 'Files') startHome()
+      await act(async () => item!.click())
+      if (last === 'Home') startHome()
+      expect(readHome).toHaveBeenCalledOnce()
+      expect(addWorkspace).toHaveBeenCalledOnce()
+      const [first, second] = last === 'Files' ? [finishHome, finishFiles] as const : [finishFiles, finishHome] as const
+      await first()
+      const interim = useAppStore.getState().activeWorkspaceId
+      await second()
+      expect(interim).toBe(workspace.id)
+      expect(useAppStore.getState().activeWorkspaceId).toBe(last === 'Files' ? created.id : home.id)
+      expect(useAppStore.getState().config?.workspaces).toContainEqual(created)
+    } finally { await act(async () => root.unmount()) }
+  })
+
+  it('releases the project navigation subscription when Files closes before registration replies', async () => {
+    useAppStore.setState({ config: config(), activeWorkspaceId: workspace.id, loading: false })
+    const registration = deferred<WorkspaceRecord>()
+    addWorkspace.mockReturnValueOnce(registration.promise)
+    const { item, root } = await openMenu('packages/core')
+    const subscribe = useAppStore.subscribe, pending = new Set<() => void>()
+    vi.spyOn(useAppStore, 'subscribe').mockImplementation(listener => {
+      const release = subscribe(listener)
+      pending.add(release)
+      return () => { pending.delete(release); release() }
+    })
+    try {
+      await act(async () => item!.click())
+      expect(pending.size).toBeGreaterThan(0)
+    } finally { await act(async () => root.unmount()) }
+    const retained = pending.size
+    await act(async () => registration.resolve(created))
+    expect(retained).toBe(0)
+    expect(useAppStore.getState().activeWorkspaceId).toBe(workspace.id)
+  })
+
   it.each(['registered', 'new', 'lost reply', 'missing', 'found', 'changed', 'moved away'] as const)('opens a Mesh directory on its original device only · %s', async scenario => {
     const hostId = meshSpaceSourceId({ domain: 'team', peerId: 'peer', runtimeId: 'remote', serverId: 'server', daemonPublicKeyB64: 'key' })
     const target = { hostId, reference: { runtimeId: 'remote', spaceId: 'home' }, zoneId: 'home-zone', workspaceId: workspace.id }
@@ -333,7 +417,17 @@ describe('FileExplorer directory context menu', () => {
       await act(async () => root.render(<SourceFilesAccess visible workspace={{ ...workspace, ...parent.workspace }} />))
       expect(panel.textContent).toContain('connection lost')
       expect(registerFolder).toHaveBeenCalledTimes(1)
-      if (scenario !== 'found') resolveFolder.mockResolvedValueOnce({ status: 'registration-required', registration: packet })
+      if (scenario === 'found') {
+        // The later Check and open owns navigation even if an earlier Home read finishes first.
+        const read = deferred<{ routeHostId: string; homeDirectory: string }>()
+        readHome.mockReturnValueOnce(read.promise)
+        const earlier = useAppStore.getState().openHostHome('local')
+        resolveFolder.mockImplementationOnce(async () => {
+          read.resolve({ routeHostId: 'local', homeDirectory: workspace.path })
+          await earlier
+          return located
+        })
+      } else resolveFolder.mockResolvedValueOnce({ status: 'registration-required', registration: packet })
       await action('Check and open')
       expect(registerFolder).toHaveBeenCalledTimes(1)
       expect(resolveFolder).toHaveBeenLastCalledWith({ hostId, expectedRuntimeId: 'remote' }, { kind: 'directory', path: created.path, expectedResource: directory })

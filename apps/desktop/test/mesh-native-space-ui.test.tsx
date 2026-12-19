@@ -3,6 +3,7 @@ import * as storeModule from '../src/renderer/src/store'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { installFileTreeGeometry } from './helpers/file-tree-geometry'
+import { deferred } from './helpers/deferred'
 import { ProjectFilesTool } from '../src/renderer/src/components/ProjectFilesTool'
 import { originalSpaceWorkspace } from '../src/renderer/src/lib/original-space-navigation'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
@@ -829,6 +830,49 @@ it.each(['member', 'reopened group', 'row'])('selects the same verified workspac
   expect(reads.mock.calls.map(([method]) => method)).toEqual(['pathStyle', 'snapshot', 'resources'])
 })
 
+it.each([
+  { entry: 'row', last: 'Home', failed: false },
+  { entry: 'member', last: 'Home', failed: true },
+  { entry: 'catalog', last: 'Home', failed: false },
+  { entry: 'row', last: 'Mesh', failed: true },
+  { entry: 'member', last: 'Mesh', failed: false },
+  { entry: 'catalog', last: 'Mesh', failed: false }
+])('honors the last $last click across a pending home read and Mesh $entry (failed=$failed)', async ({ entry, last, failed }) => {
+  observeSelectedMesh(() => true, entry === 'member')
+  const home = composerConfig.workspaces[0]!
+  const original = { ...home, id: 'other', path: home.path + '/other' }
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [home, original] }, activeWorkspaceId: original.id })
+  if (entry !== 'catalog') showGroup({ ...live, drafts: { original: 'keep' } })
+  const directory = deferred<typeof snapshot>(), read = deferred<{ routeHostId: string; homeDirectory: string }>()
+  const lookup = vi.spyOn(api.hosts, 'home').mockReturnValue(read.promise)
+  const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
+    if (method === 'pathStyle') return { runtimeId, home: '/workspace/example' } as never
+    if (method === 'meshFolders') return [live] as never
+    if (method === 'snapshot') return await directory.promise as never
+    throw Error(method)
+  })
+  await dom.render(<WorkspaceSidebar />)
+  if (entry === 'catalog') await dom.click('.mesh-trigger')
+  const openHome = () => dom.click('[data-folder-host="local"] .space-section-label')
+  if (last === 'Mesh') await openHome()
+  if (entry === 'member') await act(async () => member().click())
+  else await dom.click('[data-device-runtime] .project-rail-row')
+  if (last === 'Home') await openHome()
+  expect(lookup).toHaveBeenCalledOnce()
+  expect(calls.mock.calls.filter(([method]) => method === 'snapshot')).toHaveLength(1)
+  const finishHome = () => act(async () => read.resolve({ routeHostId: 'local', homeDirectory: home.path }))
+  const finishMesh = () => act(async () => failed ? directory.reject(Error('Offline')) : directory.resolve(snapshot))
+  await (last === 'Mesh' ? finishHome() : finishMesh())
+  const interim = useAppStore.getState().activeWorkspaceId
+  await (last === 'Mesh' ? finishMesh() : finishHome())
+  expect(interim).toBe(original.id)
+  if (last === 'Mesh') expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: runtimeId, zoneId })
+  else {
+    expect(useAppStore.getState().activeWorkspaceId).toBe(home.id)
+    expect(dom.container.textContent).not.toContain('Open failed')
+  }
+})
+
 it.each(['resolved', 'rejected'])('ignores a late %s directory read after local removal', async outcome => {
   observeSelectedMesh(() => true)
   let finish!: () => void
@@ -888,6 +932,36 @@ it.each([false, true])('opens home and a chosen directory on the same confirmed 
   expect(reveal).toHaveBeenLastCalledWith({ target: { ...target, hostId }, resource })
   expect(add).not.toHaveBeenCalled()
   expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
+it.each(['pathStyle', 'resolve'] as const)('keeps a home hidden after a late Mesh %s until explicitly reopened', async step => {
+  observeSelectedMesh(() => true, step === 'resolve')
+  const style = { runtimeId, home: resource.path }
+  const located = { status: 'located', locator: { mount: live.target,
+    resource: { hostId: 'local', zonePath: resource.path, workspacePath: resource.path, zoneId, workspaceId } }, folder: resource }
+  const paths = vi.spyOn(api.spaceMounts, 'call').mockResolvedValue(style as never)
+  const resolve = vi.spyOn(api.sourceFiles, 'resolve').mockResolvedValue(located as never)
+  useAppStore.setState({ config: composerConfig, activeWorkspaceId: 'workspace' })
+  showGroup({ ...live, drafts: { original: 'keep' } })
+  await dom.render(<WorkspaceSidebar />)
+  const before = useAppStore.getState()
+  let finish!: () => void
+  if (step === 'pathStyle') paths.mockImplementationOnce(() => new Promise<never>(done => { finish = () => done(style as never) }))
+  else resolve.mockImplementationOnce(() => new Promise<never>(done => { finish = () => done(located as never) }))
+  await dom.click('[aria-label="Open Office home"]')
+  expect(finish).toBeTypeOf('function')
+  await act(async () => useAppStore.getState().hideOriginalProject(live))
+  expect(dom.container.querySelector(openedRow)).toBeNull()
+  await act(async () => finish())
+  expect(useAppStore.getState().activeWorkspaceId).toBe(before.activeWorkspaceId)
+  expect(useAppStore.getState().workbenchSpaceSelection).toBe(before.workbenchSpaceSelection)
+  expect(useAppStore.getState().mountedSpaceInputs).toMatchObject({
+    [spaceMountKey(reference)]: { hiddenFromProjectRail: true, drafts: { original: 'keep' } }
+  })
+  expect(dom.container.querySelector(openedRow)).toBeNull()
+  await dom.click('[aria-label="Open Office home"]')
+  expect(dom.container.querySelector(openedRow)).toBeTruthy()
+  expect(useAppStore.getState().workbenchSpaceSelection?.zoneId).toBe(zoneId)
 })
 
 it('cancels a late Mesh home on navigation and refuses the wrong runtime on retry', async () => {

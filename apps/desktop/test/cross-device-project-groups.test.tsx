@@ -10,6 +10,8 @@ import { reopenWorkbenchDocument } from './helpers/reopen-workbench-document'
 import { originalGroupId } from '../src/renderer/src/lib/cross-device-project-groups'
 import { hideSourceFolderInput, openSourceFolderInput } from '../src/renderer/src/lib/space-mount-view'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
+import { ProjectGroupDialog } from '../src/renderer/src/components/ProjectGroupDialog'
+import { ProjectGroupsTree } from '../src/renderer/src/components/ProjectGroupsTree'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { fixture, cleanupGroups, group, ids } from './helpers/cross-device-project-groups'
@@ -44,6 +46,7 @@ async function search(value: string) {
 describe('actual Space cross-device group interaction', () => {
   it('shows Git associations through the real API consumer and creates a manually chosen group', async () => {
     const owner = await mount()
+    await act(async () => useAppStore.setState({ activeWorkspaceId: 'remote-project' }))
     await vi.waitFor(() => expect(document.querySelectorAll('.project-association')).toHaveLength(2))
     await click(button('Related projects for Shared project'))
     expect(document.querySelector('[role="dialog"]')).toBeTruthy()
@@ -55,6 +58,7 @@ describe('actual Space cross-device group interaction', () => {
     await click(button('Create group'))
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
     expect((await owner.read())!.graph.projectGroups![0]!.projectIds).toEqual(expect.arrayContaining(ids))
+    expect(useAppStore.getState().activeWorkspaceId).toBe('remote-project')
     expect(document.querySelectorAll('[data-project-group-reference]')).toHaveLength(2)
     expect(document.querySelectorAll('[data-project-group-member]')).toHaveLength(2)
     expect(document.querySelector('[data-project-group-member][aria-current="page"]')).toBeTruthy()
@@ -313,6 +317,189 @@ const resource = { id: target.workspaceId, name: 'Design', path: '/studio/design
 const folder = { target, resource }
 const key = spaceMountKey(reference)
 const input = { ...folder, drafts: { first: 'keep me' }, memberInputs: { first: { operationId: 'retain-original' } } }
+
+function studioDirectory(snapshotReady?: Promise<void>) {
+  const owner = { runtimeId: 'viewer-runtime', ownerInstanceId: 'viewer-owner' }
+  const peerId = 'a'.repeat(64), own = 'b'.repeat(64), domain = 'studio-network'
+  const endpoint = { runtimeId: reference.runtimeId, daemonPublicKeyB64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' }
+  const route = { originPeerId: peerId, serverId: 'studio-owner', endpoint, path: [own, peerId] }
+  const other = { ...route, originPeerId: 'c'.repeat(64), serverId: 'unrelated', path: [own, 'c'.repeat(64)],
+    endpoint: { ...endpoint, runtimeId: 'unrelated-device' } }
+  vi.spyOn(api.mesh, 'call').mockImplementation(async method => method === 'mesh.networks'
+    ? { owner, networks: [{ domain, mode: 'signed' }] } as never
+    : { owner, domain, observedAt: Date.now(), network: { identity: { peerId: own }, membership: { members: [own, peerId, other.originPeerId] },
+      routes: [route, other], publishedNodes: [{ peerId, runtimeId: reference.runtimeId, displayName: 'Studio' }], records: [] } } as never)
+  return vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (method, params) => {
+    if (params.hostId !== hostId) throw Error('Unexpected device')
+    if (method === 'pathStyle') return { runtimeId: reference.runtimeId, home: '/studio' } as never
+    if (method === 'meshFolders') return [folder] as never
+    if (method === 'snapshot' && snapshotReady) await snapshotReady
+    if (method === 'snapshot') return { reference, source: { runtimeId: reference.runtimeId, ownerInstanceId: 'studio-owner' },
+      revision: 1, scope: {
+        space: { spaceId: reference.spaceId, name: resource.name, kind: 'folder', hostId: 'local', directoryPath: resource.path, projectId: null },
+        zones: [{ zoneId: target.zoneId, workspaceId: target.workspaceId, kind: 'directory', hostId: 'local', directoryPath: resource.path, branch: null }],
+        bindings: [{ spaceId: reference.spaceId, zoneId: target.zoneId }], tabs: [], regions: []
+      } } as never
+    throw Error(method)
+  })
+}
+
+const studioDevice = '[data-device-runtime="studio-runtime"]'
+async function requestStudioGroup() {
+  const row = container.querySelector<HTMLButtonElement>(studioDevice + ' .project-rail-row')!
+  await act(async () => row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 })))
+  await click([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Group across devices...')!)
+}
+
+it.each(['edit', 'create', 'dissolve'])('retires a pending Mesh grouping when a later %s takes ownership of the dialog', async mode => {
+  let finish!: () => void
+  const reads = studioDirectory(new Promise<void>(resolve => { finish = resolve }))
+  const owner = await mount()
+  const inputs = { [key]: { ...input, hiddenFromProjectRail: true } }
+  await act(async () => {
+    useAppStore.setState({ mountedSpaceInputs: inputs })
+    await useAppStore.getState().saveProjectGroup(group)
+  })
+  await click(container.querySelector<HTMLButtonElement>(studioDevice + ' .mesh-trigger')!)
+  await requestStudioGroup()
+  expect(reads.mock.calls.filter(([method]) => method === 'snapshot')).toHaveLength(1)
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  if (mode !== 'edit') {
+    await click(button(mode === 'create' ? 'Create project group' : 'Dissolve Shared project'))
+    await click(button('Cancel'))
+    await act(async () => finish())
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect((await owner.read())!.graph.projectGroups).toEqual([group])
+    return
+  }
+  await click(button('Edit Shared project'))
+  const name = document.querySelector<HTMLInputElement>('.project-group-dialog__name input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'Draft for the existing group')
+    name.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click(document.querySelector<HTMLInputElement>('.project-group-dialog__member input:not(:checked)')!)
+  await act(async () => finish())
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Edit project group')
+  expect(document.querySelector<HTMLInputElement>('.project-group-dialog__name input')?.value).toBe('Draft for the existing group')
+  expect(document.querySelectorAll('.project-group-dialog__member input:checked')).toHaveLength(3)
+  await click(button('Save group'))
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+  expect((await owner.read())!.graph.projectGroups).toEqual([{ ...group, name: 'Draft for the existing group', projectIds: [...ids, originalGroupId(reference)] }])
+  expect(useAppStore.getState().mountedSpaceInputs).toBe(inputs)
+})
+
+it('keeps the original path for the last hidden Mesh group member without reading unrelated devices', async () => {
+  const reads = studioDirectory()
+  await mount()
+  const id = originalGroupId(reference)
+  await act(async () => useAppStore.setState({ mountedSpaceInputs: { [key]: input },
+    projectGroups: [{ ...group, projectIds: [ids[0]!, id] }] }))
+  const member = () => [...container.querySelectorAll<HTMLButtonElement>('[data-project-group-member]')]
+    .find(node => node.dataset.projectGroupMember === id)
+  expect(member()?.getAttribute('aria-description')).toContain('~/design')
+  await act(async () => useAppStore.getState().hideOriginalProject(folder))
+  expect(container.querySelector('.source-folder-projects')).toBeNull()
+  expect(member()?.getAttribute('aria-description')).toContain('~/design')
+  await search('~/design')
+  expect(member()).toBeDefined()
+  await search('')
+  const meshReads = () => reads.mock.calls.filter(([, params]) => params.hostId !== 'farm')
+  expect(meshReads().map(([method, params]) => [method, params])).toEqual([['pathStyle', { hostId, expectedRuntimeId: reference.runtimeId }]])
+  const signal = meshReads()[0]![2]!
+  expect(signal.aborted).toBe(false)
+  await act(async () => useAppStore.setState({ projectGroups: [] }))
+  expect(signal.aborted).toBe(true)
+  expect(meshReads()).toHaveLength(1)
+})
+
+it.each(['new', 'hidden', 'deselected'])('cancels Mesh grouping without revealing or changing the workface, %s', async choice => {
+  studioDirectory()
+  const owner = await mount()
+  const hidden = choice === 'hidden'
+  const oldInput = { ...input, resource: { ...resource, name: 'Retired label' }, hiddenFromProjectRail: true }
+  if (hidden) await act(async () => useAppStore.setState({ mountedSpaceInputs: { [key]: oldInput } }))
+  await click(container.querySelector<HTMLButtonElement>(studioDevice + ' .mesh-trigger')!)
+  const before = useAppStore.getState()
+  async function start() {
+    await requestStudioGroup()
+    const chosen = document.querySelector('.project-group-dialog__member input:checked')?.closest('label')
+    expect(chosen?.textContent).toContain('Studio · ~/design')
+    expect(chosen?.textContent).toContain('Design')
+    expect(document.querySelector<HTMLInputElement>('.project-group-dialog__name input')?.value).toBe('Design')
+  }
+  await start()
+  await click(button('Cancel'))
+  const after = useAppStore.getState()
+  expect(after.activeWorkspaceId).toBe(before.activeWorkspaceId)
+  expect(after.workbenchSpaceSelection).toBe(before.workbenchSpaceSelection)
+  expect(after.mountedSpaceInputs).toBe(before.mountedSpaceInputs)
+  expect(after.tabs).toBe(before.tabs)
+  expect(after.layouts).toBe(before.layouts)
+  expect(after.projectGroups).toEqual([])
+  await start()
+  await click(button('Create group'))
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('at least two distinct Projects')
+  expect(useAppStore.getState().mountedSpaceInputs).toBe(before.mountedSpaceInputs)
+  expect(useAppStore.getState().projectGroups).toEqual([])
+  if (choice === 'deselected') {
+    for (const checkbox of document.querySelectorAll<HTMLInputElement>('.project-group-dialog__member input')) await click(checkbox)
+  } else await click(document.querySelector<HTMLInputElement>('.project-group-dialog__member input:not(:checked)')!)
+  await click(button('Create group'))
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+  expect((await owner.read())!.graph.projectGroups?.[0]?.projectIds).toEqual(choice === 'deselected' ? ids : [originalGroupId(reference), ids[0]])
+  if (choice === 'deselected') expect(useAppStore.getState().mountedSpaceInputs).toBe(before.mountedSpaceInputs)
+  else expect(useAppStore.getState().mountedSpaceInputs).toMatchObject({ [key]: hidden ? oldInput : { target, resource: { path: resource.path } } })
+  expect(useAppStore.getState().activeWorkspaceId).toBe(before.activeWorkspaceId)
+  expect(useAppStore.getState().workbenchSpaceSelection).toBe(before.workbenchSpaceSelection)
+})
+
+it('reveals a hidden original only by explicit selection, never by submitting a group from the rail', async () => {
+  await mount()
+  const other = { target: { ...target, reference: { ...reference, spaceId: 'other-space' }, zoneId: 'other-zone', workspaceId: 'other' },
+    resource: { ...resource, id: 'other', name: 'Other', path: '/studio/other' }, drafts: {} }
+  const inputs = { [key]: { ...input, hiddenFromProjectRail: true }, [spaceMountKey(other.target.reference)]: other }
+  await act(async () => useAppStore.setState({ mountedSpaceInputs: inputs }))
+  const row = container.querySelector<HTMLButtonElement>('.source-folder-projects .project-rail-row')!
+  expect(row.textContent).toContain('Other')
+  await act(async () => row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 })))
+  await click([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === 'Group across devices...')!)
+  const hidden = [...document.querySelectorAll<HTMLInputElement>('.project-group-dialog__member input')].find(node => node.closest('label')?.textContent?.includes('Design'))!
+  await click(hidden)
+  await click(button('Create group'))
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+  expect(useAppStore.getState().mountedSpaceInputs).toBe(inputs)
+  expect(useAppStore.getState().activeWorkspaceId).toBe('local-project')
+  await click([...container.querySelectorAll<HTMLButtonElement>('[data-project-group-member]')].find(node => node.dataset.projectGroupMember === originalGroupId(reference))!)
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: reference.runtimeId, zoneId: target.zoneId })
+  expect(container.querySelectorAll('.source-folder-projects .project-rail-row')).toHaveLength(2)
+})
+
+it('resolves exact group identities with linear project and membership reads in the tree and editor', async () => {
+  const count = 96
+  let projectReads = 0, memberReads = 0
+  const projects = Array.from({ length: count }, (_, i) => ({
+    get id() { ++projectReads; return 'exact-' + i },
+    name: 'Folder ' + i, hostId: 'local', repoPath: '/studio/design', preferredWorkspaceId: 'member-' + i, workspaces: []
+  }))
+  const projectIds = projects.map((_, i) => 'exact-' + i).reverse()
+  for (const [index, id] of projectIds.entries()) {
+    Object.defineProperty(projectIds, index, { get() { ++memberReads; return id } })
+  }
+  useAppStore.setState({ projectGroups: [{ ...group, projectIds }], collapsedProjectGroups: {} })
+  container = document.createElement('div'); document.body.append(container)
+  root = createRoot(container)
+  const open = vi.fn(async () => {})
+  await act(async () => root!.render(<>
+    <ProjectGroupsTree projects={projects} onOpen={open} query="" activeProjectId={null} onCreate={vi.fn()} onEdit={vi.fn()} onDissolve={vi.fn()} visible={false} />
+    <ProjectGroupDialog projects={projects} seed="exact-0" related={new Map()} observations={new Map()} onClose={vi.fn()} />
+  </>))
+  const first = container.querySelector<HTMLButtonElement>('[data-project-group-member]')!
+  expect(first.textContent).toContain('Folder 95')
+  expect(document.querySelectorAll('.project-group-dialog__note')).toHaveLength(count)
+  expect.soft(projectReads).toBeLessThan(count * 15)
+  expect.soft(memberReads).toBeLessThan(count * 15)
+})
 
 it('groups an opened source folder, hides its entry only here, and reopens the original after a restart', async () => {
   const owner = await mount()
