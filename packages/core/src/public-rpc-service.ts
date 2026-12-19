@@ -6314,6 +6314,9 @@ export class AgentMuxRpcService {
     if (!route) return {route:null,record:null,input:null}
     const owners = (await this.clients()).filter(scope => scope.hostId === route!.reference.hostId)
     const scope = owners.length === 1 ? owners[0] : undefined
+    if (scope && !firstIntake && route.runtimeId !== null && this.endpointUnverified(scope.client)) {
+      await scope.client.readRuntimeOwnerIdentity?.(context.signal ? { signal: context.signal } : {})
+    }
     if (!scope || this.endpointUnverified(scope.client) || route.runtimeId !== null && scope.client.runtimeOwnerIdentity?.()?.runtimeId !== route.runtimeId)
       throw new AgentMuxError('The original logical input Host is unavailable or changed. Its role and input key remain frozen; no replacement Agent received input.', 'CONTROL_UNAVAILABLE')
     const inspectThread = 'thread' in input && input.thread === true
@@ -6358,6 +6361,8 @@ export class AgentMuxRpcService {
         const sameRun = session.run.runId === source.key.expectedRun.runId
         if (stage === 'post-launch') {
           if (result.recovery?.newRun?.runId !== session.run.runId) return result
+          const status = await scope.client.statusAgent(session.agentSessionId).catch(() => null)
+          if (status?.run.state !== 'running' || status.run.runId !== session.run.runId) return result
         } else if (!(sameRun && corrected) && !await unclaimed(session.run)) return result
         if (inspectThread) return { ...result, retryRecovery: true }
         if (!recoveryId || !sameRun && stage !== 'post-launch') return deliver(result)
