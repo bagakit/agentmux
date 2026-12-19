@@ -503,7 +503,9 @@
     "executor-native-fork": "packages/core/test/current-fork-lifecycle.test.ts",
     "executor-discussion": "packages/core/test/a2a-spawn.test.ts",
     "executor-native-import": "packages/core/test/native-session-catalog-resume.test.ts",
-    "executor-host-source": "packages/core/test/public-rpc-native-sessions.test.ts"
+    "executor-host-source": "packages/core/test/public-rpc-native-sessions.test.ts",
+    "executor-hook-scopes": "packages/core/test/provider-hook-scopes.test.ts",
+    "executor-creation-identity": "packages/core/test/agent-creation-operation-identity.test.ts"
   },
   "coverage": {
     "performance": [
@@ -666,7 +668,9 @@
       "hosted-input-relay-recovery",
       "nested-prompts",
       "input-gate-recovery",
-      "input-handoff-crash"
+      "input-handoff-crash",
+      "executor-hook-scopes",
+      "executor-creation-identity"
     ],
     "disk": [
       "control-listener-recovery",
@@ -766,5 +770,5 @@
       "executor-rotation"
     ]
   },
-  "revision": "e7b58fafb5c034d8420da6e4da3343c775b9895cf592589e66f456e43f860cff"
+  "revision": "4f41050bad80660eef048e1656d0b13d71e03222a9ae75907c1361cf59da8939"
 }
