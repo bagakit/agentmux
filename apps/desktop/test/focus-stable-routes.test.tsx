@@ -12,6 +12,7 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 import { configOwnerFixture } from './helpers/config-owner-fixture'
+import { focusScanAction } from './fixtures/focus-scan-actions'
 import { executeSettingsControl } from '../src/main/settings-control'
 import { createFocusCardViewport, FocusContextCards } from '../src/renderer/src/components/FocusContextCards'
 import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
@@ -195,7 +196,7 @@ it('the original card consumer defers hidden source reads and pauses summary dem
   expect(dom.container.querySelector('[data-session-id="external"]')).toBe(body)
 })
 
-it.each(['list', 'cards'] as const)('orders %s by current group activity without moving the group under interaction', async focusTaskLayout => {
+it.each(['list', 'cards'] as const)('keeps the entire %s scan stable until an explicit refresh', async focusTaskLayout => {
   const { before } = await scene()
   // Rebuild the scan after the directory first reported no work.
   if (focusTaskLayout === 'cards') {
@@ -214,27 +215,31 @@ it.each(['list', 'cards'] as const)('orders %s by current group activity without
   }
   const order = () => rows().map(row => row.dataset.projectId)
   await publish([300, 200, 100])
+  await focusScanAction(dom.container, 'Recent activity')
   expect(order()).toEqual(['three', 'two', 'one'])
   const original = rows()[1]!
   await act(async () => original.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
   await publish([300, 40, 100])
   expect(order()).toEqual(['three', 'two', 'one'])
   await act(async () => original.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })))
-  expect(order()).toEqual(['two', 'three', 'one'])
-  await publish([300, 200, 100])
+  expect(order()).toEqual(['three', 'two', 'one'])
   const target = original.querySelector<HTMLButtonElement>('[data-focus-project-scope-control]')!
   await act(async () => target.focus())
   await publish([30, 200, 100])
-  expect(order()).toEqual(['one', 'two', 'three'])
+  expect(order()).toEqual(['three', 'two', 'one'])
   expect(rows()[1]).toBe(original)
   expect(document.activeElement).toBe(target)
   await act(async () => target.blur())
-  expect(order()).toEqual(['one', 'three', 'two'])
-  await act(async () => original.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
   await publish([30, 10, 100])
-  expect(order()).toEqual(['one', 'three', 'two'])
-  await act(async () => original.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })))
+  expect(order()).toEqual(['three', 'two', 'one'])
+  expect(button('Focus actions').getAttribute('aria-description')).toContain('Updated project order')
+  await focusScanAction(dom.container, 'Refresh card order')
+  expect(order()).toEqual(['three', 'two', 'one'])
+  await vi.waitFor(() => expect(document.activeElement).toBe(button('Focus actions')))
+  await focusScanAction(dom.container, 'Update project order')
   expect(order()).toEqual(['two', 'one', 'three'])
+  expect(button('Focus actions').hasAttribute('aria-description')).toBe(false)
+  expect(rows()[0]).toBe(original)
   expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
 })
 
