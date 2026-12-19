@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import type { ContextSource, ContextSubscription, UserContextParamsMap } from '@agentmux/core'
+import type { ContextSource, ContextSubscription } from '@agentmux/core'
 import { sourceSetupDraftSession } from '../../../lib/source-setup-draft'
 import { api } from '../../../lib/api'
 import type { SettingsPaneProps } from '../settings-catalog'
@@ -29,7 +29,6 @@ import { useContextRead } from './useContextRead'
 import './ContextAccess.css'
 
 type View = 'access' | 'subscriptions'
-type ReceiptRef = UserContextParamsMap['context.inspect']
 // In-memory drafts belong to one Settings session, the exact Home and the selected input method.
 function emptyGrant() {
   return { ...defaultPolicy(), observedGrant: false, saved: undefined as SavedSelection | undefined,
@@ -245,8 +244,8 @@ function GrantAccess({ home, active, drafts, onGranted, retire, connectors, init
   </section>
 }
 
-function SubscriptionPage({ home, view, active, remember, navigationRequest, drafts, batches, writes, selection, clearSelection, onNavigate }: Pick<SettingsPaneProps, 'navigationRequest' | 'onNavigate'> & {
-  home: Home & { id: string }; drafts: Drafts; view: View; active: boolean; remember(ref: ReceiptRef): void
+function SubscriptionPage({ home, view, active, navigationRequest, drafts, batches, writes, selection, clearSelection, onNavigate }: Pick<SettingsPaneProps, 'navigationRequest' | 'onNavigate'> & {
+  home: Home & { id: string }; drafts: Drafts; view: View; active: boolean
   batches: BatchDrafts; writes: GrantWrites
   selection: { seen: Map<string, Set<string>>; linked: Map<string, string>; single: SavedSelection | undefined; sources: readonly SavedSelection[]; visit: number }; clearSelection(): void
 }) {
@@ -266,6 +265,8 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
   }, { progress: !access })
   const { page, displayPage, refreshing, key: pageKey, error, reload, change } = inventory
   const discovery = useHumanConnectors(active && access && !home.archived)
+  const canApprove = ({ source }: ContextSubscription) => !home.archived &&
+    discovery.connectors?.some(c => c.adapterId === source.adapterId && c.capabilities.includes('send')) === true
   const operations = useSubscriptionOperations(writes)
   const [selected, setSelected] = useState<{ id: string; tool: 'approve' | 'revoke' }>()
   const revoke = useRevokePanel(() => setSelected(undefined))
@@ -346,7 +347,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
         <ul>{displayPage.subscriptions.map(item => {
           const { subscriptionId: id, source, pending, reviewed, issue, more, collectedAt } = item
           const tool = selected?.id === id ? selected.tool : undefined
-          const canSend = !home.archived && discovery.connectors?.find(c => c.adapterId === source.adapterId)?.capabilities.includes('send')
+          const canSend = canApprove(item)
           const operation = operations.get(id)
           const syncing = operation?.kind === 'syncing'
           const revoking = operation?.kind === 'revoking'
@@ -395,14 +396,14 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
                 void writes.update(item, 'context.revoke')
               }} />}
             {active && tool === 'approve' && canSend && <MessageApproval destination={item} home={home} inventory={inventory} review={revision}
-              after={after} focused={!!focus} remember={remember} />}
+              after={after} focused={!!focus} />}
           </li>
         })}</ul>}
       <div className="context-actions">
         {!focus && after && <Button onClick={() => go(null)}>First page</Button>}
         {page?.next && <Button onClick={() => go(page.next)}>Next page</Button>}
       </div>
-      {active && access && <UnsubmittedMessages home={home} visible={displayPage?.subscriptions} />}
+      {active && access && <UnsubmittedMessages home={home} visible={displayPage?.subscriptions.filter(canApprove)} />}
     </section>
   </>
 }
@@ -448,16 +449,13 @@ export function MoteSourcesPane({ active, view, onNavigate, navigationRequest }:
       setSelection(previous => ({ ...previous, single: undefined, checked: undefined, sources: [], visit: previous.visit + 1 }))
     })
   }, [selection.sources, selection.checked, selection.linked, selection.seen, batches, drafts])
-  // Keep only receipt identifiers, even if the original Home or draft is gone.
-  const [receipts, setReceipts] = useState<ReceiptRef[]>([])
-  function remember(ref: ReceiptRef) { setReceipts(previous => [ref, ...previous]) }
   return <LocalMotePane active={active} onNavigate={onNavigate} navigationRequest={navigationRequest}
-    footer={view === 'access' ? <ReceiptLookup key={receipts[0]?.operationId} receipts={receipts} />
+    footer={view === 'access' ? <ReceiptLookup />
       : <section className="context-actions" aria-label="Reading permissions">
         <Button onClick={() => onNavigate('context-sources')}>Choose sources</Button>
         <Button onClick={() => onNavigate('context-access')}>Access &amp; Permissions</Button>
       </section>}>
     {home => <SubscriptionPage key={home.id} drafts={drafts} batches={batches} writes={writes} selection={selection} clearSelection={() => setSelection({ ...selection, single: undefined, sources: [] })}
-      navigationRequest={navigationRequest} home={home} active={active} view={view} remember={remember} onNavigate={onNavigate} />}
+      navigationRequest={navigationRequest} home={home} active={active} view={view} onNavigate={onNavigate} />}
   </LocalMotePane>
 }
