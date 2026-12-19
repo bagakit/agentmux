@@ -26,7 +26,7 @@
 .performance-metric small { color:var(--text-3); font-size:var(--fs-meta); }
 .performance-trend { width:100%; height:48px; margin:var(--sp-2) 0; overflow:visible; }
 .performance-trend__grid { fill:none; stroke:var(--line-soft); stroke-width:1; stroke-dasharray:1 5; vector-effect:non-scaling-stroke; }
-.performance-trend__line { fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; stroke-dasharray:1; stroke-dashoffset:0; vector-effect:non-scaling-stroke; animation:performance-trend-draw 460ms var(--ease-enter); }
+.performance-trend__line { fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
 .performance-trend__area { stroke:none; animation:performance-trend-area 360ms ease-out; }
 .performance-trend text { fill:var(--text-3); font-size:10px; }
 .performance-trend[tabindex] { cursor:crosshair; border-radius:var(--radius-sm); touch-action:pan-y; }
@@ -174,7 +174,6 @@ div.performance-run-summary > span { min-width:0; overflow:hidden; text-overflow
 .performance-peak { overflow-wrap:anywhere; }
 .performance-peak > span { display:block; }
 @keyframes performance-popover-arrive { from { opacity:0; transform:translateY(8px) scale(.985); } to { opacity:1; transform:none; } }
-@keyframes performance-trend-draw { from { stroke-dashoffset:1; } to { stroke-dashoffset:0; } }
 @keyframes performance-trend-area { from { opacity:0; } to { opacity:1; } }
 @keyframes performance-value-arrive { from { opacity:.45; transform:translateY(2px); } to { opacity:1; transform:none; } }
 @keyframes performance-sample-arrive { from { opacity:.35; transform:scale(.45); } to { opacity:0; transform:scale(1.65); } }
@@ -183,7 +182,7 @@ div.performance-run-summary > span { min-width:0; overflow:hidden; text-overflow
 .performance-workbench [role=tabpanel]:not([hidden]) { animation:performance-section-arrive 200ms var(--ease-enter); }
 @media (prefers-reduced-motion:reduce) {
  .performance-popover,.performance-trend__line,.performance-run-summary__arrow,.performance-resource-meter > span,.performance-next-actions > button > span { transition:none; }
- .performance-popover,.performance-status__mark,.performance-metric__value,.performance-trend__line,.performance-trend__area,.performance-trend__latest-halo,.performance-workbench [role=tabpanel]:not([hidden]) { animation:none; }
+ .performance-popover,.performance-status__mark,.performance-metric__value,.performance-trend__area,.performance-trend__latest-halo,.performance-workbench [role=tabpanel]:not([hidden]) { animation:none; }
 }
 @media(max-width:400px) {
  .performance-resource-row,.performance-attribution > .performance-table-head { grid-template-columns:minmax(0,1fr) 90px 68px; }

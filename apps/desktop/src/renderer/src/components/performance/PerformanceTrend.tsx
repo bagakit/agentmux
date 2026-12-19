@@ -134,7 +134,7 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
       {drawable.length ? drawable.map((values, segmentIndex) => {
         const d = line(values)
         return <g key={segmentIndex} className="performance-trend__series" aria-hidden="true"><path className="performance-trend__area" d={area(values)} fill={`url(#${gradientId})`} />
-          <path className="performance-trend__line" pathLength="1" d={d} /></g>
+          <path className="performance-trend__line" d={d} /></g>
       }) : <text x="0" y="32">{emptyLabel}</text>}
       {live && latestIndex >= 0 ? <g key={points[latestIndex]!.id} className="performance-trend__latest" aria-hidden="true">
         <circle className="performance-trend__latest-halo" cx={x(latestIndex)} cy={y(points[latestIndex]!.value!)} r="5" />

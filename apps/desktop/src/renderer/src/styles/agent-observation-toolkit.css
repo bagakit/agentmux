@@ -5,7 +5,6 @@
 .usage-speed dl > div + div { border-left: 1px solid var(--line); padding-left: var(--sp-4); }
 .usage-speed dt { color: var(--text-2); font-size: var(--fs-meta); }
 .usage-speed dd { margin: 2px 0 0; font-size: var(--fs-title); font-weight: 550; }
-.usage-speed .performance-trend__line { stroke-dasharray: none; animation: none; }
 .usage-speed .performance-trend { height: 68px; }
 
 .performance-popover:has(.fleet-output) {
@@ -57,7 +56,7 @@
 .fleet-output .performance-trend__series { filter: drop-shadow(0 1px 4px color-mix(in srgb,var(--green) 18%,transparent)); }
 .performance-trend__minutes { stroke: var(--line); vector-effect: non-scaling-stroke; }
 .fleet-output .performance-trend__grid { stroke: var(--line); stroke-dasharray: 2 4; }
-.fleet-output .performance-trend__line { stroke-width: 2; stroke-dasharray: none; animation: none; transition: none; }
+.fleet-output .performance-trend__line { stroke-width: 2; transition: none; }
 .performance-trend-ticks { grid-column: 1; display: flex; justify-content: space-between; font-size: var(--fs-micro); color: var(--text-2); }
 .performance-trend__reference { stroke: var(--green-text); opacity: .8; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
 .performance-trend__peak { fill: var(--amber); }
