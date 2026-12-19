@@ -21,7 +21,8 @@ app.whenReady().then(async () => {
   await win.loadFile(html)
   const read = code => win.webContents.executeJavaScript(code)
   const until = async code => { for (let i = 0; i < 150; i++) { if (await read(code)) return; await pause(30) }; throw Error('Renderer condition unavailable: ' + code) }
-  await until('!!document.querySelector(".mobile-session-list button")')
+  const editor = '.mobile-conversation__composer [contenteditable=true]'
+  await until(`!!document.querySelector("${editor}")`)
   const click = async selector => { const r = await read(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});if(!n)throw Error('missing actual control '+${JSON.stringify(selector)});n.scrollIntoView({block:'nearest'});const r=n.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`); for (const type of ['mouseDown','mouseUp']) win.webContents.sendInputEvent({type,x:Math.round(r.x),y:Math.round(r.y),button:'left',clickCount:1}); await pause(120) }
   const named = label => click('[aria-label=' + JSON.stringify(label) + ']')
   const assertHittable = async selector => {
@@ -30,14 +31,13 @@ app.whenReady().then(async () => {
     result.operations.push({ name: 'actual-hit', selector, ...hit })
   }
   const capture = async name => { await pause(120); const facts = await read(`(()=>{const n=document.querySelector('.mobile-app');return {text:n.textContent,overflow:n.scrollWidth>n.clientWidth,rootTop:n.getBoundingClientRect().top,windowScrollY:scrollY,appScroll:n.scrollTop,header:document.querySelector(".mobile-header").getBoundingClientRect().toJSON(),viewport:{height:innerHeight,visualHeight:visualViewport.height,top:visualViewport.offsetTop},...attachmentScene.facts()}})()`); assert.equal(facts.overflow, false); await fs.writeFile(path.join(evidence, name+'.png'), (await win.webContents.capturePage()).toPNG()); result.images.push(name+'.png'); result.operations.push({ name, ...facts }) }
-  await click('.mobile-spatial-panel details > summary'); await click('.mobile-session-list button')
-  await click('[contenteditable="true"]'); win.webContents.insertText('先看附件，再比较两种方案。')
+  await click(editor); win.webContents.insertText('先看附件，再比较两种方案。')
   assert.equal(await read('!!document.querySelector("[aria-label=\\"Reference files for the Agent to read\\"]")?.getClientRects().length'), true, 'Attachment button is directly reachable in default collapsed toolbar')
   await named('Show the message tool row')
   await named('Reference files for the Agent to read'); await until('!!document.querySelector(".mobile-attachment")')
   await capture('image-selected-phone')
   await read('attachmentScene.hold()'); await named('上传并加入 头像参考.png'); await capture('uploading-phone')
-  await click('[contenteditable="true"]'); win.webContents.insertText(' 后来补充的文字仍在。')
+  await click(editor); win.webContents.insertText(' 后来补充的文字仍在。')
   await until('typeof attachmentScene.facts().record.fileUploads?.[0]?.identity.operationId==="string"')
   await read('attachmentScene.release()'); await until('attachmentScene.facts().record.fileUploads[0].phase==="inserted"')
   assert.equal(await read('document.querySelector("[contenteditable=true]").textContent.includes("后来补充的文字仍在")'), true)
@@ -55,15 +55,26 @@ app.whenReady().then(async () => {
   win.setContentSize(900, 820); await capture('offline-retains-wide')
   await read('attachmentScene.reconnect()'); await named('移除 本周研究资料与两个方案的比较.md 本地引用'); await capture('original-draft-retained-wide')
   win.setContentSize(390, 844); await read('attachmentScene.posture()')
-  await until('document.querySelector(".mobile-conversation__composer").textContent.includes("运行状态未确认")')
-  await capture('posture-unknown-phone'); await named('执行模式'); await capture('posture-menu-unknown-phone')
+  await until('!!document.querySelector(".mobile-posture-picker button:not(:disabled)")')
+  assert.equal(await read('document.querySelector(".mobile-conversation__composer").textContent.includes("运行状态未确认")'), false)
+  await capture('posture-unknown-phone')
+  await named('执行模式')
+  await until('document.querySelector(".mobile-posture-menu")?.innerText.includes("运行状态未确认")')
+  assert.equal(await read('attachmentScene.facts().calls.some(call=>call.method==="setAgentPosture")'), false)
+  await capture('posture-menu-unknown-phone')
   await assertHittable('.mobile-posture-menu [role="menuitem"]'); await click('.mobile-posture-menu [role="menuitem"]')
   await until('attachmentScene.facts().calls.some(call=>call.method==="setAgentPosture")')
-  assert.deepEqual(await read('JSON.parse(JSON.stringify(attachmentScene.facts().calls.find(call=>call.method==="setAgentPosture").params))'), { agentSessionId: 'session-original', expectedRun: { runId: 'run-original' }, modeId: 'review' })
+  const request = await read('attachmentScene.facts().calls.find(call=>call.method==="setAgentPosture").params')
+  assert.deepEqual(request.target, { hostId: 'local', runtimeId: 'runtime-original', providerId: 'codex',
+    agentSessionId: 'session-original', expectedRun: { runId: 'run-original' } })
+  assert.equal(request.modeId, 'review')
+  assert.equal(request.controlId, 'controlled-posture')
+  assert.ok(request.operationId)
   await named('Choose a command'); await click('input[aria-label="查找命令"]'); win.webContents.insertText('review')
-  await until('document.querySelectorAll(".mobile-command-menu [role=menuitem]").length===1')
+  const command = '.mobile-command-menu button[data-choice]'
+  await until(`document.querySelectorAll("${command}").length===1`)
   await capture('command-menu-phone'); win.setContentSize(320, 760); await capture('command-menu-narrow')
-  await assertHittable('.mobile-command-menu [role="menuitem"]'); await click('.mobile-command-menu [role="menuitem"]')
+  await assertHittable(command); await click(command)
   await until('document.querySelector("[contenteditable=true]").textContent.includes("/review")')
   assert.equal(await read('document.querySelector("[contenteditable=true]").textContent.includes("后来补充的文字仍在")'), true)
   assert.equal(await read('attachmentScene.facts().calls.filter(call=>call.method==="setAgentPosture").length'), 1)

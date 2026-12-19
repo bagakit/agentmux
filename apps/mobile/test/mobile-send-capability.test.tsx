@@ -418,7 +418,14 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     const operationId = f.setAgentPosture.mock.calls[0]![0].operationId
     const saved = readDeviceWorkface().postureIntents
     expect(saved).toEqual([expect.objectContaining({ request: expect.objectContaining({ operationId, expectedControlDigest: postureControlDigest(declared) }) })])
-    expect(view.element.textContent).toContain(operationId)
+    const notice = view.element.querySelector('.mobile-composer-feedback [role="status"] details')
+    expect(notice?.hasAttribute('open')).toBe(false)
+    const summary = notice?.querySelector('summary')?.textContent
+    expect(summary).toContain(declared.modes[0]!.label)
+    expect(summary).toContain('再选此模式可核对')
+    expect(summary).not.toContain(operationId)
+    expect(notice?.textContent).toContain(operationId)
+    expect(notice?.textContent).toContain('Original Host reply was lost.')
     await view.render(null)
     const client = { ...f.client, catalog: () => f.client.catalog().map(provider => provider.id === 'grok' ? { ...provider, postureControl: refreshed } : provider) }
     view = await originalSurface({ ...f, client }, session.agentSessionId)
@@ -544,22 +551,42 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     expect(f.submit).toHaveBeenCalledOnce(); expect(f.setAgentPosture).not.toHaveBeenCalled()
   })
 
-  it('keeps posture callable with an explicit unknown observation when status reading fails, and clears that notice on a real running observation', async () => {
+  it.each([false, true])('keeps unconfirmed posture in the mode menu while reading and editing (observation recovers before selection: %s)', async recover => {
     const f = fixture(), current = { ...f.sessions.get('session-original')!, providerId: 'grok' }
     f.sessions.set('session-original', current)
     const status = vi.fn().mockRejectedValue(new Error('status observation unavailable'))
     f.client.statusAgent = status
     const view = await originalSurface(f, 'session-original')
-    expect(view.element.textContent).toContain('运行状态未确认')
-    const trigger = view.element.querySelector<HTMLButtonElement>('.mobile-posture-picker button')
-    expect(trigger, 'Unknown observation retains the original posture capability').not.toBeNull()
-    await click(trigger!)
-    await click(document.querySelector<HTMLButtonElement>('.mobile-posture-menu__item')!)
+    await vi.waitFor(() => expect(status).toHaveBeenCalled())
+    const trigger = view.element.querySelector<HTMLButtonElement>('.mobile-posture-picker button')!
+    const draft = '继续编辑，暂不发送'
+    const hint = '运行状态未确认'
+    expect(trigger.disabled).toBe(false)
+    expect(view.element.textContent).not.toContain(hint)
+    await paste(view.element, draft)
+    expect(view.element.querySelector('.composer-feedback')).toBeNull()
+    await click(trigger)
+    const selector = '.mobile-posture-menu[role="menu"]'
+    const menu = await waitForElement(document, selector)
+    expect(menu.textContent).toContain(hint)
+    expect(document.getElementById(menu.getAttribute('aria-describedby')!)?.textContent).toContain(hint)
+    expect(f.setAgentPosture).not.toHaveBeenCalled()
+    if (recover) {
+      status.mockResolvedValue(activityStatus(current))
+      await act(async () => { f.emit({ type: 'agent-session', session: current }) })
+      await vi.waitFor(() => expect(menu.textContent).not.toContain(hint))
+      expect(menu.isConnected).toBe(true)
+      expect(menu.hasAttribute('aria-describedby')).toBe(false)
+    }
+    await click(menu.querySelector('[role="menuitem"]')!)
+    await vi.waitFor(() => expect(document.querySelector(selector)).toBeNull())
+    expect(f.setAgentPosture).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      target: expect.objectContaining({ agentSessionId: current.agentSessionId, expectedRun: { runId: current.run.runId } })
+    }))
+    expect(view.element.textContent).not.toContain(hint)
+    expect(editor(view.element).textContent).toBe(draft)
     expect(f.setAgentPosture).toHaveBeenCalledOnce()
-    status.mockResolvedValue(activityStatus(current))
-    await act(async () => { f.emit({ type: 'agent-session', session: current }) })
-    expect(view.element.textContent).not.toContain('运行状态未确认')
-    expect(view.element.querySelector('.mobile-posture-picker')).not.toBeNull()
+    expect(f.submit).not.toHaveBeenCalled()
   })
 })
 

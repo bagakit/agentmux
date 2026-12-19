@@ -86,6 +86,9 @@ try {
       { before: '  const [open, setOpen] = useState(false)',
         after: '  const [open, setOpen] = useState(false)\n  if (!issues.length) return null' }
     ] },
+    'posture-overlaps-interrupt': { file: 'apps/mobile/src/conversation/conversation.css',
+      before: '> .composer__toolbar > .composer__tool-strip { grid-row: 3; }',
+      after: '> .composer__toolbar > .composer__tool-strip { grid-row: 2; }' },
     'posture-menu-no-return-focus': { file: 'packages/client-ui/src/components/HoverDropdownMenu.tsx',
       before: 'if (menu.hover.current || menu.preserveCloseFocus.current) event.preventDefault()\n        onCloseAutoFocus?.(event)',
       after: 'event.preventDefault()\n        onCloseAutoFocus?.(event)' },

@@ -10,6 +10,9 @@
     "native-permission-card": "apps/mobile/test/conversation-protocol-consumer.test.tsx",
     "connection-retry": "apps/mobile/test/mobile-reconnect-panel.test.tsx",
     "active-composer": "apps/mobile/test/composer-tool-groups.test.tsx",
+    "posture-reading-context": "apps/mobile/test/mobile-send-capability.test.tsx",
+    "posture-menu-visibility": "apps/mobile/scripts/fixtures/mobile-attachments/attachments-main.cjs",
+    "working-draft-touch": "apps/mobile/scripts/fixtures/mobile-product-redesign/conversation-controls.cjs",
     "mobile-question-navigation": "apps/mobile/test/mobile-focus-request.test.tsx",
     "mote-thread-recovery": "apps/mobile/test/mobile-mote-default-entry.test.tsx",
     "original-reading-window": "apps/mobile/test/mobile-mote-reading-protection.test.tsx",
@@ -54,5 +57,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "cf38fd6c2b8251180ce60bc4711b4914e21ee2fd2ce32215810dc4c1df8043c8"
+  "revision": "20158c5d0d6f6d091880da75657fb84318dbb30628a21382c9ef410b3b40f516"
 }

@@ -11,7 +11,7 @@ import { useState } from 'react'
 import type { AgentInputSubmissionReceipt, AgentMuxAgentSession, AgentMuxClientEvent, AgentMuxRpcParams, AgentMuxRpcResult, AgentMuxRpcGoal, AgentSessionHistoryReadInput, AgentSessionUserMessage } from '@agentmux/core'
 import { conversationRevision, projectConversationTimeline, type AgentConversationReadPage } from '@agentmux/core/conversation'
 import { normalizeSessionHistoryPage } from '../../../../../packages/core/src/session-history'
-import { postureControlDigest, type PostureInspect, type PostureInspection, type PostureReceipt, type PostureSet } from '../../../../../packages/core/src/agent-posture'
+import { parsePostureTarget, postureControlDigest, type PostureInspect, type PostureInspection, type PostureReceipt, type PostureSet } from '../../../../../packages/core/src/agent-posture'
 import { selectSpatialCatalog } from '../../../../../packages/core/src/spatial-destination'
 import { moteNoticeCaptureFixture } from '../../../../../packages/client-ui/test/fixtures/mote-notice'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
@@ -336,7 +336,7 @@ const client = {
     const { control, target: declaredTarget, controlDigest } = await client.inspectAgentPosture({
       hostId: target.hostId, agentSessionId: target.agentSessionId, expectedRun: target.expectedRun
     }) as Extract<PostureInspection, { kind: 'declaration' }>
-    if (JSON.stringify(declaredTarget) !== JSON.stringify(target) || control?.id !== controlId ||
+    if (JSON.stringify(parsePostureTarget(declaredTarget)) !== JSON.stringify(parsePostureTarget(target)) || control?.id !== controlId ||
         !control.modes.some(mode => mode.id === modeId) || controlDigest !== expectedControlDigest) throw Error('Wrong original posture request')
     const held = holdNextPosture
     if (held) {
@@ -519,11 +519,11 @@ const client = {
         control: { state: 'enabled', ref: next, at: current.receipt.control.at + 1 } }
       return current.receipt
     },
-    signalAgent: async (...args: Parameters<AgentMuxHostedClient['signalAgent']>): Promise<never> => {
-      record('sdk.signalAgent', args)
-      throw Error('A disclosure never interrupts the original Run')
-    },
   } : {}),
+  signalAgent: async (...args: Parameters<AgentMuxHostedClient['signalAgent']>): Promise<never> => {
+    record('sdk.signalAgent', args)
+    throw Error('A disclosure never interrupts the original Run')
+  },
   subscribeRpc: async (_method: string, _params: unknown, handlers: { onInitial(value: { observation: unknown }): void; onEvent(event: { type: 'snapshot'; data: unknown }): void }) => {
     appearanceSubscriber = handlers
     handlers.onInitial({ observation: appearanceSnapshot('dark') })
@@ -1050,6 +1050,7 @@ function Scene() {
       return auxiliaryObservers.size
     },
     prepareLocalConversationControls: () => {
+      if (typeof client.signalAgent !== 'function') throw Error('The working draft must observe interrupt attempts')
       // Permission control belongs to the connected original Runtime. The
       // general directory fixture also includes foreign, read-only members.
       for (const session of [main, result]) {

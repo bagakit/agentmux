@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { useState } from 'react'
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import { projectConversationTimeline, type AgentConversationReadPage } from '@agentmux/core/conversation'
+import { parsePostureInspection, parsePostureSetResult, postureControlDigest, type PostureInspect, type PostureSet, type PostureReceipt } from '@agentmux/core/agent-posture'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { MobileApp } from '../../../src/MobileApp'
 import { createBrowserPlatform } from '../../../src/platform/browser'
@@ -17,6 +18,10 @@ const host = (window as unknown as { attachmentHost: { call(method: string, para
 const calls: { method: string; params: unknown }[] = []
 let connected = true, image = true, loseReply = false, release: (() => void) | null = null, hold = false
 let posture = false
+const postureControl = { id: 'controlled-posture', label: '执行模式', modes: [
+  { id: 'review', label: '审阅', description: '查看原内容', tier: 'safe' as const },
+  { id: 'ask', label: '逐次询问', description: '每次操作前询问', tier: 'safe' as const }
+] }
 nativeDevicePorts.filePicker = { pickFiles: async () => {
   const blob = image ? await (await fetch(dragon)).blob() : new Blob(['这份原始资料由用户在手机上选择。'], { type: 'text/markdown' })
   return { files: [{ name: image ? '头像参考.png' : '本周研究资料与两个方案的比较.md', mimeType: image ? 'image/png' : 'text/markdown', size: blob.size, blob }] }
@@ -26,7 +31,7 @@ const client = {
   sessionHistorySources: async () => [],
   agentSession: () => session, agentSessions: () => [session], catalog: () => posture ? [{ id: session.providerId, capabilities: {},
     composer: { commands: [{ text: '/review', description: '检查原内容，保留草稿' }, { text: '/compare', description: '比较两种方案' }] },
-    postureControl: { id: 'controlled-posture', label: '执行模式', modes: [{ id: 'review', label: '审阅', description: '查看原内容', tier: 'safe' }] } }] : [], onEvent: () => () => {},
+    postureControl }] : [], onEvent: () => () => {},
   runtimeOwnerIdentity: () => ({ runtimeId: 'runtime-original', availability: connected ? 'connected' : 'disconnected' }),
   sessionHistoryPage: async () => ({ agentSessionId: session.agentSessionId, source: { providerId: 'codex', nativeSessionId: 'native-original' }, nextCursor: null,
     items: [{ id: 'original-question', kind: 'user-message', contentParts: [{ kind: 'text', text: '这两个想法，我们先比较哪个更适合做成一个小实验？' }] },
@@ -58,7 +63,21 @@ const client = {
   releaseConversationView: async () => ({}),
   subscribeRpc: async () => ({ subscriptionId: 'fixture-appearance', dispose: async () => {} }),
   submitAgentPrompt: async () => { throw new Error('This Renderer fixture never sends Agent input.') },
-  setAgentPosture: async (params: Record<string, unknown>) => { calls.push({ method: 'setAgentPosture', params: structuredClone(params) }); return {} },
+  inspectAgentPosture: async (input: PostureInspect) => {
+    const { hostId, agentSessionId, expectedRun } = input
+    if (hostId !== 'local' || agentSessionId !== session.agentSessionId || expectedRun?.runId !== session.run.runId) throw Error('Unexpected posture target')
+    return parsePostureInspection({ kind: 'declaration', target: { hostId, agentSessionId, expectedRun, providerId: session.providerId, runtimeId: 'runtime-original' },
+      control: postureControl, controlDigest: postureControlDigest(postureControl), currentMode: { status: 'unknown' } }, input)
+  },
+  setAgentPosture: async (params: PostureSet): Promise<PostureReceipt> => {
+    calls.push({ method: 'setAgentPosture', params: structuredClone(params) })
+    const { target, operationId, modeId, controlId } = params
+    if (params.expectedControlDigest !== postureControlDigest(postureControl)) throw Error('Unexpected posture declaration')
+    return parsePostureSetResult({ action: 'agent-posture', operationId, target, controlId, modeId,
+      actor: { kind: 'device', id: 'fixture-device' }, phase: 'settled', outcome: 'applied', nativeOperationId: operationId,
+      runtime: { runtimeId: 'runtime-original', instanceId: 'fixture-native', buildIdentity: 'fixture', protocolVersion: 1 },
+      acknowledgement: { runId: session.run.runId, appliedByteRange: { startByte: 0, endByte: 1 }, acceptedThroughByte: 1 }, diskDurability: 'confirmed' }, params)
+  },
   forwardRpc: async (method: string, params: Record<string, unknown>) => {
     calls.push({ method, params: structuredClone(params) })
     if (!connected) throw new Error('原 Mac 连接中断；原草稿保留。')
@@ -68,6 +87,7 @@ const client = {
       if (method === 'file.upload' && loseReply) { loseReply = false; throw new Error('上传回执尚未收到；核对原上传确认结果。') }
       return result
     }
+    if (method === 'settings.prompts.ls') return { operation: 'settings.resource.list', resource: 'prompts', partial: true, items: [] }
     if (method === 'space.ls') return { catalog: { spaces: [], zones: [], tabs: [], regions: [], bindings: [], locations: [] } }
     if (method === 'app.snapshot') return { agents: [] }
     if (method === 'agent.inspect') return { session, displayName: { override: '我的工作搭档', availability: 'observed' } }

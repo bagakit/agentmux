@@ -5,6 +5,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, openGo
   const trigger = '.mobile-conversation .mobile-posture-picker button'
   const menu = '.mobile-posture-menu[role=menu]'
   const menuItems = menu + ' [role=menuitem]'
+  const firstMode = menuItems + ':nth-child(1 of [role=menuitem])'
   const headerDestination = '.mobile-header .mobile-session-view-toggle'
   const find = selector => `document.querySelector(${JSON.stringify(selector)})`
   const key = async (key, code, windowsVirtualKeyCode) => {
@@ -54,6 +55,39 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, openGo
       const selection = await read(`(()=>{const s=getSelection(), e=${find(editor)};return {offset:s.anchorOffset,text:s.anchorNode.textContent,inside:e.contains(s.anchorNode)}})()`)
       assert.ok(selection.inside, 'The original insertion point starts inside the editor')
       let startCalls = (await calls('sdk.setAgentPosture')).length
+      await until(`!!${find('.mobile-conversation .composer__delivery-actions .composer-send--working')}`)
+      await read('Promise.allSettled(document.getAnimations().filter(a => a.playState === "running" && Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished))')
+      await flush()
+      const targets = await read(`(() => {
+        const composer = ${find(trigger)}.closest('.composer')
+        return [...composer.querySelectorAll('.composer__tool-strip button, .composer__delivery-actions button')].filter(n => n.getClientRects().length).map(n => {
+          const r = n.getBoundingClientRect()
+          const hit = x => n.contains(document.elementFromPoint(x, r.y + r.height / 2))
+          return { label: n.getAttribute('aria-label'), rect: r.toJSON(), hit: [r.left + 2, r.x + r.width / 2, r.right - 2].every(hit) }
+        })
+      })()`)
+      for (const label of ['Show the message tool row', declaration.label, 'Choose a command', 'Reference files for the Agent to read', 'Interrupt the current turn', 'Send options', 'Send']) {
+        const target = targets.find(item => item.label === label)
+        assert.ok(target?.hit && target.rect.width >= 44 && target.rect.height >= 44, 'Uncovered working draft target: ' + label)
+      }
+      result.operations.push({ action: 'working-draft-targets', targets })
+      await capture('controls-posture-working-short-dark')
+      const range = () => read(`(() => { const s = getSelection(); return { start: s.anchorOffset, end: s.focusOffset, text: s.toString(), inside: ${find(editor)}.contains(s.anchorNode) } })()`)
+      await read('getSelection().modify("extend", "backward", "character")')
+      await flush()
+      const selected = await range()
+      assert.ok(selected.inside && selected.text.length, 'Start with an actual draft selection')
+      await tap(trigger, 'Working draft permission actions', { scroll: false })
+      await until(`!!${find(menu)}`)
+      await noActiveChoice()
+      await escape(); await closedAtOriginalTrigger()
+      for (const method of ['sdk.signalAgent', 'sdk.submitAgentPrompt', 'sdk.setAgentPosture']) assert.equal((await calls(method)).length, 0, method)
+      assert.equal(await read(`${find(editor)} === window.originalCaptureEditor && ${find(editor)}.textContent.includes("保留这份草稿")`), true)
+      await read(`${find(editor)}.focus()`); await flush()
+      const returned = await range()
+      assert.deepEqual(returned, selected, 'Touch and dismissal preserve the draft selection')
+      result.operations.push({ action: 'working-draft-selection', selected, returned })
+      await read('getSelection().collapseToEnd()'); await flush()
       for (const [open, label] of [[enter, 'Enter'], [() => key(' ', 'Space', 32), 'Space'], [down, 'ArrowDown']]) {
         await focusTrigger(); await open()
         await until(`!!${find(menu)}`)
@@ -87,7 +121,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, openGo
       await noActiveChoice()
       assert.equal(await read('matchMedia("(prefers-reduced-motion: reduce)").matches'), true)
       await capture('controls-posture-touch-light-reduced')
-      await tap(menuItems + ':first-child', 'Original first permission action')
+      await tap(firstMode, 'Original first permission action')
       await until(`!${find(menu)}`)
       requests = await calls('sdk.setAgentPosture')
       assert.equal(requests.length, ++startCalls, 'A tap submits only one set request')
@@ -171,7 +205,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, openGo
       assert.equal(late.target.agentSessionId, result.posture.original.sid)
       assert.equal(late.target.expectedRun.runId, result.posture.original.run.runId)
       assert.notEqual(original.sid, late.target.agentSessionId)
-      assert.ok(await read(`!${find('.mobile-conversation')}.textContent.includes('模式切换未完成')`), 'The previous Session result never paints on this conversation')
+      assert.ok(await read(`!${find('.mobile-conversation')}.textContent.includes(${JSON.stringify(late.operationId)})`), 'The previous Session result never paints on this conversation')
       result.posture.delayed = { receipt: late, visibleSession: original.sid }
     }
     for (const width of [320,390]) for (const appearance of ['dark','light']) {
@@ -221,11 +255,11 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, openGo
     if (context === 'mote') {
       await read('mobileProductScene.holdNextPosture()')
       await tap(trigger, 'Open original permission menu for delayed receipt')
-      await tap(menuItems + ':first-child', 'Submit original permission intent before switching conversation')
+      await tap(firstMode, 'Submit original permission intent before switching conversation')
       await until('mobileProductScene.facts().calls.filter(c => c.method === "sdk.setAgentPosture").length === 3')
     }
   }
   const final=await read('mobileProductScene.facts()')
-  assert.equal(final.calls.filter(c=>['sdk.submitAgentPrompt','sdk.ensureAgentContinuity','agent.open','goal.start'].includes(c.method)).length,0)
+  assert.equal(final.calls.filter(c=>['sdk.signalAgent','sdk.submitAgentPrompt','sdk.ensureAgentContinuity','agent.open','goal.start'].includes(c.method)).length,0)
   result.controlsBoundary = 'Actual MobileApp and original owners; controlled original hosted facts. Short viewport approximates keyboard geometry; physical iOS/Android IME is not observed.'
 }
