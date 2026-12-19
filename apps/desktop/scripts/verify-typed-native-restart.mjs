@@ -7,6 +7,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { AgentMuxFileAgentSessionStore, connectLocalAgentMux } from '../../../packages/core/dist/index.js'
 import { runProbeProcess, listProbeProcesses, stopProbeProcesses } from './probe-process.mjs'
+const rotationProof = process.env.AGENTMUX_PROOF_EXECUTOR_ROTATION === '1'
 const desktop = path.resolve(import.meta.dirname, '..')
 const root = path.resolve(desktop, '../..')
 const fixture = path.join(desktop, 'scripts/fixtures/typed-native-restart')
@@ -17,10 +18,10 @@ const { build } = await import(pathToFileURL(require.resolve('vite')).href)
 const electron = process.env.AGENTMUX_PROOF_ELECTRON_PATH ?? require('electron')
 const privateRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'agentmux-typed-native-'))
 const hash = value => createHash('sha256').update(value).digest('hex')
-const receipt = { schema: 'agentmux.typed-native-restart.v1', passed: false, phases: [], inputs: null, inputsAfter: null, cleanup: null,
+const receipt = { schema: rotationProof ? 'agentmux.executor-rotation-restart.v1' : 'agentmux.typed-native-restart.v1', passed: false, phases: [], inputs: null, inputsAfter: null, cleanup: null,
   limitations: ['Real private Electron process restart and production App/Store/SessionPane/TerminalView are exercised.',
     'All private Agent Runs, attachment, replay, resize, input and stop use the existing RuntimeController and Core public APIs.',
-    'One private workface is seeded. Chromium sends real keyboard events through production TerminalView and public Core; no physical keyboard is claimed.', 'The real ctxmux ACK is deliberately lost at the private Core adapter boundary once. This is fault injection, not an observed network outage.', 'The native CLI is the repository fixture, not an upstream Provider version; permission has no invocation identity, so completion remains unconfirmed.',
+    'One private workface is seeded. Chromium sends real keyboard events through production TerminalView and public Core; no physical keyboard is claimed.', rotationProof ? 'This profile scenario preserves the original pending request through one restart.' : 'The real ctxmux ACK is deliberately lost at the private Core adapter boundary once. This is fault injection, not an observed network outage.', 'The native CLI is the repository fixture, not an upstream Provider version; permission has no invocation identity, so completion remains unconfirmed.',
     'No user App, user profile, user Session, user Run or user provider configuration is accessed.'] }
 const files = async directory => (await Promise.all((await fs.readdir(directory, { withFileTypes: true })).map(entry => entry.isDirectory()
   ? files(path.join(directory, entry.name)) : [path.join(directory, entry.name)]))).flat()
@@ -88,6 +89,7 @@ try {
   // The ordinary Core daemon is shared by the two private Electron generations. Each Electron
   // watchdog owns only its own process group and phase directory; parent cleanup owns all Runs.
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
+  if (rotationProof) Object.assign(env, { HOME: privateRoot, CFFIXED_USER_HOME: privateRoot })
   for (const phase of ['seed', 'restore']) {
     const phaseRoot = path.join(privateRoot, `phase-${phase}`)
     await fs.mkdir(phaseRoot)
@@ -95,7 +97,7 @@ try {
     const stderr = []
     const exit = await runProbeProcess(electron, [bootstrap, path.join(privateRoot, 'main/main.mjs'), privateRoot, path.join(privateRoot, 'renderer/index.html'),
       privateRoot, phase, path.join(fixture, 'preload.cjs'), evidence, process.execPath, phaseRoot],
-      { temporaryRoot: phaseRoot, cwd: root, env, timeoutMs: 75000, onLine: line => stderr.push(line.slice(0, 1800)) })
+      { temporaryRoot: phaseRoot, cwd: root, env, timeoutMs: rotationProof ? 240000 : 75000, onLine: line => stderr.push(line.slice(0, 1800)) })
     const entry = { phase, exit, stderr }; receipt.phases.push(entry)
     await fs.writeFile(path.join(evidence, `${phase}-stderr.log`), stderr.join('\n'))
     const native = JSON.parse(await fs.readFile(path.join(evidence, `${phase}.json`), 'utf8')); entry.native = native
@@ -109,13 +111,22 @@ try {
     receipt.runtimeIdentity = client.runtimeIdentity()
     const runs = (await client.listRuns()).filter(run => run.state === 'running')
     assert.equal(runs.length, 1, 'Exactly one private Agent Run remains healthy')
+    if (rotationProof) {
+      const sessions = await client.readAgentSessions()
+      assert.equal(sessions.length, 1)
+      const { agentSessionId, run, creation } = sessions[0]
+      assert.equal(run.runId, runs[0].runId)
+      assert.deepEqual(creation?.executorProfile, { id: 'bound', label: 'Bound', strategy: 'round-robin', attempted: ['absent', 'bound'] })
+      entry.assignment = { agentSessionId, run, profile: creation.executorProfile }
+      if (phase === 'restore') assert.deepEqual(entry.assignment, receipt.phases[0].assignment)
+    }
     const current = runs.map(run => ({ runId: run.runId, pid: run.pid }))
     if (phase === 'seed') receipt.originalRuns = current
     else { assert.deepEqual(current, receipt.originalRuns, 'Restart retains the exact original Run and PID'); receipt.survivingRuns = current }
 
   }
   assert.equal(new Set(receipt.phases.map(phase => phase.native.pid)).size, 2)
-  assert.deepEqual(receipt.phases[0].native.persisted.pendingInteraction, receipt.phases[1].native.persisted.pendingInteraction, 'Exact request and unknown input survive restart unchanged')
+  if (!rotationProof) assert.deepEqual(receipt.phases[0].native.persisted.pendingInteraction, receipt.phases[1].native.persisted.pendingInteraction, 'Exact request and unknown input survive restart unchanged')
   receipt.inputsAfter = await hashes()
   assert.deepEqual(await compiledManifest(), receipt.compiled, 'Actual compiled restart proof changed across generations')
   assert.deepEqual(receipt.inputsAfter, receipt.inputs, 'Source changed during native verification')

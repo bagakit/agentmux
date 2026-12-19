@@ -11,8 +11,12 @@ app.setPath('sessionData', path.join(privateRoot, 'session-data'))
 process.env.AGENTMUX_RUNTIME_DIRECTORY = path.join(privateRoot, 'runtime')
 process.env.AGENTMUX_STATE_DIRECTORY = path.join(privateRoot, 'runtime', 'state')
 process.env.AGENTMUX_MESSAGE_QUEUE_PATH = path.join(privateRoot, 'messages.ndjson')
+const rotationProof = process.env.AGENTMUX_PROOF_EXECUTOR_ROTATION === '1'
 const config = { version: 9, hosts: [{ id: 'local', kind: 'local' as const, label: 'Private proof' }],
   executors: { codex: { label: 'Private CLI fixture', providerId: 'codex', command: nodeExecutable,
+    ...(rotationProof ? { rotation: { strategy: 'round-robin', fallback: true,
+      profiles: [{ id: 'absent', label: 'Absent', command: path.join(privateRoot, 'missing-cli') },
+        { id: 'bound', label: 'Bound', command: phase === 'seed' ? nodeExecutable : path.join(privateRoot, 'changed-cli') }] } } : {}),
     args: [path.join(privateRoot, 'fake-codex-cli.mjs')], env: { AGENTMUX_FAKE_PERMISSION_REQUEST: '1', AGENTMUX_FAKE_READY_MODE: 'before',
       AGENTMUX_FAKE_NATIVE_RECORD: '1', CODEX_HOME: path.join(privateRoot, 'codex'),
       AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY: path.join(privateRoot, 'codex', 'sessions') }, injectAgentMuxGuide: false } },
@@ -110,7 +114,7 @@ app.whenReady().then(async () => {
     await win.loadFile(html)
     win.webContents.debugger.attach('1.3')
     await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
-    await until('window.nativeReady === true && window.nativeState().terminalCount === 1 && window.nativeState().session?.pendingInteraction && window.nativeLiveReady()')
+    await until('window.nativeReady === true && window.nativeState().terminalCount === 1 && window.nativeState().session?.pendingInteraction && window.nativeLiveReady()', rotationProof ? 120000 : 15000)
     const ids = JSON.parse(await fs.readFile(path.join(privateRoot, 'ids.json'), 'utf8'))
     result.initial = await state()
     result.originalRun = (await client().listRuns()).find((run: any) => run.runId === ids.run.runId)
@@ -120,6 +124,43 @@ app.whenReady().then(async () => {
     assert.equal(originalRegion?.agentSessionId, ids.sessionId)
     assert.equal(originalRegion.runId, ids.run.runId)
     assert.deepEqual(originalRegion.execution, { hostId: result.initial.session.hostId, cwd: result.initial.session.workspacePath })
+    if (rotationProof) {
+      // Separate lifecycle scenario. No permission response or synthetic lost receipt is issued.
+      const session = result.initial.session
+      assert.equal(session.id, ids.sessionId)
+      assert.equal(session.processState, 'running')
+      assert.ok(session.nativeHandle?.sessionId)
+      assert.equal(result.initial.drafts[ids.sessionId], 'Keep this unsent draft')
+      assert.equal(calls.filter(call => call.operation === 'launch').length, phase === 'seed' ? 1 : 0)
+      assert.deepEqual(session.creation.executorProfile.attempted, ['absent', 'bound'])
+      assert.equal(session.creation.executorProfile.id, 'bound')
+      if (phase === 'restore') {
+        const expected = JSON.parse(await fs.readFile(path.join(privateRoot, 'expected.json'), 'utf8'))
+        for (const key of ['tabs', 'layouts', 'drafts', 'focus', 'activeWorkspaceId']) assert.deepEqual(result.initial[key], expected[key], key)
+        assert.deepEqual(session.control.run, expected.session.control.run)
+        assert.deepEqual(session.nativeHandle, expected.session.nativeHandle)
+        assert.deepEqual(session.creation.executorProfile, expected.session.creation.executorProfile)
+        assert.equal(session.pendingInteraction.id, expected.session.pendingInteraction.id)
+        const before = result.originalRun.acceptedInputBytes
+        await win.webContents.executeJavaScript('window.terminals.find(one=>one.element?.isConnected).focus(); true')
+        await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'char', text: 'z' })
+        const deadline = Date.now() + 15000
+        do {
+          await delay(50)
+          const run = (await client().listRuns()).find((item: any) => item.runId === ids.run.runId)
+          if (run?.acceptedInputBytes > before) result.freshNativeInput = { before, after: run.acceptedInputBytes }
+        } while (!result.freshNativeInput && Date.now() < deadline)
+        assert.ok(result.freshNativeInput && calls.some(call => call.operation === 'write' && call.args[2] === 'user'))
+      }
+      result.saved = await state()
+      assert.equal(result.saved.drafts[ids.sessionId], 'Keep this unsent draft')
+      result.persisted = { agentSessionId: ids.sessionId, run: ids.run, pendingInteraction: session.pendingInteraction }
+      await win.webContents.executeJavaScript('window.nativeFlush()')
+      result.finalSpatial = await spatial.readForLayout()
+      if (phase === 'seed') await fs.writeFile(path.join(privateRoot, 'expected.json'), JSON.stringify({ ...result.saved, spatial: result.finalSpatial }))
+      result.passed = true
+      return
+    }
     if (phase === 'seed') {
       assert.equal(calls.filter(call => call.operation === 'launch').length, 1)
       assert.equal(result.initial.session.interactionResponseUnavailableReason, undefined, 'Protocol replies cannot mark a request unconfirmed')
