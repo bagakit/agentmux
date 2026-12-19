@@ -78,7 +78,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
   const pinned = selected && list.next && !list.items.some(row => sourceKey(row.source) === key) ? selected : undefined
   const pending = useRef<{ previous: Conversation[]; accept(): void } | undefined>(undefined)
   function refreshLocal() {
-    pending.current = { previous: list.items, accept: refresh }
+    pending.current = { previous: list.items, accept: () => refresh('manual') }
     // A collection receipt may be newer than the row first selected.
     choose(current)
     markStale(undefined)
@@ -91,7 +91,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     // A local import publishes its own progress and final confirmation.
     if (sources && key && collecting) { sources.delete(key); history.delete(key) }
     if (!sources || sources.size) {
-      pending.current = { previous: list.items, accept: refresh }
+      pending.current ??= { previous: list.items, accept: () => refresh('live') }
       choose(current)
       check(undefined)
       list.recheck()
@@ -150,6 +150,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     if (pinned && key) loaded.set(key, pinned)
     for (const [key, receipt] of receipts) {
       const item = receipt.refreshed ?? receipt.item
+      if (!item) continue
       const previous = loaded.get(key)
       // A write receipt describes collection, without the list's local preview.
       loaded.set(key, {

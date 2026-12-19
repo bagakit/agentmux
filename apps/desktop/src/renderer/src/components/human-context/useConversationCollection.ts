@@ -6,7 +6,7 @@ import type { CollectionChoice } from './ConversationCollection'
 import { readConversation, type Conversation } from './inboxPages'
 
 type Receipt = {
-  item: Conversation
+  item?: Conversation
   message: string
   state: 'collecting' | 'failed' | 'saved' | 'opened'
   policyConfirmed?: boolean
@@ -18,7 +18,7 @@ export function useConversationCollection() {
   const [receipts, report] = useState(new Map<string, Receipt>())
 
   // Keep the page cursor and every other conversation intact while this source changes.
-  function remember(receipt: Receipt) {
+  function remember(receipt: Receipt & { item: Conversation }) {
     const key = sourceKey(receipt.item.source)
     report(last => new Map(last).set(key, receipt))
     if (receipt.state === 'collecting') return
@@ -111,13 +111,22 @@ export function useConversationCollection() {
     }
   }
 
-  function refresh() {
-    // Retire completed receipts only after a successful directory read. A
-    // collection that completed during the read owns a newer receipt.
-    report(last => new Map([...last].filter(([key, receipt]) => {
-      const previous = receipts.get(key)
-      return receipt.state === 'collecting' || receipt.item !== previous?.item || receipt.state !== previous.state
-    })))
+  function refresh(mode: 'manual' | 'live') {
+    // A live directory replaces the row snapshot, not the outcome of the user's
+    // last action. Never retire an operation that finished during the read.
+    report(last => {
+      const next = new Map(last)
+      for (const [key, receipt] of last) {
+        const previous = receipts.get(key)
+        if (receipt.state === 'collecting' || receipt.item !== previous?.item || receipt.state !== previous?.state) continue
+        if (mode === 'manual') next.delete(key)
+        else if (receipt.item) {
+          const { item, refreshed, ...feedback } = receipt
+          next.set(key, feedback)
+        }
+      }
+      return next
+    })
   }
 
   return { receipts, remember, collectPage, refresh, pause: (id: string) => imports.current.get(id)?.abort() }
