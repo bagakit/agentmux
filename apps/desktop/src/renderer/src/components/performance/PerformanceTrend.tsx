@@ -76,14 +76,25 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
     const position = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width))
     return bins ? Math.min(points.length - 1, Math.floor(position * points.length)) : Math.round(position * (points.length - 1))
   }
-  const clear = () => { setSelected(null); setHover(null) }
+  const clear = () => {
+    chart.current?.focus({ preventScroll: true })
+    setSelected(null)
+    setHover(null)
+  }
   const detail = point ?? (bins && !expired ? points.at(-1) : undefined)
   const period = bins && detail && (point ? clock.format(detail.at - bins.durationMs) + '–' + clock.format(detail.at) :
     'Last ' + bins.durationMs / 1000 + 's')
   const value = point ? available(point.value) ? `${String(point.value)}${unit === '%' ? '%' : ' ' + unit}` : 'Unavailable' : expired ? 'Sample expired' : 'Explore samples'
-  return <div className="performance-trend-reader" style={{ color }} data-compact={compact || undefined} data-live={live || undefined}>
+  return <div className="performance-trend-reader" style={{ color }} data-compact={compact || undefined} data-live={live || undefined}
+    data-toolkit-local-escape={selected || hover ? '' : undefined}
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || (!selected && !hover) || event.nativeEvent.isComposing || event.keyCode === 229) return
+      event.preventDefault()
+      event.stopPropagation()
+      clear()
+    }}>
     <svg ref={chart} className="performance-trend" viewBox={`0 0 ${width} ${height}`} role="group" aria-roledescription="sample chart" tabIndex={points.length ? 0 : undefined}
-      aria-label={`${label} history`} aria-describedby={detailId} data-toolkit-local-escape={selected !== null || hover !== null ? '' : undefined}
+      aria-label={`${label} history`} aria-describedby={detailId}
       onPointerMove={event => {
         if (bins && event.currentTarget.hasPointerCapture(event.pointerId)) pin(nearest(event))
         else if (selected === null && event.pointerType !== 'touch') {
@@ -100,7 +111,6 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
       onFocus={() => { if (selected === null) setHover(points.at(-1) ?? null) }} onBlur={() => setHover(null)}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return
-        if (event.key === 'Escape' && (selected !== null || hover !== null)) { event.preventDefault(); event.stopPropagation(); clear(); return }
         if (!points.length || !['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter', ' '].includes(event.key)) return
         event.preventDefault(); event.stopPropagation()
         const current = index < 0 ? points.length - 1 : index
@@ -171,11 +181,7 @@ export function PerformanceTrend({ points, color, label, unit, bins, compact = f
         <button type="button" aria-label="Previous sample" disabled={index === 0} onClick={() => inspect(index - 1)}><Previous size={14} /></button>
         <button type="button" aria-label="Next sample" disabled={index === points.length - 1} onClick={() => inspect(index + 1)}><Next size={14} /></button>
       </div>}
-      {selected !== null ? <button type="button" aria-label={bins ? `Latest ${label} readings` : `Clear ${label} sample selection`} onClick={event => {
-        const restore = document.activeElement === event.currentTarget
-        clear()
-        if (restore && event.currentTarget.isConnected && chart.current?.isConnected) chart.current.focus({ preventScroll: true })
-      }}>{bins ? 'Latest' : 'Clear'}</button> : null}
+      {selected !== null ? <button type="button" aria-label={bins ? `Latest ${label} readings` : `Clear ${label} sample selection`} onClick={clear}>{bins ? 'Latest' : 'Clear'}</button> : null}
     </div>
   </div>
 }
