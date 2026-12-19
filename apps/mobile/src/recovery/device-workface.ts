@@ -662,10 +662,10 @@ export class DeviceWorkfaceStore {
   }
 
   private writeText(latest: DeviceWorkface, next: DeviceWorkface, edits: readonly ConversationEdit[]): void {
+    if (latest.conversation === next.conversation) return
     const storage = this.storage(), original = this.durable
     if (this.preparing) this.preparing.text = edits.map(edit => ({ bucket: edit.bucket as TextBucket, key: edit.key, value: edit.next as string ?? null }))
     if (!storage.removeItem || !storage.key || storage.length === undefined || !original || latest.conversation.conflicts !== next.conversation.conflicts) { this.write(next); return }
-    if (latest.conversation === next.conversation) return
     const base = original.index ? undefined : JSON.stringify(original.base)
     const size = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength
     let bytes = original.index?.bytes ?? new TextEncoder().encode(base!).byteLength
@@ -703,7 +703,7 @@ export class DeviceWorkfaceStore {
       if (previous !== raw) storage.setItem(DEVICE_WORKFACE_KEY, raw)
       const index = draftPageIndex(JSON.parse(raw))!
       confirmDraftPublication(storage, index.publication)
-      if (raw === preparing.raw && !index.changes.length) collectDraftGeneration(storage, index)
+      if (!index.changes.length && (raw === preparing.raw || previous !== raw)) collectDraftGeneration(storage, index)
     } } : undefined).then(result => {
       preparing.confirmed?.()
       this.issue = null; this.readUnavailable = false; this.writeUnavailable = false
@@ -1009,12 +1009,12 @@ export class DeviceWorkfaceStore {
   }
   editConversation(edits: ConversationEdit[], recordId: string | null, focusedText = false): Promise<ConversationCommit> {
     const captured = structuredClone(edits)
-    const text = captured.length > 0 && captured.length <= 2 && new Set(captured.map(edit => edit.bucket)).size === captured.length &&
-      captured.every(edit => isTextBucket(edit.bucket) && (edit.next === undefined || typeof edit.next === 'string'))
+    const pageEdits = captured.length <= 2 && new Set(captured.map(edit => edit.bucket)).size === captured.length &&
+      captured.every(edit => isTextBucket(edit.bucket) && (edit.next === undefined || typeof edit.next === 'string')) ? captured : undefined
     const change = (value: DeviceWorkface) => {
-      if (!text) return this.applyConversationEdits(value, captured, recordId)
+      if (!pageEdits) return this.applyConversationEdits(value, captured, recordId)
       let conversation = value.conversation
-      for (const edit of captured) {
+      for (const edit of pageEdits) {
         const bucket = edit.bucket as TextBucket, current = conversation[bucket]?.find(([id]) => id === edit.key)?.[1]
         if (current !== edit.expected && current !== edit.next) return this.applyConversationEdits(value, captured, recordId)
         conversation = this.setText(conversation, bucket, edit.key, edit.next as string | undefined)
@@ -1022,7 +1022,7 @@ export class DeviceWorkfaceStore {
       return { ...value, conversation }
     }
     return this.update(change, recordId, committed => {
-      if (!focusedText || !text) return { recordId: committed.recordId ?? null, conversation: structuredClone(committed.conversation) }
+      if (!focusedText || !pageEdits?.length) return { recordId: committed.recordId ?? null, conversation: structuredClone(committed.conversation) }
       const partial: DraftRecord = { version: 1, drafts: [], attempts: [], responses: [] }
       for (const edit of captured) {
         const bucket = edit.bucket as TextBucket
@@ -1030,7 +1030,7 @@ export class DeviceWorkfaceStore {
       }
       if (committed.conversation.conflicts) partial.conflicts = structuredClone(committed.conversation.conflicts)
       return { recordId: committed.recordId ?? null, conversation: partial }
-    }, undefined, true, text ? captured : undefined)
+    }, undefined, true, pageEdits)
   }
   retainFileUpload(input: MobileFileUpload, expectedRecordId = this.recordIdentity(), expectedUpload?: MobileFileUpload): Promise<void> {
     const upload = parseMobileFileUpload(input)

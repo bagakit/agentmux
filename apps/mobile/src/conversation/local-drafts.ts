@@ -274,12 +274,16 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
     const saved = new Map(durableBaseline.drafts)
     return [...drafts].flatMap(([key, next]) => next === saved.get(key) ? [] : [{ key, expected: saved.get(key), next }])
   }
+  function sameValue(left: ConversationValue | undefined, right: ConversationValue | undefined) {
+    return left === right || typeof left === 'object' && typeof right === 'object' && JSON.stringify(left) === JSON.stringify(right)
+  }
   function changesSince(beforeRecord: DraftRecord, captured: DraftRecord): ConversationEdit[] {
     const edits: ConversationEdit[] = []
     for (const bucket of conversationBuckets) {
       const before = new Map<string, ConversationValue>(beforeRecord[bucket] ?? []), after = new Map<string, ConversationValue>(captured[bucket] ?? [])
       for (const key of new Set([...before.keys(), ...after.keys()])) {
-        if (JSON.stringify(before.get(key)) !== JSON.stringify(after.get(key))) edits.push({ bucket, key, expected: before.get(key), next: after.get(key) })
+        const expected = before.get(key), next = after.get(key)
+        if (!sameValue(expected, next)) edits.push({ bucket, key, expected, next })
       }
     }
     return edits
@@ -291,11 +295,15 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
     const captured = serialize(), revision = ++saveRevision, expectedRecordId = recordId
     const capturedTextEdits = new Map([...textEdits].map(([key, value]) => [key, value.intent]))
     const edits = changesSince(baseline, captured)
-    baseline = captured
-    unconfirmedFullRevision = revision
+    const pendingFull = edits.length === 0 && pendingSaves > 0 ? unconfirmedFullRevision : undefined
+    if (pendingFull === undefined) {
+      baseline = captured
+      unconfirmedFullRevision = revision
+    }
     let operation: Promise<ConversationCommit>
     try { operation = owner.editConversation(edits, recordId) } catch (error) { operation = Promise.reject(error) }
     return acknowledge(operation, revision, expectedRecordId, saved => {
+      if (pendingFull !== undefined && unconfirmedFullRevision === pendingFull && changesSince(captured, saved).length) return false
       // Do not erase edits made while saving. Replace a conflicted attempt object,
       // so its pending callback cannot mistake it for the canonical original.
       const current = serialize()
@@ -308,24 +316,21 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
             if (text && text.acknowledged <= revision) text.acknowledged = revision
             if (text?.intent !== capturedTextEdits.get(bucket + ':' + key)) continue
           }
-          if (JSON.stringify(now.get(key)) !== JSON.stringify(before.get(key))) continue
-          const value = disk.get(key)
+          const local = now.get(key), value = disk.get(key)
+          if (!sameValue(local, before.get(key)) || sameValue(value, local)) continue
           if (isTextBucket(bucket)) {
             if (value === undefined) textValues[bucket].delete(key)
-            else if (value !== now.get(key)) textValues[bucket].set(key, value as string)
+            else textValues[bucket].set(key, value as string)
           } else if (bucket === 'attempts') {
-            if (JSON.stringify(value) === JSON.stringify(now.get(key))) continue
             if (value === undefined) attempts.delete(key)
             else { const intent = value as Omit<PromptAttempt, 'message'>, phase = intent.phase === 'sending' ? 'unknown' : intent.phase; attempts.set(key, { ...intent, phase, message: restoredMessage(phase) }) }
           } else if (bucket === 'questions') {
-            if (JSON.stringify(value) === JSON.stringify(now.get(key))) continue
             if (value === undefined) questions.delete(key)
             else { const intent = value as MobileQuestionReplyAttempt; questions.set(key, { ...intent, phase: intent.phase === 'sending' ? 'unknown' : intent.phase }) }
           } else if (bucket === 'questionDrafts') {
             if (value === undefined) questionDrafts.delete(key)
             else questionDrafts.set(key, value as AgentSessionHistoryQuestionAnswer[])
           } else {
-            if (JSON.stringify(value) === JSON.stringify(now.get(key))) continue
             if (value === undefined) responses.delete(key)
             else { const intent = value as ResponseAttempt, phase = intent.phase === 'sending' ? 'unknown' : intent.phase; responses.set(key, { ...intent, phase, message: restoredMessage(phase, true) }) }
           }
@@ -336,7 +341,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
         durable = withText(durable, text.bucket, text.key, durableBaseline[text.bucket]?.find(([key]) => key === text.key)?.[1])
       }
       durableBaseline = durable
-      if (revision === unconfirmedFullRevision) baseline = durable
+      if (revision === unconfirmedFullRevision || revision === saveRevision) baseline = durable
     }, requirement)
   }
   /** A text edit owns these exact keys, not a snapshot of other input intents. */
@@ -380,7 +385,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
     return { ...record, [bucket]: value === undefined ? others : [...others, [key, value]] }
   }
   function acknowledge(operation: Promise<ConversationCommit>, revision: number, expectedRecordId: string | null,
-    adopt: (saved: DraftRecord) => void, requirement?: 'durable'): Promise<boolean> {
+    adopt: (saved: DraftRecord) => void | false, requirement?: 'durable'): Promise<boolean> {
     pendingSaves++
     return operation.then(committed => {
       if (committed.recordId !== expectedRecordId || owner.recordIdentity() !== expectedRecordId) {
@@ -388,7 +393,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       }
       const saved = committed.conversation
       const currentReceipt = revision >= durableRevision
-      adopt(saved)
+      const adopted = adopt(saved)
       if (currentReceipt) state.conflicts = saved.conflicts ?? []
       durableRevision = Math.max(durableRevision, revision)
       if (revision === unconfirmedFullRevision) unconfirmedFullRevision = undefined
@@ -397,7 +402,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
         state.recordChanged = false
         state.notice = state.conflicts.length ? '另一个页面更新了同一条记录，两份正文都已保留。请核对保留的内容，不会自动重发。' : null
       }
-      return true
+      return adopted !== false || requirement !== 'durable'
     }).catch(error => {
       // Keep the exact original as the next merge baseline when only its synchronous view failed.
       if (error instanceof DeviceProjectionError) {
