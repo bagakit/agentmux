@@ -3854,6 +3854,43 @@ it.each(['unknown', 'revoked'] as const)('retains %s when an approval reply arri
   expect(bridge.mock.calls.filter(([name]) => name === 'context.approve')).toEqual([['context.approve', request]])
 })
 
+it('continues from each confirmed receipt without waiting for the disclosure or approval reply', async () => {
+  await withApprovalDraft(async ({ form, requests }) => {
+    const disclosure = deferred<void>(), approval = deferred<void>()
+    const bridge = vi.mocked(api.userContext.call)
+    const invoke = bridge.getMockImplementation()!
+    bridge.mockImplementation(async (method, input) => {
+      const receipt = await invoke(method, input)
+      if (method === 'context.disclose') await disclosure.promise
+      if (method === 'context.approve') await approval.promise
+      return receipt
+    })
+    await click('Allow disclosure', form())
+    const request = requests('context.disclose')[0] as UserContextParamsMap['context.disclose']
+    await dom.click('.context-lookup summary')
+    await click('Look up receipt')
+    expect(form().textContent).toContain('Disclosure allowed')
+    expect(requests('context.approve')).toEqual([])
+    await click('Approve this message', form())
+    expect(requests('context.approve')).toEqual([request])
+
+    await act(async () => disclosure.reject(new Error('Late disclosure failure')))
+    expect(form().textContent).not.toContain('Late disclosure failure')
+    expect(form().querySelector('fieldset')?.disabled).toBe(true)
+    await click('Approve this message', form())
+    expect(requests('context.approve')).toEqual([request])
+    await click('Look up receipt')
+    expect(form().textContent).toContain('Approved for one send')
+    await click('New message', form())
+    await type('Next message', form().querySelector('textarea')!)
+    await act(async () => approval.resolve())
+    expect(form().querySelector('textarea')?.value).toBe('Next message')
+    expect(form().textContent).not.toContain(request.operationId)
+    expect(requests('context.disclose')).toEqual([request])
+    expect(requests('context.inspect')).toEqual(Array(2).fill({ subscriptionId: request.subscriptionId, operationId: request.operationId }))
+  })
+})
+
 it.each(['before', 'after'])('preserves an approval error when disclosure is reconfirmed %s the write fails', async order => {
   await withApprovalDraft(async ({ form, requests }) => {
     await click('Allow disclosure', form())
@@ -3867,7 +3904,12 @@ it.each(['before', 'after'])('preserves an approval error when disclosure is rec
     bridge.mockReturnValueOnce(approval.promise)
     await click('Approve this message', form())
     const checked = () => act(async () => lookup.resolve({ ...request, status: 'disclosed', messageId: null }))
-    if (order === 'before') await checked()
+    if (order === 'before') {
+      await checked()
+      expect(form().querySelector('fieldset')?.disabled).toBe(true)
+      await click('Approve this message', form())
+      expect(requests('context.approve')).toEqual([request])
+    }
     await act(async () => approval.reject(new Error('Approval offline')))
     if (order === 'after') await checked()
     expect(form().textContent).toContain('Approval offline')
