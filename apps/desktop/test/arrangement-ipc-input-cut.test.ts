@@ -118,6 +118,75 @@ it('creates one arrangement when the same message is confirmed in both views dur
   expect(instance.inner.kernel.input).not.toHaveBeenCalled()
 })
 
+it.each(['thread', 'direct'])('keeps the original %s request after recovery and allows a separately qualified creation', async route => {
+  const instance = await fixture()
+  if (route === 'thread') {
+    const { createAutomationAgentOwner } = await import('../../host/src/automation-owner.js')
+    instance.manager.setAutomationAgentOwner(createAutomationAgentOwner(() => instance.client))
+    instance.manager.setOriginalScheduleSpaceReader(async () => ({ spaceId: 'original-space', zoneId: 'original-zone',
+      expectedResource: { hostId: 'local', workspaceId: 'fixture-workspace', workspacePath: instance.root } }))
+  }
+  const owner = createRendererScheduleApi(bridge.api!.schedule)
+  const draftKey = 'schedule-create:' + JSON.stringify(instance.target)
+  const draft = () => useLauncherState.getState().drafts[draftKey]?.schedule
+  useLauncherState.setState({ drafts: {}, persistenceIssue: null })
+  const reader = vi.spyOn(api.sessions, 'readInputEpoch').mockRejectedValueOnce(Error('Observation failed'))
+    .mockImplementation(bridge.api!.sessions.readInputEpoch)
+  const inspect = vi.spyOn(api.schedule, 'inspect').mockImplementation(owner.inspect)
+  const create = vi.spyOn(api.schedule, 'create').mockImplementation(owner.create)
+  const form = createElement(ScheduleCreateForm, { draftKey, target: instance.target, onReceipt: vi.fn(),
+    initialMessage: 'Message after recovery', defaultTiming: 'afterMs', defaultKind: 'once', embedded: true, reviewDestination: 'Agent' })
+  const submit = '.calendar-schedules__form button[type="submit"]'
+  const button = (label: string) => [...dom.container.querySelectorAll('button')].find(item => item.textContent === label)!
+  await dom.render(form)
+  await dom.click(submit)
+  await act(async () => {
+    dom.container.querySelector<HTMLButtonElement>(submit)!.click()
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce())
+    await expect(create.mock.results[0]!.value).rejects.toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+  })
+  const original = create.mock.calls[0]![0]
+  expect(original.inputEpoch).toBeUndefined()
+  expect(draft()?.pending?.params).toEqual(original)
+  expect(await instance.store.load()).toHaveLength(route === 'thread' ? 0 : 1)
+  await dom.render(null)
+  await useLauncherState.persist.rehydrate()
+  await dom.render(form)
+  await act(async () => {
+    button('Retry original operation').click()
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2))
+    await expect(create.mock.results[1]!.value).rejects.toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+  })
+  expect(create.mock.calls[1]![0]).toEqual(original)
+  expect(reader).toHaveBeenCalledOnce()
+  await act(async () => button('Keep original and edit separately').click())
+  expect(create).toHaveBeenCalledTimes(2)
+  expect(draft()?.pending).toBeUndefined()
+  expect(draft()?.form?.prompt).toBe(original.prompt)
+  await dom.click(submit)
+  expect(create).toHaveBeenCalledTimes(2)
+  await act(async () => {
+    dom.container.querySelector<HTMLButtonElement>(submit)!.click()
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(3))
+    await create.mock.results[2]!.value
+  })
+  const fresh = create.mock.calls[2]![0]
+  expect(fresh.operationId).not.toBe(original.operationId)
+  expect(fresh).toMatchObject({ inputEpoch: instance.cut.inputEpoch, prompt: original.prompt })
+  expect((await instance.store.load()).filter(record => record.status === 'active')).toMatchObject([{ creationOperationId: fresh.operationId }])
+  await dom.render(null)
+  await useLauncherState.persist.rehydrate()
+  await dom.render(form)
+  expect(draft()?.unconfirmedCreations).toEqual([original])
+  await act(async () => {
+    button('Check saved request').click()
+    await inspect.mock.results[0]!.value
+  })
+  expect(inspect).toHaveBeenCalledExactlyOnceWith({ operationId: original.operationId })
+  expect(create).toHaveBeenCalledTimes(3)
+  expect(instance.inner.kernel.input).not.toHaveBeenCalled()
+})
+
 it.each([false, true])('retries the original one-time save after expiry through registered IPC (Host received it %s)', async received => {
   const day = 86_400_000
   let now = 100
