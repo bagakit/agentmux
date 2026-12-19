@@ -1897,11 +1897,16 @@ export function createRendererScheduleApi(preload: AgentMuxPreloadApi['schedule'
     ['create', 'subscribe', 'editOccurrence', 'pause', 'resume', 'cancel'])
 }
 
+export function createRendererGoalApi(preload: AgentMuxPreloadApi['goals']): AgentMuxDesktopApi['goals'] {
+  return { ...preload, execute: request => preload.execute(request).then(unwrapSessionInputOperationResult) }
+}
+
 function requireDesktopApi(): AgentMuxDesktopApi {
   if (!window.agentmux) throw new Error('AgentMux preload API is unavailable')
   const preload: AgentMuxPreloadApi = window.agentmux
   return {
     ...preload,
+    goals: createRendererGoalApi(preload.goals),
     topics: { call: (method, params) => preload.topics.call(method, params).then(unwrapIpcResult) },
     spatial: createRendererSpatialApi(preload.spatial),
     schedule: createRendererScheduleApi(preload.schedule),

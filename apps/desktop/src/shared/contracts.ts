@@ -2706,7 +2706,10 @@ export type IpcResultApi<A> = { [K in keyof A]: A[K] extends (...args: infer P) 
 
 export type ScheduleWrite = 'create' | 'subscribe' | 'editOccurrence' | 'pause' | 'resume' | 'cancel'
 
-export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'schedule' | 'control' | 'sessions' | 'scratch' | 'notebooks' | 'search' | 'browser' | 'hosts' | 'nodePublishing' | 'mesh' | 'hostRoutes' | 'spaceMounts' | 'applications' | 'conversation' | 'landmarks' | 'toolkit' | 'workbenchClose' | 'storageRetention' | 'workbenchRecovery' | 'sourceFiles' | 'automation' | 'userContext' | 'moteGroup' | 'topics' | 'spatial'> & {
+export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'goals' | 'schedule' | 'control' | 'sessions' | 'scratch' | 'notebooks' | 'search' | 'browser' | 'hosts' | 'nodePublishing' | 'mesh' | 'hostRoutes' | 'spaceMounts' | 'applications' | 'conversation' | 'landmarks' | 'toolkit' | 'workbenchClose' | 'storageRetention' | 'workbenchRecovery' | 'sourceFiles' | 'automation' | 'userContext' | 'moteGroup' | 'topics' | 'spatial'> & {
+  goals: Omit<AgentMuxDesktopApi['goals'], 'execute'> & {
+    execute(request: AgentMuxControlRequest): Promise<SessionInputOperationResult<AgentMuxControlResult>>
+  }
   schedule: Omit<AgentMuxDesktopApi['schedule'], ScheduleWrite> & IpcResultApi<Pick<AgentMuxDesktopApi['schedule'], ScheduleWrite>>
   storageRetention: IpcResultApi<AgentMuxDesktopApi['storageRetention']>
   workbenchRecovery: IpcResultApi<AgentMuxDesktopApi['workbenchRecovery']>

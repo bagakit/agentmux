@@ -1668,9 +1668,8 @@ export async function registerIpc(args: {
         { principal: { kind: 'user', id: 'local-user:' + (process.getuid?.() ?? 'current') } })).goal,
       agent: originalDiscussionAgent })
   })
-  handleWithEvent('goals:execute', async (event, request: AgentMuxControlRequest) => {
-    return executeGoal(parseAgentMuxControlRequest(request))
-  })
+  handle('goals:execute', (request: AgentMuxControlRequest) =>
+    sessionInputOperationResult(() => executeGoal(parseAgentMuxControlRequest(request))))
   handleWithEvent('demands:delegation', async (event, method: DesktopGoalDelegationMethod, input: GoalDelegationParamsMap[DesktopGoalDelegationMethod]) => {
     if (!DESKTOP_GOAL_DELEGATION_METHODS.includes(method)) throw new AgentMuxError('This action requires its exact public Goal operation.', 'INVALID_CONTROL_REQUEST')
     const request = parseGoalDelegationParams(method, input)
