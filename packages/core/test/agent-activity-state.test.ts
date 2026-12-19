@@ -111,3 +111,45 @@ it('retains a delayed original end without replacing the newer turn or its live 
   expect(fixture.read().semanticStatus).toEqual(current.semanticStatus)
   expect((await fixture.directory()).retainedTaskCompletedAt).toBeUndefined()
 })
+
+it('projects the previous completion through new work, reads and events without loading history', async () => {
+  const fixture = await activityFixture()
+  const completed = Date.now() - 60_000, working = completed + 1, progress = working + 1
+  await fixture.observe({ state: 'done', recordId: 'done', nativeTurnId: 'original', nativeObservedAt: completed })
+  const history = vi.spyOn(fixture.store, 'loadTimeline')
+  const directory = vi.spyOn(fixture.store, 'readSessionDirectory')
+  await fixture.observe({ state: 'working', recordId: 'start', nativeTurnId: 'next', nativeObservedAt: working })
+  const prior = (await fixture.stored()).activityCommit
+  await fixture.observe({ state: 'working', recordId: 'progress', nativeTurnId: 'next', nativeObservedAt: progress })
+  const expected = { retainedTaskActivityAt: progress, retainedTaskCompletedAt: completed }
+  expect(fixture.sessions.at(-1)).toMatchObject(expected)
+  expect(fixture.read()).toMatchObject({ ...expected, semanticStatus: { state: 'working', stateEnteredAt: working, observedAt: progress } })
+  expect(fixture.read()).not.toHaveProperty('retainedTaskIdle')
+  expect(fixture.read()).not.toHaveProperty('activityCommit')
+  expect(fixture.client.agentSessions()).toMatchObject([expected])
+  expect((await fixture.client.statusAgent(agentSessionId)).session).toMatchObject(expected)
+  expect((await fixture.stored()).activityCommit).toEqual(prior)
+  expect(await fixture.stored()).not.toHaveProperty('retainedTaskCompletedAt')
+  expect(history).not.toHaveBeenCalled()
+  expect(directory).not.toHaveBeenCalled()
+  expect((await fixture.directory()).retainedTaskCompletedAt).toBe(completed)
+})
+
+it.each(['changed', 'ambiguous', 'unknown'] as const)('qualifies retained evidence against the original source on %s', async state => {
+  const fixture = await activityFixture()
+  const nativeObservedAt = Date.now() - 1
+  await fixture.observe({ state: 'done', recordId: 'original', nativeTurnId: 'original', nativeObservedAt })
+  expect(fixture.read().retainedTaskCompletedAt).toBe(nativeObservedAt)
+  await fixture.change(current => {
+    const observedAt = current.updatedAt + 1
+    return { ...current, updatedAt: observedAt,
+      nativeSourceObservation: { run: current.run, observedAt, state, reason: 'current-main-unconfirmed' },
+      ...(state === 'changed' ? { observedNativeHandle: { kind: 'provider' as const, providerId: current.providerId, sessionId: 'other' } } : {}) }
+  })
+  const expected = state === 'unknown' ? nativeObservedAt : undefined
+  const projected = fixture.read()
+  expect(projected.retainedTaskCompletedAt).toBe(expected)
+  expect(projected.retainedTaskActivityAt).toBe(expected)
+  expect((await fixture.directory()).retainedTaskCompletedAt).toBe(expected)
+  expect(projected.nativeHandle).toEqual((await fixture.stored()).nativeHandle)
+})

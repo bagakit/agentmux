@@ -42,6 +42,17 @@ describe('Agent time evidence', () => {
     expect(result.lastActivityAt).toBe(250)
   })
 
+  it('counts the original transcript progress clock only for its working turn', () => {
+    const progress = { state: 'working', source: 'native-transcript', nativeTurnId: 'turn', stateEnteredAt: now - 4, observedAt: now - 1 } as const
+    expect(projectAgentTimelineTimes(target, undefined, progress, now).lastActivityAt).toBe(progress.observedAt)
+    for (const source of ['native-hook', 'native-rpc', 'acp'] as const)
+      expect(projectAgentTimelineTimes(target, undefined, { ...progress, source }, now).lastActivityAt).toBe(progress.stateEnteredAt)
+    for (const status of [{ ...progress, nativeTurnId: undefined }, { ...progress, observedAt: now + 1 }])
+      expect(projectAgentTimelineTimes(target, undefined, status, now).lastActivityAt).toBe(progress.stateEnteredAt)
+    expect(projectAgentTimelineTimes(target, undefined, { ...progress, state: 'done', stateEnteredAt: undefined }, now))
+      .toStrictEqual({ lastActivityAt: null, lastHumanInputAt: undefined })
+  })
+
   it('reports only eligible future task evidence to cached readers', () => {
     const times: number[] = []
     const activity = { state: 'working', source: 'native-hook', aggregateActivityAt: now + 3 } as const
