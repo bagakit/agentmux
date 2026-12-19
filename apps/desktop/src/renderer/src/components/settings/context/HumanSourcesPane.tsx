@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ContextSyncStatus } from '../../ContextSyncStatus'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -14,6 +14,7 @@ import { grantSelection } from './grantReview'
 import { SourceGuide } from './SourceGuide'
 import { SourceAction, SourceHint, SourceHintScope } from './SourceHint'
 import { conversationLabel, ConversationTitle, repeatedNames } from './ContextConversation'
+import { readContext } from '../../../lib/context-observation'
 import { sourceKey } from '../../../lib/context-source'
 import { CollectionRange, SavedSpan, savedSpanLabel } from './CollectionRange'
 import { parseRange, RangeLabel } from './ContextRange'
@@ -279,7 +280,6 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
   // Reuse only a successful selection on this visit. Never retain a token or carry over its policy.
   const [recent, remember] = useState<VerifiedAccount>()
   const [saved, setSaved] = useState(new Map<string, Receipt>())
-  const [staleReceipts, recheck] = useState<Receipt[]>([])
   const [session] = useState(() => sourceSetupDraftSession(api.ui))
   const { draft, issue } = useSyncExternalStore(session.subscribe, session.get)
   useLayoutEffect(() => { if (active) void session.load() }, [active, session])
@@ -333,21 +333,25 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       : { section: 'context-access', humanSources: values })
   }
   const { page, error, reload, update } = useContextRead(active, 'context.sources', after ? { after } : {})
+  const listed = new Map(page?.sources.map(item => [sourceKey(item.source), item]))
+  const pinned = new Set<string>()
+  if (active && (page || error)) for (const [key, entry] of saved) {
+    if (!entry.current || !listed.has(key)) pinned.add(key)
+  }
   // Refresh labels without silently accepting a different retention policy.
   useLayoutEffect(() => {
     if (!page || !active) return
     setSelected(current => {
       let next = current
-      for (const item of page.sources) {
-        const key = sourceKey(item.source)
-        const row = current.get(key)
-        if (!row || row.displayName === item.displayName) continue
+      for (const [key, row] of current) {
+        const item = listed.get(key) ?? saved.get(key)?.current
+        if (!item || row.displayName === item.displayName) continue
         if (next === current) next = new Map(current)
         next.set(key, grantSelection({ ...item, retention: row.retention }))
       }
       return next
     })
-  }, [page, active])
+  }, [page, active, saved])
   // Edits and collection update the same page used for filtering, even if the row unmounts.
   function committed(before: HumanSource, item: HumanSource) {
     const key = sourceKey(item.source)
@@ -364,7 +368,6 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
   }
   function clearReceipts() {
     setSaved(new Map())
-    recheck([])
   }
   // Retire both the pinned receipt and the old list before reactivating row readers.
   useLayoutEffect(() => {
@@ -387,7 +390,7 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
   }, [])
   const visible = new Map<string, HumanSource>()
   if (active) for (const [key, { current }] of saved) if (current) visible.set(key, current)
-  if (active && page) for (const item of page.sources) visible.set(sourceKey(item.source), item)
+  if (active) for (const [key, item] of listed) visible.set(key, item)
   const terms = query.toLowerCase().trim().split(/\s+/u)
   if (query.trim()) for (const [key, { displayName, source }] of visible) {
     const text = [displayName, humanConnectorName(source.adapterId), source.accountId, source.channelId].join(' ').toLowerCase()
@@ -405,25 +408,35 @@ export function HumanSourcesPane({ active, onNavigate, navigationRequest }: Sett
       for (const entry of entries) receipts.set(sourceKey(entry.source), entry)
       return receipts
     })
-    if (inBatch) recheck(entries.filter(entry => !entry.current))
     reload()
   }
-  // A retry may finish on a different visit. Only re-read older confirmations,
-  // never replay their writes or silently adopt a change in retention.
+  // A saved row can be pinned outside the current page. Read it by identity
+  // on entry and reconnect, then only when that source changes.
+  const receipts = useEffectEvent(() => saved)
+  const pinnedKeys = JSON.stringify([...pinned])
   useLayoutEffect(() => {
-    if (!active || !staleReceipts.length) return
-    let retired = false
-    void forSelected(staleReceipts, async entry => {
-      if (retired) return
-      const key = sourceKey(entry.source)
-      let result: Receipt
-      try {
-        result = observedReceipt(entry, await readSavedSource(entry.source))
-      } catch (cause) { result = { ...entry, error: presentError(cause) } }
-      if (!retired) setSaved(previous => previous.get(key) === entry ? new Map(previous).set(key, result) : previous)
+    if (!pinned.size) return
+    const pending = new Set<string>()
+    return readContext(change => {
+      if (change.kind !== 'source' && change.kind !== 'collection') return false
+      const key = sourceKey(change.source)
+      if (!pinned.has(key)) return false
+      pending.add(key)
+      return true
+    }, async (current, full) => {
+      const entries = receipts()
+      await forSelected([...(full ? pinned : pending)], async key => {
+        const entry = entries.get(key)
+        if (!entry || !current()) return
+        let result: Receipt
+        try {
+          result = observedReceipt(entry, await readSavedSource(entry.source))
+        } catch (cause) { result = { ...entry, error: presentError(cause) } }
+        if (current()) setSaved(previous => previous.get(key) === entry ? new Map(previous).set(key, result) : previous)
+      })
+      if (current()) pending.clear()
     })
-    return () => { retired = true }
-  }, [active, staleReceipts])
+  }, [pinnedKeys])
   function changePage(cursor?: ContextSource) {
     clearReceipts()
     filter('')
