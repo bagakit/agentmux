@@ -51,7 +51,7 @@ export type SubscriptionEntryDraft = {
 export type ScheduleDraft = SubscriptionEntryDraft & {
   form?: ScheduleFormDraft | undefined
   /** The exact form claimed at submission. Survives JSON hydration, never sent to the Host. */
-  formOperationId?: string
+  formOperationId?: string | undefined
   subscriptions?: Record<string, SubscriptionEntryDraft>
 }
 export const scheduleOccurrenceDraftKey = (record: Pick<ContinuousProgressLoop, 'hostId' | 'loopId'>) =>

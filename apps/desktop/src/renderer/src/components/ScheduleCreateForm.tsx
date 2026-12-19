@@ -83,8 +83,13 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
   const [keptDraft, setKeptDraft] = useState(false)
   const [notice, setNotice] = useState<string>()
   const [savedArrangement, setSavedArrangement] = useState<{ key: string; record: ContinuousProgressLoop }>()
-  const update = (patch: Partial<ScheduleFormDraft>) => {
-    useLauncherState.getState().setScheduleDraft(draftKey, current => ({ form: { ...(current?.form ?? fallback), ...patch } }))
+  const update = (patch: Partial<ScheduleFormDraft>, defaultDate?: string) => {
+    useLauncherState.getState().setScheduleDraft(draftKey, current => {
+      const form = { ...(current?.form ?? fallback), ...patch }
+      // Replay the gesture against the restored draft. A suggestion is not a date edit.
+      if (defaultDate !== undefined && form.kind === 'once' && form.timing === 'calendar') form.date ??= defaultDate
+      return { form, ...(patch.open === undefined && { formOperationId: undefined }) }
+    })
     if (patch.prompt !== undefined) onMessageChange?.(patch.prompt)
   }
   const chooseTiming = (choice: Pick<ScheduleFormDraft, 'timing'> | Pick<ScheduleFormDraft, 'kind'>) => {
@@ -94,10 +99,10 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
     if (timing !== 'calendar' || kind !== 'once' || date !== undefined) return update(choice)
     try {
       const next = nextCalendarOccurrence({ kind: 'daily', timezone, time, policies: calendarPolicies(fold) }, Date.now())
-      update({ ...choice, date: next === null ? '' : DateTime.fromMillis(next, { zone: timezone }).toISODate()! })
+      update(choice, next === null ? '' : DateTime.fromMillis(next, { zone: timezone }).toISODate()!)
     } catch (error) {
       // Time and zone may still be mid-edit. Leave the date open for manual input.
-      update({ ...choice, date: '' })
+      update(choice, '')
       setNotice(error instanceof Error ? error.message : String(error))
     }
   }
