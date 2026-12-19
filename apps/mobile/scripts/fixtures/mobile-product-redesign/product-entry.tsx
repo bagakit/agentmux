@@ -60,6 +60,9 @@ let releaseComposerReads: (() => void) | null = null
 const composerReads = composerFresh ? new Promise<void>(resolve => { releaseComposerReads = resolve }) : Promise.resolve()
 const densityWorkfacesFixture = new URLSearchParams(location.search).get('density-workfaces') === '1'
 const restoreResponsiveWorkface = responsiveFixture && localStorage.getItem('mobile-product-fixture-initialized') === 'true'
+const restoreGoalDecision = new URLSearchParams(location.search).has('goal-decision') && localStorage.getItem('mobile-product-fixture-initialized') === 'true'
+let releaseDecisionRead: (() => void) | undefined
+const restoredDecisionRead = restoreGoalDecision ? new Promise<void>(resolve => { releaseDecisionRead = resolve }) : undefined
 const calls: Call[] = []
 const record = (method: string, params: unknown = {}) => calls.push({ sequence: calls.length + 1, observedAt: Date.now(), method, params: structuredClone(params) })
 
@@ -200,6 +203,8 @@ const goal: AgentMuxRpcGoal = { id: 'goal-original', title: '把两个想法变�
     checks: [{ criterionId: 'criterion-original', outcome: 'met', note: '已整理步骤、比较依据与需要你决定的地方。', evidence: ['原资料/实验建议.md'] }] } }
 let brandGoalScene = 'nonempty', rejectBrandGoalRead: (() => void) | null = null
 const brandOriginalGoal = structuredClone(goal)
+let decisionGoal: AgentMuxRpcGoal | undefined
+let denyDecision = false
 const densityTitles = ['梳理原始研究资料', '核对本周实验目标', '整理用户反馈证据', '比较两个实现方案', '记录待确认的问题', '准备第一轮小实验', '校准协作任务边界', '归档已验证的结果', '补齐关键反例材料', '检查工作面恢复路径', '汇总跨项目观察', '复核最终交付依据']
 const densityGoals: AgentMuxRpcGoal[] = densityWorkfacesFixture ? densityTitles.map((title, index) => ({
   id: `density-goal-${String(index + 1).padStart(2, '0')}`, title, description: '保留原始依据，核对可验证的下一步。',
@@ -646,6 +651,14 @@ const client = {
       if (inspectFails) throw Error('原生消耗读取暂不可用，原会话仍可使用。')
       return { routeHostId: 'host-original', session: sessions.find(session => session.agentSessionId === (params.target as { agentSessionId: string }).agentSessionId), displayName: { override: '原 Agent', availability: 'observed' } }
     }
+    if (restoredDecisionRead && (method === 'goal.ls' || method === 'goal.inspect')) await restoredDecisionRead
+    if (decisionGoal && !connected && method.startsWith('goal.')) throw new Error('与 Mac 的连接中断。')
+    if (decisionGoal && method === 'goal.ls') return { goals: [structuredClone(decisionGoal)] }
+    if (decisionGoal && method === 'goal.inspect') return { goal: params.goalId === decisionGoal.id ? structuredClone(decisionGoal) : null, goalContinuations: [] }
+    if (decisionGoal && method === 'goal.decision') {
+      if (denyDecision) throw Object.assign(new Error('Device authorization required'), { code: 'CONTROL_PERMISSION_DENIED' })
+      throw new Error('连接在提交期间中断。')
+    }
     if (method === 'goal.discuss' && brandGoalScene === 'ticket') {
       if (calls.filter(item => item.method === method).length === 1) throw Error('Mac 暂未确认核对请求。')
       return { goal, receipt: { mode: 'grounding', route: 'rejected', reason: 'target-unavailable', operationId: params.operationId,
@@ -876,6 +889,13 @@ function Scene() {
       conversationStatusScene = state
       publishClientEvent({ type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' } } as AgentMuxClientEvent)
       refresh(value => value + 1)
+    },
+    setGoalDecisions: (requests: NonNullable<AgentMuxRpcGoal['decisionRequests']>, deny = false) => {
+      denyDecision = deny
+      decisionGoal = { ...brandOriginalGoal, status: 'in_review', title: '确定本周的小实验', supervisorSessionId: result.agentSessionId,
+        grounding: { ...brandOriginalGoal.grounding!, acceptedAt: brandOriginalGoal.updatedAt },
+        decisionRequests: requests, updatedAt: Date.now() }
+      releaseDecisionRead?.()
     },
     setBrandGoalScene: (scene: 'empty' | 'pending' | 'long' | 'ticket') => {
       brandGoalScene = scene
@@ -1199,7 +1219,7 @@ function Scene() {
   } })
   if (connectScene) return <MobileApp key={'connect-' + connectScene.state + String(connectScene.paired)} client={null} connection={connectScene} platform={platform}
     connectionPanel={connectScene.paired === false ? undefined : connectScene.state === 'unavailable' ? <><p>请核对 Mac 的连接与授权，修复后重新检查。</p><button type="button">重新检查连接</button></> : <p>连接会自动恢复。Mac 和手机保持在同一局域网即可。</p>} />
-  const app = <MobileApp key={densityMount} restoreWorkface={attachmentDraftFixture || restoreResponsiveWorkface || composerFixture || exactFirstReadFixture || moteGroupsFixture || pendingDeliveryFixture || mailboxCurrentObservationFixture || agentOperationDetailsFixture} client={unconfirmedClient ? null : alternateReload ? alternateReloadClient : client} connection={connected ? { state: 'connected', message: '已连接原 Host', ...(conversationStatusScene === 'parallel' ? { issue: '原连接观察暂未确认 [CONNECTION_OBSERVATION_FAILED]' } : {}) } : { state: 'disconnected', message: '连接中断；原工作面与草稿保留。' }} platform={platform} webObservation={webUpdateScene ? webUpdateObservation : null} />
+  const app = <MobileApp key={densityMount} restoreWorkface={restoreGoalDecision || attachmentDraftFixture || restoreResponsiveWorkface || composerFixture || exactFirstReadFixture || moteGroupsFixture || pendingDeliveryFixture || mailboxCurrentObservationFixture || agentOperationDetailsFixture} client={unconfirmedClient ? null : alternateReload ? alternateReloadClient : client} connection={connected ? { state: 'connected', message: '已连接原 Host', ...(conversationStatusScene === 'parallel' ? { issue: '原连接观察暂未确认 [CONNECTION_OBSERVATION_FAILED]' } : {}) } : { state: 'disconnected', message: '连接中断；原工作面与草稿保留。' }} platform={platform} webObservation={webUpdateScene ? webUpdateObservation : null} />
   return webUpdateScene ? <MobileWebUpdateSafetyProvider verifyConnection={verifyWebUpdateConnection}>{app}{topicReloadFixture && <TopicReloadUpdateControl />}</MobileWebUpdateSafetyProvider> : app
 }
 createRoot(document.getElementById('root')!).render(<Scene />)

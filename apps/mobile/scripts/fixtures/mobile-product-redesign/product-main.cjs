@@ -620,8 +620,8 @@ app.whenReady().then(async () => {
     await require('./web-update.cjs')({ win, read, until, resize, tap, button, capture, result, evidence })
     result.passed = true; return
   }
-  if (mode === 'goal-review') {
-    await require('./goal-review.cjs')({ win, read, until, resize, tap, button, capture, openGoal, result })
+  if (mode === 'goal-review' || mode === 'goal-decision') {
+    await require(`./${mode}.cjs`)({ win, read, until, resize, tap, button, capture, openGoal, result })
     result.passed = true; return
   }
   if (mode === 'goal-recovery') {
