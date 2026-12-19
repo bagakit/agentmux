@@ -242,11 +242,11 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
     else db.prepare('DELETE FROM captured_input_pending WHERE session_id=? AND record_id=?').run(id, recordId)
   } else if (previous?.inputOrigin) db.prepare('DELETE FROM captured_input_pending WHERE session_id=? AND record_id=?').run(id, recordId)
   const itemJson = encodeCapturedDirectoryItem(db, id, stream.epoch, item);
-  const body = preparing ? itemJson : encodeCapturedBody(item, itemJson, itemRevision)
   // Free eligible overflow pages before allocating the replacement. The original
   // write transaction rolls the retirement back if the replacement cannot commit.
   const retire = head && retirementAfter !== undefined && head.sequence > retirementAfter &&
     canRetireCapturedVersion(db, id, stream, head)
+  const body = preparing ? itemJson : encodeCapturedBody(item, itemJson, itemRevision, retire ? db : undefined)
   if (retire) {
     db.prepare("UPDATE captured_record_versions SET item_json='null' WHERE session_id=? AND epoch=? AND sequence=?")
       .run(id, stream.epoch, head.sequence);

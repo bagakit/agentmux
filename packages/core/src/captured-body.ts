@@ -23,19 +23,28 @@ function checksum(bytes: Uint8Array, revision: string) {
   return crc32(bytes, crc32(revision))
 }
 
-export function encodeCapturedBody(item: AgentTimelineItem, json: string, revision: string): string | Buffer {
+export function encodeCapturedBody(item: AgentTimelineItem, json: string, revision: string, retiringIn?: DatabaseSync): string | Buffer {
   const message = item.kind === 'assistant_message' || item.kind === 'system_message'
   if (item.inputOrigin || (!message && item.kind !== 'tool_call')) return json
   // Older readers rebuild order through json_array(REAL created_at), which
   // can round to 15 significant digits. Keep larger integer times in JSON.
   if (item.createdAt >= 1_000_000_000_000_000) return json
   const bytes = Buffer.byteLength(json)
-  // Don't spend an extra index entry and compression work on a small inline value.
-  if (bytes < 2048 || bytes > maxFrameBytes) return json
+  // When replacing a tool body the old version header also remains on disk.
+  // Count keys repeated in the new row. For a small append the extra frame
+  // index write costs more than keeping the original JSON inline.
+  if (bytes > maxFrameBytes) return json
+  if (bytes < 2048) {
+    if (!retiringIn || item.kind !== 'tool_call') return json
+    const keys = Buffer.byteLength(item.id) + Buffer.byteLength(item.agentSessionId) + Buffer.byteLength(revision)
+    if (bytes + keys < 2048) return json
+  }
   if (message && (!item.content || item.source === 'user' || Object.keys(item).some(key => !messageFields.has(key)))) return json
   try {
     const payload = zstdCompressSync(json, frameOptions)
     if (payload.length + 512 >= bytes) return json
+    // A small replacement must never require a new table in a full legacy database.
+    if (bytes < 2048 && retiringIn && !hasCapturedFrames(retiringIn)) return json
     const frame = Buffer.allocUnsafe(4 + payload.length)
     frame.writeUInt32LE(checksum(payload, revision))
     frame.set(payload, 4)
