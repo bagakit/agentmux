@@ -22,6 +22,7 @@
 - **版本。** 迟到消息、编辑和撤回按入库顺序分配新序号。替换后的旧内容保留在本机，旧序号不能再点读为当前版本。撤回留下空内容标记，重放不能复活。相同版本重读可原位补齐缺失的展示字段，计入写入数，不覆盖原文、不另分配序号或回投 Hook。
 - **附件清单。** 本人全文重读可补齐同一原件的部分附件清单。若新清单缺少旧键，只有连接器能根据同一份存档正文和实际留存的提及名称离线重算、且结果与新清单一致时才纠正。`UserContextChannel.resourceKeys` 不读取原资源，不依赖展示或旧清单。无法核对的冲突保留原记录。取件仍核对当前来源、原版本、留存和原生键。
 - **留存。** 同源元数据策略即使在个人采集停用后也限制个人、共享及事件检测的新写入。连接器可以在内存中识别原生提及，入库只留下基础标识、类型、时间和版本信息。撤回也执行相同裁剪，保留删除标记，省略新取得的回复和话题关系。切换策略不追删旧内容。共享采集再次确认已存的相同原件时可以沿用。授权读全文不能补出从未留存的正文。
+- **编辑与回读。** [Settings](../../../apps/desktop/src/renderer/src/components/settings/context/ContextHome.tsx) 按窗口持有授权、审批和规则编辑状态。单项与批量用[同一请求构造](../../../apps/desktop/src/renderer/src/components/settings/context/grantRequest.ts)保留已发请求。[写入协调](../../../apps/desktop/src/renderer/src/components/settings/context/grantReview.ts)只跟踪未决操作和受影响的清单。[清单读取](../../../apps/desktop/src/renderer/src/components/settings/context/useDeliveryPage.ts)分开提供最近显示的行与本次核实的结果。接收回执只更新同一行的接收版本，撤销确认移除原行，权限与后续动作仍由 Host 据原订阅判断。
 - **共享清单。** [ContextStore.sharing](../../../apps/host/src/context/store.ts) 按未撤销的授权分页，关联个人设置、读取上限、规则和最近一条日历记录。未建个人来源、接收已暂停或 Home 暂不可用的授权仍在。查询走来源和授权索引，不读正文、不枚举平台会话、不唤醒 Home。接收状态见[暂停与恢复接收](mote.md#暂停与恢复接收)，投递需看[执行回执](mote.md#区分认领接纳与完成)。
 
 ## 采集进度与恢复
@@ -63,6 +64,8 @@
 
 [ContextStore](../../../apps/host/src/context/store.ts) 在 `user-context.sqlite` 保存来源、渠道信号、订阅、事件与操作。打开时核对数据库身份文件、库内身份和 schema 版本。已用库缺失、替换或身份冲突时报告未确认，不初始化空库。
 
-[Host 的 Context 恢复源](../../../apps/host/src/context/storage-recovery.ts) 只覆盖该库、身份文件和 `mote-schedule-threads.sqlite`。跨库捕获可有缺口，还原只填补缺失目标。**从备份补回缺失的 Context 库**时，`disableRecoveredContextAuthority` 在发布前停用个人采集、将留存改为元数据、关闭订阅与规则并取消尚未提交的批次。用户须重新确认采集和授权。正常重启沿用原库，不执行这一步。
+[首次建库和旧库升级](../../../apps/host/src/context/storage-identity.ts)分两次提交。先把原文件标识、初始阶段和新库身份写入同一个 SQLite 文件，再排他发布对应身份文件，最后将正式身份和业务表一起提交。中断后，只有原文件的创建记录与当前阶段一致才可按原身份继续。临时文件、复制的半成品和已用库的缺件都不能用来签发新身份。备份必须核对数据库和身份文件，未完成的创建记录不能作为完整备份。
+
+[Host 的 Context 恢复源](../../../apps/host/src/context/storage-recovery.ts) 只覆盖该库、身份文件和 `mote-schedule-threads.sqlite`。跨库捕获可有缺口，还原只填补缺失目标。**从备份补回缺失的 Context 库**时，`disableRecoveredContextAuthority` 在发布前停用个人采集、将留存改为元数据、关闭订阅与规则并取消尚未提交的批次。用户须重新确认采集和授权。准备还原时先在私有副本停用旧授权，Core 记录处理后文件的摘要。发布后若回执丢失，同一操作可识别已写入的库并继续补齐匹配的身份文件。正常重启沿用原库，不执行这一步。
 
 默认无固定配额。部署指定 `quotaBytes` 时，`inspectStorage()` 按 SQLite 主库已分配页报告空间、空闲页与超限状态。`runContextPage` 在事务内核对写入后的大小，超限则回滚普通新事实和进度，保留未决游标并报告问题。仍可保存撤回，空页可推进。暂停、恢复、撤权、批准、认领、投递回执和已阅等控制写不受限制。`compactStorage()` 只压缩库。撤订只使授权失效，删除历史事实需独立的已审留存策略。
