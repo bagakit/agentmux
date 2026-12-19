@@ -195,7 +195,7 @@ Runs 列表由准确 Host／Run 引用关联原 Session，展示既有 Agent 名
 
 Toolkit 是用户可自行扩展的工具集：每个工具配置脚本、图标与交互动作，hover 能看执行结果与动作，配置和操作也能通过 CLI 完成；Agent 任务与定时执行属于目标范围，交付前不显示为可用能力。Settings 的唯一普通入口位于左侧功能导航末端，使用同一设置导航 owner；打开或再次点击收起既有设置面，不改变当前工作面选中状态、原输入或工作面。Toolkit 仍与左侧功能区分开，位于右侧 utilities group，默认由右向左增长，Performance 位于右端工具位；快捷键帮助与状态提醒留在右侧、位于 Toolkit 左侧。Settings 不留第二个右侧入口；不把设置开合伪装成主工作面选中。摆放方向不改变文字方向、原焦点、原生 Tab / Shift+Tab 与输入语义，不新增排序配置、registry 或 RTL 文本。UI 与 CLI 使用同一配置、执行与结果 owner；普通工具的保存与加载触发沿下文统一自动运行合同，只读查看不隐含执行或开启定时任务，声明后的可见求值沿下文[《Toolkit 展示时求值》](#toolkit-展示时求值)，显式 TUI 模式的加载启动沿[《TUI Toolkit》](#tui-toolkit)。未交付触发能力须明确其实际范围。
 
-设置中的 Toolkit 直接提供 Performance、Mobile connection、Agent observation、[Automation](#automation-设置分组) 和 Custom。前三项分别管理自己的显示偏好，底栏配置动作直达对应页面。Custom 只管理用户脚本、TUI 和本地包，跨页保留原编辑对象和未保存内容。Automation 沿用原管理窗与执行入口，不注册为脚本。`toolkit ls` 发现公开 Toolkit 服务提供的 Performance、Phone connection、Agent observation 和用户工具。Agent observation 通过 `toolkit inspect builtin:agent-observation` 和 `toolkit watch builtin:agent-observation` 提供本机输出汇总，配置归[底栏指标](#toolkit-底栏指标)。
+设置中的 Toolkit 直接提供 Performance、Mobile connection、Agent observation、[Automation](#automation-设置分组) 和 Custom。前三项分别管理自己的显示偏好，底栏配置动作直达对应页面。公开设置导航从同一目录枚举页面，前三项与 Custom 分别使用 `toolkit-performance`、`toolkit-mobile`、`toolkit-observation`、`toolkit-custom`。分组名不再充当页面地址。Custom 只管理用户脚本、TUI 和本地包，跨页保留原编辑对象和未保存内容。Automation 沿用原管理窗与执行入口，不注册为脚本。`toolkit ls` 发现公开 Toolkit 服务提供的 Performance、Phone connection、Agent observation 和用户工具。Agent observation 通过 `toolkit inspect builtin:agent-observation` 和 `toolkit watch builtin:agent-observation` 提供本机输出汇总，配置归[底栏指标](#toolkit-底栏指标)。
 
 Performance 的工具 ID 为 `performance`。脚本随产品发布并可查看，内置身份与脚本内容由产品维护。公开 `toolkit` 和桌面面板复用同一脚本执行与回执，面板指标只来自该观察结果。官方脚本消费[原始指标](#资源观察诊断与释放)。工具启用、指标和入口样式可配置，浮窗可切换显示布局。
 
