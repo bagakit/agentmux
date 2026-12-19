@@ -18,7 +18,6 @@ export interface AutomationPreview {
   id: string
   action: AutomationBatchAction
   items: readonly { row: Row; ready: boolean; reason?: string | undefined }[]
-  expiresAt: number
 }
 export interface AutomationReceipt {
   id: string

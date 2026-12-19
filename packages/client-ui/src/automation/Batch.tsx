@@ -237,13 +237,7 @@ export function Batch({
               <Button
                 variant="primary"
                 disabled={busy || !ready}
-                onClick={() => {
-                  if (Date.now() >= plan.expiresAt) {
-                    setProblem(t('Preview expired. Review the selection again.', '预览已过期，请重新检查选择。'))
-                    return
-                  }
-                  void transact(async () => ({ kind: 'receipt', receipt: await controller.apply(plan) }), plan.id)
-                }}
+                onClick={() => void transact(async () => ({ kind: 'receipt', receipt: await controller.apply(plan) }), plan.id)}
               >
                 {label(plan.action)} · {ready}
               </Button>

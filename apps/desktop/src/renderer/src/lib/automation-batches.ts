@@ -200,10 +200,9 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
         group.selected.push({ ...original, excluded })
         return { row, ready: false, reason: exclusions[excluded] }
       })
-      return { result, group, expiresAt: group.request ? plan!.expiresAt : Infinity }
+      return { result, group }
     }))
-    const result: AutomationPreview = { id, action, items: prepared.flatMap(g => g.result),
-      expiresAt: Math.min(...prepared.map(g => g.expiresAt)) }
+    const result: AutomationPreview = { id, action, items: prepared.flatMap(entry => entry.result) }
     plans.set(result, { id, action, groups: prepared.map(g => g.group) })
     return result
   }
@@ -243,6 +242,7 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
         const code = codeOf(error)
         const step = apply ? 'Submission' : 'Receipt check'
         issue = code === 'RUNTIME_OWNER_MISMATCH' ? exclusions['host-changed']
+          : apply && code === 'CONTROL_REQUEST_CONFLICT' ? 'Preview expired or selection changed. Check the original batch before reviewing again.'
           : code === 'CONTROL_PERMISSION_DENIED' ? step + ' permission denied. Check access on the original Host.'
           : code === 'CONTROL_PROTOCOL_ERROR' ? step + ' returned a mismatched receipt.'
           : step + ' unavailable. Check the original request when the Host reconnects.'
@@ -296,7 +296,7 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: (
     preview,
     async apply(plan) {
       const batch = plans.get(plan)
-      if (!batch?.groups.some(group => group.request) || plan.expiresAt <= Date.now()) throw undispatched('Preview unavailable or expired. Preview again.')
+      if (!batch?.groups.some(group => group.request)) throw undispatched('Preview unavailable. Preview again.')
       plans.delete(plan)
       const retired = new Map<string, string>()
       const persist = serial.then(async () => {
