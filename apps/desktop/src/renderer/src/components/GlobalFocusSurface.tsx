@@ -530,9 +530,10 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     ? filterLanes.filter(lane => lane.workspaceId === currentSurface.workspaceId
       && lane.hostId === config?.workspaces.find(workspace => workspace.id === currentSurface.workspaceId)?.hostId
       && lane.topicId === (tabs[currentReference!.tabId]?.topicId ?? null)).map(lane => lane.id) : [])
-  const currentLanes = currentContext ? (lanesByContext.get(focusTopicContextKey(currentContext.hostId, currentContext.id)) ?? []).filter(lane =>
-    placements.get(focusTopicContextKey(currentContext.hostId, currentContext.id))?.locations.status === 'confirmed' &&
-    placements.get(focusTopicContextKey(currentContext.hostId, currentContext.id))!.locations.occurrences.some(occurrence =>
+  const currentContextKey = currentContext ? focusTopicContextKey(currentContext.hostId, currentContext.id) : undefined
+  const locations = currentContextKey ? placements.get(currentContextKey)?.locations : undefined
+  const currentLanes = currentContextKey && locations?.status === 'confirmed' ? (lanesByContext.get(currentContextKey) ?? []).filter(lane =>
+    locations.occurrences.some(occurrence =>
       occurrence.display.workspaceId === lane.workspaceId && occurrence.display.workspaceId === currentReference?.displayWorkspaceId &&
       occurrence.display.groupId === currentReference.groupId && occurrence.display.tabId === currentReference.tabId && occurrence.display.regionId === currentReference.regionId)) : []
   const currentLaneId = currentContext ? currentLanes.length === 1 ? currentLanes[0]!.id : null
@@ -985,7 +986,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         <FocusSavedHistory catalogue={catalogue} visible={taskScanVisible && documentActive}><div className="focus-project-board">
           <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-project-board__live" onClickCapture={rememberFocusCardPlacement} data-empty={!hasBoardLanes && !leadingResults || undefined}>
             {hasBoardLanes || leadingResults ? <FocusProjectLanes resourceMenus pinnedFirst={projectOrder.pinnedFirst} onLaunch={openProjectLauncher} renderDiscussion={(lane, slot) => <FocusGroupDiscussion lane={lane} contexts={filterContexts} selection={deriveSelection} origin={slot.origin} active={slot.active && visible && documentActive} container={slot.container} />} quietLanes={quietLanes} protectedLanes={protectedLanes} forceExpanded={filtering} revealedLaneIds={revealedLaneIds} leading={leadingResults} visible={visible && documentActive} origins={laneOrigins} lanes={boardLanes} boardHistory={boardHistory} revealHistory={Boolean(trimmedQuery)} onRead={readProjectHistory} selectedProjectKey={filters.projects.length === 1 ? filters.projects[0]!.id : 'all'} currentLaneId={displayedCurrentLaneId} revealRequestId={agentReveal?.pending ? agentReveal.requestId : undefined} onSelect={key => setFilters(value => ({ ...value, projects: [{ id: key, name: projectOptions.find(option => option.id === key)?.name ?? key }] }))} renderLane={laneRows} rowsRef={boardRowsRef}
-              onOpenDelivery={openOriginalAgent}
+              currentContextKey={currentContextKey} onOpenDelivery={openOriginalAgent}
               rowsOverlay={boardActive && (cardRelations?.edges.length || !list && selectedCreationKey && filteredIds.has(selectedCreationKey))
                 ? <FocusCardRelations list={list} /> : null} /> : null}
             {filtered.length === 0 && filteredRetainedProjects.length === 0 && sortedCoordination.length === 0 ? <p className="focus-project-lanes__empty">
