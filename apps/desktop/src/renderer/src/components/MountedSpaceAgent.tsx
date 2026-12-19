@@ -390,11 +390,12 @@ export function SpaceMemberWorkface({
       </div> : null}
     </div></div>
     <SourceComposerRecovery target={target} tabId={sourceTabId} surfaceRef={recoveryRef} />
+    {/* The queue owns its fixed condition read. This view releases its member handle when the terminal hides. */}
     <div className="agent-input-stack" data-input-surface={mode}><AgentSessionComposer sessionId={ownerKey}
       {...(original && session?.kind === 'agent' && session.processState === 'running' ? {
         onOpenTerminal: () => useAppStore.getState().setViewMode(ownerKey, 'terminal', { focus: false })
       } : {})}
-      source={{ target, project, viewMode: mode, ...(session ? { session } : {}), ...(original ? { refresh: () => original.surface.call('read', {}) } : {}),
+      source={{ target, project, viewMode: mode, ...(session ? { session } : {}),
         ...(inputReading ? { inputReading } : {}), ...(originalMail ? { originalMail } : {}), ...(retainImage ? { retainImage } : {}), onRefreshTools: onRefreshSource }} {...(session?.label === undefined ? {} : { tabName: session.label })} pendingLayout={pendingLayout} visible={visible} /></div>
   </div></LoadedConversationProseScope>
 }

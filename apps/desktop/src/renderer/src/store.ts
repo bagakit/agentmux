@@ -1265,7 +1265,6 @@ function originalInputRoute(entry: Pick<AgentSteerQueueEntry, 'originalMember' |
 type MemberQueueReader = {
   target: SpaceMountMemberTarget
   current(): SessionSnapshot | undefined
-  refresh?(): Promise<SessionSnapshot>
 }
 const memberQueueReaders = new Map<string, Set<MemberQueueReader>>()
 
@@ -1339,14 +1338,8 @@ function steerSession(state: Pick<AppState, 'sessions'>, owner: string, entry?: 
     entry.directInputControl && sessionOwnsControl(session, entry.directInputControl) ? session : undefined
 }
 
-async function refreshSteerSession(owner: string, entry: AgentSteerQueueEntry, control: AgentSessionControl) {
-  const member = entry.originalMember
-  if (!member) return api.sessions.refresh(control)
-  const reader = memberQueueReader(owner, member)
-  if (reader?.refresh) return reader.refresh()
-  const surface = await api.spaceMounts.member(member, () => {})
-  try { return await surface.call('read', {}) }
-  finally { await surface.dispose() }
+function refreshSteerSession(entry: AgentSteerQueueEntry, control: AgentSessionControl) {
+  return entry.originalMember ? api.spaceMounts.call('readMember', entry.originalMember) : api.sessions.refresh(control)
 }
 
 function matchesResumeInputReceipt(control: AgentSessionControl, entry: AgentSteerQueueEntry, receipt: NonNullable<AgentSteerQueueEntry['resumeInputReceipt']>) {
@@ -17290,7 +17283,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               // Queue tails bind only as they reach dispatch. The public refresh reads Core's
               // admission identity; activity status and timeline receipts cannot replace it.
               deliveryAttempt.stage = 'condition-refresh'
-              const fresh = await refreshSteerSession(sessionId, entry, session.control)
+              const fresh = await refreshSteerSession(entry, session.control)
               if (fresh.kind !== 'agent' || fresh.hostId !== attemptHostId || fresh.control.hostId !== attemptHostId ||
                 fresh.control.agentSessionId !== attemptSessionId || fresh.control.run.runId !== pending.runId) throw new Error(
                 'The original Session binding changed before message preparation. Your message is kept without dispatch.')
@@ -17371,7 +17364,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               await submitWithPreparationRetry({ agentSessionId: attemptSessionId, runId: attemptRunId!, operationId: entry.operationId,
                 explicit: explicitAttempt && pending.execution === 'immediate', signal: retryCall.signal, current: currentRetryIntent,
                 refresh: async () => {
-                  const fresh = await refreshSteerSession(sessionId, entry, retryTarget.control)
+                  const fresh = await refreshSteerSession(entry, retryTarget.control)
                   return fresh.kind === 'agent' && fresh.processState === 'running' && !fresh.pendingInteraction &&
                     fresh.hostId === attemptHostId && fresh.control.hostId === attemptHostId && fresh.control.agentSessionId === attemptSessionId &&
                     fresh.control.run.runId === condition.expectedRun.runId && fresh.promptSubmissionPredecessor === condition.afterSubmissionId

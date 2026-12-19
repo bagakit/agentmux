@@ -312,7 +312,7 @@ export function AgentSessionComposer({
   mailboxOrigin?: OpenHttpLinkOrigin | undefined
   resultReview?: ((onNavigate: () => void) => ReactNode) | undefined
   /** Foreign execution facts and locator; drafts and queues still use sessionId as their canonical owner. */
-  source?: { target: SpaceMountMemberTarget; project?: ReturnType<typeof memberComposerProject>; viewMode?: SessionViewMode; session?: SessionSnapshot | undefined; refresh?: () => Promise<SessionSnapshot>; inputReading?: ComposerInputReading | undefined; originalMail?: import('../lib/use-session-messages').SessionMailReading | undefined; retainImage?: ComposerImageRetention | undefined; onRefreshTools?: (() => void) | undefined } | undefined
+  source?: { target: SpaceMountMemberTarget; project?: ReturnType<typeof memberComposerProject>; viewMode?: SessionViewMode; session?: SessionSnapshot | undefined; inputReading?: ComposerInputReading | undefined; originalMail?: import('../lib/use-session-messages').SessionMailReading | undefined; retainImage?: ComposerImageRetention | undefined; onRefreshTools?: (() => void) | undefined } | undefined
   visible?: boolean
   /** Activity's reader visibility for a projected Pane. A selected Mote Composer lives outside that reader. */
   projectedReaderVisible?: boolean | undefined
@@ -409,9 +409,8 @@ export function AgentSessionComposer({
   const observeMember = Boolean(source && (visible || memberQueueNeedsObservation(queuedEntries, source.target)))
   useEffect(() => {
     if (!source || !observeMember) return
-    return observeMemberQueue(ownerKey, { target: source.target, current: () => currentSourceSession.current,
-      ...(source.refresh ? { refresh: source.refresh } : {}) })
-  }, [ownerKey, memberKey, observeMember, source?.refresh])
+    return observeMemberQueue(ownerKey, { target: source.target, current: () => currentSourceSession.current })
+  }, [ownerKey, memberKey, observeMember])
   const memberCompletion = memberSession?.status.state === 'done' ? memberSession.status.observedAt : undefined
   useEffect(() => {
     if (!source || !observeMember || memberSession?.processState !== 'running' || memberSession.pendingInteraction ||

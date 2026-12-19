@@ -94,6 +94,7 @@ export function sourceAgentLocations(catalog: AgentMuxSpaceCatalog, runtimeId: s
   return { runtimeId, locations }
 }
 export type SpaceMountMethods = {
+  readMember: { input: SpaceMountMemberTarget; result: import('./contracts').SessionSnapshot }
   projectTerminal: { input: import('./project-terminal.js').ProjectTerminalIntent; result: { operationId: string; runId: string } }
   resources: { input: { hostId: string }; result: SpaceMountResources }
   folderAppearance: {

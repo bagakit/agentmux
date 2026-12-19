@@ -1,4 +1,4 @@
-import { parseSpaceMemberRoute } from '@agentmux/core/space-member-codec'
+import { parseSpaceMemberRoute, parseSpaceMemberTarget } from '@agentmux/core/space-member-codec'
 import { spaceMountMemberCallHasReceipt } from '../shared/space-mount'
 import { outpostInventoryView } from '@agentmux/core/executor-contract'
 import { parseHostRouteAgentTarget } from '@agentmux/core/host-route'
@@ -76,6 +76,14 @@ export function registerSpaceMountIpc(ports: {
       catch (cause) { if (obtained) return obtained; throw cause }
     }
     return await reads.read(event.sender, token, async signal => {
+    if (method === 'readMember') {
+      const p = fields(value, ['hostId', 'target'])
+      if (!ports.config) throw new Error('The original App configuration owner is unavailable for this member presentation.')
+      // A queue condition read has its own lifetime and needs no event stream or terminal attachment.
+      const member = await ports.runtime.openMountedSpaceMember({ hostId: host(p.hostId), target: parseSpaceMemberTarget(p.target) }, ports.config(), () => {}, signal)
+      try { return await member.call('read', {}, signal) }
+      finally { await member.dispose() }
+    }
     if (method === 'folderAppearance' && ports.runtime.spaceFolderAppearance) {
       const p = fields(value, ['hostId', 'reference', 'resourceHostId', 'repoPath', 'workspaceId', 'expectedRuntimeId'])
       const hostId = host(p.hostId), repoPath = host(p.repoPath)
