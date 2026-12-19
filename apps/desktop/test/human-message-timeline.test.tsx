@@ -1820,3 +1820,58 @@ it('stops an unfinished topic check while hidden and reconciles once on return',
   expect(topicReads()).toEqual([undefined, 41, undefined, undefined, 141])
   expect(messages('.hi-thread')[0]).toBe('edited reply-21')
 })
+
+it('keeps the located thread mounted and reconciles only collection progress shown to the reader', async () => {
+  const events = [row('reply', 9, { parentId: 'original' }), row('original', 8)]
+  history.mockImplementation(async () => ({ source, events: [...events], next: null }))
+  const render = (n: number, collecting = true) => dom.render(<MessageTimeline item={{ ...item, revision: 'step' + n }}
+    collected={!collecting} collecting={collecting} readingRevision={collecting ? 'step1' : undefined} />)
+  await render(1)
+  await dom.click('.hi-open-archive')
+  await dom.click('.hi-archive-results .hi-show-chat')
+  await dom.click('.hi-context-reader .hi-quote')
+  const topic = thread()
+  expect(topic).not.toBeNull()
+  for (let n = 2; n <= 25; ++n) await render(n)
+  expect(history).toHaveBeenCalledTimes(3)
+  await render(26, false)
+  expect(history.mock.calls.map(([request]) => request.anchor)).toEqual([undefined, undefined, 9, 9])
+  expect(thread()).toBe(topic)
+  expect(messages('.hi-context-reader .hi-thread')).toContain('message original')
+})
+
+it('retries a temporary location failure but retires an invalid version and checks the original results', async () => {
+  const page = { source, events: [row('original', 9)], next: null }
+  history.mockResolvedValueOnce(page).mockResolvedValueOnce(page).mockResolvedValueOnce(page)
+    .mockRejectedValueOnce(Error('Connection interrupted'))
+    .mockRejectedValueOnce(Object.assign(Error('No longer current'), { code: 'INVALID_CONTROL_REQUEST' }))
+    .mockResolvedValueOnce({ source, events: [row('replacement', 10)], next: null })
+  await renderArchive(0)
+  await dom.click('.hi-open-archive')
+  await dom.click('.hi-archive-results .hi-show-chat')
+  await renderArchive(1)
+  expect(messages('.hi-context-reader')).toContain('message original')
+  await dom.click('.hi-context-reader [role=alert] button')
+  expect(messages('.hi-context-reader')).toEqual([])
+  expect(dom.container.querySelector('.hi-context-reader')?.textContent).toContain('Refresh saved results')
+  await dom.click('.hi-context-reader .hi-search-summary button')
+  expect(messages(archiveResults)).toEqual(['message replacement'])
+  expect(history.mock.calls.map(([request]) => request.anchor)).toEqual([undefined, undefined, 9, 9, 9, undefined])
+})
+
+it('lets the same result open after a rejected location and a temporary check failure', async () => {
+  const page = { source, events: [row('original', 9)], next: null }
+  history.mockResolvedValueOnce(page).mockResolvedValueOnce(page)
+    .mockRejectedValueOnce(Object.assign(Error('Unsupported location'), { code: 'INVALID_CONTROL_REQUEST' }))
+    .mockRejectedValueOnce(Error('Check interrupted')).mockResolvedValue(page)
+  await renderArchive(0)
+  await dom.click('.hi-open-archive')
+  await dom.click('.hi-archive-results .hi-show-chat')
+  await dom.click('.hi-context-reader .hi-search-summary button')
+  expect(archiveStatus()).toContain('Check interrupted')
+  expect(messages(archiveResults)).toEqual(['message original'])
+  await dom.click(archiveAction)
+  await dom.click('.hi-archive-results .hi-show-chat')
+  expect(messages('.hi-context-reader')).toEqual(['message original'])
+  expect(history.mock.calls.map(([request]) => request.anchor)).toEqual([undefined, undefined, 9, undefined, undefined, 9])
+})
