@@ -5,6 +5,7 @@ import { getAmuxProtocolTemplate } from '@agentmux/core/amux-protocol'
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
 import { focusTaskHandoffNote, parseFocusHandoffNote } from '@agentmux/core/focus-task-guidance'
 import { chooseField } from './helpers/selection-field'
+import { conversationRevision } from '@agentmux/core/conversation'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import type { MoteDialogueRead, MoteDialoguePage } from '@agentmux/core/mote-dialogue'
@@ -1217,7 +1218,13 @@ it('Focus replies pair only the exact turns, compare, revisit, then follow up on
 it('Focus replies derive a cited summary through an existing Agent and resolve only original numbered sources', async () => {
   const { inspect } = await replyFixture()
   await waitReplies(() => expect(document.querySelector('.focus-replies')?.textContent).toContain('2 of 2 replied'))
+  const initialRound = useAppStore.getState().focusQueryRounds[0]!
+  const locations = initialRound.recipients.map((item, index) => ({ index, location: item.reply }))
+  const originalKey = JSON.stringify(['reply-summary', initialRound.id, conversationRevision(locations)])
+  const draftKey = 'focus-task-prompt:' + JSON.stringify([originalKey, 'reply-summary'])
+  await act(async () => { useLauncherState.getState().setDraft(draftKey, 'prompt', 'Earlier draft') })
   await click('.focus-replies__actions button:last-child')
+  expect(document.querySelector<HTMLTextAreaElement>('.material-form textarea')!.value).toBe('Earlier draft')
   expect(document.querySelector('.reply-material')?.textContent).toContain('Evidence from core-first')
   expect(existingField()).toBeTruthy()
   await chooseField(existingField(), JSON.stringify(['local', 'core-second']))
@@ -1340,6 +1347,22 @@ it('Derive inputs distinguish two replies by one author, preserve drafts and rej
   expect(output).toContain('My comparison')
   expect(output).toContain('Unrelated later turn')
   expect(output).not.toContain('Evidence from core-other')
+  // The same two records can also be opened via the conversation entry. They remain separate evidence but share one author.
+  const current = useAppStore.getState().focusQueryRounds[0]!
+  await click('[aria-label="Close replies"]')
+  const recipients = current.summary!.inputs.map(input => ({ agent: input.agent, receipt: 'Check conversation' as const,
+    ...(input.kind === 'excerpt' ? { reply: input.location } : {}) }))
+  await act(async () => useAppStore.setState({ focusQueryRounds: [{ ...current, recipients, materialOnly: true }] }))
+  await click('[aria-label="Query history"]')
+  await waitReplies(() => expect(document.querySelectorAll('.focus-replies li input')).toHaveLength(2))
+  await click('.focus-replies li:first-child input')
+  await click('.focus-replies li:nth-child(2) input')
+  await click('.focus-replies__actions button:nth-child(3)')
+  expect(document.querySelector('.focus-replies__actions button')?.textContent).toContain('Send to 1')
+  await editQuery(document.querySelector<HTMLTextAreaElement>('.focus-replies textarea')!, 'Follow up once')
+  await click('.focus-replies__actions button')
+  expect(useAppStore.getState().agentSteerQueues.first?.filter(item => item.text === 'Follow up once')).toHaveLength(1)
+  expect(useAppStore.getState().focusQueryRounds[0]?.recipients).toHaveLength(1)
 }, 20000)
 
 it('Derive inputs grant reading only for an explicitly added reference in a mixed action', async () => {
