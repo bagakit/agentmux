@@ -9,7 +9,7 @@ import { getAmuxProtocolTemplate } from '../../../packages/core/src/amux-protoco
 import { AgentMuxRpcDispatcher } from '../../../packages/core/src/public-rpc-wire.js'
 import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
-import { fixture, person, ref, source, target } from './helpers/context-heartbeat.js'
+import { fixture, other, person, ref, source, target } from './helpers/context-heartbeat.js'
 
 it('routes personal matches and private Main excerpts through distinct original Unix callers', async () => {
   const registry = await rpcOwnerFixture(['private'])
@@ -137,6 +137,89 @@ it('refuses a stale batch member without discarding its independent peer', async
   } finally { await registry.close() }
 })
 
+it('admits two protected batch members under one Main and checks both grant revisions together', async () => {
+  const registry = await rpcOwnerFixture(['private'])
+  const sample = fixture()
+  const second = {subscriptionId:'second'}
+  try {
+    await sample.grant()
+    await sample.grant(second.subscriptionId,'independent')
+    sample.batch('original')
+    await sample.sync()
+    await sample.host.owner.call('context.sync',second,person)
+    const service = new AgentMuxRpcService({coreClients:registry.coreClients,userContext:sample.host.owner})
+    const caller = registry.credentials
+    const batch = () => new AgentMuxRpcDispatcher(service).receive([
+      {jsonrpc:'2.0',id:1,method:'context.resolve',params:{...ref,sequence:1,caller}},
+      {jsonrpc:'2.0',id:2,method:'context.events',params:{...second,withContext:true,caller}}
+    ],{transport:'unix',signal:new AbortController().signal,stream:false,afterResponse:[],
+      send:vi.fn(),activate:vi.fn(),cancel:async()=>false})
+    sample.assertOwnAgent.mockClear()
+    sample.assertOwnAgent.mockImplementation(async () => {
+      if (sample.assertOwnAgent.mock.calls.length === 3) {
+        await sample.host.owner.call('context.delivery',{...ref,target,receiving:false,expectedRevision:0},person)
+        await sample.host.owner.call('context.delivery',{...ref,target,receiving:true,expectedRevision:1},person)
+      }
+    })
+    expect(await batch()).toMatchObject([{id:1,error:expect.any(Object)},{id:2,result:{contexts:[{...second,sequence:2}]}}])
+    expect(sample.assertOwnAgent).toHaveBeenCalledTimes(3)
+    expect(await batch()).toMatchObject([{id:1,result:{...ref,sequence:1}},{id:2,result:{contexts:[{...second,sequence:2}]}}])
+  } finally { await registry.close() }
+})
+
+it('retains an independent Home when another role loses delivery during the final batch check', async () => {
+  const registry = await rpcOwnerFixture(['private'])
+  const sample = fixture()
+  const second = {subscriptionId:'second'}
+  try {
+    await sample.grant()
+    await sample.grant(second.subscriptionId,source.channelId,other)
+    sample.batch('original')
+    await sample.sync()
+    const service = new AgentMuxRpcService({coreClients:registry.coreClients,userContext:sample.host.owner})
+    const caller = registry.credentials
+    const batch = () => new AgentMuxRpcDispatcher(service).receive([ref,second].map((input,index) =>
+      ({jsonrpc:'2.0',id:index,method:'context.resolve',params:{...input,sequence:1,caller}})),
+      {transport:'unix',signal:new AbortController().signal,stream:false,afterResponse:[],
+        send:vi.fn(),activate:vi.fn(),cancel:async()=>false})
+    expect(await batch()).toMatchObject([{id:0,result:ref},{id:1,result:second}])
+    sample.assertOwnAgent.mockClear()
+    sample.assertOwnAgent.mockImplementation(async () => {
+      if (sample.assertOwnAgent.mock.calls.length === 4)
+        await sample.host.owner.call('context.delivery',{...ref,target,receiving:false,expectedRevision:0},person)
+    })
+    expect(await batch()).toMatchObject([{id:0,error:expect.any(Object)},{id:1,result:second}])
+  } finally { await registry.close() }
+})
+
+it.each([0,1])('rechecks the original Runtime only for fenced batch member %i', async fenced => {
+  const registry = await rpcOwnerFixture(['private'])
+  const sample = fixture()
+  try {
+    await sample.grant()
+    sample.batch('original')
+    await sample.sync()
+    let finished = 0
+    const service = new AgentMuxRpcService({coreClients:registry.coreClients,userContext:sample.host.owner,
+      hostedRuntime: () => ({ assertFence() { if (finished === 2) throw Error('Original Runtime changed') } }) as never })
+    const original = service.call.bind(service)
+    vi.spyOn(service,'call').mockImplementation(async (method, params, context) => {
+      const response = await original(method,params,context)
+      finished++
+      return response
+    })
+    const caller = registry.credentials
+    const runtimeFence = {runtimeId:'original',ownerInstanceId:'first'}
+    const requests = [0,1].map(id => ({jsonrpc:'2.0',id,method:'context.resolve',
+      params:{...ref,sequence:1,caller,...(id === fenced && {runtimeFence})}}))
+    const response = await new AgentMuxRpcDispatcher(service).receive(requests,
+      {transport:'unix',signal:new AbortController().signal,stream:false,afterResponse:[],
+        send:vi.fn(),activate:vi.fn(),cancel:async()=>false})
+    expect(finished).toBe(2)
+    expect(response).toMatchObject(requests.map(({id}) => id === fenced ? {id,error:expect.any(Object)} : {id,result:ref}))
+  } finally { await registry.close() }
+})
+
 it('checks the original role, private audience and delivery revision after the Host finishes a read', async () => {
   const registry = await rpcOwnerFixture(['private'])
   const sample = fixture()
@@ -173,6 +256,23 @@ it('checks the original role, private audience and delivery revision after the H
       await expect(point()).rejects.toThrow()
       expect((await point()).items[0]?.text).toBe('private body')
       expect(sample.collect).toHaveBeenCalledOnce()
+      const summary = {subscriptionId:'summary'}
+      await owner.call('context.subscribe',{...summary,source,target:other,userId:'local',scope:{read:'summary'}},person)
+      const readSummary = () => main.call('context.events',{...summary,withContext:true})
+      expect((await readSummary()).events[0]?.text).toBe('private body')
+      const update = async (deleted: boolean) => {
+        sample.collect.mockResolvedValueOnce({cursor:deleted?'withdrawn':'restricted',more:false,events:[
+          {id:'original',kind:'text',senderId:'sender',at:1,text:deleted?'':'private body',
+            ...(deleted ? {deleted:true} : {mentions:[]})}
+        ]})
+        await sample.sync()
+      }
+      beforeReply = () => update(false)
+      await expect(readSummary()).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+      expect((await readSummary()).contexts?.[0]?.items[0]?.state).toBe('withheld')
+      beforeReply = () => update(true)
+      await expect(point()).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
+      expect((await page()).contexts?.[0]?.items[0]?.state).toBe('withdrawn')
     } finally { main.dispose() }
   } finally {
     await server.stop()
