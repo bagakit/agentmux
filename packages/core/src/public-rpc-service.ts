@@ -1095,7 +1095,9 @@ export class AgentMuxRpcService {
     if (!found?.item) throw new AgentMuxError('The saved derived action is unavailable on this endpoint. Nothing was started.', 'CONTROL_UNAVAILABLE')
     const action = { id: actionId, ...parseAgentDerivedActionFields(found.item.value) }
     const route = agentDeriveRoutes(agentDeriveDefinition(action), 1).find(item => item.target === 'new-agent' || item.target === 'native-fork')
-    if (!route) throw new AgentMuxError('This action requires multiple source Agents. agent open --derive accepts one source.', 'INVALID_DERIVED_ACTION')
+    if (!route) throw new AgentMuxError(action.sourceCount === 'multiple'
+      ? 'This action requires multiple source Agents. agent open --derive accepts one source.'
+      : 'The saved input conditions exclude one conversation reference. Choose matching inputs in Derive.', 'INVALID_DERIVED_ACTION')
     const owner = await this.owner(source.agentSessionId, true, caller?.hostId)
     const session = owner.session
     const { content: _shorthand, ...rest } = params as Record<string, unknown>
