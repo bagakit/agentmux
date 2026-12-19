@@ -160,7 +160,7 @@ amux --endpoint '<complete returned URL, including fragment>' device hello --nam
 amux --endpoint '<complete returned URL, including fragment>' agent ls
 ```
 
-The returned gateway offer is an RPC/CLI link. It does not promise a Mobile page
+A separately hosted [Mobile HTTPS client](../../apps/mobile/README.md) also accepts the complete gateway link. The Relay does not serve a Mobile page
 or create a saved Desktop Host/Launcher entry. Default `device link` still reads
 the independent local mobile carrier. The gateway publisher token admits a
 route; the original Host's client-key pins admit encrypted devices; the original
