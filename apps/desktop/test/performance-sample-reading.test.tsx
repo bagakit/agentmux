@@ -126,6 +126,24 @@ it('exposes original null samples without zero filling or joining the source gap
   expect(api.toolkit.stop).not.toHaveBeenCalled()
 })
 
+it('keeps a break in both views after closing and reopening a paused reader', async () => {
+  const count = snapshot.trend.length
+  await click('[data-performance-observation-toggle]')
+  await click('[data-toolkit-close]')
+  await click(trigger)
+  snapshot = structuredClone(snapshot)
+  append(snapshot, 3)
+  await click('[data-performance-observation-toggle]')
+  await update(value => append(value))
+  await click(resourcesTab)
+  const lines = (root: Element) => Array.from(root.querySelectorAll('.performance-trend__line'),
+    path => path.getAttribute('d')!.match(/[ML]/g)?.length)
+  expect(lines(chart())).toEqual([Math.min(57, count), 2])
+  expect(lines(node('[aria-label="App CPU history"]'))).toEqual(lines(chart()))
+  expect(lines(chart('Resident memory'))).toEqual(lines(chart()))
+  expect(api.toolkit.observe).toHaveBeenCalledTimes(2)
+})
+
 it('lets the focused chart consume one Escape, leaves IME untouched, then closes through its original floating owner', async () => {
   await key('Home')
   const composing = await key('Escape', 'CPU', true)

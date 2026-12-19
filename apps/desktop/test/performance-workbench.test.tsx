@@ -78,6 +78,31 @@ it('starts with a scoped overview and exposes the original resource owners only 
   expect(api.performance.captureScene).not.toHaveBeenCalled(); expect(api.performance.captureHeapSnapshot).not.toHaveBeenCalled()
 })
 
+it('reads both measurements at a retained peak without attributing current groups to that point', async () => {
+  const value = snapshot()
+  const sample = (observedAt: number, appCpuPercent: number | null, appRssKib: number | null) =>
+    ({ observedAt, appCpuPercent, appRssKib })
+  value.trend = [sample(1, 48, 103), sample(2, 13, 473), sample(3, 48, 201), sample(4, null, 115)]
+  await render(value)
+  const details = () => Array.from(document.querySelectorAll('.performance-live .performance-trend-detail > span'), item => item.textContent)
+  const latest = node('.performance-live .performance-metric__value').textContent
+  const peak = node<HTMLButtonElement>('[aria-label="Inspect App CPU peak"]')
+  await act(async () => { node('[aria-label="App CPU history"]').focus() })
+  expect(peak.isConnected).toBe(true)
+  await act(async () => { peak.focus(); peak.click() })
+  expect(details()).toEqual(['48%', '201 KiB'])
+  expect(document.querySelectorAll('.performance-live .performance-trend__cursor')).toHaveLength(2)
+  expect(node('.performance-live .performance-metric__value').textContent).toBe(latest)
+  await click('[aria-label="Clear App CPU sample selection"]')
+  await click('.performance-live [aria-label="Inspect Resident memory peak"]')
+  expect(details()).toEqual(['13%', '473 KiB'])
+  const chart = node('.performance-live [aria-label="Resident memory history"]')
+  await act(async () => { chart.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })) })
+  expect(details()).toEqual(['Unavailable', '115 KiB'])
+  await click('.performance-live [aria-label="Clear Resident memory sample selection"]')
+  expect(details()).toEqual(['3 readings', '4 readings'])
+})
+
 it('names independent CPU and memory leaders only from positive, current app samples', async () => {
   const value = snapshot(), source = value.observation!.app, app = source.data!
   const leaders = () => Array.from(document.querySelectorAll('.performance-live-metric .performance-metric__leader'), item => item.textContent)
@@ -163,7 +188,7 @@ it('leads with measured App trends and keeps unavailable samples honest', async 
   missing.observation!.app = { state: 'unavailable', data: null, observedAt: missing.observedAt!, lastSuccessAt: missing.observation!.app.lastSuccessAt, reason: 'Original App source unavailable' }
   missing.trend = missing.trend.map(point => ({ ...point, appCpuPercent: null, appRssKib: null }))
   await render(missing)
-  expect([...document.querySelectorAll('.performance-live-metric > strong')].map(item => item.textContent)).toEqual(['—', '—'])
+  expect([...document.querySelectorAll('.performance-live-metric .performance-metric__value')].map(item => item.textContent)).toEqual(['—', '—'])
   expect(document.querySelectorAll('.performance-live .performance-trend__line')).toHaveLength(0)
   expect(document.querySelectorAll('.performance-live .performance-trend__latest')).toHaveLength(0)
   expect([...document.querySelectorAll('.performance-live .performance-trend > text')].map(item => item.textContent)).toEqual(['History unavailable', 'History unavailable'])

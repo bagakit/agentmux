@@ -37,6 +37,19 @@ beforeEach(() => {
   vi.spyOn(api.toolkit, 'observe')
 })
 
+it('opens tracked Runs at the top even after reading a different resource scope', async () => {
+  await render()
+  await click(tab('resources'))
+  await click('[data-settings-target="runtime"]')
+  const body = node('.performance-body')
+  await act(async () => { body.scrollTop = 180; body.dispatchEvent(new Event('scroll', { bubbles: true })) })
+  await click(tab('reclaim'))
+  await click('.performance-reclaim-agents button')
+  expect(document.activeElement).toBe(node(tab('resources')))
+  expect(node('[data-settings-target="runs"]').getAttribute('aria-pressed')).toBe('true')
+  expect(body.scrollTop).toBe(0)
+})
+
 it('reads cache once per visible entry without cleanup or another metrics observer', async () => {
   await render(); expect(api.browser.listTargets).not.toHaveBeenCalled()
   await click(tab('reclaim')); expect(api.browser.listTargets).toHaveBeenCalledTimes(1)
