@@ -148,12 +148,19 @@ export function searchHistory(db: DatabaseSync, input: Search, project: Project)
   const current = db.prepare(`SELECT native,data FROM ${visibility(undefined,true).table} WHERE source=? AND seq=?`)
   const match = matcher(input,project)
   const items: Hit[] = []
-  let checked = 0, skipped = 0
+  let checked = 0, skipped = 0, unpositioned = 0
   let last: Candidate | undefined
-  while (heads.length && checked < scanLimit && items.length < (input.limit ?? 10)) {
+  while (heads.length && checked + unpositioned < scanLimit && items.length < (input.limit ?? 10)) {
     const candidate = take()
-    last = candidate
     const { channel, at, sequence } = candidate
+    if (!Number.isSafeInteger(at) || at < 0 || !Number.isSafeInteger(sequence) || sequence < 1) {
+      unpositioned++
+      continue
+    }
+    last = candidate
+    checked += unpositioned + 1
+    skipped += unpositioned
+    unpositioned = 0
     const row = current.get(channel.source,sequence)!
     try {
       const event = parseContextSignal(JSON.parse(String(row.data)))
@@ -163,7 +170,12 @@ export function searchHistory(db: DatabaseSync, input: Search, project: Project)
         items.push(hit)
       } else if (hit === null) skipped++
     } catch { skipped++ }
-    checked++
+  }
+  if (!heads.length) {
+    checked += unpositioned
+    skipped += unpositioned
+  } else if (!last) {
+    throw new AgentMuxError('No valid search position on this page. Narrow the saved sources or sent range and retry.', 'CONTROL_UNAVAILABLE')
   }
   const next = heads.length && last ? { at: last.at, sequence: last.sequence, revision: revision(last) } : null
   return { items, checked, ...(skipped && { skipped }), sourceCount, next }
