@@ -90,13 +90,16 @@ function candidates(db: DatabaseSync, input: Search) {
   const headLimit = scanLimit + 1 + (input.cursor ? 1 : 0)
   function advance(channel: Channel, before?: Position) {
     const { source } = channel
-    const same = before && tied.get({ source, at: before.at, sequence: before.sequence })
-    const start = input.range?.from ?? 0
-    if (!same && before?.at === start) return
-    const row = same ?? earlier.get({ source, start,
+    const atStart = before?.at === (input.range?.from ?? 0)
+    let row = before && tied.get({ source, at: before.at, sequence: before.sequence })
+    if (!row && !atStart) row = earlier.get({ source, start: input.range?.from ?? -1,
       end: before?.at ?? input.range?.to ?? Number.MAX_SAFE_INTEGER + 1 })
+    if (!input.range && (atStart || row?.at === 0)) {
+      const undated = tied.get({ source, at: -1, sequence: before?.at === 0 ? before.sequence : Number.MAX_SAFE_INTEGER })
+      if (undated && (!row || Number(undated.seq) > Number(row.seq))) row = undated
+    }
     if (!row) return
-    const at = Number(row.at), sequence = Number(row.seq)
+    const at = row.at === -1 ? 0 : Number(row.at), sequence = Number(row.seq)
     const tail = heads[headLimit - 1]
     if (tail && (at < tail.at || at === tail.at && sequence <= tail.sequence)) return
     const index = heads.findIndex(head => head.at < at || head.at === at && head.sequence < sequence)
