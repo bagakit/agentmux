@@ -35,8 +35,18 @@ async function privateEntry() {
     }))
     window.on('focus', () => { focusedEver = true; observe() })
     window.webContents.on('did-finish-load', observe)
+    process.on('message', async request => {
+      if (request === 'quit') return app.quit()
+      const { id, method, params } = request
+      try {
+        const target = window.webContents
+        assert.equal(target.getOSProcessId(), request.rendererPid)
+        if (!target.debugger.isAttached()) target.debugger.attach()
+        const result = await target.debugger.sendCommand(method, params)
+        process.send({ id, result })
+      } catch (error) { process.send({ id, error: error.message }) }
+    })
   })
-  process.on('message', message => { if (message === 'quit') app.quit() })
   const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url)))
   await import(new URL('../../' + manifest.main, import.meta.url))
 }

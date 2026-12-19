@@ -10,7 +10,7 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { listProbeProcesses, stopProbeProcesses } from './probe-process.mjs'
-import { connectCdp, preparePrivateNotesIsolation } from './fixtures/settings-cli/desktop.mjs'
+import { preparePrivateNotesIsolation } from './fixtures/settings-cli/desktop.mjs'
 
 const buildPath = process.env.AGENTMUX_PREPARED_RESUME_BUILD_RECEIPT
 assert.ok(buildPath, 'Use verify-workbench-persistence-restart --prepared-resume')
@@ -50,7 +50,7 @@ const originalReply = 'PRIVATE_NATIVE_CONTEXT_ACK ' + randomUUID()
 const store = new AgentMuxFileAgentSessionStore(join(userData, 'agent-sessions.json'))
 const canonical = () => store.readMetadata(id)
 const progress = async stage => { report.phases.push(stage); (report.phaseRequests ??= []).push({ stage, count: requests.length }); await writeFile(receiptPath, JSON.stringify(report, null, 2)); console.log('private_resume_stage=' + stage) }
-const requests = [], children = new Set(), connections = new Set(), cleanup = {}, report = { schema: 'agentmux.prepared-resume-restart.v1', passed: false, userRunTouched: false, buildReceipt: buildPath, phases: [] }
+const requests = [], children = new Set(), cleanup = {}, report = { schema: 'agentmux.prepared-resume-restart.v1', passed: false, userRunTouched: false, buildReceipt: buildPath, phases: [] }
 let failure, backendFailure, daemon, client, rpc, hosted, host, hostClosed, first, second, nativeRun, originalNative, daemonClosed
 const delay = ms => new Promise(done => setTimeout(done, ms))
 async function observeSystem(label, read) {
@@ -143,7 +143,22 @@ async function birth(pid) {
   try { const { stdout } = await exec('/bin/ps', ['-p', String(pid), '-o', 'pid=,pgid=,lstart=']); const fields = stdout.trim().split(/\s+/); return fields.length >= 7 ? { pid: Number(fields[0]), group: Number(fields[1]), born: fields.slice(2).join(' ') } : null }
   catch (error) { if (error.code === 1 && !error.stdout?.trim()) return null; throw error }
 }
-const cdpConnect = url => connectCdp(url, connections)
+function windowDriver(child, rendererPid) {
+  async function call(method, params) {
+    const id = randomUUID()
+    const response = once(child, 'message', { signal: AbortSignal.timeout(12_000) })
+    child.send({ id, rendererPid, method, params })
+    const [reply] = await response
+    assert.equal(reply.id, id)
+    if (reply.error) throw new Error(reply.error)
+    return reply.result
+  }
+  return { call, async evaluate(expression) {
+    const reply = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+    if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text)
+    return reply.result.value
+  } }
+}
 async function launch(label) {
   const ready = join(root, label + '-ready.json'), windowFile = join(windowDirectory, 'window-' + label + '.json')
   const env = { ...process.env, AGENTMUX_DESKTOP_READY_FILE: ready, AGENTMUX_PRIVATE_WINDOW: windowFile, AGENTMUX_DESKTOP_RECOVERY_REPORT: join(root, label + '-recovery.json') }
@@ -153,7 +168,7 @@ async function launch(label) {
     assert.equal(sha(await readFile(join(desktop, 'out', entry))), build.compiled['apps/desktop/out/' + entry])
   }
   assert.deepEqual(await birth(host.pid), host.probeBirth)
-  const child = spawn(require('electron'), [join(desktop, 'out/main/private-launch.mjs'), '--remote-debugging-port=0', '--user-data-dir=' + userData],
+  const child = spawn(require('electron'), [join(desktop, 'out/main/private-launch.mjs'), '--user-data-dir=' + userData],
     { cwd: desktop, detached: true, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] })
   children.add(child)
   child.probeClosed = new Promise(done => child.once('close', done)); child.once('exit', () => { child.stdout.destroy(); child.stderr.destroy() })
@@ -161,16 +176,19 @@ async function launch(label) {
   const startedAt = Date.now(), observation = { label, pid: child.pid, birth: child.probeBirth, startedAt, stdout: '', stderr: '' }
   report.appStarts ??= []; report.appStarts.push(observation)
   child.stdout.on('data', bytes => { observation.stdout = (observation.stdout + bytes).slice(-32768) })
-  let stderr = '', debuggerUrl
-  child.stderr.on('data', bytes => { stderr = (stderr + bytes).slice(-32768); observation.stderr = stderr; debuggerUrl ??= /DevTools listening on (ws:\/\/\S+)/.exec(stderr)?.[1] })
-  const alive = () => { if (child.exitCode !== null || child.signalCode !== null) throw new Error('Private Desktop exited: ' + stderr) }
-  const endpoint = new URL(await until(label + ' debugger', () => { alive(); return debuggerUrl }))
+  child.stderr.on('data', bytes => { observation.stderr = (observation.stderr + bytes).slice(-32768) })
+  const alive = () => { if (child.exitCode !== null || child.signalCode !== null) throw new Error('Private Desktop exited: ' + observation.stderr) }
   const renderer = pathToFileURL(join(desktop, 'out/renderer/index.html')).href
-  const target = await until(label + ' Renderer', async () => {
+  const window = await until(label + ' original workbench window', async () => {
     alive()
-    return (await (await fetch('http://' + endpoint.host + '/json/list')).json()).find(item => item.type === 'page' && item.url.split('?')[0] === renderer)
+    try { return JSON.parse(await readFile(windowFile, 'utf8')) }
+    catch (error) { if (error.code === 'ENOENT') return false; throw error }
   })
-  const cdp = await cdpConnect(target.webSocketDebuggerUrl)
+  assert.equal(window.pid, child.pid); assert.deepEqual(window.paths, paths)
+  assert.equal(window.url.split('?')[0], renderer)
+  observation.renderer = await birth(window.rendererPid)
+  assert.ok(observation.renderer && observation.renderer.pid !== child.pid)
+  const cdp = windowDriver(child, window.rendererPid)
   observation.beforeVirtualFocus = await cdp.evaluate('({ready:document.readyState,visibility:document.visibilityState,focused:document.hasFocus()})')
   await cdp.call('Emulation.setFocusEmulationEnabled', { enabled: true })
   observation.afterVirtualFocus = await cdp.evaluate('new Promise(resolve => requestAnimationFrame(() => resolve({ready:document.readyState,visibility:document.visibilityState,focused:document.hasFocus(),frameObserved:true})))')
@@ -181,24 +199,9 @@ async function launch(label) {
     observation.failedAfterMs = Date.now() - startedAt; observation.exitCode = child.exitCode; observation.signalCode = child.signalCode
     observation.readyFile = await readFile(ready, 'utf8').catch(readError => ({ code: readError.code }))
     observation.crashLog = await readFile(join(userData, 'crash-log.ndjson'), 'utf8').catch(readError => ({ code: readError.code }))
-    observation.debuggerUrl = debuggerUrl
-    if (debuggerUrl) {
-      let diagnostic
-      try {
-        const url = new URL(debuggerUrl), targets = await (await fetch('http://' + url.host + '/json/list', { signal: AbortSignal.timeout(5000) })).json()
-        observation.targets = targets.map(target => ({ type: target.type, url: target.url }))
-        const target = targets.find(target => target.type === 'page')
-        if (target) { diagnostic = await cdpConnect(target.webSocketDebuggerUrl); observation.page = await diagnostic.evaluate('({ready:document.readyState,url:location.href,text:document.body?.innerText.slice(0,12000)})') }
-      } catch (diagnosticError) { observation.diagnosticError = diagnosticError.message }
-      finally { diagnostic?.close() }
-    }
-    cdp.close(); throw error
+    observation.page = await cdp.evaluate('document.body.innerText.slice(0,12000)').catch(() => null)
+    throw error
   }
-  const window = JSON.parse(await readFile(windowFile, 'utf8'))
-  assert.equal(window.pid, child.pid); assert.deepEqual(window.paths, paths)
-  assert.equal(window.url.split('?')[0], renderer)
-  observation.renderer = await birth(window.rendererPid)
-  assert.ok(observation.renderer && observation.renderer.pid !== child.pid)
   observation.recovery = JSON.parse(await readFile(env.AGENTMUX_DESKTOP_RECOVERY_REPORT, 'utf8'))
   assert.equal(observation.recovery.pid, child.pid)
   assert.equal(observation.recovery.userData, userData)
@@ -218,7 +221,7 @@ async function launch(label) {
 }
 async function stopApp(app) {
   if (!app) return
-  app.cdp?.close(); const child = app.child ?? app
+  const child = app.child ?? app
   if (app.observation) {
     assert.deepEqual(await birth(child.pid), child.probeBirth)
     child.send('quit')
@@ -485,7 +488,6 @@ finally {
     if (originalNative?.transcriptPath) report.nativeProtocol = (await readFile(originalNative.transcriptPath, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line))
       .filter(row => row.type === 'event_msg' || row.type === 'response_item' && row.payload?.role === 'user' || row.type === 'turn_context')
   } catch (error) { report.protocolObservationError = { code: error.code, detail: error.detail, message: error.message } }
-  for (const connection of connections) connection.close()
   for (const child of [...children]) try { await stopApp(child) } catch (error) { errors.push(error.message) }
   try { await hosted?.dispose() } catch (error) { errors.push(error.message) }
   try { await rpc?.dispose() } catch (error) { errors.push(error.message) }
