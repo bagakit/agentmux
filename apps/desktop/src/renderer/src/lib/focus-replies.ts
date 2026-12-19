@@ -1,4 +1,4 @@
-import { conversationPromptReply, rereadConversationReply, conversationRevision, projectConversationWindow, type ConversationItemRef } from '@agentmux/core/conversation'
+import { publicFinalReplyText, conversationItemRef, conversationPromptReply, rereadConversationReply, conversationRevision, projectConversationWindow, type ConversationItemRef } from '@agentmux/core/conversation'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { readTemporaryConversation } from '@agentmux/client-ui/read-conversation-frame'
 import { useAppStore } from '../store'
@@ -59,6 +59,7 @@ export async function openOriginalReply(agent: SelectedFocusAgent, sources: read
 /** Reads never drive the input queue. Mounted readers must keep their original scoped port. */
 export async function readQueryReply(item: QueryRecipient, sources: readonly FocusContext[], signal: AbortSignal): Promise<Reading> {
   const { input, agent } = item
+  if (!input && item.reply) return (await readMaterialReplies(agent, sources, signal, item.reply))[0] ?? { state: 'unavailable' }
   if (!input || !agent.sid) return { state: item.receipt === 'Not queued' ? 'not-queued' : 'unknown' }
   const { sid, contextId, hostId, source } = agent
   const state = useAppStore.getState()
@@ -104,4 +105,29 @@ export async function readQueryReply(item: QueryRecipient, sources: readonly Foc
   const entry = useAppStore.getState().agentSteerQueues[owner]?.find(e => e.operationId === input.operationId)
   if (entry && !entry.archived && !entry.error && !entry.inputReceipt) return { state: 'queued' }
   return { state: 'unknown' }
+}
+
+/** A user-initiated picker or a single version check. Neither installs a subscription. */
+export async function readMaterialReplies(agent: SelectedFocusAgent, sources: readonly FocusContext[], signal: AbortSignal,
+  location?: ReplyLocation): Promise<Answer[]> {
+  const { sid, hostId, source } = agent
+  if (!sid) return []
+  const access = originalAccess(agent, sources)
+  const port = source ? access?.conversationPort : api.conversation
+  const reference = source ? access?.conversationReference : { hostId, agentSessionId: sid }
+  if (!port || !reference || reference.agentSessionId !== sid) return []
+  const snapshot = await readTemporaryConversation(port, { ...reference, background: true, limit: 48, maxBytes: 256 * 1024,
+    ...(location ? { record: location.record } : { processDetails: 'deferred' }) }, signal, () => {})
+  signal.throwIfAborted()
+  if (snapshot.hostId !== reference.hostId || snapshot.agentSessionId !== sid || access?.isCurrent?.() === false) return []
+  const records = projectConversationWindow(snapshot).records
+  if (location) {
+    const text = rereadConversationReply(records, location.record, location.revision)
+    return text ? [{ state: 'reply', text, location }] : []
+  }
+  return records.flatMap<Answer>(row => {
+    const record = conversationItemRef(row), text = publicFinalReplyText(row)
+    if (!record || !text || record.agentSessionId !== sid || record.hostId !== snapshot.sourceHostId) return []
+    return [{ state: 'reply', text, location: { record, revision: conversationRevision([record, text]) } }]
+  }).reverse().slice(0, 12)
 }

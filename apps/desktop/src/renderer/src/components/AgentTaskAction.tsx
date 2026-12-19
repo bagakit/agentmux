@@ -43,9 +43,6 @@ export function deriveTaskActions(actions: readonly AgentDerivedAction[], count:
 export type AgentTaskActionItem = {
   routes?: readonly AgentDeriveRoute[]
   id: string; label: string; description?: string; icon?: SemanticIconId; executorId?: string | undefined; allowedExecutorIds?: string[] | undefined
-  /** Material stays separate from the editable instruction, including after draft restoration. */
-  material?: { preview: ReactNode; compose(instruction: string): string }
-  onQueued?(recipient: ExistingAgentTarget, delivery: AgentTaskDelivery): void
   previewPrompt?(recipient: AgentTaskRecipient): string
   createTask(recipient: AgentTaskRecipient): Promise<AgentTaskPacket>
 }
@@ -166,7 +163,6 @@ export function AgentTaskAction({ review, scopeKey, active = true, orientation =
     const create = async (target = capturedRecipient) => {
       task = prepareAgentTask(await action.createTask(target))
       if (editedPrompt !== undefined) task = { ...task, prompt: editedPrompt }
-      if (action.material) task = { ...task, prompt: action.material.compose(task.prompt) }
       return taskPacket(task)
     }
     try {
@@ -190,8 +186,7 @@ export function AgentTaskAction({ review, scopeKey, active = true, orientation =
         if (!current() || !capturedRecipient.target) return
         const reply = handoffAgentTask(capturedRecipient.target, task, rejected, existingAgentSources ?? [], action.allowedExecutorIds)
         if (reply.state !== 'superseded') remember(deliveryIssue ? { ...task, ...deliveryIssue } : { ...reply, state: reply.state })
-        if (reply.state === 'queued' && action.onQueued && reply.delivery) action.onQueued(capturedRecipient.target, reply.delivery)
-        else if (mayNavigate() && reply.state === 'queued') open(capturedRecipient)
+        if (mayNavigate() && reply.state === 'queued') open(capturedRecipient)
         return
       }
       const topic = topics?.find(item => item.id === capturedRecipient.topicId)
@@ -303,7 +298,6 @@ export function AgentTaskAction({ review, scopeKey, active = true, orientation =
       recipient={<div ref={root}>{recipientField}</div>} instruction={retained && original ? original.prompt : editValue}
       retained={retained} onEdit={value => setDraftIssue(!useLauncherState.getState().setDraft(`focus-task-prompt:${editorKey}`, 'prompt', value))}
       onSubmit={ready ? button => void handoff(reviewed, button, editValue) : undefined}>
-      {reviewed.material?.preview}
       {draftIssue ? <p role="status">Could not confirm saving this draft. Your text is still available here.</p> : null}
       {sourceChanged ? <p role="status">The original selection changed. Reopen Derive to choose the sources.</p> : null}
       {feedback}

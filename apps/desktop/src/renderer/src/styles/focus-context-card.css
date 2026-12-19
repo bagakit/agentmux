@@ -49,6 +49,9 @@
 .focus-derive-selection input:focus-visible + .focus-derive-selection__mark { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .focus-context-card:hover > .focus-derive-selection, .focus-derive-selection:focus-within,
 .focus-derive-selection:has(:checked) { opacity: 1; pointer-events: auto; }
+.focus-context-card:has(> .focus-derive-selection input:checked) > .focus-context {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 45%, transparent);
+}
 @media not (any-pointer: coarse) {
   [data-focus-card-layout='list'] > .focus-context-card > .focus-derive-selection { inset-block-start: 4px; }
   :is(.focus-context-card:hover > .focus-derive-selection, .focus-derive-selection:focus-within, .focus-derive-selection:has(:checked))
@@ -63,16 +66,22 @@
   .focus-derive-selection__mark { forced-color-adjust: none; border-color: ButtonText; }
   .focus-derive-selection input:checked + .focus-derive-selection__mark { background: Highlight; border-color: Highlight; color: HighlightText; }
 }
+.global-focus-main:has(> .focus-batch) { position: relative; }
+.global-focus-main:has(> .focus-batch) :is(.focus-project-lanes__rows, .focus-workfaces, .focus-search-results) {
+  padding-block-end: 64px;
+  scroll-padding-block-end: 64px;
+}
 .focus-batch {
+  position: absolute; inset-block-end: var(--sp-5); inset-inline: 0; margin-inline: auto; width: max-content; z-index: 4;
   display: flex; align-items: center; align-self: center; flex: none; box-sizing: border-box;
-  gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); margin-block: var(--sp-2); max-width: calc(100% - var(--sp-3));
+  gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); margin-block: var(--sp-2); max-width: calc(100% - var(--sp-3));
   color: var(--text-2); font-size: var(--fs-meta); border: 1px solid var(--line); border-radius: var(--radius);
-  background: var(--surface-2); box-shadow: var(--elev-1);
+  background: var(--surface-2); box-shadow: var(--elev-2);
 }
 .global-focus-surface:has(> .focus-workspace-stage[data-host='focus']) .focus-batch { visibility: hidden; }
 .focus-batch strong { padding-inline: var(--sp-2) var(--sp-4); border-inline-end: 1px solid var(--line); font-weight: 550; color: var(--text); white-space: nowrap; }
 .focus-batch > button {
-  display: inline-flex; align-items: center; justify-content: center; flex: none; gap: var(--sp-2); height: 26px;
+  display: inline-flex; align-items: center; justify-content: center; flex: none; gap: var(--sp-2); height: 30px;
   border: 0; border-radius: var(--radius-sm); padding-inline: var(--sp-2); background: transparent; color: inherit; font: inherit; cursor: pointer;
 }
 .focus-batch > .focus-batch__query { color: var(--green); }
@@ -91,7 +100,6 @@
   .focus-batch > button { padding-inline: var(--sp-1); min-width: 22px; }
   .focus-batch strong span { display: none; }
 }
-.focus-query-agents + .agent-task-review__instruction textarea:read-only { background: var(--surface-1); color: var(--text-2); }
 .focus-query-agents { list-style: none; margin: 0; padding: 0; max-height: min(28vh, 220px); overflow: auto; }
 .focus-query-agents li {
   display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); padding-block: var(--sp-2);

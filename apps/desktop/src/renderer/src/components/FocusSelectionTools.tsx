@@ -12,9 +12,11 @@ import type { FocusContext } from '../lib/focus-context'
 import { copyFocusAgents, focusSelectionReferences, focusRecipients, type QueryReceipt, type SelectedFocusAgent } from '../lib/focus-selection'
 import { DerivedActionPage, restoreDerivedFocus } from './DerivedActionPage'
 import { FocusWorkspaceStage } from './FocusWorkspaceStage'
-import { sendQuery } from '../lib/focus-replies'
+import { openOriginalReply, sendQuery } from '../lib/focus-replies'
 import { FocusReplyPage } from './FocusReplyPage'
 import './agent-task-review.css'
+import { DeriveLines } from './MaterialDerivePage'
+import './focus-query.css'
 
 export const QueryIcon = semanticIconComponent('action.send')
 export const CopyAgentsIcon = semanticIconComponent('action.copy')
@@ -89,7 +91,7 @@ export function FocusSelectionTools({ active, selection, sources, clear, childre
         dismiss()
         queueMicrotask(() => open.isConnected && open.focus({ preventScroll: true }))
       }} /> :
-      <QueryPage draft={draft} close={dismiss} read={setReading} onEdit={text => setDraft({ agents: draft.agents, trigger: open, text })}
+      <QueryPage sources={sources} draft={draft} close={dismiss} read={setReading} onEdit={text => setDraft({ agents: draft.agents, trigger: open, text })}
         submit={() => {
           const issues = new Map<SelectedFocusAgent, string>()
           const { round, results } = sendQuery(draft.agents, draft.text, sources, undefined, (agent, error) => {
@@ -128,7 +130,8 @@ function SelectionDerive({ selection }: { selection: ReadonlyMap<string, Selecte
     origin={{ trigger: trigger.current, dismiss: () => setOpen(false) }} /> : null}</>
 }
 
-function QueryPage({ draft, onEdit, submit, read, close }: {
+function QueryPage({ draft, onEdit, submit, read, close, sources }: {
+  sources: readonly FocusContext[]
   read(id: string): void
   draft: Draft; onEdit(text: string): void; submit(): void; close(): void
 }) {
@@ -136,6 +139,16 @@ function QueryPage({ draft, onEdit, submit, read, close }: {
   const surface = useRef<HTMLElement>(null)
   const editor = useRef<HTMLTextAreaElement>(null)
   const submitted = useRef(false)
+  const [expanded, setExpanded] = useState(false)
+  const [problem, setProblem] = useState('')
+  async function open(agent: SelectedFocusAgent) {
+    setProblem('')
+    try {
+      const destination = await openOriginalReply(agent, sources)
+      if (destination?.kind === 'unavailable') setProblem(destination.message)
+      else close()
+    } catch (error) { setProblem(describeError(error).message) }
+  }
   useLayoutEffect(() => {
     const node = surface.current
     submitted.current = !!results
@@ -151,34 +164,50 @@ function QueryPage({ draft, onEdit, submit, read, close }: {
     submit()
   }
   const count = agents.length === 1 ? '1 Agent' : `${agents.length} Agents`
-  return <DerivedActionPage active surfaceRef={surface} className="session-takeover--handoff agent-task-review"
-    aria-label="Send query" closeLabel="Close query" onClose={close} artwork={null}
-    heading={<><h2>{results ? 'Query status' : 'Send query'}</h2><p>{count} · Separate conversations</p></>}>
-    <div className="session-takeover__body agent-task-review__body">
-      <ul className="focus-query-agents" aria-label="Recipients" aria-live="polite">
+  const attention = results && agents.filter(a => results.get(a) !== 'Queued' || issues?.has(a)).length
+  return <DerivedActionPage active surfaceRef={surface} className="session-takeover--handoff agent-task-review query-compose"
+    aria-label="Send query" closeLabel="Close query" onClose={close} artwork={<DeriveLines />}
+    heading={<><h2>{results ? 'Delivery status' : 'Send query'}</h2>
+      <p>{results ? (agents.length - (attention ?? 0)) + ' queued' + (attention ? ' · ' + attention + ' to check' : '') :
+        'Each Agent receives a separate message.'}</p></>}>
+    <div className="query-compose__body">
+      {!results && <button className="query-recipients" aria-expanded={expanded} type="button" onClick={() => setExpanded(!expanded)}>
+        <span>To</span>
+        <span className="query-recipients__names">
+          {agents.slice(0, 4).map((agent, index) => <span key={index} title={agent.name}><i />{agent.name}</span>)}
+          {agents.length > 4 && <small>+{agents.length - 4}</small>}
+        </span>
+        <span>{expanded ? 'Hide details' : count} <span aria-hidden="true">{expanded ? '⌃' : '⌄'}</span></span>
+      </button>}
+      <ul hidden={!results && !expanded} className="focus-query-agents" aria-label="Recipients" aria-live="polite">
         {agents.map((agent, index) => {
           const issue = issues?.get(agent)
           const status = results?.get(agent)
           return <li key={index}>
             <span><strong>{agent.name}</strong><small>{agent.source?.runtimeId ?? agent.hostId} · {agent.sid ?? 'Identity unconfirmed'}</small></span>
             {status ? <span data-issue={!!issue || status !== 'Queued' || undefined}>{issue && status === 'Queued' ? 'Check conversation' : status}
-              {issue ? <small>{issue}</small> : status === 'Not queued' ? <small>Check the original Agent and select it again.</small> : null}</span> : null}
+              {issue ? <small>{issue}</small> : status === 'Not queued' ? <small>Check the original Agent and select it again.</small> : null}
+              {issue || status !== 'Queued' ? <button className="query-review" type="button" onClick={() => void open(agent)}>Open conversation ↗</button> : null}</span> : null}
           </li>
         })}
       </ul>
-      <label className="agent-task-review__instruction">Query
-        <Textarea ref={editor} value={text} readOnly={!!results} placeholder="Ask each selected Agent…"
+      {problem && <small role="alert">{problem}</small>}
+      <div className="query-paper" data-sent={!!results || undefined}>
+        <Textarea ref={editor} aria-label="Query" value={text} readOnly={!!results} placeholder="What would you like to ask?"
           onChange={event => onEdit(event.currentTarget.value)} onKeyDown={event => {
             if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || isImeOwnedKeyboardEvent(event)) return
             event.preventDefault()
             send()
           }} />
-      </label>
-      <div className="derive-recipient__actions">
-        {results ? <><Button type="button" onClick={() => onEdit('')}>New query</Button>
-          {draft.roundId ? <Button type="button" onClick={() => read(draft.roundId!)}>View replies</Button> : null}
-          <Button type="button" variant="primary" onClick={close}>Done</Button></>
-          : <Button type="button" variant="primary" title="Send · ⌘ / Ctrl + Enter" onClick={send} disabled={!text.trim()}>Send to {count}</Button>}
+        <div className="derive-recipient__actions">
+          {results ? <><Button type="button" onClick={() => { setExpanded(false); onEdit('') }}>New query</Button>
+            {draft.roundId ? <Button type="button" variant="primary" onClick={() => read(draft.roundId!)}>View replies</Button> : null}
+            <Button type="button" onClick={close}>Done</Button></>
+            : <><small>⌘ / Ctrl + Enter</small>
+              <Button type="button" variant="primary" title="Send · ⌘ / Ctrl + Enter" onClick={send} disabled={!text.trim()}>
+                <QueryIcon size={14} /> Send to {count}
+              </Button></>}
+        </div>
       </div>
     </div>
   </DerivedActionPage>

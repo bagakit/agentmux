@@ -81,8 +81,10 @@ export function DerivedActionMatrix({ catalog, defaults, changed, problems }: {
               {item.handoffChoices.map(choice => <div key={choice.id}>{choice.label}{selected?.includes(choice.id) ? ' (default)' : ''}</div>)}
             </div> : null}
           </th>
-          <Routes heading={SINGLE} routes={item.single} action={action} sourceCount={1} />
-          <Routes heading={MULTIPLE} routes={item.multiple} action={action} sourceCount={2} />
+          {item.kind === 'custom' && problems.has(item.id) ? <td colSpan={2}>{problems.get(item.id)}</td> : <>
+            <Routes heading={SINGLE} routes={item.single} action={action} sourceCount={1} />
+            <Routes heading={MULTIPLE} routes={item.multiple} action={action} sourceCount={2} />
+          </>}
         </tr>
       })}</tbody>
     </table>

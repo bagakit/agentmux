@@ -1,4 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { agentRelationKey } from '@agentmux/core/agent-derived-actions'
+import { deriveRuntimeId } from '../lib/derive-source-identity'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { focusTaskTopics, type FocusTaskTopics } from '../lib/focus-task-topics'
 import { uniqueSessionPresentation } from '../lib/session-presentation'
@@ -79,16 +81,22 @@ export function FocusGroupDiscussion({ active, container, origin, ...input }: {
   const originals = useMemo(() => {
     const reference = source?.reference
     if (!reference || reference instanceof Error || reference.selection.kind !== 'members') return undefined
-    const { sessions, agentNames } = useAppStore.getState()
+    const state = useAppStore.getState()
+    const { sessions, agentNames } = state
+    let confirmed = true
     const sources = reference.selection.references.map(({ hostId, contextId }) => {
       const member = uniqueSessionPresentation(sessions, contextId)
-      return { hostId, agentSessionId: member?.kind === 'agent' && member.control.hostId === hostId ? member.control.agentSessionId : contextId }
+      if (member?.kind === 'agent' && member.hostId === hostId && member.control.hostId === hostId)
+        return { hostId, agentSessionId: member.control.agentSessionId, runtimeId: deriveRuntimeId(state, hostId) }
+      confirmed = false
+      return { hostId, agentSessionId: contextId }
     })
     const only = reference.selection.references.length === 1 ? reference.selection.references[0] : undefined
     const member = only && uniqueSessionPresentation(sessions, only.contextId)
     const single = member?.kind === 'agent' && member.hostId === only?.hostId && member.control.hostId === only.hostId
       ? { session: member, name: agentNames[member.id] ?? member.label } : undefined
-    return { sources, single }
+    const owners = new Set(sources.map(item => agentRelationKey(item, item.runtimeId)))
+    return { sources, single, distinct: confirmed && owners.size === sources.length }
   }, [source])
   if (!source) return null
   if (!active) source.active = false
@@ -141,7 +149,7 @@ export function FocusGroupDiscussion({ active, container, origin, ...input }: {
       open(id, edit = false) { setReview({ id, edit }); origin?.dismiss() },
       present: page => origin ? <FocusWorkspaceStage trigger={origin.trigger} onNavigateAway={close}>{page}</FocusWorkspaceStage> : page }} sourceCount={sourceCount} sourceChanged={sourceChanged}
     existingAgentSources={originals?.sources}
-    actions={!available || sourceChanged && !reviewing ? [] : deriveTaskActions(source.actions ?? [], sourceCount, packet, Boolean(single))}
+    actions={!available || sourceChanged && !reviewing ? [] : deriveTaskActions((source.actions ?? []).filter(action => !action.inputConditions || originals?.distinct), sourceCount, packet, Boolean(single))}
     newAgent={{ key: selectedKey || JSON.stringify(['unselected-project', scopeKey]), label: '新 Agent', ready: hasDestination,
       details: <div className="focus-group-discussion__project">{destination()}
         <small>{topics && !topic ? 'Prepare creates a Topic here and opens its Launcher.' : 'The task opens in the original Launcher.'} Choose an Executor there to start.</small></div>,
