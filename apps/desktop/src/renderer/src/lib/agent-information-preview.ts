@@ -73,6 +73,20 @@ function hasNewRecap(original: FocusContext, next: FocusContext) {
   return !before || before.source !== after.source || before.origin !== after.origin ||
     (before.reading && after.reading ? before.reading.text !== after.reading.text : before.text !== after.text)
 }
+/** Follow live facts only for the reading's exact source, including when a bookmark becomes temporary again. */
+function temporarySourceContext(original: FocusContext, context: FocusContext): FocusContext {
+  const held = original.access, access = context.access
+  if (!held || !access || original.id !== context.id || original.hostId !== context.hostId ||
+      held.identity.runtimeId !== access.identity.runtimeId || held.identity.agentSessionId !== access.identity.agentSessionId) return original
+  const observed = access.isCurrent?.() === true, previous = held.session ?? held.retainedSession
+  if (observed && original.runId === context.runId && original.nativeSessionId === context.nativeSessionId &&
+      (previous === access.session || previous?.kind !== 'agent' || access.session?.kind === 'agent' && sameAgentControl(previous.control, access.session.control) &&
+        nativeBindingKey(previous) === nativeBindingKey(access.session))) return context
+  const observation = observed ? original.runId ? 'changed' : 'unconfirmed' : access.observation ?? 'unconfirmed'
+  if (held.observation === observation && !held.session) return original
+  const { session, ...route } = held
+  return { ...original, access: { ...route, ...(session && { retainedSession: session }), observation, isCurrent: () => false } }
+}
 export function savedAgentBookmarkRecap(excerpt: string | undefined): FocusContext['recap'] {
   return excerpt ? { text: excerpt, reading: { text: excerpt, truncated: true }, source: 'Saved conversation excerpt', origin: 'timeline' } : null
 }
@@ -162,33 +176,18 @@ export const agentInformationPreview = {
   },
   noteSourceObservation(token: object, context: FocusContext) {
     const request = byToken.get(token) ?? current.find(item => sourceBookmarkMatches(item.bookmark, context))
-    const original = request?.context, held = original?.access, access = context.access
-    if (!request || !original || original === context || !held || !access || original.id !== context.id || original.hostId !== context.hostId ||
-        held.identity.runtimeId !== access.identity.runtimeId || held.identity.agentSessionId !== access.identity.agentSessionId) return
-    const observed = access.isCurrent?.() === true, previous = held.session ?? held.retainedSession
-    const sameSource = observed && original.runId === context.runId && original.nativeSessionId === context.nativeSessionId &&
-      (previous === access.session || previous?.kind !== 'agent' || access.session?.kind === 'agent' && sameAgentControl(previous.control, access.session.control) &&
-        nativeBindingKey(previous) === nativeBindingKey(access.session))
-    if (sameSource && !request.pinned) {
-      const contentChanged = request.contentChanged || hasNewRecap(original, context)
-      publish(current.map(item => item === request ? { ...item, context, contentChanged } : item))
+    if (!request || request.context === context) return
+    const original = request.context, next = temporarySourceContext(original, context)
+    if (next === original) return
+    if (!request.pinned) {
+      const contentChanged = request.contentChanged || next === context && hasNewRecap(original, context)
+      publish(current.map(item => item === request ? { ...item, context: next, contentChanged } : item))
       return
     }
-    let observation = access.observation ?? 'unconfirmed'
-    if (sameSource) observation = 'current'
-    else if (observed) observation = original.runId ? 'changed' : 'unconfirmed'
-    const updateAccess = !request.pinned && held.observation !== observation
-    const updateSubagents = sameSource && original.nativeSubagents !== context.nativeSubagents
-    if (!updateAccess && !updateSubagents) return
+    if (next !== context || original.nativeSubagents === context.nativeSubagents) return
     const refreshed = { ...original }
-    if (updateAccess) {
-      const { session, ...route } = held
-      refreshed.access = { ...route, ...(session && { retainedSession: session }), observation, isCurrent: () => false }
-    }
-    if (updateSubagents) {
-      if (context.nativeSubagents) refreshed.nativeSubagents = context.nativeSubagents
-      else delete refreshed.nativeSubagents
-    }
+    if (context.nativeSubagents) refreshed.nativeSubagents = context.nativeSubagents
+    else delete refreshed.nativeSubagents
     publish(current.map(item => item === request ? { ...item, context: refreshed } : item))
   },
   dismiss(token: object, explicit = false) {
@@ -207,7 +206,8 @@ export const agentInformationPreview = {
     if (!request?.pinned) return
     const context = held.sourceKey ? { ...held.context, sourceKey: held.sourceKey } : held.context
     const openWorkface = request.control && request.context.id === context.id ? request.openWorkface : held.openWorkface
-    const temporary = { ...held, context: request.context.access ? request.context : context, openWorkface, contentChanged }
+    const next = context.access ? temporarySourceContext(context, request.context) : request.context.access ? request.context : context
+    const temporary = { ...held, context: next, openWorkface, contentChanged: contentChanged && (!context.access || next === request.context) }
     publish([...current.filter(item => item.pinned && item !== request), temporary])
     if (request.bookmark) agentBookmarks.remove(request.bookmark.key)
   },

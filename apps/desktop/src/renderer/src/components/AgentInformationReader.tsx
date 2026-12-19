@@ -545,7 +545,7 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
         {visible && sameSource && !context.access && context.kind === 'agent' && request.anchor?.hasAttribute('data-focus-scan-card')
           ? <AgentFormerNames context={context} reader /> : null}
         {sameSource && currentContext.nativeSubagents ? <AgentSubagentDetails key={currentContext.runId} subagents={currentContext.nativeSubagents} /> : null}
-        <HeldReading key={JSON.stringify([currentReading.context.runId, currentReading.sourceKey])} request={displayedReading} enabled={visible && readingSameSource && tab === null} available={visible && (Boolean(request.bookmark) || readingSameSource)} follow={Boolean(request.bookmark) && !readingProtected && !changedReading} />
+        <HeldReading key={JSON.stringify([currentReading.context.runId, currentReading.sourceKey])} request={displayedReading} enabled={visible && readingSameSource && tab === null} available={visible && (Boolean(request.bookmark || context.access?.retainedSession) || readingSameSource)} follow={Boolean(request.bookmark) && !readingProtected && !changedReading} />
       </div>
       {tab ? <div className="agent-information-reader__metadata">
         <div className="agent-information-reader__metadata-heading"><button ref={back} type="button" onClick={showReading} aria-label="Back to original content"><BackIcon size={13} aria-hidden="true" /></button><h3>Agent information</h3></div>
