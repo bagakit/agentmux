@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), mode = process.argv[2]
-const expectedCount = mode === '--restore' ? 27 : 94, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
+const expectedCount = mode === '--restore' ? 27 : 95, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
 assert.ok(['--capture', '--restore'].includes(mode), 'Select one exact backup owner gate')
 if (process.argv.includes('--verify-existing-proof')) {
   const { readdir } = await import('node:fs/promises')
@@ -133,6 +133,7 @@ try {
     ['defer-interrupted-reclamation', 'reclaims a killed capture'],
     ['skip-cold-recovery-maintenance', 'cold automatic maintenance'], ['sweep-every-notification', 'cold automatic maintenance'],
     ['forget-deferred-cleanup', 'cold automatic maintenance'],
+    ['leak-failed-source-links', 'reclaims new links'], ['sweep-failed-source-collisions', 'reclaims new links'],
     ['skip-empty-inventory-sync', 'empty generation directory'],
     ['skip-unpublished-object-reclamation', 'reclaims an unpublished object'], ['prune-without-restore-references', 'reclaims an unpublished object'],
     ['sweep-on-watch-limit', 'a failed source watch stays visible'],

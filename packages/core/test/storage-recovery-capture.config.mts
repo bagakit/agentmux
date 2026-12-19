@@ -159,6 +159,8 @@ const changes: Record<string, Edits | Edits[]> = {
   'sweep-on-unrelated-retry': { file: 'storage-recovery.ts', edits: [['(!selected || selected.has(sourceId))', 'true']] },
   'backup-consumes-reserve': { file: 'storage-recovery.ts', edits: [['    await this.requireCaptureSpace({ selected })\n    const generationId', '    const generationId']] },
   'defer-interrupted-reclamation': { file: 'storage-recovery.ts', edits: [["if (interrupted) await this.reclaimUnusedStorage('check', importSource)", '/* Wait for publication. */']] },
+  'leak-failed-source-links': { file: 'storage-recovery.ts', edits: [['failedSourceLinked ||= publication.linked', 'failedSourceLinked = false']] },
+  'sweep-failed-source-collisions': { file: 'storage-recovery.ts', edits: [['failedSourceLinked ||= publication.linked', 'failedSourceLinked = true']] },
   'skip-cold-recovery-maintenance': { file: 'storage-recovery.ts', edits: [['const firstObservation = automatic && this.startupMaintenance', 'const firstObservation = false']] },
   'sweep-every-notification': { file: 'storage-recovery.ts', edits: [['const firstObservation = automatic && this.startupMaintenance', 'const firstObservation = automatic']] },
   'forget-deferred-cleanup': { file: 'storage-recovery.ts', edits: [['firstObservation || (!same && this.restoreCleanupIssue)', 'firstObservation']] },

@@ -856,6 +856,74 @@ it('confirms an empty generation directory before releasing its last object', as
   expect(existsSync(orphan)).toBe(false)
 })
 
+it('reclaims new links across repeated source failures without rotating history or sweeping collisions', async () => {
+  const path = await root(), data = join(path, 'files'), live = join(data, 'a'), missing = join(data, 'b')
+  await mkdir(data)
+  await writeFile(live, 'protected')
+  await writeFile(missing, 'restore me')
+  const source = recoveryDirectorySource('files', data, { restoreInertFiles: true })
+  const recovery = owner(path, [source], 1), original = await recovery.capture()
+  await unlink(missing)
+  const pin = { generationId: original.generationId, manifestHash: original.manifestHash,
+    selectors: [{ sourceId: source.id, memberId: 'b' }], operationId: 'recover-missing' }
+  await expect(recovery.restorePreflight(pin)).resolves.toMatchObject({ state: 'prepared' })
+  await writeFile(join(data, 'z'), 'blocked')
+  const blob = (body: string) => recovery.blobPath(recoveryDigest(body))
+  const history = join(recovery.directory, 'generations', original.generationId + '.json')
+  const links: string[] = [], historyReads: string[] = []
+  control.afterLink = async target => { links.push(target) }
+  control.backupIo = (op, target) => {
+    if (op === 'link' && target === blob('blocked')) throw Object.assign(Error('link failed'), { code: 'EIO' })
+    if ((op === 'read' && target === history) || (op === 'open' && [blob('protected'), blob('restore me')].includes(target))) historyReads.push(target)
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    const retry = async (body: string) => {
+      await writeFile(live, body)
+      links.length = 0; historyReads.length = 0
+      recovery.changed(source.id)
+      vi.advanceTimersByTime(30_000)
+      expect(recovery.status().state).toBe('capturing')
+      return await recovery.capture({ changedOnly: true })
+    }
+    const first = await retry('orphan-0')
+    expect(first.gaps).toEqual([{ sourceId: source.id, code: 'EIO' }])
+    expect(existsSync(blob('orphan-0'))).toBe(false)
+    for (const version of ['orphan-1', 'orphan-2']) {
+      expect((await retry(version)).generationId).toBe(first.generationId)
+      expect(links).toEqual([blob(version)])
+      expect(existsSync(blob(version))).toBe(false)
+      expect(historyReads).toEqual([history])
+    }
+    // A link collision cannot leave new bytes behind. A real link can also
+    // repair a missing object referenced by an older immutable manifest.
+    expect((await retry('protected')).generationId).toBe(first.generationId)
+    expect(links).toEqual([])
+    expect(historyReads).toEqual([])
+    await unlink(blob('protected'))
+    expect((await retry('protected')).generationId).toBe(first.generationId)
+    expect(links).toEqual([blob('protected')])
+    expect((await recovery.inspect(original.generationId)).manifestHash).toBe(original.manifestHash)
+
+    const record = join(recovery.directory, 'restore-operations', pin.operationId, 'operation.json')
+    const receipt = await readFile(record, 'utf8')
+    await writeFile(record, receipt.replace(pin.manifestHash, '0'.repeat(64)))
+    expect((await retry('unconfirmed')).generationId).toBe(first.generationId)
+    expect(existsSync(blob('unconfirmed'))).toBe(true)
+    expect(recovery.status().issue).toBe('STORAGE_RECOVERY_INVALID')
+    await writeFile(record, receipt)
+    control.backupIo = undefined
+    const next = await retry('current')
+    expect(existsSync(blob('unconfirmed'))).toBe(false)
+    expect(recovery.status().issue).toBeNull()
+    expect(next.gaps).toEqual([])
+    expect(await readFile(blob('current'), 'utf8')).toBe('current')
+    await expect(recovery.restoreApply(pin.operationId)).resolves.toMatchObject({ state: 'complete' })
+    expect(await readFile(missing, 'utf8')).toBe('restore me')
+    expect(await readFile(live, 'utf8')).toBe('current')
+  } finally { vi.useRealTimers() }
+})
+
 it('runs cold automatic maintenance once even without new content and keeps uncertain references', async () => {
   const path = await root(), file = join(path, 'original')
   await writeFile(file, 'retained')
