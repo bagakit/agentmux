@@ -260,6 +260,30 @@ it('keeps a directory observation intact when learning a signature without writa
   } finally { db.close() }
 })
 
+it('uses new signatures over a previously mixed cache even if the next directory reservation fails', async () => {
+  const events = [{ ...message(100), senderName: 'Old' }]
+  const { owner, senderProfiles, store, path } = fixture(events)
+  const now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  senderProfiles.mockResolvedValueOnce([{ senderId: 'same', alternateName: 'Al' }])
+  await owner.call('context.collect', { source }, caller)
+  const db = new DatabaseSync(path)
+  try {
+    expect(db.prepare('UPDATE personal_people SET name=? WHERE observed=?').run('Old', now).changes).toBe(1)
+    expect(db.prepare('SELECT named,observed FROM personal_people_details').get()).toEqual({ named: 0, observed: now })
+    db.exec(`CREATE TRIGGER reject_check BEFORE UPDATE OF checked ON personal_people
+      BEGIN SELECT RAISE(ABORT,'unavailable'); END`)
+    const chat = { ...source, channelId: 'second' }
+    store.sources.configure({ source: chat, enabled: true, retention: 'full' })
+    clock.mockReturnValue(now + 310_000)
+    events[0] = { ...message(200), senderName: 'New' }
+    expect((await owner.call('context.collect', { source: chat }, caller)).page?.written).toBe(1)
+    expect((await owner.call('context.history', read, caller)).people)
+      .toEqual([{ senderId: 'same', name: 'New', observedAt: now }])
+    expect(senderProfiles).toHaveBeenCalledOnce()
+  } finally { db.close() }
+})
+
 it('does not attach a superseded response or join details to another base observation', async () => {
   const { owner, senderProfiles, path } = fixture([message(1)])
   let release!: () => void
@@ -329,7 +353,7 @@ it('keeps names and images available with a missing or unusable optional table',
 })
 
 it('bounds profile reads and retained details to relevant senders and avoids rewriting a cached batch', async () => {
-  const events = Array.from({ length: 20 }, (_, index) => message(index + 1))
+  const events = Array.from({ length: 20 }, (_, index) => ({ ...message(index + 1), senderName: 'Signed' }))
   const { owner, senderProfiles, path } = fixture(events)
   const profile = { senderId: 'same', name: 'Ada', alternateName: 'Al', jobTitle: 'Editor' }
   senderProfiles.mockResolvedValueOnce([profile]).mockResolvedValueOnce([{ ...profile, jobTitle: 'Lead' }])
@@ -340,7 +364,11 @@ it('bounds profile reads and retained details to relevant senders and avoids rew
     const bytes = db.prepare(`SELECT count(*) AS entries, sum(length(CAST(alternate_name || job_title AS BLOB))) AS bytes
       FROM personal_people_details WHERE account=? AND sender=?`)
     expect(bytes.get(account, 'same')).toEqual({ entries: 1, bytes: 8 })
+    expect(db.prepare('SELECT sender,name,sent FROM personal_signatures').all())
+      .toEqual([{ sender: 'same', name: 'Signed', sent: 20 }])
     db.exec(`CREATE TABLE detail_changes (sender TEXT);
+      CREATE TRIGGER count_signature_update AFTER UPDATE ON personal_signatures BEGIN
+        INSERT INTO detail_changes VALUES (NEW.sender); END;
       CREATE TRIGGER count_detail_update AFTER UPDATE ON personal_people_details BEGIN
         INSERT INTO detail_changes VALUES (NEW.sender); END;
       CREATE TRIGGER count_detail_insert AFTER INSERT ON personal_people_details BEGIN
@@ -364,6 +392,8 @@ it('bounds profile reads and retained details to relevant senders and avoids rew
       INSERT INTO personal_people(account,sender,observed) SELECT ?, 'other-' || number, number FROM authors`).run(account)
     db.prepare(`INSERT INTO personal_people_details(account,sender,observed,alternate_name,job_title)
       SELECT account,sender,observed,'Other','Other' FROM personal_people WHERE account=? AND sender!='same'`).run(account)
+    db.prepare(`INSERT INTO personal_signatures(account,sender,name,sent)
+      SELECT account,sender,'Other',observed FROM personal_people WHERE account=? AND sender!='same'`).run(account)
     expect(await sample()).toEqual(baseline)
     db.exec('DELETE FROM detail_changes')
     expect((await owner.call('context.collect', { source }, caller)).page?.written).toBe(0)
