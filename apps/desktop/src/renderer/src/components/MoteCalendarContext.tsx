@@ -4,6 +4,7 @@ import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { ContextSubscription } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { ContextSyncStatus } from './ContextSyncStatus'
 import { SettingsNavigation } from './SettingsNavigation'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { ContextDeliverySwitch } from './settings/context/ContextDeliverySwitch'
@@ -39,6 +40,7 @@ function Subscriptions({ target, archived, close }: { target: MotePreferencesTar
   const { displayPage: page, error, reload, change } = useDeliveryPage(true, 'context.ls', { target, ...(after && { after }) })
   return <>
     <div className="mote-context__body">
+      <ContextSyncStatus />
       {archived && <p role="status">Restore this archived Mote to resume receiving messages.</p>}
       {error && <p role="alert">{page ? 'Showing the last view. Refresh to check subscriptions.' : 'Subscriptions unavailable.'} {error}</p>}
       {!page ? !error && <p role="status">Checking subscriptions…</p> :

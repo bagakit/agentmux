@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
+import { readContext } from '../../../lib/context-observation'
+import { sourceKey } from '../../../lib/context-source'
 import { api } from '../../../lib/api'
 
 /** Retire late replies when leaving a page or choosing another source, filter or record. */
@@ -13,13 +15,27 @@ export function useContextRead<M extends 'context.events' | 'context.connectors'
   const key = JSON.stringify([method, input, revision, refreshKey])
   useEffect(() => {
     if (!active) return
-    let current = true
     setResult(undefined)
-    void api.userContext.call(method, input).then(
-      page => { if (current) setResult({ key, page }) },
-      error => { if (current) setResult({ key, error: presentError(error) }) }
-    )
-    return () => { current = false }
+    const saved = method === 'context.sources' || method === 'context.history' || method === 'context.item'
+    let source = 'source' in input && input.source ? sourceKey(input.source) : undefined
+    return readContext(saved || method === 'context.events' ? change => {
+      if (change.kind === 'subscription' && 'subscriptionId' in input) return input.subscriptionId === change.subscriptionId
+      if (source && source !== sourceKey(change.source)) return false
+      return change.kind === 'collection' || (change.kind === 'source' && saved) ||
+        (change.kind === 'activity' && method === 'context.history')
+    } : undefined, async current => {
+      try {
+        const page = await api.userContext.call(method, input)
+        if (!current()) return
+        if ('subscription' in page) source = sourceKey(page.subscription.source)
+        setResult({ key, page })
+      } catch (error) {
+        if (current()) setResult(previous => ({
+          ...(method === 'context.sources' && !source && previous?.key === key && { page: previous.page }),
+          key, error: presentError(error)
+        }))
+      }
+    })
   }, [active, key])
   function update(transform: (page: UserContextResultMap[M]) => UserContextResultMap[M]) {
     setResult(current => current?.key === key && current.page ? { key, page: transform(current.page) } : current)

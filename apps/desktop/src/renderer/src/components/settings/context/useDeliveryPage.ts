@@ -2,6 +2,7 @@ import { useContext, useEffect, useState } from 'react'
 import type { ContextSubscription, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { forGrant, readContext } from '../../../lib/context-observation'
 import { sourceKey } from '../../../lib/context-source'
 import { GrantSession } from './ContextHome'
 import { api } from '../../../lib/api'
@@ -70,8 +71,8 @@ export function useDeliveryPage<M extends Inventory>(active: boolean, method: M,
     if (!active) { show(undefined); return }
     // Only the same Home, filter and cursor can keep their last rows on a refresh.
     // A previous observation can never establish a grant or its absence.
-    let current = true
-    let reading = true
+    let confirmed = state?.revision ?? -1
+    let reading = false
     let page = state?.page
     let error: string | undefined
     const changes = new Map(state?.changes)
@@ -87,7 +88,7 @@ export function useDeliveryPage<M extends Inventory>(active: boolean, method: M,
       }
     }
     function publish() {
-      show({ scope, revision: reading ? state?.revision ?? -1 : revision, ...(page && { page }),
+      show({ scope, revision: confirmed, ...(page && { page }),
         ...(error && { error }), changes: new Map(changes) })
     }
     function observe(id: string, outcome?: Outcome) {
@@ -120,7 +121,7 @@ export function useDeliveryPage<M extends Inventory>(active: boolean, method: M,
         const key = sourceKey(input.source)
         if (!items.some(item => sourceKey(item.source) === key)) return
       }
-      current = false
+      release()
       // A confirmed revocation stays removed even if the following read fails.
       if (removed && page) {
         page = 'items' in page
@@ -131,26 +132,43 @@ export function useDeliveryPage<M extends Inventory>(active: boolean, method: M,
       }
       reload()
     })
-    void api.userContext.call(method, input).then(value => {
-      if (!current) return
-      reading = false
-      page = value
-      changes.clear()
-      index()
-      for (const [id, outcome] of early) {
+    const matches = 'target' in input ? forGrant(input.target, input.subscriptionId) : undefined
+    const release = readContext(change => {
+      if (change.kind === 'subscription') return matches
+        ? matches(change)
+        : !('source' in input && input.source) || sourceKey(input.source) === sourceKey(change.source)
+      // A collection is shared by every Home reading the same source. Other
+      // fields on a sharing row belong to that exact subscription or source.
+      if (method === 'context.ls' && change.kind !== 'collection') return false
+      const key = sourceKey(change.source)
+      if (!page) return !('source' in input && input.source) || sourceKey(input.source) === key
+      return members(page).some(row => 'subscriptionId' in change
+        ? change.subscriptionId === row.subscriptionId : key === sourceKey(row.source))
+    }, async current => {
+      reading = true
+      early.clear()
+      try {
+        const value = await api.userContext.call(method, input)
+        if (!current()) return
+        page = value
+        error = undefined
+        changes.clear()
+        index()
+      } catch (cause) {
+        if (!current()) return
+        error = presentError(cause) || 'Refresh failed.'
+      } finally {
+        reading = false
+      }
+      confirmed = revision
+      if (!error) for (const [id, outcome] of early) {
         observe(id, outcome)
         if (rows.has(id) && pending.has(id)) changes.set(id, 'saving')
       }
       early.clear()
       publish()
-    }, cause => {
-      if (!current) return
-      reading = false
-      early.clear()
-      error = presentError(cause) || 'Refresh failed.'
-      publish()
     })
-    return () => { current = false; readers.delete(observe); unsubscribe?.() }
+    return () => { release(); readers.delete(observe); unsubscribe?.() }
   }, [active, scope, revision, writes])
   const settled = state?.revision === revision
   return {
