@@ -1,9 +1,9 @@
-import { projectAgentTimelineTimes } from '@agentmux/core/agent-time'
+import { isKnownAgentTime, projectAgentTimelineTimes } from '@agentmux/core/agent-time'
 import { agentInteractionActiveRequest, type AgentMuxClient, type AgentMuxAgentSession, type AgentMuxRpcServiceOptions, type AgentSessionDirectoryEntry } from '@agentmux/core'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { AgentMuxAgentPresentation } from '@agentmux/core/control'
 import { displayLabelDocument, nameTargetKey } from '@agentmux/core/spatial-graph'
-import { currentAgentSemanticStatus } from '@agentmux/core/agent-status'
+import { currentAgentSemanticStatus, nativeActivitySourceConflicted } from '@agentmux/core/agent-status'
 import { projectRunProcessStatus, runExitFacts } from '@agentmux/core/run-status'
 import { projectConversationSummary } from '@agentmux/core/conversation'
 import { resolveAgentPresentationName, firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
@@ -183,11 +183,15 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       const exact = status?.session.agentSessionId === agentSessionId && status.session.hostId === known?.hostId
         && status.session.run.runId === known?.run.runId ? status : null
       if (status && !exact) issue = 'The original Session changed during this observation. Its directory and input remain available; refresh this same Session.'
-      const preview = conversation.status === 'fulfilled' && conversation.value?.agentSessionId === agentSessionId ? conversation.value : undefined
+      const original = exact?.session ?? known
+      const conflicted = original && nativeActivitySourceConflicted(original)
+      const captured = conversation.status === 'fulfilled' ? conversation.value : undefined
+      const preview = original && captured?.agentSessionId === agentSessionId &&
+        (captured.sourceHostId === undefined || captured.sourceHostId === original.hostId) ? captured : undefined
+      if (captured && !preview) issue = [issue, 'The conversation belongs to another source. Refresh the original Session.'].filter(Boolean).join('\n')
       // Keep process positions and activity evidence in this local summary only.
       const timeline = preview && { ...preview, items: preview.items.map(item => item.kind === 'captured' ? item.item : item) }
       if (conversation.status === 'rejected') issue = [issue, message(conversation.reason)].filter(Boolean).join('\n')
-      const original = exact?.session ?? known
       const resource = original ? configuration.workspaces.find(workspace => workspaceOwnsSessionPath(workspace, { ...original, hostId: hostId! })) : undefined
       const ownerZoneIds = new Set(regions.flatMap(region => {
         const zoneId = tabs.get(region.tabId)?.zoneId
@@ -203,14 +207,14 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       // Do not collapse Topics/Motes into their shared Scratch resource or select a first placement.
       const objectOwner = ownerSpaces.length === 1 && (ownerSpaces[0]!.kind === 'topic' || ownerSpaces[0]!.kind === 'mote') ? ownerSpaces[0] : undefined
       const project = objects.length > 1 ? '对象归属未确认' : originalObject?.group.name ?? objectOwner?.name ?? resource?.name ?? (ownerSpaces.length === 1 ? ownerSpaces[0]!.name : 'Project unconfirmed')
-      const statusFact = exact ? exact.run.state === 'running' ? currentAgentSemanticStatus(exact.session.semanticStatus)
+      const statusFact = exact ? exact.run.state === 'running' ? currentAgentSemanticStatus(exact.session.semanticStatus, exact.session)
         ?? projectRunProcessStatus({ state: exact.run.state, source: 'run-process', observedAt: exact.run.observedAt, ...runExitFacts(exact.run) })
         : projectRunProcessStatus({ state: exact.run.state, source: 'run-process', observedAt: exact.run.observedAt, ...runExitFacts(exact.run) })
         : { state: 'disconnected' as const, source: 'run-process' as const, observedAt: 0 }
       const records = timeline ? projectConversationSummary({ agentSessionId, timeline }) : []
       const latest = records.filter(record => record.role === 'message' || record.role === 'observation').at(-1)
       const latestItem = timeline?.items.filter(item => item.kind !== 'lifecycle').at(-1)
-      const result = Boolean(latest && (latest.role === 'observation' || latest.author?.kind === 'agent') && latest.rawId === latestItem?.id
+      const result = Boolean(!conflicted && latest && (latest.role === 'observation' || latest.author?.kind === 'agent') && latest.rawId === latestItem?.id
         && latest.original.kind === 'captured' && latest.original.item.status === 'complete' &&
         (!latest.original.item.turnOutcome || latest.original.item.turnOutcome.status === 'completed') && latest.content.trim())
       const facts = { kind: 'agent' as const, status: statusFact, processState: exact?.run.state ?? 'interrupted' as const,
@@ -224,7 +228,12 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       const projectGroup = objects.length > 1 ? undefined : originalObject?.group ?? (boundOwner ? { key: boundOwner.spaceId, projectId: boundOwner.projectId ?? boundOwner.spaceId,
         hostId: boundOwner.hostId, name: boundOwner.name, spaceId: boundOwner.spaceId }
         : projectRoot ? { key: JSON.stringify([projectRoot.hostId, projectRoot.id]), projectId: projectRoot.id, hostId: projectRoot.hostId, name: projectRoot.name, spaceId: directoryIdentity(projectRoot.hostId, projectRoot.repoPath ?? projectRoot.path) } : undefined)
-      const lastActivityAt = hostId ? projectAgentTimelineTimes({ hostId, agentSessionId }, timeline, original?.semanticStatus).lastActivityAt : null
+      const now = Date.now()
+      const lastActivityAt = original && !conflicted ? Math.max(
+        projectAgentTimelineTimes(original, timeline, original.semanticStatus, now).lastActivityAt ?? 0,
+        isKnownAgentTime(original.retainedTaskActivityAt, now) ? original.retainedTaskActivityAt : 0,
+        isKnownAgentTime(original.retainedTaskCompletedAt, now) ? original.retainedTaskCompletedAt : 0
+      ) || null : null
       const executor = original ? configuration.executors[original.executorId] : undefined
       const avatar = executor?.avatar ?? (original ? configuration.appearance.agentAvatars?.[original.executorId] : undefined)
       const durableLabel = labelFor(agentSessionId)
