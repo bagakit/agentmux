@@ -1190,3 +1190,56 @@ it.each(['Work', 'Find', 'History', 'thread', 'replaced version'])(
       }
     } finally { vi.useRealTimers() }
   })
+
+it('rechecks chat after another source refreshes the directory over a collection completed in History', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const pending = Promise.withResolvers<UserContextResultMap['context.collect']>()
+  const added = { ...latest, id: 'new', sequence: latest.sequence + 1, at: latest.at + 1, text: 'Collected in History' }
+  const saved = { ...base, source: first, revision: 'saved', latest: added }
+  collect.mockReturnValueOnce(pending.promise)
+  history.mockResolvedValue({ source: first, events: [latest], next: null })
+  await dom.render(<HumanInbox />)
+  await dom.click('.hi-row')
+  await dom.click('.hi-open-archive')
+  await click('Collect now')
+  const notify = watch.mock.calls[0]![0]
+  notify({ kind: 'collection', source: first })
+  history.mockResolvedValue({ source: first, events: [added, latest], next: null })
+  directory.mockResolvedValueOnce({ sources: [saved], next: null })
+  await act(async () => pending.resolve({ ...saved, page: { received: 1, written: 1 } }))
+  expect(dom.container.querySelector('.hi-archive-results')?.textContent).toContain(added.text)
+  const chat = () => dom.container.querySelector('.hi-reader .hi-log')?.textContent
+  expect(chat()).not.toContain(added.text)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    sources = [saved, { ...base, source: second, displayName: 'Other conversation updated' }]
+    notify({ kind: 'source', source: second })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(rail()[1]?.textContent).toContain('Other conversation updated')
+    expect(chat()).not.toContain(added.text)
+    const before = history.mock.calls.length
+    await dom.click('.hi-archive .hi-toolbar .hi-link')
+    expect(history).toHaveBeenCalledTimes(before + 1)
+    expect(history).toHaveBeenLastCalledWith(expect.objectContaining({ source: first }))
+    expect(chat()).toContain(added.text)
+    expect(log()).toContain('1 received · 1 new or updated')
+    expect(collect).toHaveBeenCalledOnce()
+  } finally { vi.useRealTimers() }
+})
+
+it('resumes the pending Show in chat location only once on return from Work', async () => {
+  const pending = Promise.withResolvers<UserContextResultMap['context.history']>()
+  history.mockResolvedValue({ source: first, events: [latest], next: null })
+  await dom.render(<HumanInbox />)
+  await dom.click('.hi-row')
+  await dom.click('.hi-open-archive')
+  history.mockReturnValueOnce(pending.promise)
+  await dom.click('.hi-archive-results .hi-show-chat')
+  const anchors = () => history.mock.calls.flatMap(([query]) => query.anchor === undefined ? [] : [query.anchor])
+  expect(anchors()).toEqual([latest.sequence])
+  await dom.render(<HumanInbox active={false} />)
+  await dom.render(<HumanInbox />)
+  await act(async () => pending.resolve({ source: first, events: [], next: null }))
+  expect(anchors()).toEqual([latest.sequence, latest.sequence])
+  expect(dom.container.querySelector('.hi-context-reader .hi-log')?.textContent).toContain(latest.text)
+})
