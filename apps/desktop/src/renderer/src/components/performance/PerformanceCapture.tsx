@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { analyseV8Profile, parseRendererTraceResult, parseRendererV8ProfileResult, parseRendererAnimationsResult,
   type MetricsObservation, type RendererTraceResult, type RendererV8ProfileResult, type RendererV8ProfileTarget, type RendererAnimationsResult } from '@agentmux/core/control'
 import { api } from '../../lib/api'
@@ -28,8 +29,8 @@ export function CaptureResult({ capture, sourceChanged, retained = false }: { ca
   return <section className="performance-capture-result" aria-label={retained ? "Retained completed JavaScript profile" : "Capture result"}>
     {retained ? <p className="performance-note">Last completed JavaScript profile. The latest capture has its own receipt above.</p> : null}
     {sourceChanged ? <p className="performance-state">Showing the original captured process. Current window readings changed; this result was not reassigned.</p> : null}
-    <div className="performance-section-heading"><strong>{capture.kind === 'profile' ? 'V8 profile' : 'Chromium timeline'}</strong><span>{result.status}</span></div>
-    <p className="performance-note">PID {result.target.pid} · generation {result.target.generation} · source verified {String(result.sourceVerified.before)} / {String(result.sourceVerified.after)}</p>
+    <div className="performance-section-heading"><strong>{capture.kind === 'profile' ? 'V8 profile' : 'Chromium timeline'}</strong><span data-capture-status={result.status}>{result.status}</span></div>
+    <p className="performance-note">PID {result.target.pid} · generation {result.target.generation} · {result.sourceVerified.before && result.sourceVerified.after ? 'Source verified before and after' : 'Source verification incomplete'}</p>
     {result.status !== 'completed' ? <p className="performance-state" data-tone="warning">{result.status === 'unknown' ? 'Capture or cleanup is unconfirmed. Inspect the original receipt before another request.' : 'Capture did not complete.'} {result.issues.map(issue => `${issue.stage}: ${issue.message}`).join(' · ')}</p> : null}
     {analysis?.data ? <PerformanceProfileView analysis={analysis.data} /> : analysis?.reason ? <p className="performance-state">{analysis.reason}</p> : null}
     {capture.kind === 'trace' ? <p className="performance-note">{capture.result.receivedEvents} timeline events · {capture.result.receivedTraceBytes} original bytes{capture.result.trace ? ` · ${capture.result.trace.bytes} compressed bytes` : ''}. Export the original gzip trace to inspect Style, Layout, Paint and compositor work in a trace viewer; categories are requested filters, not proof of coverage.</p> : null}
@@ -37,7 +38,7 @@ export function CaptureResult({ capture, sourceChanged, retained = false }: { ca
       {capture.kind === 'profile' && capture.result.profile ? <button type="button" onClick={() => downloadPerformanceJSON(capture.result.profile, 'renderer.cpuprofile')}>Export profile</button> : capture.kind === 'trace' && capture.result.trace ? <button type="button" onClick={() => downloadPerformanceTrace(capture.result.trace!)}>Export trace</button> : null}
       <button type="button" onClick={() => downloadPerformanceJSON(receipt, 'renderer-capture-receipt.json')}>Export receipt</button>
     </div>
-    <details className="performance-disclosure"><summary>Capture receipt</summary><pre className="performance-capture-receipt">{JSON.stringify(receipt, null, 2)}</pre></details>
+    <details className="performance-disclosure"><summary>Capture receipt<SemanticIcon name="navigation.down" size={13} /></summary><pre className="performance-capture-receipt">{JSON.stringify(receipt, null, 2)}</pre></details>
   </section>
 }
 
@@ -84,15 +85,26 @@ export function PerformanceCapture({ observation, externalBusy = false, onBusyCh
   const animationView = useMemo(() => animations ? <AnimationInspectionResult result={animations.result} sourceChanged={animations.key !== key}
     onExport={() => downloadPerformanceJSON(animations.result, 'renderer-animations.json')} /> : null, [animations, key])
   return <section className="performance-scene performance-capture" data-performance-capture>
-    <div className="performance-section-heading"><strong>Analyse this window</strong><span>Explicit diagnostics</span></div>
-    <p className="performance-note">Capture while reproducing the lag. V8 samples explain JavaScript; timeline records rendering stages. Neither is a leak verdict.</p>
-    {!target ? <p className="performance-state">The current Renderer process instance is unconfirmed. Wait for matching window and process readings.</p> : null}
-    <div className="performance-capture-actions">
-      <button type="button" data-performance-action="profile" disabled={!target || busy !== null || externalBusy} onClick={() => void run('profile')}>{busy === 'profile' ? 'Sampling…' : 'Sample JavaScript · 2s'}</button>
-      <button type="button" data-performance-action="trace" disabled={!target || busy !== null || externalBusy} onClick={() => void run('trace')}>{busy === 'trace' ? 'Tracing…' : 'Capture timeline · 2s'}</button>
-      <button type="button" data-performance-action="animations" disabled={!target || busy !== null || externalBusy} onClick={() => void inspectAnimations()}>{busy === 'animations' ? 'Inspecting…' : 'Inspect animations'}</button>
+    <div className="performance-evidence-heading">
+      <h3>Diagnose this window</h3>
+      {target ? <span>Renderer · PID {target.pid}</span> : null}
     </div>
-    {!capture && !animations && !busy && !error ? <p className="performance-empty">No diagnostic capture yet. Choose a reading while reproducing the issue.</p> : null}
+    {!target ? <p className="performance-state">The current Renderer process instance is unconfirmed. Wait for matching window and process readings.</p> : null}
+    <div className="performance-capture-actions performance-investigations">
+      <button type="button" data-performance-action="profile" disabled={!target || busy !== null || externalBusy} onClick={() => void run('profile')}>
+        <SemanticIcon name="object.source-code" size={18} />
+        <span><strong>{busy === 'profile' ? 'Sampling…' : 'Sample JavaScript'}</strong><small>V8 modules and call stacks</small></span><b>2 s</b>
+      </button>
+      <button type="button" data-performance-action="trace" disabled={!target || busy !== null || externalBusy} onClick={() => void run('trace')}>
+        <SemanticIcon name="object.display" size={18} />
+        <span><strong>{busy === 'trace' ? 'Tracing…' : 'Capture timeline'}</strong><small>Layout, paint and compositing</small></span><b>2 s</b>
+      </button>
+      <button type="button" data-performance-action="animations" disabled={!target || busy !== null || externalBusy} onClick={() => void inspectAnimations()}>
+        <SemanticIcon name="action.inspect" size={18} />
+        <span><strong>{busy === 'animations' ? 'Inspecting…' : 'Inspect animations'}</strong><small>Playback state and timing</small></span><b>Once</b>
+      </button>
+    </div>
+    {!capture && !animations && !busy && !error ? <p className="performance-empty">No diagnostic capture yet. Choose a tool when the lag occurs.</p> : null}
     {error ? <p className="performance-state" data-tone="warning">{error}</p> : null}
     {animationView}
     {capture && capture !== completedProfile ? <CaptureResult key="latest" capture={capture.value} sourceChanged={capture.key !== key} /> : null}

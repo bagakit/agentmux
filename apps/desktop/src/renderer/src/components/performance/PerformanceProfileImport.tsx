@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { analyseV8Profile, parseV8ProfileBytes, summariseV8Profile, V8_PROFILE_MAX_BYTES,
   type V8ProfileAnalysis, type V8ProfileArtifactSource } from '@agentmux/core/control'
 import { PerformanceProfileView } from './PerformanceProfileView'
@@ -62,29 +63,29 @@ export const PerformanceProfileImport = memo(function PerformanceProfileImport()
   }
   const report = useMemo(() => imported ? summariseV8Profile({ data: imported.analysis, reason: null }, imported.source) : null, [imported])
   return <section className="performance-scene" data-performance-profile-import>
-    <div className="performance-section-heading"><strong>Saved CPU profile</strong><span>Local analysis</span></div>
-    <p className="performance-note">Open an exported .cpuprofile to inspect its samples. The file stays on this device; importing does not start a capture.</p>
+    <div className="performance-evidence-heading"><h3>Saved CPU profile</h3><span>Local analysis</span></div>
+    <p className="performance-note">Inspect an exported .cpuprofile up to {V8_PROFILE_MAX_BYTES / 1048576} MiB on this device without starting a capture.</p>
     <input ref={input} type="file" hidden accept=".cpuprofile,application/json" aria-label="Choose saved CPU profile" disabled={busy}
       onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) importFile(file) }} />
     <div className="performance-capture-actions">
-      <button type="button" disabled={busy} onClick={() => input.current?.click()}>Import CPU profile</button>
+      <button type="button" disabled={busy} onClick={() => input.current?.click()}><SemanticIcon name="action.import" size={14} />Import CPU profile</button>
       {imported || busy || error ? <button type="button" onClick={clear}>Clear imported profile</button> : null}
+      {!imported && !busy && !error ? <span className="performance-empty">No saved profile loaded</span> : null}
     </div>
-    {!imported && !busy && !error ? <p className="performance-empty">No saved profile loaded. Import one to inspect it locally.</p> : null}
     {busy ? <p className="performance-state" role="status">Reading the selected local file…</p> : null}
     {error ? <div className="performance-state" data-tone="warning" role="alert"><strong>{error.name}</strong>: {error.reason}
       {imported ? ' The previous imported profile remains below.' : ''}
-      {error.sha256 ? <details className="performance-disclosure"><summary>Attempt source</summary><span>SHA-256 {error.sha256}</span></details> : null}
+      {error.sha256 ? <details className="performance-disclosure"><summary>Attempt source<SemanticIcon name="navigation.down" size={13} /></summary><span>SHA-256 {error.sha256}</span></details> : null}
     </div> : null}
     {imported ? <section aria-label="Imported CPU profile">
-      <div className="performance-section-heading"><strong>Local CPU profile</strong><span title={imported.name}>{imported.name}</span></div>
-      <p className="performance-state">Local file · process and build unverified. This is separate from the current window and its capture receipts.</p>
+      <div className="performance-section-heading"><strong>{imported.name}</strong></div>
+      <p className="performance-state" data-tone="warning">Local file · process and build unverified. Separate from this window’s captures.</p>
       <div className="performance-capture-actions">
         <button type="button" onClick={() => downloadPerformanceBlob(imported.original, imported.name)}>Export original profile</button>
         <button type="button" onClick={() => downloadPerformanceJSON(report, 'profile-analysis.json')}>Export technical report</button>
       </div>
       <PerformanceProfileView key={imported.source.sha256} analysis={imported.analysis} />
-      <details className="performance-disclosure"><summary>File source</summary><p className="performance-note">{imported.source.bytes} original bytes<br />SHA-256 {imported.source.sha256}<br />No capture identity is present in the bare profile.</p></details>
+      <details className="performance-disclosure"><summary>File source<SemanticIcon name="navigation.down" size={13} /></summary><p className="performance-note">{imported.source.bytes} original bytes<br />SHA-256 {imported.source.sha256}<br />No capture identity is present in the bare profile.</p></details>
     </section> : null}
   </section>
 })
