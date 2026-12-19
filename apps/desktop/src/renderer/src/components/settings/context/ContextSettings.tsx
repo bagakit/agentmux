@@ -99,7 +99,7 @@ function GrantAccess({ home, active, drafts, onGranted, retire, connectors, init
   }, [drafts, key, form, home.id, savedMode])
   const picker = useConversationPicker(active ? account : undefined, connector?.capabilities)
   const checking = active && !!saved
-  const check = useContextRead(checking, 'context.sources', saved ? { source: saved.source } : {}, inventory.revision)
+  const check = useContextRead(checking, 'context.sources', saved ? { source: saved.source } : {}, { refreshKey: inventory.revision })
   // A draft survives leaving this Home. An observation must not survive leaving it.
   useLayoutEffect(() => { if (!checking && (check.page || check.error)) check.reload() }, [checking])
   const candidate = check.page?.sources[0]

@@ -162,7 +162,7 @@ function Draft({ destination, home, remember, session, source }: DraftProps & {
   const actionable = !result || result.status === 'disclosed'
   const reference = !unavailable && origin && (browse || actionable)
     ? { subscriptionId: origin.subscriptionId, sequence: origin.sequence } : undefined
-  const original = useContextRead(!!reference, 'context.read', reference)
+  const original = useContextRead(!!reference, 'context.read', reference, origin)
   const event = original.page?.event
   const missing = !!reference && (!event || !!event.deleted || !!event.retained)
 

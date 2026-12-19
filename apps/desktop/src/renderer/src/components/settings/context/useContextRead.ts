@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import type { UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
+import type { ContextSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { isTransientContextError, readContext } from '../../../lib/context-observation'
 import { sourceKey } from '../../../lib/context-source'
 import { api } from '../../../lib/api'
@@ -8,20 +8,22 @@ import { api } from '../../../lib/api'
 /** Retire late replies when leaving a page or choosing another source, filter or record. */
 // Subscription inventory has delivery revisions and is read through useDeliveryPage.
 export function useContextRead<M extends 'context.events' | 'context.read' | 'context.connectors' | 'context.accounts' | 'context.discover' | 'context.sources' | 'context.history' | 'context.item'>(
-  active: boolean, method: M, input: UserContextParamsMap[M] | undefined, refreshKey?: number
+  active: boolean, method: M, input: UserContextParamsMap[M] | undefined,
+  options?: { refreshKey?: number; source?: ContextSource }
 ) {
   const [revision, refresh] = useState(0)
   const [result, setResult] = useState<{ key: string; page?: UserContextResultMap[M]; error?: string }>()
+  const watch = options?.source && sourceKey(options.source)
   const history = method === 'context.history'
   // Retrying a local history page does not change the reading position.
-  const key = JSON.stringify([method, input, history ? undefined : revision, refreshKey])
+  const key = JSON.stringify([method, input, history ? undefined : revision, options?.refreshKey, watch])
   useEffect(() => {
     if (!input) { setResult(undefined); return }
     if (!active) return
     if (!history) setResult(undefined)
     const saved = method === 'context.read' || method === 'context.sources' || method === 'context.history' || method === 'context.item'
     const directory = method === 'context.sources' && !('source' in input && input.source)
-    let source = 'source' in input && input.source ? sourceKey(input.source) : undefined
+    let source = 'source' in input && input.source ? sourceKey(input.source) : watch
     return readContext(saved || method === 'context.events' ? change => {
       if (change.kind === 'subscription' && 'subscriptionId' in input) return input.subscriptionId === change.subscriptionId
       if (directory && change.kind === 'collection') return sourceKey(change.source)
@@ -33,7 +35,6 @@ export function useContextRead<M extends 'context.events' | 'context.read' | 'co
         const page = await api.userContext.call(method, input)
         if (!current(directory && 'sources' in page ? page.sources.map(row => sourceKey(row.source)) : undefined)) return
         if ('subscription' in page) source = sourceKey(page.subscription.source)
-        if (method === 'context.read' && 'source' in page) source = sourceKey(page.source)
         setResult({ key, page })
       } catch (error) {
         if (!current()) return
