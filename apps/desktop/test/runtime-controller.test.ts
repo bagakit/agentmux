@@ -35,7 +35,8 @@ import { MOTE_COORDINATION_ROLE, PMO_TEAMS_TOPIC_ID, SCRATCH_TOPIC_WIKI_PATH, SC
 import { ScratchTopics } from '../src/main/scratch-topics.js'
 import { composeAgentLaunchPrompt } from '@agentmux/core/agent-outbound-message'
 import { recordGoalCoordinationEvidence } from './helpers/goal-coordination-evidence'
-import { projectRuntimeEvent } from '../src/renderer/src/lib/session-state.js'
+import { projectRuntimeEvent, reduceTimelineSnapshot } from '../src/renderer/src/lib/session-state.js'
+import { agentContextForSession } from '../src/renderer/src/lib/focus-context.js'
 import { createWorkbenchTab, initialWorkbenchRegionId } from '../src/renderer/src/lib/workbench-tabs.js'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { sessionSnapshotPayload } from '../src/main/session-snapshot-payload.js'
@@ -190,7 +191,7 @@ const runtimeFixture = vi.hoisted(() => {
     readonly ensureAgentContinuity = vi.fn(async (): Promise<AgentMuxAgentContinuityResult> => {
       throw new Error('Agent continuity fixture is not configured')
     })
-    readonly sessionTimeline = vi.fn(async (agentSessionId: string) => ({
+    readonly sessionTimeline = vi.fn(async (agentSessionId: string): Promise<import('@agentmux/core').AgentTimelineSnapshot> => ({
       agentSessionId,
       revision: 0,
       items: []
@@ -4552,6 +4553,58 @@ describe('Desktop work placement', () => {
     if (input.unavailableResource) availability.local = 'unverified'
     return { controller, config, clients, client, session, subject, binding, descriptor, availability, semanticIds, agentHostId }
   }
+
+  it('keeps a remote local timeline on its actual SSH route through reads, appends and compact previews', async () => {
+    const fixture = await placementFixture(), { controller, client, config, session, agentHostId } = fixture
+    const renderer = webContentsFixture(), release = controller.attach(renderer)
+    const store = new ActualCoreMemoryStore(), publisher = new AgentMuxClientEventPublisher()
+    const stop = publisher.onEvent(event => client.eventListener?.(event))
+    try {
+      const { agentSessionId, run } = session, hostId = agentHostId
+      await store.compareAndSwap(null, { ...session, hookBindingId: 'binding', hookToken: 'token' })
+      const append = (name: string, at: number) => store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+        agentSessionId, id: name, kind: 'assistant_message', title: 'Reply', source: 'native-hook', status: 'complete',
+        content: name, createdAt: at, updatedAt: at
+      } })
+      const retained = { ...session, retainedTaskActivityAt: 4, retainedTaskCompletedAt: 3 }
+      client.agentSessions.mockReturnValue([retained])
+      client.runtimeProjection.mockResolvedValue({ hostId: 'local', subjects: [{ ...fixture.subject, agentSession: retained,
+        run: { ...fixture.subject.run, nativeService: null } }] })
+      const snapshot = await controller.snapshot(config)
+      const original = snapshot.sessions[0]!
+      if (original.kind !== 'agent') throw Error('Missing original agent')
+      expect(original).toMatchObject({ hostId, retainedTaskActivityAt: 4, retainedTaskCompletedAt: 3 })
+      const remote = { ...original, processState: 'running' as const, status: { state: 'done' as const, source: 'native-hook' as const, observedAt: 6 } }
+      const local = { ...remote, hostId: 'local', control: { ...remote.control, hostId: 'local' } }
+      await append('Remote opening', 7)
+      client.sessionTimeline.mockImplementation(async id => ({ ...await store.loadTimeline(id), sourceHostId: 'local' }))
+      const timeline = await controller.sessionTimeline(remote.control)
+      let state = reduceTimelineSnapshot({ sessions: [remote], timelines: {}, pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {} },
+        timeline, remote.id, remote.control)
+      const check = (content: string, at: number) => {
+        const observed = state.timelines[remote.id]!
+        expect(observed.sourceHostId).toBe('local')
+        expect(agentContextForSession(remote, observed, undefined, undefined, null)).toMatchObject({
+          bucket: 'results', lastActivityAt: at, lastCompletedAt: 3, recap: { text: content } })
+        expect(agentContextForSession(local, observed, undefined, undefined, null)).toMatchObject({
+          bucket: 'idle', lastActivityAt: 4, lastCompletedAt: 3, recap: null })
+      }
+      check('Remote opening', 7)
+      const generation = controller.timelineBodyDemand(renderer, null)!
+      for (const compact of [false, true]) {
+        const at = compact ? 9 : 8, text = compact ? 'Compact append' : 'Full append'
+        controller.timelineBodyDemand(renderer, { generation, sources: compact ? [] : [{ hostId, agentSessionId }] })
+        publisher.publishTimeline(await append(text, at), { source: 'native-hook', observedAt: at, run }, 'local')
+        const frame = vi.mocked(renderer.send).mock.calls.at(-1)![1]
+        expect(frame.event.type).toBe(compact ? 'agent-timeline-append-preview' : 'agent-timeline')
+        state = projectRuntimeEvent(state, frame, () => !compact).state
+        check(text, at)
+      }
+      client.runtimeProjection.mockResolvedValue({ hostId: 'local', subjects: [] })
+      expect((await controller.snapshot(config)).recoveryCandidates).toMatchObject([{ hostId, retainedTaskActivityAt: 4, retainedTaskCompletedAt: 3 }])
+      expect(client.sessionTimeline).toHaveBeenCalledTimes(1)
+    } finally { stop(); release(); await controller.dispose() }
+  })
 
   it.each([
     { name: 'A sees B project with A Agent', localRuntimeId: 'runtime-A', agentHostId: 'local', resourceRuntimeId: 'runtime-B', resourceHostId: 'B-as-known-to-A', expected: 'peer' },

@@ -185,7 +185,7 @@ it('captures Core items and stream identities independently of the Timeline wrap
   expect(project).toHaveBeenCalledTimes(1)
 })
 
-it.each(['completed', 'interrupted', 'failed'] as const)('keeps a %s turn in its original Focus group across body release and restore', outcome => {
+it.each(['completed', 'interrupted', 'failed'] as const)('keeps the %s turn in its original Focus group across body release and restore', outcome => {
   const accepted = timeline(session.id, 'A long response '.repeat(500))
   const turnOutcome = outcome === 'failed'
     ? { status: outcome, failure: { code: 'failure', message: 'Failed', recovery: 'Retry', nativeTurnId: 'turn' } }
@@ -211,13 +211,15 @@ it('invalidates independently captured revision and source facts even if the inp
   const revised = select({ ...original, timelines: { ...original.timelines } }).contexts[0]!
   expect(project).toHaveBeenCalledTimes(1); expect(revised.recap?.reading?.text).toBe('New revision of original response')
   project.mockClear(); accepted.sourceHostId = 'another-source'
-  select({ ...original, timelines: { ...original.timelines } })
-  expect(project).toHaveBeenCalledTimes(1)
+  const foreignHost = select({ ...original, timelines: { ...original.timelines } }).contexts[0]!
+  expect(foreignHost).toMatchObject({ recap: null, lastActivityAt: null })
+  expect(project).not.toHaveBeenCalled()
   project.mockClear(); accepted.agentSessionId = 'another-session'
   const changed = select({ ...original, timelines: { ...original.timelines } }).contexts[0]!
   expect(changed.recap).toBeNull()
   expect(project).not.toHaveBeenCalled()
   accepted.agentSessionId = session.control.agentSessionId
+  accepted.sourceHostId = session.control.hostId
   const restored = select({ ...original, timelines: { ...original.timelines } }).contexts[0]!
   expect(restored.recap?.reading?.text).toBe('New revision of original response')
 })
@@ -338,7 +340,7 @@ it('validates shared source facts even for a fresh reader and seeds a reused Tim
   for (const change of [
     () => { wrapper.items = [{ ...wrapper.items[0]!, content: 'New items at the original revision' }] },
     () => { wrapper.revision++ },
-    () => { wrapper.sourceHostId = 'original-source-moved' },
+    () => { delete wrapper.sourceHostId },
     () => { wrapper.stream = { epoch: 'next-epoch', sequence: 1, revision: wrapper.revision, positions: [], gaps: [], origin: 'beginning' } }
   ]) {
     change(); project.mockClear()
