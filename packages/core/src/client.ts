@@ -27,7 +27,7 @@ import { parseAgentConfigurationInspect, parseAgentConfigurationSet, parseAgentC
 import { parsePostureSet, parsePostureInspect, postureControlDigest, type PostureInspect, type PostureInspection, type PostureReceipt } from './agent-posture.js'
 import type { AgentMuxAgentCreateInput, AgentMuxHostAgentCreateInput, AgentMuxTerminalCreateInput, AgentMuxAgentPromptInput, AgentMuxSessionQuestionReplyInput, AgentMuxAgentMessageInput, AgentMuxAgentInteractionInput, AgentMuxAgentPostureInput, AgentMuxAgentRespawnInput, AgentMuxAgentAttachment, AgentMuxClientOptions, AgentMuxAgentRuntimeStatus } from './client-contract.js'
 import { parseScheduledInputRecoverySource, type ScheduledInputRecoverySource } from './continuous-progress-input.js'
-import { refusedRecoveryInput, type PromptRecoverySource } from './agent-session-recovery/continuity-contract.js'
+import { recoverablePromptStage, type PromptRecoverySource } from './agent-session-recovery/continuity-contract.js'
 import { agentSessionHasCreationKey, agentSessionRetirementRevision } from './agent-session-store.js'
 import { readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readSessionObservationMetadata } from './captured-history-contract.js'
 import type { AgentCapturedTimelineStream } from './types.js'
@@ -8889,7 +8889,8 @@ export class AgentMuxClient {
     if (changed && !chain) return false
     const recovery = recoveryOperationId && session.continuityOperations?.[recoveryOperationId]
     if (recovery) {
-      if (!changed || !refusedRecoveryInput(recovery, source)) return false
+      const stage = recoverablePromptStage(recovery, source)
+      if (!stage || stage === 'post-launch' || !changed && stage !== 'before-start') return false
     } else if (recoveryOperationId) {
       const lifecycle = agentLifecycleOperationIdentity('resume', key.agentSessionId, recoveryOperationId)
       if (await this.store.agentCreationKeyRole?.(lifecycle, key.agentSessionId) !== 'unclaimed') return false

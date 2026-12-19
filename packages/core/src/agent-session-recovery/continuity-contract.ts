@@ -336,14 +336,25 @@ export type PromptRecoverySource = {
   inputEpoch?: string
 }
 
-export function refusedRecoveryInput(recovery: AgentMuxContinuityOperation, source: PromptRecoverySource): boolean {
+export function beforeRecoveryStart(recovery: AgentMuxContinuityOperation) {
+  return recovery.kind === 'pending' && !recovery.newRun && recovery.launchInput?.state === 'prepared' &&
+    !recovery.launchInput.key && !recovery.launchInput.receipt && !recovery.launchInput.launchPlan &&
+    (recovery.reason === 'input-before-start' || isInitialContinuityObservationReason(recovery.reason))
+}
+
+export function recoverablePromptStage(recovery: AgentMuxContinuityOperation, source: PromptRecoverySource) {
   const launch = recovery.launchInput
-  return recovery.kind === 'conflict' && recovery.reason === 'session-run-changed' && recovery.trigger === 'input' &&
-    recovery.operationId === source.recoveryOperationId && recovery.agentSessionId === source.key.agentSessionId &&
-    recovery.previousRun.runId === source.key.expectedRun.runId && !recovery.newRun && recovery.inputEpoch === source.inputEpoch &&
-    launch?.state === 'not-applied' && launch.inputEpoch === source.inputEpoch && !launch.key && !launch.receipt && !launch.launchPlan &&
-    launch.input.submissionId === source.key.submissionId && launch.input.authorHuman === true &&
-    !launch.input.inputContext && !launch.input.inputContextCapture
+  if (!launch || recovery.trigger !== 'input' || recovery.operationId !== source.recoveryOperationId ||
+      recovery.agentSessionId !== source.key.agentSessionId || recovery.previousRun.runId !== source.key.expectedRun.runId ||
+      recovery.inputEpoch !== source.inputEpoch || launch.inputEpoch !== source.inputEpoch ||
+      launch.input.submissionId !== source.key.submissionId || launch.input.authorHuman !== true ||
+      launch.input.inputContext || launch.input.inputContextCapture || launch.receipt) return
+  if (recovery.kind === 'resumed' && recovery.newRun && launch.delivery === 'post-launch' && launch.state === 'prepared' &&
+      launch.key?.expectedRun.runId === recovery.newRun.runId && launch.key.agentSessionId === source.key.agentSessionId &&
+      launch.key.submissionId === source.key.submissionId && !launch.key.attemptId) return 'post-launch'
+  if (recovery.newRun || launch.key || launch.launchPlan) return
+  if (recovery.kind === 'conflict' && recovery.reason === 'session-run-changed' && launch.state === 'not-applied') return 'run-changed'
+  if (beforeRecoveryStart(recovery)) return 'before-start'
 }
 
 export function normalizeAgentContinuityOperation(value: unknown): AgentMuxContinuityOperation {

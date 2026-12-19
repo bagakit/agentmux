@@ -51,7 +51,7 @@ import { observeSpaceSessions } from './space-session-owner.js'
 import { readSpaceSessionSources } from './space-session-sources.js'
 import { createSpaceSessionObserver } from './space-session-client.js'
 import { createHostedTransferQueue } from './hosted-runtime-service.js'
-import { encodeHostedValue, hostedTransfer } from './hosted-value.js'
+import { hostedInvocationRequest, hostedTransfer } from './hosted-value.js'
 import { spaceStreamOpening, spaceTransfer } from './space-authority-stream.js'
 import { SpaceAuthorityOwner } from './space-authority-owner.js'
 import { isSpaceAuthorityMethod, parseSpaceAuthorityParams, type SpaceApply, type SpaceWatch } from './space-authority.js'
@@ -70,7 +70,7 @@ import { agentTakeoverInput } from './agent-takeover-context.js'
 import { agentDeriveDefinition, agentDeriveRoutes, composeAgentDerivedAction, isAgentBuiltInDerivedActionId, parseAgentDerivedActionFields, requireAgentDerivedExecutor } from './agent-derived-actions.js'
 import { moteMainBindingNext, reconcileMoteMainSetup } from './mote/main-setup.js'
 import { isMoteDialogueMethod, moteHeartbeatFaultPause, parseMoteDialogueParams, parseMoteDialogueResult, sameMoteMainEntrySource, unconfirmedMoteMainEntryOperation, type MoteDialoguePort, type MoteDialogueMethod, type MoteDialogueIdentity, type MoteDialogueInputRead, type MoteDialogueInputInspection, type MoteThreadInputSubmit, type MoteThreadQuery } from './mote/dialogue.js'
-import { refusedRecoveryInput } from './agent-session-recovery/continuity-contract.js'
+import { recoverablePromptStage } from './agent-session-recovery/continuity-contract.js'
 import { handsonBackgroundCandidate, isMoteHandsonMethod, parseMoteHandsonParams, parseMoteHandsonResult,
   type MoteHandsonCallContext, type MoteHandsonPlacement } from './mote/handson.js'
 import { moteInputObservationId } from './mote/input.js'
@@ -6166,25 +6166,31 @@ export class AgentMuxRpcService {
       return { ...(setup.deferredInput ?? { route: null, record: null, input: null }),
         setup: { operationId: setup.operationId, queryOperationId: operationId, target, identity, reference: setup.reference, creation: setup.creation, binding: setup.binding, issue: setup.issue } }
     }
-    if (retryRecovery && (occupied || !route)) throw new AgentMuxError(
+    if (retryRecovery && !route) throw new AgentMuxError(
       'The original rejected recovery route is unavailable. Keep this original question.', 'MOTE_MAIN_CHANGED')
+    let setup: MoteDialogueInputInspection['setup']
     if (occupied) {
       if (!original?.moteMain || !sameMotePreferencesTarget(target, original.moteMain.target) ||
           original.moteMain.deferredInput?.operationId !== operationId || query && !isDeepStrictEqual(query, original.moteMain.deferredInput))
         throw new AgentMuxError('This operation belongs to another original Main request. Keep its original input.', 'AGENT_PROMPT_OPERATION_CONFLICT')
-      return await settledSetup(Boolean(query && !route))
+      const settled = await settledSetup(Boolean(query && !route))
+      if (!route?.threadAuthor || query && !retryRecovery || settled.input || settled.record ||
+          settled.setup?.creation !== 'confirmed' || settled.setup.binding !== 'confirmed' ||
+          !isDeepStrictEqual(settled.setup.reference, route.reference) || original.moteMainFollowUps?.deferredInputObserved ||
+          !isDeepStrictEqual(original.moteMainFollowUps?.deferredInputKey, route.key)) return settled
+      setup = settled.setup
     }
     if (route) {
       if (query && route.intentDigest !== digest)
         throw new AgentMuxError('This Main operation already belongs to another input or an exact original Session. Inspect that request.', 'AGENT_PROMPT_OPERATION_CONFLICT')
       const corrected = retryRecovery && this.correctedThreadRecovery(route)
-      if (retryRecovery && query && (corrected || route.threadAuthor)) return this.moteMainInput('space.mote.dialogue.input.submit', {
+      const result = retryRecovery && query && (corrected || route.threadAuthor) ? await this.moteMainInput('space.mote.dialogue.input.submit', {
         target, expectedRoleRevision: route.roleRevision,
         ...(route.recoveryOperationId ? { recovery: { operationId: corrected ?? route.recoveryOperationId } } : {}),
         input: { ...query, ...optionalInputEpoch(route.inputEpoch), agentSessionId: route.key.agentSessionId, expectedRun: route.key.expectedRun,
           admissionIntent: { kind: route.recoveryOperationId ? 'manual-actor' : 'session-conversation' }, execution: 'immediate' }
-      }, threadContext)
-      return await this.moteMainInput('space.mote.dialogue.input.inspect', observed, context)
+      }, threadContext) : await this.moteMainInput('space.mote.dialogue.input.inspect', observed, context)
+      return setup ? { ...result, setup } : result
     }
     if (!query) return { route: null, record: null, input: null }
     safeId(operationId, 'Original Thread input id')
@@ -6259,9 +6265,9 @@ export class AgentMuxRpcService {
       const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
         ? Object.fromEntries(Object.entries(value).filter(([,v]) => v !== undefined).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0).map(([k,v]) => [k,canonical(v)])) : value
       const {preparationRetry:_preparationRetry,...stableIntent} = submit
-      const thread = context.moteThread
-      const digest = thread?.queryOperationId === submit.operationId && sameMotePreferencesTarget(thread.target, input.target)
-        ? thread.digest : createHash('sha256').update(JSON.stringify(canonical({input:stableIntent,...(recovery ? {recovery:{operationId:recovery.operationId}} : {})}))).digest('hex')
+      const thread = context.moteThread?.queryOperationId === submit.operationId && sameMotePreferencesTarget(context.moteThread.target, input.target)
+        ? context.moteThread : undefined
+      const digest = thread?.digest ?? createHash('sha256').update(JSON.stringify(canonical({input:stableIntent,...(recovery ? {recovery:{operationId:recovery.operationId}} : {})}))).digest('hex')
       const key = {kind:'prompt' as const,agentSessionId:submit.agentSessionId,expectedRun:submit.expectedRun,submissionId:submit.operationId}
       const expectedRoleRevision = (input as import('./mote/dialogue.js').MoteDialogueInputSubmit).expectedRoleRevision
       if (thread?.retryRecovery && (!route || (this.correctedThreadRecovery(route) ?? route.recoveryOperationId) !== recovery?.operationId))
@@ -6332,39 +6338,45 @@ export class AgentMuxRpcService {
         const session = await scope.client.readAgentSession(source.key.agentSessionId)
         const retained = recoveryId ? session?.continuityOperations?.[recoveryId] ?? null : null
         const key = retained?.launchInput?.key
-        const mayContinue = threadRoute && (!retained || refusedRecoveryInput(retained, source))
-        const original = key || mayContinue ? await this.inspectInputAt(scope, key ?? source.key, context) : { record: null, input: null }
+        const stage = retained ? recoverablePromptStage(retained, source) : undefined
+        const mayContinue = threadRoute && (!retained || !!stage)
+        const original = key || mayContinue && (!firstIntake || stage === 'run-changed')
+          ? await this.inspectInputAt(scope, key ?? source.key, context) : { record: null, input: null }
         const result = { ...(frozenRoute.rollover ? { rollover: frozenRoute.rollover } : {}), route: frozenRoute,
           record: original.record, input: original.input ?? null, ...(recoveryId ? { recovery: retained } : {}) }
-        return { session, result, mayContinue: mayContinue && sameRole && sameAuthor && !original.input && !original.record &&
+        return { session, result, stage, mayContinue: mayContinue && sameRole && sameAuthor && !original.input && !original.record &&
           session?.inputEpoch === source.inputEpoch && (!submit || !retained || retained.launchInput?.input.prompt === submit.prompt) }
       }
+      let prepared: import('./agent-session-recovery/continuity-contract.js').AgentMuxContinuityLaunchInput | undefined
       if (!firstIntake && (inspectThread || retry)) {
-        const { session, result, mayContinue } = await observe()
+        const { session, result, stage, mayContinue } = await observe()
         if (!session || !mayContinue) {
           if (retry && corrected && !result.recovery) throw new AgentMuxError(
             'The original Main, Run or input changed. Keep the original question and inspect its receipt.', 'MOTE_MAIN_CHANGED')
           return result
         }
         const sameRun = session.run.runId === source.key.expectedRun.runId
-        if (!(sameRun && corrected) && !await unclaimed(session.run)) return result
+        if (stage === 'post-launch') {
+          if (result.recovery?.newRun?.runId !== session.run.runId) return result
+        } else if (!(sameRun && corrected) && !await unclaimed(session.run)) return result
         if (inspectThread) return { ...result, retryRecovery: true }
-        if (!recoveryId || !sameRun) return deliver(result)
+        if (!recoveryId || !sameRun && stage !== 'post-launch') return deliver(result)
         await mainOwner.assertCurrent(main, context.signal)
+        prepared = result.recovery?.launchInput
         firstIntake = true
       }
       if (recoveryId && submit && (firstIntake || recovery?.reconcile === true)) {
         const device = scope.client.runtimeOwnerIdentity ? undefined : this.ports.operationSource?.(context)
         // The logical route already matched the original role, input digest and recovery operation.
-        const originalLaunch = !firstIntake && submit.focusTask
+        const originalLaunch = prepared ?? (!firstIntake && submit.focusTask
           ? (await scope.client.readAgentSession(route.key.agentSessionId))?.continuityOperations?.[recoveryId]?.launchInput
-          : undefined
+          : undefined)
         const agentMuxNote = submit.capturedContext ? submit.capturedContext.agentMuxNote
           : originalLaunch ? originalLaunch.input.agentMuxNote : agentInputGuidance(submit)
         const intent: import('./agent-session-recovery/continuity-contract.js').AgentMuxAgentContinuityInput = {
           agentSessionId: route.key.agentSessionId, expectedRun: route.key.expectedRun, operationId: recoveryId,
           trigger: 'input', ...optionalInputEpoch(submit.inputEpoch),
-          input:{submissionId:route.operationId,prompt:submit.prompt,authorHuman:true,sourceChannel:submit.sourceChannel ?? (context.transport === 'unix' ? 'cli' : 'api'),
+          input:{submissionId:route.operationId,prompt:submit.prompt,authorHuman:true,sourceChannel:originalLaunch?.input.sourceChannel ?? submit.sourceChannel ?? (context.transport === 'unix' ? 'cli' : 'api'),
             ...(device ? {sourceDevice:normalizeOperationDevice(device)} : {}),
             ...(submit.capturedContext ? {inputContextCapture:submit.capturedContext.reference} : {}),
             ...(agentMuxNote === undefined ? {} : {agentMuxNote}),
@@ -6375,10 +6387,8 @@ export class AgentMuxRpcService {
         if (scope.client.runtimeOwnerIdentity && (context.principal?.kind === 'device' || context.assertCurrent)) {
           if (!owner || !scope.client.forwardRpc || !context.forwarding) throw new AgentMuxError(
             'The original author cannot be verified at the execution Host. Keep the original question.', 'CONTROL_UNAVAILABLE')
-          const fence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
-          await scope.client.forwardRpc('runtime.invoke', { consumerId: mintObjectId(), fence,
-            invocation: encodeHostedValue({ method: 'ensureAgentContinuity', args: [intent] }) as import('./hosted-client-contract.js').AgentMuxHostedInvocation
-          }, await this.inputForwardContext(context), fence)
+          const request = hostedInvocationRequest(owner, { method: 'ensureAgentContinuity', args: [intent] })
+          await scope.client.forwardRpc('runtime.invoke', request, await this.inputForwardContext(context), request.fence)
         } else if (scope.client.runtimeOwnerIdentity) {
           await scope.client.ensureAgentContinuity(intent)
         } else {
@@ -6386,9 +6396,9 @@ export class AgentMuxRpcService {
             ...(this.ports.inputContextCaptures ? { captureReader: this.ports.inputContextCaptures } : {}) })
         }
       }
-      const { session, result, mayContinue } = await observe()
-      if (!firstIntake || !context.moteThread || !mayContinue || !session ||
-          session.run.runId === source.key.expectedRun.runId || !result.recovery?.launchInput || !await unclaimed(session.run)) return result
+      const { session, result, stage, mayContinue } = await observe()
+      if (!firstIntake || !context.moteThread || !mayContinue || !session || stage !== 'run-changed' ||
+          session.run.runId === source.key.expectedRun.runId || !await unclaimed(session.run)) return result
       return deliver(result)
     }
     const observed = await this.inspectInputAt(scope,route.key,context)
