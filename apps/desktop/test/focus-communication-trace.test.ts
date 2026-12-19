@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { AgentMuxMessageEventReference, AgentMuxRpcResult } from '@agentmux/core'
 import { collaborationSubjectKey, createCollaborationProjector } from '../src/renderer/src/lib/agent-collaboration'
 import { api } from '../src/renderer/src/lib/api'
-import { focusCommunicationTrace, focusMessageTrace, projectFocusCommunication, readCollaborationMessage, readFocusOriginalMessage } from '../src/renderer/src/lib/focus-communication-trace'
+import { focusCommunicationTrace, focusMessageTrace, mergeTimelineMessages, projectFocusCommunication, readCollaborationMessage, readFocusOriginalMessage } from '../src/renderer/src/lib/focus-communication-trace'
 import type { FocusMessageConnection, TimelineMessage } from '../src/renderer/src/lib/focus-timeline-messages'
 
 const owner = { hostId: 'local', agentSessionId: 'a' }
@@ -19,6 +19,52 @@ function letter(ref: AgentMuxMessageEventReference, sequence: number, subject = 
     key: JSON.stringify([subject.hostId, incarnation, messageId]), at: 100 - sequence,
     trace: focusMessageTrace(subject, incarnation, ref, sequence)! } satisfies TimelineMessage
 }
+
+it('draws each original once across opposite participant windows, ordered by time, without counting receipt-only evidence', () => {
+  const peer = { ...owner, agentSessionId: 'b' }
+  const reply = { ...original, messageId: 'reply', senderSessionId: 'b', recipientSessionId: 'a', replyTo: 'request' }
+  const request = letter(original, 3)
+  const answer = letter(reply, 8)
+  const delivered = { ...request, arrival: { kind: 'delivered' as const, at: 110 } }
+  const submitted = { ...letter(original, 3, peer), arrival: { kind: 'submitted' as const, at: 108 } }
+  const sources = [
+    { ...pair, sent: 3, messages: [delivered, answer] },
+    { ...pair, from: 'card-b', to: 'card-a', sender: 'Reviewer', recipient: 'Author', messages: [letter(reply, 8, peer), submitted] },
+    { ...pair, to: 'card-c', sent: 4, received: 0 }
+  ]
+  const merged = mergeTimelineMessages(sources)
+  expect(merged).toEqual([{ ...pair, from: 'card-b', to: 'card-a', sender: 'Reviewer', recipient: 'Author',
+    messages: [answer, submitted] }])
+  expect(merged[0]!.messages![1]).toBe(submitted)
+  expect(mergeTimelineMessages([...sources].reverse())).toEqual(merged)
+  expect(focusCommunicationTrace(sources, request.trace.id).map(step => step.message)).toEqual([delivered, answer])
+})
+
+it('preserves distinct journals and pairs, preferring a traceable original even when sources arrive in reverse order', () => {
+  const request = letter(original, 3)
+  const { trace, ...unqualified } = request
+  const remote = letter(original, 4, { ...owner, hostId: 'remote' })
+  const replaced = letter(original, 2, owner, 'replacement')
+  const other = letter({ ...original, messageId: 'separate', recipientSessionId: 'c' }, 1)
+  const sources = [
+    { ...pair, messages: [unqualified, remote] }, { ...pair, messages: [request, replaced] },
+    { ...pair, to: 'card-c', messages: [other] }
+  ]
+  const merged = mergeTimelineMessages(sources)
+  expect(merged).toEqual([
+    { ...pair, sent: 3, received: 0, messages: [remote, request, replaced] },
+    { ...pair, to: 'card-c', received: 0, messages: [other] }
+  ])
+  expect(merged[0]!.messages![1]!.trace).toBe(trace)
+  expect(mergeTimelineMessages([...sources].reverse())).toEqual(merged)
+})
+
+it('omits an original with conflicting track assignments while keeping its participant trace readable', () => {
+  const request = letter(original, 3)
+  const source = { ...pair, messages: [request] }
+  expect(mergeTimelineMessages([source, { ...source, to: 'alias' }, source])).toEqual([])
+  expect(focusCommunicationTrace([source], request.trace.id)[0]?.message).toBe(request)
+})
 
 it('follows the original journal sequence across peers and both directions, independent of clocks and display groups', () => {
   const request = letter(original, 3)
