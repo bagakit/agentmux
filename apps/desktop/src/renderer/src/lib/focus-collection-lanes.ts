@@ -5,7 +5,7 @@ import type { AgentMuxSpaceCatalog, TopicCategory } from '@agentmux/core/control
 import { isFolderWorkspaceZone } from '@agentmux/core/space-folder'
 import { homeZoneId, type SpaceZoneBindings } from '../../../shared/space-addresses'
 import type { FocusContext } from './focus-context'
-import { confirmedFocusProjectKey, focusLaneProjectKey, focusProjectKey, type FocusProjectLane } from './focus-project-lanes'
+import { confirmedFocusProjectKey, focusLaneProjectKey, focusProjectKey, includeFocusLaneOrder, type FocusProjectLane } from './focus-project-lanes'
 import { focusContextIdentityKey } from './focus-context-identity'
 import { focusCollectionPreferenceKey } from '../../../shared/focus-project-preferences'
 
@@ -16,7 +16,8 @@ export type FocusGroupTime = {
   delivery?: import('./focus-project-order').FocusDelivery | null
 }
 type FocusProjectCategory = ProjectOverview & { folderProjectId?: string }
-export type FocusScanLane = FocusProjectLane & {
+type FocusScanMember = FocusProjectLane & { currentPlacement?: { laneId: string; group: FocusScanLane } }
+export type FocusScanLane = FocusScanMember & {
   /** The project keeps its full clock when filters leave just one of its sections. */
   orderTime?: FocusGroupTime & { topics?: FocusGroupTime | undefined }
   /** The preference that put this combined project in the pinned section. */
@@ -25,7 +26,7 @@ export type FocusScanLane = FocusProjectLane & {
   zones?: readonly FocusProjectLane[]
   zoneHeadings?: ReadonlyMap<string, FocusTopicHeading>
   zonePresentation?: import('../../../shared/focus-preferences').FocusTopicPresentation
-  collection?: { categories: readonly FocusProjectCategory[]; topics: readonly FocusProjectLane[]; confirmed: boolean; pending?: boolean }
+  collection?: { categories: readonly FocusProjectCategory[]; topics: readonly FocusScanMember[]; confirmed: boolean; pending?: boolean }
 }
 export const focusTopicContextKey = focusContextIdentityKey
 
@@ -120,10 +121,29 @@ export function focusTopicMembership(index: ReturnType<typeof createFocusCollect
   return { key, name, hostId, members, confirmed, spaceIds: confirmed ? ids : [] }
 }
 
+export function focusCollectionMembers(group: FocusScanLane, topics: readonly FocusScanMember[]): FocusScanLane {
+  const { orderPriority: _priority, collection, ...scope } = group
+  const result: FocusScanLane = { ...scope, activeAgentRefs: [], contextRefs: [], lastActivityAt: null }
+  const active = new Set<string>(), contexts = new Set<string>()
+  for (const topic of topics) {
+    includeFocusLaneOrder(result, topic)
+    for (const ref of topic.activeAgentRefs) {
+      const key = focusTopicContextKey(ref.hostId, ref.id)
+      if (!active.has(key)) { active.add(key); result.activeAgentRefs.push(ref) }
+    }
+    for (const ref of topic.contextRefs) {
+      const key = focusTopicContextKey(ref.hostId, ref.id)
+      if (!contexts.has(key)) { contexts.add(key); result.contextRefs.push(ref) }
+    }
+  }
+  if (collection) result.collection = { ...collection, topics, pending: topics.some(topic => !!topic.currentPlacement) }
+  return result
+}
+
 export function projectFocusCollectionLanes(lanes: readonly FocusProjectLane[], index: ReturnType<typeof createFocusCollectionIndex>): FocusScanLane[] {
   const { spaces } = index
   const result: FocusScanLane[] = []
-  const collections = new Map<string, { lane: FocusScanLane; topics: FocusProjectLane[]; active: Set<string>; contexts: Set<string>; issues: Set<string> }>()
+  const collections = new Map<string, { lane: FocusScanLane; topics: FocusProjectLane[]; issues: Set<string> }>()
   for (const lane of lanes) {
     if (lane.objectKind !== 'topic' || !lane.topicId) { result.push(lane); continue }
     const { key, name, members, confirmed } = focusTopicMembership(index, lane.hostId, lane.workspaceId, lane.topicId, lane.locationUnconfirmed)
@@ -133,7 +153,7 @@ export function projectFocusCollectionLanes(lanes: readonly FocusProjectLane[], 
       const group: FocusScanLane = { id: key, workspaceId: '', projectId: '', projectWorkspaceId: null, name, labels: [name], path: '', hostId: lane.hostId,
         topicId: null, recovery: null, summary: null, activeAgentRefs: [], contextRefs: [], lastActivityAt: null,
         collection: { categories: members, topics, confirmed } }
-      entry = { lane: group, topics, active: new Set(), contexts: new Set(), issues: new Set() }
+      entry = { lane: group, topics, issues: new Set() }
       collections.set(key, entry); result.push(group)
     }
     for (const category of members) {
@@ -141,14 +161,8 @@ export function projectFocusCollectionLanes(lanes: readonly FocusProjectLane[], 
     }
     entry.lane.summary = entry.issues.size ? [...entry.issues].join('\n') : null
     entry.topics.push(lane)
-    for (const ref of lane.activeAgentRefs) { const key = focusTopicContextKey(ref.hostId, ref.id)
-      if (!entry.active.has(key)) { entry.active.add(key); entry.lane.activeAgentRefs.push(ref) } }
-    for (const ref of lane.contextRefs) { const key = focusTopicContextKey(ref.hostId, ref.id)
-      if (!entry.contexts.has(key)) { entry.contexts.add(key); entry.lane.contextRefs.push(ref) } }
-    if (lane.lastActivityAt != null) entry.lane.lastActivityAt = Math.max(entry.lane.lastActivityAt ?? 0, lane.lastActivityAt)
-    if (lane.orderPriority !== undefined) entry.lane.orderPriority = Math.min(entry.lane.orderPriority ?? lane.orderPriority, lane.orderPriority)
   }
-  return result
+  return result.map(lane => lane.collection ? focusCollectionMembers(lane, lane.collection.topics) : lane)
 }
 
 /** Associate a Space with the worktree project only if all original lanes agree. */
@@ -168,14 +182,25 @@ function projectLanesBySpace(lanes: readonly FocusScanLane[]) {
 export function focusScanProjectFilters(lanes: readonly FocusScanLane[]) {
   const options = new Map<string, { id: string; name: string; hostId: string }>()
   const byLane = new Map<string, readonly string[]>()
-  for (const lane of lanes) {
+  const byGroup = new Map<FocusScanLane, string[]>()
+  function keysFor(lane: FocusScanLane) {
+    const known = byGroup.get(lane)
+    if (known) return known
     const projects = lane.collection?.confirmed ? lane.collection.categories.map(project => ({
       id: focusProjectKey(project.hostId, project.folderProjectId ?? project.spaceId),
       name: project.title, hostId: project.hostId
     })) : [{ id: lane.collection ? lane.id : focusLaneProjectKey(lane), name: lane.labels[0]!, hostId: lane.hostId }]
     for (const project of projects) options.set(project.id, project)
     const keys = projects.map(project => project.id)
-    for (const member of lane.collection?.topics ?? [lane]) byLane.set(member.id, keys)
+    byGroup.set(lane, keys)
+    return keys
+  }
+  for (const lane of lanes) {
+    for (const member of lane.collection?.topics ?? [lane]) {
+      const keys = keysFor(member.currentPlacement?.group ?? lane)
+      byLane.set(member.id, keys)
+      if (member.currentPlacement) byLane.set(member.currentPlacement.laneId, keys)
+    }
   }
   return { options, byLane }
 }

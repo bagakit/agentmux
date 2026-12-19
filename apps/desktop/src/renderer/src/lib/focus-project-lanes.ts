@@ -41,6 +41,7 @@ export function focusWorkspaceProject(workspace: AppConfig['workspaces'][number]
   return { id: focusProjectKey(workspace.hostId, projectId), name: project?.name ?? workspace.name }
 }
 export type FocusContextReference = Pick<FocusContext, 'hostId' | 'id'>
+type FocusLaneOrder = Pick<FocusProjectLane, 'lastActivityAt' | 'orderPriority'>
 export type FocusProjectLane = {
   /** The lane belongs to its Project; each Agent keeps its own qualified identity. */
   id: string; workspaceId: string; projectId: string; name: string; path: string; hostId: string
@@ -51,9 +52,29 @@ export type FocusProjectLane = {
   projectSpaceId?: string
   objectKind?: 'topic' | 'mote' | 'unknown'; objectIconKey?: string
   activeAgentRefs: FocusContextReference[]; contextRefs: FocusContextReference[]
+  memberOrder?: ReadonlyMap<string, FocusLaneOrder>
   lastActivityAt?: number | null
   /** Passive rank from the original task facts, shared by every checkout in this group. */
   orderPriority?: number
+}
+export function includeFocusLaneOrder(target: FocusLaneOrder, source: FocusLaneOrder) {
+  if (source.lastActivityAt != null) target.lastActivityAt = Math.max(target.lastActivityAt ?? 0, source.lastActivityAt)
+  if (source.orderPriority !== undefined) target.orderPriority = Math.min(target.orderPriority ?? Infinity, source.orderPriority)
+}
+
+export function focusLaneSegment(lane: FocusProjectLane, contextRefs: FocusContextReference[], placement: FocusProjectLane): FocusProjectLane {
+  const { orderPriority: _priority, ...scope } = placement
+  const memberOrder = new Map<string, FocusLaneOrder>()
+  const segment: FocusProjectLane = { ...scope, contextRefs, memberOrder, activeAgentRefs: [], lastActivityAt: null }
+  for (const ref of contextRefs) {
+    const key = focusContextIdentityKey(ref.hostId, ref.id)
+    const order = lane.memberOrder?.get(key) ?? {}
+    memberOrder.set(key, order)
+    includeFocusLaneOrder(segment, order)
+  }
+  if (!lane.memberOrder && contextRefs.length === lane.contextRefs.length) includeFocusLaneOrder(segment, lane)
+  segment.activeAgentRefs = lane.activeAgentRefs.filter(ref => memberOrder.has(focusContextIdentityKey(ref.hostId, ref.id)))
+  return segment
 }
 /** Only confirmed checkouts share a rank. Topics and retained unconfirmed placements keep their own activity. */
 export function confirmedFocusProjectKey(lane: FocusProjectLane): string | undefined {
@@ -75,14 +96,14 @@ export function retainedWorktreeFacts(previous: readonly FocusWorktreeFact[], sn
 }
 /** Project/checkout/Topic are held ownership facts, never a guess from Agent liveness. */
 export function deriveFocusProjectLanes(rows: readonly FocusContext[], config: Pick<AppConfig, 'workspaces' | 'focus'> | null = null, facts: FocusHierarchyFacts = EMPTY_FOCUS_HIERARCHY, identities?: Pick<ReadonlyMap<string, FocusPlacement>, 'get'>, now = Date.now(), topicSnapshots?: Readonly<Record<string, ScratchTopicsSnapshot>>): FocusProjectLane[] {
-  const lanes = new Map<string, FocusProjectLane>()
-  const priorities = new Map<string, number>()
-  const groupRanks = new Map<string, number>()
-  const members = new Map<string, Set<string>>()
+  const lanes = new Map<string, FocusProjectLane & { memberOrder: Map<string, FocusLaneOrder> }>()
+  const groupRanks = new Map<string, FocusLaneOrder & { position: number }>()
   const { roots: projectRoots, workspaces: workspacesById } = focusProjectIndex(config)
-  const activity = new Map<string, number>()
   const recentActivityMs = resolveFocusRecentActivityHours(config?.focus?.recentActivityHours) * 3_600_000
   for (const row of rows) {
+    const at = row.lastActivityAt
+    const order = { lastActivityAt: at != null && Number.isFinite(at) && at > 0 && at <= now ? at : null,
+      orderPriority: focusWorkPriority(row.bucket, at, now, recentActivityMs) }
     const resource = row.workspace
     const configured = workspacesById.get(resource?.id ?? row.workspaceId)
     const closeout = configured?.closeout ?? resource?.closeout
@@ -142,31 +163,30 @@ export function deriveFocusProjectLanes(rows: readonly FocusContext[], config: P
         ...(locationUnconfirmed ? { locationUnconfirmed: true } : {}),
         ...(topicId ? { objectKind: object?.kind ?? scratchTopicKind(topicId, topics),
           ...(iconTarget ? { objectIconKey: iconTarget.key } : {}) } : {}),
-        recovery: checkout?.removed ? 'removed' : !object && !workspace && config && !located ? 'unknown' : null, activeAgentRefs: [], contextRefs: [] }
+        recovery: checkout?.removed ? 'removed' : !object && !workspace && config && !located ? 'unknown' : null,
+        activeAgentRefs: [], contextRefs: [], memberOrder: new Map<string, FocusLaneOrder>() }
       const reference = { hostId: row.hostId, id: row.id }, key = focusContextIdentityKey(row.hostId, row.id)
-      const included = members.get(id) ?? new Set<string>()
-      if (!included.has(key)) {
+      if (!lane.memberOrder.has(key)) {
         if (row.liveAgent) lane.activeAgentRefs.push(reference)
-        lane.contextRefs.push(reference); included.add(key); members.set(id, included)
+        lane.contextRefs.push(reference)
+        lane.memberOrder.set(key, order)
       }
       lanes.set(id, lane)
       const projectKey = focusLaneOrderKey(lane)
-      if (!groupRanks.has(projectKey)) groupRanks.set(projectKey, groupRanks.size)
-      const at = row.lastActivityAt
-      if (at != null && Number.isFinite(at) && at > 0 && at <= now) activity.set(projectKey, Math.max(activity.get(projectKey) ?? 0, at))
-      const priority = focusWorkPriority(row.bucket, at, now, recentActivityMs)
-      priorities.set(projectKey, Math.min(priorities.get(projectKey) ?? priority, priority))
+      const rank = groupRanks.get(projectKey) ?? { position: groupRanks.size, lastActivityAt: null }
+      includeFocusLaneOrder(rank, order)
+      groupRanks.set(projectKey, rank)
     }
   }
   for (const lane of lanes.values()) {
-    const key = focusLaneOrderKey(lane)
-    lane.lastActivityAt = activity.get(key) ?? null
-    lane.orderPriority = priorities.get(key)!
+    const rank = groupRanks.get(focusLaneOrderKey(lane))!
+    lane.lastActivityAt = rank.lastActivityAt ?? null
+    lane.orderPriority = rank.orderPriority!
   }
   return [...lanes.values()].sort((a, b) => {
     const first = focusLaneOrderKey(a), second = focusLaneOrderKey(b)
     return compareFocusLaneActivity(a, b)
-      || groupRanks.get(first)! - groupRanks.get(second)!
+      || groupRanks.get(first)!.position - groupRanks.get(second)!.position
   })
 }
 

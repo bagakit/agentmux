@@ -1,123 +1,131 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, type RefObject } from 'react'
-import type { AgentMuxSpaceCatalog, TopicCategory } from '@agentmux/core/control'
-import type { SpaceZoneBindings } from '../../../shared/space-addresses'
+import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
 import { focusedScanControl, openScanControls, type FocusScanPointer } from './focus-scan-interaction'
-import { focusLanesByContext, type FocusContextReference, type FocusProjectLane } from './focus-project-lanes'
-import { createFocusCollectionIndex, focusTopicContextKey, projectFocusCollectionLanes, type FocusScanLane } from './focus-collection-lanes'
+import { focusLaneSegment, focusLanesByContext, type FocusContextReference, type FocusProjectLane } from './focus-project-lanes'
+import { createFocusCollectionIndex, focusCollectionMembers, focusScanOrderKey, focusTopicContextKey,
+  projectFocusCollectionLanes, type FocusProjectContent, type FocusScanLane } from './focus-collection-lanes'
 
-function interacting(rows: RefObject<HTMLElement | null>, pointer: RefObject<FocusScanPointer>) {
-  const root = rows.current
-  if (!root) return false
-  if (pointer.current.down || focusedScanControl(root, pointer.current) ||
-      root.querySelector(openScanControls + ', [data-focus-collection-review]')) return true
+function occupiedSections(root: HTMLElement, pointer: FocusScanPointer, groups: readonly FocusScanLane[]) {
+  const occupied = new Set<string>()
+  function hold(target: Element) {
+    const section = target.closest<HTMLElement>('[data-focus-order-key]')?.dataset.focusOrderKey
+    if (section) occupied.add(section)
+    else if (groups.length === 1) occupied.add(focusScanOrderKey(groups[0]!))
+  }
+  if (pointer.over) occupied.add(pointer.over)
+  if (pointer.down) occupied.add(pointer.down)
+  const control = focusedScanControl(root, pointer)
+  if (control) hold(control)
+  for (const element of root.querySelectorAll(openScanControls + ', [data-focus-collection-review]')) hold(element)
   const selection = root.ownerDocument.getSelection()
-  return Boolean(selection && !selection.isCollapsed && (root.contains(selection.anchorNode) || root.contains(selection.focusNode)))
-}
-const membership = (lanes: readonly FocusScanLane[]) => JSON.stringify(lanes.map(lane => [lane.id, lane.contextRefs]))
-type CollectionIndex = ReturnType<typeof createFocusCollectionIndex>
-function originalLane(index: ReadonlyMap<string, readonly FocusProjectLane[]>, lane: FocusProjectLane, ref: FocusContextReference) {
-  const held = index.get(focusTopicContextKey(ref.hostId, ref.id)) ?? []
-  return held.find(previous => previous.id === lane.id)
-    ?? ((lane.topicId || held[0]?.topicId) && held.length === 1 ? held[0] : undefined)
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null
+  if (range && !range.collapsed && range.intersectsNode(root)) {
+    for (const section of root.querySelectorAll('[data-focus-order-key]')) if (range.intersectsNode(section)) hold(section)
+  }
+  return occupied
 }
 
-/** Keep existing Contexts in their committed presentation while new ones use current facts. */
-function heldProjection(lanes: readonly FocusProjectLane[], previous: readonly FocusProjectLane[],
-  priorIndex: CollectionIndex | null, currentIndex: CollectionIndex | null): FocusScanLane[] | undefined {
-  if (priorIndex === currentIndex && previous === lanes) return
-  const originals = focusLanesByContext(previous)
-  if (priorIndex === currentIndex && !lanes.some(lane => lane.contextRefs.some(ref => {
-    const original = originalLane(originals, lane, ref)
-    return original && (original.id !== lane.id || original.objectKind !== lane.objectKind)
-  }))) return
-  const segments = new Map<string, { lane: FocusProjectLane; index: CollectionIndex | null }>()
-  for (const lane of lanes) {
-    const active = new Set(lane.activeAgentRefs.map(ref => focusTopicContextKey(ref.hostId, ref.id)))
+function heldProjection(desired: readonly FocusScanLane[], previous: readonly FocusScanLane[], occupied: ReadonlySet<string>) {
+  const originals = new Map<string, Map<string, FocusScanLane>>()
+  for (const group of previous) {
+    if (!occupied.has(focusScanOrderKey(group))) continue
+    for (const lane of group.collection?.topics ?? [group]) for (const ref of lane.contextRefs) {
+      const key = focusTopicContextKey(ref.hostId, ref.id)
+      const entries = originals.get(key) ?? new Map<string, FocusScanLane>()
+      entries.set(lane.currentPlacement?.laneId ?? lane.id, group)
+      originals.set(key, entries)
+    }
+  }
+  if (!originals.size) return
+  const members = (group: FocusScanLane) => group.collection?.topics ?? [group]
+  let currentLanes: ReturnType<typeof focusLanesByContext> | undefined
+  let previousLanes: ReturnType<typeof focusLanesByContext> | undefined
+  const pending = new Set<string>()
+  const groups = new Map(desired.map(group => [group.id, { group, parts: [] as FocusScanLane[] }]))
+  for (const group of desired) for (const lane of members(group)) {
+    if (!lane.contextRefs.some(ref => originals.has(focusTopicContextKey(ref.hostId, ref.id)))) {
+      groups.get(group.id)!.parts.push(lane)
+      continue
+    }
+    const targets = new Map<FocusScanLane, FocusContextReference[]>()
     for (const ref of lane.contextRefs) {
-      const original = originalLane(originals, lane, ref)
-      let source = original ?? lane
-      if (original && original.id === lane.id) {
-        // Hold only the previous classification; current labels and status stay live.
-        const { objectKind: _currentKind, ...current } = lane
-        source = original.objectKind ? { ...current, objectKind: original.objectKind } : current
+      const key = focusTopicContextKey(ref.hostId, ref.id)
+      const entries = originals.get(key)
+      let original = entries?.get(lane.id)
+      if (!original && entries?.size === 1 && (lane.topicId || entries.values().next().value?.collection)) {
+        currentLanes ??= focusLanesByContext(desired.flatMap(members))
+        previousLanes ??= focusLanesByContext(previous.flatMap(members))
+        if (currentLanes.get(key)?.length === 1 && previousLanes.get(key)?.length === 1) original = entries.values().next().value
       }
-      const key = JSON.stringify([Boolean(original), source.hostId, source.id])
-      let segment = segments.get(key)
-      if (!segment) {
-        const { orderPriority: _previousRank, ...heldScope } = source
-        segment = { lane: { ...heldScope, contextRefs: [], activeAgentRefs: [], lastActivityAt: null }, index: original ? priorIndex : currentIndex }
-        segments.set(key, segment)
+      const target = original && original.id !== group.id ? original : group
+      if (target !== group) pending.add(focusScanOrderKey(target))
+      const refs = targets.get(target) ?? []
+      refs.push(ref)
+      targets.set(target, refs)
+    }
+    for (const [target, refs] of targets) {
+      const entry = groups.get(target.id) ?? { group: target, parts: [] }
+      groups.set(target.id, entry)
+      if (target === group) {
+        entry.parts.push(targets.size === 1 ? lane : focusLaneSegment(lane, refs, lane))
+        continue
       }
-      segment.lane.contextRefs.push(ref)
-      if (active.has(focusTopicContextKey(ref.hostId, ref.id))) segment.lane.activeAgentRefs.push(ref)
-      segment.lane.lastActivityAt = Math.max(segment.lane.lastActivityAt ?? 0, lane.lastActivityAt ?? 0) || null
-      if (lane.orderPriority !== undefined) segment.lane.orderPriority = Math.min(segment.lane.orderPriority ?? lane.orderPriority, lane.orderPriority)
+      const segment = focusLaneSegment(lane, refs, target.collection ? lane : target)
+      entry.parts.push({ ...segment, id: target.collection ? JSON.stringify(['held-topic', target.id, lane.id]) : target.id,
+        currentPlacement: { laneId: lane.id, group } })
     }
   }
-  const result = new Map<string, { lane: FocusScanLane; topics: FocusProjectLane[]; issues: Set<string> }>()
-  for (const { lane, index } of segments.values()) {
-    for (const projected of index ? projectFocusCollectionLanes([lane], index) : [lane as FocusScanLane]) {
-      let entry = result.get(projected.id)
-      if (!entry) {
-        entry = { lane: projected, topics: [], issues: new Set() }
-        result.set(projected.id, entry)
-      } else {
-        entry.lane.contextRefs.push(...projected.contextRefs)
-        entry.lane.activeAgentRefs.push(...projected.activeAgentRefs)
-        entry.lane.lastActivityAt = Math.max(entry.lane.lastActivityAt ?? 0, projected.lastActivityAt ?? 0) || null
-        if (projected.orderPriority !== undefined) entry.lane.orderPriority = Math.min(entry.lane.orderPriority ?? projected.orderPriority, projected.orderPriority)
-      }
-      if (projected.collection) entry.topics.push(...projected.collection.topics)
-      if (projected.summary) entry.issues.add(projected.summary)
-    }
+  if (!pending.size) return
+  const lanes: FocusScanLane[] = []
+  for (const { group, parts } of groups.values()) {
+    if (!parts.length) continue
+    const original = members(group)
+    if (original.length === parts.length && original.every((lane, index) => lane === parts[index])) lanes.push(group)
+    else if (!group.collection && parts.length === 1) lanes.push(parts[0]!)
+    else lanes.push(focusCollectionMembers(group, parts))
   }
-  return [...result.values()].map(({ lane, topics, issues }) => ({ ...lane,
-    summary: [...issues].join('\n') || null, ...(lane.collection ? { collection: { ...lane.collection, topics } } : {}) }))
+  return { lanes, pending }
 }
 
-/** Defer only reparenting while a card is being used. Current Context facts,
- * new Agents and original control/navigation stay with their original owners. */
 export function useFocusCollectionLanes(lanes: readonly FocusProjectLane[], catalog: AgentMuxSpaceCatalog,
-  content: { bindings: SpaceZoneBindings; categories: readonly TopicCategory[] }, rows: RefObject<HTMLElement | null>, pointer: RefObject<FocusScanPointer>, visible: boolean): FocusScanLane[] {
+  content: FocusProjectContent, rows: RefObject<HTMLElement | null>, pointer: RefObject<FocusScanPointer>, visible: boolean): FocusScanLane[] {
   const hasTopics = useMemo(() => lanes.some(lane => lane.objectKind === 'topic' && lane.topicId), [lanes])
   const index = useMemo(() => visible && hasTopics ? createFocusCollectionIndex(catalog, content) : null, [visible, hasTopics, catalog, content])
   const lastIndex = useRef(index)
-  // While hidden, keep projecting current lanes through the last known index;
-  // on reveal the latest catalog is rebuilt before it can affect membership.
   const currentIndex = index ?? lastIndex.current
-  const held = useRef({ index: currentIndex, lanes })
-  const [, update] = useReducer(value => value + 1, 0)
   const desired = useMemo<FocusScanLane[]>(() => currentIndex ? projectFocusCollectionLanes(lanes, currentIndex) : [...lanes], [lanes, currentIndex])
-  const prior = held.current
-  const heldSources = heldProjection(lanes, prior.lanes, prior.index, currentIndex)
-  const pending = heldSources !== undefined && membership(desired) !== membership(heldSources) && interacting(rows, pointer)
+  const committed = useRef(desired)
+  const [revision, update] = useReducer(value => value + 1, 0)
+  const projection = useMemo(() => {
+    const previous = committed.current
+    if (!visible || !rows.current || previous === desired || !hasTopics && !previous.some(group => group.collection)) return
+    const occupied = occupiedSections(rows.current, pointer.current, previous)
+    return occupied.size ? heldProjection(desired, previous, occupied) : undefined
+  }, [desired, visible, rows, pointer, revision, hasTopics])
+  const result = projection?.lanes ?? desired
   useLayoutEffect(() => {
     if (index) lastIndex.current = index
-    else if (visible && !hasTopics && !pending) lastIndex.current = null
-    if (!pending) held.current = { index: visible && !hasTopics ? null : currentIndex, lanes }
-  }, [index, visible, hasTopics, pending, currentIndex, lanes])
+    else if (visible && !hasTopics && !projection) lastIndex.current = null
+    committed.current = result
+  }, [index, visible, hasTopics, projection, result])
   useEffect(() => {
-    if (!pending || !rows.current) return
+    if (!projection || !rows.current) return
     const root = rows.current, document = root.ownerDocument
-    const flush = () => { if (!interacting(rows, pointer)) update() }
-    // One-shot interaction release, not a polling timer or a fact subscription.
+    const flush = () => {
+      const occupied = occupiedSections(root, pointer.current, result)
+      for (const section of projection.pending) if (!occupied.has(section)) { update(); return }
+    }
     const observer = new MutationObserver(flush)
     observer.observe(root, { childList: true, subtree: true, attributeFilter: ['aria-expanded', 'class', 'data-state'] })
-    const events = ['focusout', 'pointerup', 'pointercancel', 'dragend', 'keyup', 'selectionchange']
+    const events = ['focusin', 'focusout', 'pointerout', 'pointerup', 'pointercancel', 'dragend', 'keyup', 'selectionchange']
     for (const name of events) document.addEventListener(name, flush)
     document.defaultView?.addEventListener('blur', flush)
+    flush()
     return () => {
       observer.disconnect()
       for (const name of events) document.removeEventListener(name, flush)
       document.defaultView?.removeEventListener('blur', flush)
     }
-  }, [pending, rows, pointer])
-  if (!pending) return desired
-  const desiredIds = new Map<string, Set<string>>()
-  for (const lane of desired) for (const topic of lane.collection?.topics ?? [lane]) for (const ref of topic.contextRefs) {
-    const key = focusTopicContextKey(ref.hostId, ref.id), ids = desiredIds.get(key) ?? new Set<string>()
-    ids.add(lane.id); desiredIds.set(key, ids)
-  }
-  return heldSources.map(lane => lane.collection ? { ...lane, collection: { ...lane.collection,
-    pending: lane.collection.topics.some(topic => topic.contextRefs.some(ref => !desiredIds.get(focusTopicContextKey(ref.hostId, ref.id))?.has(lane.id))) } } : lane)
+  }, [projection, result, rows, pointer])
+  return result
 }
