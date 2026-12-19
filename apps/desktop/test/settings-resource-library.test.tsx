@@ -93,7 +93,8 @@ describe.skipIf(section !== 'agents')('Agents resource library', () => {
   })
   it('drafts: selected-only mounting keeps the complete authored library and per-ID disclosure', async () => {
     await dom.render(<LivePane kind="agents" />)
-    await toggle('.settings-launch-config', true)
+    const advanced = '.settings-launch-config:has([data-draft-field="env"])'
+    await toggle(advanced, true)
     await fill(name(), 'Authored custom name')
     await fill(field('Arguments'), '--model "authored literal"')
     await fill(field('Environment'), '{"AUTHORED":"$HOME"}')
@@ -101,7 +102,7 @@ describe.skipIf(section !== 'agents')('Agents resource library', () => {
     await fill(name(), 'Second authored name')
     await select(A)
     expect(name().value, 'Changing selection preserves the original authored Executor draft').toBe('Authored custom name')
-    expect(editor().querySelector<HTMLDetailsElement>('.settings-launch-config')!.open).toBe(true)
+    expect(editor().querySelector<HTMLDetailsElement>(advanced)!.open).toBe(true)
     expect(field('Arguments').value).toBe('--model "authored literal"')
     expect(field('Environment').value).toBe('{"AUTHORED":"$HOME"}')
     await dom.click('[data-resource-row="providers:all"]')

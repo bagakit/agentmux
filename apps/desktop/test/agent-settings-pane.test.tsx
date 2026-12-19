@@ -1,32 +1,12 @@
 // @vitest-environment happy-dom
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
+import { composerDOM } from './helpers/composer-dom-fixture'
+import { describe, expect, it } from 'vitest'
 import type { AppConfig } from '../src/shared/contracts.js'
 import {
   AgentSettingsPane,
   assertExecutorProviderIdentity,
   parseExecutorArgs
 } from '../src/renderer/src/components/settings/AgentSettingsPane.js'
-
-const settingsFixture = vi.hoisted(() => ({
-  state: {
-    activeWorkspaceId: null,
-    providerCatalog: [
-      { id: 'codex', label: 'Codex', executable: 'codex' },
-      { id: 'claude', label: 'Claude', executable: 'claude' }
-    ],
-    executorDetections: {},
-    hostExecutorInventories: {},
-    discoverHostExecutors: vi.fn(async () => {}),
-    detectExecutors: vi.fn(async () => {})
-  }
-}))
-
-vi.mock('../src/renderer/src/store.js', () => ({
-  executorDetectionKey: (hostId: string, executorId: string) => `${hostId}\0${executorId}`,
-  useAppStore: Object.assign((selector: (state: typeof settingsFixture.state) => unknown) => selector(settingsFixture.state), { getState: () => settingsFixture.state })
-}))
 
 const config: AppConfig = {
   version: 9,
@@ -47,16 +27,14 @@ const config: AppConfig = {
 }
 
 describe('AgentSettingsPane Executor identity', () => {
-  it('renders an existing Executor Provider as immutable identity', () => {
-    const markup = renderToStaticMarkup(createElement(AgentSettingsPane, {
-      config,
-      onSave: async () => {}
-    }))
-
-    expect(markup).toContain('<dt>Provider</dt><dd>Codex</dd>')
-    expect(markup).toContain('<dt>Executor ID</dt><dd><code>review</code>')
-    expect(markup).not.toContain('<span>Provider</span><select')
-    expect(markup).toContain('Add executor')
+  const dom = composerDOM()
+  it('renders an existing Executor Provider as immutable identity', async () => {
+    await dom.render(<AgentSettingsPane config={config} onSave={async () => {}} />)
+    const identity = dom.container.querySelector('[data-resource-editor="review"] .settings-executor-identity')!
+    expect([...identity.querySelectorAll('dt')].map(node => node.textContent)).toEqual(['Provider', 'Executor ID'])
+    expect([...identity.querySelectorAll('dd')].map(node => node.textContent)).toEqual(['Codex', 'review'])
+    expect(dom.container.querySelector('[data-executor-provider]')).toBeNull()
+    expect(dom.container.textContent).toContain('Add executor')
   })
 
   it('rejects Provider rebinding while allowing a new Executor to select its Provider', () => {
