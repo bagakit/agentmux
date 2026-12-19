@@ -1216,7 +1216,7 @@ it('retained configuration resolves tool and mounted Source file references on t
   const target = { hostId: 'source', target: { reference: { runtimeId: 'source', spaceId: 'original-space' },
     regionId: 'original-region', runtimeId: 'source', agentSessionId: session.id, expectedRun: session.control.run } }
   await dom.render(<AgentSessionComposer sessionId={session.id} source={{ target, session }} resourceWorkspaceId={runtime.id} visible />)
-  expect(reference('local')).not.toBeNull()
+  expect(reference('local')).toBeNull()
   expect(reference('remote')).toBeNull()
 })
 

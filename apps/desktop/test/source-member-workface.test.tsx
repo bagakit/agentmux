@@ -16,7 +16,10 @@ import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { spaceMountTransport } from './helpers/space-mount-fixture'
 import { spaceMountKey, type SpaceMountMemberEvent } from '../src/shared/space-mount'
-import { originalSourceInputOwnerKey } from '../src/renderer/src/lib/original-space-navigation'
+import { originalSourceInputOwnerKey, originalSourceWorkspaceId } from '../src/renderer/src/lib/original-space-navigation'
+import { expandSemanticReferences } from '@agentmux/client-ui/composer-semantic-reference'
+import { readSpaceSnapshot } from '../../../packages/core/src/space-authority-stream'
+import type { Editor } from '@tiptap/core'
 import { promptCarrierTerminal, promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
@@ -56,7 +59,7 @@ const cleanup: Array<() => unknown | Promise<unknown>> = []
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   paint.terminals.length = 0; paint.observe.length = 0; paint.refresh = null; paint.grid = { cols: 117, rows: 31 }
-  vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { paint.observe.push(cb) }; observe() {}; disconnect() {} })
+  vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { paint.observe.push(cb) }; observe() {}; unobserve() {}; disconnect() {} })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const width = paint.grid.cols * 8, height = paint.grid.rows * 16
     return { x: 0, y: 0, top: 0, left: 0, width, height, right: width, bottom: height, toJSON() {} }
@@ -103,6 +106,69 @@ async function click(label: string) {
   const button = Array.from(container.querySelectorAll('button')).find(b => (b.getAttribute('aria-label') ?? b.textContent) === label)
   expect(button, label).toBeDefined(); await act(async () => button!.click())
 }
+
+it.each(['picker', 'completion', 'changed'] as const)('keeps mounted project references off both the local namesake and the executor in %s', async mode => {
+  const instance = await fixture('project-' + mode)
+  const { b, reference, target, sid, tabId, prompt, writes } = instance
+  const snapshot = await readSpaceSnapshot(b.rpc, reference)
+  const tab = snapshot.scope.tabs.find(item => item.tabId === tabId)!
+  const zone = snapshot.scope.zones.find(item => item.zoneId === tab.zoneId)!
+  const mount = { hostId: target.hostId, reference, zoneId: zone.zoneId, workspaceId: tab.workspaceId! }
+  const owner = originalSourceInputOwnerKey(target.target.runtimeId, sid)
+  useAppStore.getState().observeSpaceMount(mount, { snapshot, reading: false })
+  useAppStore.getState().setViewMode(owner, 'activity', { focus: false })
+  useAppStore.setState({ config: { ...DEFAULT_CONFIG, messageToolInitialLayout: 'two-line', workspaces: [
+    { id: mount.workspaceId, name: 'Observer namesake', path: zone.directoryPath!, hostId: 'local', kind: 'folder' }
+  ] }, lastActiveFileByWorkspace: { [mount.workspaceId]: 'observer.ts', [originalSourceWorkspaceId(mount)]: 'member.ts' } })
+  const resource = { zoneId: zone.zoneId, zonePath: zone.directoryPath!, workspaceId: mount.workspaceId,
+    workspacePath: zone.directoryPath!, hostId: zone.hostId!, path: '.' }
+  const resolve = vi.spyOn(api.sourceFiles, 'resolve').mockResolvedValue({ status: 'located', locator: { mount, resource } })
+  const list = vi.spyOn(api.sourceFiles, 'call').mockImplementation(async (_target, _method, request) => ({
+    carrierCurrent: true, result: {
+      resource: mode === 'changed' ? { ...resource, zoneId: 'other-zone' } : resource,
+      result: 'mode' in request && request.mode === 'directory'
+        ? { status: 'directory-listed', entries: [{ name: 'guide.md', path: 'guide.md', isDirectory: false, isSymlink: false }], complete: true, partialReason: null }
+        : { status: 'listed', files: ['docs/guide.md'], complete: true, partialReason: null, omitted: 'none' }
+    }
+  }) as never)
+  const choose = vi.spyOn(api.ui, 'chooseFiles').mockResolvedValue([])
+  const localDirectory = vi.spyOn(api.files, 'readDirectory')
+  const localNames = vi.spyOn(api.files, 'list')
+  const pinned = { ...target, target: { ...target.target, expectedAdmission: {
+    kind: 'creation' as const, operationId: 'original-creation-project-' + mode } } }
+  await act(async () => root.render(<DesktopClientUiProvider><SpaceMemberWorkface target={pinned} sourceTabId={tabId}
+    privateInput={mount} visible active /></DesktopClientUiProvider>))
+  expect(resolve).not.toHaveBeenCalled()
+  expect(container.querySelector('[aria-label="Reference observer.ts"]')).toBeNull()
+  expect(container.querySelector('[aria-label="Reference member.ts"]')).not.toBeNull()
+  if (mode === 'completion') {
+    const editor = container.querySelector<HTMLElement & { editor: Editor }>('[role="textbox"]')!.editor
+    await act(async () => { editor.commands.setContent('Read &guide'); editor.commands.setTextSelection(12) })
+    await vi.waitFor(() => expect(document.querySelector('.composer__suggestions')?.textContent).toContain('docs/guide.md'))
+    expect(list).toHaveBeenCalledTimes(2)
+  } else {
+    await click('Reference files for the Agent to read')
+    const choice = () => document.querySelector<HTMLButtonElement>('[data-reference-path="guide.md"]')
+    if (mode === 'changed') {
+      await vi.waitFor(() => expect(document.body.textContent).toContain('directory is unconfirmed'))
+      expect(choice()).toBeNull()
+    } else {
+      await vi.waitFor(() => expect(choice()).not.toBeNull())
+      await act(async () => choice()!.click())
+      expect(expandSemanticReferences(useAppStore.getState().agentComposerDrafts[owner]!)).toContain('@guide.md')
+    }
+    expect(list).toHaveBeenCalledOnce()
+  }
+  const carrier = { hostId: mount.hostId, reference }
+  expect(resolve).toHaveBeenCalledWith(carrier, { kind: 'mount', mount }, expect.anything())
+  expect(list).toHaveBeenCalledWith(carrier, 'file.list', expect.objectContaining({ zoneId: mount.zoneId,
+    spaceId: reference.spaceId, expectedResource: { hostId: zone.hostId, workspaceId: mount.workspaceId, workspacePath: zone.directoryPath } }), expect.anything())
+  expect(choose).not.toHaveBeenCalled()
+  expect(localDirectory).not.toHaveBeenCalled()
+  expect(localNames).not.toHaveBeenCalled()
+  expect(prompt).not.toHaveBeenCalled()
+  expect(writes).not.toHaveBeenCalled()
+})
 
 it('keeps a mounted Agent on its original controls and defaults to Activity only from the exact structured Run', async () => {
   const f = await fixture('structured-view')
