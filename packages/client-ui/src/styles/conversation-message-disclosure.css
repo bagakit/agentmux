@@ -1,3 +1,13 @@
+.log-turn details.conversation-section {
+  min-width: 0; color: inherit; font-size: inherit; margin-block: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
+}
+.conversation-section > summary {
+  cursor: pointer; color: var(--text); font-weight: 600; line-height: 1.6; overflow-wrap: anywhere;
+}
+.conversation-section > summary::marker { color: var(--text-3); }
+.conversation-section > summary:is(:hover, :focus-visible) { color: var(--green-text); }
+
 .message-disclosure { grid-column: 2; grid-row: 3; min-width: 0; margin-top: var(--sp-1); }
 .log-turn:not([data-compact='true']):is([data-speaker-role='human'], [data-speaker-role='external']) > .message-disclosure { grid-column: 1; }
 .message-disclosure > summary { list-style: none; cursor: pointer; border-radius: var(--radius-sm); }
