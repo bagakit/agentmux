@@ -71,6 +71,8 @@ type TimelineProps = {
   item: HumanSource; collected: boolean; onImport?: (() => void) | undefined; collecting?: boolean | undefined
   memory?: ReturnType<typeof createReadingMemory>
   progressKey?: number | undefined
+  liveKey?: number | undefined
+  hidden?: boolean
   refreshKey?: number
 }
 
@@ -93,9 +95,9 @@ export function MessageTimeline(props: TimelineProps) {
   }
   return <MessageMediaSession>
     <div className="hi-reader" hidden={!!archive}>
-      <Reader key={latest} {...props} fromLatest={latest > 0} browse={browse} archiveButton={archiveButton}/>
+      <Reader key={latest} {...props} hidden={!!archive} fromLatest={latest > 0} browse={browse} archiveButton={archiveButton}/>
     </div>
-    {archive && <ArchiveBrowser snapshot={snapshot} item={props.item} initial={archive} visible={!target}
+    {archive && <ArchiveBrowser snapshot={JSON.stringify([snapshot, props.liveKey])} item={props.item} initial={archive} visible={!target}
       close={close} open={row => { origin.current = document.activeElement as HTMLElement; jump(row) }}/>}
     {target && <div className="hi-reader hi-context-reader" onKeyDown={e=>{
       if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) { e.stopPropagation();backToArchive() }
@@ -106,12 +108,12 @@ export function MessageTimeline(props: TimelineProps) {
         </button>
         <button className="hi-link" onClick={()=>{ restart(n => n + 1); jump(undefined); close() }}>Latest</button>
       </div>
-      <Reader key={snapshot} item={props.item} collected={props.collected} anchor={target}/>
+      <Reader key={snapshot} item={props.item} collected={props.collected} anchor={target} liveKey={props.liveKey}/>
     </div>}
   </MessageMediaSession>
 }
 
-function Reader({ item, collected, onImport, collecting = false, memory, progressKey, refreshKey = 0, anchor, fromLatest, browse, archiveButton }: TimelineProps & {
+function Reader({ item, collected, onImport, collecting = false, memory, progressKey, liveKey, hidden, refreshKey = 0, anchor, fromLatest, browse, archiveButton }: TimelineProps & {
   anchor?: Message
   fromLatest?: boolean
   archiveButton?: React.RefObject<HTMLButtonElement | null>
@@ -126,7 +128,13 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
     readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy, anchor?.sequence, item.canReadRichHistory),
     [adapterId, accountId, channelId, anchor, item.canReadRichHistory])
   const page = useInboxPages(load)
-  const { refresh } = page
+  const { refresh, recheck } = page
+  const lastUpdate = useRef(liveKey)
+  useEffect(() => {
+    if (hidden) return
+    if (lastUpdate.current !== liveKey) recheck()
+    lastUpdate.current = liveKey
+  }, [hidden, liveKey, recheck])
   const previous = useRef({ collected, refreshKey, progressKey, refreshing: false })
   const requested = collected && !previous.current.collected || refreshKey !== previous.current.refreshKey ||
     progressKey !== undefined && progressKey !== previous.current.progressKey

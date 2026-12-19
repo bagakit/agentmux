@@ -70,9 +70,11 @@ export async function readMessages(source: ContextSource, after?: number, before
 // Each instance belongs to a single list. Switching conversations remounts its reader.
 // Retrying a page never appends it twice or discards a successfully loaded prefix.
 export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: number, legacy?: boolean, format?: DirectoryFormat) => Promise<Page<T, Cursor>>) {
-  type Request = CursorOptions & { after?: Cursor }
+  type Request = CursorOptions & { after?: Cursor; opened?: number }
   const [request, setRequest] = useState<Request>({})
   const [page, show] = useState<Page<T, Cursor>>({ items: [], next: null })
+  const [depth, setDepth] = useState(1)
+  const [invalidated, invalidate] = useState(false)
   const [busy, wait] = useState(true)
   const [error, fail] = useState('')
   // Publish a retry and retire the old error in the same render. Consumers
@@ -82,21 +84,47 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
     fail('')
     setRequest(next)
   }, [])
+  // A background update never interrupts an explicit page read. Reopen only
+  // the pages already on screen, using fresh cursors and a single publication.
+  useEffect(() => {
+    if (busy || !invalidated) return
+    invalidate(false)
+    start({ opened: depth })
+  }, [busy, invalidated, depth, start])
   useEffect(() => {
     let current = true
-    void load(request.after, request.beforeAt, request.legacy, request.directoryFormat).then(result => {
-      if (current) show(last => request.after === undefined ? result : { ...result, items: last.items.concat(result.items) })
-    }, cause => {
+    async function read() {
+      let result = await load(request.after, request.beforeAt, request.legacy, request.directoryFormat)
+      let opened = 1
+      const items = [...result.items]
+      while (current && opened < (request.opened ?? 1) && result.next !== null) {
+        result = await load(result.next, result.beforeAt, result.legacy, result.directoryFormat)
+        items.push(...result.items)
+        opened++
+      }
+      if (!current) return
+      setDepth(last => request.after === undefined ? opened : last + 1)
+      show(last => ({ ...result, items: request.after === undefined ? items : last.items.concat(items) }))
+    }
+    void read().catch(cause => {
       if (current) fail(presentError(cause) || 'Could not read this page.')
     }).finally(() => { if (current) wait(false) })
     return () => { current = false }
   }, [request, load])
   const refresh = useCallback(() => start({}), [start])
-  return { ...page, busy, error, more: () => { if (!busy && page.next !== null) start({
+  const recheck = useCallback(() => invalidate(true), [])
+  const background = busy && !!request.opened
+  function more() {
+    if (page.next === null || busy && !background) return
+    // A click or search owns the current cursor. Retire the background reply
+    // and recheck again after the explicit read has been displayed.
+    if (background) invalidate(true)
+    start({
       after: page.next, ...(page.directoryFormat !== undefined && { directoryFormat: page.directoryFormat }),
       ...(page.beforeAt !== undefined && { beforeAt: page.beforeAt }), ...(page.legacy && { legacy: true })
-    }) },
-    retry: () => start({ ...request }), refresh }
+    })
+  }
+  return { ...page, recheck, busy: busy && !background, error, more, retry: () => start({ ...request }), refresh }
 }
 
 export function structured(event: ContextSignal & { projected?: true }) {

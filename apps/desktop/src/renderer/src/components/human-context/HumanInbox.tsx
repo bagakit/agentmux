@@ -6,6 +6,8 @@ import type { HumanSource } from '@agentmux/core'
 import reader from '@agentmux/client-ui/brand/illustrations/concepts/human-route-reader.webp'
 import { SettingsNavigation } from '../SettingsNavigation'
 import { HumanConnectorIcon, humanConnectorName, larkDocument } from '../settings/context/HumanConnectorCatalog'
+import { observeContext } from '../../lib/context-observation'
+import { ContextSyncStatus } from '../ContextSyncStatus'
 import { sourceKey } from '../../lib/context-source'
 import { savedSpanLabel } from '../settings/context/CollectionRange'
 import { ConversationCollection, type DateDraft } from './ConversationCollection'
@@ -84,6 +86,39 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
     list.refresh()
     recheck(key => key + 1)
   }
+  const [liveKey, advance] = useState(0)
+  const onUpdate = useEffectEvent((sources: Set<string> | undefined, history: Set<string>) => {
+    // A local import publishes its own progress and final confirmation.
+    if (sources && key && collecting) { sources.delete(key); history.delete(key) }
+    if (!sources || sources.size) {
+      pending.current = { previous: list.items, accept: refresh }
+      choose(current)
+      check(undefined)
+      list.recheck()
+    }
+    if (key && !collecting && (!sources || sources.has(key) || history.has(key))) advance(n => n + 1)
+  })
+  useEffect(() => {
+    if (!active) return
+    const sources = new Set<string>()
+    const history = new Set<string>()
+    let reconnect = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const release = observeContext(change => {
+      if (!change) reconnect = true
+      else if (change.kind === 'source' || change.kind === 'collection') sources.add(sourceKey(change.source))
+      else if (change.kind === 'activity') history.add(sourceKey(change.source))
+      else return
+      timer ??= setTimeout(() => {
+        timer = undefined
+        onUpdate(reconnect ? undefined : sources, history)
+        reconnect = false
+        sources.clear()
+        history.clear()
+      }, 80)
+    })
+    return () => { release(); clearTimeout(timer) }
+  }, [active])
   const wasActive = useRef(active)
   useEffect(() => {
     if (active && !wasActive.current) refreshLocal()
@@ -229,6 +264,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           <SemanticIcon name="action.refresh" size={15} />
         </button>
       </header>
+      <ContextSyncStatus />
       <SearchInput aria-label="Search saved conversations" clearLabel="Clear conversation search"
         placeholder="Search saved chats" value={filter} onValueChange={search} />
       <div className="hi-filters">
@@ -341,7 +377,7 @@ export function HumanInbox({ active = true }: { active?: boolean }) {
           })
         }} />}
       <div className="hi-reading-pane" hidden={manage === key}>
-        <MessageTimeline key={key} memory={memory} item={current} refreshKey={refreshKey} progressKey={status?.progressKey}
+        <MessageTimeline key={key} memory={memory} item={current} refreshKey={refreshKey} liveKey={liveKey} progressKey={status?.progressKey}
           collected={status?.state === 'saved' || !!status && !collecting && current.revision !== selected?.revision} collecting={collecting}
           onImport={canImport ? () => settings(key) : undefined} />
       </div>
