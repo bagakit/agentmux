@@ -1,12 +1,12 @@
-import { agentTaskStateTime } from '@agentmux/core/agent-time'
 import { spaceMountKey } from '../../../shared/space-mount'
 import type { AppState } from '../store'
-import { focusSourceContextId, focusSourceHistoryNames, focusSourceHostId, focusSourceMembers, focusSourceReadingKey, focusSourceWorkspace } from './focus-source-model'
+import { currentSourceTimes, focusSourceContextId, focusSourceHistoryNames, focusSourceHostId, focusSourceMembers, focusSourceReadingKey, focusSourceWorkspace, sourceTaskTimes, type SourceTaskTimes } from './focus-source-model'
 import { acceptsMountedSnapshot, memberSpaceInputTarget } from './space-mount-view'
 import type { AgentDirectoryEntry } from './agent-directory'
 
 export type DirectorySource = Pick<AgentDirectoryEntry, 'runtimeId' | 'hostId' | 'agentSessionId' | 'presentationSessionId' |
-  'name' | 'hostLabel' | 'projectName' | 'workspacePath' | 'providerId' | 'lastActivityAt'> & {
+  'name' | 'hostLabel' | 'projectName' | 'workspacePath' | 'providerId'> & {
+  times?: SourceTaskTimes | undefined
   locations: { space: string; key: string }[]
 }
 
@@ -66,11 +66,11 @@ export function focusAgentDirectorySources(state: AppState) {
           presentationSessionId: runtimeId ? focusSourceContextId(runtimeId, sid) : identity,
           name: names.get(identity) ?? `Agent · ${sid}`, hostLabel: runtimeId ?? 'Execution Host unconfirmed',
           projectName: workspace?.name ?? snapshot.scope.space?.name ?? '', workspacePath: session?.workspacePath ?? member.region.execution?.cwd ?? '',
-          providerId: undefined, lastActivityAt: null, locations: [] }
+          providerId: undefined, locations: [] }
         members.set(identity, source)
       }
       source.providerId ??= session?.providerId
-      source.lastActivityAt = Math.max(source.lastActivityAt ?? 0, agentTaskStateTime(session?.semanticStatus) ?? 0) || null
+      if (session) source.times = currentSourceTimes(source.times, sourceTaskTimes(session))
       if (runtimeId) {
         const readingKey = focusSourceReadingKey(snapshot, member, runtimeId)
         source.locations.push({ space: key, key: readingKey })

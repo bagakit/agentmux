@@ -1,8 +1,32 @@
-import { isKnownAgentTime } from '@agentmux/core/agent-time'
+import type { AgentMuxAgentSession } from '@agentmux/core'
+import { agentTaskCompletionTime, agentTaskStateTime, isKnownAgentTime } from '@agentmux/core/agent-time'
 import type { AgentSessionNameMetadata, SessionHistoryReference } from '../../../shared/contracts'
 
 export type SessionNameMetadata = Readonly<Record<string, AgentSessionNameMetadata>>
 export const sessionNameMetadataKey = (hostId: string, agentSessionId: string) => JSON.stringify([hostId, agentSessionId])
+
+export type TaskTimes = { lastActivityAt: number | null; lastCompletedAt: number | null }
+type TimeEvidence = { lastActivityAt: number | null; lastCompletedAt?: number | null | undefined }
+type Retained = Pick<AgentMuxAgentSession, 'retainedTaskActivityAt' | 'retainedTaskCompletedAt'>
+
+export function mergeTaskTimes(first: TimeEvidence, second?: TimeEvidence): TaskTimes {
+  const lastCompletedAt = Math.max(first.lastCompletedAt ?? 0, second?.lastCompletedAt ?? 0) || null
+  return { lastActivityAt: Math.max(first.lastActivityAt ?? 0, second?.lastActivityAt ?? 0, lastCompletedAt ?? 0) || null, lastCompletedAt }
+}
+
+function retainedTimes(entry: Retained, now: number): TaskTimes {
+  return {
+    lastActivityAt: isKnownAgentTime(entry.retainedTaskActivityAt, now) ? entry.retainedTaskActivityAt : null,
+    lastCompletedAt: isKnownAgentTime(entry.retainedTaskCompletedAt, now) ? entry.retainedTaskCompletedAt : null
+  }
+}
+
+export function sessionTaskTimes(session: Retained & Pick<AgentMuxAgentSession, 'semanticStatus'>, now: number) {
+  return mergeTaskTimes(retainedTimes(session, now), {
+    lastActivityAt: agentTaskStateTime(session.semanticStatus, now) ?? null,
+    lastCompletedAt: agentTaskCompletionTime(session.semanticStatus, now)
+  })
+}
 
 export function originalSessionNameMetadata(metadata: SessionNameMetadata | undefined, reference: SessionHistoryReference): AgentSessionNameMetadata | undefined {
   return metadata?.[sessionNameMetadataKey(reference.hostId, reference.agentSessionId)]
@@ -12,15 +36,11 @@ export function originalSessionNameMetadata(metadata: SessionNameMetadata | unde
 export function originalTaskTimes(metadata: SessionNameMetadata | undefined, reference: SessionHistoryReference, now: number) {
   const entry = originalSessionNameMetadata(metadata, reference)
   if (!entry || entry.hostId !== reference.hostId || entry.agentSessionId !== reference.agentSessionId) return
-  return {
-    promptTitle: entry.promptTitle,
-    retainedAt: isKnownAgentTime(entry.retainedTaskActivityAt, now) ? entry.retainedTaskActivityAt : undefined,
-    completedAt: isKnownAgentTime(entry.retainedTaskCompletedAt, now) ? entry.retainedTaskCompletedAt : undefined
-  }
+  return { promptTitle: entry.promptTitle, ...mergeTaskTimes(retainedTimes(entry, now)) }
 }
 
 export function retainedTaskTime(metadata: SessionNameMetadata | undefined, reference: SessionHistoryReference, now: number) {
-  return originalTaskTimes(metadata, reference, now)?.retainedAt
+  return originalTaskTimes(metadata, reference, now)?.lastActivityAt ?? undefined
 }
 
 /** Snapshot-only reading facts. Reuse unchanged entries so unrelated names do not rerender a Tab. */

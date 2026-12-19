@@ -2,8 +2,11 @@ import { FOCUS_AGENT_RECAP_MAX } from '@agentmux/core/focus-control'
 import { spaceMountKey } from '../../../shared/space-mount'
 import type { SpaceSnapshot } from '@agentmux/core'
 import { spaceSessionExecutionRuntime } from '@agentmux/core/space-sessions'
+import { nativeActivitySourceConflicted } from '@agentmux/core/agent-status'
+import { nativeActivityConflicted } from '../../../shared/agent-native-source'
+import { mergeTaskTimes, sessionTaskTimes } from './session-name-metadata'
 import type { SourceAgentLocation, SpaceMountRecord } from '../../../shared/space-mount'
-import type { AppConfig, WorkspaceRecord } from '../../../shared/contracts'
+import type { AppConfig, SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { shallow } from 'zustand/shallow'
 import type { FocusContext, FocusProjection } from './focus-context'
 import type { FocusProjectResource } from './focus-context-identity'
@@ -18,8 +21,25 @@ export const focusSourceContextId = (runtimeId: string, agentSessionId: string) 
 export const focusSourceHostId = (runtimeId: string) => JSON.stringify(['source-runtime', runtimeId])
 
 /** A small reading projection of an already opened Source. It grants no access. */
-export type FocusSourceDirectoryReading = { name: string; recap: string | null; lastActivityAt: number | null }
+export type SourceTaskTimes = { lastActivityAt: number | null; lastCompletedAt?: number | null; sessionUpdatedAt?: number; conflicted?: true }
+export type FocusSourceDirectoryReading = SourceTaskTimes & { name: string; recap: string | null }
 export type FocusSourceDirectoryReadings = ReadonlyMap<string, ReadonlyMap<string, FocusSourceDirectoryReading>>
+
+export function sourceTaskTimes(session: Extract<SessionSnapshot, { kind: 'agent' }> | import('@agentmux/core').AgentMuxAgentSession): SourceTaskTimes {
+  const sessionUpdatedAt = 'control' in session ? session.agentSessionUpdatedAt : session.updatedAt
+  const conflicted = 'control' in session ? nativeActivityConflicted(session) : nativeActivitySourceConflicted(session)
+  return conflicted ? { sessionUpdatedAt, conflicted: true, lastActivityAt: null, lastCompletedAt: null }
+    : { sessionUpdatedAt, ...sessionTaskTimes(session, Date.now()) }
+}
+
+export function currentSourceTimes(first: SourceTaskTimes | undefined, second: SourceTaskTimes | undefined): SourceTaskTimes | undefined {
+  if (!first || !second) return first ?? second
+  if (first.sessionUpdatedAt !== undefined && second.sessionUpdatedAt !== undefined && first.sessionUpdatedAt !== second.sessionUpdatedAt)
+    return first.sessionUpdatedAt > second.sessionUpdatedAt ? first : second
+  if (first.conflicted || second.conflicted) return first.conflicted ? first : second
+  const sessionUpdatedAt = first.sessionUpdatedAt ?? second.sessionUpdatedAt
+  return { ...(sessionUpdatedAt === undefined ? {} : { sessionUpdatedAt }), ...mergeTaskTimes(first, second) }
+}
 export function boundedFocusAgentRecap(raw: string | null | undefined): string | null {
   return raw && raw.length > FOCUS_AGENT_RECAP_MAX ? raw.slice(0, FOCUS_AGENT_RECAP_MAX - 1).trimEnd() + '…' : raw ?? null
 }
@@ -87,7 +107,7 @@ export function mergeFocusSourceReadings(prior: FocusSourceDirectoryReadings, ob
     let updated: Map<string, FocusSourceDirectoryReading> | undefined
     for (const [member, value] of batch) {
       const old = original?.get(member)
-      if (old && old.name === value.name && old.recap === value.recap && old.lastActivityAt === value.lastActivityAt) continue
+      if (old && shallow(old, value)) continue
       updated ??= new Map(original)
       updated.set(member, value)
     }

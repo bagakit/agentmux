@@ -26,14 +26,14 @@ import type { FocusContextAccess } from './focus-context-access'
 import type { FocusNameEditor } from './focus-name-edit'
 import { focusContextIdentityKey, type FocusContextIdentity, type FocusContextOccurrence, type FocusSourceObject } from './focus-context-identity'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
-import { focusSourceContextId, focusSourceHistoryNames, focusSourceHostId, focusSourceKey, focusSourceMembers, boundedFocusAgentRecap, focusSourceReadingKey, mergeFocusSourceReadings, retainedFocusSnapshot, type FocusSourceDirectoryReading, focusSourceWorkspace, matchingFocusContext, unobservedFocusContext, type FocusSourceMember } from './focus-source-model'
+import { focusSourceContextId, focusSourceHistoryNames, focusSourceHostId, focusSourceKey, focusSourceMembers, boundedFocusAgentRecap, focusSourceReadingKey, mergeFocusSourceReadings, retainedFocusSnapshot, type FocusSourceDirectoryReading, focusSourceWorkspace, matchingFocusContext, unobservedFocusContext, type FocusSourceMember, currentSourceTimes, sourceTaskTimes, type SourceTaskTimes } from './focus-source-model'
 import { focusReadingConnection } from './focus-reading-connection'
 import { sourceConversationPort, type SourceConversationPort } from './focus-source-conversation'
 import { originalSpaceResource, originalSourceDisplayGroup, originalSourceGroupProjectionId, originalSourceRegionProjectionId, originalSourceTabProjectionId, originalSourceWorkspaceId } from './original-space-navigation'
 import { originalLocationReaderKey, useFocusSourceLocations, type FocusSourceLocationObservation } from './focus-source-locations'
 
 type Location = FocusContextAccess['locations'][number] & { member: MountedSpaceRegion; snapshot?: SpaceSnapshot; original?: SourceAgentLocation; sourceIssue?: string }
-type Candidate = { key: string; runtimeId?: string; sid: string; locations: Location[]; target?: SpaceMountMemberTarget; authorityKey?: string; observedOwner?: string | null; readingTarget?: import('../../../shared/space-mount').SpaceMountReadingTarget; directName?: { hostId: string; target: Pick<AgentNameTarget, 'runtimeId' | 'agentSessionId'>; changeTarget?: AgentNameTarget }; issue?: string }
+type Candidate = { key: string; runtimeId?: string; sid: string; locations: Location[]; times?: SourceTaskTimes | undefined; target?: SpaceMountMemberTarget; authorityKey?: string; observedOwner?: string | null; readingTarget?: import('../../../shared/space-mount').SpaceMountReadingTarget; directName?: { hostId: string; target: Pick<AgentNameTarget, 'runtimeId' | 'agentSessionId'>; changeTarget?: AgentNameTarget }; issue?: string }
 function matchesLocation(location: Location, requested: FocusContextAccess['locations'][number]) {
   return JSON.stringify([location.source, location.tabId, location.regionId]) === JSON.stringify([requested.source, requested.tabId, requested.regionId]) &&
     (!requested.reference || JSON.stringify(location.reference) === JSON.stringify(requested.reference)) &&
@@ -271,6 +271,7 @@ const NO_ORDINARY_LOCATIONS: OrdinaryLocation[] = []
 
 function appendCandidate(candidate: Candidate, contribution: Candidate) {
   for (const location of contribution.locations) candidate.locations.push(location)
+  candidate.times = currentSourceTimes(candidate.times, contribution.times)
   if (!candidate.target && contribution.target) candidate.target = contribution.target
   if (!candidate.readingTarget && contribution.readingTarget) candidate.readingTarget = contribution.readingTarget
   if (!candidate.directName && contribution.directName) candidate.directName = contribution.directName
@@ -312,7 +313,10 @@ function snapshotCandidates(target: SpaceMountRecord, observation: MountedSpaceO
     }
     if (current?.status === 'observed' && observed) contribution.observedOwner = observed.authority.ownerInstanceId
     else if (current?.status === 'unknown' || current?.status === 'unavailable') contribution.observedOwner = null
-    if (observed) contribution.authorityKey = observed.authority.ownerInstanceId
+    if (observed) {
+      contribution.authorityKey = observed.authority.ownerInstanceId
+      contribution.times = sourceTaskTimes(observed.session)
+    }
     const issue = observation?.error ?? metadata?.error ?? (current?.status === 'unavailable' || current?.status === 'unknown' ? current.issue.message : undefined)
     if (issue) contribution.issue = issue
     const original = result.get(identity)
@@ -436,7 +440,7 @@ type SourceActions = {
   onCloseOriginal(input: { destination: SourceWorkbenchCloseDestination; member: SourceWorkbenchCloseMember; onlyMember: true }, subject: string): void
 }
 type CandidateActions = SourceActions & { navigation: { current: number } }
-type CandidateRow = { key: string; identity: FocusContextIdentity; context?: FocusContext; alias?: FocusContextAccess }
+type CandidateRow = { key: string; identity: FocusContextIdentity; context?: FocusContext; alias?: FocusContextAccess; times?: SourceTaskTimes | undefined }
 type CandidatePresentation = {
   candidate: Candidate; fact: ReadFact | undefined; current: ReadFact | undefined; readingCurrent: boolean | undefined; historyName: string | undefined
   matchingRows: readonly FocusSourceMember[] | undefined; ordinary: FocusSourceMember | undefined
@@ -603,7 +607,9 @@ function projectSourceCandidate(candidate: Candidate, ordinary: FocusSourceMembe
       ...(positions.length ? { alias: { identity: { runtimeId: candidate.runtimeId ?? null, agentSessionId: candidate.sid }, locations: positions, ...actions } } : {}) }
   }
   const issue = [...new Set([current?.sessionIssue, current?.nameIssue, current?.nameSaveIssue, current?.readingIssue, current?.watchIssue, candidate.issue].filter(Boolean))].join(' · ') || undefined
-  const session = !current?.sessionIssue && candidate.target && current?.session?.kind === 'agent' && current.session.control.run.runId === candidate.target.target.expectedRun.runId ? current.session : undefined
+  const original = current?.session?.kind === 'agent' && current.session.control.agentSessionId === candidate.sid ? current.session : undefined
+  const session = !current?.sessionIssue && candidate.target && original?.control.run.runId === candidate.target.target.expectedRun.runId ? original : undefined
+  const times = currentSourceTimes(candidate.times, original && sourceTaskTimes(original))
   // The observed Session branch already derives the conversation facts once.
   const reading = current?.reading
   // A current name reply, including an explicit clear, supersedes visit-time display facts.
@@ -669,14 +675,15 @@ function projectSourceCandidate(candidate: Candidate, ordinary: FocusSourceMembe
       agentDisplayName({ userName, firstPrompt: reading?.firstPrompt,
         fallbackLabel: current?.session?.label ?? `Agent · ${candidate.sid}`, providerLabel: current?.session?.kind === 'agent' ? current.session.providerId : 'Agent' }), access.issue, access),
       ...(current?.session?.kind === 'agent' ? { providerId: current.session.providerId, executorId: current.session.executorId } : {}), recap: reading?.recap ?? null }
-  const { control: _control, ...readOnly } = context
+  const { control: _control, lastCompletedAt: _completed, ...readOnly } = context
   context = { ...readOnly, id: candidate.runtimeId ? focusSourceContextId(candidate.runtimeId, candidate.sid) : candidate.key,
+    lastActivityAt: times?.lastActivityAt ?? null, ...(times?.lastCompletedAt ? { lastCompletedAt: times.lastCompletedAt } : {}),
     hostId: focusSourceHostId(candidate.runtimeId ?? candidate.key), access, recap: context.recap ?? null }
   if (access.issue) context = { ...context,
     detail: current?.session && context.detail !== access.issue ? `${context.detail} · Observation: ${access.issue}` : context.detail,
     detailKind: context.bucket === 'attention' ? 'service' : 'observation', detailIsRecap: false }
   focusedContext = context
-  return { key: focusContextIdentityKey(context.hostId, context.id), context, identity }
+  return { key: focusContextIdentityKey(context.hostId, context.id), context, identity, times }
 }
 
 /** Joins source-qualified facts to the common Context pipeline; it owns no task UI. */
@@ -920,9 +927,9 @@ export function useFocusSources({ visible, contexts, onSelectLocation, onChooseL
         if (incremental && (!prior?.row.context || !sameLaneFacts(prior.row.context, row.context))) laneRevision = {}
         rows[member.contextIndex] = row.context
         if (visible && (!previous?.visible || prior?.row !== row) && candidate.runtimeId && current && (current.name || current.reading || current.session)) {
-          const { name, recap, lastActivityAt } = row.context
+          const { name, recap } = row.context
           const text = recap?.displayText ?? recap?.text
-          const summary = { name, lastActivityAt, recap: boundedFocusAgentRecap(text) }
+          const summary = { name, ...(row.times ?? { lastActivityAt: null, lastCompletedAt: null }), recap: boundedFocusAgentRecap(text) }
           for (const { snapshot, member } of candidate.locations) {
             if (!snapshot) continue
             const batch = directoryReadings.get(snapshot) ?? new Map()
