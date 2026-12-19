@@ -4,7 +4,7 @@ import { semanticIconComponent } from '../theme/icons.js'
 import { observeThemePalette, readResolvedTheme } from '../theme/runtime.js'
 const ThemeFootnoteReferenceIcon = semanticIconComponent('navigation.footnote-reference')
 const ImageReferenceIcon = semanticIconComponent('object.image')
-import { looksLikeMarkdown, parseAgentMarkdown, parseAgentMarkdownDocument, type BlockNode, type InlineNode, type MarkdownAlertType } from '../lib/agent-markdown.js'
+import { htmlTableSections, looksLikeMarkdown, parseAgentMarkdown, parseAgentMarkdownDocument, type BlockNode, type InlineNode, type MarkdownAlertType } from '../lib/agent-markdown.js'
 import { classifyMarkdownLinkHref, referenceRevealLocation, splitMarkdownFileReferences, type MarkdownFileReference } from '../lib/markdown-file-reference.js'
 import { splitPastedImageReferences } from '../lib/pasted-image-reference.js'
 import { ConversationImage, type ReadPastedImage } from './ConversationImage.js'
@@ -302,10 +302,6 @@ function MarkdownAlert({ node, context, path }: { node: Extract<BlockNode, { kin
     <p className="md-alert__title"><Icon size={14} aria-hidden="true" />{context.openMessageLink ? messageWords(node, label, context) : label}</p>
     {node.children.map((child, index) => <Block key={index} node={child} context={context} path={`${path}:alert:${index}`} />)}
   </div>
-}
-
-function htmlTableSections({ rows }: Extract<BlockNode, { kind: 'html-table' }>) {
-  return { head: rows.filter(row => row.head), body: rows.filter(row => !row.head) }
 }
 
 /** Author widths are proportions of the reading column; cells keep Markdown structure. */
