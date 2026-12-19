@@ -242,16 +242,20 @@ export class AutomationRules {
   // A claim freezes the batch. Reschedule only the preparation, never merge
   // later arrivals into it. Zero is the durable, one-way submission boundary.
   settlePreparation(id:number, revoked:boolean,issue='Waiting for the original recipient before submission.',retryAt=Date.now()+liveIntervalMs) {
-    const result = this.db.prepare(`UPDATE hook_batches SET status=?,due=?,issue=? WHERE id=? AND status='unknown' AND due<0`)
-      .run(revoked?'cancelled':'unknown',revoked?0:-retryAt,
-        revoked?'Original permission or message is no longer current.':issue,id)
+    const result = this.db.prepare(`UPDATE hook_batches SET status=$status,due=$due,issue=$issue
+      WHERE id=$id AND status='unknown' AND due<0 AND (status IS NOT $status OR issue IS NOT $issue)`)
+      .run({ $status:revoked?'cancelled':'unknown', $due:revoked?0:-retryAt,
+        $issue:revoked?'Original permission or message is no longer current.':issue, $id:id })
     if (result.changes) this.notifications.grant('activity', id)
+    else if (!revoked) this.db.prepare("UPDATE hook_batches SET due=? WHERE id=? AND status='unknown' AND due<0").run(-retryAt,id)
   }
 
   retry(batch:Batch) {
-    const result = this.db.prepare("UPDATE hook_batches SET issue=?,due=? WHERE id=? AND status='pending'")
-      .run('Conversation or Home unavailable. Retained for another check.',Date.now()+liveIntervalMs,batch.id)
+    const issue = 'Conversation or Home unavailable. Retained for another check.', due = Date.now()+liveIntervalMs
+    const result = this.db.prepare("UPDATE hook_batches SET issue=?,due=? WHERE id=? AND status='pending' AND issue IS NOT ?")
+      .run(issue,due,batch.id,issue)
     if (result.changes) this.notifications.grant('activity', batch.subscription)
+    else this.db.prepare("UPDATE hook_batches SET due=? WHERE id=? AND status='pending'").run(due,batch.id)
   }
 
   due(now:number) {
