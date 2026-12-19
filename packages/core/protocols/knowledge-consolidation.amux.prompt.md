@@ -33,6 +33,14 @@ For [inspect] send {action:"inspect",scopeRef,index,includeContent:"entry"} to a
 Resolve conflicts by authority, scope and effective date. Ignore retrieval order. Keep unresolved claims out of the decision. Ask only for a missing fact that changes the answer.
 ~~~
 
+## maintain
+
+~~~text
+Record only what future work can use. Correct the relevant existing note or entry in place. Keep source, date, scope and evidence links. Keep the condition that changes the decision and its exceptions.
+
+Change topic.md only when the goal, next action, decision or evidence path changes. On confirmed closure, replace the open item with its outcome or link. Link a recurring log once.
+~~~
+
 ## extract
 
 ~~~text
