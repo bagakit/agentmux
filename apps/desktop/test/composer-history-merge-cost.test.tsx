@@ -485,6 +485,36 @@ it('retries a missing middle page before consuming the other source’s older ta
   expect(dom.draft(sid)).toBe(draft)
 })
 
+it.each([
+  { source: 'native', failures: 1, searching: false },
+  { source: 'captured', failures: 2, searching: true }
+])('keeps the $source cut when its expired cursor and renewed head both fail', async ({ source, failures, searching }) => {
+  let armed = false, heads = 0
+  const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
+    if (!armed) return page(reference, input.source, input.query && input.source === 'captured' ? [queryMessage('match', 'Mercury match')] : [])
+    if (input.source !== source) return recallPage(reference, input.source, [4, 1])
+    if (input.cursor) throw Object.assign(new Error('Read expired'), { code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+    if (++heads === 1) return recallPage(reference, input.source, [3], 'expired')
+    if (heads <= failures + 1) throw Object.assign(new Error('Read interrupted'), { code: 'CONTROL_UNAVAILABLE' })
+    return recallPage(reference, input.source, [3, 2])
+  })
+  await prepareRecall(searching)
+  armed = true
+  for (const position of [4, 3, ...Array(failures).fill(3), 2, 1]) {
+    await arrow('ArrowUp')
+    expect(dom.editorText()).toBe('Input ' + position)
+    expect(dom.draft(sid)).toBe(draft)
+  }
+  expect(reads.mock.calls.map(([, input]) => [input.source, input.cursor])).toEqual([
+    ['captured', undefined], ['native', undefined], [source, 'expired'], ...Array(failures + 1).fill([source, undefined])
+  ])
+  for (const text of ['Input 2', 'Input 3', 'Input 4', draft]) {
+    await arrow('ArrowDown')
+    expect(dom.editorText()).toBe(text)
+  }
+  if (searching) expect(panel().textContent).toContain('Mercury match')
+})
+
 it('retries a temporary continuation failure on the exact cursor without restarting the original read', async () => {
   let attempts = 0
   const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
