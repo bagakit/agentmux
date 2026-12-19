@@ -476,6 +476,7 @@ const mockApi: AgentMuxDesktopApi = {
     workspace: async () => { throw new Error('Open Automation in Desktop to manage arrangements.') }
   },
   userContext: {
+    onChange: () => () => {},
     configureAccount: async () => { throw new Error('Open Desktop on the original Host to connect an account.') },
     openDefaultFolder: async () => { throw new Error('Open Desktop to view this Host’s default folder.') },
     call: async () => { throw new Error('Open AgentMux Desktop to manage Human Context.') }
@@ -1909,6 +1910,7 @@ function requireDesktopApi(): AgentMuxDesktopApi {
       workspace: (hostId, method, input, original) => preload.automation.workspace(hostId, method, input, original).then(unwrapIpcResult)
     },
     userContext: {
+      onChange: preload.userContext.onChange,
       configureAccount: input => preload.userContext.configureAccount(input).then(unwrapIpcResult),
       openDefaultFolder: () => preload.userContext.openDefaultFolder().then(unwrapIpcResult),
       call: (method, input) => preload.userContext.call(method, input).then(unwrapIpcResult)

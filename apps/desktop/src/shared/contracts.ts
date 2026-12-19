@@ -6,7 +6,7 @@ import type { WorkbenchWindowDocument } from './workbench-windows'
 import type { DeliveryAttempt, DeliveryAttemptLookup } from '@agentmux/core'
 import type { PastedImage } from '@agentmux/client-ui/pasted-images'
 import type { AgentMuxBrowserTarget, AgentMuxExternalBrowserPairing } from '@agentmux/core'
-import type { AgentMuxRpcParams, AgentMuxRpcResult, AutomationHookMethod, AutomationHookParamsMap, AutomationHookResultMap, UserContextMethod, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
+import type { AgentMuxRpcParams, AgentMuxRpcResult, AutomationHookMethod, AutomationHookParamsMap, AutomationHookResultMap, UserContextChange, UserContextMethod, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import type { MoteGroupMethod } from '@agentmux/core/mote/group'
 
 export type MoteGroupClientMethod = Exclude<MoteGroupMethod, 'space.mote.group.reply' | 'space.mote.group.discuss'> |
@@ -1855,6 +1855,8 @@ export const SESSION_HISTORY_OBSERVATION_CHANNEL = 'agentmux:session-history-obs
 export type ConnectionHostingTarget = { hostId: string; runtimeId: string }
 export const CONNECTION_METADATA_CHANGED_CHANNEL = 'connections:metadataChanged'
 export const CONNECTION_METADATA_OBSERVATION_CHANNEL = 'connections:metadataObservation'
+export const USER_CONTEXT_EVENT = 'userContext:event'
+export type UserContextEvent = { token: string } & ({ ready: true } | { change: UserContextChange })
 /** Main -> renderer: one embedded-browser lifecycle/navigation event. */
 export const BROWSER_EVENT_CHANNEL = 'agentmux:browser-event'
 export const BROWSER_TRAFFIC_CHANGED_CHANNEL = 'browser:trafficChanged'
@@ -2100,6 +2102,7 @@ export type AgentMuxDesktopApi = {
     workspace<M extends AutomationMethod>(hostId: string, method: M, input: AutomationParamsMap[M], original?: AutomationConnection): Promise<DesktopAutomationResult<M>>
   }
   userContext: {
+    onChange(listener: (change: UserContextChange) => void, observation: (state: 'ready' | 'unavailable') => void): () => void
     configureAccount(input: PersonalAccountInput): Promise<UserContextResultMap['context.account']>
     openDefaultFolder(): Promise<void>
     call<M extends DesktopContextMethod>(method: M, input: UserContextParamsMap[M]): Promise<UserContextResultMap[M]>
@@ -2714,6 +2717,7 @@ export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'schedule' | 'control'
     workspace<M extends AutomationMethod>(hostId: string, method: M, input: AutomationParamsMap[M], original?: AutomationConnection): Promise<IpcResult<DesktopAutomationResult<M>>>
   }
   userContext: {
+    onChange: AgentMuxDesktopApi['userContext']['onChange']
     configureAccount(input: PersonalAccountInput): Promise<import('./ipc-result').IpcResult<UserContextResultMap['context.account']>>
     openDefaultFolder(): Promise<import('./ipc-result').IpcResult<void>>
     call<M extends DesktopContextMethod>(method: M, input: UserContextParamsMap[M]): Promise<import('./ipc-result').IpcResult<UserContextResultMap[M]>>

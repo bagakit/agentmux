@@ -88,7 +88,8 @@ import type { WorkbenchWindows } from './workbench-windows.js'
 import { WORKBENCH_WINDOW_RESPONSE } from '../shared/workbench-windows.js'
 import { goalRoleInputNote } from '@agentmux/host/goal-role-input'
 import { registerConnectorIpc } from './connector-ipc.js'
-import { DESKTOP_CONTEXT_METHODS, DESKTOP_GOAL_DELEGATION_METHODS, type DesktopContextMethod, type DesktopGoalDelegationMethod } from '../shared/contracts.js'
+import { registerUserContextIpc } from './user-context-ipc.js'
+import { DESKTOP_GOAL_DELEGATION_METHODS, type DesktopGoalDelegationMethod } from '../shared/contracts.js'
 import { createWorkspaceFileOperations } from './workspace-file-operations.js'
 import { parseGoalDelegationParams, parseGoalDelegationResult, type GoalDelegationParamsMap } from '@agentmux/core/goal-delegation'
 import { observeTerminalBrightness, terminalPaletteChanged, terminalPaletteForAppearance } from './terminal-theme.js'
@@ -3163,11 +3164,7 @@ export async function registerIpc(args: {
     const error = await shell.openPath(dirname(desktopAgentSessionStorePath()))
     if (error) throw new Error('Could not open the default folder. Check your file manager or use a custom token path.')
   }))
-  handle('userContext:call', (method: DesktopContextMethod, params: unknown) => ipcResult(async () => {
-    if (!DESKTOP_CONTEXT_METHODS.includes(method))
-      throw new AgentMuxError('Choose a supported User Context settings action.', 'INVALID_CONTROL_REQUEST')
-    return args.runtime.callOriginalCore('local', method, parseUserContextParams(method, params), { transport: 'unix' })
-  }))
+  const contextReads = registerUserContextIpc({ handle: handleWithEvent, runtime: args.runtime })
   handle('moteGroup:call', (method: unknown, params: unknown) => ipcResult(async () => {
     if (method === 'space.mote.direct.list' || method === 'space.mote.direct.inspect' || method === 'space.mote.direct.image.read')
       return args.runtime.callOriginalCore('local', method, parseMoteDirectParams(method, params), { transport: 'unix' })
@@ -3321,6 +3318,7 @@ export async function registerIpc(args: {
       { owner: 'close-ports', dispose: releaseClosePorts },
       ...args.storageRecoveryExports ? [] : [{ owner: 'storage-recovery-exports', dispose: () => storageRecoveryExports.dispose() }],
       { owner: 'execution-binding-reader', dispose: () => executionBindingTransport.dispose() },
+      { owner: 'user-context', dispose: () => contextReads.dispose() },
       { owner: 'channel-metadata', dispose: () => channelMetadata?.dispose() },
       { owner: 'runtime-attachment', dispose: () => detach() },
       { owner: 'history-observations', dispose: () => historyObservations.dispose() },
