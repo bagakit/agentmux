@@ -18,9 +18,10 @@ const DraftIcon = semanticIconComponent('action.edit')
 const SelectedIcon = semanticIconComponent('status.selected')
 const orders: Record<FocusProjectOrder, string> = { priority: 'Task priority', activity: 'Recent activity', delivery: 'Recent deliveries', interaction: 'Recent interaction', name: 'Project name' }
 
-export function FocusScanActions({ order, onOrderChange, pinnedFirst = false, onTogglePinned, onRefreshCards, onOpenLocation, active = true }: {
+export function FocusScanActions({ order, onOrderChange, refreshable, pinnedFirst = false, onTogglePinned, onRefreshCards, onOpenLocation, active = true }: {
   active?: boolean
   order: FocusProjectOrder
+  refreshable?: boolean
   pinnedFirst?: boolean
   onTogglePinned?: (() => void) | undefined
   onOrderChange(order: FocusProjectOrder): void
@@ -55,8 +56,10 @@ export function FocusScanActions({ order, onOrderChange, pinnedFirst = false, on
       title={pinnedFirst ? 'Pinned first · Use the selected order for all projects' : 'Show pinned projects first in saved order'}
       onClick={onTogglePinned}><PinIcon size={14} /></IconButton> : null}
     <Menu.Root open={active && menuOpen} onOpenChange={setMenuOpen}>
-      <Menu.Trigger asChild><IconButton ref={menuRef} type="button" aria-label="Focus actions" title={`Focus actions · ${orders[order]}`}>
-        {order === 'delivery' ? <span className="focus-scan-actions__order">Deliveries</span> : null}<MoreIcon size={15} />
+      <Menu.Trigger asChild><IconButton ref={menuRef} type="button" aria-label="Focus actions" aria-description={refreshable ? 'Updated project order available' : undefined}
+        title={`Focus actions · ${orders[order]}${refreshable ? ' · Updated project order available' : ''}`}>
+        {order === 'delivery' ? <span className="focus-scan-actions__order">Deliveries</span> : null}
+        {refreshable ? <RefreshIcon size={15} /> : <MoreIcon size={15} />}
       </IconButton></Menu.Trigger>
       <Menu.Portal><Menu.Content className="tab-context-menu focus-scan-actions__menu" align="end" sideOffset={4} collisionPadding={8}
         onCloseAutoFocus={event => { if (opening.current) event.preventDefault() }}>
@@ -66,6 +69,7 @@ export function FocusScanActions({ order, onOrderChange, pinnedFirst = false, on
             <span className="focus-scan-actions__mark"><Menu.ItemIndicator><SelectedIcon size={13} /></Menu.ItemIndicator></span>{label}
           </Menu.RadioItem>)}
         </Menu.RadioGroup>
+        {refreshable ? <Menu.Item className="tab-context-menu__item" onSelect={() => onOrderChange(order)}><RefreshIcon size={13} />Update project order</Menu.Item> : null}
         <Menu.Separator className="tab-context-menu__separator" />
         {onRefreshCards ? <Menu.Item className="tab-context-menu__item" onSelect={onRefreshCards}><RefreshIcon size={13} />Refresh card order</Menu.Item> : null}
         <Menu.Item className="tab-context-menu__item" onSelect={() => openInputs(menuRef.current)}><DraftIcon size={13} />Input history</Menu.Item>

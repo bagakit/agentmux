@@ -5,7 +5,13 @@ import { compareFocusWork } from '@agentmux/client-ui/focus-order'
 
 export type FocusProjectOrder = 'priority' | 'activity' | 'delivery' | 'interaction' | 'name'
 export type FocusProjectFilter = (members: readonly FocusScanLane[]) => FocusScanLane[]
-export type FocusPosition = { order: FocusProjectOrder; revision: number; keys: string[]; pinned: string[] }
+type Rank = { at: number; priority: number; index: number }
+export type FocusPosition = {
+  order: FocusProjectOrder
+  revision: number
+  ranks: ReadonlyMap<string, Rank>
+  visible: readonly string[]
+}
 
 /** Build only in delivery view, before filtering. Later work cannot stand in for a delivery. */
 export function focusCompletionTimes(contexts: readonly FocusContext[]) {
@@ -39,9 +45,7 @@ export function focusOrderGroups(lanes: readonly FocusScanLane[], preferences: r
     const name = first.collection || first.topicId ? first.name : first.labels[0] ?? first.name
     const topics = frame.topics?.lanes ?? []
     const members = [...frame.lanes, ...topics]
-    // Only visible projects own slots. Each keeps its full membership for ranking and pin ownership.
     const visible = filter ? filter(members) : members
-    if (!visible.length) continue
     let activity = 0, priority = Infinity
     for (const lane of members) {
       owner.set(focusScanOrderKey(lane), key)
@@ -68,24 +72,43 @@ export function focusOrderGroups(lanes: readonly FocusScanLane[], preferences: r
 type Groups = ReturnType<typeof focusOrderGroups>
 
 export function focusProjectRoute({ groups, pins }: Groups, order: FocusProjectOrder, revision: number, prior: FocusPosition | null, pinnedFirst: boolean) {
-  // Saving a pin never changes a timestamp. The explicit switch alone reserves the leading slots.
-  const pinned = pinnedFirst ? [...pins] : []
-  const stable = prior && prior.order === order && prior.revision === revision &&
-    prior.pinned.length === pinned.length && pinned.every((key, i) => key === prior.pinned[i])
-  const rank = new Map(stable ? prior.keys.map((key, index) => [key, index]) : [])
+  const continuing = prior?.order === order && prior.revision === revision
   const at = (group: Group) => group.completedAt !== undefined
     ? group.completedAt ?? 0 : group.interactionAt ?? group.lastActivityAt ?? 0
-  const desired = [...groups.keys()].filter(key => !pinnedFirst || !pins.has(key)).sort((a, b) => {
-    const first = groups.get(a)!, second = groups.get(b)!
-    if (order === 'name') {
-      const byName = first.name.localeCompare(second.name, undefined, { numeric: true, sensitivity: 'base' })
-      if (byName) return byName
-    }
-    const delta = order === 'activity' || order === 'interaction' || order === 'delivery' ? at(second) - at(first)
-      : compareFocusWork(first, second)
-    return delta || (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size)
+  const ranks = new Map<string, Rank>()
+  for (const [key, group] of groups) {
+    const old = prior?.ranks.get(key)
+    const current = at(group)
+    const keep = continuing && old?.at && current && (order !== 'priority' || old.priority === group.priority)
+    ranks.set(key, { at: keep ? old.at : current, priority: group.priority, index: old?.index ?? Infinity })
+  }
+  const compare = (left: string, right: string, live: boolean) => {
+    const first = ranks.get(left)!, second = ranks.get(right)!
+    if (order === 'name') return groups.get(left)!.name.localeCompare(groups.get(right)!.name, undefined, { numeric: true, sensitivity: 'base' })
+    const firstTime = live ? at(groups.get(left)!) : first.at
+    const secondTime = live ? at(groups.get(right)!) : second.at
+    return order === 'priority'
+      ? compareFocusWork({ priority: first.priority, lastActivityAt: firstTime }, { priority: second.priority, lastActivityAt: secondTime })
+      : secondTime - firstTime
+  }
+  const ordered = [...groups.keys()].sort((left, right) =>
+    compare(left, right, false) || ranks.get(left)!.index - ranks.get(right)!.index)
+  const pinned = pinnedFirst ? [...pins].filter(key => groups.get(key)!.lanes.length) : []
+  const desired: string[] = []
+  let refreshable = false
+  ordered.forEach((key, index) => {
+    ranks.get(key)!.index = index
+    if (!groups.get(key)!.lanes.length || pinnedFirst && pins.has(key)) return
+    const last = desired.at(-1)
+    if (last !== undefined && !refreshable && order !== 'name') refreshable = compare(last, key, true) > 0
+    desired.push(key)
   })
-  return { pinned, desired, rank, changed: Boolean(stable && desired.some((key, i) => key !== prior.keys[i])) }
+  const changed = continuing && desired.some((key, index) => key !== prior.visible[pinned.length + index])
+  const rank = new Map<string, number>()
+  if (changed) prior.visible.forEach((key, index) => {
+    if (index >= pinned.length && groups.get(key)?.lanes.length && !(pinnedFirst && pins.has(key))) rank.set(key, index - pinned.length)
+  })
+  return { pinned, desired, ranks, rank, refreshable }
 }
 
 /** Only occupied slots stay put. Every other slot follows the current facts. */

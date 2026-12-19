@@ -606,8 +606,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const visibleMembers = useCallback((members: Readonly<typeof collectedLanes>) => filterFocusScanLanes(members,
     lane => !filters.projects.length || !!projectFilters.byLane.get(lane.id)?.some(key => focusMatchesProject(key, filters.projects)), filteredIds),
   [filters.projects, filteredIds, projectFilters])
-  const boardLanes = useFocusProjectOrder({
-    lanes: collectedLanes, visible: taskScanVisible, layout: focusLayoutRef, pointer: scanInteraction,
+  const { ordered: boardLanes, refreshable } = useFocusProjectOrder({
+    lanes: collectedLanes, visible: taskScanVisible, retainVisit: addressingVisible, layout: focusLayoutRef, pointer: scanInteraction,
     preferences: config?.focus?.projects, choice: projectOrder, contexts: executionRows, interactions: observedTimes, filter: visibleMembers
   })
   const scansByContext = useMemo(() => focusLanesByContext(boardLanes), [boardLanes])
@@ -924,7 +924,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           <FocusFilters value={filters} onChange={changeFilters} onInspectChange={setInspectingFilters} visible={taskSearchVisible} onClear={clearLocalFilters}
             onHistory={() => search.startHistory()} historyAvailable={Boolean(trimmedQuery)} search={search.field} options={filterOptions} />
           {!mapMode ? <FocusReplyHistory reveal={revealFocusRecord} active={taskScanVisible && documentActive} sources={sourceFacts.contexts} /> : null}
-          {!mapMode ? <FocusScanActions active={taskScanVisible} {...orderControls} onRefreshCards={() => setCardOrderRevision(value => value + 1)} onOpenLocation={onSelectLocation} /> : null}
+          {!mapMode ? <FocusScanActions active={taskScanVisible} {...orderControls} refreshable={refreshable} onRefreshCards={() => setCardOrderRevision(value => value + 1)} onOpenLocation={onSelectLocation} /> : null}
           </>}
         </div>
       </div>
