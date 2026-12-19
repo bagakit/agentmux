@@ -10,6 +10,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import type { MoteDialogueRead, MoteDialoguePage } from '@agentmux/core/mote-dialogue'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import { sendQuery } from '../src/renderer/src/lib/focus-replies'
 import { copyFocusAgents, focusRecipients, queueFocusQuery } from '../src/renderer/src/lib/focus-selection'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { FocusGroupDiscussion } from '../src/renderer/src/components/FocusGroupDiscussion'
@@ -1253,6 +1254,23 @@ it('Focus replies derive a cited summary through an existing Agent and resolve o
   await click('[aria-label="Back to replies"]')
   await click('[aria-label="Close replies"]')
 }, 16000)
+
+it('Derive inputs freeze a newly confirmed Runtime on admission and never follow up on a replacement', () => {
+  const original = { hostId: 'local', contextId: 'first', name: 'Task', sid: 'core-first' }
+  const { hostTransports } = useAppStore.getState()
+  const bind = (runtimeId: string) => useAppStore.setState({ hostTransports: {
+    local: { runtimeId, state: 'connected', transport: 'ssh', fallback: false, establishedAt: 1, observedAt: 2 }
+  } })
+  bind('original-runtime')
+  const { round, results } = sendQuery([original], 'First', [], undefined, vi.fn())
+  expect(results.get(original)).toBe('Queued')
+  expect(round.recipients[0]!.agent.runtimeId).toBe('original-runtime')
+  bind('replacement-runtime')
+  const next = sendQuery([round.recipients[0]!.agent], 'Must not be sent', [], round.id, vi.fn())
+  useAppStore.setState({ hostTransports })
+  expect(next.round.recipients[0]!.receipt).toBe('Not queued')
+  expect(useAppStore.getState().agentSteerQueues.first?.map(item => item.text)).toEqual(['First'])
+})
 
 async function beginMaterials() {
   const fixture = await replyFixture()
