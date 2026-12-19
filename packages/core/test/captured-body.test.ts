@@ -6,7 +6,8 @@ import { expect, it } from 'vitest'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { readCapturedProcessHistory } from '../src/captured-history.js'
 import { rebuildCapturedOrder } from '../src/captured-history-order.js'
-import { capturedStorageRecords, capturedStorageSession, mixedToolOutput } from './helpers/captured-history-fixture.js'
+import type { AgentTimelineCommit, AgentTimelineItem } from '../src/types.js'
+import { capturedStorageRecords, capturedStorageRunId, capturedStorageSession, mixedToolOutput } from './helpers/captured-history-fixture.js'
 
 async function fixture(cleanup: (dispose: () => Promise<void>) => void) {
   const root = await mkdtemp(join(tmpdir(), 'amux-frame-'))
@@ -23,6 +24,66 @@ async function fixture(cleanup: (dispose: () => Promise<void>) => void) {
   const ref = { epoch: first.stream.epoch, recordId: item.id, recordRevision: first.position.revision }
   return { store, id, item, db, submit, ref, first }
 }
+
+it('stores large replies and context independently and reopens their exact bytes in rebuilt order', async ({ onTestFinished }) => {
+  const { store, id, db, first, item: tool } = await fixture(onTestFinished)
+  const content = '  A reply with original spaces 中🙂\n'.repeat(1536)
+  const common = { agentSessionId: id, content, status: 'complete' as const, createdAt: 20, updatedAt: 20 }
+  const messages: AgentTimelineItem[] = [
+    { ...common, id: 'reply', kind: 'assistant_message', source: 'native-hook', title: 'Reply', eventName: 'finish' },
+    { ...common, id: 'context', kind: 'system_message', source: 'agentmux', title: 'Context' },
+    { ...common, id: 'independent', kind: 'assistant_message', source: 'acp', title: 'Reply' }
+  ]
+  const append = (item: AgentTimelineItem) => store.applyTimelineMutation({ type: 'append', agentSessionId: id, item })
+  const commits: AgentTimelineCommit[] = []
+  for (const message of messages) commits.push(await append(message))
+  const last = commits.at(-1)!
+  expect(await append(messages.at(-1)!)).toMatchObject({ changed: false, position: last.position })
+  const originalBytes = messages.reduce((sum, item) => sum + Buffer.byteLength(JSON.stringify(item)), 0)
+  const bodies = db.prepare(`SELECT count(*) AS versions, sum(octet_length(item_json)) AS bytes
+    FROM captured_record_versions WHERE sequence>?`).get(first.position.sequence)!
+  expect(bodies.versions).toBe(messages.length)
+  expect(Number(bodies.bytes)).toBeLessThan(originalBytes / 10)
+  db.exec('DROP TABLE captured_order_witnesses; DROP TABLE captured_order_tree_nodes; DROP TABLE captured_order_roots; DROP TABLE captured_order_cuts')
+  rebuildCapturedOrder(db, id)
+  const reader = new AgentMuxFileAgentSessionStore(store.path)
+  const page = await reader.readCapturedHistory(id, { order: { through: last.stream.sequence, before: [] }, limit: messages.length })
+  expect(page.records).toEqual(messages.map((item, index) => {
+    const { sequence, firstSequence, revision } = commits[index]!.position
+    return { item, sequence, firstSequence, revision }
+  }).reverse())
+  const usage = await reader.readCapturedUsage(id, {})
+  expect(usage).toMatchObject({ records: messages.length + 1, logicalBytes: originalBytes + Buffer.byteLength(JSON.stringify(tool)) })
+  const damaged = commits[0]!.position
+  db.prepare('UPDATE captured_record_versions SET item_json=substr(item_json,1,length(item_json)-1) WHERE sequence=?').run(damaged.sequence)
+  await expect(reader.readCapturedHistory(id, { recordId: damaged.id, recordRevision: damaged.revision }))
+    .rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' })
+  expect((await reader.readCapturedHistory(id, { recordId: last.position.id, recordRevision: last.position.revision })).records)
+    .toEqual([page.records[0]])
+})
+
+it('keeps directory, input, activity, permission and notification records inline', async ({ onTestFinished }) => {
+  const { store, id, db, first } = await fixture(onTestFinished)
+  const [user, , activity] = capturedStorageRecords(1)
+  const inputRef = { kind: 'prompt' as const, agentSessionId: id, expectedRun: { runId: capturedStorageRunId }, submissionId: 'notice' }
+  const system = { id: 'notice', agentSessionId: id, kind: 'system_message' as const, source: 'agentmux' as const,
+    status: 'complete' as const, title: 'Context', createdAt: 1, updatedAt: 1, content: 'system context '.repeat(512) }
+  const records: AgentTimelineItem[] = [
+    { ...user!, content: 'Original title\n' + system.content, inputRef: { ...inputRef, submissionId: 'user' },
+      inputOrigin: { queueId: 'original', incarnation: 'journal', sequence: 1 }, inputSubmission: { status: 'waiting', observation: 'owned' } },
+    { ...activity!, content: system.content },
+    { ...system, a2aNotificationId: inputRef.submissionId, inputRef },
+    { ...system, id: 'request', kind: 'permission' },
+    { ...system, id: 'brief', content: 'small' }
+  ]
+  for (const item of records) await store.applyTimelineMutation({ type: 'append', agentSessionId: id, item })
+  const reader = new AgentMuxFileAgentSessionStore(store.path)
+  expect(await reader.readSessionDirectory('local')).toMatchObject([{ promptTitle: 'Original title' }])
+  expect(await reader.hasCapturedActivity(id, activity!.id)).toBe(true)
+  expect((await reader.readCapturedHistory(id, { afterSequence: first.position.sequence })).records.map(row => row.item)).toEqual(records)
+  expect(db.prepare("SELECT sequence FROM captured_record_versions WHERE typeof(item_json)='blob'").all())
+    .toEqual([{ sequence: first.position.sequence }])
+})
 
 it('charges missing summaries to the original bytes and keeps ordering and usage readable without unpacking the frame', async ({ onTestFinished }) => {
   const { store, id, item, db, ref, first } = await fixture(onTestFinished)
