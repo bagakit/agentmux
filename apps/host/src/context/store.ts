@@ -13,7 +13,7 @@ import { PersonalPeople } from './human/people.js'
 import { PersonalImagePreviews } from './human/image-previews.js'
 import { ConversationAvatars } from './human/conversation-avatars.js'
 import { sourceConflict, sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
-import { appendSignals, personalSignal, publicSignal, signalSchema, visibility, historyPage } from './human/signals.js'
+import { appendSignals, personalSignal, publicSignal, signalSchema, visibility, visibleSequence, historyPage } from './human/signals.js'
 
 type TopicRequest = { source: ContextSource; anchor: number; expectedRevision: string }
 type TopicPosition = { id: string; threadId: string; cursor: string | null; generation: string | null }
@@ -365,11 +365,10 @@ export class ContextStore {
   }
   get(id: string) {
     const { row, subscription: grant } = this.subscriptionRecord(id)
-    const { positions,condition,args } = visibility(grant.scope)
-    const pending = this.db.prepare(`SELECT 1 FROM ${positions} AS available WHERE source=? AND seq>?${condition} LIMIT 1`)
-      .get(row.source!,row.reviewed!,...args)
+    const reviewed = Number(row.reviewed)
+    const pending = visibleSequence(this.db,String(row.source),grant.scope,reviewed) > 0
     const archive = !!grant.scope?.range
-    const subscription: ContextSubscription = { ...grant, reviewed: Number(row.reviewed), pending: !!pending,
+    const subscription: ContextSubscription = { ...grant, reviewed, pending,
       collectedAt: archive ? null : row.collected as number | null, more: !archive && !!row.more, issue: archive ? null : row.issue as string | null }
     return { subscription, cursor: row.cursor as string | null, mote: String(row.mote) }
   }
@@ -388,10 +387,7 @@ export class ContextStore {
   private position(target: MotePreferencesTarget, mote: string, id: string) {
     const { subscription, mote: original } = this.get(id)
     if (!subscription.active || mote !== original || !sameMotePreferencesTarget(subscription.target, target)) denied()
-    const { positions,condition,args } = visibility(subscription.scope)
-    const row = this.db.prepare(`SELECT seq AS last FROM ${positions} WHERE source=?${condition} ORDER BY seq DESC LIMIT 1`)
-      .get(sourceKey(subscription.source),...args)
-    return { subscription, through: Number(row?.last ?? 0) }
+    return { subscription, through: visibleSequence(this.db,sourceKey(subscription.source),subscription.scope) }
   }
   list(target: MotePreferencesTarget, mote: string, after = '', exact?: string, receivingOnly = false) {
     // A paused grant can still have pending data through another consumer of the same source.

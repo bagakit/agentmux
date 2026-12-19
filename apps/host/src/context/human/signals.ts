@@ -177,11 +177,45 @@ const datedSignals = `(SELECT source,seq,data FROM signals INDEXED BY by_channel
 export function visibility(scope?: ContextReadScope, personal = false) {
   const range = scope?.range
   const table = personal || range ? allSignals : 'signals'
-  return { table, positions: range ? datedSignals : table, condition: range ? ` AND ${savedTime}>=? AND ${savedTime}<?` : '',
+  return { table, condition: range ? ` AND ${savedTime}>=? AND ${savedTime}<?` : '',
     args: range ? [range.from,range.to] : [] }
 }
 
 type PersonalHistory = UserContextParamsMap['context.history']
+
+function arrivalQuery(db: DatabaseSync, key: string, after: number | undefined, scope?: ContextReadScope, personal?: PersonalHistory) {
+  const visible = visibility(scope,!!personal)
+  const cursor = after === undefined ? '' : personal?.recent ? ' AND seq<?' : ' AND seq>?'
+  const where = `WHERE source=?${cursor}`
+  const values = after === undefined ? [key] : [key,after]
+  const range = scope?.range
+  if (!range) return { table:visible.table, where, values }
+  if (after && !db.prepare(`SELECT 1 FROM ${allSignals} ${where} LIMIT 1`).get(...values)) return
+  const outside = `SELECT seq FROM ${datedSignals} WHERE source=? AND ${savedTime}<?
+    UNION ALL SELECT seq FROM ${datedSignals} WHERE source=? AND ${savedTime}>=?`
+  const args = [key,range.from,key,range.to]
+  const probe = db.prepare(`SELECT
+    EXISTS(SELECT seq FROM ${datedSignals} WHERE source=?${visible.condition} LIMIT 1 OFFSET ?) AS inside,
+    EXISTS(${outside} LIMIT 1 OFFSET ?) AS outside`)
+  for (let offset = 1; ; offset *= 2) {
+    const size = probe.get(key,...visible.args,offset,...args,offset)!
+    if (!size.inside) return { table:datedSignals, where:where+visible.condition, values:[...values,...visible.args] }
+    if (!size.outside) return { table:allSignals, where:`${where} AND seq NOT IN (${outside})`, values:[...values,...args] }
+  }
+}
+
+export function visibleSequence(db: DatabaseSync, key: string, scope?: ContextReadScope, reviewed?: number) {
+  if (reviewed === 0 && scope?.range) {
+    const { condition,args } = visibility(scope)
+    const first = db.prepare(`SELECT seq FROM ${datedSignals} WHERE source=? AND seq>0${condition} LIMIT 1`).get(key,...args)
+    return Number(first?.seq ?? 0)
+  }
+  const query = arrivalQuery(db,key,reviewed,scope)
+  if (!query) return 0
+  const order = reviewed === undefined ? ' ORDER BY seq DESC' : ''
+  const row = db.prepare(`SELECT seq FROM ${query.table} AS available ${query.where}${order} LIMIT 1`).get(...query.values)
+  return Number(row?.seq ?? 0)
+}
 
 function referenceRows(db: DatabaseSync, key: string, sequence: number) {
   const rows = db.prepare(`WITH current AS MATERIALIZED (
@@ -256,14 +290,13 @@ export function signalReader(db: DatabaseSync, key: string, read: ContextReadSco
 
 function arrivalRows(db: DatabaseSync, key: string, after: number | undefined, count: number, scope?: ContextReadScope,
   personal?: PersonalHistory) {
-  const { table,positions,condition,args } = visibility(scope,!!personal)
-  const cursor = after === undefined ? '' : personal?.recent ? ' AND seq<?' : ' AND seq>?'
+  const query = arrivalQuery(db,key,after,scope,personal)
+  if (!query) return []
   const order = personal?.recent ? 'DESC' : 'ASC'
-  const page = `FROM ${positions} WHERE source=?${cursor}${condition} ORDER BY seq ${order} LIMIT ?`
-  const values = [key,...(after === undefined ? [] : [after]),...args,count]
-  if (!scope?.range) return db.prepare(`SELECT seq,data ${page}`).all(...values)
-  return db.prepare(`SELECT seq,data FROM ${table} WHERE source=? AND seq IN (SELECT seq ${page}) ORDER BY seq ${order}`)
-    .all(key,...values)
+  const page = `FROM ${query.table} ${query.where} ORDER BY seq ${order} LIMIT ?`
+  if (!scope?.range) return db.prepare(`SELECT seq,data ${page}`).all(...query.values,count)
+  return db.prepare(`SELECT seq,data FROM ${allSignals} WHERE source=? AND seq IN (SELECT seq ${page}) ORDER BY seq ${order}`)
+    .all(key,...query.values,count)
 }
 
 export function historyPage(db: DatabaseSync, key: string, after: number | undefined, limit: number, scope?: ContextReadScope,
