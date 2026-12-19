@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ContextSignal, UserContextChannel } from '@agentmux/core'
 import type { HookDestination } from '../src/automation-hook-runner.js'
@@ -10,7 +11,7 @@ async function pending() {
   const event: ContextSignal = { at: Date.now(), id: 'original', senderId: 'peer', kind: 'text', text: 'fixture' }
   let live = true
   const cursors: string[] = []
-  const pages = { cycle: 0, length: 1, withdrawn: false, slow: false }
+  const pages = { cycle: 0, length: 1, withdrawn: false, edited: false, slow: false }
   const channel: UserContextChannel = {
     adapterId: source.adapterId, capabilities: ['history', 'automation', 'range', 'edits', 'deletions'],
     account: async () => source.accountId,
@@ -27,7 +28,8 @@ async function pending() {
       if (pages.slow) vi.setSystemTime(Date.now()+16000)
       const page = Number(cursor)
       const more = !!pages.cycle || page < pages.length
-      const events = page === 1 ? [event] : pages.withdrawn && !more ? [{...event, deleted:true as const, text:''}] : []
+      const original = pages.edited ? {...event, edited:true as const, updatedAt:event.at+1, text:'x'.repeat(65536)} : event
+      const events = page === 1 ? [original] : pages.withdrawn && !more ? [{...event, deleted:true as const, text:''}] : []
       return { events, cursor: String(pages.cycle && page === pages.cycle+1 ? pages.cycle : page+1), more }
     }
   }
@@ -55,8 +57,25 @@ async function pending() {
   await poll()
   const original = await receipt()
   expect(original.execution?.status).toBe('pending')
-  return { poll, receipt, dispatch, original, cursors, pages, reopen() { f.reopen(); start() } }
+  return { poll, receipt, dispatch, original, cursors, pages, path:f.path, reopen(quota?:number) { f.reopen(quota); start() } }
 }
+
+it('retains the original operation when a verified edit cannot fit the Context quota', async () => {
+  const f = await pending()
+  const quota = statSync(f.path).size + 8192
+  f.pages.edited = true
+  f.reopen(quota)
+  await f.poll()
+  expect(f.cursors).toEqual(['1'])
+  expect(f.dispatch).not.toHaveBeenCalled()
+  expect(statSync(f.path).size).toBeLessThanOrEqual(quota)
+  expect((await f.receipt()).execution).toMatchObject({status:'unknown',issue:expect.stringMatching(/quota/i)})
+  f.reopen()
+  await f.poll(30000)
+  expect(f.cursors).toEqual(['1','1'])
+  expect(f.dispatch).not.toHaveBeenCalled()
+  expect(await f.receipt()).toMatchObject({submissionId:f.original.submissionId,execution:{status:'cancelled'}})
+})
 
 it.each([1, 35])('stops a cursor cycle starting on page %i and retries the same unsubmitted operation', async start => {
   const f = await pending()

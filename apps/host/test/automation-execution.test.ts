@@ -250,7 +250,7 @@ it('retires private originals without publishing personal history while the Hook
   expect((await f.history()).events).toMatchObject([{execution:{count:1}}])
 })
 
-it('keeps a mixed live edit under the Context quota while accepting the withdrawal and retaining the cursor', async () => {
+it.each(['edit','arrival'])('keeps a mixed live edit under the Context quota when the %s exceeds it, retaining withdrawal and cursor', async oversized => {
   const { f, start, edit, advance, page, poll, message } = live()
   await f.grant()
   await edit()
@@ -262,8 +262,9 @@ it('keeps a mixed live edit under the Context quota while accepting the withdraw
   const quota = (await stat(f.path)).size + 8192
   f.reopen(quota)
   start()
-  const events = [{...edited,text:'x'.repeat(65536),edited:true as const,updatedAt:edited.at+1},
-    {...removed,text:'',deleted:true as const},message('new')]
+  const large = 'x'.repeat(65536)
+  const events = [{...edited,text:oversized==='edit' ? large : 'corrected',edited:true as const,updatedAt:edited.at+1},
+    {...removed,text:'',deleted:true as const},message('new',{text:oversized==='arrival' ? large : 'fresh'})]
   page(events)
   await poll()
   const read = async () => (await f.host.owner.call('context.events',ref,person)).events
@@ -276,7 +277,8 @@ it('keeps a mixed live edit under the Context quota while accepting the withdraw
   page(events)
   await poll(30_000)
   expect(f.collect.mock.calls.at(-1)![1]).toBe(prior)
-  expect(await read()).toMatchObject([{id:removed.id,deleted:true},{id:edited.id,truncated:true},{id:'new'}])
+  expect(await read()).toMatchObject([{id:removed.id,deleted:true},
+    {id:edited.id,...(oversized==='edit' ? {truncated:true} : {text:'corrected'})},{id:'new'}])
   expect((await f.history()).events).toMatchObject([{execution:{count:1}}])
 })
 
