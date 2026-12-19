@@ -317,14 +317,18 @@ it('omits the chooser when no recipient can perform the declared operation', asy
   expect(useAppStore.getState().refreshScratchTopics).not.toHaveBeenCalled()
 })
 
-it.each(['local', 'remote'])('checks the original Host and Session behind the Mote Main against a %s source', async hostId => {
+it.each(['local', 'remote', 'alias'])('checks the original Host and Session behind the Mote Main against a %s source', async hostId => {
+  if (hostId === 'alias') {
+    const transport = { state: 'connected', transport: 'ssh', fallback: false, establishedAt: 1, observedAt: 2, runtimeId: 'shared-runtime' } as const
+    useAppStore.setState({ hostTransports: { local: transport, alias: transport } })
+  }
   const [action] = actions()
   await dom.render(<AgentTaskAction scopeKey="exact-mote" orientation="vertical" sourceCount={1}
     actions={[{ ...action!, routes: [{ target: 'mote', trigger: 'send-task' }] }]}
     existingAgentSources={[{ hostId, agentSessionId: reference.sessionId }]} />)
   await click('Organize')
   expect(action!.createTask).toHaveBeenCalledWith({ kind: 'mote', topicId: leader.id, hostId: reference.hostId })
-  if (hostId === reference.hostId) {
+  if (hostId === reference.hostId || hostId === 'alias') {
     expect(queue()).toHaveLength(0)
     expect(dom.container.textContent).toContain('Main is a source Agent')
     expect(useLauncherState.getState().drafts).toEqual({})

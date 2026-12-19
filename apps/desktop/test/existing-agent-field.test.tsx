@@ -3,6 +3,9 @@ import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import type { ExistingAgentTarget } from '../src/renderer/src/lib/session-presentation'
 import { ExistingAgentField } from '../src/renderer/src/components/ExistingAgentField'
+import { handoffAgentTask } from '../src/renderer/src/lib/agent-task-handoff'
+import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
+import { focusRecipients, queueFocusQuery, selectFocusAgent } from '../src/renderer/src/lib/focus-selection'
 import { createAgentDirectorySelector } from '../src/renderer/src/lib/agent-directory'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
@@ -105,4 +108,68 @@ it.each([1, 1000])('reads no candidate labels when closed with %i other agents, 
   await act(async () => useAppStore.setState({ agentNames: { selected: 'Later name' } }))
   expect(trigger().textContent).toContain('Later name')
   expect(reads).toBe(0)
+})
+
+const transport = (runtimeId: string) => ({ runtimeId, state: 'connected', transport: 'ssh', fallback: false, establishedAt: 1, observedAt: 2 } as const)
+function routedAgent(hostId: string, sid = 'agent-1') {
+  const agent = composerSession(sid)
+  return { ...agent, id: hostId + '-' + sid, hostId, control: { ...agent.control, hostId } }
+}
+
+it('keeps ordinary routes separate from mounted access and counts each known Runtime/SID once', () => {
+  const sessions = [routedAgent('first'), routedAgent('alias'), routedAgent('peer'), routedAgent('unconfirmed'), routedAgent('alias', 'second')]
+  useAppStore.setState({ sessions, hostTransports: { first: transport('same'), alias: transport('same'), peer: transport('different') } })
+  const selection = new Map(sessions.map(session => [session.id, selectFocusAgent(agentContextForSession(session, undefined, undefined, undefined, null))]))
+  expect(selection.get('first-agent-1')).toMatchObject({ sid: 'agent-1', hostId: 'first', runtimeId: 'same' })
+  expect(selection.get('first-agent-1')!.source).toBeUndefined()
+  expect(selection.get('unconfirmed-agent-1')!.runtimeId).toBeUndefined()
+  expect(focusRecipients(selection).map(item => item.contextId)).toEqual(['first-agent-1', 'peer-agent-1', 'unconfirmed-agent-1', 'alias-second'])
+})
+
+it('excludes same-Runtime aliases in the open and closed picker and rechecks a previously selected target before handoff', async () => {
+  const pick = vi.fn(), send = vi.fn(() => true)
+  const target = { hostId: 'alias', sessionId: 'agent-1', presentationSessionId: 'alias-agent-1' }
+  const source = { hostId: 'first', agentSessionId: 'agent-1', runtimeId: 'original-runtime' }
+  const sessions = [routedAgent('first'), routedAgent('alias'), routedAgent('peer'), routedAgent('alias', 'second')]
+  const routes = { alias: transport('original-runtime'), peer: transport('other-runtime') }
+  useAppStore.setState({ sessions, send, hostTransports: { peer: routes.peer }, agentNames: { [target.presentationSessionId]: 'Preselected Agent' } })
+  await dom.render(<ExistingAgentField target={target} sources={[source]} onSelect={pick} busy={false} container={null} />)
+  expect(trigger().textContent).toContain('Preselected Agent')
+  await act(async () => useAppStore.setState({ hostTransports: routes }))
+  expect(dom.container.textContent).toContain('无法确认原目标')
+  await open()
+  expect(rows().map(row => JSON.parse(row.dataset.value!)).sort()).toEqual([['alias', 'second'], ['peer', 'agent-1']])
+  const task = { prompt: 'Inspect this selection.' }
+  expect(handoffAgentTask(target, task, vi.fn(), [source]).state).toBe('not-queued')
+  expect(send).not.toHaveBeenCalled()
+  const peer = { ...target, hostId: 'peer', presentationSessionId: 'peer-agent-1' }
+  expect(handoffAgentTask(peer, task, vi.fn(), [source]).state).toBe('queued')
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(send.mock.calls[0]).toContain(peer.presentationSessionId)
+  expect(pick).not.toHaveBeenCalled()
+})
+
+it('resolves missing source Runtime evidence from the current route without matching an unrelated SID', async () => {
+  const send = vi.fn(() => true)
+  useAppStore.setState({ sessions: [composerSession(), routedAgent('alias'), routedAgent('alias', 'second')], send,
+    hostTransports: { local: transport('one'), alias: transport('one') } })
+  await render(vi.fn())
+  await open()
+  expect(rowIds()).toEqual(['second'])
+  const alias = { hostId: 'alias', sessionId: 'agent-1', presentationSessionId: 'alias-agent-1' }
+  expect(handoffAgentTask(alias, { prompt: 'Existing task' }, vi.fn(), sources).state).toBe('not-queued')
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('does not queue a selected query on a different confirmed Runtime that reused the same Host and SID', () => {
+  const session = routedAgent('route'), send = vi.fn(() => true)
+  useAppStore.setState({ sessions: [session], send, hostTransports: { route: transport('original') } })
+  const selected = selectFocusAgent(agentContextForSession(session, undefined, undefined, undefined, null))
+  const submit = () => queueFocusQuery([selected], 'Read this.', [], vi.fn()).get(selected)
+  useAppStore.setState({ hostTransports: { route: transport('replacement') } })
+  expect(submit()).toBe('Not queued')
+  expect(send).not.toHaveBeenCalled()
+  useAppStore.setState({ hostTransports: { route: transport('original') } })
+  expect(submit()).toBe('Queued')
+  expect(send).toHaveBeenCalledTimes(1)
 })
