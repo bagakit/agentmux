@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
+import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
 import type { MobileAgentPresentation } from './mobile-agent-status'
 import { agentLocationKey } from './mobile-agent-locations'
 import { mobileNeedsYou, type MobileNeedsYouItem } from './needs-you'
@@ -14,7 +15,7 @@ function originalNames(rows: readonly MobileAgentPresentation[]) {
   }
   return names
 }
-type Observation = { names: typeof EMPTY_NAMES; client: AgentMuxHostedClient | null; items: readonly MobileNeedsYouItem[]; confirmed: boolean; issue: string | null }
+type Observation = { runtimeId: string | undefined; names: typeof EMPTY_NAMES; client: AgentMuxHostedClient | null; items: readonly MobileNeedsYouItem[]; confirmed: boolean; issue: string | null }
 const sameItems = (left: readonly MobileNeedsYouItem[], right: readonly MobileNeedsYouItem[]) => left.length === right.length &&
   left.every((item, index) => item.agentSessionId === right[index]!.agentSessionId && item.hostId === right[index]!.hostId && item.reason === right[index]!.reason)
 
@@ -25,23 +26,35 @@ const sameItems = (left: readonly MobileNeedsYouItem[], right: readonly MobileNe
  * last membership as unconfirmed, with the original cause and a read-only recovery action.
  */
 export function useMobileAttentionCatalog(client: AgentMuxHostedClient | null, active: boolean, paused: boolean) {
-  const [state, setState] = useState<Observation>({ client: null, items: EMPTY_ITEMS, names: EMPTY_NAMES, confirmed: false, issue: null })
+  const [state, setState] = useState<Observation>({ client: null, runtimeId: undefined, items: EMPTY_ITEMS, names: EMPTY_NAMES, confirmed: false, issue: null })
   const [revision, setRevision] = useState(0)
   const owner = useRef(client); owner.current = client
+  // Reuse the exact catalog (including member routes) on entry to Focus. A status
+  // poll with unchanged attention membership and names must not rerender the shell.
+  const lastDirectory = useRef<{ client: AgentMuxHostedClient; runtimeId: string | undefined; catalog: AgentMuxSpaceCatalog } | null>(null)
+  const runtimeId = client?.runtimeOwnerIdentity?.()?.runtimeId
   const publish = useCallback((source: AgentMuxHostedClient | null, rows: readonly MobileAgentPresentation[] | undefined, issue: string | null = null) => {
-    if (source !== owner.current || rows === undefined && issue === null) return
+    if (source !== owner.current || source?.runtimeOwnerIdentity?.()?.runtimeId !== runtimeId || rows === undefined && issue === null) return
+    const replaced = lastDirectory.current && rows && rows !== lastDirectory.current.catalog.agentPresentation
+    if (replaced) lastDirectory.current = null
     const items = rows === undefined ? undefined : mobileNeedsYou(rows)
     const names = rows && originalNames(rows)
     setState(previous => {
-      const previousNames = previous.client === source ? previous.names : EMPTY_NAMES
+      const sameOwner = previous.client === source && previous.runtimeId === runtimeId
+      const previousNames = sameOwner ? previous.names : EMPTY_NAMES
       const nextNames = !names || names.size === previousNames.size && [...names].every(([key, name]) => previousNames.get(key) === name) ? previousNames : names
-      const retained = previous.client === source ? previous.items : EMPTY_ITEMS
+      const retained = sameOwner ? previous.items : EMPTY_ITEMS
       const nextItems = items === undefined || sameItems(retained, items) ? retained : items
       const confirmed = rows !== undefined && issue === null
-      if (previous.client === source && previous.items === nextItems && previous.names === nextNames && previous.confirmed === confirmed && previous.issue === issue) return previous
-      return { client: source, items: nextItems, names: nextNames, confirmed, issue }
+      if (!replaced && sameOwner && previous.items === nextItems && previous.names === nextNames && previous.confirmed === confirmed && previous.issue === issue) return previous
+      return { client: source, runtimeId, items: nextItems, names: nextNames, confirmed, issue }
     })
-  }, [])
+  }, [runtimeId])
+  const publishStatus = useCallback((source: AgentMuxHostedClient, catalog: AgentMuxSpaceCatalog) => {
+    if (source !== owner.current || source.runtimeOwnerIdentity?.()?.runtimeId !== runtimeId || !catalog.agentPresentation) return
+    lastDirectory.current = { client: source, runtimeId, catalog }
+    publish(source, catalog.agentPresentation)
+  }, [publish, runtimeId])
   const refresh = useCallback(() => setRevision(value => value + 1), [])
   useEffect(() => {
     if (!active) {
@@ -60,9 +73,9 @@ export function useMobileAttentionCatalog(client: AgentMuxHostedClient | null, a
       const controller = new AbortController(); request = controller
       try {
         const { catalog } = await client.forwardRpc!('space.ls', { target: {}, presentation: 'status' }, { signal: controller.signal })
-        if (!disposed && owner.current === client) {
+        if (!disposed && owner.current === client && client.runtimeOwnerIdentity?.()?.runtimeId === runtimeId) {
           if (catalog.agentPresentation === undefined) publish(client, undefined, '需要你列表暂时没有返回，可重新读取；已有对话仍可使用。')
-          else publish(client, catalog.agentPresentation)
+          else publishStatus(client, catalog)
         }
       } catch (error) {
         if (!disposed) publish(client, undefined, error instanceof Error ? error.message : String(error))
@@ -73,8 +86,10 @@ export function useMobileAttentionCatalog(client: AgentMuxHostedClient | null, a
     document.addEventListener('visibilitychange', foreground)
     void read()
     return () => { disposed = true; request?.abort(); clearInterval(interval); document.removeEventListener('visibilitychange', foreground) }
-  }, [client, active, paused, publish, revision])
-  const current = state.client === client
-  return { names: current ? state.names : EMPTY_NAMES, items: current ? state.items : EMPTY_ITEMS, unconfirmed: !active || !current || !state.confirmed,
+  }, [client, runtimeId, active, paused, publish, publishStatus, revision])
+  const current = state.client === client && state.runtimeId === runtimeId
+  const previous = lastDirectory.current
+  const focusPreview = active && previous?.client === client && previous.runtimeId === runtimeId ? previous.catalog : null
+  return { focusPreview, publishStatus, names: current ? state.names : EMPTY_NAMES, items: current ? state.items : EMPTY_ITEMS, unconfirmed: !active || !current || !state.confirmed,
     issue: current ? state.issue : null, publish, refresh }
 }

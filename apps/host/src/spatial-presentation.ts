@@ -1,5 +1,5 @@
 import { projectAgentTimelineTimes } from '@agentmux/core/agent-time'
-import { agentInteractionActiveRequest, type AgentMuxClient, type AgentMuxAgentSession, type AgentMuxRpcServiceOptions } from '@agentmux/core'
+import { agentInteractionActiveRequest, type AgentMuxClient, type AgentMuxAgentSession, type AgentMuxRpcServiceOptions, type AgentSessionDirectoryEntry } from '@agentmux/core'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { AgentMuxAgentPresentation } from '@agentmux/core/control'
 import { displayLabelDocument, nameTargetKey } from '@agentmux/core/spatial-graph'
@@ -27,6 +27,22 @@ const emptyConfiguration = (): PresentationConfiguration => ({ workspaces: [], e
 /** Original durable positions + fresh Core facts. This owner has no screen or configuration store. */
 export function createHostSpatialPresentation(options: { configurationPath?: string; resources?: HostWorkspaceResources; clients(): readonly { hostId: string; client: Client }[] }): NonNullable<AgentMuxRpcServiceOptions['spatialPresentation']> {
   const topics = new ScratchTopics()
+  // Share only an in-flight read. A stuck title source must neither delay status
+  // nor accumulate another read or listener on every refresh.
+  type TitleRead = { entries?: AgentSessionDirectoryEntry[]; issue?: string }
+  const titleReads = new WeakMap<Client, TitleRead>()
+  const readTitles = (client: Client): TitleRead => {
+    const pending = titleReads.get(client)
+    if (pending) return pending
+    const read: TitleRead = {}
+    titleReads.set(client, read)
+    void (async () => {
+      try { read.entries = await client.sessionDirectory('local') }
+      catch (error) { read.issue = `Original Session titles unavailable: ${message(error)}. Refresh this directory to retry.` }
+      finally { titleReads.delete(client) }
+    })()
+    return read
+  }
   return async (input, context) => {
     const { catalog, target, imageSpaceId, presentation: requestedPresentation = true } = input
     context.signal?.throwIfAborted()
@@ -128,6 +144,9 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
     }
     for (const region of catalog.regions) if (region.agentSessionId) placed(region.execution?.hostId ?? null, region.agentSessionId).regions.push(region)
     const clients = options.clients()
+    const labelFor = (id: string) => (namedHosts.get(id)?.size ?? 0) <= 1 ? names[nameTargetKey({ kind: 'agent-session', id })] : undefined
+    let titles: TitleRead | undefined
+    const unnamed = new Map<string, AgentMuxAgentPresentation>()
     // The complete Focus directory includes original unplaced local Sessions.
     // A scoped Space/Tab read never discovers or reads these unrelated histories.
     if (Object.keys(target).length === 0) {
@@ -137,6 +156,8 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
         context.signal?.throwIfAborted()
         // Keep the inventoried binding for this read. statusAgent must still confirm that same Run.
         for (const session of inventory) if (session.hostId === 'local') placed('local', session.agentSessionId).local = session
+        if (requestedPresentation === 'status' && inventory.some(session => session.hostId === 'local' && !labelFor(session.agentSessionId)?.value))
+          titles = readTitles(local[0]!.client)
       } catch (error) { configurationIssue = [configurationIssue, message(error)].filter(Boolean).join('\n') }
     }
     const agentPresentation = await Promise.all([...bySession.values()].map(async ({ hostId, agentSessionId, regions, local }) => {
@@ -206,17 +227,19 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       const lastActivityAt = hostId ? projectAgentTimelineTimes({ hostId, agentSessionId }, timeline, original?.semanticStatus).lastActivityAt : null
       const executor = original ? configuration.executors[original.executorId] : undefined
       const avatar = executor?.avatar ?? (original ? configuration.appearance.agentAvatars?.[original.executorId] : undefined)
-      const durableLabel = (namedHosts.get(agentSessionId)?.size ?? 0) <= 1 ? (names[nameTargetKey({ kind: 'agent-session', id: agentSessionId })] ?? null) : null
+      const durableLabel = labelFor(agentSessionId)
       const retainedNames = [...new Set(regions.flatMap(region => tabs.get(region.tabId)?.name ? [tabs.get(region.tabId)!.name!] : []))]
       const fallback = original ? configuredAgentFallbackLabel(configuration, { ...original, hostId: hostId! }, projectGroup?.name)
         : retainedNames.length === 1 ? retainedNames[0]! : '会话信息未确认'
       const { name, nameSource } = resolveAgentPresentationName({ durableLabel, firstPrompt: firstPromptFromTimeline(timeline), fallback })
-      return { hostId, agentSessionId, name, ...(nameSource ? { nameSource } : {}),
+      const row = { hostId, agentSessionId, name, ...(nameSource ? { nameSource } : {}),
         project, detail: issue ?? statusFact.detail ?? recap?.text ?? presentation.stateLabel, group: presentation.bucket,
         state: presentation.state, providerId: original?.providerId ?? '', recap: recap ? { text: recap.text, source: recap.source } : null,
         stateLabel: presentation.stateLabel, ...(recovery ? { recovery } : {}), presenceUnknown: !exact, lastActivityAt,
         stateMark: focusStateMarkKind({ ...presentation, activitySemantic: exact?.observation.semantic, runUnobserved: !exact, processState: exact?.run.state }),
         ...(avatar ? { avatar } : {}), ...(projectGroup ? { projectGroup } : {}) }
+      if (titles && local && nameSource === 'fallback') unnamed.set(agentSessionId, row)
+      return row
     }))
     context.signal?.throwIfAborted()
     const motePresentation = await Promise.all(catalog.spaces.filter(space => space.kind === 'mote').map(async space => {
@@ -239,6 +262,13 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
     context.signal?.throwIfAborted()
     const appearance = await readAppearance()
     context.signal?.throwIfAborted()
+    // Only enhance confirmed local identities, never discover members or infer Run state from this directory.
+    for (const entry of titles?.entries ?? []) {
+      if (entry.hostId !== 'local' || entry.state !== 'active' || !entry.promptTitle) continue
+      const row = unnamed.get(entry.agentSessionId)
+      if (row) Object.assign(row, resolveAgentPresentationName({ promptTitle: entry.promptTitle, fallback: row.name }))
+    }
+    if (titles?.issue) for (const row of unnamed.values()) row.detail = [row.detail, titles.issue].join('\n')
     return { agentPresentation: orderFocusPresentation(agentPresentation, resolveFocusRecentActivityHours(configuration.focus?.recentActivityHours) * 3_600_000), motePresentation, appearance }
   }
 }
