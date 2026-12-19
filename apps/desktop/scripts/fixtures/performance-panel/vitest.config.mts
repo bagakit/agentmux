@@ -8,19 +8,9 @@ import original from '../../lib/vitest-desktop-source.mts'
 const root = resolve(import.meta.dirname, '../../../../..')
 const evidence = resolve(process.env.AGENTMUX_PERFORMANCE_UI_EVIDENCE ?? resolve(root, ".bagakit/design/toolkit-performance-fixture/ui-implementation/unit-direct"))
 const mutant = process.env.AGENTMUX_PERFORMANCE_UI_MUTANT ?? 'baseline'
-const settingsButton = `        <button
-          type="button"
-          className="surface-navigation__slot"
-          aria-label="Settings"
-          title="Settings"
-          aria-expanded={settingsOpen}
-          data-settings-section="overview"
-          onClick={() => settingsOpen ? onCloseSettings?.() : settings.open('overview')}
-        >
-          <Settings2 className="surface-navigation__icon" size={14} aria-hidden="true" />
-        </button>`
-const changes: Record<string, [string, string, string]> = {
-  placement: ['apps/desktop/src/renderer/src/components/TopRowChrome.tsx', settingsButton, `<WindowOverlayPortal layer={OVERLAY_LAYER_BANDS.windowChrome}>${settingsButton}</WindowOverlayPortal>`],
+const settingsGroup = /<div\s+className="surface-navigation__settings"[^>]*>[\s\S]*?<\/div>/gu
+const changes: Record<string, [string, string | RegExp, string]> = {
+  placement: ['apps/desktop/src/renderer/src/components/TopRowChrome.tsx', settingsGroup, '<WindowOverlayPortal layer={OVERLAY_LAYER_BANDS.windowChrome}>$&</WindowOverlayPortal>'],
   consumption: ['apps/desktop/src/renderer/src/lib/use-performance-observation.ts', 'if (!active) { setPending(false); return }', 'if (true) { setPending(false); return }'],
   release: ['apps/desktop/src/renderer/src/lib/use-performance-observation.ts', 'return () => { connected = false; lease?.dispose() }', 'return () => { connected = false }'],
   focus: ['apps/desktop/src/renderer/src/components/performance/PerformancePopover.tsx', "origin.current = 'hover'; setOpen(true)", "origin.current = 'hover'; setOpen(true); trigger.current?.focus()"],
