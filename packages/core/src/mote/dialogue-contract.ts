@@ -5,7 +5,7 @@ import { dequal } from 'dequal'
 import { parseMoteSupervisionObservations, parseMoteSupervisionArrangements, type MoteSupervisionRead, type MoteSupervisionPage } from './supervision.js'
 export type { MoteSupervisionRead, MoteSupervisionPage, MoteSupervisionObservation, MoteSupervisionArrangements } from './supervision.js'
 import { parseAgentInputSubmit, type AgentInputSubmit } from '../agent-input-submit.js'
-import { validateAgentPromptInputKey, type AgentPromptInputKey } from '../agent-prompt-condition.js'
+import { optionalInputEpoch, validateAgentPromptInputKey, type AgentPromptInputKey } from '../agent-prompt-condition.js'
 import { parseAgentInputSubmissionReceipt } from '../agent-input-receipt-codec.js'
 import { parsePromptSubmissionRecord } from '../prompt-submission-record.js'
 import { safeId } from '../agent-identifiers.js'
@@ -17,7 +17,7 @@ import { rpcRecord } from '../rpc-data.js'
 import { parseMotePreferencesReadInput, parseMoteQuickDefaults, parseMoteDefaultConversation, sameMotePreferencesTarget, type MotePreferencesTarget } from './preferences.js'
 import type { FileReadResource } from '../public-rpc-files.js'
 import type { MoteDialogueIdentity, MoteMainSnapshot } from './dialogue.js'
-import { normalizeAgentContinuityOperation, type AgentMuxContinuityOperation } from '../agent-session-recovery/continuity-contract.js'
+import { normalizeAgentContinuityOperation, refusedRecoveryInput, type AgentMuxContinuityOperation } from '../agent-session-recovery/continuity-contract.js'
 import { parseMoteMainEntrySource, sameMoteMainEntrySource, unconfirmedMoteMainEntryOperation, type MoteMainEntrySource } from './main-entry-source.js'
 export { sameMoteMainEntrySource, unconfirmedMoteMainEntryOperation } from './main-entry-source.js'
 import type { AgentMuxRunRef } from '../types.js'
@@ -49,6 +49,8 @@ export type MoteDialogueInputRoute = {
   reference: import('./preferences.js').MoteDefaultConversation
   key: Extract<AgentPromptInputKey, { kind: 'prompt' }>
   runtimeId: string | null; intentDigest: string; admittedAt: number; rollover?:MoteMainRolloverReading
+  inputEpoch?: string
+  threadAuthor?: string
   /** Original native recovery operation; its actual launch input key remains with that lifecycle owner. */
   recoveryOperationId?: string
 }
@@ -306,7 +308,7 @@ export function parseMoteDialogueResult<M extends MoteDialogueMethod>(method:M,v
     const logical = 'thread' in query && query.thread !== undefined
     const operationId = 'input' in query ? query.input.operationId : 'operationId' in query ? query.operationId : query.thread.operationId
     if (p.retryRecovery !== undefined && (p.retryRecovery !== true || method !== 'space.mote.dialogue.input.inspect' ||
-        !logical || !p.route || !(p.route as MoteDialogueInputRoute).recoveryOperationId || p.recovery !== null ||
+        !logical || !p.route ||
         p.record !== null || p.input !== null || p.setup !== undefined || p.disposition !== undefined)) return fail(code)
     if (p.setup !== undefined) {
       if (!logical || p.disposition !== undefined || p.recovery !== undefined) return fail(code)
@@ -335,6 +337,9 @@ export function parseMoteDialogueResult<M extends MoteDialogueMethod>(method:M,v
       if (recovery && (!route.recoveryOperationId || recovery.operationId !== route.recoveryOperationId || recovery.agentSessionId !== route.key.agentSessionId ||
         recovery.previousRun.runId !== route.key.expectedRun.runId || recovery.trigger !== 'input' || recovery.launchInput && recovery.launchInput.input.submissionId !== route.operationId)) return fail('CONTROL_PROTOCOL_ERROR')
       if (route.recoveryOperationId ? p.recovery === undefined : p.recovery !== undefined) return fail('CONTROL_PROTOCOL_ERROR')
+      if (p.retryRecovery && !route.recoveryOperationId && !route.threadAuthor) return fail(code)
+      if (p.retryRecovery && recovery && (!route.recoveryOperationId || !refusedRecoveryInput(recovery,
+        { key: route.key, recoveryOperationId: route.recoveryOperationId, ...optionalInputEpoch(route.inputEpoch) }))) return fail(code)
       const originalKey = recovery?.launchInput?.key ?? route.key
       const observed = p.input === null ? null : parseAgentInputSubmissionReceipt(p.input)
       if (observed && (!dequal(observed.key,originalKey) || !dequal(observed.admission,p.record))) return fail('CONTROL_PROTOCOL_ERROR')
@@ -387,11 +392,13 @@ export function moteThreadLaunchReceipt(result: MoteDialogueInputInspection, ope
 }
 
 export function parseMoteDialogueInputRoute(value: unknown): MoteDialogueInputRoute {
-  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['identity','operationId','roleRevision','reference','key','runtimeId','intentDigest','admittedAt','recoveryOperationId','rollover'], code)
+  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['identity','operationId','roleRevision','reference','key','runtimeId','intentDigest','admittedAt','recoveryOperationId','rollover','inputEpoch','threadAuthor'], code)
   parseMoteDialogueIdentity(p.identity, code); text(p.operationId,code); text(p.roleRevision,code)
   const reference = parseMoteDefaultConversation(p.reference,code), key = validateAgentPromptInputKey(p.key)
   if (key.kind !== 'prompt' || key.agentSessionId !== reference.sessionId || key.submissionId !== p.operationId || typeof p.intentDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(p.intentDigest)) return fail(code)
   if (p.runtimeId !== null) text(p.runtimeId,code)
+  optionalInputEpoch(p.inputEpoch)
+  if (p.threadAuthor !== undefined && (typeof p.threadAuthor !== 'string' || !/^[a-f0-9]{64}$/u.test(p.threadAuthor))) return fail(code)
   if (p.recoveryOperationId !== undefined) text(p.recoveryOperationId,code)
   if(p.rollover!==undefined){const r=rpcRecord(p.rollover,['status','decision','issue'],code);if(!['keep-current','not-due','unconfirmed'].includes(String(r.status))||r.decision!==null||r.issue!==null&&typeof r.issue!=='string')return fail(code)}
   count(p.admittedAt,code)
