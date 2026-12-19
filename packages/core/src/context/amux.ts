@@ -52,7 +52,12 @@ export type UserContextResultMap = HumanSourceResultMap & {
   'context.inspect': ContextActionReceipt
 }
 export type UserContextMethod = keyof UserContextParamsMap
-export type UserContextCaller = { agent?: { hostId: string; agentSessionId: string; runId?: string; submissionId?:string }; assertCurrent(): Promise<void>; signal?: AbortSignal }
+export type UserContextCaller = {
+  agent?: { hostId: string; agentSessionId: string; runId?: string; submissionId?:string }
+  assertCurrent(): Promise<void>
+  beforeReply?(check: () => Promise<void>): void
+  signal?: AbortSignal
+}
 // A reader rechecks its own authorized page on opening and after a matching change.
 // The signal carries no message, resource path, rule, or authority to act.
 export type UserContextChange =

@@ -27,6 +27,7 @@ export type AgentMuxRpcConnection = {
   openingSignal?: AbortSignal
   /** Trusted original author restriction; JSON cannot supply a callback. */
   assertCurrent?(): void | Promise<void>
+  beforeReply?(check: () => Promise<void>): void
   stream: boolean
   send(frame: AgentMuxRpcFrame): void | Promise<void>
   activate(subscriptionId: string, method: AgentMuxRpcStreamMethod, dispose: () => void | Promise<void>): void
@@ -50,6 +51,7 @@ export class AgentMuxRpcDispatcher {
           const context: AgentMuxRpcCallContext = { signal: channel.signal, afterResponse: channel.afterResponse, responseId: request.id ?? null,
             ...(channel.openingSignal ? { openingSignal: channel.openingSignal } : {}),
             ...(channel.assertCurrent ? { assertCurrent: channel.assertCurrent } : {}),
+            ...(channel.beforeReply ? { beforeReply: channel.beforeReply } : {}),
             ...(runtimeFence === undefined ? {} : { runtimeFence: rpcRecord(runtimeFence, ['runtimeId', 'ownerInstanceId']) as NonNullable<AgentMuxRpcCallContext['runtimeFence']> }),
             ...(channel.principal === undefined ? {} : { principal: channel.principal }),
             ...(channel.transport === undefined ? {} : { transport: channel.transport }),
@@ -144,7 +146,15 @@ export class AgentMuxRpcDispatcher {
     if (Array.isArray(value)) {
       if (!value.length) return createJSONRPCErrorResponse(null, -32600, 'Empty RPC batch.')
       // The library collapses a single batch response. Retain the spec's array shape.
-      const results = await Promise.all(value.map(item => this.receiveOne(item, { ...channel, stream: false })))
+      const checks = new Map<number, () => Promise<void>>()
+      const results = await Promise.all(value.map((item, index) => this.receiveOne(item, {
+        ...channel, stream: false, beforeReply(check) { checks.set(index,check) }
+      })))
+      if (checks.size) await Promise.all(Array.from(checks, async ([index, check]) => {
+        const reply = results[index]
+        if (!reply || !('result' in reply)) return
+        try { await check() } catch (error) { results[index] = rpcFailure(reply.id,error) }
+      }))
       const responses = results.filter((item): item is JSONRPCResponse => item !== null)
       return responses.length ? responses : null
     }

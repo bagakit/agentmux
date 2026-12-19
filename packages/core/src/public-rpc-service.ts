@@ -452,6 +452,7 @@ export type AgentMuxRpcCallContext = {
   responseId?: JSONRPCID;
   /** Only the actual Host/transport supplies this current author restriction. */
   assertCurrent?(): void | Promise<void>;
+  beforeReply?(check: () => Promise<void>): void
   /** Gateway-supplied in-process custody for this exact durable input; never wire data. */
   retainAcceptedInputAuthority?: import('./agent-input-wait.js').AgentInputCallContext['retainAcceptedInputAuthority'];
   /** In-process-only authority for one already verified creator intake's original Main setup. */
@@ -2222,10 +2223,16 @@ export class AgentMuxRpcService {
         }
       }
       await assertCurrent()
+      let checkReply: (() => Promise<void>) | undefined
       const result = await this.ports.userContext.call(method, input, { assertCurrent,
+        beforeReply(check) { checkReply = check },
         ...(caller ? { agent: { hostId: caller.hostId, agentSessionId: caller.agentSessionId } } : {}),
         ...(context.signal ? { signal: context.signal } : {}) })
       await assertCurrent()
+      if (checkReply) {
+        if (context.beforeReply) context.beforeReply(checkReply)
+        else await checkReply()
+      }
       return parseUserContextResult(method, result, input) as unknown as AgentMuxRpcResult<M>
     }
     if (isMoteChatMethod(method)) {
