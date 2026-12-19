@@ -6,25 +6,18 @@ import base from './vitest.mote-context.config.mts'
 
 const inverses = {
   'collection-identity': ['apps/desktop/src/shared/focus-project-preferences.ts', "JSON.stringify(['collection', hostId, [...new Set(categorySpaceIds)].sort()])", "JSON.stringify(['collection', hostId, [categorySpaceIds[0]]])"],
-  'skip-pin-order': ['apps/desktop/src/renderer/src/lib/use-focus-project-order.ts', 'preferences.filter(item => item.pinned)', 'preferences.filter(() => false)'],
+  'skip-pin-order': ['apps/desktop/src/renderer/src/lib/focus-project-order.ts', 'if (!preference.pinned ||', 'if (true ||'],
   'drop-pin-draft': ['apps/desktop/src/renderer/src/components/FocusProjectPreferences.tsx', 'if (generation.current === token) setError(presentError(cause))', 'if (generation.current === token) { setDraft(saved); setError(presentError(cause)) }'],
   'omit-task-icons': ['apps/desktop/src/renderer/src/components/AgentTaskAction.tsx', "orientation === 'vertical' && action.icon ?", 'false && action.icon ?'],
-  'freeze-hidden-route': ['apps/desktop/src/renderer/src/lib/use-focus-project-order.ts', 'const pins = new Map(', 'if (!visible) { route.current.projects = [...projectRanks.keys()]; route.current.lanes = [...laneRanks.keys()]; route.current.visible = true }\n  const pins = new Map('],
-  'suppress-reentry': ['apps/desktop/src/renderer/src/lib/use-focus-project-order.ts', 'const entering = visible && !route.current.visible', 'const entering = visible && !route.current.visible && route.current.projects.length === 0'],
+  'freeze-hidden-route': ['apps/desktop/src/renderer/src/lib/use-focus-project-order.ts', 'if (visible) committed.current =', 'if (true) committed.current ='],
+  'suppress-reentry': ['apps/desktop/src/renderer/src/lib/use-focus-project-order.ts', 'else if (!retainVisit) committed.current = null', ''],
   'first-topic-activity': ['apps/desktop/src/renderer/src/lib/focus-project-lanes.ts',
     'return compareFocusWork({ priority: a.orderPriority ?? Infinity, lastActivityAt: a.lastActivityAt },\n    { priority: b.orderPriority ?? Infinity, lastActivityAt: b.lastActivityAt })',
     "return compareFocusWork({ priority: a.orderPriority ?? Infinity, lastActivityAt: Reflect.get(a, 'collection')?.topics[0]?.lastActivityAt ?? a.lastActivityAt },\n    { priority: b.orderPriority ?? Infinity, lastActivityAt: Reflect.get(b, 'collection')?.topics[0]?.lastActivityAt ?? b.lastActivityAt })"]
 } as const
-const legacyHidden = [
-  ['apps/desktop/src/renderer/src/lib/use-focus-project-order.ts', 'const entering = visible && !route.current.visible',
-    'const entering = visible && !route.current.visible && route.current.projects.length === 0'],
-  ['apps/desktop/src/renderer/src/lib/use-focus-project-order.ts',
-    'if (!projectRanks.has(project)) { projectRanks.set(project, projectRanks.size); if (visible) route.current.projects.push(project) }\n    if (!laneRanks.has(lane.id)) { laneRanks.set(lane.id, laneRanks.size); if (visible) route.current.lanes.push(lane.id) }',
-    'if (!projectRanks.has(project)) { projectRanks.set(project, projectRanks.size); route.current.projects.push(project) }\n    if (!laneRanks.has(lane.id)) { laneRanks.set(lane.id, laneRanks.size); route.current.lanes.push(lane.id) }']
-] as const
-const selected = process.env.AGENTMUX_FOCUS_ORGANIZATION_INVERSE as keyof typeof inverses | 'legacy-hidden-route' | undefined
-if (selected && selected !== 'legacy-hidden-route' && !inverses[selected]) throw Error('Unknown Focus organization inverse')
-const replacements = selected === 'legacy-hidden-route' ? legacyHidden : selected ? [inverses[selected]] : []
+const selected = process.env.AGENTMUX_FOCUS_ORGANIZATION_INVERSE as keyof typeof inverses | undefined
+if (selected && !Object.hasOwn(inverses, selected)) throw Error('Unknown Focus organization inverse')
+const replacements = selected ? [inverses[selected]] : []
 let applied = false
 const sha = (code: string) => createHash('sha256').update(code).digest('hex')
 const guideReaders = new Set(['packages/core/src/agentmux-cli-module-skills.ts', 'packages/core/src/generated/agentmux-guides.ts',

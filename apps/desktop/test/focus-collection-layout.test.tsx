@@ -825,6 +825,7 @@ async function requireAttention(sessions: readonly SessionSnapshot[], requests: 
     const entered = requests[row.id]
     if (row.kind !== 'agent' || !entered) return row
     const { status, semanticStatus, pendingInteraction } = agent(row.id, null, entered, true)
+    if (!pendingInteraction) throw Error('Attention fixture requires an original request')
     return { ...row, status, semanticStatus, pendingInteraction }
   }) }))
 }

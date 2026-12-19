@@ -11,8 +11,8 @@ const mutants = {
   'never-compact': ['apps/desktop/src/renderer/src/components/FocusProjectLanes.tsx', 'const automaticallyCompact = Boolean(initialQuiet.current.get(lane.id))', 'const automaticallyCompact = false'],
   'quiet-refold': ['apps/desktop/src/renderer/src/components/FocusProjectLanes.tsx', '|| quietLanes && !quietLanes.has(lane.id))) initialQuiet.current.set(lane.id, false)', '|| quietLanes && !quietLanes.has(lane.id))) {}'],
   'future-visits': ['apps/desktop/src/renderer/src/lib/focus-attention.ts', 'entry.identity?.hostId && recorded(entry.focusedAt, now)', 'entry.identity?.hostId && Number.isFinite(entry.focusedAt) && entry.focusedAt > 0'],
-  'hidden-summary-read': ['apps/desktop/src/renderer/src/components/FocusContextCardBody.tsx', 'active && context.access?.readConversation', 'context.access?.readConversation'],
-  'hidden-first-body': ['apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx', 'visible={!compact && visible && documentActive}', 'visible={visible && documentActive}'],
+  'hidden-summary-read': ['apps/desktop/src/renderer/src/components/FocusContextCardBody.tsx', 'if (active && read)', 'if (read)'],
+  'hidden-first-body': ['apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx', 'visible: !compact && boardActive', 'visible: boardActive'],
   'drop-order': ['apps/desktop/src/renderer/src/components/FocusProjectLanes.tsx', 'projects: next', 'projects: original']
 } as const
 const selected = process.env.AGENTMUX_FOCUS_ROUTE_MUTANT as keyof typeof mutants | undefined
