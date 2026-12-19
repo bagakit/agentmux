@@ -11672,7 +11672,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       validateWorkbenchClose(get(), record)
       set(current => ({ closingWorkbenchViews: { ...current.closingWorkbenchViews, [target.tabId]: {
         operationId: record.operationId, tabId: target.tabId, ...(target.kind === 'region' ? { regionId: target.regionId } : {}),
-        reservedSessionIds: [] } } }))
+        reservedSessionIds: record.plan.projection.resources.flatMap(resource =>
+          resource.kind === 'session' && resource.control.kind === 'terminal' ? [resource.sessionId] : [])
+      } } }))
       // Existing client intent references feed the nonmodal card/Header only;
       // they grant no Core stopping fact and reserve no input capability.
       for (const resource of record.plan.projection.resources) if (resource.kind === 'session' && resource.control.kind === 'agent') {
