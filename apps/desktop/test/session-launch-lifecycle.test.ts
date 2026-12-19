@@ -1,13 +1,27 @@
+// @vitest-environment happy-dom
 import { warmCandidates } from './helpers/reusable-shell-candidates'
-const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fixturePath as _hygiene_fixturePath } from '../scripts/lib/fixture-values.mjs'
+import { fixtureEpoch } from '../../../test/fixture-values.mjs'
+import { deferred } from './helpers/deferred'
+import { providerCatalogReader, historySourcesReader } from './helpers/startup-observation-api-fixture'
+import { connectWorkbenchCloseApiOwner } from './helpers/workbench-close-api-owner'
+import { sessionStopReceipt } from './helpers/session-stop-receipt'
+import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
+import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
+import { desktopUserDocument } from '../src/renderer/src/lib/desktop-user-state'
+import { act, createElement } from 'react'
+import { WorkbenchCloseRequests } from '../src/renderer/src/hooks/useWorkbenchTabsClose'
+import { createClientUiRoot } from './helpers/client-ui-render'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 
-vi.hoisted(() => {
+vi.hoisted(async () => {
   vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true)
+  await import('../src/renderer/src/lib/api.js')
+  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
 })
 
 import type {
@@ -18,9 +32,10 @@ import type {
 } from '../src/shared/contracts.js'
 import { api } from '../src/renderer/src/lib/api.js'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
 import {
   addWorkbenchRegion,
-  createWorkbenchTab,
+  createWorkbenchTab as createTab,
   initialWorkbenchRegionId,
   replaceWorkbenchRegion,
   titleWorkbenchSurface,
@@ -34,16 +49,6 @@ import { warmLauncherId } from '../src/renderer/src/lib/warm-terminal-preview.js
 const initialState = useAppStore.getState()
 const warmOwner = warmLauncherId({ tabGroupId: 'pane', regionId: initialWorkbenchRegionId('launcher-tab') })
 
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  let reject!: (reason: unknown) => void
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise
-    reject = rejectPromise
-  })
-  return { promise, resolve, reject }
-}
-
 const config: AppConfig = {
   version: 9,
   hosts: [{ id: 'local', kind: 'local', label: 'This Mac' }],
@@ -51,6 +56,11 @@ const config: AppConfig = {
   workspaces: [{ id: 'workspace', name: 'Project', hostId: 'local', path: _hygiene_fixturePath("repo"), kind: 'folder' }],
   appearance: { terminalTheme: 'graphite' },
   browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } }
+}
+
+function createWorkbenchTab(id: string, surface: Parameters<typeof createTab>[1]): WorkbenchTab {
+  const spaceId = directoryIdentity('local', _hygiene_fixturePath('repo'))
+  return { ...createTab(id, surface), space: { spaceId, zoneId: workspaceZoneId(spaceId, surface.workspaceId) } }
 }
 
 function launcherFixture(): WorkbenchTab {
@@ -77,10 +87,10 @@ function terminalSession(id: string): Extract<SessionSnapshot, { kind: 'terminal
     hostId: 'local',
     workspacePath: _hygiene_fixturePath("repo"),
     label: 'Terminal',
-    createdAt: 1,
-    updatedAt: 1,
+    createdAt: fixtureEpoch(1),
+    updatedAt: fixtureEpoch(1),
     processState: 'running',
-    status: { state: 'running', source: 'run-process', observedAt: 1 },
+    status: { state: 'running', source: 'run-process', observedAt: fixtureEpoch(1) },
     latestOutputBytes: 0,
     control: {
       kind: 'terminal',
@@ -95,7 +105,7 @@ function agentSession(id: string): Extract<SessionSnapshot, { kind: 'agent' }> {
   return {
     ...terminalSession(id),
     kind: 'agent',
-    agentSessionUpdatedAt: 1,
+    agentSessionUpdatedAt: fixtureEpoch(1),
     capabilities: { terminal: true, timeline: 'complete-events', permission: 'observe', providerResume: true, replyCorrelation: 'none' },
     providerId: 'codex',
     executorId: 'codex',
@@ -115,6 +125,8 @@ function browserSurface(regionId: string, browserId = `browser:${regionId}`) {
     navigationId: `${browserId}:navigation`,
     regionId,
     kind: 'browser' as const,
+    mode: 'normal' as const,
+    agent: null,
     workspaceId: 'workspace',
     browserId,
     url: 'about:blank',
@@ -130,32 +142,167 @@ function browserSurface(regionId: string, browserId = `browser:${regionId}`) {
   }
 }
 
+type TerminalPort = NonNullable<Parameters<typeof connectWorkbenchCloseApiOwner>[0]>
+type TerminalStop = Parameters<TerminalPort['stop']>[0]
+const runtime = { runtimeId: 'original-runtime', instanceId: 'original-native', buildIdentity: 'fixture-build', protocolVersion: 1 }
+function terminalReceipt(request: TerminalStop): Awaited<ReturnType<TerminalPort['stop']>> {
+  return { ...request, runtime, actor: { kind: 'user', id: 'private-ui-person' }, nativeOperationId: request.operationId,
+    phase: 'settled', outcome: 'applied', diskDurability: 'confirmed',
+    acknowledgement: { kind: 'stop', runId: request.target.run.runId, disposition: 'graceful', state: 'exited' } }
+}
+const stopTerminal = vi.fn<TerminalPort['stop']>(async request => terminalReceipt(request))
+const releases: Array<() => void> = []
+function holdEffect() {
+  const started = deferred<void>()
+  const pending = deferred<void>()
+  releases.push(pending.resolve)
+  return {
+    started: started.promise,
+    wait() {
+      started.resolve()
+      return pending.promise
+    },
+    resolve: pending.resolve
+  }
+}
+function holdTerminalStop() {
+  const pending = holdEffect()
+  stopTerminal.mockImplementationOnce(async request => {
+    await pending.wait()
+    return terminalReceipt(request)
+  })
+  return pending
+}
+function removeTerminal(session: ReturnType<typeof terminalSession>) {
+  useAppStore.getState().applyEvent({
+    type: 'core',
+    hostId: session.hostId,
+    event: {
+      type: 'run-removed',
+      run: session.control.run,
+      evidence: { source: 'user', observedAt: fixtureEpoch(1), run: session.control.run }
+    }
+  })
+}
+function prepareTabClose(tab: WorkbenchTab) {
+  return useAppStore.getState().prepareWorkbenchClose({
+    target: { kind: 'tab-occurrence', displayWorkspaceId: 'workspace', groupId: 'pane', tabId: tab.id },
+    keepAgentSessions: false
+  })
+}
+function expectNoStop() {
+  expect(stopTerminal).not.toHaveBeenCalled()
+  expect(api.sessions.stop).not.toHaveBeenCalled()
+}
+function expectTerminalStop(session: ReturnType<typeof terminalSession>) {
+  expect(stopTerminal).toHaveBeenCalledExactlyOnceWith({
+    action: 'terminal-stop', operationId: expect.stringMatching(/\S/), ownerInstanceId: runtime.instanceId,
+    target: { hostId: session.hostId, runtimeId: runtime.runtimeId, run: session.control.run }
+  })
+  expect(api.sessions.stop).not.toHaveBeenCalled()
+}
+
+let userDirectory: string
+let user: WorkbenchUserStateStore
 let spatialDirectory: string
+let spatial: AgentMuxSpatialStateStore
+let closeOwner: Awaited<ReturnType<typeof connectWorkbenchCloseApiOwner>> | undefined
+let disposeStore: (() => void) | undefined
+async function initialize() {
+  disposeStore = await useAppStore.getState().initialize()
+  expect(useAppStore.getState().loading).toBe(false)
+  expect(useAppStore.getState().error).toBeNull()
+}
+async function initializeClosing() {
+  closeOwner = await connectWorkbenchCloseApiOwner({
+    prepare: async ({ control }, operationId) => {
+      if (control.kind !== 'terminal') throw new Error('Expected a raw Terminal')
+      return { action: 'terminal-stop', operationId, ownerInstanceId: runtime.instanceId,
+        target: { hostId: control.hostId, runtimeId: runtime.runtimeId, run: control.run } }
+    },
+    stop: stopTerminal
+  })
+  await initialize()
+  expect(useAppStore.getState().workbenchSaveWarning).toBeNull()
+}
+async function withCloseRequests(run: () => Promise<void>) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createClientUiRoot(container)
+  try {
+    await act(async () => root.render(createElement(WorkbenchCloseRequests)))
+    await run()
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+  }
+}
+async function saveAgentView(tab: WorkbenchTab, session: ReturnType<typeof agentSession>) {
+  const tabs = { [tab.id]: tab }
+  const layouts = { workspace: createWorkspaceLayout('pane', [tab.id]) }
+  await spatial.commit({ expectedRevision: 0, graph: desktopSpatialGraph({ ...initialState, config, tabs, layouts, sessions: [session] }, []) })
+  useAppStore.setState({ config, loading: true, activeWorkspaceId: 'workspace', restoredWorkbench: { tabs, layouts } })
+}
+beforeAll(async () => {
+  userDirectory = await mkdtemp(join(tmpdir(), 'agentmux-lifecycle-user-'))
+  user = new WorkbenchUserStateStore(join(userDirectory, 'user.json'))
+})
+afterAll(async () => {
+  await rm(userDirectory, { recursive: true, force: true })
+  vi.unstubAllGlobals()
+})
 beforeEach(async () => {
   // initialize reads Core durable positions before Renderer seed state. Each case owns its
   // original store; a previous case's saved Session must never become this case's missing fact.
   spatialDirectory = await mkdtemp(join(tmpdir(), 'agentmux-lifecycle-spatial-'))
-  const spatial = new AgentMuxSpatialStateStore(join(spatialDirectory, 'spatial.json'))
-  vi.spyOn(api.spatial, 'read').mockImplementation(() => spatial.read())
+  vi.spyOn(api.ui, 'readWorkbenchState').mockImplementation(() => user.read())
+  vi.spyOn(api.ui, 'importWorkbenchState').mockImplementation(value => user.importIfAbsent(value))
+  vi.spyOn(api.ui, 'writeWorkbenchState').mockImplementation(value => user.write(value))
+  vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
+  spatial = new AgentMuxSpatialStateStore(join(spatialDirectory, 'spatial.json'))
+  vi.spyOn(api.spatial, 'read').mockImplementation(() => spatial.readForLayout())
   vi.spyOn(api.spatial, 'commit').mockImplementation(input => spatial.commit(input))
   vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => spatial.subscribe(listener))
+  vi.spyOn(api.spatial, 'retainLabels').mockImplementation(input => spatial.retainDisplayLabels(input))
+  await useAppStore.persist.rehydrate()
+  expect(useAppStore.persist.hasHydrated()).toBe(true)
+  vi.spyOn(api.config, 'get').mockResolvedValue(config)
+  vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
+  vi.spyOn(api.demands, 'list').mockResolvedValue([])
+  vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ observedHostIds: ['local'], sessions: [], recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'timelineObservations').mockImplementation(async sources => sources.map(source => ({
+    source, timeline: { agentSessionId: source.agentSessionId, revision: 0, items: [] }
+  })))
+  vi.spyOn(api.sessions, 'stop').mockImplementation(async (control, operationId) => {
+    if (control.kind !== 'agent' || !operationId) throw new Error('Expected an approved Agent Stop operation')
+    return sessionStopReceipt(control, operationId)
+  })
+  stopTerminal.mockReset()
 })
 afterEach(async () => {
-  vi.restoreAllMocks()
+  for (const release of releases.splice(0)) release()
+  await closeOwner?.dispose()
+  closeOwner = undefined
+  disposeStore?.()
+  disposeStore = undefined
   useAppStore.setState(initialState, true)
+  await desktopUserDocument.persistent.flush()
+  vi.restoreAllMocks()
   await rm(spatialDirectory, { recursive: true, force: true })
 })
 
 describe('Session and Launcher lifecycle ownership', () => {
   it('fails initialization closed when the required Control contract is missing', async () => {
-    const mutableApi = api as unknown as { control?: typeof api.control }
+    const mutableApi: Partial<typeof api> = api
     const control = mutableApi.control
     const subscribeSessions = vi.spyOn(api.sessions, 'onEvent')
     const subscribeBrowsers = vi.spyOn(api.browser, 'onEvent')
     delete mutableApi.control
 
     try {
-        await expect(useAppStore.getState().initialize()).rejects.toThrow('AgentMux Control API is unavailable')
+      await expect(useAppStore.getState().initialize()).rejects.toThrow('AgentMux Control API is unavailable')
     } finally {
       mutableApi.control = control!
     }
@@ -173,25 +320,20 @@ describe('Session and Launcher lifecycle ownership', () => {
       workspaceId: 'workspace',
       sessionId: running.id
     })
-    useAppStore.setState({
-      loading: true,
-      restoredWorkbench: {
-        tabs: { [tab.id]: tab },
-        layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) }
-      }
+    await saveAgentView(tab, running)
+    const snapshot = vi.mocked(api.sessions.snapshot).mockResolvedValue({
+      sessions: [running], observedHostIds: ['local'], recoveryCandidates: []
     })
-    vi.spyOn(api.config, 'get').mockResolvedValue(config)
-    vi.spyOn(api.providers, 'list').mockResolvedValue([])
-    const snapshot = vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({
-      sessions: [running],
-      timelines: { [running.id]: { agentSessionId: running.id, revision: 0, items: [] } },
-      recoveryCandidates: []
-    })
-    const recover = vi.spyOn(api.sessions, 'recover')
+    const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValue({ kind: 'reattachable', session: running })
+    const launch = vi.spyOn(api.sessions, 'launchAgent')
+    const input = vi.spyOn(api.sessions, 'write')
 
-    const dispose = await useAppStore.getState().initialize()
+    await initialize()
 
-    expect(recover).not.toHaveBeenCalled()
+    expect(recover).toHaveBeenCalledExactlyOnceWith(running.control, running.workspacePath, expect.stringMatching(/\S/), { trigger: 'startup' })
+    expect(launch).not.toHaveBeenCalled()
+    expect(input).not.toHaveBeenCalled()
+    expect(api.sessions.stop).not.toHaveBeenCalled()
     expect(snapshot).toHaveBeenCalledOnce()
     const storedSession = useAppStore.getState().sessions.find((item) => item.id === running.id)
     expect(storedSession).toMatchObject({
@@ -209,7 +351,6 @@ describe('Session and Launcher lifecycle ownership', () => {
       kind: 'agent',
       sessionId: running.id
     })
-    dispose()
   })
 
   it('recovers a persisted Agent View whose exact Run disappeared before Desktop startup', async () => {
@@ -225,19 +366,12 @@ describe('Session and Launcher lifecycle ownership', () => {
       workspaceId: 'workspace',
       sessionId: stale.id
     })
-    useAppStore.setState({
-      loading: true,
-      restoredWorkbench: {
-        tabs: { [tab.id]: tab },
-        layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) }
-      }
-    })
-    vi.spyOn(api.config, 'get').mockResolvedValue(config)
-    vi.spyOn(api.providers, 'list').mockResolvedValue([])
-    const snapshot = vi.spyOn(api.sessions, 'snapshot')
-      .mockResolvedValueOnce({
+    await saveAgentView(tab, stale)
+    const observedAt = fixtureEpoch(1)
+    const snapshot = vi.mocked(api.sessions.snapshot)
+      .mockResolvedValue({
         sessions: [],
-        timelines: {},
+        observedHostIds: ['local'],
         recoveryCandidates: [{
           agentSessionId: stale.id,
           hostId: stale.hostId,
@@ -255,38 +389,32 @@ describe('Session and Launcher lifecycle ownership', () => {
           createdAt: stale.createdAt,
           updatedAt: stale.updatedAt,
           run: { ...stale.control.run },
-          semanticStatus: { state: 'done', source: 'native-hook', observedAt: Date.now(), stateEnteredAt: Date.now() }
+          semanticStatus: { state: 'done', source: 'native-hook', observedAt, stateEnteredAt: observedAt }
         }]
       })
-      .mockResolvedValueOnce({
-        sessions: [resumed],
-        timelines: { [resumed.id]: { agentSessionId: resumed.id, revision: 0, items: [] } },
-        recoveryCandidates: []
-      })
-    const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValue({
-      kind: 'resumed',
-      session: resumed
+    const pending = deferred<SessionRecoveryResult>()
+    const recover = vi.spyOn(api.sessions, 'recover').mockReturnValue(pending.promise)
+    await initialize()
+    expect(recover).toHaveBeenCalledExactlyOnceWith(stale.control, stale.workspacePath, expect.stringMatching(/\S/), { trigger: 'startup' })
+    expect(useAppStore.getState().sessions).toMatchObject([{ control: stale.control, runUnobserved: true }])
+    pending.resolve({ kind: 'resumed', session: resumed })
+    await vi.waitFor(() => expect(useAppStore.getState().sessions).toEqual([resumed]))
+    expect(snapshot).toHaveBeenCalledOnce()
+    expect(useAppStore.getState().recoveryCandidates).toEqual([])
+    expect(useAppStore.getState().tabs[tab.id]?.regions['persisted-region']).toMatchObject({
+      kind: 'agent',
+      sessionId: stale.id
     })
-
-    const dispose = await useAppStore.getState().initialize()
-    try {
-
-      expect(recover).toHaveBeenCalledWith(stale.control, stale.workspacePath)
-      expect(snapshot).toHaveBeenCalledTimes(2)
-      expect(useAppStore.getState().sessions).toContainEqual(resumed)
-      expect(useAppStore.getState().tabs[tab.id]?.regions['persisted-region']).toMatchObject({
-        kind: 'agent',
-        sessionId: stale.id
-      })
-    } finally { dispose() }
   })
+})
+
+describe('Workbench close ownership', () => {
+  beforeEach(initializeClosing)
 
   it('keeps a late successful launch discoverable without recreating its closed Tab', async () => {
     const launcher = launcherFixture()
     const pending = deferred<SessionSnapshot>()
     vi.spyOn(api.sessions, 'launchTerminal').mockImplementation(async () => await pending.promise)
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
-
     const launch = useAppStore.getState().launchTerminal('pane', {
       tabId: launcher.id,
       regionId: launcher.layout.activeRegionId
@@ -300,12 +428,12 @@ describe('Session and Launcher lifecycle ownership', () => {
       ? launchingSurface.sessionId
       : ''
 
-    await useAppStore.getState().closeTab('workspace', 'pane', launcher.id)
+    await expect(useAppStore.getState().closeTab('workspace', 'pane', launcher.id)).resolves.toBe(true)
     const resolved = terminalSession(sessionId)
     pending.resolve(resolved)
     await launch
 
-    expect(stop).not.toHaveBeenCalled()
+    expectNoStop()
     expect(useAppStore.getState().sessions).toContainEqual(resolved)
     expect(useAppStore.getState().tabs[launcher.id]).toBeUndefined()
   })
@@ -319,7 +447,7 @@ describe('Session and Launcher lifecycle ownership', () => {
       tabId: launcher.id,
       regionId: launcher.layout.activeRegionId
     })
-    await useAppStore.getState().closeTab('workspace', 'pane', launcher.id)
+    await expect(useAppStore.getState().closeTab('workspace', 'pane', launcher.id)).resolves.toBe(true)
     pending.reject(new Error('launch failed'))
 
     await expect(launch).resolves.toBeUndefined()
@@ -352,12 +480,10 @@ describe('Session and Launcher lifecycle ownership', () => {
       tabs: { [firstView.id]: firstView, [secondView.id]: secondView },
       layouts: { workspace: createWorkspaceLayout('pane', [firstView.id, secondView.id]) }
     })
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
-
-    await useAppStore.getState().closeTab('workspace', 'pane', firstView.id)
+    await expect(useAppStore.getState().closeTab('workspace', 'pane', firstView.id)).resolves.toBe(true)
 
     const state = useAppStore.getState()
-    expect(stop).not.toHaveBeenCalled()
+    expectNoStop()
     expect(state.sessions).toEqual([session])
     expect(state.tabs[firstView.id]).toBeUndefined()
     expect(state.tabs[secondView.id]).toEqual(secondView)
@@ -387,14 +513,26 @@ describe('Session and Launcher lifecycle ownership', () => {
       tabs: { [first.id]: first, [second.id]: second },
       layouts: { workspace: createWorkspaceLayout('pane', [first.id, second.id]) }
     })
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
-
-    await Promise.all([
-      useAppStore.getState().closeTab('workspace', 'pane', first.id),
-      useAppStore.getState().closeTab('workspace', 'pane', second.id)
-    ])
-
-    expect(stop).toHaveBeenCalledTimes(1)
+    const firstSave = holdEffect()
+    const write = vi.mocked(api.ui.writeWorkbenchState).mockImplementationOnce(async value => {
+      await firstSave.wait()
+      return user.write(value)
+    })
+    await withCloseRequests(async () => {
+      await act(async () => useAppStore.getState().requestCloseTab('workspace', 'pane', first.id))
+      await act(async () => vi.waitFor(() => {
+        expect(write).toHaveBeenCalled()
+        expect(useAppStore.getState().closingWorkbenchViews[first.id]).toBeDefined()
+      }))
+      await act(async () => useAppStore.getState().requestCloseTab('workspace', 'pane', second.id))
+      expect(useAppStore.getState().closeTabRequest?.tabId).toBe(second.id)
+      expectNoStop()
+      await act(async () => { firstSave.resolve(); await closeOwner!.settle() })
+      await act(async () => closeOwner!.settle())
+    })
+    expect(useAppStore.getState().error).toBeNull()
+    expect(useAppStore.getState().tabs).toEqual({})
+    expectTerminalStop(session)
     expect(useAppStore.getState().layouts.workspace?.groups[0]?.tabOrder).toEqual([])
   })
 
@@ -414,11 +552,9 @@ describe('Session and Launcher lifecycle ownership', () => {
       tabs: { [tab.id]: tab },
       layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) }
     })
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
+    await expect(useAppStore.getState().closeTab('workspace', 'pane', tab.id)).resolves.toBe(true)
 
-    await useAppStore.getState().closeTab('workspace', 'pane', tab.id)
-
-    expect(stop).not.toHaveBeenCalled()
+    expectNoStop()
     expect(useAppStore.getState().tabs[tab.id]).toBeUndefined()
   })
 
@@ -445,11 +581,9 @@ describe('Session and Launcher lifecycle ownership', () => {
       tabs: { [tab.id]: tab },
       layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) }
     })
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
+    await expect(useAppStore.getState().closeTab('workspace', 'pane', tab.id)).resolves.toBe(true)
 
-    await useAppStore.getState().closeTab('workspace', 'pane', tab.id)
-
-    expect(stop).toHaveBeenCalledWith(session.control)
+    expectTerminalStop(session)
     expect(useAppStore.getState().tabs[tab.id]).toBeUndefined()
   })
 
@@ -470,11 +604,9 @@ describe('Session and Launcher lifecycle ownership', () => {
       tabs: { [tab.id]: tab },
       layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) }
     })
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
+    await expect(useAppStore.getState().closeTab('workspace', 'pane', tab.id)).resolves.toBe(true)
 
-    await useAppStore.getState().closeTab('workspace', 'pane', tab.id)
-
-    expect(stop).toHaveBeenCalledWith(session.control)
+    expectTerminalStop(session)
     expect(useAppStore.getState().tabs[tab.id]).toBeUndefined()
   })
 
@@ -495,16 +627,27 @@ describe('Session and Launcher lifecycle ownership', () => {
       tabs: { [tab.id]: tab },
       layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) }
     })
-    vi.spyOn(api.sessions, 'stop').mockImplementation(async () => {
-      useAppStore.setState({
-        sessions: [],
-        tabs: {},
-        layouts: { workspace: createWorkspaceLayout('pane') }
-      })
+    const approved = await prepareTabClose(tab)
+    const pendingStop = holdTerminalStop()
+    const close = useAppStore.getState().closeTab('workspace', 'pane', tab.id, { approved })
+    await Promise.race([pendingStop.started, close])
+    expectTerminalStop(session)
+    removeTerminal(session)
+    expect(useAppStore.getState().sessions).toEqual([])
+    expect(useAppStore.getState().tabs[tab.id]).toBeUndefined()
+    pendingStop.resolve()
+
+    await expect(close).resolves.toBe(false)
+    const { operation } = await api.workbenchClose.call('space.close.inspect', { operationId: approved.operationId })
+    expect(operation).toMatchObject({
+      outcome: 'unknown',
+      resources: [{ outcome: 'acknowledged', operationId: approved.plan.children[0]!.operationId }],
+      clientProjection: { applied: false, removedRegions: [tab.layout.activeRegionId], retainedRegions: [] }
     })
+    expect(useAppStore.getState().error).toContain('Original close is unknown')
+    expect(useAppStore.getState().error).toContain(approved.operationId)
 
-    await expect(useAppStore.getState().closeTab('workspace', 'pane', tab.id)).resolves.toBe(true)
-
+    expectTerminalStop(session)
     expect(useAppStore.getState().tabs[tab.id]).toBeUndefined()
     expect(useAppStore.getState().layouts.workspace?.groups[0]?.tabOrder).toEqual([])
   })
@@ -527,15 +670,11 @@ describe('Session and Launcher lifecycle ownership', () => {
       layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) },
       error: null
     })
-    const pendingStop = deferred<void>()
-    const stopStarted = deferred<void>()
-    vi.spyOn(api.sessions, 'stop').mockImplementation(async () => {
-      stopStarted.resolve()
-      await pendingStop.promise
-    })
+    const pendingStop = holdTerminalStop()
 
     const close = useAppStore.getState().closeTab('workspace', 'pane', tab.id)
-    await stopStarted.promise
+    await Promise.race([pendingStop.started, close])
+    expectTerminalStop(session)
     useAppStore.setState((state) => ({
       tabs: {
         ...state.tabs,
@@ -553,11 +692,13 @@ describe('Session and Launcher lifecycle ownership', () => {
     }))
     pendingStop.resolve()
 
-    await expect(close).resolves.toBe(false)
+    await expect(close).resolves.toBe(true)
+    expectTerminalStop(session)
     expect(workbenchSurfaces(useAppStore.getState().tabs[tab.id]!)).toEqual([
-      expect.objectContaining({ kind: 'launcher' })
+      expect.objectContaining({ kind: 'launcher', regionId: 'late-region' })
     ])
-    expect(useAppStore.getState().error).toContain('View changed while it was closing')
+    expect(useAppStore.getState().layouts.workspace?.groups[0]?.tabOrder).toEqual([tab.id])
+    expect(useAppStore.getState().error).toBeNull()
   })
 
   it('waits for every mixed-resource cleanup after one cleanup fails', async () => {
@@ -579,44 +720,31 @@ describe('Session and Launcher lifecycle ownership', () => {
       layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) },
       error: null
     })
-    const pendingStop = deferred<void>()
-    const stopStarted = deferred<void>()
-    vi.spyOn(api.browser, 'close').mockRejectedValue(new Error('browser close failed'))
-    vi.spyOn(api.sessions, 'stop').mockImplementation(async () => {
-      stopStarted.resolve()
-      await pendingStop.promise
-      useAppStore.getState().applyEvent({
-        type: 'core',
-        hostId: session.hostId,
-        event: {
-          type: 'run-removed',
-          run: session.control.run,
-          evidence: {
-            source: 'user',
-            observedAt: 2,
-            run: session.control.run
-          }
-        }
-      })
+    const pendingStop = holdEffect()
+    const closeBrowser = vi.spyOn(api.browser, 'close').mockRejectedValue(new Error('browser close failed'))
+    stopTerminal.mockImplementationOnce(async request => {
+      await pendingStop.wait()
+      removeTerminal(session)
+      return terminalReceipt(request)
     })
     let settled = false
 
     const close = useAppStore.getState().closeTab('workspace', 'pane', tab.id)
       .finally(() => { settled = true })
-    await stopStarted.promise
-    const earlyResult = await Promise.race([
-      close.then(() => 'settled' as const),
-      new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 0))
-    ])
-
-    expect(earlyResult).toBe('pending')
+    await vi.waitFor(() => {
+      expectTerminalStop(session)
+      expect(closeBrowser).toHaveBeenCalledExactlyOnceWith('browser:browser-region')
+    })
+    await expect(closeBrowser.mock.results[0]!.value).rejects.toThrow('browser close failed')
+    expect(useAppStore.getState().closingWorkbenchViews[tab.id]).toBeDefined()
     expect(settled).toBe(false)
     pendingStop.resolve()
     await expect(close).resolves.toBe(false)
     expect(workbenchSurfaces(useAppStore.getState().tabs[tab.id]!)).toEqual([
       expect.objectContaining({ kind: 'browser', browserId: 'browser:browser-region' })
     ])
-    expect(useAppStore.getState().error).toBe('browser close failed')
+    expect(useAppStore.getState().error).toContain('Original close is partial')
+    expect(useAppStore.getState().error).toContain('browser close failed')
   })
 
   it('keeps a same-id Region that attaches while its View cleanup is pending', async () => {
@@ -647,16 +775,12 @@ describe('Session and Launcher lifecycle ownership', () => {
       layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) },
       error: null
     })
-    const pendingBrowserClose = deferred<void>()
-    const browserCloseStarted = deferred<void>()
-    vi.spyOn(api.browser, 'close').mockImplementation(async () => {
-      browserCloseStarted.resolve()
-      await pendingBrowserClose.promise
-    })
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
+    const pendingBrowserClose = holdEffect()
+    const browserClose = vi.spyOn(api.browser, 'close').mockImplementation(pendingBrowserClose.wait)
 
     const close = useAppStore.getState().closeTab('workspace', 'pane', tab.id)
-    await browserCloseStarted.promise
+    await Promise.race([pendingBrowserClose.started, close])
+    expect(browserClose, useAppStore.getState().error ?? undefined).toHaveBeenCalledExactlyOnceWith('browser:browser-region')
     useAppStore.setState((state) => ({
       sessions: [...state.sessions, agent],
       tabs: {
@@ -673,8 +797,7 @@ describe('Session and Launcher lifecycle ownership', () => {
     pendingBrowserClose.resolve()
 
     await expect(close).resolves.toBe(false)
-    expect(stop).toHaveBeenCalledTimes(1)
-    expect(stop).toHaveBeenCalledWith(terminal.control)
+    expectTerminalStop(terminal)
     expect(useAppStore.getState().tabs[tab.id]?.regions[launchingRegionId]).toMatchObject({
       phase: 'attached',
       sessionId: agent.id
@@ -709,7 +832,6 @@ describe('Session and Launcher lifecycle ownership', () => {
       layouts: { workspace: createWorkspaceLayout('pane', [firstTab.id, secondTab.id]) }
     })
     vi.spyOn(api.browser, 'close').mockResolvedValue()
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
     const unsubscribe = useAppStore.subscribe((state, previous) => {
       if (
         previous.closingWorkbenchViews[firstTab.id] ||
@@ -732,7 +854,7 @@ describe('Session and Launcher lifecycle ownership', () => {
     const close = useAppStore.getState().closeTab('workspace', 'pane', firstTab.id)
 
     await expect(close).resolves.toBe(false)
-    expect(stop).not.toHaveBeenCalled()
+    expectNoStop()
     expect(useAppStore.getState().tabs[firstTab.id]?.regions[terminalRegionId]).toMatchObject({
       kind: 'terminal',
       phase: 'attached',
@@ -742,7 +864,7 @@ describe('Session and Launcher lifecycle ownership', () => {
       phase: 'attached',
       sessionId: session.id
     })
-    expect(useAppStore.getState().error).toContain('Session gained another View while closing')
+    expect(useAppStore.getState().error).toContain('The original close target, Run, last View or draft changed')
   })
 
   it('dispatches Session Stop without waiting for Browser cleanup to settle', async () => {
@@ -762,21 +884,17 @@ describe('Session and Launcher lifecycle ownership', () => {
       layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) },
       error: null
     })
-    const pendingBrowserClose = deferred<void>()
-    const browserCloseStarted = deferred<void>()
-    vi.spyOn(api.browser, 'close').mockImplementation(async () => {
-      browserCloseStarted.resolve()
-      await pendingBrowserClose.promise
+    const pendingBrowserClose = holdEffect()
+    const browserClose = vi.spyOn(api.browser, 'close').mockImplementation(async () => {
+      await pendingBrowserClose.wait()
       throw new Error('browser close failed')
-    })
-    const stopStarted = deferred<void>()
-    vi.spyOn(api.sessions, 'stop').mockImplementation(async () => {
-      stopStarted.resolve()
     })
 
     const close = useAppStore.getState().closeTab('workspace', 'pane', tab.id)
-    await browserCloseStarted.promise
-    await stopStarted.promise
+    await vi.waitFor(() => {
+      expect(browserClose).toHaveBeenCalledExactlyOnceWith('browser:browser-region')
+      expectTerminalStop(session)
+    })
     expect(useAppStore.getState().closingWorkbenchViews[tab.id]).toBeDefined()
     pendingBrowserClose.resolve()
 
@@ -802,18 +920,9 @@ describe('Session and Launcher lifecycle ownership', () => {
       tabs: { [tab.id]: tab },
       layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) }
     })
-    const pendingBrowserClose = deferred<void>()
-    const browserCloseStarted = deferred<void>()
-    const browserClose = vi.spyOn(api.browser, 'close').mockImplementation(async () => {
-      browserCloseStarted.resolve()
-      await pendingBrowserClose.promise
-    })
-    const pendingStop = deferred<void>()
-    const stopStarted = deferred<void>()
-    const stop = vi.spyOn(api.sessions, 'stop').mockImplementation(async () => {
-      stopStarted.resolve()
-      await pendingStop.promise
-    })
+    const pendingBrowserClose = holdEffect()
+    const browserClose = vi.spyOn(api.browser, 'close').mockImplementation(pendingBrowserClose.wait)
+    const pendingStop = holdTerminalStop()
     const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValue({
       kind: 'terminal-restarted',
       session
@@ -821,19 +930,32 @@ describe('Session and Launcher lifecycle ownership', () => {
     const refresh = vi.spyOn(api.sessions, 'refresh').mockResolvedValue(session)
 
     const firstClose = useAppStore.getState().closeTab('workspace', 'pane', tab.id)
-    await Promise.all([browserCloseStarted.promise, stopStarted.promise])
+    await Promise.race([Promise.all([pendingBrowserClose.started, pendingStop.started]), firstClose])
+    expect(browserClose).toHaveBeenCalledExactlyOnceWith('browser:browser-region')
+    expectTerminalStop(session)
     await expect(useAppStore.getState().closeTab('workspace', 'pane', tab.id)).resolves.toBe(false)
+    expectTerminalStop(session)
+    expect(browserClose).toHaveBeenCalledOnce()
+    expect(recover).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(useAppStore.getState().closingWorkbenchViews[tab.id]).toBeDefined()
+    removeTerminal(session)
+    expect(useAppStore.getState().sessions).toEqual([])
     await useAppStore.getState().recoverSession(session.id)
     await useAppStore.getState().refreshSession(session.id)
-    await useAppStore.getState().stopSession(session.id)
+    await expect(useAppStore.getState().stopSession(session.id)).resolves.toMatchObject({
+      status: 'not-sent', reason: 'session-missing'
+    })
     expect(browserClose).toHaveBeenCalledTimes(1)
-    expect(stop).toHaveBeenCalledTimes(1)
+    expectTerminalStop(session)
     expect(recover).not.toHaveBeenCalled()
     expect(refresh).not.toHaveBeenCalled()
     pendingBrowserClose.resolve()
     pendingStop.resolve()
 
     await expect(firstClose).resolves.toBe(true)
+    expectTerminalStop(session)
+    expect(browserClose).toHaveBeenCalledOnce()
     expect(useAppStore.getState().tabs[tab.id]).toBeUndefined()
   })
 
@@ -862,13 +984,9 @@ describe('Session and Launcher lifecycle ownership', () => {
       layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) },
       error: null
     })
-    const stop = vi.spyOn(api.sessions, 'stop')
-      // 第一次：上限到点后拒绝（preload 的 withStopTimeout 的实际形状）。
-      .mockRejectedValueOnce(Object.assign(new Error('no response from the Runtime'), {
-        code: 'SESSION_STOP_TIMEOUT'
-      }))
-      // 第二次：用户再点一次，这回 Runtime 答了。
-      .mockResolvedValueOnce()
+    stopTerminal.mockRejectedValueOnce(Object.assign(new Error('no response from the Runtime'), {
+      code: 'SESSION_STOP_TIMEOUT'
+    }))
 
     await expect(useAppStore.getState().closeTab('workspace', 'pane', tab.id)).resolves.toBe(false)
     expect(
@@ -879,11 +997,13 @@ describe('Session and Launcher lifecycle ownership', () => {
       useAppStore.getState().closingWorkbenchViews[tab.id],
       '租约没释放——之后每一次点关闭都会被静默挡掉，这正是「连反应都没有了」'
     ).toBeUndefined()
-    expect(useAppStore.getState().error, '超时没有告诉用户').not.toBeNull()
+    expect(useAppStore.getState().error).toContain('no response from the Runtime')
+    expectTerminalStop(session)
 
     // 再关一次：这一次必须真的走到 stop，而不是被上一次的租约挡在门外。
     await expect(useAppStore.getState().closeTab('workspace', 'pane', tab.id)).resolves.toBe(true)
-    expect(stop, '第二次点击没能走到 stop——租约仍扣着').toHaveBeenCalledTimes(2)
+    expect(stopTerminal).toHaveBeenCalledTimes(2)
+    expect(stopTerminal.mock.calls[1]![0].target).toEqual(stopTerminal.mock.calls[0]![0].target)
     expect(useAppStore.getState().tabs[tab.id]).toBeUndefined()
   })
 
@@ -905,18 +1025,19 @@ describe('Session and Launcher lifecycle ownership', () => {
       error: null
     })
     const browserClose = vi.spyOn(api.browser, 'close').mockResolvedValue()
-    const stop = vi.spyOn(api.sessions, 'stop')
-      .mockRejectedValueOnce(new Error('stop failed'))
-      .mockResolvedValueOnce()
+    stopTerminal.mockRejectedValueOnce(new Error('stop failed'))
 
     await expect(useAppStore.getState().closeTab('workspace', 'pane', tab.id)).resolves.toBe(false)
+    expectTerminalStop(session)
+    expect(useAppStore.getState().error).toContain('stop failed')
     expect(workbenchSurfaces(useAppStore.getState().tabs[tab.id]!)).toEqual([
       expect.objectContaining({ kind: 'terminal' })
     ])
     await expect(useAppStore.getState().closeTab('workspace', 'pane', tab.id)).resolves.toBe(true)
 
-    expect(browserClose).toHaveBeenCalledTimes(1)
-    expect(stop).toHaveBeenCalledTimes(2)
+    expect(browserClose).toHaveBeenCalledExactlyOnceWith('browser:browser-region')
+    expect(stopTerminal).toHaveBeenCalledTimes(2)
+    expect(stopTerminal.mock.calls[1]![0].target).toEqual(stopTerminal.mock.calls[0]![0].target)
     expect(useAppStore.getState().tabs[tab.id]).toBeUndefined()
   })
 
@@ -924,7 +1045,8 @@ describe('Session and Launcher lifecycle ownership', () => {
     const session = agentSession('agent-run')
     const recovered = {
       ...session,
-      updatedAt: 2,
+      updatedAt: fixtureEpoch(2),
+      agentSessionUpdatedAt: fixtureEpoch(2),
       control: { ...session.control, run: { runId: 'recovered-run' } }
     }
     const tab = createWorkbenchTab('agent-view', {
@@ -946,40 +1068,41 @@ describe('Session and Launcher lifecycle ownership', () => {
     })
     const pendingRecover = deferred<SessionRecoveryResult>()
     vi.spyOn(api.sessions, 'recover').mockImplementation(async () => await pendingRecover.promise)
-    const pendingOldStop = deferred<void>()
-    const oldStopStarted = deferred<void>()
-    const stop = vi.spyOn(api.sessions, 'stop').mockImplementation(async (control) => {
-      if (control.run.runId === session.control.run.runId) {
-        oldStopStarted.resolve()
-        await pendingOldStop.promise
-        return
-      }
-      throw new Error('recovered Run cleanup failed')
+    const pendingOldStop = holdEffect()
+    const stop = vi.mocked(api.sessions.stop).mockImplementation(async (control, operationId) => {
+      if (control.kind !== 'agent' || control.run.runId !== session.control.run.runId || !operationId)
+        throw new Error('Expected the approved original Agent Run')
+      await pendingOldStop.wait()
+      return sessionStopReceipt(control, operationId)
     })
 
+    const approved = await prepareTabClose(tab)
     const recover = useAppStore.getState().recoverSession(session.id)
-    const close = useAppStore.getState().closeTab('workspace', 'pane', tab.id)
-    await oldStopStarted.promise
+    const close = useAppStore.getState().closeTab('workspace', 'pane', tab.id, { approved })
+    await Promise.race([pendingOldStop.started, close])
+    expect(stop).toHaveBeenCalledExactlyOnceWith(session.control, approved.plan.children[0]!.operationId)
     try {
       pendingRecover.resolve({ kind: 'resumed', session: recovered })
       await recover
       useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: {
         type: 'agent-session', session: {
           kind: 'agent', agentSessionId: session.id, providerId: 'codex', executorId: 'codex',
-          hostId: 'local', workspacePath: _hygiene_fixturePath("repo"), createdAt: 1, updatedAt: 2,
+          hostId: session.hostId, workspacePath: session.workspacePath, createdAt: session.createdAt, updatedAt: recovered.updatedAt,
           run: recovered.control.run, retiredRuns: [session.control.run]
         }
       } })
-      expect(useAppStore.getState().sessions[0]?.control.run.runId).toBe('recovered-run')
+      expect(useAppStore.getState().sessions.find(item => item.id === session.id)?.control).toEqual(recovered.control)
     } finally { pendingOldStop.resolve(); await close }
 
     await expect(close).resolves.toBe(false)
     expect(stop.mock.calls.map(([control]) => control)).toEqual([session.control])
     expect(useAppStore.getState().tabs[tab.id]).toEqual(tab)
-    expect(useAppStore.getState().sessions.map(item => [item.id, item.control.run.runId])).toEqual([[session.id, 'recovered-run'], [neighbor.id, neighbor.control.run.runId]])
+    expect(useAppStore.getState().sessions).toHaveLength(2)
+    expect(useAppStore.getState().sessions.find(item => item.id === session.id)?.control).toEqual(recovered.control)
     expect(useAppStore.getState().tabs[neighborTab.id]).toBe(neighborTab)
     expect(useAppStore.getState().sessions.find(item => item.id === neighbor.id)).toBe(neighbor)
-    expect(useAppStore.getState().error).toContain('View changed while it was closing')
+    expect(useAppStore.getState().error).toContain('Original close is partial')
+    expect(useAppStore.getState().error).toContain('retained Regions: agent-region')
     expect(useAppStore.getState().closingWorkbenchViews).toEqual({})
   })
 
@@ -1005,10 +1128,8 @@ describe('Session and Launcher lifecycle ownership', () => {
       agentSessionId: session.id,
       previousRun: session.control.run,
       reason: 'native-handle-unavailable',
-      evidence: { kind: 'run-missing', observedAt: 2 }
+      evidence: { kind: 'run-missing', observedAt: fixtureEpoch(2) }
     })
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
-
     await useAppStore.getState().recoverSession(session.id)
 
     expect(useAppStore.getState().sessions).toEqual([
@@ -1022,7 +1143,7 @@ describe('Session and Launcher lifecycle ownership', () => {
         })
       })
     ])
-    expect(stop).not.toHaveBeenCalled()
+    expectNoStop()
   })
 
   it('removes the Session and its View when Core reports persisted retirement', async () => {
@@ -1049,23 +1170,22 @@ describe('Session and Launcher lifecycle ownership', () => {
       kind: 'retired',
       agentSessionId: session.id,
       previousRun: session.control.run,
-      evidence: { kind: 'user-retired', observedAt: 2 }
+      evidence: { kind: 'user-retired', observedAt: fixtureEpoch(2) }
     })
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
-
     await useAppStore.getState().recoverSession(session.id)
 
     expect(useAppStore.getState().sessions).toEqual([])
     expect(useAppStore.getState().tabs).toEqual({})
     expect(useAppStore.getState().timelines).toEqual({})
-    expect(stop).not.toHaveBeenCalled()
+    expectNoStop()
   })
 
   it('accepts an authoritative recovered Run that arrives before its recover receipt', async () => {
     const session = agentSession('agent-run')
     const recovered = {
       ...session,
-      updatedAt: 2,
+      updatedAt: fixtureEpoch(2),
+      agentSessionUpdatedAt: fixtureEpoch(2),
       control: { ...session.control, run: { runId: 'recovered-run' } }
     }
     const tab = createWorkbenchTab('agent-view', {
@@ -1084,8 +1204,6 @@ describe('Session and Launcher lifecycle ownership', () => {
     })
     const pendingRecover = deferred<SessionRecoveryResult>()
     vi.spyOn(api.sessions, 'recover').mockImplementation(async () => await pendingRecover.promise)
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
-
     const recover = useAppStore.getState().recoverSession(session.id)
     useAppStore.getState().applyEvent({
       type: 'core',
@@ -1110,7 +1228,7 @@ describe('Session and Launcher lifecycle ownership', () => {
     pendingRecover.resolve({ kind: 'resumed', session: recovered })
     await recover
 
-    expect(stop).not.toHaveBeenCalled()
+    expectNoStop()
     expect(useAppStore.getState().sessions[0]?.control.run).toEqual(recovered.control.run)
     expect(useAppStore.getState().tabs[tab.id]).toEqual(tab)
   })
@@ -1119,7 +1237,8 @@ describe('Session and Launcher lifecycle ownership', () => {
     const session = agentSession('agent-run')
     const recovered = {
       ...session,
-      updatedAt: 2,
+      updatedAt: fixtureEpoch(2),
+      agentSessionUpdatedAt: fixtureEpoch(2),
       control: { ...session.control, run: { runId: 'recovered-run' } }
     }
     const first = addWorkbenchRegion(createWorkbenchTab('first-view', {
@@ -1143,27 +1262,23 @@ describe('Session and Launcher lifecycle ownership', () => {
       tabs: { [first.id]: first, [second.id]: second },
       layouts: { workspace: createWorkspaceLayout('pane', [first.id, second.id]) }
     })
-    const pendingBrowserClose = deferred<void>()
-    const browserCloseStarted = deferred<void>()
-    vi.spyOn(api.browser, 'close').mockImplementation(async () => {
-      browserCloseStarted.resolve()
-      await pendingBrowserClose.promise
-    })
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
+    const pendingBrowserClose = holdEffect()
+    const browserClose = vi.spyOn(api.browser, 'close').mockImplementation(pendingBrowserClose.wait)
 
     const close = useAppStore.getState().closeTab('workspace', 'pane', first.id)
-    await browserCloseStarted.promise
+    await Promise.race([pendingBrowserClose.started, close])
+    expect(browserClose).toHaveBeenCalledExactlyOnceWith('browser:browser-region')
     useAppStore.setState({ sessions: [recovered] })
     pendingBrowserClose.resolve()
 
     await expect(close).resolves.toBe(true)
-    expect(stop).not.toHaveBeenCalled()
+    expectNoStop()
     expect(useAppStore.getState().tabs[first.id]).toBeUndefined()
     expect(useAppStore.getState().tabs[second.id]).toEqual(second)
     expect(useAppStore.getState().sessions).toEqual([recovered])
   })
 
-  it('reopens a recovered Terminal when owner-loss cleanup fails after its View closed', async () => {
+  it.each([undefined, 'recovery-operation'])('leaves a late recovered Terminal in Core without stopping or projecting it after close (operation %s)', async operationId => {
     const session = terminalSession('terminal-run')
     const recovered = terminalSession('recovered-run')
     const tab = createWorkbenchTab('terminal-view', {
@@ -1182,87 +1297,35 @@ describe('Session and Launcher lifecycle ownership', () => {
       error: null
     })
     const pendingRecover = deferred<SessionRecoveryResult>()
-    vi.spyOn(api.sessions, 'recover').mockImplementation(async () => await pendingRecover.promise)
-    const stop = vi.spyOn(api.sessions, 'stop').mockImplementation(async (control) => {
-      if (control.run.runId === recovered.control.run.runId) {
-        throw new Error('recovered Run cleanup failed')
-      }
-      useAppStore.getState().applyEvent({
-        type: 'core',
-        hostId: session.hostId,
-        event: {
-          type: 'run-removed',
-          run: session.control.run,
-          evidence: { source: 'user', observedAt: 2, run: session.control.run }
-        }
-      })
-    })
-
-    const recover = useAppStore.getState().recoverSession(session.id)
+    const recovery = vi.spyOn(api.sessions, 'recover').mockReturnValue(pendingRecover.promise)
+    const recover = useAppStore.getState().recoverSession(session.id, operationId)
+    expect(recovery).toHaveBeenCalledExactlyOnceWith(session.control, session.workspacePath,
+      operationId ?? expect.stringMatching(/\S/), { trigger: 'manual' })
     await expect(useAppStore.getState().closeTab('workspace', 'pane', tab.id)).resolves.toBe(true)
+    expectTerminalStop(session)
+    removeTerminal(session)
+    expect(useAppStore.getState().sessions).toEqual([])
+    expect(useAppStore.getState().tabs).toEqual({})
     pendingRecover.resolve({ kind: 'terminal-restarted', session: recovered })
-    await recover
-
-    const reopened = useAppStore.getState().tabs[`session:${recovered.id}`]
-    expect(stop).toHaveBeenCalledTimes(2)
-    expect(useAppStore.getState().sessions).toEqual([recovered])
-    expect(reopened && titleWorkbenchSurface(reopened)).toMatchObject({
-      kind: 'terminal',
-      phase: 'attached',
-      sessionId: recovered.id
+    await expect(recover).resolves.toBeUndefined()
+    expect(useAppStore.getState().tabs).toEqual({})
+    expectTerminalStop(session)
+    expect(useAppStore.getState().sessions).toEqual([])
+    const neighbor = agentSession('neighbor-agent')
+    const snapshot = vi.mocked(api.sessions.snapshot).mockClear().mockResolvedValue({
+      observedHostIds: [session.hostId], sessions: [recovered, neighbor], recoveryCandidates: []
     })
-    expect(useAppStore.getState().error).toContain('cleanup failed')
-  })
-
-  it('retains operation rejection when recovered Terminal owner-loss cleanup fails', async () => {
-    const session = terminalSession('terminal-run')
-    const recovered = terminalSession('recovered-run')
-    const tab = createWorkbenchTab('terminal-view', {
-      regionId: 'terminal-region',
-      kind: 'terminal',
-      phase: 'attached',
-      workspaceId: 'workspace',
-      sessionId: session.id
-    })
-    useAppStore.setState({
-      config,
-      activeWorkspaceId: 'workspace',
-      sessions: [session],
-      tabs: { [tab.id]: tab },
-      layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) },
-      error: null
-    })
-    const pendingRecover = deferred<SessionRecoveryResult>()
-    vi.spyOn(api.sessions, 'recover').mockImplementation(async () => await pendingRecover.promise)
-    const stop = vi.spyOn(api.sessions, 'stop').mockImplementation(async (control) => {
-      if (control.run.runId === recovered.control.run.runId) {
-        throw new Error('recovered Run cleanup failed')
-      }
-      useAppStore.getState().applyEvent({
-        type: 'core',
-        hostId: session.hostId,
-        event: {
-          type: 'run-removed',
-          run: session.control.run,
-          evidence: { source: 'user', observedAt: 2, run: session.control.run }
-        }
-      })
-    })
-
-    const recover = useAppStore.getState().recoverSession(session.id, 'recovery-operation')
-    const rejection = expect(recover).rejects.toThrow('Recovered Session owner disappeared and cleanup failed')
-    await expect(useAppStore.getState().closeTab('workspace', 'pane', tab.id)).resolves.toBe(true)
-    pendingRecover.resolve({ kind: 'terminal-restarted', session: recovered })
-    await rejection
-
-    const reopened = useAppStore.getState().tabs[`session:${recovered.id}`]
-    expect(stop).toHaveBeenCalledTimes(2)
-    expect(useAppStore.getState().sessions).toEqual([recovered])
-    expect(reopened && titleWorkbenchSurface(reopened)).toMatchObject({
-      kind: 'terminal',
-      phase: 'attached',
-      sessionId: recovered.id
-    })
+    useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: {
+      type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' },
+      evidence: { source: 'agentmux', observedAt: fixtureEpoch(2) }
+    } })
+    await vi.waitFor(() => expect(useAppStore.getState().sessions).toMatchObject([{ id: neighbor.id, control: neighbor.control }]))
+    expect(snapshot).toHaveBeenCalledExactlyOnceWith(session.hostId)
+    expect(useAppStore.getState().sessions.some(item => item.id === recovered.id)).toBe(false)
+    expectTerminalStop(session)
+    expect(recovery).toHaveBeenCalledOnce()
+    expect(useAppStore.getState().tabs).toEqual({})
+    expect(useAppStore.getState().layouts.workspace?.groups[0]?.tabOrder).toEqual([])
     expect(useAppStore.getState().error).toBeNull()
   })
 
@@ -1283,21 +1346,14 @@ describe('Session and Launcher lifecycle ownership', () => {
       layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) }
     })
     const pendingRefresh = deferred<SessionSnapshot>()
-    vi.spyOn(api.sessions, 'refresh').mockImplementation(async () => await pendingRefresh.promise)
-    vi.spyOn(api.sessions, 'stop').mockImplementation(async () => {
-      useAppStore.getState().applyEvent({
-        type: 'core',
-        hostId: session.hostId,
-        event: {
-          type: 'run-removed',
-          run: session.control.run,
-          evidence: { source: 'user', observedAt: 2, run: session.control.run }
-        }
-      })
-    })
+    const read = vi.spyOn(api.sessions, 'refresh').mockReturnValue(pendingRefresh.promise)
 
     const refresh = useAppStore.getState().refreshSession(session.id)
+    expect(read).toHaveBeenCalledExactlyOnceWith(session.control)
     await expect(useAppStore.getState().closeTab('workspace', 'pane', tab.id)).resolves.toBe(true)
+    expectTerminalStop(session)
+    removeTerminal(session)
+    expect(useAppStore.getState().sessions).toEqual([])
     pendingRefresh.resolve(session)
     await refresh
 
@@ -1352,15 +1408,11 @@ describe('Session and Launcher lifecycle ownership', () => {
         }
       }
     })
-    const pendingStop = deferred<void>()
-    const stopStarted = deferred<void>()
-    vi.spyOn(api.sessions, 'stop').mockImplementation(async () => {
-      stopStarted.resolve()
-      await pendingStop.promise
-    })
+    const pendingStop = holdTerminalStop()
 
     const close = useAppStore.getState().closeTab('workspace', 'left', tab.id)
-    await stopStarted.promise
+    await Promise.race([pendingStop.started, close])
+    expectTerminalStop(session)
     const before = useAppStore.getState()
     useAppStore.getState().splitRegion('workspace', tab.id, terminalRegionId, 'down')
     await useAppStore.getState().closeRegion('workspace', tab.id, launcherRegionId)
@@ -1371,12 +1423,13 @@ describe('Session and Launcher lifecycle ownership', () => {
     expect(useAppStore.getState().layouts.workspace).toBe(before.layouts.workspace)
     pendingStop.resolve()
     await expect(close).resolves.toBe(true)
+    expectTerminalStop(session)
     expect(useAppStore.getState().tabs[tab.id]).toBeUndefined()
     expect(useAppStore.getState().layouts.workspace?.groups.flatMap((group) => group.tabOrder))
       .toEqual([neighbor.id])
   })
 
-  it('accepts an in-flight Region close that already removed the exact Browser owner', async () => {
+  it('queues the Tab close behind an in-flight Region close without closing its Browser twice', async () => {
     const session = terminalSession('terminal-run')
     const terminalRegionId = 'terminal-region'
     const browserRegionId = 'browser-region'
@@ -1395,33 +1448,37 @@ describe('Session and Launcher lifecycle ownership', () => {
       layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) },
       error: null
     })
-    const regionCloseStarted = deferred<void>()
-    const releaseRegionClose = deferred<void>()
-    let browserCloseCalls = 0
-    vi.spyOn(api.browser, 'close').mockImplementation(async () => {
-      browserCloseCalls += 1
-      if (browserCloseCalls !== 1) throw new Error('Browser is already closing')
-      regionCloseStarted.resolve()
-      await releaseRegionClose.promise
+    const pendingBrowser = holdEffect()
+    const browserClose = vi.spyOn(api.browser, 'close').mockImplementation(pendingBrowser.wait)
+    const pendingStop = holdTerminalStop()
+    await withCloseRequests(async () => {
+      await act(async () => useAppStore.getState().requestCloseRegion('workspace', tab.id, browserRegionId, 'pane'))
+      await act(async () => vi.waitFor(() => {
+        expect(browserClose).toHaveBeenCalledExactlyOnceWith(`browser:${browserRegionId}`)
+        expect(useAppStore.getState().closingWorkbenchViews[tab.id]?.regionId).toBe(browserRegionId)
+      }))
+      await act(async () => {
+        useAppStore.getState().requestCloseTab('workspace', 'pane', tab.id)
+        useAppStore.getState().focusRegion('workspace', tab.id, terminalRegionId)
+      })
+      expect(useAppStore.getState().closeTabRequest?.tabId).toBe(tab.id)
+      expectNoStop()
+      await act(async () => {
+        pendingBrowser.resolve()
+        await closeOwner!.settle()
+      })
+      await act(async () => vi.waitFor(() => expectTerminalStop(session)))
+      expect(useAppStore.getState().tabs[tab.id]?.regions[browserRegionId]).toBeUndefined()
+      expect(useAppStore.getState().tabs[tab.id]?.regions[terminalRegionId]).toEqual(tab.regions[terminalRegionId])
+      await act(async () => {
+        pendingStop.resolve()
+        await closeOwner!.settle()
+      })
     })
-    const pendingStop = deferred<void>()
-    const stopStarted = deferred<void>()
-    vi.spyOn(api.sessions, 'stop').mockImplementation(async () => {
-      stopStarted.resolve()
-      await pendingStop.promise
-    })
-
-    const closeRegion = useAppStore.getState().closeRegion('workspace', tab.id, browserRegionId)
-    await regionCloseStarted.promise
-    const closeView = useAppStore.getState().closeTab('workspace', 'pane', tab.id)
-    await stopStarted.promise
-    useAppStore.getState().focusRegion('workspace', tab.id, terminalRegionId)
-    releaseRegionClose.resolve()
-    await closeRegion
-    expect(useAppStore.getState().tabs[tab.id]?.regions[browserRegionId]).toBeUndefined()
-    pendingStop.resolve()
-
-    await expect(closeView).resolves.toBe(true)
+    expect(browserClose).toHaveBeenCalledOnce()
+    expectTerminalStop(session)
+    expect(useAppStore.getState().closeTabRequest).toBeNull()
+    expect(useAppStore.getState().closingWorkbenchViews).toEqual({})
     expect(useAppStore.getState().tabs[tab.id]).toBeUndefined()
     expect(useAppStore.getState().error).toBeNull()
   })
@@ -1444,16 +1501,19 @@ describe('Session and Launcher lifecycle ownership', () => {
       layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) },
       error: null
     })
-    vi.spyOn(api.sessions, 'stop').mockRejectedValue(new Error('stop failed'))
+    stopTerminal.mockRejectedValueOnce(new Error('stop failed'))
 
     const closed = await useAppStore.getState().closeTab('workspace', 'pane', tab.id)
 
     expect(closed).toBe(false)
+    expectTerminalStop(session)
     expect(useAppStore.getState().tabs[tab.id]).toEqual(tab)
-    expect(useAppStore.getState().error).toBe('stop failed')
+    expect(useAppStore.getState().sessions).toEqual([session])
+    expect(useAppStore.getState().error).toContain('Original close is partial')
+    expect(useAppStore.getState().error).toContain('stop failed')
   })
 
-  it('stops an Agent Run by default when its last Tab View closes', async () => {
+  it('stops the last Agent View only after approval of its exact Run', async () => {
     const session = agentSession('agent-run')
     const tabId = 'agent-view'
     const tab = createWorkbenchTab(tabId, {
@@ -1470,11 +1530,15 @@ describe('Session and Launcher lifecycle ownership', () => {
       tabs: { [tab.id]: tab },
       layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) }
     })
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
-
-    await useAppStore.getState().closeTab('workspace', 'pane', tab.id)
-
-    expect(stop).toHaveBeenCalledWith(session.control)
+    await expect(useAppStore.getState().closeTab('workspace', 'pane', tab.id)).resolves.toBe(false)
+    expectNoStop()
+    expect(useAppStore.getState().tabs[tab.id]).toBe(tab)
+    expect(useAppStore.getState().error).toContain('Review the original prepared close plan')
+    const approved = await prepareTabClose(tab)
+    expect(approved.plan.projection.resources).toMatchObject([{ kind: 'session', control: session.control }])
+    await expect(useAppStore.getState().closeTab('workspace', 'pane', tab.id, { approved })).resolves.toBe(true)
+    expect(api.sessions.stop).toHaveBeenCalledExactlyOnceWith(session.control, approved.plan.children[0]!.operationId)
+    expect(stopTerminal).not.toHaveBeenCalled()
     expect(useAppStore.getState().tabs[tab.id]).toBeUndefined()
   })
 
@@ -1495,13 +1559,11 @@ describe('Session and Launcher lifecycle ownership', () => {
       tabs: { [tab.id]: tab },
       layouts: { workspace: createWorkspaceLayout('pane', [tab.id]) }
     })
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
-
-    await useAppStore.getState().closeTab('workspace', 'pane', tab.id, {
+    await expect(useAppStore.getState().closeTab('workspace', 'pane', tab.id, {
       keepAgentSessions: true
-    })
+    })).resolves.toBe(true)
 
-    expect(stop).not.toHaveBeenCalled()
+    expectNoStop()
     expect(useAppStore.getState().sessions).toEqual([session])
     expect(useAppStore.getState().tabs[tab.id]).toBeUndefined()
   })
@@ -1520,6 +1582,7 @@ describe('Session and Launcher lifecycle ownership', () => {
     pending.resolve({
       id: launcher.layout.activeRegionId,
       navigationId: `${launcher.layout.activeRegionId}:navigation`,
+      mode: 'normal',
       url: 'about:blank',
       title: 'New Tab',
       loading: false,
@@ -1537,56 +1600,42 @@ describe('Session and Launcher lifecycle ownership', () => {
     expect(useAppStore.getState().tabs[launcher.id]).toBeUndefined()
   })
 
-  it('accepts queue ownership and retains delivery refusal on that entry', async () => {
+  async function expectRetainedRefusal(text: string, failure: Error, reason: string) {
     const session = { ...agentSession('agent-run'), promptSubmissionPredecessor: null }
+    const notify = vi.spyOn(api.sessions, 'notifyInputOccupation').mockResolvedValue(undefined)
     vi.spyOn(api.sessions, 'refresh').mockResolvedValue(session)
-    vi.spyOn(api.config, 'get').mockResolvedValue(config)
-    vi.spyOn(api.providers, 'list').mockResolvedValue([])
-    vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], timelines: {}, recoveryCandidates: [] })
-    const dispose = await useAppStore.getState().initialize()
-    useAppStore.setState({ sessions: [session], error: null })
-    vi.spyOn(api.sessions, 'submitPrompt').mockRejectedValue(new Error('agent input is not ready'))
-    try {
+    useAppStore.setState({ sessions: [session] })
+    const submit = vi.spyOn(api.sessions, 'submitPrompt').mockRejectedValue(failure)
+    const rejected = vi.fn<(error: unknown) => void>()
 
-      expect(useAppStore.getState().send(session.id, 'keep this message')).toBe(true)
-      await vi.waitFor(() => expect(useAppStore.getState().agentSteerQueues[session.id]).toEqual([
-        expect.objectContaining({ text: 'keep this message', status: 'deferred', error: 'agent input is not ready' })
-      ]))
-      expect(useAppStore.getState().error).toBeNull()
-    } finally { dispose() }
+    expect(useAppStore.getState().send(session.id, text, rejected)).toBe(true)
+    const operationId = useAppStore.getState().agentSteerQueues[session.id]?.[0]?.operationId
+    expect(operationId).toMatch(/\S/)
+    await vi.waitFor(() => expect(rejected).toHaveBeenCalledOnce())
+    expect(notify).toHaveBeenCalledWith(session.control)
+    expect(submit).toHaveBeenCalledOnce()
+    expect(submit.mock.calls[0]?.slice(0, 3)).toEqual([session.control, text, operationId])
+    const queue = useAppStore.getState().agentSteerQueues[session.id]
+    expect(queue).toEqual([expect.objectContaining({
+      operationId, text, status: 'deferred', awaitingExplicitSend: true, error: reason, logId: expect.stringMatching(/\S/)
+    })])
+    const logId = queue![0]!.logId
+    expect(rejected.mock.calls[0]![0]).toMatchObject({ message: `${reason}\nlogid: ${logId}`, logId })
+    expect(useAppStore.getState().error).toBeNull()
+  }
+
+  it('accepts queue ownership and retains delivery refusal on that entry', async () => {
+    const reason = 'agent input is not ready'
+    await expectRetainedRefusal('keep this message', new Error(reason), reason)
   })
 
   it('strips Electron IPC transport framing from the retained delivery reason', async () => {
-    // Everything the main process throws crosses ipcRenderer.invoke, which Electron re-wraps as
-    // `Error invoking remote method '<channel>': <name>: <message>` (and drops the original `.code`). The
-    // user reported seeing exactly this raw string when steering codex mid-turn. The retained entry must show the
-    // message the main process actually raised, not the transport envelope.
-    const session = { ...agentSession('agent-run'), promptSubmissionPredecessor: null }
-    vi.spyOn(api.sessions, 'refresh').mockResolvedValue(session)
-    vi.spyOn(api.config, 'get').mockResolvedValue(config)
-    vi.spyOn(api.providers, 'list').mockResolvedValue([])
-    vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], timelines: {}, recoveryCandidates: [] })
-    const dispose = await useAppStore.getState().initialize()
-    useAppStore.setState({ sessions: [session], error: null })
-    vi.spyOn(api.sessions, 'submitPrompt').mockRejectedValue(new Error(
-      "Error invoking remote method 'sessions:submitPrompt': AgentMuxError: " +
-      'The prompt was not sent because this Run has no consumable composer readiness yet. ' +
+    const reason = 'The prompt was not sent because this Run has no consumable composer readiness yet. ' +
       'The Agent Run is still running; wait for the Stop/screen readiness observation to finish, then send again. ' +
       'If it stays not ready, check the Provider readiness marker or Hook ingress. ' +
       'Diagnostic: runId=run-1 readinessId=readiness-1 readinessSource=native-stop readyThroughByte=pending reason=observation-pending'
-    ))
-    try {
-
-      expect(useAppStore.getState().send(session.id, 'steer mid-turn')).toBe(true)
-      await vi.waitFor(() => expect(useAppStore.getState().agentSteerQueues[session.id]?.[0]?.status).toBe('deferred'))
-      expect(useAppStore.getState().error).toBeNull()
-      expect(useAppStore.getState().agentSteerQueues[session.id]?.[0]?.error).toBe(
-        'The prompt was not sent because this Run has no consumable composer readiness yet. ' +
-        'The Agent Run is still running; wait for the Stop/screen readiness observation to finish, then send again. ' +
-        'If it stays not ready, check the Provider readiness marker or Hook ingress. ' +
-        'Diagnostic: runId=run-1 readinessId=readiness-1 readinessSource=native-stop readyThroughByte=pending reason=observation-pending'
-      )
-    } finally { dispose() }
+    const failure = new Error(`Error invoking remote method 'sessions:submitPrompt': AgentMuxError: ${reason}`)
+    await expectRetainedRefusal('steer mid-turn', failure, reason)
   })
 })
 
@@ -1644,8 +1693,6 @@ describe('Warm terminal pool', () => {
     vi.spyOn(api.sessions, 'launchTerminal').mockImplementation(async (input) => (
       input.workspacePath === _hygiene_fixturePath("repo") ? await first.promise : secondSession
     ))
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
-
     useAppStore.getState().prewarmTerminal('workspace', warmOwner)
     useAppStore.getState().prewarmTerminal('other', warmOwner)
     first.resolve(firstSession)
@@ -1657,7 +1704,7 @@ describe('Warm terminal pool', () => {
         'first-workspace-run', 'second-workspace-run'
       ]))
     })
-    expect(stop).not.toHaveBeenCalled()
+    expectNoStop()
     expect(api.sessions.launchTerminal).toHaveBeenCalledTimes(2)
   })
 
@@ -1721,22 +1768,25 @@ describe('Warm terminal pool', () => {
   })
 
   it('keeps the promoted PTY reusable if the Launcher Region vanished mid-warm', async () => {
+    await initializeClosing()
     const launcher = launcherFixture()
     const pending = deferred<SessionSnapshot>()
-    vi.spyOn(api.sessions, 'launchTerminal').mockImplementation(async () => await pending.promise)
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
+    const launch = vi.spyOn(api.sessions, 'launchTerminal').mockReturnValue(pending.promise)
+    const refresh = vi.spyOn(api.sessions, 'refresh')
 
     useAppStore.getState().prewarmTerminal('workspace', warmOwner)
     const promote = useAppStore.getState().promoteWarmTerminal('pane', {
       tabId: launcher.id,
       regionId: launcher.layout.activeRegionId
     })
-    await useAppStore.getState().closeTab('workspace', 'pane', launcher.id)
+    await expect(useAppStore.getState().closeTab('workspace', 'pane', launcher.id)).resolves.toBe(true)
     const warm = terminalSession('warm-run')
     pending.resolve(warm)
     await promote
 
-    expect(stop).not.toHaveBeenCalled()
+    expectNoStop()
+    expect(launch).toHaveBeenCalledOnce()
+    expect(refresh).not.toHaveBeenCalled()
     expect(useAppStore.getState().tabs[launcher.id]).toBeUndefined()
     expect(useAppStore.getState().sessions).toEqual([])
     expect(useAppStore.getState().unclaimedTerminalSessionIds).toEqual([warm.id])
@@ -1744,6 +1794,7 @@ describe('Warm terminal pool', () => {
   })
 
   it('keeps a warm Terminal that resolves while its Launcher View is closing', async () => {
+    await initializeClosing()
     const launcher = launcherFixture()
     const tab = addWorkbenchRegion(
       launcher,
@@ -1753,14 +1804,10 @@ describe('Warm terminal pool', () => {
     )
     useAppStore.setState({ tabs: { [tab.id]: tab } })
     const pendingWarm = deferred<SessionSnapshot>()
-    const pendingBrowserClose = deferred<void>()
-    const browserCloseStarted = deferred<void>()
-    vi.spyOn(api.sessions, 'launchTerminal').mockImplementation(async () => await pendingWarm.promise)
-    vi.spyOn(api.browser, 'close').mockImplementation(async () => {
-      browserCloseStarted.resolve()
-      await pendingBrowserClose.promise
-    })
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
+    const pendingBrowserClose = holdEffect()
+    const launch = vi.spyOn(api.sessions, 'launchTerminal').mockReturnValue(pendingWarm.promise)
+    const browserClose = vi.spyOn(api.browser, 'close').mockImplementation(pendingBrowserClose.wait)
+    const refresh = vi.spyOn(api.sessions, 'refresh')
 
     useAppStore.getState().prewarmTerminal('workspace', warmOwner)
     const promote = useAppStore.getState().promoteWarmTerminal('pane', {
@@ -1768,13 +1815,15 @@ describe('Warm terminal pool', () => {
       regionId: launcher.layout.activeRegionId
     })
     const close = useAppStore.getState().closeTab('workspace', 'pane', tab.id)
-    await browserCloseStarted.promise
+    await Promise.race([pendingBrowserClose.started, close])
+    expect(browserClose).toHaveBeenCalledExactlyOnceWith('browser:browser-region')
+    expect(useAppStore.getState().closingWorkbenchViews[tab.id]).toBeDefined()
     const warm = terminalSession('warm-run')
     pendingWarm.resolve(warm)
     await promote
 
     try {
-      expect(stop).not.toHaveBeenCalled()
+      expectNoStop()
       expect(useAppStore.getState().tabs[tab.id]?.regions[launcher.layout.activeRegionId])
         .toMatchObject({ kind: 'terminal', phase: 'launching' })
     } finally { pendingBrowserClose.resolve(); await close }
@@ -1783,11 +1832,14 @@ describe('Warm terminal pool', () => {
     expect(useAppStore.getState().closingWorkbenchViews).toEqual({})
     expect(warmCandidates(_hygiene_fixturePath("repo"))[0]?.session).toEqual(warm)
     expect(useAppStore.getState().unclaimedTerminalSessionIds).toEqual([warm.id])
-    expect(stop).not.toHaveBeenCalled()
+    expectNoStop()
+    expect(launch).toHaveBeenCalledOnce()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(useAppStore.getState().sessions).toEqual([])
     expect(useAppStore.getState().layouts.workspace!.groups.flatMap(group => group.tabOrder)).not.toContain(tab.id)
   })
 
-  it('keeps known unclaimed terminals discoverable without expanding Runtime Sessions into Views', async () => {
+  async function restoreUnclaimedTerminal() {
     const warm = terminalSession('warm-run')
     const visible = agentSession('visible-run')
     useAppStore.setState({
@@ -1795,47 +1847,21 @@ describe('Warm terminal pool', () => {
       restoredWorkbench: null,
       unclaimedTerminalSessionIds: [warm.id]
     })
-    vi.spyOn(api.config, 'get').mockResolvedValue(config)
-    vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({
-      sessions: [warm, visible],
-      timelines: {},
-      recoveryCandidates: []
-    })
-    const stop = vi.spyOn(api.sessions, 'stop').mockResolvedValue()
-
-    const dispose = await useAppStore.getState().initialize()
-
-    const state = useAppStore.getState()
-    expect(stop).not.toHaveBeenCalled()
-    expect(state.sessions).toEqual([warm, visible])
-    expect(state.unclaimedTerminalSessionIds).toEqual([warm.id])
-    expect(state.tabs['session:warm-run']).toBeUndefined()
-    expect(state.tabs['session:visible-run']).toBeUndefined()
-    dispose()
-  })
-
-  it('does not retry a previous warm-terminal cleanup during startup', async () => {
-    const warm = terminalSession('warm-run')
-    const visible = agentSession('visible-run')
-    useAppStore.setState({
-      loading: true,
-      restoredWorkbench: null,
-      unclaimedTerminalSessionIds: [warm.id]
-    })
-    vi.spyOn(api.config, 'get').mockResolvedValue(config)
-    vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({
-      sessions: [warm, visible],
-      timelines: {},
-      recoveryCandidates: []
-    })
-    const stop = vi.spyOn(api.sessions, 'stop').mockRejectedValue(new Error('owner unavailable'))
     const originalFocus = useAppStore.getState().agentFocus
-
-    const dispose = await useAppStore.getState().initialize()
+    const snapshot = vi.mocked(api.sessions.snapshot).mockResolvedValue({
+      observedHostIds: [warm.hostId], sessions: [warm, visible], recoveryCandidates: []
+    })
+    const launch = vi.spyOn(api.sessions, 'launchTerminal')
+    const recover = vi.spyOn(api.sessions, 'recover')
+    await initialize()
+    await vi.waitFor(() => expect(useAppStore.getState().sessions).toMatchObject([{ id: visible.id, control: visible.control }]))
 
     const state = useAppStore.getState()
-    expect(stop).not.toHaveBeenCalled()
-    expect(state.sessions).toEqual([warm, visible])
+    expect(snapshot).toHaveBeenCalledOnce()
+    expectNoStop()
+    expect(launch).not.toHaveBeenCalled()
+    expect(recover).not.toHaveBeenCalled()
+    expect(state.sessions).toEqual([visible])
     expect(state.unclaimedTerminalSessionIds).toEqual([warm.id])
     expect(state.tabs['session:warm-run']).toBeUndefined()
     expect(state.tabs['session:visible-run']).toBeUndefined()
@@ -1843,6 +1869,15 @@ describe('Warm terminal pool', () => {
     expect(state.agentFocus).toEqual(originalFocus)
     expect(state.recoveryCandidates).toEqual([])
     expect(state.error).toBeNull()
-    dispose()
+  }
+
+  it('retains the unclaimed Terminal identity without expanding Runtime inventory into Views', async () => {
+    await restoreUnclaimedTerminal()
+    expect(useAppStore.getState().warmTerminals).toEqual({})
+  })
+
+  it('does not retry a previous warm-terminal cleanup during startup', async () => {
+    vi.mocked(api.sessions.stop).mockRejectedValue(new Error('owner unavailable'))
+    await restoreUnclaimedTerminal()
   })
 })
