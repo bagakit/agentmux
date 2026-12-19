@@ -14,7 +14,7 @@ async function fixture() {
   await writeFile(target, 'saved', { mode: 0o600 })
   const { id, capture } = recoveryDirectorySource('provider.native', input)
   const source = { id, capture }
-  const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original-runtime', [source])
+  const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original-runtime', [source], 2)
   onTestFinished(async () => {
     vi.restoreAllMocks()
     vi.useRealTimers()
@@ -127,7 +127,7 @@ it.each(['healthy', 'damaged witness', 'damaged complete cut'] as const)(
       await writeFile(file, 'ledger', { mode: 0o600 })
       return { revision: 'ledger', gaps: [], members: [{ id: 'ledger', file, target: join(root, 'ledger'), kind: 'file', capturedAt: Date.now() }] }
     } }
-    const writer = new AgentMuxStorageRecovery(owner.directory, owner.namespace, coupled ? [source, ledger] : [source])
+    const writer = new AgentMuxStorageRecovery(owner.directory, owner.namespace, coupled ? [source, ledger] : [source], 2)
     const first = await writer.capture()
     firstCut = false
     await writeFile(target, 'second')
@@ -141,7 +141,7 @@ it.each(['healthy', 'damaged witness', 'damaged complete cut'] as const)(
     const current = damaged ? { ...unavailable, async capture() {
       return { revision: 'unavailable', members: [], gaps: [{ sourceId: unavailable.id, code: 'EIO' }] }
     } } : source
-    const cold = new AgentMuxStorageRecovery(join(root, 'recovery'), owner.namespace, coupled ? [source, current] : [current])
+    const cold = new AgentMuxStorageRecovery(join(root, 'recovery'), owner.namespace, coupled ? [source, current] : [current], 2)
     onTestFinished(() => cold.dispose())
     const hash = snapshot.hashRecoveryFile, reads: string[] = []
     vi.spyOn(snapshot, 'hashRecoveryFile').mockImplementation(async path => {

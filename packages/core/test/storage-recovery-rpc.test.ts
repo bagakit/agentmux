@@ -221,7 +221,10 @@ it('reviews and applies recoverable history through the real source CLI and Unix
     await server.start()
     client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socket } })
     const initial = (await client.call('storage.retention.inspect', {})).policy
-    expect(initial).toMatchObject({ ordinaryGenerations: 2, defaultOrdinaryGenerations: 2 })
+    expect(initial).toEqual({ ordinaryGenerations: 1, defaultOrdinaryGenerations: 1, configuration: 'default' })
+    const { plan: increase } = await client.call('storage.retention.preview', { ordinaryGenerations: 2 })
+    const { receipt } = await client.call('storage.retention.apply', { ordinaryGenerations: 2, planHash: increase.planHash })
+    expect(receipt.policy).toEqual({ ordinaryGenerations: 2, defaultOrdinaryGenerations: 1, configuration: 'confirmed' })
     const cli = (action: string, ...args: string[]) => runStorageSourceCli(root, socket, ['storage', 'retention', action, ...args])
     const helpCases = [[['--help'], 'storage'], [['storage', '--help'], 'storage retention'],
       [['storage', 'retention', 'apply', '--help'], '--keep N --confirm-plan SHA256'], [['storage', '--skill'], 'reclamation and a planHash']] as const
@@ -264,7 +267,7 @@ it('previews which original source or missing files each extra point protects th
     }))
     return { revision: String(cut), members, gaps: complete ? [] : [{ sourceId: id, code: 'RECOVERY_SOURCE_UNAVAILABLE' }] }
   }}))
-  const owner = new AgentMuxStorageRecovery(join(root, 'backups'), 'original-namespace', sources)
+  const owner = new AgentMuxStorageRecovery(join(root, 'backups'), 'original-namespace', sources, 2)
   const server = new AgentMuxControlServer({ socketPath: socket, storageRecovery: owner })
   try {
     await server.start()
@@ -320,9 +323,11 @@ it('captures real admitted files through Unix RPC and the source CLI with explic
       expect((await client.call('storage.backup.list', {})).generations).toHaveLength(1)
       await expect(client.call('storage.backup.list', { requireIdle: true })).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_BUSY' })
     } finally { releaseCapture.resolve(); await capturing }
+    const { generation: latest } = await capturing
+    expect(latest.generationId).not.toBe(generation.generationId)
     const listed = await runStorageSourceCli(root, socket, ['storage', 'backup', 'list', '--require-idle'])
     expect(listed.code, listed.stderr + listed.stdout).toBe(0)
-    expect(JSON.parse(listed.stdout).result).toMatchObject({ complete: true, generations: [expect.any(Object), expect.any(Object)] })
+    expect(JSON.parse(listed.stdout).result).toMatchObject({ complete: true, generations: [{ generationId: latest.generationId }] })
   } finally { await client?.dispose(); await server.stop(); await owner.dispose(); await rm(root, { recursive: true, force: true }) }
 }, 40_000)
 

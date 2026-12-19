@@ -170,6 +170,12 @@ try {
   if (mode === '--capture') {
     const coverage = 'storage-recovery-coverage.config.mts'
     const reuse = 'storage-recovery-session-reuse.config.mts'
+    const retention = 'storage-recovery-retention.config.mts'
+    await tests('ordinary-retention', null, 'keeps only the newest ordinary point|retires the former default', retention, 2)
+    variants.push(['backup-default-two', 'keeps only the newest ordinary point', retention],
+      ['backup-break-rollback', 'keeps only the newest ordinary point', retention],
+      ['backup-retain-second', 'retires the former default', retention],
+      ['backup-shrink-confirmed', 'retires the former default', retention])
     await tests('verification-costs', null,
       'charges actual Session object reads|charges cold retirement|paces a rechecked source|recovers after an unselected Session|keeps the pending Session retry deadline', reuse, 9)
     variants.push(['lose-fallback-retry', 'recovers after an unselected Session.*RECOVERY_SPACE_UNAVAILABLE', reuse],
@@ -198,8 +204,8 @@ try {
       ['skip-history-sharing', 'shares a reused original on APFS', coverage],
       ['trust-cached-history-path', 'without reopening a previously reused Provider path', coverage],
       ['leave-history-backlog', 'drains retained objects without new captures', coverage])
-    variants.push(['no-independent-coverage', 'keeps a whole independent source', 'storage-recovery-retention.config.mts'],
-      ['split-coupled-source', 'keeps a whole independent source', 'storage-recovery-retention.config.mts'],
+    variants.push(['no-independent-coverage', 'keeps a whole independent source', retention],
+      ['split-coupled-source', 'keeps a whole independent source', retention],
       ['rehash-cold-inventory', 'limits cold automatic retirement', coverage],
       ['trust-cold-replacement', 'limits cold automatic retirement', coverage],
       ['renew-unbound-consent', 'does not renew one-off consent', coverage],
@@ -209,7 +215,7 @@ try {
       ['trust-joint-coverage', 'limits cold automatic retirement', coverage],
       ['drop-legacy-selection', 'requires an explicit legacy selection', coverage],
       ['ignore-legacy-intent', 'through Unix retention with a missing or mismatched Session database.*missing-proof', coverage])
-    variants.push(['latest-point-gaps-only', 'across an offline Session import|source gap through omissions', 'storage-recovery-retention.config.mts'])
+    variants.push(['latest-point-gaps-only', 'across an offline Session import|source gap through omissions', retention])
     variants.push(['retain-covered-peer', 'narrows a published supplement', coverage],
       ['drop-native-binding-proof', 'original native bindings through Unix.*match\\)', coverage],
       ['ignore-native-cut-rebind', 'original native bindings through Unix.*newer-native', coverage],

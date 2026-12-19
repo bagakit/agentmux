@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readdir, readFile, realpath, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -63,24 +63,70 @@ afterEach(async () => {
   faults.unreadableDirectory = ''
   for (const owner of owners.splice(0).reverse()) await owner.dispose()
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
-it('keeps the two newest ordinary points by default and reads that policy in a cold maintenance owner', async () => {
+it('keeps only the newest ordinary point by default and reads that policy in a cold maintenance owner', async () => {
   const f = await fixture()
-  expect(await f.owner.retentionInspect()).toEqual({ ordinaryGenerations: 2, defaultOrdinaryGenerations: 2, configuration: 'default' })
+  expect(await f.owner.retentionInspect()).toEqual({ ordinaryGenerations: 1, defaultOrdinaryGenerations: 1, configuration: 'default' })
   const first = await f.capture('first copy')
-  const second = await f.capture('second copy')
+  await f.capture('second copy')
   const third = await f.capture('third copy')
-  expect((await f.owner.list()).map(point => point.generationId)).toEqual([third.generationId, second.generationId])
+  // On rollback the v1 RPC codec requires the old product default
+  // to match its own advertised value. No user confirmation was granted.
+  expect(JSON.parse(await readFile(f.policyPath, 'utf8'))).toMatchObject({ configuration: 'default', ordinaryGenerations: 2 })
+  expect((await f.owner.list()).map(point => point.generationId)).toEqual([third.generationId])
   await expect(f.owner.inspect(first.generationId)).rejects.toMatchObject({ code: 'ENOENT' })
-  await expect(readFile(f.owner.blobPath(recoveryDigest('first copy')))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readdir(join(f.directory, 'objects'))).toEqual([recoveryDigest('third copy')])
   await writeFile(join(f.root, 'semantic-runtime.json'), JSON.stringify({ schema: 'agentmux.semantic-runtime.v1', runtimeId: namespace }), { mode: 0o600 })
   const maintenance = await openAgentMuxStorageRecovery({ stateDirectory: f.root, storePath: join(f.root, 'agent-sessions.json') })
   try {
-    expect(await maintenance.recovery.retentionInspect()).toEqual({ ordinaryGenerations: 2, defaultOrdinaryGenerations: 2, configuration: 'default' })
-    expect((await maintenance.recovery.list()).map(point => point.generationId)).toEqual([third.generationId, second.generationId])
+    expect(await maintenance.recovery.retentionInspect()).toEqual({ ordinaryGenerations: 1, defaultOrdinaryGenerations: 1, configuration: 'default' })
+    expect((await maintenance.recovery.list()).map(point => point.generationId)).toEqual([third.generationId])
+    expect((await maintenance.recovery.inspect(third.generationId)).manifestHash).toBe(third.manifestHash)
   } finally { await maintenance.close() }
+})
+
+it('retires the former default only on a new automatic publication, leaving confirmed windows intact', async () => {
+  const f = await fixture(2)
+  const first = await f.capture('first'), second = await f.capture('second')
+  await f.owner.dispose()
+  const cold = open(f.directory, [f.source])
+  const saved = () => readFile(f.policyPath, 'utf8')
+  const prior = await saved()
+  const before = await stat(f.policyPath, { bigint: true })
+  expect(JSON.parse(prior)).toMatchObject({ configuration: 'default', ordinaryGenerations: 2 })
+  const policy = { ordinaryGenerations: 1, defaultOrdinaryGenerations: 1, configuration: 'default' }
+  expect(await cold.retentionInspect()).toEqual(policy)
+  expect((await cold.retentionPreview(policy)).policy).toEqual(policy)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  cold.start({ automatic: false })
+  await vi.waitFor(() => expect(cold.status().lastGeneration?.generationId).toBe(second.generationId))
+  cold.start()
+  const automatic = async () => {
+    vi.advanceTimersByTime(30_000)
+    expect(cold.status().state).toBe('capturing')
+    return await cold.capture({ changedOnly: true })
+  }
+  expect((await automatic()).generationId).toBe(second.generationId)
+  expect(await saved()).toBe(prior)
+  expect((await cold.list()).map(point => point.generationId)).toEqual([second.generationId, first.generationId])
+
+  await writeFile(f.original, 'third')
+  cold.changed(f.source.id)
+  const third = await automatic()
+  expect(third.gaps).toEqual([])
+  expect(await saved()).toBe(prior)
+  expect(await stat(f.policyPath, { bigint: true })).toMatchObject({ ino: before.ino, mtimeNs: before.mtimeNs })
+  expect((await cold.list()).map(point => point.generationId)).toEqual([third.generationId])
+  expect(await readdir(join(f.directory, 'objects'))).toEqual([recoveryDigest('third')])
+  await cold.retentionApply(await cold.retentionPreview({ ordinaryGenerations: 2 }))
+  await cold.dispose()
+  const next = open(f.directory, [f.source])
+  const fourth = await f.capture('fourth', next)
+  expect((await next.list()).map(point => point.generationId)).toEqual([fourth.generationId, third.generationId])
+  expect(await next.retentionInspect()).toEqual({ ordinaryGenerations: 2, defaultOrdinaryGenerations: 1, configuration: 'confirmed' })
 })
 
 it('reads an inherited window without opening its retained manifests', async () => {
@@ -88,7 +134,7 @@ it('reads an inherited window without opening its retained manifests', async () 
   await unlink(f.policyPath)
   const cold = open(f.directory, [f.source])
   faults.observedManifest = join(f.directory, 'generations', generation.generationId + '.json')
-  const inherited = { ordinaryGenerations: 5, defaultOrdinaryGenerations: 2, configuration: 'existing' }
+  const inherited = { ordinaryGenerations: 5, defaultOrdinaryGenerations: 1, configuration: 'existing' }
   expect(await cold.retentionInspect()).toEqual(inherited)
   expect(await cold.retentionInspect()).toEqual(inherited)
   expect(faults.manifestReads).toBe(0)
@@ -117,7 +163,7 @@ it('preserves existing history and durably applies a confirmed cleanup while ret
   // A pre-upgrade owner had this original manifest but no retention record.
   await unlink(f.policyPath)
   const current = open(f.directory, [f.source])
-  expect(await current.retentionInspect()).toEqual({ ordinaryGenerations: 5, defaultOrdinaryGenerations: 2, configuration: 'existing' })
+  expect(await current.retentionInspect()).toEqual({ ordinaryGenerations: 5, defaultOrdinaryGenerations: 1, configuration: 'existing' })
   const second = await f.capture('remove second', current)
   const third = await f.capture('remove third', current)
   const fourth = await f.capture('retain fourth', current)
@@ -137,14 +183,14 @@ it('preserves existing history and durably applies a confirmed cleanup while ret
   await expect(readFile(f.policyPath)).rejects.toMatchObject({ code: 'ENOENT' })
 
   expect(await current.retentionApply(plan)).toEqual({
-    policy: { ordinaryGenerations: 2, defaultOrdinaryGenerations: 2, configuration: 'confirmed' },
+    policy: { ordinaryGenerations: 2, defaultOrdinaryGenerations: 1, configuration: 'confirmed' },
     removedGenerationIds: [third.generationId, second.generationId],
     reclaimedObjectCount: 2,
     reclaimedBytes: plan.reclaimableBytes
   })
   await expect(readFile(current.blobPath(recoveryDigest('remove second')))).rejects.toMatchObject({ code: 'ENOENT' })
   const cold = open(f.directory, [f.source])
-  expect(await cold.retentionInspect()).toEqual({ ordinaryGenerations: 2, defaultOrdinaryGenerations: 2, configuration: 'confirmed' })
+  expect(await cold.retentionInspect()).toEqual({ ordinaryGenerations: 2, defaultOrdinaryGenerations: 1, configuration: 'confirmed' })
   expect((await cold.inspect(first.generationId)).manifestHash).toBe(first.manifestHash)
   await unlink(f.original)
   expect((await cold.restoreApply(pin.operationId)).state).toBe('complete')
@@ -292,6 +338,9 @@ it('serializes applying a retention plan with a live capture by another owner of
   } finally { release.resolve(); await capture }
   await expect(f.owner.retentionApply(plan)).rejects.toMatchObject({ code: 'RECOVERY_RETENTION_PLAN_STALE' })
   expect(await f.owner.retentionInspect()).toMatchObject({ ordinaryGenerations: 5, configuration: 'default' })
+  expect(await other.retentionInspect()).toEqual({ ordinaryGenerations: 5, defaultOrdinaryGenerations: 5, configuration: 'default' })
+  const receipt = await other.retentionApply(await other.retentionPreview({ ordinaryGenerations: 2 }))
+  expect(receipt.policy).toEqual(await other.retentionInspect())
 })
 
 it('preserves the selected history when the new retention policy loses its directory acknowledgment', async () => {
@@ -315,7 +364,6 @@ it('preserves the selected history when the new retention policy loses its direc
 
 it('keeps capture and restore inspection available while an unreadable retention setting blocks cleanup', async () => {
   const f = await fixture(), original = await f.capture('protected historical data')
-  await f.capture('second')
   const corrupt = 'invalid original setting'
   await writeFile(f.policyPath, corrupt)
   const current = await f.capture('live owner still capturing')

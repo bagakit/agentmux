@@ -140,7 +140,10 @@ const changes: Record<string, Edits | Edits[]> = {
   'lose-concurrent-session-write': { file: 'storage-recovery.ts', edits: [['if (capture.recapture) this.scheduler?.changed(source.id)', '']] },
   'check-automatic-as-explicit': { file: 'storage-snapshot.ts', edits: [['automatic: automaticCapture.getStore() === true', 'automatic: false']] },
   'hash-large-on-host': { file: 'storage-snapshot.ts', edits: [['if ((await file.stat()).size >= 8 * 1024 * 1024)', 'if (false)']] },
-  'backup-default-five': { file: 'storage-recovery.ts', edits: [['const defaultOrdinaryGenerations = 2', 'const defaultOrdinaryGenerations = 5']] },
+  'backup-default-two': { file: 'storage-recovery.ts', edits: [['const defaultOrdinaryGenerations = 1', 'const defaultOrdinaryGenerations = 2']] },
+  'backup-retain-second': { file: 'storage-recovery.ts', edits: [['planRetention(generations, policy.ordinaryGenerations,', 'planRetention(generations, Math.max(2, policy.ordinaryGenerations),']] },
+  'backup-shrink-confirmed': { file: 'storage-recovery.ts', edits: [["configuration === 'default' && ordinaryGenerations === v1DefaultWindow", 'ordinaryGenerations === v1DefaultWindow']] },
+  'backup-break-rollback': { file: 'storage-recovery.ts', edits: [['? v1DefaultWindow : this.defaultRetention', '? this.defaultRetention : this.defaultRetention']] },
   'backup-settings-reads-history': { file: 'storage-recovery.ts', edits: [[
     "(await this.generationInventoryNames()).names.some(name => name.endsWith('.json'))",
     '(await this.retentionEntries()).length > 0'

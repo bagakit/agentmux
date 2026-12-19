@@ -133,7 +133,7 @@ it('observes a real filesystem commit and then settles after its snapshots', asy
   for (let period = 0; period < 3; period++) await vi.advanceTimersByTimeAsync(30_001)
   expect(recovery.status().pending).toBe(false)
   expect(control.snapshots).toEqual([...paths(store), ...paths(store)])
-  expect((await recovery.list()).map(point => point.generationId)).toEqual([updated.generationId, initial.generationId])
+  expect((await recovery.list()).map(point => point.generationId)).toEqual([updated.generationId])
 })
 
 it.each([true, false])('covers an independent commit after the first snapshot with notification %s', async notify => {

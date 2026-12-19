@@ -144,7 +144,7 @@ it.each(['match', 'default', 'missing-proof', 'original', 'witness', 'live', 'be
       return { revision, members, gaps }
     } }
     const open = (provider = native) => {
-      const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original-runtime', [sessionRecoverySource(store), provider])
+      const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original-runtime', [sessionRecoverySource(store), provider], mode === 'default' ? undefined : 2)
       cleanups.push(() => owner.dispose())
       return owner
     }
@@ -218,13 +218,12 @@ it.each(['match', 'default', 'missing-proof', 'original', 'witness', 'live', 'be
     expect(witness.gaps.some(gap => gap.sourceId === 'core.sessions')).toBe(false)
     expect(witness.gaps).toContainEqual(expect.objectContaining({ sourceId: native.id, memberId: 'wanted' }))
     if (mode === 'default') {
-      // The third cut expires the first without a settings change or a manual cleanup.
-      await expect(owner.retentionInspect()).resolves.toMatchObject({ ordinaryGenerations: 2, configuration: 'default' })
-      await expect(owner.inspect(old.generationId)).resolves.toMatchObject({ manifestHash: old.manifestHash })
-      const third = await owner.capture()
+      // The first newer cut already releases the covered peer, keeping only the missing cohort.
+      await expect(owner.retentionInspect()).resolves.toMatchObject({ ordinaryGenerations: 1, configuration: 'default' })
+      await expect(owner.inspect(old.generationId)).rejects.toMatchObject({ code: 'ENOENT' })
       const points = await owner.list()
-      expect(points).toHaveLength(3)
-      const extra = points.find(point => point.generationId !== third.generationId && point.generationId !== witness.generationId)!
+      expect(points).toHaveLength(2)
+      const extra = points.find(point => point.generationId !== witness.generationId)!
       const { manifest } = await owner.readManifest(extra.generationId, true)
       expect(manifest.sources).toHaveLength(1)
       expect(manifest.sources[0]!.members).toEqual(remaining)

@@ -112,7 +112,7 @@ it.runIf(process.platform === 'darwin')('does not share one original’s APFS ex
     }
   }
   let target = f.original
-  const owner = new AgentMuxStorageRecovery(directory, 'original-runtime', [source])
+  const owner = new AgentMuxStorageRecovery(directory, 'original-runtime', [source], 2)
   cleanups.push(() => owner.dispose())
   const first = await owner.capture()
   target = other
@@ -156,7 +156,7 @@ it.runIf(process.platform === 'darwin')('shares the original Provider prefix acr
     hookToken: 'original-token', nativeHandle: { kind: 'provider', providerId: 'grok', sessionId: nativeSessionId, transcriptPath: target } }))
   const native = client.storageRecoverySources().find(source => source.id === 'provider.native')!
   const directory = join(root, 'recovery'), namespace = 'original-runtime'
-  const owner = new AgentMuxStorageRecovery(directory, namespace, [native])
+  const owner = new AgentMuxStorageRecovery(directory, namespace, [native], 2)
   cleanups.push(() => owner.dispose())
   const socketPath = join(root, 'backup.sock'), server = new AgentMuxControlServer({ socketPath, storageRecovery: owner })
   await server.start(); cleanups.push(() => server.stop())
@@ -495,12 +495,12 @@ describe.runIf(process.platform === 'darwin')('automatic Provider storage', () =
     await fixture.owner.dispose()
     const directory = fixture.owner.directory
     const source = { id: 'provider.native', capture: async () => ({ members: [], revision: 'retired', gaps: [] }) }
-    const writer = new AgentMuxStorageRecovery(directory, fixture.owner.namespace, [source])
+    const writer = new AgentMuxStorageRecovery(directory, fixture.owner.namespace, [source], 2)
     vi.advanceTimersByTime(1)
     const latest = await writer.capture()
     await writer.dispose()
     if (mode === 'corrupt') await writeFile(path, Buffer.alloc(history.length, 42))
-    const cold = new AgentMuxStorageRecovery(directory, fixture.owner.namespace, [source])
+    const cold = new AgentMuxStorageRecovery(directory, fixture.owner.namespace, [source], 2)
     cleanups.push(() => cold.dispose())
     const reads = vi.spyOn(await import('../src/storage-snapshot.js'), 'hashRecoveryFile')
     cleanups.push(async () => { reads.mockRestore() })
@@ -564,7 +564,7 @@ describe.runIf(process.platform === 'darwin')('automatic Provider storage', () =
       const revision = recoveryDigest(await readFile(file))
       return { members: [{ id: 'database', target, file, revision, kind: 'session-database' as const, capturedAt: Date.now() }], revision, gaps: [] }
     }
-    const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'session-owner', [{ id: 'core.sessions', capture: archive }])
+    const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'session-owner', [{ id: 'core.sessions', capture: archive }], 2)
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
     cleanups.push(async () => { await owner.dispose(); vi.useRealTimers() })
     const cut = async () => {
