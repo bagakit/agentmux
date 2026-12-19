@@ -27,7 +27,9 @@ type Claim = ({ threadId: string; conversationId?: never; persistent?: true } |
 type SubmissionStart = { state: 'started'; claim: Claim } | { state: 'lost' }
 type ThreadInput = ContinuousProgressInputReference['inputKey']
 type SubmittedThread = { threadId: string | null; agentSessionId: string; inputKey?: ThreadInput }
+type InputPreparation = ReturnType<ReturnType<typeof createInputPreparations>['begin']>
 type ThreadOccurrence = MoteWorkOccurrence & {
+  preparation?: InputPreparation
   inputEpoch?: string
   previous?: MoteWorkPublication
   recheck?: 'pending' | 'overdue'
@@ -514,7 +516,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       }
       return occurrenceOf(outcome?.state === 'accepted' ? confirm(scheduleId, occurrenceAt, claim, outcome.accepted) : claim)
     },
-    async dispatch(preparation: ReturnType<typeof preparations.begin>, ...args: DispatchArguments
+    async dispatch(preparation: InputPreparation, ...args: DispatchArguments
     ): Promise<Omit<MoteWorkPublication, 'operationId' | 'occurrenceAt'> | { advance: 'unprepared' | 'retired' }> {
       const [work, body, tick, assertCurrent, report, expectedPath, authorizeNewInput, originalSessionId, agentId, verifySession, beforeSubmit] = args
       let recipient: Awaited<ReturnType<typeof currentRecipient>> | undefined
@@ -886,7 +888,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch, owne
       // Schedule and Hook checks have separate lifetimes. Serialize from lookup through
       // receipt at their common destination, rechecking every caller after queueing.
       const id = conversationKey(work, tick.scheduleId, tick.occurrenceAt)
-      return serialize(id, () => prepare(dispatch => dispatch(...args)))
+      return serialize(id, () => tick.preparation ? owner.dispatch(tick.preparation, ...args) : prepare(dispatch => dispatch(...args)))
     }
   }
 }

@@ -317,7 +317,7 @@ export class ContinuousProgressLoopManager {
   private readonly initialDeliveries = new Map<string, AbortController>()
   private readonly activations = new Map<string, Set<AbortController>>()
   private readonly activeDeliveries = new Map<string, ActiveDelivery>()
-  private readonly progressPreparations = createInputPreparations()
+  private readonly inputPreparations = createInputPreparations()
   private readonly adoptingDefinitions = new Set<string>()
   /** This Host will not dispatch either generation while its exact write is unknown. */
   private readonly unconfirmedArrangementWrites = new Map<string, PendingArrangementWrite>()
@@ -877,7 +877,7 @@ export class ContinuousProgressLoopManager {
     const heartbeats: string[] = []
     if (target.hostId === 'local' && run) {
       this.moteThreads?.yieldToInput(target.agentSessionId, run)
-      this.progressPreparations.yieldToInput(target.agentSessionId, run)
+      this.inputPreparations.yieldToInput(target.agentSessionId, run)
     }
     for (const loop of this.list(target)) {
       if (loop.status !== 'active' || loop.threadSpace || loop.moteWork?.kind === 'internal') continue
@@ -2124,6 +2124,10 @@ export class ContinuousProgressLoopManager {
       const reconciling = hasHeldLoopInput(selected) || selected.status === 'paused' && !initial
       const target = reconciling ? undefined : this.contentionTarget(selected)
       const delivery: ActiveDelivery = { controller, inputStarted: selected.pendingCompletion !== undefined }
+      // The first occurrence save and any subscription or identity lookup can
+      // race manual input. Bind only once the Thread knows its receiving Run.
+      if (!reconciling && this.moteThreads && (selected.threadSpace || selected.moteWork?.kind === 'internal'))
+        delivery.preparation = this.inputPreparations.begin()
       this.activeDeliveries.set(selected.loopId, delivery)
       const run = async () => {
         if (reconciling) {
@@ -2183,7 +2187,7 @@ export class ContinuousProgressLoopManager {
   private async resolveProgressExecution(loop: ContinuousProgressLoop, checkAt: number, delivery: ActiveDelivery): Promise<ContinuousProgressLoop | null> {
     const { loopId } = loop
     const { signal } = delivery.controller
-    delivery.preparation = this.progressPreparations.begin(delivery.controller)
+    delivery.preparation = this.inputPreparations.begin(delivery.controller)
     const preparingCurrent = () => this.running && !signal.aborted && isDeepStrictEqual(this.scheduler.get(loopId), loop)
     let current: Awaited<ReturnType<ContinuousProgressLoopManager['currentAutomationExecution']>>
     try {
@@ -2539,7 +2543,7 @@ export class ContinuousProgressLoopManager {
   }
 
   private async runMoteWork(loop: ContinuousProgressLoop, work: NonNullable<ContinuousProgressLoop['moteWork']> | WorkspaceScheduleThread,
-    checkAt: number, delivery: { controller: AbortController; inputStarted: boolean }): Promise<void> {
+    checkAt: number, delivery: ActiveDelivery): Promise<void> {
     const { loopId, nextCheckAt: occurrenceAt } = loop
     const internal = work.kind === 'internal' || work.kind === 'workspace'
     const owner = this.moteWorkOwner
@@ -2593,6 +2597,7 @@ export class ContinuousProgressLoopManager {
         const original = this.require(loopId)
         const result = await threads!.dispatch(work, prompt, {
           ...occurrence, ...optionalInputEpoch(loop.inputEpoch),
+          ...(delivery.preparation && { preparation: delivery.preparation }),
           ...(original.pendingCompletion?.threadInput !== undefined && { threadInput: original.pendingCompletion.threadInput }),
           checkpoint: async (threadInput, action) => {
             if (action === 'release') {
