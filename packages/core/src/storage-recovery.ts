@@ -167,7 +167,13 @@ export class AgentMuxStorageRecovery {
   private async runCapture(changedOnly: boolean, automatic: boolean): Promise<RecoveryGeneration> {
     if (this.disposed) throw new AgentMuxError('The recovery owner has closed. Retry at the original owner.', 'STORAGE_RECOVERY_BUSY')
     if (!changedOnly) this.optimizing?.abort()
-    if (this.capturing) { const all = this.activeAllSources, result = await this.capturing; return !changedOnly && !all ? await this.capture() : result }
+    if (this.capturing) {
+      if (changedOnly || this.activeAllSources) return await this.capturing
+      // A background cut can yield to the foreground reserve. Its result
+      // cannot satisfy or reject a queued explicit request for all sources.
+      await this.capturing.catch(() => {})
+      return await this.capture()
+    }
     const scheduler = this.scheduler
     const selected = scheduler?.begin(changedOnly && !!this.latest, automatic)
     this.activeAllSources = !automatic && selected === undefined
@@ -182,7 +188,7 @@ export class AgentMuxStorageRecovery {
       return result
     } catch (error) {
       this.failure = issueCode(error)
-      if (scheduler === this.scheduler) scheduler?.failed(selected)
+      if (scheduler === this.scheduler) scheduler?.failed(selected, costs, !!this.latest)
       throw error
     } finally {
       this.capturing = undefined

@@ -6,6 +6,7 @@ import { once } from 'node:events'
 import { Worker } from 'node:worker_threads'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
 import { AgentMuxError } from './errors.js'
+import { backgroundWriteReserveBytes } from './background-resource-pressure.js'
 import { mintObjectId } from './object-id.js'
 import { cloneNativeFile, nativeDataGeneration } from './native-file-clone.js'
 
@@ -172,10 +173,14 @@ export async function snapshotRecoveryFile(source: string, destination: string):
   }
 }
 
-function requireRecoveryHeadroom(volume: { bavail: bigint; bsize: bigint }, bytes: bigint): void {
+function recoveryReserve(): bigint {
+  return automaticCapture.getStore() ? backgroundWriteReserveBytes : 64n * 1024n * 1024n
+}
+
+function requireRecoveryHeadroom(volume: { bavail: bigint; bsize: bigint }, bytes: bigint, reserve = recoveryReserve()): void {
   // Maintenance yields its own capture before consuming ordinary write headroom.
   // It never gates the original Store, input or healthy Runtime.
-  if (volume.bavail * volume.bsize - bytes < 64n * 1024n * 1024n) throw new AgentMuxError('Recovery capture has insufficient write headroom. Original work remains available.', 'RECOVERY_SPACE_UNAVAILABLE')
+  if (volume.bavail * volume.bsize - bytes < reserve) throw new AgentMuxError('Recovery capture has insufficient write headroom. Original work remains available.', 'RECOVERY_SPACE_UNAVAILABLE')
 }
 
 export async function requireRecoverySpace(directory: string, bytes: bigint): Promise<void> {
@@ -206,6 +211,9 @@ export async function verifyRecoverySqlite(file: string, verifyOwner: () => Prom
   await verifyOwner()
   if (stamp(before) !== stamp(await lstat(file, { bigint: true })))
     throw new AgentMuxError('The SQLite recovery copy changed during verification.', 'RECOVERY_SOURCE_CHANGED')
+  // quick_check may take minutes on a large clone. Yield this candidate
+  // before hashing or publishing it if foreground work used the reserve.
+  await requireRecoverySpace(dirname(file), 0n)
 }
 
 /** The original live SQLite connection, never a file name or a reopened snapshot. */
@@ -277,7 +285,9 @@ export async function backupRecoverySqlite(db: RecoverySqliteSource, destination
     const pageSize = BigInt(Number(db.prepare('PRAGMA page_size').get()!.page_size))
     const bytes = pageSize * BigInt(Number(db.prepare('PRAGMA page_count').get()!.page_count))
     const initial = await statfs(directory, { bigint: true })
-    requireRecoveryHeadroom(initial, bytes)
+    // Bind the same reserve to native progress callbacks and the final check.
+    const reserve = recoveryReserve()
+    requireRecoveryHeadroom(initial, bytes, reserve)
     // Reserve room for another interval of concurrent writes on this
     // volume. Subtract our allocated blocks, not the logical SQLite length.
     const initialFree = initial.bavail * initial.bsize
@@ -286,7 +296,7 @@ export async function backupRecoverySqlite(db: RecoverySqliteSource, destination
       const volume = statfsSync(directory, { bigint: true })
       const consumed = initialFree - volume.bavail * volume.bsize - allocated
       const remaining = total > allocated ? total - allocated : 0n
-      requireRecoveryHeadroom(volume, remaining + (consumed > 0n ? consumed : 0n))
+      requireRecoveryHeadroom(volume, remaining + (consumed > 0n ? consumed : 0n), reserve)
     }
     const target = await open(destination, 'wx', 0o600)
     created = true

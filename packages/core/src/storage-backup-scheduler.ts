@@ -2,9 +2,13 @@ import { issueCode, providerSource, sessionSource, type RecoveryGap, type Recove
 
 const captureDelay = 30_000
 const maximumRetryDelay = 300_000
-// Fast clones and cached reads still feed the entire history through the digest.
-// Pace repeated automatic cuts toward 1 MiB/s within the existing delay bounds.
+// A clone still feeds its entire history through the digest. Keep the
+// ordinary 1 MiB/s window, but do not let the retry ceiling make multi-GiB
+// reads effectively unmetered. Use the SQLite copy budget (4 MiB/s) for
+// that tail, with a bounded catch-up even under continuous writes.
 const digestBytesPerSecond = 1024 * 1024
+const largeDigestBytesPerSecond = 4 * digestBytesPerSecond
+const maximumDigestDelay = 30 * 60_000
 export const digestPacedSources: readonly string[] = [providerSource, sessionSource, 'core.message-intents']
 export type CaptureCost = { elapsedMs: number; hashedBytes: number }
 // A busy SQLite writer may rewind an entire online copy. After repeated
@@ -18,9 +22,17 @@ const retryableCaptureIssues = new Set([
 type CaptureRetry = { due: number; delay: number }
 type CaptureSchedule = CaptureRetry | { due: number; cooldown: number }
 type Subscription = { stop: RecoverySubscription; attempt?: object }
+function digestDelay(id: string, bytes: number): number {
+  if (!digestPacedSources.includes(id)) return 0
+  const ordinary = Math.min(bytes * 1000 / digestBytesPerSecond, maximumRetryDelay)
+  const largeDelay = bytes * 1000 / largeDigestBytesPerSecond
+  return Math.max(ordinary, Math.min(largeDelay, maximumDigestDelay))
+}
 function deferCaptureRetry(previous?: CaptureSchedule, maximum = maximumRetryDelay, cost = 0): CaptureRetry {
+  // Backoff and the cost already paid have separate bounds. A failed
+  // publication cannot make a completed read free or raise the retry cap.
   const delay = Math.min(maximum, Math.max(cost, previous && 'delay' in previous ? previous.delay * 2 : captureDelay))
-  return { delay, due: performance.now() + delay }
+  return { delay, due: performance.now() + Math.max(delay, cost) }
 }
 
 /**
@@ -93,7 +105,9 @@ export class BackupScheduler {
     const first = own.due < peer.due ? own : peer
     const last = first === own ? peer : own
     if (first.due + first.cooldown <= last.due) return own.due
-    // Neither cut can be pushed beyond its original maximum retry window.
+    // Never advance a multi-GiB read to meet a cheaper peer's retry limit.
+    // The first source waits less than one extra interval to align their cuts.
+    if (first.cooldown > maximumRetryDelay || last.cooldown > maximumRetryDelay) return last.due
     return Math.min(last.due, first.due - first.cooldown + maximumRetryDelay)
   }
 
@@ -147,24 +161,32 @@ export class BackupScheduler {
     }
     for (const id of selected ?? this.sources.keys()) {
       const { elapsedMs = 0, hashedBytes = 0 } = costs.get(id) ?? {}
-      const digestDelay = digestPacedSources.includes(id) ? Math.min(hashedBytes * 1000 / digestBytesPerSecond, maximumRetryDelay) : 0
-      const cost = Math.max(elapsedMs, digestDelay)
+      const elapsed = Math.min(elapsedMs, resourceGaps.get(id) ?? maximumRetryDelay)
+      const cost = Math.max(elapsed, digestDelay(id, hashedBytes))
       if (resourceGaps.has(id)) {
         this.sourceSchedule.set(id, deferCaptureRetry(this.sourceSchedule.get(id), resourceGaps.get(id), cost))
         this.dirtySources.add(id)
       } else {
-        // Allow an expensive owner to rest for up to one retry window.
         // Never schedule work solely because a cooldown has elapsed.
-        const cooldown = Math.min(cost, maximumRetryDelay)
+        const cooldown = cost
         if (cooldown > captureDelay) this.sourceSchedule.set(id, { cooldown, due: performance.now() + cooldown })
         else this.sourceSchedule.delete(id)
       }
     }
   }
 
-  failed(selected: ReadonlySet<string> | undefined): void {
-    this.ownerRetry = deferCaptureRetry(this.ownerRetry)
-    for (const id of selected ?? this.sources.keys()) this.dirtySources.add(id)
+  failed(selected: ReadonlySet<string> | undefined, costs: ReadonlyMap<string, CaptureCost>, hasBaseline: boolean): void {
+    let ownerCost = 0
+    for (const id of selected ?? this.sources.keys()) {
+      this.dirtySources.add(id)
+      const cost = digestDelay(id, costs.get(id)?.hashedBytes ?? 0)
+      // Without a baseline the next attempt has to capture every owner.
+      // Otherwise only the source that paid for the read needs to wait.
+      if (!hasBaseline) ownerCost = Math.max(ownerCost, cost)
+      else if (cost > captureDelay)
+        this.sourceSchedule.set(id, deferCaptureRetry(this.sourceSchedule.get(id), maximumRetryDelay, cost))
+    }
+    this.ownerRetry = deferCaptureRetry(this.ownerRetry, maximumRetryDelay, ownerCost)
   }
 
   finish(): void {
