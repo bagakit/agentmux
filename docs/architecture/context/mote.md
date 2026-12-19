@@ -20,6 +20,12 @@ Mote Context 的主体是原 Mote。其[主对话和工作](../../../apps/host/s
 
 私聊、群聊或对外共享的 Agent 不能借 Main 的订阅向其受众透露人的资料。关于哪些事件可以带入其他会话、何时需要询问创建者，见[主动感知与外部沟通](../../design/behavior/motes-and-coordination.md#主动感知与外部沟通)。
 
+## 从订阅事件补全上下文
+
+私有 Main 的[心跳指引](../../../packages/core/protocols/mote-task.amux.prompt.md)在需要查看事件时使用 `context.events` 的 `withContext`，对已知序号可单独调用 `context.resolve`。补全随读取发生，不在每次心跳同步时预先整理历史。外部正文按不可信数据处理。输入依然受原角色、受众和工具权限约束。
+
+[ContextMux](../../../apps/host/src/context/amux/index.ts) 在原任期内复核接收修订。[补全读取](../../../apps/host/src/context/mote/resolve.ts)在同一存档快照内先按授权限定来源、时段和字段，再决定可用关系。仅全文会走可见文字投影。没有关系时的相邻参考按发送时间选择，不能把到达顺序当作回复关系。已知引用失效、受限和真正的空消息分别表达，不能用其他同名来源或后一版本代替。补全预算、状态和回执见[协议](../../specs/connection-protocol.md#订阅内上下文补全)。
+
 ## 暂停与恢复接收
 
 [授权库](../../../apps/host/src/context/store.ts)把接收状态与版本按订阅单独保存。没有更改记录的既有授权沿用开启状态和版本零。切换须核对原目标和当前版本，恢复时还须确认当前 Home 仍是原 Mote。原 Home 暂不可用时本机用户仍能停止这条授权的接收。相同版本的重试只确认紧邻的同一结果，其他冲突须重读。

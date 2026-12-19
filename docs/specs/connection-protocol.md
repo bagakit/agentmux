@@ -91,6 +91,14 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 - `context.resource` 要求来源仍启用并保留全文。传原 `source, sequence, resourceId`，资源须在当前全文记录内，不接受 URL 或路径。默认用原账号取原件（最多 8 MiB），响应回显身份并返回 `mimeType, base64`。
 - `canPreviewImages:true` 时可加 `purpose:"preview"`，只接受明确的图片部件。回显用途，预览最多 256 KiB。命中[本机缓存](../architecture/context/human.md#个人资料与图片缓存)也核对读取资格，未命中可向原平台取图。Mote 订阅无权调用。
 
+### 跨会话查已存消息
+
+仅本人可用 `context.search` 或 `amux context search --input`。`sources` 明确给 `"all"` 或一至八个互异的个人来源，`text` 为大小写不敏感的字面关键词。`sender` 按原署名或 ID 匹配，`senderId` 限单来源精确匹配，两者互斥。日期 `range` 按发送时间左闭右开。`media` 可选 `image`、`file`、`audio`、`video`、`link`。`limit` 默认 10，最多 20。
+
+`items` 按发送时间和本机序号倒序。每项的 `ref` 保留 `source` 和 `sequence`。`field` 区分正文、链接地址和发言人，`snippet` 内的 `start` 和 `length` 用 UTF-16 代码单元表示。`mediaCount` 统计正文里的媒体出现次数。只查当前版本可读内容，不取媒体字节。同名、同文或相近时间均不足以合并两个来源。
+
+`sourceCount` 给出来源覆盖，`checked` 给出本次检查的候选数。每次最多检查 100 条。`next` 非空时，即使空页也能将其原样传给 `cursor` 继续；仅 `null` 表示查完。游标只用于原查询的当前存档。来源或内容变化导致游标失效时，从原条件重新查询。定位使用 [history 的 anchor](#查阅单一来源)。
+
 ### 跨来源查入库变化
 
 [context.query](../../packages/core/src/context/query.ts) 选择 1 至 8 个不同来源，按原时间范围、提及引用、直接回复目标或话题 ID 过滤，默认摘要。没有正文关键词参数。[Desktop 存档检索](../design/behavior/settings-and-observation.md#在哪里查找)使用单来源历史与点读。
@@ -107,6 +115,14 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 - **读哪份存档。** 默认只看共享采集的内容。指定 `scope.range` 只看原时间落在该区间的本机存档，包含个人采集。`context.sync` 对区间授权只返回当前视图。实时订阅每次同步一页，认证后、读取前复核原授权。失败保留原进度并报告 `issue`，失败的续页可在支持时用 `restartWindow:true` 重开原窗口。心跳与手动同步共用此路径，异步采集可能晚于本轮读取，不更改已冻结的提示。
 - **谁能读。** Agent 须确认原 Session 凭据、当前私有 Main、原资源、内部成员与外部受众，且授权正在接收。Bot 绑定和资料分享不能代替。对 Main，`context.profile` 只提供 [About Me](../design/behavior/settings-and-observation.md#个人账号与来源) 允许共享的文字。
 - **已阅位置。** `context.events` 默认从该订阅已阅位置之后列预览，`context.read` 按当前序号点读。仅 `context.review` 用原范围内有效序号单调推进这条订阅。撤销保留本机记录与回执。
+
+### 订阅内上下文补全
+
+只有授权正在接收时的本地私有 Main 才能读取。`context.resolve`（`amux context resolve --input`）接收 `{subscriptionId,sequence}`。向 `context.events` 传 `withContext:true` 会在同一读取内为本页每项自动补全，`contexts` 与 `events` 按下标一一对应。省略时不补读。只用当次授权，不接受调用者指定来源、读级别或时段。Hook 执行者仍使用原批次的 `automation.hit`。
+
+每份结果绑定原授权、原来源和序号，`read` 是当前读级别。`items` 至多五项，依次提供锚点 `anchor`、直接父消息 `parent`、可确认的根 `root` 与同话题 `topic`。没有明确关系时才能补充按发送时间相邻的 `neighbor`。后四类只用于全文授权。`metadata` 与 `summary` 只给锚点，受限摘要沿用原订阅规则。每项保留可核对的序号、发送时间、发送者 ID、类型和状态。`available` 才带可读文字，允许真实空文本。`withheld`、`metadata`、`withdrawn`、`unavailable` 不携带正文或媒体。
+
+每份最多 4096 个 UTF-16 代码单元正文及八个可见媒体说明。`truncated` 指明片段截短，`incomplete` 表明有缺口。授权外对象不返回标识、计数或属性。只在本机读取，不提供本人资料、媒体字节或下载能力，不改变已阅、批准、发送、披露或路由。权限、版本或任期失效后不能沿用旧回执。
 
 ### 按授权管理接收
 
