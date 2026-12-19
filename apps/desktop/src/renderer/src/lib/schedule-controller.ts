@@ -382,9 +382,10 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     const request: ScheduleRequest = 'definition' in previous
       ? { action: 'subscribe', params: previous } : { action: 'create', params: previous }
     const { schedule } = await api.schedule.inspect({ operationId: previous.operationId })
-    if (!isCurrent() || !retained()) return
+    if (!retained()) return
     if (!schedule || !requestMatches(request, schedule)) return 'The original save is still unconfirmed. No request was repeated.'
-    accept(schedule)
+    for (const changed of scheduleChanges) changed()
+    if (isCurrent()) accept(schedule)
     return 'The Host has a matching arrangement. No request was repeated.'
   }
   async function inspect() {
@@ -399,10 +400,13 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
         ? scheduleMatchesCreation(receipt.schedule, request.params)
         : request.action === 'subscribe' ? scheduleMatchesSubscription(receipt.schedule, request.params)
           : receipt.schedule.loopId === request.params.scheduleId)
+      const matched = sameIdentity && (request.action === 'editOccurrence'
+        ? scheduleMatchesOccurrenceEdit(receipt.occurrenceEdit, request.params) : requestMatches(request, receipt.schedule!))
+      if (matched) for (const changed of scheduleChanges) changed()
       if (sameIdentity && isCurrent()) accept(receipt.schedule!)
-      if (sameIdentity && request.action === 'editOccurrence' && scheduleMatchesOccurrenceEdit(receipt.occurrenceEdit, request.params)) {
+      if (matched && request.action === 'editOccurrence') {
         setError('The original edit was recorded. The current arrangement is shown. Retry to confirm the original save.')
-      } else setError(sameIdentity && requestMatches(request, receipt.schedule!)
+      } else setError(matched
         ? 'The Host now shows the requested state. The original save receipt is still unconfirmed; retry retains the same operation.'
         : 'The original operation is still unconfirmed. Its request and saved arrangement are kept.')
     } catch (failure) { if (flight.current === token) setError(presentError(failure)) }
