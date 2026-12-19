@@ -134,7 +134,9 @@ async function run(name, mutant, expected = []) {
   await writeFile(resolve(directory, 'run.log'), stdout + stderr)
   const report = await json(resolve(directory, 'vitest.json'))
   const files = report.testResults.filter(file => file.name.endsWith(test)); assert.equal(files.length, 1, 'actual owning 文件非空唯一')
-  const assertions = files[0].assertionResults; assert.equal(assertions.length, 6, 'setup/collection 不能代签六个实际 owning cases')
+  const assertions = files[0].assertionResults
+  assert.ok(assertions.length > 0, 'Performance interaction tests must run')
+  assert.equal(assertions.length, report.numTotalTests, 'Only the owning suite may contribute cases')
   const loaded = (await readFile(resolve(directory, 'loaded-source.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
   assert.ok(loaded.length > 0)
   const inputs = Object.fromEntries(loaded.map(value => [value.path, value.originalSHA256]))
@@ -153,14 +155,21 @@ async function run(name, mutant, expected = []) {
     }
   } else {
     assert.equal(exitCode, 0, ("actual owning GREEN 必须成立，见 " + (directory) + _hygiene_fixturePath("run.log"))); assert.equal(report.numFailedTests, 0)
+    assert.ok(assertions.every(value => value.status === 'passed'), 'Every collected Performance case must pass')
     const cost = (await readFile(resolve(directory, 'cost.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
     assert.equal(cost.length, 1); assert.equal(cost[0].sessionCount, 128); assert.equal(cost[0].hostCount, 8)
-    for (const scope of ['closed', 'open', 'afterClose']) { assert.ok(cost[0][scope].app >= 6); assert.equal(cost[0][scope].panel, 0); assert.equal(cost[0][scope].visits, 0) }
+    for (const scope of ['closed', 'open', 'afterClose']) {
+      assert.equal(cost[0][scope].app, 0)
+      assert.equal(cost[0][scope].panel, 0)
+      assert.equal(cost[0][scope].visits, 0)
+    }
+    assert.equal(cost[0].related.visits, cost[0].sessionCount)
+    assert.ok(cost[0].related.overview > 0, 'A related Session update reaches the visible Run list')
     if (name === 'restored') assert.deepEqual(consumedNow, consumed, 'exact restore 实际 consumed 字节相同')
   }
   results.push({ name, mutant, exitCode, collected: assertions.length, owningAssertions: assertions.map(value => ({ title: value.fullName, status: value.status, failureMessages: value.failureMessages })),
     loadedSHA256: sha(await readFile(resolve(directory, 'loaded-source.jsonl'))), reportSHA256: sha(await readFile(resolve(directory, 'vitest.json'))) })
-  console.log(`${name}: ${expected.length ? 'specific AssertionRED' : 'GREEN'}，6 actual owning cases`)
+  console.log(`${name}: ${expected.length ? 'specific AssertionRED' : 'GREEN'}，${assertions.length} actual owning cases`)
 }
 
 try {
@@ -173,10 +182,14 @@ try {
       await run('consumption', 'consumption', [['通过 actual App Settings', '实际 Toolkit 观察 consumer 非空', hook]])
       await run('release', 'release', [['同步跨桥 handle', 'Opening observation handle is immediately disposed after close', hook]])
       await run('focus', 'focus', [['实际 Prompt textarea', 'Hover preserves the original input focus', component + 'PerformancePopover.tsx']])
-      await run('age', 'age', [['source 自身年龄', 'Source age uses its last successful reading', component + 'PerformanceOverview.tsx'],
-        ['selected Run 来源时间', 'Cached available source must not append a duplicate point after the gap', component + 'PerformanceOverview.tsx'],
-        ['source 自身年龄', 'Pausing this UI leaves an App gap even while another consumer continues', component + 'PerformanceOverview.tsx'],
-        ['source 自身年龄', 'App source watermark must remain independent from the envelope gap time', component + 'PerformanceOverview.tsx']])
+      const resources = component + 'PerformanceResourceDetails.tsx'
+      const trend = component + 'use-performance-app-trend.ts'
+      await run('age', 'age', [
+        ['source 自身年龄', 'Source age uses its last successful reading', resources],
+        ['selected Run 来源时间', 'Cached available source must not append a duplicate point after the gap', resources],
+        ['source 自身年龄', 'Pause must break the line even while another consumer continues', trend],
+        ['source 自身年龄', 'A fresh App sample follows the gap', trend]
+      ])
       await run('placement', 'placement', [['通过 actual App Settings', 'Settings remains in the left navigation', productPaths[1]]])
       await run('restored', 'baseline')
     } else if (mode === '--placement') {

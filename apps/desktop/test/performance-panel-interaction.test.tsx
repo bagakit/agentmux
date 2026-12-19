@@ -82,7 +82,8 @@ async function expectFreshReadingAfterGap(chart: SVGSVGElement, value: string) {
   const detail = document.getElementById(chart.getAttribute('aria-describedby')!)!
   for (const [key, expected] of [['End', value], ['ArrowLeft', 'Unavailable']] as const) {
     await act(async () => { chart.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })) })
-    expect.soft(node('span', detail).textContent).toBe(expected)
+    expect.soft(node('span', detail).textContent, key === 'End'
+      ? 'A fresh App sample follows the gap' : 'The preceding gap remains unavailable').toBe(expected)
   }
 }
 
