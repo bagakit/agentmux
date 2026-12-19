@@ -40,7 +40,9 @@ it('recovers Host Context after an asynchronous watch failure without restarting
     expect(sibling.subscribe).toHaveBeenCalledTimes(1)
     writeFileSync(join(directory, 'user-context.sqlite.sqlite-identity'), 'written after recovery')
     await vi.waitFor(() => expect(recovery.status().pending).toBe(true))
-    expect(await recovery.capture({ changedOnly: true })).toMatchObject({ gaps: [], memberCount: 1 })
+    expect(await recovery.capture({ changedOnly: true })).toMatchObject({
+      gaps: [{ sourceId: 'host.context', memberId: 'user-context.sqlite', code: 'RECOVERY_SOURCE_MEMBER_MISSING' }], memberCount: 1
+    })
   } finally {
     await recovery.dispose()
     watches.clear()

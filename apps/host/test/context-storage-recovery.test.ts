@@ -1,4 +1,7 @@
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, StatementSync } from 'node:sqlite'
+import * as fs from 'node:fs'
+import * as fsp from 'node:fs/promises'
+import { AgentMuxStorageRecovery } from '@agentmux/core/storage-recovery'
 import { mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +13,9 @@ import { createHostContextStorageRecoverySource } from '../src/context/storage-r
 import { ContextMux } from '../src/context/amux/index.js'
 import { HookRunner } from '../src/automation-hook-runner.js'
 import { scopeKey } from '../src/automation-hook-journal.js'
+
+vi.mock('node:fs/promises', async original => ({ ...await original<typeof import('node:fs/promises')>() }))
+vi.mock('node:fs', async original => ({ ...await original<typeof import('node:fs')>() }))
 
 const source = { adapterId: 'synthetic', accountId: 'person', channelId: 'room' }
 const target = { spaceId: 'mote', zoneId: 'home', expectedResource: { hostId: 'local', workspaceId: 'homes', workspacePath: '/synthetic' } }
@@ -70,6 +76,331 @@ it('refuses an initialized database when its external identity file is missing',
   database.close()
 })
 
+function interruptCreation(path: string) {
+  const publication = vi.spyOn(fs, 'linkSync').mockImplementationOnce(() => { throw Error('publication interrupted') })
+  try { expect(() => new ContextStore(path).inspectStorage()).toThrow('publication interrupted') }
+  finally { publication.mockRestore() }
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    expect(db.prepare('SELECT name FROM sqlite_schema').all()).toEqual([{ name: 'context_creation' }])
+    const identity = db.prepare('SELECT incarnation FROM context_creation').get()?.incarnation
+    expect(identity).toMatch(/^[a-f0-9]{32}$/u)
+    return String(identity)
+  } finally { db.close() }
+}
+
+it('continues the original creation after failed publication and directory sync without trusting staging bytes', () => {
+  const directory = root(), path = join(directory, 'user-context.sqlite')
+  const identity = interruptCreation(path)
+  const target = path + '.sqlite-identity'
+  writeFileSync(`${target}.${identity}.creating`, 'stale bytes')
+  const sync = vi.spyOn(fs, 'fsyncSync').mockImplementationOnce(() => { throw Error('directory sync interrupted') })
+  try {
+    expect(() => new ContextStore(path).inspectStorage()).toThrow('directory sync interrupted')
+    expect(readFileSync(target, 'utf8').trim()).toBe(identity)
+    const resumed = new ContextStore(path)
+    try { expect(resumed.sources.configure({ source, enabled: true, retention: 'full' }).enabled).toBe(true) }
+    finally { resumed.close() }
+    expect(sync).toHaveBeenCalledTimes(2)
+  } finally { sync.mockRestore() }
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    expect(db.prepare('SELECT incarnation FROM context_identity').all()).toEqual([{ incarnation: identity }])
+    expect(db.prepare('SELECT source FROM personal_sources').all()).toEqual([{ source: JSON.stringify(source) }])
+    expect(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='context_creation'").get()).toBeUndefined()
+  } finally { db.close() }
+  expect(fs.readdirSync(directory).sort()).toEqual(['user-context.sqlite', 'user-context.sqlite.sqlite-identity'])
+})
+
+it('cannot resume a copied creation, a conflicting sidecar or an intent mixed with business tables', () => {
+  const directory = root(), path = join(directory, 'user-context.sqlite')
+  interruptCreation(path)
+  const copy = join(directory, 'copy.sqlite')
+  fs.copyFileSync(path, copy)
+  expect(() => new ContextStore(copy).inspectStorage()).toThrow(/identity/i)
+  expect(fs.existsSync(copy + '.sqlite-identity')).toBe(false)
+
+  writeFileSync(path + '.sqlite-identity', 'somebody_else')
+  expect(() => new ContextStore(path).inspectStorage()).toThrow(/identity/i)
+  expect(readFileSync(path + '.sqlite-identity', 'utf8')).toBe('somebody_else')
+  rmSync(path + '.sqlite-identity')
+  const mixed = new DatabaseSync(path)
+  try { mixed.exec('CREATE TABLE channels(source TEXT PRIMARY KEY)') } finally { mixed.close() }
+  expect(() => new ContextStore(path).inspectStorage()).toThrow(/identity/i)
+  expect(fs.existsSync(path + '.sqlite-identity')).toBe(false)
+})
+
+it('refuses a staging file presented as the published identity through a symlink', () => {
+  const path = join(root(), 'user-context.sqlite'), file = path + '.sqlite-identity'
+  const identity = interruptCreation(path), stage = `${file}.${identity}.creating`
+  writeFileSync(stage, identity)
+  fs.symlinkSync(stage, file)
+  expect(() => new ContextStore(path).inspectStorage()).toThrow(/identity/i)
+  expect(readFileSync(file, 'utf8')).toBe(identity)
+  rmSync(file)
+  const resumed = new ContextStore(path)
+  try { expect(resumed.inspectStorage().facts.subscriptions).toBe(0) } finally { resumed.close() }
+  expect(fs.lstatSync(file).isFile()).toBe(true)
+  expect(readFileSync(file, 'utf8').trim()).toBe(identity)
+})
+
+it('does not replace an identity published after the preflight', () => {
+  const path = join(root(), 'user-context.sqlite'), file = path + '.sqlite-identity'
+  const write = fs.writeFileSync
+  const race = vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((name, bytes, options) => {
+    write(name, bytes, options)
+    write(file, 'other_owner', { flag: 'wx' })
+  })
+  try { expect(() => new ContextStore(path).inspectStorage()).toThrow(/identity/i) }
+  finally { race.mockRestore() }
+  expect(readFileSync(file, 'utf8')).toBe('other_owner')
+  expect(() => new ContextStore(path).inspectStorage()).toThrow(/identity/i)
+})
+
+it.each([false, true])('never reissues an initialized identity from a matching temporary file, grant present = %s', granted => {
+  const path = join(root(), 'user-context.sqlite'), file = path + '.sqlite-identity'
+  const store = new ContextStore(path)
+  try {
+    if (granted) store.grant({ userId: 'local', subscriptionId: 'kept', source, target }, 'mote')
+    else store.inspectStorage()
+  } finally { store.close() }
+  const value = readFileSync(file, 'utf8')
+  renameSync(file, file + '.old.tmp')
+  writeFileSync(`${file}.${value.trim()}.creating`, value)
+  expect(() => new ContextStore(path).inspectStorage()).toThrow(/identity/i)
+  expect(fs.existsSync(file)).toBe(false)
+  renameSync(file + '.old.tmp', file)
+  const reopened = new ContextStore(path)
+  try { expect(reopened.inspectStorage().facts.subscriptions).toBe(Number(granted)) }
+  finally { reopened.close() }
+})
+
+it('marks incomplete Context backups on the first capture and refuses a pending or mismatched restore', async () => {
+  const directory = root(), path = join(directory, 'user-context.sqlite'), file = path + '.sqlite-identity'
+  const identity = interruptCreation(path)
+  const capture = (name: string) => createHostContextStorageRecoverySource(directory).capture(join(directory, name))
+  writeFileSync(file, identity)
+  const cut = await capture('interrupted')
+  expect(cut.gaps).toContainEqual({ sourceId: 'host.context', memberId: 'user-context.sqlite', code: 'RECOVERY_SOURCE_UNAVAILABLE' })
+  const store = initialize(path)
+  store.close()
+  const full = await capture('complete')
+  expect(full.gaps).toEqual([])
+  rmSync(file)
+  expect((await capture('missing')).gaps).toContainEqual({ sourceId: 'host.context', memberId: 'user-context.sqlite.sqlite-identity', code: 'RECOVERY_SOURCE_MEMBER_MISSING' })
+  writeFileSync(file, 'somebody_else')
+  const conflict = await capture('conflicting')
+  expect(conflict.gaps).toContainEqual({ sourceId: 'host.context', memberId: 'user-context.sqlite.sqlite-identity', code: 'RECOVERY_SOURCE_CHANGED' })
+  rmSync(file)
+  const recovery = createHostContextStorageRecoverySource(directory)
+  const other = conflict.members.find(item => item.id === 'user-context.sqlite.sqlite-identity')!
+  const { sha256 } = await hashRecoveryFile(other.file)
+  await expect(recovery.restoreMissing!({ ...other, sha256, operationId: 'restore' })).resolves.toBe('conflict')
+  expect(fs.existsSync(file)).toBe(false)
+  writeFileSync(file, 'somebody_else')
+  rmSync(path)
+  for (const original of [full, cut]) {
+    const member = original.members.find(item => item.id === 'user-context.sqlite')!
+    const digest = await hashRecoveryFile(member.file)
+    await expect(recovery.restoreMissing!({ ...member, sha256: digest.sha256, operationId: 'restore' })).resolves.toBe('conflict')
+    expect(fs.existsSync(path)).toBe(false)
+    rmSync(file, { force: true })
+  }
+})
+
+it('restores an identity only against a matching database and can restore the complete pair', async () => {
+  const directory = root(), path = join(directory, 'user-context.sqlite'), file = path + '.sqlite-identity'
+  const store = initialize(path)
+  store.close()
+  const recovery = createHostContextStorageRecoverySource(directory)
+  const capture = await recovery.capture(join(directory, 'complete'))
+  const restore = async (id: string) => {
+    const member = capture.members.find(item => item.id === id)!
+    const { sha256 } = await hashRecoveryFile(member.file)
+    return recovery.restoreMissing!({ ...member, sha256, operationId: 'restore' })
+  }
+  const original = readFileSync(file, 'utf8')
+  rmSync(path)
+  rmSync(file)
+  expect(await restore('user-context.sqlite.sqlite-identity')).toBe('conflict')
+  expect(fs.existsSync(file)).toBe(false)
+  expect(await restore('user-context.sqlite')).toBe('restored')
+  expect(await restore('user-context.sqlite.sqlite-identity')).toBe('restored')
+  expect(readFileSync(file, 'utf8')).toBe(original)
+  const reopened = new ContextStore(path)
+  try { expect(reopened.inspectStorage().facts.signals).toBe(1) } finally { reopened.close() }
+})
+
+it('keeps the reused database identity when its live namespace changes between backup members', async () => {
+  const directory = root(), path = join(directory, 'user-context.sqlite'), file = path + '.sqlite-identity'
+  const other = join(root(), 'user-context.sqlite')
+  initialize(path).close()
+  initialize(other).close()
+  const recovery = createHostContextStorageRecoverySource(directory)
+  const first = await recovery.capture(join(directory, 'first'))
+  const database = first.members.find(item => item.target === path)!
+  const retained = { ...await hashRecoveryFile(database.file), capturedAt: database.capturedAt }
+  const reuse = async (member: { target: string }, revision: string) =>
+    member.target === path && revision === database.revision ? retained : undefined
+  const stable = await recovery.captureIncremental!(join(directory, 'stable'), reuse, true)
+  expect(stable.members.find(item => item.target === path)).toMatchObject(retained)
+  expect(stable.gaps).toEqual([])
+  let swapped = false
+  const original = fsp.lstat
+  const replace = vi.spyOn(fsp, 'lstat').mockImplementation(async (target, options) => {
+    if (!swapped && target === file) {
+      swapped = true
+      renameSync(other, path)
+      renameSync(other + '.sqlite-identity', file)
+    }
+    return original(target, options)
+  })
+  try {
+    const cut = await recovery.captureIncremental!(join(directory, 'changing'), reuse, true)
+    expect(swapped).toBe(true)
+    expect(cut.members.find(item => item.target === path)).toMatchObject(retained)
+    expect(cut.gaps).toContainEqual({ sourceId: 'host.context', memberId: 'user-context.sqlite.sqlite-identity', code: 'RECOVERY_SOURCE_CHANGED' })
+  } finally { replace.mockRestore() }
+  expect((await recovery.capture(join(directory, 'next'))).gaps).toEqual([])
+})
+
+it('never republishes raw grants if an existing target vanishes during restore', async () => {
+  const directory = root(), path = join(directory, 'user-context.sqlite')
+  const store = initialize(path)
+  store.grant({ userId: 'local', subscriptionId: 'old', source, target }, 'mote')
+  const recovery = createHostContextStorageRecoverySource(directory)
+  const capture = await recovery.capture(join(directory, 'backup'))
+  const member = capture.members.find(entry => entry.target === path)!
+  const { sha256 } = await hashRecoveryFile(member.file)
+  store.revoke('old')
+  store.close()
+  const original = fsp.open
+  let removed = false
+  const disappear = vi.spyOn(fsp, 'open').mockImplementation(async (target, flags, mode) => {
+    if (!removed && target === path) {
+      removed = true
+      rmSync(path)
+    }
+    return original(target, flags, mode)
+  })
+  try {
+    const result = await recovery.restoreMissing!({ ...member, sha256, operationId: 'restore' })
+    expect(removed).toBe(true)
+    if (!fs.existsSync(path)) expect(result).toBe('conflict')
+    else {
+      const recovered = new ContextStore(path)
+      try {
+        expect(recovered.get('old').subscription.active).toBe(false)
+        expect(recovered.sources.info(source).enabled).toBe(false)
+      } finally { recovered.close() }
+    }
+  } finally { disappear.mockRestore() }
+})
+
+it('finishes the same restore after losing the database publication receipt without reviving grants', async () => {
+  const directory = root(), path = join(directory, 'user-context.sqlite'), file = path + '.sqlite-identity'
+  const store = initialize(path)
+  store.grant({ userId: 'local', subscriptionId: 'old', source, target }, 'mote')
+  const location = join(root(), 'recovery')
+  const original = readFileSync(file, 'utf8')
+  const recovery = createHostContextStorageRecoverySource(directory)
+  const owner = new AgentMuxStorageRecovery(location, 'local', [recovery])
+  const operationId = 'restore-context'
+  try {
+    const { generationId, manifestHash } = await owner.capture()
+    store.revoke('old')
+    store.close()
+    rmSync(path)
+    rmSync(file)
+    const plan = await owner.restorePreflight({ operationId, generationId, manifestHash })
+    expect(plan.state).toBe('prepared')
+    const publish = recovery.restoreMissing!
+    recovery.restoreMissing = vi.fn(publish).mockImplementationOnce(async member => {
+      const result = await publish(member)
+      if (member.target === path && result === 'restored') throw Object.assign(Error('lost publication receipt'), { code: 'EIO' })
+      return result
+    })
+    const first = await owner.restoreApply(operationId)
+    expect(first).toMatchObject({ state: 'unknown', items: [{ code: 'EIO' }, {}] })
+    expect(fs.existsSync(path)).toBe(true)
+    expect(fs.existsSync(file)).toBe(false)
+  } finally { await owner.dispose() }
+  const cold = new AgentMuxStorageRecovery(location, 'local', [createHostContextStorageRecoverySource(directory)])
+  try {
+    const result = await cold.restoreApply(operationId)
+    expect(result.state).toBe('complete')
+    expect(readFileSync(file, 'utf8')).toBe(original)
+    const recovered = new ContextStore(path)
+    try {
+      expect(recovered.get('old').subscription.active).toBe(false)
+      expect(recovered.sources.info(source).enabled).toBe(false)
+    } finally { recovered.close() }
+  } finally { await cold.dispose() }
+})
+
+it('does not report a missing database as retained when the surviving identity belongs to another namespace', async () => {
+  const directory = root(), path = join(directory, 'user-context.sqlite'), file = path + '.sqlite-identity'
+  initialize(path).close()
+  const recovery = new AgentMuxStorageRecovery(join(root(), 'recovery'), 'local', [createHostContextStorageRecoverySource(directory)])
+  try {
+    const { generationId, manifestHash } = await recovery.capture()
+    rmSync(path)
+    writeFileSync(file, 'another_namespace')
+    const request = { operationId: 'mismatch', generationId, manifestHash }
+    await recovery.restorePreflight(request)
+    const result = await recovery.restoreApply(request.operationId)
+    expect(result.state).toBe('unavailable')
+    expect(fs.existsSync(path)).toBe(false)
+    expect(readFileSync(file, 'utf8')).toBe('another_namespace')
+  } finally { await recovery.dispose() }
+})
+
+it('reopens and retries without rewriting the identity or scanning unrelated history', () => {
+  function measure(unrelated: number) {
+    const directory = root(), path = join(directory, 'user-context.sqlite'), file = path + '.sqlite-identity'
+    const request = { source, createOnly: true, enabled: true, retention: 'full' } as const
+    const configure = (input: Parameters<ContextStore['sources']['configure']>[0]) => {
+      const store = new ContextStore(path)
+      try { return store.sources.configure(input) } finally { store.close() }
+    }
+    const writes = vi.spyOn(fs, 'writeFileSync')
+    const written = () => writes.mock.calls.reduce((sum, [, data]) => sum + Buffer.byteLength(data), 0)
+    try {
+      const original = configure(request), identity = readFileSync(file, 'utf8')
+      const writeBytes = written(), retainedBytes = statSync(file).size
+      expect(writeBytes).toBe(Buffer.byteLength(identity))
+      expect(retainedBytes).toBe(writeBytes)
+      writes.mockClear()
+      const db = new DatabaseSync(path)
+      try {
+        db.prepare('INSERT INTO channels(source) VALUES (?)').run('other')
+        db.prepare('INSERT INTO signals(source,native,data) SELECT ?,value,? FROM json_each(?)')
+          .run('other', 'x'.repeat(1024), JSON.stringify(Array.from({ length: unrelated }, (_, i) => i)))
+      } finally { db.close() }
+      const before = statSync(path, { bigint: true })
+      const rows = vi.spyOn(StatementSync.prototype, 'all')
+      let readRows: number
+      try {
+        expect(configure(request)).toEqual({ ...original, existing: true })
+        readRows = rows.mock.results.reduce((sum, result) => sum + result.value.length, 0)
+      } finally { rows.mockRestore() }
+      expect(statSync(path, { bigint: true }).mtimeNs).toBe(before.mtimeNs)
+      const replayWriteBytes = written()
+      expect(replayWriteBytes).toBe(0)
+      const edited = configure({ source, enabled: false, retention: 'metadata', expectedRevision: original.revision })
+      expect(edited.enabled).toBe(false)
+      expect(configure(request)).toEqual({ ...edited, existing: true })
+      expect(written()).toBe(0)
+      expect(readFileSync(file, 'utf8')).toBe(identity)
+      expect(fs.readdirSync(directory).sort()).toEqual(['user-context.sqlite', 'user-context.sqlite.sqlite-identity'])
+      return { writeBytes, replayWriteBytes, retainedBytes, readRows }
+    } finally { writes.mockRestore() }
+  }
+  const baseline = measure(0), loaded = measure(3000)
+  console.log(JSON.stringify({ probe: 'context-identity-file', baseline, loaded }))
+  expect(loaded).toEqual(baseline)
+})
+
 it('initializes an existing empty SQLite file without treating it as a recovered database', () => {
   const path = join(root(), 'empty.sqlite')
   const database = new DatabaseSync(path)
@@ -83,7 +414,7 @@ it('initializes an existing empty SQLite file without treating it as a recovered
   store.close()
 })
 
-it('migrates a legacy Context database without losing its source rows', () => {
+it.each([false, true])('migrates a legacy Context database without losing its source rows, publication interrupted = %s', interrupted => {
   const path = join(root(), 'legacy.sqlite')
   const legacy = new DatabaseSync(path)
   legacy.exec(`CREATE TABLE channels(source TEXT PRIMARY KEY);
@@ -94,6 +425,13 @@ it('migrates a legacy Context database without losing its source rows', () => {
       ('subscription-1','${JSON.stringify(target)}','mote','synthetic','{}')`)
   legacy.close()
 
+  const file = path + '.sqlite-identity'
+  if (interrupted) {
+    const sync = vi.spyOn(fs, 'fsyncSync').mockImplementationOnce(() => { throw Error('directory sync interrupted') })
+    try { expect(() => new ContextStore(path).inspectStorage()).toThrow('directory sync interrupted') }
+    finally { sync.mockRestore() }
+  }
+  const published = interrupted ? readFileSync(file, 'utf8').trim() : null
   const store = new ContextStore(path)
   store.inspectStorage()
   const db = new DatabaseSync(path, { readOnly: true })
@@ -101,7 +439,9 @@ it('migrates a legacy Context database without losing its source rows', () => {
   expect(db.prepare('SELECT count(*) AS count FROM subscriptions').get()?.count).toBe(1)
   expect(Number(db.prepare('PRAGMA application_id').get()?.application_id)).toBe(0x414d5543)
   expect(Number(db.prepare('PRAGMA user_version').get()?.user_version)).toBe(1)
-  expect(db.prepare('SELECT incarnation FROM context_identity').get()?.incarnation).toBeTruthy()
+  const identity = readFileSync(file, 'utf8').trim()
+  expect(db.prepare('SELECT incarnation FROM context_identity').get()?.incarnation).toBe(identity)
+  if (interrupted) expect(identity).toBe(published)
   db.close()
   expect(store.inspectStorage().facts.subscriptions).toBe(1)
   store.close()
