@@ -396,7 +396,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     const { schedule } = await api.schedule.inspect({ operationId: previous.operationId })
     if (!retained()) return
     if (!schedule || !requestMatches(request, schedule)) return 'The original save is still unconfirmed. No request was repeated.'
-    for (const changed of scheduleChanges) changed()
+    notifyScheduleChange()
     if (isCurrent()) accept(schedule)
     return 'The Host has a matching arrangement. No request was repeated.'
   }
