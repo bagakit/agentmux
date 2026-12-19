@@ -7,12 +7,13 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
 import { observeScheduleChanges } from '../../lib/schedule-controller'
 import { desktopUserFragments } from '../../lib/desktop-user-state'
-import { createAutomationBatches, desktopBatchJournal, type BatchChange } from '../../lib/automation-batches'
+import { createAutomationBatches, desktopBatchJournal, type AutomationPages, type BatchChange } from '../../lib/automation-batches'
 import { useAppStore } from '../../store'
 import type { AutomationConnection, SessionSnapshot } from '../../../../shared/contracts'
 import { agentReference } from './automation-agents'
 
 const changed = new Set<BatchChange>()
+const pageIndexes = new WeakMap<Page, ReadonlyMap<string, Row>>()
 // Presentation may replace a label. Only the original typed reference carries
 // the route of the page from which the user selected it.
 const origins = new WeakMap<Row['ref'], AutomationConnection>()
@@ -58,6 +59,7 @@ export function useAutomationDirectory() {
   const [hosts, setHosts] = useState<AutomationHostView[]>([])
   const [receipts, setReceipts] = useState<AutomationReceipt[]>([])
   const [historyIssue, setHistoryIssue] = useState('')
+  const projected = useRef<AutomationPages | undefined>(undefined)
   const requests = useRef(new Map<string, { appending: boolean; refresh: boolean }>())
   const depth = useRef(new Map<string, number>())
   const verified = useRef(new Map<string, string>())
@@ -80,7 +82,7 @@ export function useAutomationDirectory() {
       const limit = previous ? prior + 1 : prior
       let count = previous ? prior : 0
       let cursor = previous?.nextCursor
-      const rows = new Map(previous?.rows.map(row => [automationRuleKey(row.ref), row]))
+      const rows = new Map(previous && pageIndexes.get(previous))
       let page: Page
       do {
         const query = { scope: { kind: 'authorized' }, view: 'all', limit: AUTOMATION_PAGE_LIMIT, cursor } as const
@@ -97,7 +99,9 @@ export function useAutomationDirectory() {
         count++
       } while (cursor && count < limit)
       depth.current.set(hostId, count)
-      patch({ page: { ...page, rows: [...rows.values()] }, loading: false })
+      const combined = { ...page, rows: [...rows.values()] }
+      pageIndexes.set(combined, rows)
+      patch({ page: combined, loading: false })
     } catch (error) {
       const denied = error instanceof Error && 'code' in error && (error.code === 'CONTROL_PERMISSION_DENIED' || error.code === 'RUNTIME_OWNER_MISMATCH')
       if (denied && requests.current.get(hostId) === token) {
@@ -178,8 +182,15 @@ export function useAutomationDirectory() {
   }, [config, transports, fetch])
   useEffect(() => {
     let active = true
-    void batches.restore(hosts.flatMap(host => host.page?.rows ?? [])).then(result => {
-      if (active) { setReceipts(result); setHistoryIssue('') }
+    const pages = new Map<string, ReadonlyMap<string, Row>>()
+    for (const host of hosts) {
+      const rows = host.page && pageIndexes.get(host.page)
+      if (rows) pages.set(host.hostId, rows)
+    }
+    const previous = projected.current
+    if (previous && previous.size === pages.size && [...pages].every(([id, rows]) => previous.get(id) === rows)) return
+    void batches.restore(pages, previous).then(result => {
+      if (active) { projected.current = pages; setReceipts(result); setHistoryIssue('') }
     }, error => { if (active) setHistoryIssue(presentError(error)) })
     return () => { active = false }
   }, [hosts])

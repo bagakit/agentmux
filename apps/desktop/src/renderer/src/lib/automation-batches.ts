@@ -19,6 +19,7 @@ type Prepared = { batch: Saved; requests: Map<string, BatchApply> }
 type Journal = { load(): Promise<Saved[]>; save(entries: Saved[], mode: 'checkpoint' | 'stage'): Promise<void> }
 type Item = AutomationReceipt['items'][number]
 export type BatchChange = (receipts: AutomationReceipt[], owner?: Pick<Group, 'hostId' | 'runtimeId'>) => void
+export type AutomationPages = ReadonlyMap<string, ReadonlyMap<string, Row>>
 const routeArgs = (route?: AutomationConnection): [] | [AutomationConnection] => route ? [route] : []
 const undispatched = (reason: string) => Object.assign(new Error(reason), { undispatched: true })
 
@@ -117,6 +118,7 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: B
   const history = new Map<string, AutomationReceipt>()
   const flights = new Map<string, Promise<AutomationReceipt>>()
   let saved: Saved[] | undefined
+  let loading: Promise<Saved[]> | undefined
   let serial = Promise.resolve()
   // Keep this warning across view changes until a full journal save succeeds.
   const unsaved = new Set<string>()
@@ -135,18 +137,16 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: B
     return exclusions[code] + (unsaved.has(id) ? ' Could not save this exclusion to history.' : '')
   }
   async function load() {
-    if (!saved) {
-      const restored = await journal.load()
-      saved ??= restored
-    }
-    return saved
+    if (saved) return saved
+    loading ??= journal.load().then(entries => saved = entries).finally(() => { loading = undefined })
+    return loading
   }
 
-  function snapshot(batch: Saved, current: ReadonlyMap<string, Row>): AutomationReceipt {
+  function snapshot(batch: Saved, current?: (hostId: string, key: string) => Row | undefined): AutomationReceipt {
     const prior = new Map(history.get(batch.id)?.items.map(item => [automationRuleKey(item.row.ref), item]))
     function restoreItem(group: Group, item: Selection): Item {
       const id = automationRuleKey(item.ref)
-      const observed = current.get(id)
+      const observed = current?.(group.hostId, id)
       const candidate = group.hostId === 'local' ||
         (observed && group.runtimeId && routing?.origin(observed.ref)?.runtimeId === group.runtimeId) ? observed : undefined
       const row = candidate?.target.kind === item.target.kind && candidate.target.id === item.target.id ? candidate : undefined
@@ -156,10 +156,18 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: B
     }
     return { id: batch.id, action: batch.action, items: batch.groups.flatMap(group => group.selected.map(item => restoreItem(group, item))) }
   }
-  async function restore(rows: readonly Row[]) {
+  async function restore(rows: readonly Row[] | AutomationPages, previous?: AutomationPages) {
     const entries = await load()
-    const current = new Map(rows.map(row => [automationRuleKey(row.ref), row]))
-    for (const entry of entries) history.set(entry.id, snapshot(entry, current))
+    if (!entries.length) return []
+    if ('get' in rows) {
+      for (const entry of entries) {
+        if (previous && history.has(entry.id) && entry.groups.every(({ hostId }) => previous.get(hostId) === rows.get(hostId))) continue
+        history.set(entry.id, snapshot(entry, (hostId, key) => rows.get(hostId)?.get(key)))
+      }
+    } else {
+      const current = new Map(rows.map(row => [automationRuleKey(row.ref), row]))
+      for (const entry of entries) history.set(entry.id, snapshot(entry, (_, key) => current.get(key)))
+    }
     return [...history.values()].reverse()
   }
 
@@ -351,7 +359,7 @@ export function createAutomationBatches(call: Call, journal: Journal, changed: B
       return track(id, load().then(entries => {
         const batch = entries.find(entry => entry.id === id)
         if (!batch) throw new Error('The original batch keys are unavailable. No actions have been repeated.')
-        return readOrApply(batch, history.get(id) ?? snapshot(batch, new Map()))
+        return readOrApply(batch, history.get(id) ?? snapshot(batch))
       }))
     }
   }
