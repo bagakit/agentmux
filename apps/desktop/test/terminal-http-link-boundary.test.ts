@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { terminalUriTokens } from '@agentmux/client-ui/terminal-path-link'
-import { terminalHttpLinkText } from '../src/renderer/src/lib/terminal-http-link.js'
+import { terminalHttpLinkText, terminalUriTokens } from '@agentmux/client-ui/terminal-path-link'
 
 function match(text: string): { value: string; index: number } | null {
   const token = terminalUriTokens(text)[0]
