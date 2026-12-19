@@ -73,7 +73,9 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 | 本机入库序号倒序 | `recent:true` | `after` 传回 `next`，查更小序号 |
 | 原发送时间、序号倒序 | `recent:true` 与 `order:"sent"` | 同时传 `after` 为 `next`、`beforeAt` 为末项的 `at`，避免漏掉同毫秒消息 |
 
-发送时间倒序有两种特殊读法。`topicId` 筛选[本机话题](../architecture/context/human.md#按变化查阅)，续读保留此条件。首读传 `anchor` 则按当前版本序号定位含命中本身的前后文，不能同时传话题、日期或游标。原版本失效返回 `INVALID_CONTROL_REQUEST`。续读去掉 `anchor`，用上表双字段游标查更早消息。
+发送时间倒序可用 `topicId` 筛选[本机话题](../architecture/context/human.md#按变化查阅)，续读保留此条件。首读传 `anchor` 则按当前版本序号定位含命中本身的前后文，不能同时传话题、日期或游标。原版本失效返回 `INVALID_CONTROL_REQUEST`。续读去掉 `anchor`，用上表双字段游标查更早消息。
+
+本人点读图文引用时，向 `context.history` 传 `{source,recent:true,bodies:true,order:"sent",rich:"styled",referencesOf:sequence}`。该请求独立于范围、话题、定位、页数和游标。回执按发送时间倒序包含指定当前版本、能找到的直接父消息和可确认的根消息，去重后最多三条，`next:null`。仅按同一来源的明确关系取件，未找到父消息或话题编号不对应消息时不补邻条。原版本失效要求刷新。正文可能受页预算限制，媒体只返回原引用，图片字节另由 `context.resource` 读取。
 
 两种倒序都可返回 `hooks`，按回执 ID 倒序最多五项，更多时附 `moreHooks:true`。每项关联 `receiptId, subscriptionId`，`event, status` 见[事件回执](#human-context-事件规则)。`at` 是批次记录时间，同批后续消息可能更晚。缺记录只表示没有该版本的本机命中证据。查询不触发执行或核验送达。
 
@@ -84,6 +86,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 `context.sources` 的 `rich` 用于协商本人阅读格式。客户端可请求 `rich:"styled"`，按每个来源返回的 `canReadRichHistory` 原值读取倒序正文或 `context.item`。仅当旧 Host 明确拒绝该参数时，依次尝试 `rich:true` 和省略。续页沿用已确认的格式。省略时沿用原部件类型。
 
 - `"styled"` 在 `true` 的基础上允许文字与链接携带可选 `style`。连接器可指定角色、语气色与行内强调。取值见 [ContextMessageStyle](../../packages/core/src/context/message-content.ts)。表格可附 `markdownColumns`，列号从零起，非空且严格递增。只有这些列的正文单元格解释 Markdown。表头与其他列按字面显示。客户端不接受 CSS 或可执行动作。
+- `styled` 下的普通文字标题可带 `disclosure:{size,expanded}`。正整数 `size` 按原部件计数，覆盖紧随标题的正文，含嵌套标题与内容。内层不能越过外层结尾。`expanded` 仅指定初始开合。折叠不改变原文、顺序和取件资格。个人历史的 `people` 可另带 `alternateName`、`jobTitle`，仅供本人识别当页作者，每项最多 256 个代码单元。
 - `true` 支持 Markdown、代码与表格。`format:"literal"` 标记只读行内文字，不识别自动链接。历史页可另带去重的 `people`，按页内 `senderId` 关联姓名、头像和观察时间。头像数据地址每页合计最多 256 KiB。
 - `context.resource` 要求来源仍启用并保留全文。传原 `source, sequence, resourceId`，资源须在当前全文记录内，不接受 URL 或路径。默认用原账号取原件（最多 8 MiB），响应回显身份并返回 `mimeType, base64`。
 - `canPreviewImages:true` 时可加 `purpose:"preview"`，只接受明确的图片部件。回显用途，预览最多 256 KiB。命中[本机缓存](../architecture/context/human.md#个人资料与图片缓存)也核对读取资格，未命中可向原平台取图。Mote 订阅无权调用。
@@ -93,6 +96,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 [context.query](../../packages/core/src/context/query.ts) 选择 1 至 8 个不同来源，按原时间范围、提及引用、直接回复目标或话题 ID 过滤，默认摘要。没有正文关键词参数。[Desktop 存档检索](../design/behavior/settings-and-observation.md#在哪里查找)使用单来源历史与点读。
 
 每页按本机序号升序检查最多 100 个候选，返回至多 20 个预览。即使 `read:"full"`，超长正文仍须用 `context.item` 点读。`copies` 计本页跳过的[相同副本](../architecture/context/human.md#按变化查阅)。即使空页，只要 `more` 为真，保持原条件，将 `through` 传给 `after`。用 `context.around` 传回 `ref`（来源和序号），按同源入库顺序向两侧各取默认 2 条、最多 5 条。发送时间相邻的消息用 [history 的 anchor](#查阅单一来源)。
+
+每页按读取时的当前版本筛选。原位补齐可以改变已过游标记录的关系和后续副本判断，`through` 不固定跨页快照。需要核对补齐后的完整集合时从原条件重新读取。
 
 ### 授权与订阅读取
 
