@@ -57,6 +57,42 @@ it('only reads process instances in expanded groups and only ranks Runs in their
   expect(node('[data-run-id]').textContent).toContain('%')
 })
 
+it('compares each row against its own scale and reports root coverage independently of Run totals', async () => {
+  const snapshot = structuredClone(samples.fresh)
+  await render(snapshot); await openRenderer()
+  const level = (cell: string) => node(cell).style.getPropertyValue('--heat-intensity')
+  const renderer = '[data-performance-role="renderer"] > summary'
+  expect(level(renderer + ' .performance-heat-cell')).toBe('100%')
+  expect(node(renderer).textContent).toContain('126.0%')
+  expect(level('[data-process-pid="2345"] .performance-heat-cell:last-child')).toBe('100%')
+  const heap = node('[aria-label="V8 heap used"]')
+  expect(heap.getAttribute('value')).toBe('786432')
+  expect(heap.getAttribute('max')).toBe('1048576')
+  await act(async () => node<HTMLButtonElement>('[data-settings-target="runs"]').click())
+  const coverage = node('[data-run-totals] meter')
+  expect(coverage.getAttribute('value')).toBe('7')
+  expect(coverage.getAttribute('max')).toBe('8')
+  expect(node('[data-run-total-values]').textContent).toContain('—')
+  const row = '[data-run-id="preparation-run-1"]'
+  expect(level(row + ' .performance-heat-cell:last-child')).toBe('100%')
+  await render(snapshot, true)
+  expect(level(row + ' .performance-heat-cell:last-child')).toBe('')
+  expect(container.querySelector('[data-run-totals] meter')).toBeNull()
+  expect(node('[data-run-totals]').textContent).toContain('7 / 8 roots observed')
+  const empty = structuredClone(snapshot)
+  empty.observation!.process.data = []
+  empty.observation!.runTotals = { coverage: { trackedRuns: 0, observedRoots: 0, missingRoots: 0 }, cpuPercent: 0, rssKib: 0, processCount: 0 }
+  await render(empty)
+  expect(container.querySelector('[data-run-totals] meter')).toBeNull()
+  expect(node('[data-run-total-values]').textContent).toContain('0.0%')
+  await act(async () => node<HTMLButtonElement>('[data-settings-target="runtime"]').click())
+  const runtime = node('.performance-runtime__overview')
+  expect(runtime.textContent).toContain('3.0 MiB')
+  expect(runtime.textContent).toContain('7 / 11')
+  expect(runtime.textContent).toContain('Attachments8')
+  expect(node('.performance-runtime').textContent).toContain('CPU / RSS unavailable')
+})
+
 it('lazily discloses exact lifetime event types and preserves them as previous readings when paused or stale', async () => {
   let mono = 0
   const recorder = createRendererPerformance(() => mono)
