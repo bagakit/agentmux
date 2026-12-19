@@ -1,3 +1,4 @@
+import { checkpointTerminalViewReadings } from '../../../src/renderer/src/lib/terminal-view-observation'
 import { createElement } from 'react'
 import { createClientUiRoot as createRoot } from '../../../test/helpers/client-ui-render'
 import { App } from '../../../src/renderer/src/App'
@@ -58,6 +59,13 @@ api.sessions.onEvent = (listener, control) => onEvent(event => {
   }
   listener(event)
 }, control)
+api.ui.readTerminalRegionReading = regionId => request('read-reading', regionId)
+api.ui.writeTerminalRegionReading = (regionId, record) => request('write-reading', regionId, record)
+window.checkpointReadings = checkpointTerminalViewReadings
+window.firstLine = () => {
+  const buffer = window.originalTopicTerminal.buffer.active
+  return buffer.getLine(buffer.viewportY)?.translateToString(true)
+}
 api.ui.requestStorageFlush = async () => request('flush')
 api.scratch.readTopic = async (id, topic) => request('topic', id, topic)
 api.scratch.listTopics = async id => request('topics', id)

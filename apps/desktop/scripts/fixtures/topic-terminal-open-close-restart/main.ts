@@ -1,3 +1,4 @@
+import { WorkbenchUserStateStore } from '../../../src/main/workbench-user-state'
 import assert from 'node:assert/strict'
 import { localRuntimeConnector } from '../../../test/helpers/local-runtime-connector'
 import fs from 'node:fs/promises'
@@ -57,8 +58,9 @@ const bridge = new DesktopControlIpcBridge({
   },
   sendCancellation: () => {}
 })
+const store = new WorkbenchUserStateStore(path.join(privateRoot, 'workbench.json'))
 const closeOwner = createDesktopWorkbenchCloseOwner({
-  store: { path: path.join(privateRoot, 'workbench.json') }, bridge,
+  store, bridge,
   authority: () => ({ ownerId: 'private-workbench', endpoint: 'private-local', documentGeneration: phase }),
   closeBrowser: async () => { throw new Error('Unexpected Browser close') },
   runtime: {
@@ -77,6 +79,8 @@ const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 ipcMain.handle('topic-terminal:request', async (event, operation, ...args) => {
   calls.push({ operation, args, at: Date.now() })
   switch (operation) {
+    case 'read-reading': return store.readTerminalRegionReading(args[0])
+    case 'write-reading': return store.writeTerminalRegionReading(args[0], args[1])
     case 'setup': return { config, phase }
     case 'workbench-close': {
       const actor = { kind: 'user' as const, id: 'private-user' }
@@ -117,6 +121,8 @@ app.whenReady().then(async () => {
     throw new Error(`Private terminal condition did not settle: ${expression}`)
   }
   try {
+    if (phase === 'seed') await store.importIfAbsent(JSON.stringify({ version: 1, state: {} }))
+    else assert.ok(await store.read())
     runtime.commit(await runtime.prepare(config))
     win = new BrowserWindow({ width: 1460, height: 940, show: false,
       webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false, preload } })
@@ -182,6 +188,11 @@ app.whenReady().then(async () => {
     assert.deepEqual((await state()).focus.execution, result.initial.state.focus.execution, 'Closing saved-open floating target keeps original execution focus')
     await delay(300)
     await win.webContents.executeJavaScript('window.topicEventCounts.tracking = true; true')
+    if (phase === 'restore') {
+      const firstLine = await fs.readFile(path.join(privateRoot, 'first-line'), 'utf8')
+      result.restoredLine = await win.webContents.executeJavaScript('window.firstLine()')
+      assert.equal(result.restoredLine, firstLine, 'The first visible row must match before further wheel input')
+    }
     result.reading = []
     for (let index = 0; index < 5; index++) {
       const before = (await ui()).terminals.find((one: any) => one.regionId === ids.regionId)
@@ -279,6 +290,14 @@ app.whenReady().then(async () => {
     assert.deepEqual(result.savedOpenForRestart.state.focus.execution, result.afterMovement.focus.execution)
     if (phase === 'seed') await fs.writeFile(path.join(privateRoot, 'expected.json'), JSON.stringify(result.savedOpenForRestart.state))
     await delay(350)
+    if (phase === 'seed') {
+      await win.webContents.executeJavaScript('window.checkpointReadings()')
+      const reading = await store.readTerminalRegionReading(ids.regionId)
+      assert.ok(reading, 'The original Region has an acknowledged position')
+      result.savedLine = await win.webContents.executeJavaScript('window.firstLine()')
+      assert.match(result.savedLine, /^HISTORY /)
+      await fs.writeFile(path.join(privateRoot, 'first-line'), result.savedLine)
+    }
     await win.webContents.session.flushStorageData()
     result.owners = runtime.resourceOwnerCounts()
     assert.equal(result.owners.sessionAttachmentOwners, phase === 'seed' ? 4 : 3)
