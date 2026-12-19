@@ -505,13 +505,17 @@ async function openThreadDetails(element: HTMLElement) {
   return panel
 }
 
-async function openWaitingThread(reference = successor) {
+async function startWaitingThread(reference = successor, beforeReply?: Promise<void>) {
   const source = fixture(), submit = vi.fn((input: ThreadCall) => waitingThreadReceipt(input.thread.operationId, false, reference))
   const inspect = vi.fn(async (input: { operationId: string }) => waitingThreadReceipt(input.operationId, false, reference))
   source.client.forwardRpc = vi.fn(async (method: string, input: any) => {
     if (method === 'space.mote.dialogue.read') return dialogue()
     if (method === 'space.ls' || method === 'space.inspect') return { catalog: catalog() }
-    if (method === 'space.mote.dialogue.input.submit') return submit(input)
+    if (method === 'space.mote.dialogue.input.submit') {
+      const response = submit(input)
+      if (beforeReply) await beforeReply
+      return response
+    }
     if (method === 'space.mote.dialogue.input.inspect') return inspect(input)
     return { agents: [], workspaces: [], projects: [], executors: [], unavailable: [], goals: [], topics: [], categories: [] }
   }) as never
@@ -521,6 +525,11 @@ async function openWaitingThread(reference = successor) {
   await click(button(view.element, 'Send'))
   await wait(() => expect(submit).toHaveBeenCalledOnce())
   const original = submit.mock.results[0]!.value as MoteDialogueInputInspection
+  return { source, submit, inspect, original, owner, view, app }
+}
+
+async function openWaitingThread(reference = successor) {
+  const { source, submit, inspect, original, owner, view, app } = await startWaitingThread(reference)
   const panel = await openThreadDetails(view.element)
   await paste(view.element, 'Later draft')
   const attempt = () => owner.snapshot().record.conversation.attempts.find(([, item]) => item.operationId === original.route!.operationId)![1]
@@ -542,6 +551,30 @@ it('checks a Thread without dispatch and explicitly wakes its owned wait on the 
   expect(source.submit).not.toHaveBeenCalled()
   expect(submit).toHaveBeenCalledOnce()
   expect(editor(view.element).textContent).toBe('Later draft')
+})
+
+it('rechecks a Thread once when stop events arrive before the submit reply', async () => {
+  const reply = deferred<void>(), read = deferred<MoteDialogueInputInspection>()
+  const { source, submit, inspect, original, view } = await startWaitingThread(successor, reply.promise)
+  const stopped = stoppedThread(original), operationId = original.route!.operationId
+  inspect.mockReturnValueOnce(read.promise)
+  await act(async () => {
+    source.emit({ type: 'agent-input', receipt: stopped.input! })
+    source.emit({ type: 'agent-input', receipt: stopped.input! })
+    source.emit({ type: 'agent-input', receipt: waitingThreadReceipt(operationId, false, main).input! })
+  })
+  expect(inspect).not.toHaveBeenCalled()
+  await act(async () => reply.resolve())
+  const panel = await openThreadDetails(view.element)
+  expect(inspect).toHaveBeenCalledExactlyOnceWith({ target, operationId, thread: true })
+  await act(async () => read.resolve(stopped))
+  expect(panel.dataset.kind).toBe('stopped')
+  expect(button(panel, '恢复原投递')).toBeDefined()
+  expect(inspect).toHaveBeenCalledOnce()
+  expect(submit).toHaveBeenCalledOnce()
+  expect(source.submit).not.toHaveBeenCalled()
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  expect(source.stopInput).not.toHaveBeenCalled()
 })
 
 const restoredConnection = { type: 'connection-state', state: 'restored', evidence,
@@ -610,13 +643,20 @@ it('only checks the original Thread after a cold read even if the Core response 
   expect(submit).toHaveBeenCalledOnce()
 })
 
-it.each(['same input', 'same text'])('matches a Thread stop ACK only to the original mailbox input and generation (%s)', async scenario => {
-  const { source, submit, original, view, panel } = await openWaitingThread(main)
+it.each(['same input', 'same text', 'older mailbox'])('matches a Thread stop ACK only to the original mailbox input and generation (%s)', async scenario => {
+  const { source, submit, original, view, panel, inspect } = await openWaitingThread(main)
   source.stopInput.mockImplementation(async input => ({ ...input, outcome: 'stopped-before-dispatch', at: 3 }))
   await click(button(panel, '停止等待'))
   expect(panel.dataset.kind).toBe('stopped')
   const prompt = submit.mock.calls[0]![0].thread.prompt
-  let receipt = scenario === 'same input' ? original.input! : waitingThreadReceipt('another-same-text', false, main).input!
+  let receipt = scenario === 'same text' ? waitingThreadReceipt('another-same-text', false, main).input! : original.input!
+  if (scenario === 'older mailbox') {
+    inspect.mockResolvedValue({ ...original, input: { ...receipt, status: 'stopped', observation: 'closed',
+      control: { ref: receipt.ref, state: 'stopped-before-dispatch', at: 3 } } })
+    source.rejoinInput.mockResolvedValue(nextThreadWait(original).input!)
+    await click(button(panel, '恢复原投递'))
+    expect(panel.dataset.kind).toBe('saved-waiting')
+  }
   source.client.readAgentInputMailbox = vi.fn<typeof source.client.readAgentInputMailbox>(async request => ({
     agentSessionId: request.agentSessionId, queueId: 'thread-journal', cut: { incarnation: 'thread-page', throughSequence: 1 },
     budgetBytes: request.maxBytes ?? 64 * 1024, nextCursor: null, coverage: { kind: 'recorded-inputs', unrecorded: 'unconfirmed' },
@@ -627,6 +667,13 @@ it.each(['same input', 'same text'])('matches a Thread stop ACK only to the orig
   await click(view.element.querySelector<HTMLButtonElement>('.mobile-message-tools__trigger')!)
   await waitForElement(document.body, '[data-input-mailbox-key]')
   const status = () => document.body.querySelector('[data-input-mailbox-key] .input-history__meta')?.textContent
+  if (scenario === 'older mailbox') {
+    expect(status()).toContain('已保存 · 等待确认')
+    expect(status()).not.toContain('已停止等待')
+    expect(source.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref: original.input!.ref })
+    expect(submit).toHaveBeenCalledOnce()
+    return
+  }
   if (scenario === 'same text') {
     expect(status()).toContain('已保存 · 等待确认')
     expect(document.body.querySelector('.input-history__local')?.textContent).toContain(prompt)

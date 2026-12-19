@@ -58,7 +58,7 @@ async function actual(providerId: 'claude' = 'claude', earlyInputReceipt = false
   f.client.readConversationChanges = changes
   f.client.observeConversation = host.h.client.observeConversation.bind(host.h.client)
   f.client.releaseConversationView = host.h.client.releaseConversationView.bind(host.h.client)
-  f.client.forwardRpc = rpc as AgentMuxHostedClient['forwardRpc']
+  f.client.forwardRpc = rpc as NonNullable<AgentMuxHostedClient['forwardRpc']>
   const unlisten = host.h.client.onEvent(event => f.emit(event)); closing.push(async () => unlisten())
   const render = () => <MobileApp client={f.client} connection={{ state: 'connected', message: 'Original host' }} platform={createBrowserPlatform()} restoreWorkface />
   const view = await mount(render())
