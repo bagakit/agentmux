@@ -41,13 +41,18 @@ function DeliveryMembers({ delivery, onOpen }: { delivery: FocusDelivery; onOpen
   const zone = useAppStore(state => state.focusTimelineRuler.timeZone)
   return <>
     <p>Last delivery · {createFocusTimeFormatters(zone).detailed(delivery.at)}</p>
-    {delivery.members.map(({ context, outsideFilter, topic }) =>
-      <button key={focusTopicContextKey(context.hostId, context.id)} type="button" className="focus-delivery-member"
-        onClick={() => onOpen(context)}>
+    {delivery.members.map(({ context, outsideFilter, topic }) => {
+      const { access } = context
+      const identity = access
+        ? [access.identity.runtimeId ?? 'Runtime unknown', access.executionHostId, access.identity.agentSessionId]
+        : [context.hostId, context.control?.agentSessionId ?? context.id]
+      const detail = [topic ?? context.workspaceName, ...identity, outsideFilter && 'Outside current filters'].filter(Boolean).join(' · ')
+      return <button key={focusTopicContextKey(context.hostId, context.id)} type="button" className="focus-delivery-member"
+        title={`${context.name} · ${detail}`} onClick={() => onOpen(context)}>
         <strong>{context.name}</strong>
-        <small>{[topic ?? context.workspaceName, context.hostId, context.control?.agentSessionId ?? context.id,
-          outsideFilter && 'Outside current filters'].filter(Boolean).join(' · ')}</small>
-      </button>)}
+        <small>{detail}</small>
+      </button>
+    })}
   </>
 }
 
