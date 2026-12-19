@@ -225,6 +225,10 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
       const archive = await call('context.history', { source })
       expect(archive).toMatchObject({ source, events: [{ text: 'private' }], next: null })
       const sequence = archive.events[0]!.sequence
+      const matches = await call('context.search',{sources:'all',text:'attachment',media:'file'})
+      expect(matches.items).toMatchObject([{ref:{source,sequence},field:'body',mediaCount:1}])
+      expect(collect).toHaveBeenCalledOnce()
+      await expect(call('context.events',{...ref,withContext:true})).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
       expect(await call('context.sources', { previews: true })).toMatchObject({ sources: [
         { source, latest: { sequence, text: 'private' } }
       ] })
