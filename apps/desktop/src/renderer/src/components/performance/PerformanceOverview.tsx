@@ -27,7 +27,13 @@ const ThemeActionPauseIcon = semanticIconComponent('action.pause')
 const ThemeObjectSettingsIcon = semanticIconComponent('object.settings')
 const ExpandIcon = semanticIconComponent('layout.expand')
 const CompactIcon = semanticIconComponent('layout.collapse')
-const sections = [['overview', 'Overview', 'Environment and load'], ['resources', 'Resources', 'Processes and owners'], ['reclaim', 'Reclaim', 'Release with care'], ['diagnostics', 'Diagnose', 'CPU and memory'], ['artifacts', 'Artifacts', 'Scenes and saved files']] as const
+const sections = [
+  ['overview', 'Overview', 'Environment and load', 'object.performance'],
+  ['resources', 'Resources', 'Processes and owners', 'object.processor'],
+  ['reclaim', 'Reclaim', 'Release with care', 'action.erase'],
+  ['diagnostics', 'Diagnose', 'CPU and memory', 'action.inspect'],
+  ['artifacts', 'Artifacts', 'Scenes and saved files', 'object.folder-open']
+] as const
 type Section = typeof sections[number][0]
 
 
@@ -71,17 +77,17 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
   const viewScriptButton = <button type="button" onClick={onViewScript}><ThemeObjectSourceCodeIcon size={13} /><span>View script</span></button>
   return <>
     <header className="performance-header"><div className="performance-title"><BrandIcon size={26} /><h2>Performance</h2></div>
-      <span className="performance-status" data-state={status}><SemanticIcon key={snapshot?.observation?.app.lastSuccessAt ?? state} className="performance-status__mark" size={5} name={`status.observation-${status}`} />{state}</span>
+      <span className="performance-status" data-state={status}><SemanticIcon className="performance-status__mark" size={5} name={`status.observation-${status}`} />{state}</span>
       <button type="button" className="performance-icon-button" aria-label={expanded ? 'Compact Performance' : 'Expand Performance'} title={expanded ? 'Compact view' : 'Expand analysis view'} aria-pressed={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? <CompactIcon size={14} /> : <ExpandIcon size={14} />}</button>
       <button type="button" className="performance-icon-button" aria-label="Close Performance" data-toolkit-close onClick={close}><ThemeActionCloseIcon size={14} /></button></header>
 
     <div className="performance-workbench" data-expanded={expanded}>
       <Tabs as="nav" className="performance-navigation" aria-label="Performance sections" orientation={expanded ? 'vertical' : 'horizontal'} keyboardOrientation="both"
-        value={section} onValueChange={setSection} options={sections.map(([id, label, hint]) => ({
+        value={section} onValueChange={setSection} options={sections.map(([id, label, hint, icon]) => ({
           value: id,
           panelId: navigationId + '-panel-' + id,
           button: { id: navigationId + '-' + id, 'data-performance-section-tab': id },
-          label: <><strong>{label}</strong><small>{hint}</small></>
+          label: <><SemanticIcon name={icon} size={15} aria-hidden="true" /><strong>{label}</strong><small>{hint}</small></>
         }))}>
       <LiquidSelectionSurface selected={section} active targetAttribute="data-performance-section-tab" />
     </Tabs>
