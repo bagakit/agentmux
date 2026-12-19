@@ -1,7 +1,7 @@
 import { query, around, type NativeAccount } from './human/query.js'
 import { DatabaseSync } from 'node:sqlite'
-import { chmodSync, closeSync, fsyncSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { chmodSync, lstatSync, statSync } from 'node:fs'
+import { beginContextSchema, identityPath, publishIdentity } from './storage-identity.js'
 import { randomUUID } from 'node:crypto'
 import { AgentMuxError, type ContextActionReceipt, type ContextSignal, type ContextSource,
   type ContextSubscription, type UserContextChannel, type UserContextResultMap, type UserContextParamsMap } from '@agentmux/core'
@@ -22,8 +22,7 @@ export type HookSubscription = Pick<ContextSubscription, 'subscriptionId' | 'tar
 type Approval = UserContextParamsMap['context.approve']
 export const contextQuotaIssue = 'Context storage quota reached. New facts remain pending until the configured quota is reviewed.'
 
-export const CONTEXT_STORAGE_APPLICATION_ID = 0x414d5543
-export const CONTEXT_STORAGE_SCHEMA_VERSION = 1
+export { CONTEXT_STORAGE_APPLICATION_ID, CONTEXT_STORAGE_SCHEMA_VERSION } from './storage-identity.js'
 
 export type ContextStorageInspection = {
   pageCount: number
@@ -52,48 +51,6 @@ export type ContextPageRunner = (
 const conflict = () => { throw new AgentMuxError('Keep the original subscription, user channel and operation. Inspect its original receipt.', 'INVALID_CONTROL_REQUEST') }
 export function denied(): never {
   throw new AgentMuxError('Use an active subscription for this exact Mote. Grants and action approvals require the local user.', 'CONTROL_PERMISSION_DENIED')
-}
-
-function identityPath(path: string) {
-  return path + '.sqlite-identity'
-}
-
-function readIdentity(path: string) {
-  try {
-    const value = readFileSync(identityPath(path), 'utf8').trim()
-    if (!/^[A-Za-z0-9_-]+$/u.test(value)) throw new AgentMuxError('The original User Context identity is unreadable. Preserve the database and restore its identity file.', 'CONTROL_UNAVAILABLE')
-    return value
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  }
-}
-
-function writeIdentity(path: string, value: string) {
-  const target = identityPath(path)
-  const existing = readIdentity(path)
-  if (existing !== null) {
-    if (existing !== value) throw new AgentMuxError('The User Context database and identity file disagree. Preserve both sources and restore the original owner.', 'CONTROL_UNAVAILABLE')
-    return
-  }
-  const temporary = `${target}.${randomUUID()}.tmp`
-  let handle: number | undefined
-  let directory: number | undefined
-  try {
-    writeFileSync(temporary, value + '\n', { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-    handle = openSync(temporary, 'r')
-    fsyncSync(handle)
-    closeSync(handle)
-    handle = undefined
-    renameSync(temporary, target)
-    directory = openSync(dirname(target), 'r')
-    fsyncSync(directory)
-    closeSync(directory)
-    directory = undefined
-  } finally {
-    if (handle !== undefined) closeSync(handle)
-    if (directory !== undefined) closeSync(directory)
-  }
 }
 
 /** One local owner. Channel checkpoints and consumer marks have different keys and commit boundaries. */
@@ -125,8 +82,7 @@ export class ContextStore {
   private get db() {
     this.signal.throwIfAborted()
     if (this.database) return this.database
-    const savedIdentity = this.path === ':memory:' ? null : readIdentity(this.path)
-    if (this.path !== ':memory:' && savedIdentity !== null && !statSync(this.path,{throwIfNoEntry:false})?.isFile())
+    if (this.path !== ':memory:' && lstatSync(identityPath(this.path),{throwIfNoEntry:false}) && !statSync(this.path,{throwIfNoEntry:false})?.isFile())
       throw new AgentMuxError('The original User Context database is missing. Preserve its identity and restore the database before reopening it.', 'CONTROL_UNAVAILABLE')
     const db = new DatabaseSync(this.path)
     try {
@@ -134,28 +90,8 @@ export class ContextStore {
         chmodSync(this.path, 0o600)
         db.exec('PRAGMA busy_timeout = 0; PRAGMA journal_mode = DELETE; PRAGMA synchronous = EXTRA; PRAGMA foreign_keys = ON')
       }
-      const applicationId = Number(db.prepare('PRAGMA application_id').get()?.application_id ?? 0)
-      const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
-      const legacy = applicationId === 0 && version === 0 && Number(db.prepare(`SELECT count(*) AS count FROM sqlite_master
-        WHERE type='table' AND name IN ('channels','subscriptions')`).get()?.count ?? 0) === 2
-      const hasIdentity = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='context_identity'").get()
-      const hasContextSchema = Number(db.prepare(`SELECT count(*) AS count FROM sqlite_master
-        WHERE type='table' AND name IN ('context_identity','channels','subscriptions','context_delivery','signals',
-          'personal_sources','personal_signals','past_signals','actions','disclosures')`).get()?.count ?? 0) > 0
-      const initialized = applicationId !== 0 || version !== 0 || hasContextSchema
-      if (savedIdentity === null && initialized && !legacy)
-        throw new AgentMuxError('The initialized User Context database is missing its identity file. Preserve the database and restore its original identity before reopening it.', 'CONTROL_UNAVAILABLE')
-      if (applicationId !== 0 && applicationId !== CONTEXT_STORAGE_APPLICATION_ID ||
-          version > CONTEXT_STORAGE_SCHEMA_VERSION ||
-          savedIdentity !== null && !legacy && !hasIdentity ||
-          savedIdentity !== null && applicationId === 0 && !legacy ||
-          applicationId === CONTEXT_STORAGE_APPLICATION_ID && !hasIdentity)
-        throw new AgentMuxError('The original User Context database is unconfirmed. Preserve its identity and restore the original owner.', 'CONTROL_UNAVAILABLE')
+      const creating = beginContextSchema(db, this.path)
       db.exec(`
-        PRAGMA application_id = ${CONTEXT_STORAGE_APPLICATION_ID};
-        PRAGMA user_version = ${CONTEXT_STORAGE_SCHEMA_VERSION};
-        CREATE TABLE IF NOT EXISTS context_identity (
-          incarnation TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS channels (
           source TEXT PRIMARY KEY, cursor TEXT, collected INTEGER, more INTEGER NOT NULL DEFAULT 0, issue TEXT);
         CREATE TABLE IF NOT EXISTS subscriptions (
@@ -188,14 +124,8 @@ export class ContextStore {
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='context_ready'").get())
         db.exec('CREATE INDEX IF NOT EXISTS latest_subscription ON context_ready(subscription,id)')
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_hits'").get()) db.exec(hitVersionIndex)
-      let incarnation = db.prepare('SELECT incarnation FROM context_identity LIMIT 1').get()?.incarnation
-      if (typeof incarnation !== 'string') {
-        incarnation = randomUUID().replaceAll('-', '')
-        db.prepare('INSERT INTO context_identity(incarnation) VALUES (?)').run(incarnation)
-      }
-      if (savedIdentity !== null && savedIdentity !== incarnation)
-        throw new AgentMuxError('The User Context database and identity file disagree. Preserve both sources and restore the original owner.', 'CONTROL_UNAVAILABLE')
-      if (this.path !== ':memory:') writeIdentity(this.path, incarnation)
+      if (creating) publishIdentity(this.path, creating)
+      db.exec('COMMIT')
     } catch (error) { db.close(); throw error }
     this.database = db
     return db

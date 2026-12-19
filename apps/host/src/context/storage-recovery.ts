@@ -1,14 +1,26 @@
-import { closeSync, fsyncSync, openSync, watch } from 'node:fs'
-import { link, lstat, mkdir, rm } from 'node:fs/promises'
+import { lstatSync, watch } from 'node:fs'
+import { lstat, rm } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { dirname, join, relative } from 'node:path'
-import { captureRecoveryFile, recoverySourceCapture, restoreMissingRecoveryFile, snapshotRecoveryFile } from '@agentmux/core/storage-recovery'
+import { captureRecoveryFile, hashRecoveryFile, recoverySourceCapture, restoreMissingRecoveryFile, snapshotRecoveryFile } from '@agentmux/core/storage-recovery'
 import type { RecoveryGap, RecoveryRestoreMember, RecoverySource } from '@agentmux/core'
+import { contextIdentity, identityPath, readIdentity } from './storage-identity.js'
 
 const databaseName = 'user-context.sqlite'
-const identityName = databaseName + '.sqlite-identity'
+const identityName = identityPath(databaseName)
 const threadsName = 'mote-schedule-threads.sqlite'
+
+// Legacy cuts predate the identity file. Empty and in-progress cuts cannot
+// represent a recoverable Context namespace, even with a matching sidecar.
+function snapshotIdentity(file: string) {
+  const db = new DatabaseSync(file, { readOnly: true })
+  try {
+    const state = contextIdentity(db)
+    if (state.kind === 'ready') return state.incarnation
+    if (state.kind === 'legacy') return null
+  } finally { db.close() }
+}
 
 function recoveredContextTables(db: DatabaseSync) {
   return new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => String((row as { name: string }).name)))
@@ -51,32 +63,29 @@ function disableRecoveredContextAuthority(db: DatabaseSync) {
   }
 }
 
+// The Core restore receipt must identify the exact inert bytes to publish.
+// Reusing the original digest would strand a retry after a lost database ACK.
+async function prepareDatabase(member: RecoveryRestoreMember, file: string): Promise<RecoveryRestoreMember> {
+  await snapshotRecoveryFile(member.file, file)
+  const db = new DatabaseSync(file)
+  try { disableRecoveredContextAuthority(db) }
+  finally { db.close() }
+  return { ...member, file, sha256: (await hashRecoveryFile(file)).sha256 }
+}
+
 async function restoreMissingContextDatabase(member: RecoveryRestoreMember): Promise<'restored' | 'same' | 'conflict'> {
-  try {
-    if ((await lstat(member.target)).isFile()) return restoreMissingRecoveryFile(member.file, member.target, member.sha256)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-  }
-  await mkdir(dirname(member.target), { recursive: true, mode: 0o700 })
+  const identity = snapshotIdentity(member.file)
+  const existing = readIdentity(identityPath(member.target))
+  if (identity === undefined || existing !== null && existing !== identity) return 'conflict'
+  if (member.originalSHA256 && member.originalSHA256 !== member.sha256)
+    return restoreMissingRecoveryFile(member.file, member.target, member.sha256)
+  // Direct owner restores and operations admitted before preparation was
+  // introduced still carry the raw cut. Never publish it, even on a retry.
   const candidate = member.target + '.' + randomUUID() + '.recovery-candidate'
   try {
-    await snapshotRecoveryFile(member.file, candidate)
-    const db = new DatabaseSync(candidate)
-    try { disableRecoveredContextAuthority(db) }
-    finally { db.close() }
-    const handle = openSync(candidate, 'r')
-    try { fsyncSync(handle) } finally { closeSync(handle) }
-    try { await link(candidate, member.target) }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return 'conflict'
-      throw error
-    }
-    const directory = openSync(dirname(member.target), 'r')
-    try { fsyncSync(directory) } finally { closeSync(directory) }
-    return 'restored'
-  } finally {
-    await rm(candidate, { force: true })
-  }
+    const prepared = await prepareDatabase(member, candidate)
+    return await restoreMissingRecoveryFile(prepared.file, prepared.target, prepared.sha256)
+  } finally { await rm(candidate, { force: true }) }
 }
 
 export function createHostContextStorageRecoverySource(directory: string): RecoverySource {
@@ -89,6 +98,16 @@ export function createHostContextStorageRecoverySource(directory: string): Recov
     ...recoverySourceCapture(async (output, reuseFile, automatic) => {
       const members: Awaited<ReturnType<typeof captureRecoveryFile>>[] = []
       const gaps: RecoveryGap[] = []
+      // For a reused member, sample inside the revision checks performed by
+      // captureRecoveryFile. The live path may change before the next member.
+      let reusedDatabase: string | null | undefined
+      let reusedIdentity: string | null | undefined
+      const reuse: typeof reuseFile = reuseFile && (async (member, revision) => {
+        const retained = await reuseFile(member, revision)
+        if (retained && member.id === databaseName) reusedDatabase = snapshotIdentity(member.target)
+        if (retained && member.id === identityName) reusedIdentity = readIdentity(member.target)
+        return retained
+      })
       for (const target of targets) {
         let present = false
         try {
@@ -109,7 +128,7 @@ export function createHostContextStorageRecoverySource(directory: string): Recov
             { id: target.id, target: target.target, kind: 'file' },
             join(output, target.id.replaceAll('/', '_')),
             target.id === identityName ? 'file' : 'detect',
-            reuseFile,
+            reuse,
             automatic
           )
           members.push(member)
@@ -118,12 +137,61 @@ export function createHostContextStorageRecoverySource(directory: string): Recov
           gaps.push({ sourceId, memberId: target.id, code: (error as { code?: string }).code ?? 'RECOVERY_SOURCE_UNAVAILABLE' })
         }
       }
+      const database = members.find(member => member.id === databaseName)
+      const identity = members.find(member => member.id === identityName)
+      const missing = (memberId: string) => {
+        if (!gaps.some(gap => gap.memberId === memberId)) gaps.push({ sourceId, memberId, code: 'RECOVERY_SOURCE_MEMBER_MISSING' })
+      }
+      if (database) {
+        let memberId = databaseName
+        try {
+          const expected = 'file' in database ? snapshotIdentity(database.file) : reusedDatabase
+          if (expected === undefined) gaps.push({ sourceId, memberId: databaseName, code: 'RECOVERY_SOURCE_UNAVAILABLE' })
+          else if (identity) {
+            memberId = identityName
+            if (('file' in identity ? readIdentity(identity.file) : reusedIdentity) !== expected)
+              gaps.push({ sourceId, memberId, code: 'RECOVERY_SOURCE_CHANGED' })
+          } else if (expected !== null) missing(identityName)
+        } catch {
+          gaps.push({ sourceId, memberId, code: 'RECOVERY_SOURCE_UNAVAILABLE' })
+        }
+      } else if (identity) missing(databaseName)
       return { revision: createHash('sha256').update(JSON.stringify(members.map(member => [member.id, member.revision]))).digest('hex'), members, gaps }
     }),
+    async prepareRestore(members, output) {
+      const database = members.find(member => member.id === databaseName)
+      const identity = members.find(member => member.id === identityName)
+      if (database || identity) {
+        const path = join(directory, databaseName)
+        const original = database?.file ?? path
+        const expected = lstatSync(original, { throwIfNoEntry: false })?.isFile() ? snapshotIdentity(original) : undefined
+        if (expected === undefined || readIdentity(identity?.file ?? identityPath(path)) !== expected)
+          return { state: 'unavailable', selectors: [{ memberId: (database ?? identity)!.id, reason: 'RECOVERY_SOURCE_CHANGED' }] }
+      }
+      const prepared: RecoveryRestoreMember[] = []
+      // Put the database before its paired identity, also for older manifests.
+      for (const target of targets) {
+        const member = members.find(item => item.id === target.id)
+        if (!member) continue
+        const file = join(output, target.id)
+        if (member.id === databaseName) prepared.push(await prepareDatabase(member, file))
+        else {
+          await snapshotRecoveryFile(member.file, file)
+          prepared.push({ ...member, file })
+        }
+      }
+      return { state: 'prepared', members: prepared }
+    },
     async restoreMissing(member: RecoveryRestoreMember) {
       const target = targets.find(item => item.id === member.id)
-      if (!target || relative(directory, target.target).startsWith('..')) throw new Error('The recovery target is outside the Host Context owner.')
+      if (!target || member.target !== target.target || relative(directory, target.target).startsWith('..')) throw new Error('The recovery target is outside the Host Context owner.')
       if (target.id === databaseName) return restoreMissingContextDatabase(member)
+      if (target.id === identityName) {
+        const database = join(directory, databaseName)
+        // Captures put the database first. Never leave an orphan sidecar if
+        // restoring it was skipped, rejected or not selected.
+        if (!lstatSync(database, { throwIfNoEntry: false })?.isFile() || snapshotIdentity(database) !== readIdentity(member.file)) return 'conflict'
+      }
       return restoreMissingRecoveryFile(member.file, target.target, member.sha256)
     },
     subscribe(changed, unavailable) {
