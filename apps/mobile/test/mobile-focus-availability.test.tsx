@@ -3,6 +3,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
 import { MobileApp } from '../src/MobileApp'
+import { useMobileAttentionCatalog } from '../src/navigation/use-mobile-attention-catalog'
 import { MobileSpatialNavigation } from '../src/navigation/MobileSpatialNavigation'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { saveMobileHome } from '../src/navigation/home-preference'
@@ -170,4 +171,161 @@ it('keeps conversation availability unknown when neither SDK nor Focus has confi
   expect(opens(view.element)).toHaveLength(0)
   expect(focus(view.element).querySelector('.mobile-focus-read-status')?.textContent).not.toContain('已有会话仍可打开')
   expect(focus(view.element).textContent).not.toContain('暂无会话')
+})
+
+const activeTitle = (name = '核对上线清单'): Row => ({ ...row(name), hostId: 'local',
+  group: 'working', state: 'working', stateMark: 'working', stateLabel: '正在执行' })
+
+function slowFocus() {
+  const f = source(), publish = vi.fn(), preview = vi.fn(), open = vi.fn()
+  f.sessions.clear()
+  let full!: (rows?: Row[]) => void, fail!: () => void
+  let light!: (rows: Row[]) => void
+  const calls: { mode: true | 'status'; signal: AbortSignal }[] = []
+  f.client.forwardRpc = vi.fn(async (method: string, { presentation }: { presentation: true | 'status' }, { signal }: { signal: AbortSignal }) => {
+    if (method !== 'space.ls') throw Error('Unexpected detail read')
+    calls.push({ mode: presentation, signal })
+    return new Promise((resolve, reject) => {
+      const complete = (rows?: Row[]) => resolve({ catalog: catalog(rows) })
+      if (presentation === true) { full = complete; fail = () => reject(Error('full read failed')) }
+      else light = complete
+    })
+  }) as never
+  const render = (home: 'space' | 'focus') =>
+    <MobileSpatialNavigation home={home} client={f.client} connected openSession={open} onPresentation={publish} onFocusPreview={preview} />
+  return { ...f, calls, render, publish, preview, open, fail: () => fail(), full: (rows?: Row[]) => full(rows), light: (rows: Row[]) => light(rows) }
+}
+
+it('opens active titles from the same directory before a slow full Focus read, without another status request', async () => {
+  const f = slowFocus(), view = await mount(f.render('space'))
+  await act(async () => f.light([activeTitle()]))
+  f.publish.mockClear()
+  await view.render(f.render('focus'))
+  const first = opens(view.element)[0]!
+  expect(first?.textContent).toContain('核对上线清单')
+  expect(exposed(first)).toBe(true)
+  expect(focus(view.element).querySelector('.mobile-focus-read-status')).toBeNull()
+  await click(first)
+  expect(f.open).toHaveBeenCalledExactlyOnceWith('peer', expect.objectContaining({ name: '核对上线清单', project: '原项目' }))
+  expect(f.publish).not.toHaveBeenCalled()
+  await act(async () => f.full([{ ...activeTitle(), recap: { text: '会话摘要稍后到达', source: 'native-hook' } }]))
+  expect(opens(view.element)[0]).toBe(first)
+  expect(first.textContent).toContain('会话摘要稍后到达')
+  expect(f.calls.map(call => call.mode)).toEqual(['status', true])
+  expect(f.publish).toHaveBeenCalledOnce()
+})
+
+it.each(['space', 'focus'] as const)('keeps the %s title and route when full rows are omitted, then honors a confirmed empty retry', async home => {
+  const f = slowFocus(), view = await mount(f.render(home))
+  if (home === 'focus') await settled(() => expect(f.calls).toHaveLength(2))
+  await act(async () => f.light([{ ...activeTitle(), hostId: 'foreign' }]))
+  if (home === 'space') await view.render(f.render('focus'))
+  const original = opens(view.element)[0]!
+  expect(original?.textContent).toContain('核对上线清单')
+  await act(async () => f.full())
+  expect(opens(view.element)[0]).toBe(original)
+  await click(original)
+  expect(f.open.mock.calls[0]![1].member.issue).toContain('未改用本机')
+  await click(button(focus(view.element), '重新读取 Focus'))
+  await act(async () => f.full([]))
+  expect(opens(view.element)).toHaveLength(0)
+  expect(focus(view.element).textContent).toContain('暂无会话')
+})
+
+it('opens a cold Focus title with the original host binding while full details are held', async () => {
+  const f = slowFocus(), view = await mount(f.render('focus'))
+  await settled(() => expect(f.calls.map(call => call.mode)).toEqual([true, 'status']))
+  await act(async () => f.light([activeTitle(), { ...activeTitle('远端同名会话'), hostId: 'foreign' }]))
+  expect(f.publish).not.toHaveBeenCalled()
+  expect(f.preview).toHaveBeenCalledExactlyOnceWith(f.client, expect.objectContaining({ agentPresentation: [activeTitle(), { ...activeTitle('远端同名会话'), hostId: 'foreign' }] }))
+  expect(focus(view.element).querySelector('[role="status"]')?.textContent).toContain('更新中')
+  const [local, foreign] = opens(view.element)
+  expect(local?.textContent).toContain('核对上线清单')
+  expect(foreign?.textContent).toContain('远端同名会话')
+  await click(local!)
+  expect(f.open.mock.calls[0]![1].member).toBeUndefined()
+  await click(foreign!)
+  expect(f.open.mock.calls[1]![1].member.issue).toContain('未改用本机')
+  await act(async () => f.full([]))
+  expect(focus(view.element).textContent).toContain('暂无会话')
+  expect(opens(view.element)).toHaveLength(0)
+  expect(f.submit).not.toHaveBeenCalled()
+  expect(f.ensure).not.toHaveBeenCalled()
+  expect(f.signalAgent).not.toHaveBeenCalled()
+})
+
+it('never treats an empty title preview as an empty directory or publishes it as a full response', async () => {
+  const f = slowFocus(), view = await mount(f.render('focus'))
+  await settled(() => expect(f.calls).toHaveLength(2))
+  await act(async () => f.light([]))
+  expect(focus(view.element).textContent).not.toContain('暂无会话')
+  expect(f.publish).not.toHaveBeenCalled()
+  await act(async () => f.full([activeTitle()]))
+  expect(opens(view.element)[0]?.textContent).toContain('核对上线清单')
+})
+
+it('aborts a late cold preview and never lets it replace completed Focus facts', async () => {
+  const f = slowFocus(), view = await mount(f.render('focus'))
+  await settled(() => expect(f.calls).toHaveLength(2))
+  await act(async () => f.full([activeTitle('新的完整标题')]))
+  expect(f.calls[1]!.signal.aborted).toBe(true)
+  await act(async () => f.light([activeTitle('迟到的旧名')]))
+  expect(f.preview).not.toHaveBeenCalled()
+  expect(opens(view.element)[0]?.textContent).toContain('新的完整标题')
+  expect(f.publish).toHaveBeenCalledOnce()
+})
+
+it('drops titles and ignores late details when the same client changes Runtime', async () => {
+  const f = slowFocus(), view = await mount(f.render('space'))
+  await act(async () => f.light([activeTitle('原端标题')]))
+  await view.render(f.render('focus'))
+  expect(opens(view.element)[0]?.textContent).toContain('原端标题')
+  const original = f.calls[1]!.signal
+  f.client.runtimeOwnerIdentity = () => ({ runtimeId: 'changed-runtime' })
+  await view.render(f.render('space'))
+  expect(original.aborted).toBe(true)
+  await act(async () => f.full([activeTitle('原端迟到')]))
+  await view.render(f.render('focus'))
+  expect(focus(view.element).textContent).not.toContain('原端')
+  await act(async () => f.full([activeTitle('新端标题')]))
+  expect(opens(view.element)[0]?.textContent).toContain('新端标题')
+})
+
+it.each(['failed', 'missing'])('keeps an in-flight title request usable when the full read is %s', async kind => {
+  const f = slowFocus(), view = await mount(f.render('focus'))
+  await settled(() => expect(f.calls).toHaveLength(2))
+  await act(async () => kind === 'failed' ? f.fail() : f.full())
+  expect(f.calls[1]!.signal.aborted).toBe(false)
+  await act(async () => f.light([activeTitle()]))
+  expect(opens(view.element)[0]?.textContent).toContain('核对上线清单')
+  expect(focus(view.element).textContent).toContain('重新读取 Focus')
+  await click(opens(view.element)[0]!)
+  expect(f.open).toHaveBeenCalledExactlyOnceWith('peer', expect.objectContaining({ name: '核对上线清单' }))
+  expect(f.preview).toHaveBeenCalledOnce()
+})
+
+it.each(['space', 'focus'] as const)('uses the latest shell directory over a retained %s read and isolates Runtime changes', async home => {
+  const f = slowFocus()
+  function Shell({ page }: { page: 'space' | 'focus' | 'session' }) {
+    const attention = useMobileAttentionCatalog(f.client, true, page !== 'session')
+    return <><output>{JSON.stringify([attention.items, [...attention.names], attention.unconfirmed])}</output>
+      <MobileSpatialNavigation home={page === 'session' ? 'focus' : page} visible={page !== 'session'}
+        client={f.client} connected openSession={f.open} onPresentation={attention.publish} needsYou={attention.items}
+        focusPreview={attention.focusPreview} onFocusPreview={attention.publishStatus} /></>
+  }
+  const view = await mount(<Shell page={home} />)
+  if (home === 'space') await act(async () => f.light([{ ...activeTitle('较早的目录'), state: 'error', stateMark: 'error' }]))
+  else await act(async () => f.full([]))
+  await view.render(<Shell page="session" />)
+  await act(async () => f.light([activeTitle('刚刚读到的名字')]))
+  await view.render(<Shell page="focus" />)
+  expect(opens(view.element)[0]?.textContent).toContain('刚刚读到的名字')
+  expect(view.element.querySelector('output')?.textContent).not.toContain('较早的目录')
+  expect(focus(view.element).querySelector('.mobile-needs-you')).toBeNull()
+  await act(async () => f.full([{ ...activeTitle('新待办'), state: 'error', stateMark: 'error' }]))
+  expect(view.element.querySelector('output')?.textContent).toContain('新待办')
+  f.client.runtimeOwnerIdentity = () => ({ runtimeId: 'next-runtime' })
+  await view.render(<Shell page="focus" />)
+  expect(view.element.querySelector('output')?.textContent).toBe('[[],[],true]')
+  expect(focus(view.element).textContent).not.toContain('新待办')
 })

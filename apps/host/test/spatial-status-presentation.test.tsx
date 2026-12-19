@@ -93,6 +93,72 @@ it.each([1, 12])('status RPC and original scoped full reading retain their disti
   await facts({ case: 'status-and-scoped-full', unrelated: extra, statusRows: light.catalog.agentPresentation!.length, statusTimeline: 0, fullTimelineIds: h.timeline.mock.calls.map(([id]) => id) })
 })
 
+it.each([[1, false], [12, true]] as const)('root status uses one directory title read for %i other Sessions (Hosted: %s)', async (extra, hosted) => {
+  const h = await fixture(extra, hosted), directory = vi.spyOn(h.f.client, 'sessionDirectory')
+  for (const agentSessionId of ['selected', 'needs-you', 'unrelated-0']) {
+    await h.f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+      id: 'first-question', kind: 'user_message', agentSessionId, status: 'complete', source: 'native-hook', createdAt: 2, updatedAt: 2,
+      title: 'Question', content: 'Inspect ' + agentSessionId + '\nPrivate detail', ...(agentSessionId === 'unrelated-0' ? { contentEligibility: 'private' as const } : {}) } })
+  }
+  await h.spatial.mutateDisplayLabel({ operationId: 'name-selected', target: { kind: 'agent-session', id: 'selected' },
+    value: 'Keep this name', source: 'manual', expectedNameRevision: 0 },
+  { actor: { kind: 'device', id: 'local-user:test', verified: true }, source: 'test', entryPoint: 'test', transport: 'unix', location: {} })
+  const scoped = await h.rpc.call('space.inspect', { target: { tabId: 'tab-needs-you' }, presentation: 'status' })
+  expect(scoped.catalog.agentPresentation).toMatchObject([{ agentSessionId: 'needs-you', nameSource: 'fallback' }])
+  expect(directory).not.toHaveBeenCalled()
+  h.status.mockClear()
+  const light = await h.rpc.call('space.ls', { target: {}, presentation: 'status' })
+  expect(directory.mock.calls).toEqual([['local']])
+  expect(h.status.mock.calls.map(([id]) => id).sort()).toEqual([...h.ids].sort())
+  expect(h.timeline).not.toHaveBeenCalled()
+  const rows = new Map(light.catalog.agentPresentation!.map(row => [row.agentSessionId, row]))
+  expect(rows.get('needs-you')).toMatchObject({ hostId: 'local', name: 'Inspect needs-you', nameSource: 'prompt', group: 'attention', recap: null })
+  expect(rows.get('selected')).toMatchObject({ name: 'Keep this name', nameSource: 'manual' })
+  expect(rows.get('unrelated-0')).toMatchObject({ name: 'Original Codex · Original project', nameSource: 'fallback' })
+  expect(JSON.stringify(light)).not.toContain('Private detail')
+  await facts({ case: 'directory title', hosted, extra, titleReads: directory.mock.calls.length, statusReads: h.status.mock.calls.length, timelines: h.timeline.mock.calls.length })
+  const full = await h.rpc.call('space.ls', { target: {}, presentation: true })
+  expect(full.catalog.agentPresentation?.find(row => row.agentSessionId === 'needs-you')).toMatchObject({ name: 'Inspect needs-you', nameSource: 'prompt' })
+  expect(directory).toHaveBeenCalledTimes(1)
+})
+
+it('a directory title stays on the inventoried local Session and never supplies membership or crosses Hosts', async () => {
+  const h = await fixture(1), state = (await h.spatial.read())!, graph = structuredClone(state.graph)
+  graph.regions[0]!.execution = { hostId: 'remote', cwd: h.f.root }
+  await h.spatial.commit({ expectedRevision: state.revision, graph })
+  const entry = { hostId: 'local', providerId: 'codex', executorId: 'codex', workspacePath: h.f.root, state: 'active' as const, promptTitle: 'Local title' }
+  vi.spyOn(h.f.client, 'sessionDirectory').mockResolvedValue([
+    { ...entry, agentSessionId: 'selected' }, { ...entry, agentSessionId: 'extra-session' },
+    { ...entry, agentSessionId: 'needs-you', hostId: 'another-host' }, { ...entry, agentSessionId: 'unrelated-0', state: 'retired' }
+  ])
+  const { catalog } = await h.rpc.call('space.ls', { target: {}, presentation: 'status' })
+  expect(catalog.agentPresentation).toHaveLength(4)
+  expect(catalog.agentPresentation).toEqual(expect.arrayContaining([
+    expect.objectContaining({ agentSessionId: 'selected', hostId: 'local', name: 'Local title', nameSource: 'prompt' }),
+    expect.objectContaining({ agentSessionId: 'selected', hostId: 'remote', name: 'selected', nameSource: 'fallback' }),
+    expect.objectContaining({ agentSessionId: 'needs-you', nameSource: 'fallback' }),
+    expect.objectContaining({ agentSessionId: 'unrelated-0', nameSource: 'fallback' })
+  ]))
+})
+
+it('a stalled or failed directory title read preserves live status and allows a fresh retry without piling up reads', async () => {
+  const h = await fixture(0), hold = deferred<Awaited<ReturnType<typeof h.f.client.sessionDirectory>>>()
+  const directory = vi.spyOn(h.f.client, 'sessionDirectory').mockReturnValueOnce(hold.promise).mockRejectedValueOnce(new Error('directory offline'))
+  const read = async () => (await h.rpc.call('space.ls', { target: {}, presentation: 'status' })).catalog.agentPresentation!.find(row => row.agentSessionId === 'needs-you')
+  const live = { hostId: 'local', group: 'attention', presenceUnknown: false, nameSource: 'fallback' }
+  try {
+    expect(await read()).toMatchObject(live)
+    expect(await read()).toMatchObject(live)
+    expect(directory).toHaveBeenCalledTimes(1)
+  } finally { hold.resolve([]) }
+  expect(await read()).toMatchObject({ ...live, detail: expect.stringContaining('directory offline') })
+  directory.mockResolvedValueOnce([{ hostId: 'local', agentSessionId: 'needs-you', providerId: 'codex', executorId: 'codex',
+    workspacePath: h.f.root, state: 'active', promptTitle: 'Recovered title' }])
+  expect(await read()).toMatchObject({ ...live, name: 'Recovered title', nameSource: 'prompt' })
+  expect(directory).toHaveBeenCalledTimes(3)
+  expect(h.timeline).not.toHaveBeenCalled()
+})
+
 it('the scoped public presentation keeps recorded Results and reports pending resume independently', async () => {
   const h = await fixture(12)
   const held = (await h.f.store.readMetadata('selected'))!
