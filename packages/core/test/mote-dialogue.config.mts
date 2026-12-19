@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { relative } from 'node:path'
 const variants = {
   'thread-stale-read': ['packages/core/src/agent-session-recovery/continuity-attempt.ts', 'input.input ? undefined : current.run', 'current.run'],
-  'thread-replace-winner': ['packages/core/src/agent-session-recovery/continuity-attempt.ts', '...(supersededInput ? {} : { continuity: next })', 'continuity: next'],
+  'thread-replace-winner': ['packages/core/src/agent-session-recovery/continuity-attempt.ts', '...(keepCurrent ? {} : { continuity: next })', 'continuity: next'],
   'thread-ignore-author': ['packages/core/src/public-rpc-service.ts', 'mayContinue && sameRole && sameAuthor &&', 'mayContinue && sameRole &&'],
   'thread-assume-unclaimed': ['packages/core/src/client.ts', "if (await this.store.agentCreationKeyRole?.(lifecycle, key.agentSessionId) !== 'unclaimed') return false", ''],
   'thread-skip-start-author': ['packages/core/src/agent-session-recovery/lifecycle.ts', 'await assertContinuityInputAuthor(continuity.launchInput, author)', 'void author'],

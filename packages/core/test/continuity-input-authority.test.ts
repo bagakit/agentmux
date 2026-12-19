@@ -134,8 +134,9 @@ it.each(['reader-closed', 'revoked', 'cold'])('rechecks an admitted Hosted input
   }
 })
 
-it('keeps the scheduled recovery when a different direct request loses authority after preparation', async () => {
+it.each(['direct', 'before-admission', 'after-admission'] as const)('keeps the scheduled recovery when a different request loses authority at %s', async stage => {
   const sample = await authorizedRecovery('positional-argv', 2)
+  const other = stage === 'direct' ? undefined : await sample.reader()
   const { agentSessionId, operationId } = sample.intent
   const supervisor = sample.inner.recovery.continuitySupervisor
   const timer: { at(id: string, operation: string, deadline: number, execute: () => void): void } = supervisor
@@ -147,21 +148,42 @@ it('keeps the scheduled recovery when a different direct request loses authority
   await expect(sample.local()).resolves.toMatchObject({ value: { kind: 'pending', reason: 'runtime-unverified' } })
   const waiting = await sample.read()
   expect(waiting).toMatchObject({ operationId, nextActionAt: expect.any(Number), launchInput: { authorCheck: 'local' } })
-  const direct = { ...sample.request, operationId: 'revoked-direct' }
-  sample.afterPreparation(sample.revoke)
-  await expect(sample.resume(direct)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  const direct = { ...sample.request, operationId: 'revoked-request' }
+  if (!other) {
+    sample.afterPreparation(sample.revoke)
+    await expect(sample.resume(direct)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  } else {
+    const verify = sample.assertCurrent.getMockImplementation()!
+    let checks = 0
+    if (stage === 'after-admission') {
+      const store: AgentMuxAgentSessionStore = other.store
+      const prepare = store.prepareResume.bind(store)
+      vi.spyOn(store, 'prepareResume').mockImplementationOnce(async (...args) => {
+        const saved = await prepare(...args)
+        await sample.revoke()
+        return saved
+      })
+    }
+    const result = await other.client.ensureAgentContinuity({ ...sample.intent, operationId: direct.operationId,
+      input: { ...sample.intent.input, submissionId: 'other-input', prompt: direct.prompt } }, { assertCurrent: async () => {
+        if (stage === 'before-admission' && ++checks === 2) await sample.revoke()
+        await verify()
+      } })
+    expect(result).toMatchObject({ kind: 'pending', reason: 'input-before-start' })
+    expect(other.start).not.toHaveBeenCalled()
+  }
   const held = await sample.store.readMetadata(agentSessionId)
   const revoked = held?.continuityOperations?.[direct.operationId]
   expect(revoked).toMatchObject({ kind: 'pending', reason: 'input-before-start', errorCode: 'CONTROL_PERMISSION_DENIED',
     launchInput: { state: 'prepared', input: { prompt: direct.prompt } } })
   expect(sample.start).not.toHaveBeenCalled()
+  expect(held?.continuity).toEqual(waiting)
   const recheck = await due.promise
   recheck()
   await supervisor.serialize(agentSessionId, async () => {})
   const restored = await sample.client.readAgentSession(agentSessionId)
-  expect(restored?.continuity).toMatchObject({ operationId, kind: 'resumed', newRun: restored?.run,
+  expect(restored?.continuity, restored?.continuity?.reason).toMatchObject({ operationId, kind: 'resumed', newRun: restored?.run,
     launchInput: { state: 'launch-carried', input: { prompt: sample.intent.input.prompt, sourceDevice: sample.localSource } } })
-  expect(held?.continuity).toEqual(waiting)
   expect(restored?.continuityOperations?.[direct.operationId]).toEqual(revoked)
   sample.noReplacement()
 })
