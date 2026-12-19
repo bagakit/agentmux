@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { expect, it, vi } from 'vitest'
 import { AgentMuxFileAgentSessionStore, AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
@@ -500,7 +500,52 @@ it.each(['File', 'Memory'] as const)('%s follows only the original legacy bounda
   }
 })
 
-it('caps legacy directory reads, upgrades only the next original write and never rereads the upgraded chain', async () => {
+it.each(['advance', 'acknowledgement'])('retries on %s after the captured stream finishes preparing', async trigger => {
+  const root = await mkdtemp(join(tmpdir(), 'amux-directory-preparing-'))
+  try {
+    const path = join(root, 'sessions.sqlite')
+    const store = new AgentMuxFileAgentSessionStore(path)
+    const { session, at } = priorRunSession(root)
+    const { agentSessionId, hostId, run } = session
+    const done = session.activityCommit.latest
+    const boundary = { id: 'lost', source: 'run-process', createdAt: at + 1,
+      activityState: { run, boundary: 'lost', previousObservationId: done.id } } as const
+    const legacy = { ...session, activityCommit: { latest: boundary, latestCommitted: true } }
+    await store.compareAndSwap(null, legacy)
+    const db = new DatabaseSync(path)
+    try {
+      db.exec(capturedHistorySchema)
+      beginCapturedStream(db, agentSessionId, null)
+      const tail = commitCapturedMutation(db, { type: 'append', agentSessionId, item: agentActivityTimelineItem(agentSessionId, done) }, true)
+      const advance = async (state: 'working' | 'waiting', entered: number) => {
+        const current = (await store.readMetadata(agentSessionId))!
+        const next = { ...current, activityCommit: advanceAgentActivityCommit(current.activityCommit, {
+          id: state, source: 'acp', createdAt: entered, activityState: { run, state, stateEnteredAt: entered } }) }
+        const published = vi.fn()
+        await store.compareAndSwapMetadata(current, next, undefined, undefined, undefined, published)
+        expect(published).toHaveBeenCalledWith(await store.readMetadata(agentSessionId))
+      }
+      const read = () => new AgentMuxFileAgentSessionStore(path).readSessionDirectory(hostId)
+      const row = { ...directoryIdentity(session), state: 'active', retainedTaskActivityAt: at + 2 }
+      await advance('working', at + 2)
+      expect(await read()).toStrictEqual([row])
+      readyCapturedStream(db, agentSessionId, null, tail.revision, [])
+      expect(await read()).toStrictEqual([{ ...row, retainedTaskCompletedAt: at }])
+      if (trigger === 'acknowledgement') {
+        const current = (await store.readMetadata(agentSessionId))!
+        const commit = current.activityCommit!
+        await store.applyTimelineMutation({ type: 'append', agentSessionId, item: agentActivityTimelineItem(agentSessionId, commit.latest) })
+        await store.compareAndSwapMetadata(current, { ...current, activityCommit: { ...commit, latestCommitted: true } },
+          undefined, undefined, undefined, vi.fn())
+      } else await advance('waiting', at + 3)
+      expect((await store.readMetadata(agentSessionId))?.activityCommit?.priorTasks).toContainEqual(done)
+      db.exec("UPDATE captured_streams SET state='preparing'")
+      expect(await read()).toStrictEqual([{ ...row, retainedTaskActivityAt: trigger === 'advance' ? at + 3 : at + 2, retainedTaskCompletedAt: at }])
+    } finally { db.close() }
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it.each([20, 201])('caps legacy directory reads and checks at most one writer window across %i boundaries', async count => {
   const root = await mkdtemp(join(tmpdir(), 'amux-directory-cost-'))
   try {
     const path = join(root, 'sessions.sqlite')
@@ -509,9 +554,9 @@ it('caps legacy directory reads, upgrades only the next original write and never
     const { agentSessionId, run } = session
     const done = session.activityCommit.latest
     const observations: AgentActivityObservation[] = [done]
-    for (let i = 1; i <= 20; i++) observations.push({
-      id: 'boundary-' + i, source: 'run-process', createdAt: at + i + 10, activityState: { run,
-        boundary: i % 2 ? 'lost' : 'restored', previousObservationId: observations.at(-1)!.id }
+    for (let index = 1; index <= count; index++) observations.push({
+      id: 'boundary-' + index, source: 'run-process', createdAt: at + index + 10, activityState: { run,
+        boundary: index % 2 ? 'lost' : 'restored', previousObservationId: observations.at(-1)!.id }
     })
     const legacy = { ...session, activityCommit: { latest: observations.at(-1)!, latestCommitted: true } }
     await store.compareAndSwap(null, legacy)
@@ -533,7 +578,8 @@ it('caps legacy directory reads, upgrades only the next original write and never
       const read = () => readDirectoryRows(db, session.hostId)
       const row = { ...directoryIdentity(session), state: 'active' }
       expect(read()).toStrictEqual([row])
-      expect([...reads]).toEqual(['boundary-19', 'boundary-18', 'boundary-17', 'boundary-16'])
+      const predecessors = observations.slice(0, -1).reverse().map(item => item.id)
+      expect([...reads]).toEqual(predecessors.slice(0, 4))
       reads.clear()
       const update = { ...legacy, activityCommit: advanceAgentActivityCommit(legacy.activityCommit, {
         id: 'new-work', source: 'native-hook', createdAt: at + 250, activityState: { run, state: 'working', stateEnteredAt: at + 200 } }) }
@@ -546,9 +592,17 @@ it('caps legacy directory reads, upgrades only the next original write and never
       expect(update.activityCommit.priorTasks).toEqual([])
       expect(db.prepare('SELECT json FROM sessions WHERE id=?').get(agentSessionId)!.json).toBe(fail)
       db.exec('DROP TRIGGER refuse_session_write')
-      await write()
+      const lookup = vi.spyOn(StatementSync.prototype, 'get')
+      try {
+        await write()
+        const loaded = lookup.mock.results.flatMap(result => {
+          const body = result.type === 'return' ? result.value?.body : undefined
+          return typeof body === 'string' ? [JSON.parse(body).id] : []
+        })
+        expect(loaded).toEqual(predecessors.slice(0, 200))
+      } finally { lookup.mockRestore() }
       expect(published).toHaveBeenCalledWith(await store.readMetadata(agentSessionId))
-      expect(read()).toStrictEqual([{ ...row, retainedTaskActivityAt: at + 200, retainedTaskCompletedAt: at }])
+      expect(read()).toStrictEqual([{ ...row, retainedTaskActivityAt: at + 200, ...(count <= 200 ? { retainedTaskCompletedAt: at } : {}) }])
       expect([...reads]).toEqual([])
     } finally { db.close() }
   } finally { await rm(root, { recursive: true, force: true }) }
