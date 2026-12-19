@@ -14,11 +14,13 @@ export type AgentMuxFocusTaskReference =
   | { scope: AgentMuxFocusScope; selection: Extract<AgentMuxFocusSelection, { kind: 'all' }> }
   | { scope: AgentMuxFocusScope | { kind: 'selection' }; selection: Extract<AgentMuxFocusSelection, { kind: 'members' }> }
 export type AgentMuxFocusListParams = { limit?: number; cursor?: string }
-export type AgentMuxFocusAgentParams = AgentMuxFocusListParams & { query?: string }
+export type AgentMuxFocusAgentParams = AgentMuxFocusListParams & { query?: string; includeCompletion?: boolean }
 export type AgentMuxFocusAgent = {
   presentationSessionId: string; hostId: string; runtimeId: string | null; agentSessionId: string
   name: string; hostLabel: string; projectName: string; workspacePath: string
-  pinned: boolean; priority: 0 | 1; lastActivityAt: number | null; lastCompletedAt: number | null
+  pinned: boolean; priority: 0 | 1; lastActivityAt: number | null
+  /** Present only when requested. Null means no confirmed completion is known. */
+  lastCompletedAt?: number | null
   recap: string | null; reference: string | null
 }
 export const FOCUS_AGENT_RECAP_MAX = 180
@@ -111,12 +113,14 @@ export function parseFocusSource(value: unknown, code = 'CONTROL_PROTOCOL_ERROR'
   return { clientId: text(p.clientId, code, true), rendererId: text(p.rendererId, code, true), documentGeneration: count(p.documentGeneration, code) }
 }
 export function parseFocusParams<M extends FocusMethod>(method: M, value: unknown, code = 'INVALID_CONTROL_REQUEST'): FocusParams[M] {
-  const p = rpcRecord(value, method === 'focus.read' ? ['scope', 'selection', 'limit', 'cursor'] : method === 'focus.agents' ? ['query', 'limit', 'cursor'] : ['limit', 'cursor'], code)
+  const p = rpcRecord(value, method === 'focus.read' ? ['scope', 'selection', 'limit', 'cursor'] : method === 'focus.agents' ? ['query', 'includeCompletion', 'limit', 'cursor'] : ['limit', 'cursor'], code)
   const limit = p.limit === undefined ? undefined : count(p.limit, code)
   if (limit !== undefined && (limit < 1 || limit > FOCUS_PAGE_MAX)) fail(code)
   const page = { ...(limit === undefined ? {} : { limit }), ...(p.cursor === undefined ? {} : { cursor: text(p.cursor, code, true) }) }
   let result: FocusParams[FocusMethod] = page
-  if (method === 'focus.agents' && p.query !== undefined) result = { ...page, query: text(p.query, code) }
+  if (method === 'focus.agents') result = { ...page,
+    ...(p.query === undefined ? {} : { query: text(p.query, code) }),
+    ...(p.includeCompletion === undefined ? {} : { includeCompletion: boolean(p.includeCompletion, code) }) }
   if (method === 'focus.read') {
     const task = parseFocusTaskReference({ scope: p.scope, selection: p.selection }, code)
     if (task.selection.kind === 'members' && task.selection.references.length > FOCUS_READ_MAX_REFERENCES) {
@@ -168,7 +172,7 @@ function directoryAgent(value: unknown, code: string): AgentMuxFocusAgent {
   return { presentationSessionId: text(p.presentationSessionId, code, true), hostId: text(p.hostId, code, true), runtimeId, agentSessionId,
     name: text(p.name, code), hostLabel: text(p.hostLabel, code), projectName: text(p.projectName, code), workspacePath: text(p.workspacePath, code),
     pinned, priority, lastActivityAt: p.lastActivityAt === null ? null : count(p.lastActivityAt, code),
-    lastCompletedAt: p.lastCompletedAt === null ? null : count(p.lastCompletedAt, code), recap, reference }
+    ...(p.lastCompletedAt === undefined ? {} : { lastCompletedAt: p.lastCompletedAt === null ? null : count(p.lastCompletedAt, code) }), recap, reference }
 }
 
 /** Strict public and IPC reply validation; presentation strings grant no control authority. */
@@ -191,6 +195,8 @@ export function parseFocusResult<M extends FocusMethod>(method: M, value: unknow
     }) }
   if (method === 'focus.agents') {
     const agents = items as AgentMuxFocusAgent[]
+    const withCompletion = input ? (input as AgentMuxFocusAgentParams).includeCompletion === true : agents[0]?.lastCompletedAt !== undefined
+    if (agents.some(item => (item.lastCompletedAt !== undefined) !== withCompletion)) fail(code)
     if (new Set(agents.map(item => JSON.stringify([item.hostId, item.agentSessionId]))).size !== agents.length) fail(code)
     return result as unknown as FocusResults[M]
   }

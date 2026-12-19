@@ -222,14 +222,15 @@ export function readFocusAgents(state: AppState, input: FocusParams['focus.agent
   const agents = selectDirectory(state), ordered = filterAgentDirectory(agents, params.query ?? '')
   const key = (item: typeof agents[number]) => JSON.stringify([item.hostId, item.agentSessionId])
   const keys = ordered.map(key), membership = hash(keys)
-  const request = hash({ method: 'focus.agents', query: params.query ?? '' }), prior = cursor(params.cursor)
+  const request = hash({ method: 'focus.agents', query: params.query ?? '', ...(params.includeCompletion ? { includeCompletion: true } : {}) }), prior = cursor(params.cursor)
   const changed = Boolean(params.cursor && (!prior || JSON.stringify(prior.source) !== JSON.stringify(origin) ||
     prior.request !== request || prior.membership !== membership || !keys.includes(prior.after)))
   const offset = prior && !changed ? keys.indexOf(prior.after) + 1 : 0
   const slice = changed ? [] : ordered.slice(offset, offset + (params.limit ?? FOCUS_PAGE_DEFAULT))
   const nextCursor = slice.length && offset + slice.length < keys.length
     ? encode({ version: 1, source: origin, request, membership, after: key(slice[slice.length - 1]!) }) : null
-  const items = slice.map(({ origin: _origin, providerId: _provider, project: _project, mote: _mote, searchText: _search, ...agent }) => agent)
+  const items = slice.map(({ origin: _origin, providerId: _provider, project: _project, mote: _mote, searchText: _search, lastCompletedAt, ...agent }) =>
+    params.includeCompletion ? { ...agent, lastCompletedAt } : agent)
   const status = state.loading ? 'unconfirmed' : 'observed'
   return parseFocusResult('focus.agents', { schemaVersion: 1, source: origin, readAt: Date.now(), status: changed ? 'changed' : status,
     items, nextCursor, coverage: { complete: !changed && !state.loading && nextCursor === null, total: agents.length, selected: keys.length, returned: items.length,
