@@ -122,6 +122,137 @@ function sample() {
 
 const q = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
 
+async function reviewGoalRecovery({ evaluate, size, click, capture, waitFor, paint, result, debuggerSession }) {
+  const press = async selector => {
+    await waitFor(`Boolean(${q(selector)})`)
+    await click(q(selector))
+  }
+  const fill = async (selector, text) => {
+    await press(selector)
+    await evaluate(`${q(selector)}.select()`)
+    await debuggerSession.sendCommand('Input.insertText', { text })
+    await paint()
+    assert.equal(await evaluate(`${q(selector)}.value`), text)
+  }
+  const frame = async (name, width = 1440, theme = 'dark') => {
+    await size(width, width > 800 ? 980 : 900)
+    await evaluate(`goalsVisual.appearance(${JSON.stringify(theme)})`)
+    await paint()
+    assert.equal(await evaluate('document.documentElement.dataset.appearance'), theme)
+    assert.equal(await evaluate('document.documentElement.scrollWidth > innerWidth'), false)
+    await capture(`${width}-${theme}-${name}`, width)
+  }
+  await size(1440, 980)
+  await press('[data-demand-id="goal:visual-0"] .goals-row__copy strong')
+  const { projectId, projectName } = await evaluate('goalsVisual.directFacts().goal')
+  assert.ok(projectId && projectName)
+  const template = sample().inventory.find(goal => goal.id === 'draft')
+  const original = { ...template, projectId, projectName, createdAt: Date.now(), updatedAt: Date.now() }
+  const archive = Array.from({ length: 82 }, (_, index) => {
+    const cancelledAt = original.createdAt - (60 + index) * 86_400_000
+    return { ...template, projectId, projectName, id: `release-${index}`, title: `Release notes for workspace ${index + 1}`,
+      status: 'cancelled', createdAt: cancelledAt - 86_400_000, updatedAt: cancelledAt, cancelledAt }
+  })
+  const inventory = [original, { ...original, id: 'other', title: 'Review the next workspace', projectId: null, projectName: null }, ...archive]
+  const input = JSON.stringify({ inventory, observations: {}, loops: [] })
+  result.source = { kind: 'portable-goal-recovery', sha256: createHash('sha256').update(input).digest('hex'), goals: inventory.length }
+  await evaluate('goalsWorkScenes.readBoard(' + input + ')')
+  await press('[aria-label="List view"]')
+  const back = '[aria-label="Back to goals"]', title = '[aria-label="Goal title"]'
+  const edit = 'Keep unsent changes when switching projects'
+  await press('[data-demand-id="draft"] .goals-row__copy strong')
+  await fill(title, edit)
+  await press('[aria-label="Goal actions"]')
+  await press('[role="menuitem"].goals-delete-action')
+  assert.equal(await evaluate(`${q('[data-confirmation-object="saved-title"]')}.textContent`), original.title)
+  assert.equal(await evaluate(`${q('[data-confirmation-object="draft-title"]')}.textContent`), edit)
+  assert.match(await evaluate(`${q('.confirmation-dialog__description')}.textContent`), /discards the unsaved title draft/)
+  await frame('delete-confirm')
+  await frame('delete-confirm', 620, 'light')
+  await press('[role="dialog"] [data-confirm-label="Delete goal"]')
+  const unknown = '[data-goal-deletion="unknown"]'
+  await waitFor(`Boolean(${q(unknown)})`)
+  const retained = async phase => {
+    const facts = await evaluate(`({selected:goalsVisual.facts().selected,title:${q(title)}?.value,phase:${q('[data-goal-deletion]')}?.dataset.goalDeletion})`)
+    assert.deepEqual(facts, { selected: original.id, title: edit, phase })
+    result.observations.push(facts)
+  }
+  await retained('unknown')
+  await frame('delete-unconfirmed')
+  await frame('delete-unconfirmed', 620, 'light')
+  await press('[aria-label="Goal actions"]')
+  await waitFor(`Boolean(${q('[role="menuitem"]')})`)
+  assert.equal(await evaluate(`Boolean(${q('.goals-delete-action')})`), false)
+  assert.equal(await evaluate(`${q('[role="menu"]')}.textContent.includes("Check deletion")`), true)
+  await frame('delete-check-menu', 620, 'light')
+  for (const type of ['keyDown', 'keyUp']) await debuggerSession.sendCommand('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await waitFor(`!${q('[role="menu"]')}`)
+  await press(back)
+  await press('[data-demand-id="other"] .goals-row__copy strong')
+  assert.equal(await evaluate('goalsVisual.facts().selected'), 'other')
+  assert.equal(await evaluate(`Boolean(${q('[data-goal-deletion]')})`), false)
+  await press(back)
+  await press('[data-demand-id="draft"] .goals-row__copy strong')
+  await retained('unknown')
+  await press('[aria-label="Space: show terminal and file workbench"]')
+  await waitFor(`!${q('[data-desktop-goals-view]')} && goalsVisual.workflowRestartFacts().surface === "workbench"`)
+  const away = await evaluate(`({surface:goalsVisual.workflowRestartFacts().surface,selected:goalsVisual.facts().selected,detail:Boolean(${q('[data-goal-detail-id]')})})`)
+  assert.deepEqual(away, { surface: 'workbench', selected: original.id, detail: false })
+  result.observations.push(away)
+  await frame('delete-away', 620, 'light')
+  await press('[aria-label="Goals: show goals and progress"]')
+  await waitFor(`Boolean(${q(unknown)})`)
+  await retained('unknown')
+  await frame('delete-returned', 620, 'light')
+  await press(unknown + ' button')
+  await waitFor(`Boolean(${q('[data-goal-deletion="present"]')})`)
+  await retained('present')
+  await frame('delete-checked', 620, 'light')
+  await press(back)
+  await size(1440, 980)
+  const history = 'document.querySelectorAll(".goals-history [data-demand-id]").length'
+  const page = async (step, expected) => {
+    await paint()
+    const count = await evaluate(history)
+    result.observations.push({ step, count })
+    assert.equal(count, expected, step)
+  }
+  await page('ordinary', 0)
+  for (const [filter, value] of [['project', projectId], ['routing', 'unassigned']]) {
+    await press('[aria-label="Goal filters"]')
+    await press(`[aria-label="Filter ${filter}"]`)
+    const choice = `Array.from(document.querySelectorAll('.selection-field__menu [role="option"]')).find(item => item.dataset.value === ${JSON.stringify(value)})`
+    await waitFor(`Boolean(${choice})`)
+    await click(choice)
+    await page(filter, 0)
+    await press('.goals-history > button')
+    await page(`${filter}-expanded`, 20)
+    await frame(`${filter}-history`)
+    await press('[data-goal-clear-all]')
+    await page(`${filter}-cleared`, 0)
+  }
+  await press('.goals-history > button')
+  await page('manual', 20)
+  const scroll = async () => {
+    await evaluate(`${q('.goals-collection')}.scrollTop = ${q('.goals-collection')}.scrollHeight`)
+    await paint()
+  }
+  await scroll()
+  await page('manual-scrolled', 40)
+  const search = '[aria-label="Search goals"]'
+  await fill(search, 'Release')
+  await page('search', 20)
+  await scroll()
+  await scroll()
+  await page('search-scrolled', 60)
+  await fill(search, 'notes')
+  await page('new-search', 20)
+  await frame('new-search', 620, 'light')
+  await press('[aria-label="Clear search"]')
+  await page('manual-restored', 40)
+  await frame('manual-restored')
+}
+
 // Hold the passed plan and report constant. Only an open question or handoff changes the next step.
 async function reviewSteps({ evaluate, size, click, capture, waitFor, paint, result }) {
   const sampleGoals = sample().inventory
@@ -281,6 +412,7 @@ async function reviewReminder({ id, evaluate, size, click, pointer, capture, wai
 }
 
 module.exports = async ({ evaluate, size, click, pointer, capture, waitFor, paint, result, debuggerSession }) => {
+  if (process.env.AGENTMUX_GOAL_RECOVERY_ONLY === '1') return reviewGoalRecovery({ evaluate, size, click, capture, waitFor, paint, result, debuggerSession })
   if (process.env.AGENTMUX_GOAL_REVIEW_STEPS_ONLY === '1') return reviewSteps({ evaluate, size, click, capture, waitFor, paint, result })
   const snapshot = process.env.AGENTMUX_BOARD_READING_SNAPSHOT
   const source = snapshot ? await readFile(snapshot) : Buffer.from(JSON.stringify(sample()))
