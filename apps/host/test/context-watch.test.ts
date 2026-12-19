@@ -23,7 +23,7 @@ it('watches commits from a second CLI, a user and a heartbeat without opening st
   await server.start()
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
   const env = objectCliEnvironment(root), args = ['--endpoint', 'unix:' + server.path, 'context']
-  const cli = spawn(process.execPath, [resolve(import.meta.dirname, '../../../packages/core/bin/amux'), ...args, 'watch'],
+  const cli = spawn(process.execPath, [resolve(import.meta.dirname, '../../../packages/core/bin/amux'), ...args, 'watch', '--review'],
     { env, stdio: ['ignore', 'pipe', 'pipe'] })
   const exit = new Promise<number | null>((done, fail) => { cli.once('exit', done); cli.once('error', fail) })
   let errors = '', opened = false
@@ -60,13 +60,16 @@ it('watches commits from a second CLI, a user and a heartbeat without opening st
     await rpc.call('context.sharing', {})
     await f.history()
     await rpc.call('context.revoke', ref)
-    const expected = [{ kind: 'source', source }, change, { kind: 'hook', ...grant }, { kind: 'collection', source },
-      { kind: 'activity', ...grant }, change, change, change]
-    await vi.waitFor(() => { expect(hints).toEqual(expected); expect(frames).toEqual(expected) })
+    // Acknowledging one version twice moves progress once. Existing readers
+    // still recheck the subscription, while the CLI can distinguish the cause.
+    const expected = (kind: 'subscription' | 'review') => [
+      { kind: 'source', source }, change, { kind: 'hook', ...grant }, { kind: 'collection', source },
+      { kind: 'activity', ...grant }, { kind, ...grant }, change, change]
+    await vi.waitFor(() => { expect(hints).toEqual(expected('subscription')); expect(frames).toEqual(expected('review')) })
     await observer.dispose()
     await rpc.call('context.source', { ...setting, displayName: 'private name' })
-    await vi.waitFor(() => expect(frames).toEqual([...expected, { kind: 'source', source }]))
-    expect(hints).toEqual(expected)
+    await vi.waitFor(() => expect(frames).toEqual([...expected('review'), { kind: 'source', source }]))
+    expect(hints).toEqual(expected('subscription'))
     cli.kill('SIGINT')
     expect(await exit).toBe(0)
     expect((await rpc.call('context.sources', { source })).sources[0]?.displayName).toBe('private name')
