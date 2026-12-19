@@ -758,17 +758,22 @@ it('delayed Launcher read cannot replace or dispatch an original Note request fr
   expect(f.launcher.useLauncherState.getState().drafts[id]?.noteCreation).toEqual(original)
 })
 
-it.each(['interval', 'clear', 'save'])('merges only authored schedule fields after a delayed Launcher read during %s', async gesture => {
+it.each(['interval', 'clear', 'save', 'calendar', 'equal'])('merges only authored schedule fields after a delayed Launcher read during %s', async gesture => {
   const instance = await coldLauncher()
   const key = 'schedule-create:' + JSON.stringify(instance.target)
   const original = { open: true, timing: 'everyMs', kind: 'daily', prompt: 'Unsubmitted body', displayTitle: 'Original title',
     delay: '30', delayUnit: 'minutes', target: instance.target, timezone: 'UTC', checkIn: false }
-  await instance.seed({ [key]: { browser: '', note: '', schedule: { form: original } } })
+  const form = gesture === 'calendar' ? { ...original, kind: 'once', date: new Date(0).toISOString().slice(0, 10) } : original
+  const operationId = 'unconfirmed-arrangement'
+  const pending = gesture === 'equal' ? { action: 'create', params: { target: instance.target, operationId,
+    prompt: original.prompt, everyMs: Number(original.delay) * 60_000 } } : undefined
+  await instance.seed({ [key]: { browser: '', note: '', schedule: { form, ...(pending && { pending, formOperationId: operationId }) } } })
   const create = vi.spyOn(instance.api.schedule, 'create').mockRejectedValue(new Error('Unexpected submission'))
   const { ScheduleCreateForm } = await import('../src/renderer/src/components/ScheduleCreateForm')
   const reading = instance.launcher.initializeLauncherState()
   await instance.entered
   const container = await render(h(ScheduleCreateForm, { draftKey: key, target: instance.target, embedded: true,
+    ...(gesture === 'calendar' && { defaultTiming: 'afterMs' as const, defaultKind: 'once' as const }),
     initialMessage: 'Unreviewed copy', reviewDestination: 'Original Agent', onReceipt: vi.fn() }))
   const field = container.querySelector<HTMLInputElement>(gesture === 'clear'
     ? '[aria-label="Arrangement title"]' : '[aria-label="Repeat interval in minutes"]')!
@@ -776,7 +781,8 @@ it.each(['interval', 'clear', 'save'])('merges only authored schedule fields aft
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
     field.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  await edit(gesture === 'clear' ? 'Temporary title' : '57')
+  if (gesture === 'calendar') await act(async () => container.querySelector<HTMLInputElement>('input[value="calendar"]')!.click())
+  else await edit(gesture === 'clear' ? 'Temporary title' : gesture === 'equal' ? original.delay : '57')
   if (gesture === 'clear') await edit('')
   if (gesture === 'save') {
     const submit = container.querySelector<HTMLButtonElement>('button[type="submit"]')!
@@ -785,9 +791,14 @@ it.each(['interval', 'clear', 'save'])('merges only authored schedule fields aft
   }
   await act(async () => { instance.release(); await reading })
   await instance.launcher.checkpointLauncherState()
-  const expected = { ...original, ...(gesture === 'clear' ? { displayTitle: '' } : { delay: '57' }) }
-  expect(instance.launcher.useLauncherState.getState().drafts[key]?.schedule?.form).toEqual(expected)
-  expect(JSON.parse((await instance.saved()).desktopFragments.launcher).state.drafts[key].schedule.form).toEqual(expected)
+  const expected = { ...form, ...(gesture === 'clear' ? { displayTitle: '' } : gesture === 'calendar' ? { timing: 'calendar' }
+    : gesture === 'equal' ? {} : { delay: '57' }) }
+  for (const schedule of [instance.launcher.useLauncherState.getState().drafts[key]?.schedule,
+    JSON.parse((await instance.saved()).desktopFragments.launcher).state.drafts[key].schedule]) {
+    expect(schedule.form).toEqual(expected)
+    expect(schedule.pending).toEqual(pending)
+    expect(schedule.formOperationId).toBeUndefined()
+  }
   expect(create).not.toHaveBeenCalled()
 })
 
