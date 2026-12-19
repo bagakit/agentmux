@@ -1,0 +1,22 @@
+/* Last aboveInput item. Share the editor's first row, clear of the scrolling tools.
+   Only the two ends receive taps. The middle belongs to the original text editor. */
+.mobile-session-shortcuts {
+  position: relative;
+  z-index: 1;
+  inset-block-start: 2px;
+  display: flex;
+  justify-content: space-between;
+  margin-inline: 4px;
+  margin-block-end: -44px;
+  pointer-events: none;
+}
+.mobile-session-shortcuts > button { pointer-events: auto; }
+.mobile-session-shortcuts + .composer > .composer-completion-editor {
+  margin-inline: 44px;
+}
+/* The editable surface itself fills the row. Extra space only centres a short draft,
+   leaving the multi-line scroll budget and expanded editor's top edge intact. */
+.mobile-session-shortcuts + .composer .composer__editor .tiptap { min-height: 44px; }
+.mobile-session-shortcuts + .composer:has(.composer-tools:not([data-mode='expanded'])) .composer__editor .tiptap {
+  align-content: safe center;
+}

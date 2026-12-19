@@ -1,5 +1,7 @@
 import { Capacitor } from '@capacitor/core'
 import { MobileConnectionRoot } from './connection/MobileConnectionRoot'
+import { getDeviceWorkface } from './recovery/device-workface'
+import type { StartupWorkface } from './recovery/startup-workface'
 import { createBrowserPlatform } from './platform/browser'
 import { createNativePlatform } from './platform/native/device'
 import { parseConnectionLinkUrl, type ConnectionOffer, type ConnectionPin } from '@agentmux/relay/offer'
@@ -10,7 +12,8 @@ const browser = createBrowserPlatform({ overlayContainer })
 const native = Capacitor.isNativePlatform()
 const adapted = native ? createNativePlatform(browser) : null
 
-export function mobileClient(selected?: ConnectionOffer) {
+export function mobileClient(selected?: ConnectionOffer, startup?: StartupWorkface) {
+  if (startup && !location.hash) getDeviceWorkface(undefined, startup)
   let offer = selected
   let pin: ConnectionPin | undefined
   let linkIssue: string | undefined

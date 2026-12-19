@@ -598,6 +598,15 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const primaryHeader = workspaceVisible && current.inlineHeader
   const sessionBackLabel = showGoalWork && workface.panel === 'terminal' ? '返回终端' : showGoalWork || workface.panel === 'terminal' ? '返回对话'
     : moteConversation && threadDetail ? '返回 Threads' : `返回 ${pageName}`
+  // A rotation to split layout removes the lower trigger while its sheet or Goal may still be open.
+  const bindSessionShortcut = useCallback((trigger: HTMLButtonElement | null) => {
+    if (!trigger) return
+    return () => {
+      const header = sessionActionsButton.current
+      if (sheetFocus.current === trigger) sheetFocus.current = header
+      if (goalReturn.current?.trigger === trigger && header) goalReturn.current.trigger = header
+    }
+  }, [])
   const openConversationActions = (trigger: HTMLButtonElement) => {
     sheetFocus.current = trigger
     setSheet('actions')
@@ -760,7 +769,16 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     if (!team || !member || member.places.length !== 1) { setNotice('这项工作的成员或位置还没确认，请在团队中查看。'); return }
     openTeamMember(member.sessionId, mobileMoteMemberIdentity(team, member, member.places[0]), member)
   }
-  composeScope.current = { client, sessionId: workface.selectedSessionId, visible: conversationVisible && !welcomeVisible && !historyVisible, focusComposer }
+  const composerPresented = conversationVisible && !welcomeVisible && !historyVisible
+  composeScope.current = { client, sessionId: workface.selectedSessionId, visible: composerPresented, focusComposer }
+  // Keep the originating button mounted beneath the sheet and Goal work for focus return.
+  const sessionShortcuts = !wideShell && current.session && (!moteConversation || threadDetail) &&
+    <div role="group" aria-label="输入区对话导航" className="mobile-session-shortcuts">
+      <IconButton className="mobile-icon-button" data-session-back aria-label={sessionBackLabel} title={sessionBackLabel}
+        onClick={requestBack}><ThemeNavigationBackIcon size={20} /></IconButton>
+      <IconButton ref={bindSessionShortcut} className="mobile-icon-button" data-session-actions aria-label="当前对话操作" aria-description={conversationStatusLabel ?? undefined}
+        onClick={event => openConversationActions(event.currentTarget)}><ThemeActionMoreIcon size={18} /></IconButton>
+    </div>
   // Conversation diagnostics live in its fixed action entry, outside the reading layout.
   const connectionNotice = !conversationVisible && workspaceVisible
     ? connected ? connection.issue : connection.message
@@ -917,7 +935,8 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
             onMoteRolloverRequired={query => { if (teamSpaceId && moteTarget && !moteDirectAgent) { navigationRevision.current++; setMoteHistory(null); setMoteStart({ spaceId: teamSpaceId, mode: 'new', automatic: query }) } }}
             onShowMoteThreads={() => { if (teamSpaceId) { navigationRevision.current++; setMoteView({ spaceId: teamSpaceId, section: 'threads', detail: false }) } }}
             moteConfigurationIssue={moteEntryIssue?.client === client && moteEntryIssue.spaceId === teamSpaceId ? moteEntryIssue.message : null} onRefreshMoteConfiguration={() => { void refreshMoteConfiguration() }}
-            moteSource={mobileMoteInputSource(objectIdentity, workface.selectedSessionId, identityRecipient)} connection={connection} platform={platform} toolbarTarget={conversationToolsTarget} statusTarget={conversationStatusTarget} noticeTarget={moteNoticeTarget} {...(sessionTitle ? { displayName: sessionTitle } : {})} visible={exposed && conversationVisible && !welcomeVisible && !historyVisible} onShowTerminal={() => { navigationRevision.current++; setWorkface(value => ({ ...value, panel: 'terminal' })) }}
+            moteSource={mobileMoteInputSource(objectIdentity, workface.selectedSessionId, identityRecipient)} connection={connection} platform={platform} toolbarTarget={conversationToolsTarget} statusTarget={conversationStatusTarget} noticeTarget={moteNoticeTarget} {...(sessionTitle ? { displayName: sessionTitle } : {})} visible={exposed && composerPresented}
+            composerPresented={composerPresented} sessionShortcuts={sessionShortcuts} onShowTerminal={() => { navigationRevision.current++; setWorkface(value => ({ ...value, panel: 'terminal' })) }}
             onMailboxBackChange={registerMailboxBack} onShowGoals={showConversationGoals} openHttpLink={openBrowserHttpLink} />}
         </div>
         </MobileMoteComposer>}
@@ -940,9 +959,11 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           <ThemeStatusInfoIcon size={15} /><span>{connectionNotice}</span><ThemeNavigationSubmenuIcon size={14} />
         </button>
       </MobileNotice>}
-      {hostAppearance.issue && <MobileNotice owner={client} identity={[hostAppearance.issue]} className="mobile-service-notice">
-        <ThemeStatusInfoIcon size={15} /><div><p>{hostAppearance.issue}</p>
-          {hostAppearance.diagnostic && <NoticeDiagnostics text={hostAppearance.diagnostic} summary="主题同步详情" copyLabel="复制主题同步诊断" identity={hostAppearance.diagnostic} />}</div>
+      {hostAppearance.issue && <MobileNotice owner={client} identity={[hostAppearance.issue]} className="mobile-service-notice mobile-appearance-notice">
+        {hostAppearance.diagnostic ? <button type="button" className="mobile-text-button" aria-label={`${hostAppearance.issue} 查看主题同步详情`}
+          onClick={event => { sheetFocus.current = event.currentTarget; setSheet('notices') }}>
+          <ThemeStatusInfoIcon size={15} /><span>{hostAppearance.issue}</span><ThemeNavigationSubmenuIcon size={14} />
+        </button> : <><ThemeStatusInfoIcon size={15} /><p>{hostAppearance.issue}</p></>}
       </MobileNotice>}
       {(notice || !canPersist) && <MobileNotice owner={client} kind={noticeDetail || !canPersist ? 'warning' : 'feedback'}
         identity={[notice, noticeDetail, canPersist]} className="mobile-service-notice">
@@ -1008,6 +1029,10 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           <button className="mobile-menu-row" aria-label="提醒与诊断" onClick={() => setSheet('notices')}><ThemeStatusInfoIcon size={18} /><span>提醒与诊断<small>{notices?.hasDismissed ? '有已收起的提醒' : '收起或恢复提醒'}</small></span><ThemeNavigationSubmenuIcon size={16} /></button></div>
         </> : sheet === 'notices' ? <>
           <Dialog.Description id="mobile-sheet-description">本设备的提醒呈现</Dialog.Description>
+          {hostAppearance.issue && hostAppearance.diagnostic && <section className="mobile-session-diagnostic">
+            <p>{hostAppearance.issue}</p>
+            <NoticeDiagnostics text={hostAppearance.diagnostic} summary="主题同步详情" copyLabel="复制主题同步诊断" identity={hostAppearance.diagnostic} />
+          </section>}
           {webObservation && <MobileWebDiagnostics observation={webObservation} copyText={platform.copyText} />}
           {conversationStatus && <><MobileConversationStatusDetails status={conversationStatus} onConnection={() => setSheet('connection')} returnToConversation={returnToConversation} /><button type="button" className="mobile-text-button" onClick={returnToConversation}>返回这段对话</button></>}
           <MobileGoalOperationRecovery copyText={platform.copyText} />
@@ -1028,7 +1053,12 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           {moteConversation && !moteDirectAgent && moteDialogue.page?.main.status === 'ready' && moteDialogue.page.main.current && <button type="button" className="mobile-menu-row" aria-label="新一轮" onClick={beginMoteRound}><ThemeObjectConversationIcon size={20} /><span>新一轮<small>旧对话保留，继续同一个 Mote</small></span></button>}
           <Dialog.Description id="mobile-sheet-description">{sessionTitle ?? 'Agent'} · {objectIdentity?.project ?? '项目未确认'}</Dialog.Description>
           {conversationStatus && <MobileConversationStatusDetails status={conversationStatus} onConnection={() => setSheet('connection')} returnToConversation={returnToConversation} />}
-          {workface.selectedSessionId && <button type="button" className="mobile-menu-row mobile-goal-menu-entry" aria-label="目标与结果" onClick={event => { sheetFocus.current = null; showConversationGoals(sessionActionsButton.current ?? event.currentTarget); setSheet(null) }}><ThemeObjectGoalIcon size={18} /><span>目标与结果</span></button>}
+          {workface.selectedSessionId && <button type="button" className="mobile-menu-row mobile-goal-menu-entry" aria-label="目标与结果" onClick={event => {
+            const trigger = sheetFocus.current
+            sheetFocus.current = null
+            showConversationGoals(trigger instanceof HTMLButtonElement && trigger.isConnected ? trigger : sessionActionsButton.current ?? event.currentTarget)
+            setSheet(null)
+          }}><ThemeObjectGoalIcon size={18} /><span>目标与结果</span></button>}
           {native && selected && !showGoalWork && workface.panel !== 'terminal' && <button className="mobile-menu-row" aria-label="撰写消息" onClick={() => { composeAfterClose.current = { client, sessionId: selected.agentSessionId }; setSheet(null) }}><ThemeActionComposeIcon size={17} /><span>撰写消息</span></button>}
           {workface.selectedSessionId && <MobileAgentActions client={conversationClient} agentSessionId={workface.selectedSessionId} connected={connected} copyText={platform.copyText} />}
           <button type="button" className="mobile-menu-row mobile-sheet-app-menu" aria-label="手机设置、提醒与诊断" onClick={() => setSheet('settings')}><ThemeActionMenuIcon size={18} /><span>手机设置、提醒与诊断<small>{label}{notices?.hasDismissed ? ' · 有已收起的提醒' : ''}</small></span><ThemeNavigationSubmenuIcon size={16} /></button>

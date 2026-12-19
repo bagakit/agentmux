@@ -87,7 +87,11 @@
 }
 
 /* The persistent read-state entry stays compact; full detail uses the shared phone sheet. */
-:is(.mobile-attention-notice, .mobile-connection-notice) > .mobile-notice__body > button { display: flex; align-items: center; gap: var(--sp-3); text-align: left; text-decoration: none; }
+.mobile-app .mobile-appearance-notice { padding-block: 0; align-items: center; }
+.mobile-appearance-notice > .mobile-notice__body { align-items: center; }
+.mobile-appearance-notice > .mobile-notice__body > button { padding-block: 0; color: var(--text-2); }
+.mobile-appearance-notice > .mobile-notice__body > button svg { flex: none; }
+:is(.mobile-attention-notice, .mobile-connection-notice, .mobile-appearance-notice) > .mobile-notice__body > button { display: flex; align-items: center; gap: var(--sp-3); text-align: left; text-decoration: none; }
 .mobile-attention-details > .mobile-text-button { margin-block: var(--sp-3); }
 
 /* Original appearance failures live beside the current directory's title. The same

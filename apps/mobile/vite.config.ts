@@ -47,6 +47,21 @@ export default defineConfig(({ command, mode }) => ({
     transformIndexHtml: { order: 'pre', handler: html =>
       mode === 'standalone' ? html.replace('/src/main.tsx', '/src/standalone.tsx') : html }
   }, {
+    // The independent entry checks the device while React downloads. The Host/LAN
+    // entry always needs the shell, retaining its dynamic import and recovery UI.
+    name: 'mobile-early-start',
+    apply: 'build',
+    transformIndexHtml(_html, { bundle, filename }) {
+      if (filename.endsWith('/device.html')) return
+      if (mode === 'standalone') {
+        const start = Object.values(bundle ?? {}).find(file => file.type === 'chunk' && file.name === 'standalone-start')
+        if (start) return [{ tag: 'script', attrs: { type: 'module', crossorigin: true, async: true, src: './' + start.fileName }, injectTo: 'head-prepend' as const }]
+        return
+      }
+      const shell = Object.values(bundle ?? {}).find(file => file.type === 'chunk' && file.name === 'MobileApp')
+      if (shell) return [{ tag: 'link', attrs: { rel: 'modulepreload', crossorigin: true, href: './' + shell.fileName }, injectTo: 'head' as const }]
+    }
+  }, {
     name: 'mobile-product-csp',
     transformIndexHtml: (_html, context) => command === 'build' && !context.filename.endsWith('/device.html') ? [{ tag: 'meta', attrs: {
       'http-equiv': 'Content-Security-Policy',
@@ -87,6 +102,11 @@ export default defineConfig(({ command, mode }) => ({
   server: { host: '127.0.0.1', port: 4321, strictPort: true },
   preview: { host: '127.0.0.1', port: 4321, strictPort: true },
   build: { target: 'es2022', outDir: 'dist', emptyOutDir: true,
-    rollupOptions: { output: startupChunks(mode === 'standalone'), input: { index: resolve(import.meta.dirname, 'index.html'), ...(mode === 'standalone' ? {} : { device: resolve(import.meta.dirname, 'device.html') }) } },
+    rollupOptions: {
+      output: startupChunks(mode === 'standalone'),
+      input: mode === 'standalone'
+        ? { index: resolve(import.meta.dirname, 'index.html'), 'standalone-start': resolve(import.meta.dirname, 'src/standalone-start.ts') }
+        : { index: resolve(import.meta.dirname, 'index.html'), device: resolve(import.meta.dirname, 'device.html') }
+    },
     assetsInlineLimit: filePath => /\.(woff2?|ttf|otf|png)$/iu.test(filePath) ? false : undefined }
 }))

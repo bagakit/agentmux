@@ -82,7 +82,7 @@ export function useHostAppearance(client: AgentMuxHostedClient | null, connectio
     }
     const reopen = (cause: unknown) => {
       if (controller.signal.aborted || retry) return
-      setIssue('主题同步暂时不可用，保留当前外观并自动重试。')
+      setIssue('主题暂未同步，保留当前外观并自动重试。')
       setDiagnostic(cause instanceof Error ? cause.message : undefined)
       retry = setTimeout(() => { retry = undefined; void open() }, 1000 * 2 ** Math.min(failures++, 5))
     }

@@ -1,6 +1,7 @@
 import { ComposerFollowUps, composerFollowUpReading, followUpInsertion, type ComposerFollowUpSource } from '@agentmux/client-ui/components/ComposerFollowUps'
 import { mobileFollowUpTarget } from './mobile-follow-ups'
 import './composer-options.css'
+import './session-shortcuts.css'
 import { useMobileCommands } from './use-mobile-commands'
 import { chineseConversationToolLabels } from '@agentmux/client-ui/platform'
 import { useMobileAgentReferences } from './use-mobile-agent-references'
@@ -124,6 +125,9 @@ export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   statusTarget?: HTMLElement | null
   noticeTarget?: HTMLElement | null
   visible?: boolean
+  /** A shell sheet pauses observation while the same composer remains underneath. */
+  composerPresented?: boolean
+  sessionShortcuts?: ReactNode
   displayName?: string
   peerNames?: ReadonlyMap<string, string> | undefined
   moteMemberName?: ClientUiPlatform['moteMemberName'] | undefined
@@ -146,7 +150,7 @@ export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   attachmentOwner?: AttachmentPageOwner | undefined
 }
 /** A first-party SDK reader and input client. Core owns ordering, authorship and admission. */
-export function MobileConversationSurface({ client, agentSessionId, draftScope, focusRequest, onShowCurrentRequest, onReturnFocus, memberIssue, onRetryMember, moteSource, connection, platform, onStatusChange, onAttach, onMailboxBackChange, onShowTerminal, onShowGoals, toolbarTarget, statusTarget, noticeTarget, visible = true, displayName, peerNames, moteMemberName, moteTarget, moteDialogue, moteDirectAgent, moteName, moteAppearance, moteWorkMemberName, onOpenMoteWork, onShowMoteThreads, moteConfigurationIssue, onRefreshMoteConfiguration, onMoteRolloverRequired, moteThreadClient, moteThreadNavigationRevision, onMoteThreadSetup, onReturnMoteMain, attachmentOwner: providedAttachmentOwner,
+export function MobileConversationSurface({ client, agentSessionId, draftScope, focusRequest, onShowCurrentRequest, onReturnFocus, memberIssue, onRetryMember, moteSource, connection, platform, onStatusChange, onAttach, onMailboxBackChange, onShowTerminal, onShowGoals, toolbarTarget, statusTarget, noticeTarget, visible = true, composerPresented = visible, sessionShortcuts, displayName, peerNames, moteMemberName, moteTarget, moteDialogue, moteDirectAgent, moteName, moteAppearance, moteWorkMemberName, onOpenMoteWork, onShowMoteThreads, moteConfigurationIssue, onRefreshMoteConfiguration, onMoteRolloverRequired, moteThreadClient, moteThreadNavigationRevision, onMoteThreadSetup, onReturnMoteMain, attachmentOwner: providedAttachmentOwner,
   openWorkspaceFile, readPastedImage, openHttpLink }: MobileConversationSurfaceProps) {
   const conversationIoPlatform = useMemo(() => ({ ...platform,
     readA2AMessage: async (reference: { hostId: string; agentSessionId: string }, messageId: string, notificationId?: string) => {
@@ -874,7 +878,9 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
               }
               return appendNamedFileReference('', path, original.identity.name)
             }, { separate: 'attachment' })
-          }} /></>}
+          }} />
+            {sessionShortcuts}
+          </>}
           active={visible} onCompletionQuery={onCompletionQuery}
           commands={commandSuggestions} promptKeywords={mobileCommands.promptKeywords} references={agentReferences.references}
           {...(agentReferences.issue ? { completionFeedback: agentReferences.issue } : {})}
@@ -886,7 +892,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
             skills={<MobileSkillsPicker client={client} session={session} agentSessionId={agentSessionId} scope={JSON.stringify([historyScope, session?.providerId, session?.workspacePath, session?.run.runId])}
               connected={connection.state === 'connected' && !reading.disconnected} visible={visible} onSelect={item => { void insertSuggestion(item) }} />} />}
           {...(!draftScope && !moteSource && !moteTarget && moteDirectAgent === undefined && client?.forwardRpc && runtimeId &&
-            visible && available && session && session.agentSessionId === agentSessionId && conversationStatus.metadata.state === 'active' ? {
+            composerPresented && available && session && session.agentSessionId === agentSessionId && conversationStatus.metadata.state === 'active' ? {
             configurationTool: <MobileModelPicker key={JSON.stringify([historyScope, runtimeId, runId, session.providerId, session.nativeHandle?.sessionId])}
               client={client} session={session} runtimeId={runtimeId}
               writable={reading.activity?.process !== 'exited' && reading.activity?.process !== 'interrupted'} />

@@ -5,19 +5,13 @@ import { exportPublicKey } from '@agentmux/relay/e2ee'
 import type { ConnectionOffer } from '@agentmux/relay/offer'
 import { BrandIcon } from '@agentmux/client-ui/components/BrandIcon'
 import { MobileGatewayAccess } from './connection/MobileGatewayAccess'
-import { OFFER_KEY } from './connection/offer-key'
-import { DEVICE_WORKFACE_KEY } from './recovery/device-storage-lock'
+import { freshInstall, loadMobileClient } from './standalone-start'
+import { StartupWorkface } from './recovery/startup-workface'
+import { loadMobileConversation, loadMobileShell } from './connection/load-mobile-modules'
+import './connection/startup.css'
 import './mobile.css'
 import './connection/connection.css'
 
-// An empty HTTPS installation can accept a link without downloading Hosted or the editor.
-// All original links, saved workfaces and inconclusive storage reads go straight to the client.
-function freshInstall() {
-  try {
-    return location.protocol === 'https:' && !location.hash && localStorage.getItem(OFFER_KEY) === null &&
-      localStorage.getItem(DEVICE_WORKFACE_KEY) === null
-  } catch { return false }
-}
 // Never replace a key for a paired installation. Another tab may have paired during the IDB read.
 async function firstAccessKey() {
   const changed = '设备记录已更新，请重新打开网页核对原设备。'
@@ -29,10 +23,12 @@ async function firstAccessKey() {
 
 const root = createRoot(document.getElementById('root')!)
 async function open(offer?: ConnectionOffer) {
-  // Start the shell alongside the SDK. Its own boundary handles a failed import.
-  void import('./MobileApp').catch(() => {})
-  const { mobileClient } = await import('./mobile-client')
-  root.render(mobileClient(offer))
+  const client = loadMobileClient()
+  void loadMobileShell().catch(() => {})
+  const startup = offer ? undefined : StartupWorkface.read()
+  if (startup?.conversation) void loadMobileConversation().catch(() => {})
+  const { mobileClient } = await client
+  root.render(mobileClient(offer, startup))
 }
 
 function GatewayStart() {

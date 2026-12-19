@@ -12,6 +12,7 @@ import { parseMobileMoteMainInput } from '../conversation/mote-main-input'
 import { randomClientRequestId } from '@agentmux/core/relay-hosted'
 import { isTextBucket, collectDraftGeneration, confirmDraftPublication, draftPageIndex, hasPreparedDrafts, publishDraftPages, readDraftPage, storedDraftPages, unconfirmedDraftText, type DeviceStorage, type DraftPageIndex, type TextBucket, type TextValue, type PreparedDraft } from './device-draft-pages'
 import { DeviceProjectionError, withDeviceStorageLock, DEVICE_WORKFACE_KEY } from './device-storage-lock'
+import { hasConversationReference, MAX_DEVICE_RECORD_BYTES as MAX_BYTES, type StartupWorkface } from './startup-workface'
 import { parseMobileGoalOperationRecord, type MobileGoalOperationRecord } from './goal-operation-record'
 import { validateDeliveryLogId } from '@agentmux/core/delivery-attempt'
 import { validateAgentPromptCondition, validateAgentPromptInputBinding, validateAgentPromptInputKey } from '@agentmux/core/prompt-condition'
@@ -103,7 +104,6 @@ function matchesAnswerDevice(record: DeviceWorkface, intent: GoalAnswerIntent): 
 }
 type StorageGetter = () => DeviceStorage
 const defaultStorage: StorageGetter = () => localStorage
-const MAX_BYTES = 2 * 1024 * 1024
 /** A backup is its saved record plus a small envelope and, in earlier exports, indentation. */
 export const MAX_BACKUP_BYTES = 2 * MAX_BYTES
 const MAX_ENTRIES = 256
@@ -483,8 +483,8 @@ export class DeviceWorkfaceStore {
     this.refresh(); return { recordId: this.value.recordId ?? null, host: this.value.host ? { ...this.value.host } : null }
   }
   canRetrySave(): boolean { return this.issue === null || this.writeUnavailable || this.readUnavailable && this.lastRaw !== undefined }
-  constructor(private readonly storage: () => DeviceStorage) {
-    this.refresh()
+  constructor(private readonly storage: () => DeviceStorage, startup?: StartupWorkface) {
+    this.refresh(startup)
     if (this.readUnavailable) return
     try {
       const target = storage()
@@ -506,10 +506,13 @@ export class DeviceWorkfaceStore {
       }
     } catch { /* refresh retains the already readable device when optional recovery storage is unavailable. */ }
   }
-  private readRecord(raw: string | null): DeviceWorkface {
+  private readRecord(raw: string | null, startup?: StartupWorkface): DeviceWorkface {
     if (this.durable?.raw === raw) return this.durable.record
     if (raw !== null && new TextEncoder().encode(raw).byteLength > MAX_BYTES) throw invalid()
-    const parsed: unknown = raw === null ? null : JSON.parse(raw)
+    // The startup hint may predate another tab's edit. Always reread storage
+    // and reuse JSON decoding only for identical bytes, before all validation.
+    const decode = (bytes: string): unknown => startup ? startup.decode(bytes) : JSON.parse(bytes)
+    const parsed: unknown = raw === null ? null : decode(raw)
     const index = draftPageIndex(parsed)
     if (!index) {
       const record = raw === null ? emptyDeviceWorkface() : parseDeviceWorkface(parsed)
@@ -518,7 +521,7 @@ export class DeviceWorkfaceStore {
     }
     const storage = this.storage()
     const sameBase = this.durable?.index?.base === index.base
-    const base = sameBase ? this.durable!.base : parseDeviceWorkface(JSON.parse(readDraftPage(storage, index.base)))
+    const base = sameBase ? this.durable!.base : parseDeviceWorkface(decode(readDraftPage(storage, index.base)))
     const adjacent = sameBase && this.durable!.index!.publication === index.parent
     let conversation = adjacent ? this.durable!.record.conversation : base.conversation
     for (const [bucket, key, token] of adjacent ? index.changes : storedDraftPages(storage, index)) {
@@ -552,7 +555,7 @@ export class DeviceWorkfaceStore {
     if (rows.length > MAX_ENTRIES) throw invalid()
     return { ...conversation, [bucket]: rows }
   }
-  private refresh(): void {
+  private refresh(startup?: StartupWorkface): void {
     let raw: string | null
     try {
       raw = this.lockedRaw ?? this.storage().getItem(DEVICE_WORKFACE_KEY)
@@ -580,7 +583,7 @@ export class DeviceWorkfaceStore {
         this.issue = '设备存储已恢复，或记录已在别处更新。当前仍是临时工作面，没有覆盖已存的记录。请先导出需要的内容，再选择采用当前工作面或导入备份。'
         return
       }
-      this.value = this.readRecord(raw)
+      this.value = this.readRecord(raw, startup)
       if (!this.writeUnavailable) this.issue = null
     } catch {
       // A retained index can become readable again when the original page returns.
@@ -595,7 +598,7 @@ export class DeviceWorkfaceStore {
   /** A prefetch hint only. The original navigation is still read at mount. */
   hasConversationWorkface(): boolean {
     this.refresh()
-    return Boolean(this.value.selectedSessionId || this.value.presentation?.identity?.mote)
+    return hasConversationReference(this.value)
   }
   snapshotAgentCreates(runtimeId: string | undefined): { deviceHostId: string | null; intents: MobileAgentCreateIntent[] } {
     this.refresh()
@@ -1260,7 +1263,7 @@ export class DeviceWorkfaceStore {
 
 const stores = new WeakMap<object, DeviceWorkfaceStore>()
 const getterStores = new WeakMap<StorageGetter, DeviceWorkfaceStore>()
-export function getDeviceWorkface(storage: StorageGetter = defaultStorage): DeviceWorkfaceStore {
+export function getDeviceWorkface(storage: StorageGetter = defaultStorage, startup?: StartupWorkface): DeviceWorkfaceStore {
   const known = getterStores.get(storage)
   if (known) return known
   let target: DeviceStorage
@@ -1270,7 +1273,7 @@ export function getDeviceWorkface(storage: StorageGetter = defaultStorage): Devi
     return owner
   }
   let owner = stores.get(target)
-  if (!owner) { owner = new DeviceWorkfaceStore(storage); stores.set(target, owner) }
+  if (!owner) { owner = new DeviceWorkfaceStore(storage, startup); stores.set(target, owner) }
   getterStores.set(storage, owner)
   return owner
 }
