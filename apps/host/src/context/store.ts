@@ -4,7 +4,7 @@ import { chmodSync, closeSync, fsyncSync, openSync, readFileSync, renameSync, st
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { AgentMuxError, type ContextActionReceipt, type ContextSignal, type ContextSource,
-  type ContextSubscription, type UserContextResultMap, type UserContextParamsMap } from '@agentmux/core'
+  type ContextSubscription, type UserContextChannel, type UserContextResultMap, type UserContextParamsMap } from '@agentmux/core'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteTargetKey as targetKey } from '../mote-main-observation.js'
 import { hitVersionIndex } from '../automation-rules.js'
@@ -416,7 +416,8 @@ export class ContextStore {
     this.db.prepare('UPDATE channels SET issue=? WHERE source=? AND cursor IS ?')
       .run(issue ?? 'Collection unconfirmed. Check the original account and channel permissions, then retry context sync.',sourceKey(source),cursor)
   }
-  append(access: Collection, prior: string | null, page: { cursor: string; events: ContextSignal[]; more: boolean }) {
+  append(access: Collection, prior: string | null, page: { cursor: string; events: ContextSignal[]; more: boolean },
+    resourceKeys?: UserContextChannel['resourceKeys']) {
     const key = sourceKey(access.source)
     return this.transaction(db => {
       if ('generation' in access) {
@@ -429,7 +430,7 @@ export class ContextStore {
       let written = 0
       const admission = this.runContextPage(db,page.events,
         pageEvents => {
-          written = appendSignals(db,key,access,pageEvents)
+          written = appendSignals(db,key,access,pageEvents,resourceKeys)
           if ('generation' in access) this.sources.commit(access.source,prior,page)
           else if (!db.prepare('UPDATE channels SET cursor=?,collected=?,more=?,issue=NULL WHERE source=? AND cursor IS ?')
             .run(page.cursor,Date.now(),Number(page.more),key,prior).changes) conflict()
@@ -505,7 +506,8 @@ export class ContextStore {
     if (prior && (prior.id !== id || prior.threadId !== threadId || prior.generation !== position.generation)) sourceConflict()
     return { access, position }
   }
-  appendTopic(request: TopicRequest, prior: TopicPosition, page: { cursor: string; more: boolean; events: ContextSignal[] }) {
+  appendTopic(request: TopicRequest, prior: TopicPosition, page: { cursor: string; more: boolean; events: ContextSignal[] },
+    resourceKeys?: UserContextChannel['resourceKeys']) {
     const result = this.transaction(db => {
       // BEGIN IMMEDIATE serialises this compare-and-swap, including explicit
       // restarts that may receive the same opaque token from the connector.
@@ -513,7 +515,7 @@ export class ContextStore {
       const key = sourceKey(request.source)
       let written = 0
       const admission = this.runContextPage(db, page.events, events => {
-        written = appendSignals(db, key, access, events)
+        written = appendSignals(db, key, access, events, resourceKeys)
         if (page.more) db.prepare('UPDATE personal_topic_pages SET generation=?,cursor=? WHERE source=? AND topic=?')
           .run(randomUUID(), page.cursor, key, prior.threadId)
         else db.prepare('DELETE FROM personal_topic_pages WHERE source=? AND topic=?').run(key, prior.threadId)

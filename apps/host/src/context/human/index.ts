@@ -69,7 +69,7 @@ export class HumanContext {
       const page = verifiedPage(response, cursor)
       if (page.events.some(event => event.threadId !== threadId))
         throw new AgentMuxError('The connector returned messages outside this topic.', 'CONTROL_PROTOCOL_ERROR')
-      const saved = this.store.appendTopic(request, position, page)
+      const saved = this.store.appendTopic(request, position, page, channel.resourceKeys)
       if (page.events.length) void this.store.people.refresh(saved, page.events, channel, caller.signal)
       return saved
     } catch (error) {
@@ -139,7 +139,7 @@ export class HumanContext {
       return
     }
     await current()
-    const saved = this.store.append(access,prior,page)
+    const saved = this.store.append(access,prior,page,channel.resourceKeys)
     // Scheduled pages may reuse local signatures but have no directory authority.
     // Only an ordinary manual empty page may supplement the recent archive.
     if (saved && (page.events.length || explicit && !range))

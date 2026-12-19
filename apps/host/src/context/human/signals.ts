@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync, SQLOutputValue, StatementSync } from 'node:sqlite'
-import { AgentMuxError, parseContextSignal, type ContextReadScope, type ContextSignal, type UserContextParamsMap } from '@agentmux/core'
+import { AgentMuxError, parseContextSignal, type ContextReadScope, type ContextSignal, type UserContextChannel, type UserContextParamsMap } from '@agentmux/core'
 import type { Collection } from './sources.js'
 
 // An unreadable legacy record must not block index creation for every source.
@@ -64,30 +64,37 @@ function summaryRestrictions(db: DatabaseSync, key: string) {
 // missing attributes, never replace existing evidence or classify a live event.
 const personalDetails = ['senderName','threadId','parentId','mentions','mentionLabels'] as const
 const sharedDetails = ['mentions'] as const
-function fullerResources(saved: ContextSignal, item: ContextSignal) {
-  if (!item.resources) return
+type ResourceKeys = UserContextChannel['resourceKeys']
+function refreshedResources(saved: ContextSignal, item: ContextSignal, resourceKeys: ResourceKeys) {
+  if (!item.resources && !saved.resources) return
+  const previous = new Set(saved.resources)
   const confirmed = new Set(item.resources)
-  if (saved.resources && (confirmed.size <= new Set(saved.resources).size ||
-      !saved.resources.every(key => confirmed.has(key)))) return
-  return [...confirmed]
+  if ([...previous].every(key => confirmed.has(key))) return confirmed.size > previous.size ? [...confirmed] : undefined
+  if (!resourceKeys) return
+  try {
+    const mentionLabels = saved.mentionLabels ?? item.mentionLabels
+    const keys = resourceKeys({ kind:saved.kind, text:saved.text, ...(mentionLabels && {mentionLabels}) })
+    if (keys && isDeepStrictEqual(new Set(keys),confirmed)) return [...confirmed]
+  } catch {}
 }
 
-function completeDetails(saved: ContextSignal, item: ContextSignal, personal: boolean) {
+function completeDetails(saved: ContextSignal, item: ContextSignal, personal: boolean, resourceKeys: ResourceKeys) {
   // Shared rereads can only tighten summary handling for a missed mention.
   if (!personal && (saved.mentions !== undefined || item.mentions === undefined)) return
   if (saved.id !== item.id || saved.at !== item.at || saved.senderId !== item.senderId ||
       saved.kind !== item.kind || saved.text !== item.text) return
   const fields = personal ? personalDetails : sharedDetails
   const missing = fields.filter(field => saved[field] === undefined && item[field] !== undefined)
-  const resources = personal && fullerResources(saved,item)
+  const resources = personal && refreshedResources(saved,item,resourceKeys)
   if (!missing.length && !resources) return
   const combined = { ...saved, ...Object.fromEntries(missing.map(field => [field,item[field]])), ...(resources && { resources }) }
+  if (resources && !resources.length) delete combined.resources
   // Two individually valid projections can exceed the public record budget together.
   try { return parseContextSignal(combined) } catch { return }
 }
 
 /** One current version per native item. A change retires the old position in the same transaction. */
-export function appendSignals(db: DatabaseSync, key: string, access: Collection, events: ContextSignal[]) {
+export function appendSignals(db: DatabaseSync, key: string, access: Collection, events: ContextSignal[], resourceKeys?: ResourceKeys) {
   if (!events.length) return 0
   const personal = 'generation' in access
   // Every writer uses this exact source's ceiling in the write transaction. Grants only
@@ -137,7 +144,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
             if (!same) continue
             // A personal reread must not add private details to an ordinary subscription.
             const combined = personal === !!prior.personal && !limited && !saved.retained && !event.retained
-              ? completeDetails(saved,item,personal) : undefined
+              ? completeDetails(saved,item,personal,resourceKeys) : undefined
             if (combined) {
               update ??= db.prepare(`UPDATE ${table} SET data=? WHERE seq=?`)
               update.run(JSON.stringify(combined),prior.seq!)
