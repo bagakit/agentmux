@@ -42,8 +42,26 @@ export type ContinuityInputAuthor = Pick<AgentInputCallContext, 'assertCurrent' 
   sourceDevice?: import('../types.js').AgentOperationDevice
 }
 
-export function requiresCurrentAuthor(input: AgentMuxContinuityLaunchInput): boolean {
-  return input.authorCheck !== 'local'
+export type ContinuityAttemptAuthor = ContinuityInputAuthor & {
+  recheck?: { admittedAt: number; nextActionAt: number }
+}
+
+export function sameContinuityDevice(original: AgentMuxContinuityInputRequest['sourceDevice'], current: AgentMuxContinuityInputRequest['sourceDevice']): boolean {
+  return original === current || !!original && !!current && original.hostId === current.hostId && original.deviceId === current.deviceId
+}
+
+export function sameContinuityInput(original: AgentMuxContinuityInputRequest, current: AgentMuxContinuityInputRequest): boolean {
+  const { sourceDevice: originalDevice, ...originalRequest } = original
+  const { sourceDevice: currentDevice, ...currentRequest } = current
+  return sameContinuityDevice(originalDevice, currentDevice) && isDeepStrictEqual(originalRequest, currentRequest)
+}
+
+export function missingContinuityInputAuthority(input: AgentMuxContinuityLaunchInput, author?: ContinuityInputAuthor): AgentMuxError | undefined {
+  if (input.authorCheck === 'local' || input.authorCheck === 'current' && author?.assertCurrent) return
+  const message = input.authorCheck === 'current'
+    ? 'The original recovery input requires its current author. Rejoin the same request with the original authorization.'
+    : 'The saved input has no verified authorization source. Inspect the original input and its receipt before explicitly submitting a new request.'
+  return new AgentMuxError(message, 'AGENT_INPUT_AUTHORIZATION_REQUIRED')
 }
 
 export async function checkContinuityInputIntake(author?: ContinuityInputAuthor): Promise<void> {
@@ -54,10 +72,9 @@ export async function checkContinuityInputIntake(author?: ContinuityInputAuthor)
 }
 
 export async function assertContinuityInputAuthor(input: AgentMuxContinuityLaunchInput, author?: ContinuityInputAuthor): Promise<void> {
-  if (author?.assertCurrent) await author.assertCurrent()
-  else if (requiresCurrentAuthor(input)) throw new AgentMuxError(
-    'The original recovery input requires its current author. Rejoin the same request with the original authorization.',
-    'AGENT_INPUT_AUTHORIZATION_REQUIRED')
+  const missing = missingContinuityInputAuthority(input, author)
+  if (missing) throw missing
+  await author?.assertCurrent?.()
 }
 
 /** Freeze the original text before starting. A not-yet-created Run is never named in its body. */

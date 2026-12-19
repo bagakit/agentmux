@@ -11,7 +11,7 @@ import type { AgentMuxLifecycleReservation } from '../agent-session-store.js'
 import type { AgentMuxRunRef, AgentMuxStoredAgentSession } from '../types.js'
 import type { CtxmuxAdapterRun } from '../ctxmux-run-adapter.js'
 import type { AgentTerminalFrontend } from '../agent-terminal-frontend.js'
-import type { ContinuityInputAuthor } from './input.js'
+import type { ContinuityAttemptAuthor, ContinuityInputAuthor } from './input.js'
 
 type Dependencies = {
   stateDirectory?: string
@@ -24,7 +24,7 @@ type Dependencies = {
   update(session: AgentMuxStoredAgentSession, change: (current: AgentMuxStoredAgentSession) => AgentMuxStoredAgentSession, operationId: string): Promise<AgentMuxStoredAgentSession>
   perform(input: AgentMuxAgentContinuityInput, intentOperationId?: string, inputContextSource?: import('../browser-input-context.js').BrowserInputContextSource,
     captured?: import('../agent-input-context-capture-resolve.js').ResolvedAgentInputContextCapture, startupObservation?: StartupRecoveryObservation,
-    author?: ContinuityInputAuthor): Promise<AgentMuxAgentContinuityResult>
+    author?: ContinuityAttemptAuthor): Promise<AgentMuxAgentContinuityResult>
   activity?(lane: 'observation' | 'start', event: RecoveryQueueEvent): void
   failed(id: string, error: unknown, run?: AgentMuxRunRef): void
 }
@@ -365,6 +365,7 @@ export class AgentSessionContinuitySupervisor {
     for (const session of sessions) {
       this.observe(session, true)
       for (const operation of Object.values(session.continuityOperations ?? {})) {
+        if (operation.launchInput?.authorCheck === 'current' && this.timers.has(JSON.stringify([session.agentSessionId, operation.operationId]))) continue
         if (!operation.action && !operation.supervision && !operation.intentOperationId && operation.nextActionAt !== undefined) this.schedule(operationInput(operation), operation)
       }
     }
@@ -545,7 +546,8 @@ export class AgentSessionContinuitySupervisor {
     }
   }
 
-  schedule(input: AgentMuxAgentContinuityInput, receipt: AgentMuxContinuityOperation, current?: AgentMuxStoredAgentSession): void {
+  schedule(input: AgentMuxAgentContinuityInput, receipt: AgentMuxContinuityOperation, current?: AgentMuxStoredAgentSession,
+    assertCurrent?: ContinuityInputAuthor['assertCurrent']): void {
     if (receipt.kind === 'pending' && current && startupBackgroundReceipt(current)?.operationId === receipt.operationId) {
       this.observe(current)
       return
@@ -558,13 +560,17 @@ export class AgentSessionContinuitySupervisor {
       else if (receipt.nextActionAt !== undefined) this.at(input.agentSessionId, rootId, receipt.nextActionAt, () => this.wake(input.agentSessionId))
       else this.wake(input.agentSessionId)
     } else if (receipt.nextActionAt !== undefined) {
+      const author = assertCurrent && receipt.launchInput?.authorCheck === 'current'
+        ? { assertCurrent, recheck: { admittedAt: receipt.admittedAt, nextActionAt: receipt.nextActionAt } } : undefined
       this.at(input.agentSessionId, receipt.operationId, receipt.nextActionAt, () => {
         void this.serialize(input.agentSessionId, async () => {
           const current = await this.deps.read(input.agentSessionId)
-          if (current && sameRun(current.run, input.expectedRun) && current.continuity?.operationId === input.operationId) await this.deps.perform(input)
+          if (!this.disposed && current && sameRun(current.run, input.expectedRun) && current.continuity?.operationId === input.operationId) {
+            await this.deps.perform(input, undefined, undefined, undefined, undefined, author)
+          }
         }).catch(error => this.deps.failed(input.agentSessionId, error))
       })
-    }
+    } else if (receipt.launchInput) this.clearTimer(input.agentSessionId, receipt.operationId)
   }
 
   wake(id: string): void {

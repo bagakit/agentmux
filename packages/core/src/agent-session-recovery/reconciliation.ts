@@ -1,7 +1,7 @@
 import { parseTerminalFrontendObservation, type AgentTerminalFrontendObservation, type AgentTerminalFrontendRecoveryRequest } from '../agent-terminal-frontend.js'
 import { observePromptInput } from '../prompt-submission.js'
 import { observeResumedTurnInterruption } from './resumed-interruption.js'
-import { assertContinuityInputAuthor, requiresCurrentAuthor, type AgentSessionContinuityInputs, type ContinuityInputAuthor } from './input.js'
+import { assertContinuityInputAuthor, missingContinuityInputAuthority, type AgentSessionContinuityInputs, type ContinuityInputAuthor } from './input.js'
 import { isDeepStrictEqual } from 'node:util'
 import { matchesProviderNativeSessionTarget } from '../agent-native-locator.js'
 import { assertAgentInputEpoch, optionalInputEpoch, agentPromptNotApplied } from '../agent-prompt-condition.js'
@@ -205,14 +205,14 @@ export class AgentSessionRecoveryReconciler {
       const exact = await this.exactRecoverySession(current, undefined, true)
       if (!this.signal.aborted && exact) {
         if (initial) await this.ports.input.continueInitialInput(exact, run, () => this.assertRecoveryInputCurrent(exact, undefined, true))
-        for (const operation of retained) await this.settleContinuityPostLaunchInput(this.ports.sessions.registry.get(session.agentSessionId), operation.operationId)
+        for (const operation of retained) await this.settleContinuityPostLaunchInput(this.ports.sessions.registry.get(session.agentSessionId), operation.operationId, undefined, true)
       }
     })().catch(reportFailure).finally(() => { if (this.initialInputContinuations.get(key) === work) this.initialInputContinuations.delete(key) })
     this.initialInputContinuations.set(key, work)
   }
 
   async settleContinuityPostLaunchInput(session: AgentMuxStoredAgentSession, operationId: string,
-    author?: ContinuityInputAuthor): Promise<AgentMuxStoredAgentSession> {
+    author?: ContinuityInputAuthor, observing = false): Promise<AgentMuxStoredAgentSession> {
     const operation = session.continuityOperations?.[operationId]
     const observedInput = operation?.launchInput
     if (!observedInput?.key || observedInput.delivery !== 'post-launch' ||
@@ -235,7 +235,19 @@ export class AgentSessionRecoveryReconciler {
     if (!input?.key || input.delivery !== 'post-launch' || ['terminal-confirmed', 'native-admitted', 'not-applied'].includes(input.state)) return exact
     let original = await this.ports.input.inspectAgentPromptSubmission(input.key)
     if (!original && input.state === 'prepared' && run.state.type === 'running') {
-      if (!author?.assertCurrent && requiresCurrentAuthor(input)) return exact
+      const missing = missingContinuityInputAuthority(input, author)
+      if (missing) {
+        if (observing && input.authorCheck === 'current' || exact.continuityOperations?.[operationId]?.errorCode) return exact
+        const pending = await this.ports.sessions.updateExactAgentSession(exact.agentSessionId, exact.run, value => {
+          const original = value.continuityOperations?.[operationId]
+          if (!original || original.errorCode || !isDeepStrictEqual(original.launchInput, input)) return value
+          const next = { ...original, errorCode: missing.code, error: missing.message }
+          return { ...value, ...(value.continuity?.operationId === operationId ? { continuity: next } : {}),
+            continuityOperations: { ...value.continuityOperations, [operationId]: next }, updatedAt: Math.max(value.updatedAt + 1, Date.now()) }
+        })
+        this.ports.events.publishSession(pending)
+        return pending
+      }
       await this.ports.input.deliverPostLaunchPrompt(this.ports.providers.providers.get(session.providerId),
         exact, run, input.lifecycleOperationId, input.prompt, input.message, input.input.submissionId, nativeSource,
         { ...optionalInputEpoch(input.inputEpoch), assertCurrent: async () => {
@@ -264,6 +276,7 @@ export class AgentSessionRecoveryReconciler {
       const operation = value.continuityOperations?.[operationId]
       if (!operation?.launchInput || ['terminal-confirmed', 'native-admitted', 'not-applied'].includes(operation.launchInput.state)) return value
       const next = { ...operation, launchInput: { ...operation.launchInput, state } }
+      if (next.errorCode === 'AGENT_INPUT_AUTHORIZATION_REQUIRED') { delete next.errorCode; delete next.error }
       return { ...value, ...(value.continuity?.operationId === operationId ? { continuity: next } : {}),
         continuityOperations: { ...value.continuityOperations, [operationId]: next }, updatedAt: Math.max(value.updatedAt, Date.now()) }
     })

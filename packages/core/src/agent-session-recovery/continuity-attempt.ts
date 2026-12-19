@@ -7,7 +7,7 @@ import type { AgentSessionRecoveryReconciler } from './reconciliation.js'
 import { parseTerminalFrontendObservation } from '../agent-terminal-frontend.js'
 import { completedRecoveryOnRun, isAutomaticStartupBackend, recoveryAttemptId, startupBackgroundReceipt, startupStartDependency, startupStartFeedback, type AgentSessionContinuitySupervisor, type StartupRecoveryObservation } from './supervisor.js'
 import { inspectAgentSessionInterruption } from './interruption.js'
-import { assertContinuityInputAuthor, bindContinuityLaunchInput, checkContinuityInputIntake, prepareContinuityLaunchInput, type ContinuityInputAuthor } from './input.js'
+import { assertContinuityInputAuthor, bindContinuityLaunchInput, checkContinuityInputIntake, prepareContinuityLaunchInput, sameContinuityInput, type ContinuityAttemptAuthor } from './input.js'
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
 import { matchesProviderNativeSessionTarget } from '../agent-native-locator.js'
@@ -29,7 +29,7 @@ import type { AgentSessionRecoveryPorts } from './ports.js'
 
 type AgentContinuityAttemptContext = {
   ports: AgentSessionRecoveryPorts
-  author?: ContinuityInputAuthor
+  author?: ContinuityAttemptAuthor
   supervisor: Pick<AgentSessionContinuitySupervisor, 'retainedAutomaticIntent' | 'admitManualFrontendReconnect' | 'canReadmitAfterRunEnd' | 'unadmittedPolicyDecision' | 'observe' | 'schedule' | 'startupStatusSignal' | 'tryStartupStart' | 'idleStartUnderPressure'>
   lifecycle: Pick<AgentSessionRunLifecycle, 'buildResumePlan' | 'resumeAgentRun' | 'completePreparedResume' | 'resolvePreparedResume' | 'settleContinuityMessageInput'>
   reconciler: AgentSessionRecoveryReconciler
@@ -351,6 +351,10 @@ export async function performAgentContinuity(
     input = { ...input, operationId: current.continuity.operationId }
   }
   const prior = current?.continuityOperations?.[input.operationId]
+  const recheck = context.author?.recheck
+  if (recheck && (prior?.kind !== 'pending' || prior.admittedAt !== recheck.admittedAt ||
+      prior.nextActionAt !== recheck.nextActionAt || prior.launchInput?.authorCheck !== 'current')) throw new AgentMuxError(
+    'The scheduled recovery input is no longer confirmed. Inspect the original operation.', 'AGENT_CONTINUITY_RECEIPT_UNCONFIRMED')
   const observedPointer = current?.continuity?.operationId
   const observedRoot = prior?.intentOperationId === undefined ? undefined : current?.continuityOperations?.[prior.intentOperationId]?.supervision
   const assertStartupStartState = (value: AgentMuxStoredAgentSession) => {
@@ -368,7 +372,7 @@ export async function performAgentContinuity(
     if (input.trigger !== 'input' || typeof input.input.prompt !== 'string' ||
         !composeAgentPrompt(input.input.prompt, input.input.agentMuxNote, prior?.launchInput?.message.inputContext ?? captured?.inputContext ?? input.input.inputContext).text.trim()) throw new AgentMuxError('A new continuity input needs its original input trigger and nonempty content.', 'INVALID_AGENT_PROMPT')
     safeId(input.input.submissionId, 'Original continuity input id')
-    if (prior && (!prior.launchInput || !isDeepStrictEqual(prior.launchInput.input, input.input))) throw new AgentMuxError(
+    if (prior && (!prior.launchInput || !sameContinuityInput(prior.launchInput.input, input.input))) throw new AgentMuxError(
       'This original recovery operation has another frozen input. Its original body and Run are kept.', 'AGENT_PROMPT_OPERATION_CONFLICT')
   }
   if (input.messageInputRef && prior && (!prior.messageInput || !isDeepStrictEqual(prior.messageInput.ref, input.messageInputRef))) throw new AgentMuxError(
@@ -648,7 +652,7 @@ export async function performAgentContinuity(
     if (current?.continuityOperations?.[receipt.operationId]?.messageInput) receipt.messageInput = structuredClone(current.continuityOperations[receipt.operationId]!.messageInput!)
     if (current?.continuityOperations?.[receipt.operationId]?.supervision) receipt.supervision = structuredClone(current.continuityOperations[receipt.operationId]!.supervision!)
     if (current) Object.assign(receipt, structuredClone(resumedFacts(current)))
-    supervisor.schedule(input, receipt, current ?? undefined)
+    supervisor.schedule(input, receipt, current ?? undefined, context.author?.assertCurrent)
     return { ...result, ...((result.kind === 'resumed' || result.kind === 'reattachable') && current ? { session: ports.events.projectSession(current) } : {}), continuity: structuredClone(receipt) }
   }
   const recordKnownSupervisedStart = async (error: unknown): Promise<AgentMuxAgentContinuityResult | null> => {
@@ -668,6 +672,10 @@ export async function performAgentContinuity(
       kind: 'pending', agentSessionId: input.agentSessionId, previousRun: { ...input.expectedRun }, reason, evidence,
       ...(nextActionAt === undefined ? {} : { nextActionAt }) })
   const pending = (...args: Parameters<typeof pendingResult>) => record(pendingResult(...args))
+  if (prior?.requestDigest && prior.reason === 'input-before-start' && prior.kind === 'pending' && prior.launchInput &&
+      !(reservation?.kind === 'resume' && reservation.preparedSession?.continuity?.operationId === prior.operationId)) {
+    return { ...pendingResult('input-before-start', prior.evidence as AgentMuxAgentContinuityRunEvidence), continuity: structuredClone(prior) }
+  }
   if (prior?.reason === 'input-before-start' && prior.messageInput) {
     // A stopped or superseded wait and a settled launch claim remain readable under their original recovery.
     const held = () => ({ ...pendingResult('input-before-start', prior.evidence as AgentMuxAgentContinuityRunEvidence), continuity: structuredClone(prior) })
@@ -705,6 +713,7 @@ export async function performAgentContinuity(
       await lifecycle.settleContinuityMessageInput(receipt, { outcome: 'launch-carried', run: current.run })
       if (prior.launchInput?.delivery === 'post-launch' && !['terminal-confirmed', 'native-admitted'].includes(prior.launchInput.state)) {
         current = await reconciler.settleContinuityPostLaunchInput(current, input.operationId, context.author)
+        receipt = structuredClone(current.continuityOperations?.[input.operationId] ?? receipt)
       }
       return record({ kind: 'resumed', session: ports.events.projectSession(current), previousRun: { ...input.expectedRun }, run: { ...current.run },
         evidence: { kind: 'provider-native', providerId: current.providerId,
@@ -736,6 +745,8 @@ export async function performAgentContinuity(
         const recovered = await lifecycle.completePreparedResume(prepared, context.author)
         if (recovered) {
           current = ports.sessions.registry.get(input.agentSessionId)
+          const completed = recovered.continuityOperations?.[input.operationId]
+          if (completed?.launchInput?.delivery === 'post-launch') receipt = structuredClone(completed)
           return record({ kind: 'resumed', session: ports.events.projectSession(current),
             previousRun: { ...input.expectedRun }, run: { ...current.run }, evidence: { kind: 'provider-native', providerId: current.providerId,
               nativeSessionId: current.nativeHandle!.sessionId, previousRun: evidence } }, recovered.continuity?.reason ?? original.reason)

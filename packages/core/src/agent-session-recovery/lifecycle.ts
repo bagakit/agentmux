@@ -10,7 +10,7 @@ import { lifecycleObserved } from '../lifecycle-diagnostic.js'
 import type { AgentSessionRecoveryReconciler } from './reconciliation.js'
 import { parseAgentRestartInput, type AgentMuxAgentRestartIdentity, type AgentMuxAgentRestartInput, type AgentMuxAgentRestartInspection } from './restart-contract.js'
 import type { AgentSessionContinuitySupervisor } from './supervisor.js'
-import { assertContinuityInputAuthor, checkContinuityInputIntake, createContinuityInputDelivery, prepareContinuityLaunchInput, bindContinuityLaunchInput, type ContinuityInputAuthor } from './input.js'
+import { assertContinuityInputAuthor, checkContinuityInputIntake, createContinuityInputDelivery, prepareContinuityLaunchInput, bindContinuityLaunchInput, sameContinuityDevice, type ContinuityInputAuthor } from './input.js'
 import { executorUnavailableError } from '../executable-probe.js'
 import { unconfirmedExecutableObservation } from '../executable-observation.js'
 import { isDeepStrictEqual } from 'node:util'
@@ -230,10 +230,10 @@ export class AgentSessionRunLifecycle {
       const prior = operation ?? reservation?.preparedSession?.continuityOperations?.[input.operationId]
       if (prior) {
         if (prior.requestDigest !== requestDigest || !matchesProviderNativeSessionTarget(prior.nativeTarget, canonical.nativeHandle) ||
-            author?.assertCurrent && !isDeepStrictEqual(prior.launchInput?.input.sourceDevice, author.sourceDevice)) throw new AgentMuxError(
+            author?.assertCurrent && !sameContinuityDevice(prior.launchInput?.input.sourceDevice, author.sourceDevice)) throw new AgentMuxError(
           'This original resume has another frozen request or native target. Its original Run and input are kept.', 'AGENT_PROMPT_OPERATION_CONFLICT')
-        if (prior.errorCode) throw new AgentMuxError(prior.error ?? 'The original resume failed.', prior.errorCode)
-        if (prior.newRun && sameRun(prior.newRun, canonical.run) && prior.kind === 'resumed') {
+        if (prior.newRun && sameRun(prior.newRun, canonical.run) && prior.kind === 'resumed' &&
+            (!prior.errorCode || prior.errorCode === 'AGENT_INPUT_AUTHORIZATION_REQUIRED')) {
           await this.ports.sessions.registry.refresh(input.agentSessionId)
           const restored = prior.launchInput?.delivery === 'post-launch'
             ? await this.reconciler.settleContinuityPostLaunchInput(this.ports.sessions.registry.get(input.agentSessionId), input.operationId, author) : this.ports.sessions.registry.get(input.agentSessionId)
@@ -243,12 +243,20 @@ export class AgentSessionRunLifecycle {
           const restored = await this.completePreparedResume(reservation, author)
           if (restored) return this.ports.events.projectSession(restored)
         }
-        throw new AgentMuxError('The original resume result is unconfirmed. Inspect the same operation; no Start or input was repeated.',
+        const launch = prior.launchInput
+        const retry = !reservation && prior.kind === 'pending' && prior.reason === 'input-before-start' && !prior.newRun &&
+          sameRun(prior.previousRun, canonical.run) && launch?.lifecycleOperationId === lifecycleId && launch.state === 'prepared' &&
+          launch.launchPlan && !launch.key && !launch.receipt && launch.authorCheck === 'current' && author?.assertCurrent &&
+          prior.errorCode !== 'CONTROL_PERMISSION_DENIED'
+        if (!retry && !reservation?.preparedSession && prior.errorCode) throw new AgentMuxError(prior.error ?? 'The original resume failed.', prior.errorCode)
+        if (!retry) throw new AgentMuxError('The original resume result is unconfirmed. Inspect the same operation; no Start or input was repeated.',
           'AGENT_RESUME_UNCONFIRMED', undefined, { disposition: 'unknown', confirmedInputBytes: null })
       }
       assertAgentInputEpoch(canonical, input)
       assertAgentInputEpoch(optionalInputEpoch(await this.ports.sessions.store.readInputEpoch()), input)
-      await this.ports.sessions.registry.refresh(input.agentSessionId)
+      const refreshed = await this.ports.sessions.registry.refresh(input.agentSessionId, canonical.run)
+      if (!isDeepStrictEqual(refreshed.continuityOperations?.[input.operationId], prior)) throw new AgentMuxError(
+        'The original resume changed before preparation. Inspect its current receipt.', 'AGENT_RESUME_UNCONFIRMED')
       await checkContinuityInputIntake(author)
       try { return await this.resumeAgentRun(input, canonical.run, undefined, { author, directRequestDigest: requestDigest }) }
       catch (error) {
@@ -513,7 +521,15 @@ export class AgentSessionRunLifecycle {
       if (reservation.kind === 'resume' && !restartReservation && !ended) throw new AgentMuxError(
         'The original Run has no confirmed terminal observation. A missing Run on this Runtime does not authorize replacement; the Session and original operation are retained.',
         'AGENT_RESUME_ORIGINAL_RUN_UNCONFIRMED')
-      if (directRequestDigest && (!restartReservation || !continuity)) {
+      const retainedLaunch = directRequestDigest && !restartReservation ? frozenInput?.launchPlan : undefined
+      if (directRequestDigest && !restartReservation && continuity) {
+        if (continuity.requestDigest !== directRequestDigest || !frozenInput ||
+            !sameContinuityDevice(frozenInput.input.sourceDevice, author?.sourceDevice)) throw new AgentMuxError(
+          'The original direct resume request changed before preparation.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+        delete frozenInput.launchPlan
+        delete continuity.error
+        delete continuity.errorCode
+      } else if (directRequestDigest && !continuity) {
         const now = Date.now()
         continuity = { operationId: input.operationId, ...optionalInputEpoch(input.inputEpoch), agentSessionId: current.agentSessionId, trigger: restartReservation ? 'manual' : 'input',
           ...(restartReservation ? { action: 'restart' as const } : {}),
@@ -666,6 +682,8 @@ export class AgentSessionRunLifecycle {
             'The original not-applied restart launch changed. Its original plan and native identity are retained.', 'AGENT_RESTART_CONFLICT')
           continuity.restartLaunch = identity
         }
+        if (retainedLaunch && !isDeepStrictEqual(retainedLaunch, identity)) throw new AgentMuxError(
+          'The prepared direct resume launch changed. Keep the original operation and input.', 'AGENT_PROMPT_OPERATION_CONFLICT')
         if (continuity.launchInput) continuity.launchInput.launchPlan = identity
         if (continuity.messageInput && messageInLaunch) {
           const messagePlan: AgentLaunchPromptInputPlan = { kind: 'runtime-launch', lifecycleOperationId,
@@ -987,6 +1005,20 @@ export class AgentSessionRunLifecycle {
       return this.ports.events.projectSession(readySession)
     } catch (error) {
       operationError = error
+      if (error instanceof ContinuityInputBeforeStart && !launchAttempted && directRequestDigest && !restartReservation &&
+          reservation.kind === 'resume' && reservation.preparedSession?.continuity?.launchInput) {
+        const original = reservation.preparedSession.continuity
+        const failure = error.failure
+        const pending = { ...original, kind: 'pending' as const, reason: 'input-before-start', observedAt: Date.now(),
+          errorCode: failure instanceof AgentMuxError ? failure.code : 'AGENT_INPUT_AUTHORIZATION_REQUIRED',
+          error: failure instanceof Error ? failure.message : String(failure) }
+        const saved = await this.ports.sessions.updateExactAgentSession(original.agentSessionId, original.previousRun, value => {
+          if (!isDeepStrictEqual(value.continuityOperations?.[original.operationId], previous?.continuityOperations?.[original.operationId])) return value
+          return { ...value, ...(value.continuity?.operationId === previous?.continuity?.operationId ? { continuity: pending } : {}),
+            continuityOperations: { ...value.continuityOperations, [original.operationId]: pending }, updatedAt: Math.max(value.updatedAt + 1, pending.observedAt) }
+        })
+        this.ports.events.publishSession(saved)
+      }
       if (reopening && !preserveUnconfirmedRun && !persisted && (!launchAttempted || abandonedRun)) {
         throw new AgentMuxError(error instanceof Error ? error.message : String(error),
           error instanceof AgentMuxError ? error.code : 'AGENT_REOPEN_NOT_APPLIED',
