@@ -83,8 +83,8 @@ function parse(path: string, source: string): ts.SourceFile {
 }
 
 /**
- * 收集同名属性的初始化器；sourceCommit 只在 bundled 对象内检查绑定。serving.sourceCommit
- * 是公开协议未提供的来源，必须为 null，不能绑到随包常量。对 bundled 不按值过滤：改回字面量仍入集合。
+ * version 和 sourceCommit 只属于这里要检查的 bundled 诊断。采集文件也有自己的 version，
+ * serving.sourceCommit 由实际服务端的协议决定。按所在对象选择消费点，让错误的值也进入判定。
  */
 function propertyValues(sourceFile: ts.SourceFile, key: string): ts.Expression[] {
   const values: ts.Expression[] = []
@@ -93,7 +93,7 @@ function propertyValues(sourceFile: ts.SourceFile, key: string): ts.Expression[]
       ts.isPropertyAssignment(node) &&
       ts.isIdentifier(node.name) &&
       node.name.text === key &&
-      (key !== 'sourceCommit' ||
+      (key !== 'sourceCommit' && key !== 'version' ||
         ts.isPropertyAssignment(node.parent.parent) &&
         ts.isIdentifier(node.parent.parent.name) && node.parent.parent.name.text === 'bundled')
     ) {
@@ -107,6 +107,7 @@ function propertyValues(sourceFile: ts.SourceFile, key: string): ts.Expression[]
 
 /** 判定：一个初始化器节点是否恰好是名为 `name` 的裸标识符引用（不是字符串、不是成员访问、不是调用）。 */
 function isIdentifierReference(node: ts.Expression, name: string): boolean {
+  while (ts.isParenthesizedExpression(node)) node = node.expression
   return ts.isIdentifier(node) && node.text === name
 }
 
@@ -318,10 +319,21 @@ describe('CtxMux 运行时版本/commit 绑定到 SHA 校验过的原件（F2）
     expect(readFileSync(adapterPath, 'utf8')).toContain('manifest.source.commit !== CTXMUX_COMMIT')
   })
 
+  it('ignores file versions without losing either bundled diagnostic binding', () => {
+    const source = parse(clientPath, `const file = { version: snapshot.revision, sourceCommit: null }
+      const diagnostic = { bundled: { version: (CTXMUX_VERSION), sourceCommit: CTXMUX_COMMIT } }`)
+    for (const { key, expected } of BINDING_SITES.filter(site => site.path === clientPath)) {
+      const values = propertyValues(source, key)
+      expect(values.length).toBeGreaterThan(0)
+      expect(values.every(value => isIdentifierReference(value, expected))).toBe(true)
+    }
+  })
+
   it('自检：若把某个消费点改回字面量，判据必红（证明它不是恒真）', () => {
     // 取 client.ts 真实源码，把 `version: CTXMUX_VERSION` 注入成 `version: '0.1.0'`，重跑同一判据。
     const original = readFileSync(clientPath, 'utf8')
-    const mutated = original.replace('version: CTXMUX_VERSION', "version: '0.1.0'")
+    const initializer = propertyValues(sources.get(clientPath)!, 'version')[0]!
+    const mutated = original.slice(0, initializer.getStart()) + "'0.1.0'" + original.slice(initializer.end)
     expect(mutated, '注入替换没生效——被测锚点文本变了').not.toBe(original)
     const value = propertyValues(parse(clientPath, mutated), 'version')[0]!
     // 变异体里 version 的值是字符串字面量，isIdentifierReference 必须判 false（即判据会红）。
