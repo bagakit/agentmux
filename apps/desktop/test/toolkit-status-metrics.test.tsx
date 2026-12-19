@@ -679,7 +679,7 @@ it('separates rolling average, latest and peak output and inspects both series a
   await show(outputThroughput(events, 310000, 2, ['codex'], false))
   expect(document.querySelector('[data-sample-state=expired] > span')?.textContent).toBe('Sample expired')
   expect(step('Next')).toBeNull()
-  await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label^="Clear "]')!.click() })
+  await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label^="Latest "]')!.click() })
   expect(document.querySelector('[data-sample-state=idle] small')?.textContent).toContain('Last 10s')
   await show(outputThroughput(events.slice(0, 2), 300000, 2, ['codex'], true))
   expect(rates()).toEqual(['≥0 tok/s', '≥2.33 tok/s', '≥60 tok/s'])
@@ -692,6 +692,44 @@ it('separates rolling average, latest and peak output and inspects both series a
   await show(outputThroughput([], 300000, 0, [], true))
   expect(rates()).toEqual([])
   expect(document.querySelector('.fleet-output')?.textContent).toContain('Partial coverage')
+})
+
+it('pins the original Fleet window through poll drift, then returns to current readings without rebucketing the selection', async () => {
+  const show = async (now: number, sources = 1) => {
+    const sample = outputThroughput([
+      { at: 150000, source: 'one', outputTokens: 450, inputTokens: 3000 },
+      { at: 150001, source: 'one', outputTokens: 200, inputTokens: 500 },
+      { at: 310001, source: 'one', outputTokens: 800, inputTokens: 100 }
+    ].filter(event => event.at <= now), now, sources, ['codex'], false)
+    await dom.render(<FleetOutput sample={sample} metric={fleetMetric('AgentMux', sample)} />)
+  }
+  const click = async (selector: string) => act(async () => { document.querySelector<HTMLButtonElement>(selector)!.click() })
+  const detail = () => document.querySelector('.performance-trend-detail > span')?.textContent
+  const inspect = () => click('.performance-trend-inspect')
+  await show(300000)
+  await inspect()
+  expect(detail()).toBe('Output 45 tok/s · Input 300 tok/s')
+  await show(310001)
+  expect(detail()).toBe('Output 45 tok/s · Input 300 tok/s')
+  expect(document.querySelector('.fleet-output__summary')?.textContent).toContain('650 output tokens')
+  expect(document.querySelector('.performance-trend-ticks')?.textContent).not.toContain('Now')
+  await click('[aria-label="Next sample"]')
+  expect(detail()).toBe('Output 20 tok/s · Input 50 tok/s')
+  await show(449999)
+  await click('[aria-label="Previous sample"]')
+  expect(detail()).toBe('Output 45 tok/s · Input 300 tok/s')
+  await show(450000)
+  expect(detail()).toBe('Sample expired')
+  await click('[aria-label^="Latest"]')
+  expect(document.querySelector('.fleet-output__summary')?.textContent).toContain('800 output tokens')
+  await inspect()
+  await show(460020)
+  await click('[aria-label^="Latest"]')
+  expect(detail()).toBe('Output 0 tok/s · Input —')
+  await inspect()
+  await show(610001, 0)
+  await show(610002)
+  expect(document.querySelector('[data-sample-state=idle]')).not.toBeNull()
 })
 
 it('keeps fractional rates to scale and never draws a positive bar for a measured zero', async () => {

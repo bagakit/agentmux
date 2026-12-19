@@ -97,7 +97,7 @@ app.whenReady().then(async () => {
     drag('mouseMove', 12)
     await waitUntil(`document.querySelector('.fleet-output [data-sample-state=selected]')?.textContent.includes('Output 517 tok/s')`)
     drag('mouseUp', 12)
-    await read(`document.querySelector('.fleet-output [aria-label^="Clear "]').click()`)
+    await read(`document.querySelector('.fleet-output [aria-label^="Latest "]').click()`)
     win.webContents.sendInputEvent({ type:'mouseMove', x: 1, y: 1 })
     await capture('toolkit-fleet-narrow.png', 420, 680, 'light', 'fleet')
     assert.ok(await read("document.querySelector('.performance-trend-scales')?.textContent.includes('23.9K')"),
@@ -124,7 +124,7 @@ app.whenReady().then(async () => {
     })()`), true, 'Round cursor and peak at the highest output bucket')
     await read(`document.querySelector('.fleet-output [aria-label="Next sample"]').click()`)
     await waitUntil(`document.querySelector('.fleet-output [aria-label="Next sample"]:disabled')`)
-    await read(`document.querySelector('.fleet-output [aria-label^="Clear "]').click()`)
+    await read(`document.querySelector('.fleet-output [aria-label^="Latest "]').click()`)
     await waitUntil("document.querySelector('.performance-trend-inspect')")
     await read("document.querySelector('.performance-trend-inspect').click()")
     await waitUntil(`document.querySelector('.fleet-output [data-sample-state=selected]')?.textContent.includes('Output 517 tok/s')`)
