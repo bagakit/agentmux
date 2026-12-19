@@ -43,6 +43,7 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
 }) {
   const [mailboxOpen, setMailboxOpen] = useState(false)
   const reference = originalReading?.reference ?? control
+  const conversationHostId = originalReading?.conversation.reference.hostId ?? reference?.hostId ?? ''
   const sid = reference?.agentSessionId ?? sessionId
   const scope = JSON.stringify([reference?.hostId, sid, originalReading?.conversation.identity, draftOwner ?? sid])
   const latest = useRef({ scope, visible, readOnly })
@@ -84,8 +85,8 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
   // Apply the current accepted entity membership after every original query/page,
   // including search. Raw source seeds never acquire an author of their own.
   const selectUsers = useCallback((messages: readonly AgentSessionUserMessage[]) => messages.length
-    ? userInputHistoryMessages(messages, native.messages, { hostId: reference?.hostId ?? '', agentSessionId: sid })
-    : EMPTY_MESSAGES, [native.messages, reference?.hostId, sid])
+    ? userInputHistoryMessages(messages, native.messages, { hostId: conversationHostId, agentSessionId: sid })
+    : EMPTY_MESSAGES, [native.messages, conversationHostId, sid])
   const userMessages = useMemo(() => selectUsers(history.messages), [history.messages, selectUsers])
   const recallMessages = useMemo(() => recallHistory.messages === history.messages ? userMessages : selectUsers(recallHistory.messages),
     [history.messages, recallHistory.messages, userMessages, selectUsers])
@@ -104,9 +105,9 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
   }, [nativeHost, native.messages])
   const sourceHostId = sourceHost(history.sourceHostId)
   const recallHost = sourceHost(recallHistory.sourceHostId)
-  const groups = useMemo(() => recallMessages.length ? projectSessionInputs({ hostId: reference?.hostId ?? '', agentSessionId: sid,
+  const groups = useMemo(() => recallMessages.length ? projectSessionInputs({ hostId: conversationHostId, agentSessionId: sid,
     ...(recallHost ? { sourceHostId: recallHost } : {}), messages: recallMessages, inputs: native.messages }) : [],
-    [reference?.hostId, sid, recallHost, recallMessages, native.messages])
+    [conversationHostId, sid, recallHost, recallMessages, native.messages])
   useEffect(() => () => action.current?.abort(), [scope, visible, mailboxOpen, history.query])
   const local = useWorkfaceField('agentComposerHistory', history => Object.hasOwn(history, sessionId)
     ? history[sessionId] ?? EMPTY : EMPTY, visible)
@@ -220,6 +221,6 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
   return { history: userHistory, localEntries,
     fill, fillText, fillLocal, copy, canFill: visible && !readOnly, resourceReader,
     nativeReading: { error: native.error, observationError: native.observationError, windowFrozen: native.windowFrozen, refresh },
-    entries, olderBefore, messages: userMessages, sourceMessages: history.messages, inputs: native.messages, sourceHostId, reference,
+    entries, olderBefore, messages: userMessages, sourceMessages: history.messages, inputs: native.messages, sourceHostId, reference, conversationHostId,
     inputMailboxRead: originalReading?.inputMailbox, setMailboxOpen, requestRecall, cancelRecall, onSelectionChange }
 }

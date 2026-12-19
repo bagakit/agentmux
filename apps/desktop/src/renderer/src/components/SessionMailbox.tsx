@@ -496,12 +496,13 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   const historySource = inputHistory?.sourceMessages ?? sourceMessages
   const sourceHosts = new Set([timeline?.sourceHostId, hookConversation.reading?.timeline.reference?.hostId].filter((host): host is string => Boolean(host)))
   const sourceHostId = inputHistory ? inputHistory.sourceHostId : sourceHosts.size === 1 ? [...sourceHosts][0] : undefined
-  const inputGroups = useMemo(() => projectSessionInputs({ hostId: inputMailboxHost, agentSessionId: mailboxSessionId ?? '',
+  const conversationHostId = inputHistory?.conversationHostId ?? inputMailboxHost
+  const inputGroups = useMemo(() => projectSessionInputs({ hostId: conversationHostId, agentSessionId: mailboxSessionId ?? '',
     ...(sourceHostId ? { sourceHostId } : {}), messages: historySource, inputs: inputHistory?.inputs ?? hookUserMessages,
     mailbox: inputMailbox.items }).filter(group => group.author.kind !== 'agent' && group.author.kind !== 'system' ||
       // Reclassification changes the list after leaving an already opened original journal.
       group.mailbox.some(item => inputMailboxItemKey(inputMailboxHost, item) === wanted)),
-  [inputMailboxHost, mailboxSessionId, sourceHostId, historySource, inputHistory?.inputs, hookUserMessages, inputMailbox.items, wanted])
+  [conversationHostId, inputMailboxHost, mailboxSessionId, sourceHostId, historySource, inputHistory?.inputs, hookUserMessages, inputMailbox.items, wanted])
   const historyMessages = useMemo(() => mailboxInputMessages(inputGroups, sourceHostId), [inputGroups, sourceHostId])
   const inputProjection = useMemo(() => projectMailboxInputs({ hostId: inputMailboxHost, sourceHostId, groups: inputGroups, queued, retainedLocal: selectedQueue }),
     [inputMailboxHost, sourceHostId, inputGroups, queued, selectedQueue])
