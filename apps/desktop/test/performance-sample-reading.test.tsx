@@ -174,6 +174,24 @@ it('reads selected Run samples from that exact HostRun and resets when selecting
   expect(detail('Selected resident memory').querySelector('span')!.textContent).toBe(`${nextRun.rssKib} KiB`)
 })
 
+it('keeps a full selected Run history intact until a fresh reading arrives', async () => {
+  await click('[data-settings-target="runs"]')
+  const row = node<HTMLDetailsElement>('[data-run-id]')
+  await act(async () => { row.open = true; row.dispatchEvent(new Event('toggle')) })
+  for (let i = 1; i < 60; i++) await update(value => {
+    value.observation!.process.observedAt! += 1000
+    value.observation!.process.lastSuccessAt! += 1000
+  })
+  await key('Home', 'Selected CPU')
+  expect(detail('Selected CPU').dataset.sampleState).toBe('selected')
+  await click('[data-performance-observation-toggle]')
+  expect(detail('Selected CPU').dataset.sampleState).toBe('selected')
+  await click('[data-performance-observation-toggle]')
+  expect(detail('Selected CPU').dataset.sampleState).toBe('selected')
+  await update(value => { value.observation!.process.observedAt! += 1000 })
+  expect(detail('Selected CPU').dataset.sampleState).toBe('expired')
+})
+
 it('releases the original hidden consumer and discards its local sample selection before reopening', async () => {
   await key('Home'); const original = chart()
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)

@@ -215,7 +215,7 @@ it('actual App Toolkit API stream feeds the heatmap and pause releases only its 
       initialize:async()=>()=>{},detectExecutors:vi.fn(async()=>{}),checkHost:vi.fn(async()=>{}),sessions:[composerSession('attribution-session')],
       providerCatalog:await api.providers.list(),mainSurface:'workbench',toolsOpen:false,tabs:{},layouts:{}},true)
     await act(async () => root.render(<App />))
-    await act(async () => node<HTMLButtonElement>('.performance-trigger').click())
+    await act(async () => node<HTMLButtonElement>('[data-toolkit-id="performance"]').click())
     expect(api.toolkit.observe).toHaveBeenCalledTimes(1)
     await openRenderer()
     const process = node('[data-process-pid="2345"]')
