@@ -3397,6 +3397,8 @@ async function withApprovalDraft(run: (controls: {
   pause(): Promise<unknown>
   changeOriginal(change: 'edit' | 'withdraw'): Promise<void>
   moveOriginalOffPage(): void
+  addOriginal(): Promise<void>
+  loseDisclosureReply(): void
   revoke(subscriptionId: string): Promise<unknown>
   requests(method: DesktopContextMethod): unknown[]
 }) => Promise<void>) {
@@ -3412,7 +3414,7 @@ async function withApprovalDraft(run: (controls: {
     const saved = { ...original, at: Date.now() }
     collect.mockResolvedValueOnce({ cursor: '1', more: false, events: [saved] })
     await call('context.sync', { subscriptionId: 'origin' })
-    let offPage = false
+    let offPage = false, loseDisclosure = false
     const bridge = vi.mocked(api.userContext.call).mockImplementation(async (method, input) => {
       if (offPage && method === 'context.ls' && !('subscriptionId' in input)) {
         const page = await call('context.ls', { target })
@@ -3420,7 +3422,12 @@ async function withApprovalDraft(run: (controls: {
       }
       if (method === 'context.accounts' && 'adapterId' in input)
         return { adapterId: input.adapterId, accountIds: [], custom: false, hasDefault: true }
-      return call(method, input)
+      const result = await call(method, input)
+      if (loseDisclosure && method === 'context.disclose') {
+        loseDisclosure = false
+        throw new Error('Disclosure reply lost')
+      }
+      return result
     })
     await click('Refresh', accessPanel())
     await click('Message approval', accessPanel().querySelector('[data-subscription=destination]')!)
@@ -3436,6 +3443,11 @@ async function withApprovalDraft(run: (controls: {
         await call('context.sync', { subscriptionId: 'origin' })
       },
       moveOriginalOffPage: () => { offPage = true },
+      async addOriginal() {
+        collect.mockResolvedValueOnce({ cursor: '2', more: false, events: [{ ...saved, id: 'msg02', text: 'Second original' }] })
+        await call('context.sync', { subscriptionId: 'origin' })
+      },
+      loseDisclosureReply: () => { loseDisclosure = true },
       pause: () => call('context.delivery', { subscriptionId: 'origin', target, expectedRevision: 0, receiving: false }),
       revoke: subscriptionId => call('context.revoke', { subscriptionId }),
       requests: method => bridge.mock.calls.filter(([name]) => name === method).map(([, input]) => input)
@@ -3591,4 +3603,107 @@ it.each(['context.disclose', 'context.approve'] as const)('resumes a denied %s a
     expect(form().textContent).toContain(approval ? 'Approved for one send' : 'Disclosure allowed')
     expect(requests(approval ? 'context.disclose' : 'context.approve')).toEqual(approval ? [request] : [])
   })
+})
+
+it('reopens the checked original and chooses another from that grant without changing a frozen request', async () => {
+  await withApprovalDraft(async ({ form, requests, addOriginal }) => {
+    await click('Allow disclosure', form())
+    const request = requests('context.disclose')[0] as UserContextParamsMap['context.disclose']
+    expect(request.origin).toEqual({ subscriptionId: 'origin', sequence: 1 })
+    await addOriginal()
+    await goContext('subscriptions')
+    await goContext('access')
+    if (!form()) await click('Message approval', accessPanel().querySelector('[data-subscription=destination]')!)
+    expect(form().textContent).not.toContain(original.text)
+    expect(requests('context.events')).toHaveLength(1)
+    const reads = requests('context.read')
+    expect(reads.at(-1)).toEqual({ subscriptionId: 'origin', sequence: 1 })
+    await click('Show original', form())
+    expect(form().textContent).toContain(original.text)
+    expect(requests('context.read')).toEqual(reads)
+    await click('Choose another message', form())
+    expect(requests('context.events')).toEqual(Array(2).fill({ subscriptionId: 'origin', after: 0 }))
+    expect(form().querySelector('[data-original="1"]')).not.toBeNull()
+    expect(form().querySelector('textarea')).toBeNull()
+    await dom.click('[data-original="2"]')
+    expect(form().textContent).toContain('Second original')
+    expect(form().querySelector('textarea')?.value).toBe('')
+    await type('For the second original', form().querySelector('textarea')!)
+    await click('Allow disclosure', form())
+    const secondRequest = requests('context.disclose')[1] as UserContextParamsMap['context.disclose']
+    expect(secondRequest.origin).toEqual({ subscriptionId: 'origin', sequence: 2 })
+    expect(secondRequest.operationId).not.toBe(request.operationId)
+    expect(form().querySelector('.context-exact-message')?.textContent).toBe('For the second original')
+    expect(form().querySelector('.context-receipt')?.textContent).toContain(secondRequest.operationId)
+    const resume = [...form().querySelectorAll('button')].find(button => button.textContent?.includes('Continue draft'))!
+    await act(async () => { resume.click() })
+    expect(form().querySelector('select')?.value).toBe('origin')
+    expect(form().textContent).not.toContain(original.text)
+    expect(form().textContent).not.toContain('Second original')
+    expect(requests('context.read').at(-1)).toEqual(request.origin)
+    expect(form().querySelector('.context-exact-message')?.textContent).toBe(exact)
+    expect(form().querySelector('.context-receipt')?.textContent).toContain(request.operationId)
+    expect(requests('context.disclose')).toEqual([request, secondRequest])
+    expect(requests('context.approve')).toEqual([])
+    await click('Approve this message', form())
+    expect(requests('context.approve')).toEqual([request])
+    await click('New message', form())
+    expect(form().querySelector('textarea')?.value).toBe('')
+    expect(form().querySelector('select')?.value).toBe('')
+    await type('Next message', form().querySelector('textarea')!)
+    await click('Approve this message', form())
+    const next = requests('context.approve')[1] as UserContextParamsMap['context.approve']
+    expect(next).toEqual({ subscriptionId: 'destination', operationId: expect.any(String), source, text: 'Next message' })
+    expect(next.operationId).not.toBe(request.operationId)
+    expect(requests('context.disclose')).toEqual([request, secondRequest])
+  })
+})
+
+it('ignores review and unrelated collection while reading an explicit approval page and editing its original', async () => {
+  fixtures = twoConversations
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  await render(<Access {...props} />)
+  const { target } = calls[0]![1] as UserContextParamsMap['context.ls']
+  await click('Message approval')
+  await choose('Message source', 'second')
+  const mock = vi.mocked(api.userContext.call)
+  const page = deferred<UserContextResultMap['context.events']>()
+  mock.mockReturnValueOnce(page.promise)
+  const reads = () => mock.mock.calls.filter(([method]) =>
+    method === 'context.events' || method === 'context.read' || method === 'context.ls')
+  const notify = watch.mock.calls.at(-1)![0]
+  function updateOthers() {
+    notify({ kind: 'review', scopeId: contextScopeId(target), subscriptionId: 'second', source: slack })
+    notify({ kind: 'collection', source })
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await click('Browse messages')
+    expect(reads()).toEqual([['context.ls', { target }], ['context.events', { subscriptionId: 'second', after: 0 }]])
+    await act(async () => {
+      updateOthers()
+      page.resolve({ subscription: twoConversations(target)[1]!, events: [{ ...original, sequence: 19, truncated: false }], next: null })
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(reads()).toHaveLength(2)
+    await dom.click('[data-original="19"]')
+    const editor = dom.container.querySelector('textarea')!
+    await enterDraft()
+    const before = reads()
+    expect(before).toHaveLength(3)
+    expect(before.at(-1)).toEqual(['context.read', { subscriptionId: 'second', sequence: 19 }])
+    await act(async () => {
+      updateOthers()
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(dom.container.querySelector('textarea')).toBe(editor)
+    expect(editor.value).toBe(exact)
+    expect(dom.container.textContent).toContain(original.text)
+    expect(reads()).toEqual(before)
+    await act(async () => {
+      notify({ kind: 'collection', source: slack })
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(reads().slice(before.length)).toEqual([['context.read', { subscriptionId: 'second', sequence: 19 }]])
+  } finally { vi.useRealTimers() }
 })
