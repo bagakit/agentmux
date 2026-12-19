@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
@@ -216,6 +216,68 @@ it('protects existing summaries and withdrawals before a Hook epoch read settles
   await poll(30_000)
   expect(threads.dispatch).toHaveBeenCalledOnce()
   expect(threads.dispatch.mock.calls[0]![2].inputEpoch).toBe('current')
+})
+
+it('retires private originals without publishing personal history while the Hook input store is unavailable', async () => {
+  const { f, threads, edit, advance, page, poll, message } = live()
+  await f.host.owner.call('context.source',{source,enabled:true,retention:'full'},person)
+  await f.grant()
+  await edit()
+  advance(10)
+  const removed = { id:'withdrawn', at:Date.now(), kind:'text' as const, senderId:'writer', text:'private text' }
+  const edited = { ...removed, id:'edited' }
+  page([removed,edited])
+  await f.host.owner.call('context.collect',{source},person)
+  const personal = async () => (await f.host.owner.call('context.history',{source},person)).events
+  const shared = async () => (await f.host.owner.call('context.events',ref,person)).events
+  const previous = await personal()
+  expect(previous.map(row => row.id)).toEqual([removed.id,edited.id])
+  expect(await shared()).toEqual([])
+  const readInputEpoch = vi.fn().mockRejectedValueOnce(Error('Unavailable'))
+  Object.assign(threads,{readInputEpoch})
+  const events = [{...removed,text:'',deleted:true as const},{...edited,text:'corrected',edited:true as const,updatedAt:edited.at+1},message('new')]
+  page(events)
+  await poll()
+  expect(readInputEpoch).toHaveBeenCalledOnce()
+  expect(await personal()).toMatchObject([{id:removed.id,deleted:true,text:''},{id:edited.id,text:'corrected'}])
+  for (const {sequence} of previous)
+    await expect(f.host.owner.call('context.item',{source,sequence},person)).rejects.toMatchObject({code:'INVALID_CONTROL_REQUEST'})
+  expect(await shared()).toEqual([])
+  expect((await f.history()).events).toEqual([])
+  page(events)
+  await poll(30_000)
+  expect(await shared()).toMatchObject([{id:removed.id,deleted:true},{id:edited.id,text:'corrected'},{id:'new'}])
+  expect((await f.history()).events).toMatchObject([{execution:{count:1}}])
+})
+
+it('keeps a mixed live edit under the Context quota while accepting the withdrawal and retaining the cursor', async () => {
+  const { f, start, edit, advance, page, poll, message } = live()
+  await f.grant()
+  await edit()
+  advance(10)
+  const edited = { id:'edited', at:Date.now(), kind:'text' as const, senderId:'writer', text:'original' }
+  const removed = { ...edited, id:'withdrawn' }
+  page([edited,removed])
+  await f.sync()
+  const quota = (await stat(f.path)).size + 8192
+  f.reopen(quota)
+  start()
+  const events = [{...edited,text:'x'.repeat(65536),edited:true as const,updatedAt:edited.at+1},
+    {...removed,text:'',deleted:true as const},message('new')]
+  page(events)
+  await poll()
+  const read = async () => (await f.host.owner.call('context.events',ref,person)).events
+  expect(await read()).toMatchObject([{id:edited.id,text:edited.text},{id:removed.id,deleted:true,text:''}])
+  expect((await stat(f.path)).size).toBeLessThanOrEqual(quota)
+  expect((await f.history()).events).toEqual([])
+  const prior = f.collect.mock.calls.at(-1)![1]
+  f.reopen()
+  start()
+  page(events)
+  await poll(30_000)
+  expect(f.collect.mock.calls.at(-1)![1]).toBe(prior)
+  expect(await read()).toMatchObject([{id:removed.id,deleted:true},{id:edited.id,truncated:true},{id:'new'}])
+  expect((await f.history()).events).toMatchObject([{execution:{count:1}}])
 })
 
 it('keeps existing originals when a metadata group check confirms mentions on both archives',async()=>{

@@ -28,9 +28,9 @@ export function fixture(automation=false, accountId=source.accountId, quotaBytes
   })
   const assertOwnAgent = vi.fn(async () => {})
   const send = vi.fn(async () => { throw new Error('No message dispatch') })
-  const open = () => createHostContext({
+  const open = (quota = quotaBytes) => createHostContext({
     path, ...(runtime && {automation:runtime}), configurationPath: join(root,'configuration.json'), agentAudience: async () => ({ assertOwnAgent }),
-    ...(quotaBytes === undefined ? {} : { quotaBytes }),
+    ...(quota === undefined ? {} : { quotaBytes: quota }),
     channels: channels ?? [{ adapterId: source.adapterId, account: async () => accountId, collect, send, ...(automation ? {capabilities:['automation' as const]} : {}) }],
     main: {
       async readCurrentMoteMain(home) {
@@ -49,7 +49,7 @@ export function fixture(automation=false, accountId=source.accountId, quotaBytes
     batch(...ids: string[]) { batch = ids },
     changeMote(id: string) { mote = id },
     changeMain(sessionId: string) { current = { ...main, sessionId }; roleRevision+='.' },
-    reopen() { host.close(); host = open() },
+    reopen(quota?: number) { host.close(); host = open(quota) },
     grant(subscriptionId = ref.subscriptionId, channelId = source.channelId, home = target) {
       return host.owner.call('context.subscribe', { subscriptionId, target: home, source: { ...source, accountId, channelId }, userId:'local' }, person)
     },
