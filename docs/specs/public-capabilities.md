@@ -108,6 +108,8 @@
 
 ### 目标与调度
 
+用 Goal ID 读取 `goal.inspect`、回答 `goal.decision` 或确认 `goal.delete` 时，可用 `expectedOwner` 指明从原地址取得的 `runtimeId` 和 `namespace`。Host 读取或写入前核实这两项，不能用另一个库的同名目标代替。直接按当前来源操作的 CLI 沿该来源解析 ID。按链接读取继续使用链接自身的限定地址。
+
 | 能力 | 定义入口 | 第一方消费链 |
 | --- | --- | --- |
 | Goal／Demand 内容、讨论、执行与人的认可 | [`openDemandStore`](../../packages/demand/src/demand-store.ts)、[Goal 类型与 readiness helpers](../../packages/demand/src/goals.ts)、[Host 组合](../../apps/host/src/goals.ts) | 公共 `goal.*` 与对象 CLI → 同一 Host 领域 owner 与 Demand 文件；Desktop 经[公共适配器](../../apps/desktop/src/main/desktop-goals.ts)消费，Mobile 直接使用同一 ID。专属讨论借 Core 空间创建，`goal.discuss` 的 `grounding` 可用 `verificationTarget`（CLI `--verification-target`）为本次核验指明 Mote、已有或新 Agent。[单次核验](../design/behavior/goals.md#单次核验的去向)不修改原讨论或赋予结案权限。指定核验对象、交接结案、接受并结束或发起全局巡查时必须提供原 `operationId`；接受并结束还需 `expectedWorkRound`。管理视图 `goal.plan.active` 的 `resultState=verify-scope` 表示[建议核对工单覆盖范围](../design/behavior/goals.md#清单详情与当前下一步)，不改变验收资格。首次启动建议 `initialExecutorId`（CLI `--initial-executor`）与明确指定的 `executorId`、本次核验目标互斥。首选配置与显式选择由[讨论 owner](../../apps/host/src/goal-discussions.ts)持有；人的确认与接受不由 Agent proposal 代签 |
