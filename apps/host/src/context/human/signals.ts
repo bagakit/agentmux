@@ -21,6 +21,7 @@ export const signalSchema = `
   CREATE INDEX IF NOT EXISTS by_channel_at ON signals(source,${savedTime});
   CREATE INDEX IF NOT EXISTS by_personal_topic ON personal_signals(source,${topic},${savedTime}) WHERE ${topic} IS NOT NULL;
   CREATE INDEX IF NOT EXISTS by_channel_topic ON signals(source,${topic},${savedTime}) WHERE ${topic} IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS signal_summary_limits (seq INTEGER PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS past_signals (seq INTEGER PRIMARY KEY, source TEXT NOT NULL, data TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS past_metadata_native ON past_signals(source,json_extract(data,'$.id'))
     WHERE json_extract(data,'$.retained')='metadata';`
@@ -38,24 +39,24 @@ function revision(event: ContextSignal) {
 
 function capturedSignal(event: ContextSignal) {
   if (!event.automationEvent) return event
-  const { automationEvent, ...signal } = event
-  if (automationEvent === 'mention' && !signal.deleted && !signal.retained && signal.kind !== 'document') signal.mentions ??= []
+  const { automationEvent:_, ...signal } = event
   return signal
 }
 
-function recordedMentions(db: DatabaseSync, key: string) {
-  let lookup: StatementSync | null | undefined
+function summaryRestrictions(db: DatabaseSync, key: string) {
+  let lookup: StatementSync | undefined
+  let hooks = false
   return (sequence: number) => {
-    if (lookup === undefined) {
-      lookup = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_hits'").get()
-        ? db.prepare(`SELECT 1 FROM hook_hits AS hits INDEXED BY hook_versions
+    if (!lookup) {
+      hooks = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_hits'").get()
+      lookup = db.prepare(`SELECT 1 FROM signal_summary_limits WHERE seq=?${hooks ? `
+          UNION ALL SELECT 1 FROM hook_hits AS hits INDEXED BY hook_versions
             JOIN hook_batches AS batch ON batch.id=hits.batch AND batch.event='mention'
             JOIN context_ready AS receipt ON receipt.id=hits.batch AND receipt.subscription=hits.subscription
             JOIN subscriptions AS grant_row ON grant_row.id=hits.subscription AND grant_row.source=?
-            WHERE hits.seq=? LIMIT 1`)
-        : null
+            WHERE hits.seq=?` : ''} LIMIT 1`)
     }
-    return !!lookup?.get(key,sequence)
+    return !!(hooks ? lookup.get(sequence,key,sequence) : lookup.get(sequence))
   }
 }
 
@@ -102,11 +103,14 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
   const head = db.prepare(`SELECT MAX(IFNULL((SELECT MAX(seq) FROM signals),0),
     IFNULL((SELECT MAX(seq) FROM personal_signals),0)) AS seq`).get()!
   const initial = Number(head.seq)
-  const mentioned = recordedMentions(db,key)
+  const restricted = summaryRestrictions(db,key)
+  const withhold = db.prepare('INSERT INTO signal_summary_limits(seq) VALUES (?) ON CONFLICT DO NOTHING')
+  const forget = db.prepare('DELETE FROM signal_summary_limits WHERE seq=?')
   let next = initial
   let completed = 0
   let update: StatementSync | undefined
   for (const original of events) {
+    let withheld = !allowsSummaryText(original)
     const item = capturedSignal(original)
     let event = limited ? metadata(item) : personal ? item : withoutLabels(item)
     const prior = current.get(key,event.id,key,event.id)
@@ -127,25 +131,33 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
         const hadEdit = !!saved.edited || saved.updatedAtUs !== undefined
         const hasEdit = !!event.edited || event.updatedAtUs !== undefined
         if (delta < 0 || delta === 0 && hadEdit && !hasEdit) continue
-        if ((restore || share) && delta === 0 && hadEdit === hasEdit && saved.at === item.at &&
-            saved.senderId === item.senderId && saved.kind === item.kind && !event.retained && allowsSummaryText(event) &&
-            (saved.mentions !== undefined || saved.automationEvent === 'mention' || mentioned(Number(prior.seq))))
-          event = parseContextSignal({ ...event, mentions: [] })
-        if (delta === 0 && hadEdit === hasEdit && !share && !restore) {
-          // A personal reread must not add private details to an ordinary subscription.
-          if (personal !== !!prior.personal || limited || saved.retained || event.retained) continue
-          const combined = completeDetails(saved,item,personal)
-          if (!combined) continue
-          update ??= db.prepare(`UPDATE ${table} SET data=? WHERE seq=?`)
-          update.run(JSON.stringify(combined),prior.seq!)
-          completed++
-          continue
+        if (delta === 0 && hadEdit === hasEdit) {
+          const same = saved.at === item.at && saved.senderId === item.senderId && saved.kind === item.kind
+          if (!share && !restore) {
+            if (!same) continue
+            // A personal reread must not add private details to an ordinary subscription.
+            const combined = personal === !!prior.personal && !limited && !saved.retained && !event.retained
+              ? completeDetails(saved,item,personal) : undefined
+            if (combined) {
+              update ??= db.prepare(`UPDATE ${table} SET data=? WHERE seq=?`)
+              update.run(JSON.stringify(combined),prior.seq!)
+              completed++
+            }
+            if (withheld && allowsSummaryText(saved)) {
+              if (combined && !allowsSummaryText(combined)) forget.run(prior.seq!)
+              else withhold.run(prior.seq!)
+            }
+            continue
+          }
+          if (same && allowsSummaryText(event)) withheld ||= !allowsSummaryText(saved) || restricted(Number(prior.seq))
         }
       }
       if (prior.data !== JSON.stringify(event)) archive.run(prior.seq!,key,prior.data!)
+      if (allowsSummaryText(saved)) forget.run(prior.seq!)
       remove[Number(prior.personal)]!.run(prior.seq!)
     }
     insert.run(++next,key,event.id,JSON.stringify(event))
+    if (withheld && !event.deleted && allowsSummaryText(event)) withhold.run(next)
   }
   return next - initial + completed
 }
@@ -223,12 +235,15 @@ function sentRows(db: DatabaseSync, key: string, { after, beforeAt, range, topic
   return rows.concat(read(` AND ${savedTime}>=? AND ${savedTime}<?`,[range.from,end],count-rows.length))
 }
 
+export type SignalRead = { event: ContextSignal; withheld: boolean }
+
 export function signalReader(db: DatabaseSync, key: string, read: ContextReadScope['read']) {
-  const mentioned = recordedMentions(db,key)
-  return (row: Record<string, SQLOutputValue>): ContextSignal => {
+  const restricted = summaryRestrictions(db,key)
+  return (row: Record<string, SQLOutputValue>): SignalRead => {
     const event: ContextSignal = JSON.parse(String(row.data))
-    if (read === 'summary' && allowsSummaryText(event) && mentioned(Number(row.seq))) event.mentions = []
-    return event
+    const withheld = read === 'summary' && !event.deleted && !event.retained &&
+      (!allowsSummaryText(event) || restricted(Number(row.seq)))
+    return {event,withheld}
   }
 }
 
@@ -252,10 +267,10 @@ export function historyPage(db: DatabaseSync, key: string, after: number | undef
   const read = scope?.read ?? 'full'
   const decode = signalReader(db,key,read)
   const events = rows.slice(0,limit).map(row => {
-    const event = decode(row)
+    const {event,withheld} = decode(row)
     if (personal?.recent && personal.bodies && (remaining -= Buffer.byteLength(String(row.data))) >= 0)
       return { ...personalSignal(event), truncated: false, sequence: Number(row.seq) }
-    return { ...preview(event,read), sequence:Number(row.seq) }
+    return { ...preview(event,withheld ? 'metadata' : read), sequence:Number(row.seq) }
   })
   return { events, next: rows.length > limit ? events.at(-1)!.sequence : null }
 }

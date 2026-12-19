@@ -1,8 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { AutomationHit, AutomationHookParamsMap, AutomationHookResultMap,
-  ContextReadScope, ContextSignal, ContextSubscription, UserContextCaller } from '@agentmux/core'
+  ContextReadScope, ContextSubscription, UserContextCaller } from '@agentmux/core'
 import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
-import { allowsSummaryText, preview, signalReader } from './context/human/signals.js'
+import { preview, signalReader, type SignalRead } from './context/human/signals.js'
 import { adjacentSignals } from './context/human/query.js'
 import { sourceKey } from './context/human/sources.js'
 import { decodeRule } from './automation-rules.js'
@@ -37,10 +37,11 @@ export function matchReceipt(db:DatabaseSync, input: MatchRequest, scope:string,
   return row
 }
 
-function describe(sequence:number, event:ContextSignal|undefined, read:ContextReadScope['read']):AutomationHit {
-  if (!event || event.deleted) return {sequence,state:'unavailable',issue:'Original changed or withdrawn.'}
+function describe(sequence:number, signal:SignalRead|undefined, read:ContextReadScope['read']):AutomationHit {
+  if (!signal || signal.event.deleted) return {sequence,state:'unavailable',issue:'Original changed or withdrawn.'}
+  const {event,withheld} = signal
   const issue = event.retained ? 'Only metadata was retained.' : read==='metadata' ? 'Metadata access only.' :
-    read==='summary' && !allowsSummaryText(event)
+    withheld
       ? 'Preview withheld for mentions, attachments or structured content.' : undefined
   if (issue) return {sequence,state:'current',issue}
   const item = preview(event,read)
@@ -63,8 +64,9 @@ export function readMatches(db:DatabaseSync, input:MatchRequest, sub:ContextSubs
     const {sequence,before=0,after=0} = input
     const row = db.prepare(prefix+'=?').get(...args,sequence)
     if (!row) denied()
-    const event = row.data ? decode(row) : undefined
-    const hit = describe(sequence,event,read)
+    const signal = row.data ? decode(row) : undefined
+    const hit = describe(sequence,signal,read)
+    const event = signal?.event
     if (!event || hit.state==='unavailable') return {receiptId,source,hit}
     const result:AutomationHookResultMap['automation.hit'] = {receiptId,source,hit}
     // A document observation consists only of its native metadata. Never
