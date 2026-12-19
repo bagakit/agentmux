@@ -1,0 +1,144 @@
+import { createHash } from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
+import { readContextContent } from '@agentmux/client-ui/agent-markdown'
+import { AgentMuxError, type ContextMessagePart, type ContextSignal, type ContextSource,
+  type UserContextParamsMap, type UserContextResultMap } from '@agentmux/core'
+import { personalSignal, savedTime, visibility } from './signals.js'
+import { sourceKey } from './sources.js'
+
+type Search = UserContextParamsMap['context.search']
+type Result = UserContextResultMap['context.search']
+type Hit = Result['items'][number]
+type Project = (adapterId: string, event: ContextSignal) => ContextMessagePart[] | undefined
+type Position = Pick<NonNullable<Search['cursor']>, 'at' | 'sequence'>
+type Channel = { source: string; display_name: string | null }
+type Candidate = Position & { channel: Channel }
+
+const scanLimit = 100
+const snippetLimit = 512
+const projectionVersion = 1
+
+export const searchSchema = `
+  CREATE TABLE IF NOT EXISTS personal_search_updates (
+    source TEXT PRIMARY KEY REFERENCES personal_sources(source) ON DELETE CASCADE,
+    version BLOB NOT NULL) WITHOUT ROWID;
+  ${['signals','personal_signals'].map(table => `
+    CREATE TRIGGER IF NOT EXISTS search_${table}_completion AFTER UPDATE OF data ON ${table}
+    WHEN OLD.seq=NEW.seq AND OLD.data<>NEW.data BEGIN
+      INSERT INTO personal_search_updates(source,version)
+        SELECT source,randomblob(16) FROM personal_sources WHERE source=NEW.source
+        ON CONFLICT(source) DO UPDATE SET version=excluded.version;
+    END;`).join('')}
+`
+
+function literal(text: string) {
+  return new RegExp(text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'iu')
+}
+
+function highlight(expression: RegExp, field: Hit['field'], value: string) {
+  const match = expression.exec(value)
+  if (!match) return
+  const length = match[0].length
+  const centered = match.index - Math.floor((snippetLimit - length) / 2)
+  let start = Math.max(0, Math.min(centered, value.length - snippetLimit))
+  let end = start + snippetLimit
+  if (/[\uDC00-\uDFFF]/u.test(value.charAt(start))) start++
+  if (/[\uDC00-\uDFFF]/u.test(value.charAt(end))) end--
+  return { field, snippet: value.slice(start,end), start: match.index - start, length }
+}
+
+function matcher(input: Search, project: Project) {
+  const text = literal(input.text)
+  const sender = input.sender ? literal(input.sender) : undefined
+  return ({ channel, sequence }: Candidate, event: ContextSignal): Hit | undefined => {
+    const { at, kind, senderId, senderName } = event
+    if (event.deleted || event.retained || kind === 'document') return
+    if (input.senderId !== undefined && senderId !== input.senderId) return
+    if (sender && !sender.test(senderId) && !(senderName && sender.test(senderName))) return
+    const source: ContextSource = JSON.parse(channel.source)
+    const content = readContextContent(event,project(source.adapterId,event))
+    if (!content) return
+    if (input.media === 'link' ? !content.links.length :
+      input.media && !content.media.some(item => item.kind === input.media)) return
+    let match = highlight(text,'body',content.text)
+    for (const link of content.links) {
+      if (match) break
+      match = highlight(text,'link',link)
+    }
+    if (!match && senderName) match = highlight(text,'sender',senderName)
+    match ??= highlight(text,'sender',senderId)
+    if (!match) return
+    return { ref: { source,sequence }, at, kind, senderId, ...(senderName && { senderName }),
+      ...(channel.display_name && { displayName: channel.display_name }), ...match, mediaCount: content.media.length }
+  }
+}
+
+function candidates(db: DatabaseSync, input: Search) {
+  function seek(where: string, order: string) {
+    const selects = ['signals INDEXED BY by_channel_at','personal_signals INDEXED BY by_personal_at']
+      .map(table => `SELECT seq,${savedTime} AS at FROM ${table} WHERE source=:source AND ${where}`)
+    return db.prepare(`${selects.join(' UNION ALL ')} ORDER BY ${order} LIMIT 1`)
+  }
+  const tied = seek(`${savedTime}=:at AND seq<=:sequence`, 'seq DESC')
+  const earlier = seek(`${savedTime}>=:start AND ${savedTime}<:end`, 'at DESC,seq DESC')
+  const heads: Candidate[] = []
+  const headLimit = scanLimit + 1 + (input.cursor ? 1 : 0)
+  function advance(channel: Channel, before?: Position) {
+    const { source } = channel
+    const same = before && tied.get({ source, at: before.at, sequence: before.sequence })
+    const row = same ?? earlier.get({ source, start: input.range?.from ?? 0,
+      end: before?.at ?? input.range?.to ?? Number.MAX_SAFE_INTEGER + 1 })
+    if (!row) return
+    const at = Number(row.at), sequence = Number(row.seq)
+    const index = heads.findIndex(head => head.at < at || head.at === at && head.sequence < sequence)
+    heads.splice(index < 0 ? heads.length : index,0,{ channel,at,sequence })
+    if (heads.length > headLimit) heads.pop()
+  }
+  function take() {
+    const head = heads.shift()!
+    advance(head.channel,{ at: head.at, sequence: head.sequence - 1 })
+    return head
+  }
+  const { sources, text, sender, senderId, range, media, limit = 10, cursor } = input
+  const keys = sources === 'all' ? [] : sources.map(sourceKey)
+  const scope = sources === 'all' ? '' : `WHERE p.source IN (${keys.map(() => '?').join(',')})`
+  const channels = db.prepare(`SELECT p.source,p.display_name,p.generation,hex(v.version) AS version,
+      (SELECT max(seq) FROM signals WHERE source=p.source) AS shared,
+      (SELECT max(seq) FROM personal_signals WHERE source=p.source) AS personal
+    FROM personal_sources p LEFT JOIN personal_search_updates v ON v.source=p.source
+    ${scope} ORDER BY p.source`).iterate(...keys)
+  const archive = db.prepare('SELECT incarnation FROM context_identity').get()!
+  const digest = createHash('sha256').update(JSON.stringify([archive.incarnation,projectionVersion,
+    sources === 'all',text,sender,senderId,range?.from,range?.to,media,limit]))
+  let sourceCount = 0
+  for (const row of channels) {
+    sourceCount++
+    digest.update(JSON.stringify(row))
+    advance(row as Channel,cursor)
+  }
+  const revision = digest.digest('hex')
+  if (sources !== 'all' && sourceCount !== keys.length ||
+      cursor && (cursor.revision !== revision || cursor.at !== heads[0]?.at || cursor.sequence !== heads[0]?.sequence))
+    throw new AgentMuxError('Refresh the search. Check the selected sources, query and saved versions.', 'INVALID_CONTROL_REQUEST')
+  if (cursor) take()
+  return { heads, take, sourceCount, revision }
+}
+
+export function searchHistory(db: DatabaseSync, input: Search, project: Project): Result {
+  const { heads, take, sourceCount, revision } = candidates(db,input)
+  const current = db.prepare(`SELECT data FROM ${visibility(undefined,true).table} WHERE source=? AND seq=?`)
+  const match = matcher(input,project)
+  const items: Hit[] = []
+  let checked = 0
+  let next: Result['next'] = null
+  while (heads.length && checked < scanLimit && items.length < (input.limit ?? 10)) {
+    const candidate = take()
+    const { channel, at, sequence } = candidate
+    const row = current.get(channel.source,sequence)!
+    const hit = match(candidate,personalSignal(JSON.parse(String(row.data))))
+    if (hit) items.push(hit)
+    checked++
+    next = heads.length ? { at, sequence, revision } : null
+  }
+  return { items, checked, sourceCount, next }
+}
