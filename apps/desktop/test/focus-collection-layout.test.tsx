@@ -490,6 +490,38 @@ function OriginalFocusRoute({ lanes, visible }: { lanes: readonly FocusScanLane[
 }
 const renderedRouteKeys = () => [...new Set([...host.querySelectorAll<HTMLElement>('[data-original-route-key]')].map(element => element.dataset.originalRouteKey))]
 
+it.each(['new', 'unknown'])('inserts new evidence using live clocks while holding the reading order (%s)', async initial => {
+  const original = readCollectionLanes().scan.find(lane => !lane.topicId && !lane.collection)!
+  const project = (id: string, lastActivityAt: number | null) => ({ ...original, id, name: id, locationUnconfirmed: true, lastActivityAt })
+  const show = async (lanes: FocusScanLane[]) => act(async () => root.render(<OriginalFocusRoute lanes={lanes} visible />))
+  const baseline = [project('first', 10), project('last', 5)]
+  await show(initial === 'new' ? baseline : [...baseline, project('incoming', null)])
+  for (let index = 0; index < 24; index++) {
+    const existing = [project('first', 30 + index), project('last', 5 + index % 2)]
+    await show([...existing, project('incoming', 20)])
+    expect(renderedRouteKeys()).toEqual(['first', 'incoming', 'last'])
+  }
+  await show([project('last', 90), project('incoming', 20), project('first', 53)])
+  expect(renderedRouteKeys()).toEqual(['first', 'incoming', 'last'])
+})
+
+it('keeps a confirmed folder rank when its first directory Agent joins its Topic', async () => {
+  const { firstProject, sessions } = await independentContainerScene(true, ['cold-topic', 'second-project'])
+  const spaceId = directoryIdentity(firstProject.hostId, firstProject.path)
+  const { zoneId } = source(topicBy('b'))
+  await act(async () => useAppStore.setState({ spaceZoneBindings: {
+    ...bindings, [zoneId]: { ...bindings[zoneId]!, relations: { [spaceId]: true } }
+  } }))
+  await focusScanAction(host, 'Recent activity')
+  const original = card('cold-topic')
+  expect(containerOrder()[0]).toBe('second-project')
+  await act(async () => useAppStore.setState({ sessions: sessions.filter(row => ['project', 'cold-topic', 'second-project'].includes(row.id)) }))
+  expect(containerOrder()).toEqual(['second-project', firstProject.id])
+  expect(card('cold-topic')).toBe(original)
+  await focusScanAction(host, 'Update project order')
+  expect(containerOrder()).toEqual([firstProject.id, 'second-project'])
+})
+
 it('keeps an exact Source visit when that identity folds into the ordinary project card', () => {
   const source = { runtimeId: 'original', agentSessionId: 'same' }
   const entry = { sessionId: 'presentation', focusedAt: 12, identity: { source, name: 'Topic', kind: 'agent' as const,
