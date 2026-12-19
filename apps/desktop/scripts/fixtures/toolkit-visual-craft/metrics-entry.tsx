@@ -7,6 +7,7 @@ import { usageSample } from './usage-sample'
 import { createRoot } from 'react-dom/client'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import type { ToolkitConfirmedResult, ToolkitInlineToolConfiguration } from '@agentmux/core/control'
+import { createInputPerformanceRecorder, hostedCarrierPerformance } from '../../../../../packages/core/src/performance-diagnostics'
 import { deepMetricsSnapshot, usageTurnFixture } from '../../../../../packages/core/test/helpers/toolkit-metrics'
 import { ToolkitStatusBar } from '../../../src/renderer/src/components/toolkit/ToolkitStatusBar'
 import { WindowUtilityBar } from '../../../src/renderer/src/components/WindowUtilityBar'
@@ -39,6 +40,7 @@ readings.observation!.process = { ...available, data: [] }
 readings.observation!.runTotals = { rssKib: 12 * 2 ** 20, processCount: 124, cpuPercent: 15,
   coverage: { trackedRuns: 20, observedRoots: 20, missingRoots: 0 } }
 readings.observation!.diagnostics = { state: 'available', observedAt: now, lastSuccessAt: now, reason: null, data: {
+  main: { processId: readings.observation!.scope.mainPid, observedAt: now, input: createInputPerformanceRecorder().snapshot(), carrier: hostedCarrierPerformance.snapshot() },
   eventLoop: { resolutionMs: 20, generation: 0, count: 0, meanMs: null, maxMs: null },
   hosts: [], omittedHosts: 0, storageUnavailable: null,
   storage: { location: 'main-user-home-volume', totalBytes: 2 ** 40, availableBytes: 2 ** 37 },
