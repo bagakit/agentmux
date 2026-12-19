@@ -169,7 +169,7 @@ export class ContextMux implements UserContextPort {
           const parts = !event.truncated && this.adapters.messageParts(page.source.adapterId, event, request.rich)
           return { ...withoutLabels(event), ...(parts && { parts: request.rich ? parts : legacyContextParts(parts) }) }
         })
-        const people = request.rich ? this.store.people.read(page.source, page.events) : undefined
+        const people = request.rich ? this.store.people.read(page.source, page.events, request.rich) : undefined
         return { ...page, events, ...(people?.length && { people }) }
       }
       case 'context.item': {
