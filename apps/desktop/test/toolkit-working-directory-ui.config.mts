@@ -9,7 +9,7 @@ const edits = {
   'late-picker': { file: directoryField, before: '!mounted.current || request !== selectionGeneration.current || selected === null', after: '!mounted.current || selected === null', occurrences: 1 },
   'unknown-home-blocks': { file: directoryField, before: "cause instanceof AgentMuxError && cause.code === 'INVALID_SETTING_VALUE'", after: 'cause instanceof AgentMuxError', occurrences: 1 },
   'host-field-lost': { file: 'apps/desktop/src/renderer/src/components/settings/use-toolkit-drafts.ts', before: "errorField: cause instanceof AgentMuxError && cause.detail === TOOLKIT_WORKSPACE_PATH_ERROR_DETAIL ? 'workspacePath' : null", after: 'errorField: null', occurrences: 1 },
-  'empty-default': { file: 'apps/desktop/src/renderer/src/components/settings/ToolkitSettingsPane.tsx', before: 'workspacePath: DEFAULT_TOOLKIT_WORKSPACE_PATH', after: "workspacePath: ''", occurrences: 2 }
+  'empty-default': { file: 'apps/desktop/src/renderer/src/components/settings/CustomToolkitSettingsPane.tsx', before: 'workspacePath: DEFAULT_TOOLKIT_WORKSPACE_PATH', after: "workspacePath: ''", occurrences: 2 }
 } as const
 const mutation = process.env.AGENTMUX_TOOLKIT_DIRECTORY_UI_MUTATION
 assert.ok(!mutation || Object.hasOwn(edits, mutation), 'Known working directory UI mutation')

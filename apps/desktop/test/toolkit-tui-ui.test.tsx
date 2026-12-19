@@ -6,7 +6,7 @@ import type { SessionSnapshot } from '../src/shared/contracts'
 import { fixtureEpoch, fixturePath } from '../../../test/fixture-values.mjs'
 import { api } from '../src/renderer/src/lib/api'
 import { ToolkitPopover } from '../src/renderer/src/components/performance/PerformancePopover'
-import { ToolkitSettingsPane } from '../src/renderer/src/components/settings/ToolkitSettingsPane'
+import { CustomToolkitSettingsPane } from '../src/renderer/src/components/settings/CustomToolkitSettingsPane'
 import { UserToolkitResult } from '../src/renderer/src/components/toolkit/UserToolkitResult'
 import { TuiToolkitSettings } from '../src/renderer/src/components/toolkit/TuiToolkitResult'
 import { composerDOM } from './helpers/composer-dom-fixture'
@@ -254,7 +254,7 @@ describe('TUI toolkit product presentation', () => {
     const add = vi.fn(async (id, value) => ({ ...value, id, revision: 'saved-tui' }))
     const run = vi.fn()
     vi.spyOn(api.toolkit, 'observe').mockReturnValue({ dispose: vi.fn() })
-    await dom.render(<ToolkitSettingsPane tools={[]} active performance={{ enabled: true, statusBar: 'icon' }} writer={{ add, update: vi.fn() }} onSave={vi.fn()} onRemoveTool={vi.fn()} onRunTool={run} />)
+    await dom.render(<CustomToolkitSettingsPane tools={[]} active writer={{ add, update: vi.fn() }} onRemoveTool={vi.fn()} onRunTool={run} />)
     await dom.click('.toolkit-workbench__toolbar .toolkit-workbench__create')
     await dom.click('input[value="tui"]')
     expect(dom.container.querySelector('[aria-label="Evaluate when displayed"]')).toBeNull()

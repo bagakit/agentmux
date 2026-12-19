@@ -8,7 +8,7 @@ import { fixtureEpoch, fixturePath } from '../../../test/fixture-values.mjs'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { UserToolkitResult } from '../src/renderer/src/components/toolkit/UserToolkitResult'
-import { ToolkitSettingsPane } from '../src/renderer/src/components/settings/ToolkitSettingsPane'
+import { CustomToolkitSettingsPane } from '../src/renderer/src/components/settings/CustomToolkitSettingsPane'
 import { providerCatalogReader } from './helpers/startup-observation-api-fixture'
 import { composerDOM } from './helpers/composer-dom-fixture'
 
@@ -37,7 +37,7 @@ beforeEach(async () => {
 })
 afterEach(() => { dispose?.(); dispose = undefined })
 function pane(writer = { add: vi.fn(), update: vi.fn() }) {
-  return <ToolkitSettingsPane performance={{ enabled: true, statusBar: 'icon' }} tools={[definition, { ...definition, id: 'other-tool', name: 'Other shell' }]} toolId={definition.id} active writer={writer} onSave={vi.fn()} onRemoveTool={vi.fn()} onRunTool={vi.fn()} />
+  return <CustomToolkitSettingsPane tools={[definition, { ...definition, id: 'other-tool', name: 'Other shell' }]} toolId={definition.id} active writer={writer} onRemoveTool={vi.fn()} onRunTool={vi.fn()} />
 }
 async function choose(value: string) { await dom.click(`.toolkit-palette input[value="${value}"]`) }
 async function saveTool() {
@@ -148,7 +148,7 @@ it('retains a later restore while the combined tool save awaits its configuratio
 })
 it('saves a blank TUI command from the actual editor without requiring a finite script', async () => {
   const writer = { add: vi.fn(), update: vi.fn(async (_id, changes) => ({ ...definition, ...changes, revision: 'saved' })) }
-  await dom.render(<ToolkitSettingsPane performance={{ enabled: true, statusBar: 'icon' }} tools={[definition]} toolId={definition.id} active writer={writer} onSave={vi.fn()} onRemoveTool={vi.fn()} onRunTool={vi.fn()} />)
+  await dom.render(<CustomToolkitSettingsPane tools={[definition]} toolId={definition.id} active writer={writer} onRemoveTool={vi.fn()} onRunTool={vi.fn()} />)
   expect(dom.container.querySelector('[aria-label="Command editor"]')?.textContent).toBe('')
   expect(dom.container.textContent).toContain('Leave blank to open the Host’s default interactive shell')
   const name = dom.container.querySelector<HTMLInputElement>('.toolkit-editor__name input')!

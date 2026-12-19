@@ -11,7 +11,7 @@ import { ConfigOwner } from '../src/main/config-owner'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { executeToolkitConfig, prepareToolkitConfig, findToolkitTool } from '../src/main/toolkit-config'
 import type { AppConfig } from '../src/shared/contracts'
-import { ToolkitSettingsPane } from '../src/renderer/src/components/settings/ToolkitSettingsPane'
+import { CustomToolkitSettingsPane } from '../src/renderer/src/components/settings/CustomToolkitSettingsPane'
 const accountUsageScript = 'console.log("User authored tool")\n'
 const editableTool = { ...definition('auth'), name: 'Auth', script: accountUsageScript, args: ['tool', 'current'] }
 import { UserToolkitResult } from '../src/renderer/src/components/toolkit/UserToolkitResult'
@@ -48,8 +48,8 @@ async function setup(tools: ToolkitToolDefinition[] = []) {
   })
   function View({ toolId, active = true, request = 0 }: { toolId?: string; active?: boolean; request?: number }) {
     const [current, setCurrent] = useState(config); publish = setCurrent
-    return <ToolkitSettingsPane tools={current.toolkit?.tools ?? []} toolId={toolId} navigationRequest={{ section: 'toolkit', toolId, executorId: String(request) }} active={active}
-      performance={{ enabled: true, statusBar: 'icon' }} writer={writer} onSave={vi.fn()} onRemoveTool={remove} onRunTool={run} />
+    return <CustomToolkitSettingsPane tools={current.toolkit?.tools ?? []} toolId={toolId} navigationRequest={{ section: 'toolkit-custom', toolId, executorId: String(request) }} active={active}
+      writer={writer} onRemoveTool={remove} onRunTool={run} />
   }
   return { View, owner, writer, run, remove, path }
 }
@@ -106,10 +106,10 @@ describe('actual Toolkit custom identity', () => {
   })
   it('chooses Custom first with a creation empty state or the first real saved tool', async () => {
     const m = await setup(); await dom.render(<m.View />)
-    expect(Array.from(dom.container.querySelectorAll('.toolkit-library__group')).map(item => item.textContent)).toEqual(['Custom', 'Built-in'])
+    expect(dom.container.querySelector('[aria-label="Custom tools"]')).not.toBeNull()
     expect(dom.container.querySelector('[data-tool-starting-point="workspace-snapshot"] strong')?.textContent).toBe('Workspace snapshot')
     expect(dom.container.querySelector('.toolkit-library__items [data-tool-template]')).toBeNull()
-    expect(dom.container.querySelector('[data-tool-id="performance"]')?.getAttribute('aria-pressed')).toBe('false')
+    expect(dom.container.querySelectorAll('[data-tool-id]')).toHaveLength(0)
     expect(m.writer.add).not.toHaveBeenCalled(); expect(m.run).not.toHaveBeenCalled()
     const saved = await setup([definition('alpha'), definition('beta')]); await dom.render(<saved.View />)
     expect(dom.container.querySelector<HTMLInputElement>('.toolkit-editor__name input')?.value).toBe('alpha')
@@ -121,7 +121,7 @@ describe('actual Toolkit custom identity', () => {
     expect(name.value).toBe(''); expect(document.activeElement).toBe(name)
     expect(dom.container.querySelector<HTMLTextAreaElement>('[data-identity-script]')?.value).not.toBe(accountUsageScript)
     await button('Cancel new tool'); expect(dom.container.querySelector('[data-tool-starting-point="workspace-snapshot"] strong')?.textContent).toBe('Workspace snapshot')
-    expect(dom.container.querySelector('[data-tool-id="performance"]')?.getAttribute('aria-pressed')).toBe('false')
+    expect(dom.container.querySelectorAll('[data-tool-id]')).toHaveLength(0)
     expect(m.writer.add).not.toHaveBeenCalled(); expect(m.run).not.toHaveBeenCalled()
   })
   it('a saved inline user tool remains fully editable alongside packages', async () => {
@@ -143,9 +143,9 @@ describe('actual Toolkit custom identity', () => {
     expect(Object.keys(saved).sort()).toEqual(['actions', 'args', 'autoStart', 'enabled', 'icon', 'id', 'mode', 'name', 'revision', 'script', 'statusBar', 'workspacePath'].sort())
     expect(m.run).not.toHaveBeenCalled()
   })
-  it('preserves dirty fields across local and Built-in, then honors the exact changed deep link', async () => {
+  it('preserves dirty fields across custom tools, then honors the exact changed deep link', async () => {
     const m = await setup([definition('alpha'), definition('beta')]); await dom.render(<m.View />)
-    await fill('.toolkit-editor__name input', 'Authored alpha draft'); await dom.click('[data-tool-id="performance"]'); await dom.click('[data-tool-id="alpha"]')
+    await fill('.toolkit-editor__name input', 'Authored alpha draft'); await dom.click('[data-tool-id="beta"]'); await dom.click('[data-tool-id="alpha"]')
     expect(dom.container.querySelector<HTMLInputElement>('.toolkit-editor__name input')?.value).toBe('Authored alpha draft')
     await dom.render(<m.View toolId="beta" request={1} />)
     expect(dom.container.querySelector('[data-tool-editor]')?.getAttribute('data-tool-editor')).toBe('beta')
@@ -162,7 +162,7 @@ describe('actual Toolkit custom identity', () => {
     await act(async () => { await m.remove.mock.results[1]!.value })
     expect(m.owner.current.toolkit?.tools).toEqual([])
     expect(dom.container.querySelector('[data-tool-starting-point="workspace-snapshot"] strong')?.textContent).toBe('Workspace snapshot')
-    expect(dom.container.querySelector('[data-tool-id="performance"]')?.getAttribute('aria-pressed')).toBe('false')
+    expect(dom.container.querySelectorAll('[data-tool-id]')).toHaveLength(0)
   })
   it('128 definitions mount only the selected functional editor and leave zero when inactive', async () => {
     const tools = Array.from({ length: 128 }, (_, index) => definition(`custom-${index}`)), m = await setup(tools)

@@ -7,8 +7,8 @@ import { ConfigOwner } from '../src/main/config-owner'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { executeToolkitConfig, prepareToolkitConfig } from '../src/main/toolkit-config'
 import type { AppConfig } from '../src/shared/contracts'
-import { ToolkitSettingsPane } from '../src/renderer/src/components/settings/ToolkitSettingsPane'
-import { toolkitSettingsModule } from '../src/renderer/src/components/settings/modules/toolkit'
+import { CustomToolkitSettingsPane } from '../src/renderer/src/components/settings/CustomToolkitSettingsPane'
+import { customToolkitSettingsModule } from '../src/renderer/src/components/settings/modules/toolkit'
 import { SettingsNavigation } from '../src/renderer/src/components/SettingsNavigation'
 import { UserToolkitResult } from '../src/renderer/src/components/toolkit/UserToolkitResult'
 import { useToolkitDrafts, toolkitDraftDirty } from '../src/renderer/src/components/settings/use-toolkit-drafts'
@@ -32,7 +32,7 @@ function setup(tools: ToolkitToolConfiguration[] = [pkg()]) {
     if (!('definition' in result)) throw new Error('Expected saved configuration'); return result.definition
   }
   const writer = { add: vi.fn((id, value) => execute('toolkit.add', id, value)), update: vi.fn((id, changes, expected) => execute('toolkit.update', id, changes, expected)) }
-  function View({ active = true }: { active?: boolean }) { const [current, setCurrent] = useState(config); publish = setCurrent; return <ToolkitSettingsPane active={active} tools={current.toolkit?.tools ?? []} performance={{ enabled: true, statusBar: 'icon' }} writer={writer} onSave={async () => {}} onRemoveTool={async () => {}} onRunTool={runs} /> }
+  function View({ active = true }: { active?: boolean }) { const [current, setCurrent] = useState(config); publish = setCurrent; return <CustomToolkitSettingsPane active={active} tools={current.toolkit?.tools ?? []} writer={writer} onRemoveTool={async () => {}} onRunTool={runs} /> }
   return { View, owner, writer, saves, runs }
 }
 describe('local extension package in the actual Settings and result consumers', () => {
@@ -42,7 +42,7 @@ describe('local extension package in the actual Settings and result consumers', 
     const snapshot: ToolkitScriptSnapshot = { schema: 'agentmux.toolkit.v1', kind: 'script', toolId: 'local', definition, state: 'idle', reason: null, admission: null, latestConfirmed: null, consumerCount: 0, sequence: 1 }
     const get = vi.spyOn(api.toolkit, 'get').mockResolvedValue(snapshot)
     const run = vi.spyOn(api.toolkit, 'run').mockResolvedValue(snapshot)
-    const Pane = toolkitSettingsModule.Pane
+    const Pane = customToolkitSettingsModule.Pane
     const config: AppConfig = { ...structuredClone(DEFAULT_CONFIG), toolkit: { tools: [pkg()] } }
     await dom.render(<Pane config={config} active toolId="local" />)
     expect(dom.container.querySelector('[data-tool-package="local"]')).not.toBeNull()
@@ -56,11 +56,11 @@ describe('local extension package in the actual Settings and result consumers', 
     expect(run).toHaveBeenCalledExactlyOnceWith('local', { invocationId: expect.any(String), expectedRevision: 'effective-files-v2', expectedLatestExecutionId: null })
     expect(dom.container.textContent).toContain('Execution admitted')
   })
-  it('reads identity from manifest facts, refreshes unrelated content and keeps Built-in at the same level without querying', async () => {
+  it('lists only custom tools, reads identity from the manifest and refreshes content without running', async () => {
     const model = setup(), run = vi.spyOn(api.toolkit, 'run')
     await dom.render(<model.View />)
     expect(dom.container.querySelector('[data-tool-id="local"] strong')?.textContent).toBe('Workspace report')
-    expect([...dom.container.querySelectorAll('.toolkit-library__group')].map(node => node.textContent)).toEqual(['Custom', 'Built-in'])
+    expect(Array.from(dom.container.querySelectorAll('[aria-label="Custom tools"] [data-tool-id]'), item => item.getAttribute('data-tool-id'))).toEqual(['local'])
     expect(dom.container.querySelector('[data-tool-package="local"]')).not.toBeNull()
     expect(dom.container.querySelector('[data-inline-editor]')).toBeNull()
     expect(api.toolkit.script).not.toHaveBeenCalled()

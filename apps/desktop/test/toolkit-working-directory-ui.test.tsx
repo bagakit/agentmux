@@ -3,7 +3,7 @@ import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentMuxError, TOOLKIT_WORKSPACE_PATH_ERROR_DETAIL, type ToolkitScriptSnapshot, type ToolkitToolConfiguration, type ToolkitToolDefinition } from '@agentmux/core/control'
 import { fixtureEpoch, fixturePath } from '../../../test/fixture-values.mjs'
-import { ToolkitSettingsPane } from '../src/renderer/src/components/settings/ToolkitSettingsPane'
+import { CustomToolkitSettingsPane } from '../src/renderer/src/components/settings/CustomToolkitSettingsPane'
 import { api } from '../src/renderer/src/lib/api'
 import { WorkbenchDocumentContext } from '../src/renderer/src/lib/workbench-document'
 import { useAppStore } from '../src/renderer/src/store'
@@ -26,7 +26,7 @@ function model(tools: ToolkitToolConfiguration[] = []) {
     update: vi.fn(async (id, changes) => ({ ...tools.find(tool => tool.id === id)!, ...changes, revision: 'accepted-definition' }))
   }
   const run = vi.fn(async () => 'Admitted')
-  const pane = (active = true) => <ToolkitSettingsPane tools={tools} active={active} performance={{ enabled: true, statusBar: 'icon' }} writer={writer} onSave={vi.fn()} onRemoveTool={vi.fn()} onRunTool={run} />
+  const pane = (active = true) => <CustomToolkitSettingsPane tools={tools} active={active} writer={writer} onRemoveTool={vi.fn()} onRunTool={run} />
   return { writer, run, pane }
 }
 
