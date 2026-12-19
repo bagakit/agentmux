@@ -18,6 +18,8 @@ const cleanups: Array<() => Promise<unknown>> = []
 let root: string, worker: string
 const sid = '00000000-0000-4000-8000-000000000001'
 const mutations: Record<string, [string, string]> = {
+  'skip-output-filter': ['let optOutNotificationMethods = plan.optOutNotificationMethods', 'let optOutNotificationMethods = undefined'],
+  'reject-optional-filter': ['optOutNotificationMethods = undefined', 'throw error'],
   'keep-stale-preflight-step': ["setInitialization({ ...initialization, failure: { ...initialization.failure, step: initializationStep } })", 'void initializationStep'],
   'deadline-preflight': ["connection.request('account/read', { refreshToken: false }, { retainPending: true })", "connection.request('account/read', { refreshToken: false })"],
   'drop-preflight-retry': ['if (nativeRequested || !live()) return Promise.resolve()', "if (initialization.phase === 'failed' || nativeRequested || !live()) return Promise.resolve()"],
@@ -75,7 +77,7 @@ afterEach(async () => {
 afterAll(async () => { if (root) await rm(root, { recursive: true, force: true }) })
 async function rows(path: string): Promise<any[]> { return await readFile(path, 'utf8').then(text => text.trim().split('\n').filter(Boolean).map(line => JSON.parse(line)), () => []) }
 
-async function fixture(options: { steer?: false; holdListener?: boolean; worker?: string; launcher?: boolean; accountFailure?: boolean; accountInternalErrors?: number; authRequired?: boolean; readGate?: 'initialize' | 'account/read'; nativeGate?: boolean; nativeError?: boolean;
+async function fixture(options: { notificationFilter?: 'accepted' | 'rejected'; steer?: false; holdListener?: boolean; worker?: string; launcher?: boolean; accountFailure?: boolean; accountInternalErrors?: number; authRequired?: boolean; readGate?: 'initialize' | 'account/read'; nativeGate?: boolean; nativeError?: boolean;
   settledError?: -32600 | -32602; extraListener?: boolean; postLoad?: boolean; transportClose?: boolean; wrongPolicy?: boolean; wrongTarget?: boolean; malformed?: boolean; resume?: boolean } = {}) {
   const directory = await realpath(await mkdtemp(join(root, 'case-')))
   const executable = join(directory, 'native'), log = join(directory, 'rpc.jsonl'), events = join(directory, 'frontends.jsonl'), heartbeat = join(directory, 'heartbeat.json')
@@ -111,6 +113,7 @@ if(args.includes('app-server')&&${Boolean(options.launcher)}&&!args.includes('--
  if(r.method==='initialize')while(existsSync(${JSON.stringify(connectionGate)}))await new Promise(resolve=>setTimeout(resolve,10));
  if(r.method===${JSON.stringify(options.readGate ?? '')})while(existsSync(${JSON.stringify(readGate)}))await new Promise(resolve=>setTimeout(resolve,10));
  if(r.method==='initialize'){
+   if(${options.notificationFilter === 'rejected'}&&r.params.capabilities.optOutNotificationMethods)return error(-32602,'Optional notification filter unavailable');
    if(${Boolean(options.extraListener)}&&!extra){
      extra=require('node:net').createServer(socket=>{socket.destroy();appendFileSync(${JSON.stringify(join(directory, 'unexpected-connection'))},'connected')});
      await new Promise(resolve=>extra.listen(0,'127.0.0.1',resolve));
@@ -140,6 +143,7 @@ if(args.includes('app-server')&&${Boolean(options.launcher)}&&!args.includes('--
 `, { mode: 0o700 })
   const token = randomBytes(32).toString('hex'), lifecycleOperationId = 'original-lifecycle', actorId = 'original-actor'
   const plan: CodexManagedRunPlan = { command: executable, timing: true, serverConfig: [], frontendArgs: ['--no-alt-screen'], ...(options.steer === false ? { steer: false } : {}),
+    ...(options.notificationFilter ? { optOutNotificationMethods: ['item/agentMessage/delta'] } : {}),
     ...(options.resume ? { resume: { threadId: sid, sandbox: 'read-only', approvalPolicy: 'never', model: 'private-model', cwd: directory } as const }
       : { create: { sandbox: 'read-only', approvalPolicy: 'never', model: 'private-model', cwd: directory } as const }) }
   const child = spawn(process.execPath, [options.worker ?? worker, JSON.stringify(plan)], { cwd: directory, detached: true,
@@ -176,6 +180,26 @@ if(args.includes('app-server')&&${Boolean(options.launcher)}&&!args.includes('--
   return { child, ended, context, plan, log, events, heartbeat, fail, gate, readGate, connectionGate, rejected, loaded, directory, executable, wait,
     current: () => latest!, stderr: () => stderr, methods: async () => (await rows(log)).map(row => row.method) }
 }
+
+it.runIf(process.platform === 'darwin').each(['accepted', 'rejected'] as const)(
+  'keeps one native start and independent input when the output filter is %s', async notificationFilter => {
+    const f = await fixture({ notificationFilter })
+    const observed = await f.wait(value => value.initialization?.phase === 'ready' || value.initialization?.phase === 'failed')
+    expect(observed.initialization?.phase).toBe('ready')
+    const input = await prepareCodexNativeInput(f.context, { providerId: 'codex', nativeSessionId: sid })
+    try {
+      const calls = await rows(f.log)
+      const initialize = calls.filter(row => row.method === 'initialize').map(row => row.params)
+      const ordinary = { experimentalApi: true }
+      expect(initialize.map(params => [params.clientInfo.name, params.capabilities])).toEqual([
+        ['agentmux_managed_initialization', { ...ordinary, optOutNotificationMethods: ['item/agentMessage/delta'] }],
+        ...(notificationFilter === 'rejected' ? [['agentmux_managed_initialization', ordinary]] : []),
+        ['agentmux_native_input', ordinary]
+      ])
+      expect(calls.filter(row => row.method === 'thread/start')).toHaveLength(1)
+      expect(calls.filter(row => row.method === 'turn/start')).toHaveLength(0)
+    } finally { await input.dispose() }
+  })
 
 it.runIf(process.platform === 'darwin')('keeps ordinary input on an original actor without targeted steer', async () => {
   const f = await fixture({ steer: false })

@@ -82,6 +82,27 @@ darwin('qualifies the minimal terminal join separately from a configured resume'
   expect((await launch('resume')).nativeActor).toBeUndefined()
 })
 
+darwin('qualifies only declared output notifications without a separate probe or filtering control events', async () => {
+  const { root, schema, declare, launch } = await launcher()
+  const defs = schema.definitions
+  defs.InitializeCapabilities.properties.optOutNotificationMethods = { type: ['array', 'null'], items: { type: 'string' } }
+  defs.ServerNotification = { oneOf: ['item/agentMessage/delta', 'item/commandExecution/outputDelta', 'turn/started',
+    'turn/completed', 'thread/settings/updated', 'item/newProtocol'].map(method => ({ properties: { method: { enum: [method] } } })) }
+  await declare(schema)
+  for (const kind of ['create', 'resume'] as const) {
+    const prepared = await launch(kind)
+    expect(prepared.nativeActor).toBeDefined()
+    expect(JSON.parse(prepared.plan.args.at(-1)!).optOutNotificationMethods)
+      .toEqual(['item/agentMessage/delta', 'item/commandExecution/outputDelta'])
+  }
+  defs.InitializeCapabilities.properties.optOutNotificationMethods.items.type = 'integer'
+  await declare(schema)
+  const unfiltered = await launch('create')
+  expect(unfiltered.nativeActor).toBeDefined()
+  expect(JSON.parse(unfiltered.plan.args.at(-1)!)).not.toHaveProperty('optOutNotificationMethods')
+  expect((await readFile(join(root, 'calls'), 'utf8')).split('\n').filter(arg => arg === 'app-server')).toHaveLength(3)
+})
+
 darwin.each(['create', 'resume'] as const)('only requests timing for a declared open config map on %s', async kind => {
   const { schema, declare, launch } = await launcher()
   const other = kind === 'resume' ? 'create' : 'resume'
