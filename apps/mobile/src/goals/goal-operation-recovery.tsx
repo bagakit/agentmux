@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
+import type { GoalPlanOwner } from '@agentmux/demand/goal-plan'
 import type { ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { DEVICE_WORKFACE_KEY, getDeviceWorkface } from '../recovery/device-workface'
 import type { MobileGoalOperationRecord } from '../recovery/goal-operation-record'
@@ -26,11 +27,19 @@ function persist(value: Pending): Promise<void> {
   return value.saving
 }
 
+export function goalOperationFence(client: AgentMuxHostedClient | null): Pending['fence'] {
+  try {
+    const runtime = client?.runtimeOwnerIdentity()
+    if (runtime?.runtimeId && runtime.ownerInstanceId) return { runtimeId: runtime.runtimeId, ownerInstanceId: runtime.ownerInstanceId }
+  } catch { /* Keep the original request on the device. */ }
+}
+
 /** Dispatch is independent of this best-effort bookkeeping. */
-export function beginGoalOperation(client: AgentMuxHostedClient, method: MobileGoalOperationRecord['method'], request: MobileGoalOperationRecord['request']): Pending {
+export function beginGoalOperation(client: AgentMuxHostedClient, method: MobileGoalOperationRecord['method'], request: MobileGoalOperationRecord['request'] & { expectedOwner?: GoalPlanOwner },
+  fence = goalOperationFence(client)): Pending {
   const owner = getDeviceWorkface(), identity = owner.snapshotIdentity()
-  let fence: Pending['fence']
-  try { const runtime = client.runtimeOwnerIdentity(); if (runtime?.runtimeId && runtime.ownerInstanceId) fence = { runtimeId: runtime.runtimeId, ownerInstanceId: runtime.ownerInstanceId } } catch { /* Keep the request in the original page. */ }
+  if (method === 'goal.delete' && request.expectedOwner && fence && fence.runtimeId !== request.expectedOwner.runtimeId)
+    throw new Error('当前连接与原目标来源不同，这次没有发送删除请求。')
   const item = { ...(fence ?? { runtimeId: null, ownerInstanceId: null }), deviceHostId: identity.host?.hostId ?? null, origin: identity.host?.origin ?? location.origin, method, request: structuredClone(request) }
   const value: Pending = { item, ...(fence ? { fence } : {}), recordId: identity.recordId, inFlight: true, saved: false, confirmed: false, issue: null }
   operations.add(value); notify(); void persist(value)

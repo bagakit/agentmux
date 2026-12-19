@@ -6,13 +6,14 @@ import { useEffect, useRef, useState } from 'react'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { AgentMuxRpcGoal, AgentMuxRpcResult } from '@agentmux/core'
 import { useMobileWebUpdateSafetyOwner } from '../mobile-web/update-safety'
-import { beginGoalOperation, finishGoalOperation } from './goal-operation-recovery'
+import { beginGoalOperation, finishGoalOperation, goalOperationFence } from './goal-operation-recovery'
+import { goalOwnerParams, matchesGoalOwner } from './goal-intents'
 import { mobileGoalReferenceLabel } from './presentation'
 import { demandAgentReferenceKey, mergeDemandAgentReferences, type DemandAgentReference } from '@agentmux/demand/relations'
 
 export function MobileGoalActions({ client, goal, visible, updated, deleted }: {
   client: AgentMuxHostedClient | null; goal: AgentMuxRpcGoal; visible: boolean
-  updated(goal: AgentMuxRpcGoal, fields: Array<keyof AgentMuxRpcGoal>): void; deleted(id: string): void
+  updated(goal: AgentMuxRpcGoal, fields: Array<keyof AgentMuxRpcGoal>): void; deleted(goal: AgentMuxRpcGoal): void
 }) {
   const [expanded, expand] = useState(false), [sessions, setSessions] = useState<AgentMuxRpcResult<'app.snapshot'>['sessions']>([])
   const [assigneeIds, setAssigneeIds] = useState((goal.assigneeSessionIds ?? []).filter(value => typeof value === 'string').join(', ')), [sessionId, setSessionId] = useState('')
@@ -21,7 +22,8 @@ export function MobileGoalActions({ client, goal, visible, updated, deleted }: {
   const [supervisorId, setSupervisorId] = useState<DemandAgentReference>(goal.supervisorSessionId ?? '')
   const [discoveryIssue, setDiscoveryIssue] = useState(''), [revision, refresh] = useState(0)
   const [messages, setMessages] = useState<Array<{ operationId: string; text: string; action: string; request: Record<string, unknown> }>>([])
-  const [pending, setPending] = useState(false), [confirmDelete, setConfirmDelete] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState<{ goal: AgentMuxRpcGoal; fence: ReturnType<typeof goalOperationFence> } | null>(null)
   const inFlight = useRef(false)
   const closed = goalWorkEnded(goal.status)
   const sourceAssigneeKey = JSON.stringify(sourceAssignees.map(demandAgentReferenceKey))
@@ -55,10 +57,21 @@ export function MobileGoalActions({ client, goal, visible, updated, deleted }: {
       const selection = mergeDemandAgentReferences(sourceAssignees, rawAssignees), selectedKeys = new Set(selection.map(demandAgentReferenceKey))
       const assigneeSessionIds = mergeDemandAgentReferences(initialAssignees.current.references.filter(reference => selectedKeys.has(demandAgentReferenceKey(reference))), selection)
       if (action === 'delete') {
-        const params = { ...common, confirmation: 'delete' as const }; request = params
-        operation = beginGoalOperation(client, 'goal.delete', params)
+        const fence = goalOperationFence(client)
+        const originalGoal = confirmDelete?.goal
+        const sameSource = originalGoal?.address ? matchesGoalOwner(goal, originalGoal.address)
+          : !goal.address && fence && confirmDelete?.fence?.runtimeId === fence.runtimeId && confirmDelete.fence.ownerInstanceId === fence.ownerInstanceId
+        if (!sameSource || originalGoal?.id !== goal.id || originalGoal.createdAt !== goal.createdAt) {
+          setConfirmDelete(null)
+          report('目标来源已变化，这次没有删除。请重新核对目标。')
+          return
+        }
+        const params = { ...common, confirmation: 'delete' as const, ...goalOwnerParams(goal.address) }; request = params
+        operation = beginGoalOperation(client, 'goal.delete', params, fence)
         const result = await client.forwardRpc('goal.delete', params, undefined, operation.fence)
-        presentReceipt = () => deleted(result.goal.id)
+        if (result.goal.id !== goal.id || result.receipt.goalId !== goal.id || result.goal.createdAt !== goal.createdAt ||
+          !matchesGoalOwner(result.goal, goal.address)) throw new Error('删除回执与原目标或来源不一致')
+        presentReceipt = () => deleted(goal)
       } else if (action === 'assign') {
         const params = { ...common, assigneeSessionIds, supervisorSessionId: typeof supervisorId === 'string' ? supervisorId.trim() || null : supervisorId, expectedUpdatedAt: goal.updatedAt, start: false }; request = params
         operation = beginGoalOperation(client, 'goal.assign', params)
@@ -101,7 +114,7 @@ export function MobileGoalActions({ client, goal, visible, updated, deleted }: {
     {!closed && <button disabled={pending} onClick={() => { void execute('start') }}>开始执行此目标</button>}
     <button disabled={pending} onClick={() => { void execute('handoff') }}>保存交接关系</button>
     <details><summary>删除目标</summary><p>删除这个目标；关联的 Agent 会话会保留。</p>
-      {!confirmDelete ? <button onClick={() => setConfirmDelete(true)}>删除目标…</button> : <><p>确认删除「{goal.title}」？</p><button disabled={pending} onClick={() => { void execute('delete') }}>确认删除此目标</button><button onClick={() => setConfirmDelete(false)}>取消删除</button></>}
+      {!confirmDelete ? <button onClick={() => setConfirmDelete({ goal, fence: goalOperationFence(client) })}>删除目标…</button> : <><p>确认删除「{confirmDelete.goal.title}」？</p><button disabled={pending} onClick={() => { void execute('delete') }}>确认删除此目标</button><button onClick={() => setConfirmDelete(null)}>取消删除</button></>}
     </details>
     {messages.map(value => <div key={value.operationId}><MobileNotice kind="feedback" identity={[value.operationId,value.text]} role="status">{value.text}</MobileNotice><details><summary>操作身份</summary><dl><dt>操作</dt><dd>{value.action}</dd><dt>操作 ID</dt><dd>{value.operationId}</dd><dt>请求</dt><dd><pre>{JSON.stringify(value.request, null, 2)}</pre></dd></dl></details></div>)}
   </details>
