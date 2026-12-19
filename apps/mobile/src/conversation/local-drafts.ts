@@ -206,6 +206,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
     get hasUnconfirmedSave() { return pendingSaves > 0 || saveRevision !== durableRevision || unconfirmedFullRevision !== undefined || failed.size > 0 } }
   let baseline: DraftRecord = { version: 1, drafts: [], attempts: [], responses: [] }
   let durableBaseline = baseline
+  let stopNotice: string | null = null
   const failed = new Map<string, ConversationEdit>()
   const snapshot = owner.snapshot()
   let originalRecord: DeviceWorkface = snapshot.record
@@ -227,7 +228,8 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       durableBaseline = value
       recordId = snapshot.record.recordId ?? null
       state.conflicts = value.conflicts ?? []
-      state.notice ??= conversationStopNotice(value)
+      stopNotice = conversationStopNotice(value)
+      state.notice ??= stopNotice
       const savedDrafts = value.drafts, savedAttempts = value.attempts, savedResponses = value.responses
       for (const [key, draft] of savedDrafts) drafts.set(key, draft as string)
       for (const [scope, key] of value.moteTextSources ?? []) moteTextSources.set(scope, key)
@@ -361,6 +363,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       for (const text of textEdits.values()) if (text.acknowledged > revision) {
         durable = withText(durable, text.bucket, text.key, durableBaseline[text.bucket]?.find(([key]) => key === text.key)?.[1])
       }
+      if (durable.attempts !== durableBaseline.attempts) stopNotice = conversationStopNotice(durable)
       durableBaseline = durable
       if (revision === unconfirmedFullRevision || revision === saveRevision) baseline = durable
     }, requirement)
@@ -422,7 +425,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       if (durableRevision === saveRevision && unconfirmedFullRevision === undefined && !failed.size) {
         state.canSave = true
         state.recordChanged = false
-        state.notice = state.conflicts.length ? '另一个页面更新了同一条记录，两份正文都已保留。请核对保留的内容，不会自动重发。' : conversationStopNotice(durableBaseline)
+        state.notice = state.conflicts.length ? '另一个页面更新了同一条记录，两份正文都已保留。请核对保留的内容，不会自动重发。' : stopNotice
       }
       return true
     }).catch(error => {

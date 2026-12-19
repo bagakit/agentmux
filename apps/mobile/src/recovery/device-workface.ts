@@ -893,7 +893,7 @@ export class DeviceWorkfaceStore {
       const next = changed ?? latest
       const pages = conversation?.()
       const modified = conversation ? latest.conversation !== next.conversation : changed !== null
-      const retry = conversation && this.writeUnavailable
+      const retry = conversation && this.writeUnavailable && pages?.length !== 0
       // A synchronous copy still needs its first IndexedDB commit, even without edits.
       const readOnly = !modified && !retry && !(this.preparing && this.lockedRaw === undefined)
       if (pages && modified) this.writeText(latest, next, pages)
@@ -1220,7 +1220,10 @@ export class DeviceWorkfaceStore {
     }
     try {
       return this.update(change, recordId, receipt, undefined, true, () => pageEdits).then(settled, failed)
-    } catch (error) { return failed(error) }
+    } catch (error) {
+      if (!save) throw error
+      return this.tail.then(() => failed(error))
+    }
   }
   retainFileUpload(input: MobileFileUpload, expectedRecordId = this.recordIdentity(), expectedUpload?: MobileFileUpload): Promise<void> {
     const upload = parseMobileFileUpload(input)
