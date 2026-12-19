@@ -19,10 +19,15 @@ function HostSource({ label, metric, at }: { label: string; metric: HostMetric<u
 export function PerformanceHostResources({ observation, observedAt }: { observation: MetricsObservation | null | undefined; observedAt: number | null | undefined }) {
   const source = observation?.diagnostics, storage = source?.data?.storage, host = source?.data?.host
   const [selected, setSelected] = useState('')
-  const interfaces = host?.network.data?.interfaces ?? [], network = interfaces.find(item => interfaceKey(item) === selected)
+  const interfaces = host?.network.data?.interfaces, network = interfaces?.find(item => interfaceKey(item) === selected)
   const networkSummary = network ? `${network.name} · ↓ ${rate(network.receiveBytesPerSecond)} · ↑ ${rate(network.sendBytesPerSecond)}`
+    : !interfaces ? (!source || source.state === 'pending' ? 'Waiting for interfaces' : 'Interface list unavailable')
     : selected ? 'Selected interface missing' : !interfaces.length ? 'No interfaces observed'
     : interfaces.length === 1 ? '1 interface · select to inspect' : `${interfaces.length} interfaces · choose one`
+  const networkNote = !interfaces ? host?.network.unavailable ?? source?.reason ?? networkSummary
+    : network ? network.unavailable ?? `${network.intervalMs == null ? 'Waiting for an interval' : `${Math.round(network.intervalMs)} ms interval`} · ${readingTime(host?.network.observedAt, observedAt)}`
+    : selected ? 'The selected interface is missing from this observation.'
+    : interfaces.length ? 'Select an interface to inspect its traffic.' : 'No interfaces observed.'
   const pressure = host?.pressure.data?.level, cpu = host?.cpu.data, memory = host?.memory.data
   const used = memory && memory.totalBytes > 0 && memory.freeBytes <= memory.totalBytes ? memory.totalBytes - memory.freeBytes : null
   return <section className="performance-host" aria-label="Local Host resources">
@@ -50,10 +55,10 @@ export function PerformanceHostResources({ observation, observedAt }: { observat
       <label>Interface<select aria-label="Network interface" value={selected} onChange={event => setSelected(event.currentTarget.value)}>
         <option value="">Select an interface</option>
         {selected && !network ? <option value={selected}>Selected interface unavailable</option> : null}
-        {interfaces.map(item => <option key={interfaceKey(item)} value={interfaceKey(item)}>{item.name} · link {item.linkId}</option>)}
+        {interfaces?.map(item => <option key={interfaceKey(item)} value={interfaceKey(item)}>{item.name} · link {item.linkId}</option>)}
       </select></label>
       <div className="performance-network-rates"><div><small>↓ Download</small><strong>{rate(network?.receiveBytesPerSecond)}</strong></div><div><small>↑ Upload</small><strong>{rate(network?.sendBytesPerSecond)}</strong></div></div>
-      <p className="performance-note">{network?.unavailable ?? (network ? `${network.intervalMs == null ? 'Waiting for an interval' : `${Math.round(network.intervalMs)} ms interval`} · ${readingTime(host?.network.observedAt, observedAt)}` : selected ? 'The selected interface is missing from this observation.' : host?.network.unavailable ?? 'Select an interface to inspect its traffic.')}</p>
+      <p className="performance-note">{networkNote}</p>
       <p className="performance-note">Interface traffic is shared by this computer. Physical, VPN and loopback links may carry the same bytes; they are not added or assigned to AgentMux or a Run.</p>
     </details>
     <details className="performance-disclosure"><summary>Host sources <span>{source?.state ?? 'pending'}</span><SemanticIcon name="navigation.down" size={12} /></summary>
