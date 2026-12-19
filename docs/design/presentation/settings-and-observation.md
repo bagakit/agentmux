@@ -113,9 +113,15 @@ Prompts 采用上下文筛选、可检索的纵向指令库与单对象编辑台
 
 ### Derived actions 库与编辑工作面
 
-Derived actions 沿 [Prompt 库与编辑工作面](#prompt-库与编辑工作面)的主从构图与密度。左侧单列库依次列「Official」「Focus presets」「Yours」，每行以图标、名称与一行起点说明认出对象，隐藏、未保存与待校验用具名小标记。官方动作的编辑区提供「Show in the Agent menu」开关。Focus 三项预设可直接查看指令。Agent 与 Mote 指令不同时可切换查看。用「Customize a copy」将当前版本带入「Yours」，窄窗直接进入副本编辑区。Take over 的详情列「Default handoff choices」并提供以该动作为起点新建动作的入口。用户动作编辑区依次为菜单名、起点、适用来源数、指令正文、读取来源上下文时的 Executor 范围、新建时的默认值，以及相应菜单预览。Executor 范围允许全部或按名称多选。默认值从当前范围选择，具备唯一默认值后显示「Skip Derive page」开关。执行资格归[直接启动](../behavior/agent-capabilities-and-messaging.md#agent-派生动作)。可同时用于两种来源时，预览在宽窗并排，窄窗纵向排布。全库 Save、删除、校验与窄窗返回沿 Prompts 的同一保存栏与焦点规则。
+Derived actions 沿 [Prompt 库与编辑工作面](#prompt-库与编辑工作面)的主从构图与密度。左侧单列库依次列「Official」「Focus presets」「Material presets」「Yours」，每行用图标、名称与起点或输入条件认出对象，隐藏、未保存与待校验用具名小标记。官方动作提供「Show in the Agent menu」开关。Take over 的详情列「Default handoff choices」并提供以该动作为起点新建动作的入口。
 
-在 Derived actions 设置内提供可直接发现的支持矩阵，按[动作定义](../behavior/agent-capabilities-and-messaging.md#agent-派生动作)列出官方、预设和用户动作。逐项可读单来源、多来源、目标和触发方式，能看出哪些交接项可选。分开标识已隐藏的动作与尚未保存的编辑。原生分叉和经验审阅明确写出自己的去向，避免与新建或普通对话混淆。窄窗仍可读完整动作名与条件。打开、浏览或编辑不发起派生。
+预设可直接查看指令。Focus 预设的 Agent 与 Mote 指令不同时可切换查看。资料预设在指令前列出来源 Agent 数、原文条数和引用要求。「Customize a copy」将当前指令与适用条件带入「Yours」，窄窗直接进入副本编辑区。
+
+用户动作依次展示菜单名、起点、适用的输入条件、指令正文、Executor 范围和菜单预览。输入条件分行选择会话引用、原文或混合输入，以及来源 Agent 数。条数上下限并列，纯原文另有要求标注出处的开关。就近用示例区分同一 Agent 的两条回复和两个 Agent 各一条回复，随草稿更新可用标记。窄窗让字段说明与选择项上下排列，示例自然换行。
+
+Executor 范围允许全部或按名称多选。支持新建时可从当前范围选择默认值，具备唯一默认值后显示「Skip Derive page」开关。执行资格归[直接启动](../behavior/agent-capabilities-and-messaging.md#agent-派生动作)。单来源与多来源菜单均适用时，预览在宽窗并排，窄窗纵向排布。全库 Save、删除、校验与窄窗返回沿 Prompts 的同一保存栏与焦点规则。
+
+支持矩阵按[动作定义](../behavior/agent-capabilities-and-messaging.md#agent-派生动作)列出官方、预设和用户动作。逐项可读输入条件、单来源和多来源的目标与触发方式、可选的交接项。混合输入分别列明仅用会话引用和包含原文时的去向。分开标识已隐藏的动作与尚未保存的编辑。原生分叉和经验审阅明确写出自己的去向，避免与新建或普通对话混淆。窄窗仍可读完整动作名与条件。打开、浏览或编辑不发起派生。
 
 ### 分区层级与通用反馈
 
