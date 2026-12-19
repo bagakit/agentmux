@@ -19,7 +19,9 @@ const emptyPages: readonly SourcePage[] = sources.map(empty)
 // the original source for retries even if its expired cursor was released.
 const canContinue = (pages: readonly SourcePage[]) => pages.some(page => page.cursor || page.retry && page.origin)
 const headsToRead = (pages: readonly SourcePage[], visible: boolean) => visible || !canContinue(pages) ? pages
-  : pages.filter(page => !page.cursor && (!page.complete || page.retry))
+  // An expired continuation is retried by the navigation that reached its
+  // boundary. Starting it here too would make two attempts on the same key.
+  : pages.filter(page => !page.cursor && !page.retry?.restart && (!page.complete || page.retry))
 
 export function useAgentInputHistory(options: HistoryOptions & { recalling?: boolean }) {
   const history = useHistoryWindow(options)
@@ -78,7 +80,9 @@ function useHistoryWindow({ scope, enabled: visible, read, readings, recalling =
       const restart = cursor && (error as { code?: string } | null)?.code === 'AGENT_SESSION_HISTORY_SOURCE_CHANGED'
       const retry = restart ? { restart: true, retain: true } : { ...(cursor ? { cursor } : {}), ...(retain ? { retain } : {}) }
       setState(value => ({ ...value, pages: value.pages.map(page => page.source === source
-        ? { ...page, ...(restart ? { cursor: null } : {}), loading: false, error: error instanceof Error ? error.message : String(error), retry } : page) }))
+        ? { ...page, ...(restart ? { cursor: null } : {}), loading: false, error: error instanceof Error ? error.message : String(error),
+            // A failed renewal still owes the original continuation until a page arrives.
+            retry: page.retry?.restart ? page.retry : retry } : page) }))
     } finally { if (controllers.current.get(source) === controller) controllers.current.delete(source) }
   }, [scope, read])
 
@@ -139,9 +143,9 @@ function useHistoryWindow({ scope, enabled: visible, read, readings, recalling =
   const loadMore = (source: InputHistorySource) => {
     if (!current.current.enabled || current.current.scope !== scope || current.current.read !== read) return
     const page = pages.find(page => page.source === source)
-    if (!page || page.loading || (page.error === null && !page.cursor)) return
-    void load(source, valid ? state.query : '', page.error !== null ? page.retry?.cursor : page.cursor ?? undefined,
-      page.error !== null && page.retry?.retain, page.origin)
+    if (!page || page.loading || (!page.retry && !page.cursor)) return
+    void load(source, valid ? state.query : '', page.retry ? page.retry.cursor : page.cursor ?? undefined,
+      page.retry?.retain, page.origin)
   }
   const sourceHosts = new Set(pages.flatMap(page => page.sourceHostId ? [page.sourceHostId] : []))
   const sourceHostId = sourceHosts.size === 1 ? [...sourceHosts][0] : undefined
