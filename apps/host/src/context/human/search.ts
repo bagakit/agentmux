@@ -51,7 +51,7 @@ function highlight(expression: RegExp, field: Hit['field'], value: string) {
 function matcher(input: Search, project: Project) {
   const text = literal(input.text)
   const sender = input.sender ? literal(input.sender) : undefined
-  return ({ channel, sequence }: Candidate, event: ContextSignal): Hit | null | undefined => {
+  return ({ channel, sequence }: Candidate, event: ContextSignal): Omit<Hit,'version'> | null | undefined => {
     const { at, kind, senderId, senderName } = event
     if (event.deleted || event.retained || kind === 'document') return
     if (input.senderId !== undefined && senderId !== input.senderId) return
@@ -119,11 +119,8 @@ function candidates(db: DatabaseSync, input: Search) {
       (SELECT max(seq) FROM personal_signals WHERE source=p.source) AS personal
     FROM personal_sources p LEFT JOIN personal_search_updates v ON v.source=p.source
     ${scope} ORDER BY p.source`).iterate(...keys)
-  const archive = db.prepare(`SELECT incarnation,token FROM context_identity
-    CROSS JOIN personal_search_epoch WHERE personal_search_epoch.rowid=1`).get()
-  if (!archive || typeof archive.incarnation !== 'string' || !(archive.token instanceof Uint8Array) || archive.token.length !== 16)
-    throw new AgentMuxError('Search archive identity unavailable. Refresh the original archive and retry.', 'CONTROL_UNAVAILABLE')
-  const digest = createHash('sha256').update(archive.token).update(JSON.stringify([archive.incarnation,projectionVersion,
+  const version = archiveVersion(db)
+  const digest = createHash('sha256').update(version).update(JSON.stringify([projectionVersion,
     sources === 'all',text,sender,senderId,range?.from,range?.to,media,limit]))
   let sourceCount = 0
   for (const row of channels) {
@@ -140,11 +137,33 @@ function candidates(db: DatabaseSync, input: Search) {
       cursor && (cursor.revision !== revision(cursor) || cursor.at !== heads[0]?.at || cursor.sequence !== heads[0]?.sequence))
     throw new AgentMuxError('Refresh the search. Check the selected sources, query and saved versions.', 'INVALID_CONTROL_REQUEST')
   if (cursor) take()
-  return { heads, take, sourceCount, revision }
+  return { heads, take, sourceCount, revision, version }
+}
+
+function archiveVersion(db: DatabaseSync) {
+  const archive = db.prepare(`SELECT incarnation,token FROM context_identity
+    CROSS JOIN personal_search_epoch WHERE personal_search_epoch.rowid=1`).get()
+  if (!archive || typeof archive.incarnation !== 'string' || !(archive.token instanceof Uint8Array) || archive.token.length !== 16)
+    throw new AgentMuxError('Search archive identity unavailable. Refresh the original archive and retry.', 'CONTROL_UNAVAILABLE')
+  return createHash('sha256').update(archive.token).update(archive.incarnation).digest()
+}
+
+// Unlike a page cursor, a hit survives unrelated appends. A restore can reuse
+// the entire source/sequence pair, and enrichment can change a row in place.
+function hitVersion(archive: Uint8Array, key: string, sequence: number, native: string, data: string) {
+  return createHash('sha256').update(archive).update(JSON.stringify([projectionVersion,key,sequence,native])).update(data).digest('hex')
+}
+
+export function checkSearchHit(db: DatabaseSync, source: ContextSource, sequence: number, expected: string) {
+  const key = sourceKey(source)
+  const row = db.prepare(`SELECT native,data FROM ${visibility(undefined,true).table} WHERE source=? AND seq=?`).get(key,sequence)
+  if (!row || !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='personal_search_epoch'").get() ||
+      expected !== hitVersion(archiveVersion(db),key,sequence,String(row.native),String(row.data)))
+    throw new AgentMuxError('This saved message changed. Refresh the search results.', 'INVALID_CONTROL_REQUEST')
 }
 
 export function searchHistory(db: DatabaseSync, input: Search, project: Project): Result {
-  const { heads, take, sourceCount, revision } = candidates(db,input)
+  const { heads, take, sourceCount, revision, version } = candidates(db,input)
   const current = db.prepare(`SELECT native,data FROM ${visibility(undefined,true).table} WHERE source=? AND seq=?`)
   const match = matcher(input,project)
   const items: Hit[] = []
@@ -164,11 +183,12 @@ export function searchHistory(db: DatabaseSync, input: Search, project: Project)
     const row = current.get(channel.source,sequence)!
     try {
       const event = parseContextSignal(JSON.parse(String(row.data)))
-      const hit = event.id === row.native && event.at === at ? match(candidate,personalSignal(event)) : null
-      if (hit) {
+      const matched = event.id === row.native && event.at === at ? match(candidate,personalSignal(event)) : null
+      if (matched) {
+        const hit = { ...matched, version: hitVersion(version,channel.source,sequence,event.id,String(row.data)) }
         parseUserContextResult('context.search',{ items: [hit], checked: 1, sourceCount, next: null },input)
         items.push(hit)
-      } else if (hit === null) skipped++
+      } else if (matched === null) skipped++
     } catch { skipped++ }
   }
   if (!heads.length) {

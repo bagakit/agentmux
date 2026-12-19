@@ -1,6 +1,6 @@
 import { ContextChanges } from './changes.js'
 import { query, around, type NativeAccount } from './human/query.js'
-import { searchHistory, searchSchema } from './human/search.js'
+import { checkSearchHit, searchHistory, searchSchema } from './human/search.js'
 import { contextPreview, resolveContext } from './mote/resolve.js'
 import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, lstatSync, statSync } from 'node:fs'
@@ -428,7 +428,12 @@ export class ContextStore {
   search(input: UserContextParamsMap['context.search'], project: Project) {
     if (!this.searchReady) {
       try {
-        this.transaction(db => db.exec(searchSchema), 'read')
+        this.transaction(db => {
+          const before = this.quotaBytes === undefined ? 0 : this.storageBytes(db)
+          db.exec(searchSchema)
+          if (this.quotaBytes !== undefined && this.storageBytes(db) > Math.max(before, this.quotaBytes))
+            throw new AgentMuxError('Search needs more local storage. Review the Context quota and retry.', 'CONTEXT_STORAGE_QUOTA_EXCEEDED')
+        }, 'read')
         this.searchReady = true
       } catch (error) {
         if (error instanceof AgentMuxError) throw error
@@ -441,7 +446,18 @@ export class ContextStore {
     this.sources.info(input.ref.source)
     return around(this.db,input)
   }
+  private readHit<T>(source: ContextSource, sequence: number | undefined, expected: string | undefined, read: () => T) {
+    if (expected === undefined) return read()
+    if (sequence === undefined) throw new AgentMuxError('Choose a saved search result.', 'INVALID_CONTROL_REQUEST')
+    return this.transaction(db => {
+      checkSearchHit(db,source,sequence,expected)
+      return read()
+    }, 'read')
+  }
   history(request: UserContextParamsMap['context.history']) {
+    return this.readHit(request.source,request.anchor,request.expectedVersion,() => this.historyWindow(request))
+  }
+  private historyWindow(request: UserContextParamsMap['context.history']) {
     const { source, range, after, limit = 10, recent } = request
     this.sources.info(source)
     const key = sourceKey(source)
@@ -449,9 +465,11 @@ export class ContextStore {
     if (recent) describeRecordedHooks(this.db, key, page.events)
     return { source, ...page }
   }
-  item({ source, sequence }: UserContextParamsMap['context.item']) {
-    this.sources.info(source)
-    return { source, sequence, event: this.currentSignal(source, sequence) }
+  item({ source, sequence, expectedVersion }: UserContextParamsMap['context.item']) {
+    return this.readHit(source,sequence,expectedVersion,() => {
+      this.sources.info(source)
+      return { source, sequence, event: this.currentSignal(source, sequence) }
+    })
   }
   private currentSignal(source: ContextSource, sequence: number) {
     const { table } = visibility(undefined,true)
