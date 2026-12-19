@@ -114,6 +114,24 @@ describe('original Thread occurrence', () => {
     return details
   }
 
+  it('keeps the original Thread controls when the embedded report has an unrepresentable occurrence', async () => {
+    const { pendingCompletion: _pending, ...record } = held(Number.MAX_SAFE_INTEGER - 1000)
+    const schedule = parseScheduleRecord({ ...record, lastOutcome: 'sent', status: 'paused' })
+    const report = vi.spyOn(api.schedule, 'readResult').mockRejectedValue(Error('Occurrence unavailable'))
+    const open = vi.fn()
+    await dom.render(<ol><ScheduleArrangementRow schedule={schedule} timezone="UTC" now={at}
+      onOpenDiscussion={open} onReceipt={vi.fn()} /></ol>)
+    expect(report).not.toHaveBeenCalled()
+    const details = await expand()
+    const result = details.querySelector('[aria-label="Schedule business result"]')!
+    expect(result.textContent).toContain('Time unavailable')
+    expect(result.textContent).toContain('Occurrence unavailable')
+    expect(report).toHaveBeenCalledExactlyOnceWith({ scheduleId, occurrenceAt: schedule.lastOccurrenceAt,
+      inputOperationId: schedule.lastMotePublication!.messageId })
+    await clickText('Open original Thread')
+    expect(open).toHaveBeenCalledExactlyOnceWith(schedule)
+  })
+
   it('checks only the stopped occurrence and keeps input acceptance separate from the turn and report', async () => {
     const schedule = held()
     vi.mocked(api.schedule.list).mockResolvedValue({ schedules: [schedule], executionScope: 'connected-host' })
