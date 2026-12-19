@@ -1911,3 +1911,35 @@ it('shows the source page despite off-page collection during the read', async ()
     expect(client).toHaveBeenCalledOnce()
   } finally { vi.useRealTimers() }
 })
+
+it('keeps readable history on a transient refresh failure but retires it on an explicit refusal', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const client = vi.mocked(api.userContext.call)
+  const prior = client.getMockImplementation()!
+  let code = ''
+  client.mockImplementation((method, input) => method === 'context.history' && code
+    ? Promise.reject(Object.assign(new Error('History unavailable'), { code })) : prior(method, input))
+  await render()
+  await click('History')
+  expect(dom.container.textContent).toContain('Design notes')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const change = async (failure: string) => {
+      code = failure
+      watch.mock.calls[0]![0]({ kind: 'collection', source })
+      await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    }
+    await change('CONTROL_UNAVAILABLE')
+    expect(dom.container.textContent).toContain('History unavailable')
+    expect(dom.container.textContent).toContain('Design notes')
+    code = 'CONTROL_TIMEOUT'
+    await click('Refresh history')
+    expect(dom.container.textContent).toContain('Design notes')
+    code = ''
+    await click('Refresh history')
+    expect(dom.container.textContent).not.toContain('History unavailable')
+    await change('CONTROL_PERMISSION_DENIED')
+    expect(dom.container.textContent).toContain('History unavailable')
+    expect(dom.container.textContent).not.toContain('Design notes')
+  } finally { vi.useRealTimers() }
+})
