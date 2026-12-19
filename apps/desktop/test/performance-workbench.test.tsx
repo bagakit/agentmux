@@ -188,7 +188,7 @@ it('leads with measured App trends and keeps unavailable samples honest', async 
   missing.observation!.app = { state: 'unavailable', data: null, observedAt: missing.observedAt!, lastSuccessAt: missing.observation!.app.lastSuccessAt, reason: 'Original App source unavailable' }
   missing.trend = missing.trend.map(point => ({ ...point, appCpuPercent: null, appRssKib: null }))
   await render(missing)
-  expect([...document.querySelectorAll('.performance-live-metric .performance-metric__value')].map(item => item.textContent)).toEqual(['—', '—'])
+  expect([...document.querySelectorAll('.performance-live .performance-metric__value')].map(item => item.textContent)).toEqual(['—', '—'])
   expect(document.querySelectorAll('.performance-live .performance-trend__line')).toHaveLength(0)
   expect(document.querySelectorAll('.performance-live .performance-trend__latest')).toHaveLength(0)
   expect([...document.querySelectorAll('.performance-live .performance-trend > text')].map(item => item.textContent)).toEqual(['History unavailable', 'History unavailable'])

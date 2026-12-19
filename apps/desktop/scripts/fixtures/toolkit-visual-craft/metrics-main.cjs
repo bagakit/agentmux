@@ -184,6 +184,7 @@ app.whenReady().then(async () => {
     await waitUntil("document.querySelector('.toolkit-status-metric-details')?.textContent.includes('128.0 GiB')")
     await capture('toolkit-status-narrow-performance.png', 420, 460, 'dark', 'performance')
     await capture('toolkit-performance-overview.png', 920, 820, 'dark', 'performance')
+    const navTop = await read("document.querySelector('.performance-navigation').getBoundingClientRect().top")
     const compactWidth = await read("document.querySelector('.performance-popover').clientWidth")
     await read(`document.querySelector('.performance-live [aria-label="Inspect App CPU peak"]').click()`)
     await waitUntil(`document.querySelectorAll('.performance-live .performance-trend__cursor').length === 2`)
@@ -194,6 +195,8 @@ app.whenReady().then(async () => {
       await waitUntil(`document.querySelector('[data-performance-section="${id}"]')?.clientHeight > 0`)
       if (id === 'reclaim') await waitUntil("document.querySelector('.performance-cache-bar')?.clientWidth > 0")
       await capture('toolkit-performance-' + id + '.png', 920, 820, 'dark', id)
+      assert.equal(await read("document.querySelector('.performance-navigation').getBoundingClientRect().top"), navTop,
+        'Tabs stay under the pointer when switching pages')
       assert.equal(await read(`(() => {
         const body = document.querySelector('.performance-body')
         return body.scrollWidth <= body.clientWidth + 1

@@ -113,7 +113,7 @@ it('does not evaluate stale or unconfirmed process targets', async () => {
   current = { ...target, creationTime: replaced.creationTime }
   await render(samples.newInstance); await click()
   expect(inspector.inspect).toHaveBeenCalledExactlyOnceWith({ target }, undefined)
-  expect(last?.status).toBe('unknown')
+  expect(container.querySelector('[data-performance-capture]')?.textContent).toContain('The exact Renderer animation target is no longer current')
   expect(evaluate).not.toHaveBeenCalled()
 })
 

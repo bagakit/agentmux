@@ -211,7 +211,7 @@ it('actual App Toolkit API stream feeds the heatmap and pause releases only its 
   vi.spyOn(api.toolkit, 'observe').mockImplementation((_id, callback) => {publish = callback;callback(samples.fresh);return {dispose:release}})
   const run = vi.spyOn(api.toolkit, 'run'), stop = vi.spyOn(api.toolkit, 'stop')
   try {
-    useAppStore.setState({...initial,config:{...composerConfig,toolkit:{performance:{enabled:true,statusBar:'label'}}},loading:false,
+    useAppStore.setState({...initial,config:{...composerConfig,toolkit:{agentObservation:{enabled:false},performance:{enabled:true,statusBar:'label'}}},loading:false,
       initialize:async()=>()=>{},detectExecutors:vi.fn(async()=>{}),checkHost:vi.fn(async()=>{}),sessions:[composerSession('attribution-session')],
       providerCatalog:await api.providers.list(),mainSurface:'workbench',toolsOpen:false,tabs:{},layouts:{}},true)
     await act(async () => root.render(<App />))

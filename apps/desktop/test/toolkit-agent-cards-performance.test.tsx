@@ -90,8 +90,8 @@ it('actual App Toolkit stream supplies the public card and totals; pause release
   vi.spyOn(api.toolkit,'observe').mockImplementation((_id,callback)=>{publish=callback;callback(sample);return {dispose:release}})
   const run=vi.spyOn(api.toolkit,'run'),stop=vi.spyOn(api.toolkit,'stop')
   useAppStore.setState({...useAppStore.getState(),loading:false,initialize:async()=>()=>{},detectExecutors:vi.fn(async()=>{}),checkHost:vi.fn(async()=>{}),
-    config:{...composerConfig,toolkit:{performance:{enabled:true,statusBar:'label'}}},providerCatalog:await api.providers.list(),mainSurface:'workbench',toolsOpen:false,tabs:{},layouts:{}},true)
-  await act(async()=>root.render(<App />)); await click('.performance-trigger');await click('[data-performance-section-tab="resources"]');await click('[data-settings-target="runs"]')
+    config:{...composerConfig,toolkit:{agentObservation:{enabled:false},performance:{enabled:true,statusBar:'label'}}},providerCatalog:await api.providers.list(),mainSurface:'workbench',toolsOpen:false,tabs:{},layouts:{}},true)
+  await act(async()=>root.render(<App />)); await click('[data-toolkit-id="performance"]');await click('[data-performance-section-tab="resources"]');await click('[data-settings-target="runs"]')
   expect(node('[data-toolkit-agent-card]').textContent).toContain('Review the exact Toolkit contract');expect(node('[data-run-total-values]').textContent).toContain('90.0%')
   await act(async()=>{sample=structuredClone(sample);sample.observation!.runTotals!.cpuPercent=55;publish(sample)})
   expect(node('[data-run-total-values]').textContent).toContain('55.0%')
