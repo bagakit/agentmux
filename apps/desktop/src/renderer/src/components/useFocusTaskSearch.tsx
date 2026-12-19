@@ -36,6 +36,7 @@ type TaskSearch = {
   sources: readonly AgentSessionHistoryDescriptor[]
   visits: readonly AgentFocusHistoryEntry[]
   contextCount: number
+  editing: boolean
   map: { choices: readonly MapSearchOption[]; target: AppState['collaborationMapTarget']; locate(id: string): void } | null
   tasks(): FocusSearchOption[]
   openContext(context: FocusContext): void
@@ -46,7 +47,7 @@ type TaskSearch = {
 /** Own the active panel, its cursor and return focus. Switching panels keeps
  * the reader mounted. Only an explicit history action starts a body read. */
 export function useFocusTaskSearch({
-  input, query, onQuery, visible, workfaceScan, result, places, sources, visits, contextCount, map, tasks, openContext, openMote, openLocation,
+  input, query, onQuery, visible, workfaceScan, result, places, sources, visits, contextCount, editing, map, tasks, openContext, openMote, openLocation,
 }: TaskSearch) {
   const term = query.trim(), mapMode = map !== null
   const history = useFocusHistorySearch(query, visible, sources)
@@ -58,7 +59,7 @@ export function useFocusTaskSearch({
     locations: (result?.locations.length ?? 0) + (result?.unplaced.length ?? 0),
     history: sourceCount + (history.result?.hits.length ?? 0),
   }
-  const preferred = history.result ? 'history' : segments.find(({ id }) => counts[id] > 0)?.id
+  const preferred = editing ? 'contexts' : history.result ? 'history' : segments.find(({ id }) => counts[id] > 0)?.id
   const segment = term ? manualSegment ?? preferred ?? 'contexts' : 'contexts'
   const showingContexts = segment === 'contexts'
   const historyHidden = Boolean(term) && segment !== 'history'

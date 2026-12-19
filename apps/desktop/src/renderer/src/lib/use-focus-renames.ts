@@ -81,5 +81,5 @@ export function useFocusRenames(rows: readonly FocusContext[], search: RefObject
     }
     return { ordinary, entries, scope: { laneId, register, search, outside } }
   }
-  return { keepRenameLanes, renameCards }
+  return { editing: !!byLane?.size, keepRenameLanes, renameCards }
 }

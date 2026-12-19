@@ -615,7 +615,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     previousPinGroups.current = next
     return next
   }, [originalPins, executionRows, collectedLanes, sourceFacts.runtimeByHost])
-  const { keepRenameLanes, renameCards } = useFocusRenames(filterContexts, searchRef)
+  const { editing, keepRenameLanes, renameCards } = useFocusRenames(filterContexts, searchRef)
   const visibleMembers = useCallback((members: Readonly<typeof collectedLanes>) => keepRenameLanes(members, filterFocusScanLanes(members,
     lane => !filters.projects.length || !!projectFilters.byLane.get(lane.id)?.some(key => focusMatchesProject(key, filters.projects)), filteredIds)),
   [filters.projects, filteredIds, projectFilters, keepRenameLanes])
@@ -794,7 +794,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     setMapLocate({ agentId, token: {} })
   }
   const search = useFocusTaskSearch({
-    input: searchRef, query, onQuery: setQuery, visible: taskSearchVisible, workfaceScan,
+    input: searchRef, query, onQuery: setQuery, visible: taskSearchVisible, workfaceScan, editing,
     result: searchResult, places: { rows: filterContexts, catalog: searchCatalog, tabs, config, layouts },
     sources: catalogue.sources, visits: executionHistory, contextCount: filtered.length + filteredRetainedProjects.length + sortedCoordination.length,
     map: mapMode ? { choices: mapChoices, target: mapTarget, locate: locateMapChoice } : null,
