@@ -380,6 +380,9 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       result = parseMoteDialogueResult('space.mote.dialogue.input.submit', await source.forwardRpc('space.mote.dialogue.input.submit', params), params)
     } else {
       const params = { target: address.target, operationId: original.operationId, thread: true as const }
+      // A check after binding covers any earlier notices, including a submit
+      // reply received while hidden. New events during this read still queue.
+      if (original.inputReceipt) pendingThreadEvents.current.delete(original)
       result = parseMoteDialogueResult('space.mote.dialogue.input.inspect', await source.forwardRpc('space.mote.dialogue.input.inspect', params), params)
     }
     if (!stillCurrent() || !mounted.current || !heldPrompt(key, original) ||
