@@ -2,6 +2,9 @@
 import { act } from 'react'
 import type { Editor } from '@tiptap/core'
 import { expect, it, vi } from 'vitest'
+import { fileUploadRevision } from '@agentmux/core/files'
+import { draftDocument, projectComposerDocument } from '@agentmux/client-ui/composer-document'
+import { replaceComposerDraft } from '@agentmux/client-ui/composer-insertion'
 import { expandComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
 import { fixturePath } from '../../../test/fixture-values.mjs'
 import { api } from '../src/renderer/src/lib/api'
@@ -9,7 +12,7 @@ import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessio
 import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../src/renderer/src/store'
-import { composerDOM } from './helpers/composer-dom-fixture'
+import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
@@ -29,12 +32,12 @@ async function mount(launcher: boolean, unrelated: number) {
   vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue(null)
   return scope
 }
-async function gesture(kind: 'paste' | 'drop', names: string[]) {
-  const files = names.map((name, i) => new File([Uint8Array.of(i + 1)], name, { type: 'image/png' }))
+async function gesture(kind: 'paste' | 'drop', names: string[], field = area(), firstByte = 1) {
+  const files = names.map((name, index) => new File([Uint8Array.of(firstByte + index)], name, { type: 'image/png' }))
   const items = files.map(file => ({ kind: 'file', type: file.type, getAsFile: vi.fn(() => file) }))
   const event = kind === 'drop' ? new MouseEvent(kind, { bubbles: true, cancelable: true, clientX: 30, clientY: 20 }) : new Event(kind, { bubbles: true, cancelable: true })
   Object.defineProperty(event, kind === 'paste' ? 'clipboardData' : 'dataTransfer', { value: { files, items, types: ['Files'], getData: () => '' } })
-  await act(async () => area().dispatchEvent(event))
+  await act(async () => field.dispatchEvent(event))
   expect(event.defaultPrevented).toBe(true)
   if (kind === 'paste') for (const item of items) expect(item.getAsFile).toHaveBeenCalledOnce()
 }
@@ -152,6 +155,126 @@ it('keeps successive pending pastes in gesture order before later typing', async
   await act(async () => saves[1]!.resolve(path('b.png')))
   expect(expandComposerInput(dom.draft()!).text).toBe(`Alpha @${path('a.png')} @${path('b.png')} newomega`)
   expect(editor.state.selection.$head.parent.textContent.slice(-8)).toBe('newomega')
+})
+
+async function sharedImages() {
+  useAppStore.setState({ sessions: [composerSession(), composerSession('neighbor')],
+    agentComposerDrafts: { 'agent-1': 'Alpha omega', neighbor: 'Alpha omega' } })
+  const uploads = [1, 2].map(id => ({
+    hostId: 'local', agentSessionId: 'agent-1', expectedRun: { runId: 'run-agent-1' },
+    operationId: 'operation-' + id, name: `image-${id}.png`, mimeType: 'image/png', byteLength: 1,
+    revision: fileUploadRevision(Uint8Array.of(id))
+  }))
+  const replies = uploads.map(() => Promise.withResolvers<void>())
+  vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue(null)
+  vi.spyOn(api.ui, 'savePastedImage').mockImplementation(async ({ bytes }) => path(uploads[bytes[0]! - 1]!.name))
+  const retain = vi.spyOn(api.ui, 'retainInputImage').mockImplementation(async ({ bytes }) => {
+    const index = bytes[0]! - 1
+    await replies[index]!.promise
+    return { upload: uploads[index]!, observation: 'confirmed' }
+  })
+  const show = (second: string) => dom.render(<><AgentSessionComposer sessionId="agent-1" /><AgentSessionComposer sessionId={second} /></>)
+  await show('agent-1')
+  const fields = [...dom.container.querySelectorAll<ReturnType<typeof area>>('.tiptap')]
+  expect(fields).toHaveLength(2)
+  const paste = async (index: number, selection: number | { from: number; to: number }) => {
+    await act(async () => fields[index]!.editor.commands.setTextSelection(selection))
+    await gesture('paste', [uploads[index]!.name], fields[index]!, index + 1)
+  }
+  const finish = (index: number) => act(async () => replies[index]!.resolve())
+  return { fields, paste, finish, retain, uploads, show, replies, draft: () => expandComposerInput(dom.draft()!) }
+}
+
+it.each([0, 1])('retains both shared image gestures at the same caret when upload %i finishes first', async first => {
+  const { fields, paste, finish, retain, uploads, draft } = await sharedImages()
+  await paste(0, 7)
+  await paste(1, 7)
+  expect(retain).toHaveBeenCalledTimes(2)
+  await finish(first)
+  await finish(1 - first)
+  const result = draft()
+  expect(result.inputImages.map(item => item.upload)).toEqual(uploads)
+  expect(result.text).toBe(`Alpha @${path(uploads[0]!.name)} @${path(uploads[1]!.name)} omega`)
+  expect(result.inputImages.map(item => result.text.slice(item.start, item.end))).toEqual(uploads.map(item => '@' + path(item.name)))
+  for (const field of fields) expect(projectComposerDocument(field.editor.state.doc).text).toBe(dom.draft())
+  expect(document.querySelector('.composer-feedback')).toBeNull()
+})
+
+it.each([0, 1])('maps shared image bookmarks through typing at distinct positions when upload %i finishes first', async first => {
+  const { fields, paste, finish, uploads, draft } = await sharedImages()
+  await paste(0, 12)
+  await paste(1, { from: 7, to: 9 })
+  await act(async () => fields[0]!.editor.commands.insertContentAt(8, 'X'))
+  await finish(first)
+  await finish(1 - first)
+  expect(draft().text).toBe(`Alpha @${path(uploads[1]!.name)} oXmega @${path(uploads[0]!.name)} `)
+  expect(draft().inputImages.map(item => item.upload)).toEqual([...uploads].reverse())
+  await act(async () => fields[0]!.editor.commands.undo())
+  expect(draft().text).toBe(`Alpha @${path(uploads[1]!.name)} oXmega`)
+  await act(async () => fields[1]!.editor.commands.undo())
+  expect(draft().text).toBe('Alpha oXmega')
+})
+
+it('settles simultaneous shared image uploads in the parked draft without editing the history preview', async () => {
+  const { fields, paste, uploads, replies, draft } = await sharedImages()
+  await paste(0, 1)
+  await paste(1, 1)
+  await act(async () => useAppStore.getState().recordAgentComposerHistory('agent-1', 'Past input'))
+  await dom.press('ArrowUp')
+  expect(fields.map(field => field.editor.getText())).toEqual(['Past input', 'Past input'])
+  await act(async () => { replies[1]!.resolve(); replies[0]!.resolve() })
+  expect(fields.map(field => field.editor.getText())).toEqual(['Past input', 'Past input'])
+  await dom.press('ArrowDown')
+  expect(draft().inputImages.map(item => item.upload)).toEqual(uploads)
+  for (const field of fields) expect(projectComposerDocument(field.editor.state.doc).text).toBe(dom.draft())
+})
+
+it('waits for composition in the other shared image editor before committing either upload', async () => {
+  const { fields, paste, finish, uploads, draft } = await sharedImages()
+  await paste(0, 7)
+  await paste(1, 7)
+  const peer = fields[1]!
+  await act(async () => { peer.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })) })
+  await finish(0)
+  await finish(1)
+  expect(draft().text).toBe('Alpha omega')
+  await act(async () => {
+    peer.editor.commands.insertContent('拼音')
+    peer.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '拼音' }))
+  })
+  expect(draft().text).toBe(`Alpha @${path(uploads[0]!.name)} @${path(uploads[1]!.name)} 拼音omega`)
+  expect(draft().inputImages.map(item => item.upload)).toEqual(uploads)
+})
+
+it.each(['external', 'identical'])('retires both shared image bookmarks on an %s replacement even when the same text returns', async mode => {
+  const { fields, paste, finish, draft } = await sharedImages()
+  await paste(0, 7)
+  await paste(1, 7)
+  if (mode === 'identical') {
+    await act(async () => replaceComposerDraft(fields[0]!.editor, draftDocument('Alpha omega')))
+  } else {
+    await act(async () => useAppStore.getState().setAgentComposerDraft('agent-1', 'Replacement'))
+    await act(async () => useAppStore.getState().setAgentComposerDraft('agent-1', 'Alpha omega'))
+  }
+  await finish(1)
+  await finish(0)
+  expect(draft()).toEqual({ text: 'Alpha omega', inputImages: [] })
+  await vi.waitFor(() => expect(document.querySelector('.composer-feedback')?.textContent).toContain('original draft was replaced'))
+})
+
+it('isolates shared image bookmarks when a view changes to an identical draft and back', async () => {
+  const { show, paste, finish, uploads, draft } = await sharedImages()
+  await paste(0, 7)
+  await paste(1, 7)
+  await show('neighbor')
+  const peer = dom.container.querySelectorAll<ReturnType<typeof area>>('.tiptap')[1]!
+  await act(async () => peer.editor.commands.insertContentAt(1, 'Other '))
+  await show('agent-1')
+  await finish(1)
+  await finish(0)
+  expect(draft().inputImages.map(item => item.upload)).toEqual([uploads[0]])
+  expect(draft().text).toBe(`Alpha @${path(uploads[0]!.name)} omega`)
+  expect(dom.draft('neighbor')).toBe('Other Alpha omega')
 })
 
 async function pendingPaste(launcher: boolean, selection: number | { from: number; to: number }) {
