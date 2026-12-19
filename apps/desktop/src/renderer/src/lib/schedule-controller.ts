@@ -186,8 +186,18 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
   onConfirmed?: (record: ContinuousProgressLoop, request: ScheduleRequest, current: boolean) => void, entryKey?: string, showPersistenceIssue = true) {
   const pending = useLauncherState(state => scheduleDraftFor(state.drafts[draftKey]?.schedule, entryKey)?.pending)
   const persistenceIssue = useLauncherState(state => !showPersistenceIssue || entryKey ? undefined : state.persistenceIssue)
-  const [busyKey, setBusyKey] = useState<string>(), [issue, setIssue] = useState<{ key: string; message: string; rejectedEdit?: ScheduleOccurrenceEdit | undefined }>()
-  const alive = useRef(true), flight = useRef<{ key: string; cancelPreparation?: () => void } | null>(null), current = useRef(draftKey)
+  const [busyKey, setBusyKey] = useState<string>(), [issue, setIssue] = useState<{
+    key: string; operationId: string | undefined; message: string; rejectedEdit?: ScheduleOccurrenceEdit | undefined
+  }>()
+  const alive = useRef(true), flight = useRef<{ key: string; operationId?: string; cancelPreparation?: () => void } | null>(null), current = useRef(draftKey)
+  const operationId = pending?.params.operationId
+  useLayoutEffect(() => {
+    if (flight.current?.operationId && flight.current.operationId !== operationId) {
+      flight.current = null
+      setBusyKey(undefined)
+    }
+    setIssue(previous => previous?.operationId === operationId ? previous : undefined)
+  }, [operationId])
   useLayoutEffect(() => {
     current.current = draftKey
     alive.current = true
@@ -198,8 +208,9 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     }
   }, [draftKey])
   const isCurrent = () => alive.current && current.current === draftKey
+  const currentPending = () => scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)?.pending
   const setError = (message: string | undefined, rejectedEdit?: ScheduleOccurrenceEdit) => {
-    if (isCurrent()) setIssue(message ? { key: draftKey, message, rejectedEdit } : undefined)
+    if (isCurrent()) setIssue(message ? { key: draftKey, operationId: currentPending()?.params.operationId, message, rejectedEdit } : undefined)
   }
   // Receipt settlement belongs to the original draft, even when its view has
   // closed. Release the key and the exact submitted form in one store change.
@@ -210,7 +221,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
       const retained = draft?.unconfirmedCreations
       if (created && retained?.some(item => item.operationId === request.params.operationId)) {
         state.setScheduleDraft(draftKey, { unconfirmedCreations: retained.filter(item => item.operationId !== request.params.operationId) })
-        if (isCurrent()) setError(undefined)
+        return 'retained'
       }
       return false
     }
@@ -219,7 +230,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     // A completed ordinary form must not seed the next message or repeat rule.
     state.setScheduleDraft(draftKey, { pending: undefined,
       ...(submitted && { form: submitted.context ? { ...submitted, prompt: '', displayTitle: '', open: false } : undefined }) }, entryKey)
-    return true
+    return created && !submitted && draft?.form ? 'edited' : 'current'
   }
   async function perform(request: ScheduleRequest): Promise<ContinuousProgressLoop | null> {
     if (flight.current?.key === draftKey) return null
@@ -279,6 +290,8 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
         throw failure
       }
       release()
+      if (!sameRequest(currentPending(), request)) return null
+      token.operationId = operationId
       let receipt
       try {
         receipt = request.action === 'create' ? await api.schedule.create(request.params)
@@ -306,8 +319,10 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
         throw new Error('The Host is still preparing this arrangement. Check the original request before retrying.')
       }
       if (request.action === 'create') {
-        if (!finish(request, true)) return receipt.schedule
-        onConfirmed?.(receipt.schedule, request, isCurrent())
+        const settlement = finish(request, true)
+        if (!settlement) return receipt.schedule
+        if (settlement === 'current' || !isCurrent()) onConfirmed?.(receipt.schedule, request, isCurrent())
+        else if (settlement === 'edited') setError('The original arrangement was saved. Your later edits are kept.')
         if (isCurrent()) accept(receipt.schedule)
       } else {
         if (isCurrent()) {
@@ -319,7 +334,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
       }
       return receipt.schedule
     } catch (failure) {
-      setError(presentError(failure))
+      if (flight.current === token && (!token.operationId || sameRequest(currentPending(), request))) setError(presentError(failure))
       return null
     }
     finally {
@@ -352,12 +367,15 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     if (previous && !draft?.unconfirmedCreations?.includes(previous)) return
     const request: ScheduleRequest | undefined = previous ? { action: 'create', params: previous } : scheduleDraftFor(draft, entryKey)?.pending
     if (!request || flight.current?.key === draftKey) return
-    const token = { key: draftKey }; flight.current = token; setBusyKey(draftKey)
+    const token = { key: draftKey, ...(!previous && { operationId: request.params.operationId }) }
+    flight.current = token; setBusyKey(draftKey)
     try {
       const receipt = await api.schedule.inspect({ operationId: request.params.operationId })
-      const sameIdentity = receipt.schedule && (request.action === 'create' || request.action === 'subscribe'
-        ? receipt.schedule.creationOperationId === request.params.operationId && matchesScheduleList(receipt.schedule, request.params.mote ? { mote: request.params.mote.target } : { target: request.params.target })
-        : receipt.schedule.loopId === request.params.scheduleId)
+      if (flight.current !== token) return
+      const sameIdentity = receipt.schedule && (request.action === 'create'
+        ? scheduleMatchesCreation(receipt.schedule, request.params)
+        : request.action === 'subscribe' ? scheduleMatchesSubscription(receipt.schedule, request.params)
+          : receipt.schedule.loopId === request.params.scheduleId)
       if (sameIdentity && isCurrent()) accept(receipt.schedule!)
       if (previous) {
         setError(sameIdentity && requestMatches(request, receipt.schedule!)
@@ -368,7 +386,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
       } else setError(sameIdentity && requestMatches(request, receipt.schedule!)
         ? 'The Host now shows the requested state. The original save receipt is still unconfirmed; retry retains the same operation.'
         : 'The original operation is still unconfirmed. Its request and saved arrangement are kept.')
-    } catch (failure) { setError(presentError(failure)) }
+    } catch (failure) { if (flight.current === token) setError(presentError(failure)) }
     finally { if (flight.current === token) { flight.current = null; if (isCurrent()) setBusyKey(undefined) } }
   }
   const feedback = issue?.key === draftKey ? issue : undefined

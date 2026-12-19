@@ -71,6 +71,10 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
   const displayTitle = normalizeScheduleDisplayTitle(form.displayTitle)
   const titleInvalid = !!form.displayTitle?.trim() && !displayTitle
   const [copyOffered, offerCopy] = useState(!!reviewDestination && !!initialMessage && !!saved && saved.prompt !== initialMessage)
+  useLayoutEffect(() => {
+    if (!draft?.formOperationId || copyOffered) return
+    setFallback(previous => previous.prompt ? { ...previous, prompt: '', open: false } : previous)
+  }, [draft?.formOperationId, copyOffered])
   const untouched = useRef<ScheduleFormDraft | undefined>(saved ? undefined : fallback)
   const isUntouched = (value: ScheduleFormDraft) => {
     const baseline = untouched.current
