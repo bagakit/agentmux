@@ -62,7 +62,10 @@ export type RecoveryManifest = {
 export type RecoveryGeneration = { generationId: string; namespace: string; createdAt: number; memberCount: number; gaps: RecoveryGap[]; manifestHash: string;
   verification?: 'members' | 'manifest-only'; coverage?: Array<{ sourceId: string; memberId: string; kind: RecoverySourceMember['kind'] }> }
 export type RecoveryStatus = { state: 'idle' | 'capturing' | 'unavailable'; lastGeneration: RecoveryGeneration | null; pending: boolean; issue: string | null }
-const defaultOrdinaryGenerations = 2
+const defaultOrdinaryGenerations = 1
+// A v1 reader on rollback accepts only its own count for 'default' over RPC.
+// Keep its on-disk marker. Each version applies its own default on publication.
+const v1DefaultWindow = 2
 const previousOrdinaryGenerations = 5
 export type RecoveryRetentionPolicy = {
   ordinaryGenerations: number
@@ -269,7 +272,7 @@ export class AgentMuxStorageRecovery {
     return await this.withOwnerLock('retention', async () => {
       const { plan, selection, objects } = await this.previewRetention(input)
       if (input.planHash !== plan.planHash) throw new AgentMuxError('The original retained generations or references changed. Preview the current retention plan.', 'RECOVERY_RETENTION_PLAN_STALE')
-      const policy: RecoveryRetentionPolicy = { ...plan.policy, ordinaryGenerations: input.ordinaryGenerations, configuration: 'confirmed' }
+      const policy: RecoveryRetentionPolicy = { ordinaryGenerations: input.ordinaryGenerations, defaultOrdinaryGenerations: this.defaultRetention, configuration: 'confirmed' }
       try {
         if (plan.policy.configuration !== 'confirmed' || plan.policy.ordinaryGenerations !== input.ordinaryGenerations)
           await this.saveRetentionPolicy(policy.ordinaryGenerations, 'confirmed')
@@ -320,7 +323,9 @@ export class AgentMuxStorageRecovery {
         invalid('The original backup retention policy is unreadable.')
       // A previous replacement may be visible after its writer lost the directory ACK.
       await syncFile(path)
-      return { ordinaryGenerations, defaultOrdinaryGenerations: this.defaultRetention, configuration }
+      if (configuration === 'default' && ordinaryGenerations === v1DefaultWindow && this.defaultRetention === defaultOrdinaryGenerations)
+        return this.unsavedRetentionPolicy(false)
+      return { ordinaryGenerations, defaultOrdinaryGenerations: configuration === 'default' ? ordinaryGenerations : this.defaultRetention, configuration }
     } catch (cause) { throw retentionUnconfirmed(cause) }
   }
 
@@ -337,7 +342,8 @@ export class AgentMuxStorageRecovery {
     const observed = generations ?? await this.retentionEntries()
     const policy = this.unsavedRetentionPolicy(observed.some(value => value.generationId !== generationId))
     if (policy.configuration === 'default') {
-      try { await this.saveRetentionPolicy(policy.ordinaryGenerations, 'default') }
+      const count = this.defaultRetention === defaultOrdinaryGenerations ? v1DefaultWindow : this.defaultRetention
+      try { await this.saveRetentionPolicy(count, 'default') }
       catch (cause) { throw retentionUnconfirmed(cause) }
     }
     return policy
