@@ -81,6 +81,42 @@ it.each([true, false])('advances consecutive native completions once per turn wi
   expect((await fixture.timeline()).items.filter(item => item.activityState).map(item => item.createdAt)).toEqual([first, second])
 })
 
+it.each(['working', 'done'] as const)('keeps a queued %s turn confirmed through an immediate older replay', async state => {
+  const fixture = await activityFixture()
+  const nativeObservedAt = Date.now() - 1
+  const previous = { state: 'done' as const, recordId: 'first-end', nativeTurnId: 'first', nativeObservedAt }
+  await fixture.observe(previous)
+  const report = fixture.observers.at(-1)!
+  report({ state, recordId: 'second', nativeTurnId: 'second', nativeObservedAt, turnModelId: 'current' })
+  report(previous)
+  expect(fixture.read().semanticStatus?.state).toBe('running')
+  await fixture.settle()
+  const saved = await fixture.stored()
+  expect(saved.semanticStatus).toMatchObject({ state, nativeTurnId: 'second' })
+  expect(fixture.read().semanticStatus).toEqual(saved.semanticStatus)
+  expect(fixture.sessions.at(-1)?.semanticStatus).toEqual(saved.semanticStatus)
+  expect(fixture.read().nativeTurnModel).toMatchObject({ nativeTurnId: 'second', id: 'current' })
+  expect((await fixture.timeline()).items.filter(item => item.activityState)).toHaveLength(2)
+})
+
+it('does not let a queued older replay confirm a turn across an unknown observation', async () => {
+  const fixture = await activityFixture()
+  const previous = { state: 'done' as const, recordId: 'first-end', nativeTurnId: 'first' }
+  const current = { state: 'done' as const, recordId: 'second-end', nativeTurnId: 'second' }
+  await fixture.observe(previous)
+  const report = fixture.observers.at(-1)!
+  report(current)
+  report({ state: 'unknown', recordId: 'unknown', nativeTurnId: 'second' })
+  report(previous)
+  await fixture.settle()
+  expect((await fixture.stored()).semanticStatus).toMatchObject({ state: 'done', nativeTurnId: 'second' })
+  expect(fixture.read().semanticStatus?.state).toBe('running')
+  report(current)
+  report(previous)
+  await fixture.settle()
+  expect(fixture.read().semanticStatus).toMatchObject({ state: 'done', nativeTurnId: 'second' })
+})
+
 it('uses the turn identity even for equal or missing clocks and keeps the last proven completion', async () => {
   const fixture = await activityFixture()
   const at = Date.now() - 1
