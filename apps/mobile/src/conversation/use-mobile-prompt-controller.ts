@@ -20,7 +20,7 @@ import type { MobileTextDraft } from './mote-composer'
 import { useMobileWebDispatchedOperations, useMobileWebUpdatePendingAction } from '../mobile-web/update-safety'
 import { getDeviceWorkface, type AttachmentDraft } from '../recovery/device-workface'
 import { sameMotePreferencesTarget, sameMoteQuickDefaults } from '@agentmux/core/mote-preferences'
-import { agentPromptSubmissionOutcome, moteThreadLaunchReceipt, parseMoteDialogueResult, sameMoteDialogue, type MoteDialogueInputInspection } from '@agentmux/core/mote-dialogue'
+import { agentPromptSubmissionOutcome, moteThreadLaunchReceipt, parseMoteDialogueResult, sameMoteDialogue, type MoteDialogueInputInspection, type MoteDialogueInputRoute } from '@agentmux/core/mote-dialogue'
 import { inspectMobileMoteMain, promptWaitControl, submitMobileMoteMain, type MobileMoteMainInput, type MobileMoteRolloverQuery } from './mote-main-input'
 
 class MainPromptNotApplied extends Error {}
@@ -165,6 +165,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
   const preparingKeys = useRef(new Map<string, { cancelled: boolean; retaining: boolean; cancel?: (() => void) | undefined }>())
   const pendingActions = useRef({ retry: new WeakMap<PromptAttempt, PendingInputAction>(), stop: new WeakMap<PromptAttempt, PendingInputAction>() })
   const threadExecutions = useRef(new WeakMap<PromptAttempt, string | null>())
+  const onThreadRoute = useRef<((original: PromptAttempt, route: MoteDialogueInputRoute) => void) | null>(null)
   const [preparationIssue, setPreparationIssue] = useState<{ client: MobileConversationClient | null; sessionId: string | null; message: string; detail?: string } | null>(null)
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
@@ -205,7 +206,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     const original = entry[1]
     if (!original.mainThread) continue
     latestThreadAttempt = entry
-    if (original.phase !== 'confirmed' && original.phase !== 'sending' && !originalMainQuestionNotStarted(original))
+    if (original.phase !== 'confirmed' && !originalMainQuestionNotStarted(original))
       pendingThreads.set(original.operationId, entry)
   }
   visibleThreads.current = pendingThreads
@@ -374,6 +375,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       const params = { target: address.target, ...(original.retryThreadRecovery ? { retryRecovery: true as const } : {}),
         thread: { operationId: original.operationId, prompt: expandSemanticReferences(original.draft) } }
       delete original.retryThreadRecovery
+      visibleThreads.current.set(original.operationId, [key, original])
       result = parseMoteDialogueResult('space.mote.dialogue.input.submit', await source.forwardRpc('space.mote.dialogue.input.submit', params), params)
     } else {
       const params = { target: address.target, operationId: original.operationId, thread: true as const }
@@ -396,6 +398,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       original.originalHostId = route.reference.hostId
       delete original.retryThreadRecovery
     }
+    if (route) onThreadRoute.current?.(original, route)
     const carried = moteThreadLaunchReceipt(result, original.operationId, expandSemanticReferences(original.draft))
     if (carried || originalInputDeliveryConfirmed(original.inputReceipt)) {
       confirmPrompt(key, original, carried?.state === 'launch-carried' ? '恢复启动已携带原消息，Agent 是否接受尚未确认。' : undefined)
@@ -669,11 +672,23 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
         } finally { reading.delete(original) }
       })
     }
+    const earlyEvents = new WeakMap<PromptAttempt, Map<string, Set<MobileConversationClient>>>()
+    onThreadRoute.current = (original, route) => {
+      const pending = earlyEvents.get(original)
+      if (!pending) return
+      earlyEvents.delete(original)
+      const entry = visibleThreads.current.get(original.operationId)
+      if (entry?.[1] !== original) return
+      const input = original.inputReceipt?.key ?? route.key
+      for (const emitter of pending.get(sessionInputGroupId(route.identity.hostId, input)) ?? []) {
+        if (matchesThreadExecution(emitter, route.runtimeId, route.reference.hostId, input.agentSessionId)) return schedule(entry)
+      }
+    }
     const listen = (emitter: MobileConversationClient) => emitter.onEvent?.(event => {
       if (!live) return
       if (event.type === 'connection-state' && event.state === 'restored') {
         for (const entry of visibleThreads.current.values()) {
-          if (emitter === threadClient || entry[1].inputReceipt?.key.agentSessionId === agentSessionId) schedule(entry)
+          if (entry[1].phase !== 'sending' && (emitter === threadClient || entry[1].inputReceipt?.key.agentSessionId === agentSessionId)) schedule(entry)
         }
         return
       }
@@ -682,15 +697,23 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       if (!entry) return
       const original = entry[1], receipt = original.inputReceipt, hostId = original.originalHostId
       const execution = threadExecutions.current.get(original)
-      if (!receipt || !hostId || execution === undefined ||
-          sessionInputGroupId(hostId, input) !== sessionInputGroupId(hostId, receipt.key) ||
+      if (!receipt || !hostId || execution === undefined) {
+        const group = sessionInputGroupId(original.mainThread!.identity.hostId, input)
+        let pending = earlyEvents.get(original)
+        if (!pending) earlyEvents.set(original, pending = new Map())
+        let emitters = pending.get(group)
+        if (!emitters) pending.set(group, emitters = new Set())
+        emitters.add(emitter)
+        return
+      }
+      if (sessionInputGroupId(hostId, input) !== sessionInputGroupId(hostId, receipt.key) ||
           !matchesThreadExecution(emitter, execution, hostId, input.agentSessionId)) return
       schedule(entry)
     })
     const unlisten = listen(threadClient)
     const unlistenMember = client && client !== threadClient ? listen(client) : undefined
     for (const entry of visibleThreads.current.values()) if (entry[1].inputReceipt) schedule(entry)
-    return () => { live = false; unlisten?.(); unlistenMember?.() }
+    return () => { live = false; onThreadRoute.current = null; unlisten?.(); unlistenMember?.() }
   }, [client, threadClient, threadScope, agentSessionId, local, visible, connection.state])
   useEffect(() => {
     if (!client || !agentSessionId || !visible || connection.state !== 'connected') return
