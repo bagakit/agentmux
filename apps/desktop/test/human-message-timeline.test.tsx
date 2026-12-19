@@ -1938,6 +1938,38 @@ it('retries a temporary location failure but retires an invalid version and chec
   expect(history.mock.calls.map(([request]) => request.anchor)).toEqual([undefined, undefined, 9, 9, 9, undefined])
 })
 
+it.each(['CONTROL_PROTOCOL_ERROR', 'UNKNOWN_READ_FAILURE'])('retains verified results and the exact location on %s until the Host refuses the read', async code => {
+  const page = { source, events: [row('original', 9)], next: null }
+  const interrupted = Object.assign(Error('Read interrupted'), { code })
+  const denied = Object.assign(Error('Access denied'), { code: 'CONTROL_PERMISSION_DENIED' })
+  history.mockResolvedValueOnce(page).mockResolvedValueOnce(page)
+    .mockRejectedValueOnce(interrupted).mockResolvedValueOnce(page)
+  await renderArchive(0)
+  await dom.click('.hi-open-archive')
+  await renderArchive(1)
+  expect(archiveStatus()).toContain('Retry check')
+  expect(messages(archiveResults)).toEqual(['message original'])
+  await dom.click(archiveAction)
+  expect(archiveStatus()).toContain('End of saved history')
+
+  history.mockResolvedValueOnce(page).mockRejectedValueOnce(interrupted)
+    .mockResolvedValueOnce({ ...page, events: [...page.events, row('older', 8)] })
+  await dom.click('.hi-archive-results .hi-show-chat')
+  await renderArchive(2)
+  expect(messages('.hi-context-reader')).toEqual(['message original'])
+  expect(dom.container.querySelector('.hi-context-reader [role=alert]')?.textContent).toContain('Read interrupted')
+  await dom.click('.hi-context-reader [role=alert] button')
+  expect(messages('.hi-context-reader')).toEqual(['message older', 'message original'])
+
+  history.mockRejectedValueOnce(denied).mockRejectedValueOnce(denied)
+  await renderArchive(3)
+  expect(messages('.hi-context-reader')).toEqual([])
+  await dom.click('.hi-context-reader .hi-search-summary button')
+  expect(archiveStatus()).toContain('Access denied')
+  expect(messages(archiveResults)).toEqual([])
+  expect(history.mock.calls.map(([request]) => request.anchor)).toEqual([undefined, undefined, undefined, undefined, 9, 9, 9, 9, undefined])
+})
+
 it('lets the same result open after a rejected location and a temporary check failure', async () => {
   const page = { source, events: [row('original', 9)], next: null }
   history.mockResolvedValueOnce(page).mockResolvedValueOnce(page)
