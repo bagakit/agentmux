@@ -45,6 +45,7 @@
     "automation-execution": "apps/host/test/automation-execution.test.ts",
     "schedule-scope-delivery": "apps/host/test/direct-schedule-recovery.test.ts",
     "automation-threads": "apps/host/test/mote-schedule-threads.test.ts",
+    "main-thread-setup": "apps/host/test/mote-continuity-rollover.test.ts",
     "context-query-window": "apps/host/test/context-query.test.ts",
     "hook-receipt-access": "apps/host/test/automation-context.test.ts",
     "source-collection-cost": "apps/host/test/context-retention.test.ts",

@@ -24,6 +24,7 @@
     "attachment-body-recovery": "apps/mobile/test/mobile-attachment-upload-exit.test.tsx",
     "attachment-process-reopen": "apps/mobile/scripts/fixtures/mobile-product-redesign/attachment-draft.cjs",
     "draft-page-cost": "apps/mobile/test/device-draft-pages.test.ts",
+    "conversation-save-cost": "apps/mobile/test/device-conversation-save.test.tsx",
     "manual-input-retry": "apps/mobile/test/manual-input-receipt.test.tsx",
     "mobile-prompt-commands": "apps/desktop/test/mobile-custom-prompts-rpc.test.tsx",
     "static-encodings": "apps/mobile/scripts/precompress-standalone.mjs",
@@ -47,7 +48,8 @@
       "standalone-wss-restart",
       "appearance-backoff",
       "mobile-interaction-cost",
-      "session-startup"
+      "session-startup",
+      "conversation-save-cost"
     ],
     "fluency": {
       "gap": "缺少真实设备的帧与交互延迟对照。"

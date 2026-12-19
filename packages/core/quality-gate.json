@@ -368,6 +368,8 @@
     "original-host-or-sdk-launch": "packages/core/test/executor-launch-origin.test.ts",
     "provider-history-source": "packages/core/test/provider-executor-history.test.ts",
     "mote-thread-recovery": "packages/core/test/mote-dialogue.test.ts",
+    "mote-thread-crash": "packages/core/test/mote-thread-crash.test.ts",
+    "continuity-input-authority": "packages/core/test/continuity-input-authority.test.ts",
     "exact-name-history": "packages/core/test/spatial-name-history.test.ts",
     "provider-input-isolation": "packages/core/test/provider-input-isolation.test.ts",
     "ticket-placement": "apps/host/test/goal-work-progression.test.ts",
@@ -777,5 +779,5 @@
       "executor-rotation"
     ]
   },
-  "revision": "eda7706f538653abfef5cae814297c57f2cb43ad1278ce1b03988c3197583b9c"
+  "revision": "f7b4980aa7f65b0b6be1923d583b3e5e4c73aac8b863bca3858680a62885c797"
 }
