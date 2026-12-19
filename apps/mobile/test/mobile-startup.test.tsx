@@ -3,6 +3,7 @@ import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { connectionLinkUrl, CONNECTION_METADATA_PATH, type ConnectionOffer } from '@agentmux/relay/offer'
 import { fixture, history as originalHistory, deferred } from './conversation-fixture'
+import { DEVICE_WORKFACE_KEY } from '../src/recovery/device-storage-lock'
 
 const ports = vi.hoisted(() => ({ connect: vi.fn(), pair: { publicKey: new Uint8Array(32).fill(7), secretKey: new Uint8Array(32).fill(9) }, roots: [] as Root[], beforeRender: null as null | (() => void) }))
 vi.mock('@agentmux/core/relay-hosted', async original => ({ ...await original<object>(), connectRelayHostedClient: ports.connect }))
@@ -19,11 +20,12 @@ vi.mock('react-dom/client', async original => {
 const OFFER = 'agentmux.connection-offer.v2'
 const offer = (): ConnectionOffer => ({ v: 2, serverId: 'host-original', daemonPublicKeyB64: Buffer.alloc(32, 7).toString('base64'), relay: { endpoint: location.host, useTls: location.protocol === 'https:' } })
 let moduleGate: ReturnType<typeof deferred<void>>
+let clientGate: ReturnType<typeof deferred<void>>
 let moduleFailure: Error | null
 const moduleStarted = vi.fn()
 beforeEach(async () => {
   vi.resetModules(); localStorage.clear(); sessionStorage.clear(); history.replaceState(null, '', '/')
-  moduleGate = deferred<void>(); moduleFailure = null; moduleStarted.mockClear(); ports.connect.mockReset()
+  moduleGate = deferred<void>(); clientGate = deferred<void>(); moduleFailure = null; moduleStarted.mockClear(); ports.connect.mockReset()
   ports.beforeRender = null
   vi.doUnmock('../src/recovery/device-storage-lock')
   vi.doMock('../src/MobileApp', async original => { moduleStarted(); await moduleGate.promise; if (moduleFailure) throw moduleFailure; return original() })
@@ -31,13 +33,19 @@ beforeEach(async () => {
   await getDeviceWorkface().replaceBackup(emptyDeviceWorkface())
 })
 afterEach(async () => {
-  await act(async () => { for (const root of ports.roots.splice(0)) root.unmount(); moduleGate.resolve(); await vi.dynamicImportSettled() })
-  document.body.replaceChildren(); vi.doUnmock('../src/MobileApp'); vi.doUnmock('../src/conversation/conversation-content'); vi.restoreAllMocks(); vi.unstubAllGlobals()
+  await act(async () => { clientGate.resolve(); moduleGate.resolve(); await vi.dynamicImportSettled(); for (const root of ports.roots.splice(0)) root.unmount() })
+  document.body.replaceChildren(); vi.doUnmock('../src/mobile-client'); vi.doUnmock('../src/MobileApp'); vi.doUnmock('../src/conversation/conversation-content'); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
-async function entry(url: string) {
+async function entry(url: string, mode: 'main' | 'standalone' = 'main') {
   document.body.innerHTML = '<div id="root"></div><div id="mobile-overlays"></div>'
   history.replaceState(null, '', url)
-  await act(async () => { await import('../src/main') })
+  await act(async () => { if (mode === 'standalone') await import('../src/standalone'); else await import('../src/main') })
+}
+function holdStandaloneClient() {
+  const client = vi.fn(), content = vi.fn()
+  vi.doMock('../src/mobile-client', async original => { client(); await clientGate.promise; return original() })
+  vi.doMock('../src/conversation/conversation-content', async original => { content(); await moduleGate.promise; return original() })
+  return { client, content }
 }
 async function wait(check: () => void) { await vi.waitFor(async () => { await act(async () => {}); check() }, { timeout: 5000, interval: 10 }) }
 async function action(name: string) {
@@ -101,7 +109,79 @@ it('starts the saved conversation in parallel with the shell and mounts one read
   expect(f.submit).not.toHaveBeenCalled()
 })
 
-it('actual main waits for the real product module before its first App read inside the original update transaction', async () => {
+it.each(['paged', 'inline'] as const)('standalone starts %s conversation assets before client execution and only reads after admission', async format => {
+  const { getDeviceWorkface } = await import('../src/recovery/device-workface')
+  const owner = getDeviceWorkface(), f = connected(), read = vi.spyOn(f.client, 'readAgentConversation')
+  f.setPage({ ...originalHistory(), changesCursor: 'original-native-cut' })
+  await owner.updateNavigation({ selectedSessionId: 'session-original', panel: 'conversation', hostUrl: '' })
+  const key = JSON.stringify(['draft', 'session-original'])
+  await owner.updateConversation({ version: 1, drafts: [[key, 'Original draft']], attempts: [], responses: [] })
+  await owner.editConversation([{ bucket: 'drafts', key, expected: 'Original draft', next: 'Latest draft' }], owner.recordIdentity(), true)
+  if (format === 'inline') localStorage.setItem(DEVICE_WORKFACE_KEY, JSON.stringify(owner.snapshot().record))
+  localStorage.setItem(OFFER, JSON.stringify(offer()))
+  const head = localStorage.getItem(DEVICE_WORKFACE_KEY)!, index = JSON.parse(head)
+  const base = format === 'paged' ? localStorage.getItem(DEVICE_WORKFACE_KEY + '/' + index.base)! : head
+  expect(base).toContain('session-original')
+  vi.resetModules() // New document owner over the original saved device.
+  const { client, content } = holdStandaloneClient()
+  const parse = vi.spyOn(JSON, 'parse')
+  await entry(location.origin + '/', 'standalone')
+  await wait(() => { expect(client).toHaveBeenCalledOnce(); expect(moduleStarted).toHaveBeenCalledOnce(); expect(content).toHaveBeenCalledOnce() })
+  expect(ports.connect).not.toHaveBeenCalled()
+  expect(read).not.toHaveBeenCalled()
+  expect(localStorage.getItem(DEVICE_WORKFACE_KEY)).toBe(head)
+  await act(async () => clientGate.resolve())
+  await wait(() => expect(ports.connect).toHaveBeenCalledOnce())
+  expect(read).not.toHaveBeenCalled()
+  expect(parse.mock.calls.filter(([raw]) => raw === base), 'decode the original device base once').toHaveLength(1)
+  parse.mockRestore()
+  await act(async () => { moduleGate.resolve(); await vi.dynamicImportSettled() })
+  await wait(() => expect(document.body.textContent).toContain('原生回答'))
+  expect(document.querySelector('[contenteditable=true]')?.textContent).toContain('Latest draft')
+  expect(content).toHaveBeenCalledOnce()
+  expect(read).toHaveBeenCalledOnce()
+  expect(read.mock.calls[0]![0].agentSessionId).toBe('session-original')
+  expect(f.submit).not.toHaveBeenCalled(); expect(f.signalAgent).not.toHaveBeenCalled()
+})
+
+it('standalone never trusts the opening selection when storage changes during download', async () => {
+  const { emptyDeviceWorkface, getDeviceWorkface } = await import('../src/recovery/device-workface')
+  const otherPage = getDeviceWorkface()
+  const original = { ...emptyDeviceWorkface(), selectedSessionId: 'prior-session' }
+  await otherPage.replaceBackup(original)
+  localStorage.setItem(OFFER, JSON.stringify(offer()))
+  vi.resetModules()
+  const f = connected(), read = vi.spyOn(f.client, 'readAgentConversation')
+  f.setPage({ ...originalHistory(), changesCursor: 'original-native-cut' })
+  const { content } = holdStandaloneClient()
+  await entry(location.origin + '/', 'standalone')
+  await wait(() => expect(content).toHaveBeenCalledOnce())
+  await otherPage.replaceBackup({ ...original, selectedSessionId: 'session-original' })
+  await act(async () => clientGate.resolve())
+  await wait(() => expect(ports.connect).toHaveBeenCalledOnce())
+  const page = (await import('../src/recovery/device-workface')).getDeviceWorkface()
+  expect(page.snapshotNavigation().workface.selectedSessionId).toBe('session-original')
+  expect(page.recordIdentity()).toBe(otherPage.recordIdentity())
+  await act(async () => { moduleGate.resolve(); await vi.dynamicImportSettled() })
+  await wait(() => expect(document.body.textContent).toContain('原生回答'))
+  expect(read.mock.calls.map(([input]) => input.agentSessionId)).toEqual(['session-original'])
+  expect(f.submit).not.toHaveBeenCalled(); expect(f.signalAgent).not.toHaveBeenCalled()
+})
+
+it.each(['empty', 'damaged'] as const)('standalone skips speculative content on an %s device and retains the saved record', async kind => {
+  if (kind === 'damaged') localStorage.setItem(DEVICE_WORKFACE_KEY, 'unreadable')
+  const saved = localStorage.getItem(DEVICE_WORKFACE_KEY)
+  const { client, content } = holdStandaloneClient()
+  await entry(location.origin + '/', 'standalone')
+  await wait(() => expect(client).toHaveBeenCalledOnce())
+  await act(async () => { clientGate.resolve(); moduleGate.resolve(); await vi.dynamicImportSettled() })
+  await wait(() => expect(document.querySelector('.mobile-app')).not.toBeNull())
+  expect(content).not.toHaveBeenCalled()
+  expect(ports.connect).not.toHaveBeenCalled()
+  expect(localStorage.getItem(DEVICE_WORKFACE_KEY)).toBe(saved)
+})
+
+it.each(['main', 'standalone'] as const)('actual %s waits for the real product module before its first App read inside the original update transaction', async mode => {
   const { getDeviceWorkface, emptyDeviceWorkface } = await import('../src/recovery/device-workface')
   const { prepareReloadIdentity, reloadOfferIdentity } = await import('../src/connection/reload-identity')
   const owner = getDeviceWorkface(), original = offer(), draftKey = JSON.stringify(['draft', 'session-original'])
@@ -121,7 +201,16 @@ it('actual main waits for the real product module before its first App read insi
   const originalRead = owner.snapshotNavigation.bind(owner), firstReads: number[] = []
   vi.spyOn(owner, 'snapshotNavigation').mockImplementation(() => { firstReads.push(active); return originalRead() })
   ports.connect.mockReturnValue(new Promise(() => {}))
-  await entry(location.origin + '/#amux-update')
+  const held = mode === 'standalone' ? holdStandaloneClient() : null
+  const head = localStorage.getItem(DEVICE_WORKFACE_KEY)!, parse = vi.spyOn(JSON, 'parse')
+  await entry(location.origin + '/#amux-update', mode)
+  if (held) {
+    await wait(() => { expect(held.client).toHaveBeenCalledOnce(); expect(moduleStarted).toHaveBeenCalledOnce() })
+    expect(parse.mock.calls.filter(([raw]) => raw === head), 'do not decode the device before an update handoff').toHaveLength(0)
+    expect(held.content).not.toHaveBeenCalled()
+    await act(async () => clientGate.resolve())
+  }
+  parse.mockRestore()
   await wait(() => expect(moduleStarted).toHaveBeenCalledOnce())
   expect(firstReads).toEqual([]); expect(document.querySelector('.mobile-app')).toBeNull(); expect(ports.connect).not.toHaveBeenCalled()
   await act(async () => { moduleGate.resolve(); await vi.dynamicImportSettled() })
