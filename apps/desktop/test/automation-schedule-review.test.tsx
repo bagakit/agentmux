@@ -314,6 +314,56 @@ it('keeps the exact unknown request despite similar text and a conflicting retry
   expect(draft()?.pending).toBeUndefined()
 })
 
+it('checks the original Thread creation without relying on a new list observation', async () => {
+  const create = vi.spyOn(api.schedule, 'create').mockRejectedValue(Error('Lost original receipt'))
+  await dom.render(<CreateArrangement fixed={a} draft={message} onSaved={vi.fn()} />)
+  await click(submit)
+  await click(submit)
+  const request = create.mock.calls[0]![0]
+  const record = { ...saved(request).schedule, targetAgentId: 'persistent-agent' }
+  const inspect = vi.spyOn(api.schedule, 'inspect').mockResolvedValue({ schedule: record, executionScope: 'connected-host' })
+  await click('.calendar-schedules__actions button:first-child')
+  expect(inspect).toHaveBeenCalledExactlyOnceWith({ operationId: request.operationId })
+  expect(dom.container.textContent).toContain('Host now shows the requested state')
+  expect(draft()?.pending?.params).toEqual(request)
+  inspect.mockResolvedValueOnce({ schedule: { ...record, prompt: 'Other message' }, executionScope: 'connected-host' })
+  await click('.calendar-schedules__actions button:first-child')
+  expect(dom.container.textContent).not.toContain('Host now shows the requested state')
+  expect(create).toHaveBeenCalledOnce()
+})
+
+it.each([false, true])('reconciles a peer retry before a late failed attempt and preserves edits=%s', async edited => {
+  const epoch = deferred<string | null>()
+  const first = deferred<ReturnType<typeof saved>>()
+  vi.spyOn(api.sessions, 'readInputEpoch').mockReturnValueOnce(epoch.promise)
+  const create = vi.spyOn(api.schedule, 'create').mockReturnValueOnce(first.promise).mockImplementation(async request => saved(request))
+  const peerSaved = vi.fn()
+  await dom.render(<>
+    <CreateArrangement fixed={a} draft={message} onSaved={vi.fn()} />
+    <section aria-label="Peer"><CreateArrangement fixed={a} draft={message} onSaved={peerSaved} /></section>
+  </>)
+  await click(submit)
+  await click(submit)
+  const peer = '[aria-label="Peer"] '
+  if (edited) await change(peer + prompt, 'Different draft')
+  else {
+    await click(peer + submit)
+    await click(peer + submit)
+  }
+  await act(async () => epoch.resolve(null))
+  await click(peer + retry)
+  expect(create.mock.calls[1]).toEqual(create.mock.calls[0])
+  expect(draft()?.pending).toBeUndefined()
+  expect(peerSaved).toHaveBeenCalledTimes(edited ? 0 : 1)
+  expect(input().disabled).toBe(false)
+  expect(input().value).toBe(edited ? 'Different draft' : '')
+  await act(async () => first.reject(Error('Late failure from a settled creation')))
+  expect(dom.container.textContent).not.toContain('Late failure')
+  expect(dom.container.textContent).not.toContain('already being prepared')
+  expect(input().value).toBe(edited ? 'Different draft' : '')
+  expect(draft()?.form?.prompt).toBe(edited ? 'Different draft' : undefined)
+})
+
 it('keeps an edit in the Session while the message copy is waiting for input qualification', async () => {
   const epoch = deferred<string | null>()
   vi.spyOn(api.sessions, 'readInputEpoch').mockReturnValue(epoch.promise)
