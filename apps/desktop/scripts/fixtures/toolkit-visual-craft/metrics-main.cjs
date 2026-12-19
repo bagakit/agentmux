@@ -52,6 +52,15 @@ app.whenReady().then(async () => {
       if (scene === 'settings') await waitUntil("document.querySelector('.toolkit-settings__network select')?.selectedOptions[0]?.textContent === 'en0'")
       await new Promise(done => setTimeout(done, scene.endsWith('speed') ? 750 : 160))
       await read(frame)
+      if (scene === 'speed' || scene === 'narrow-speed') {
+        assert.equal(await read(`(() => {
+          const plot = document.querySelector('.usage-speed .performance-trend')
+          const end = plot.querySelector('.performance-trend__latest circle:last-child').getBoundingClientRect()
+          const cursor = plot.querySelector('.performance-trend__cursor circle')?.getBoundingClientRect()
+          return Math.abs(end.left + end.width / 2 - plot.getBoundingClientRect().right) < 1
+            && Math.abs(end.width - end.height) < 1 && (!cursor || Math.abs(cursor.width - cursor.height) < 1)
+        })()`), true, 'Session plot reaches the final sample without stretching the markers')
+      }
       if (scene === 'performance') {
         await waitUntil(`(() => {
           const panel = document.querySelector('.performance-popover')
