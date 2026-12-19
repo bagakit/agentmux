@@ -101,12 +101,16 @@ export function useSavedTopic(item: HumanSource, items: Message[], hasEarlier: b
       return { scope, messages, topics }
     })
   }, [scope])
-  // An IPC refresh replaces every object in chat. Keep only the opened topic
-  // for the same saved version until its whole window has been checked.
-  const held = loaded && loaded.scope !== scope && loaded.scope.source === source && lookup && loaded.topics.has(lookup.topicId) &&
-    items.some(row => row.id === selected && row.sequence === lookup.sequence &&
-      (!row.threadId || row.threadId === lookup.topicId)) ? lookup.topicId : undefined
+  // The selected message can move to the next chat page. Keep the lookup
+  // while seeking it, but only show the old topic for the same saved version.
+  const previous = selected && loaded && loaded.scope !== scope && loaded.scope.source === source &&
+    lookup && loaded.topics.has(lookup.topicId) ? lookup : undefined
+  const original = previous && items.find(row => row.id === selected)
+  const seeking = !!previous && !original && hasEarlier
+  const held = previous && original?.sequence === previous.sequence && !original.deleted && !original.retained &&
+    (!original.threadId || original.threadId === previous.topicId) ? previous.topicId : undefined
   const extra = loaded?.scope === scope || held ? loaded : undefined
+  const discard = !!loaded && !seeking && !extra
   const timeline = useMemo(() => readingWindow(items, extra, hasEarlier, anchored, held),
     [items, extra, hasEarlier, anchored, held])
   const reply = selected && timeline.paged.has(selected) ? timeline.byId.get(selected) : undefined
@@ -128,8 +132,11 @@ export function useSavedTopic(item: HumanSource, items: Message[], hasEarlier: b
   const check = !!held || current?.request !== 'earlier'
   const suspended = refreshing && check
   useEffect(() => {
+    // A replacement can use the same topic ID. Retire the old rows before
+    // starting a lookup for the new version.
+    if (discard) remember(undefined)
     if (!topicId || sequence === undefined) {
-      set(undefined)
+      if (!seeking) set(undefined)
       return
     }
     if (!current) {
@@ -170,7 +177,7 @@ export function useSavedTopic(item: HumanSource, items: Message[], hasEarlier: b
       if (active) set({ ...current, request: undefined, ...(extend ? { earlierError: error } : { checkError: error }) })
     })
     return () => { active = false }
-  }, [current, prior, position, check, scope, source, suspended, topicId, sequence, item.canReadRichHistory, receive])
+  }, [current, prior, position, check, scope, source, suspended, seeking, discard, topicId, sequence, item.canReadRichHistory, receive])
   function reload() {
     if (topicId && sequence !== undefined)
       set({ ...current, scope, topicId, sequence, request: 'check' })

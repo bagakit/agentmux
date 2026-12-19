@@ -236,40 +236,47 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
   const threadAnchor = thread.anchor
   const indexed = !!savedTopic.topicId && !!(savedTopic.current || item.canReadRichHistory)
   const checked = !indexed || !!savedTopic.current && !savedTopic.current.busy && !savedTopic.current.error
+  const topicAfter = savedTopic.current?.cursor?.after
   useLayoutEffect(() => () => {
     if (reading.current) memory?.remember(key, { ...reading.current, stream: mainAnchor.current, thread: threadAnchor.current })
   }, [memory, key, mainAnchor, threadAnchor])
 
-  // A fresh first page may no longer contain the old viewport or thread.
-  // Bound automatic local reads as for Find earlier replies, then leave the
-  // original cursor available for the reader to continue manually.
-  const seek = useRef<{ first: Message | undefined; after: number; pages: number } | undefined>(undefined)
-  const [paused, pause] = useState(false)
+  // Seek the selected message in chat, then a displaced reply in its index.
+  // Each cursor gets the same bounded search and a manual continuation.
+  const seek = useRef<{ first: Message | undefined; thread: string | undefined; after: number; pages: number } | undefined>(undefined)
+  const [paused, pause] = useState<'chat' | 'thread'>()
   useEffect(() => {
-    if (hidden || expired || page.busy || page.error || scan.running) return
+    if (hidden || expired || refreshing || page.checking || page.busy || page.error || scan.running) return
     const target = savedTopic.referenceTarget
     const reference = target && threadAnchor.current && (threadAnchor.current.id === target.parentId ||
       threadAnchor.current.id === target.threadId)
     const missingReply = !reference && threadAnchor.current && !active?.rows.some(row => row.id === threadAnchor.current?.id)
-    const pending = mainAnchor.current && !paged.has(mainAnchor.current.id) ||
+    const chat = page.next !== null && (mainAnchor.current && !paged.has(mainAnchor.current.id) ||
       filteredHit.current && !paged.has(filteredHit.current) ||
-      selected && (!active || !indexed && missingReply)
-    if (!pending || page.next === null) {
+      selected && (!active || !indexed && missingReply))
+    const topic = !chat && active && indexed && missingReply ? selected : undefined
+    if (!chat) {
       filteredHit.current = undefined
-      seek.current = undefined
-      pause(false)
       if (selected && !active) select(undefined)
       if (mainAnchor.current && !messages.some(row => row.id === mainAnchor.current?.id)) stream.latest()
+      if (topic && !checked) return
+    }
+    const after = chat ? page.next : topic ? topicAfter : undefined
+    if (after === undefined || after === null) {
+      seek.current = undefined
+      pause(undefined)
       if (missingReply && checked) thread.latest()
       return
     }
     const last = seek.current
-    const pages = last && last.first === page.items[0] ? last.pages : 0
-    if (pages >= threadPageLimit) { pause(true); return }
-    if (pages && last?.after === page.next) return
-    seek.current = { first: page.items[0], after: page.next, pages: pages + 1 }
-    page.more()
-  }, [hidden, expired, page.items, page.next, page.busy, page.error, selected, active, indexed, checked, paged, messages, scan.running, savedTopic.referenceTarget])
+    const pages = last && last.first === page.items[0] && last.thread === topic ? last.pages : 0
+    if (pages >= threadPageLimit) { pause(topic ? 'thread' : 'chat'); return }
+    if (pages && last?.after === after) return
+    seek.current = { first: page.items[0], thread: topic, after, pages: pages + 1 }
+    if (topic) savedTopic.read()
+    else page.more()
+  }, [hidden, expired, refreshing, page.checking, page.items, page.next, page.busy, page.error, selected, active,
+    indexed, checked, topicAfter, paged, messages, scan.running, savedTopic.referenceTarget])
 
   useLayoutEffect(() => {
     if (selected && trigger.current) back.current?.focus({ preventScroll: true })
@@ -280,7 +287,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
   const earlier = page.busy || page.error ? <p className="hi-info" role={page.error ? 'alert' : 'status'}>
     {page.error || 'Reading saved messages…'} <Button onClick={page.retry}>Retry</Button>
   </p> : page.next !== null && <>
-    {paused && <p className="hi-info" role="status">Reading position not found yet. Load earlier messages to continue.</p>}
+    {paused === 'chat' && <p className="hi-info" role="status">Reading position not found yet. Load earlier messages to continue.</p>}
     <button className="hi-earlier hi-link" onClick={page.more}>
       <SemanticIcon name="navigation.up" size={13} aria-hidden="true" />{page.legacy ? 'Load earlier changes' : 'Earlier messages'}
     </button>
@@ -359,6 +366,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, reading
       <div className="hi-thread-log" tabIndex={0} role="region" aria-label="Thread messages" ref={thread.log}
         onScroll={({ currentTarget }) => thread.scroll(currentTarget)}>
         <div>
+          {paused === 'thread' && <p className="hi-info" role="status">Reading position not found yet. Load earlier thread messages to continue.</p>}
           {!page.legacy && <ThreadHistory item={item} lookup={savedTopic} selected={selected}
             stop={scan.stop} refresh={() => { scan.stop(); refresh() }} canBrowse={page.next !== null || !!anchor} />}
           {(!savedTopic.current || savedTopic.current.error || !active.root) && <EarlierReplies page={page} scan={scan} />}
