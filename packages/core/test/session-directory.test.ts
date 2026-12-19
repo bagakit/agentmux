@@ -346,6 +346,40 @@ it.each(['File', 'Memory'] as const)('%s keeps a newer semantic completion when 
   }
 })
 
+it.each(['File', 'Memory'] as const)('%s retains in-turn progress separately from entry and completion after resume', async kind => {
+  const root = await mkdtemp(join(tmpdir(), 'amux-directory-progress-'))
+  const path = join(root, 'sessions.sqlite')
+  const store = kind === 'File' ? new AgentMuxFileAgentSessionStore(path) : new AgentMuxMemoryAgentSessionStore()
+  const client = new AgentMuxClient({ store })
+  try {
+    const { session, at } = priorRunSession(root)
+    const { agentSessionId, hostId, run } = session
+    const entry = at + 1, progress = at + 2
+    const commit = advanceAgentActivityCommit(session.activityCommit, { id: 'started', source: 'native-transcript',
+      createdAt: entry, activityState: { run, state: 'working', stateEnteredAt: entry } })
+    const active = { ...session, activityCommit: { ...commit, latestCommitted: true } }
+    await store.compareAndSwap(null, { ...active, semanticStatus: { source: 'native-transcript', nativeTurnId: 'first',
+      state: 'working', stateEnteredAt: entry, observedAt: progress } })
+    const { registry } = activityOwner(client)
+    await registry.load(hostId)
+    const expected = { retainedTaskActivityAt: progress, retainedTaskCompletedAt: at }
+    expect(client.agentSession(agentSessionId)).toMatchObject(expected)
+    const reservation = await registry.reserveExisting('resume', agentSessionId, run, 'resume-progress')
+    const resumed = await registry.commitLifecycle(reservation, { ...active, run: { runId: 'resumed' },
+      retiredRuns: [...session.retiredRuns, run], updatedAt: session.updatedAt + 1 })
+    const reader = kind === 'File' ? new AgentMuxFileAgentSessionStore(path) : store
+    expect(await reader.readSessionDirectory(hostId)).toMatchObject([expected])
+    expect(resumed?.activityCommit?.latest.activityState).toEqual(commit.latest.activityState)
+    expect(resumed?.semanticStatus).toBeUndefined()
+    expect(client.agentSession(agentSessionId)).not.toHaveProperty('retainedTaskIdle')
+    await registry.load(hostId)
+    expect(client.agentSession(agentSessionId)).toMatchObject(expected)
+  } finally {
+    await client.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it.each(['File', 'Memory'] as const)('%s retains a superseded semantic time through resume without reviving the old state', async kind => {
   const root = await mkdtemp(join(tmpdir(), 'amux-directory-resume-'))
   const path = join(root, 'sessions.sqlite')
