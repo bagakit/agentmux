@@ -1,5 +1,4 @@
 import { useRef, useState } from 'react'
-import { RovingToolbarItem } from '@agentmux/client-ui/components/RovingToolbar'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { OriginalContinuousProgressControl } from '../../../../shared/continuous-progress'
@@ -60,9 +59,8 @@ export function AutomationEntry({ session, source, name, readMessage, disabled }
     'aria-busy': opening, 'aria-description': opening ? 'Opening Automation…' : undefined, onClick: open
   } as const
   return <>
-    {!session && !source ? <RovingToolbarItem asChild>
-      <IconButton {...props} className="window-status-bar__utility-button">{icon}</IconButton>
-    </RovingToolbarItem> : <button type="button" {...props} className={entry} disabled={disabled}
+    {!session && !source ? <IconButton {...props} className="window-status-bar__utility-button">{icon}</IconButton>
+    : <button type="button" {...props} className={entry} disabled={disabled}
       title={disabled ? 'Finish or cancel the selected reference or image before scheduling.' : readMessage ? 'Schedule a copy of this message. Choose a time and keep your draft.' : title}>
       {icon}
     </button>}

@@ -4,6 +4,7 @@ import type { ToolkitToolConfiguration } from '@agentmux/core/control'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { AGENT_OBSERVATION_TOOL_ID, MOBILE_CONNECTION_TOOL_ID, resolveAgentObservationPreferences, resolvePerformancePreferences, resolveMobileConnectionPreferences } from '../../../../shared/toolkit-preferences'
 import { useAppStore } from '../../store'
+import { AutomationEntry } from '../automation/AutomationEntry'
 import { PerformancePanel } from '../performance/PerformancePanel'
 import { ToolkitPopover, type ToolkitPopoverSelection } from '../performance/PerformancePopover'
 import { ToolkitIcon } from './ToolkitIcon'
@@ -69,6 +70,7 @@ export const ToolkitStatusBar = memo(function ToolkitStatusBar() {
   const selection = useMemo(() => ({ selectedToolId, onSelectTool: select }), [selectedToolId, select])
   const host = useRef<HTMLDivElement>(null)
   const measure = useRef<HTMLDivElement>(null)
+  const divider = useRef<HTMLSpanElement>(null)
   const [visibleCount, setVisibleCount] = useState(0)
   const [visibleMetrics, setVisibleMetrics] = useState<readonly string[]>([])
   const overflow = useMemo(() => enabled.slice(visibleCount), [enabled, visibleCount])
@@ -89,27 +91,35 @@ export const ToolkitStatusBar = memo(function ToolkitStatusBar() {
         for (const item of siblings) { available -= item.getBoundingClientRect().width }
         available -= parseFloat(style.paddingLeft || '0') + parseFloat(style.paddingRight || '0')
         available -= (parseFloat(style.columnGap) || 0) * siblings.length
+        available -= (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0)
         if (parent === footer) break
         child = parent
       }
-      const widths = Array.from(metrics.querySelectorAll<HTMLElement>('[data-measure-tool]')).map(item => item.getBoundingClientRect().width)
-      const perfWidth = performance.enabled ? widths.shift() ?? 22 : 0
-      const mobileWidth = mobileConnection.enabled ? widths.shift() ?? 22 : 0
-      const agentWidth = agentObservation ? widths.shift() ?? 22 : 0
-      const builtinWidth = perfWidth + mobileWidth + agentWidth + Math.max(0, Number(performance.enabled) + Number(mobileConnection.enabled) + Number(agentObservation) - 1) * 2
-      const all = builtinWidth + widths.reduce((sum, width) => sum + width + 2, 0)
-      let used = all, count = enabled.length
-      if (all > available && widths.length) {
-        used = builtinWidth + 24
+      // Reserve all built-in actions and the group boundary before fitting any
+      // custom trigger. The overflow button takes one icon slot, including its gap.
+      const gap = parseFloat(getComputedStyle(node).columnGap) || 0
+      const slot = (item: HTMLElement) => item.getBoundingClientRect().width + gap
+      let used = metrics.querySelector<HTMLElement>('[data-measure-builtins]')!.getBoundingClientRect().width
+      const widths = Array.from(metrics.querySelectorAll<HTMLElement>('[data-measure-tool]'), slot)
+      if (divider.current) used += slot(divider.current)
+      let count = enabled.length
+      const all = widths.reduce((sum, width) => sum + width, used)
+      if (all <= available) used = all
+      else if (widths.length) {
+        used += slot(metrics.querySelector<HTMLElement>('[data-measure-overflow]')!)
         count = 0
-        for (const width of widths) { if (used + width + 2 > available) break; used += width + 2; ++count }
+        for (const width of widths) {
+          if (used + width > available) break
+          used += width
+          count++
+        }
       }
       setVisibleCount(count)
       const eligible = new Set(['performance', MOBILE_CONNECTION_TOOL_ID, AGENT_OBSERVATION_TOOL_ID, ...enabled.slice(0, count).map(tool => tool.id)])
       const showing: string[] = []
       for (const group of metrics.querySelectorAll<HTMLElement>('[data-measure-metrics]')) {
         const id = group.dataset.measureMetrics!
-        const width = group.getBoundingClientRect().width + 6
+        const width = group.getBoundingClientRect().width
         if (!eligible.has(id) || used + width > available) continue
         used += width
         showing.push(id)
@@ -121,21 +131,33 @@ export const ToolkitStatusBar = memo(function ToolkitStatusBar() {
     observer.observe(footer)
     observer.observe(metrics)
     const left = footer.querySelector('.window-status-bar__surface-switch')
-    const notices = footer.querySelector('.global-system-notices__trigger')
+    const notices = footer.querySelector('.global-system-notices')
     if (left) observer.observe(left)
     if (notices) observer.observe(notices)
     return () => observer.disconnect()
   }, [enabled, performance.enabled, performance.statusBar, performanceMetrics, mobileConnection.enabled, mobileConnection.statusBar, mobileConnection.showActiveDevices, agentObservation])
   return <div ref={host} className="toolkit-statusbar">
-    <PerformancePanel {...selection} showMetrics={showPerformanceMetrics && visibleMetrics.includes('performance')} />
-    <MobileConnectionToolkit {...selection} showMetrics={showDeviceMetrics && visibleMetrics.includes(MOBILE_CONNECTION_TOOL_ID)} />
-    {agentObservation ? <AgentObservationToolkit {...selection} preferences={observation} showMetrics={visibleMetrics.includes(AGENT_OBSERVATION_TOOL_ID)} /> : null}
-    {enabled.slice(0,visibleCount).map(tool => <UserTool key={tool.id} definition={tool} selection={selection} showMetrics={Boolean(canShowMetric(tool) && visibleMetrics.includes(tool.id))} />)}
-    {visibleCount < enabled.length ? <Overflow tools={overflow} selection={selection} /> : null}
+    <div className="toolkit-statusbar__builtins" role="group" aria-label="Built-in tools">
+      <AutomationEntry />
+      {agentObservation ? <AgentObservationToolkit {...selection} preferences={observation} showMetrics={visibleMetrics.includes(AGENT_OBSERVATION_TOOL_ID)} /> : null}
+      <MobileConnectionToolkit {...selection} showMetrics={showDeviceMetrics && visibleMetrics.includes(MOBILE_CONNECTION_TOOL_ID)} />
+      <PerformancePanel {...selection} showMetrics={showPerformanceMetrics && visibleMetrics.includes('performance')} />
+    </div>
+    {enabled.length > 0 && <>
+      <span className="toolkit-statusbar__divider" ref={divider} aria-hidden="true" />
+      <div className="toolkit-statusbar__custom" role="group" aria-label="Custom tools">
+        {enabled.slice(0, visibleCount).map(tool => <UserTool key={tool.id} definition={tool} selection={selection} showMetrics={Boolean(canShowMetric(tool) && visibleMetrics.includes(tool.id))} />)}
+        {visibleCount < enabled.length ? <Overflow tools={overflow} selection={selection} /> : null}
+      </div>
+    </>}
     {measureStrip ? <div ref={measure} className="toolkit-statusbar__measure" aria-hidden="true" inert>
-      {performance.enabled ? <span className="performance-trigger" data-measure-tool><ThemeObjectPerformanceIcon size={14} />{performance.statusBar === 'label' ? <span>Performance</span> : null}</span> : null}
-      {mobileConnection.enabled ? <span className="performance-trigger" data-measure-tool><ThemeObjectPhoneIcon size={14} />{mobileConnection.statusBar === 'label' ? <span>Phone connection</span> : null}</span> : null}
-      {agentObservation ? <span className="performance-trigger" data-measure-tool><ThemeObjectAgentIcon size={14} /></span> : null}
+      <span className="toolkit-statusbar__builtins" data-measure-builtins>
+        <span className="window-status-bar__utility-button" />
+        {agentObservation ? <span className="performance-trigger"><ThemeObjectAgentIcon size={14} /></span> : null}
+        {mobileConnection.enabled ? <span className="performance-trigger"><ThemeObjectPhoneIcon size={14} />{mobileConnection.statusBar === 'label' ? <span>Phone connection</span> : null}</span> : null}
+        {performance.enabled ? <span className="performance-trigger"><ThemeObjectPerformanceIcon size={14} />{performance.statusBar === 'label' ? <span>Performance</span> : null}</span> : null}
+      </span>
+      <span className="performance-trigger" data-measure-overflow />
       {enabled.map(tool => <span className="performance-trigger" data-measure-tool key={tool.id}><ToolkitIcon icon={tool.icon} size={14} />{tool.statusBar === 'label' ? <span>{tool.name}</span> : null}</span>)}
       {showPerformanceMetrics ? <span data-measure-metrics="performance"><ToolkitStatusMetrics metrics={performanceMetrics} /></span> : null}
       {showDeviceMetrics ? <span data-measure-metrics={MOBILE_CONNECTION_TOOL_ID}><ToolkitStatusMetrics metrics={[{ id: 'devices', label: '', value: null }]} /></span> : null}

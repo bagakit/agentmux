@@ -2,7 +2,6 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useContext, type ReactNode } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { RovingToolbar, RovingToolbarItem } from '@agentmux/client-ui/components/RovingToolbar'
-import { AutomationEntry } from './automation/AutomationEntry'
 import { SettingsNavigation } from './SettingsNavigation'
 import { DocumentationNavigation } from './documentation/DocumentationNavigation'
 
@@ -17,7 +16,6 @@ export function WindowUtilityBar({ toolkit }: {
   return (
     <div className="window-status-bar__utilities">
       <RovingToolbar className="window-status-bar__help-tools" aria-label="Window tools">
-        <AutomationEntry />
         <RovingToolbarItem asChild>
           <IconButton className="window-status-bar__utility-button" aria-label="Keyboard shortcuts"
             data-shortcut-help-open onClick={() => settings.open('keyboard-shortcuts')}>

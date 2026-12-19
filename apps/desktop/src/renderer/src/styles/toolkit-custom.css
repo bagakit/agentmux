@@ -1,6 +1,10 @@
 .toolkit-statusbar { position: relative; display: flex; flex-direction: row-reverse; align-items: center; gap: 2px; min-width: 0; overflow: clip; }
-.toolkit-statusbar__measure { position: absolute; top: 0; left: 0; display: flex; visibility: hidden; pointer-events: none; width: max-content; }
-.toolkit-statusbar__measure .performance-trigger { flex: none; width: max-content; }
+.toolkit-statusbar__builtins, .toolkit-statusbar__custom { display: flex; align-items: center; gap: inherit; min-width: 0; }
+.toolkit-statusbar__custom { flex-direction: row-reverse; flex: none; }
+.toolkit-statusbar__divider { flex: none; width: var(--sp-4); height: 11px; background: linear-gradient(var(--line),var(--line)) center / 1px 100% no-repeat; }
+.toolkit-statusbar__measure { gap: inherit; position: absolute; top: 0; left: 0; display: flex; visibility: hidden; pointer-events: none; width: max-content; }
+.toolkit-statusbar__measure .performance-trigger:has(> span) { flex: none; width: max-content; }
+.toolkit-statusbar__measure [data-measure-metrics] { display: flex; padding-inline-start: var(--sp-2); }
 .toolkit-result { padding-top: var(--sp-2); }
 .toolkit-result__text { margin: 0 0 var(--sp-5); color: var(--text); font: var(--fs-meta)/1.8 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .toolkit-result__empty { margin: var(--sp-3) 0 var(--sp-6); color: var(--text-2); line-height: 1.6; }
