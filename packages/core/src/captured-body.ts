@@ -3,12 +3,19 @@ import { constants, crc32, zstdCompressSync, zstdDecompressSync } from 'node:zli
 import { AgentMuxError } from './errors.js'
 import type { AgentTimelineItem } from './types.js'
 
-// The SQLite storage class identifies the representation. Only tool results
-// outside the input lane can use a frame. Titles and input order remain inline.
+// SQLite's storage class identifies the representation. Keep directory titles,
+// activity evidence and input ordering facts directly readable as JSON.
 // The frame format is bounded independently of future mutation limits. Larger
 // merged records remain ordinary JSON and are accepted on the same write path.
 const maxFrameBytes = 128 * 1024
 const frameOptions = { params: { [constants.ZSTD_c_compressionLevel]: 1 } }
+
+// Only ordinary replies and system context qualify. A notification, input
+// reference or new structured field keeps its original inline representation.
+const messageFields: ReadonlySet<string> = new Set([
+  'id', 'agentSessionId', 'kind', 'source', 'status', 'createdAt', 'updatedAt',
+  'title', 'content', 'contentEligibility', 'eventName'
+] satisfies (keyof AgentTimelineItem)[])
 
 // Bind the exact compressed bytes to their original revision. The streaming
 // decoder alone can return a full payload even with a truncated checksum.
@@ -17,10 +24,12 @@ function checksum(bytes: Uint8Array, revision: string) {
 }
 
 export function encodeCapturedBody(item: AgentTimelineItem, json: string, revision: string): string | Buffer {
-  if (item.kind !== 'tool_call' || item.inputOrigin) return json
+  const message = item.kind === 'assistant_message' || item.kind === 'system_message'
+  if (item.inputOrigin || (!message && item.kind !== 'tool_call')) return json
   const bytes = Buffer.byteLength(json)
   // Don't spend an extra index entry and compression work on a small inline value.
   if (bytes < 2048 || bytes > maxFrameBytes) return json
+  if (message && (!item.content || item.source === 'user' || Object.keys(item).some(key => !messageFields.has(key)))) return json
   try {
     const payload = zstdCompressSync(json, frameOptions)
     if (payload.length + 512 >= bytes) return json
