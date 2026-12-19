@@ -86,8 +86,27 @@ it('observes only the backend and respects caller-owned logging and feature sett
     RUST_LOG: expect.stringContaining('codex_api::responses_websocket_timing=trace') }, config: { 'features.runtime_metrics': true } })
   expect(env).toEqual({ CUSTOM: 'kept' })
   for (const args of [['--disable', 'runtime_metrics'], ['--disable=runtime_metrics'], ['-c', 'features.runtime_metrics=false'],
-    ['--config=features={runtime_metrics=false}']]) expect(codexTimingOptions(args, env)).toBeUndefined()
+    ['--config=features={runtime_metrics=false}'], ['-c', 'features."runtime_metrics" = false'],
+    ['-c', 'features={broken'], ['-c', 'features.runtime_metrics="true"']]) expect(codexTimingOptions(args, env)).toBeUndefined()
   for (const explicit of [{ RUST_LOG: 'warn' }, { LOG_FORMAT: 'plain' }]) expect(codexTimingOptions([], explicit)).toBeUndefined()
+})
+
+it('keeps compatible JSON logs and explicit feature choices eligible for timing', () => {
+  const env = { LOG_FORMAT: 'json', RUST_LOG: 'warn,codex_api::responses_websocket_timing=trace' }
+  for (const args of [['--enable', 'runtime_metrics'], ['-c', 'features.runtime_metrics=true'],
+    ['--config=features={runtime_metrics=true}'], ['-c', 'features={other=false}']]) {
+    expect(codexTimingOptions(args, {})).toBeDefined()
+    expect(codexTimingOptions(args, env)?.env).toEqual(env)
+  }
+  expect(codexTimingOptions([], { LOG_FORMAT: 'json' })?.env.RUST_LOG).toContain('responses_websocket_timing=trace')
+})
+
+it('uses the native target and structured event independently of diagnostic prose and verbosity', async () => {
+  const line = timingLine().replace('TRACE', 'DEBUG').replace('responses websocket timing', 'metrics')
+  const unrelated = line.replace('responsesapi.websocket_timing', 'other')
+  const result = await observe([Buffer.from(unrelated + line)])
+  expect(result.events).toEqual([[codexTimingKey('thread', 'turn', 'response'), 45.5]])
+  expect(result.bytes).toHaveLength(0)
 })
 
 it('separates fragmented native timing from non-UTF8 and redacted preparation output', async () => {

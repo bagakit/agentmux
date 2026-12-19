@@ -145,7 +145,7 @@ it('keeps server timing out of preparation and observes it on the original backe
         scope: 'response', num_engine_calls: 1, engine_iapi_total_ms: 76, sampling_and_stream_total_ms: 51.5
       } } }) }
   }) + '\n'
-  pending = runCodexManaged({ command: 'private-provider', create: {}, serverConfig: [], frontendArgs: [] })
+  pending = runCodexManaged({ command: 'private-provider', create: {}, serverConfig: [], frontendArgs: [], timing: true })
   try {
     await vi.waitFor(() => expect(boundary.handlers).toBeDefined())
     children[0]!.stderr.write(line(true) + 'prepare private-token\n{partial')
