@@ -82,7 +82,7 @@ export async function executeSettingsDerivedActionsControl(request: Request, own
     }
     if (Object.hasOwn(request.changes, 'id')) fail('SETTING_IDENTITY_IMMUTABLE', 'Resource identity cannot be changed.')
     const combined: Record<string, unknown> = { ...existing.value, ...request.changes }
-    for (const field of ['executorId', 'sourceCount', 'allowedExecutorIds', 'skipDerivePage']) {
+    for (const field of ['executorId', 'sourceCount', 'inputConditions', 'allowedExecutorIds', 'skipDerivePage']) {
       if (request.changes[field] === null) delete combined[field]
     }
     const value = parsed(() => parseAgentDerivedActionFields(combined))
