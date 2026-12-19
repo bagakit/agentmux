@@ -14,7 +14,6 @@ afterEach(async () => {
 async function activityFixture() {
   const fixture = await nativeTurnEndFixture()
   cleanups.push(fixture.close)
-  await expect.poll(() => fixture.observers.length).toBeGreaterThan(0)
   const sessions: AgentMuxAgentSession[] = []
   fixture.client.onEvent(event => {
     if (event.type === 'agent-session' && event.session.agentSessionId === agentSessionId) sessions.push(event.session)

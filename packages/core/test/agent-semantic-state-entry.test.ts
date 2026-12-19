@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxFileAgentSessionStore, AgentMuxMemoryAgentSessionStore, loadAgentSessions, normalizeStoredAgentSession, type AgentMuxAgentSessionStore } from '../src/agent-session-store.js'
 import type { AgentMuxAgentSessionRegistry } from '../src/agent-session-registry.js'
@@ -68,7 +69,7 @@ async function harness(initial = session(), store: AgentMuxAgentSessionStore = n
   if (seed) await store.compareAndSwap(null, initial)
   // A state-entry fixture declares its own completed/start protocol. Codex Stop
   // is pre-veto; its real task_complete authority is tested separately.
-  const hook: AgentNativeHookSpecification = { nativeHandle: { sessionIdKeys: ['session_id'] }, rules: [
+  const hook: AgentNativeHookSpecification = { nativeHandle: { sessionIdKeys: ['session_id'] }, nativeTurnIdKeys: ['turn_id'], rules: [
     { events: ['Stop'], state: 'done', lifecycleEvent: 'turn-end' },
     { events: ['UserPromptSubmit'], state: 'working', lifecycleEvent: 'turn-start' },
     { events: ['PostToolUse'], state: 'working', lifecycleEvent: 'tool-use-end' }
@@ -116,9 +117,9 @@ async function harness(initial = session(), store: AgentMuxAgentSessionStore = n
   vi.spyOn(inner.screenEvidence, 'wait').mockResolvedValue(0)
   const events: AgentMuxClientEvent[] = []
   client.onEvent((event) => { events.push(event) })
-  const feed = async (eventName: string, receiptId = `receipt-${events.length}`) => inner.acceptHookEvent({
+  const feed = async (eventName: string, receiptId = `receipt-${events.length}`, nativeTurnId?: string) => inner.acceptHookEvent({
     receiptId, agentSessionId: 'entry-agent', runId: 'entry-run', providerId: 'codex',
-    eventName, payload: { hook_event_name: eventName, session_id: 'native-entry' }
+    eventName, payload: { hook_event_name: eventName, session_id: 'native-entry', ...(nativeTurnId ? { turn_id: nativeTurnId } : {}) }
   }, AbortSignal.timeout(5_000))
   const stored = async () => (await loadAgentSessions(store))[0]!
   return { client, inner, store, writes, events, feed, stored,
@@ -281,6 +282,186 @@ it('a failed typed input leaves unknown idle evidence without claiming working o
   expect(h.client.agentSession('entry-agent').semanticStatus).toEqual({ ...done(), idleEvidenceConsumed: true, currentActivityRevision: 1 })
   expect((await h.stored()).promptCompletionAdmission?.submissionId).toBe('failed-execution')
   expect(h.writes).toEqual([])
+})
+
+it.each(['claim', 'new turn', 'native start'] as const)('rechecks an earlier Hook against a concurrent %s at commit', async later => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(reshapeFixtureEpoch(1))
+  const fixture = await harness()
+  await fixture.feed('Stop', 'original')
+  const original = await fixture.stored()
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const update = fixture.inner.registry.updateWithTimeline.bind(fixture.inner.registry)
+  const commit = vi.spyOn(fixture.inner.registry, 'updateWithTimeline').mockImplementationOnce(async (...args) => {
+    await gate
+    return update(...args)
+  })
+  clock.mockReturnValue(reshapeFixtureEpoch(1, 1))
+  const old = fixture.feed('Stop', 'delayed-original')
+  try {
+    await expect.poll(() => commit.mock.calls.length).toBe(1)
+    clock.mockReturnValue(reshapeFixtureEpoch(1, 2))
+    if (later !== 'native start') await fixture.submit('next-input')
+    if (later !== 'claim') {
+      clock.mockReturnValue(reshapeFixtureEpoch(1, 3))
+      await fixture.feed('UserPromptSubmit', 'next-start', later === 'new turn' ? 'next' : undefined)
+    }
+    const claimed = await fixture.stored()
+    if (later !== 'native start') expect(claimed.promptCompletionAdmission).toMatchObject({ submissionId: 'next-input', acknowledged: true })
+    if (later === 'claim') expect(claimed.semanticStatus?.idleEvidenceConsumed).toBe(true)
+    const count = fixture.events.filter(event => event.type === 'agent-status').length
+    release()
+    await old
+    const after = await fixture.stored()
+    expect(after.semanticStatus).toEqual(claimed.semanticStatus)
+    expect(after.hookReceipt).toEqual(claimed.hookReceipt)
+    expect(after.terminalPromptReadiness).toEqual(claimed.terminalPromptReadiness)
+    expect(after.promptCompletionAdmission).toEqual(claimed.promptCompletionAdmission)
+    expect(after.activityCommit).toEqual(claimed.activityCommit)
+    expect(fixture.events.filter(event => event.type === 'agent-status')).toHaveLength(count)
+    expect(fixture.client.agentSession('entry-agent')).not.toHaveProperty('retainedTaskIdle')
+    expect((await fixture.client.statusAgent('entry-agent')).observation.semantic).toBe(later === 'claim' ? 'unknown' : 'active')
+    const completed = original.semanticStatus!.stateEnteredAt
+    expect(await fixture.client.sessionDirectory('local')).toMatchObject([{ retainedTaskCompletedAt: completed }])
+    const records = (await fixture.client.sessionTimeline('entry-agent')).items
+    expect(records.filter(item => item.activityState && 'state' in item.activityState && item.activityState.state === 'done')).toHaveLength(1)
+    clock.mockReturnValue(reshapeFixtureEpoch(1, 4))
+    await fixture.feed('Stop', 'next-end', 'next')
+    expect(fixture.client.agentSession('entry-agent')).toMatchObject({ retainedTaskIdle: true,
+      semanticStatus: { state: 'done', nativeTurnId: 'next', stateEnteredAt: Date.now() } })
+    expect(fixture.writes.map(input => input.data)).toEqual(later === 'native start' ? [] : ['\u001b[200~hello\u001b[201~', '\r'])
+  } finally {
+    release()
+    await old
+  }
+})
+
+it.each(['receipt', 'turn'])('keeps consumed idle sealed against a duplicate identified by %s', async identity => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(reshapeFixtureEpoch(1))
+  const fixture = await harness()
+  const turn = identity === 'turn' ? 'previous' : undefined
+  await fixture.feed('Stop', 'first', turn)
+  clock.mockReturnValue(reshapeFixtureEpoch(1, 1))
+  await fixture.feed('Stop', 'duplicate', turn)
+  clock.mockReturnValue(reshapeFixtureEpoch(1, 2))
+  await fixture.submit('next-input')
+  const consumed = await fixture.stored()
+  expect(consumed.semanticStatus?.idleEvidenceConsumed).toBe(true)
+  clock.mockReturnValue(reshapeFixtureEpoch(1, 3))
+  await fixture.feed('Stop', identity === 'receipt' ? 'duplicate' : 'different-receipt', turn)
+  const after = await fixture.stored()
+  expect(after.semanticStatus).toEqual(consumed.semanticStatus)
+  expect(after.terminalPromptReadiness).toEqual(consumed.terminalPromptReadiness)
+  expect(after.activityCommit).toEqual(consumed.activityCommit)
+  clock.mockReturnValue(reshapeFixtureEpoch(1, 4))
+  await fixture.feed('Stop', 'new-end', 'next')
+  expect((await fixture.stored()).semanticStatus).toMatchObject({ nativeTurnId: 'next', stateEnteredAt: Date.now() })
+  clock.mockReturnValue(reshapeFixtureEpoch(1, 5))
+  await fixture.feed('Stop', 'third-end', 'third')
+  expect((await fixture.stored()).semanticStatus).toMatchObject({ nativeTurnId: 'third', stateEnteredAt: Date.now() })
+})
+
+it('keeps a genuine direct completion that arrives before its own input ACK', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(reshapeFixtureEpoch(1))
+  const fixture = await harness()
+  await fixture.feed('Stop', 'first', 'previous')
+  clock.mockReturnValue(reshapeFixtureEpoch(1, 1))
+  fixture.beforeAck(async () => {
+    if (fixture.writes.length !== 2) return
+    clock.mockReturnValue(reshapeFixtureEpoch(1, 2))
+    await fixture.feed('Stop', 'second', 'next')
+  })
+  await fixture.submit('next-input')
+  const saved = await fixture.stored()
+  expect(saved.promptCompletionAdmission).toMatchObject({ acknowledged: true, submissionId: 'next-input' })
+  expect(saved.semanticStatus).toMatchObject({ state: 'done', nativeTurnId: 'next', stateEnteredAt: reshapeFixtureEpoch(1, 2) })
+  expect(saved.semanticStatus?.idleEvidenceConsumed).toBeUndefined()
+  expect(fixture.client.agentSession('entry-agent').retainedTaskIdle).toBe(true)
+  expect(fixture.writes).toHaveLength(2)
+})
+
+it('checks the exact captured receipt before accepting a same-state end outside the retained window', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(reshapeFixtureEpoch(1))
+  const fixture = await harness()
+  for (const [index, turn] of ['first', 'second', 'third'].entries()) {
+    clock.mockReturnValue(reshapeFixtureEpoch(1, index * 2))
+    await fixture.feed('UserPromptSubmit', `start-${turn}`)
+    clock.mockReturnValue(reshapeFixtureEpoch(1, index * 2 + 1))
+    await fixture.feed('Stop', turn)
+  }
+  const current = await fixture.stored()
+  const lookup = vi.spyOn(fixture.store, 'hasCapturedActivity')
+  const scan = vi.spyOn(fixture.store, 'loadTimeline')
+  clock.mockReturnValue(reshapeFixtureEpoch(1, 6))
+  await fixture.feed('Stop', 'first')
+  expect((await fixture.stored()).semanticStatus).toEqual(current.semanticStatus)
+  expect(lookup).toHaveBeenCalledTimes(1)
+  expect(scan).not.toHaveBeenCalled()
+})
+
+it('rechecks the same Run after another owner commits a new input claim', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(reshapeFixtureEpoch(1))
+  const sender = await harness()
+  await sender.feed('Stop', 'first')
+  const delayed = await harness(session(), sender.store, false)
+  const scan = vi.spyOn(delayed.inner.registry, 'load')
+  clock.mockReturnValue(reshapeFixtureEpoch(1, 1))
+  await sender.submit('next-input')
+  const consumed = await sender.stored()
+  expect(consumed.semanticStatus?.idleEvidenceConsumed).toBe(true)
+  expect(delayed.client.agentSession('entry-agent').retainedTaskIdle).toBe(true)
+  clock.mockReturnValue(reshapeFixtureEpoch(1, 2))
+  await delayed.feed('Stop', 'late-original')
+  const after = await delayed.stored()
+  expect(after.semanticStatus).toEqual(consumed.semanticStatus)
+  expect(after.promptCompletionAdmission).toEqual(consumed.promptCompletionAdmission)
+  expect(after.terminalPromptReadiness).toEqual(consumed.terminalPromptReadiness)
+  expect(delayed.client.agentSession('entry-agent')).not.toHaveProperty('retainedTaskIdle')
+  expect(scan).not.toHaveBeenCalled()
+  expect(delayed.writes).toEqual([])
+})
+
+it.each([true, false])('deduplicates a displaced completion during a history write failure with typed input %s', async typed => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(reshapeFixtureEpoch(1))
+  const root = await mkdtemp(join(tmpdir(), 'agent-activity-'))
+  directories.push(root)
+  const file = join(root, 'sessions.sqlite')
+  const fixture = await harness(session(), new AgentMuxFileAgentSessionStore(file))
+  const database = new DatabaseSync(file)
+  try {
+    database.exec(`CREATE TRIGGER fail_activity BEFORE INSERT ON captured_record_versions
+      WHEN instr(NEW.record_id, 'activity-state') > 0 BEGIN SELECT RAISE(ABORT, 'failed activity append'); END`)
+    await fixture.feed('UserPromptSubmit', 'first-working')
+    clock.mockReturnValue(reshapeFixtureEpoch(1, 1))
+    await fixture.feed('Stop', 'missing-end')
+    const first = (await fixture.stored()).activityCommit!.latest
+    clock.mockReturnValue(reshapeFixtureEpoch(1, 2))
+    if (typed) await fixture.submit('next-input')
+    clock.mockReturnValue(reshapeFixtureEpoch(1, 3))
+    await fixture.feed('UserPromptSubmit', 'next-working')
+    if (!typed) await fixture.inner.persistActivityBoundary(await fixture.stored(), 'lost', Date.now())
+    const latest = await fixture.stored()
+    expect(latest.activityCommit?.pending).toBeDefined()
+    expect(latest.activityCommit?.pending?.id).not.toBe(first.id)
+    expect(latest.activityCommit?.latestCommitted).toBe(false)
+    expect(latest.activityCommit?.priorTasks?.map(item => item.id)).toContain(first.id)
+    expect(fixture.events).toContainEqual(expect.objectContaining({ type: 'agent-error', code: 'AGENT_WORK_HISTORY_PERSIST_FAILED' }))
+    database.exec('DROP TRIGGER fail_activity')
+    expect(await fixture.store.hasCapturedActivity('entry-agent', first.id)).toBe(false)
+    clock.mockReturnValue(reshapeFixtureEpoch(1, 4))
+    await fixture.feed('Stop', 'missing-end')
+    const recovered = await fixture.stored()
+    expect(recovered.semanticStatus).toEqual(latest.semanticStatus)
+    expect(recovered.hookReceipt).toEqual(latest.hookReceipt)
+    expect(recovered.activityCommit?.latestCommitted).toBe(true)
+    expect(await fixture.store.hasCapturedActivity('entry-agent', first.id)).toBe(false)
+    expect(await fixture.client.sessionDirectory('local')).toMatchObject([{ retainedTaskCompletedAt: first.createdAt }])
+    expect((await fixture.client.sessionTimeline('entry-agent')).items.filter(item => item.activityState).map(item => item.id))
+      .toEqual([latest.activityCommit!.pending!.id, latest.activityCommit!.latest.id])
+    clock.mockReturnValue(reshapeFixtureEpoch(1, 5))
+    await fixture.feed('Stop', 'genuine-end')
+    expect((await fixture.stored()).semanticStatus?.stateEnteredAt).toBe(Date.now())
+  } finally { database.close() }
 })
 
 it.each([
