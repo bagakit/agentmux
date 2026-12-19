@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { matchesMessage } from '../src/renderer/src/components/human-context/MessageSearch'
 import { expect, it, vi } from 'vitest'
-import { createConversationReader } from '@agentmux/client-ui/components/AgentMarkdown'
+import { createConversationReader } from '@agentmux/client-ui/components/ConversationParts'
 import * as terminalLinks from '@agentmux/client-ui/terminal-path-link'
 import { feishuMessageParts } from '../../../packages/connectors/src/human/feishu-content'
 import { feishuReplyCard } from '../../../packages/connectors/src/adapters/feishu/reply-card'

@@ -5,7 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { markdownReadingGrammar } from '../src/lib/markdown-source.js'
 
-import { AgentMarkdown, ConversationFormattedText, ConversationParts, createConversationReader, readConversationMarkdown } from '../src/components/AgentMarkdown.js'
+import { AgentMarkdown, ConversationFormattedText, readConversationMarkdown } from '../src/components/AgentMarkdown.js'
+import { ConversationParts, createConversationReader } from '../src/components/ConversationParts.js'
 import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
 
 let root: Root, container: HTMLDivElement
@@ -144,7 +145,7 @@ it('reveals a match inside nested sections and restores the original fold withou
   const title = (text:string, size:number) => ({kind:'text' as const,text,style:{role:'title' as const},disclosure:{size,expanded:false}})
   const reading = read([title('Launch',4),title('Files',2),{kind:'text',text:'请看'},
     {kind:'file',resourceId:'doc',name:'报告.pdf'},{kind:'image',resourceId:'photo'},
-    title('Other',1),{kind:'text',text:'Unrelated'}])
+    title('Other',1),{kind:'link',text:'Unrelated',href:'https://example.org/other-report'}])
   const display = (term:string) => render(<ConversationParts reading={reading} term={term}
     openLink={vi.fn()} renderResource={(part,label)=><span data-resource={part.resourceId}>{label}</span>} />)
   const states = () => Array.from(container.querySelectorAll('details'), panel => panel.open)
@@ -159,6 +160,9 @@ it('reveals a match inside nested sections and restores the original fold withou
   expect(container.querySelector('[data-resource="photo"] mark')?.textContent).toBe('[image]')
   await display('')
   expect(states()).toEqual([false,false,false])
+  await display('other-report')
+  expect(states()).toEqual([false,false,true])
+  await display('')
   await act(async () => container.querySelector('summary')!.click())
   expect(states()).toEqual([true,false,false])
   await display('Unrelated')
