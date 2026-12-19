@@ -341,6 +341,43 @@ it('uses an available name instead of a person id and never infers a name from n
   expect(styled).toEqual([text('Owner Morgan\nOwner '),mention('Jules'),text('\n'),mention('@ou_peer')])
 })
 
+it('reads only the named people in list order from inline labels and matching card attachments', () => {
+  const people = {tag:'person_list',property:{persons:[
+    {id:'ou_owner'}, {id:'private-missing'}, {user_name:'Lin'}, {content:'Morgan'},
+    {id:'ou_owner',name:'Local'}, {id:'@_user_1'}, {id:'ou_owner'}
+  ]}}
+  const {event,styled} = read({
+    json_attachment:{persons:{
+      ou_owner:{content:'Ari',person_id:'private-person',avatar_key:'img_avatar'},
+      ou_other:{content:'private-other'}
+    }},
+    newBody:{elements:[{tag:'column_set',property:{columns:[{tag:'column',property:{elements:[
+      {tag:'markdown',property:{elements:[plain('Owners '),people,plain('.')]}}
+    ]}}]}}]},body:{elements:[{tag:'img',img_key:'img_old'}]}
+  })
+  const names = ['Ari','Lin','Morgan','Local','@Taylor','Ari']
+  expect(styled).toEqual([text('Owners '),...names.flatMap((name,index) => index ? [text(', '),mention(name)] : [mention(name)]),text('.')])
+  for (const rich of [true,false]) expect(feishuMessageParts(event,rich)).toEqual([text('Owners '+names.join(', ')+'.')])
+  expect(event.resources).toBeUndefined()
+})
+
+it('selects a people-only translation by readable names without probing unrelated people or avatars', () => {
+  expect(read({i18n_elements:{
+    zh_cn:[{tag:'person_list',persons:[{id:'missing'},{name:'&nbsp;'}]}],en_us:[{tag:'person_list',persons:[{name:'Sam'}]}]
+  }}).styled).toEqual([mention('Sam')])
+  for (const count of [1,500]) {
+    let reads = 0
+    const persons: Record<string, unknown> = Object.fromEntries(Array.from({length:count},(_,index) =>
+      ['other_'+index,{get content() { reads++; return 'Other' }}]))
+    persons.owner = {content:'Ari',get avatar_key() { reads++; return 'img_private' }}
+    const card = {json_attachment:{persons},i18n_elements:{
+      zh_cn:[{tag:'person_list',persons:[{id:'owner'}]}], en_us:[{tag:'img',img_key:'img_other'}]
+    }}
+    expect([...feishuResources('card',card)]).toEqual([])
+    expect(reads).toBe(0)
+  }
+})
+
 it('keeps native color and exact placeholders on plain runs, preserving mixed Markdown as one source', () => {
   const color = '<font color="red">Urgent</font>'
   const at = '<at id="@_user_1"></at>'
