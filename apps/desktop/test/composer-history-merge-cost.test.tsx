@@ -3,7 +3,9 @@ import { act } from 'react'
 import { useAgentInputHistory, type InputHistoryRead } from '@agentmux/client-ui/use-agent-input-history'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { AgentSessionHistoryReadPage, AgentSessionUserMessage, AgentTimelineItem, AgentTimelineSnapshot } from '@agentmux/core'
+import { AgentMuxClient } from '../../../packages/core/src/client'
 import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
+import { deferred } from './helpers/deferred'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
@@ -109,7 +111,7 @@ async function search(value: string) {
 }
 
 beforeEach(() => {
-  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
   vi.spyOn(api.conversation, 'readAgentConversation')
   vi.spyOn(api.sessions, 'readHistory').mockImplementation(async (reference, input) => page(reference, input.source))
@@ -258,6 +260,255 @@ it.each(['closed', 'search'] as const)('continues keyboard recall across origina
     expect(panel().textContent).toContain('Mercury match')
     expect(panel().textContent).not.toContain('Original item')
   }
+})
+
+type HistorySource = 'captured' | 'native'
+function recallPage(reference: { hostId: string; agentSessionId: string }, kind: HistorySource, positions: number[], cursor?: string) {
+  const messages = positions.map((position): AgentSessionUserMessage => {
+    const rawId = `original-${position}`, content = `Input ${position}`
+    const recordedAt = _historyFixtureEpoch(0, position)
+    return kind === 'captured' ? { ...queryMessage(rawId, content), recordedAt }
+      : { id: `native:${rawId}`, rawId, agentSessionId: sid, author: { kind: 'unknown' }, recordedAt,
+        content, contentParts: [{ kind: 'text', text: content }], source: { kind, ...source, recordId: rawId } }
+  })
+  const result = page(reference, kind, messages)
+  return cursor ? { ...result, scan: { examined: 200, complete: false }, nextCursor: cursor } : result
+}
+
+async function prepareRecall(searching: boolean) {
+  useAppStore.setState({ timelines: {} })
+  await render(0, true)
+  if (searching) {
+    await openInputs()
+    await search('Mercury')
+    vi.mocked(api.sessions.readHistory).mockClear()
+  }
+  await act(async () => { editor().focus() })
+}
+
+it.each(['captured', 'native'] as const)('reopens the cancelled %s head while the other original source has a cursor', async delayed => {
+  const pending = deferred<void>()
+  const searching = delayed === 'native'
+  let armed = false, attempts = 0
+  const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
+    if (!armed) return page(reference, input.source, input.query && input.source === 'captured' ? [queryMessage('match', 'Mercury match')] : [])
+    if (input.source !== delayed) return recallPage(reference, input.source, input.cursor ? [1] : [], input.cursor ? undefined : 'earlier')
+    if (++attempts === 1) {
+      await pending.promise
+      return recallPage(reference, input.source, [9])
+    }
+    return recallPage(reference, input.source, [2])
+  })
+  await prepareRecall(searching)
+  armed = true
+  await arrow('ArrowUp')
+  const first = reads.mock.calls.find(([, input]) => input.source === delayed)!
+  await arrow('ArrowDown')
+  expect(first[2]?.signal?.aborted).toBe(true)
+  await arrow('ArrowUp')
+  await act(async () => pending.resolve())
+  expect(dom.editorText()).toBe('Input 2')
+  await arrow('ArrowUp')
+  expect(dom.editorText()).toBe('Input 1')
+  expect(reads.mock.calls.filter(([, input]) => !input.cursor).map(([, input]) => input.source)).toEqual(['captured', 'native', delayed])
+  expect(reads.mock.calls.every(([, input]) => input.query === '')).toBe(true)
+  await arrow('ArrowDown')
+  await arrow('ArrowDown')
+  expect(dom.editorText()).toBe(draft)
+  if (searching) expect(panel().textContent).toContain('Mercury match')
+})
+
+it.each(['captured', 'native'] as const)('merges interleaved pages before crossing the %s boundary and restores the frozen draft', async leading => {
+  const searching = leading === 'native'
+  const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
+    if (input.query) return page(reference, input.source, input.source === 'captured' ? [queryMessage('match', 'Mercury match')] : [])
+    if (input.source === leading) return input.cursor ? recallPage(reference, input.source, [3, 2])
+      : recallPage(reference, input.source, [5, 4], 'middle')
+    return input.cursor ? recallPage(reference, input.source, [0]) : recallPage(reference, input.source, [6, 1], 'last')
+  })
+  await prepareRecall(searching)
+  for (const position of [6, 5, 4, 3, 2, 1, 0]) {
+    await arrow('ArrowUp')
+    expect(dom.editorText()).toBe(`Input ${position}`)
+    expect(reads).toHaveBeenCalledTimes(position >= 4 ? 2 : position === 0 ? 4 : 3)
+    expect(dom.draft(sid)).toBe(draft)
+  }
+  expect(reads.mock.calls.map(([, input]) => [input.query, input.cursor])).toEqual([
+    ['', undefined], ['', undefined], ['', 'middle'], ['', 'last']
+  ])
+  for (const text of ['Input 1', 'Input 2', 'Input 3', 'Input 4', 'Input 5', 'Input 6', draft]) {
+    await arrow('ArrowDown')
+    expect(dom.editorText()).toBe(text)
+  }
+  if (searching) {
+    expect(panel().textContent).toContain('Mercury match')
+    expect(panel().textContent).not.toContain('Input 3')
+  }
+})
+
+it.each(['captured', 'native'] as const)('renews only the expired %s cursor and skips the refreshed head already passed', async expired => {
+  let heads = 0, armed = false
+  const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
+    if (!armed) return page(reference, input.source, input.query && input.source === 'captured' ? [queryMessage('match', 'Mercury match')] : [])
+    if (input.source !== expired) return page(reference, input.source)
+    if (input.cursor === 'expired') throw Object.assign(new Error('Original read is no longer retained'), { code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+    if (input.cursor === 'fresh') return recallPage(reference, input.source, [1])
+    return ++heads === 1 ? recallPage(reference, input.source, [2], 'expired') : recallPage(reference, input.source, [3, 2], 'fresh')
+  })
+  await prepareRecall(expired === 'native')
+  armed = true
+  await arrow('ArrowUp')
+  expect(dom.editorText()).toBe('Input 2')
+  await arrow('ArrowUp')
+  expect(dom.editorText()).toBe('Input 1')
+  expect(reads.mock.calls.map(([, input]) => [input.source, input.query, input.cursor])).toEqual([
+    ['captured', '', undefined], ['native', '', undefined], [expired, '', 'expired'], [expired, '', undefined], [expired, '', 'fresh']
+  ])
+  await arrow('ArrowDown')
+  expect(dom.editorText()).toBe('Input 2')
+  await arrow('ArrowDown')
+  expect(dom.editorText()).toBe(draft)
+  if (expired === 'native') expect(panel().textContent).toContain('Mercury match')
+})
+
+it('recovers keyboard recall when a new Core reader lacks the original query window', async () => {
+  const fixture = await nativeHistoryFixture('claude', jsonl(['Older', 'Latest'].map(content => ({
+    type: 'user', uuid: content, sessionId: 'native-main', message: { role: 'user', content }
+  }))), { agentSessionId: sid })
+  const replacement = fixture.createClient(() => new AgentMuxClient({ store: fixture.store }))
+  onTestFinished(async () => {
+    try { await replacement.dispose() }
+    finally { await fixture.close() }
+  })
+  let reader = fixture.client
+  const reads = vi.mocked(api.sessions.readHistory).mockImplementation((ref, input, options) =>
+    reader.readAgentSessionHistory({ ...ref, ...input, limit: 1 }, options))
+  let settled = 0
+  async function recall(expected: string) {
+    await arrow('ArrowUp')
+    while (settled < reads.mock.results.length) {
+      const batch = reads.mock.results.slice(settled)
+      settled += batch.length
+      await act(async () => { await Promise.allSettled(batch.map(result => result.value)) })
+    }
+    expect(dom.editorText()).toBe(expected)
+  }
+  await prepareRecall(false)
+  await recall('Latest')
+  reader = replacement
+  await recall('Older')
+  const native = reads.mock.calls.flatMap(([, input], i) => input.source === 'native' ? [reads.mock.results[i]!.value] : [])
+  expect(native).toHaveLength(4)
+  await expect(native[1]).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+  expect((await native[2]).nextCursor).not.toBe((await native[0]).nextCursor)
+  expect(reads).toHaveBeenCalledTimes(5)
+  await arrow('ArrowDown')
+  expect(dom.editorText()).toBe('Latest')
+  await arrow('ArrowDown')
+  expect(dom.editorText()).toBe(draft)
+  expect(fixture.controls.every(call => !call.mock.calls.length)).toBe(true)
+})
+
+it.each(['closed', 'search'] as const)('keeps a replacement native source out of the original browse after its cursor expires with mailbox %s', async mode => {
+  let heads = 0, armed = false
+  const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
+    if (!armed || input.source === 'captured') return page(reference, input.source)
+    if (input.cursor) throw Object.assign(new Error('Original read expired'), { code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+    if (++heads === 1) return recallPage(reference, input.source, [2], 'expired')
+    const nativeSource = { ...source, nativeSessionId: 'replacement' }
+    const replacement = recallPage(reference, input.source, [1])
+    return { ...replacement, nativeSource, userMessages: replacement.userMessages!.map(message => ({
+      ...message, id: 'native:replacement', source: { kind: 'native' as const, ...nativeSource, recordId: message.rawId }
+    })) }
+  })
+  await prepareRecall(mode === 'search')
+  armed = true
+  await arrow('ArrowUp')
+  await arrow('ArrowUp')
+  expect(reads).toHaveBeenCalledTimes(4)
+  expect(dom.editorText()).toBe('Input 2')
+  await arrow('ArrowUp')
+  expect(heads).toBe(3)
+  expect(reads).toHaveBeenCalledTimes(5)
+  expect(dom.editorText()).toBe('Input 2')
+  await arrow('ArrowDown')
+  expect(dom.editorText()).toBe(draft)
+})
+
+it('reaches the first original input past empty scans on one key and stops on that page', async () => {
+  const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
+    if (input.source !== 'native') return page(reference, input.source)
+    const offset = Number(input.cursor ?? 0)
+    return recallPage(reference, input.source, offset === 6 ? [1] : [], String(offset + 1))
+  })
+  await prepareRecall(false)
+  const cursors = () => reads.mock.calls.filter(([, input]) => input.source === 'native').map(([, input]) => input.cursor)
+  await arrow('ArrowUp')
+  expect(cursors()).toEqual([undefined, '1', '2', '3', '4', '5', '6'])
+  expect(dom.editorText()).toBe('Input 1')
+  await arrow('ArrowDown')
+  expect(dom.editorText()).toBe(draft)
+})
+
+it('yields on a repeated cursor and lets the next key resume with the original source', async () => {
+  let attempts = 0
+  vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
+    if (input.source === 'native') return page(reference, input.source)
+    if (input.cursor && ++attempts === 2) return recallPage(reference, input.source, [1])
+    return recallPage(reference, input.source, [], 'same')
+  })
+  await prepareRecall(false)
+  await arrow('ArrowUp')
+  expect(attempts).toBe(1)
+  expect(dom.editorText()).toBe(draft)
+  await arrow('ArrowUp')
+  expect(dom.editorText()).toBe('Input 1')
+  await arrow('ArrowDown')
+  expect(dom.editorText()).toBe(draft)
+})
+
+it('retries a temporary continuation failure on the exact cursor without restarting the original read', async () => {
+  let attempts = 0
+  const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
+    if (input.source === 'captured') return page(reference, input.source)
+    if (!input.cursor) return recallPage(reference, input.source, [2], 'earlier')
+    if (++attempts === 1) throw Object.assign(new Error('Original read is no longer retained'), { code: 'CONTROL_UNAVAILABLE' })
+    return recallPage(reference, input.source, [1])
+  })
+  await prepareRecall(false)
+  await arrow('ArrowUp')
+  await arrow('ArrowUp')
+  expect(dom.editorText()).toBe('Input 2')
+  expect(attempts).toBe(1)
+  await arrow('ArrowUp')
+  expect(dom.editorText()).toBe('Input 1')
+  expect(reads.mock.calls.map(([, input]) => input.cursor)).toEqual([undefined, undefined, 'earlier', 'earlier'])
+  expect(dom.draft(sid)).toBe(draft)
+})
+
+it('cancels a renewing head on an edit without admitting its late page or restarting the other source', async () => {
+  const release = deferred<void>()
+  let heads = 0
+  const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
+    if (input.source === 'native') return page(reference, input.source)
+    if (input.cursor) throw Object.assign(new Error('Original read expired'), { code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+    if (++heads === 1) return recallPage(reference, input.source, [2], 'expired')
+    await release.promise
+    return recallPage(reference, input.source, [2, 1])
+  })
+  await prepareRecall(false)
+  await arrow('ArrowUp')
+  await arrow('ArrowUp')
+  expect(reads.mock.calls.map(([, input]) => [input.source, input.cursor])).toEqual([
+    ['captured', undefined], ['native', undefined], ['captured', 'expired'], ['captured', undefined]
+  ])
+  await act(async () => { editor().editor.commands.insertContent('!') })
+  const authored = dom.draft(sid)
+  expect(authored).toContain('!')
+  expect(reads.mock.calls.at(-1)![2]?.signal?.aborted).toBe(true)
+  await act(async () => release.resolve())
+  expect(dom.editorText()).toBe(authored)
+  expect(dom.draft(sid)).toBe(authored)
 })
 
 it.each(['accept', 'edit', 'blur', 'down'] as const)('continues keyboard recall past empty scans and handles %s during the older read', async action => {
@@ -663,7 +914,7 @@ it('reuses the original queue projection across hidden output and refreshes orig
   expect(label(editableId)).toBe('发送中')
   await act(async () => useAppStore.setState({ agentSteerInFlight: {}, agentSteerInFlightPhase: {} }))
   await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: session.control.hostId, event: {
-    type: 'process-state', agentSessionId: sid, run: session.control.run, state: 'exited',
+    type: 'process-state', agentSessionId: sid, run: session.control.run, state: 'exited', pid: null,
     evidence: { source: 'run-process', observedAt: 100 }
   } }))
   expect(label(editableId)).toBe('原 Run 不可投递，投递详情')

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import type { Editor } from '@tiptap/core'
-import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
+import { afterEach, assert, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
 import { createMoteApp, moteClick, moteType, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
 import { defaultAgent, defaultTab, customAgent, customTab, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
 import { useAppStore } from '../src/renderer/src/store'
@@ -54,7 +54,10 @@ beforeEach(async () => {
  vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
  vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
  thread = vi.spyOn(api.moteDialogue, 'submitInput').mockResolvedValue({ input: null, route: null, record: null })
- submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (control, _body, id) => promptCarrierWaiting(control.agentSessionId, control.run.runId, id))
+ submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (control, _body, id) => {
+  assert(control.kind === 'agent')
+  return promptCarrierWaiting(control.agentSessionId, control.run.runId, id)
+ })
 })
 afterEach(async () => {
  release()
@@ -244,7 +247,7 @@ it('actual Main history recall edits and restores only the Mote draft, keeping t
  // A previous Main may have left a frozen history page on the same logical Mote draft.
  await act(async () => {
   const state = useAppStore.getState()
-  state.recallAgentComposerHistory(customAgent.id, 'older', 'Keep Mote stash', ['Other Main private entry'], key, 'other-page')
+  state.recallAgentComposerHistory(customAgent.id, 'older', 'Keep Mote stash', ['Other Main private entry'], key, { native: 'other-page' })
   state.recordAgentComposerHistory(defaultAgent.id, 'Earlier Main query')
  })
  expect(original.editor.getText()).toBe('Keep Mote stash')
@@ -328,7 +331,10 @@ it('an attachment chosen before close cannot write into the later reopened Mote 
 
 
 it('explicit member and Main sends are independent operations on the same Session', async () => {
- submit.mockImplementation(async (control, body, id) => promptCarrierTerminal(control.agentSessionId, control.run.runId, id, body))
+ submit.mockImplementation(async (control, body, id) => {
+  assert(control.kind === 'agent')
+  return promptCarrierTerminal(control.agentSessionId, control.run.runId, id, body)
+ })
  await openReading(); await moteType(editor(), 'Keep the logical Mote draft'); await land()
  const key = draftKey()
  await act(async () => requestAgentConversationFloatingOpen(defaultAgent.id, 'local'))
