@@ -8,7 +8,7 @@ import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
 import { focusRecipients, queueFocusQuery, selectFocusAgent } from '../src/renderer/src/lib/focus-selection'
 import { createAgentDirectorySelector } from '../src/renderer/src/lib/agent-directory'
 import { useAppStore } from '../src/renderer/src/store'
-import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { installFocusDirectorySource } from './helpers/focus-agent-directory-source'
 
 const dom = composerDOM()
@@ -61,7 +61,7 @@ it('retains reference-only rows with a reason while allowing a bound local sessi
   const local = rows().find(row => row.textContent?.includes('Local task'))!
   expect(local.disabled).toBe(false)
   await act(async () => local.click())
-  expect(pick).toHaveBeenCalledExactlyOnceWith({ hostId: 'local', sessionId: 'same', presentationSessionId: 'same' })
+  expect(pick).toHaveBeenCalledExactlyOnceWith({ hostId: 'local', sessionId: 'same', presentationSessionId: 'same', runtimeId: 'space-runtime' })
 })
 
 it('excludes the exact source, retains a different Host, and explains action and identity restrictions', async () => {
@@ -124,6 +124,10 @@ it('keeps ordinary routes separate from mounted access and counts each known Run
   expect(selection.get('first-agent-1')!.source).toBeUndefined()
   expect(selection.get('unconfirmed-agent-1')!.runtimeId).toBeUndefined()
   expect(focusRecipients(selection).map(item => item.contextId)).toEqual(['first-agent-1', 'peer-agent-1', 'unconfirmed-agent-1', 'alias-second'])
+  useAppStore.setState({ hostTransports: { unconfirmed: transport('same') } })
+  const confirmed = focusRecipients(selection)
+  expect(confirmed.map(item => item.contextId)).toEqual(['first-agent-1', 'peer-agent-1', 'alias-second'])
+  expect(confirmed[0]).toBe(selection.get('first-agent-1'))
 })
 
 it('excludes same-Runtime aliases in the open and closed picker and rechecks a previously selected target before handoff', async () => {
@@ -168,8 +172,39 @@ it('does not queue a selected query on a different confirmed Runtime that reused
   const submit = () => queueFocusQuery([selected], 'Read this.', [], vi.fn()).get(selected)
   useAppStore.setState({ hostTransports: { route: transport('replacement') } })
   expect(submit()).toBe('Not queued')
+  useAppStore.setState({ hostTransports: {} })
+  expect(submit()).toBe('Not queued')
   expect(send).not.toHaveBeenCalled()
   useAppStore.setState({ hostTransports: { route: transport('original') } })
   expect(submit()).toBe('Queued')
+  expect(send).toHaveBeenCalledTimes(1)
+})
+
+it.each(['replacement', 'conflict'] as const)('keeps the selected Runtime through a Host %s with the same presentation and SID', async change => {
+  const pick = vi.fn<(target: ExistingAgentTarget) => void>(), send = vi.fn(() => true)
+  const session = routedAgent('route')
+  useAppStore.setState({ sessions: [session], send, hostTransports: { route: transport('original') } })
+  const field = (target: ExistingAgentTarget | null) =>
+    dom.render(<ExistingAgentField target={target} sources={[]} onSelect={pick} busy={false} container={null} />)
+  await field(null)
+  await open()
+  await act(async () => rows()[0]!.click())
+  const original = pick.mock.calls[0]![0]
+  expect(original).toEqual({ hostId: 'route', sessionId: 'agent-1', presentationSessionId: session.id, runtimeId: 'original' })
+  await field(original)
+  const submit = () => handoffAgentTask(original, { prompt: 'Check this input.' }, vi.fn(), []).state
+  await act(async () => useAppStore.setState({
+    hostTransports: { route: transport('replacement') },
+    ...(change === 'conflict' && { config: { ...composerConfig, hosts: [...composerConfig.hosts,
+      { id: 'route', kind: 'ssh' as const, label: 'Route', hostname: 'route.invalid', runtimeId: 'original' }] } })
+  }))
+  expect(dom.container.textContent).toContain('无法确认原目标')
+  await open()
+  expect(rows()[0]!.getAttribute('aria-selected')).toBe('false')
+  expect(submit()).toBe('not-queued')
+  expect(send).not.toHaveBeenCalled()
+  await act(async () => useAppStore.setState({ hostTransports: { route: transport('original') } }))
+  expect(rows()[0]!.getAttribute('aria-selected')).toBe('true')
+  expect(submit()).toBe('queued')
   expect(send).toHaveBeenCalledTimes(1)
 })
