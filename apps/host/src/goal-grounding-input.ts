@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { AgentMuxError, agentPromptCondition, type AgentMuxRpcCallContext, type AgentMuxSpatialStateStore } from '@agentmux/core'
+import { AgentMuxError, agentPromptCondition, isUnclaimedNativeInputObservation, type AgentMuxRpcCallContext, type AgentMuxSpatialStateStore } from '@agentmux/core'
 import { deriveObjectId } from '@agentmux/core/object-id'
 import { optionalInputEpoch } from '@agentmux/core/prompt-condition'
 import type { GoalDelegationAuthority } from '@agentmux/core/goal-delegation'
@@ -65,7 +65,8 @@ export async function deliverGroundingInput(owners: GroundingOwners, goalId: str
         input.prompt, operationId, { expectedRun, afterSubmissionId: attempted.afterSubmissionId, ...optionalInputEpoch(input.inputEpoch) },
         undefined, undefined, true, input.agentMuxNote, 'api', undefined, context)
     } catch (error) {
-      if (error instanceof AgentMuxError && ['AGENT_PROMPT_CONDITION_CHANGED', 'AGENT_TURN_END_UNCONFIRMED', 'AGENT_PROMPT_PREPARATION_FAILED'].includes(error.code) &&
+      if (isUnclaimedNativeInputObservation(error) ||
+          error instanceof AgentMuxError && ['AGENT_PROMPT_CONDITION_CHANGED', 'AGENT_TURN_END_UNCONFIRMED', 'AGENT_PROMPT_PREPARATION_FAILED'].includes(error.code) &&
           error.controlFailure?.disposition === 'not_applied' && error.controlFailure.confirmedInputBytes === 0)
         await demands.transitionGroundingInput(goalId, attempted, { state: 'not-applied' })
       throw error
