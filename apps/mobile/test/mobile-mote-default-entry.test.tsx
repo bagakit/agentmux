@@ -1,13 +1,14 @@
 import { appendFileSync } from 'node:fs'
 import { threadRecoveryFixture } from '../../../packages/core/test/helpers/mote-thread-recovery'
+import { DEFAULT_AGENT_CONTINUITY_POLICY } from '../../../packages/core/src/agent-session-recovery/continuity-contract'
 import { act } from 'react'
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
-import type { MoteDialoguePage } from '@agentmux/core/mote-dialogue'
+import type { MoteDialogueInputInspection, MoteDialoguePage, MoteDialogueRecoveryInspection, MoteDialogueRecoveryRequest } from '@agentmux/core/mote-dialogue'
 import { PMO_TEAMS_TOPIC_ID } from '@agentmux/core/mote-preferences'
 import { MobileApp } from '../src/MobileApp'
 import { createBrowserPlatform } from '../src/platform/browser'
-import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
+import { DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
 import { button, click, deferred, editor, fixture, mount, mounted, paste, session, waitForElement } from './conversation-fixture'
 import { openPrimary } from './mobile-root-navigation'
 import { fixturePath } from '../../../test/fixture-values.mjs'
@@ -28,8 +29,8 @@ function catalog(): AgentMuxSpaceCatalog {
   ], zones: [{ zoneId, workspaceId, hostId, directoryPath: workspacePath, kind: 'home', branch: null }], bindings: [{ spaceId, zoneId }],
   tabs: [{ tabId: main.tabId, zoneId, workspaceId, name: '原工作', regionIds: ['chosen-worker', main.regionId] }],
   // A member deliberately precedes Main in both regions and display rows.
-  regions: [{ tabId: main.tabId, regionId: 'chosen-worker', kind: 'agent', agentSessionId: workerSid, execution: { hostId, cwd: workspacePath } },
-    { tabId: main.tabId, regionId: main.regionId, kind: 'agent', agentSessionId: mainSid, execution: { hostId, cwd: workspacePath } }],
+  regions: [{ tabId: main.tabId, regionId: 'chosen-worker', kind: 'agent', agentSessionId: workerSid, runId: session(workerSid).run.runId, execution: { hostId, cwd: workspacePath } },
+    { tabId: main.tabId, regionId: main.regionId, kind: 'agent', agentSessionId: mainSid, runId: session(mainSid).run.runId, execution: { hostId, cwd: workspacePath } }],
   locations: [place('chosen-worker'), place(main.regionId)],
   motePresentation: [{ spaceId: 'mote-primary', content: null, quickMode: { status: 'saved', version: 'primary-version', defaults: { conversation: primary } }, conversation: primary },
     { spaceId, content, quickMode: { status: 'saved', version: 'chosen-version', defaults: { conversation: main, conversationRevision: 'chosen-role' } }, conversation: main }],
@@ -56,9 +57,15 @@ afterAll(() => {
   if (process.env.AGENTMUX_TEST_MOTE_ENTRY_TRACE) appendFileSync(process.env.AGENTMUX_TEST_MOTE_ENTRY_TRACE, JSON.stringify({ phase: 'evaluated', ...marker }) + '\n')
 })
 async function original(facts = catalog()) {
-  const f = fixture(), owner = getDeviceWorkface(), ensure = vi.fn(async (input: any) => ({ operationId: input.operationId, agentSessionId: input.agentSessionId,
-    previousRun: input.expectedRun, kind: 'reattachable', reason: 'run-running' }))
-  f.client.ensureAgentContinuity = ensure
+  const f = fixture(), owner = getDeviceWorkface()
+  f.client.ensureAgentContinuity = vi.fn()
+  f.client.runtimeIdentity = () => ({ hostId, instanceId: 'original-runtime', protocolVersion: 1, processId: null, buildIdentity: 'fixture' })
+  const inspect = vi.fn(async (_request: MoteDialogueRecoveryRequest): Promise<MoteDialogueRecoveryInspection> => ({ operation: null }))
+  const ensure = vi.fn(async ({ operationId, expectedRun, ...moteMainEntry }: MoteDialogueRecoveryRequest): Promise<MoteDialogueRecoveryInspection> => ({
+    operation: { operationId, agentSessionId: moteMainEntry.reference.sessionId, previousRun: expectedRun, moteMainEntry,
+      trigger: 'manual', kind: 'reattachable', reason: 'run-running', admittedAt: 1, observedAt: 2, rechecks: 0,
+      evidence: { kind: 'run-running', observedAt: 2 }, policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY } }
+  }))
   let delayed: ReturnType<typeof deferred<{ catalog: AgentMuxSpaceCatalog }>> | null = null
   const rpc = vi.fn(async (method: string, input: any) => {
     if (method === 'space.ls' || method === 'space.inspect') {
@@ -66,6 +73,8 @@ async function original(facts = catalog()) {
       return { catalog: facts }
     }
     if (method === 'agent.inspect') return { session: f.client.agentSession(input.target.agentSessionId), routeHostId: hostId }
+    if (method === 'space.mote.dialogue.recovery.inspect') return inspect(input)
+    if (method === 'space.mote.dialogue.recovery.ensure') return ensure(input)
     if (method === 'space.mote.dialogue.read') {
       const page = dialogue(), fact = facts.motePresentation?.find(value => value.spaceId === spaceId)
       if (fact?.quickMode.status !== 'saved' || !fact.quickMode.defaults.conversation) page.main = { ...page.main, current: null, documentRevision: null, roleRevision: 'unbound-role' }
@@ -76,13 +85,13 @@ async function original(facts = catalog()) {
     if (method === 'space.state') return { state: null }
     return { agents: [], workspaces: [], projects: [], executors: [], unavailable: [], goals: [], categories: [], topics: [] }
   })
-  f.client.forwardRpc = rpc
+  f.client.forwardRpc = rpc as NonNullable<typeof f.client.forwardRpc>
   const platform = createBrowserPlatform(), render = (client = f.client) => <MobileApp client={client} connection={connected} platform={platform} restoreWorkface />
   const view = await mount(render())
   const nav = () => view.element.querySelector<HTMLElement>('.mobile-navigation')!
   await openPrimary(view.element, 'Focus')
   await waitForElement(view.element, '.mobile-session-list')
-  return { ...f, owner, rpc, ensure, view, render, facts, nav,
+  return { ...f, owner, rpc, inspect, ensure, view, render, facts, nav,
     delayEntry() { delayed = deferred(); return delayed },
     async directory() { await click(button(view.element, '返回 Mote')); await waitForElement(view.element, '.mobile-mote-choice') } }
 }
@@ -94,20 +103,110 @@ function mainIsVisible(f: Awaited<ReturnType<typeof original>>) {
   expect(f.owner.snapshot().record.presentation?.moteView).toMatchObject({ spaceId, section: 'discussion', directAgent: false })
 }
 
-it('opens the exact saved recent Mote Main from the actual bottom bar, retaining the original composer and draft', async () => {
+it('opens the exact saved recent Mote Main from the actual bottom bar and keeps its draft separate from the original Session', async () => {
   const f = await original()
-  await click([...f.view.element.querySelectorAll<HTMLButtonElement>('.mobile-agent-row__open')].find(value => value.textContent?.includes('另一承接者'))!)
-  await waitForElement(f.view.element, '[contenteditable="true"]')
-  const originalEditor = editor(f.view.element)
+  const openOriginal = async () => {
+    const row = [...f.view.element.querySelectorAll<HTMLButtonElement>('.mobile-agent-row__open')]
+      .find(value => !value.closest('[hidden]') && value.textContent?.includes('另一承接者'))
+    expect(row).toBeDefined()
+    await click(row!)
+    const input = await waitForElement(f.view.element, '[contenteditable="true"]')
+    expect(input.closest('[hidden], [inert]')).toBeNull()
+    expect(f.owner.snapshot().record.selectedSessionId).toBe('session-original')
+    return input
+  }
+  const originalEditor = await openOriginal()
   await paste(f.view.element, '原 Session 的未发送草稿')
+  const pending = f.delayEntry()
   await openPrimary(f.view.element, 'Mote')
-  await wait(() => mainIsVisible(f))
   expect(f.rpc).toHaveBeenCalledWith('space.ls', { target: { spaceId }, presentation: true })
   expect(editor(f.view.element)).toBe(originalEditor)
+  expect(originalEditor.textContent).toBe('原 Session 的未发送草稿')
+  await act(async () => pending.resolve({ catalog: f.facts }))
+  await wait(() => mainIsVisible(f))
+  const mainEditor = editor(f.view.element)
+  expect(mainEditor.closest('[hidden], [inert]')).toBeNull()
+  expect(mainEditor.textContent).toBe('')
+  await paste(f.view.element, '主对话独立草稿')
+  expect(mainEditor.textContent).toBe('主对话独立草稿')
   expect(f.owner.snapshot().record.conversation.drafts).toContainEqual([JSON.stringify(['draft', 'session-original']), '原 Session 的未发送草稿'])
-  expect(f.ensure).toHaveBeenCalledTimes(1)
-  expect(f.ensure).toHaveBeenCalledWith(expect.objectContaining({ agentSessionId: mainSid, expectedRun: f.sessions.get(mainSid)!.run }))
+  await openPrimary(f.view.element, 'Focus')
+  const restored = await openOriginal()
+  expect(restored.textContent).toBe('原 Session 的未发送草稿')
+  await paste(f.view.element, '继续编辑')
+  expect(restored.textContent).toContain('继续编辑')
+  expect(restored.textContent).toContain('原 Session 的未发送草稿')
+  expect(f.ensure).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    target, reference: main, expectedRoleRevision: 'chosen-role', expectedRun: f.sessions.get(mainSid)!.run }))
+  await openPrimary(f.view.element, 'Mote')
+  await wait(() => mainIsVisible(f))
+  expect(editor(f.view.element).textContent).toBe('主对话独立草稿')
+  expect(f.ensure).toHaveBeenCalledTimes(2)
+  expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
+  expect(f.rpc.mock.calls.some(([method]) => method === 'space.mote.dialogue.input.submit')).toBe(false)
   expect(f.submit).not.toHaveBeenCalled(); expect(f.respond).not.toHaveBeenCalled()
+})
+
+it('inspects then ensures only the saved Main role and original Run on explicit entry', async () => {
+  const f = await original()
+  await openPrimary(f.view.element, 'Mote')
+  await wait(() => expect(f.ensure).toHaveBeenCalledOnce())
+  const request = f.ensure.mock.calls[0]![0]
+  expect(request).toEqual({ target, reference: main, expectedRoleRevision: 'chosen-role',
+    expectedRun: f.sessions.get(mainSid)!.run, operationId: expect.any(String) })
+  expect(f.inspect).toHaveBeenCalledExactlyOnceWith(request)
+  expect(f.inspect).toHaveBeenCalledBefore(f.ensure)
+  expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
+  expect(f.submit).not.toHaveBeenCalled()
+  expect(f.rpc.mock.calls.some(([method]) => method === 'space.mote.dialogue.input.submit' || method === 'agent.open')).toBe(false)
+})
+
+it('keeps the saved Main readable without ensuring after its original recovery inspection fails', async () => {
+  const f = await original()
+  f.inspect.mockRejectedValueOnce(new Error('Original entry observation unavailable'))
+  await openPrimary(f.view.element, 'Mote')
+  await wait(() => expect(f.inspect).toHaveBeenCalledOnce())
+  await wait(() => mainIsVisible(f))
+  expect(f.ensure).not.toHaveBeenCalled()
+  expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
+  expect(f.submit).not.toHaveBeenCalled()
+})
+
+it('only inspects the original pending Main entry and does not issue a new recovery', async () => {
+  const f = await original(), session = f.sessions.get(mainSid)!
+  const moteMainEntry = { target, reference: main, expectedRoleRevision: 'chosen-role' }
+  const operation = { operationId: 'pending-main-entry', agentSessionId: mainSid, previousRun: session.run, moteMainEntry,
+    trigger: 'manual', kind: 'pending', reason: 'operation-unconfirmed', admittedAt: 1, observedAt: 2, rechecks: 0,
+    evidence: { kind: 'agent-session-store' }, policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY } } as const
+  f.sessions.set(mainSid, { ...session, continuity: operation })
+  f.inspect.mockResolvedValue({ operation })
+  await openPrimary(f.view.element, 'Mote')
+  await wait(() => expect(f.inspect).toHaveBeenCalledExactlyOnceWith({ ...moteMainEntry, expectedRun: session.run, operationId: operation.operationId }))
+  expect(f.ensure).not.toHaveBeenCalled()
+  expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
+})
+
+it.each(['directory', 'unmount'])('does not ensure Main after leaving during read-only inspection (%s)', async destination => {
+  const f = await original(), pending = deferred<MoteDialogueRecoveryInspection>()
+  f.inspect.mockReturnValueOnce(pending.promise)
+  await openPrimary(f.view.element, 'Mote')
+  await wait(() => expect(f.inspect).toHaveBeenCalledOnce())
+  if (destination === 'directory') await f.directory()
+  else await f.view.render(null)
+  await act(async () => pending.resolve({ operation: null }))
+  expect(f.ensure).not.toHaveBeenCalled()
+  expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
+})
+
+it('does not recover a different Host using the saved Main SID', async () => {
+  const f = await original()
+  f.sessions.set(mainSid, { ...session(mainSid), hostId: 'other-host' })
+  await openPrimary(f.view.element, 'Mote')
+  await wait(() => expect(f.rpc).toHaveBeenCalledWith('agent.inspect', { target: { kind: 'agent-session', agentSessionId: mainSid } }))
+  expect(f.inspect).not.toHaveBeenCalled()
+  expect(f.ensure).not.toHaveBeenCalled()
+  expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
+  expect(f.owner.snapshot().record.selectedSessionId).toBe(mainSid)
 })
 
 it('uses the unique original primary Mote only when this device has no recent Mote', async () => {
@@ -143,18 +242,56 @@ it('opens a concrete Mote choice directly as Main and keeps explicit member inpu
   expect(f.submit).not.toHaveBeenCalled()
 })
 
-it('opens the welcome input for the exact unbound Mote without borrowing the primary Mote or its first member', async () => {
+it('opens the welcome input for the exact unbound Mote and follows only its rechecked Main on request', async () => {
   const facts = catalog(); facts.motePresentation![1]!.quickMode = { status: 'missing' }; facts.motePresentation![1]!.conversation = null
-  const f = await original(facts)
+  const f = await original(facts), pending = deferred<void>()
+  let current: MoteDialoguePage | undefined
+  f.client.forwardRpc = (async (method: string, input: unknown) => {
+    const result = await f.rpc(method, input)
+    if (method === 'space.mote.preferences.read') return { ...result, choices: { executors: [], conversations: null, destinations: null } }
+    if (method === 'space.mote.dialogue.read') {
+      await pending.promise
+      return current ?? result
+    }
+    return result
+  }) as NonNullable<typeof f.client.forwardRpc>
   await openPrimary(f.view.element, 'Mote')
-  await waitForElement(document.body, '.mote-start')
+  const welcome = await waitForElement(f.view.element, '.mote-start')
   expect(f.owner.snapshot().record.selectedSessionId).toBeNull()
   expect(f.owner.snapshot().record.presentation?.moteView).toEqual({ spaceId, section: 'discussion', detail: false, directAgent: false })
   expect(f.owner.snapshot().record.presentation?.identity?.mote?.spaceId).toBe(spaceId)
-  expect(document.body.querySelector('.mote-start')?.getAttribute('aria-label')).toBe('原 Mote · 开始对话')
-  expect(f.rpc).toHaveBeenCalledWith('space.mote.preferences.read', { kind: 'quick', target })
+  expect(welcome.getAttribute('aria-label')).toBe('原 Mote · 开始对话')
+  expect(f.rpc).toHaveBeenCalledWith('space.mote.preferences.read', { kind: 'quick', target, includeChoices: 'executors' })
+  expect(f.rpc).toHaveBeenCalledWith('space.mote.dialogue.read', { kind: 'main', target })
+  const welcomeEditor = editor(f.view.element)
+  expect(welcomeEditor.closest('[hidden], [inert]')).toBeNull()
+  await paste(f.view.element, '主角色核对期间的草稿')
+  expect(welcomeEditor.textContent).toBe('主角色核对期间的草稿')
+  await act(async () => pending.resolve())
+  const details = welcome.querySelector<HTMLDetailsElement>('.mobile-mote-start-details')!
+  await click(details.querySelector('summary')!)
+  expect(details.open).toBe(true)
+  await wait(() => expect(details.textContent).toContain('原快捷配置待读取；原对象与草稿保留。'))
+  expect(details.textContent).not.toContain('打开主对话')
+  current = dialogue()
+  await click(button(details, '重新核对'))
+  await wait(() => expect(welcome.textContent).toContain('已有主对话可继续'))
+  expect(f.owner.snapshot().record.selectedSessionId).toBeNull()
+  expect(editor(f.view.element)).toBe(welcomeEditor)
+  expect(welcomeEditor.textContent).toBe('主角色核对期间的草稿')
+  expect(f.inspect).not.toHaveBeenCalled()
   expect(f.ensure).not.toHaveBeenCalled(); expect(f.submit).not.toHaveBeenCalled()
-  expect(f.rpc.mock.calls.some(([method]) => method.includes('setup.advance') || method === 'agent.open')).toBe(false)
+  const open = button(details, '打开主对话')
+  expect(open.disabled).toBe(false)
+  await click(open)
+  await wait(() => mainIsVisible(f))
+  expect(f.ensure).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target, reference: main, expectedRoleRevision: 'chosen-role' }))
+  expect(editor(f.view.element)).toBe(welcomeEditor)
+  expect(welcomeEditor.closest('[hidden], [inert]')).toBeNull()
+  expect(welcomeEditor.textContent).toBe('主角色核对期间的草稿')
+  expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
+  expect(f.submit).not.toHaveBeenCalled()
+  expect(f.rpc.mock.calls.some(([method]) => method.includes('setup.advance') || method === 'agent.open' || method === 'space.mote.dialogue.input.submit')).toBe(false)
 })
 
 it('keeps a saved Main reference navigable when Session metadata and its original place are unavailable', async () => {
@@ -230,7 +367,10 @@ it.each(['client', 'runtime'] as const)('keeps the original reading when the %s 
   if (change === 'client') {
     const second = fixture(); second.client.forwardRpc = vi.fn(async () => ({ catalog: f.facts })) as any
     await f.view.render(f.render(second.client))
-  } else f.client.runtimeOwnerIdentity = () => ({ runtimeId: 'replacement-runtime' })
+  } else {
+    const prior = f.client.runtimeOwnerIdentity()!
+    f.client.runtimeOwnerIdentity = () => ({ ...prior, runtimeId: 'replacement-runtime' })
+  }
   await act(async () => pending.resolve({ catalog: f.facts }))
   expect(f.owner.snapshot().record.selectedSessionId).toBe('session-original')
   expect(f.view.element.querySelector('.mobile-conversation-panel')?.hasAttribute('hidden')).toBe(true)
@@ -347,6 +487,131 @@ async function mountStoredMain(client: ReturnType<typeof fixture>['client'], sel
   await waitForElement(view.element, '[contenteditable="true"]')
   return { owner, view, app }
 }
+
+async function openThreadDetails(element: HTMLElement) {
+  const panel = await waitForElement<HTMLDetailsElement>(element, '.mobile-delivery-details[data-kind="saved-waiting"]')
+  await act(async () => { panel.open = true; panel.dispatchEvent(new Event('toggle')) })
+  return panel
+}
+
+async function openWaitingThread() {
+  const source = fixture(), submit = vi.fn((input: ThreadCall) => waitingThreadReceipt(input.thread.operationId, false))
+  const inspect = vi.fn(async (input: { operationId: string }) => waitingThreadReceipt(input.operationId, false))
+  source.client.forwardRpc = vi.fn(async (method: string, input: any) => {
+    if (method === 'space.mote.dialogue.read') return dialogue()
+    if (method === 'space.ls' || method === 'space.inspect') return { catalog: catalog() }
+    if (method === 'space.mote.dialogue.input.submit') return submit(input)
+    if (method === 'space.mote.dialogue.input.inspect') return inspect(input)
+    return { agents: [], workspaces: [], projects: [], executors: [], unavailable: [], goals: [], topics: [], categories: [] }
+  }) as never
+  const { owner, view, app } = await mountStoredMain(source.client)
+  await wait(() => expect(source.client.forwardRpc).toHaveBeenCalledWith('space.mote.dialogue.read', expect.objectContaining({ target })))
+  await paste(view.element, 'Question for the saved Main')
+  await click(button(view.element, 'Send'))
+  await wait(() => expect(submit).toHaveBeenCalledOnce())
+  const original = submit.mock.results[0]!.value as MoteDialogueInputInspection
+  const panel = await openThreadDetails(view.element)
+  await paste(view.element, 'Later draft')
+  const attempt = () => owner.snapshot().record.conversation.attempts.find(([, item]) => item.operationId === original.route!.operationId)![1]
+  expect(attempt()).toMatchObject({ runId: null, mainThread: { target, identity: dialogue().main.identity }, threadDraftReleased: true })
+  expect(attempt()).not.toHaveProperty('manualInput')
+  return { source, submit, inspect, original, panel, view, app, attempt }
+}
+
+it('checks a Thread without dispatch and explicitly wakes its owned wait on the original recipient', async () => {
+  const { source, submit, inspect, original, panel, view } = await openWaitingThread()
+  const receipt = original.input!
+  source.rejoinInput.mockResolvedValue(receipt)
+  await click(button(panel, '核对主对话消息'))
+  expect(inspect).toHaveBeenCalledExactlyOnceWith({ target, operationId: original.route!.operationId, thread: true })
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  await click(button(panel, '继续确认'))
+  expect(source.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref: receipt.ref, scope: 'wake-only' })
+  expect(source.stopInput).not.toHaveBeenCalled()
+  expect(source.submit).not.toHaveBeenCalled()
+  expect(submit).toHaveBeenCalledOnce()
+  expect(editor(view.element).textContent).toBe('Later draft')
+})
+
+it.each(['停止等待', '继续确认'])('rejects an old Thread %s selection when inspection finds a successor', async action => {
+  const { source, inspect, original, panel } = await openWaitingThread()
+  const receipt = original.input!, ref = { ...receipt.ref, waitGeneration: 2 }
+  const next = { ...receipt, ref, control: { ...receipt.control, ref } }
+  inspect.mockResolvedValue({ ...original, input: next })
+  source.rejoinInput.mockResolvedValue(next)
+  source.stopInput.mockImplementation(async input => ({ ...input, outcome: 'stopped-before-dispatch', at: 3 }))
+  await click(button(panel, action))
+  expect(source.stopInput).not.toHaveBeenCalled()
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  expect(inspect).toHaveBeenCalledOnce()
+  await click(button(panel, action))
+  if (action === '停止等待') expect(source.stopInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ref }))
+  else expect(source.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref, scope: 'wake-only' })
+})
+
+it.each(['停止等待', '继续确认'])('never sends a Thread %s to a namesake Session on another Host', async action => {
+  const { source, inspect, panel, view } = await openWaitingThread()
+  source.sessions.set(workerSid, { ...session(workerSid), hostId: 'different-host' })
+  await click(button(panel, action))
+  expect(inspect).toHaveBeenCalledOnce()
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  expect(source.stopInput).not.toHaveBeenCalled()
+  expect(source.submit).not.toHaveBeenCalled()
+  expect(editor(view.element).textContent).toBe('Later draft')
+})
+
+it('keeps the Thread stop ACK through a missing follow-up read and explicitly resumes only that generation', async () => {
+  const { source, submit, inspect, original, panel, view, attempt } = await openWaitingThread()
+  const receipt = original.input!, ref = receipt.ref
+  source.stopInput.mockImplementation(async input => ({ ...input, outcome: 'stopped-before-dispatch', at: 3 }))
+  inspect.mockResolvedValueOnce(original).mockResolvedValueOnce({ route: null, input: null, record: null })
+  await click(button(panel, '停止等待'))
+  expect(source.stopInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ref }))
+  expect(inspect).toHaveBeenCalledTimes(2)
+  expect(panel.dataset.kind).toBe('stopped')
+  expect(attempt()).not.toHaveProperty('manualInput')
+  await wait(() => expect(attempt().mainThread?.stopReceipt).toMatchObject({ ref, outcome: 'stopped-before-dispatch' }))
+  inspect.mockResolvedValue({ ...original, input: { ...receipt, status: 'stopped', observation: 'closed',
+    control: { ref, state: 'stopped-before-dispatch', at: 3 } } })
+  const next = { ...ref, waitGeneration: 2 }
+  source.rejoinInput.mockResolvedValue({ ...receipt, ref: next, control: { ...receipt.control, ref: next } })
+  await click(button(panel, '恢复原投递'))
+  expect(source.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref })
+  expect(panel.dataset.kind).toBe('saved-waiting')
+  expect(source.submit).not.toHaveBeenCalled()
+  expect(submit).toHaveBeenCalledOnce()
+  expect(editor(view.element).textContent).toBe('Later draft')
+})
+
+it('checks the original Thread after remount and reuses its stop operation only on an explicit retry', async () => {
+  const { source, submit, inspect, original, panel, view, app, attempt } = await openWaitingThread()
+  source.stopInput.mockRejectedValueOnce(new Error('Lost stop ACK'))
+  await click(button(panel, '停止等待'))
+  await wait(() => expect(attempt().logId).toBeDefined())
+  const request = structuredClone(source.stopInput.mock.calls[0]![0])
+  expect(request.ref).toEqual(original.input!.ref)
+  await view.render(null)
+  const cold = new DeviceWorkfaceStore(() => localStorage).snapshot().record.conversation
+  const held = cold.attempts.find(([, item]) => item.operationId === original.route!.operationId)?.[1]
+  expect(held).toMatchObject({ mainThread: { target, identity: original.route!.identity }, runId: null, originalHostId: hostId })
+  expect(held?.mainThread?.stopIntent).toEqual(request)
+  expect(held).not.toHaveProperty('manualInput')
+  expect(held).not.toHaveProperty('inputReceipt')
+  await view.render(app)
+  await wait(() => expect(button(view.element, '核对主对话消息')).toBeDefined())
+  await click(button(view.element, '核对主对话消息'))
+  expect(inspect).toHaveBeenLastCalledWith({ target, operationId: original.route!.operationId, thread: true })
+  expect(source.stopInput).toHaveBeenCalledOnce()
+  const restored = await openThreadDetails(view.element)
+  source.stopInput.mockImplementation(async input => ({ ...input, outcome: 'stopped-before-dispatch', at: 3 }))
+  await click(button(restored, '重试停止等待'))
+  expect(source.stopInput.mock.calls).toEqual([[request], [request]])
+  expect(restored.dataset.kind).toBe('stopped')
+  expect(source.rejoinInput).not.toHaveBeenCalled()
+  expect(submit).toHaveBeenCalledOnce()
+  expect(attempt()).not.toHaveProperty('manualInput')
+  expect(editor(view.element).textContent).toBe('Later draft')
+})
 
 it.each([false, true])('Mobile follows a confirmed successor while input is waiting unless the user left and returned (left=%s)', async left => {
   const f = fixture(), pending = deferred<ReturnType<typeof waitingThreadReceipt>>()
@@ -475,7 +740,13 @@ it('Mobile reads no unrelated attempts on Main timeline updates and keeps the sa
       if (this.has('foreign-0')) unrelatedReads += count
       return originalIterator.call(this)
     })
-    await act(async () => f.emit({ type: 'agent-timeline', agentSessionId: mainSid, revision: count + 1 }))
+    const revision = count + 1
+    await act(async () => f.emit({ type: 'agent-timeline', agentSessionId: mainSid, revision, sourceHostId: hostId,
+      mutation: { type: 'append', agentSessionId: mainSid, item: { agentSessionId: mainSid, id: 'reply', kind: 'assistant_message', source: 'native-hook',
+        content: 'Main answer', title: 'Answer', status: 'complete', createdAt: 1, updatedAt: 2 } },
+      stream: { epoch: 'main-stream', sequence: 1, revision, origin: 'beginning', gaps: [] },
+      position: { id: 'reply', firstSequence: 1, sequence: 1, revision: 'answer' },
+      evidence: { source: 'native-hook', run: session(mainSid).run, observedAt: 2 } }))
     iter.mockRestore(); get.mockRestore()
     expect(unrelatedReads).toBe(0)
     await click(inspect())
