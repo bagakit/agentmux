@@ -2049,6 +2049,23 @@ async function openPair(run: (controls: {
   }
 }
 
+it('reads only the changed source while reviewing a multi-source grant', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  await openPair(async ({ rename }) => {
+    const calls = vi.mocked(api.userContext.call).mock.calls
+    const before = calls.length
+    await rename()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      watch.mock.calls.at(-1)![0]({ kind: 'source', source })
+      await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+      expect(review().textContent).toContain('Revised design')
+      expect(calls.slice(before).filter(([method, input]) => method === 'context.sources' && 'source' in input))
+        .toEqual([['context.sources', { source }]])
+    } finally { vi.useRealTimers() }
+  })
+})
+
 it('retires the batch when the source selection is explicitly cleared but not on a detour', async () => {
   await openPair(async ({ requests }) => {
     await click('Change sources')
@@ -3378,6 +3395,7 @@ it.each(['stay', 'switch', 'remount', 'switch then remount'])('reads the invento
 async function withApprovalDraft(run: (controls: {
   form(): Element
   pause(): Promise<unknown>
+  changeOriginal(change: 'edit' | 'withdraw'): Promise<void>
   moveOriginalOffPage(): void
   revoke(subscriptionId: string): Promise<unknown>
   requests(method: DesktopContextMethod): unknown[]
@@ -3391,7 +3409,8 @@ async function withApprovalDraft(run: (controls: {
     const { target } = calls[0]![1] as UserContextParamsMap['context.ls']
     for (const [subscriptionId, chat] of [['destination', source], ['origin', second]] as const)
       await call('context.subscribe', { target, subscriptionId, source: chat, userId: 'local', receiving: true, scope: { read: 'full' } })
-    collect.mockResolvedValueOnce({ cursor: '1', more: false, events: [{ ...original, at: Date.now() }] })
+    const saved = { ...original, at: Date.now() }
+    collect.mockResolvedValueOnce({ cursor: '1', more: false, events: [saved] })
     await call('context.sync', { subscriptionId: 'origin' })
     let offPage = false
     const bridge = vi.mocked(api.userContext.call).mockImplementation(async (method, input) => {
@@ -3411,6 +3430,11 @@ async function withApprovalDraft(run: (controls: {
     await enterDraft()
     await run({
       form: () => accessPanel().querySelector('.context-approval')!,
+      async changeOriginal(change) {
+        const version = change === 'edit' ? { edited: true, text: 'Replacement' } : { deleted: true, text: '' }
+        collect.mockResolvedValueOnce({ cursor: '2', more: false, events: [{ ...saved, ...version }] })
+        await call('context.sync', { subscriptionId: 'origin' })
+      },
       moveOriginalOffPage: () => { offPage = true },
       pause: () => call('context.delivery', { subscriptionId: 'origin', target, expectedRevision: 0, receiving: false }),
       revoke: subscriptionId => call('context.revoke', { subscriptionId }),
@@ -3422,6 +3446,32 @@ async function withApprovalDraft(run: (controls: {
     rmSync(path, { recursive: true, force: true })
   }
 }
+
+it.each(['edit', 'withdraw'] as const)('checks the exact approval original after another reader requests %s', async change => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  await withApprovalDraft(async ({ form, changeOriginal, requests }) => {
+    const editor = form().querySelector('textarea')
+    expect(form().textContent).toContain(original.text)
+    await changeOriginal(change)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const notify = watch.mock.calls.at(-1)![0]
+      notify({ kind: 'collection', source })
+      await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+      expect(requests('context.read')).toHaveLength(1)
+      notify({ kind: 'collection', source: second })
+      await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+      expect(form().textContent).not.toContain(original.text)
+      expect(form().textContent).not.toContain('Replacement')
+      expect(form().querySelector('textarea')).toBe(editor)
+      expect(editor?.value).toBe(exact)
+      await click('Allow disclosure', form())
+      expect(requests('context.disclose')).toEqual([])
+      expect(requests('context.read')).toEqual(Array(2).fill({ subscriptionId: 'origin', sequence: 1 }))
+      expect(form().textContent).toContain('Choose another message')
+    } finally { vi.useRealTimers() }
+  })
+})
 
 it('retires the displayed original on a live change while keeping the approval draft in place', async () => {
   const watch = vi.spyOn(api.userContext, 'onChange')
