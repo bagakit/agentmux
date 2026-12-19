@@ -144,6 +144,41 @@ it('keeps the no-quota Hook path free of page-size probes', () => {
   store.close()
 })
 
+it('records the Hook epoch and exact input without changing batch storage during delivery', () => {
+  const path = openPath()
+  const initial = configure(path)
+  initial.store.hooks.rules!.page(initial.subscription,'scope',null,'original',false,[signal('old')])
+  initial.store.close()
+  const database = new DatabaseSync(path)
+  try { database.exec('DROP TABLE IF EXISTS hook_inputs') } finally { database.close() }
+  const store = new ContextStore(path)
+  const rules = store.hooks.rules!
+  const reader = new DatabaseSync(path,{readOnly:true})
+  try {
+    const version = () => reader.prepare('PRAGMA schema_version').get()!.schema_version
+    const before = version()
+    const original = rules.ready(Date.now()+1)[0]!
+    rules.page(initial.subscription,'scope','original','next',false,[signal('new')],'current')
+    expect(rules.preparing(Date.now()+1)).toMatchObject([{id:original.id,inputEpoch:null}])
+    const batch = rules.ready(Date.now()+1)[0]!
+    expect(batch).toMatchObject({inputEpoch:'current',size:1})
+    expect(rules.claim(batch)).toBe(true)
+    const inputKey = {kind:'prompt' as const,agentSessionId:'agent',expectedRun:{runId:'original'},submissionId:batch.submission}
+    expect(() => rules.beginSubmission(batch.id,{inputKey:{...inputKey,submissionId:'another'}},'wrong')).toThrow()
+    expect(rules.submission(batch.id)).toBeUndefined()
+    rules.beginSubmission(batch.id,{inputKey},'waiting')
+    expect(() => rules.beginSubmission(batch.id,{inputKey:{...inputKey,expectedRun:{runId:'replacement'}}},'again')).toThrow()
+    expect(version()).toBe(before)
+    const columns = reader.prepare("SELECT name FROM pragma_table_info('hook_batches')").all().map(row=>row.name)
+    expect(columns).not.toContain('inputEpoch')
+    expect(columns).not.toContain('inputKey')
+    store.close()
+    const reopened = new ContextStore(path)
+    try { expect(reopened.hooks.rules!.submission(batch.id)).toMatchObject({inputKey}) }
+    finally { reopened.close() }
+  } finally { reader.close(); if (!store.signal.aborted) store.close() }
+})
+
 it('keeps submitted-unknown receipts and control revocation independent of quota recovery', () => {
   const path = openPath()
   const {store,subscription} = configure(path)

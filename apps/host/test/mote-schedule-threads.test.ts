@@ -808,7 +808,8 @@ async function liveThread() {
   }
   const row = () => {
     const database = new DatabaseSync(context.path, { readOnly: true })
-    try { return database.prepare('SELECT b.*,r.submission,r.at FROM hook_batches b JOIN context_ready r USING(id) ORDER BY b.id DESC LIMIT 1').get()! }
+    try { return database.prepare(`SELECT b.*,r.submission,r.at,i.inputEpoch,i.inputKey FROM hook_batches b
+      JOIN context_ready r USING(id) LEFT JOIN hook_inputs i USING(id) ORDER BY b.id DESC LIMIT 1`).get()! }
     finally { database.close() }
   }
   try {
@@ -949,7 +950,7 @@ it.each(['poll', 'history', 'conflict', 'no-receipt', 'legacy', 'unreadable', 'd
     } finally { journal.close() }
     if (mode === 'legacy') {
       const database = new DatabaseSync(context.path)
-      try { database.exec('ALTER TABLE hook_batches DROP COLUMN inputKey') } finally { database.close() }
+      try { database.exec('DROP TABLE hook_inputs') } finally { database.close() }
     }
     if (mode === 'disabled') await context.host.automationHooks.call('automation.hook', { target, subscriptionId: 'first', enabled: false,
       rule: { event: 'group', prompt: 'Read changes', thread: 'shared', debounceMs: 0, maxWaitMs: 10000, revision: 1 } }, person)
