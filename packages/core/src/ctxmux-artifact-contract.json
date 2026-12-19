@@ -5,14 +5,14 @@
       "tree": "c10dde7824fedca49295093330789ecee96eaee1"
     },
     "linux-x64": {
-      "commit": "50e7d8a78ac4403e50a895d06a80f11628121832",
-      "tree": "64775bd427355e616d836d8285b4c0b704ee2451"
+      "commit": "64a471435445ded7564b95dc010e9f2bbf856bce",
+      "tree": "c10dde7824fedca49295093330789ecee96eaee1"
     }
   },
   "version": "0.1.1",
   "protocol": 32,
   "manifests": {
     "darwin-arm64": "76c2a1c7ced2dcfbbdfad428f09845f1f23f0799380bf4f215404f72d0a72f69",
-    "linux-x64": "5c70fc6aaf3dc2566fa05825e88a280e4d0c8ab2cbc4bbb785ecd96bff14782b"
+    "linux-x64": "551d5730c1f333abe993fabc175d95c7565f8e8da122cd5603b681b17ee2f093"
   }
 }

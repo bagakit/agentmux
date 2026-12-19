@@ -1,8 +1,8 @@
 {
   "schema": "ctxmux.local-artifacts.v1",
   "source": {
-    "commit": "50e7d8a78ac4403e50a895d06a80f11628121832",
-    "tree": "64775bd427355e616d836d8285b4c0b704ee2451",
+    "commit": "64a471435445ded7564b95dc010e9f2bbf856bce",
+    "tree": "c10dde7824fedca49295093330789ecee96eaee1",
     "worktree_clean": true
   },
   "product": {
@@ -20,7 +20,7 @@
     "locked": true,
     "rustc": "1.96.0",
     "cargo": "cargo 1.96.0",
-    "node": "v24.13.0",
+    "node": "v24.14.1",
     "npm": "11.12.1"
   },
   "sdk": {
@@ -42,8 +42,8 @@
       "version": "0.1.1",
       "protocol": 32,
       "path": "bin/ctxmux",
-      "sha256": "57b87092ce1f247c51d1b064f5cc85a2f22bdbabf509c10668959eaea6760aab",
-      "bytes": 5189448,
+      "sha256": "0b5b31da559afd7093dbf3f75885251bd89b99e7805d30a536c357c549314d8b",
+      "bytes": 5189456,
       "mode": "0755"
     },
     {
@@ -51,8 +51,8 @@
       "version": "0.1.1",
       "protocol": 32,
       "path": "bin/ctxmuxd",
-      "sha256": "e9f2e768d50b714826739cda0e275d375d91763f8166490131b4786e3de6cc80",
-      "bytes": 10951800,
+      "sha256": "62e6b9ba6576b476671a1aaa13684e57ab0a002ea721ddaa4f93035af31e9d53",
+      "bytes": 10869512,
       "mode": "0755"
     }
   ],
