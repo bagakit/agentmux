@@ -5,13 +5,14 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build, transform } from 'esbuild'
+import { defineRun, type RunSpec } from '@ctxmux/sdk'
 import ts from 'typescript'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxClient as DefaultClient, hostAgentCreationIntent } from '../src/client.js'
 import { AgentMuxFileAgentSessionStore, AgentMuxMemoryAgentSessionStore, type AgentMuxLifecycleReservation } from '../src/agent-session-store.js';
 import { agentLifecycleOperationIdentity } from "../src/agent-session-identity.js";
 import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
-import { issueAgentCapability, hashAgentCapability } from '../src/agent-capability.js'
+import { issueAgentCapability, hashAgentCapability, hookBindingIdentity } from '../src/agent-capability.js'
 import { deriveAgentSessionId } from '../src/agent-session-id.js'
 import { AgentMuxCreationAuthority } from '../src/agent-creation-authority.js'
 import { AgentMuxHostExecutorOwner } from '../src/executor-owner.js'
@@ -42,6 +43,28 @@ function reservation(id = oldId, op = operation): Extract<AgentMuxLifecycleReser
   return { kind: 'create', agentSessionId: id, operationId: agentLifecycleOperationIdentity('create', id, op), reservationId: 'original-reservation-' + id,
     ownerId: 'original-owner', ownerPid: process.pid, expiresAt: Date.now() + 60000 }
 }
+const runtime = { runtimeId: 'fixture-runtime', instanceId: 'original-runtime', protocolVersion: 18, buildIdentity: 'fixture' }
+
+/** Older Stores retained the creation seed, while Native retained the complete Start. */
+async function prepareLegacyCreation(store: AgentMuxFileAgentSessionStore, pending: ReturnType<typeof reservation>,
+  createOperationId: string, intentDigest: string) {
+  const { operationId, agentSessionId } = pending
+  const { run: _run, retiredRuns: _retired, ...seed } = session(agentSessionId, createOperationId)
+  const capability = issueAgentCapability()
+  await store.reserveLifecycle(pending)
+  await store.prepareCreate(pending, { ...seed, hookBindingId: hookBindingIdentity(operationId), capabilityHash: hashAgentCapability(capability),
+    creation: { ...seed.creation!, initialPrompt: 'unknown', agentMuxContext: 'unknown', intentDigest } })
+  const request = defineRun('/bin/sh', { cwd: seed.workspacePath, args: [], initialSize: { cols: 80, rows: 24 },
+    env: { AGENTMUX_LIFECYCLE_OPERATION_ID: operationId, AGENTMUX_AGENT_SESSION_ID: agentSessionId,
+      AGENTMUX_PROVIDER_ID: seed.providerId, AGENTMUX_EXECUTOR_ID: seed.executorId,
+      AGENTMUX_HOOK_TOKEN: seed.hookToken!, AGENTMUX_AGENT_CAPABILITY: capability } })
+  const prepared = { createOperationId: operationId, workspacePath: request.cwd,
+    launch: JSON.stringify({ createOperationId: operationId, request }) }
+  return (runId: string) => ({ runtime, prepared, run: { runId, lifecycleOperationId: operationId,
+    workspacePath: request.cwd, program: request.program, args: request.args, pid: process.pid, state: { type: 'running' },
+    cols: 80, rows: 24, latestOutputBytes: 0, firstAvailableByte: 0, acceptedInputBytes: 0, nativeService: null } })
+}
+
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'amux-creation-id-')); roots.push(root)
   vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(root, 'messages.ndjson'))
@@ -106,21 +129,24 @@ it('returns the original initial-message creation without repeating start or inp
   const f = await fixture(), capability = issueAgentCapability()
   await f.store.compareAndSwap(null, { ...session('source-session', 'source-operation'), run: { runId: 'source-run' }, capabilityHash: hashAgentCapability(capability) })
   const inner = f.client as any; await inner.registry.load('local'); inner.connected = true; vi.spyOn(inner.kernel, 'isConnected').mockReturnValue(true)
-  inner.kernel.identity = () => ({ daemonInstanceId: 'original-runtime', protocolVersion: 18, buildIdentity: 'fixture' })
-  const start = vi.spyOn(inner.kernel, 'start').mockImplementation(async (input: any) => ({ runId: session().run.runId,
-    lifecycleOperationId: input.operationKey, workspacePath: input.cwd, program: input.program, args: input.args,
+  inner.kernel.identity = () => ({ daemonInstanceId: runtime.instanceId, protocolVersion: runtime.protocolVersion, buildIdentity: runtime.buildIdentity })
+  vi.spyOn(inner.kernel, 'creationRuntimeIdentity').mockReturnValue(runtime)
+  const start = vi.fn(async (input: RunSpec, operationKey: string, _runtime: typeof runtime) => ({ runId: session().run.runId,
+    lifecycleOperationId: operationKey, workspacePath: input.cwd, program: input.program, args: input.args,
     pid: null, state: { type: 'running' }, cols: 80, rows: 24, latestOutputBytes: 0, firstAvailableByte: 0, acceptedInputBytes: 0, nativeService: null }))
+  inner.kernel.startPrepared = start
   const input = vi.spyOn(inner.kernel, 'input').mockRejectedValue(new Error('must not resend first input'))
   vi.spyOn(f.client as unknown as { probePreparedAgent: typeof f.client.probeAgent }, 'probePreparedAgent').mockResolvedValue({ providerId: 'claude', executable: 'claude', installed: true,
     capabilities: f.client.providers.get('claude').catalog.capabilities })
   inner.hookServer.isRunning = () => true
-  inner.hookServer.createBinding = () => ({ bindingId: 'b'.repeat(43), endpoint: { url: 'http://127.0.0.1:0', token: 't'.repeat(43) }, bindRun: async () => {}, close: async () => {} })
+  inner.hookServer.createBinding = (_id: string, _provider: string, bindingId: string) => ({ bindingId, endpoint: { url: 'http://127.0.0.1:0', token: 't'.repeat(43) }, bindRun: async () => {}, close: async () => {} })
   inner.ensureManagedHooks = async () => {}; inner.ensureTerminalHandshakeOrDegrade = async (value: unknown) => value
   const request = { providerId: 'claude', executorId: 'private', workspacePath: fixturePath("private-workspace"), createOperationId: operation,
     injectAgentMuxGuide: false, prompt: 'first task', initialMessage: { callerAgentSessionId: 'source-session', capability } }
   // Produce the original frozen receipt through its real owner; its retained SID need not use the current encoding.
   await f.client.createAgentWithDelivery({ ...request, agentSessionId: oldId })
-  expect(start).toHaveBeenCalledOnce(); start.mockClear()
+  expect(start).toHaveBeenCalledExactlyOnceWith(expect.anything(), reservation().operationId, runtime)
+  start.mockClear()
   const reserve = vi.spyOn(inner.registry, 'reserveNew').mockRejectedValue(new Error('unexpected second reservation'))
   for (let retry = 0; retry < 2; retry++) {
     await expect(f.client.createAgentWithDelivery(request)).resolves.toMatchObject({ session: { agentSessionId: oldId, run: session().run } })
@@ -135,21 +161,20 @@ it('reconciles a prepared old target creation on repeated requests without anoth
   const owner = new AgentMuxHostExecutorOwner({ path: join(f.root, 'executors.json'), runtimeId: 'target-runtime', catalog: () => f.client.catalog() })
   const target = new AgentMuxClient({ store: f.store, hostExecutorOwner: owner, creationAuthority: new AgentMuxCreationAuthority({ stateDirectory: f.root, runtimeId: 'target-runtime' }) }); clients.push(target)
   const request = { agentSessionId: oldId, createOperationId: operation, executorId: 'private', executorRevision: 'e'.repeat(64), workspacePath: fixturePath("private-workspace"), prompt: 'original task' }
-  const pending = reservation(); await f.store.reserveLifecycle(pending)
-  const { run: _run, retiredRuns: _retired, ...seed } = session()
-  await f.store.prepareCreate(pending, { ...seed, creation: { ...seed.creation!, agentMuxContext: 'unknown', initialPrompt: 'unknown', intentDigest: hostAgentCreationIntent(request) } })
+  const pending = reservation()
+  const retained = await prepareLegacyCreation(f.store, pending, operation, hostAgentCreationIntent(request))
   await f.store.releaseReopenOwner(pending.ownerId)
   const inner = target as any; await inner.registry.load('local')
-  const originalRun = { runId: 'original-started-run', lifecycleOperationId: pending.operationId, workspacePath: fixturePath("private-workspace"), program: '/bin/sh', args: [], pid: process.pid, state: { type: 'running' }, cols: 80, rows: 24, latestOutputBytes: 0, firstAvailableByte: 0, acceptedInputBytes: 0, nativeService: null }
-  const observation = vi.spyOn(inner.kernel, 'inspectCreation').mockResolvedValue(originalRun)
+  const original = retained('original-started-run')
+  const observation = vi.spyOn(inner.kernel, 'inspectRetainedStart').mockImplementation(async (key: unknown) => key === pending.operationId ? original : null)
   const inventory = vi.spyOn(inner.kernel, 'list').mockRejectedValue(new Error('Unrelated inventory is unavailable'))
-  const start = vi.spyOn(inner.kernel, 'start').mockRejectedValue(new Error('must not start again'))
+  const start = vi.spyOn(inner.kernel, 'startPrepared').mockRejectedValue(new Error('must not start again'))
   const input = vi.spyOn(inner.kernel, 'input').mockRejectedValue(new Error('must not input again'))
   inner.hookServer.isRunning = () => true; inner.hookServer.createBinding = () => ({ bindRun: async () => {}, close: async () => {} })
   for (let retry = 0; retry < 2; retry++) {
     const restoredId = await target.resolveAgentCreationSessionId(operation)
     const receipt = await target.createHostAgentWithDelivery({ ...request, agentSessionId: restoredId })
-    expect(receipt.session.agentSessionId).toBe(oldId); expect(receipt.session.run).toEqual({ runId: originalRun.runId })
+    expect(receipt.session.agentSessionId).toBe(oldId); expect(receipt.session.run).toEqual({ runId: original.run.runId })
     expect(receipt.promptConfirmed).toBe(false)
   }
   expect(start).not.toHaveBeenCalled(); expect(input).not.toHaveBeenCalled()
@@ -158,22 +183,17 @@ it('reconciles a prepared old target creation on repeated requests without anoth
 
 it('isolates original creation observation failures across stale FileStore owners without reading inventory', async () => {
   const f = await fixture(), pending = [reservation('unknown-original', 'unknown-operation'), reservation('healthy-original', 'healthy-operation')]
-  for (const item of pending) {
-    await f.store.reserveLifecycle(item)
-    const { run: _run, retiredRuns: _retired, ...seed } = session(item.agentSessionId, item.agentSessionId === 'unknown-original' ? 'unknown-operation' : 'healthy-operation')
-    await f.store.prepareCreate(item, { ...seed, creation: { ...seed.creation!, initialPrompt: 'unknown', agentMuxContext: 'unknown', intentDigest: 'd'.repeat(64) } })
-  }
+  await prepareLegacyCreation(f.store, pending[0]!, 'unknown-operation', 'd'.repeat(64))
+  const retained = await prepareLegacyCreation(f.store, pending[1]!, 'healthy-operation', 'd'.repeat(64))
   await f.store.releaseReopenOwner(pending[0]!.ownerId)
   const cold = new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(join(f.root, 'sessions.json')) }); clients.push(cold)
   const inner = cold as any; await inner.registry.load('local')
   const inventory = vi.spyOn(inner.kernel, 'list').mockRejectedValue(new Error('Unrelated inventory unavailable'))
-  const observation = vi.spyOn(inner.kernel, 'inspectCreation').mockImplementation(async (key: unknown) => {
+  const observation = vi.spyOn(inner.kernel, 'inspectRetainedStart').mockImplementation(async (key: unknown) => {
     if (key === pending[0]!.operationId) throw new Error('Original operation observation unavailable')
-    return { runId: 'healthy-original-run', lifecycleOperationId: key, workspacePath: fixturePath("private-workspace"),
-      program: '/bin/sh', args: [], pid: process.pid, state: { type: 'running' }, cols: 80, rows: 24,
-      latestOutputBytes: 0, firstAvailableByte: 0, acceptedInputBytes: 0, nativeService: null }
+    return key === pending[1]!.operationId ? retained('healthy-original-run') : null
   })
-  const start = vi.spyOn(inner.kernel, 'start'), input = vi.spyOn(inner.kernel, 'input'), stop = vi.spyOn(inner.kernel, 'stop')
+  const start = vi.spyOn(inner.kernel, 'startPrepared'), input = vi.spyOn(inner.kernel, 'input'), stop = vi.spyOn(inner.kernel, 'stop')
   inner.hookServer.isRunning = () => true; inner.hookServer.createBinding = () => ({ bindRun: async () => {}, close: async () => {} })
   await expect(inner.recoverStaleLifecycles()).resolves.toBeUndefined()
   expect((await f.store.readMetadata('healthy-original'))?.run).toEqual({ runId: 'healthy-original-run' })
@@ -222,9 +242,11 @@ it('executes the actual Desktop remote launch method and resolves the target ide
   const h = await hosted(f), order: string[] = []
   const file = ts.createSourceFile('runtime-controller.ts', runtimeControllerSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
   const cls = file.statements.find(node => ts.isClassDeclaration(node) && node.members.some(member => member.name?.getText(file) === 'launchAdmittedAgent')) as ts.ClassDeclaration
-  const method = cls.members.find(member => member.name?.getText(file) === 'launchAdmittedAgent')!
-  const compiled = await transform(`class ActualLaunch { ${method.getText(file)} }`, { loader: 'ts', format: 'cjs' })
-  const launch = new Function('profileAgentContext', 'hostAgentCreationIntent', 'randomUUID', compiled.code + '\nreturn ActualLaunch.prototype.launchAdmittedAgent;')(() => '', hostAgentCreationIntent, () => 'unexpected-operation')
+  const methods = ['usesHostExecutor', 'launchAdmittedAgent', 'projectAgentCreation'].map(name =>
+    cls.members.find(member => member.name?.getText(file) === name)!.getText(file))
+  const compiled = await transform(`class ActualLaunch { ${methods.join('\n')} }`, { loader: 'ts', format: 'cjs' })
+  const controller = new Function('profileAgentContext', 'hostAgentCreationIntent', 'projectDesktopRecoverySession',
+    compiled.code + '\nreturn new ActualLaunch();')(() => '', hostAgentCreationIntent, (original: AgentMuxStoredAgentSession) => original)
   const resolveIdentity = h.sdk.resolveAgentCreationSessionId.bind(h.sdk)
   h.sdk.resolveAgentCreationSessionId = async op => { order.push('resolve'); return await resolveIdentity(op) }
   const create = vi.fn(async intent => { order.push('create'); expect(intent.agentSessionId).toBe(oldId); return { session: session(), creation: session().creation!, promptConfirmed: true } })
@@ -232,11 +254,15 @@ it('executes the actual Desktop remote launch method and resolves the target ide
   h.sdk.createHostAgentWithDelivery = create
   h.sdk.sessionTimeline = async () => { throw new Error('unrelated projection unavailable') }
   const attest = vi.fn(async ({ target }) => { order.push('sign'); expect(target.intentDigest).toBe(hostAgentCreationIntent({ agentSessionId: oldId, createOperationId: operation, executorId: 'private', executorRevision: 'original-revision', workspacePath: fixturePath("private-workspace"), prompt: 'first task' })); return { fixture: 'signed-original-intent' } })
-  const context = { trackHostOperation: (_host: string, action: () => Promise<unknown>) => action(), connectedClient: async () => h.sdk,
-    authorizedCallerHost: async () => ({ client: { attestAgentCreation: attest } }), sessionByTarget: async () => { throw new Error('unrelated projection unavailable') } }
+  const host = { id: 'ssh-target', kind: 'ssh' }
+  Object.assign(controller, { hosts: new Map([[host.id, { config: host }]]),
+    trackHostOperation: (_host: string, action: () => Promise<unknown>) => action(), connectedClient: async () => h.sdk, configuredClient: () => h.sdk,
+    authorizedCallerHost: async () => ({ client: { attestAgentCreation: attest } }), sessionByTarget: async () => { throw new Error('unrelated projection unavailable') } })
   try {
-    const result = await launch.call(context, { hostId: 'ssh-target', executorId: 'private', workspacePath: fixturePath("private-workspace"), createOperationId: operation, prompt: 'first task', initialMessage: { callerAgentSessionId: 'source-session', capability: 'fixture-source-capability' } }, { hosts: [{ id: 'ssh-target', kind: 'ssh' }], executors: {}, profile: {} })
+    const result = await controller.launchAdmittedAgent({ hostId: host.id, executorId: 'private', workspacePath: fixturePath("private-workspace"), createOperationId: operation, prompt: 'first task', initialMessage: { callerAgentSessionId: 'source-session', capability: 'fixture-source-capability' } }, { hosts: [host], executors: {}, profile: {} })
     expect(result.created.agentSessionId).toBe(oldId); expect(order).toEqual(['resolve', 'sign', 'create'])
+    expect(result.created.hostId).toBe(host.id)
+    expect(result.projectionFailures).toMatchObject([{ step: 'session' }, { step: 'timeline' }])
     expect(create).toHaveBeenCalledOnce(); expect(h.connect).not.toHaveBeenCalled()
   } finally { await h.sdk.dispose(); await h.service.dispose() }
 })
