@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import type { HumanSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
@@ -44,7 +44,7 @@ async function locate(hit: Hit, conversations: HumanSource[], current: () => boo
   if (!current()) return
   const anchor = initial.items.find(event => event.sequence === sequence)
   if (!anchor) throw Error('Could not verify this saved version. Refresh results.')
-  return { hit, item, anchor, initial, liveKey: 0 }
+  return { hit, item, anchor, initial, liveKey: 0, sourceIssue: '' }
 }
 
 export function useSavedChatSearch(initial: string, conversations: HumanSource[], active: boolean) {
@@ -80,14 +80,30 @@ export function useSavedChatSearch(initial: string, conversations: HumanSource[]
   }
 
   const hit = target?.hit ?? (typeof busy === 'object' ? busy : undefined)
+  const inDirectory = useEffectEvent((key: string) => conversations.some(row => sourceKey(row.source) === key))
   useLayoutEffect(() => {
     if (!active || !hit) return
     const key = sourceKey(hit.ref.source)
     let opened = !!target
-    return readContext(change => (change.kind === 'source' || change.kind === 'collection' || change.kind === 'activity') &&
-      sourceKey(change.source) === key, async current => {
+    let policyChanged = false
+    return readContext(change => {
+      if (sourceKey(change.source) !== key) return false
+      if (change.kind === 'source') policyChanged = true
+      return change.kind === 'source' || change.kind === 'collection' || change.kind === 'activity'
+    }, async (current, full) => {
       if (opened) {
         show(previous => previous && { ...previous, liveKey: previous.liveKey + 1 })
+        if ((!policyChanged && !full) || inDirectory(key)) return
+        try {
+          const item = await readConversation(hit.ref.source)
+          if (!current()) return
+          if (!item || sourceKey(item.source) !== key) { expire(hit); return }
+          policyChanged = false
+          show(previous => previous && { ...previous, item, sourceIssue: '' })
+        } catch {
+          if (current()) show(previous => previous && { ...previous,
+            sourceIssue: 'Could not refresh conversation details. Reopen this result to retry.' })
+        }
         return
       }
       try {

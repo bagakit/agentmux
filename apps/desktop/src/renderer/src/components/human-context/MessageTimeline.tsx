@@ -138,8 +138,11 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   const [saved] = useState(() => fromLatest ? undefined : memory?.restore(key, item.revision))
   // Only the connector can map a composite account to its native sender.
   const self = item.selfSenderId
+  const visible = useRef(!hidden)
+  useLayoutEffect(() => { visible.current = !hidden }, [hidden])
   const load = useCallback((after?: number, beforeAt?: number, legacy?: boolean, _format?: unknown, current?: () => boolean) =>
-    readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy, anchor?.sequence, item.canReadRichHistory, initial && current),
+    readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy, anchor?.sequence, item.canReadRichHistory,
+      initial && current ? () => visible.current && current() : undefined),
     [adapterId, accountId, channelId, anchor, item.canReadRichHistory, initial])
   const page = useInboxPages(load, initial)
   const { refresh, recheck } = page
@@ -267,7 +270,8 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
     if (!hidden && !inResults && !page.busy && !page.error && page.next !== null && !folded && view.scrollTop < 72) page.more()
   }
 
-  return <MessageMediaScope previewRevision={item.revision} autoImages={!anchor && autoImages(item)} source={item.source} revision={mediaRevision(item)} rows={rows}><div className="hi-timeline" data-thread={!!active}>
+  const previews = !hidden && !anchor && autoImages(item)
+  return <MessageMediaScope previewRevision={item.revision} autoImages={previews} source={item.source} revision={mediaRevision(item)} rows={rows}><div className="hi-timeline" data-thread={!!active}>
     <div className="hi-stream" onKeyDown={e => {
       if (e.nativeEvent.isComposing || e.defaultPrevented || e.key !== 'Escape' || (!filtering && !active)) return
       e.preventDefault()
@@ -338,7 +342,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
             stop={scan.stop} refresh={() => { scan.stop(); refresh() }} canBrowse={page.next !== null || !!anchor} />}
           {(!savedTopic.current || savedTopic.current.error || !active.root) && <EarlierReplies page={page} scan={scan} />}
           {!active.root && <p className="hi-info">Thread root not identified in loaded messages.</p>}
-          <MessageMediaScope previewRevision={item.revision} autoImages={!anchor && autoImages(item)} source={item.source} revision={mediaRevision(item)} rows={active.rows}>
+          <MessageMediaScope previewRevision={item.revision} autoImages={previews} source={item.source} revision={mediaRevision(item)} rows={active.rows}>
           <div ref={thread.entries} style={thread.window.style}>{thread.window.map((event, index, layout) => <div key={event.sequence} {...layout} data-reply={event !== active.root}
             data-selected={event.id === selected} data-message-id={event.id}>
             {dateBreak(event, active.rows[index - 1])}

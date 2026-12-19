@@ -145,7 +145,8 @@ export function SavedChatSearch({ initial, conversations, active, close, backLab
     button.focus({ preventScroll: true })
   })
 
-  const item = target && (conversations.find(row => sourceKey(row.source) === sourceKey(target.item.source)) ?? target.item)
+  const listed = target && conversations.find(row => sourceKey(row.source) === sourceKey(target.item.source))
+  const item = listed ?? target?.item
   return <section className="hi-across" aria-label="Search all saved chats" onKeyDown={event => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || target) return
     event.stopPropagation()
@@ -207,7 +208,8 @@ export function SavedChatSearch({ initial, conversations, active, close, backLab
     {target && results && item && <MessageMediaSession source={item.source}>
       <LocatedMessages item={item} anchor={target.anchor} initial={target.initial} liveKey={target.liveKey}
         collected={false} hidden={!active} hitTerm={results.input.text} onExpired={() => expire(target.hit)}
-        back={back} heading={<bdi title={identity(item)}>{identity(item)}</bdi>} />
+        back={back} heading={<><bdi title={identity(item)}>{identity(item)}</bdi>
+          {!listed && target.sourceIssue && <small role="status">{target.sourceIssue}</small>}</>} />
     </MessageMediaSession>}
   </section>
 }
