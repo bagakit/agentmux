@@ -171,7 +171,7 @@ it.each(['confirmed', 'unobserved', 'rolled-back', 'missing-key', 'unreadable'] 
 })
 
 it.each(['worker', 'successor'].flatMap(agentSessionId =>
-  ['identity', 'creation', 'continuity', 'inspection'].map(stage => ({ agentSessionId, stage }))))('yields only to manual input on the actual scheduled recipient ($agentSessionId during $stage)', async ({ agentSessionId, stage }) => {
+  ['save', 'identity', 'creation', 'continuity', 'inspection'].map(stage => ({ agentSessionId, stage }))))('yields only to manual input on the actual scheduled recipient ($agentSessionId during $stage)', async ({ agentSessionId, stage }) => {
   const owner = await scheduledAgent()
   try {
     const { fixture, manager, create } = owner
@@ -184,7 +184,14 @@ it.each(['worker', 'successor'].flatMap(agentSessionId =>
         operationId: 'manual', ownerInstanceId: 'original' }, { principal: { kind: 'user', id: 'person' } })
       return result.receipt?.status
     })
-    if (stage === 'identity') {
+    if (stage === 'save') {
+      const save = owner.store.save.bind(owner.store)
+      vi.spyOn(owner.store, 'save').mockImplementationOnce(async (...args) => {
+        await save(...args)
+        expect(args[0][0]?.pendingCompletion?.threadInput).toBeNull()
+        await interrupt()
+      })
+    } else if (stage === 'identity') {
       const identity = fixture.client.readAgentIdentity.bind(fixture.client)
       vi.spyOn(fixture.client, 'readAgentIdentity').mockImplementationOnce(async id => {
         const binding = await identity(id)
@@ -208,7 +215,9 @@ it.each(['worker', 'successor'].flatMap(agentSessionId =>
     expect(interrupt).toHaveResolvedWith('confirmed')
     if (agentSessionId === 'successor') {
       expect(submit).not.toHaveBeenCalled()
+      expect(fixture.inner.kernel.input).not.toHaveBeenCalled()
       expect(manager.inspectLoop(loopId)).toMatchObject({ status: 'active', nextCheckAt })
+      expect((await owner.store.load())[0]?.pendingCompletion?.threadInput).toBeNull()
       await manager.check(nextCheckAt + 5000, loopId)
     }
     expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentSessionId: 'successor',
