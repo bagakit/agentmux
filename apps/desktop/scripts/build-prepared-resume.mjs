@@ -10,7 +10,7 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
 async function privateEntry() {
   const { app } = await import('electron')
-  const { realpathSync, writeFileSync, readFileSync } = await import('node:fs')
+  const { realpathSync, writeFileSync, readFileSync, renameSync } = await import('node:fs')
   const { homedir } = await import('node:os')
   const { join } = await import('node:path')
   const { default: assert } = await import('node:assert/strict')
@@ -28,11 +28,16 @@ async function privateEntry() {
     let focusedEver = window.isFocused()
     window.setFocusable(false)
     window.showInactive()
-    const observe = () => writeFileSync(process.env.AGENTMUX_PRIVATE_WINDOW, JSON.stringify({
-      pid: process.pid, rendererPid: window.webContents.getOSProcessId(), focusedEver, focusable: window.isFocusable(),
-      visible: window.isVisible(), home: process.env.HOME, nodeHome: homedir(), url: window.webContents.getURL(),
-      paths: Object.fromEntries(Object.keys(paths).map(name => [name, app.getPath(name)]))
-    }))
+    const destination = process.env.AGENTMUX_PRIVATE_WINDOW
+    const observe = () => {
+      const temporary = destination + '.pending'
+      writeFileSync(temporary, JSON.stringify({
+        pid: process.pid, rendererPid: window.webContents.getOSProcessId(), focusedEver, focusable: window.isFocusable(),
+        visible: window.isVisible(), home: process.env.HOME, nodeHome: homedir(), url: window.webContents.getURL(),
+        paths: Object.fromEntries(Object.keys(paths).map(name => [name, app.getPath(name)]))
+      }))
+      renameSync(temporary, destination)
+    }
     window.on('focus', () => { focusedEver = true; observe() })
     window.webContents.on('did-finish-load', observe)
     process.on('message', async request => {
