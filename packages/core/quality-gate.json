@@ -447,6 +447,8 @@
     "schedule-original-history": "packages/core/test/schedule-receipt-history.test.ts",
     "hook-receipt-cli": "apps/host/test/mote-schedule-threads.test.ts",
     "native-turn-model": "packages/core/test/native-completion-authority.test.ts",
+    "native-task-evidence": "packages/core/test/agent-activity-state.test.ts",
+    "retained-task-directory": "packages/core/test/session-directory.test.ts",
     "context-delivery": "apps/host/test/context-delivery.test.ts",
     "context-watch": "packages/core/test/context-watch.test.ts",
     "retained-creation-branches": "packages/core/test/agent-creation-index.test.ts",
@@ -518,6 +520,8 @@
     "performance": [
       "native-collaboration-reading",
       "native-turn-model",
+      "native-task-evidence",
+      "retained-task-directory",
       "terminal-readiness",
       "terminal-input-receipt",
       "routed-launch-authority",
@@ -682,6 +686,7 @@
     ],
     "disk": [
       "control-listener-recovery",
+      "retained-task-directory",
       "message-journal-contract",
       "terminal-readiness",
       "terminal-input-receipt",
@@ -779,5 +784,5 @@
       "executor-rotation"
     ]
   },
-  "revision": "6bd51b41c9d54865db38da114d1a36bf88af621d91d7d694815da7e732664239"
+  "revision": "533ef7af5e487fe7b376aabeaf2733648c26741188874f86684f1061570440b0"
 }

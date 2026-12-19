@@ -594,6 +594,7 @@
     "focus-derive-collection": "apps/desktop/test/focus-collection-layout.test.tsx",
     "focus-original-reader": "apps/desktop/test/focus-source-unification.test.tsx",
     "focus-consumer-cost": "apps/desktop/test/focus-consumer-cost.test.tsx",
+    "focus-session-time": "apps/desktop/test/focus-session-time.test.tsx",
     "focus-history-window": "apps/desktop/test/focus-history-search.test.tsx",
     "focus-agent-navigation": "apps/desktop/test/focus-agent-navigation.test.tsx",
     "focus-ticket-reading": "apps/desktop/test/focus-goal-relations.test.tsx",
@@ -1127,6 +1128,7 @@
       "focus-original-reader",
       "focus-consumer-cost",
       "focus-material-draft",
+      "focus-session-time",
       "focus-derive-recipient",
       "focus-derive-collection",
       "focus-history-window",
@@ -1803,5 +1805,5 @@
       "machine-output-lease"
     ]
   },
-  "revision": "1f200fa3bdd3812dac7822a3c23a7c3b24c56219b776726331d0287014c868a7"
+  "revision": "d182b154b0ba2aeaea7b7b8a90be0cae3380ed175f39882713d5a1c9d47df062"
 }

@@ -8,6 +8,7 @@
     "portable-peers": "apps/host/test/portable-host-peers.node-test.mjs",
     "bounded-recovery-presentation": "apps/host/test/spatial-status-presentation.test.tsx",
     "derived-creation-and-inspection": "apps/host/test/spatial-creation-inspection.test.ts",
+    "spatial-agent-presentation": "apps/host/test/spatial-presentation.test.ts",
     "revision-explanation-owner": "apps/host/test/goal-plan-revision-product.test.ts",
     "ordinary-file-worker-availability": "apps/host/test/ordinary-file-worker-availability.test.ts",
     "workflow-review-recovery": "apps/host/test/goal-workflow-review.test.ts",
@@ -88,6 +89,7 @@
   "coverage": {
     "performance": [
       "derived-creation-and-inspection",
+      "spatial-agent-presentation",
       "exact-takeover-recipient-observation",
       "goal-decision-progress",
       "goal-read-cost",
