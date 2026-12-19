@@ -296,7 +296,7 @@ it('executes unrelated Mote schedules while their neighbor is held', async () =>
     path: join(directory, 'threads.sqlite'), client: () => { throw Error('Unexpected client') },
     resource: async work => ({ path: join(directory, spaceId(work)), executors: () => [] }), launch: unexpectedDirectInput
   })
-  manager.setMoteScheduleThreads({ ...threads, dispatch })
+  manager.setMoteScheduleThreads({ ...threads, dispatch, readInputEpoch: async () => undefined })
   let running: Promise<void> | undefined
   try {
     await manager.start()

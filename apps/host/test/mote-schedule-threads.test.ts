@@ -753,6 +753,90 @@ it('checks the exact private Session again inside Core, without mistaking a reta
   } finally { await f.close() }
 })
 
+async function liveThread() {
+  const instance = await fixture()
+  const context = heartbeat(true)
+  const close = async () => { context.host.runner.close(); await instance.close() }
+  const start = () => context.host.runner.start({ threads: instance.open(), resource: async () => ({ path: instance.root }) })
+  const reopen = () => { context.reopen(); start() }
+  const poll = async () => { await context.host.runner.poll() }
+  const collect = async (id: string) => {
+    context.collect.mockResolvedValueOnce({ cursor: id, more: false, events: [
+      { id, senderId: 'other', kind: 'text', text: 'arrival', automationEvent: 'group', at: Date.now() }
+    ] })
+    await poll()
+  }
+  const row = () => {
+    const database = new DatabaseSync(context.path, { readOnly: true })
+    try { return database.prepare('SELECT b.*,r.submission,r.at FROM hook_batches b JOIN context_ready r USING(id) ORDER BY b.id DESC LIMIT 1').get()! }
+    finally { database.close() }
+  }
+  try {
+    await context.grant()
+    await context.host.automationHooks.call('automation.hook', { target, subscriptionId: 'first', enabled: true,
+      rule: { event: 'group', prompt: 'Read changes', thread: 'shared', debounceMs: 0, maxWaitMs: 10000, revision: 0 } }, person)
+    start()
+    return { instance, context, poll, reopen, collect, row, close }
+  } catch (error) { await close(); throw error }
+}
+
+it('keeps the event input epoch through a storage cut before Thread preparation', async () => {
+  const { instance, collect, reopen, poll, row, close } = await liveThread()
+  try {
+    const original = await instance.store.admitRecoveryInputCut({ operationId: 'original', sourceSHA256: 'a'.repeat(64) })
+    await instance.inner.registry.load('local')
+    await collect('old')
+    const next = await instance.store.admitRecoveryInputCut({ operationId: 'next', sourceSHA256: 'b'.repeat(64) })
+    await instance.inner.registry.load('local')
+    if (original.state !== 'admitted' || next.state !== 'admitted') throw Error('Expected admitted recovery')
+    const submit = vi.spyOn(instance.client, 'submitAgentPrompt')
+    reopen()
+    await poll()
+    expect(instance.launch).not.toHaveBeenCalled()
+    expect(row()).toMatchObject({ status: 'unknown', inputEpoch: original.inputEpoch })
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60000)
+    await collect('new')
+    await poll()
+    await vi.waitFor(() => expect(instance.inner.kernel.input).toHaveBeenCalledOnce())
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ inputEpoch: next.inputEpoch, operationId: row().submission }), expect.anything())
+  } finally { await close() }
+})
+
+it.each(['exited', 'live', 'submitted'] as const)('polls the original Hook preparation with owner state %s without opening history', async mode => {
+  const { instance, collect, reopen, poll, row, close } = await liveThread()
+  try {
+    const submit = vi.spyOn(instance.client, 'submitAgentPrompt')
+    await collect('preparation')
+    const original = row()
+    vi.spyOn(instance.client, 'inspectAgentInput').mockRejectedValueOnce(Error('Interrupted before reservation'))
+    await poll()
+    expect(row()).toMatchObject({ status: 'unknown', due: expect.any(Number) })
+    expect(Number(row().due)).toBeLessThan(0)
+    const pid = mode === 'live' ? process.pid : Number((await promisify(execFile)(process.execPath, ['-p', 'process.pid'])).stdout)
+    const journal = new DatabaseSync(instance.path)
+    try {
+      const submission = { owner: 'previous', pid, phase: mode === 'submitted' ? 'submitted' : 'authorizing' }
+      expect(journal.prepare("UPDATE inputs SET body=json_set(body,'$.submission',json(?)) WHERE schedule=? AND occurrence=?")
+        .run(JSON.stringify(submission), original.rule!, original.at!).changes).toBe(1)
+    } finally { journal.close() }
+    reopen()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60000)
+    await poll()
+    if (mode === 'exited') {
+      expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operationId: original.submission }), expect.anything())
+      await vi.waitFor(() => expect(instance.inner.kernel.input).toHaveBeenCalledOnce())
+      clock.mockReturnValue(Date.now() + 60000)
+      await poll()
+      expect(row()).toMatchObject({ status: 'accepted', submission: original.submission })
+      expect(submit).toHaveBeenCalledOnce()
+    } else {
+      expect(submit).not.toHaveBeenCalled()
+      expect(instance.inner.kernel.input).not.toHaveBeenCalled()
+      expect(row()).toMatchObject({ status: 'unknown', submission: original.submission })
+    }
+  } finally { await close() }
+})
+
 it('keeps the original Hook batch pending when its receiving Run gets manual input before submission', async () => {
   const original = await fixture()
   const threads = original.open()

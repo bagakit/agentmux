@@ -348,6 +348,28 @@ it('retains unconfirmed claims across reopening, reads only exact receipts and p
   expect(threads.dispatch).toHaveBeenCalledTimes(1)
 })
 
+it('splits pending events on recovery and freezes each epoch before the first dispatch', async () => {
+  const { f, threads, edit, advance, page, poll, message, start } = live()
+  const readInputEpoch = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce('current')
+  Object.assign(threads, { readInputEpoch })
+  await f.grant()
+  await edit()
+  advance(10)
+  page([message('original')], true)
+  await poll()
+  advance(10)
+  page([message('next')])
+  await poll()
+  expect(threads.dispatch).not.toHaveBeenCalled()
+  f.reopen()
+  start()
+  await poll(40000)
+  await poll(16000)
+  expect(readInputEpoch).toHaveBeenCalledTimes(2)
+  expect(threads.dispatch.mock.calls.map(([, , tick]) => tick.inputEpoch)).toEqual([undefined, 'current'])
+  expect((await f.history()).events.map(event => event.execution?.count)).toEqual([1, 1])
+})
+
 it('checks only enabled subscriptions, merges while busy and recovers a preparation interrupted before input',async()=>{
   const {f,threads,start,edit,advance,poll,page,message} = live()
   await f.grant()
