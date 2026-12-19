@@ -39,6 +39,9 @@ function recallWindow(records: readonly SessionInputGroup[], pages: RecallPages,
     if (oldest < 0) exhausted.push(page)
     else start = Math.max(start, oldest)
   }
+  // An unfilled cursor may still contain a newer item than the other
+  // source's tail. Keep the cut intact for the next key if this read fails.
+  if (exhausted.length) return { entries: EMPTY, boundary: { ...before }, exhausted }
   const boundary = { ...before }
   const entries = remaining.slice(start).map(group => {
     const message = group.primary!
@@ -146,8 +149,13 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
     ? history[sessionId] ?? EMPTY : EMPTY, visible)
   const records = useMemo(() => groups.filter(group => group.primary?.contentParts.every(part => part.kind === 'text')).reverse(), [groups])
   const batch = useMemo(() => recallWindow(records, recallHistory.pages, recall?.before), [records, recallHistory.pages, recall?.before])
-  const entries = useMemo(() => recalling ? EMPTY : [...batch.entries, ...local], [recalling, batch.entries, local])
-  const olderBefore = !reference || mailboxOpen && recallHistory.complete ? undefined : batch.boundary
+  // A cancelled first page can leave the other source cached. Start the next
+  // read before consuming that partial window, including after local entries.
+  const partial = recallHistory.pages.some(page => page.origin) &&
+    recallHistory.pages.some(page => !page.origin && !page.error)
+  const entries = useMemo(() => recalling ? EMPTY : partial ? local : [...batch.entries, ...local],
+    [recalling, partial, batch.entries, local])
+  const olderBefore = !reference || mailboxOpen && recallHistory.complete ? undefined : partial ? {} : batch.boundary
   const localEntries = useMemo(() => local.map((text, index) => ({ id: `local:${scope}:${index}`, text })).reverse(), [local, scope])
   const watching = useRef<(() => void) | null>(null)
   const cancelRecall = useCallback(() => {
