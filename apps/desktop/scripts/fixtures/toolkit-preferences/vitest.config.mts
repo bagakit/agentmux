@@ -25,8 +25,8 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const mutant = process.env.AGENTMUX_TOOLKIT_PREFERENCES_MUTANT ?? 'baseline'
 const changes: Record<string, [string, string, string]> = {
   composition: ['apps/desktop/src/main/settings/setting-catalog.ts', '  ...toolkitSettings', '  ...[]'],
-  expectation: ['apps/desktop/src/renderer/src/components/settings/modules/toolkit.tsx', 'performance: expected', 'performance'],
-  defaults: ['apps/desktop/src/shared/config-edit.ts', "  if (path === 'toolkit') return value ?? { performance: DEFAULT_PERFORMANCE_PREFERENCES }", "  if (path === 'toolkit') return value"]
+  expectation: ['apps/desktop/src/renderer/src/components/settings/modules/toolkit.tsx', 'performance, expected)', 'performance, performance)'],
+  defaults: ['apps/desktop/src/shared/config-edit.ts', "  toolkit: { resolve: value => value ?? { performance: DEFAULT_PERFORMANCE_PREFERENCES, mobileConnection: DEFAULT_MOBILE_CONNECTION_PREFERENCES }", "  toolkit: { resolve: value => value"]
 }
 export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }, esbuild: { jsx: 'automatic' },
   cacheDir: resolve(evidence, 'cache'), resolve: { alias: aliases },

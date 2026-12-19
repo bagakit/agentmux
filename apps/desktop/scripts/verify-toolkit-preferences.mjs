@@ -14,11 +14,13 @@ const evidence = await mkdtemp(resolve(base,'run-'))
 const mode = process.argv[2]
 assert.ok(['--tests','--unit','--mutations','--callers'].includes(mode))
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+const pane = 'apps/desktop/src/renderer/src/components/settings/BuiltinPerformanceSettings.tsx'
+const modules = 'apps/desktop/src/renderer/src/components/settings/modules/toolkit.tsx'
+const save = 'apps/desktop/src/renderer/src/components/settings/save-config-slice.ts'
 const own = ['apps/desktop/src/shared/toolkit-preferences.ts','apps/desktop/src/shared/config-edit.ts',
   'apps/desktop/src/main/config-store.ts','apps/desktop/src/main/settings/modules/toolkit.ts',
   'apps/desktop/src/main/settings/setting-catalog.ts','apps/desktop/src/main/settings-control.ts',
-  'apps/desktop/src/renderer/src/components/settings/ToolkitSettingsPane.tsx',
-  'apps/desktop/src/renderer/src/components/settings/modules/toolkit.tsx',
+  pane, modules, save,
   'apps/desktop/src/renderer/src/components/settings/settings-modules.ts',
   'apps/desktop/src/renderer/src/styles/settings-toolkit.css']
 const proof = ['apps/desktop/scripts/fixtures/toolkit-preferences/vitest.config.mts',
@@ -32,19 +34,22 @@ for(const path of [...own,...proof]) {
 const results=[]
 if(mode==='--callers') {
   const edges=[]
-  for(const [definition,caller] of [
-    ['apps/desktop/src/main/settings/modules/toolkit.ts','apps/desktop/src/main/settings/setting-catalog.ts'],
-    ['apps/desktop/src/renderer/src/components/settings/modules/toolkit.tsx','apps/desktop/src/renderer/src/components/settings/settings-modules.ts']
+  for(const [definition,caller,symbol] of [
+    ['apps/desktop/src/main/settings/modules/toolkit.ts','apps/desktop/src/main/settings/setting-catalog.ts','toolkitSettings'],
+    [modules,'apps/desktop/src/renderer/src/components/settings/settings-modules.ts','performanceSettingsModule']
   ]) {
     const defined=await readFile(resolve(root,definition),'utf8'), consumed=await readFile(resolve(root,caller),'utf8')
-    const symbol=defined.match(/export const (\w+)/u)?.[1];assert.ok(symbol)
+    assert.ok(defined.includes('export const ' + symbol))
     const matches=consumed.split('\n').filter(line=>!line.trim().startsWith('import')&&new RegExp(`\\b${symbol}\\b`,'u').test(line))
     assert.ok(matches.length>0,`Nonempty product composition for ${symbol}`);assert.notEqual(definition,caller)
     edges.push({definition,caller,symbol,matches})
   }
-  const pane=await readFile(resolve(root,own[7]),'utf8')
-  assert.ok(pane.includes('<ToolkitSettingsPane ')&&pane.includes('api.config.save('))
-  edges.push({definition:own[6],caller:own[7],matches:['<ToolkitSettingsPane','api.config.save']})
+  const renderer=await readFile(resolve(root,modules),'utf8')
+  const writer=await readFile(resolve(root,save),'utf8')
+  assert.ok(renderer.includes('<BuiltinPerformanceSettings ')&&renderer.includes('onSave={savePerformance}'))
+  assert.ok(renderer.includes('await saveConfigSlice(')&&writer.includes('api.config.save('))
+  edges.push({definition:pane,caller:modules,matches:['<BuiltinPerformanceSettings','onSave={savePerformance}']},
+    {definition:save,caller:modules,matches:['saveConfigSlice','api.config.save']})
   assert.ok(edges.length>0);results.push({edges})
 } else {
   const require=createRequire(resolve(root,'packages/core/package.json'))
@@ -104,8 +109,7 @@ if(mode==='--callers') {
     const visual=JSON.parse(await readFile(visualPath,'utf8'))
     assert.equal(visual.aestheticReview,'PASS','Actual independent visual review required')
     assert.ok(visual.images.length>=4,'Full light/dark wide/narrow images required')
-    for(const path of ['apps/desktop/src/renderer/src/components/settings/ToolkitSettingsPane.tsx',
-      'apps/desktop/src/renderer/src/components/settings/modules/toolkit.tsx','apps/desktop/src/renderer/src/styles/settings-toolkit.css']){
+    for(const path of [pane,modules,'apps/desktop/src/renderer/src/styles/settings-toolkit.css']){
       assert.equal(visual.inputs[path],inputs[path],`Visual Source must match: ${path}`)
     }
     for(const item of visual.images)assert.equal(sha(await readFile(item.path)),item.sha256,'Actual full PNG bytes must remain exact')
