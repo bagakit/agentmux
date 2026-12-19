@@ -327,6 +327,8 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
         else if (settlement === 'edited') setError('The original arrangement was saved. Your later edits are kept.')
         if (isCurrent()) accept(receipt.schedule)
       } else {
+        // Another view may already have confirmed this operation and released the editor.
+        if (!sameRequest(currentPending(), request)) return receipt.schedule
         if (isCurrent()) {
           accept(receipt.schedule)
           if (onConfirmed) onConfirmed(receipt.schedule, request, true)
@@ -365,13 +367,22 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     } catch (failure) { setError(presentError(failure)) }
     finally { release() }
   }
-  async function inspect(previous?: ScheduleCreation) {
-    const draft = scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)
-    if (previous && !draft?.unconfirmedCreations?.includes(previous)) return
-    const request: ScheduleRequest | undefined = !previous ? draft?.pending : 'definition' in previous
+  async function inspectSaved(previous: ScheduleCreation) {
+    const retained = () => scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)
+      ?.unconfirmedCreations?.includes(previous)
+    if (!retained()) return
+    const request: ScheduleRequest = 'definition' in previous
       ? { action: 'subscribe', params: previous } : { action: 'create', params: previous }
+    const { schedule } = await api.schedule.inspect({ operationId: previous.operationId })
+    if (!isCurrent() || !retained()) return
+    if (!schedule || !requestMatches(request, schedule)) return 'The original save is still unconfirmed. No request was repeated.'
+    accept(schedule)
+    return 'The Host has a matching arrangement. No request was repeated.'
+  }
+  async function inspect() {
+    const request = currentPending()
     if (!request || flight.current?.key === draftKey) return
-    const token = { key: draftKey, ...(!previous && { operationId: request.params.operationId }) }
+    const token = { key: draftKey, operationId: request.params.operationId }
     flight.current = token; setBusyKey(draftKey)
     try {
       const receipt = await api.schedule.inspect({ operationId: request.params.operationId })
@@ -381,11 +392,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
         : request.action === 'subscribe' ? scheduleMatchesSubscription(receipt.schedule, request.params)
           : receipt.schedule.loopId === request.params.scheduleId)
       if (sameIdentity && isCurrent()) accept(receipt.schedule!)
-      if (previous) {
-        setError(sameIdentity && requestMatches(request, receipt.schedule!)
-          ? `The Host has a matching arrangement for ${previous.operationId}. No request was repeated.`
-          : `The original save for ${previous.operationId} is still unconfirmed. No request was repeated.`)
-      } else if (sameIdentity && request.action === 'editOccurrence' && scheduleMatchesOccurrenceEdit(receipt.occurrenceEdit, request.params)) {
+      if (sameIdentity && request.action === 'editOccurrence' && scheduleMatchesOccurrenceEdit(receipt.occurrenceEdit, request.params)) {
         setError('The original edit was recorded. The current arrangement is shown. Retry to confirm the original save.')
       } else setError(sameIdentity && requestMatches(request, receipt.schedule!)
         ? 'The Host now shows the requested state. The original save receipt is still unconfirmed; retry retains the same operation.'
@@ -394,5 +401,5 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     finally { if (flight.current === token) { flight.current = null; if (isCurrent()) setBusyKey(undefined) } }
   }
   const feedback = issue?.key === draftKey ? issue : undefined
-  return { pending, busy: busyKey === draftKey, error: feedback?.message ?? persistenceIssue ?? undefined, rejectedEdit: feedback?.rejectedEdit, perform, inspect, keepCreation }
+  return { pending, busy: busyKey === draftKey, error: feedback?.message ?? persistenceIssue ?? undefined, rejectedEdit: feedback?.rejectedEdit, perform, inspect, inspectSaved, keepCreation }
 }

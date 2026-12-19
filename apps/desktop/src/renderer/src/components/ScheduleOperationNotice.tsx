@@ -1,10 +1,27 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ScheduleParamsMap } from '@agentmux/core'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { DateTime } from 'luxon'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import { scheduleOccurrenceDraftKey, type ScheduleCreation } from '../lib/schedule-draft'
 import { useScheduleOperation } from '../lib/schedule-controller'
+
+function SavedRequestCheck({ inspect }: { inspect(): Promise<string | undefined> }) {
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<string>()
+  async function check() {
+    setBusy(true)
+    setMessage(undefined)
+    try { setMessage(await inspect()) }
+    catch (error) { setMessage(presentError(error)) }
+    finally { setBusy(false) }
+  }
+  return <>
+    <Button type="button" disabled={busy} onClick={() => void check()}>Check saved request</Button>
+    {message && <p role="status">{message}</p>}
+  </>
+}
 
 export function PreviousScheduleRequests({ requests, operation, renderMessage }: {
   requests: readonly ScheduleCreation[] | undefined
@@ -17,7 +34,7 @@ export function PreviousScheduleRequests({ requests, operation, renderMessage }:
     {requests.map(request => <div key={request.operationId} className="continuous-progress-control__detail-body">
       <code>{request.operationId}</code>
       {'definition' in request ? <p>{request.definition.scheduleId} · {request.definition.version}</p> : renderMessage?.(request)}
-      <Button type="button" disabled={operation.busy} onClick={() => void operation.inspect(request)}>Check saved request</Button>
+      <SavedRequestCheck inspect={() => operation.inspectSaved(request)} />
     </div>)}
   </details>
 }
