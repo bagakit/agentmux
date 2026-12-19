@@ -14,7 +14,7 @@ const schema=selectionMode?'agentmux.focus-selection-menu-scene.v1':headingMode?
 const mode=selectionMode?'selection-menu':headingMode?'heading-menu-join':'collection-layout'
 const reuseVariable=selectionMode?'AGENTMUX_FOCUS_SELECTION_MENU_SCENE_RECEIPT':headingMode?'AGENTMUX_FOCUS_GROUP_HEADING_SCENE_RECEIPT':'AGENTMUX_FOCUS_COLLECTION_SCENE_RECEIPT'
 const requiredScenes=selectionMode?['selection-menu-wide-dark.png','selection-menu-narrow-light.png','selection-query-narrow-light.png','selection-query-wide-dark.png','selection-receipts-dark.png','selection-toolbar-dark.png','selection-derive-light.png',
- 'replies-dark.png','compare-dark.png','follow-up-light-360.png','derive-summary-dark.png','cited-summary-dark.png','derive-again-dark.png','derive-again-light-360.png','cited-summary-light-360.png','original-reply-light-360.png']:[...['dark','light'].flatMap(theme=>[1200,360].flatMap(width=>['cards','sections'].flatMap(value=>[
+ 'replies-dark.png','filtered-selection-light-360.png','long-reply-light-360.png','compare-dark.png','follow-up-light-360.png','derive-summary-dark.png','cited-summary-dark.png','derive-again-dark.png','derive-again-light-360.png','cited-summary-light-360.png','original-reply-light-360.png']:[...['dark','light'].flatMap(theme=>[1200,360].flatMap(width=>['cards','sections'].flatMap(value=>[
  `board-${value}-${theme}-${width}.png`,...(theme==='dark'?[`sources-${value}-${width}.png`]:[])]))),
  'category-service-notice.png',...([1200,360].flatMap(width=>[`settings-sections-${width}.png`,...(width===360?['settings-preview-sections-360.png']:[]),`settings-cards-${width}.png`,...(width===360?['settings-preview-cards-360.png']:[])])),'saved-mode-on-board.png',
  ...(headingMode?['category','rename','picker','project','multi','unknown'].map(name=>`heading-${name}-dark-1200.png`).concat(['category','rename','picker','project','multi'].map(name=>`heading-${name}-light-360.png`),'saved-category-avatar-dark-1200.png'):[])]
@@ -28,9 +28,9 @@ const owners=[...['GlobalFocusSurface','FocusProjectLanes','FocusScanLaneContent
  ...['focus','focus-context','focus-context-card','focus-project-lanes','focus-project-menu','settings-focus','settings-workview-layout'].map(name=>`apps/desktop/src/renderer/src/styles/${name}.css`),
  'apps/desktop/src/shared/focus-preferences.ts','apps/desktop/src/shared/config-edit.ts','apps/desktop/src/renderer/src/store.ts',
  ...(headingMode?['apps/desktop/src/renderer/src/lib/use-object-avatar-save.ts','apps/desktop/src/main/space-object-avatar.ts','apps/desktop/src/main/config-owner.ts','apps/desktop/src/main/space-object-images.ts']:[]),
- ...(selectionMode?['apps/desktop/src/renderer/src/components/focus-replies.css','apps/desktop/src/renderer/src/components/focus-query.css','apps/desktop/src/renderer/src/components/material-derive.css',
- ...['focus-selection','material-derive','focus-query-rounds','focus-replies','use-focus-replies'].map(name=>`apps/desktop/src/renderer/src/lib/${name}.ts`),
- ...['FocusReplyPage','CitedText','MaterialDerivePage','ConversationDeriveStage','FocusSelectionMenu','FocusSelectionTools','FocusGroupDiscussion','AgentTaskAction'].map(name=>`apps/desktop/src/renderer/src/components/${name}.tsx`)]:[])]
+ ...(selectionMode?['apps/desktop/src/renderer/src/components/derive-lines.css','apps/desktop/src/renderer/src/components/focus-replies.css','apps/desktop/src/renderer/src/components/focus-query.css','apps/desktop/src/renderer/src/components/material-derive.css',
+ ...['focus-discussion-inputs','use-material-draft','material-review','launcher-state','agent-task-handoff','derive-source-identity','focus-selection','material-derive','focus-query-rounds','focus-replies','use-focus-replies'].map(name=>`apps/desktop/src/renderer/src/lib/${name}.ts`),
+ ...['QueryComposer','DeriveLines','MaterialPicker','FocusReplyPage','CitedText','MaterialDerivePage','ConversationDeriveStage','FocusSelectionMenu','FocusSelectionTools','FocusGroupDiscussion','AgentTaskAction'].map(name=>`apps/desktop/src/renderer/src/components/${name}.tsx`)]:[])]
 const ownerHashes=()=>Promise.all(owners.map(async name=>[name,hash(await readFile(join(root,name)))])).then(Object.fromEntries)
 if(process.env[reuseVariable]){
  const path=resolve(process.env[reuseVariable]),saved=JSON.parse(await readFile(path,'utf8'))

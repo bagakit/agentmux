@@ -1246,11 +1246,11 @@ it('Focus replies derive a cited summary through an existing Agent and resolve o
   expect(document.querySelector('.focus-digest [role="status"]')?.textContent).toContain('missing or unavailable')
   await click('[aria-label="View source [2]"]')
   expect(document.querySelector('.focus-replies__compare p')?.textContent).toBe('Evidence from core-other')
-  const reveal = vi.fn()
+  const reveal = vi.fn().mockResolvedValue({ kind: 'cancelled' })
   await act(async () => useAppStore.setState({ revealConversationItem: reveal }))
   await click('.focus-replies__compare .reply-link')
   expect(reveal).toHaveBeenCalledWith({ hostId: 'local', agentSessionId: 'core-other',
-    source: { kind: 'native', providerId: 'codex', nativeSessionId: 'native-core-other', recordId: 'answer-core-other' } }, 'local')
+    source: { kind: 'native', providerId: 'codex', nativeSessionId: 'native-core-other', recordId: 'answer-core-other' } }, 'local', expect.any(Function))
   await click('[aria-label="Back to replies"]')
   await click('[aria-label="Close replies"]')
 }, 16000)
@@ -1403,3 +1403,600 @@ it('Derive inputs grant reading only for an explicitly added reference in a mixe
   expect(entry?.text).not.toContain('Evidence from core-other')
   expect(entry?.focusTask?.selection).toEqual({ kind: 'members', references: [{ hostId: 'local', contextId: 'other' }] })
 }, 16000)
+
+it.each([true, false])('Focus derives from original Agents across Host aliases, independent of the condition spelling (same Runtime %s)', async sameRuntime => {
+  const { hostTransports, sessions, config } = useAppStore.getState()
+  const route = (runtimeId: string) => ({ runtimeId, state: 'connected' as const, transport: 'ssh' as const,
+    fallback: false, establishedAt: 1, observedAt: 2 })
+  const peer = actor('peer', project.path)
+  const alias = { ...peer, hostId: 'remote', control: { ...peer.control, hostId: 'remote', agentSessionId: 'core-first' } }
+  const base = { base: 'new-agent' as const, instruction: 'Read only the selected references.', sourceCount: 'multiple' as const }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const references = [{ hostId: 'local', contextId: 'first' }, { hostId: 'remote', contextId: 'peer' }]
+  try {
+    useAppStore.setState({ hostTransports: { local: route('A'), remote: route(sameRuntime ? 'A' : 'B') },
+      sessions: [...sessions, alias], config: { ...config!, agentDerivedActions: { actions: [
+        { ...base, id: 'many', label: 'Multiple Agents' },
+        { ...base, id: 'pair', label: 'Exactly two', inputConditions: { scope: 'references', minItems: 2, maxItems: 2 } }
+      ] } } })
+    const menu = (key: string, refs: typeof references) => dom.render(<FocusGroupDiscussion key={key} references={refs} active container={host} />)
+    const available = (id: string) => Boolean(host.querySelector(`[data-mote-task-action-id="custom:${id}"]`))
+    await menu('two', references)
+    expect([available('many'), available('pair')]).toEqual([!sameRuntime, !sameRuntime])
+    expect(host.querySelector('.agent-task-source-count')?.textContent).toBe(sameRuntime ? '1 Agent' : '2 Agents')
+    await menu('three', [...references, { hostId: 'local', contextId: 'other' }])
+    expect([available('many'), available('pair')]).toEqual([true, sameRuntime])
+    expect(host.querySelector('.agent-task-source-count')?.textContent).toBe(sameRuntime ? '2 Agents' : '3 Agents')
+    await reviewTask(sameRuntime ? 'custom:pair' : 'custom:many', 'mote')
+    await submitTask()
+    const scope = useAppStore.getState().agentSteerQueues['main-ui']?.[0]?.focusTask
+    expect(scope).toEqual({ scope: { kind: 'selection' }, selection: { kind: 'members', references: [
+      references[0], { hostId: 'local', contextId: 'other' }, ...(sameRuntime ? [] : [references[1]])
+    ] } })
+  } finally {
+    host.remove()
+    await act(async () => useAppStore.setState({ hostTransports, config, sessions }))
+  }
+})
+
+it('Focus material submissions keep distinct receipts for equal text and group same-name authors by identity', async () => {
+  const { history } = await beginMaterials()
+  const { sendMaterials, referenceInput, excerpt, agentFor } = await import('../src/renderer/src/lib/material-derive')
+  const { readMaterialReplies } = await import('../src/renderer/src/lib/focus-replies')
+  const action = { id: 'mixed', label: 'Review', instruction: 'Review.', base: 'new-agent' as const, sourceCount: 'both' as const,
+    inputConditions: { scope: 'mixed' as const } }
+  await act(async () => useAppStore.setState(s => ({ config: { ...s.config!, agentDerivedActions: { actions: [action] } } })))
+  const original = history.getMockImplementation()!
+  history.mockImplementation(async (...args) => {
+    const source = await original(...args)
+    return { ...source, items: source.items.map(row => ({ ...row,
+      contentParts: [{ kind: 'text' as const, contentEligibility: 'public' as const, text: 'Equal text in separate records' }] })) }
+  })
+  const signal = new AbortController().signal
+  const target = (name: string) => ({ hostId: 'local', sessionId: 'core-' + name, presentationSessionId: name })
+  const agent = { ...agentFor(target('first')), name: 'Same name' }
+  const other = referenceInput({ ...agentFor(target('other')), name: agent.name })
+  const answers = await readMaterialReplies(agent, [], signal)
+  expect(answers).toHaveLength(2)
+  const a = excerpt(agent, answers[0]!), b = excerpt(agent, answers[1]!)
+  expect(a.id).not.toBe(b.id)
+  const send = (...items: typeof a[]) => sendMaterials(items, [], { ...action, id: 'custom:mixed' }, action.instruction,
+    undefined, target('second'), signal)
+  await act(async () => {
+    const results = [await send(a, other), await send(b, other), await send(b, other), await send(a, other, b)]
+    const entries = useAppStore.getState().agentSteerQueues.second!
+    expect(entries.map(item => item.operationId)).toEqual(results.map(item => item.id))
+    expect(new Set(results.map(item => item.id)).size).toBe(4)
+    expect(entries[0]!.text).toBe(entries[1]!.text)
+    expect([...entries[3]!.text.matchAll(/"authorNumber":(\d+)/g)].map(match => Number(match[1]))).toEqual([1, 2, 1])
+    expect(entries[3]!.text).not.toContain('core-first')
+  })
+})
+
+it('Focus replies wait for the actual Run of a retained material operation before checking that result', async () => {
+  const { inspect } = await beginMaterials()
+  const current = useAppStore.getState()
+  const target = current.sessions.find(s => s.id === 'second')!
+  if (target.kind !== 'agent') throw Error('Expected an Agent')
+  await act(async () => useAppStore.setState({ sessions: current.sessions.map(s => s === target
+    ? { ...target, processState: 'interrupted' as const } : s) }))
+  await chooseField(existingField(), JSON.stringify(['local', 'core-second']))
+  await submitTask()
+  const result = () => useAppStore.getState().focusQueryRounds[0]!.summary!
+  await waitReplies(() => expect(result()).toBeTruthy())
+  const entry = useAppStore.getState().agentSteerQueues.second![0]!
+  expect(result().recipient.input).toEqual({ operationId: entry.operationId })
+  expect(inspect.mock.calls.filter(([, key]) => key.agentSessionId === 'core-second')).toHaveLength(0)
+  const run = { runId: 'later-run' }
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (_control, _text, submissionId) => {
+    const key = { kind: 'prompt' as const, agentSessionId: 'core-second', expectedRun: run, submissionId }
+    const ref = { key, waitGeneration: 1 }
+    return { key, ref, persistence: 'confirmed', status: 'waiting', observation: 'rejoin-needed', admission: null,
+      control: { ref, state: 'enabled', at: 1, waiting: { phase: 'session', reason: 'native-session-starting', wake: 'session-restored' } } } as const
+  })
+  await act(async () => {
+    useAppStore.setState({ sessions: current.sessions.map(s => s === target ? { ...target, control: { ...target.control, run } } : s) })
+    await sendQueuedAgentSteer('second', entry.operationId)
+  })
+  expect(submit).toHaveBeenCalledOnce()
+  expect(result().recipient.input).toEqual({ operationId: entry.operationId, runId: run.runId })
+  expect(submit.mock.calls[0]![3]).toMatchObject({ expectedRun: run, admissionIntent: { kind: 'session-conversation' } })
+  await waitReplies(() => expect(result().recipient.reply).toBeTruthy())
+  expect(inspect.mock.calls.filter(([, key]) => key.agentSessionId === 'core-second').map(([, key]) => key)).toEqual([
+    { kind: 'prompt', agentSessionId: 'core-second', expectedRun: run, submissionId: entry.operationId }
+  ])
+})
+
+it('Focus query isolates unsent drafts by original recipients and restores a reordered selection', async () => {
+  await selectCrossProjectAgents()
+  const first = await queryEditor()
+  await editQuery(first, 'Only for first and other')
+  await actionKey(first, 'Escape')
+  await click('.focus-derive-selection-clear')
+  await click('[aria-label="Select Task second"]')
+  const second = await queryEditor()
+  expect(second.value).toBe('')
+  expect(document.querySelector<HTMLButtonElement>('.query-paper button')!.disabled).toBe(true)
+  await editQuery(second, 'Only for second')
+  await actionKey(second, 'Escape')
+  await click('.focus-derive-selection-clear')
+  await click('[aria-label="Select Task other"]')
+  await click('[aria-label="Select Task first"]')
+  expect((await queryEditor()).value).toBe('Only for first and other')
+  expect(useAppStore.getState().agentSteerQueues).toEqual({})
+})
+
+it.each(['selection', 'submission', 'reopen'])('Focus query keeps the original Runtime across New query after %s', async stage => {
+  const bind = (runtimeId?: string) => act(async () => useAppStore.setState({ hostTransports: runtimeId ? {
+    local: { runtimeId, state: 'connected', transport: 'ssh', fallback: false, establishedAt: 1, observedAt: 2 }
+  } : {} }))
+  await bind(stage === 'selection' ? 'original' : undefined)
+  await selectCrossProjectAgents()
+  await editQuery(await queryEditor(), 'First question')
+  await bind('original')
+  await click('.query-paper button')
+  const receipts = () => useAppStore.getState().focusQueryRounds[0]!.recipients.map(item => [item.agent.runtimeId, item.receipt])
+  expect(receipts()).toEqual([['original', 'Queued'], ['original', 'Queued']])
+  if (stage === 'reopen') await click('[aria-label="Close query"]')
+  await bind('replacement')
+  if (stage === 'reopen') expect((await queryEditor()).readOnly).toBe(true)
+  await click('.query-paper button:first-child')
+  await editQuery(document.querySelector('.query-paper textarea')!, 'Same recipients only')
+  await click('.query-paper button')
+  expect(receipts()).toEqual([['original', 'Not queued'], ['original', 'Not queued']])
+  expect(document.querySelectorAll('.focus-query-agents [data-issue]')).toHaveLength(2)
+  expect(document.querySelector<HTMLTextAreaElement>('.query-paper textarea')!.value).toBe('Same recipients only')
+  expect(Object.values(useAppStore.getState().agentSteerQueues).flat().map(item => item.text)).toEqual(['First question', 'First question'])
+  await bind('original')
+  await click('.query-paper button:first-child')
+  await editQuery(document.querySelector('.query-paper textarea')!, 'Back on the original')
+  await click('.query-paper button')
+  expect(receipts()).toEqual([['original', 'Queued'], ['original', 'Queued']])
+})
+
+it('Focus query discloses and removes selected replies outside New, including namesakes', async () => {
+  await replyFixture()
+  await waitReplies(() => expect(document.querySelector('.focus-replies')?.textContent).toContain('2 of 2 replied'))
+  await act(async () => useAppStore.setState(state => ({ focusQueryRounds: state.focusQueryRounds.map(round => ({
+    ...round, recipients: round.recipients.map(item => ({ ...item, agent: { ...item.agent, name: 'Reviewer' } }))
+  })) })))
+  await click('.focus-replies__tabs button:nth-child(2)')
+  await click('.focus-replies li:first-child input')
+  await click('.focus-replies li:last-child input')
+  await click('.focus-replies__actions button:nth-child(2)')
+  await click('[aria-label="Back to replies"]')
+  expect(document.querySelectorAll('.focus-replies__list li')).toHaveLength(0)
+  expect(document.querySelector('.focus-replies__actions [role=status]')?.textContent).toContain('2 selected · 2 outside New')
+  await click('.focus-replies__actions button:nth-child(3)')
+  const names = document.querySelector('.query-recipients__names')!.textContent
+  expect(names).toContain('core-first')
+  expect(names).toContain('core-other')
+  await click('.query-recipients')
+  expect(document.querySelectorAll('.focus-query-agents li')).toHaveLength(2)
+  await click('[aria-label="Back to replies"]')
+  await click('.focus-replies__selected summary')
+  await waitReplies(() => expect(document.querySelectorAll('.focus-replies__selected button')).toHaveLength(2))
+  await click('.focus-replies__selected button')
+  expect(document.querySelector('.focus-replies__actions [role=status]')?.textContent).toContain('1 selected · 1 outside New')
+  await click('.focus-replies__buttons button:nth-child(2)')
+  await editQuery(document.querySelector('.query-paper textarea')!, 'Just one')
+  await click('.query-paper button')
+  expect(useAppStore.getState().focusQueryRounds[0]!.recipients.map(item => item.agent.sid)).toEqual(['core-other'])
+  await waitReplies(() => expect(document.querySelector('.focus-replies')?.textContent).toContain('1 of 1 replied'))
+  await click('[aria-label="Close replies"]')
+}, 16000)
+
+it('Focus query resets the workface scroller and restores row focus after detail and follow-up', async () => {
+  await replyFixture()
+  await waitReplies(() => expect(document.querySelector('.focus-replies')?.textContent).toContain('2 of 2 replied'))
+  const scroller = document.querySelector<HTMLElement>('.focus-replies')!
+  scroller.scrollTop = 860
+  await click('.focus-replies li:last-child .focus-replies__row')
+  expect(scroller.scrollTop).toBe(0)
+  expect(document.activeElement).toBe(scroller.querySelector('h2'))
+  scroller.scrollTop = 130
+  await click('.focus-replies__actions button')
+  expect(scroller.scrollTop).toBe(0)
+  expect(document.activeElement).toBe(scroller.querySelector('textarea'))
+  await actionKey(scroller.querySelector('textarea')!, 'Escape')
+  expect(scroller.scrollTop).toBe(860)
+  expect(document.activeElement).toBe(scroller.querySelector('li:last-child .focus-replies__row'))
+}, 16000)
+
+it('Focus query resolves a noncurrent reply through the original confirmed location', async () => {
+  await replyFixture()
+  await waitReplies(() => expect(document.querySelector('.focus-replies')?.textContent).toContain('2 of 2 replied'))
+  await click('.focus-replies__row')
+  const item = useAppStore.getState().focusQueryRounds[0]!.recipients[0]!
+  expect(useAppStore.getState().agentFocus.execution.sessionId).not.toBe(item.agent.contextId)
+  await click('.focus-replies__compare .reply-link')
+  const intent = useAppStore.getState().conversationRevealIntent
+  try {
+    expect(intent?.itemRef).toEqual(item.reply!.record)
+    expect(intent?.presentationSessionId).toBe(item.agent.contextId)
+    expect(intent?.reference).toMatchObject({ tabId: 'tab-first', regionId: 'region-first' })
+    expect(intent?.isCurrent()).toBe(true)
+  } finally { await act(async () => intent?.complete({ kind: 'cancelled' })) }
+}, 16000)
+
+async function chooseMaterialSource(sid: string) {
+  await click('.material-heading button:last-child')
+  await chooseField(document.querySelector<HTMLButtonElement>('.material-picker .existing-agent-field button')!, JSON.stringify(['local', sid]))
+}
+
+async function addRecentMaterial(text: string) {
+  const row = () => [...document.querySelectorAll<HTMLButtonElement>('.material-picker .material-add')].find(button => button.textContent?.includes(text))
+  await waitReplies(() => expect(row()).toBeTruthy())
+  await act(async () => row()!.click())
+}
+
+it('Material review restores the ordered scope and exact target without storing bodies or reviving removed inputs', async () => {
+  const { history } = await beginMaterials()
+  await click('[aria-label="Remove input 2"]')
+  await click('.material-question input')
+  await materialAction('compare-versions')
+  await chooseMaterialSource('core-first')
+  await addRecentMaterial('Unrelated later turn')
+  await click('[aria-label="Move input 2 up"]')
+  const text = 'Only use the remaining versions.'
+  await editQuery(document.querySelector<HTMLTextAreaElement>('.material-form textarea')!, text)
+  await chooseField(existingField(), JSON.stringify(['local', 'core-second']))
+  await actionKey(document.querySelector('.material-form textarea')!, 'Escape')
+  const persistence = useLauncherState.persist.getOptions()
+  const saved = JSON.parse(JSON.stringify(persistence.partialize!(useLauncherState.getState())))
+  expect(JSON.stringify(saved)).not.toMatch(/Evidence from|Unrelated later turn/)
+  await act(async () => useLauncherState.setState(persistence.merge!(saved, { ...useLauncherState.getState(), drafts: {} })))
+  const original = history.getMockImplementation()!
+  history.mockImplementation(async (...args) => {
+    const page = await original(...args)
+    return { ...page, items: page.items.filter(item => item.id !== 'decoy') }
+  })
+  await click('.focus-replies__actions button:last-child')
+  await waitReplies(() => expect(document.querySelector('.material-form li:first-child [role=alert]')?.textContent).toContain('unavailable'))
+  const confirm = () => document.querySelector<HTMLButtonElement>('[data-task-confirm]')!
+  expect(confirm().disabled).toBe(true)
+  expect(document.querySelector<HTMLInputElement>('.material-question input')?.checked).toBe(false)
+  expect(document.querySelector<HTMLTextAreaElement>('.material-form textarea')?.value).toBe(text)
+  expect(document.querySelector<HTMLSelectElement>('[aria-label="Derived action"]')?.value).toBe('compare-versions')
+  expect(document.querySelector('.material-send')?.textContent).toContain('core-second')
+  expect(document.querySelector('.reply-material')?.textContent).not.toContain('core-other')
+  history.mockImplementation(original)
+  await click('.material-form [role=status] .material-link')
+  await waitReplies(() => expect(confirm().disabled).toBe(false))
+  expect(document.querySelector('.material-form li:first-child .material-index')?.textContent).toBe('[1]')
+  expect(document.querySelector('.material-form li:first-child')?.textContent).toContain('Unrelated later turn')
+  expect(document.querySelector('.reply-material')?.textContent).toContain('[1]')
+  await submitTask()
+  await waitReplies(() => expect(useAppStore.getState().agentSteerQueues.second?.length).toBe(1))
+  const prompt = useAppStore.getState().agentSteerQueues.second![0]!.text
+  expect(prompt).toContain(text)
+  expect(prompt).toContain('Unrelated later turn')
+  expect(prompt.indexOf('Unrelated later turn')).toBeLessThan(prompt.indexOf('Evidence from core-first'))
+  expect(prompt).not.toMatch(/Evidence from core-other|Where are the risks/)
+  expect(Object.values(useLauncherState.getState().drafts).some(draft => draft.materials)).toBe(false)
+}, 16000)
+
+it('Material review reads no conversation for a reference-only or mixed reference selection', async () => {
+  const { history } = await beginMaterials()
+  await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, agentDerivedActions: {
+    actions: (['references', 'mixed'] as const).map(scope => ({
+      id: scope, label: scope, base: 'new-agent' as const, instruction: 'Read this.', inputConditions: { scope }
+    }))
+  } } })))
+  await click('[aria-label="Remove input 2"]')
+  await click('[aria-label="Remove input 1"]')
+  for (const scope of ['references', 'mixed']) {
+    await materialAction('custom:' + scope)
+    history.mockClear()
+    await chooseMaterialSource('core-second')
+    expect(document.querySelector('.material-picker')?.textContent).not.toContain('Unrelated later turn')
+    if (scope === 'references') expect(document.querySelector('.material-picker')?.textContent).not.toContain('Evidence from')
+    await click('.material-picker .material-add')
+    expect(history.mock.calls.filter(([id]) => id === 'core-second')).toHaveLength(0)
+    expect(document.querySelector('.reply-material')?.textContent).toContain('Conversation reference')
+    await click('[aria-label="Remove input 1"]')
+  }
+})
+
+it('Material review keeps a prior result added from recent replies through draft restoration', async () => {
+  await beginMaterials()
+  await chooseField(existingField(), JSON.stringify(['local', 'core-second']))
+  await submitTask()
+  await waitReplies(() => expect(document.querySelector('[data-derive-again]')).toBeTruthy())
+  const round = () => useAppStore.getState().focusQueryRounds[0]!
+  const parent = round().summary!
+  await click('.focus-replies__actions button:last-child')
+  await click('[aria-label="Remove input 2"]')
+  await chooseMaterialSource('core-second')
+  await addRecentMaterial('Check availability')
+  await chooseField(existingField(), JSON.stringify(['local', 'core-other']))
+  await actionKey(document.querySelector('.material-form textarea')!, 'Escape')
+  await click('.focus-replies__actions button:last-child')
+  await waitReplies(() => expect(document.querySelector<HTMLButtonElement>('[data-task-confirm]')!.disabled).toBe(false))
+  await submitTask()
+  await waitReplies(() => expect(round().summary?.id).not.toBe(parent.id))
+  expect(round().summary!.inputs[1]).toMatchObject({ kind: 'excerpt', location: parent.recipient.reply, resultId: parent.id })
+  expect(useAppStore.getState().agentSteerQueues.other!.at(-1)?.text).not.toContain('Evidence from core-other')
+})
+
+it('Material review keeps the reviewed instruction and rechecks live source limits and Executor restrictions', async () => {
+  await beginMaterials()
+  const update = (instruction: string, minItems = 1, allowedExecutorIds?: string[]) => act(async () => useAppStore.setState(state => ({
+    config: { ...state.config!, agentDerivedActions: { actions: [
+      { id: 'review', label: instruction, base: 'new-agent', instruction, sourceCount: 'both', allowedExecutorIds,
+        inputConditions: { scope: 'excerpts', minItems } }
+    ] } }
+  })))
+  await update('Initial review.')
+  await materialAction('custom:review')
+  await chooseField(existingField(), JSON.stringify(['local', 'core-second']))
+  const confirm = () => document.querySelector<HTMLButtonElement>('[data-task-confirm]')!
+  await update('Revised.', 3)
+  expect(confirm().disabled).toBe(true)
+  await update('Revised.', 1, ['different-executor'])
+  expect(confirm().disabled).toBe(true)
+  expect(useAppStore.getState().agentSteerQueues.second).toBeUndefined()
+  await update('Revised.')
+  expect(confirm().disabled).toBe(false)
+  expect(document.querySelector<HTMLTextAreaElement>('.material-form textarea')!.value).toBe('Initial review.')
+  await submitTask()
+  await waitReplies(() => expect(useAppStore.getState().agentSteerQueues.second?.length).toBe(1))
+  const body = useAppStore.getState().agentSteerQueues.second![0]!.text
+  expect(body).toContain('Initial review.')
+  expect(body).not.toContain('Revised.')
+})
+
+it('Focus rejects a pair that becomes one author during review without losing the instruction', async () => {
+  const { hostTransports, sessions, config } = useAppStore.getState()
+  const peer = actor('peer', project.path)
+  const alias = { ...peer, hostId: 'remote', control: { ...peer.control, hostId: 'remote', agentSessionId: 'core-first' } }
+  const route = { runtimeId: 'same', state: 'connected' as const, transport: 'ssh' as const, fallback: false, establishedAt: 1, observedAt: 2 }
+  const host = document.createElement('div')
+  document.body.append(host)
+  try {
+    useAppStore.setState({ hostTransports: {}, sessions: [...sessions, alias],
+      config: { ...config!, agentDerivedActions: { actions: [{ id: 'peers', label: 'Two sources', instruction: 'Compare both.',
+        base: 'new-agent', sourceCount: 'multiple', inputConditions: { scope: 'references', minItems: 2 } }] } } })
+    await dom.render(<FocusGroupDiscussion references={[{ hostId: 'local', contextId: 'first' }, { hostId: 'remote', contextId: 'peer' }]} active container={host} />)
+    const page = await reviewTask('custom:peers', 'mote')
+    await act(async () => useAppStore.setState({ hostTransports: { local: route, remote: route } }))
+    await submitTask()
+    expect(useAppStore.getState().agentSteerQueues).toEqual({})
+    expect(page.textContent).toContain('same source')
+    expect(page.textContent).toContain('Compare both.')
+  } finally {
+    host.remove()
+    await act(async () => useAppStore.setState({ hostTransports, config, sessions }))
+  }
+})
+
+it('Material review reopens the draft even after the selected answer disappears', async () => {
+  const { history } = await replyFixture()
+  await waitReplies(() => expect(document.querySelectorAll('.focus-replies li input')).toHaveLength(2))
+  await click('.focus-replies li:first-child input')
+  await click('[data-reply-origin="derive"]')
+  const editor = () => document.querySelector<HTMLTextAreaElement>('.material-form textarea')!
+  await editQuery(editor(), 'Check the original first reply.')
+  await actionKey(editor(), 'Escape')
+  await click('[aria-label="Close replies"]')
+  const read = history.getMockImplementation()!
+  history.mockImplementation(async (...args) => {
+    const page = await read(...args)
+    return args[0] === 'core-first' ? { ...page, items: [] } : page
+  })
+  await click('[aria-label="Query history"]')
+  await waitReplies(() => expect(document.querySelectorAll('.focus-replies li input')).toHaveLength(1))
+  await click('[data-resume-material]')
+  expect(editor().value).toBe('Check the original first reply.')
+  await waitReplies(() => expect(document.querySelector('.material-form li [role=alert]')?.textContent).toContain('unavailable'))
+  expect(document.querySelector<HTMLButtonElement>('[data-task-confirm]')!.disabled).toBe(true)
+  await click('[aria-label="Remove input 1"]')
+  expect(document.querySelectorAll('.material-form ol li')).toHaveLength(0)
+})
+
+it('Material review releases the whole overlay when the previous result is located on the same workface', async () => {
+  await beginMaterials()
+  await chooseField(existingField(), JSON.stringify(['local', 'core-second']))
+  await submitTask()
+  await waitReplies(() => expect(document.querySelector('[data-derive-again]')).toBeTruthy())
+  await click('[data-derive-again]')
+  await editQuery(document.querySelector<HTMLTextAreaElement>('.material-form textarea')!, 'Return to this later.')
+  const original = useAppStore.getState().revealConversationItem
+  const reveal = vi.fn().mockResolvedValue({ kind: 'located' })
+  try {
+    await act(async () => useAppStore.setState({ revealConversationItem: reveal }))
+    await click('.material-previous .material-link')
+    expect(reveal).toHaveBeenCalledOnce()
+    expect(document.querySelector('.focus-replies, .material-form')).toBeNull()
+    expect(Object.values(useLauncherState.getState().drafts).some(draft =>
+      draft.materials?.instructions['reply-summary'] === 'Return to this later.')).toBe(true)
+  } finally { await act(async () => useAppStore.setState({ revealConversationItem: original })) }
+})
+
+async function singleMaterialReview() {
+  const { ConversationDeriveStage } = await import('../src/renderer/src/components/ConversationDeriveStage')
+  await act(async () => useAppStore.setState({ hostTransports: {} }))
+  await replyFixture()
+  const recipient = () => useAppStore.getState().focusQueryRounds[0]!.recipients[0]!
+  await waitReplies(() => expect(recipient().reply).toBeTruthy())
+  const { agent, reply } = recipient()
+  const answer = { state: 'reply' as const, location: reply!, text: 'Evidence from core-first' }
+  const close = () => dom.render(null)
+  await close()
+  const bind = (runtimeId: string) => act(async () => useAppStore.setState({ hostTransports: {
+    local: { runtimeId, state: 'connected', transport: 'ssh', fallback: false, establishedAt: 1, observedAt: 2 }
+  } }))
+  const open = (hostId = agent.hostId) => dom.render(<ConversationDeriveStage agent={{ ...agent, hostId }} answer={answer} close={vi.fn()} />)
+  const editor = () => document.querySelector<HTMLTextAreaElement>('.material-form textarea')!
+  return { agent, answer, open, close, bind, editor }
+}
+
+it.each([true, false])('A single material review claims the first confirmed Runtime only (open during confirmation %s)', async active => {
+  const { bind, open, close, editor } = await singleMaterialReview()
+  await open()
+  const text = 'Keep this original record.'
+  await editQuery(editor(), text)
+  await chooseField(existingField(), JSON.stringify(['local', 'core-second']))
+  if (!active) await close()
+  await bind('runtime-a')
+  if (!active) await open()
+  await waitReplies(() => expect(document.querySelector<HTMLButtonElement>('[data-task-confirm]')!.disabled).toBe(false))
+  expect(editor().value).toBe(text)
+  const stored = Object.values(useLauncherState.getState().drafts).flatMap(entry => entry.materials ?? [])
+  expect(stored).toMatchObject([{ inputs: [{ agent: { runtimeId: 'runtime-a' } }], target: { runtimeId: 'runtime-a' } }])
+  await close()
+  await open('other-route')
+  expect(editor().value).not.toBe(text)
+  await close()
+  await bind('runtime-b')
+  await open()
+  expect(editor().value).not.toBe(text)
+  expect(document.querySelector<HTMLButtonElement>('[data-task-confirm]')!.disabled).toBe(true)
+  await close()
+  await bind('runtime-a')
+  await open()
+  expect(editor().value).toBe(text)
+  expect(useAppStore.getState().agentSteerQueues.second).toBeUndefined()
+})
+
+it.each([true, false])('A single material review consumes just the reviewed legacy prompt (concurrent edit %s)', async concurrent => {
+  const { open, close, editor, agent, answer } = await singleMaterialReview()
+  const { excerpt } = await import('../src/renderer/src/lib/material-derive')
+  const input = excerpt(agent, answer)
+  const scope = conversationRevision([conversationRevision([input.kind, input.id, input.revision, input.source])])
+  const key = 'focus-task-prompt:materials:' + scope + ':reply-summary'
+  const legacy = (value: string) => act(async () => { useLauncherState.getState().setDraft(key, 'prompt', value) })
+  await legacy('Original legacy instruction.')
+  await open()
+  expect(editor().value).toBe('Original legacy instruction.')
+  await chooseField(existingField(), JSON.stringify(['local', 'core-second']))
+  await editQuery(editor(), 'Revised instruction.')
+  if (concurrent) await legacy('Independent newer draft.')
+  await submitTask()
+  await waitReplies(() => expect(document.querySelector('[data-derive-again]')).toBeTruthy())
+  expect(useAppStore.getState().agentSteerQueues.second![0]!.text).toContain('Revised instruction.')
+  await close()
+  await open()
+  expect(editor().value).toBe(concurrent ? 'Independent newer draft.' : getAmuxProtocolTemplate('focus-task', 'reply-summary'))
+})
+
+it.each([false, true])('Focus keeps paused originals visible and detaches only an accepted queue edit (edited %s)', async edited => {
+  const { inspect } = await replyFixture()
+  await waitReplies(() => expect(document.querySelector('.focus-replies')?.textContent).toContain('2 of 2 replied'))
+  await click('[aria-label="Close replies"]')
+  const { sessions, archiveAgentSteer, editQueuedAgentSteer } = useAppStore.getState()
+  const text = 'Original Focus question', next = edited ? 'A different task' : text
+  const ids = ['second', 'first']
+  vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
+  await act(async () => {
+    useAppStore.setState({ sessions: sessions.map(s => s.id === 'second' ? { ...s, processState: 'interrupted' as const } : s) })
+    const { round } = sendQuery(ids.map(id => ({ hostId: 'local', contextId: id, sid: 'core-' + id, name: id })), text, [], undefined, vi.fn())
+    for (const [i, item] of round.recipients.entries()) {
+      await archiveAgentSteer(ids[i]!, item.input!.operationId, text, true)
+      await archiveAgentSteer(ids[i]!, item.input!.operationId, text, false)
+    }
+  })
+  const recipients = () => useAppStore.getState().focusQueryRounds[0]!.recipients
+  const operations = recipients().map(item => item.input!.operationId)
+  expect(recipients().map(item => Boolean(item.input?.runId))).toEqual([false, true])
+  inspect.mockClear()
+  await click('[aria-label="Query history"]')
+  expect([...document.querySelectorAll('.focus-replies li')].map(row => row.textContent?.includes('send manually'))).toEqual([true, true])
+  expect(inspect).not.toHaveBeenCalled()
+  await act(async () => {
+    ids.forEach((id, i) => editQueuedAgentSteer(id, operations[i]!, text, next))
+    useAppStore.setState({ sessions })
+  })
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (target, _text, submissionId) => {
+    if (target.kind !== 'agent') throw Error('Expected the original Agent')
+    const key = { kind: 'prompt' as const, agentSessionId: target.agentSessionId, expectedRun: target.run, submissionId }
+    const ref = { key, waitGeneration: 1 }
+    return { key, ref, persistence: 'confirmed', status: 'waiting', observation: 'rejoin-needed', admission: null,
+      control: { ref, state: 'enabled', at: 1, waiting: { phase: 'session', reason: 'native-session-starting', wake: 'session-restored' } } } as const
+  })
+  await act(async () => {
+    for (const [i, id] of ids.entries()) await sendQueuedAgentSteer(id, operations[i]!)
+  })
+  expect(submit.mock.calls.map(call => [call[1], call[2]])).toEqual(operations.map(id => [next, id]))
+  if (edited) {
+    expect(recipients().map(r => r.input)).toEqual([undefined, undefined])
+    expect(document.querySelector('.focus-replies__question')?.textContent).toBe(text)
+    expect(document.querySelector('.focus-replies')?.textContent).toContain('Message edited')
+    expect(inspect).not.toHaveBeenCalled()
+    const persist = useAppStore.persist.getOptions(), state = useAppStore.getState()
+    expect(persist.merge!(JSON.parse(JSON.stringify(persist.partialize!(state))), state).focusQueryRounds[0]!.recipients).toEqual(recipients())
+  } else {
+    await waitReplies(() => expect(document.querySelector('.focus-replies')?.textContent).toContain('2 of 2 replied'))
+    expect(inspect).toHaveBeenCalledTimes(2)
+  }
+})
+
+it('Focus disassociates a rewritten summary without losing its reviewed inputs', async () => {
+  await beginMaterials()
+  await act(async () => useAppStore.setState(s => ({ sessions: s.sessions.map(item => item.id === 'second'
+    ? { ...item, processState: 'interrupted' as const } : item) })))
+  await chooseField(existingField(), JSON.stringify(['local', 'core-second']))
+  await submitTask()
+  const summary = () => useAppStore.getState().focusQueryRounds[0]!.summary!
+  await waitReplies(() => expect(summary()).toBeTruthy())
+  const before = summary(), entry = useAppStore.getState().agentSteerQueues.second![0]!
+  expect(before.recipient.input).toEqual({ operationId: entry.operationId })
+  await act(async () => useAppStore.getState().editQueuedAgentSteer('second', entry.operationId, entry.text, 'New task'))
+  expect(summary().recipient.input).toBeUndefined()
+  expect(summary().inputs).toEqual(before.inputs)
+  expect(document.querySelector('.focus-digest')?.textContent).toContain('Message edited')
+})
+
+it('Focus processes staggered Run bindings without restarting other reads or exceeding three concurrent readers', async () => {
+  const { inspect } = await replyFixture()
+  await waitReplies(() => expect(document.querySelector('.focus-replies')?.textContent).toContain('2 of 2 replied'))
+  await click('[aria-label="Close replies"]')
+  const ids = ['first', 'second', 'other', 'extra']
+  const sessions = [...useAppStore.getState().sessions, actor('extra', project.path)]
+  await act(async () => {
+    useAppStore.setState({ sessions: sessions.map(s => s.id === 'first' ? s : { ...s, processState: 'interrupted' as const }) })
+    sendQuery(ids.map(id => ({ hostId: 'local', contextId: id, sid: 'core-' + id, name: id })), 'Staggered', [], undefined, vi.fn())
+    useAppStore.setState({ sessions })
+  })
+  let release!: () => void
+  const busy = new Promise<void>(resolve => { release = resolve })
+  inspect.mockClear().mockImplementation(async () => { await busy; return null })
+  const checked = () => inspect.mock.calls.map(([, key]) => key.agentSessionId)
+  try {
+    await click('[aria-label="Query history"]')
+    expect(checked()).toEqual(['core-first'])
+    for (const index of [1, 2, 3]) {
+      await act(async () => useAppStore.setState(s => {
+        const [round, ...tail] = s.focusQueryRounds
+        const recipients = round!.recipients.map((item, i) => i !== index ? item
+          : { ...item, input: { ...item.input!, runId: 'run-' + ids[i] } })
+        return { focusQueryRounds: [{ ...round!, recipients }, ...tail] }
+      }))
+    }
+    expect(checked()).toEqual(['core-first', 'core-second', 'core-other'])
+  } finally { await act(async () => release()) }
+  await waitReplies(() => expect(checked()).toEqual(ids.map(id => 'core-' + id)))
+})
+
+it('Focus checks a paused submission after intake without granting a second send', async () => {
+  const { inspect } = await replyFixture()
+  await waitReplies(() => expect(document.querySelector('.focus-replies')?.textContent).toContain('2 of 2 replied'))
+  await click('[aria-label="Close replies"]')
+  const { sendQueuedAgentSteer: dispatch } = useAppStore.getState()
+  const agent = { hostId: 'local', contextId: 'first', sid: 'core-first', name: 'First' }
+  await act(async () => {
+    const { round } = sendQuery([agent], 'Question before restart', [], undefined, vi.fn())
+    const { agentSteerQueues } = useAppStore.getState()
+    const entry = agentSteerQueues.first!.find(item => item.operationId === round.recipients[0]!.input!.operationId)!
+    expect(entry.directInputBinding?.expectedRun.runId).toBeTruthy()
+    useAppStore.setState({ agentSteerQueues: { ...agentSteerQueues, first: [{ ...entry, inputIntakeStarted: true, awaitingExplicitSend: true }] } })
+  })
+  inspect.mockClear()
+  vi.mocked(dispatch).mockClear()
+  await click('[aria-label="Query history"]')
+  await waitReplies(() => expect(document.querySelector('.focus-replies')?.textContent).toContain('1 of 1 replied'))
+  expect(inspect).toHaveBeenCalledTimes(1)
+  expect(dispatch).not.toHaveBeenCalled()
+  await click('[aria-label="Close replies"]')
+})

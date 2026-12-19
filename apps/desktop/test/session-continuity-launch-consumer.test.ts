@@ -9,6 +9,8 @@ import { messageDeliveryDiagnostics } from '../src/renderer/src/lib/message-deli
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { pendingSteerInput } from '../src/renderer/src/lib/steer-queue-delivery'
 import { useAppStore } from '../src/renderer/src/store'
+import { sendQuery, readQueryReply } from '../src/renderer/src/lib/focus-replies'
+import { agentFor, referenceInput, sendMaterials } from '../src/renderer/src/lib/material-derive'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
@@ -429,4 +431,78 @@ it('moves an unapplied original after another restart without retargeting its re
   expect(useAppStore.getState().agentComposerDrafts[old.id]).toBe('Independent unsent draft\n\n' + body)
   expect(submit).not.toHaveBeenCalled()
   expect(recover).toHaveBeenCalledOnce()
+})
+
+it.each(['Session', 'Host', 'Runtime'] as const)('keeps the original interrupted Focus task across a replaced %s and an explicit retry', async changed => {
+  const intended = { ...old, processState: 'interrupted' as const }
+  const route = (runtimeId: string) => ({ local: { runtimeId, state: 'connected' as const, transport: 'ssh' as const,
+    fallback: false, establishedAt: 1, observedAt: 2 } })
+  const original = { sessions: [intended], hostTransports: changed === 'Runtime' ? route('original') : {} }
+  useAppStore.setState(original)
+  const recover = vi.spyOn(api.sessions, 'recover').mockImplementation(async (_control, _cwd, id, request) =>
+    ({ kind: 'resumed', session: launched(id!, request?.input) }))
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  const issue = vi.fn()
+  const { round } = sendQuery([{ hostId: old.hostId, contextId: old.id, sid: old.id, name: old.label }], body, [], undefined, issue)
+  const { operationId } = useAppStore.getState().agentSteerQueues[old.id]![0]!
+  const hostId = changed === 'Host' ? 'other' : old.hostId
+  useAppStore.setState({ sessions: [{ ...intended, hostId, control: { ...old.control, hostId,
+    agentSessionId: changed === 'Session' ? 'other' : old.id } }], hostTransports: changed === 'Runtime' ? route('other') : {} })
+  await vi.waitFor(() => expect(issue.mock.calls.length + recover.mock.calls.length).toBeGreaterThan(0))
+  expect(recover).not.toHaveBeenCalled()
+  expect(issue).toHaveBeenCalledOnce()
+  expect(round.recipients[0]!.input).toEqual({ operationId })
+  expect(useAppStore.getState().agentSteerQueues[old.id]).toMatchObject([{ operationId, text: body, directInputControl: old.control }])
+  useAppStore.setState(original)
+  await expect(useAppStore.getState().sendQueuedAgentSteer(old.id, operationId)).resolves.toBe('submitted')
+  expect(recover).toHaveBeenCalledOnce()
+  expect(recover.mock.calls[0]!.slice(0, 3)).toEqual([old.control, old.workspacePath, operationId])
+  expect(recover.mock.calls[0]![3]?.input?.prompt).toBe(body)
+  expect(useAppStore.getState().focusQueryRounds[0]!.recipients[0]!.input).toEqual({ operationId, runId: fresh.control.run.runId })
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it('retains a pending Focus step without a reader, then binds only the matching delayed operation in history', async () => {
+  const source = composerSession('material-source')
+  const action = { id: 'review', label: 'Review', instruction: 'Review the chosen source.', base: 'new-agent' as const }
+  useAppStore.setState({ sessions: [old, source], config: { ...composerConfig, agentDerivedActions: { actions: [action] } } })
+  const recover = vi.spyOn(api.sessions, 'recover').mockRejectedValue(new Error('Lost original recovery reply'))
+  vi.spyOn(api.sessions, 'refresh').mockRejectedValue(new Error('Lookup unavailable'))
+  const inspect = vi.spyOn(api.sessions, 'inspectSubmission').mockResolvedValue(null)
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  const signal = new AbortController().signal
+  const target = (id: string) => ({ hostId: old.hostId, sessionId: id, presentationSessionId: id })
+  const agent = agentFor(target(source.id))
+  const summary = await sendMaterials([referenceInput(agent)], [], { ...action, id: 'custom:' + action.id }, action.instruction,
+    undefined, target(old.id), signal)
+  useAppStore.setState({ focusQueryRounds: [{ id: 'round', createdAt: 1, text: body, recipients: [{ agent, receipt: 'Queued' }],
+    history: [summary], materialOnly: true, summary: { ...summary, id: 'latest', recipient: { agent, receipt: 'Not queued' } } }] })
+  const entry = () => useAppStore.getState().agentSteerQueues[old.id]![0]!
+  await vi.waitFor(() => expect(entry().awaitingExplicitSend).toBe(true))
+  const { operationId } = entry()
+  expect(summary.recipient.input).toEqual({ operationId })
+  await expect(readQueryReply(summary.recipient, [], signal)).resolves.toEqual({ state: 'unknown' })
+  expect(inspect).not.toHaveBeenCalled()
+  const persist = useAppStore.persist.getOptions(), state = useAppStore.getState()
+  const saved = JSON.parse(JSON.stringify(persist.partialize!(state)))
+  const restored = persist.merge!(saved, { ...state, focusQueryRounds: [] })
+  useAppStore.setState({ focusQueryRounds: restored.focusQueryRounds, agentSteerQueues: restored.agentSteerQueues })
+  const address = () => useAppStore.getState().focusQueryRounds[0]!.history![0]!.recipient.input
+  expect(address()).toEqual({ operationId })
+  const event = (deliveryRun: string, updatedAt: number) => {
+    const session = launched(operationId, entry().resumeInputIntent!.input)
+    session.continuity.launchInput!.key!.expectedRun = { runId: deliveryRun }
+    session.continuity.observedAt = updatedAt
+    const core: DesktopAgentSessionDisplay = { kind: 'agent', hostId: old.hostId, agentSessionId: old.id, providerId: old.providerId,
+      executorId: old.executorId, workspacePath: old.workspacePath, run: { runId: 'even-later-run' }, retiredRuns: [old.control.run, fresh.control.run],
+      createdAt: 1, updatedAt, continuity: session.continuity, continuityOperations: session.continuityOperations }
+    useAppStore.getState().applyEvent({ type: 'core', hostId: old.hostId, event: { type: 'agent-session', session: core } })
+  }
+  event('unrelated-run', _historyFixtureEpoch(0, 0, 3))
+  expect(address()).toEqual({ operationId })
+  event(fresh.control.run.runId, _historyFixtureEpoch(0, 0, 4))
+  expect(address()).toEqual({ operationId, runId: fresh.control.run.runId })
+  expect(useAppStore.getState().focusQueryRounds[0]!.summary!.recipient.input).toBeUndefined()
+  expect(recover).toHaveBeenCalledOnce()
+  expect(submit).not.toHaveBeenCalled()
 })

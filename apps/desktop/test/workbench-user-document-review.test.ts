@@ -119,3 +119,39 @@ it('review: Note hydration cannot retarget the original click to a later Resourc
   await desktopUserDocument.persistent.flush()
   expect(write).not.toHaveBeenCalledWith('later-workspace', expect.anything())
 })
+
+it('reopens a material draft through native Launcher persistence and keeps newer edits after a failed checkpoint', async () => {
+  const f = await fixture()
+  const key = 'focus-materials:round'
+  const draft: import('../src/renderer/src/lib/material-review').MaterialDraft = {
+    action: { id: 'reply-summary', label: 'Summary', base: 'new-agent', instruction: 'Review', inputConditions: { scope: 'excerpts' } },
+    instructions: { 'reply-summary': 'Compare' }, include: false,
+    target: { hostId: 'original', sessionId: 'target', presentationSessionId: 'view', runtimeId: 'original-runtime' },
+    inputs: [{ kind: 'excerpt', agent: { hostId: 'original', sid: 'source', contextId: 'origin', name: 'Source' },
+      location: { revision: 'original-version', record: { hostId: 'original', agentSessionId: 'source',
+        source: { kind: 'native', providerId: 'provider', nativeSessionId: 'native', recordId: 'record' } } } }]
+  }
+  async function reopen() {
+    vi.resetModules()
+    const { api } = await import('../src/renderer/src/lib/api')
+    vi.spyOn(api.ui, 'readWorkbenchState').mockImplementation(() => f.owner.read())
+    const write = vi.spyOn(api.ui, 'writeWorkbenchState').mockImplementation(value => f.owner.write(value))
+    const { initializeLauncherState, checkpointLauncherState, useLauncherState } = await import('../src/renderer/src/lib/launcher-state')
+    await initializeLauncherState()
+    return { write, save: checkpointLauncherState, get: useLauncherState.getState }
+  }
+  const first = await reopen()
+  expect(first.get().setMaterialDraft(key, draft)).toBe(true)
+  await first.save()
+  const next = await reopen()
+  const original = next.get().drafts[key]!.materials
+  expect(original).toEqual(draft)
+  const newer = { ...draft, include: true }
+  next.write.mockRejectedValueOnce(new Error('disk unavailable'))
+  expect(next.get().setMaterialDraft(key, newer, original)).toBe(true)
+  await expect(next.save()).rejects.toThrow()
+  expect(next.get().drafts[key]!.materials).toEqual(newer)
+  expect(next.get().setMaterialDraft(key, undefined, original)).toBe(false)
+  await next.save()
+  expect((await reopen()).get().drafts[key]!.materials).toEqual(newer)
+})
