@@ -5,6 +5,7 @@ import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { projectConversationRecords } from '@agentmux/core/conversation'
+import * as markdown from '@agentmux/client-ui/agent-markdown'
 import { focusClipDetails } from '../src/renderer/src/lib/focus-timeline-event-facts'
 import { createFocusTimeFormatters } from '../src/renderer/src/lib/focus-timeline-ruler'
 import { focusClipCues, matchFocusClipCues, focusClipStory, focusMessageCues, type FocusClipCue } from '../src/renderer/src/lib/focus-work-clips'
@@ -79,6 +80,39 @@ describe('Recent Focus timeline', () => {
     activityState: { run: { runId: 'one' }, state, stateEnteredAt: ago(hours), ...(previousObservationId ? { previousObservationId } : {}) }
   })
 
+  it('typesets bounded Markdown in a clip and its preview without adding actions or parsing on each zoom', async () => {
+    const content = '**Performance 这次确实重做了。** 之前优化 `A_B`。\n\n[查看细节](https://example.org/review) 与 ~~旧结论~~'
+    expect(markdown.looksLikeMarkdown('*这次确实重做了*。')).toBe(true)
+    const items: AgentTimelineItem[] = [activity('start', 1, 'working'),
+      { ...message('recap', 'one', ago(.75), 'assistant_message'), source: 'native-hook', authorAgentSessionId: 'one', updatedAt: ago(.75), content },
+      activity('done', .5, 'done', 'start')]
+    useAppStore.setState({ sessions: [agent('one'), agent('two')], timelines: { one: { agentSessionId: 'one', revision: 1, items } } })
+    const parse = vi.spyOn(markdown, 'parseAgentMarkdown')
+    const onSelect = vi.fn()
+    try {
+      await render(onSelect)
+      const clip = container.querySelector<HTMLButtonElement>('.recent-focus__working')!
+      expect(clip.querySelector('strong')?.textContent).toBe('Performance 这次确实重做了。')
+      expect(clip.querySelector('code')?.textContent).toBe('A_B')
+      expect(clip.querySelector('del')?.textContent).toBe('旧结论')
+      expect(clip.querySelector('a, button, img, [tabindex]')).toBeNull()
+      expect(clip.textContent).toContain('查看细节')
+      expect(clip.getAttribute('aria-label')).toContain('Performance 这次确实重做了。 之前优化 A_B。')
+      expect(clip.textContent).not.toMatch(/\*\*|https:|`/)
+      const before = parse.mock.calls.filter(([value]) => value === content).length
+      expect(before).toBe(1)
+      await click('Zoom in Focus timeline')
+      await click('Zoom out Focus timeline')
+      expect(parse.mock.calls.filter(([value]) => value === content)).toHaveLength(before)
+      await act(async () => clip.focus())
+      const reading = document.getElementById(clip.getAttribute('aria-describedby')!)!
+      expect(reading.querySelector('.recent-focus__event-excerpt strong')?.textContent).toBe('Performance 这次确实重做了。')
+      await act(async () => clip.click())
+      expect(onSelect).toHaveBeenCalledWith('one')
+      expect(items[1]!.content).toBe(content)
+    } finally { parse.mockRestore() }
+  })
+
   it('uses only the recorded identity for silent clips and preserves work addresses and focus visits', async () => {
     const items: AgentTimelineItem[] = [
       activity('start', 2.75, 'working'),
@@ -106,7 +140,7 @@ describe('Recent Focus timeline', () => {
     expect(onSelect).toHaveBeenCalledWith('one')
   })
 
-  it.each(['same', 'text', 'source', 'image', 'gap', 'prefix', 'acronym', 'compact'])('shares a narrow caption only for adjacent identical text clips (%s)', async variant => {
+  it.each(['same', 'markdown', 'text', 'source', 'image', 'gap', 'prefix', 'acronym', 'compact'])('shares a narrow caption only for adjacent identical text clips (%s)', async variant => {
     let measure: (width: number) => void
     vi.stubGlobal('ResizeObserver', class {
       private targets = new Set<Element>()
@@ -138,7 +172,8 @@ describe('Recent Focus timeline', () => {
       return [
         activity('run' + i, start, 'working', i ? 'done' + (i - 1) : undefined),
         { ...record, updatedAt: at, content: variant === 'compact' ? compact[i]!
-          : variant === 'acronym' ? (alternate ? 'Check CSS' : 'Fix PNG')
+          : variant === 'markdown' ? (alternate ? '*结果*。\n完成' : '*结果*。 完成')
+          : variant === 'acronym' ? (alternate ? 'Check `CSS`' : 'Fix **PNG**')
           : variant === 'prefix' && alternate ? '已完成草稿修复'
           : variant === 'text' && alternate ? '检查历史' : text },
         activity('done' + i, start - .3125, 'done', 'run' + i)
@@ -152,6 +187,12 @@ describe('Recent Focus timeline', () => {
     const shared = () => [...row.querySelectorAll('.recent-focus__shared-caption')]
     const clips = [...row.querySelectorAll<HTMLButtonElement>('button.recent-focus__working')]
     expect(clips).toHaveLength(4)
+    if (variant === 'markdown') {
+      expect(shared().map(node => node.textContent)).toEqual(['结果。 完成×4'])
+      expect(shared()[0]!.querySelector('em')?.textContent).toBe('结果')
+      for (const clip of clips) expect(clip.getAttribute('aria-label')).toContain('Reply during this interval, 结果。 完成')
+      return
+    }
     expect(shared().map(node => node.textContent)).toEqual(variant === 'same' ? [text + '×4'] : [])
     if (variant !== 'same') {
       if (variant === 'compact') {
@@ -178,6 +219,8 @@ describe('Recent Focus timeline', () => {
         expect(clips[0]!.getAttribute('aria-label')).toContain('Fix PNG')
         await act(async () => measure(1600))
         expect(clips[0]!.textContent).toBe('Fix PNG')
+        expect(clips[0]!.querySelector('strong')?.textContent).toBe('PNG')
+        expect(clips[1]!.querySelector('code')?.textContent).toBe('CSS')
       }
       if (variant === 'prefix') {
         expect(clips.map(clip => clip.textContent)).toEqual(['索引检查', '草稿修复', '索引检查', '草稿修复'])
@@ -488,6 +531,8 @@ describe('Recent Focus timeline', () => {
     expect(preview.omitted).toBe(8)
     expect(preview.dialogue?.map(line => line.text)).toEqual(['0', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19'])
     expect(details.frames?.[3]?.label).toContain('zoom')
+    const rich = focusClipStory([input, cue('**放大** `API`', 5, 'Query', 'crop')])!
+    expect(focusClipDetails(rich, createFocusTimeFormatters('UTC')).frames?.at(-1)?.label).toMatch(/放大 API$/)
     expect(details.frames?.[4]?.label).toContain('Reply')
     expect(focusClipStory([cue('plain question', 1, 'Query'), response])?.cover).toEqual({ source: 'Reply', slots: [0] })
     expect(focusClipStory([response, cue('equal time', 4, 'Query', 'last')])?.cover).toEqual({ source: 'Query', slots: [1] })
