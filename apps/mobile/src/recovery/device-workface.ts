@@ -517,13 +517,13 @@ export class DeviceWorkfaceStore {
   private issue: string | null = null
   private readUnavailable = false
   private temporary = false
-  private writeUnavailable = false
+  private writeUnavailable: false | 'commit' | 'publication' = false
   recordIdentity(): string | null { this.refresh(); return this.value.recordId ?? null }
   /** Identity reads do not copy unrelated drafts, attachments or retained operations. */
   snapshotIdentity(): { recordId: string | null; host: DeviceWorkface['host']; hostUrl: string } {
     this.refresh(); return { recordId: this.value.recordId ?? null, host: this.value.host ? { ...this.value.host } : null, hostUrl: this.value.hostUrl }
   }
-  canRetrySave(): boolean { return this.issue === null || this.writeUnavailable || this.readUnavailable && this.lastRaw !== undefined }
+  canRetrySave(): boolean { return this.issue === null || !!this.writeUnavailable || this.readUnavailable && this.lastRaw !== undefined }
   constructor(private readonly storage: () => DeviceStorage, startup?: StartupWorkface) {
     this.refresh(startup)
     if (this.readUnavailable) return
@@ -781,6 +781,7 @@ export class DeviceWorkfaceStore {
     const storage = this.storage()
     const native = typeof Storage !== 'undefined' && storage instanceof Storage
     const preparing: PreparedDraft = { recordId: this.value.recordId ?? null }
+    let readOnly = false
     return withDeviceStorageLock(committed => {
       this.lockedRaw = native && !replace ? committed : undefined
       if (native && committed) {
@@ -788,7 +789,12 @@ export class DeviceWorkfaceStore {
         if (prior) confirmDraftPublication(storage, prior.publication)
       }
       this.preparing = native ? preparing : undefined
-      try { return action() } finally { this.preparing = undefined; this.lockedRaw = undefined }
+      try {
+        const result = action()
+        readOnly = result.readOnly === true
+        // The lock also delivers this exact value in DeviceProjectionError.committed.
+        return result.value
+      } finally { this.preparing = undefined; this.lockedRaw = undefined }
     }, signal, native ? { prepared: () => preparing.raw, publish: raw => {
       const previous = storage.getItem(DEVICE_WORKFACE_KEY)
       if (previous !== raw) storage.setItem(DEVICE_WORKFACE_KEY, raw)
@@ -797,10 +803,11 @@ export class DeviceWorkfaceStore {
       if (!index.changes.length && (raw === preparing.raw || previous !== raw)) collectDraftGeneration(storage, index)
     } } : undefined).then(result => {
       preparing.confirmed?.()
-      if (!result.readOnly) {
+      // A successful locked read republishes the committed head, but cannot confirm a failed write.
+      if (!readOnly || this.writeUnavailable === 'publication') {
         this.issue = null; this.readUnavailable = false; this.writeUnavailable = false
       }
-      return result.value
+      return result
     })
   }
   retainGoalRequest(item: MobileGoalOperationRecord, expectedRecordId: string | null, signal?: AbortSignal): Promise<void> {
@@ -921,7 +928,7 @@ export class DeviceWorkfaceStore {
         this.temporary = this.pending.length > 0
       }
       if (!domainFailure && (!this.issue || this.writeUnavailable)) {
-        this.writeUnavailable = true
+        this.writeUnavailable = error instanceof DeviceProjectionError && this.writeUnavailable !== 'commit' ? 'publication' : 'commit'
         this.issue = error instanceof DeviceProjectionError ? error.message : '操作尚未持久保存在这台手机上，先前记录仍保留。可以继续使用，但刷新保障不足，请导出备份，存储恢复后重试保存。'
       }
       throw error
