@@ -1700,6 +1700,8 @@ export type AgentHookDeliveryObservation = {
 export type AgentMuxNativeCreationKeys = { keys: readonly string[]; coverage: 'complete' | 'partial' }
 
 export type AgentMuxStoredAgentSession = Omit<AgentMuxAgentSession, 'hookIngressObservation' | 'hookDeliveryObservation' | 'nativeHandlePersistence' | 'currentActivity' | 'mainSessionActivity' | 'terminalFrontend' | 'contextWindowUsage' | 'nativeInformation' | 'nativeTurnModel' | 'nativeMemberActivity'> & {
+  /** Private coverage of the original child status stream, never a liveness claim. */
+  nativeChildCheckpoint?: import('./agent-subagent-state.js').NativeChildCheckpoint & { run: AgentMuxRunRef; nativeSessionId: string }
   /** Most recent source-qualified native input observation for read-only suggestions. */
   latestNativeUserPrompt?: { run: AgentMuxRunRef; nativeSessionId: string; observedAt: number }
   /** Private original adopted machine keys, not Native liveness or a public role catalog. */

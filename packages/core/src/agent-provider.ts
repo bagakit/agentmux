@@ -222,6 +222,14 @@ export type AgentProviderSessionStatusObservationContext = AgentProviderSessionS
   onStatus(status: AgentProviderSessionStatus): void
   /** Already admitted children of this Run that still lack an end observation. */
   unsettledSubagents?: readonly Pick<import('./agent-subagent-state.js').AgentSubagentSession, 'nativeAgentId' | 'hookReceiptId' | 'observedAt'>[]
+  /** Previously ended threads can receive more work without a second start hook. */
+  settledSubagents?: AgentProviderSessionStatusObservationContext['unsettledSubagents']
+  /** Coverage already saved together with this original roster. */
+  childCheckpoint?: import('./agent-subagent-state.js').NativeChildCheckpoint
+  /** Latest verified observations of already admitted children in one native read.
+   * A provider emits a given outcome through just one of these callbacks. */
+  onSubagentActivity?(batch: readonly import('./agent-subagent-state.js').NativeChildActivity[],
+    checkpoint?: import('./agent-subagent-state.js').NativeChildCheckpoint): void
   /** A successful end from the exact original child source, independent of main-turn status. */
   onSubagentCompletion?(completion: { nativeSessionId: string; nativeAgentId: string; observedAt: number; startReceiptId?: string }): void
   /** Retained child reading failed while the original live observation remains usable. */

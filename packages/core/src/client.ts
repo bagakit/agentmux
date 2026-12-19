@@ -8,7 +8,7 @@ import { assertPreparedAgentBinding } from './agent-prepared-resume.js'
 import { captureObservedRecoveryFile, directoryRevision, providerSource, recoveryDigest, recoverySourceCapture, type RecoverySource, type RecoveryCaptureMember, type RecoveryGap } from './storage-snapshot.js'
 import { coreJournalRecoverySource } from './storage-recovery-sources.js'
 import { parseInputInitialization } from './agent-initialization.js'
-import { invalidateSubagentSource, agentHasActiveSubagents, agentSubagentActivityUnconfirmed, subagentScopeMatches } from './agent-subagent-state.js'
+import { reconcileNativeChildren, type NativeChildActivity, type NativeChildCheckpoint, invalidateSubagentSource, agentHasActiveSubagents, agentSubagentActivityUnconfirmed, subagentScopeMatches } from './agent-subagent-state.js'
 import { parseAgentOpenLaunchFields } from './agent-open-contract.js'
 import { parseAgentTakeoverProvenance, takeoverTransportConfirmed } from './agent-takeover.js'
 import { NativeCreationAdmission } from './native-creation-admission.js'
@@ -13890,46 +13890,47 @@ export class AgentMuxClient {
         evidence: { source: 'agentmux', run: { ...session.run }, observedAt: Date.now() } })
     }
     try {
-      const unsettledSubagents = subagentScopeMatches(session.nativeSubagents, session)
-        ? session.nativeSubagents.sessions.filter(child => child.phase === 'running').map(({ nativeAgentId, hookReceiptId, observedAt }) => ({ nativeAgentId, hookReceiptId, observedAt }))
-        : undefined
+      const admitted = subagentScopeMatches(session.nativeSubagents, session) ? session.nativeSubagents.sessions : []
+      const childrenInPhase = (phase: 'running' | 'ended') => admitted.filter(child => child.phase === phase)
+        .map(({ nativeAgentId, hookReceiptId, observedAt }) => ({ nativeAgentId, hookReceiptId, observedAt }))
+      const unsettledSubagents = childrenInPhase('running'), settledSubagents = childrenInPhase('ended')
+      const checkpoint = session.nativeChildCheckpoint
+      const onSubagentActivity = (batch: readonly NativeChildActivity[], position?: NativeChildCheckpoint) => {
+        watch.pending = watch.pending.then(async () => {
+          if (!currentWatch()) return
+          let applied = false
+          const next = await this.updateExactAgentSession(session.agentSessionId, session.run, saved => {
+            applied = false
+            const roster = saved.nativeSubagents
+            if (!currentWatch() || !sameNativeHandle(saved.nativeHandle, session.nativeHandle) ||
+              !subagentScopeMatches(roster, saved)) return saved
+            const result = batch.length ? reconcileNativeChildren(roster, batch) : undefined
+            if (!result && !position) return saved
+            applied = Boolean(result)
+            return { ...saved,
+              ...(position ? { nativeChildCheckpoint: { ...position, run: saved.run, nativeSessionId: roster.nativeSessionId } } : {}),
+              ...(result ? { nativeSubagents: result.roster, updatedAt: Math.max(saved.updatedAt, result.updatedAt) } : {}) }
+          }, undefined, undefined, watch.controller.signal)
+          if (applied && currentWatch()) this.publishSession(next)
+        }).catch(error => unavailable(error instanceof AgentMuxError ? error.code : 'AGENT_NATIVE_SUBAGENT_STATUS_PERSIST_FAILED',
+          error instanceof Error ? error.message : 'The native subagent activity could not be saved.'))
+        trackSettlement()
+      }
       watch.observer = await provider.observeSessionStatus({ ...await this.providerNativeContext(session, await this.requireCurrentAgentRun(session)),
         nativeHandle: structuredClone(session.nativeHandle),
         signal: watch.controller.signal, onUnavailable: unavailable,
-        ...(unsettledSubagents?.length ? { unsettledSubagents } : {}),
+        ...(admitted.length && checkpoint && sameRun(checkpoint.run, session.run) &&
+          checkpoint.nativeSessionId === session.nativeHandle.sessionId ? { childCheckpoint: checkpoint } : {}),
+        ...(unsettledSubagents.length ? { unsettledSubagents } : {}),
+        ...(settledSubagents.length ? { settledSubagents } : {}),
         onSubagentRecoveryUnavailable: message => {
           if (!currentWatch()) return
           this.publisher.publish({ type: 'agent-error', agentSessionId: session.agentSessionId, code: 'AGENT_NATIVE_SUBAGENT_HISTORY_UNAVAILABLE',
             message: `${message} Retained child states remain available. Live observation and input continue.`,
             evidence: { source: 'agentmux', run: { ...session.run }, observedAt: Date.now() } })
         },
-        onSubagentCompletion: completion => {
-          watch.pending = watch.pending.then(async () => {
-            if (!currentWatch()) return
-            let applied = false
-            const next = await this.updateExactAgentSession(session.agentSessionId, session.run, saved => {
-              applied = false
-              const roster = saved.nativeSubagents
-              if (!currentWatch() || !sameNativeHandle(saved.nativeHandle, session.nativeHandle) ||
-                !subagentScopeMatches(roster, saved) || roster.nativeSessionId !== completion.nativeSessionId ||
-                !Number.isSafeInteger(completion.observedAt) || completion.observedAt <= 0) return saved
-              const index = roster.sessions.findIndex(child => child.nativeAgentId === completion.nativeAgentId)
-              const child = roster.sessions[index]
-              // A retained completion may settle its known start. Native time is
-              // kept so rereading the transcript cannot refresh or close a later start.
-              if (!child || child.phase !== 'running' || completion.observedAt < child.observedAt ||
-                  completion.startReceiptId !== undefined && completion.startReceiptId !== child.hookReceiptId) return saved
-              const { waitingFor: _waiting, ...original } = child
-              const children = roster.sessions.slice()
-              children[index] = { ...original, phase: 'ended', state: 'done', outcome: 'completed', observedAt: completion.observedAt }
-              applied = true
-              return { ...saved, nativeSubagents: { ...roster, sessions: children }, updatedAt: Math.max(saved.updatedAt, completion.observedAt) }
-            }, undefined, undefined, watch.controller.signal)
-            if (applied && currentWatch()) this.publishSession(next)
-          }).catch(error => unavailable(error instanceof AgentMuxError ? error.code : 'AGENT_NATIVE_SUBAGENT_STATUS_PERSIST_FAILED',
-            error instanceof Error ? error.message : 'The native subagent completion could not be saved.'))
-          trackSettlement()
-        },
+        onSubagentActivity,
+        onSubagentCompletion: completion => onSubagentActivity([{ ...completion, status: 'completed' }]),
         onStatus: observation => {
           const latestSequence = watch.ingressSequence ?? watch.sequence
           if (currentWatch() && observation.recordId !== (watch.ingressRecordId ?? watch.recordId) &&

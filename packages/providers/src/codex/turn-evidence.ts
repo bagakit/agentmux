@@ -45,17 +45,23 @@ function childId(id: unknown, parent: string): id is string {
   return typeof id === 'string' && !!id.trim() && id !== parent
 }
 
-// AgentStatus::Completed carries an optional final message. The tool's own status
-// only reports whether the call succeeded, including a wait that timed out.
-function completedState(state: unknown): boolean {
-  if (!state || typeof state !== 'object' || !Object.hasOwn(state, 'completed') || Object.keys(state).length !== 1) return false
-  const result = (state as { completed: unknown }).completed
-  return typeof result === 'string' || result === null
+export type CodexChildStatus = 'working' | 'completed' | 'failed' | 'interrupted'
+type ChildVisitor = (id: string, status?: CodexChildStatus, observedAt?: number) => void
+
+// A wait can report failure for the group while returning valid outcomes for
+// individual children. Only parse exact native AgentStatus variants.
+function outcomeOf(state: unknown): CodexChildStatus | undefined {
+  if (state === 'interrupted') return 'interrupted'
+  if (!state || typeof state !== 'object' || Object.keys(state).length !== 1) return
+  if (Object.hasOwn(state, 'completed')) {
+    const result = (state as { completed: unknown }).completed
+    if (typeof result === 'string' || result === null) return 'completed'
+  }
+  if (Object.hasOwn(state, 'errored') && typeof (state as { errored: unknown }).errored === 'string') return 'failed'
 }
 
-/** A newer interaction fences an older result even when it has no completion of its own. */
-export function visitCodexChildActivity(value: unknown, parent: string,
-  visit: (nativeAgentId: string, completedAt?: number) => void): void {
+/** Untimed legacy activity fences an older result but cannot refresh it. */
+export function visitCodexChildActivity(value: unknown, parent: string, visit: ChildVisitor): void {
   const record = value as CodexTurnRecord, event = record?.payload
   if (record?.type !== 'event_msg' || !event) return
   if (event.type === 'sub_agent_activity') {
@@ -67,20 +73,27 @@ export function visitCodexChildActivity(value: unknown, parent: string,
   const item = event.item, at = event.completed_at_ms
   if (event.type !== 'item_completed' || event.thread_id !== parent ||
     typeof event.turn_id !== 'string' || !event.turn_id.trim() || typeof item?.id !== 'string' || !item.id.trim() ||
-    typeof at !== 'number' || !Number.isSafeInteger(at) || at <= 0) return
+    typeof at !== 'number' || !Number.isSafeInteger(at) || at <= 0 ||
+    record.ordinal !== undefined && !Number.isSafeInteger(record.ordinal)) return
   if (item.type === 'SubAgentActivity') {
-    if (childId(item.agent_thread_id, parent)) visit(item.agent_thread_id, item.kind === 'completed' ? at : undefined)
+    if (!childId(item.agent_thread_id, parent)) return
+    const kind = item.kind
+    if (kind === 'completed' || kind === 'interrupted') visit(item.agent_thread_id, kind, at)
+    else if (kind === 'interacted' || kind === 'started') visit(item.agent_thread_id, 'working', at)
     return
   }
   const ids = item.receiver_thread_ids, states = item.agents_states
-  if (item.type !== 'CollabAgentToolCall' || item.sender_thread_id !== parent || item.status !== 'completed' ||
+  if (item.type !== 'CollabAgentToolCall' || item.sender_thread_id !== parent ||
+    (item.status !== 'completed' && !(item.tool === 'wait' && item.status === 'failed')) ||
     !Array.isArray(ids) || !ids.length || !states || typeof states !== 'object' || Array.isArray(states)) return
   const outcome = item.tool === 'wait' || item.tool === 'close_agent'
   if (!outcome && item.tool !== 'send_input' && item.tool !== 'spawn_agent' && item.tool !== 'resume_agent') return
   if (item.tool !== 'wait' && ids.length !== 1) return
   for (const id of ids) {
     if (!childId(id, parent) || !Object.hasOwn(states, id)) continue
-    visit(id, outcome && completedState((states as Record<string, unknown>)[id]) ? at : undefined)
+    const state = (states as Record<string, unknown>)[id]
+    const status = outcome ? outcomeOf(state) : state === 'running' ? 'working' : undefined
+    if (status) visit(id, status, at)
   }
 }
 
@@ -123,7 +136,7 @@ export function codexTurnRecordEvidence(value: unknown, sourceId: string, native
 }
 
 /** Missing recent evidence is distinct from an invalid or unverified observation. */
-export async function readCodexTurnSnapshot(context: CodexEvidenceContext, observeRecord?: (record: unknown) => void):
+export async function readCodexTurnSnapshot(context: CodexEvidenceContext, observeRecord?: (record: unknown, offset: number) => void):
   Promise<CodexPromptEvidence | { state: 'no-recent-turn'; sourceId: string } | null> {
   const handle = context.nativeHandle
   if (handle?.kind !== 'provider' || handle.providerId !== 'codex' || !handle.transcriptPath || !isAbsolute(handle.transcriptPath)) return null
@@ -169,7 +182,7 @@ export async function readCodexTurnSnapshot(context: CodexEvidenceContext, obser
     let recordOffset = start + first
     for (const line of lines) {
       const value = JSON.parse(line)
-      observeRecord?.(value)
+      observeRecord?.(value, recordOffset)
       const evidence = codexTurnRecordEvidence(value, sourceId, handle.sessionId, recordOffset, latest)
       // A malformed current boundary cannot resurrect a prior success.
       if (evidence === null) return null
@@ -187,7 +200,7 @@ export async function readCodexTurnSnapshot(context: CodexEvidenceContext, obser
 }
 
 /** Native pending steers are not written here; the complete visible pane guards them. */
-export async function readCodexPromptExecutionEvidence(context: CodexEvidenceContext, observeRecord?: (record: unknown) => void): Promise<CodexPromptEvidence | null> {
+export async function readCodexPromptExecutionEvidence(context: CodexEvidenceContext, observeRecord?: (record: unknown, offset: number) => void): Promise<CodexPromptEvidence | null> {
   const snapshot = await readCodexTurnSnapshot(context, observeRecord)
   return snapshot?.state === 'no-recent-turn' ? null : snapshot
 }

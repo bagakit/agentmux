@@ -1544,6 +1544,15 @@ export function normalizeStoredAgentSession(value: unknown): AgentMuxStoredAgent
 function decodeStoredAgentSession(value: unknown, own: <T>(value: T) => T): AgentMuxStoredAgentSession {
   const source = record(value, 'Agent Session')
   const session = decodeAgentSession(source, 'stored', own)
+  let nativeChildCheckpoint: AgentMuxStoredAgentSession['nativeChildCheckpoint']
+  if (source.nativeChildCheckpoint !== undefined) {
+    try {
+      const c = record(source.nativeChildCheckpoint, 'nativeChildCheckpoint')
+      nativeChildCheckpoint = { run: runRef(c.run), nativeSessionId: string(c.nativeSessionId, 'child native Session'),
+        sourceId: string(c.sourceId, 'child source'), offset: positiveInteger(c.offset, 'child offset'),
+        ...(c.ordinal === undefined ? {} : { ordinal: positiveInteger(c.ordinal, 'child ordinal') }) }
+    } catch { /* A missing or invalid read position only requires rechecking the original source. */ }
+  }
   let latestNativeUserPrompt: AgentMuxStoredAgentSession['latestNativeUserPrompt']
   if (source.latestNativeUserPrompt !== undefined) {
     try {
@@ -1556,6 +1565,7 @@ function decodeStoredAgentSession(value: unknown, own: <T>(value: T) => T): Agen
   if (initialInput && (!initialInput.key || !isDeepStrictEqual(initialInput.key, session.creation?.initialInputKey) ||
       ![session.run, ...session.retiredRuns].some(run => run.runId === initialInput.key!.expectedRun.runId))) throw new AgentMuxError('Initial input lost its original creation Run.', 'INVALID_AGENT_SESSION_STORE')
   return { ...session,
+    ...(nativeChildCheckpoint ? { nativeChildCheckpoint } : {}),
     ...(latestNativeUserPrompt ? { latestNativeUserPrompt } : {}),
     ...(source.nativeCreationKeys===undefined?{}:{nativeCreationKeys:nativeCreationKeys(source.nativeCreationKeys)}),
     ...(initialInput ? { initialInput } : {}),

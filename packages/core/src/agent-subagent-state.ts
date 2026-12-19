@@ -53,6 +53,50 @@ export function invalidateSubagentSource(value: AgentNativeSubagents,
   return changed ? { ...value, sessions } : undefined
 }
 
+export type NativeChildCheckpoint = { sourceId: string; offset: number; ordinal?: number }
+
+export type NativeChildActivity = {
+  nativeSessionId: string
+  nativeAgentId: string
+  observedAt: number
+  startReceiptId?: string
+  status: 'working' | 'completed' | 'failed' | 'interrupted'
+}
+
+/** One verified batch updates only admitted children. A new input can reuse an
+ * existing thread without another start hook. Never revive it on an old replay. */
+export function reconcileNativeChildren(roster: AgentNativeSubagents, batch: readonly NativeChildActivity[]) {
+  const byId = new Map<string, NativeChildActivity>()
+  for (const activity of batch) {
+    if (activity.nativeSessionId !== roster.nativeSessionId || !Number.isSafeInteger(activity.observedAt) ||
+        activity.observedAt <= 0 || (byId.get(activity.nativeAgentId)?.observedAt ?? 0) > activity.observedAt) continue
+    byId.set(activity.nativeAgentId, activity)
+  }
+  let sessions: AgentSubagentSession[] | undefined
+  let updatedAt = 0
+  for (const [index, child] of roster.sessions.entries()) {
+    const activity = byId.get(child.nativeAgentId)
+    if (!activity || activity.observedAt < child.observedAt ||
+        activity.startReceiptId !== undefined && activity.startReceiptId !== child.hookReceiptId) continue
+    const { observedAt, status } = activity
+    const { waitingFor: _waiting, outcome: _outcome, ...original } = child
+    let next: AgentSubagentSession
+    if (status === 'working') {
+      if (child.waitingFor || child.state === 'waiting' || child.state === 'working' && observedAt === child.observedAt) continue
+      next = { ...original, phase: 'running', state: 'working', observedAt }
+    } else {
+      if (!['completed', 'failed', 'interrupted'].includes(status) ||
+          child.outcome === status && observedAt === child.observedAt) continue
+      next = { ...original, phase: 'ended', outcome: status, observedAt,
+        state: status === 'completed' ? 'done' : status === 'failed' ? 'error' : 'unknown' }
+    }
+    sessions ??= roster.sessions.slice()
+    sessions[index] = next
+    updatedAt = Math.max(updatedAt, observedAt)
+  }
+  return sessions && { roster: { ...roster, sessions }, updatedAt }
+}
+
 /** Shared durable/wire parser. Missing facts stay absent; no default identity is manufactured. */
 export function parseNativeSubagents(value: unknown): AgentNativeSubagents {
   const invalid = (): never => { throw new AgentMuxError('Native child observations are malformed.', 'INVALID_AGENT_SUBAGENTS') }
