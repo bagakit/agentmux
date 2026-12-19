@@ -21,7 +21,7 @@ const hit = {
 } satisfies ContextSearchResult['items'][number]
 const page = { items: [hit], checked: 1, sourceCount: 1, next: null } satisfies UserContextResultMap[typeof method]
 const empty = { ...page, items: [], checked: 0 }
-const position = { ...cursor, sequence: hit.ref.sequence }
+const position = { ...cursor, sequence: hit.ref.sequence, revision: revision.slice(0,32) + 'b'.repeat(32) }
 const params = (value: unknown) => parseUserContextParams(method, value)
 const result = (value: unknown, request: ContextSearch = input) => parseUserContextResult(method, value, request)
 
@@ -168,7 +168,7 @@ it('requires strictly descending sent positions and unique local sequences acros
 
 it('advances across empty scans and binds the next cursor to the last checked position and revision', () => {
   const request = { ...input, range, cursor }
-  const after = { ...cursor, at: 30, sequence: 9 }
+  const after = { ...cursor, at: 30, sequence: 9, revision: revision.slice(0,32) + 'c'.repeat(32) }
   const scanned = { ...empty, checked: 100, next: after }
   expect(result(scanned, request)).toEqual(scanned)
   expect(result({ ...scanned, items: [hit] }, request).next).toEqual(after)
@@ -177,7 +177,7 @@ it('advances across empty scans and binds the next cursor to the last checked po
   const item = { ...hit, at: after.at }
   expect(result({ ...page, items: [item] }, nextInput).items).toEqual([item])
   rejectPage(page, nextInput)
-  for (const next of [cursor, { ...after, revision: 'a'.repeat(64) }, { ...after, sequence: cursor.sequence },
+  for (const next of [cursor, { ...after, revision }, { ...after, revision: 'a'.repeat(64) }, { ...after, sequence: cursor.sequence },
     { ...cursor, at: cursor.at + 1 }, { ...cursor, sequence: cursor.sequence + 1 }]) rejectPage({ ...scanned, next }, request)
   rejectPage({ ...empty, next: position }, request)
   rejectPage({ ...page, next: after }, request)

@@ -217,11 +217,32 @@ test('continues after 100 misses through equal milliseconds and the inclusive lo
     expect(page).toMatchObject({ checked: 1, items: [{ ref: { sequence } }] })
     if (sequence === 1) expect(page.next).toBeNull()
     else {
-      expect(page.next).toEqual({ ...cursor, sequence })
+      expect(page.next).toMatchObject({ at: 10, sequence })
+      expect(page.next!.revision).not.toBe(cursor.revision)
       cursor = page.next!
     }
   }
   expect(sample.channel.messageParts).toHaveBeenCalledTimes(103)
+})
+
+test('refuses a cursor moved to another existing position even across sources at the same millisecond', async () => {
+  const sample = fixture()
+  sample.configure(first)
+  sample.configure(second)
+  sample.append(first,[message('old',0),message('middle',1)])
+  sample.share(second,'live')([message('latest',1)])
+  const input = { sources: [first,second], text: '海报', limit: 1 }
+  const cursor = (await sample.search(input)).next!
+  expect(cursor).toMatchObject({ at: 1, sequence: 3 })
+  sample.channel.messageParts.mockClear()
+  for (const other of [{ at: 1, sequence: 2 }, { at: 0, sequence: 1 }]) {
+    await expect(sample.search({ ...input, cursor: { ...cursor, ...other } })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  }
+  expect(sample.channel.messageParts).not.toHaveBeenCalled()
+  const page = await sample.search({ ...input, cursor })
+  expect(page.items.map(item => item.ref.sequence)).toEqual([2])
+  await expect(sample.search({ ...input, cursor: { ...cursor, revision: page.next!.revision } })).rejects.toThrow(/refresh/i)
+  expect(await sample.search({ ...input, cursor })).toEqual(page)
 })
 
 test('resumes after reopen and cancellation but refreshes changed selections, queries and in-place completions', async () => {
