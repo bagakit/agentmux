@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo } from 'react'
 import type { ContextMessagePart, ContextSource } from '@agentmux/core'
-import { ConversationParts, createConversationReader, highlightConversationText } from '@agentmux/client-ui/components/AgentMarkdown'
+import { ConversationParts, createConversationReader, highlightConversationText } from '@agentmux/client-ui/components/ConversationParts'
 import { api } from '../../lib/api'
 import { terminalHttpLinkText } from '../../lib/terminal-http-link'
 import { attachmentName, MessageResource } from './MessageAttachments'

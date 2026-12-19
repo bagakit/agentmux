@@ -40,6 +40,7 @@ export const workspaceSources = {
     'ConversationLatestButton',
     'ConversationMessage',
     'ConversationMessageCard',
+    'ConversationParts',
     'ConversationProgressiveBody',
     'ConversationReactionActions',
     'ConversationReceiptDisclosure',
