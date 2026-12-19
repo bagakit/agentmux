@@ -10,7 +10,7 @@ import { AgentMuxError, type ContextActionReceipt, type ContextMessagePart, type
   type ContextSubscription, type UserContextChannel, type UserContextResultMap, type UserContextParamsMap } from '@agentmux/core'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteTargetKey as targetKey } from '../mote-main-observation.js'
-import { hitVersionIndex } from '../automation-rules.js'
+import { hookFactSchema } from '../automation-rules.js'
 import { AutomationJournal, describeRecordedHooks } from '../automation-hook-journal.js'
 import { PersonalPeople } from './human/people.js'
 import { PersonalImagePreviews } from './human/image-previews.js'
@@ -130,7 +130,7 @@ export class ContextStore {
         db.exec('ALTER TABLE personal_sources ADD COLUMN display_name TEXT')
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='context_ready'").get())
         db.exec('CREATE INDEX IF NOT EXISTS latest_subscription ON context_ready(subscription,id)')
-      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_hits'").get()) db.exec(hitVersionIndex)
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hook_hits'").get()) db.exec(hookFactSchema)
       if (creating) publishIdentity(this.path, creating)
       db.exec('COMMIT')
     } catch (error) { db.close(); throw error }

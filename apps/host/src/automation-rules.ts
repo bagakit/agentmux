@@ -36,7 +36,10 @@ function permits(rule:AutomationHookRule, scope:DelegatedHookObservation | null 
 
 // Only executable rules create watches. A separate live cursor prevents browsing,
 // review, heartbeat sync or personal range imports from consuming a trigger.
-export const hitVersionIndex = 'CREATE INDEX IF NOT EXISTS hook_versions ON hook_hits(seq,batch)'
+export const hookFactSchema = `
+  CREATE INDEX IF NOT EXISTS hook_versions ON hook_hits(seq,batch);
+  CREATE TABLE IF NOT EXISTS hook_inputs (
+    id INTEGER PRIMARY KEY REFERENCES hook_batches(id), inputEpoch TEXT, inputKey TEXT);`
 export const ruleSchema = `
   CREATE TABLE IF NOT EXISTS hook_delegates (subscription TEXT PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS hook_observation (
@@ -48,14 +51,17 @@ export const ruleSchema = `
   CREATE INDEX IF NOT EXISTS hook_next ON hook_watches(due);
   CREATE TABLE IF NOT EXISTS hook_batches (id INTEGER PRIMARY KEY REFERENCES context_ready(id), rule TEXT NOT NULL,
     event TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, due INTEGER NOT NULL, size INTEGER NOT NULL,
-    threadId TEXT, agentSessionId TEXT, issue TEXT, inputEpoch TEXT, inputKey TEXT);
+    threadId TEXT, agentSessionId TEXT, issue TEXT);
   CREATE INDEX IF NOT EXISTS hook_due ON hook_batches(status,due);
   CREATE INDEX IF NOT EXISTS hook_preparing ON hook_batches(rule) WHERE status='unknown' AND due<0;
   CREATE UNIQUE INDEX IF NOT EXISTS hook_open ON hook_batches(rule) WHERE status='pending';
   CREATE TABLE IF NOT EXISTS hook_hits (subscription TEXT NOT NULL, seq INTEGER NOT NULL, batch INTEGER NOT NULL,
     PRIMARY KEY(subscription,seq));
   CREATE INDEX IF NOT EXISTS hook_members ON hook_hits(batch,seq);
-  ${hitVersionIndex};`
+  ${hookFactSchema}`
+
+const pendingBatches = `SELECT r.id,r.at,r.schedule,r.submission,r.subscription,b.revision,b.event,b.status,b.size,i.inputEpoch
+  FROM hook_batches b JOIN context_ready r USING(id) LEFT JOIN hook_inputs i USING(id)`
 
 export class AutomationRules {
   constructor(private readonly db: DatabaseSync,
@@ -226,8 +232,7 @@ export class AutomationRules {
   // Keep unsubmitted preparations in one indexed range. -1 is the initial
   // preparation, -time is a delayed check. Zero stays receipt-only.
   preparing(now:number) {
-    return this.db.prepare(`SELECT r.at,r.schedule,r.submission,r.subscription,b.*
-      FROM hook_batches b JOIN context_ready r USING(id) WHERE b.status='unknown' AND b.due BETWEEN ? AND -1 LIMIT 8`).all(-now) as Batch[]
+    return this.db.prepare(`${pendingBatches} WHERE b.status='unknown' AND b.due BETWEEN ? AND -1 LIMIT 8`).all(-now) as Batch[]
   }
 
   // Scan only unresolved submissions, in bounded index order. The cursor is
@@ -340,7 +345,7 @@ export class AutomationRules {
 
   private match(row:Row,scope:string,seq:number,now:number,inputEpoch?:string) {
     const db = this.db, rule = decodeRule(row.body)
-    const open = db.prepare(`SELECT b.*,r.at FROM hook_batches b JOIN context_ready r USING(id)
+    const open = db.prepare(`SELECT b.id,r.at,i.inputEpoch FROM hook_batches b JOIN context_ready r USING(id) LEFT JOIN hook_inputs i USING(id)
       WHERE b.rule=? AND b.status='pending'`).get(row.id)
     let batch:number
     if (open && (open.inputEpoch ?? undefined) === inputEpoch) {
@@ -357,11 +362,7 @@ export class AutomationRules {
         VALUES (?,?,?,?,?,?)`).run(scope,at,row.subscription,row.id,moteScheduleInputOperationId(row.id,at),seq).lastInsertRowid)
       db.prepare(`INSERT INTO hook_batches(id,rule,event,revision,status,due,size) VALUES (?,?,?,?,'pending',?,1)`)
         .run(batch,row.id,row.event,rule.revision,now+rule.debounceMs)
-      if (inputEpoch !== undefined) {
-        if (!db.prepare("SELECT 1 FROM pragma_table_info('hook_batches') WHERE name='inputEpoch'").get())
-          db.exec('ALTER TABLE hook_batches ADD COLUMN inputEpoch TEXT')
-        db.prepare('UPDATE hook_batches SET inputEpoch=? WHERE id=?').run(inputEpoch,batch)
-      }
+      if (inputEpoch !== undefined) db.prepare('INSERT INTO hook_inputs(id,inputEpoch) VALUES (?,?)').run(batch,inputEpoch)
       if (rule.destination) db.prepare('UPDATE hook_batches SET destination=? WHERE id=?').run(JSON.stringify(rule.destination),batch)
     }
     db.prepare('INSERT INTO hook_hits VALUES (?,?,?)').run(row.subscription,seq,batch)
@@ -375,8 +376,7 @@ export class AutomationRules {
 
   // A second window lets unrelated destinations pass four deferred heads.
   ready(now:number) {
-    return this.db.prepare(`SELECT r.at,r.schedule,r.submission,r.subscription,b.*
-      FROM hook_batches b JOIN context_ready r USING(id) WHERE b.status='pending' AND b.due<=? ORDER BY b.due,b.id LIMIT 8`).all(now) as Batch[]
+    return this.db.prepare(`${pendingBatches} WHERE b.status='pending' AND b.due<=? ORDER BY b.due,b.id LIMIT 8`).all(now) as Batch[]
   }
 
   // Recheck only the originally admitted versions. Return bounded metadata,
@@ -452,19 +452,20 @@ export class AutomationRules {
     const key = validateAgentPromptInputKey(ref.inputKey)
     if (key.kind !== 'prompt' || key.attemptId !== undefined) return denied()
     this.transaction(db => {
-      if (!db.prepare("SELECT 1 FROM pragma_table_info('hook_batches') WHERE name='inputKey'").get())
-        db.exec('ALTER TABLE hook_batches ADD COLUMN inputKey TEXT')
-      if (!db.prepare(`UPDATE hook_batches SET due=0,threadId=?,agentSessionId=?,inputKey=?,issue=?
-        WHERE id=? AND status='unknown' AND due<0 AND inputKey IS NULL
+      if (!db.prepare(`UPDATE hook_batches SET due=0,threadId=?,agentSessionId=?,issue=?
+        WHERE id=? AND status='unknown' AND due<0
           AND EXISTS (SELECT 1 FROM context_ready r WHERE r.id=hook_batches.id AND r.submission=?)`)
-        .run(ref.threadId ?? null,key.agentSessionId,JSON.stringify(key),issue,id,key.submissionId).changes) denied()
+        .run(ref.threadId ?? null,key.agentSessionId,issue,id,key.submissionId).changes) denied()
+      if (!db.prepare(`INSERT INTO hook_inputs(id,inputKey) VALUES (?,?)
+        ON CONFLICT(id) DO UPDATE SET inputKey=excluded.inputKey WHERE hook_inputs.inputKey IS NULL`)
+        .run(id,JSON.stringify(key)).changes) denied()
     })
     this.notifications.grant('activity', id)
   }
 
   submission(id:number) {
-    const saved = this.db.prepare(`SELECT b.*,r.submission,r.schedule,r.at FROM hook_batches b
-      JOIN context_ready r USING(id) WHERE b.id=? AND b.due=0`).get(id)
+    const saved = this.db.prepare(`SELECT b.rule,b.threadId,b.agentSessionId,r.submission,r.schedule,r.at,i.inputKey
+      FROM hook_batches b JOIN context_ready r USING(id) JOIN hook_inputs i USING(id) WHERE b.id=? AND b.due=0`).get(id)
     if (saved?.inputKey == null) return
     const inputKey = validateAgentPromptInputKey(JSON.parse(String(saved.inputKey)))
     if (inputKey.kind !== 'prompt' || inputKey.attemptId !== undefined || inputKey.agentSessionId !== saved.agentSessionId ||
