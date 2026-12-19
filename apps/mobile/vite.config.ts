@@ -1,16 +1,25 @@
-import { noteParsingAliases } from '../../packages/client-ui/scripts/note-parsing-aliases'
+import { createRequire } from 'node:module'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 
-export default defineConfig(({ command }) => ({
+// The browser variant uses document. Note workers must use the package's pure decoder.
+const noteParsingAliases = {
+  'decode-named-character-reference': createRequire(import.meta.url).resolve('decode-named-character-reference')
+}
+
+export default defineConfig(({ command, mode }) => ({
   base: './',
   plugins: [react(), {
+    name: 'standalone-mobile-entry',
+    transformIndexHtml: { order: 'pre', handler: html =>
+      mode === 'standalone' ? html.replace('/src/main.tsx', '/src/standalone.tsx') : html }
+  }, {
     name: 'mobile-product-csp',
     transformIndexHtml: (_html, context) => command === 'build' && !context.filename.endsWith('/device.html') ? [{ tag: 'meta', attrs: {
       'http-equiv': 'Content-Security-Policy',
-      content: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self' https:; object-src 'none'; base-uri 'self'; frame-src 'none'"
+      content: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self' https: wss:; object-src 'none'; base-uri 'self'; frame-src 'none'"
     }, injectTo: 'head-prepend' as const }] : []
   }, {
     name: 'mobile-immutable-release',
@@ -47,6 +56,6 @@ export default defineConfig(({ command }) => ({
   server: { host: '127.0.0.1', port: 4321, strictPort: true },
   preview: { host: '127.0.0.1', port: 4321, strictPort: true },
   build: { target: 'es2022', outDir: 'dist', emptyOutDir: true,
-    rollupOptions: { input: { index: resolve(import.meta.dirname, 'index.html'), device: resolve(import.meta.dirname, 'device.html') } },
-    assetsInlineLimit: filePath => /\.(woff2?|ttf|otf)$/iu.test(filePath) ? false : undefined }
+    rollupOptions: { input: { index: resolve(import.meta.dirname, 'index.html'), ...(mode === 'standalone' ? {} : { device: resolve(import.meta.dirname, 'device.html') }) } },
+    assetsInlineLimit: filePath => /\.(woff2?|ttf|otf|png)$/iu.test(filePath) ? false : undefined }
 }))
