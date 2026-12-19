@@ -111,11 +111,12 @@ const plan = z.strictObject({
     effect: z.enum(['pause-future', 'resume-schedule']).optional(), reasonCode,
   })),
 })
-const apply = z.strictObject({
-  batchId, planId,
-  items: items(z.strictObject({ itemId, operationId }))
-    .refine(values => new Set(values.map(value => value.operationId)).size === values.length),
-})
+const operationKeys = items(z.strictObject({ itemId, operationId }))
+  .refine(values => new Set(values.map(value => value.operationId)).size === values.length)
+export function parseAutomationOperationKeys(value: unknown) {
+  return operationKeys.parse(value)
+}
+const apply = z.strictObject({ batchId, planId, items: operationKeys })
 const receipt = z.strictObject({
   hostId, batchId,
   items: items(z.strictObject({
