@@ -37,9 +37,9 @@ export const performanceSettingsModule = {
 
 export const mobileConnectionSettingsModule = {
   id: 'toolkit-mobile', group: 'toolkit', archetype: 'preference',
-  title: 'Mobile connection', icon: semanticIconComponent('object.phone'),
+  title: 'Mobile shortcut', icon: semanticIconComponent('object.phone'),
   description: 'Customize the phone shortcut and active device count in the status bar.',
-  keywords: 'devices phone shortcut 手机 快捷入口 在线设备 状态栏',
+  keywords: 'mobile connection devices phone shortcut 手机 快捷入口 在线设备 状态栏',
   savedSummary: config => visibility(resolveMobileConnectionPreferences(config).enabled),
   Pane: ({ config, active }) => <BuiltinMobileConnectionSettings active={active} preferences={resolveMobileConnectionPreferences(config)} onSave={saveMobileConnection} />
 } as const satisfies SettingsModule
