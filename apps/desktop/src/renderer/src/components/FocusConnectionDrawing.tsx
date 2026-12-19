@@ -25,6 +25,10 @@ export function hasReturnArrow(edge: FocusCardConnection) {
   return edge.kind === 'communication' && edge.received > 0
 }
 
+function traceable(edge: Connection) {
+  return edge.kind === 'communication' && edge.members?.some(member => member.message.trace)
+}
+
 function messageKey(edge: FocusCardConnection) {
   return edge.kind === 'communication' ? edge.origin?.message?.key : undefined
 }
@@ -34,8 +38,10 @@ export function sameEndpoints(first: FocusCardConnection, second: FocusCardConne
 }
 
 export function relationKey(edge: FocusCardConnection) {
-  const key = messageKey(edge)
-  return JSON.stringify(key ? [edge.kind, edge.from, edge.to, key] : [edge.kind, edge.from, edge.to])
+  // The representative can change direction while traversing a bundle.
+  // Its DOM focus belongs to the original group, not to a transient step.
+  const key = edge.kind === 'communication' ? edge.members?.[0]?.message.key ?? messageKey(edge) : undefined
+  return JSON.stringify(key ? [edge.kind, key] : [edge.kind, edge.from, edge.to])
 }
 
 function messageDirection(sender: string, recipient: string, count: number) {
@@ -109,7 +115,9 @@ function CardConnectionHint({ edge, x, y, placement, formatEventTime }: Connecti
     : edge.kind === 'path' ? focusPathDetail(edge.via) : edge.timelineToAt !== undefined && edge.timelineAt !== edge.timelineToAt
       ? connectionLabel(edge) + '\nFirst work · ' + time(edge.timelineToAt) : connectionLabel(edge)
   const title = edge.kind === 'path' ? collaborationPathTitle(edge.via.hops) : COLLABORATION_LABELS[edge.kind]
-  const tooltip = useWorkbenchNameTooltip(eventTime ? title + ' · ' + eventTime : title, detail, false, { placement, pointerPassThrough: true })
+  const hint = edge.kind === 'communication' && edge.members?.some(member => member.message.trace)
+    ? detail + '\nClick or press Enter to trace this thread' : detail
+  const tooltip = useWorkbenchNameTooltip(eventTime ? title + ' · ' + eventTime : title, hint, false, { placement, pointerPassThrough: true })
   const show = useRef(tooltip.showFor)
   show.current = tooltip.showFor
   useLayoutEffect(() => { if (anchor.current) show.current(anchor.current) }, [anchorX, anchorY, anchorWidth, anchorHeight])
@@ -118,7 +126,9 @@ function CardConnectionHint({ edge, x, y, placement, formatEventTime }: Connecti
 
 /** The owner supplies geometry. Cards and tracks share direction, color, hit
  * testing, keyboard inspection and the same original, scoped evidence. */
-export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigins, formatEventTime }: {
+export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigins, formatEventTime, onTrace, pinned }: {
+  onTrace?: (edge: Connection) => void
+  pinned?: Connection | undefined
   svg: RefObject<SVGSVGElement | null>
   paths: readonly Connection[]
   timeline?: boolean
@@ -150,13 +160,9 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
       setPointer(null)
     }
     const scroll = timeline ? port.closest('.recent-focus__viewport') : port
-    const move = (event: PointerEvent) => {
+    const hitTest = (event: MouseEvent) => {
       const target = event.target as Element
-      if (event.pointerType === 'touch' || event.buttons || target.closest('[data-focus-card-key], button, a, .focus-context-group__bucket, .focus-project-lanes__axis')) {
-        if (target.closest('.focus-goal__trigger')) setKeyboard(null)
-        leave()
-        return
-      }
+      if (target.closest('[data-focus-card-key], button, a, .focus-context-group__bucket, .focus-project-lanes__axis')) return
       let x: number, y: number
       const lane = timeline && laneOrigins?.current.get(target)
       if (lane) {
@@ -168,7 +174,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
         y = event.clientY - origin.top
       }
       const nearby = hitIndex.query({ x: x - .5, y: y - .5, width: 1, height: 1 })
-      if (!nearby.length) return leave()
+      if (!nearby.length) return
       const point = layer.createSVGPoint()
       point.x = x; point.y = y
       nearby.sort((first, second) => first.order - second.order)
@@ -176,8 +182,20 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
       // Prefer the solid outline, including the gaps of a dashed message.
       const stroke = strokes && nearby.length > 1 && nearby.find(candidate => strokes[candidate.order]!.isPointInStroke(point))
       const found = stroke || nearby.find(candidate => candidate.path.isPointInStroke(point))
-      if (!found) { leave(); return }
-      const { path: hit, edge } = found
+      if (found) return { hit: found.path, edge: found.edge, point, x, y }
+    }
+    const click = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      const target = event.target as Element
+      if (!laneOrigins?.current.has(target)) return
+      const found = hitTest(event)
+      if (found && traceable(found.edge)) onTrace?.(found.edge)
+    }
+    const move = (event: PointerEvent) => {
+      if ((event.target as Element).closest('.focus-goal__trigger')) setKeyboard(null)
+      const found = event.pointerType !== 'touch' && !event.buttons ? hitTest(event) : undefined
+      if (!found) return leave()
+      const { hit, edge, point, x, y } = found
       if (pointed === edge) return
       pointed = edge
       point.y = y - 8
@@ -201,34 +219,38 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
     }
     if (timeline) port.addEventListener('pointerover', over, { passive: true })
     else port.addEventListener('pointermove', move, { passive: true })
+    if (onTrace) port.addEventListener('click', click)
     port.addEventListener('pointerleave', leave)
     scroll?.addEventListener('scroll', leave, { passive: true })
     return () => {
       port.removeEventListener('pointerover', over)
       surface?.removeEventListener('pointermove', move)
       port.removeEventListener('pointermove', move)
+      port.removeEventListener('click', click)
       port.removeEventListener('pointerleave', leave)
       scroll?.removeEventListener('scroll', leave)
     }
-  }, [paths, svg, timeline, laneOrigins])
+  }, [paths, svg, timeline, laneOrigins, onTrace])
 
-  const preview = pointer ?? keyboard
-  const active = preview && paths.find(edge => sameEndpoints(edge, preview.edge))
+  const preview = pinned ? null : pointer ?? keyboard
+  const active = pinned ?? (preview && paths.find(edge => sameEndpoints(edge, preview.edge)))
+  // During zoom the curve changes every frame, but the highlighted
+  // elements usually stay put. Only touch inline styles on a real change.
+  const fromClip = active?.clips?.from, toClip = active?.clips?.to, kind = active?.kind
   useLayoutEffect(() => {
-    if (!active?.clips) return
-    const { from, to } = active.clips
-    const color = focusRelationStyle(active.kind).color
-    for (const clip of [from, to]) {
-      clip.dataset.linkPreview = active.kind
+    if (!fromClip || !toClip || !kind) return
+    const color = focusRelationStyle(kind).color
+    for (const clip of [fromClip, toClip]) {
+      clip.dataset.linkPreview = kind
       clip.style.setProperty('--focus-link-color', color)
     }
     return () => {
-      for (const clip of [from, to]) {
+      for (const clip of [fromClip, toClip]) {
         delete clip.dataset.linkPreview
         clip.style.removeProperty('--focus-link-color')
       }
     }
-  }, [active])
+  }, [fromClip, toClip, kind])
   const rings = new Map<string, { card: string; direction: 'incoming' | 'outgoing'; center: RingCenter
     emphasized: boolean; kind: FocusCardConnection['kind'] | undefined }>()
   if (!timeline) for (const edge of paths) for (const [direction, card, center] of [
@@ -259,12 +281,21 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
       const { from, to, path } = edge
       const message = edge.kind === 'communication'
       const count = message && edge.members && edge.members.length > 1 ? edge.members.length : undefined
+      const trace = onTrace && traceable(edge) ? onTrace : undefined
       const arrow = `${markerId}-${edge.kind}`
       const usableLength = edge.length - (hasReturnArrow(edge) ? FOCUS_RELATION_ARROW_LENGTH + 2 : 0)
       const { stroke, strokeDasharray } = focusRelationStroke(edge.kind, usableLength)
-      return <g key={relationKey(edge)} className="focus-creation-edge" role="img" tabIndex={0} data-clip-link={edge.timelineAt !== undefined || undefined}
+      return <g key={relationKey(edge)} className="focus-creation-edge" role={trace ? 'button' : 'img'} tabIndex={0}
+        aria-pressed={trace ? pinned === edge : undefined}
+        onClick={trace ? () => trace(edge) : undefined}
+        onKeyDown={trace ? event => {
+          if (event.key !== 'Enter' && event.key !== ' ' || event.repeat || event.nativeEvent.isComposing) return
+          event.preventDefault()
+          event.stopPropagation()
+          trace(edge)
+        } : undefined} data-clip-link={edge.timelineAt !== undefined || undefined}
         color={stroke} data-focus-message-edge={!timeline && message || undefined}
-        aria-label={connectionLabel(edge)} aria-description={message ? edge.coverage : undefined} data-preview={active === edge || undefined}
+        aria-label={connectionLabel(edge)} aria-description={trace && message ? 'Trace thread · ' + edge.coverage : message ? edge.coverage : undefined} data-preview={active === edge || undefined}
         onFocus={event => {
           const line = event.currentTarget.querySelector<SVGPathElement>('[data-relation-line]')!
           setKeyboard(keyboardPreview(edge, line))
@@ -278,7 +309,7 @@ export function FocusConnectionDrawing({ svg, paths, timeline = false, laneOrigi
           : message ? { 'data-focus-message-from': from, 'data-focus-message-to': to }
             : { 'data-focus-creation-from': from, 'data-focus-creation-to': to })}
           className={timeline ? 'recent-focus__connection-line' : 'focus-creation-line'} d={path} strokeDasharray={strokeDasharray} markerEnd={`url(#${arrow})`}
-          markerStart={hasReturnArrow(edge) ? `url(#${arrow})` : undefined} />
+          markerStart={pinned !== edge && hasReturnArrow(edge) ? `url(#${arrow})` : undefined} />
         {!timeline && edge.kind === 'path' ? <CreationDistance path={path} hops={edge.via.hops} /> : null}
         {edge.terminals ? <path className="focus-message-terminal" d={edge.terminals} aria-hidden="true" /> : null}
         {edge.timelineAt !== undefined && <circle className="recent-focus__connection-source" cx={edge.outgoing.x} cy={edge.outgoing.y} r={2.4} aria-hidden="true" />}

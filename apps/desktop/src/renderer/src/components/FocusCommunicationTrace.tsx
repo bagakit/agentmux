@@ -1,0 +1,166 @@
+import { memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { createPortal } from 'react-dom'
+import { IconButton } from '@agentmux/client-ui/components/IconButton'
+import * as Dialog from '@agentmux/client-ui/components/Modal'
+import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { focusCommunicationTrace, readFocusOriginalMessage, type FocusCommunicationStep } from '../lib/focus-communication-trace'
+import type { MessageTarget } from '../lib/focus-timeline-messages'
+import type { TimeWindow } from '../lib/timeline-scale'
+import type { Connection, FocusCardConnection } from './FocusConnectionDrawing'
+import { FocusRelations } from './FocusCardRelations'
+import { DocumentOverlayPortal } from './WindowOverlayHost'
+
+const Previous = semanticIconComponent('navigation.previous')
+const Next = semanticIconComponent('navigation.next')
+const Close = semanticIconComponent('action.close')
+const Read = semanticIconComponent('object.conversation')
+const Locate = semanticIconComponent('action.locate')
+const Arrow = semanticIconComponent('conversation.outgoing')
+const arrival = { input: 'Input', delivered: 'Delivered', submitted: 'Notification submitted', concurrent: 'Both working' }
+type Format = (at: number) => string
+
+function Original({ step, time, target }: { step: FocusCommunicationStep; time: Format; target: MessageTarget | undefined }) {
+  const [result, setResult] = useState<{ body?: string; error?: string } | null>(null)
+  const pending = useRef<object | null>(null)
+  useLayoutEffect(() => () => { pending.current = null }, [])
+  const { message, sender, recipient } = step
+  function open(next: boolean) {
+    if (!next) { pending.current = null; setResult(null); return }
+    const request = {}
+    pending.current = request
+    setResult({})
+    const current = () => pending.current === request
+    void readFocusOriginalMessage(message, current).then(record => {
+      if (current()) setResult(record ? { body: record.envelope.body } : { error: 'Original message unavailable' })
+    }, error => {
+      if (current()) setResult({ error: error instanceof Error ? error.message : 'Could not read the original message' })
+    })
+  }
+  return <Dialog.Root open={!!result} onOpenChange={open}>
+    <Dialog.Trigger asChild><IconButton type="button" aria-label="Read original message" title="Read original message"><Read size={15} /></IconButton></Dialog.Trigger>
+    <DocumentOverlayPortal component={Dialog.Portal}>
+      <Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" />
+      <Dialog.Content className="dialog-surface focus-trace-original" onKeyDown={event => event.stopPropagation()}>
+        <header><Dialog.Title>{sender} → {recipient}</Dialog.Title>
+          <Dialog.Close asChild><IconButton type="button" aria-label="Close original message"><Close size={15} /></IconButton></Dialog.Close>
+        </header>
+        <p>Sent {time(message.at)}{target ? ' · ' + arrival[target.kind] + ' ' + time(target.at) : ''}</p>
+        {result?.body !== undefined ? <div className="focus-trace-original__body" tabIndex={0}>{result.body}</div>
+          : <p role="status">{result?.error ?? 'Reading original…'}</p>}
+        <footer>{message.messageId} · {step.coverage}</footer>
+      </Dialog.Content>
+    </DocumentOverlayPortal>
+  </Dialog.Root>
+}
+
+type Choice = { thread: string; key: string }
+type Selection = Choice & { choices: Choice[] }
+
+export function useCommunicationTrace(svg: RefObject<SVGSVGElement | null>, edges: readonly FocusCardConnection[],
+  paths: readonly Connection[], range: TimeWindow, time: Format = String, onFrame: ((start: number, through: number) => void) | undefined,
+  onRecipients: ((keys: ReadonlySet<string> | null) => void) | undefined,
+  reveal: (step: FocusCommunicationStep) => MessageTarget | undefined) {
+  const unplaced = useContext(FocusRelations)?.unplaced
+  const [selection, select] = useState<Selection | null>(null)
+  const navigation = useRef({ range, reveal, onFrame })
+  useLayoutEffect(() => { navigation.current = { range, reveal, onFrame } }, [range, reveal, onFrame])
+  const begin = useCallback((edge: Connection) => {
+    if (edge.kind !== 'communication' || !edge.members) return
+    const threads = new Map<string, Choice>()
+    for (const { message } of edge.members) {
+      const id = message.trace?.id
+      if (id && !threads.has(id)) threads.set(id, { thread: id, key: message.key })
+    }
+    const choices = [...threads.values()]
+    if (choices.length) select({ ...choices[0]!, choices })
+  }, [])
+  const thread = selection?.thread
+  const steps = useMemo(() => thread ? focusCommunicationTrace(edges, thread, unplaced) : [], [edges, thread, unplaced])
+  const recipients = useMemo(() => thread ? new Set(steps.flatMap(item => item.to ? [item.to] : [])) : null, [thread, steps])
+  const stableRecipients = useShallow((keys: typeof recipients) => keys)(recipients)
+  useLayoutEffect(() => {
+    if (!stableRecipients || !onRecipients) return
+    onRecipients(stableRecipients)
+    return () => onRecipients(null)
+  }, [stableRecipients, onRecipients])
+  const index = steps.findIndex(step => step.message.key === selection?.key)
+  const step = steps[index]
+  const selectedKey = step?.message.key
+  const path = selectedKey ? paths.find(edge => edge.kind === 'communication' && edge.origin?.message?.key === selectedKey) : undefined
+  const target = path?.kind === 'communication' ? path.members?.find(member => member.message.key === selectedKey)?.target : undefined
+  const host = selection && (svg.current?.closest('.recent-focus') ?? svg.current?.closest('.recent-focus__viewport'))
+  // A zoom can redraw the route twice within a commit. The controls and
+  // original reader depend on the selected message, not SVG coordinates.
+  const panel = selection && host && createPortal(<TraceBar selection={selection} steps={steps} index={index}
+    time={time} kind={target?.kind} receivedAt={target?.at} canFrame={!!onFrame}
+    svg={svg} host={host} select={select} navigation={navigation} />, host)
+  return { begin, path, selectedKey, panel }
+}
+
+type Navigation = {
+  range: TimeWindow
+  reveal: (step: FocusCommunicationStep) => MessageTarget | undefined
+  onFrame: ((start: number, through: number) => void) | undefined
+}
+
+const TraceBar = memo(function TraceBar({ selection, steps, index, time, kind, receivedAt, canFrame, svg, host, select, navigation }: {
+  selection: Selection; steps: readonly FocusCommunicationStep[]; index: number; time: Format
+  kind: MessageTarget['kind'] | undefined; receivedAt: number | undefined; canFrame: boolean
+  svg: RefObject<SVGSVGElement | null>; host: Element
+  select: (next: Selection | null) => void; navigation: RefObject<Navigation>
+}) {
+  const dock = useRef<HTMLDivElement>(null)
+  const step = steps[index]
+  useLayoutEffect(() => { dock.current?.focus({ preventScroll: true }) }, [selection])
+  const end = () => {
+    const anchor = svg.current?.querySelector<SVGGElement>('[aria-pressed=true]') ??
+      host.querySelector<HTMLElement>('[aria-label="Focus window size"]')
+    select(null)
+    anchor?.focus({ preventScroll: true })
+  }
+  const show = (item: FocusCommunicationStep) => {
+    const at = item.message.at
+    const { reveal, range, onFrame } = navigation.current
+    const through = reveal(item)?.at ?? at
+    if (item === step || at < range.start || through > range.end) onFrame?.(at, through)
+    if (item !== step) select({ ...selection, key: item.message.key })
+  }
+  const move = (delta: number) => {
+    const next = steps[index + delta]
+    if (step && next) show(next)
+  }
+  const previous = step && steps.find(item => item.message.messageId === step.message.trace.replyTo &&
+    item.message.trace.sequence < step.message.trace.sequence)
+  const detail = kind && receivedAt !== undefined ? { kind, at: receivedAt } : step?.message.arrival
+  return <div className="focus-trace" tabIndex={-1} role="group" aria-label="Trace thread" ref={dock}
+    onKeyDown={event => {
+      if (event.target instanceof HTMLSelectElement || event.defaultPrevented || event.nativeEvent.isComposing ||
+          event.altKey || event.ctrlKey || event.shiftKey || event.metaKey) return
+      if (event.key === 'Escape') end()
+      else if (event.key === 'ArrowLeft') move(-1)
+      else if (event.key === 'ArrowRight') move(1)
+      else return
+      event.preventDefault()
+      event.stopPropagation()
+    }}>
+    {step ? <>
+      <IconButton type="button" aria-label="Previous message in thread" title="Previous message (←)" disabled={!index} onClick={() => move(-1)}><Previous size={14} /></IconButton>
+      <span className="focus-trace__position" title={step.coverage}>{index + 1} / {steps.length}</span>
+      <IconButton type="button" aria-label="Next message in thread" title="Next message (→)" disabled={index + 1 === steps.length} onClick={() => move(1)}><Next size={14} /></IconButton>
+      {selection.choices.length > 1 && <select aria-label="Threads on this arrow" value={selection.thread}
+        onChange={event => {
+          const choice = selection.choices.find(item => item.thread === event.target.value)
+          if (choice) select({ ...selection, ...choice })
+        }}>{selection.choices.map((choice, i) => <option value={choice.thread} key={choice.thread}>Thread {i + 1}</option>)}</select>}
+      <span className="focus-trace__step" aria-live="polite" aria-atomic="true">
+        <strong title={step.sender}>{step.sender}</strong><Arrow size={13} aria-label="to" /><strong title={step.recipient}>{step.recipient}</strong>
+        <span title={step.coverage}>{time(step.message.at)} · {kind ? arrival[kind] : 'Endpoints not in view'}</span>
+      </span>
+      {previous && previous !== steps[index - 1] && <button type="button" className="focus-trace__parent" onClick={() => show(previous)}>In reply to #{steps.indexOf(previous) + 1}</button>}
+      {canFrame && <IconButton type="button" title="Zoom to message" aria-label="Zoom to message" onClick={() => show(step)}><Locate size={14} /></IconButton>}
+      <Original step={step} key={step.message.key} time={time} target={detail} />
+    </> : <span role="status">Message outside the loaded thread</span>}
+    <IconButton type="button" aria-label="Exit thread trace" title="Exit thread trace (Esc)" onClick={end}><Close size={14} /></IconButton>
+  </div>
+})

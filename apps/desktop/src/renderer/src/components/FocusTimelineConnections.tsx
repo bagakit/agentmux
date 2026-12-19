@@ -1,5 +1,6 @@
 import { memo, useContext, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { useCommunicationTrace } from './FocusCommunicationTrace'
 import { FocusRelations } from './FocusCardRelations'
 import { FocusConnectionDrawing, hasReturnArrow, sameEndpoints, type Connection, type FocusCardConnection } from './FocusConnectionDrawing'
 import { timePosition, type TimeWindow } from '../lib/timeline-scale'
@@ -123,6 +124,15 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
     lastCrossing = { low, high, router }
     return router
   }
+  // A clip cannot extend beyond its row. Querying an offscreen button
+  // would force Chromium to lay out a content-visibility subtree.
+  const inView = (from: Track, to: Track) => {
+    const min = offset + layer.top + Math.max(from.top, to.top) - viewport.bottom
+    const max = offset + layer.top + Math.min(2 * from.center - from.top, 2 * to.center - to.top) - top
+    if (min <= offset && offset <= max) return true
+    checks.push({ min, max, visible: false })
+    return false
+  }
   const project = (edge: FocusCardConnection, from: Track, to: Track) => {
     if (edge.kind === 'path' || !edge.origin || scale.width <= 0 || viewport.height <= 0) return
     const { at } = edge.origin
@@ -163,10 +173,15 @@ function clipPaths(range: TimeWindow, layer: DOMRect, port: HTMLElement, ruler: 
         b.dataset.directMessageId && !down ? 2 * to.center - to.top - 1 : undefined, nextGap, toX - layer.left, hasReturnArrow(link))
     }) }
   }
-  return { project, checks, width: scale.width }
+  return { project, checks, inView, width: scale.width }
 }
 
-type TimelineScope = { range: TimeWindow; formatEventTime?: ((at: number) => string) | undefined }
+type TimelineScope = {
+  onRecipients?: (keys: ReadonlySet<string> | null) => void
+  range: TimeWindow
+  onFrame?: (start: number, through: number) => void
+  formatEventTime?: ((at: number) => string) | undefined
+}
 
 const TimelineDrawing = memo(FocusConnectionDrawing)
 
@@ -184,13 +199,44 @@ function sameProjection(path: Connection, next: Connection) {
     }))
 }
 
-function TrackLinks({ edges, range, formatEventTime }: TimelineScope & { edges: readonly FocusCardConnection[] }) {
+function TrackLinks({ edges, range, formatEventTime, onFrame, onRecipients }: TimelineScope & { edges: readonly FocusCardConnection[] }) {
   const svg = useRef<SVGSVGElement>(null)
   const lanes = useRef(new Map<Element, RelationPoint>())
   const [paths, setPaths] = useState<readonly Connection[]>([])
+  const rowsRef = useRef(new Map<string, Track | null>())
+  const trace = useCommunicationTrace(svg, edges, paths, range, formatEventTime, onFrame, onRecipients, step => {
+    const from = step.from && rowsRef.current.get(step.from)
+    const to = step.to && rowsRef.current.get(step.to)
+    const port = svg.current?.closest<HTMLElement>('.recent-focus__viewport')
+    if (port && from && to) {
+      const box = port.getBoundingClientRect()
+      const top = port.querySelector('.recent-focus__time-scale')?.getBoundingClientRect().bottom ?? box.top
+      const a = from.node.getBoundingClientRect(), b = to.node.getBoundingClientRect()
+      const first = Math.min(a.top, b.top), last = Math.max(a.bottom, b.bottom)
+      // Reveal both rows when possible, otherwise start with the sender.
+      if (first < top || last > box.bottom) {
+        port.scrollTop += last - first <= box.bottom - top ? (first < top ? first - top : last - box.bottom) : a.top - top
+      }
+    }
+    if (to) return (to.anchors ??= indexAnchors(to.node)).arrival(step.message)?.target
+    // A project outside this time window still holds its loaded inputs.
+    // Only explicit navigation may consult a hidden row, never draw it.
+    if (step.to && to !== null) {
+      const tracks = svg.current?.parentElement
+      const matches = Array.from(tracks?.querySelectorAll<HTMLElement>('[data-focus-timeline-key]') ?? [])
+        .filter(track => track.dataset.focusTimelineKey === step.to)
+      if (matches.length === 1) return indexAnchors(matches[0]!).arrival(step.message)?.target
+    }
+    return step.message.arrival
+  })
+  const selected = useRef(trace.selectedKey)
   const currentRange = useRef(range)
   const refresh = useRef<(() => void) | undefined>(undefined)
-  useLayoutEffect(() => { currentRange.current = range; refresh.current?.() }, [range])
+  useLayoutEffect(() => {
+    selected.current = trace.selectedKey
+    currentRange.current = range
+    refresh.current?.()
+  }, [range, trace.selectedKey])
   useLayoutEffect(() => {
     const layer = svg.current, tracks = layer?.parentElement
     if (!tracks || !layer) return
@@ -198,7 +244,7 @@ function TrackLinks({ edges, range, formatEventTime }: TimelineScope & { edges: 
     const timed = edges.some(edge => edge.kind === 'communication' ? edge.origin || edge.messages?.length : edge.kind !== 'path' && edge.origin)
     const port = timed ? tracks.closest<HTMLElement>('.recent-focus__viewport') : null
     const ruler = port?.querySelector<HTMLElement>('.recent-focus__time-scale')
-    const rows = new Map<string, Track | null>()
+    const rows = rowsRef.current
     const order: HTMLElement[] = []
     const crossings = new MutationObserver(() => schedule())
     let checks: Visibility[] = [], frame = 0
@@ -217,10 +263,11 @@ function TrackLinks({ edges, range, formatEventTime }: TimelineScope & { edges: 
       const next = edges.flatMap(edge => {
         const from = rows.get(edge.from), to = rows.get(edge.to)
         if (!from || !to || !Number.isFinite(from.center) || !Number.isFinite(to.center) || from.center === to.center) return []
+        if (clips && !clips.inView(from, to)) return [route(edge, from.center, to.center)]
         if (edge.kind === 'communication' && edge.messages?.length && clips && clips.width > 0) {
           return projectTimelineMessages<Connection>(edge, currentRange.current, clips.width,
             message => message.from === edge.from ? clips.project(message, from, to) : clips.project(message, to, from),
-            rest => rest.from === edge.from ? route(rest, from.center, to.center) : route(rest, to.center, from.center))
+            rest => rest.from === edge.from ? route(rest, from.center, to.center) : route(rest, to.center, from.center), selected.current)
         }
         return [clips?.project(edge, from, to)?.draw(edge) ?? route(edge, from.center, to.center)]
       })
@@ -305,7 +352,11 @@ function TrackLinks({ edges, range, formatEventTime }: TimelineScope & { edges: 
       observer.disconnect(); clips.disconnect(); crossings.disconnect(); size?.disconnect()
     }
   }, [edges])
-  return <TimelineDrawing timeline formatEventTime={formatEventTime} laneOrigins={lanes} svg={svg} paths={paths} />
+  return <>
+    <TimelineDrawing timeline formatEventTime={formatEventTime} laneOrigins={lanes} svg={svg} paths={paths}
+      onTrace={trace.begin} pinned={trace.path} />
+    {trace.panel}
+  </>
 }
 
 export function FocusTimelineConnections(props: TimelineScope) {
@@ -316,7 +367,7 @@ export function FocusTimelineConnections(props: TimelineScope) {
     return () => setTracks?.(false)
   }, [setTracks])
   return scope && <>
-    {scope.edges.length > 0 && <TrackLinks edges={scope.edges} {...props} />}
+    {(scope.edges.length > 0 || !!scope.unplaced?.length) && <TrackLinks edges={scope.edges} {...props} />}
     {!scope.cards && scope.notice}
   </>
 }

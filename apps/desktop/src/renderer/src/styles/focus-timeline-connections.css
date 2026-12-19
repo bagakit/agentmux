@@ -74,3 +74,42 @@
 .recent-focus__connection-count text { fill: currentColor; font-size: var(--fs-micro); font-weight: 600; }
 
 .recent-focus__connections[data-preview] .focus-creation-edge:not([data-preview]) .recent-focus__connection-count { visibility: hidden; }
+
+/* Keep the time viewport intact when the stepper opens. The lower-left
+   corner belongs to the floating workbench control. */
+.focus-trace {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  height: 36px;
+  padding: 0 var(--sp-2) 0 48px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: 500 var(--fs-micro)/1.4 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.focus-trace:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+.focus-trace__position { color: var(--text); min-width: 4ch; text-align: center; }
+.focus-trace > :not(.focus-trace__step) { flex: none; }
+.focus-trace__step { min-width: 0; flex: 1; display: flex; gap: var(--sp-2); align-items: center; margin: 0 var(--sp-2); }
+.focus-trace__step strong { color: var(--text); font-weight: 560; }
+.focus-trace__step :is(strong, span) { overflow: hidden; text-overflow: ellipsis; }
+.focus-trace__step svg { color: var(--blue); flex: none; }
+.focus-trace__step span { margin-left: auto; color: var(--text-2); }
+.focus-trace__parent { padding: 2px 5px; border: 0; background: transparent; color: var(--blue); font: inherit; cursor: pointer; }
+.focus-trace__parent:hover { text-decoration: underline; }
+.focus-trace select { max-width: 96px; font: inherit; }
+@container recent-focus (width < 700px) {
+  .focus-trace__step { display: grid; grid-template-columns: minmax(0, auto) auto minmax(0, auto) 1fr; gap: 0 4px; line-height: 15px; }
+  .focus-trace__step span { grid-column: 1 / -1; margin: 0; }
+}
+.focus-trace-original { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); max-height: 70vh; display: flex; flex-direction: column; padding: var(--sp-4); gap: var(--sp-3); }
+.focus-trace-original header { display: flex; gap: var(--sp-3); align-items: center; justify-content: space-between; }
+.focus-trace-original header h2 { font-size: var(--fs-body); margin: 0; overflow-wrap: anywhere; }
+.focus-trace-original p, .focus-trace-original footer { margin: 0; font-size: var(--fs-micro); color: var(--text-2); overflow-wrap: anywhere; }
+.focus-trace-original__body { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; line-height: 1.55; color: var(--text); }

@@ -7,7 +7,7 @@
 .recent-focus__name-separator:focus-visible { outline: none; }
 .recent-focus__canvas { min-width: 100%; padding-right: 8px; container: focus-time-ruler / inline-size; }
 .recent-focus__ruler, .recent-focus__track-content { display: grid; grid-template-columns: var(--focus-name-width, 180px) minmax(0, 1fr); min-width: 0; }
-.recent-focus__ruler { position: sticky; top: 0; z-index: 3; height: var(--focus-ruler-height); color: var(--text-2); background: var(--surface-1); font-size: var(--fs-micro); font-weight: 550; font-variant-numeric: tabular-nums; }
+.recent-focus__ruler { contain: layout; position: sticky; top: 0; z-index: 3; height: var(--focus-ruler-height); color: var(--text-2); background: var(--surface-1); font-size: var(--fs-micro); font-weight: 550; font-variant-numeric: tabular-nums; }
 .recent-focus__gutter { position: sticky; left: 0; z-index: 2; display: flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2); min-width: 0; border-right: 1px solid var(--line); background: var(--surface-1); color: var(--text-3); font-size: var(--fs-micro); }
 .recent-focus__gutter span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-focus__gutter .agent-avatar, .recent-focus__gutter svg { flex: none; }

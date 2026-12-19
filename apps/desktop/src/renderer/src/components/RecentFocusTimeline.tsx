@@ -522,6 +522,7 @@ function trackLayerRef() {
 
 const MemoKeyframeSettings = memo(TimelineKeyframeSettings)
 
+const TraceRecipients = createContext<ReadonlySet<string> | null>(null)
 const TrackWindow = createContext<{ range: FocusTimeWindow; position: number; layer: ReturnType<typeof trackLayerRef> } | null>(null)
 
 // Moving the window updates only the projection, not the Session selectors.
@@ -677,13 +678,17 @@ const TrackSurface = memo(function TrackSurface({ row, source, window, position,
   const framesFor = useMemo(() => trackHost && observing && !originalSource
     ? (record: ConversationRecord) => focusFilmFrames(record, trackHost, originalSource) : undefined,
   [trackHost, observing, originalSource])
+  const recipients = useContext(TraceRecipients)
+  const trackKey = context && focusContextIdentityKey(context.hostId, sessionId)
+  const tracing = !!trackKey && recipients?.has(trackKey)
+  const includeInputs = needsCues || !!tracing
   const selectCues = useMemo(() => createFocusClipSelector(framesFor), [sessionId, framesFor])
   const compact = useObservedAppStore('timeTrack', observing, scope, state =>
-    needsCues && !nativeMessages && context && localIdentity && canonicalSessionId
+    includeInputs && !nativeMessages && context && localIdentity && canonicalSessionId
       ? selectCues(focusTimelineForSession(state.timelines[sessionId], canonicalSessionId)) : undefined)
-  const localClips = useMemo(() => needsCues && !nativeMessages
+  const localClips = useMemo(() => includeInputs && !nativeMessages
     ? context?.access ? selectCues(focusTimelineForSession(timeline, canonicalSessionId)) : compact
-    : undefined, [needsCues, nativeMessages, context?.access, selectCues, timeline, timeline?.revision, timeline?.items, timeline?.stream, canonicalSessionId, compact])
+    : undefined, [includeInputs, nativeMessages, context?.access, selectCues, timeline, timeline?.revision, timeline?.items, timeline?.stream, canonicalSessionId, compact])
   const directInputs = useMemo(() => {
     if (!nativeMessages) return localClips?.inputs
     const inputs = trackRecords.flatMap(record => {
@@ -746,7 +751,10 @@ const TrackSurface = memo(function TrackSurface({ row, source, window, position,
     }
     return controls
   }, [skipped, workIndex, workSegments, track, name, project, time, now, hoverEvent, matches, onSelect, onInspectWork])
-  if (!present) return null
+  // A jump must still be able to frame a delayed input after a pan has
+  // removed the entire row. Hidden metadata has no track or layout box.
+  if (!present) return tracing && directInputs
+    ? <span hidden data-focus-timeline-key={trackKey} data-direct-inputs={directInputs} /> : null
   // Each mounted track contributes only its clipped facts to the project header.
   // Message icons can move to avoid collisions. Their summary stays at the original time.
   // Keep a distinct clickable cut, but avoid painting a second copy of the
@@ -793,7 +801,7 @@ const TrackSurface = memo(function TrackSurface({ row, source, window, position,
   const currentFact = `Run alive · ${liveLabel} · Run start unknown`
   const firstWorkAt = workHistory.coverage.gaps || workHistory.coverage.truncated || retainedWork?.trimmed
     ? undefined : workHistory.segments[0]?.startAt ?? entered
-  return <div className="recent-focus__track" data-direct-inputs={directInputs} data-first-work-at={firstWorkAt} data-branch-depth={row.branch?.depth} data-clips-deferred={skipped || undefined} data-focus-timeline-id={sessionId} data-focus-timeline-key={context ? focusContextIdentityKey(context.hostId, sessionId) : undefined} data-focus-current={selected || undefined} data-history-only={!context ? 'true' : undefined}>
+  return <div className="recent-focus__track" data-direct-inputs={directInputs} data-first-work-at={firstWorkAt} data-branch-depth={row.branch?.depth} data-clips-deferred={skipped || undefined} data-focus-timeline-id={sessionId} data-focus-timeline-key={trackKey} data-focus-current={selected || undefined} data-history-only={!context ? 'true' : undefined}>
     {(segments.length > 0 || messageGroups.length > 0 || gapPosition !== undefined) && <TimelineBand>
       {segments.length > 0 && <path data-band="visits" d={segments.map(({ left, width }) =>
         width ? `M${left} 14h${width}` : `M${left} 12v4`).join('')} />}
@@ -1349,6 +1357,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   }, [documentVisible, mode, cancelPreviewIntent])
   const drag = useRef<{ y: number; height: number; next: number } | null>(null)
   const [draftHeight, setDraftHeight] = useState<number | null>(null)
+  const [traceRecipients, setTraceRecipients] = useState<ReadonlySet<string> | null>(null)
   const [maximum, setMaximum] = useState(FOCUS_TIMELINE_HEIGHT_MAX)
   const [headerHeight, setHeaderHeight] = useState(28)
   const minimum = Math.min(Math.max(FOCUS_TIMELINE_HEIGHT_MIN, headerHeight + 8 + 24 + 26 + TRACK_HEIGHT + 1), maximum)
@@ -1553,7 +1562,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     cancelPreviewIntent()
     setReaderOpen(true); setPreview({ message: undefined, interactive: true, anchor: target })
   }
-  return <section ref={timelineRef} style={{ height: mode === 'collapsed' ? 28 : height, '--focus-name-width': `${nameWidth}px`, '--focus-track-height': `${TRACK_HEIGHT}px` } as CSSProperties} className="recent-focus" aria-label="Recent Focus" data-focus-project-scope={JSON.stringify(projectScope?.projects.map(project => project.id) ?? [])} data-mode={mode} data-compression={compression} data-ruler-mode={ruler.mode} data-time-zone={time.zone} data-read-source-count={reading.sourceCount} data-mounted-reader-count={reading.readerCount} data-native-record-count={reading.nativeCount} data-captured-record-count={reading.capturedCount} data-work-record-count={reading.workCount} data-read-bytes={reading.bytes} data-reading-trimmed={reading.trimmed || undefined} data-window-start={range.start} data-window-end={range.end}>
+  return <section ref={timelineRef} style={{ height: mode === 'collapsed' ? 28 : traceRecipients ? Math.min(maximum, height + 36) : height, '--focus-name-width': `${nameWidth}px`, '--focus-track-height': `${TRACK_HEIGHT}px` } as CSSProperties} className="recent-focus" aria-label="Recent Focus" data-focus-project-scope={JSON.stringify(projectScope?.projects.map(project => project.id) ?? [])} data-mode={mode} data-compression={compression} data-ruler-mode={ruler.mode} data-time-zone={time.zone} data-read-source-count={reading.sourceCount} data-mounted-reader-count={reading.readerCount} data-native-record-count={reading.nativeCount} data-captured-record-count={reading.capturedCount} data-work-record-count={reading.workCount} data-read-bytes={reading.bytes} data-reading-trimmed={reading.trimmed || undefined} data-window-start={range.start} data-window-end={range.end}>
     {readers}
     {mode !== 'collapsed' ? <div ref={nameResize.containerRef} className="recent-focus__name-column-resize" data-resizing={nameResize.isResizing} style={{ top: headerHeight + 8 }}>
       <div ref={nameHandleRef} className="recent-focus__name-separator" role="separator" tabIndex={0} aria-label="Resize timeline names" aria-orientation="vertical" aria-valuemin={FOCUS_TIMELINE_NAME_WIDTH_MIN} aria-valuemax={nameMaximum} aria-valuenow={nameWidth}
@@ -1618,10 +1627,10 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
           </TimelineRuler>
         </div>
         <div className="recent-focus__tracks">
-          {documentVisible && <FocusTimelineConnections range={range} formatEventTime={formatEventTime} />}
-          <TrackWindow.Provider value={projection}>
+          {documentVisible && <FocusTimelineConnections range={range} formatEventTime={formatEventTime} onFrame={zoomToWork} onRecipients={setTraceRecipients} />}
+          <TraceRecipients.Provider value={traceRecipients}><TrackWindow.Provider value={projection}>
             {projects.map(project => <FocusTimeProject key={project.key} creation={creation} project={project} registered={registeredProjects.has(project.key)} currentContext={currentContext} onCurrentPresence={onCurrentPresence} onEvent={inspectEvent} onEventChanged={eventChanged} messagesByTrack={messagesByTrack} messagesByReference={messagesByReference} recordedMessageTracks={recordedMessageTracks} workByReference={workByReference} observeWork={observeWork} observing={documentVisible} now={now} scaleWidth={scaleWidth} lanesByContext={lanesByContext} time={time} onSelect={selectContext} onPreview={inspectMessage} onDismiss={dismissMessage} onInspect={inspectObservation} onInspectWork={inspectWorkObservation} />)}
-          </TrackWindow.Provider>
+          </TrackWindow.Provider></TraceRecipients.Provider>
           <p className="recent-focus__empty">{projectScope?.projects.length ? 'No visible records for this project scope in this window.' : 'No visible records in this window.'} Use meaning and coverage to see what has been read.</p>
         </div>
       </div>

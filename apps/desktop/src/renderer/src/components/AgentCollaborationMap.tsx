@@ -28,6 +28,7 @@ import { createFocusContextIdentitySelector, type FocusCardLookup } from '../lib
 import { createFocusGoalLinksSelector } from '../lib/focus-goal-links'
 import { WorkbenchPresentationContext, useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { api } from '../lib/api'
+import { readCollaborationMessage } from '../lib/focus-communication-trace'
 import { AgentCollaborationGraph, CollaborationLegend, type CollaborationSelection } from './AgentCollaborationGraph'
 import { collaborationPathTitle, collaborationRelationSummary, collaborationRelationVisibility } from '../lib/collaboration-relation-presentation'
 import { FocusRelationKey } from './FocusRelationMark'
@@ -448,15 +449,9 @@ function Evidence({ evidence, active }: { evidence: CollaborationEvidence; activ
   const bodyOwner = useMemo(() => ({}), [active, read, hostId, agentSessionId, incarnation, sender, recipient, threadId])
   const live = useRef<object | null>(null)
   useLayoutEffect(() => { live.current = active && read ? bodyOwner : null; return () => { if (live.current === bodyOwner) live.current = null } }, [bodyOwner, active, read])
-  const readMessage = useCallback(async (messageId: string) => {
-    const reference = { hostId, agentSessionId }
-    const page = await api.sessions.messageEvents(reference, { latest: true, messageId, limit: 1 })
-    if (page.hostId !== hostId || page.incarnation !== incarnation) throw Error('The source journal changed. Refresh the original source before reading its message.')
-    if (live.current !== bodyOwner) throw Error('This reading surface closed. The original message is retained.')
-    const result = await api.sessions.readMessage(reference, messageId)
-    if (result.hostId !== hostId || result.message && (result.message.envelope.senderSessionId !== sender || result.message.envelope.recipientSessionId !== recipient || result.message.envelope.threadId !== threadId)) throw Error('The original message source did not match.')
-    return result.message
-  }, [bodyOwner, hostId, agentSessionId, incarnation, sender, recipient, threadId])
+  const readMessage = useCallback((messageId: string) => readCollaborationMessage({
+    subject: { hostId, agentSessionId }, incarnation, messageId, senderSessionId: sender, recipientSessionId: recipient, threadId
+  }, () => live.current === bodyOwner), [bodyOwner, hostId, agentSessionId, incarnation, sender, recipient, threadId])
   if (evidence.kind === 'creation') return <article><strong>{evidence.record.agentSessionId}</strong><p>{collaborationRelationSummary('creation', [evidence]).title} · Source: {evidence.record.creation.createdBy.agentSessionId}</p><small>Recorded {evidence.record.phase} · {new Date(evidence.record.createdAt).toLocaleString()}</small><p>Creation provenance · task ownership is separate.</p></article>
   if (evidence.kind === 'derivation') return <article><strong>{evidence.subject.agentSessionId}</strong>
     <p>Derived from <code>{evidence.parent.agentSessionId}</code></p>

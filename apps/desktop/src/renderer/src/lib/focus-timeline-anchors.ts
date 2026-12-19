@@ -36,7 +36,9 @@ export function indexAnchors(track: HTMLElement) {
     }
     return match
   }
-  function recipient(message: TimelineMessage): { node: HTMLElement; target: MessageTarget } | undefined {
+  // A known input can be outside the current time window. Framing uses
+  // its time, while drawing additionally needs an actual visible anchor.
+  function arrival(message: Omit<TimelineMessage, 'from'>) {
     const marker = direct.get(message.messageId)
     const input = inputs.get(message.messageId)
     if (marker === null || input === null) return
@@ -47,13 +49,21 @@ export function indexAnchors(track: HTMLElement) {
       if (input && (input.senderSessionId !== message.senderSessionId || input.recipientSessionId !== message.recipientSessionId)) return
       if (marker && (marker.dataset.directSender !== message.senderSessionId || marker.dataset.directRecipient !== message.recipientSessionId ||
           marker.dataset.directRun !== run || Number(marker.dataset.messageAt) !== at || Number(marker.dataset.messageThrough) !== at)) return
-      const clip = work(at)
+      return { target: { at, kind: 'input' as const }, run, marker }
+    }
+    return { target: message.arrival ?? { at: message.at, kind: 'concurrent' as const } }
+  }
+  function recipient(message: TimelineMessage): { node: HTMLElement; target: MessageTarget } | undefined {
+    const result = arrival(message)
+    if (!result) return
+    const { target, run, marker } = result
+    if (target.kind === 'input') {
+      const clip = work(target.at)
       if (clip === null || clip && clip.dataset.runId !== run) return
       const node = clip ?? marker
-      if (node) return { node, target: { at, kind: 'input' } }
+      if (node) return { node, target }
       return
     }
-    const target = message.arrival ?? { at: message.at, kind: 'concurrent' }
     const node = work(target.at)
     // The original target Run can constrain a simultaneous match. It
     // cannot overrule an authenticated input on a subsequent Run.
@@ -66,5 +76,5 @@ export function indexAnchors(track: HTMLElement) {
     const node = work(time)
     if (node && (!runId || node.dataset.runId === runId)) return { node, target: { at: time, kind: 'concurrent' as const } }
   }
-  return { work, recipient, child }
+  return { work, recipient, child, arrival }
 }
