@@ -502,6 +502,51 @@ it('revalidates a located version on return without replaying the search', async
   expect(search).toHaveBeenCalledTimes(1)
 })
 
+it('refreshes an off-page source policy and retires its preview while keeping the chat', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:off-page')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const photo = { ...message, resources: ['photo'], parts: [{ kind: 'image' as const, resourceId: 'photo', name: 'poster.png' }] }
+  history.mockResolvedValue({ source: second, next: null, events: [photo] })
+  resource.mockResolvedValue({ source: second, sequence: 17, resourceId: 'photo', mimeType: 'image/png', base64: 'QWJj' })
+  await openSearch()
+  await submit()
+  await dom.click('.hi-hit')
+  await dom.click('.hi-across .hi-resource [aria-expanded]')
+  expect(region().querySelector('.hi-resource img')).not.toBeNull()
+  directory.mockImplementation(async ({ source }) => source
+    ? { sources: [{ ...elsewhere, revision: 'disabled', enabled: false }], next: null } : { sources: [saved], next: first })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const notify = watch.mock.calls[0]![0]
+    notify({ kind: 'source', source: second })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(revoke).toHaveBeenCalledWith('blob:off-page')
+    expect(region().querySelector('.hi-resource img')).toBeNull()
+    expect(region().querySelector('.hi-context-reader')).not.toBeNull()
+    expect(resource).toHaveBeenCalledTimes(1)
+  } finally { vi.useRealTimers() }
+})
+
+it('does not point-read a truncated version when the recheck became hidden', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  await openSearch()
+  await submit()
+  await dom.click('.hi-hit')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const pending = deferred<History>()
+    history.mockReturnValueOnce(pending.promise)
+    watch.mock.calls[0]![0]({ kind: 'collection', source: second })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(history).toHaveBeenCalledTimes(2)
+    await act(async () => { useAppStore.setState({ mainSurface: 'workbench' }) })
+    await act(async () => pending.resolve({ source: second, next: null, events: [{ ...message, truncated: true }] }))
+    expect(item).not.toHaveBeenCalled()
+    expect(resource).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
 it('focuses the next page and restores a recycled hit at its measured offset after reflow', async () => {
   const height = 58
   let shift = 0
