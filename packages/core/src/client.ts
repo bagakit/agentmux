@@ -14010,9 +14010,10 @@ export class AgentMuxClient {
               return
             }
             let publishedState: AgentSemanticState = observation.state
-            let displayAccepted = false, unattributedInitialSnapshot = false, priorTurn = false
+            let displayAccepted = false, unattributedInitialSnapshot = false
+            let otherTurn: 'prior' | 'unconfirmed' | undefined
             const next = await this.updateExactAgentSession(current.agentSessionId, current.run, saved => {
-              displayAccepted = false; unattributedInitialSnapshot = false; priorTurn = false
+              displayAccepted = false; unattributedInitialSnapshot = false; otherTurn = undefined
               if (watch.controller.signal.aborted || saved.providerId !== session.providerId || !sameNativeHandle(saved.nativeHandle, session.nativeHandle)) return saved
               const resume = observation.initialSnapshot && [...Object.values(saved.continuityOperations ?? {}), saved.continuity].find(operation =>
                 operation?.kind === 'resumed' && operation.agentSessionId === saved.agentSessionId && operation.newRun?.runId === saved.run.runId)
@@ -14053,12 +14054,23 @@ export class AgentMuxClient {
               if (nativeTargetSourceUnconfirmed(saved)) return saved
               // Suppress a prior turn's current display, without discarding its exact historical end.
               const previousStatus = saved.semanticStatus
+              let newerSequence = false
               if (previousStatus?.nativeTurnId && previousStatus.nativeTurnId !== observation.nativeTurnId) {
-                const previousAt = previousStatus.state === 'working' ? previousStatus.observedAt :
-                  agentNativeTurnEnd(saved, previousStatus.nativeTurnId)?.nativeObservedAt
-                priorTurn = !!previousEnd || previousStatus.source === 'native-transcript' && observation.sequence === undefined &&
-                  previousAt !== undefined && observation.nativeObservedAt !== undefined && observation.nativeObservedAt < previousAt
-                if (priorTurn) return saved
+                const currentEnd = agentNativeTurnEnd(saved, previousStatus.nativeTurnId)
+                const currentSequence = previousStatus.source === 'native-transcript' ? currentEnd?.sequence : undefined
+                if (currentSequence !== undefined && observation.sequence !== undefined) {
+                  newerSequence = Number.isSafeInteger(observation.sequence) && observation.sequence > currentSequence
+                  if (!newerSequence) otherTurn = 'prior'
+                  else if (previousEnd && (!ended || previousEnd.recordId !== observation.recordId ||
+                    previousEnd.sequence !== observation.sequence || previousEnd.endReason !== observation.endReason)) otherTurn = 'unconfirmed'
+                } else {
+                  const previousAt = previousStatus.state === 'working' ? previousStatus.observedAt : currentEnd?.nativeObservedAt
+                  const earlier = observation.sequence === undefined && previousAt !== undefined &&
+                    observation.nativeObservedAt !== undefined && observation.nativeObservedAt < previousAt
+                  if (previousEnd || previousStatus.source === 'native-transcript' && previousStatus.state === 'working' && earlier) otherTurn = 'prior'
+                  else if (previousStatus.source === 'native-transcript' && ended && earlier) otherTurn = 'unconfirmed'
+                }
+                if (otherTurn) return saved
               }
               const savedHook = saved.hookReceipt
               if (this.hookTurnPhases.get(session.run.runId) === 'in-turn' && savedHook?.nativeTurnId && savedHook.nativeTurnId !== observation.nativeTurnId &&
@@ -14072,14 +14084,15 @@ export class AgentMuxClient {
                 (observation.nativeObservedAt === undefined || observation.nativeObservedAt <= saved.semanticStatus.observedAt)) return saved
               // Reading retained records never renews the native activity clock, including idle ends.
               if (observation.initialSnapshot && observation.state === 'working' && (observation.nativeObservedAt === undefined ||
-                observation.nativeObservedAt <= (saved.semanticStatus?.observedAt ?? 0))) return saved
+                !newerSequence && observation.nativeObservedAt <= (saved.semanticStatus?.observedAt ?? 0))) return saved
               publishedState = observation.state
               const revision = nextActivityEvidenceRevision(saved)
+              const eventAt = ended && previousEnd?.recordId === observation.recordId ? previousEnd.nativeObservedAt : observation.nativeObservedAt
               const status = transitionAgentSemanticStatus(saved.semanticStatus, {
                 state: publishedState === 'unknown' ? 'running' : publishedState,
                 source: 'native-transcript', observedAt: observation.initialSnapshot || observation.state === 'working' ? observation.nativeObservedAt ?? 0 :
                   Math.max(Date.now(), (saved.semanticStatus?.observedAt ?? 0) + 1),
-                ...(observation.nativeObservedAt === undefined ? {} : { stateEnteredAt: observation.nativeObservedAt }),
+                ...(eventAt === undefined ? {} : { stateEnteredAt: eventAt }),
                 nativeTurnId: observation.nativeTurnId,
                 ...(observation.failure ? { failure: structuredClone(observation.failure),
                   detail: `[${observation.failure.code}] ${observation.failure.message}` } : {})
@@ -14091,7 +14104,7 @@ export class AgentMuxClient {
                 ...(acceptsAgentActivityState(saved.activityCommit, saved.run, status, saved.semanticStatus) ? {
                   activityCommit: advanceAgentActivityCommit(saved.activityCommit, {
                     id: JSON.stringify(['activity-state', 'native-transcript', saved.run.runId, observation.recordId]),
-                    source: 'native-transcript', createdAt: observation.nativeObservedAt ?? status.observedAt,
+                    source: 'native-transcript', createdAt: eventAt ?? status.observedAt,
                     activityState: { run: { ...saved.run }, state: status.state,
                       ...(status.stateEnteredAt === undefined ? {} : { stateEnteredAt: status.stateEnteredAt }) }
                   })
@@ -14116,7 +14129,7 @@ export class AgentMuxClient {
               if (nativeMemberActivityMatches(next, work)) watch.memberActivity = work
             }
             // The observation stays on this exact live reader. It grants no setting operation.
-            if (!priorTurn) watch.turnModel = observation.turnModelId && next.nativeHandle?.kind === 'provider'
+            if (!otherTurn) watch.turnModel = observation.turnModelId && next.nativeHandle?.kind === 'provider'
               ? { nativeSessionId: next.nativeHandle.sessionId, nativeTurnId: observation.nativeTurnId, id: observation.turnModelId }
               : undefined
             // Preserve the original failure even when a newer turn owns current activity.
@@ -14138,7 +14151,7 @@ export class AgentMuxClient {
             const retained = next.semanticStatus
             if (source === observations && !nativeTargetSourceUnconfirmed(next) && retained?.source === 'native-transcript' &&
                 (displayAccepted || retained.state === observation.state && retained.nativeTurnId === observation.nativeTurnId ||
-                  priorTurn && previouslyConfirmed?.state === retained.state && previouslyConfirmed.nativeTurnId === retained.nativeTurnId &&
+                  otherTurn === 'prior' && previouslyConfirmed?.state === retained.state && previouslyConfirmed.nativeTurnId === retained.nativeTurnId &&
                   previouslyConfirmed.evidenceRevision === retained.evidenceRevision)) {
               source.confirmed = retained
               if (watch.ingressRecordId === observation.recordId) watch.unconfirmed = false
