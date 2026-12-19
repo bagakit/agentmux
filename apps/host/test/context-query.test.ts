@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { ContextSignal, ContextSource, UserContextChannel } from '@agentmux/core'
 import { messagePage } from '../../../packages/connectors/src/human/feishu-history.js'
@@ -289,6 +289,29 @@ test('resolves a local reply from the original source without decoding the inter
   db.exec(`UPDATE main.personal_signals SET data=json_set(data,'$.threadId','different') WHERE seq=1`)
   expect(read()).toEqual([4,3])
   expect(() => historyPage(db,sourceKey(other),undefined,10,undefined,request)).toThrow()
+})
+
+test('seeks both native keys before sorting a reply group on the real archive indexes', async () => {
+  const sample = await fixture()
+  await sample.page(one,[message('root',{at:20}),message('reply',{at:30,parentId:'photo',threadId:'root'})])
+  const db = new DatabaseSync(sample.path)
+  dispose.push(() => db.close())
+  db.prepare('INSERT INTO signals(seq,source,native,data) VALUES(3,?,?,?)')
+    .run(sourceKey(one),'photo',JSON.stringify(message('photo',{at:20})))
+  for (const [offset,table] of ['signals','personal_signals'].entries())
+    db.prepare(`WITH RECURSIVE noise(seq) AS (VALUES(?) UNION ALL SELECT seq+2 FROM noise WHERE seq+2<=50003)
+      INSERT INTO ${table}(seq,source,native,data)
+      SELECT seq,?,seq,json_object('id',CAST(seq AS TEXT),'at',seq) FROM noise`).run(4+offset,sourceKey(one))
+  const trace = vi.spyOn(StatementSync.prototype,'all')
+  try {
+    const page = await sample.owner.call('context.history',
+      {source:one,order:'sent',recent:true,bodies:true,rich:'styled',referencesOf:2},person)
+    expect(page.events.map(event => event.sequence)).toEqual([2,3,1])
+    const queries = trace.mock.contexts.map(statement => statement.expandedSQL).filter(sql => /\b(?:personal_)?signals\b/.test(sql))
+    const plan = queries.flatMap(sql => db.prepare('EXPLAIN QUERY PLAN '+sql).all().map(step => String(step.detail)))
+    for (const table of ['signals','personal_signals'])
+      expect(plan).toContainEqual(expect.stringMatching(new RegExp(`SEARCH ${table} .*\\(source=\\? AND native=\\?\\)`)))
+  } finally { trace.mockRestore() }
 })
 
 test('copy checks fetch only the selected earlier native candidate as unrelated history grows', () => {
