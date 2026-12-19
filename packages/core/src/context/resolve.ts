@@ -23,6 +23,8 @@ export type ContextResolution = ContextResolve & {
 
 type Item = ContextResolution['items'][number]
 type Relation = Item['relation']
+const previewLimit = 240
+const loneSurrogate = /\p{Surrogate}/u
 const mediaKinds = ['image', 'file', 'audio', 'video'] as const
 const kinds = ['text', 'post', ...mediaKinds, 'card', 'document', 'other'] as const satisfies readonly Item['kind'][]
 const following: Record<Relation, Relation[]> = {
@@ -42,14 +44,16 @@ function checkContent(item: Record<string, unknown>, read: ContextResolution['re
   }
   if (typeof item.text !== 'string' || 'truncated' in item && item.truncated !== true) invalid()
   if (read === 'summary') {
-    if (item.kind !== 'text' || item.text.length > 240 || item.truncated && item.text.length !== 240 || 'media' in item) invalid()
+    if (item.kind !== 'text' || 'media' in item || item.text.length > previewLimit ||
+        item.truncated && item.text.length < previewLimit - 1) invalid()
     return
   }
   if ('media' in item) {
     if (!Array.isArray(item.media) || item.media.length > 8) invalid()
     for (const raw of item.media) {
       const media = rpcRecord(raw, ['kind', 'name'], protocol)
-      if (!mediaKinds.some(kind => kind === media.kind) || 'name' in media && id(media.name).length > 256) invalid()
+      const name = 'name' in media ? id(media.name) : ''
+      if (!mediaKinds.some(kind => kind === media.kind) || name.length > 256 || loneSurrogate.test(name)) invalid()
     }
   }
 }
@@ -79,7 +83,7 @@ export function parseResolution(value: unknown, input: ContextResolve, range?: C
     const { text, media } = item as Item
     textLength += text?.length ?? 0
     mediaCount += media?.length ?? 0
-    if (textLength > 4096 || mediaCount > 8) invalid()
+    if (textLength > 4096 || mediaCount > 8 || text && loneSurrogate.test(text)) invalid()
     seen.add(sequence)
     allowed = following[relation]
   }
@@ -87,22 +91,20 @@ export function parseResolution(value: unknown, input: ContextResolve, range?: C
 }
 
 export function checkEventContexts(contexts: unknown, subscription: ContextSubscription, events: UserContextResultMap['context.events']['events']) {
-  if (!subscription.active || subscription.receiving === false || !Array.isArray(contexts) || contexts.length !== events.length) invalid()
+  if (!subscription.active || subscription.receiving !== true || subscription.deliveryRevision === undefined) invalid()
+  if (!Array.isArray(contexts) || contexts.length !== events.length) invalid()
   const { subscriptionId, source, scope } = subscription
   const read = scope?.read ?? 'full'
   for (const [index, event] of events.entries()) {
+    rpcRecord(event, ['id', 'kind', 'at', 'senderId', 'sequence', 'text', 'truncated', 'deleted', 'retained'], protocol)
     const result = parseResolution(contexts[index], { subscriptionId, sequence: event.sequence }, scope?.range)
     const anchor = result.items[0]!
     if (!sameSource(source, result.source) || result.read !== read || anchor.at !== event.at ||
         anchor.senderId !== event.senderId || anchor.kind !== event.kind) invalid()
     const state = event.deleted ? 'withdrawn' : read === 'metadata' || event.retained || event.kind === 'document' ? 'metadata' : undefined
     if (state ? anchor.state !== state : anchor.state === 'withdrawn' || anchor.state === 'metadata') invalid()
-    if (read === 'full') {
-      if ('mentionLabels' in event || 'automationEvent' in event || 'edited' in event) invalid()
-      if ((event.parentId || event.threadId) && result.items[1]?.relation === 'neighbor') invalid()
-    } else {
-      rpcRecord(event, ['id', 'at', 'senderId', 'kind', 'text', 'sequence', 'truncated', 'deleted', 'retained'], protocol)
-      if ((anchor.text ?? '') !== event.text || !!anchor.truncated !== event.truncated) invalid()
-    }
+    const text = anchor.text ?? ''
+    const preview = text.slice(0, previewLimit).replace(/\p{Surrogate}$/u, '')
+    if (event.text !== preview || event.truncated !== (!!anchor.truncated || text.length > previewLimit)) invalid()
   }
 }
