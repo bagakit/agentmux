@@ -5,6 +5,13 @@ import { parseRuntimeIdentity } from './runtime-observation-codec.js'
 import { hostedCarrierPerformance } from './performance-diagnostics.js'
 import { AgentMuxError } from './errors.js'
 import { base64 } from '@scure/base'
+import { randomClientRequestId } from './client-request-id.js'
+import type { AgentMuxHostedInvocation, AgentMuxRuntimeFence } from './hosted-client-contract.js'
+
+export function hostedInvocationRequest(owner: AgentMuxRuntimeFence, invocation: AgentMuxHostedInvocation) {
+  const fence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
+  return { consumerId: randomClientRequestId(), fence, invocation: encodeHostedValue(invocation) as AgentMuxHostedInvocation }
+}
 
 /** Only original journal metadata can identify an A2A arrival over the Host wire. */
 export function parseHostedMessageEvent(value: unknown): void {

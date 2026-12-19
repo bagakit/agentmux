@@ -157,7 +157,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     controlConnecting = { request, flight }
     return observeDiscovery(controlConnecting, prompt)
   }
-  const rejectControlOwner = (error: unknown, original: AgentMuxRuntimeOwnerIdentity | undefined): void => {
+  const rejectControlOwner = (error: unknown, original: AgentMuxRuntimeFence | undefined): void => {
     // Only the original authority's definite refusal invalidates its fence.
     // A directory transport failure cannot revoke a healthy exact control path.
     if (error instanceof AgentMuxError && error.code === 'RUNTIME_OWNER_CHANGED' && original && controlOwner && matchesControlOwner(original)) {
@@ -1007,7 +1007,14 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       for (const reading of attached.values()) void reading.stream.dispose(); attached.clear();
       for (const read of [...histories]) releaseHistory(read) },
     ...(options.forwardRpc ? { forwardRpc: async (method: Parameters<AgentMuxHostedForwardRpc>[0], params: Parameters<AgentMuxHostedForwardRpc>[1], context: Parameters<AgentMuxHostedForwardRpc>[2] = {}, expectedOwner?: AgentMuxRuntimeFence) => {
-      await connectControl(); return await options.forwardRpc!(method, params, { ...context, signal: observationSignal(context.signal), runtimeFence: expectedOwner ?? fence() }) } } : {}),
+      await connectControl()
+      const runtimeFence = expectedOwner ?? fence()
+      try { return await options.forwardRpc!(method, params, { ...context, signal: observationSignal(context.signal), runtimeFence }) }
+      catch (error) {
+        rejectControlOwner(error, runtimeFence)
+        throw error
+      }
+    } } : {}),
     ...(options.subscribeRpc ? { subscribeRpc: async (...[method, params, handlers]: Parameters<AgentMuxHostedSubscribeRpc>) => {
       if (disposed) throw new AgentMuxError('Hosted consumer is disposed.', 'CONTROL_CANCELLED')
       const epoch = publicReaderEpoch, controller = new AbortController()
