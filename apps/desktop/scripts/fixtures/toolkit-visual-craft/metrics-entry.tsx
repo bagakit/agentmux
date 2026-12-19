@@ -29,7 +29,10 @@ readings.trend = [8, 10, 9, 12, 7, 16, 10, 18, 20, 13, 12, 44, 32, 37, 20, 16, 1
   })
 const available = { state: 'available', observedAt: now, lastSuccessAt: now, reason: null } as const
 readings.observation!.app = { ...available, data: { rssKib: 3 * 2 ** 20, processCount: 8, cpuPercent: 22,
-  groups: [], processes: [], omittedProcesses: 8, logicalCpuCount: 8, unavailable: null } }
+  groups: [
+    { role: 'renderer', processCount: 5, cpuPercent: 17.8, rssKib: 1024 ** 2 },
+    { role: 'browser', processCount: 3, cpuPercent: 4.2, rssKib: 2 * 1024 ** 2 }
+  ], processes: [], omittedProcesses: 8, logicalCpuCount: 8, unavailable: null } }
 readings.observation!.process = { ...available, data: [] }
 readings.observation!.runTotals = { rssKib: 12 * 2 ** 20, processCount: 124, cpuPercent: 15,
   coverage: { trackedRuns: 20, observedRoots: 20, missingRoots: 0 } }

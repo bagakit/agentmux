@@ -71,6 +71,15 @@ app.whenReady().then(async () => {
         assert.equal(await read(`[...document.querySelectorAll('.performance-live .performance-trend__line')].every(line =>
           [.6, .8, .98].every(part => line.isPointInStroke(line.getPointAtLength(line.getTotalLength() * part))))`),
           true, 'CPU and memory strokes reach their latest readings after resize')
+        assert.equal(await read(`(() => {
+          const body = document.querySelector('.performance-body').getBoundingClientRect()
+          const readings = document.querySelectorAll('.performance-metric__leader, .performance-host-gauge')
+          return readings.length === 4 && [...readings].every(item => {
+            const box = item.getBoundingClientRect()
+            return box.width > 0 && box.height > 0 && item.scrollWidth <= item.clientWidth &&
+              box.top >= body.top && box.bottom <= body.bottom && box.left >= body.left && box.right <= body.right
+          })
+        })()`), true, 'Both leading groups and whole-host dials fit above the footer on first open')
       }
       assert.equal(await read(bounds), true, 'Original workface and toolkit controls do not overlap or leave the window')
       const readings = await read(`Array.from(document.querySelectorAll('button .toolkit-status-metric')).map(node => node.textContent)`)
