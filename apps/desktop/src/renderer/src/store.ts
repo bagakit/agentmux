@@ -493,6 +493,7 @@ import {
   runtimeSnapshotHostUnavailable,
   projectRuntimeEndpointSessions,
   reduceTerminalMembershipSnapshot,
+  terminalExecutionKey,
   reduceAgentSessionLaunchAttached,
   reduceDetachedAgentLaunch,
   reduceSessionLaunchAttached,
@@ -5193,7 +5194,13 @@ function startSessionMembershipRead(
         const timelineGaps = new Set<string>()
         publishRuntimeObservation((state) => {
           let projected = reduceAgentMembershipSnapshot(runtimeEventProjection(state), snapshot)
-          projected = reduceTerminalMembershipSnapshot(projected, snapshot, savedCut.savedTerminalHosts)
+          const unclaimed = state.unclaimedTerminalSessionIds.length ? new Set(state.unclaimedTerminalSessionIds) : undefined
+          if (unclaimed) {
+            for (const candidates of Object.values(state.warmTerminals)) {
+              for (const { session } of candidates) if (session) unclaimed.delete(terminalExecutionKey(session.hostId, session.id))
+            }
+          }
+          projected = reduceTerminalMembershipSnapshot(projected, snapshot, savedCut.savedTerminalHosts, unclaimed)
           const acceptsHost = (id: string) => (hostId === undefined || hostId === id) &&
             confirmsMembership(id) && !runtimeSnapshotHostUnavailable(snapshot, id)
           const recoveryCandidates = membershipRecoveryCandidates(state.recoveryCandidates, snapshot, projected.sessions, acceptsHost,
@@ -5499,15 +5506,16 @@ async function stopWarmTerminal(held: WarmTerminal | null): Promise<string | nul
   if (!held) return null
   const session = await held.ready.catch(() => null)
   if (!session) return null
-  return await stopTerminalSession(session) ? session.id : null
+  return await stopTerminalSession(session) ? terminalExecutionKey(session.hostId, session.id) : null
 }
 
-function trackUnclaimedTerminalSession(ids: readonly string[], sessionId: string): string[] {
-  return ids.includes(sessionId) ? [...ids] : [...ids, sessionId]
+function trackUnclaimedTerminalSession(ids: string[], session: SessionSnapshot): string[] {
+  const reference = terminalExecutionKey(session.hostId, session.id)
+  return ids.includes(reference) ? ids : [...ids, reference]
 }
 
-function forgetUnclaimedTerminalSession(ids: readonly string[], sessionId: string): string[] {
-  return ids.filter((id) => id !== sessionId)
+function forgetUnclaimedTerminalSession(ids: string[], reference: string): string[] {
+  return ids.includes(reference) ? ids.filter(id => id !== reference) : ids
 }
 
 export function readRendererResourceOwnerCounts() {
@@ -9265,10 +9273,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // Observation cleanup releases speculative candidates, never explicit openings.
       for (const warm of candidates) {
         if (warm.explicitOpening) continue
-        void stopWarmTerminal(warm).then(sessionId => {
-          if (!sessionId) return
+        void stopWarmTerminal(warm).then(reference => {
+          if (!reference) return
           set(state => ({ unclaimedTerminalSessionIds: forgetUnclaimedTerminalSession(
-            state.unclaimedTerminalSessionIds, sessionId) }))
+            state.unclaimedTerminalSessionIds, reference) }))
         })
         set(state => ({ warmTerminals: updateWarmTerminal(state.warmTerminals, warm.key,
           candidate => candidate.ready === warm.ready && !candidate.explicitOpening, () => null) }))
@@ -11416,6 +11424,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         { displayWorkspaceId: workspace.id, groupId: targetTabGroupId, tabId: tab.id, regionId }),
       tabs: { ...state.tabs, [tab.id]: tab },
       layouts: { ...state.layouts, [workspace.id]: nextLayout },
+      ...(session.kind === 'terminal' ? { unclaimedTerminalSessionIds: forgetUnclaimedTerminalSession(
+        state.unclaimedTerminalSessionIds, terminalExecutionKey(session.hostId, session.id)) } : {}),
       // Placement succeeded in this same commit; a later intentional close is not this old failure.
       displacedAgentSessionIds: state.displacedAgentSessionIds.filter((sessionId) => sessionId !== id)
     }))
@@ -15114,7 +15124,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         warmTerminals: updateWarmTerminal(state.warmTerminals, key,
           candidate => candidate.ready === ready, candidate => ({ ...candidate, session,
             ...(candidate.previewReleased && !candidate.explicitOpening ? { ownerLauncherId: null } : {}) })),
-        unclaimedTerminalSessionIds: trackUnclaimedTerminalSession(state.unclaimedTerminalSessionIds, session.id)
+        unclaimedTerminalSessionIds: trackUnclaimedTerminalSession(state.unclaimedTerminalSessionIds, session)
       }))
     })
     set(state => ({ warmTerminals: { ...state.warmTerminals,
@@ -15166,7 +15176,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         warmTerminals: updateWarmTerminal(state.warmTerminals, key,
           candidate => candidate.ready === ready, candidate => ({ ...candidate, session,
             ...(candidate.previewReleased && !candidate.explicitOpening ? { ownerLauncherId: null } : {}) })),
-        unclaimedTerminalSessionIds: trackUnclaimedTerminalSession(state.unclaimedTerminalSessionIds, session.id)
+        unclaimedTerminalSessionIds: trackUnclaimedTerminalSession(state.unclaimedTerminalSessionIds, session)
       }))
     }
     return session
@@ -15299,7 +15309,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           const nextSessions = [...current.sessions.filter((item) => item.id !== session.id), session]
           const nextUnclaimedIds = forgetUnclaimedTerminalSession(
             current.unclaimedTerminalSessionIds,
-            session.id
+            terminalExecutionKey(session.hostId, session.id)
           )
           if (launcher) {
             bound = true

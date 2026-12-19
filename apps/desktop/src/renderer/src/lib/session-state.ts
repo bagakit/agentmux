@@ -880,6 +880,10 @@ export function reduceAgentMembershipSnapshot(
   return retained === state.sessions ? state : { ...state, sessions: retained }
 }
 
+export function terminalExecutionKey(hostId: string, runId: string): string {
+  return JSON.stringify([hostId, runId])
+}
+
 /**
  * Merge positive Terminal facts into original Workbench references. Absence in a
  * catalogue is not an exact removal receipt; explicit removal and user close keep
@@ -888,32 +892,41 @@ export function reduceAgentMembershipSnapshot(
 export function reduceTerminalMembershipSnapshot(
   state: SessionProjectionState,
   snapshot: RuntimeSnapshot,
-  savedTerminalHosts: ReadonlyMap<string, string> = new Map()
+  savedTerminalHosts: ReadonlyMap<string, string> = new Map(),
+  unclaimed?: ReadonlySet<string>
 ): SessionProjectionState {
   if (snapshot.sessions.length === 0 && snapshot.recoveryCandidates.length === 0) return state
-  const key = (hostId: string, runId: string): string => JSON.stringify([hostId, runId])
   const exactTerminal = (session: SessionSnapshot): session is Extract<SessionSnapshot, { kind: 'terminal' }> =>
     session.kind === 'terminal' && session.control.kind === 'terminal' && session.hostId === session.control.hostId &&
     session.id === session.control.runId && session.id === session.control.run.runId
   const canonical = new Map(snapshot.sessions.filter(exactTerminal)
     .filter(session => !runtimeSnapshotHostUnavailable(snapshot, session.hostId))
-    .map(session => [key(session.hostId, session.control.run.runId), session]))
+    .map(session => [terminalExecutionKey(session.hostId, session.control.run.runId), session]))
   const sessions = state.sessions.map(session => {
     if (!exactTerminal(session)) return session
-    const incoming = canonical.get(key(session.control.hostId, session.control.run.runId))
+    const incoming = canonical.get(terminalExecutionKey(session.control.hostId, session.control.run.runId))
     // A catalogue read cannot settle the recovery operation for this Run.
     const next = incoming && session.terminalRecovery ? { ...incoming, terminalRecovery: session.terminalRecovery } : incoming ?? session
     return reuseMembershipMetadata(session, next)
   })
   // Saved Regions can precede their first verified endpoint read. Adopt only their
   // exact execution references from Core. Display placement cannot select a Host.
-  if (savedTerminalHosts.size) {
+  if (savedTerminalHosts.size || unclaimed?.size) {
     const existingIds = new Set(sessions.map(session => session.id))
     const savedIds = new Set(Object.values(state.tabs).flatMap(tab => workbenchSurfaces(tab)
       .flatMap(surface => surface.kind === 'terminal' ? [surface.sessionId] : [])))
     for (const [runId, hostId] of savedTerminalHosts) {
-      const candidate = canonical.get(key(hostId, runId))
+      const candidate = canonical.get(terminalExecutionKey(hostId, runId))
       if (candidate && savedIds.has(runId) && !existingIds.has(runId)) sessions.push(candidate)
+    }
+    if (unclaimed?.size) {
+      const observed = new Map<string, SessionSnapshot | null>()
+      for (const reference of unclaimed) {
+        const session = canonical.get(reference)
+        if (!session || savedIds.has(session.id) || existingIds.has(session.id)) continue
+        observed.set(session.id, observed.has(session.id) ? null : session)
+      }
+      for (const session of observed.values()) if (session) sessions.push(session)
     }
   }
   if (sessions.length === state.sessions.length && sessions.every((session, index) => session === state.sessions[index])) return state
