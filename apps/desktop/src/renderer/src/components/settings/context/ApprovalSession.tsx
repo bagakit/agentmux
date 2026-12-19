@@ -24,7 +24,8 @@ function draftKey(origin?: Original) {
 class Submission {
   saving = false
   writeError?: string
-  inspectError?: string
+  inspection?: { error?: string }
+  get checking() { return !!this.inspection && this.inspection.error === undefined }
   result?: ContextActionReceipt
   constructor(readonly request: Approval) {}
 
@@ -40,19 +41,13 @@ class Submission {
     // Inspection can finish before the write reply. Only a confirmed send
     // supersedes an unknown delivery. Revocation affects unused permits only.
     const last = this.result?.status
-    // Confirming disclosure again can resolve an inspection failure. It says
-    // nothing about a separate approval attempt on this same operation.
-    if (last === receipt.status) {
-      delete this.inspectError
-      return
-    }
-    if (last === 'sent' || last === 'revoked' || last === 'unknown' && receipt.status !== 'sent' ||
+    if (last === receipt.status || last === 'sent' || last === 'revoked' || last === 'unknown' && receipt.status !== 'sent' ||
         last === 'approved' && receipt.status === 'disclosed') return
     this.result = receipt
     // An independent lookup can confirm this step even if the write never replies.
     this.saving = false
     delete this.writeError
-    delete this.inspectError
+    delete this.inspection
   }
 }
 

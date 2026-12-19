@@ -89,6 +89,8 @@ export function ReceiptLookup() {
           // The original editor may have advanced and moved to another
           // message during this lookup. Never follow the replacement draft.
           linked.accept(receipt)
+          // Reconfirming the same receipt resolves a check, not a pending write.
+          if (linked.result?.status === receipt.status) delete linked.inspection
           if (linkedSubmission(selected) !== linked) return setResult(linked.result)
           selected.editor.refresh()
           setResult(selected)
@@ -194,26 +196,39 @@ function Draft({ destination, home, session, source, expanded, expand }: DraftPr
     ? original.page.event : undefined
   const missing = !!reference && (!event || !!event.deleted || !!event.retained)
 
-  async function submit(inspect: boolean) {
-    if (!draft || saving || !inspect && (unavailable || missing || !actionable)) return
+  async function checkReceipt() {
+    if (!submission || submission.checking) return
+    const { subscriptionId, operationId } = submission.request
+    const inspection: { error?: string } = {}
+    submission.inspection = inspection
+    session.refresh()
+    try {
+      submission.accept(await api.userContext.call('context.inspect', { subscriptionId, operationId }))
+      if (submission.inspection === inspection) delete submission.inspection
+    } catch (cause) {
+      // A confirmed receipt may already have retired this check.
+      inspection.error = presentError(cause)
+    } finally {
+      session.refresh()
+    }
+  }
+
+  async function submit() {
+    if (!draft || saving || unavailable || missing || !actionable) return
     const operation = session.freeze(draft)
     if (operation.saving || operation.result?.status !== result?.status) return
     const input = operation.request
     operation.saving = true
-    if (inspect) delete operation.inspectError
-    else delete operation.writeError
+    delete operation.writeError
     session.refresh()
     try {
-      const receipt = inspect
-        ? await api.userContext.call('context.inspect', { subscriptionId: input.subscriptionId, operationId: input.operationId })
-        : disclose && input.origin
-          ? await api.userContext.call('context.disclose', { ...input, origin: input.origin })
-          : await api.userContext.call('context.approve', input)
+      const receipt = disclose && input.origin
+        ? await api.userContext.call('context.disclose', { ...input, origin: input.origin })
+        : await api.userContext.call('context.approve', input)
       operation.accept(receipt)
     } catch (cause) {
       if (operation.result?.status !== result?.status) return
-      if (inspect) operation.inspectError = presentError(cause)
-      else operation.writeError = input.origin && cause instanceof Error && 'code' in cause && cause.code === 'CONTROL_PERMISSION_DENIED'
+      operation.writeError = input.origin && cause instanceof Error && 'code' in cause && cause.code === 'CONTROL_PERMISSION_DENIED'
         ? 'Permission denied. Check both grants and the original message. If the original conversation is paused, resume it in Subscriptions and retry this request.'
         : presentError(cause)
     } finally {
@@ -243,7 +258,7 @@ function Draft({ destination, home, session, source, expanded, expand }: DraftPr
         : <Button onClick={() => expand(true)}>Browse messages</Button>)}
     </div>}
     {(!session.source || origin) && <>
-      {request ? <Receipt request={request} result={result} error={submission?.writeError ?? ''} inspectError={submission?.inspectError ?? ''} /> : <>
+      {request ? <Receipt request={request} result={result} error={submission?.writeError ?? ''} inspectError={submission?.inspection?.error ?? ''} /> : <>
         <p>To <code>{address(destination.source)}</code></p>
         <label>Exact message
           <Textarea aria-label="Exact message" value={text} rows={3} maxLength={4096} onChange={event => session.edit(event.target.value)} />
@@ -252,12 +267,12 @@ function Draft({ destination, home, session, source, expanded, expand }: DraftPr
       {actionable && <div className="context-line">
         <p>{disclose ? 'Allow this exact text to be shared with the destination. Approve sending separately.'
           : <>Allow <strong>{home.name}</strong> to send this exact message once as you. Approval alone does not send it.</>}</p>
-        <Button variant="primary" disabled={!!unavailable || missing || !text.trim() || text.includes('\0')} onClick={() => void submit(false)}>
+        <Button variant="primary" disabled={!!unavailable || missing || !text.trim() || text.includes('\0')} onClick={() => void submit()}>
           {disclose ? 'Allow disclosure' : 'Approve this message'}
         </Button>
       </div>}
       <div className="context-actions">
-        {request && <Button onClick={() => void submit(true)}>Check receipt</Button>}
+        {submission && <Button disabled={submission.checking} onClick={() => void checkReceipt()}>Check receipt</Button>}
         {draft && (!actionable && result.status !== 'unknown'
           ? <Button onClick={() => session.discard(draft)}>{origin && session.drafts.has('') ? 'Return to standalone message' : 'New message'}</Button>
           : <Discard draft={draft} remove={() => session.discard(draft)} />)}
