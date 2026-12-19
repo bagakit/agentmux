@@ -167,7 +167,7 @@ it('projects the previous completion through new work, reads and events without 
   expect(await fixture.stored()).not.toHaveProperty('retainedTaskCompletedAt')
   expect(history).not.toHaveBeenCalled()
   expect(directory).not.toHaveBeenCalled()
-  expect((await fixture.directory()).retainedTaskCompletedAt).toBe(completed)
+  expect(await fixture.directory()).toMatchObject(expected)
 })
 
 it.each(['changed', 'ambiguous', 'unknown'] as const)('qualifies retained evidence against the original source on %s', async state => {
