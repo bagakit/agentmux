@@ -1,9 +1,26 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import type { ScheduleParamsMap } from '@agentmux/core'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { DateTime } from 'luxon'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
-import { scheduleOccurrenceDraftKey } from '../lib/schedule-draft'
+import { scheduleOccurrenceDraftKey, type ScheduleCreation } from '../lib/schedule-draft'
 import { useScheduleOperation } from '../lib/schedule-controller'
+
+export function PreviousScheduleRequests({ requests, operation, renderMessage }: {
+  requests: readonly ScheduleCreation[] | undefined
+  operation: ReturnType<typeof useScheduleOperation>
+  renderMessage?: (request: ScheduleParamsMap['schedule.create']) => ReactNode
+}) {
+  if (!requests?.length) return null
+  return <details className="continuous-progress-control__details" onToggle={event => event.stopPropagation()}>
+    <summary>Previous requests · {requests.length}</summary>
+    {requests.map(request => <div key={request.operationId} className="continuous-progress-control__detail-body">
+      <code>{request.operationId}</code>
+      {'definition' in request ? <p>{request.definition.scheduleId} · {request.definition.version}</p> : renderMessage?.(request)}
+      <Button type="button" disabled={operation.busy} onClick={() => void operation.inspect(request)}>Check saved request</Button>
+    </div>)}
+  </details>
+}
 
 export function ScheduleOperationNotice({ operation, timezone, revealError }: {
   operation: ReturnType<typeof useScheduleOperation>; timezone?: string; revealError?: boolean

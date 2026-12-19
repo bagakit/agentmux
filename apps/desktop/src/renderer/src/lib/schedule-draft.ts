@@ -41,11 +41,15 @@ export type ScheduleSubscriptionDraft = {
   minutes: string
   zone: string
 }
-export type SubscriptionEntryDraft = { pending?: ScheduleRequest | undefined; subscriptionForm?: ScheduleSubscriptionDraft | undefined }
+export type ScheduleCreation = ScheduleParamsMap['schedule.create' | 'schedule.subscribe']
+export type SubscriptionEntryDraft = {
+  pending?: ScheduleRequest | undefined
+  subscriptionForm?: ScheduleSubscriptionDraft | undefined
+  unconfirmedCreations?: ScheduleCreation[]
+}
 
 export type ScheduleDraft = SubscriptionEntryDraft & {
   form?: ScheduleFormDraft | undefined
-  unconfirmedCreations?: ScheduleParamsMap['schedule.create'][]
   /** The exact form claimed at submission. Survives JSON hydration, never sent to the Host. */
   formOperationId?: string
   subscriptions?: Record<string, SubscriptionEntryDraft>
@@ -98,7 +102,7 @@ export function patchScheduleDraft(draft: ScheduleDraft | undefined, patch: Part
   }
   const subscriptions = subscriptionDrafts(draft)
   const entry = { ...subscriptions[entryKey], ...patch }
-  if (entry.subscriptionForm || entry.pending) subscriptions[entryKey] = entry
+  if (entry.subscriptionForm || entry.pending || entry.unconfirmedCreations?.length) subscriptions[entryKey] = entry
   else delete subscriptions[entryKey]
   return { ...draft, ...(draft?.pending?.action === 'subscribe' ? { pending: undefined } : {}),
     ...(draft?.subscriptionForm?.selected ? { subscriptionForm: undefined } : {}), subscriptions }

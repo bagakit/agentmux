@@ -15,7 +15,7 @@ import { useScheduleOperation } from '../lib/schedule-controller'
 import { sameScheduleInput, type ScheduleFormDraft, type ScheduleRequest } from '../lib/schedule-draft'
 import { resolveAutomationPreferences, automationCalendarTimezone, automationCheckInPolicy } from '../../../shared/automation-preferences'
 import { ScheduleCreatePopover } from './ScheduleCreatePopover'
-import { ScheduleOperationNotice } from './ScheduleOperationNotice'
+import { PreviousScheduleRequests, ScheduleOperationNotice } from './ScheduleOperationNotice'
 import { scheduleRuleLabel } from './ScheduleArrangementRow'
 
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
@@ -213,14 +213,7 @@ export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialM
       <p>The original may still take effect. Saving separately creates another arrangement.</p>
       <Button type="button" onClick={() => { setReview(undefined); void operation.keepCreation(onLeaveOriginal) }}>Keep original and edit separately</Button>
     </div>}
-    {draft?.unconfirmedCreations?.length ? <details className="continuous-progress-control__details" onToggle={event => event.stopPropagation()}>
-      <summary>Previous requests · {draft.unconfirmedCreations.length}</summary>
-      {draft.unconfirmedCreations.map(request => <div key={request.operationId} className="continuous-progress-control__detail-body">
-        <code>{request.operationId}</code>
-        {requestSummary(request)}
-        <Button type="button" disabled={operation.busy} onClick={() => void operation.inspect(request)}>Check saved request</Button>
-      </div>)}
-    </details> : null}
+    <PreviousScheduleRequests requests={draft?.unconfirmedCreations} operation={operation} renderMessage={requestSummary} />
     {copyOffered && initialMessage && !locked &&
       <p role="note">The original schedule draft was kept. <button type="button" className="automation-button" onClick={() => { update({ prompt: [form.prompt, initialMessage].filter(Boolean).join('\n') }); offerCopy(false) }}>Append current message</button></p>}
     <form className="calendar-schedules__form" hidden={reviewing} onSubmit={event => { event.preventDefault(); create() }}>

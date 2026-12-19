@@ -6,7 +6,7 @@ import { matchesScheduleList, type MoteScheduleScope, type ScheduleOccurrenceEdi
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from './api'
 import { useLauncherState, checkpointLauncherState, initializeLauncherState } from './launcher-state'
-import { scheduleDraftFor, type ScheduleRequest } from './schedule-draft'
+import { scheduleDraftFor, type ScheduleCreation, type ScheduleRequest } from './schedule-draft'
 import { claimAutomationPreparation } from './automation-preparation'
 
 export type ScheduleQuery = Exclude<ScheduleParamsMap['schedule.list'], { self: true }>
@@ -185,6 +185,7 @@ async function expiredCreationRefused(request: ScheduleRequest, code: unknown) {
 export function useScheduleOperation(draftKey: string, accept: (record: ContinuousProgressLoop) => void,
   onConfirmed?: (record: ContinuousProgressLoop, request: ScheduleRequest, current: boolean) => void, entryKey?: string, showPersistenceIssue = true) {
   const pending = useLauncherState(state => scheduleDraftFor(state.drafts[draftKey]?.schedule, entryKey)?.pending)
+  const preparationKey = entryKey ? JSON.stringify([draftKey, entryKey]) : draftKey
   const persistenceIssue = useLauncherState(state => !showPersistenceIssue || entryKey ? undefined : state.persistenceIssue)
   const [busyKey, setBusyKey] = useState<string>(), [issue, setIssue] = useState<{
     key: string; operationId: string | undefined; message: string; rejectedEdit?: ScheduleOccurrenceEdit | undefined
@@ -217,10 +218,11 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
   const finish = (request: ScheduleRequest, created = false) => {
     const state = useLauncherState.getState()
     const draft = state.drafts[draftKey]?.schedule
-    if (!sameRequest(scheduleDraftFor(draft, entryKey)?.pending, request)) {
-      const retained = draft?.unconfirmedCreations
+    const entry = scheduleDraftFor(draft, entryKey)
+    if (!sameRequest(entry?.pending, request)) {
+      const retained = entry?.unconfirmedCreations
       if (created && retained?.some(item => item.operationId === request.params.operationId)) {
-        state.setScheduleDraft(draftKey, { unconfirmedCreations: retained.filter(item => item.operationId !== request.params.operationId) })
+        state.setScheduleDraft(draftKey, { unconfirmedCreations: retained.filter(item => item.operationId !== request.params.operationId) }, entryKey)
         return 'retained'
       }
       return false
@@ -234,7 +236,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
   }
   async function perform(request: ScheduleRequest): Promise<ContinuousProgressLoop | null> {
     if (flight.current?.key === draftKey) return null
-    const release = claimAutomationPreparation(entryKey ? JSON.stringify([draftKey, entryKey]) : draftKey)
+    const release = claimAutomationPreparation(preparationKey)
     if (!release) {
       setError('This request is already being prepared in another view. Check the original before saving again.')
       return null
@@ -318,10 +320,10 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
       if ((request.action === 'create' || request.action === 'subscribe') && !creationSettled(receipt.schedule)) {
         throw new Error('The Host is still preparing this arrangement. Check the original request before retrying.')
       }
-      if (request.action === 'create') {
+      if (request.action === 'create' || request.action === 'subscribe' && !sameRequest(currentPending(), request)) {
         const settlement = finish(request, true)
         if (!settlement) return receipt.schedule
-        if (settlement === 'current' || !isCurrent()) onConfirmed?.(receipt.schedule, request, isCurrent())
+        if (settlement === 'current' || settlement === 'edited' && !isCurrent()) onConfirmed?.(receipt.schedule, request, isCurrent())
         else if (settlement === 'edited') setError('The original arrangement was saved. Your later edits are kept.')
         if (isCurrent()) accept(receipt.schedule)
       } else {
@@ -343,11 +345,12 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     }
   }
   async function keepCreation(onKept?: () => void) {
-    if (pending?.action !== 'create' || flight.current || entryKey) return
+    if (!pending || flight.current) return
     const state = useLauncherState.getState()
-    const draft = state.drafts[draftKey]?.schedule
-    if (draft?.pending?.action !== 'create' || !sameRequest(draft.pending, pending)) return
-    const release = claimAutomationPreparation(draftKey)
+    const draft = scheduleDraftFor(state.drafts[draftKey]?.schedule, entryKey)
+    const original = draft?.pending
+    if (!draft || !original || !sameRequest(original, pending) || (original.action !== 'create' && original.action !== 'subscribe')) return
+    const release = claimAutomationPreparation(preparationKey)
     if (!release) {
       setError('The original request is still being saved. Check it before editing separately.')
       return
@@ -355,17 +358,18 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     try {
       setError(undefined)
       if (!state.setScheduleDraft(draftKey, {
-        pending: undefined, unconfirmedCreations: [...(draft.unconfirmedCreations ?? []), draft.pending.params]
-      })) return
+        pending: undefined, unconfirmedCreations: [...(draft.unconfirmedCreations ?? []), original.params]
+      }, entryKey)) return
       onKept?.()
       await checkpointLauncherState()
     } catch (failure) { setError(presentError(failure)) }
     finally { release() }
   }
-  async function inspect(previous?: ScheduleParamsMap['schedule.create']) {
-    const draft = useLauncherState.getState().drafts[draftKey]?.schedule
+  async function inspect(previous?: ScheduleCreation) {
+    const draft = scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)
     if (previous && !draft?.unconfirmedCreations?.includes(previous)) return
-    const request: ScheduleRequest | undefined = previous ? { action: 'create', params: previous } : scheduleDraftFor(draft, entryKey)?.pending
+    const request: ScheduleRequest | undefined = !previous ? draft?.pending : 'definition' in previous
+      ? { action: 'subscribe', params: previous } : { action: 'create', params: previous }
     if (!request || flight.current?.key === draftKey) return
     const token = { key: draftKey, ...(!previous && { operationId: request.params.operationId }) }
     flight.current = token; setBusyKey(draftKey)

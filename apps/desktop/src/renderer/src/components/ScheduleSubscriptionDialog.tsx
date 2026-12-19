@@ -13,7 +13,7 @@ import { api } from '../lib/api'
 import { useScheduleOperation } from '../lib/schedule-controller'
 import { useLauncherState } from '../lib/launcher-state'
 import { scheduleDefinitionKey as definitionKey, scheduleDraftFor, subscriptionDrafts, type ScheduleSubscriptionDraft } from '../lib/schedule-draft'
-import { ScheduleOperationNotice } from './ScheduleOperationNotice'
+import { PreviousScheduleRequests, ScheduleOperationNotice } from './ScheduleOperationNotice'
 import { scheduleRuleLabel } from './ScheduleArrangementRow'
 import { ScheduleThumbnail } from './ScheduleThumbnail'
 import { BrandIcon } from './BrandIcon'
@@ -143,11 +143,20 @@ function SubscriptionRow({ draftKey, entryKey, entry, label, draft, expanded, su
     setError(undefined)
     onAnnounce(`${schedule.subscription?.definition.title ?? label} subscribed.`)
   }, entryKey)
+  const retained = useLauncherState(state => scheduleDraftFor(state.drafts[draftKey]?.schedule, entryKey)?.unconfirmedCreations)
+  const requests = <>
+    <ScheduleOperationNotice operation={operation} />
+    {operation.pending?.action === 'subscribe' && !operation.busy && <div className="calendar-schedules__notice">
+      <p>The original may still take effect. Subscribing again creates a separate rule.</p>
+      <Button type="button" onClick={() => void operation.keepCreation()}>Keep original and subscribe separately</Button>
+    </div>}
+    <PreviousScheduleRequests requests={retained} operation={operation} />
+  </>
   if (!entry) {
     const reference = operation.pending?.action === 'subscribe' ? operation.pending.params.definition : undefined
     return <div className="schedule-subscription-dialog__message" role="group" aria-label={label}>
       <strong>{label}</strong> {reference && <small>{reference.pluginId} · v{reference.version}</small>}
-      <ScheduleOperationNotice operation={operation} />
+      {requests}
     </div>
   }
   const definition = entry
@@ -209,7 +218,7 @@ function SubscriptionRow({ draftKey, entryKey, entry, label, draft, expanded, su
     {expanded && !managed ? <SubscriptionOptions entry={entry} draft={options} locked={locked} busy={operation.busy} canSubscribe={!blocked}
       error={error} formRef={customForm} onChange={patch => saveDraft({ ...options, ...patch })} onSubmit={() => void subscribe(options)} /> : null}
     {error && !expanded ? <p className="schedule-subscription-dialog__field-error" role="alert">{error}</p> : null}
-    {operation.pending || operation.error ? <ScheduleOperationNotice operation={operation} /> : null}
+    {requests}
   </li>
 }
 
@@ -260,7 +269,8 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, avatar, ti
   })).filter(group => group.entries.length)
   const noMatches = Boolean(catalog && !groups.length)
   const visible = new Set(groups.flatMap(group => group.entries.map(entry => definitionKey(entry.reference))))
-  const hidden = Object.entries(drafts).filter(([key, value]) => value.pending?.action === 'subscribe' && !visible.has(key))
+  const hidden = Object.entries(drafts).filter(([key, value]) =>
+    (value.pending?.action === 'subscribe' || value.unconfirmedCreations?.length) && !visible.has(key))
   function view(record: ContinuousProgressLoop) { viewing.current = true; onView(record) }
   function row(key: string, label: string, entry?: ScheduleCatalogEntry) {
     return <SubscriptionRow key={key} entryKey={key} label={label} {...(entry ? { entry } : {})} subscribed={subscriptions.get(key)}
