@@ -226,6 +226,43 @@ it('preserves the displayed body and native image keys when newer alternatives o
   }
 })
 
+it('counts a literal break in inline code as visible before selecting the body and its images', () => {
+  const code = {tag:'plain_text',property:{content:'<br/>',textStyle:{attributes:['inline_code']}}}
+  const {event,styled} = read({newBody:{elements:[{tag:'markdown',property:{elements:[code]}}]},
+    body:{elements:[{tag:'img',img_key:'img_old'}]}})
+  expect(event.resources).toBeUndefined()
+  expect(styled).toEqual([{...text('<br/>'),style:{marks:['code']}}])
+  expect(feishuMessageParts(event,true)).toEqual([{...text('<br/>'),format:'literal'}])
+  expect(feishuMessageParts(event,false)).toEqual([text('<br/>')])
+  expect(() => feishuResourceType({...event,resources:['img_old']},'img_old')).toThrow()
+})
+
+it('requires visible text from the same rendered fallback even when it includes an image', () => {
+  const project = (run:object) => read({elements:[{tag:'markdown_v1',property:{elements:[plain('A'),{tag:'img',img_key:'img_a'}]},
+    fallback:{tag:'markdown',property:{elements:[run,{tag:'img',img_key:'img_fallback'}]}}}]})
+  for (const run of [{tag:'br'},plain('<br/>'),plain('&nbsp;<br>')]) {
+    const {event,styled} = project(run)
+    expect(event.resources).toEqual(['img_a'])
+    expect(styled).toEqual([text('A'),{kind:'image',resourceId:'img_a'}])
+    expect(() => feishuResourceType({...event,resources:['img_a','img_fallback']},'img_fallback')).toThrow()
+  }
+  const {event,styled} = project(plain('B'))
+  expect(event.resources).toEqual(['img_fallback'])
+  expect(styled).toEqual([text('B'),{kind:'image',resourceId:'img_fallback'}])
+})
+
+it('probes a fallback once when choosing both the card body and its resources', () => {
+  for (const count of [1,500]) {
+    let reads = 0
+    const runs = Array.from({length:count},() => ({tag:'plain_text',get content() { reads++; return 'Visible' }}))
+    const fallback = {tag:'markdown',elements:[...runs,{tag:'img',img_key:'img_current'}]}
+    const card = {newBody:{elements:[{tag:'markdown_v1',elements:[plain('A')],fallback}]},
+      body:{elements:[{tag:'img',img_key:'img_old'}]}}
+    expect([...feishuResources('card',card)]).toEqual([['img_current','image']])
+    expect(reads).toBe(1)
+  }
+})
+
 it('selects a visible translation across card envelopes and never collects discarded branches', () => {
   const image = {tag:'img',img_key:'img_report'}
   const hidden = {tag:'img',img_key:'img_private'}
