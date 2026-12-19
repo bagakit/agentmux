@@ -129,7 +129,8 @@ async function connectRecovery(f: { root: string; owner: AgentMuxStorageRecovery
   return rpc
 }
 
-it.each(['match', 'default', 'missing-proof', 'original', 'witness', 'live', 'between-sources', 'newer-native'] as const)(
+it.each(['match', 'default', 'missing-proof', 'original', 'witness', 'live', 'between-sources', 'newer-native',
+  'late-peer', 'covered-live', 'covered-between-sources'] as const)(
   'checks the original native bindings through Unix retention with a missing or mismatched Session database (%s)', async mode => {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-cut-')))
     cleanups.push(() => rm(root, { recursive: true, force: true }))
@@ -154,7 +155,7 @@ it.each(['match', 'default', 'missing-proof', 'original', 'witness', 'live', 'be
       const session = normalizeStoredAgentSession({ kind: 'agent', agentSessionId: id, providerId: 'grok', executorId: 'grok',
         hostId: 'local', workspacePath: root, run: { runId: 'run-' + id }, retiredRuns: [], createdAt: 1, updatedAt: 1,
         hookBindingId: 'binding-' + id, hookToken: 'token-' + id, nativeHandle })
-      await store.compareAndSwap(null, session)
+      if (id !== 'peer' || mode !== 'late-peer') await store.compareAndSwap(null, session)
       if (id !== 'absent') {
         await mkdir(directory, { mode: 0o700 })
         const rows = [grokUser(sessionId, id + ' question'), grokChunk(sessionId, id + ' answer'), grokDone(sessionId)]
@@ -166,7 +167,7 @@ it.each(['match', 'default', 'missing-proof', 'original', 'witness', 'live', 'be
     await add('absent') // An independent permanent gap makes this a member-only cut.
     const wanted = await add('wanted'), peer = await add('peer')
     // Change only the previous binding. All file IDs and targets stay identical.
-    const target = mode === 'original' || mode === 'witness' ? wanted : peer
+    const target = ['original', 'witness', 'live', 'between-sources'].includes(mode) ? wanted : peer
     let current = target.session
     const changeBinding = async (rebound: boolean) => {
       const updatedAt = current.updatedAt + 1
@@ -183,16 +184,28 @@ it.each(['match', 'default', 'missing-proof', 'original', 'witness', 'live', 'be
       try { return await native.capture(output) }
       finally { await changeBinding(false) }
     } }
-    const first = open(mode === 'between-sources' ? betweenSources : mode === 'missing-proof' ? withoutProof : native)
+    // A new Session can commit between the database snapshot and Provider capture.
+    const latePeer: RecoverySource = { id: native.id, async capture(output) {
+      await store.compareAndSwap(null, peer.session)
+      return native.capture(output)
+    } }
+    const racing = mode === 'between-sources' || mode === 'covered-between-sources'
+    const first = open(racing ? betweenSources : mode === 'late-peer' ? latePeer : mode === 'missing-proof' ? withoutProof : native)
     const code = mode === 'default' ? 'RECOVERY_SQLITE_STALLED' : 'RECOVERY_SPACE_UNAVAILABLE'
-    if (mode !== 'between-sources')
+    if (!racing && mode !== 'late-peer')
       vi.spyOn(store, 'captureRecovery').mockRejectedValueOnce(Object.assign(new Error('fixture low headroom'), { code }))
     const old = await first.capture()
     expect(old.gaps).toContainEqual(expect.objectContaining({ sourceId: native.id, memberId: 'absent' }))
     const sources = (await first.readManifest(old.generationId)).manifest.sources
-    if (mode === 'between-sources') {
+    const oldDatabase = sources.find(source => source.id === 'core.sessions')?.members.find(member => member.id === 'database')
+    if (racing || mode === 'late-peer') {
       expect(old.gaps.some(gap => gap.sourceId === 'core.sessions')).toBe(false)
-      expect(sources.find(source => source.id === 'core.sessions')?.members).toContainEqual(expect.objectContaining({ id: 'database' }))
+      expect(oldDatabase).toBeDefined()
+      if (mode === 'late-peer') {
+        const db = new DatabaseSync(first.blobPath(oldDatabase!.sha256), { readOnly: true })
+        try { expect(db.prepare('SELECT id FROM sessions WHERE id=?').get('peer')).toBeUndefined() }
+        finally { db.close() }
+      }
     } else {
       expect(old.gaps).toContainEqual({ sourceId: 'core.sessions', code })
       expect(sources.map(source => source.id)).toEqual([native.id])
@@ -207,7 +220,7 @@ it.each(['match', 'default', 'missing-proof', 'original', 'witness', 'live', 'be
     await appendFile(replaced.target, JSON.stringify(grokUser(peer.nativeHandle.sessionId, 'later', 'prompt-2')) + '\n')
 
     if (mode === 'original' || mode === 'witness') await changeBinding(true)
-    const owner = open(mode === 'between-sources' || mode === 'newer-native' ? betweenSources : native)
+    const owner = open(racing || mode === 'newer-native' ? betweenSources : native)
     const witness = await owner.capture()
     const newer = (await owner.readManifest(witness.generationId)).manifest
     expect(newer.sources.find(source => source.id === 'core.sessions')?.members).toContainEqual(expect.objectContaining({ id: 'database' }))
@@ -234,6 +247,7 @@ it.each(['match', 'default', 'missing-proof', 'original', 'witness', 'live', 'be
     if (mode === 'witness') await changeBinding(false)
     const rpc = await connectRecovery({ root, owner }), policy = { ordinaryGenerations: 1 }
     let { plan } = await rpc.call('storage.retention.preview', policy)
+    if (mode === 'covered-live') await changeBinding(true)
     if (mode === 'live') {
       expect(plan.removeGenerations.map(point => point.generationId)).toEqual([old.generationId])
       await changeBinding(true)
@@ -244,7 +258,7 @@ it.each(['match', 'default', 'missing-proof', 'original', 'witness', 'live', 'be
     await expect(owner.inspect(old.generationId)).resolves.toMatchObject({ manifestHash: old.manifestHash })
     const { receipt } = await rpc.call('storage.retention.apply', { ...policy, planHash: plan.planHash })
     await expect(owner.inspect(witness.generationId)).resolves.toMatchObject({ manifestHash: witness.manifestHash })
-    if (mode !== 'match') {
+    if (!['match', 'late-peer', 'covered-live', 'covered-between-sources'].includes(mode)) {
       expect(receipt.removedGenerationIds).toEqual([])
       const retained = plan.extraRetainedGenerations.find(point => point.generationId === old.generationId)
       expect(retained).toBeDefined()
@@ -270,7 +284,10 @@ it.each(['match', 'default', 'missing-proof', 'original', 'witness', 'live', 'be
       return
     }
     expect(receipt.removedGenerationIds).toEqual([old.generationId])
-    expect(receipt.reclaimedBytes).toBe(replaced.bytes)
+    if (oldDatabase) {
+      await expect(lstat(owner.blobPath(oldDatabase.sha256))).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(receipt.reclaimedBytes).toBeGreaterThanOrEqual(oldDatabase.bytes + replaced.bytes)
+    } else expect(receipt.reclaimedBytes).toBe(replaced.bytes)
     const digest = expect.stringMatching(/^[a-f0-9]{64}$/u)
     expect(original.bindingDigests).toEqual({ wanted: digest, peer: digest })
     expect(newerNative.bindingDigests).toEqual({ peer: original.bindingDigests!.peer })
@@ -280,6 +297,22 @@ it.each(['match', 'default', 'missing-proof', 'original', 'witness', 'live', 'be
     expect(manifest.gaps).toEqual(expect.arrayContaining(old.gaps))
     expect(manifest.sources).toEqual([{ id: native.id, revision: original.revision, capturedAt: original.capturedAt, members: remaining,
       bindingDigests: { wanted: original.bindingDigests!.wanted } }])
+    if (mode === 'late-peer') {
+      // Only the newer database can restore both original Sessions.
+      await rename(store.path, join(root, 'offline.sqlite'))
+      const operationId = 'restore-newer-database'
+      const request = { operationId, generationId: witness.generationId, manifestHash: witness.manifestHash,
+        selectors: [{ sourceId: 'core.sessions', memberId: 'database' }] }
+      expect((await rpc.call('storage.restore.preflight', request)).operation.state).toBe('prepared')
+      expect((await rpc.call('storage.restore.apply', { operationId })).operation.state).toBe('complete')
+      for (const { session } of [wanted, peer]) {
+        const { agentSessionId, run, nativeHandle } = session
+        expect(await store.readMetadata(agentSessionId)).toMatchObject({ agentSessionId, run, nativeHandle })
+      }
+      const current = await client.sessionHistoryPage('peer')
+      expect(current.source.nativeSessionId).toBe(peer.nativeHandle.sessionId)
+      expect(JSON.stringify(current.items)).toContain('later')
+    }
     await mkdir(wanted.directory, { mode: 0o700 })
     for (const member of remaining) await copyFile(owner.blobPath(member.sha256), member.target)
     const page = await client.sessionHistoryPage('wanted')
@@ -382,6 +415,35 @@ function coverageCuts() {
   return { file, entry, cut }
 }
 
+it.each(['match', 'missing-old', 'missing-new', 'malformed', 'rebound', 'moved', 'split', 'pending', 'tied', 'older', 'complete'])(
+  'excludes a peer from database verification only with a later, bound, whole native group (%s)', async mode => {
+    const { file, cut, entry } = coverageCuts()
+    const wanted = file('wanted'), peer = file('peer')
+    const sidecar = { ...peer, id: JSON.stringify(['peer', 'summary']), target: 'summary' }
+    const original = cut(2, [wanted, peer, sidecar]).manifest
+    const newer = cut(3, mode === 'split' ? [peer] : [peer, mode === 'moved' ? { ...sidecar, target: 'elsewhere' } : sidecar]).manifest
+    const digest = mode === 'malformed' ? 'unknown' : recoveryDigest('peer-binding')
+    original.sources[1]!.bindingDigests = { wanted: recoveryDigest('wanted'), ...(mode !== 'missing-old' && { peer: digest }) }
+    if (mode !== 'missing-new') newer.sources[1]!.bindingDigests = { peer: mode === 'rebound' ? recoveryDigest('different') : digest }
+    if (mode === 'pending') newer.gaps = [{ sourceId: 'provider.native', code: 'RECOVERY_CAPTURE_PENDING' }]
+    if (mode === 'tied' || mode === 'older') newer.createdAt = mode === 'tied' ? 2 : 1
+    if (mode === 'complete') original.gaps = []
+    const later = cut(4, mode === 'split' ? [sidecar] : []).manifest
+    later.sources[1]!.bindingDigests = { peer: digest }
+    const retained = new Set([later.generationId, newer.generationId])
+    const history = [entry(later), entry(newer), entry(original)].sort((a, b) => b.manifest.createdAt - a.manifest.createdAt)
+    // Only the missing Session existed in the original database.
+    const plan = await planRecoveryCoverage(history, retained, async (_, _database, ids) => ids.length === 1 && ids[0] === 'wanted')
+    if (mode === 'match') {
+      expect(retained).not.toContain(original.generationId)
+      expect(plan.publications.map(cut => cut.sources[0]!.members)).toEqual([[wanted]])
+      expect([...plan.replacementGroups.keys()]).toContainEqual([peer, sidecar])
+    } else {
+      expect(retained).toContain(original.generationId)
+      expect(plan.publications).toEqual([])
+    }
+  })
+
 it('preserves the whole Provider group when the same file ID moves from A to B and back to A', async () => {
   const { file, cut } = coverageCuts()
   const group = (target: string, version: string) => [
@@ -458,14 +520,19 @@ it.for([16, 1024])('bounds native retention after a failed Session backup with %
   current.sources[1]!.bindingDigests = Object.fromEntries(ids.slice(1).map(id => [id, bindings.get(id)!]))
   for (const code of ['RECOVERY_SPACE_UNAVAILABLE', 'RECOVERY_SQLITE_STALLED']) {
     const failed = entry({ ...old, gaps: [...old.gaps, { sourceId: 'core.sessions', code }] })
+    const confirmed: string[] = []
     const { publications } = await planRecoveryCoverage([entry(current), failed], new Set([current.generationId]),
-      (evidence, _, sessions) => store.confirmProviderRecoveryBindings({ bindingDigests: evidence.bindingDigests! }, database, sessions))
+      (evidence, _, sessions) => {
+        confirmed.push(...sessions)
+        return store.confirmProviderRecoveryBindings({ bindingDigests: evidence.bindingDigests! }, database, sessions)
+      })
+    expect(confirmed).toEqual([ids[0]])
     expect(publications).toHaveLength(1)
     const [group] = publications[0]!.sources
     expect(group!.members).toEqual([wanted])
     expect(group!.bindingDigests).toEqual({ [ids[0]!]: bindings.get(ids[0]!) })
     Object.assign(task.meta, { benchmark: { ['gap-' + peers]: {
-      coveredSessions: peers, retainedFiles: group!.members.length, proofBytes: Buffer.byteLength(JSON.stringify(group!.bindingDigests))
+      coveredSessions: peers, checkedSessions: confirmed.length, retainedFiles: group!.members.length, proofBytes: Buffer.byteLength(JSON.stringify(group!.bindingDigests))
     } } })
   }
 })
