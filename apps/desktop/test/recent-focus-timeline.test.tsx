@@ -18,7 +18,7 @@ import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusT
 import { restorePersistedUiState, useAppStore } from '../src/renderer/src/store'
 import { focusExecution, restoreAgentFocus, EMPTY_AGENT_FOCUS, executionFocusHistory, type AgentFocusHistoryEntry } from '../src/renderer/src/lib/agent-focus'
 import { timePosition } from '../src/renderer/src/lib/timeline-scale'
-import { HOUR_MS, localDateTime } from '../src/renderer/src/lib/focus-time-window'
+import { focusIntervalWindow, focusTimeWindow, HOUR_MS, localDateTime } from '../src/renderer/src/lib/focus-time-window'
 
 const NOW = new Date(_hygiene_fixtureIso(23716800000, "second")).getTime()
 const baseline = useAppStore.getState()
@@ -283,6 +283,99 @@ describe('Recent Focus timeline', () => {
     expect(row.style.gridTemplateColumns).toBe('')
     expect(clips.every(clip => !clip.style.gridColumn)).toBe(true)
     verify()
+  })
+
+  it('uses the complete maximum window before clipping a long observation', () => {
+    for (const compression of [1, 3, 5]) {
+      const capacity = 48 * (compression * .75 + .25)
+      for (const hours of [capacity - 2, capacity, capacity + 1]) {
+        const start = ago(hours)
+        const fitted = focusIntervalWindow(start, NOW, compression)
+        expect(fitted.hours).toBe(48)
+        const window = focusTimeWindow(fitted.anchor!, fitted.hours, compression)
+        expect(window.start).toBeLessThanOrEqual(start)
+        expect(window.end >= NOW).toBe(hours <= capacity)
+        if (hours === capacity) expect(window.start).toBe(start)
+      }
+      const point = focusIntervalWindow(NOW, NOW, compression)
+      expect(timePosition(NOW, focusTimeWindow(point.anchor!, point.hours, compression))).toBeCloseTo(50, 1)
+    }
+  })
+
+  it('zooms the live semantic observation alone and keeps the observed cut when its state changes', async () => {
+    const initial = NOW - 25 * 60_000
+    const show = (live: boolean) => act(async () => root.render(createElement(RecentFocusTimeline, {
+      contexts: contexts().map(context => ({ ...context, state: live ? 'working' as const : 'done' as const, activitySemantic: 'active' as const,
+        workingEnteredAt: live && context.id === 'one' ? initial : null })), currentSessionId: 'one', entries: [], onSelect: vi.fn()
+    })))
+    await show(true)
+    const button = () => container.querySelector<HTMLButtonElement>('.recent-focus__working.is-current')!
+    await act(async () => { button().focus(); button().dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true })) })
+    const focused = range()
+    expect(focused[1]! - focused[0]!).toBe(HOUR_MS / 2)
+    await click('Return to previous timeline view')
+    await act(async () => { button().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('Observed through')
+    await show(false)
+    await act(async () => { vi.advanceTimersByTime(3 * 60_000) })
+    const action = document.querySelector<HTMLButtonElement>('[aria-label="Zoom to work interval"]')!
+    await act(async () => {
+      action.focus()
+      action.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true, cancelable: true }))
+    })
+    expect(range()).toEqual(focused)
+  })
+
+  it('frames original work across a clipped start, restores the overview and never selects a Session', async () => {
+    const items = [activity('start', 3.2, 'working'), activity('done', 2.9, 'done', 'start')]
+    useAppStore.setState({ sessions: [agent('one')], timelines: { one: { agentSessionId: 'one', revision: 1, items } } })
+    const select = vi.fn()
+    await render(select)
+    const before = range()
+    const clip = () => container.querySelector<HTMLButtonElement>('.recent-focus__working--history')!
+    const key = (ctrlKey: boolean) => act(async () => {
+      clip().focus()
+      clip().dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey, bubbles: true, cancelable: true }))
+    })
+    expect(clip().dataset.timelineStart).toBe(String(before[0]))
+    await key(true)
+    expect(range()).toEqual(before)
+    await key(false)
+    expect(range()[1]! - range()[0]!).toBe(HOUR_MS / 2)
+    expect(range()[0]!).toBeLessThan(ago(3.2))
+    expect(range()[1]!).toBeGreaterThan(ago(2.9))
+    expect(clip().dataset.timelineStart).toBe(String(ago(3.2)))
+    await click('Zoom out Focus timeline')
+    await click('Return to previous timeline view')
+    await act(async () => vi.advanceTimersByTime(250))
+    expect(range()).toEqual(before)
+    expect(useAppStore.getState().focusTimelineWindow.anchor).toBeNull()
+    expect(container.querySelector('[aria-label="Return to previous timeline view"]')).toBeNull()
+    expect(select).not.toHaveBeenCalled()
+  })
+
+  it('returns from the interval dialog to the pending historical zoom and restores its scale', async () => {
+    const items = [activity('start', 1.25, 'working'), activity('done', 1, 'done', 'start')]
+    useAppStore.setState({ sessions: [agent('one')], timelines: { one: { agentSessionId: 'one', revision: 1, items } },
+      focusTimelineWindow: { hours: 4, anchor: ago(1) }, timelineScales: { goal: 1, focus: 5 } })
+    const select = vi.fn()
+    await render(select)
+    await click('Zoom out Focus timeline')
+    const overview = range()
+    const clip = container.querySelector<HTMLButtonElement>('.recent-focus__working--history')!
+    await act(async () => { clip.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Zoom to work interval"]')!.click())
+    const choice = useAppStore.getState().focusTimelineWindow
+    expect(choice.hours).toBe(.5)
+    const ruler = { start: range()[0]!, end: range()[1]!, anchor: choice.anchor!, compression: 5 }
+    expect(timePosition(ago(1.25), ruler)).toBeGreaterThan(5)
+    expect(timePosition(ago(1.25), ruler) + timePosition(ago(1), ruler)).toBeCloseTo(100, 1)
+    await act(async () => { useAppStore.getState().setTimelineScale('focus', 1) })
+    await click('Return to previous timeline view')
+    expect(range()).toEqual(overview)
+    expect(useAppStore.getState().timelineScales.focus).toBe(5)
+    expect(useAppStore.getState().focusTimelineWindow).toEqual({ hours: 6, anchor: ago(1) })
+    expect(select).not.toHaveBeenCalled()
   })
 
   it('shows each original query in its own work clip, including a clipped start on an unopened track', async () => {
