@@ -17,7 +17,9 @@ export default { ...base, plugins: [{
       return code.replace(guard, '    if (standing)')
     }
     const edits = {
-      'ignore-initial-pressure': ['/agent-session-recovery/continuity-attempt.ts', '!startupObservation && idle && await supervisor.idleStartUnderPressure()', 'false'],
+      'ignore-initial-pressure': ['/agent-session-recovery/continuity-attempt.ts', "if (pressured) return pending('start-capacity', evidence)", "if (false) return pending('start-capacity', evidence)"],
+      'reuse-expired-idle-window': ['/agent-session-recovery/continuity-attempt.ts', "if (checked.kind === 'pending') return pending(checked.reason, evidence, checked.nextActionAt)", ''],
+      'repeat-idle-preflight': ['/agent-session-recovery/supervisor.ts', "if (active === root && active.reason === 'start-capacity'", "if (false && active === root && active.reason === 'start-capacity'"],
       'ignore-dispatch-pressure': ['/agent-session-recovery/supervisor.ts', 'if (ready.idle) {', 'if (false) {'],
       'ignore-queued-work': ['/agent-session-recovery/supervisor.ts', 'expedite: expediteStartup(session, root)', 'expedite: false'],
       'forget-observed-work': ['/agent-session-recovery/supervisor.ts', 'expedite: expediteStartup(session, startup)', 'expedite: false'],

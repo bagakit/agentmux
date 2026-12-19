@@ -254,6 +254,22 @@ it('restores queued native work before older idle peers while keeping the prepar
   }
 })
 
+it('preserves the original operation if its idle window expires while checking host pressure', async () => {
+  const { core, hosted, request, startedIds, oldRun } = await capacityFixture(['late'], async () => {})
+  const original = { ...request('late'), policy: { confirmedIdleWindowMs: 30_000 } }
+  const now = Date.now.bind(Date)
+  const pressure = vi.spyOn(core.recovery.continuitySupervisor, 'idleStartUnderPressure').mockImplementation(async () => {
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + 60_000)
+    return false
+  })
+  await expect(hosted.sdk.ensureAgentContinuity(original)).resolves.toMatchObject({
+    kind: 'pending', reason: 'idle-window-expired', previousRun: oldRun('late'),
+    continuity: { operationId: original.operationId, supervision: { attemptCount: 0 } }
+  })
+  expect(pressure).toHaveBeenCalledOnce()
+  expect(startedIds()).toEqual([])
+})
+
 it('rechecks the original idle window when a ready recovery reaches Start', async () => {
   const held = Promise.withResolvers<void>()
   const { core, fixture, hosted, request, holdFirst, oldRun, startedIds } = await capacityFixture(['first', 'late'],
@@ -432,6 +448,7 @@ it('yields idle startup under pressure without occupying slots or spending attem
     ['idle', 'cancelled', 'manual', 'healthy', 'work'], async () => {})
   await core.registry.update('work', oldRun('work'), session => ({ ...session,
     semanticStatus: { state: 'working', source: 'native-hook', observedAt: session.updatedAt } }))
+  const status = vi.spyOn(core.kernel, 'status')
   let pressured = true
   const pressure = vi.spyOn(core.recovery.continuitySupervisor, 'idleStartUnderPressure').mockImplementation(async () => pressured)
   for (const id of ['idle', 'cancelled']) {
@@ -440,6 +457,7 @@ it('yields idle startup under pressure without occupying slots or spending attem
     })
   }
   await vi.waitFor(() => expect(pressure.mock.calls.length).toBeGreaterThan(2), { timeout: 3000 })
+  expect(status.mock.calls.map(([run]) => run)).toEqual(['run-idle', 'run-cancelled'])
   expect(core.recovery.continuitySupervisor.readyStartupStarts.size).toBe(0)
   expect(startedIds()).toEqual([])
   await expect(hosted.sdk.controlAgentContinuity({ agentSessionId: 'cancelled', expectedRun: oldRun('cancelled'),
