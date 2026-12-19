@@ -27,6 +27,10 @@ async function thumbnail(value: string, current: () => Promise<void>, signal: Ab
   return 'data:' + mime + ';base64,' + Buffer.concat(chunks).toString('base64')
 }
 
+function profileText(value: unknown) {
+  return typeof value === 'string' && value.length <= 256 && !/\p{Cc}/u.test(value) && value.trim()
+}
+
 // User-authorized contact lookup. Accept only identities requested for this
 // page. Contact details and original URLs never leave the adapter.
 export const contactsPath = '/contact/v3/users/batch'
@@ -41,10 +45,15 @@ export async function feishuProfiles(senderIds: readonly string[], read: (ids: s
   const profiles = await Promise.all(items.map(async row => {
     const senderId: unknown = row?.open_id
     if (typeof senderId !== 'string' || !pending.delete(senderId)) return
-    const name = typeof row.name === 'string' && row.name.length <= 256 && !/[\p{Cc}]/u.test(row.name) && row.name.trim()
+    const name = profileText(row.name)
+    const alternateName = profileText(row.en_name)
+    const jobTitle = profileText(row.job_title)
     const avatar = row.avatar?.avatar_72 || row.avatar?.avatar_240
     const avatarDataUrl = typeof avatar === 'string' && await thumbnail(avatar,current,signal).catch(() => undefined)
-    if (name || avatarDataUrl) return { senderId, ...(name && { name }), ...(avatarDataUrl && { avatarDataUrl }) }
+    if (name || alternateName || jobTitle || avatarDataUrl) return {
+      senderId, ...(name && { name }), ...(alternateName && { alternateName }),
+      ...(jobTitle && { jobTitle }), ...(avatarDataUrl && { avatarDataUrl })
+    }
   }))
   return profiles.filter(profile => profile !== undefined)
 }
