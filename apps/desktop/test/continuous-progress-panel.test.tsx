@@ -85,6 +85,87 @@ describe('continuous progress panel', () => {
   const draftKey = 'progress-update:' + JSON.stringify(Object.values(target))
   const held = () => useLauncherState.getState().drafts[draftKey]
 
+  it.each(['saved', 'reverted'] as const)('keeps an unsubmitted task source after a second prompt update and reopening when %s', async mode => {
+    const creation = deferred<void>(), updating = deferred<void>()
+    vi.spyOn(api.sessions, 'readInputEpoch').mockResolvedValue(null)
+    const list = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
+    const create = vi.spyOn(api.continuousProgress, 'create').mockImplementation(async input => {
+      await creation.promise
+      return confirmed({ ...input.target, loopId: 'created', intervalMs: input.intervalMs, prompt: input.prompt,
+        status: 'active', nextCheckAt: 60_000, revision: 1, creationOperationId: input.operationId })
+    })
+    const reopen = async () => {
+      await dom.render(null)
+      await useLauncherState.persist.rehydrate()
+      await dom.render(<ContinuousProgressControl session={composerSession()} />)
+      await showProgressEditor()
+    }
+    await reopen()
+    await edit('textarea', 'First draft')
+    await submit()
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce())
+    await reopen()
+    await dom.click('[aria-label="Optional task source"] summary')
+    await dom.click('[aria-label="Optional task source"] input[type="checkbox"]')
+    await edit('[aria-label="Feature ID"]', 'f-new')
+    const source = held()?.progressDraft?.source
+    expect(source).toMatchObject({ enabled: true, id: 'f-new' })
+    await act(async () => { creation.resolve(); await create.mock.results[0]!.value })
+    expect(held()?.progressRequest).toBeUndefined()
+    const { loop } = await create.mock.results[0]!.value
+    list.mockResolvedValue({ loops: [loop] })
+    await reopen()
+    const updated = { ...loop, prompt: 'Second version', revision: 2 }
+    const update = vi.spyOn(api.continuousProgress, 'update').mockImplementation(async () => {
+      await updating.promise
+      return confirmed(updated)
+    })
+    await edit('textarea', updated.prompt)
+    await submit()
+    await vi.waitFor(() => expect(update).toHaveBeenCalledOnce())
+    expect(create.mock.calls[0]![0]).not.toHaveProperty('taskSource')
+    expect(update.mock.calls[0]![0]).not.toHaveProperty('taskSource')
+    if (mode === 'reverted') {
+      await edit('textarea', 'Temporary edit')
+      await edit('textarea', updated.prompt)
+    }
+    await act(async () => { updating.resolve(); await update.mock.results[0]!.value })
+    list.mockResolvedValue({ loops: [updated] })
+    await reopen()
+    expect(held()?.progressUpdate).toBeUndefined()
+    expect(held()?.progressDraft).toEqual(mode === 'saved' ? { source } : { source, prompt: updated.prompt, expectedLoop: updated })
+    const retained = dom.container.querySelector('[aria-label="Task source draft"]')
+    expect(retained?.closest('[hidden]')).toBeNull()
+    expect(retained?.textContent).toContain('f-new')
+    expect(retained?.querySelector('input')).toBeNull()
+    list.mockResolvedValue({ loops: [{ ...updated, status: 'stopped' }] })
+    await reopen()
+    expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Feature ID"]')?.value).toBe('f-new')
+    expect(create).toHaveBeenCalledOnce()
+  })
+
+  it.each([true, false])('clears only the task source included in the confirmed creation when binding is %s', async enabled => {
+    vi.spyOn(api.sessions, 'readInputEpoch').mockResolvedValue(null)
+    vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
+    const create = vi.spyOn(api.continuousProgress, 'create').mockImplementation(async input =>
+      confirmed({ ...input.target, loopId: 'created', intervalMs: input.intervalMs, prompt: input.prompt, status: 'active',
+        nextCheckAt: 60_000, creationOperationId: input.operationId, ...(input.taskSource && { taskSource: input.taskSource }) }))
+    await dom.render(<ContinuousProgressControl session={composerSession()} />)
+    await edit('textarea', 'First draft')
+    await dom.click('[aria-label="Optional task source"] summary')
+    const toggle = '[aria-label="Optional task source"] input[type="checkbox"]'
+    await dom.click(toggle)
+    await edit('[aria-label="Feature ID"]', 'f-test')
+    await edit('[aria-label="Tracker root"]', _hygiene_fixturePath('tracker'))
+    await edit('[aria-label="Public Tracker script"]', _hygiene_fixturePath('tracker/reader'))
+    if (!enabled) await dom.click(toggle)
+    const source = held()?.progressDraft?.source
+    await submit()
+    expect(create.mock.calls[0]![0].taskSource?.ownerId).toBe(enabled ? 'f-test' : undefined)
+    expect(held()?.progressRequest).toBeUndefined()
+    expect(held()?.progressDraft).toEqual(enabled ? undefined : { source })
+  })
+
   it.each(['unchanged', 'interval', 'source', 'during preparation', 'reverted'])('settles only the submitted creation draft after remount: %s', async mode => {
     const epoch = deferred<string | null>()
     const reply = deferred<void>()
