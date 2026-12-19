@@ -168,6 +168,43 @@ it.each(['picker', 'completion', 'changed'] as const)('keeps mounted project ref
   expect(localNames).not.toHaveBeenCalled()
   expect(prompt).not.toHaveBeenCalled()
   expect(writes).not.toHaveBeenCalled()
+  if (mode !== 'picker') return
+  const open = vi.spyOn(useAppStore.getState(), 'openFile')
+  const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(instance.main.api.call)
+  list.mockResolvedValue({ carrierCurrent: true, result: { resource: { ...resource, path: 'guide.md' },
+    result: { status: 'observed', observation: { entry: { kind: 'file' } } } } } as never)
+  const openReference = async () => {
+    const button = container.querySelector<HTMLButtonElement>('button.composer-file__name')!
+    if (button.getAttribute('aria-expanded') !== 'true') await act(async () => button.click())
+    await click('Open file')
+  }
+  await openReference()
+  const selectedFile = () => {
+    const state = useAppStore.getState(), selected = state.workbenchSpaceSelection
+    return selected?.tabId && selected.regionId ? state.tabs[selected.tabId]?.regions[selected.regionId] : undefined
+  }
+  await vi.waitFor(() => expect(selectedFile(), container.querySelector('.composer-feedback')?.textContent ?? '').toMatchObject({
+    kind: 'file', path: 'guide.md', source: { reference, zoneId: mount.zoneId }
+  }), { timeout: 5000 })
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({
+    workspaceId: originalSourceWorkspaceId(mount), spaceId: reference.spaceId, zoneId: zone.zoneId
+  })
+  const selected = selectedFile()
+  const navigate = vi.spyOn(useAppStore.getState(), 'openOriginalSpaceLocation')
+  await openReference()
+  await vi.waitFor(() => expect(navigate).toHaveBeenCalledOnce())
+  expect(selectedFile()?.regionId).toBe(selected?.regionId)
+  list.mockResolvedValueOnce({ carrierCurrent: true, result: { resource: { ...resource, workspaceId: 'other-project', path: 'guide.md' },
+    result: { status: 'observed', observation: { entry: { kind: 'file' } } } } } as never)
+  const beforeMismatch = calls.mock.calls.length
+  await openReference()
+  await vi.waitFor(() => expect(list.mock.calls.filter(([, method]) => method === 'file.stat')).toHaveLength(3))
+  expect(calls).toHaveBeenCalledTimes(beforeMismatch)
+  expect(navigate).toHaveBeenCalledOnce()
+  expect(calls.mock.calls.filter(([method]) => method === 'apply')).toHaveLength(1)
+  expect((await readSpaceSnapshot(b.rpc, reference)).scope.regions.filter(item => item.kind === 'file')).toHaveLength(1)
+  expect(open).not.toHaveBeenCalled()
+  expect(expandSemanticReferences(useAppStore.getState().agentComposerDrafts[owner]!)).toContain('@guide.md')
 })
 
 it('keeps a mounted Agent on its original controls and defaults to Activity only from the exact structured Run', async () => {
