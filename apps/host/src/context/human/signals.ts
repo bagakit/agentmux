@@ -10,6 +10,25 @@ export const savedTime = "coalesce(CASE WHEN json_valid(data) THEN json_extract(
 // Standalone messages already have a unique (source,native) lookup. Only
 // index actual relationships, and never infer a root from message text.
 export const topic = "CASE WHEN json_valid(data) THEN coalesce(json_extract(data,'$.threadId'),json_extract(data,'$.parentId')) END"
+export const parentId = "CASE WHEN json_valid(data) THEN json_extract(data,'$.parentId') END"
+
+const replyIndexes = [
+  { table: 'signals', name: 'by_channel_parent', attempted: new WeakSet<DatabaseSync>() },
+  { table: 'personal_signals', name: 'by_personal_parent', attempted: new WeakSet<DatabaseSync>() }
+]
+
+export function ensureReplyIndexes(db: DatabaseSync, includePersonal: boolean) {
+  for (const { table, name, attempted } of replyIndexes) {
+    if (attempted.has(db) || table === 'personal_signals' && !includePersonal) continue
+    attempted.add(db)
+    const inTransaction = db.isTransaction
+    try {
+      db.exec(`CREATE INDEX IF NOT EXISTS ${name} ON ${table}(source,${parentId},${savedTime}) WHERE ${parentId} IS NOT NULL`)
+    } catch (error) {
+      if (inTransaction && !db.isTransaction) throw error
+    }
+  }
+}
 
 /** Keep shared lookups on the original index even when a personal archive grows by millions of items. */
 export const signalSchema = `
@@ -326,10 +345,18 @@ export function allowsSummaryText(event: ContextSignal) {
   return event.kind === 'text' && event.automationEvent !== 'mention' && event.mentions === undefined && !event.resources?.length
 }
 
+export function textPrefix(value: string, limit: number) {
+  return value.slice(0, limit).replace(/\p{Surrogate}$/u, '')
+}
+
+export function previewText(value: string, truncated = false) {
+  return { text: textPrefix(value, 240), truncated: truncated || value.length > 240 }
+}
+
 export function preview(event:ContextSignal, read:ContextReadScope['read']) {
-  if (read === 'full') return { ...publicSignal(event), text:event.text.slice(0,240), truncated:event.text.length > 240 }
+  if (read === 'full') return { ...publicSignal(event), ...previewText(event.text) }
   const plain = read === 'summary' && allowsSummaryText(event)
   const { id, kind, at, senderId } = event
-  return { id, kind, at, senderId, text: plain ? event.text.slice(0,240) : '',
-    truncated: plain && event.text.length > 240, ...(event.deleted && { deleted:true as const }), ...(event.retained && { retained:event.retained }) }
+  return { id, kind, at, senderId, ...previewText(plain ? event.text : ''),
+    ...(event.deleted && { deleted:true as const }), ...(event.retained && { retained:event.retained }) }
 }

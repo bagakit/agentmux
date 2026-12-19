@@ -1,7 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { readContextContent } from '@agentmux/client-ui/agent-markdown'
 import type { ContextMessagePart, ContextRange, ContextResolution, ContextSignal, ContextSubscription } from '@agentmux/core'
-import { preview, publicSignal, savedTime, signalReader, topic, visibility, type SignalRead } from '../human/signals.js'
+import { ensureReplyIndexes, parentId, preview, previewText, publicSignal, savedTime, signalReader, textPrefix,
+  topic, visibility, type SignalRead } from '../human/signals.js'
 import { sourceKey } from '../human/sources.js'
 import { denied } from '../store.js'
 
@@ -9,10 +10,11 @@ type Item = ContextResolution['items'][number]
 type Project = (adapterId: string, event: ContextSignal) => ContextMessagePart[] | undefined
 const maxItems = 5
 
-function prefix(value: string, limit: number) {
-  if (value.length <= limit) return value
-  const last = value.charCodeAt(limit - 1)
-  return value.slice(0, last >= 0xd800 && last <= 0xdbff ? limit - 1 : limit)
+export function contextPreview(resolution: ContextResolution, original: ContextSignal & { sequence: number; truncated: boolean }) {
+  const { id, kind, at, senderId, sequence, deleted, retained } = original
+  const anchor = resolution.items[0]!
+  const body = anchor.state === 'available' ? previewText(anchor.text ?? '', anchor.truncated) : { text: '', truncated: false }
+  return { id, kind, at, senderId, sequence, ...body, ...(deleted && { deleted }), ...(retained && { retained }) }
 }
 
 function projector(adapterId: string, read: ContextResolution['read'], project: Project) {
@@ -33,11 +35,11 @@ function projector(adapterId: string, read: ContextResolution['read'], project: 
     try { content = readContextContent(signal, project(adapterId, signal)) }
     catch { return { ...item, state: 'unavailable' } }
     if (!content) return { ...item, state: 'unavailable' }
-    const text = prefix(content.text, remaining)
+    const text = textPrefix(content.text, remaining)
     let truncated = text.length < content.text.length || content.media.length > attachments
     const media = content.media.slice(0, attachments).map(({ kind, name }) => {
       if (name && name.length > 256) truncated = true
-      return { kind, ...(name && { name: prefix(name, 256) }) }
+      return { kind, ...(name && { name: textPrefix(name, 256) }) }
     })
     remaining -= text.length
     attachments -= media.length
@@ -45,9 +47,11 @@ function projector(adapterId: string, read: ContextResolution['read'], project: 
   }
 }
 
-function nearby(db: DatabaseSync, key: string, table: string, range: ContextRange | undefined, anchor: Item, topicId?: string) {
-  const select = `SELECT seq,${savedTime} AS at FROM ${table} WHERE source=?` + (topicId ? ` AND ${topic}=?` : '')
-  const args = topicId ? [key, topicId] : [key]
+type Link = { field: typeof parentId | typeof topic; id: string }
+
+function nearby(db: DatabaseSync, key: string, table: string, range: ContextRange | undefined, anchor: Item, link?: Link) {
+  const select = `SELECT seq,${savedTime} AS at FROM ${table} WHERE source=?` + (link ? ` AND ${link.field}=?` : '')
+  const args = link ? [key, link.id] : [key]
   function side(order: 'ASC' | 'DESC') {
     const newer = order === 'ASC'
     const op = newer ? '>' : '<'
@@ -64,7 +68,8 @@ function nearby(db: DatabaseSync, key: string, table: string, range: ContextRang
     Math.abs(Number(left.at) - anchor.at) - Math.abs(Number(right.at) - anchor.at))
 }
 
-export function resolveContext(db: DatabaseSync, subscription: ContextSubscription, sequence: number, project: Project): ContextResolution {
+export function resolveContext(db: DatabaseSync, subscription: Pick<ContextSubscription, 'subscriptionId' | 'source' | 'scope'>,
+  sequence: number, project: Project): ContextResolution {
   const { source, subscriptionId, scope } = subscription
   const key = sourceKey(source)
   const read = scope?.read ?? 'full'
@@ -97,17 +102,20 @@ export function resolveContext(db: DatabaseSync, subscription: ContextSubscripti
   const parentThread = reference(event.parentId, 'parent')
   const thread = event.threadId ?? parentThread
   if (thread !== event.parentId) reference(thread, 'root')
-  const topicId = thread ?? event.parentId ?? event.id
-  const replies = nearby(db, key, table, scope?.range, anchor, topicId)
-  const related = !!event.parentId || !!event.threadId || replies.length > 0
-  const candidates = related ? replies : nearby(db, key, table, scope?.range, anchor)
-  for (const candidate of candidates) {
-    if (items.length === maxItems) break
-    const next = Number(candidate.seq)
-    if (items.some(item => item.sequence === next)) continue
-    const row = current.get(key, ...args, next)
-    if (!row) denied()
-    items.push(describe(decode(row), next, related ? 'topic' : 'neighbor'))
+
+  function addNearby(link?: Link) {
+    for (const candidate of nearby(db, key, table, scope?.range, anchor, link)) {
+      const next = Number(candidate.seq)
+      if (items.some(item => item.sequence === next)) continue
+      const row = current.get(key, ...args, next)
+      if (!row) denied()
+      items.push(describe(decode(row), next, link ? 'topic' : 'neighbor'))
+      if (items.length === maxItems) break
+    }
   }
+  ensureReplyIndexes(db, !!scope?.range)
+  addNearby({ field: parentId, id: event.id })
+  if (items.length < maxItems) addNearby({ field: topic, id: thread ?? event.parentId ?? event.id })
+  if (items.length === 1 && !event.parentId && !event.threadId) addNearby()
   return result
 }
