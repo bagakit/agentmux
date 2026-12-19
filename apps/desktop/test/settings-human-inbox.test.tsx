@@ -197,8 +197,8 @@ it('restores message text only on explicit review of the exact source, dates and
   expect(calls).not.toContain('context.subscribe')
 })
 
-it('retains unsubmitted dates when paused while text retention is being enabled', async () => {
-  sources = [limited]
+it.each([null, 'Earlier check failed.'])('keeps a paused date import separate from the earlier check (%s)', async issue => {
+  sources = [{ ...limited, issue }]
   const now = new Date().setHours(12, 1, 1, 0)
   vi.spyOn(Date, 'now').mockReturnValue(now)
   let finish!: (result: UserContextResultMap['context.source']) => void
@@ -211,16 +211,38 @@ it('retains unsubmitted dates when paused while text retention is being enabled'
   await click('Enable full messages and import')
   expect(configure).toHaveBeenCalledOnce()
   await click('Pause')
-  await act(async () => finish({ ...base, source: first, revision: 'policy' }))
+  await act(async () => finish({ ...base, source: first, revision: 'policy', issue }))
   expect(collect).not.toHaveBeenCalled()
   expect(log()).toContain('Text saving on')
-  expect(log()).toContain('Import paused before collection started')
+  expect(dom.container.querySelector('.hi-receipt[role=status]')?.textContent).toContain('Import paused before collection started')
+  if (issue) expect(dom.container.querySelector('.hi-collection-error')?.textContent).toContain('Regular check · ' + issue)
   await click('Choose dates')
   await click('Collect date range')
   expect(collect.mock.calls).toEqual([[{
     source: first, expectedRevision: 'policy', range: { from: now - 30 * 86_400_000, to: now }
   }]])
   expect(configure).toHaveBeenCalledOnce()
+})
+
+it('shows the current retention after another writer changes it during a date import', async () => {
+  sources = [limited]
+  configure.mockResolvedValueOnce({ ...base, source: first, revision: 'policy' })
+  let reject!: (reason: Error) => void
+  collect.mockReturnValueOnce(new Promise((_, fail) => { reject = fail }))
+  await dom.render(<HumanInbox />)
+  await act(async () => rail()[0]!.click())
+  await click('Import text…')
+  await click('Last 30 days')
+  await click('Enable full messages and import')
+  expect(collect).toHaveBeenCalledOnce()
+  const newer = { ...limited, revision: 'peer' }
+  directory.mockResolvedValue({ sources: [newer], next: null })
+  await act(async () => reject(Error('Source changed')))
+  expect(log()).toContain('Text saving off')
+  expect(log()).toContain('Import unconfirmed')
+  expect(log()).not.toContain('Full messages enabled')
+  expect(configure).toHaveBeenCalledOnce()
+  expect(collect).toHaveBeenCalledOnce()
 })
 
 it('keeps an accepted retention update after the date request fails and never repeats it on retry', async () => {

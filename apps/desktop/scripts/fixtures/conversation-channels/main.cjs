@@ -488,6 +488,14 @@ app.whenReady().then(async () => {
           await click(button(page, 'Message approval'))
           await read('document.querySelector("' + panel + ' [data-subscription]").scrollIntoView({block:"start"})')
           assert.equal(await read('document.querySelector(".context-approval option[value=paused-preview]").disabled'), true)
+          const exact = 'The release notes are in the project folder. Screenshot review is scheduled for this afternoon.'
+          if (narrow) {
+            await until('document.querySelector(".context-approval .context-receipt")?.textContent.includes("Disclosure allowed")')
+            assert.equal(await read('document.querySelector(".context-approval .context-exact-message").textContent'), exact)
+            await click(button(page, 'Discard draft…'))
+            await click(button(page, 'Discard local draft'))
+            await until('document.querySelector(".context-approval select").value === ""')
+          }
           await bothThemes('context-approval', '.context-approval')
           await read('document.querySelector(".context-approval select").focus()')
           for (const type of ['keyDown', 'char', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: type === 'char' ? 's' : 'S' })
@@ -495,7 +503,7 @@ app.whenReady().then(async () => {
           await click(button(page, 'Browse messages'))
           await click('[data-original="8"]')
           await click('.context-approval textarea')
-          await win.webContents.insertText('The release notes are in the project folder. Screenshot review is scheduled for this afternoon.')
+          await win.webContents.insertText(exact)
           await read('document.querySelector(".context-approval").scrollIntoView({block:"center"})')
           await capture('context-disclose-' + suffix)
           await click(button(page, 'Allow disclosure'))

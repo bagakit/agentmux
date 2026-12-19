@@ -757,15 +757,15 @@ function batchHookFixture(rows: AutomationHook[]) {
   let concurrent = 0, peak = 0
   const call = vi.spyOn(api.automation, 'call').mockImplementation(async (method, input) => {
     if (!('subscriptionId' in input)) return { hooks: rows, next: null }
-    const row = rows.find(item => item.subscriptionId === input.subscriptionId)!
+    const row = rows.find(item => item.subscriptionId === input.subscriptionId)
     if (method === 'automation.hooks') {
       concurrent++
       peak = Math.max(peak, concurrent)
       await Promise.resolve()
       concurrent--
-      return { hooks: [row], next: null }
+      return { hooks: row ? [row] : [], next: null }
     }
-    if (method !== 'automation.hook' || !('rule' in input) || !input.rule) throw Error('Unexpected write')
+    if (!row || method !== 'automation.hook' || !('rule' in input) || !input.rule) throw Error('Unexpected write')
     return { ...row, rules: [{ ...input.rule, revision: 1, enabled: true }] }
   })
   return { call, peakReads: () => peak }
@@ -818,7 +818,42 @@ it('names only selected hooks without text and lets users verify access before e
   expect(grants).not.toHaveBeenCalled()
 })
 
-it.each([false, true])('refreshes the open batch with the Hooks page without another read per source (late recheck: %s)', async late => {
+it('keeps a batch editable after two grants become one, without adding a replacement or resetting exclusions', async () => {
+  const rows: AutomationHook[] = [0, 1].map(index => ({
+    ...source, subscriptionId: 'grant-' + index, source: { ...source.source, channelId: 'room-' + index }, context: live, rules: []
+  }))
+  const { call } = batchHookFixture(rows)
+  await open()
+  await click('Set up multiple hooks')
+  await field('Batch event', 'group')
+  await field('Batch destination', 'hits')
+  await field('Batch prompt', 'Keep this selection')
+  await action('Include room-1 · user-a')
+  const batch = () => pane().querySelector('.hook-batch')!
+  const prompt = () => batch().querySelector<HTMLTextAreaElement>('[aria-label="Batch prompt"]')!
+  const editor = prompt()
+  const removed = rows.shift()!
+  await click('Refresh')
+  expect(prompt()).toBe(editor)
+  expect(batch().textContent).toContain('Enable 0 hooks')
+  await click('Close')
+  await click('Continue hook setup')
+  expect(prompt().value).toBe('Keep this selection')
+  expect(batch().textContent).toContain('Grant unavailable')
+  rows.push({ ...removed, subscriptionId: 'replacement' })
+  await click('Refresh')
+  expect(batch().querySelector<HTMLSelectElement>('[aria-label="Batch event"]')?.value).toBe('group')
+  expect(batch().querySelector<HTMLSelectElement>('[aria-label="Batch destination"]')?.value).toBe('hits')
+  expect(batch().querySelector<HTMLInputElement>('[aria-label="Include room-0 · user-a"]')?.disabled).toBe(true)
+  expect(batch().querySelector<HTMLInputElement>('[aria-label="Include room-1 · user-a"]')?.checked).toBe(false)
+  await action('Include room-1 · user-a')
+  await click('Enable 1 hook')
+  expect(call.mock.calls.filter(([method]) => method === 'automation.hook')).toMatchObject([
+    ['automation.hook', { subscriptionId: 'grant-1', expectedContext: live, rule: { event: 'group', access: 'hits', prompt: 'Keep this selection' } }]
+  ])
+})
+
+it.each(['settled', 'late recheck', 'late list'])('keeps the newer batch review without another page of targeted reads (%s)', async order => {
   const rows: AutomationHook[] = [0, 1, 2].map(index => ({
     ...source, subscriptionId: 'grant-' + index, source: { ...source.source, channelId: 'room-' + index },
     context: live, rules: []
@@ -834,20 +869,25 @@ it.each([false, true])('refreshes the open batch with the Hooks page without ano
 
   const original = rows[0]!
   let finish!: () => void
-  if (late) {
-    call.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ hooks: [original], next: null }) }))
-    await click('Recheck')
-    expect(batch().textContent).toContain('Checking…')
+  if (order !== 'settled') {
+    const hooks = order === 'late list' ? [...rows] : [original]
+    call.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ hooks, next: null }) }))
+    await click(order === 'late list' ? 'Refresh' : 'Recheck')
+    if (order === 'late recheck') expect(batch().textContent).toContain('Checking…')
   }
   rows[0] = { ...original, context: { ...live, receiving: false } }
   const reads = call.mock.calls.length
-  await click('Refresh')
+  await click(order === 'late list' ? 'Recheck' : 'Refresh')
   expect(pane().querySelector('.hook-source')?.textContent).toContain('Receiving off')
-  if (late) await act(async () => finish())
+  if (order !== 'settled') await act(async () => finish())
+  expect(pane().querySelector('.hook-source')?.textContent).toContain('Receiving off')
   expect(batch().textContent).toContain('Receiving off')
   expect(batch().textContent).toContain('Enable 1 hook')
   expect(batch().querySelector<HTMLTextAreaElement>('[aria-label="Batch prompt"]')?.value).toBe('Only confirmed changes')
-  expect(call.mock.calls.slice(reads)).toEqual([['automation.hooks', { target: call.mock.calls[0]![1].target }]])
+  const { target } = call.mock.calls[0]![1]
+  expect(call.mock.calls.slice(reads)).toEqual(order === 'late list'
+    ? rows.map(({ subscriptionId }) => ['automation.hooks', { target, subscriptionId }])
+    : [['automation.hooks', { target }]])
   await click('Enable 1 hook')
   expect(call.mock.calls.filter(([method]) => method === 'automation.hook')).toMatchObject([
     ['automation.hook', { subscriptionId: 'grant-1', expectedContext: live, rule: { prompt: 'Only confirmed changes' } }]
@@ -929,4 +969,29 @@ it('reserves queued hooks across Home switches until all five original requests 
     expect(input).toMatchObject({ target, rule: { prompt: 'Keep these together', revision: 0 } })
   expect(pane().querySelector<HTMLFieldSetElement>('.hook-batch fieldset')?.disabled).toBe(false)
   expect(pane().querySelector('.hook-batch')?.textContent).toContain('Enable 0 hooks')
+})
+
+it('does not restore an unavailable grant when a previous list arrives after the targeted recheck', async () => {
+  const rows: AutomationHook[] = [0, 1].map(index => ({
+    ...source, subscriptionId: 'grant-' + index, source: { ...source.source, channelId: 'room-' + index }, context: live, rules: []
+  }))
+  const { call } = batchHookFixture(rows)
+  await open()
+  await click('Set up multiple hooks')
+  await field('Batch event', 'group')
+  await field('Batch prompt', 'Review remaining grants')
+  const hooks = [...rows]
+  let finish!: () => void
+  call.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ hooks, next: null }) }))
+  await click('Refresh')
+  rows.shift()
+  await click('Recheck')
+  await act(async () => finish())
+  expect(pane().querySelector('.hook-batch')?.textContent).toContain('Grant unavailable')
+  expect(pane().querySelectorAll('.hook-source')).toHaveLength(1)
+  expect(pane().querySelector('.hook-source')?.textContent).toContain('room-1')
+  await click('Enable 1 hook')
+  expect(call.mock.calls.filter(([method]) => method === 'automation.hook')).toMatchObject([
+    ['automation.hook', { subscriptionId: 'grant-1', expectedContext: live }]
+  ])
 })
