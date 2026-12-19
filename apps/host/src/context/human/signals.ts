@@ -13,20 +13,35 @@ export const topic = "CASE WHEN json_valid(data) THEN coalesce(json_extract(data
 export const parentId = "CASE WHEN json_valid(data) THEN json_extract(data,'$.parentId') END"
 
 const replyIndexes = [
-  { table: 'signals', name: 'by_channel_parent', attempted: new WeakSet<DatabaseSync>() },
-  { table: 'personal_signals', name: 'by_personal_parent', attempted: new WeakSet<DatabaseSync>() }
-]
+  { table: 'signals', name: 'by_channel_parent', time: 'by_channel_at' },
+  { table: 'personal_signals', name: 'by_personal_parent', time: 'by_personal_at' }
+] as const
 
-export function ensureReplyIndexes(db: DatabaseSync, includePersonal: boolean) {
-  for (const { table, name, attempted } of replyIndexes) {
-    if (attempted.has(db) || table === 'personal_signals' && !includePersonal) continue
-    attempted.add(db)
-    const inTransaction = db.isTransaction
-    try {
+export function replyTables(db: DatabaseSync, includePersonal: boolean) {
+  return replyIndexes.slice(0, includePersonal ? 2 : 1).map(index => ({
+    ...index, indexed: db.prepare(`PRAGMA index_list(${index.table})`).all().some(row => row.name === index.name)
+  }))
+}
+
+export function prepareReplyIndexes(db: DatabaseSync, key: string, withinQuota: () => boolean) {
+  if (db.isTransaction) return
+  try {
+    const missing = replyTables(db, true).filter(index => !index.indexed)
+    if (!missing.length) return
+    const grant = db.prepare(`SELECT MAX(json_type(s.grant_json,'$.scope.range') IS NOT NULL) AS archive
+      FROM subscriptions s LEFT JOIN context_delivery d ON d.subscription=s.id
+      WHERE s.source=? AND s.active=1 AND coalesce(d.receiving,1)=1
+        AND coalesce(json_extract(s.grant_json,'$.scope.read'),'full')='full'`).get(key)
+    if (grant?.archive == null) return
+    for (const { table, name } of missing) {
+      if (table === 'personal_signals' && !grant.archive) continue
+      if (!withinQuota()) return
+      db.exec('BEGIN IMMEDIATE')
       db.exec(`CREATE INDEX IF NOT EXISTS ${name} ON ${table}(source,${parentId},${savedTime}) WHERE ${parentId} IS NOT NULL`)
-    } catch (error) {
-      if (inTransaction && !db.isTransaction) throw error
+      db.exec(withinQuota() ? 'COMMIT' : 'ROLLBACK')
     }
+  } catch {
+    if (db.isTransaction) db.exec('ROLLBACK')
   }
 }
 

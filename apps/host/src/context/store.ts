@@ -16,7 +16,7 @@ import { PersonalPeople } from './human/people.js'
 import { PersonalImagePreviews } from './human/image-previews.js'
 import { ConversationAvatars } from './human/conversation-avatars.js'
 import { sourceConflict, sourceKey, personalSchema, PersonalSources, type Collection } from './human/sources.js'
-import { appendSignals, personalSignal, publicSignal, signalSchema, visibility, visibleSequence, historyPage } from './human/signals.js'
+import { appendSignals, personalSignal, prepareReplyIndexes, publicSignal, signalSchema, visibility, visibleSequence, historyPage } from './human/signals.js'
 
 type TopicRequest = { source: ContextSource; anchor: number; expectedRevision: string }
 type Project = (adapterId: string, event: ContextSignal) => ContextMessagePart[] | undefined
@@ -214,6 +214,27 @@ export class ContextStore {
     this.db.exec('VACUUM')
     return { before, after: this.inspectStorage() }
   }
+  // Accelerate reverse references only after the original write has committed.
+  // Failure leaves the bounded reader available until a later write can retry.
+  private replyIndexRoom = 0
+  private prepareReplies(key: string) {
+    const db = this.db, quota = this.quotaBytes
+    let available = 0
+    prepareReplyIndexes(db, key, () => {
+      if (quota === undefined) return true
+      const { pages, size, free } = db.prepare(`SELECT page_count AS pages, page_size AS size, freelist_count AS free
+        FROM pragma_page_count, pragma_page_size, pragma_freelist_count`).get()!
+      const bytes = Number(pages) * Number(size)
+      if (db.isTransaction) {
+        // Repeating a rolled-back build on every page would scan the archive
+        // again with no prospect of fitting. Retry when room actually returns.
+        if (bytes > quota) this.replyIndexRoom = available + bytes - quota
+        return bytes <= quota
+      }
+      available = quota - bytes + Number(free) * Number(size)
+      return bytes <= quota && available >= Math.max(Number(size), this.replyIndexRoom)
+    })
+  }
   grant({ expectedRetention, ...input }: Grant, mote: string) {
     const source = sourceKey(input.source), target = targetKey(input.target)
     const created = this.transaction(db => {
@@ -235,7 +256,10 @@ export class ContextStore {
       if (input.receiving === false) db.prepare('INSERT INTO context_delivery VALUES (?,0,0)').run(input.subscriptionId)
       return true
     })
-    if (created) this.changes.grant('subscription', input)
+    if (created) {
+      if (input.receiving !== false && (!input.scope || input.scope.read === 'full')) this.prepareReplies(source)
+      this.changes.grant('subscription', input)
+    }
     return this.get(input.subscriptionId).subscription
   }
   delivery({target,subscriptionId,receiving,expectedRevision}: UserContextParamsMap['context.delivery'], mote?: string) {
@@ -257,6 +281,7 @@ export class ContextStore {
       changed = true
       return saved
     })
+    if (changed && receiving && (!result.scope || result.scope.read === 'full')) this.prepareReplies(sourceKey(result.source))
     if (changed) this.changes.grant('subscription', result)
     if (cancelled) this.changes.grant('activity', result)
     return result
@@ -393,6 +418,7 @@ export class ContextStore {
         return { ...this.sources.info(access.source), page: { received: page.events.length, written } }
       }
     })
+    if (page.events.length) this.prepareReplies(key)
     this.changes.publish({ kind: 'collection', source: access.source })
     return saved
   }
@@ -487,6 +513,7 @@ export class ContextStore {
       return { ...this.sources.info(request.source),
         topicPage: { anchor: request.anchor, received: page.events.length, written, more: page.more } }
     })
+    if (result?.topicPage.written) this.prepareReplies(sourceKey(request.source))
     if (result?.topicPage.written || withdrawn) this.changes.publish({ kind: 'collection', source: request.source })
     // Preserve eligible retractions from the same page even when quota denied the rest.
     if (!result) throw new AgentMuxError(contextQuotaIssue, 'CONTROL_UNAVAILABLE')

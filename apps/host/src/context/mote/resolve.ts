@@ -1,7 +1,8 @@
+import { hash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { readContextContent } from '@agentmux/client-ui/agent-markdown'
 import type { ContextMessagePart, ContextRange, ContextResolution, ContextSignal, ContextSubscription } from '@agentmux/core'
-import { ensureReplyIndexes, parentId, preview, previewText, publicSignal, savedTime, signalReader, textPrefix,
+import { parentId, preview, previewText, publicSignal, replyTables, savedTime, signalReader, textPrefix,
   topic, visibility, type SignalRead } from '../human/signals.js'
 import { sourceKey } from '../human/sources.js'
 import { denied } from '../store.js'
@@ -9,6 +10,7 @@ import { denied } from '../store.js'
 type Item = ContextResolution['items'][number]
 type Project = (adapterId: string, event: ContextSignal) => ContextMessagePart[] | undefined
 const maxItems = 5
+const replyProbeLimit = 20
 
 export function contextPreview(resolution: ContextResolution, original: ContextSignal & { sequence: number; truncated: boolean }) {
   const { id, kind, at, senderId, sequence, deleted, retained } = original
@@ -47,29 +49,63 @@ function projector(adapterId: string, read: ContextResolution['read'], project: 
   }
 }
 
-type Link = { field: typeof parentId | typeof topic; id: string }
+type Link = { field: typeof parentId | typeof topic; id: string; probe?: ContextResolution }
 
 function nearby(db: DatabaseSync, key: string, table: string, range: ContextRange | undefined, anchor: Item, link?: Link) {
-  const select = `SELECT seq,${savedTime} AS at FROM ${table} WHERE source=?` + (link ? ` AND ${link.field}=?` : '')
-  const args = link ? [key, link.id] : [key]
+  const match = link?.probe ? `,${link.field}=? AS matches` : ''
+  const select = `SELECT seq,${savedTime} AS at${match} FROM ${table} WHERE source=?` +
+    (link && !link.probe ? ` AND ${link.field}=?` : '')
+  const args = !link ? [key] : link.probe ? [link.id, key] : [key, link.id]
+  const limit = link?.probe ? replyProbeLimit + 1 : maxItems - 1
   function side(order: 'ASC' | 'DESC') {
     const newer = order === 'ASC'
     const op = newer ? '>' : '<'
-    const tied = db.prepare(`${select} AND ${savedTime}=? AND seq${op}? ORDER BY seq ${order} LIMIT ?`)
-      .all(...args, anchor.at, anchor.sequence, maxItems - 1)
-    const left = maxItems - 1 - tied.length
-    if (!left) return tied
-    const edge = range ? ` AND ${savedTime}${newer ? '<' : '>='}?` : ''
-    const bound = range ? [newer ? range.to : range.from] : []
-    return tied.concat(db.prepare(`${select} AND ${savedTime}${op}?${edge} ORDER BY at ${order},seq ${order} LIMIT ?`)
-      .all(...args, anchor.at, ...bound, left))
+    const rows = db.prepare(`${select} AND ${savedTime}=? AND seq${op}? ORDER BY seq ${order} LIMIT ?`)
+      .all(...args, anchor.at, anchor.sequence, limit)
+    const left = limit - rows.length
+    if (left) {
+      const edge = range ? ` AND ${savedTime}${newer ? '<' : '>='}?` : ''
+      const bound = range ? [newer ? range.to : range.from] : []
+      rows.push(...db.prepare(`${select} AND ${savedTime}${op}?${edge} ORDER BY at ${order},seq ${order} LIMIT ?`)
+        .all(...args, anchor.at, ...bound, left))
+    }
+    if (!link?.probe) return rows
+    if (rows.length > replyProbeLimit) {
+      link.probe.incomplete = true
+      rows.pop()
+    }
+    return rows.filter(row => row.matches === 1)
   }
-  return side('DESC').concat(side('ASC')).sort((left, right) =>
-    Math.abs(Number(left.at) - anchor.at) - Math.abs(Number(right.at) - anchor.at))
+  return { older: side('DESC'), newer: side('ASC') }
 }
 
-export function resolveContext(db: DatabaseSync, subscription: Pick<ContextSubscription, 'subscriptionId' | 'source' | 'scope'>,
-  sequence: number, project: Project): ContextResolution {
+type Grant = Pick<ContextSubscription, 'subscriptionId' | 'source' | 'scope'>
+
+// The receipt outlives the read transaction while Main is requalified. Keep
+// only a digest per distinct original, never a second copy of its raw body.
+export function resolutionWitness(subscription: Grant) {
+  const versions = new Map<number, string>()
+  const { source, scope } = subscription
+  const key = sourceKey(source)
+  const stamp = (data: string, withheld: boolean) => hash('sha256', (withheld ? '1' : '0') + data)
+  return {
+    record(sequence: number, data: string, withheld: boolean) {
+      if (!versions.has(sequence)) versions.set(sequence, stamp(data,withheld))
+    },
+    check(db: DatabaseSync) {
+      const { table, condition, args } = visibility(scope)
+      const current = db.prepare(`SELECT seq,data FROM ${table} WHERE source=? AND seq=?${condition}`)
+      const decode = signalReader(db,key,scope?.read ?? 'full')
+      for (const [sequence, version] of versions) {
+        const row = current.get(key,sequence,...args)
+        if (!row || stamp(String(row.data),scope?.read === 'summary' && decode(row).withheld) !== version) denied()
+      }
+    }
+  }
+}
+
+export function resolveContext(db: DatabaseSync, subscription: Grant, sequence: number,
+  project: Project, witness?: ReturnType<typeof resolutionWitness>): ContextResolution {
   const { source, subscriptionId, scope } = subscription
   const key = sourceKey(source)
   const read = scope?.read ?? 'full'
@@ -78,7 +114,12 @@ export function resolveContext(db: DatabaseSync, subscription: Pick<ContextSubsc
   const current = db.prepare(select + ' AND seq=?')
   const row = current.get(key, ...args, sequence)
   if (!row) denied()
-  const decode = signalReader(db, key, read)
+  const readRow = signalReader(db, key, read)
+  const decode = (row: Parameters<typeof readRow>[0]) => {
+    const signal = readRow(row)
+    witness?.record(Number(row.seq),String(row.data),signal.withheld)
+    return signal
+  }
   const describe = projector(source.adapterId, read, project)
   const signal = decode(row)
   const anchor = describe(signal, sequence, 'anchor')
@@ -103,19 +144,34 @@ export function resolveContext(db: DatabaseSync, subscription: Pick<ContextSubsc
   const thread = event.threadId ?? parentThread
   if (thread !== event.parentId) reference(thread, 'root')
 
-  function addNearby(link?: Link) {
-    for (const candidate of nearby(db, key, table, scope?.range, anchor, link)) {
+  function addNearby(windows: ReturnType<typeof nearby>[], relation: 'topic' | 'neighbor') {
+    const older = windows.flatMap(window => window.older)
+    const newer = windows.flatMap(window => window.newer)
+    if (windows.length > 1) {
+      older.sort((left, right) => Number(right.at) - Number(left.at) || Number(right.seq) - Number(left.seq))
+      newer.sort((left, right) => Number(left.at) - Number(right.at) || Number(left.seq) - Number(right.seq))
+    }
+    const candidates = older.concat(newer).sort((left, right) =>
+      Math.abs(Number(left.at) - anchor.at) - Math.abs(Number(right.at) - anchor.at))
+    for (const candidate of candidates) {
       const next = Number(candidate.seq)
       if (items.some(item => item.sequence === next)) continue
       const row = current.get(key, ...args, next)
       if (!row) denied()
-      items.push(describe(decode(row), next, link ? 'topic' : 'neighbor'))
+      items.push(describe(decode(row), next, relation))
       if (items.length === maxItems) break
     }
   }
-  ensureReplyIndexes(db, !!scope?.range)
-  addNearby({ field: parentId, id: event.id })
-  if (items.length < maxItems) addNearby({ field: topic, id: thread ?? event.parentId ?? event.id })
-  if (items.length === 1 && !event.parentId && !event.threadId) addNearby()
+  const replies = replyTables(db, !!scope?.range).map(index =>
+    nearby(db, key, `${index.table} INDEXED BY ${index.indexed ? index.name : index.time}`, scope?.range, anchor,
+      { field: parentId, id: event.id, ...(!index.indexed && { probe: result }) }))
+  addNearby(replies, 'topic')
+  if (items.length < maxItems) {
+    const id = thread ?? event.parentId ?? event.id
+    addNearby([nearby(db, key, table, scope?.range, anchor, { field: topic, id })], 'topic')
+  }
+  if (items.length === 1 && !result.incomplete && !event.parentId && !event.threadId) {
+    addNearby([nearby(db, key, table, scope?.range, anchor)], 'neighbor')
+  }
   return result
 }
