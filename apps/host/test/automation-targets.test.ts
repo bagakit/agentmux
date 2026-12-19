@@ -99,21 +99,22 @@ it.each(['absent', 'earlier'] as const)('keeps a workspace schedule on its %s in
   } finally { await owner.close() }
 })
 
-it.each(['confirmed', 'unobserved', 'rolled-back', 'missing-key'] as const)('recovers the original Thread key after independent journal loss (%s)', async mode => {
+it.each(['confirmed', 'unobserved', 'rolled-back', 'missing-key', 'unreadable'] as const)('recovers the original Thread key after independent journal loss (%s)', async mode => {
   const owner = await scheduledAgent()
   try {
     const { fixture, manager, create, threadsPath, rpc } = owner
     const { loopId, nextCheckAt } = await create('retained')
     const key = { kind: 'prompt', agentSessionId: 'worker', expectedRun: { runId: 'run-worker' },
       submissionId: moteScheduleInputOperationId(loopId, nextCheckAt) } as const
+    const confirmed = mode === 'confirmed' || mode === 'unreadable'
     const original = fixture.client.submitAgentPrompt.bind(fixture.client)
     const submit = vi.spyOn(fixture.client, 'submitAgentPrompt').mockImplementationOnce(async (input, context) => {
-      if (mode === 'confirmed') await original(input, context)
+      if (confirmed) await original(input, context)
       throw Error('Original receipt unavailable')
     })
     await manager.check(nextCheckAt, loopId)
     expect(submit).toHaveBeenCalledOnce()
-    if (mode === 'confirmed') await vi.waitFor(async () =>
+    if (confirmed) await vi.waitFor(async () =>
       expect(await fixture.client.inspectAgentInput({ key })).toMatchObject({ status: 'terminal-confirmed' }))
     const inspection = await rpc.call('schedule.inspect', { scheduleId: loopId })
     const held = inspection.schedule!
@@ -134,9 +135,10 @@ it.each(['confirmed', 'unobserved', 'rolled-back', 'missing-key'] as const)('rec
       try { database.prepare("UPDATE arrangements SET body=json_remove(body,'$.pendingCompletion.threadInput') WHERE id=?").run(loopId) }
       finally { database.close() }
     }
-    if (mode === 'rolled-back') {
+    if (mode === 'rolled-back' || mode === 'unreadable') {
       const database = new DatabaseSync(threadsPath)
-      try { database.exec("UPDATE inputs SET body=json_remove(body,'$.submission')") }
+      try { database.exec(mode === 'unreadable' ? 'ALTER TABLE inputs RENAME COLUMN body TO unavailable'
+        : "UPDATE inputs SET body=json_remove(body,'$.submission')") }
       finally { database.close() }
     } else await rm(threadsPath)
     const old = (await fixture.store.readMetadata('worker'))!
@@ -160,8 +162,8 @@ it.each(['confirmed', 'unobserved', 'rolled-back', 'missing-key'] as const)('rec
       }
       expect(reads).toHaveBeenCalled()
       for (const [selector] of reads.mock.calls) expect(selector).toEqual({ key })
-      expect(fixture.inner.kernel.input).toHaveBeenCalledTimes(mode === 'confirmed' ? 1 : 0)
-      expect(reopened.inspectLoop(loopId)).toMatchObject(mode === 'confirmed'
+      expect(fixture.inner.kernel.input).toHaveBeenCalledTimes(confirmed ? 1 : 0)
+      expect(reopened.inspectLoop(loopId)).toMatchObject(confirmed
         ? { lastOutcome: 'sent', lastMotePublication: { messageId: key.submissionId, runId: key.expectedRun.runId } }
         : { lastOutcome: 'unknown', pendingCompletion: { threadInput: key } })
     } finally { await reopened.stop() }
@@ -1052,13 +1054,20 @@ it('manages ordinary Progress by its Agent before the successor runs a tick', as
 })
 
 it.each(['worker', 'successor', 'other-run'].flatMap(recipient =>
-  ['identity', 'creation', 'bound'].map(stage => ({ recipient, stage }))))(
+  ['identity', 'creation', 'bound', 'run-change'].map(stage => ({ recipient, stage }))))(
   'yields ordinary Progress only on its receiving Run ($recipient during $stage)', async ({ recipient, stage }) => {
     const fixture = await rpcOwnerFixture(['worker', 'successor'])
     const store = new ContinuousProgressLoopStore(join(fixture.root, 'progress.json'))
     const target = { hostId: 'local', agentSessionId: 'worker', providerId: 'codex', workspacePath: fixture.root }
     const tick = vi.fn(async () => 'sent' as const)
     const manager = new ContinuousProgressLoopManager(store, tick, () => 1, async (loop, tickId, now) => {
+      if (stage === 'run-change' && !interrupt.mock.calls.length) {
+        const previous = (await fixture.store.readMetadata(loop.agentSessionId))!
+        await fixture.store.compareAndSwap(previous, { ...previous, run: { runId: 'next-run' },
+          retiredRuns: [previous.run], updatedAt: previous.updatedAt + 1 })
+        await fixture.inner.registry.load('local')
+        await interrupt()
+      }
       const session = fixture.client.agentSession(loop.agentSessionId)
       const status = { state: 'done' as const, source: 'native-hook' as const, observedAt: 1 }
       if (stage === 'bound' && !interrupt.mock.calls.length) await interrupt()
@@ -1070,10 +1079,10 @@ it.each(['worker', 'successor', 'other-run'].flatMap(recipient =>
     const pause = createGoalAutomationPause({ ownerInstanceId: () => 'owner', client: fixture.client, progress: manager, cancel: vi.fn() })
     const interrupt = vi.fn(async () => {
       if (recipient === 'other-run') {
-        manager.cancelTarget({ hostId: 'local', agentSessionId: 'successor' }, { runId: 'unrelated' })
+        manager.cancelTarget({ hostId: 'local', agentSessionId: 'successor' }, { runId: stage === 'run-change' ? 'run-successor' : 'unrelated' })
         return
       }
-      const result = await pause.pause({ agentSessionId: recipient, expectedRun: { runId: 'run-' + recipient },
+      const result = await pause.pause({ agentSessionId: recipient, expectedRun: fixture.client.agentSession(recipient).run,
         operationId: 'manual', ownerInstanceId: 'owner' }, { principal: { kind: 'user', id: 'human' } })
       expect(result.receipt?.status).toBe('confirmed')
     })
@@ -1112,6 +1121,9 @@ it.each(['worker', 'successor', 'other-run'].flatMap(recipient =>
       }
       expect(tick).toHaveBeenCalledOnce()
       expect(tick.mock.calls[0]?.at(0)).toMatchObject({ agentSessionId: 'successor', targetAgentId: agentId })
+      if (stage === 'run-change') expect(tick.mock.calls[0]?.at(0)).toMatchObject({
+        pendingCompletion: { condition: { expectedRun: { runId: 'next-run' } } }
+      })
     } finally { await manager.stop(); await fixture.close() }
   })
 
