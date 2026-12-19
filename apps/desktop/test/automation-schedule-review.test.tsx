@@ -484,7 +484,7 @@ it('rechecks a stale control revision and lets the user explicitly act on the ne
   expect(element(toggle).textContent).toBe('Resume')
 })
 
-it.each(['before back', 'after back', 'lost reply', 'manual check', 'conflict'])('refreshes only the schedule owner on confirmed pause %s', async order => {
+it.each(['before back', 'after back', 'lost reply', 'manual check', 'conflict', 'late inspection'])('refreshes only the schedule owner on confirmed pause %s', async order => {
   const schedule = { ...saved({ target, everyMs: 300000, prompt: message, operationId: 'creation' }).schedule, targetAgentId: 'durable' }
   const peer = { id: 'peer', kind: 'ssh' as const, hostname: 'remote', label: 'Remote' }
   useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, peer] },
@@ -528,9 +528,30 @@ it.each(['before back', 'after back', 'lost reply', 'manual check', 'conflict'])
   await click('.schedule-arrangement__toggle')
   expect(pause).toHaveBeenCalledOnce()
   const back = () => click('.automation-window__target header button')
-  if (order !== 'before back') await back()
   const key = 'schedule-operation:' + JSON.stringify([schedule.hostId, schedule.loopId])
   const pending = () => useLauncherState.getState().drafts[key]?.schedule?.pending
+  if (order === 'late inspection') {
+    await act(async () => reply.reject(Error('unconfirmed')))
+    const { operationId, expectedRevision } = pause.mock.calls[0]![0]
+    const inspection = deferred<void>()
+    vi.mocked(api.schedule.inspect).mockImplementationOnce(async () => {
+      await inspection.promise
+      current = { ...schedule, revision: 2, status: 'paused', lastMutation: { operationId, action: 'pause', expectedRevision } }
+      return receipt(current)
+    })
+    const check = [...document.querySelectorAll('button')].find(button => button.textContent === 'Check original operation')
+    await act(async () => check!.click())
+    expect(api.schedule.inspect).toHaveBeenLastCalledWith({ operationId })
+    await back()
+    expect(element('.aw-detail section').textContent).toContain('Enabled')
+    await act(async () => inspection.resolve())
+    expect(element('.aw-detail section').textContent).toContain('Paused')
+    expect(list.mock.calls.map(([host]) => host)).toEqual(['local', 'peer', 'local'])
+    expect(pending()?.params.operationId).toBe(operationId)
+    expect(pause).toHaveBeenCalledOnce()
+    return
+  }
+  if (order !== 'before back') await back()
   await act(async () => { if (order === 'lost reply') reply.reject(Error('unconfirmed')); else reply.resolve() })
   if (order === 'before back') await back()
   expect(element('.aw-detail section').textContent).toContain(order === 'lost reply' ? 'Enabled' : 'Paused')
