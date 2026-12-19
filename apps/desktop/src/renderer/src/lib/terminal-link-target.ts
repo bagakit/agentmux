@@ -2,9 +2,8 @@ import { parseHttpLinkUrl } from '@agentmux/client-ui/link-url'
 import { classifyMarkdownLinkHref } from '@agentmux/client-ui/markdown-file-reference'
 import {
   decodeTerminalFileUriPath, detectTerminalPathLinks, isSystemArtifactPath, resolveWorkspaceRelativePath,
-  terminalUriTokens, type TerminalPathLink
+  terminalHttpLinkText, terminalUriTokens, trimTerminalUriPunctuation, type TerminalPathLink
 } from '@agentmux/client-ui/terminal-path-link'
-import { terminalHttpLinkText, trimTerminalUriPunctuation } from './terminal-http-link'
 
 type RegisteredWorkspace = NonNullable<TerminalPathLink['workspace']>
 type WorkspaceRegistration = RegisteredWorkspace & { hostId: string }
