@@ -60,13 +60,17 @@ async function withDirectoryCLI(verify: (read: ReadDirectory) => Promise<void>) 
 
 it('shares pin, recent task activity, exact name and excerpt ordering with the actual Focus CLI over the original Desktop owner', async () => {
   const at = roster()
+  useAppStore.setState({ sessionNameMetadata: sessionNames.sessionNameMetadataRecord([
+    { ...retained('older', at), retainedTaskCompletedAt: at - 1000 }
+  ]) })
   const before = useAppStore.getState()
   const history = vi.spyOn(api.sessions, 'historyPage')
   await withDirectoryCLI(async run => {
     const result = await run()
     expect(result.items.map(item => item.agentSessionId)).toEqual(['pinned', 'older', 'exact'])
-    expect(result.items[0]).toMatchObject({ pinned: true, priority: 0, lastActivityAt: null, recap: null })
-    expect(result.items[1]).toMatchObject({ pinned: false, priority: 1, hostId: 'local', lastActivityAt: at, recap: 'Original short reply', reference: 'amux://agent/older' })
+    expect(result.items[0]).toMatchObject({ pinned: true, priority: 0, lastActivityAt: null, lastCompletedAt: null, recap: null })
+    expect(result.items[1]).toMatchObject({ pinned: false, priority: 1, hostId: 'local', lastActivityAt: at,
+      lastCompletedAt: at - 1000, recap: 'Original short reply', reference: 'amux://agent/older' })
     expect(result.coverage).toMatchObject({ complete: true, total: 3, returned: 3 })
     const found = await run('--query', 'read', '--limit', '1')
     expect(found.items.map(item => item.agentSessionId)).toEqual(['exact'])
@@ -168,7 +172,7 @@ it('preserves both Host owners of the same SID and scopes recap and recency to t
   expect(() => parseFocusParams('focus.agents', { scope: 'another' })).toThrow()
   const source = { rendererId: 'r', clientId: 'c', documentGeneration: 1 }
   const wire = { presentationSessionId: 'p', agentSessionId: 'same', hostId: 'local', runtimeId: null, name: 'Editor', hostLabel: 'Host',
-    projectName: 'Project', workspacePath: 'repo', priority: 1, pinned: false, lastActivityAt: null, recap: null, reference: 'amux://agent/other' }
+    projectName: 'Project', workspacePath: 'repo', priority: 1, pinned: false, lastActivityAt: null, lastCompletedAt: null, recap: null, reference: 'amux://agent/other' }
   expect(() => parseFocusResult('focus.agents', { schemaVersion: 1, source, readAt: at, status: 'observed', items: [wire], nextCursor: null,
     coverage: { complete: true, total: 1, selected: 1, returned: 1, sourceStatuses: [] }, issues: [] })).toThrow()
 })
