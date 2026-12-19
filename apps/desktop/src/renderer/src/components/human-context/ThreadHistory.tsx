@@ -63,7 +63,7 @@ export function ThreadHistory({ item, lookup, selected, canBrowse, stop, refresh
   item:HumanSource;lookup:Topic;selected:string | undefined;canBrowse:boolean;stop():void;refresh():void
 }) {
   const { pageRows, current, topicId, read, reload } = lookup
-  const parent = item.canReadRichHistory === 'styled' && <ParentHistory lookup={lookup} selected={selected} refresh={refresh} />
+  const parent = item.canReadRichHistory === 'detailed' && <ParentHistory lookup={lookup} selected={selected} refresh={refresh} />
   if (!topicId || !pageRows) return parent
   const anchor = pageRows.find(row=>row.id === selected && row.threadId === topicId) ??
     pageRows.find(row=>row.threadId === topicId && !row.deleted)

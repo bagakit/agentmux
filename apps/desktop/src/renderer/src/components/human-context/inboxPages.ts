@@ -28,7 +28,7 @@ function unsupportedRead(error: unknown) {
   return !!error && typeof error === 'object' && 'code' in error && error.code === 'INVALID_CONTROL_REQUEST'
 }
 
-async function conversations(filter: { source: ContextSource; after?: never } | { after?: ContextSource; source?: never }, legacy = false, rich: DirectoryFormat = legacy ? false : 'styled'): Promise<Page<Conversation, ContextSource>> {
+async function conversations(filter: { source: ContextSource; after?: never } | { after?: ContextSource; source?: never }, legacy = false, rich: DirectoryFormat = legacy ? false : 'detailed'): Promise<Page<Conversation, ContextSource>> {
   try {
     const { sources, next } = await api.userContext.call('context.sources', {
       ...filter, previews: true, ...(rich && {rich}), ...(!legacy && { order: 'sent' as const })
@@ -36,6 +36,7 @@ async function conversations(filter: { source: ContextSource; after?: never } | 
     return { items: sources, next, legacy, directoryFormat: rich }
   } catch (error) {
     if (legacy || filter.after || !unsupportedRead(error)) throw error
+    if (rich === 'detailed') return conversations(filter, false, 'styled')
     if (rich) return conversations(filter, false, rich === 'styled')
     return conversations(filter, true)
   }
