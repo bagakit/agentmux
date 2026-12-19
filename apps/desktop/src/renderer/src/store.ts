@@ -108,8 +108,9 @@ import { restoredMoteConnectionSaveIntents, type MoteConnectionSaveIntent } from
 import { moteChatHostingKey, restoredMoteChatHosting, restoredMoteChatIntents, type MoteChatIntent } from './lib/mote-chat-intent'
 import { defaultNoteCanvasLayout, mergeNoteCanvasLayout, noteCanvasScopeKey, restoreNoteCanvasLayouts, type NoteCanvasLayout, type NoteCanvasScope } from './lib/note-canvas-state'
 import { moteThreadLaunchReceipt } from '@agentmux/core/mote-dialogue'
+import { pendingMainInputMessage } from '@agentmux/client-ui/message-delivery-presentation'
 import { needsInputReceipt, noteRecipientAdmission, observeInputReceipts } from './lib/owned-input-wait'
-import { canWakeOwnedInput, isOriginalInputWaitStopped, originalInputCanRejoin, originalInputDeliveryConfirmed, originalInputIsInspectionOnly, originalInputUnavailableImage, projectInputReceipt as retainInputReceipt } from '@agentmux/core/input-receipt-projection'
+import { canWakeOwnedInput, isOriginalInputWaitStopped, originalInputAcceptance, originalInputCanRejoin, originalInputDeliveryConfirmed, originalInputIsInspectionOnly, originalInputUnavailableImage, projectInputReceipt as retainInputReceipt, sameOriginalInputWait } from '@agentmux/core/input-receipt-projection'
 import { restoredCapsuleQuestionEditors, type CapsuleQuestionEditor } from './lib/capsule-question-editors'
 import { rejectedQuestionReply, restoredQuestionReplies, type DesktopQuestionReplies, type DesktopQuestionReplyAttempt, type DesktopQuestionDrafts } from './lib/conversation-question-intent'
 import { fileWorkbenchIdentity } from './lib/file-workbench-state'
@@ -1070,6 +1071,7 @@ export type AgentSteerQueueEntry = {
   mainThread?: true
   mainThreadTerminal?: import('@agentmux/core/mote-dialogue').MoteThreadInputSubmit['originalTerminal']
   mainThreadSetup?: import('@agentmux/core/mote-dialogue').MoteThreadSetup
+  mainThreadOwner?: { hostId: string; runtimeId: string | null }
   /** Original Core policy reply; this Query was not applied to the previous Main. */
   mainRollover?: import('@agentmux/core/mote-dialogue').MoteMainRolloverDecision
   /** Original logical-main role at explicit input; never updated from later presentation. */
@@ -1220,7 +1222,7 @@ export function agentSteerImageDraftRef(control: AgentSessionControl | undefined
 function hasOriginalStopAck(entry: AgentSteerQueueEntry) {
   const stop = entry.inputStopReceipt
   return !!stop && stop.cancelOperationId === entry.inputStopIntent?.cancelOperationId &&
-    dequal(stop.ref, entry.inputStopIntent.ref) && isOriginalInputWaitStopped(entry.inputReceipt, stop)
+    sameOriginalInputWait(stop.ref, entry.inputStopIntent.ref) && isOriginalInputWaitStopped(entry.inputReceipt, stop)
 }
 
 // A fresh Send can select a new Run of the original Agent. An already
@@ -7599,7 +7601,7 @@ function threadQueueAddress(target: MoteMainInputSelection['target']): string {
 function threadInputNeedsInspection(entry: AgentSteerQueueEntry): boolean {
   const receipt = entry.inputReceipt
   return !entry.archived && entry.inputIntakeStarted === true && (!receipt || receipt.persistence !== 'confirmed' ||
-    receipt.status === 'waiting' || receipt.status === 'unknown')
+    receipt.status === 'waiting' || receipt.status === 'unknown' || receipt.status === 'stopped')
 }
 function locateThreadInput(owner: string, entry: AgentSteerQueueEntry, offset: number): void {
   if (!entry.mainThread || !entry.moteMain?.target?.expectedResource) return
@@ -7640,10 +7642,57 @@ export function readThreadQueueEntry(queue: AgentSteerQueueEntry[] | undefined, 
   return queue?.[location.offset]
 }
 
-function mainThreadInputReceipt(result: import('@agentmux/core/mote-dialogue').MoteDialogueInputInspection, operationId: string) {
-  const key = result.recovery?.launchInput?.key ?? result.route?.key
-  return key?.kind === 'prompt' && key.submissionId === operationId && result.input &&
-    dequal(result.input.key, key) ? result.input : undefined
+type ThreadInspection = import('@agentmux/core/mote-dialogue').MoteDialogueInputInspection
+
+function mainThreadInput(result: ThreadInspection, entry: AgentSteerQueueEntry) {
+  const { route, input } = result
+  if (!route || !input) return
+  const key = result.recovery?.launchInput?.key ?? route.key
+  const owner = { hostId: route.reference.hostId, runtimeId: route.runtimeId }
+  if (route.operationId !== entry.operationId || key.kind !== 'prompt' || key.submissionId !== entry.operationId ||
+      key.agentSessionId !== route.reference.sessionId || !dequal(input.key, key) || !dequal(input.ref.key, key) ||
+      !sameOriginalInputWait(input.ref, input.control.ref) || entry.inputReceipt && !dequal(entry.inputReceipt.key, key) ||
+      entry.mainThreadOwner && !dequal(entry.mainThreadOwner, owner)) throw controlFailure(
+    'CONTROL_REQUEST_CONFLICT', '主对话回执与原消息或原执行端不匹配，请核对原消息。')
+  const control: AgentSessionControl = { kind: 'agent', hostId: owner.hostId, agentSessionId: key.agentSessionId, run: key.expectedRun }
+  return { owner, control, receipt: input }
+}
+
+function selectedThreadWait(sessionId: string, entry: AgentSteerQueueEntry, ref: AgentInputSubmissionReceipt['ref'],
+  owner: NonNullable<AgentSteerQueueEntry['mainThreadOwner']>) {
+  const live = findSteer(useAppStore.getState().agentSteerQueues[sessionId], entry.operationId)
+  if (!live?.mainThread || !live.inputIntakeStarted || live.archived || live.movedToDraft || !sameSteerIntent(live, entry) ||
+      live.mainThreadOwner && !dequal(live.mainThreadOwner, owner) || !live.inputReceipt || originalInputAcceptance(live.inputReceipt) ||
+      !sameOriginalInputWait(live.inputReceipt.ref, ref)) return
+  return live
+}
+
+function observeThreadDelivery(owner: string, entry: AgentSteerQueueEntry, result: ThreadInspection) {
+  const observed = mainThreadInput(result, entry)
+  const carried = moteThreadLaunchReceipt(result, entry.operationId, entry.text)
+  if (!observed && !carried) return
+  publishRuntimeObservation(state => {
+    const queue = state.agentSteerQueues[owner]
+    if (!queue) return state
+    const next = projectSteer(queue, entry.operationId, (current, index) => {
+      if (!current.mainThread || !sameSteerIntent(current, entry) || !threadInputNeedsInspection(current) ||
+          observed && current.mainThreadOwner && !dequal(current.mainThreadOwner, observed.owner)) return current
+      const projected = observed && retainInputReceipt(current.inputReceipt, observed.receipt)
+      const settled = !!carried || originalInputDeliveryConfirmed(projected)
+      if (!settled && dequal(projected, current.inputReceipt) && dequal(current.mainThreadOwner, observed?.owner)) return current
+      const setup = current.mainThreadSetup?.binding !== 'confirmed' && result.setup?.queryOperationId === entry.operationId
+        ? result.setup : current.mainThreadSetup
+      const { error: _error, errorCode: _code, awaitingExplicitSend: _paused, ...original } = current
+      const updated: AgentSteerQueueEntry = { ...settled ? original : current,
+        ...(observed && projected ? { inputReceipt: projected, mainThreadOwner: observed.owner } : {}),
+        ...(carried ? { resumeInputReceipt: carried } : {}), ...(setup ? { mainThreadSetup: setup } : {}),
+        status: 'deferred', ...(settled ? { archived: true } : { awaitingExplicitSend: true }) }
+      locateThreadInput(owner, updated, index)
+      return updated
+    })
+    return next === queue ? state : { agentSteerQueues: { ...state.agentSteerQueues, [owner]: next } }
+  })
+  return observed
 }
 
 /** An event or a reopened workface can request the original receipt, never a submission. */
@@ -7657,25 +7706,7 @@ function reconcileThreadDelivery(location: ThreadQueueLocation, receiptArrived =
   const { target } = entry.moteMain
   location.inspecting = true
   void api.moteDialogue.inspectInput({ target, operationId: location.operationId, thread: true }).then(result => {
-    const receipt = mainThreadInputReceipt(result, location.operationId)
-    const carried = moteThreadLaunchReceipt(result, location.operationId, entry.text)
-    if (!carried && !originalInputDeliveryConfirmed(receipt)) return
-    publishRuntimeObservation(state => {
-      const queue = state.agentSteerQueues[location.owner]
-      const current = readThreadQueueEntry(queue, location)
-      if (!queue || !current?.mainThread || !dequal(current.moteMain?.target, target) || !threadInputNeedsInspection(current)) return state
-      const projected = receipt && retainInputReceipt(current.inputReceipt, receipt)
-      if (current.text !== entry.text || !carried && !originalInputDeliveryConfirmed(projected)) return state
-      const { error: _error, errorCode: _code, awaitingExplicitSend: _paused, ...original } = current
-      const setup = original.mainThreadSetup?.binding !== 'confirmed' && result.setup?.queryOperationId === location.operationId
-        ? result.setup : original.mainThreadSetup
-      const settled = { ...original, ...(projected ? { inputReceipt: projected } : {}), ...(carried ? { resumeInputReceipt: carried } : {}),
-        archived: true as const, status: 'deferred' as const,
-        ...(setup ? { mainThreadSetup: setup } : {}) }
-      const next = projectSteer(queue, location.operationId, row => row === current ? settled : row)
-      locateThreadInput(location.owner, settled, location.offset)
-      return { agentSteerQueues: { ...state.agentSteerQueues, [location.owner]: next } }
-    })
+    observeThreadDelivery(location.owner, entry, result)
   }).catch(() => { /* Keep the pending original and its explicit inspection action. */ }).finally(() => {
     location.inspecting = false
     if (!location.receiptArrived) return
@@ -16581,7 +16612,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
   },
   async cancelAgentSteerPreparation(sessionId, operationId) {
-    const entry = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)
+    const entry = findSteer(get().agentSteerQueues[sessionId], operationId)
     if (entry && !entry.inputReceipt && get().agentSteerInFlight[sessionId] !== operationId &&
         clearAgentInputIntakeRetry(sessionId, operationId)) {
       setAuthoredWorkbench(current => ({ agentSteerQueues: { ...current.agentSteerQueues,
@@ -16591,28 +16622,54 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return true
     }
     if (entry?.inputReceipt) {
-      const control = entry.directInputControl
-      const original = entry.originalMember?.target
-      if (original ? original.agentSessionId !== entry.inputReceipt.key.agentSessionId || original.expectedRun.runId !== entry.inputReceipt.key.expectedRun.runId
-        : !control || control.agentSessionId !== entry.inputReceipt.key.agentSessionId || control.run.runId !== entry.inputReceipt.key.expectedRun.runId) return false
       const ref = entry.inputReceipt.ref
-      const previous = entry.inputStopIntent
-      const intent = previous && dequal(previous.ref, ref)
+      const thread = entry.mainThread && entry.moteMain && { target: entry.moteMain.target, operationId, thread: true as const }
+      let route: AgentSessionControl | AgentInputTarget
+      let selected = entry
+      if (entry.mainThread) {
+        if (!thread || !entry.inputIntakeStarted || entry.archived || entry.inputReceipt.status !== 'waiting') return false
+        const observed = observeThreadDelivery(sessionId, entry, await api.moteDialogue.inspectInput(thread))
+        if (!observed || observed.receipt.persistence !== 'confirmed' || !sameOriginalInputWait(observed.receipt.ref, ref)) return false
+        const live = selectedThreadWait(sessionId, entry, ref, observed.owner)
+        if (!live?.mainThreadOwner) return false
+        if (observed.receipt.status === 'stopped' || hasOriginalStopAck(live)) return true
+        if (observed.receipt.status !== 'waiting' || live.inputReceipt?.status !== 'waiting') return false
+        selected = live
+        route = observed.control
+      } else {
+        const control = entry.directInputControl
+        const original = entry.originalMember?.target
+        if (original ? original.agentSessionId !== entry.inputReceipt.key.agentSessionId || original.expectedRun.runId !== entry.inputReceipt.key.expectedRun.runId
+          : !control || control.agentSessionId !== entry.inputReceipt.key.agentSessionId || control.run.runId !== entry.inputReceipt.key.expectedRun.runId) return false
+        route = originalInputRoute(entry)
+      }
+      const previous = selected.inputStopIntent
+      const intent = previous && sameOriginalInputWait(previous.ref, ref)
         ? previous : { ref: structuredClone(ref), cancelOperationId: mintObjectId() }
-      set(current => ({ agentSteerQueues: { ...current.agentSteerQueues, [sessionId]: projectSteer(current.agentSteerQueues[sessionId] ?? [], operationId, item =>
-        item === entry ? { ...item, inputStopIntent: intent } : item) } }))
-      const stopped = await api.sessions.stopInputWaiting(originalInputRoute(entry), intent.ref, intent.cancelOperationId)
-      if (stopped.cancelOperationId !== intent.cancelOperationId || !dequal(stopped.ref, intent.ref)) {
+      if (intent !== previous) set(current => ({ agentSteerQueues: { ...current.agentSteerQueues, [sessionId]: projectSteer(current.agentSteerQueues[sessionId] ?? [], operationId, item =>
+        item === selected ? { ...item, inputStopIntent: intent } : item) } }))
+      if (thread && selected.mainThreadOwner) {
+        if (workbenchWriteFence.isOpen()) await checkpointWorkbenchUserDocument()
+          .catch(error => get().reportWorkbenchSaveFailure(error, 'local-storage'))
+        const live = selectedThreadWait(sessionId, selected, ref, selected.mainThreadOwner)
+        if (!live?.mainThreadOwner || !dequal(live.inputStopIntent, intent) || live.inputReceipt?.status !== 'waiting' || hasOriginalStopAck(live)) return false
+      }
+      const stopped = await api.sessions.stopInputWaiting(route, intent.ref, intent.cancelOperationId)
+      if (stopped.cancelOperationId !== intent.cancelOperationId || !sameOriginalInputWait(stopped.ref, intent.ref)) {
         throw controlFailure('CONTROL_REQUEST_CONFLICT', '停止回执与原等待不匹配，请核对原消息。')
       }
       // The original stop ACK is already known. A later read failure must not
       // discard it or replace that original cancellation operation with a new identity.
       set(current => ({ agentSteerQueues: { ...current.agentSteerQueues, [sessionId]: projectSteer(current.agentSteerQueues[sessionId] ?? [], operationId, item =>
-        sameSteerIntent(item, entry) && dequal(item.inputStopIntent, intent) && dequal(item.inputReceipt?.ref, intent.ref)
+        sameSteerIntent(item, selected) && dequal(item.mainThreadOwner, selected.mainThreadOwner) &&
+          dequal(item.inputStopIntent, intent) && dequal(item.inputReceipt?.ref, intent.ref)
           ? { ...item, inputStopReceipt: stopped } : item) } }))
       try {
-        const projection = await api.sessions.inspectInput(originalInputRoute(entry), entry.inputReceipt.key)
-        if (projection) observeOriginalInput(sessionId, entry, entry.inputReceipt.key, projection)
+        if (thread) observeThreadDelivery(sessionId, selected, await api.moteDialogue.inspectInput(thread))
+        else {
+          const projection = await api.sessions.inspectInput(route, entry.inputReceipt.key)
+          if (projection) observeOriginalInput(sessionId, entry, entry.inputReceipt.key, projection)
+        }
       } catch (error) { get().reportError(error) }
       return stopped.outcome === 'stopped-before-dispatch' || stopped.outcome === 'observation-stopped'
     }
@@ -16728,9 +16785,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           if (entry.mainThread && entry.moteMain) {
             const target = entry.moteMain.target
             const observation = { target, operationId: entry.operationId, thread: true as const }
+            const selection = manualSteerAttempts.get(JSON.stringify([sessionId, entry.operationId]))
+            const selectedWait = selection?.selectedInput
             const update = (patch: (item: AgentSteerQueueEntry) => AgentSteerQueueEntry) => set(current => ({
               agentSteerQueues: { ...current.agentSteerQueues, [sessionId]: projectSteer(current.agentSteerQueues[sessionId] ?? [], entry.operationId, (item, index) => {
-                if (item.operationId !== entry.operationId || !item.mainThread ||
+                if (!item.mainThread || !sameSteerIntent(item, entry) ||
                     item.archived && (originalInputDeliveryConfirmed(item.inputReceipt) || confirmedResumeInputDelivery(item.resumeInputReceipt))) return item
                 const updated = patch(item)
                 locateThreadInput(sessionId, updated, index)
@@ -16742,7 +16801,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             try {
               let result
               if (entry.inputIntakeStarted) result = await api.moteDialogue.inspectInput(observation)
-              const retryRecovery = result?.retryRecovery && drain.explicitSteers.has(entry.operationId) && !entry.movedToDraft
+              const retryRecovery = result?.retryRecovery && !entry.inputReceipt && drain.explicitSteers.has(entry.operationId) && !entry.movedToDraft
               if (!entry.inputIntakeStarted || retryRecovery) {
                 if (!entry.inputIntakeStarted) {
                   update(item => ({ ...item, inputIntakeStarted: true }))
@@ -16756,32 +16815,37 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                   ...(entry.focusTask ? { focusTask: entry.focusTask } : {}),
                   ...(entry.sourceChannel ? { sourceChannel: entry.sourceChannel } : {}) } })
               }
-              let receipt = mainThreadInputReceipt(result!, entry.operationId)
+              const observed = mainThreadInput(result!, entry)
+              let receipt = observed?.receipt
               const carried = moteThreadLaunchReceipt(result!, entry.operationId, entry.text)
               // A Thread lookup is read-only. An explicit continuation belongs to
               // the wait the user selected, even after the Main has moved.
-              const selectedWait = manualSteerAttempts.get(JSON.stringify([sessionId, entry.operationId]))?.selectedInput ?? entry.inputReceipt
-              if (!carried && !retryRecovery && entry.inputIntakeStarted && !entry.movedToDraft &&
-                  drain.explicitSteers.has(entry.operationId) && selectedWait && !originalInputIsInspectionOnly(selectedWait) &&
-                  receipt && result?.route && (originalInputCanRejoin(receipt) || canWakeOwnedInput(receipt)) &&
-                  (receipt.status !== 'not-applied' || selectedWait.status === 'not-applied') &&
-                  dequal(receipt.ref, selectedWait.ref)) {
-                const { agentSessionId, expectedRun: run } = receipt.key
-                const control = { kind: 'agent' as const, hostId: result.route.reference.hostId, agentSessionId, run }
-                const resumed = receipt.status === "not-applied" ? await api.sessions.rejoinInputWaiting(control, selectedWait.ref) : await api.sessions.rejoinInputWaiting(control, selectedWait.ref, "wake-only")
-                if (!dequal(resumed.key, receipt.key) || !dequal(resumed.ref.key, receipt.key)) throw controlFailure(
-                  'CONTROL_REQUEST_CONFLICT', '接回回执与原主对话输入不匹配，请核对原消息。')
-                receipt = resumed
+              const live = observed && selectedWait && selectedThreadWait(sessionId, entry, selectedWait.ref, observed.owner)
+              if (!carried && !retryRecovery && entry.inputIntakeStarted && drain.explicitSteers.has(entry.operationId) &&
+                  live && observed && selectedWait && !originalInputIsInspectionOnly(selectedWait) &&
+                  receipt?.persistence === 'confirmed' && !originalInputAcceptance(receipt) && sameOriginalInputWait(receipt.ref, selectedWait.ref)) {
+                const stopped = selection.selectedStop || selectedWait.status === 'stopped' && selectedWait.persistence === 'confirmed'
+                const restart = receipt.status === 'stopped' && stopped ||
+                  receipt.status === 'not-applied' && selectedWait.status === 'not-applied' && originalInputCanRejoin(receipt)
+                const wake = !stopped && !hasOriginalStopAck(live) && live.inputReceipt?.status !== 'stopped' && receipt.status !== 'not-applied' &&
+                  (originalInputCanRejoin(receipt) || canWakeOwnedInput(receipt))
+                if (restart || wake) {
+                  const resumed = restart ? await api.sessions.rejoinInputWaiting(observed.control, selectedWait.ref)
+                    : await api.sessions.rejoinInputWaiting(observed.control, selectedWait.ref, 'wake-only')
+                  receipt = retainInputReceipt(receipt, resumed)
+                }
               }
               const setup = result?.setup?.queryOperationId === entry.operationId ? result.setup : undefined
+              const input = (item: AgentSteerQueueEntry) => observed && receipt
+                ? { inputReceipt: retainInputReceipt(item.inputReceipt, receipt), mainThreadOwner: observed.owner } : {}
               if (carried || originalInputDeliveryConfirmed(receipt)) {
                 drain.submitted.add(entry.operationId)
                 update(item => ({ ...item, archived: true, status: 'deferred', ...(carried ? { resumeInputReceipt: carried } : {}),
-                  ...(receipt ? { inputReceipt: receipt } : {}), ...(setup ? { mainThreadSetup: setup } : {}) }))
+                  ...input(item), ...(setup ? { mainThreadSetup: setup } : {}) }))
               } else {
                 update(item => ({ ...item, status: 'deferred', awaitingExplicitSend: true,
-                  ...(receipt ? { inputReceipt: receipt } : {}), ...(setup ? { mainThreadSetup: setup } : {}),
-                  ...(setup?.issue ? { error: setup.issue } : receipt ? {} : { error: '主对话消息正在核对，已保留原消息。' }) }))
+                  ...input(item), ...(setup ? { mainThreadSetup: setup } : {}),
+                  ...(setup?.issue ? { error: setup.issue } : receipt ? {} : { error: pendingMainInputMessage(result!) }) }))
               }
             } catch (error) {
               update(item => {
@@ -17316,6 +17380,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         }
         if (entry.archived && !originalInputDeliveryConfirmed(entry.inputReceipt)) {
           reject(controlFailure('CONTROL_REQUEST_CONFLICT', '这条原消息已归档，请先核对原记录。'))
+          return false
+        }
+        if (!options.operationId && (entry.inputReceipt?.status === 'stopped' || hasOriginalStopAck(entry))) {
+          reject(controlFailure('CONTROL_REQUEST_CONFLICT', '这条主对话消息已停止等待，请在原消息上选择重新启用。'))
           return false
         }
         if (!originalInputDeliveryConfirmed(entry.inputReceipt)) void get().sendQueuedAgentSteer(original.owner, entry.operationId).catch(error => (onRejected ?? get().reportError)(error))

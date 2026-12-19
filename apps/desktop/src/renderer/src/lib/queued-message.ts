@@ -49,6 +49,8 @@ export function queuedInputAccepted(entry: ComposerQueuedMessage): boolean {
 
 export function queuedInputContinuationLabel(entry: ComposerQueuedMessage): string | undefined {
   if (entry.recoveryNotSent) return '核对原对话的接续'
+  if (isOriginalInputWaitStopped(entry.inputReceipt, entry.inputStopReceipt) ||
+      entry.inputReceipt?.status === 'stopped' && entry.inputReceipt.persistence === 'confirmed') return '重新启用原等待'
   if (originalInputIsInspectionOnly(entry.inputReceipt)) return '核对原投递'
   if (!entry.inputReceipt || !originalInputCanRejoin(entry.inputReceipt) && !canWakeOwnedInput(entry.inputReceipt)) return undefined
   if (entry.inputReceipt.status === 'not-applied') return '重试原消息'
