@@ -10,6 +10,7 @@ import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/co
 import { fixture, person, ref, source, target } from './helpers/context-heartbeat.js'
 import { ContextStore } from '../src/context/store.js'
 import { scopeKey } from '../src/automation-hook-journal.js'
+import { liveIntervalMs } from '../src/automation-rules.js'
 
 const grant = { ...ref, scopeId: contextScopeId(target), source }
 const change = { kind: 'subscription', ...grant }
@@ -101,7 +102,19 @@ it('publishes a committed Hook batch once, ignores idle pages and does not feed 
     const activity = { kind: 'activity', ...grant }
     expect(hints.splice(0)).toEqual([{ kind: 'collection', source }, activity])
     const [batch] = rules.ready(Number.MAX_SAFE_INTEGER)
+    rules.retry(batch!)
+    clock.mockReturnValue(6)
+    rules.retry(batch!)
+    expect(rules.ready(5 + liveIntervalMs)).toEqual([])
+    expect(hints.splice(0)).toEqual([activity])
+    clock.mockReturnValue(6 + liveIntervalMs)
     expect(rules.claim(batch!)).toBe(true)
+    rules.settlePreparation(batch!.id, false, 'waiting', 7 + liveIntervalMs)
+    rules.settlePreparation(batch!.id, false, 'waiting', 8 + liveIntervalMs)
+    expect(rules.preparing(7 + liveIntervalMs)).toEqual([])
+    expect(rules.preparing(8 + liveIntervalMs)).toHaveLength(1)
+    expect(hints.splice(0)).toEqual([activity, activity])
+    rules.settlePreparation(batch!.id, false, 'checking again', 9 + liveIntervalMs)
     rules.finish(batch!.id, 'accepted')
     rules.finish(batch!.id, 'accepted')
     expect(hints.splice(0)).toEqual([activity, activity])
