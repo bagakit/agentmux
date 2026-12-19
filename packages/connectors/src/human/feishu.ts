@@ -1,4 +1,4 @@
-import { feishuMessageParts, feishuResourceType } from './feishu-content.js'
+import { feishuMessageParts, feishuResourceKeys, feishuResourceType } from './feishu-content.js'
 import { readMessageResource } from './message-resource.js'
 import { contactsPath, feishuConversationAvatar, feishuProfiles } from './feishu-avatar.js'
 import { createHash } from 'node:crypto'
@@ -96,6 +96,7 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
   return {
     adapterId: 'feishu',
     messageParts: feishuMessageParts,
+    resourceKeys: feishuResourceKeys,
     async resource(source, event, key, current, signal) {
       const type = feishuResourceType(event, key)
       const token = await authenticate(source, directory, signal)

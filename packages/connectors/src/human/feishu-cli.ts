@@ -2,7 +2,7 @@ import { mkdtemp, lstat, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CONTEXT_RESOURCE_LIMIT, type ContextSignal } from '@agentmux/core'
-import { feishuMessageParts, feishuResourceType } from './feishu-content.js'
+import { feishuMessageParts, feishuResourceKeys, feishuResourceType } from './feishu-content.js'
 import { resourceUnavailable } from './message-resource.js'
 import { contactsPath, feishuConversationAvatar, feishuProfiles } from './feishu-avatar.js'
 import { AgentMuxError, type UserContextChannel } from '@agentmux/core'
@@ -155,6 +155,7 @@ export function createFeishuCliContextChannel(): UserContextChannel {
   return {
     adapterId,
     messageParts: feishuMessageParts,
+    resourceKeys: feishuResourceKeys,
     async resource(source, event, key, current, signal) {
       const user = await verify(selection(source.accountId), signal)
       return user.resource(event, key, current)

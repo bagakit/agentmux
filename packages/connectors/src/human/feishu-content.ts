@@ -288,11 +288,21 @@ export function feishuMessageParts(event: ContextSignal, rich: boolean | 'styled
   return result
 }
 
+type Original = Pick<ContextSignal, 'kind' | 'text' | 'mentionLabels'>
+
+function storedResources(event: Original) {
+  let body: unknown
+  try { body = JSON.parse(event.text) } catch { return }
+  if (object(body)) return feishuResources(event.kind, body, event.mentionLabels)
+}
+
+export function feishuResourceKeys(original: Original) {
+  const resources = storedResources(original)
+  return resources && [...resources.keys()]
+}
+
 export function feishuResourceType(event: ContextSignal, key: string) {
   if (!/^[\w-]+$/u.test(event.id) || event.deleted || event.retained || !resourceKey(key) || !event.resources?.includes(key))
     return resourceUnavailable()
-  let body: unknown
-  try { body = JSON.parse(event.text) } catch { return resourceUnavailable() }
-  const type = feishuResources(event.kind, body, event.mentionLabels).get(key)
-  return type ?? resourceUnavailable()
+  return storedResources(event)?.get(key) ?? resourceUnavailable()
 }

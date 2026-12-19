@@ -35,6 +35,7 @@ export type UserContextChannel = {
   /** Omit for the standard chat events. */
   /** Decode stored content without making a network request. */
   messageParts?(event: ContextSignal, rich?: boolean | 'styled'): import('./message-content.js').ContextMessagePart[] | undefined
+  resourceKeys?(original: Pick<ContextSignal, 'kind' | 'text' | 'mentionLabels'>): readonly string[] | undefined
   resource?(source: ContextSource, event: ContextSignal, resourceId: string, assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<Uint8Array>
   readonly automationEvents?: readonly NonNullable<ContextSignal['automationEvent']>[]
   /** Optional local display hint for messages from this exact account. No lookup or cross-account identity. */
