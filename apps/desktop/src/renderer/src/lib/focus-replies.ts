@@ -4,9 +4,10 @@ import { readTemporaryConversation } from '@agentmux/client-ui/read-conversation
 import { useAppStore } from '../store'
 import { api } from './api'
 import type { FocusContext } from './focus-context'
+import { matchesDeriveRuntime } from './derive-source-identity'
 import { originalSourceInputOwnerKey } from './original-space-navigation'
 import { selectedAgentSession } from './session-presentation'
-import { queueFocusQuery, type SelectedFocusAgent } from './focus-selection'
+import { focusRecipients, queueFocusQuery, type SelectedFocusAgent } from './focus-selection'
 import { recentQueryLimit, type QueryRecipient, type FocusQueryRound, type QueryAddress, type ReplyLocation } from './focus-query-rounds'
 
 export function updateQuery(id: string, change: (round: FocusQueryRound) => FocusQueryRound) {
@@ -18,8 +19,9 @@ export function updateQuery(id: string, change: (round: FocusQueryRound) => Focu
   })
 }
 
-export function sendQuery(agents: readonly SelectedFocusAgent[], text: string, sources: readonly FocusContext[],
+export function sendQuery(selection: readonly SelectedFocusAgent[], text: string, sources: readonly FocusContext[],
   parent: string | undefined, issue: (agent: SelectedFocusAgent, error: unknown) => void) {
+  const agents = focusRecipients(new Map(selection.map((agent, i) => [String(i), agent])))
   const inputs = new Map<SelectedFocusAgent, QueryAddress>()
   const results = queueFocusQuery(agents, text, sources, issue, (agent, input) => inputs.set(agent, input))
   const recipients = agents.map(agent => {
@@ -48,7 +50,7 @@ export async function openOriginalReply(agent: SelectedFocusAgent, sources: read
     const access = originalAccess(agent, sources)
     if (record && access?.reveal) return access.reveal(record)
     if (access && !record) { access.open(); return }
-  } else if (agent.sid) {
+  } else if (agent.sid && matchesDeriveRuntime(state, agent)) {
     if (record) return state.revealConversationItem(record, agent.hostId)
     const original = selectedAgentSession(state.sessions, { hostId: agent.hostId, sessionId: agent.sid, presentationSessionId: agent.contextId })
     if (original && state.focusExecutionSession(original.id)) return
@@ -63,6 +65,7 @@ export async function readQueryReply(item: QueryRecipient, sources: readonly Foc
   if (!input || !agent.sid) return { state: item.receipt === 'Not queued' ? 'not-queued' : 'unknown' }
   const { sid, contextId, hostId, source } = agent
   const state = useAppStore.getState()
+  if (!source && !matchesDeriveRuntime(state, agent)) return { state: 'unavailable' }
   const access = originalAccess(agent, sources)
   const port = source ? access?.conversationPort : api.conversation
   const reference = source ? access?.conversationReference : { hostId, agentSessionId: sid }
@@ -87,7 +90,8 @@ export async function readQueryReply(item: QueryRecipient, sources: readonly Foc
       ...(item.reply ? { record: item.reply.record } : { processDetails: 'deferred' }) }, signal, () => {}), inspect()
   ])
   signal.throwIfAborted()
-  if (snapshot.hostId !== reference.hostId || snapshot.agentSessionId !== sid || access?.isCurrent?.() === false) return { state: 'unavailable' }
+  if (snapshot.hostId !== reference.hostId || snapshot.agentSessionId !== sid || access?.isCurrent?.() === false ||
+      !source && !matchesDeriveRuntime(useAppStore.getState(), agent)) return { state: 'unavailable' }
   const reading = projectConversationWindow(snapshot)
   const reply = conversationPromptReply(reading.records, key, result)
   if (reply.state === 'reply') {
@@ -111,7 +115,7 @@ export async function readQueryReply(item: QueryRecipient, sources: readonly Foc
 export async function readMaterialReplies(agent: SelectedFocusAgent, sources: readonly FocusContext[], signal: AbortSignal,
   location?: ReplyLocation): Promise<Answer[]> {
   const { sid, hostId, source } = agent
-  if (!sid) return []
+  if (!sid || !source && !matchesDeriveRuntime(useAppStore.getState(), agent)) return []
   const access = originalAccess(agent, sources)
   const port = source ? access?.conversationPort : api.conversation
   const reference = source ? access?.conversationReference : { hostId, agentSessionId: sid }
@@ -119,7 +123,8 @@ export async function readMaterialReplies(agent: SelectedFocusAgent, sources: re
   const snapshot = await readTemporaryConversation(port, { ...reference, background: true, limit: 48, maxBytes: 256 * 1024,
     ...(location ? { record: location.record } : { processDetails: 'deferred' }) }, signal, () => {})
   signal.throwIfAborted()
-  if (snapshot.hostId !== reference.hostId || snapshot.agentSessionId !== sid || access?.isCurrent?.() === false) return []
+  if (snapshot.hostId !== reference.hostId || snapshot.agentSessionId !== sid || access?.isCurrent?.() === false ||
+      !source && !matchesDeriveRuntime(useAppStore.getState(), agent)) return []
   const records = projectConversationWindow(snapshot).records
   if (location) {
     const text = rereadConversationReply(records, location.record, location.revision)

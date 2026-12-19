@@ -9,7 +9,7 @@ import { agentFor, excerpt, materialActions, referenceInput, resolveInput, sendM
 import { type ExistingAgentTarget, selectedAgentSession } from '../lib/session-presentation'
 import { openOriginalReply, readMaterialReplies } from '../lib/focus-replies'
 import type { FocusContext } from '../lib/focus-context'
-import { isDeriveSource } from '../lib/derive-source-identity'
+import { isDeriveSource, matchesDeriveRuntime } from '../lib/derive-source-identity'
 import { useLauncherState } from '../lib/launcher-state'
 import { useAppStore } from '../store'
 import { CitedText } from './CitedText'
@@ -26,6 +26,7 @@ export function DeriveLines() {
 
 type Props = {
   citationAvailable?(origin: StoredInput): boolean
+  summaryScope?: string | undefined
   initial: MaterialInput[]
   available?: MaterialInput[]
   sources: readonly FocusContext[]
@@ -39,7 +40,7 @@ const number = (i: number) => String(i + 1).padStart(2, '0')
 const countLabel = (n: number) => n + (n === 1 ? ' input' : ' inputs')
 const identity = (item: MaterialInput) => conversationRevision([item.kind, item.id, item.revision, item.source])
 
-export function MaterialDerivePage({ initial, citationAvailable, previous, available = [], history = [], question, sources, close, queued }: Props) {
+export function MaterialDerivePage({ initial, citationAvailable, summaryScope, previous, available = [], history = [], question, sources, close, queued }: Props) {
   const [items, setItems] = useState(() => prepareAgentDeriveInputs(initial).items)
   const [undo, setUndo] = useState<MaterialInput[]>()
   const details = useRef<HTMLDetailsElement>(null)
@@ -57,10 +58,13 @@ export function MaterialDerivePage({ initial, citationAvailable, previous, avail
   const prepared = prepareAgentDeriveInputs(items)
   const evaluation = action && evaluateAgentDeriveInputs(action, items)
   const [scope] = useState(() => conversationRevision(initial.map(identity)))
-  const key = 'focus-task-prompt:materials:' + scope + ':' + actionId
+  // Keep the established round/selection key so an unfinished summary survives the upgrade.
+  const key = actionId === 'reply-summary' && summaryScope
+    ? 'focus-task-prompt:' + JSON.stringify([summaryScope, actionId])
+    : 'focus-task-prompt:materials:' + scope + ':' + actionId
   const draft = useLauncherState(state => state.drafts[key]?.prompt)
   const instruction = draft ?? action?.instruction ?? ''
-  const present = useAppStore(state => !!target && !!selectedAgentSession(state.sessions, target) && !isDeriveSource(state, prepared.sources, target))
+  const present = useAppStore(state => !!target && matchesDeriveRuntime(state, target) && !!selectedAgentSession(state.sessions, target) && !isDeriveSource(state, prepared.sources, target))
   const reference = action?.inputConditions?.scope !== 'excerpts'
   const candidates = prepareAgentDeriveInputs([...initial, ...available, ...found]).items
   const selected = new Set(items.map(identity))

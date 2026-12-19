@@ -4,7 +4,7 @@ import { AGENT_MATERIAL_PRESETS, evaluateAgentDeriveInputs, prepareAgentDeriveIn
 import { conversationRevision } from '@agentmux/core/conversation'
 import { parseFocusTaskReference } from '@agentmux/core/focus-control'
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
-import { deriveRuntimeId } from './derive-source-identity'
+import { deriveRuntimeId, matchesDeriveRuntime } from './derive-source-identity'
 import { handoffAgentTask } from './agent-task-handoff'
 import { type ExistingAgentTarget, selectedAgentSession } from './session-presentation'
 import { type Answer, originalAccess, readMaterialReplies } from './focus-replies'
@@ -28,7 +28,7 @@ export function excerpt(agent: SelectedFocusAgent, answer: Answer, resultId?: st
 
 export function agentFor(target: ExistingAgentTarget): SelectedFocusAgent {
   const state = useAppStore.getState(), session = selectedAgentSession(state.sessions, target)
-  if (!session) throw new Error('Agent unavailable. Check the original conversation.')
+  if (!session || !matchesDeriveRuntime(state, target)) throw new Error('Agent unavailable. Check the original conversation.')
   return { hostId: target.hostId, contextId: target.presentationSessionId, sid: target.sessionId,
     runtimeId: deriveRuntimeId(state, target.hostId), name: state.agentNames[target.presentationSessionId] ?? session.label }
 }
@@ -56,7 +56,9 @@ export async function resolveInput(origin: StoredInput, sources: readonly FocusC
 export async function sendMaterials(items: readonly MaterialInput[], sources: readonly FocusContext[], action: AgentDerivedAction,
   instruction: string, question: string | undefined, target: ExistingAgentTarget, signal: AbortSignal): Promise<QuerySummary> {
   const prepared = prepareAgentDeriveInputs(items)
-  const recipientRuntime = deriveRuntimeId(useAppStore.getState(), target.hostId)
+  const before = useAppStore.getState()
+  if (!matchesDeriveRuntime(before, target)) throw new Error('The target changed. Choose it again.')
+  const recipientRuntime = target.runtimeId ?? deriveRuntimeId(before, target.hostId)
   const pending = [...prepared.items]
   async function check() {
     while (pending.length) {

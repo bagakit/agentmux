@@ -135,7 +135,8 @@ function QueryPage({ draft, onEdit, submit, read, close, sources }: {
   read(id: string): void
   draft: Draft; onEdit(text: string): void; submit(): void; close(): void
 }) {
-  const { trigger, agents, text, results, issues } = draft
+  const { trigger, text, results, issues } = draft
+  const agents = results ? [...results.keys()] : draft.agents
   const surface = useRef<HTMLElement>(null)
   const editor = useRef<HTMLTextAreaElement>(null)
   const submitted = useRef(false)
