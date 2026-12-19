@@ -54,13 +54,14 @@ host.runner.start({
       observations.dispatches.push({ ...tick, ...destination })
       await check()
       await verify!(destination.agentSessionId)
-      await beforeSubmit!(destination)
+      await beforeSubmit!({ threadId: destination.threadId, inputKey: { kind: 'prompt', agentSessionId: destination.agentSessionId,
+        expectedRun: { runId: 'private-run' }, submissionId: tick.operationId } })
       throw new Error('Lost acknowledgement after submission')
     },
     async resumeWaiting(_work, scheduleId, occurrenceAt, expected, check, verify) {
       await check()
       await verify(expected.agentSessionId)
-      observations.inspections.push({ scheduleId, occurrenceAt, ...expected })
+      observations.inspections.push({ scheduleId, occurrenceAt, threadId: expected.threadId, agentSessionId: expected.agentSessionId })
       return { agentSessionId: expected.agentSessionId, ...(expected.threadId && { threadId: expected.threadId }), accepted: false }
     },
     async reconcileOccurrence(scheduleId, occurrenceAt) {

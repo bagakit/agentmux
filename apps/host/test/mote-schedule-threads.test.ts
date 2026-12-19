@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
-import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
+import { AgentMuxControlServer, AgentMuxError, connectAgentMuxRpc } from '@agentmux/core'
+import type { DurableAgentMuxMessageQueue } from '../../../packages/core/src/agent-global-message-queue.js'
 import { moteScheduleInputOperationId, validateScheduleRpcResult, type MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { AgentMuxHostExecutorOwner } from '../../../packages/core/src/executor-owner.js'
@@ -454,7 +455,7 @@ it('reconciles a lost ACK on reopen and continues only new input on the confirme
     await expect(originalInput(owner)).rejects.toThrow('Lost ACK')
     const opened = f.open(), pending = opened.inspectOccurrence('hook', 20)!
     expect(pending).toMatchObject({ agentSessionId: 'original', accepted: false })
-    expect(beforeSubmit).toHaveBeenLastCalledWith({ threadId: pending.threadId, agentSessionId: pending.agentSessionId })
+    expect(beforeSubmit).toHaveBeenLastCalledWith({ threadId: pending.threadId, inputKey: expect.objectContaining({ agentSessionId: pending.agentSessionId }) })
     await vi.waitFor(async () => expect(await opened.reportingInput('hook', 20, tick.operationId)).toBeTruthy(), { timeout: 4000 })
     const entry = fileURLToPath(new URL('./fixtures/mote-schedule-thread-process.ts', import.meta.url))
     const loader = new URL('./helpers/continuous-progress-source-loader.mjs', import.meta.url)
@@ -837,6 +838,91 @@ it.each(['exited', 'live', 'submitted'] as const)('polls the original Hook prepa
   } finally { await close() }
 })
 
+it.each(['poll', 'history', 'conflict', 'no-receipt', 'legacy'] as const)('reconciles only the independently saved Hook key after Thread loss via %s', async mode => {
+  const { instance, context, collect, reopen, poll, row, close } = await liveThread()
+  try {
+    await collect('event')
+    const original = row()
+    const key = { kind: 'prompt' as const, agentSessionId: 'original', expectedRun: { runId: 'run-original' }, submissionId: String(original.submission) }
+    const deliver = instance.client.submitAgentPrompt.bind(instance.client)
+    const submit = vi.spyOn(instance.client, 'submitAgentPrompt').mockImplementationOnce(async (...args) => {
+      if (mode !== 'no-receipt') await deliver(...args)
+      throw Error('Missing submission result')
+    })
+    await poll()
+    expect(submit).toHaveBeenCalledOnce()
+    await Reflect.get(instance.client, 'inputWaitingRecipients').waitForIdle()
+    if (mode !== 'no-receipt') await vi.waitFor(async () =>
+      expect(await instance.client.inspectAgentInput({ key })).toMatchObject({ status: 'terminal-confirmed' }))
+    const journal = new DatabaseSync(instance.path)
+    try {
+      if (mode === 'conflict') journal.exec(`UPDATE inputs SET body=json_set(body,'$.run.runId','different')`)
+      else journal.exec('DELETE FROM inputs')
+    } finally { journal.close() }
+    if (mode === 'legacy') {
+      const database = new DatabaseSync(context.path)
+      try { database.exec('ALTER TABLE hook_batches DROP COLUMN inputKey') } finally { database.close() }
+    }
+    const inspect = vi.spyOn(instance.client, 'inspectAgentInput')
+    const wake = vi.spyOn(instance.client, 'rejoinAgentInputWaiting')
+    reopen()
+    if (mode === 'history') await context.history()
+    else await poll()
+    if (mode === 'legacy') expect(inspect).not.toHaveBeenCalled()
+    else {
+      expect(inspect.mock.calls.map(([query]) => query)).toEqual([{ key }])
+      expect(JSON.parse(String(row().inputKey))).toEqual(key)
+    }
+    expect(row().status).toBe(mode === 'no-receipt' || mode === 'legacy' ? 'unknown' : 'accepted')
+    expect(wake).not.toHaveBeenCalled()
+    expect(submit).toHaveBeenCalledOnce()
+    expect(instance.inner.kernel.input).toHaveBeenCalledTimes(mode === 'no-receipt' ? 0 : 1)
+  } finally { await close() }
+})
+
+it.each(['permitted', 'denied', 'wrong-ref'] as const)('only wakes a %s frozen Hook handoff through the original Core gate', async mode => {
+  const { instance, context, collect, reopen, poll, row, close } = await liveThread()
+  try {
+    await collect('frozen')
+    const key = { kind: 'prompt' as const, agentSessionId: 'original', expectedRun: { runId: 'run-original' }, submissionId: String(row().submission) }
+    const queue = Reflect.get(instance.client, 'messageQueue') as DurableAgentMuxMessageQueue
+    const authorize = queue.authorizeInputDispatch.bind(queue)
+    const authorizeOnce = vi.spyOn(queue, 'authorizeInputDispatch').mockImplementationOnce(async (...args) => {
+      await authorize(...args)
+      throw new AgentMuxError('Interrupted before the Session claim', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
+    })
+    const submit = vi.spyOn(instance.client, 'submitAgentPrompt')
+    const wake = vi.spyOn(instance.client, 'rejoinAgentInputWaiting')
+    await poll()
+    await Reflect.get(instance.client, 'inputWaitingRecipients').waitForIdle()
+    const frozen = (await instance.client.inspectAgentInput({ key }))!
+    expect(frozen).toMatchObject({ key, status: 'unknown', admission: null, continuation: 'continue-handoff' })
+    expect(instance.inner.kernel.input).not.toHaveBeenCalled()
+    reopen()
+    if (mode === 'denied') context.assertOwnAgent.mockRejectedValue(new AgentMuxError('Lost access', 'CONTROL_PERMISSION_DENIED'))
+    if (mode === 'wrong-ref') vi.spyOn(instance.client, 'inspectAgentInput').mockResolvedValueOnce({
+      ...frozen, ref: { ...frozen.ref, waitGeneration: frozen.ref.waitGeneration + 1 }
+    })
+    await poll()
+    if (mode === 'permitted') {
+      expect(wake).toHaveBeenCalledExactlyOnceWith({ ref: frozen.ref, scope: 'wake-only' }, expect.anything())
+      await vi.waitFor(async () => expect(await instance.client.inspectAgentInput({ key })).toMatchObject({
+        status: 'terminal-confirmed', ref: frozen.ref, control: { gateId: frozen.control.gateId } }))
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60000)
+      await poll()
+      expect(row().status).toBe('accepted')
+      expect(instance.inner.kernel.input).toHaveBeenCalledOnce()
+    } else {
+      expect(wake).not.toHaveBeenCalled()
+      expect(instance.inner.kernel.input).not.toHaveBeenCalled()
+      expect(row().status).toBe('unknown')
+    }
+    expect(authorizeOnce.mock.calls.map(([ref,,,owner]) => [ref, owner?.continueOriginalGate])).toEqual(
+      mode === 'permitted' ? [[frozen.ref, undefined], [frozen.ref, frozen.control.gateId]] : [[frozen.ref, undefined]])
+    expect(submit).toHaveBeenCalledOnce()
+  } finally { await close() }
+})
+
 it('keeps the original Hook batch pending when its receiving Run gets manual input before submission', async () => {
   const original = await fixture()
   const threads = original.open()
@@ -1040,27 +1126,29 @@ it.each(['absent', 'changed', 'same', 'submitted'] as const)('preserves the orig
     const tick = { ...occurrence('hook-restore', 12), ...(inputEpoch && { inputEpoch }) }
     const marker = vi.fn()
     const submit = vi.spyOn(instance.client, 'submitAgentPrompt')
-    const args: Parameters<Owner['dispatch']> = [work, 'Check changes', tick, current, false, instance.root,
-      undefined, undefined, undefined, current, marker]
+    const attempt = () => open().dispatch(work, 'Check changes', tick, current, false, instance.root,
+      undefined, undefined, undefined, current, marker)
+    const confirm = () => delivered(open(), work, 'Check changes', tick, current, false, instance.root,
+      undefined, undefined, undefined, current, marker)
     if (mode === 'submitted') {
-      await delivered(open(), ...args)
+      await confirm()
       expect(instance.inner.kernel.input).toHaveBeenCalledOnce()
     } else {
       marker.mockImplementationOnce(() => { throw Error('Before submission') })
-      await expect(open().dispatch(...args)).rejects.toThrow('Before submission')
+      await expect(attempt()).rejects.toThrow('Before submission')
       expect(submit).not.toHaveBeenCalled()
     }
     sessionId = 'successor'
     if (mode !== 'same') await cut('next-cut')
     if (mode === 'changed' || mode === 'absent') {
-      await expect(open().dispatch(...args)).rejects.toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+      await expect(attempt()).rejects.toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
       expect(open().inspectOccurrence(tick.scheduleId, tick.occurrenceAt)).toMatchObject({ agentSessionId: 'original', accepted: false })
       expect(marker).toHaveBeenCalledOnce()
       expect(submit).not.toHaveBeenCalled()
       expect(instance.inner.kernel.input).not.toHaveBeenCalled()
     } else {
       const expected = mode === 'same' ? 'successor' : 'original'
-      expect(await delivered(open(), ...args)).toMatchObject({ agentSessionId: expected })
+      expect(await confirm()).toMatchObject({ agentSessionId: expected })
       expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         agentSessionId: expected, inputEpoch, operationId: tick.operationId
       }), expect.anything())
@@ -1096,7 +1184,7 @@ it.each(['mote','agent'] as const)('follows a private %s across Sessions without
     expect(open().inspectOccurrence(interrupted.scheduleId,10)).toEqual({agentSessionId:'original',accepted:false})
     const first = await delivered(open(),work,'Check changes',interrupted,current,false,f.root,undefined,undefined,undefined,verify,marker)
     expect(marker).toHaveBeenCalledTimes(2)
-    expect(marker).toHaveBeenLastCalledWith({agentSessionId:'original'})
+    expect(marker).toHaveBeenLastCalledWith({inputKey:{ kind:'prompt', agentSessionId:'original', expectedRun:{runId:'run-original'}, submissionId:interrupted.operationId }})
     expect(first.agentSessionId).toBe('original')
     const unsubmitted = occurrence('hook-'+kind,12)
     marker.mockImplementationOnce(()=>{throw Error('Before submit')})
@@ -1119,7 +1207,7 @@ it.each(['mote','agent'] as const)('follows a private %s across Sessions without
     expect(await send(10)).toEqual(first)
     const resumed = await delivered(open(),work,'Check changes',unsubmitted,current,false,f.root,undefined,undefined,undefined,verify,marker)
     expect(resumed).toMatchObject({agentSessionId:'successor',conversationId:first.conversationId})
-    expect(marker).toHaveBeenLastCalledWith({agentSessionId:'successor'})
+    expect(marker).toHaveBeenLastCalledWith({inputKey:{ kind:'prompt', agentSessionId:'successor', expectedRun:{runId:'run-successor'}, submissionId:unsubmitted.operationId }})
     expect(verify).toHaveBeenCalledWith('successor')
     expect(f.inner.kernel.input).toHaveBeenCalledTimes(3)
     expect(f.launch).not.toHaveBeenCalled()

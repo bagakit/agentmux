@@ -82,7 +82,7 @@ async function live(platform: Platform, read?: 'summary' | 'full') {
     _path, _authorize, _original, _agent, verify, beforeSubmit) => {
     await check()
     await verify!('worker')
-    beforeSubmit!({ threadId: 'thread', agentSessionId: 'worker' })
+    beforeSubmit!({ threadId: 'thread', inputKey: { kind: 'prompt', agentSessionId: 'worker', expectedRun: { runId: 'run' }, submissionId: tick.operationId } })
     return { conversationId: 'thread', agentSessionId: 'worker', messageId: tick.operationId }
   })
   const open = () => {

@@ -151,7 +151,7 @@ it('keeps submitted-unknown receipts and control revocation independent of quota
   rules.page(subscription,'scope',null,'ready',false,[signal('ready')])
   const batch = rules.ready(Date.now()+1)[0]!
   expect(rules.claim(batch)).toBe(true)
-  rules.beginSubmission(batch.id,{agentSessionId:'agent-1'},'submitted boundary')
+  rules.beginSubmission(batch.id,{inputKey:{kind:'prompt',agentSessionId:'agent-1',expectedRun:{runId:'run'},submissionId:batch.submission}},'submitted boundary')
   store.revoke('first')
   expect(rules.execution(batch.id)).toMatchObject({status:'unknown',agentSessionId:'agent-1',issue:'submitted boundary'})
   const db = new DatabaseSync(path,{readOnly:true})

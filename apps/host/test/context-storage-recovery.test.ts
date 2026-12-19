@@ -892,7 +892,7 @@ it('restores submitted receipts for reconcile-only polling and supports re-confi
   rules.page(subscription,scopeKey(target,'mote'),null,'hook-cursor',false,[event])
   const batch = rules.ready(Date.now()+1)[0]!
   expect(rules.claim(batch)).toBe(true)
-  rules.beginSubmission(batch.id,{threadId:'thread-1',agentSessionId:'agent-1'},'waiting for receipt')
+  rules.beginSubmission(batch.id,{threadId:'thread-1',inputKey:{kind:'prompt',agentSessionId:'agent-1',expectedRun:{runId:'run'},submissionId:batch.submission}},'waiting for receipt')
 
   const recoverySource = createHostContextStorageRecoverySource(directory)
   const capture = await recoverySource.capture(join(directory,'capture-submitted'))

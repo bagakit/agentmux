@@ -15,6 +15,8 @@ import { fixture, other, person, ref, target, source } from './helpers/context-h
 
 afterEach(() => {vi.useRealTimers()})
 const group:AutomationHookRule = { event:'group',prompt:'Review changes',thread:'shared',debounceMs:30000,maxWaitMs:40000,revision:0 }
+const originalInput = (submissionId:string,agentSessionId='worker') =>
+  ({ kind:'prompt' as const, agentSessionId, expectedRun:{runId:'original-run'}, submissionId })
 const privateFields = {
   senderId:'private-sender-179', id:'private-message-291', text:'private-body-901',
   channelId:'private-chat-418', accountId:'private-account-783'
@@ -325,7 +327,7 @@ it('retains unconfirmed claims across reopening, reads only exact receipts and p
   await poll()
   const ref = {agentSessionId:'worker',threadId:'original',accepted:false}
   threads.dispatch.mockImplementationOnce(async (...args) => {
-    args[10]!(ref)
+    args[10]!({ threadId:ref.threadId, inputKey:originalInput(args[2].operationId) })
     throw new Error('ack lost')
   })
   threads.inspectOccurrence.mockReturnValue(ref)
@@ -344,7 +346,8 @@ it('retains unconfirmed claims across reopening, reads only exact receipts and p
   threads.readHistory.mockResolvedValue({entries:[{operationId:receipt.submissionId,agentSessionId:'worker',nativeResult:{state:'completed'}}]})
   vi.setSystemTime(Date.now()+4000)
   expect((await f.history()).events[0]!.execution?.status).toBe('completed')
-  expect(threads.reconcileOccurrence).toHaveBeenLastCalledWith(receipt.scheduleId,receipt.at)
+  expect(threads.reconcileOccurrence).toHaveBeenLastCalledWith(receipt.scheduleId,receipt.at,
+    { threadId:ref.threadId, agentSessionId:ref.agentSessionId, inputKey:originalInput(receipt.submissionId) })
   expect(threads.dispatch).toHaveBeenCalledTimes(1)
 })
 
@@ -419,7 +422,7 @@ it('does not retry after binding the exact destination even if the Thread journa
   page([message('one')])
   await poll()
   threads.dispatch.mockImplementationOnce(async (...args) => {
-    args[10]!({threadId:'retained',agentSessionId:'exact'})
+    args[10]!({threadId:'retained',inputKey:originalInput(args[2].operationId,'exact')})
     f.reopen()
     throw new Error('process stopped after submit')
   })
@@ -486,7 +489,7 @@ it('recovers a frozen preparation after a transient failure without merging late
     const tick=args[2]
     if (tick.occurrenceAt===first.at) {
       retried(tick.operationId,args[1])
-      args[10]!({agentSessionId:'worker'})
+      args[10]!({inputKey:originalInput(tick.operationId)})
       throw Error('No acknowledgement')
     }
     return {conversationId:'other',agentSessionId:'worker',messageId:tick.operationId}
@@ -507,7 +510,7 @@ it.each(['temporary','permission'])('never reopens a marked batch when its Threa
   page([message('one')])
   await poll()
   threads.dispatch.mockImplementationOnce(async (...args)=>{
-    args[10]!({threadId:'original',agentSessionId:'worker'})
+    args[10]!({threadId:'original',inputKey:originalInput(args[2].operationId)})
     if (reason==='permission') throw new AgentMuxError('Check permission','CONTROL_PERMISSION_DENIED')
     throw Error('Lost acknowledgement')
   })
