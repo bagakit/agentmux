@@ -1248,8 +1248,19 @@ it.each(['permission', 'connection'] as const)('a relevant Agent bucket transiti
   await act(async () => card('alpha')!.click()); expect(selected).toHaveBeenCalledExactlyOnceWith('alpha', undefined)
 })
 
-it('the last original Topic becoming unknown keeps its active editor and healthy original control until release', async () => {
+it.each([true, false])('keeps the editor and original control through Topic metadata loss, arriving Region confirmed by Core=%s', async confirmed => {
   seed(100); useAppStore.setState(state => ({ sessions: state.sessions.filter(session => session.id !== 'beta') }))
+  const originalState = useAppStore.getState(), topic = topics.find(topic => topic.id === 'launcher:cost-alpha')!
+  const arrival = { ...composerSession('arrived-after-unknown'), workspacePath: topic.directoryPath }
+  const tab = { ...createWorkbenchTab('new-original-tab', { kind: 'agent', phase: 'attached', regionId: 'new-original-region',
+    workspaceId: scratchWorkspace.id, sessionId: arrival.id }), topicId: topic.id, space: source(topic) }
+  const arriving = { sessions: [...originalState.sessions, arrival], tabs: { ...originalState.tabs, [tab.id]: tab },
+    layouts: { ...originalState.layouts, [scratchWorkspace.id]: createWorkspaceLayout('cost-original-group', ['cost-original-tab', tab.id]) } }
+  // The physical layout is the same. Only Core can confirm the arriving Region's execution.
+  const graph = desktopSpatialGraph(confirmed ? { ...originalState, ...arriving } : originalState, topics)
+  vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph })
+  vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
+  await initializeSpatialControlFixture(topics)
   await render(); const original = card('alpha')!, originalLane = lane('alpha'), originalControl = useAppStore.getState().sessions.find(session => session.id === 'alpha')!.control
   await act(async () => { original.focus(); original.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 30, clientY: 30 })) })
   await until(() => Boolean(document.querySelector('.focus-context-menu')))
@@ -1258,9 +1269,8 @@ it('the last original Topic becoming unknown keeps its active editor and healthy
   const input = host.querySelector<HTMLInputElement>('.focus-context--renaming input')!
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Pending through metadata loss'); input.dispatchEvent(new Event('input', { bubbles: true })); input.focus(); input.setSelectionRange(1, 9) })
   topics = topics.map(topic => topic.id === 'launcher:cost-alpha' ? { ...topic, readError: 'Original metadata observation is unconfirmed' } : topic)
-  await act(async () => useAppStore.setState(state => ({ scratchTopicSnapshots: { [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), revision: 2, topics, error: null, reading: false } },
-    sessions: [...state.sessions, { ...composerSession('arrived-after-unknown'), workspacePath: state.sessions.find(session => session.id === 'alpha')!.workspacePath }],
-    tabs: { ...state.tabs, 'new-original-tab': { ...createWorkbenchTab('new-original-tab', { kind: 'agent', phase: 'attached', regionId: 'new-original-region', workspaceId: scratchWorkspace.id, sessionId: 'arrived-after-unknown' }), topicId: topics.find(topic => topic.id === 'launcher:cost-alpha')!.id, space: source(topics.find(topic => topic.id === 'launcher:cost-alpha')!) } } })))
+  await act(async () => useAppStore.setState({ ...arriving, scratchTopicSnapshots: {
+    [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), revision: 2, topics, error: null, reading: false } } }))
   expect(originalLane.contains(input)).toBe(true); expect(host.querySelector('.focus-context--renaming input')).toBe(input)
   expect(input.value).toBe('Pending through metadata loss'); expect([input.selectionStart, input.selectionEnd]).toEqual([1, 9]); expect(document.activeElement).toBe(input)
   expect(card('arrived-after-unknown')).toBeTruthy(); expect(host.querySelectorAll('button.focus-context[data-session-id="arrived-after-unknown"]')).toHaveLength(1)
@@ -1270,7 +1280,13 @@ it('the last original Topic becoming unknown keeps its active editor and healthy
   const later = document.createElement('input'); document.body.append(later)
   await act(async () => { later.focus(); document.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Tab' })) })
   await until(() => Boolean(card('alpha')) && !lane('alpha').hasAttribute('data-focus-collection'))
-  expect(lane('alpha')).toBe(lane('arrived-after-unknown')); expect(host.querySelectorAll('button.focus-context[data-session-id="arrived-after-unknown"]')).toHaveLength(1)
+  expect(lane('alpha').dataset.projectId).toBe(scratchWorkspace.id)
+  if (confirmed) expect(lane('alpha')).toBe(lane('arrived-after-unknown'))
+  else {
+    expect(lane('arrived-after-unknown')).not.toBe(lane('alpha'))
+    expect(lane('arrived-after-unknown').dataset.projectId).toBe('unconfirmed-project')
+  }
+  expect(host.querySelectorAll('button.focus-context[data-session-id="arrived-after-unknown"]')).toHaveLength(1)
   expect(useAppStore.getState().agentComposerDrafts.alpha).toBe('Original unsent draft'); later.remove()
 })
 
