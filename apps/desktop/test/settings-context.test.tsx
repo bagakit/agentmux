@@ -3431,7 +3431,7 @@ async function withApprovalDraft(run: (controls: {
     await run({
       form: () => accessPanel().querySelector('.context-approval')!,
       async changeOriginal(change) {
-        const version = change === 'edit' ? { edited: true, text: 'Replacement' } : { deleted: true, text: '' }
+        const version = change === 'edit' ? { edited: true as const, text: 'Replacement' } : { deleted: true as const, text: '' }
         collect.mockResolvedValueOnce({ cursor: '2', more: false, events: [{ ...saved, ...version }] })
         await call('context.sync', { subscriptionId: 'origin' })
       },
@@ -3469,6 +3469,10 @@ it.each(['edit', 'withdraw'] as const)('checks the exact approval original after
       expect(requests('context.disclose')).toEqual([])
       expect(requests('context.read')).toEqual(Array(2).fill({ subscriptionId: 'origin', sequence: 1 }))
       expect(form().textContent).toContain('Choose another message')
+      await click('Check original', form())
+      notify({ kind: 'collection', source })
+      await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+      expect(requests('context.read')).toHaveLength(3)
     } finally { vi.useRealTimers() }
   })
 })
