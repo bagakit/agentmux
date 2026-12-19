@@ -920,7 +920,7 @@ it('explicit Focus recovery reconciles the original launch after the note format
   const unknown = await f.rpc.call('space.mote.dialogue.input.submit', request)
   expect(unknown.recovery?.launchInput).toMatchObject({ state: 'unknown', input: { agentMuxNote: legacyFocusNote } })
   expect(await f.rpc.call('space.mote.dialogue.input.submit', request)).toEqual(unknown)
-  const reconcile = { ...request, recovery: { ...request.recovery, reconcile: true } }
+  const reconcile = { ...request, recovery: { ...request.recovery, reconcile: true as const } }
   await expect(f.rpc.call('space.mote.dialogue.input.submit', { ...reconcile, input: {
     ...reconcile.input, focusTask: { ...focusTask, selection: { kind: 'all' } }
   } })).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
@@ -1279,7 +1279,7 @@ it('Hosted Main input rejects an extra recovery context and a wire-supplied devi
 })
 
 it('Hosted Main input refreshes a refused owner instance without replaying its forwarded recovery', async () => {
-  const { hosted, owner, phone, thread, runtime, ensure } = await hostedMainInputFixture()
+  const { hosted, owner, phone, thread, runtime, ensure, inspect } = await hostedMainInputFixture()
   const original = hosted.runtimeOwnerIdentity()!
   expect(original.ownerInstanceId).toBe(owner.ownerInstanceId)
   const claim = DurableAgentMuxMessageQueue.prototype.claimMoteMainInputRoute
@@ -1290,7 +1290,9 @@ it('Hosted Main input refreshes a refused owner instance without replaying its f
   })
   await expect(phone.call('space.mote.dialogue.input.submit', thread)).rejects.toMatchObject({ code: 'RUNTIME_OWNER_CHANGED' })
   expect(hosted.runtimeOwnerIdentity()?.availability).toBe('unverified')
-  expect((await hosted.readRuntimeOwnerIdentity()).ownerInstanceId).toBe(owner.ownerInstanceId)
+  const held = await phone.call('space.mote.dialogue.input.inspect', { ...inspect, thread: true })
+  expect(held).toMatchObject({ route: { runtimeId: original.runtimeId, operationId: thread.thread.operationId }, input: null, record: null })
+  expect(hosted.runtimeOwnerIdentity()?.ownerInstanceId).toBe(owner.ownerInstanceId)
   expect(ensure).not.toHaveBeenCalled()
   expect(runtime.started).toHaveLength(0)
 })
@@ -1503,6 +1505,36 @@ it('Hosted Main input honors device revocation at the execution Host after prepa
   expect(runtime.started).toHaveLength(0)
   expect(execution.writes).toEqual([])
   expect(execution.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+it('Hosted Main input continues only a prepared post-launch question while its execution Run is live', async () => {
+  const { execution, phone, thread, rpc, inspect, runtime, ensure } = await hostedMainInputFixture()
+  const provider = execution.client.providers.get('codex')
+  execution.client.providers.replace({ ...provider, catalog: { ...provider.catalog, promptDelivery: 'post-launch-only' } })
+  const writer: { deliverPostLaunchPrompt(): Promise<boolean> } = runtime.core
+  const dispatch = vi.spyOn(writer, 'deliverPostLaunchPrompt').mockResolvedValue(false)
+  const held = await phone.call('space.mote.dialogue.input.submit', thread)
+  expect(held.recovery).toMatchObject({ kind: 'resumed', newRun: runtime.recovered,
+    launchInput: { delivery: 'post-launch', state: 'prepared', input: { submissionId: thread.thread.operationId } } })
+  const first = dispatch.mock.calls.length
+  expect(first).toBeGreaterThan(0)
+  const observation = { ...inspect, thread: true as const }, retry = { ...thread, retryRecovery: true as const }
+  expect((await rpc.call('space.mote.dialogue.input.inspect', observation)).retryRecovery).toBeUndefined()
+  expect((await phone.call('space.mote.dialogue.input.inspect', observation)).retryRecovery).toBe(true)
+  await phone.call('space.mote.dialogue.input.submit', thread)
+  expect(dispatch).toHaveBeenCalledTimes(first)
+  const resumed = await phone.call('space.mote.dialogue.input.submit', retry)
+  expect(resumed.route).toEqual(held.route)
+  expect(resumed.recovery?.launchInput?.key).toEqual(held.recovery!.launchInput!.key)
+  expect(dispatch).toHaveBeenCalledTimes(first + 1)
+  const live = await execution.client.statusAgent('primary')
+  vi.spyOn(execution.client, 'statusAgent').mockResolvedValue({ ...live, run: { ...live.run, state: 'exited' } })
+  expect((await phone.call('space.mote.dialogue.input.inspect', observation)).retryRecovery).toBeUndefined()
+  await phone.call('space.mote.dialogue.input.submit', retry)
+  expect(ensure).toHaveBeenCalledTimes(2)
+  expect(dispatch).toHaveBeenCalledTimes(first + 1)
+  expect(runtime.started).toHaveLength(1)
+  expect(execution.writes).toEqual([])
 })
 
 it('Hosted Main input resumes the original unstarted request only after an explicit choice by its authorized device', async () => {
