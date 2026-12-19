@@ -17,7 +17,7 @@ export function performanceStatusMetrics(preferences: PerformancePreferences, sn
     ? 100 * (memory.totalBytes - memory.freeBytes) / memory.totalBytes : null
   const networkIssue = preferences.networkInterface
     ? network?.unavailable ?? host?.network.unavailable ?? (!network ? 'Selected interface unavailable' : undefined)
-    : 'Choose an interface in Toolkit Library'
+    : 'Choose an interface in Toolkit → Performance'
   const rate = (value: number | null | undefined) => value == null ? null : `${performanceBytes(value)}/s`
   const rss = (value: number | null | undefined) => value == null ? null : performanceMemory(value)
   const readings = {
