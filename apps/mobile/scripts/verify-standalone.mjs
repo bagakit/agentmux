@@ -39,6 +39,7 @@ try {
   for (const name of ['index.html', 'src', 'vite.config.ts', 'tsconfig.json', 'capacitor.config.ts']) {
     await cp(join(source, name), join(root, name), { recursive: true })
   }
+  await cp(join(source, 'scripts/precompress-standalone.mjs'), join(root, 'scripts/precompress-standalone.mjs'))
   const app = await manifest(source)
   const tools = Object.fromEntries(['@capacitor/cli', 'typescript', 'vite', '@types/react', '@types/react-dom', '@types/node', '@vitejs/plugin-react']
     .map(name => [name, app.devDependencies[name]]))
@@ -48,6 +49,7 @@ try {
     { cwd: root, stdio: 'inherit', env: { ...process.env, NODE_PATH: '' } })
   run('typescript/bin/tsc', '--noEmit')
   run('vite/bin/vite.js', 'build', '--mode', 'standalone', '--outDir', 'dist-web')
+  execFileSync(process.execPath, ['scripts/precompress-standalone.mjs'], { cwd: root, stdio: 'inherit' })
   const release = JSON.parse(await readFile(join(root, 'dist-web/mobile-release.json'), 'utf8'))
   assert.ok(release.files.some(item => item.path === 'index.html'))
   assert.ok(!release.files.some(item => item.path === 'device.html'))

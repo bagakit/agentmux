@@ -22,13 +22,15 @@
     "draft-page-cost": "apps/mobile/test/device-draft-pages.test.ts",
     "manual-input-retry": "apps/mobile/test/manual-input-receipt.test.tsx",
     "mobile-prompt-commands": "apps/desktop/test/mobile-custom-prompts-rpc.test.tsx",
+    "static-encodings": "apps/mobile/scripts/precompress-standalone.mjs",
     "standalone-package": "apps/mobile/scripts/verify-standalone.mjs",
-    "standalone-wss-restart": "apps/mobile/scripts/fixtures/mobile-gateway/browser.test.ts",
+    "standalone-wss-restart": "apps/mobile/scripts/fixtures/mobile-gateway/browser.proof.ts",
     "gateway-original-target": "apps/mobile/test/mobile-gateway-entry.test.tsx",
     "appearance-backoff": "apps/mobile/test/host-appearance.test.tsx",
     "mobile-model-receipts": "apps/mobile/test/mobile-model-picker.test.tsx",
     "original-reply": "apps/mobile/test/mobile-follow-ups.test.tsx",
     "mobile-interaction-cost": "apps/mobile/test/mobile-interaction-cost.test.tsx",
+    "one-hand-navigation": "apps/mobile/test/mobile-one-hand.test.tsx",
     "session-startup": "apps/mobile/test/mobile-startup.test.tsx",
     "relay-foreground-recovery": "apps/mobile/test/mobile-exact-first-read.test.tsx"
   },
@@ -52,5 +54,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "50f3ee9d0bd8ab7745b8e0aff827ae3c267aa292cfed52b7dca3103f9b4ace09"
+  "revision": "e0a545f455cca5870a6f293907e1f8677d6d29354c3ac04640e3146bdfe39c50"
 }
