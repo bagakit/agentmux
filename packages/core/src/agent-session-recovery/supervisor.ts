@@ -1,4 +1,5 @@
 import { RecoveryQueue, type RecoveryCandidate, type RecoveryCheck, type RecoveryQueueEvent } from '@agentmux/resurge'
+import { idleStartupPressure } from '../background-resource-pressure.js'
 import { optionalInputEpoch } from '../agent-prompt-condition.js'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
@@ -12,6 +13,7 @@ import type { CtxmuxAdapterRun } from '../ctxmux-run-adapter.js'
 import type { AgentTerminalFrontend } from '../agent-terminal-frontend.js'
 
 type Dependencies = {
+  stateDirectory?: string
   read(id: string): Promise<AgentMuxStoredAgentSession | null>
   lifecycle(id: string): Promise<AgentMuxLifecycleReservation | null>
   readStartup(id: string): Promise<AgentMuxStoredAgentSession | null>
@@ -50,7 +52,7 @@ function isPausedStartupObservation(op: AgentMuxContinuityOperation): boolean {
 export type StartupRecoveryObservation = {
   receipt: AgentMuxContinuityOperation
   nativeHandle: AgentMuxStoredAgentSession['nativeHandle']
-  deferStart?(start: () => Promise<AgentMuxAgentContinuityResult>): void
+  deferStart?(start: () => Promise<AgentMuxAgentContinuityResult>, idle: boolean): void
 }
 
 function startupObservationDependency(session: AgentMuxStoredAgentSession, reason: string): string {
@@ -188,12 +190,15 @@ export class AgentSessionContinuitySupervisor {
   private readonly startupObservations = new RecoveryQueue(startupObservationSchedule,
     candidate => this.sampleStartup(candidate), (candidate, error) => this.deps.failed(candidate.key, error),
     event => this.deps.activity?.('observation', event))
-  private readonly readyStartupStarts = new Map<string, { source: RecoveryCandidate; start: () => Promise<AgentMuxAgentContinuityResult> }>()
+  private readonly readyStartupStarts = new Map<string, { source: RecoveryCandidate; idle: boolean; start: () => Promise<AgentMuxAgentContinuityResult> }>()
   private readonly startupStarts = new RecoveryQueue(startupStartSchedule,
     candidate => this.dispatchStartupStart(candidate), (candidate, error) => this.deps.failed(candidate.key, error),
     event => this.deps.activity?.('start', event))
   private disposed = false
-  constructor(private readonly deps: Dependencies) {}
+  readonly idleStartUnderPressure: () => Promise<boolean>
+  constructor(private readonly deps: Dependencies) {
+    this.idleStartUnderPressure = idleStartupPressure(deps.stateDirectory ?? '', startupStartSchedule.dispatchIntervalMs)
+  }
 
   /** Dispose cancels only waiting for observations, never an admitted lifecycle or Store write. */
   private async observation<T>(read: () => Promise<T>, releaseLate?: (value: T) => Promise<void>): Promise<T> {
@@ -469,14 +474,25 @@ export class AgentSessionContinuitySupervisor {
         ? 'progress' : 'finished'
     }
     if (!this.canPrepareStartupStart(candidate)) return 'deferred'
+    // Recheck the original Session, but skip Provider and native history reads
+    // for a still-idle first attempt while the host needs the resources.
+    if (active === root && active.reason === 'start-capacity' && !active.timingOverride && !root.interruptedWorking) {
+      const admission = agentContinuityAdmission({ session, trigger: root.trigger, policy: root.policy, admittedAt: root.admittedAt, now: Date.now() })
+      if (admission.kind === 'resume' && admission.reason === 'confirmed-idle') {
+        const pressured = await this.idleStartUnderPressure()
+        if (!this.startupObservations.current(candidate)) return 'finished'
+        if (pressured) { this.deferIdleStart(candidate); return 'finished' }
+        if (this.tails.has(id)) return 'deferred'
+      }
+    }
     let preparation: 'deferred' | 'progress' | undefined
     const result = await this.serialize(id, () => this.deps.perform(operationInput(active), active.intentOperationId, undefined, undefined, {
       receipt: active, nativeHandle: session.nativeHandle,
-      deferStart: start => {
+      deferStart: (start, idle) => {
         if (!this.startupObservations.current(candidate)) return
         if (!this.canPrepareStartupStart(candidate)) { preparation = 'deferred'; return }
         preparation = 'progress'
-        this.readyStartupStarts.set(id, { source: candidate, start })
+        this.readyStartupStarts.set(id, { source: candidate, start, idle })
         this.startupStarts.offer({ key: id, operation: root.operationId, dependency: startupStartDependency(session), notBefore: Date.now() })
       }
     }))
@@ -484,6 +500,10 @@ export class AgentSessionContinuitySupervisor {
     if (result.kind === 'reattachable') return 'progress'
     if (result.kind === 'pending' && result.reason === 'start-capacity' && active.reason !== 'start-capacity') return 'progress'
     return result.continuity?.operationId === active.operationId && startupPreflightPending(root, result.continuity) ? 'waiting' : 'finished'
+  }
+
+  private deferIdleStart(source: RecoveryCandidate): void {
+    this.startupObservations.offer({ ...source, notBefore: Date.now() + startupObservationSchedule.quietIntervalMs })
   }
 
   private canPrepareStartupStart(candidate: RecoveryCandidate): boolean {
@@ -505,6 +525,12 @@ export class AgentSessionContinuitySupervisor {
       return 'finished'
     }
     try {
+      if (ready.idle) {
+        const pressured = await this.idleStartUnderPressure()
+        if (!this.startupStarts.current(candidate) || this.startupObservations.pending(id)) return 'finished'
+        if (pressured) { this.deferIdleStart(ready.source); return 'finished' }
+        if (this.tails.has(id)) { requalify(); return 'finished' }
+      }
       return startupStartFeedback(await this.serialize(id, ready.start))
     } catch (error) {
       if (this.disposed) return 'finished'

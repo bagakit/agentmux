@@ -38,7 +38,7 @@ export type AgentSessionRecoveryPorts = {
     /** Borrow the original Core creation admission; never a second Runtime owner. */
     directoryAdmission?<T>(cwd: string, work: () => Promise<T>): Promise<T>;
     prepareExecutionEnvironment?(): Promise<void>;
-    readonly kernel: Pick<CtxmuxRunAdapter, "prepareStart" | "startPrepared" | "creationRuntimeIdentity" | "inspectPreparedStart" | "inspectRetainedStart" | "retirePreparedStart" | "observePreparedStartRetirement" | "inspectCreation" | "list" | "prepareStop" | "status" | "launchIdentity" | "start" | "observeLifecycle">;
+    readonly kernel: Pick<CtxmuxRunAdapter, "stateDirectory" | "prepareStart" | "startPrepared" | "creationRuntimeIdentity" | "inspectPreparedStart" | "inspectRetainedStart" | "retirePreparedStart" | "observePreparedStartRetirement" | "inspectCreation" | "list" | "prepareStop" | "status" | "launchIdentity" | "start" | "observeLifecycle">;
     assertAgentRun(session: AgentMuxAgentSession, run: CtxmuxAdapterRun, durableSessions?: readonly AgentMuxAgentSession[]): void;
     requireCurrentAgentRun(session: AgentMuxAgentSession, durableSessions?: readonly AgentMuxAgentSession[]): Promise<CtxmuxAdapterRun>;
     retireUncommittedRun(runId: string): Promise<void>;

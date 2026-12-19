@@ -94,6 +94,7 @@ export class AgentSessionRecoveryService {
     })
     this.reconciler = new AgentSessionRecoveryReconciler(this.ports, this.continuityInputs, this.lifetime.signal)
     this.continuitySupervisor = new AgentSessionContinuitySupervisor({
+      stateDirectory: this.ports.runtime.kernel.stateDirectory,
       read: async id => { const session = await this.ports.sessions.store.readMetadata(id); return session ? await this.reconciler.observeResumedInterruption(session) : null },
       readStartup: id => this.ports.sessions.store.readMetadata(id),
       lifecycle: id => this.ports.sessions.store.readLifecycleReservation(id),

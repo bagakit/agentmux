@@ -29,7 +29,7 @@ import type { AgentSessionRecoveryPorts } from './ports.js'
 
 type AgentContinuityAttemptContext = {
   ports: AgentSessionRecoveryPorts
-  supervisor: Pick<AgentSessionContinuitySupervisor, 'retainedAutomaticIntent' | 'admitManualFrontendReconnect' | 'canReadmitAfterRunEnd' | 'unadmittedPolicyDecision' | 'observe' | 'schedule' | 'startupStatusSignal' | 'tryStartupStart'>
+  supervisor: Pick<AgentSessionContinuitySupervisor, 'retainedAutomaticIntent' | 'admitManualFrontendReconnect' | 'canReadmitAfterRunEnd' | 'unadmittedPolicyDecision' | 'observe' | 'schedule' | 'startupStatusSignal' | 'tryStartupStart' | 'idleStartUnderPressure'>
   lifecycle: Pick<AgentSessionRunLifecycle, 'buildResumePlan' | 'resumeAgentRun' | 'completePreparedResume' | 'resolvePreparedResume' | 'settleContinuityMessageInput'>
   reconciler: AgentSessionRecoveryReconciler
   signal: AbortSignal
@@ -1162,13 +1162,16 @@ export async function performAgentContinuity(
       return pending('operation-unconfirmed', evidence, policy.recheckMaxAttempts > 0 ? now + policy.recheckIntervalMs : undefined)
     }
   }
+  const idle = admission?.kind === 'resume' && admission.reason === 'confirmed-idle' &&
+    !receipt.interruptedWorking && !receipt.timingOverride
   if (dependency !== undefined && startupObservation?.deferStart) {
     if (startupObservation.receipt.reason !== 'start-capacity') return pending('start-capacity', evidence)
-    startupObservation.deferStart(start)
+    startupObservation.deferStart(start, idle)
     return { kind: 'pending', agentSessionId: receipt.agentSessionId, previousRun: receipt.previousRun,
       reason: 'start-capacity', evidence, continuity: structuredClone(startupObservation.receipt) }
   }
   if (dependency === undefined) return await start()
+  if (!startupObservation && idle && await supervisor.idleStartUnderPressure()) return pending('start-capacity', evidence)
   const release = startupObservation ? undefined : supervisor.tryStartupStart(dependency, { key: receipt.agentSessionId, operation: receipt.intentOperationId ?? receipt.operationId })
   if (!release) return pending('start-capacity', evidence)
   let outcome: RecoveryCheck = 'finished'
