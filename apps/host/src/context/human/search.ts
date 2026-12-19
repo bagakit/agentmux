@@ -91,10 +91,14 @@ function candidates(db: DatabaseSync, input: Search) {
   function advance(channel: Channel, before?: Position) {
     const { source } = channel
     const same = before && tied.get({ source, at: before.at, sequence: before.sequence })
-    const row = same ?? earlier.get({ source, start: input.range?.from ?? 0,
+    const start = input.range?.from ?? 0
+    if (!same && before?.at === start) return
+    const row = same ?? earlier.get({ source, start,
       end: before?.at ?? input.range?.to ?? Number.MAX_SAFE_INTEGER + 1 })
     if (!row) return
     const at = Number(row.at), sequence = Number(row.seq)
+    const tail = heads[headLimit - 1]
+    if (tail && (at < tail.at || at === tail.at && sequence <= tail.sequence)) return
     const index = heads.findIndex(head => head.at < at || head.at === at && head.sequence < sequence)
     heads.splice(index < 0 ? heads.length : index,0,{ channel,at,sequence })
     if (heads.length > headLimit) heads.pop()
@@ -122,7 +126,7 @@ function candidates(db: DatabaseSync, input: Search) {
   for (const row of channels) {
     sourceCount++
     digest.update(JSON.stringify(row))
-    advance(row as Channel,cursor)
+    if (row.shared !== null || row.personal !== null) advance(row as Channel,cursor)
   }
   const snapshot = digest.digest('hex')
   function revision({ at, sequence }: Position) {
