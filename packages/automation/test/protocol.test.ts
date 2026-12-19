@@ -76,6 +76,15 @@ it.each(['event', 'recording'] as const)('rejects %s rules owned by a different 
   expect(() => list({ ...page, rows: [{ ...row, target, ref }] }, input)).toThrow()
 })
 
+it('keeps the saved Session separate from the current binding on the original execution Host', () => {
+  const progress: Row = { ...row, target: { kind: 'agent', id: 'a', label: 'Agent' },
+    ref: { kind: 'progress', hostId, agentId: 'a', loopId: 'loop' }, targetHostId: hostId,
+    agentSessionId: 'saved', currentAgentSessionId: 'successor' }
+  expect(list({ ...page, rows: [progress] }).rows).toEqual([progress])
+  for (const patch of [{ targetHostId: 'other' }, { currentAgentSessionId: '' }, { ref: event }])
+    expect(() => list({ ...page, rows: [{ ...progress, ...patch }] })).toThrow()
+})
+
 it('rejects an Agent progress reference belonging to another Agent', () => {
   const input: Query = { scope: { kind: 'agent', id: 'a' }, view: 'all' }
   const progress: Row = { ...row, target: { kind: 'agent', id: 'a', label: 'Agent' },
