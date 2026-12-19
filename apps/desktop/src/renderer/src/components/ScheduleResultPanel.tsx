@@ -1,5 +1,6 @@
 import type { ScheduleOccurrenceReference, ScheduleResultRecord } from '@agentmux/core/schedule-rpc'
 import { validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
+import { isAutomationTime } from '@agentmux/automation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -42,7 +43,9 @@ export function ScheduleResultPanel({ reference, open, agent, timezone }: {
         <strong>{result?.kind === 'method-candidate' ? 'Method candidate' : result?.kind === 'no-candidate' ? 'No candidate' : 'Schedule result'}</strong>
         {result?.kind === 'method-candidate' ? <span>Proposed</span> : result ? <span>Agent report</span> : null}
       </div>
-      <small>{agent} · <time dateTime={new Date(occurrenceAt).toISOString()}>{format(occurrenceAt)}</time></small>
+      <small>{agent} · {isAutomationTime(occurrenceAt)
+        ? <time dateTime={new Date(occurrenceAt).toISOString()}>{format(occurrenceAt)}</time>
+        : 'Time unavailable'}</small>
     </div></header>
     {current?.issue ? <div className="schedule-result-panel__status" role="status">
       <p>{current.issue}</p><Button type="button" onClick={() => setRefresh(value => value + 1)}>Retry result</Button>
