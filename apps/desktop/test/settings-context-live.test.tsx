@@ -122,3 +122,31 @@ it('refreshes only the private label for an exact source and retains the previou
   expect(dom.container.textContent).toContain('Updated')
   expect(call.mock.calls.map(([method]) => method)).toEqual(['context.ls', 'context.sources', 'context.sources'])
 })
+
+it.each(['collection', 'hook', 'activity'] as const)('checks an in-flight %s against the incoming sharing page', async kind => {
+  function Sharing() {
+    const { displayPage } = useDeliveryPage(true, 'context.sharing', {})
+    return <output>{displayPage?.items.map(row => row.subscription.receiving ? 'on' : 'off')}</output>
+  }
+  const hook = { subscriptionId: grant.subscriptionId, source, enabled: true }
+  const shared = (receiving: boolean) => ({ items: [{ subscription: { ...grant, receiving }, hook }], next: null })
+  const slow = Promise.withResolvers<ReturnType<typeof shared>>()
+  const last = Promise.withResolvers<ReturnType<typeof shared>>()
+  const call = vi.spyOn(api.userContext, 'call').mockResolvedValueOnce({ items: [], next: null })
+    .mockReturnValueOnce(slow.promise).mockReturnValueOnce(last.promise)
+  await dom.render(<Sharing />)
+  change(signal)
+  await settle()
+  const event: UserContextChange = kind === 'collection' ? { kind, source } : { ...signal, kind }
+  for (let index = 0; index < 100; index++) change(event)
+  await act(async () => slow.resolve(shared(true)))
+  expect(dom.container.textContent).toBe('')
+  await settle()
+  expect(call).toHaveBeenCalledTimes(3)
+  change(kind === 'collection' ? { kind, source: { ...source, accountId: 'other' } }
+    : { ...signal, kind, scopeId: contextScopeId({ ...target, zoneId: 'other' }) })
+  await act(async () => last.resolve(shared(false)))
+  await settle()
+  expect(dom.container.textContent).toBe('off')
+  expect(call).toHaveBeenCalledTimes(3)
+})

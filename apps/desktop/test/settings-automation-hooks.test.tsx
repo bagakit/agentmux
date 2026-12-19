@@ -1022,3 +1022,26 @@ it('observes receiving changes for the current Home without replacing an open pr
     expect(call.mock.calls.map(([method]) => method)).toEqual(['automation.hooks', 'automation.hooks'])
   } finally { vi.useRealTimers() }
 })
+
+it('rechecks a source changed in flight on the next hooks page and skips unrelated sources', async () => {
+  const watch = vi.spyOn(api.userContext, 'onChange')
+  const slow = Promise.withResolvers<typeof page>()
+  const next = { ...rule, subscriptionId: 'second', source: { ...rule.source, channelId: 'room-b' } }
+  const call = vi.spyOn(api.automation, 'call').mockResolvedValueOnce({ ...page, next: 'cursor' })
+    .mockReturnValueOnce(slow.promise).mockResolvedValueOnce({ hooks: [{ ...next, enabled: true }], next: null })
+  await open()
+  await click('Next page')
+  const notify = watch.mock.calls[0]![0]
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    notify({ kind: 'source', source: next.source })
+    await act(async () => slow.resolve({ hooks: [next], next: null }))
+    expect(pane().textContent).not.toContain(next.source.channelId)
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(call.mock.calls[2]).toEqual(call.mock.calls[1])
+    expect(toggle().checked).toBe(true)
+    notify({ kind: 'source', source: rule.source })
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(call).toHaveBeenCalledTimes(3)
+  } finally { vi.useRealTimers() }
+})
