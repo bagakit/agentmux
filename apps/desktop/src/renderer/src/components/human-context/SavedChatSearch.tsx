@@ -85,7 +85,7 @@ function SearchHit({ hit, failed, open }: { hit: Hit; failed: boolean; open(butt
 export function SavedChatSearch({ initial, conversations, active, close, backLabel }: {
   initial: string; conversations: HumanSource[]; active: boolean; close(): void; backLabel: string
 }) {
-  const { draft, change, results, busy, stopped, failure, run, stop, target, back } = useSavedChatSearch(initial, conversations, active)
+  const { draft, change, results, busy, stopped, failure, run, stop, target, back, expire } = useSavedChatSearch(initial, conversations, active)
   const [expanded, expand] = useState(false)
   const log = useRef<HTMLDivElement>(null)
   const origin = useRef<{ button: HTMLButtonElement; top: number }>(null)
@@ -113,6 +113,7 @@ export function SavedChatSearch({ initial, conversations, active, close, backLab
     origin.current = null
   }, [target])
 
+  const item = target && (conversations.find(row => sourceKey(row.source) === sourceKey(target.item.source)) ?? target.item)
   return <section className="hi-across" aria-label="Search all saved chats" onKeyDown={event => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || target) return
     event.stopPropagation()
@@ -170,9 +171,10 @@ export function SavedChatSearch({ initial, conversations, active, close, backLab
         </div>)}</div>
       </div>
     </div>
-    {target && results && <MessageMediaSession source={target.item.source}>
-      <LocatedMessages {...target} collected={false} hidden={!active} hitTerm={results.input.text}
-        back={back} heading={<bdi title={identity(target.item)}>{identity(target.item)}</bdi>} />
+    {target && results && item && <MessageMediaSession source={item.source}>
+      <LocatedMessages item={item} anchor={target.anchor} initial={target.initial} liveKey={target.liveKey}
+        collected={false} hidden={!active} hitTerm={results.input.text} onExpired={() => expire(target.hit)}
+        back={back} heading={<bdi title={identity(item)}>{identity(item)}</bdi>} />
     </MessageMediaSession>}
   </section>
 }

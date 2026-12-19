@@ -2,9 +2,10 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { HumanSource, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../lib/api'
+import { readContext } from '../../lib/context-observation'
 import { sourceKey } from '../../lib/context-source'
 import { searchDates } from './ArchiveBrowser'
-import { readConversation, readFullMessage, readMessages } from './inboxPages'
+import { invalidRequest, readConversation, readMessages } from './inboxPages'
 
 type Search = UserContextParamsMap['context.search']
 type Page = UserContextResultMap['context.search']
@@ -35,16 +36,15 @@ function request(filters: Filters): Search {
 async function locate(hit: Hit, conversations: HumanSource[], current: () => boolean) {
   const { source, sequence } = hit.ref
   const key = sourceKey(source)
-  const item = conversations.find(row => sourceKey(row.source) === key) ?? await readConversation(source)
+  const known = conversations.find(row => sourceKey(row.source) === key)
+  const item = known?.canReadRichHistory ? known : await readConversation(source)
   if (!current()) return
   if (!item || sourceKey(item.source) !== key) throw Error('Could not verify the saved conversation.')
-  const initial = await readMessages(source, undefined, undefined, false, sequence, item.canReadRichHistory)
+  const initial = await readMessages(source, undefined, undefined, false, sequence, item.canReadRichHistory, current)
   if (!current()) return
-  const row = initial.items.find(event => event.sequence === sequence)
-  if (!row || row.deleted || row.retained) throw Error('This saved version is no longer available.')
-  const anchor = row.truncated ? await readFullMessage(source, row) : row
-  if (anchor.deleted || anchor.retained) throw Error('This saved version is no longer available.')
-  return { item, anchor, initial: { ...initial, items: initial.items.map(event => event === row ? anchor : event) } }
+  const anchor = initial.items.find(event => event.sequence === sequence)
+  if (!anchor) throw Error('Could not verify this saved version. Refresh results.')
+  return { hit, item, anchor, initial, liveKey: 0 }
 }
 
 export function useSavedChatSearch(initial: string, conversations: HumanSource[], active: boolean) {
@@ -73,18 +73,47 @@ export function useSavedChatSearch(initial: string, conversations: HumanSource[]
     edit(filters)
   }
 
+  function expire(action: Hit | 'continue', message = 'This saved version changed. Refresh results to search again.') {
+    show(undefined)
+    publish(previous => previous && { ...previous, expired: true })
+    fail({ action, expired: true, message })
+  }
+
+  const hit = target?.hit ?? (typeof busy === 'object' ? busy : undefined)
+  useLayoutEffect(() => {
+    if (!active || !hit) return
+    const key = sourceKey(hit.ref.source)
+    let opened = !!target
+    return readContext(change => (change.kind === 'source' || change.kind === 'collection' || change.kind === 'activity') &&
+      sourceKey(change.source) === key, async current => {
+      if (opened) {
+        show(previous => previous && { ...previous, liveKey: previous.liveKey + 1 })
+        return
+      }
+      try {
+        const located = await locate(hit, conversations, current)
+        if (!located || !current()) return
+        if (located.anchor.deleted || located.anchor.retained) { expire(hit); return }
+        opened = true
+        show(located)
+      } catch (cause) {
+        if (!current()) return
+        if (invalidRequest(cause)) expire(hit)
+        else fail({ action: hit, expired: false, message: 'Could not open this saved version. ' + presentError(cause) })
+      } finally {
+        if (current()) start(undefined)
+      }
+    })
+  }, [active, hit])
+
   async function run(action: Action) {
     const ticket = ++generation.current
     const current = () => generation.current === ticket
     start(action)
     fail(undefined)
     pause(false)
+    if (typeof action !== 'string') return
     try {
-      if (typeof action !== 'string') {
-        const located = await locate(action, conversations, current)
-        if (current()) show(located)
-        return
-      }
       const previous = action === 'continue' ? results : undefined
       const input = previous?.input ?? request(draft)
       const page = await api.userContext.call('context.search', previous?.next ? { ...input, cursor: previous.next } : input)
@@ -98,14 +127,12 @@ export function useSavedChatSearch(initial: string, conversations: HumanSource[]
     } catch (cause) {
       if (!current()) return
       const message = presentError(cause)
-      const expired = action !== 'search' && cause instanceof Error && 'code' in cause && cause.code === 'INVALID_CONTROL_REQUEST'
-      if (expired && results) publish({ ...results, expired: true })
-      fail({ action, expired, message: typeof action === 'string' ? message || 'Could not search saved chats.'
-        : 'Could not open this saved version. ' + message })
+      if (action === 'continue' && invalidRequest(cause)) expire(action, message || 'Refresh results to search again.')
+      else fail({ action, expired: false, message: message || 'Could not search saved chats.' })
     } finally {
       if (current()) start(undefined)
     }
   }
 
-  return { draft, change, results, target, back: () => show(undefined), busy, failure, stopped, stop, run }
+  return { draft, change, results, target, back: () => show(undefined), expire, busy, failure, stopped, stop, run }
 }

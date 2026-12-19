@@ -37,7 +37,7 @@ type DirectoryFormat = ContextHistoryFormat | false
 type CursorOptions = { beforeAt?: number; legacy?: boolean; directoryFormat?: DirectoryFormat }
 type Page<T, Cursor> = CursorOptions & { items: T[]; next: Cursor | null }
 
-function unsupportedRead(error: unknown) {
+export function invalidRequest(error: unknown) {
   return !!error && typeof error === 'object' && 'code' in error && error.code === 'INVALID_CONTROL_REQUEST'
 }
 
@@ -48,7 +48,7 @@ async function conversations(filter: { source: ContextSource; after?: never } | 
     })
     return { items: sources, next, legacy, directoryFormat: rich }
   } catch (error) {
-    if (legacy || filter.after || !unsupportedRead(error)) throw error
+    if (legacy || filter.after || !invalidRequest(error)) throw error
     if (rich === 'detailed') return conversations(filter, false, 'styled')
     if (rich) return conversations(filter, false, rich === 'styled')
     return conversations(filter, true)
@@ -66,23 +66,29 @@ export async function readConversation(source: ContextSource) {
 
 // A rolling upgrade can leave the local Host one protocol behind. Negotiate only
 // the first read. A continuation always uses the order and cursor of that page.
-export async function readMessages(source: ContextSource, after?: number, beforeAt?: number, legacy = false, anchor?: number, rich?: ContextHistoryFormat): Promise<Page<Message, number>> {
+export async function readMessages(source: ContextSource, after?: number, beforeAt?: number, legacy = false, anchor?: number,
+  rich?: ContextHistoryFormat, completeAnchor?: () => boolean): Promise<Page<Message, number>> {
   try {
     const { events, next } = await readHistory({
       source, recent: true, limit: 20, ...(anchor !== undefined && after === undefined && {anchor}), ...(!legacy && { bodies: true as const, order: 'sent' as const }),
       ...(after !== undefined && { after, ...(!legacy && beforeAt !== undefined && { beforeAt }) })
     }, rich)
+    if (anchor !== undefined && after === undefined && completeAnchor?.()) {
+      const index = events.findIndex(row => row.sequence === anchor)
+      const row = events[index]
+      if (row?.truncated) events[index] = await readFullMessage(source, row)
+    }
     const last = events.at(-1)
     return { items: events, next, legacy, ...(!legacy && last && { beforeAt: last.at }) }
   } catch (error) {
-    if (anchor !== undefined || legacy || after !== undefined || !unsupportedRead(error)) throw error
+    if (anchor !== undefined || legacy || after !== undefined || !invalidRequest(error)) throw error
     return readMessages(source, undefined, undefined, true)
   }
 }
 
 // Each instance belongs to a single list. Switching conversations remounts its reader.
 // Retrying a page never appends it twice or discards a successfully loaded prefix.
-export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: number, legacy?: boolean, format?: DirectoryFormat) => Promise<Page<T, Cursor>>,
+export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: number, legacy?: boolean, format?: DirectoryFormat, current?: () => boolean) => Promise<Page<T, Cursor>>,
   initial?: Page<T, Cursor>) {
   type Request = CursorOptions & { after?: Cursor; opened?: number }
   const [request, setRequest] = useState<Request | undefined>(initial ? undefined : {})
@@ -90,12 +96,12 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
   const [depth, setDepth] = useState(1)
   const [invalidated, invalidate] = useState(false)
   const [busy, wait] = useState(!initial)
-  const [error, fail] = useState('')
+  const [failure, fail] = useState<{ message: string; invalid: boolean }>()
   // Publish a retry and retire the old error in the same render. Consumers
   // must never treat the last request's failure as the new request's result.
   const start = useCallback((next: Request) => {
     wait(true)
-    fail('')
+    fail(undefined)
     setRequest(next)
   }, [])
   // A background update never interrupts an explicit page read. Reopen only
@@ -108,8 +114,10 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
   useEffect(() => {
     if (!request) return
     let current = true
+    let firstPage = request.after === undefined
     const read = async () => {
-      let result = await load(request.after, request.beforeAt, request.legacy, request.directoryFormat)
+      let result = await load(request.after, request.beforeAt, request.legacy, request.directoryFormat, () => current)
+      firstPage = false
       let opened = 1
       const items = [...result.items]
       while (current && opened < (request.opened ?? 1) && result.next !== null) {
@@ -122,7 +130,7 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
       show(last => ({ ...result, items: request.after === undefined ? items : last.items.concat(items) }))
     }
     void read().catch(cause => {
-      if (current) fail(presentError(cause) || 'Could not read this page.')
+      if (current) fail({ message: presentError(cause) || 'Could not read this page.', invalid: firstPage && invalidRequest(cause) })
     }).finally(() => { if (current) wait(false) })
     return () => { current = false }
   }, [request, load])
@@ -139,7 +147,8 @@ export function useInboxPages<T, Cursor>(load: (after?: Cursor, beforeAt?: numbe
       ...(page.beforeAt !== undefined && { beforeAt: page.beforeAt }), ...(page.legacy && { legacy: true })
     })
   }
-  return { ...page, recheck, busy: busy && !background, error, more, retry: () => start({ ...request }), refresh }
+  return { ...page, recheck, busy: busy && !background, error: failure?.message ?? '', invalid: !!failure?.invalid,
+    more, retry: () => start({ ...request }), refresh }
 }
 
 export function structured(event: ContextSignal & { projected?: true }) {

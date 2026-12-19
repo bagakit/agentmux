@@ -107,9 +107,10 @@ export function MessageTimeline(props: TimelineProps) {
 }
 
 type LocatedPage = Awaited<ReturnType<typeof readMessages>>
+type Location = { initial?: LocatedPage; hitTerm?: string; onExpired?(): void }
 
-export function LocatedMessages({ back, latest, heading, ...props }: TimelineProps & {
-  anchor: Message; initial?: LocatedPage; hitTerm?: string; back(): void; latest?(): void; heading?: React.ReactNode
+export function LocatedMessages({ back, latest, heading, ...props }: TimelineProps & Location & {
+  anchor: Message; back(): void; latest?(): void; heading?: React.ReactNode
 }) {
   return <div className="hi-reader hi-context-reader" onKeyDown={event => {
     if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) { event.stopPropagation(); back() }
@@ -125,10 +126,9 @@ export function LocatedMessages({ back, latest, heading, ...props }: TimelinePro
   </div>
 }
 
-function Reader({ item, collected, onImport, collecting = false, memory, progressKey, liveKey, hidden, refreshKey = 0, anchor, initial, hitTerm, fromLatest, browse, archiveButton, searchAll }: TimelineProps & {
+function Reader({ item, collected, onImport, collecting = false, memory, progressKey, liveKey, hidden, refreshKey = 0, anchor,
+  initial, hitTerm, onExpired, fromLatest, browse, archiveButton, searchAll }: TimelineProps & Location & {
   anchor?: Message
-  initial?: LocatedPage
-  hitTerm?: string
   fromLatest?: boolean
   archiveButton?: React.RefObject<HTMLButtonElement | null>
   browse?(value: ArchiveSearch): void
@@ -138,9 +138,9 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   const [saved] = useState(() => fromLatest ? undefined : memory?.restore(key, item.revision))
   // Only the connector can map a composite account to its native sender.
   const self = item.selfSenderId
-  const load = useCallback((after?: number, beforeAt?: number, legacy?: boolean) =>
-    readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy, anchor?.sequence, item.canReadRichHistory),
-    [adapterId, accountId, channelId, anchor, item.canReadRichHistory])
+  const load = useCallback((after?: number, beforeAt?: number, legacy?: boolean, _format?: unknown, current?: () => boolean) =>
+    readMessages({ adapterId, accountId, channelId }, after, beforeAt, legacy, anchor?.sequence, item.canReadRichHistory, initial && current),
+    [adapterId, accountId, channelId, anchor, item.canReadRichHistory, initial])
   const page = useInboxPages(load, initial)
   const { refresh, recheck } = page
   const lastUpdate = useRef(liveKey)
@@ -163,6 +163,12 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   const trigger = useRef<HTMLButtonElement>(null)
   const savedTopic = useSavedTopic(item, page.items, page.next !== null, !!anchor, selected, refreshKey, refreshing)
   const { rows, byMessage, paged } = savedTopic.timeline
+  const original = anchor && savedTopic.timeline.byId.get(anchor.id)
+  const expired = !!onExpired && !!anchor && (page.invalid || original?.sequence !== anchor.sequence ||
+    !!original.deleted || !!original.retained || selected === anchor.id && !!savedTopic.references?.invalid)
+  useLayoutEffect(() => {
+    if (expired) onExpired?.()
+  }, [expired, onExpired])
   const search = useMessageSearch(rows, saved)
   const { query, hooks, term, filtering, inResults, messages, landing } = search
   function highlightHit(event: Message, card: React.ReactNode) {
@@ -218,7 +224,7 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
   const seek = useRef<{ first: Message | undefined; after: number; pages: number } | undefined>(undefined)
   const [paused, pause] = useState(false)
   useEffect(() => {
-    if (hidden || page.busy || page.error || scan.running) return
+    if (hidden || expired || page.busy || page.error || scan.running) return
     const target = savedTopic.referenceTarget
     const reference = target && threadAnchor.current && (threadAnchor.current.id === target.parentId ||
       threadAnchor.current.id === target.threadId)
@@ -240,13 +246,14 @@ function Reader({ item, collected, onImport, collecting = false, memory, progres
     if (pages && last?.after === page.next) return
     seek.current = { first: page.items[0], after: page.next, pages: pages + 1 }
     page.more()
-  }, [hidden, page.items, page.next, page.busy, page.error, selected, active, paged, messages, scan.running, savedTopic.referenceTarget])
+  }, [hidden, expired, page.items, page.next, page.busy, page.error, selected, active, paged, messages, scan.running, savedTopic.referenceTarget])
 
   useLayoutEffect(() => {
     if (selected && trigger.current) back.current?.focus({ preventScroll: true })
     else if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true })
   }, [selected])
 
+  if (expired) return null
   const earlier = page.busy || page.error ? <p className="hi-info" role={page.error ? 'alert' : 'status'}>
     {page.error || 'Reading saved messages…'} <Button onClick={page.retry}>Retry</Button>
   </p> : page.next !== null && <>
